@@ -1,0 +1,114 @@
+# RightKit Rust lint rule set. Every Cargo workspace an app builds carries every
+# entry below; an app may be stricter, never looser. Proven first in Legion
+# (engine/ at ba120090, gate compile green on the Mac).
+version = 1
+
+# Entries every workspace lint table carries: [workspace.lints.<group>] name = level.
+[lints.rust]
+unused_must_use = "deny"
+unsafe_code = "forbid"
+
+[lints.clippy]
+allow_attributes = "deny"
+let_underscore_must_use = "deny"
+let_underscore_future = "deny"
+unused_result_ok = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+disallowed_methods = "deny"
+
+# A crate the app declares as an FFI owner replaces `unsafe_code = "forbid"` with these.
+[ffi.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[ffi.clippy]
+undocumented_unsafe_blocks = "deny"
+
+# clippy.toml at the workspace root.
+[clippy]
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-dbg-in-tests = true
+
+[[clippy.disallowed-methods]]
+path = "std::thread::sleep"
+reason = "do not sleep to wait for state: wait on the signal, or poll with a named condition and a deadline"
+
+[[clippy.disallowed-methods]]
+path = "tokio::time::sleep"
+reason = "wait on the signal, or use tokio::time::timeout / sleep_until with a stated deadline"
+
+[[clippy.disallowed-methods]]
+path = "std::process::Command::new"
+reason = "launch through rightkit_child_process::command_std, or run_command with a deadline"
+
+[[clippy.disallowed-methods]]
+path = "tokio::process::Command::new"
+reason = "launch through rightkit_child_process::tokio_support::command"
+
+[[clippy.disallowed-methods]]
+path = "std::fs::rename"
+reason = "use rightkit_fs: atomic_write for a temp-then-rename write, publish_file for a finished file, migrate_dir for a folder"
+
+[[clippy.disallowed-methods]]
+path = "std::fs::copy"
+reason = "use rightkit_fs::copy_tree: it never writes through a destination symlink"
+
+[[clippy.disallowed-methods]]
+path = "std::fs::remove_dir_all"
+reason = "use rightkit_fs::remove_tree and turn report.retained > 0 into an error"
+
+[[clippy.disallowed-methods]]
+path = "std::env::var"
+reason = "read the environment through the app's declared environment owner crate, once, at the edge"
+
+[[clippy.disallowed-methods]]
+path = "std::env::var_os"
+reason = "read the environment through the app's declared environment owner crate, once, at the edge"
+
+[[clippy.disallowed-methods]]
+path = "std::env::vars"
+reason = "forward the environment through the app's declared environment owner crate"
+
+[[clippy.disallowed-methods]]
+path = "std::env::vars_os"
+reason = "forward the environment through the app's declared environment owner crate"
+
+[[clippy.disallowed-methods]]
+path = "tokio::fs::rename"
+reason = "use rightkit_fs (atomic_write, publish_file, migrate_dir) from a blocking task"
+
+[[clippy.disallowed-methods]]
+path = "tokio::fs::copy"
+reason = "use rightkit_fs::copy_tree from a blocking task"
+
+[[clippy.disallowed-methods]]
+path = "tokio::fs::remove_dir_all"
+reason = "use rightkit_fs::remove_tree from a blocking task and turn report.retained > 0 into an error"
+
+[[clippy.disallowed-methods]]
+path = "std::env::home_dir"
+reason = "resolve the home folder through the app's declared environment owner crate"
+
+# What each entry teaches the agent that trips it.
+[messages]
+unused_must_use = "Propagate the error with ?, or handle it at this boundary and say what was ignored."
+unsafe_code = "Unsafe code lives only in a crate the app declares as an FFI owner, with a // SAFETY: line per block."
+allow_attributes = "Do not silence a lint. Fix what it points at. Platform-only code takes #[cfg]."
+let_underscore_must_use = "Propagate the error with ?, or handle it at this boundary and say what was ignored."
+let_underscore_future = "Await the future or hand it to a task that is awaited."
+unused_result_ok = "Do not throw an error away with .ok(): propagate it or handle it."
+unwrap_used = "unwrap() is a crash nobody decided on. Return the error or handle the missing case."
+expect_used = "expect() is a crash nobody decided on. Return the error or handle the missing case."
+panic = "Return an error for a state that can happen; restructure so an impossible state cannot be written."
+todo = "Implement it or return an explicit error."
+unimplemented = "Implement it or return an explicit error."
+dbg_macro = "Remove dbg!; use the logging owner."
+disallowed_methods = "Use the owner named in the clippy.toml reason."
+unsafe_op_in_unsafe_fn = "Wrap each unsafe operation in its own unsafe block with a // SAFETY: line."
+undocumented_unsafe_blocks = "Every unsafe block carries a // SAFETY: line naming the invariant it relies on."

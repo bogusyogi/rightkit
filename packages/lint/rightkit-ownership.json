@@ -1,0 +1,14 @@
+{
+  "package": "@rightkit/lint",
+  "capabilities": [
+    {
+      "capability": "lint-rules",
+      "summary": "The RightKit lint rule set as versioned data, and the check that every Cargo workspace an app builds carries it; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

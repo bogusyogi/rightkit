@@ -253,7 +253,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-win-ui` | crates.io | 0.1.3 | none recorded | 0.1.3 | staged, never published |  | Win32 UI toolkit: RAII window and GDI wrappers, software canvas, GDI surface and text painter, vector glyphs, shell file icons. Empty on other systems. |
 | `rightkit-workflow` | crates.io | 0.2.4 | 0.2.0 | 0.2.4 | staged, not yet published | scenario-runtime | Shared scenario interpreter and durable state machine for the RightKit scenario runtime (RK8): perform separated from observe_until, idempotency keys, append-only fsync journal, leases with fencing tokens, cooperative cancellation, retake replay, and a remote worker transport trait boundary |
 
-## npm packages (51)
+## npm packages (52)
 
 | Package | Registry | Source | Published | Staged | Flag | CLI | Owns | What it is |
 |---|---|---|---|---|---|---|---|---|
@@ -282,6 +282,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/legal-ui` | npm | 0.4.2 | 0.4.2 | 0.4.2 | ok |  | legal-ui | The one first-run / re-acceptance legal gate screen for Right Suite desktop apps. |
 | `@rightkit/library-ui` | npm | 0.2.6 | none recorded | 0.2.6 | staged, never published |  | library-ui | Library list and reader over a host-supplied LibrarySource (no IPC); ScrapeRight queue screens on ./queue. |
 | `@rightkit/license` | npm | 0.3.6 | 0.3.3 | 0.3.6 | staged, not yet published |  | licensing | Native licence invoke client & safe display views for Right Suite apps. |
+| `@rightkit/lint` | npm | 0.1.0 | none recorded | 0.1.0 | staged, never published | rightkit-lint |  | The RightKit lint rule set and the check every app runs against it. |
 | `@rightkit/logs` | npm | 0.1.7 | 0.1.6 | 0.1.7 | staged, not yet published |  | structured-logging | Local-only structured logging and diagnostics client for Right Suite apps. |
 | `@rightkit/mail-ui` | npm | 0.2.2 | 0.2.1 | 0.2.2 | staged, not yet published |  | mail-ui | Mail client UI: inbox, reader, compose editor, recipients, attachments, account switcher and the mail store. |
 | `@rightkit/markdown-editor` | npm | 0.2.0 | none recorded | 0.2.0 | staged, never published |  | markdown-editor | Markdown and MDX editor: ProseMirror WYSIWYG, source mode, math, diagrams and properties panel. |
