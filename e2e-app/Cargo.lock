@@ -6147,7 +6147,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-app-settings"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "rightkit-fs",
  "serde",
@@ -6157,7 +6157,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-asr"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "half",
  "hound",
@@ -6179,7 +6179,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-audio"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "block2",
  "cpal",
@@ -6307,7 +6307,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-credentials"
-version = "0.5.10"
+version = "0.5.11"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-child-process",
@@ -6510,7 +6510,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-license"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
@@ -6733,7 +6733,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.10.16"
+version = "0.10.17"
 dependencies = [
  "getrandom 0.4.3",
  "png",
@@ -6889,7 +6889,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.11"
+version = "0.8.12"
 dependencies = [
  "block2",
  "libc",

@@ -142,6 +142,7 @@
 //!     records `cur` and `pending`, which every order reads, are absent or self-only; the
 //!     per-generation item slots are proven at the point of use above, because their names are
 //!     not known until the order names a generation.
+//!
 //!   A proof is: every access entry that can read the secret trusts exactly one application, which
 //!   this executable satisfies, with no "any application" entry; an entry that can change the
 //!   access trusts no other application; the partition list, if there is one, names only the
