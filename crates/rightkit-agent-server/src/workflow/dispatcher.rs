@@ -20,7 +20,9 @@ use rightkit_workflow::control_plane::domain::{
     run_id, workflow_id, workflow_version_id, ContentHash, FailureClass, LifecyclePhase,
     LifecycleState, Revision,
 };
-use rightkit_workflow::control_plane::executors::{ExecutorError, NodeOutput as AdapterNodeOutput};
+use rightkit_workflow::control_plane::executors::{
+    ExecutorAdapter, ExecutorError, NodeOutput as AdapterNodeOutput,
+};
 use rightkit_workflow::control_plane::prelude::{CompiledPlan, NodeConfig, NodeKind, NodeSpec};
 use rightkit_workflow::control_plane::reducer::Command;
 

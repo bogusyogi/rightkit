@@ -4,8 +4,7 @@
 use std::path::PathBuf;
 
 pub use rightkit_bot_messaging::telegram_poll::{
-    new_telegram_runtime_status_store, TelegramChatCursorStatus, TelegramRuntimeStatus,
-    TelegramRuntimeStatusStore,
+    new_telegram_runtime_status_store, TelegramRuntimeStatus, TelegramRuntimeStatusStore,
 };
 
 /// Run the Telegram long-poll loop with the daemon's binding store.
