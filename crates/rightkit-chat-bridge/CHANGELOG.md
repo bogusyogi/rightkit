@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.6
+
+- Fix (bogusyogi/pulse#644): a Chat start slower than 1 s is logged as `chat.hub.slow_start` (`doneMs`, `registeredMs`, `heartbeatMs`) instead of being set as Chat's last error, which apps show to the user as an error (Pulse J-001 failed on it).
+
 ## 0.2.5
 
 - Fix (bogusyogi/pulse#582): every engine call of the command line is bounded. `confirm` bounds each call to 20 s (an engine that never answers ends as unknown); the device-link lookup and the member-role lookup that `status` and `peers` make wait at most `PEERS_WAIT`.

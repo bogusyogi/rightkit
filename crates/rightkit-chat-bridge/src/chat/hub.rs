@@ -323,12 +323,20 @@ pub fn start(alias: &str) {
         let beat = begun.elapsed().as_millis();
         restore_reply_listeners(store);
         super::receipts::prune(store);
-        // A slow start leaves chats' replies refused for that long: say where it went.
+        // A slow start leaves chats' replies refused for that long: log where it went. A timing
+        // record, not a problem: `note` is the user-facing error slot, which an app shows as an
+        // error (bogusyogi/pulse#644).
         let done = begun.elapsed().as_millis();
         if done > 1_000 {
-            note(format!(
-                "Chat took {done} ms to start (registered {registered} ms, heartbeat {beat} ms)"
-            ));
+            super::sendlog::event(
+                rightkit_logs::Level::Info,
+                "chat.hub.slow_start",
+                json!({
+                    "doneMs": u64::try_from(done).unwrap_or(u64::MAX),
+                    "registeredMs": u64::try_from(registered).unwrap_or(u64::MAX),
+                    "heartbeatMs": u64::try_from(beat).unwrap_or(u64::MAX),
+                }),
+            );
         }
     }
 }
