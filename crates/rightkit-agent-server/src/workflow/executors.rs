@@ -404,6 +404,4 @@ pub trait A2aExecutionPort: Send + Sync {
 #[cfg(feature = "workflow-a2a-env")]
 mod a2a_environment;
 #[cfg(feature = "workflow-a2a-env")]
-pub use a2a_environment::{
-    try_build_daemon_a2a_adapter, Ed25519TrustRootVerifier, TrustedRemoteTransport,
-};
+pub use a2a_environment::try_build_daemon_a2a_adapter;

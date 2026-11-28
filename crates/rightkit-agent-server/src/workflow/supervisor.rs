@@ -21,7 +21,7 @@ use tracing::{debug, info, warn};
 
 use crate::api::SharedStorage;
 use rightkit_agent_engine_storage::{
-    JournalAppend, LeaseRelease, ProjectionUpdate, Storage, StorageError, WorkflowJournalWriter,
+    JournalAppend, LeaseRelease, ProjectionUpdate, StorageError, WorkflowJournalWriter,
     WorkflowNodeStateRow, WorkflowRepository, WorkflowRunRow, WorkflowVersionRow,
 };
 use rightkit_workflow::control_plane::prelude::FailureClass;

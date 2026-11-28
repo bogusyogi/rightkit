@@ -38,8 +38,8 @@ use rightkit_db::rusqlite::Connection;
 use thiserror::Error;
 
 use rightkit_agent_engine_storage::{
-    OccurrenceAdmission, StorageError, WorkflowOccurrenceRow, WorkflowRepository,
-    WorkflowTriggerEventRow, WorkflowTriggerRow, WorkflowTriggerWriter,
+    StorageError, WorkflowOccurrenceRow, WorkflowRepository, WorkflowTriggerEventRow,
+    WorkflowTriggerRow,
 };
 use rightkit_workflow::control_plane::clock::{Clock, UnixMs};
 use rightkit_workflow::control_plane::domain::{
@@ -157,18 +157,6 @@ impl OccurrenceDecision {
             | Self::Reject(row) => row,
         }
     }
-
-    /// Short string label used in audit messages and logs.
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::Admit(_) => "admit",
-            Self::Coalesce(_) => "coalesce",
-            Self::Skip(_) => "skip",
-            Self::Queue(_) => "queue",
-            Self::Replace(_) => "replace",
-            Self::Reject(_) => "reject",
-        }
-    }
 }
 
 /// Inputs the admission policy needs to make a decision. The
@@ -215,8 +203,8 @@ pub enum OccurrenceError {
     },
 }
 
-/// Daemon-side facade over [`WorkflowTriggerWriter::admit_occurrence`] and
-/// [`WorkflowRepository`] (for the dedupe probe and concurrency check).
+/// Daemon-side admission policy over [`WorkflowRepository`] (the dedupe probe and the
+/// concurrency check). It decides; the callers persist the decision's row.
 pub struct OccurrenceAdmissionLayer<'a> {
     conn: &'a Connection,
 }
@@ -283,35 +271,6 @@ impl<'a> OccurrenceAdmissionLayer<'a> {
         // 6. Default: admit -------------------------------------------------
         let row = build_admitted_row(inputs, "admitted", "first_fire", nominal_at_unix_ms, clock)?;
         Ok(OccurrenceDecision::Admit(row))
-    }
-
-    /// Evaluate and persist. The typed outcome is returned alongside the
-    /// persistence result so callers can distinguish "first admit" from
-    /// "raced with another admission" without re-reading the database.
-    pub fn admit(
-        &self,
-        inputs: &OccurrenceInputs<'_>,
-        clock: &dyn Clock,
-    ) -> Result<OccurrenceDecision, OccurrenceError> {
-        let decision = self.evaluate(inputs, clock)?;
-        if matches!(&decision, OccurrenceDecision::Skip(row) if row.decision_reason.starts_with("dedupe_collision:"))
-        {
-            return Ok(decision);
-        }
-        // Synthesised Skip / Reject / Coalesce / Queue / Replace rows are
-        // already shaped correctly for the `admit_occurrence` writer.
-        let row = decision.row().clone();
-        let outcome = WorkflowTriggerWriter::new(self.conn).admit_occurrence(&row)?;
-        // Map the storage outcome back to the typed decision so the caller
-        // sees a single uniform enum.
-        Ok(match outcome {
-            OccurrenceAdmission::Admitted(_) => OccurrenceDecision::Admit(row),
-            OccurrenceAdmission::Coalesced(_) => OccurrenceDecision::Coalesce(row),
-            OccurrenceAdmission::Skipped(_) => OccurrenceDecision::Skip(row),
-            OccurrenceAdmission::Queued(_) => OccurrenceDecision::Queue(row),
-            OccurrenceAdmission::Replaced(_) => OccurrenceDecision::Replace(row),
-            OccurrenceAdmission::Rejected(_) => OccurrenceDecision::Reject(row),
-        })
     }
 }
 

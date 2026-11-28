@@ -7,13 +7,6 @@
 
 use std::io::Write as _;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AdaptScopeQuery {
-    #[serde(default = "default_adapt_scope")]
-    scope: String,
-}
-
 fn default_adapt_scope() -> String {
     "global".into()
 }
@@ -137,9 +130,7 @@ struct RecallBody {
 /// No Membrane CLI equivalent yet (Orthic-Labs/pulse#129).
 const ADAPT_NOT_AVAILABLE: &str = "not available via Membrane CLI (Orthic-Labs/pulse#129)";
 
-async fn get_adapt_status(
-    Query(_query): Query<AdaptScopeQuery>,
-) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
+async fn get_adapt_status() -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
     Err(adapt_not_available())
 }
 

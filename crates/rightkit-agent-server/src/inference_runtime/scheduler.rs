@@ -253,24 +253,6 @@ impl InferenceScheduler {
     }
 }
 
-impl SchedulerJob {
-    pub fn cancel(&self) {
-        let _ = self.cancellation.send(true);
-        if let Some(lease) = self
-            .active
-            .lock()
-            .expect("scheduler job lock poisoned")
-            .take()
-        {
-            lease.release();
-        }
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        *self.cancellation.borrow()
-    }
-}
-
 impl Drop for SchedulerPermit {
     fn drop(&mut self) {
         self.lease.release();
