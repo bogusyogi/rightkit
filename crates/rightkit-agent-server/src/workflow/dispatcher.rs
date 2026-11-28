@@ -193,6 +193,10 @@ impl RuntimeNodeDispatcher {
                 message: format!("A2A execution task: {error}"),
             })??,
             Err(_) => {
+                tracing::warn!(
+                    attempt = attempt.id(),
+                    "A2A node deadline exceeded; requesting cancellation"
+                );
                 let cancellation = cancellation_adapter
                     .cancel(&attempt)
                     .map_err(|error| error.to_string());

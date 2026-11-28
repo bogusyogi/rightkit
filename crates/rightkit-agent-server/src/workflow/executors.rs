@@ -382,17 +382,6 @@ fn ensure_supported_kind(adapter_name: &'static str, spec: &NodeSpec) -> Result<
     }
 }
 
-/// Runtime boundary for an inner execution lane.  It deliberately owns no
-/// daemon state: daemon construction supplies a port backed by SessionEngine,
-/// Conductor, or driver-host and this adapter remains deterministic to test.
-pub trait WorkflowExecutionPort: Send + Sync {
-    fn execute(
-        &self,
-        spec: &NodeSpec,
-        manifest: &ContextManifest,
-    ) -> Result<NodeOutput, AdapterError>;
-}
-
 /// Trusted A2A transport port. The proof is supplied by transport handshake;
 /// adapter validates it before delegating each node attempt.
 pub trait A2aExecutionPort: Send + Sync {
@@ -408,19 +397,6 @@ pub trait A2aExecutionPort: Send + Sync {
     /// Cooperatively stop active remote work after its admitted deadline.
     /// Implementations must fail when no cancellation channel exists.
     fn cancel(&self, attempt: &A2aAttempt) -> Result<(), AdapterError>;
-}
-
-impl<F> WorkflowExecutionPort for F
-where
-    F: Fn(&NodeSpec, &ContextManifest) -> Result<NodeOutput, AdapterError> + Send + Sync,
-{
-    fn execute(
-        &self,
-        spec: &NodeSpec,
-        manifest: &ContextManifest,
-    ) -> Result<NodeOutput, AdapterError> {
-        self(spec, manifest)
-    }
 }
 
 // ─── Daemon-startup A2A runtime ports (environment-driven; feature `workflow-a2a-env`) ───────

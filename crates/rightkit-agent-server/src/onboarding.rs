@@ -68,12 +68,6 @@ use crate::provider_client::{ProviderLlmClient, ProviderRoute};
 
 // ── Shared route/model picker (canonical list) ───────────────────────────
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RouteKind {
-    /// Talk to the provider directly with the user's own key.
-    Direct,
-}
-
 #[derive(Debug, Clone)]
 pub struct RouteChoice {
     /// Provider catalog id, e.g. `"openrouter"`.
@@ -86,7 +80,6 @@ pub struct RouteChoice {
     pub display_name: String,
     /// Use the product's native subscription broker instead of an API key.
     pub native_subscription: bool,
-    pub kind: RouteKind,
 }
 
 /// Build the shared picker from the product's live provider catalog
@@ -106,7 +99,6 @@ pub fn shared_route_picker() -> Vec<RouteChoice> {
                 base_url: p.base_url.to_string(),
                 display_name: p.display_name.to_string(),
                 native_subscription: id == "openai",
-                kind: RouteKind::Direct,
             });
         }
     }
@@ -118,7 +110,6 @@ pub fn shared_route_picker() -> Vec<RouteChoice> {
         base_url: "https://api.anthropic.com/v1".into(),
         display_name: "Anthropic (Claude API key)".into(),
         native_subscription: false,
-        kind: RouteKind::Direct,
     });
     routes.push(RouteChoice {
         provider: "custom".into(),
@@ -126,7 +117,6 @@ pub fn shared_route_picker() -> Vec<RouteChoice> {
         base_url: String::new(),
         display_name: "Custom (OpenAI-compatible)".into(),
         native_subscription: false,
-        kind: RouteKind::Direct,
     });
     routes
 }

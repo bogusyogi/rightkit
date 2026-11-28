@@ -53,7 +53,6 @@ pub struct SchedulerJob {
 pub struct SchedulerPermit {
     lease: Arc<ActiveLease>,
     job: SchedulerJob,
-    cancellation: watch::Receiver<bool>,
 }
 
 struct ActiveLease {
@@ -208,7 +207,6 @@ impl InferenceScheduler {
         Ok(SchedulerPermit {
             lease,
             job: job.clone(),
-            cancellation,
         })
     }
 
@@ -270,18 +268,6 @@ impl SchedulerJob {
 
     pub fn is_cancelled(&self) -> bool {
         *self.cancellation.borrow()
-    }
-}
-
-impl SchedulerPermit {
-    pub fn is_cancelled(&self) -> bool {
-        *self.cancellation.borrow()
-    }
-
-    pub async fn cancelled(&mut self) {
-        if !*self.cancellation.borrow() {
-            let _ = self.cancellation.changed().await;
-        }
     }
 }
 

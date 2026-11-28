@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use rightkit_terminal_ui::nav::{ProviderAction, ProviderChoice, ProviderKind, ProviderModel};
 
-use super::onboarding::{RouteChoice, RouteKind};
+use super::onboarding::RouteChoice;
 
 /// One provider on the `/providers` screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,7 +74,6 @@ pub fn screen_route_choices() -> Vec<RouteChoice> {
         .filter_map(|provider| {
             let catalog = rightkit_llm::agent_providers::find_provider(provider.id)?;
             Some(RouteChoice {
-                kind: RouteKind::Direct,
                 provider: catalog.id.to_string(),
                 model: String::new(),
                 base_url: catalog.base_url.to_string(),
