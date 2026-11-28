@@ -3504,7 +3504,7 @@
       "pkId": "PK130",
       "id": "ci/consumers/rightkit-ai-accounts/src/main.rs",
       "files": {
-        "Cargo.toml": "c3e887574628125427d5fefecb0468c03dc9786f355f0d7784ed756dc11e5704",
+        "Cargo.toml": "8c6b4b1cd941aad980a1a6633aaf7fbffde978325d2190d1c5140e12605514e7",
         "README.md": "e7c6ee9f660ff32d8aa9ee561723471aaf4b7f8c37f418c4b258f49521259bd6",
         "src/main.rs": "64a37190f3ddce227083b5c7d11926ed0e68ffcea800a366b824f28e4de55c4f"
       }

@@ -10565,11 +10565,13 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ai-accounts"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "rightkit-app-host",
  "rightkit-child-process",
+ "rightkit-crypto",
  "rightkit-fs",
+ "rightkit-launcher",
  "rightkit-time",
  "serde",
  "serde_json",

@@ -10,6 +10,8 @@
 //! - [`desktop_roots`]: every Claude Desktop data folder on this computer.
 //! - [`desktop_usage_cache`]: the usage responses Claude Desktop cached on Windows (Chromium
 //!   block-file cache), dated and decoded.
+//! - [`usage_windows`]: provider usage responses (Claude and Codex) read into limit windows,
+//!   with ISO-8601 times and sign-in token claims; pure, labels as [`usage_windows::WindowLabel`].
 //!
 //! State lives under the host app's state folder ([`rightkit_app_host::state_root`]); without one
 //! the account features answer "unsupported". The app installs its host with
@@ -23,3 +25,4 @@ pub mod desktop_usage_cache;
 pub mod names;
 pub mod switcher;
 pub mod sync;
+pub mod usage_windows;

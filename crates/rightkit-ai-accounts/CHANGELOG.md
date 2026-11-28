@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- Added: `usage_windows`, the pure parsing of provider usage responses into limit windows: `claude_windows` (the `/usage` endpoint's `limits`, `five_hour`, `seven_day` and `spend`), `parse_cli_usage` (the `claude /usage` text; the printed local time is read by a closure the host passes, so no platform call lives here), `codex_windows`, `codex_credits`, `codex_resets`, `parse_iso8601`, and `jwt_expiry` / `jwt_claims`. A window's name is a `WindowLabel` (session, all models, a model's weekly, spend, a Codex window by length, or other text) instead of display text; the host maps it to its own language. Parsing uses `rightkit_launcher::json::Value`, so object order and number reading are those Pulse always had. Moved from Pulse's `windows/src/usage.rs` (bogusyogi/pulse#643). Adds `rightkit-launcher` and `rightkit-crypto` as dependencies.
+
 ## 0.1.5
 
 - Added: `desktop_usage_cache`, the usage responses Claude Desktop caches on Windows (`Cache\Cache_Data`, Chromium's block-file backend): `usage_responses(cache_dir, organizations)` returns each live `GET /api/organizations/<org>/usage` response for those organizations with the date from its own `Date:` header and the body as JSON (zstd decoded, bounded), and `is_account_id`. Read-only through shared handles; no token, cookie or credential is read. Moved from Pulse's `windows/src/desktop.rs` with its hand-written zstd decoder replaced by the `zstd` crate (bogusyogi/pulse#643).
