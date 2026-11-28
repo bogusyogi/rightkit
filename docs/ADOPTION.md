@@ -17,7 +17,7 @@ Status values compare each pin with the latest published version (registry-recor
 
 - Packages in RightKit: 287 (236 crates, 51 npm packages).
 - Packages with at least one app pin: 175.
-- App pins: 611. Stale: 204. Ahead of published: 196. Unpublished: 116. Local: 0. Git: 0. Unparsed: 0.
+- App pins: 611. Stale: 203. Ahead of published: 196. Unpublished: 116. Local: 0. Git: 0. Unparsed: 0.
 - Vendored copies of RightKit packages inside app repos: 0.
 - App and package pairs with more than one requirement: 0.
 
@@ -55,7 +55,7 @@ Status values compare each pin with the latest published version (registry-recor
 | `rightkit-agent-plugins` | crates.io | 0.1.4 | none recorded | 0 | none | - |
 | `rightkit-agent-policy` | crates.io | 0.2.4 | none recorded | 1 | coderight | - |
 | `rightkit-agent-recipes` | crates.io | 0.1.3 | none recorded | 1 | coderight | - |
-| `rightkit-agent-server` | crates.io | 0.3.1 | none recorded | 1 | coderight | - |
+| `rightkit-agent-server` | crates.io | 0.3.2 | none recorded | 1 | coderight | - |
 | `rightkit-agent-skills` | crates.io | 0.2.0 | none recorded | 1 | coderight | - |
 | `rightkit-agent-task-contract` | crates.io | 0.1.2 | none recorded | 0 | none | - |
 | `rightkit-agent-task-journal` | crates.io | 0.1.1 | none recorded | 0 | none | - |
@@ -136,7 +136,7 @@ Status values compare each pin with the latest published version (registry-recor
 | `rightkit-dictation-tauri` | crates.io | 0.3.5 | none recorded | 1 | heardright | - |
 | `rightkit-dictation-telemetry` | crates.io | 0.2.4 | 0.2.2 | 1 | heardright | 1 ahead of published |
 | `rightkit-dictation-text-pipeline` | crates.io | 0.2.8 | 0.2.7 | 1 | heardright | 1 ahead of published |
-| `rightkit-disk-cleanup` | crates.io | 0.2.2 | none recorded | 0 | none | - |
+| `rightkit-disk-cleanup` | crates.io | 0.2.3 | none recorded | 0 | none | - |
 | `rightkit-docs` | crates.io | 0.1.6 | 0.1.2 | 1 | viewright | 1 ahead of published |
 | `rightkit-doctor` | crates.io | 0.2.0 | none recorded | 3 | coderight, cutright, mailright | - |
 | `rightkit-document-workspace` | crates.io | 0.2.1 | none recorded | 1 | viewright | - |
@@ -299,7 +299,7 @@ Status values compare each pin with the latest published version (registry-recor
 | `@rightkit/qa` | npm | 0.7.0 | 0.7.0 | 7 | coderight, cutright, genright, heardright, mailright, postright, viewright | 2 stale |
 | `@rightkit/qa-chrome` | npm | 0.1.12 | 0.1.12 | 8 | coderight, cutright, genright, heardright, legion, mailright, postright, viewright | - |
 | `@rightkit/react-shell` | npm | 0.7.10 | 0.7.7 | 8 | coderight, cutright, genright, heardright, mailright, postright, scraperight, viewright | 6 stale; 2 ahead of published |
-| `@rightkit/release` | npm | 0.6.93 | 0.6.92 | 10 | coderight, cutright, genright, heardright, legion, mailright, postright, scraperight, sellright, viewright | 10 stale |
+| `@rightkit/release` | npm | 0.6.93 | 0.6.92 | 10 | coderight, cutright, genright, heardright, legion, mailright, postright, scraperight, sellright, viewright | 9 stale |
 | `@rightkit/send-ui` | npm | 0.1.0 | none recorded | 0 | none | - |
 | `@rightkit/settings-ui` | npm | 0.7.8 | 0.7.4 | 8 | coderight, cutright, genright, heardright, mailright, postright, scraperight, viewright | 6 stale; 2 ahead of published |
 | `@rightkit/social-ui` | npm | 0.2.1 | none recorded | 0 | none | - |
@@ -651,7 +651,7 @@ Status values compare each pin with the latest published version (registry-recor
 | `rightkit-media-pipeline` | genright | `genright/crates/genright-engine/Cargo.toml` | dependencies | `=0.2.1` | none recorded | unpublished |
 | `rightkit-media-pipeline` | genright | `genright/crates/genright-protocol/Cargo.toml` | dependencies | `=0.2.1` | none recorded | unpublished |
 | `rightkit-media-pipeline` | genright | `genright/crates/genright-studio/Cargo.toml` | dependencies | `=0.2.1` | none recorded | unpublished |
-| `rightkit-memory-client` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.1` | none recorded | unpublished |
+| `rightkit-memory-client` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.2` | none recorded | unpublished |
 | `rightkit-models` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.7.3` | 0.7.2 | ahead |
 | `rightkit-models` | cutright | `cutright/crates/cutright-engine/Cargo.toml` | dependencies | `=0.7.1` | 0.7.2 | stale |
 | `rightkit-models` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.7.1` | 0.7.2 | stale |
@@ -885,7 +885,7 @@ Status values compare each pin with the latest published version (registry-recor
 | `@rightkit/react-shell` | postright | `postright/package.json` | dependencies | `0.7.2` | 0.7.7 | stale |
 | `@rightkit/react-shell` | scraperight | `scraperight/package.json` | dependencies | `0.7.2` | 0.7.7 | stale |
 | `@rightkit/react-shell` | viewright | `viewright/package.json` | dependencies | `0.7.2` | 0.7.7 | stale |
-| `@rightkit/release` | coderight | `coderight/apps/coderight-tauri/package.json` | devDependencies | `0.6.89` | 0.6.92 | stale |
+| `@rightkit/release` | coderight | `coderight/apps/coderight-tauri/package.json` | devDependencies | `0.6.92` | 0.6.92 | current |
 | `@rightkit/release` | cutright | `cutright/apps/cutright/package.json` | devDependencies | `0.6.57` | 0.6.92 | stale |
 | `@rightkit/release` | genright | `genright/package.json` | devDependencies | `0.6.57` | 0.6.92 | stale |
 | `@rightkit/release` | heardright | `heardright/tauri-app-next/package.json` | devDependencies | `0.6.90` | 0.6.92 | stale |

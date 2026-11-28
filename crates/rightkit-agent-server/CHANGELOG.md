@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- No blanket lint allowance: the crate-level `#![allow(dead_code, unused)]` and the module-level allows in `workflow/` and `api_workflows/` are gone, and the crate compiles with `-D warnings` on macOS, Linux and Windows in every feature state. Dead items found on the way are deleted, among them the unused workflow trigger inbox, the never-constructed native and conductor workflow adapters, two dead membrane-binding files and several unused helpers; items only tests or one feature use are gated with their users.
+- The A2A attempt id is logged when a node deadline cancels it; the terminal-bench stub (feature `benchmarks` off) logs the request it refuses; `GET /runtime/context/adapt/status` no longer parses a query it ignored.
+
 ## 0.3.1 (unpublished)
 
 Closes the review of 0.3.0: two stores no longer move with the environment unless the host allows it, two routes become options, five environment names are read only when they can matter, and a host's tools can read which routes its options remove. Written, not compiled.
