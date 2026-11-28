@@ -47,6 +47,4 @@ pub use event::{
     format_unix_ms_as_iso, NormalizedData, NormalizedTriggerEvent, TrustInfo, TrustLevel,
     TrustOrigin,
 };
-pub use occurrence::{
-    OccurrenceAdmissionLayer, OccurrenceDecision, OccurrenceError, OccurrenceInputs,
-};
+pub use occurrence::{OccurrenceAdmissionLayer, OccurrenceDecision, OccurrenceInputs};

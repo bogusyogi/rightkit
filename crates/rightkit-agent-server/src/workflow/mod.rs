@@ -45,7 +45,6 @@ pub use continuations::ContinuationWorker;
 pub use cron::CronWorker;
 pub use dispatcher::{DispatcherError, ExecuteNode, NodeDispatchContext, NodeOutput};
 pub use executor::{NodeExecutor, PassOutcome, ResourceLimiters};
-pub use executors::{A2aAdapter, A2aExecutionPort, AdapterError};
 pub use monitor::{MonitorEventQueue, MonitorWorker};
 pub use restart::RecoveryWorker;
 pub use supervisor::{ClaimOutcome, RunSupervisor, SupervisorError, SupervisorLeaseTtl};
