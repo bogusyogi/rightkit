@@ -381,7 +381,7 @@ impl DaemonState {
         let projected = projected_cost(&graph, &registry, &router);
         let team_preset = matching_team_execution_preset(goal, &team_templates);
         let per_goal_ceiling =
-            { effective_budget_ceiling(budget_cfg.per_goal_max_usd, team_preset.as_ref()) };
+            effective_budget_ceiling(budget_cfg.per_goal_max_usd, team_preset.as_ref());
 
         if dry_run {
             return Ok(self.publish_conductor_dry_run(

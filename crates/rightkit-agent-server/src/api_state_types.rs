@@ -47,8 +47,6 @@ pub struct LiveSession {
     pub(crate) rendered_system_prompt: Arc<Mutex<Option<String>>>,
     /// Latest cached prefix of this session's provider requests (see [`CacheWarmth`]).
     pub(crate) cache_warmth: Arc<Mutex<Option<CacheWarmth>>>,
-    pub compaction_snapshot_feed:
-        Arc<std::sync::RwLock<rightkit_agent_engine_core::CompactionSnapshotV1>>,
     pub id: String,
     pub title: Arc<Mutex<String>>,
     pub model: Arc<Mutex<String>>,
@@ -583,6 +581,7 @@ pub struct DaemonState {
     /// re-authenticates, the model changes, or the policy changes.
     pub cli_recovery_live_epoch: Arc<crate::cli_recovery_runtime::LiveContextEpochState>,
     /// Pending blind model comparisons, keyed by comparison id.
+    #[cfg(feature = "benchmarks")]
     pub comparisons:
         Arc<Mutex<HashMap<String, rightkit_agent_orchestration::coding::BlindComparison>>>,
     /// Captured high-quality run trajectories for fine-tuning export.

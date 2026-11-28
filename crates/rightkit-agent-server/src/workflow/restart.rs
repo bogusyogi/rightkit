@@ -33,14 +33,14 @@
 #![allow(clippy::needless_return)]
 
 use crate::workflow::triggers::format_unix_ms_as_iso;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use thiserror::Error;
+#[cfg(unix)]
 use tokio::io::AsyncReadExt;
 use tracing::{debug, info, warn};
 
 use rightkit_agent_engine_storage::{
-    JournalAppend, LeaseRelease, ProjectionUpdate, Storage, StorageError, WorkflowCommandRow,
+    JournalAppend, LeaseRelease, ProjectionUpdate, StorageError, WorkflowCommandRow,
     WorkflowJournalRow, WorkflowJournalWriter, WorkflowRepository, WorkflowRunLeaseRow,
     WorkflowRunRow,
 };

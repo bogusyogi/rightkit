@@ -37,7 +37,6 @@ pub struct InferenceScheduler {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InferenceLane {
     Interactive,
-    Conductor,
     Background,
 }
 

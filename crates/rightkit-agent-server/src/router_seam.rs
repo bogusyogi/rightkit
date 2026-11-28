@@ -75,7 +75,6 @@ pub(crate) struct LiveSessionContextSignals {
     pub(crate) failure_streak: u32,
     pub(crate) budget_remaining_usd: Option<f64>,
     pub(crate) current_context_tokens: u64,
-    pub(crate) scoped_file_count: usize,
 }
 
 pub(crate) fn runtime_task_signals_from_parts(
@@ -90,7 +89,6 @@ pub(crate) fn runtime_task_signals_from_parts(
         failure_streak: signals.failure_streak,
         budget_remaining_usd: signals.budget_remaining_usd,
         current_context_tokens: signals.current_context_tokens,
-        scoped_file_count: signals.scoped_file_count,
     }
 }
 

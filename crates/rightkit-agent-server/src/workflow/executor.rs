@@ -66,8 +66,8 @@ use rightkit_workflow::control_plane::reducer::{
 };
 
 use super::{
-    ClaimOutcome, DispatcherError, ExecuteNode, NodeDispatchContext, NodeDispatcher, NodeOutput,
-    RunSupervisor, SupervisorError,
+    ClaimOutcome, DispatcherError, ExecuteNode, NodeDispatchContext, NodeOutput, RunSupervisor,
+    SupervisorError,
 };
 
 // ─── Resource limiters + reservation ────────────────────────────────────────
@@ -238,10 +238,8 @@ impl NodeExecutor {
     ///   (it is private), so the executor takes its own reference.
     /// * `supervisor` — `RunSupervisor` reference for future expansion.
     ///   The WP-03b path does not call into it directly.
-    /// * `dispatcher` — bounded inner executor. The default
-    ///   [`NodeDispatcher`] rejects every kind in WP-03 (see
-    ///   `dispatcher.rs`); tests inject a custom dispatcher through
-    ///   [`NodeExecutor::with_test_dispatcher`].
+    /// * `dispatcher` — bounded inner executor (see `dispatcher.rs`); tests
+    ///   inject a custom dispatcher through [`NodeExecutor::with_test_dispatcher`].
     /// * `clock` — wall-clock source; tests use [`TestClock`].
     /// * `limiters` — concurrency / size caps applied to the executor.
     pub fn new(

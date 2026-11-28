@@ -10,11 +10,13 @@ use std::sync::{
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use thiserror::Error;
-use tracing::{debug, info, warn};
+use tracing::warn;
 
+#[cfg(feature = "workflow-a2a-env")]
+use rightkit_workflow::control_plane::a2a::validate_descriptor;
 use rightkit_workflow::control_plane::a2a::{
-    classify_output, validate_admission, validate_descriptor, workspace_contains,
-    A2aExecutorDescriptor, A2aIdentityProof, A2aIdentityVerifier, A2aResult,
+    classify_output, validate_admission, workspace_contains, A2aExecutorDescriptor,
+    A2aIdentityProof, A2aIdentityVerifier, A2aResult,
 };
 use rightkit_workflow::control_plane::context::ContextManifest;
 use rightkit_workflow::control_plane::domain::{Capability, FailureClass, NodeKind, NodeSpec};
@@ -29,13 +31,12 @@ use rightkit_workflow::control_plane::executors::{ExecutorAdapter, ExecutorError
 /// they have access to runtime state (storage, providers, telemetry).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum AdapterError {
-    /// The adapter needed a runtime handle that was not supplied (e.g. the
-    /// `SessionEngine` was not built because the feature gate is off).
-    #[error("adapter `{0}` missing runtime handle: {1}")]
-    MissingRuntime(&'static str, String),
     /// The adapter failed to translate the manifest into a runtime
     /// request shape. The reducer maps this to
     /// [`FailureClass::InvalidBinding`](rightkit_workflow::control_plane::domain::FailureClass::InvalidBinding).
+    /// Only the environment-driven A2A transport builds it, so it exists with
+    /// the `workflow-a2a-env` feature.
+    #[cfg(feature = "workflow-a2a-env")]
     #[error("adapter `{adapter}` could not project manifest: {reason}")]
     ProjectionFailed {
         /// Name of the adapter that failed.
@@ -90,17 +91,9 @@ pub struct A2aAdapter {
 }
 
 impl A2aAdapter {
-    pub fn new(descriptor: A2aExecutorDescriptor) -> Result<Self, String> {
-        validate_descriptor(&descriptor).map_err(|e| e.to_string())?;
-        Ok(Self {
-            descriptor,
-            verifier: None,
-            transport: None,
-        })
-    }
-
     /// Construct a live adapter only when both trust verification & transport
     /// are injected by daemon startup. Runtime execution remains fail-closed.
+    #[cfg(feature = "workflow-a2a-env")]
     pub fn with_transport(
         descriptor: A2aExecutorDescriptor,
         verifier: Arc<dyn A2aIdentityVerifier + Send + Sync>,
@@ -364,9 +357,7 @@ impl From<AdapterError> for ExecutorError {
         // adapter-side errors into the cross-adapter variants so a
         // reducer looking at the journal sees consistent shapes.
         match err {
-            AdapterError::MissingRuntime(name, msg) => {
-                ExecutorError::internal(name, format!("missing runtime: {msg}"))
-            }
+            #[cfg(feature = "workflow-a2a-env")]
             AdapterError::ProjectionFailed { adapter, reason } => {
                 ExecutorError::InvalidManifest { adapter, reason }
             }
@@ -375,12 +366,6 @@ impl From<AdapterError> for ExecutorError {
 }
 
 // ─── Shared helpers ──────────────────────────────────────────────────────────
-
-/// Capability strings the native / conductor adapters advertise they need
-/// to run any `Agent` / `Recipe` node. The reducer uses these to verify
-/// the manifest's [`CapabilitySet`](rightkit_workflow::control_plane::domain::CapabilitySet)
-/// before dispatch.
-const REQUIRED_CAPABILITIES_AGENT: &[&str] = &["model.call", "tool.read", "fs.read_workspace"];
 
 fn ensure_supported_kind(adapter_name: &'static str, spec: &NodeSpec) -> Result<(), ExecutorError> {
     match spec.kind {
@@ -435,153 +420,6 @@ where
         manifest: &ContextManifest,
     ) -> Result<NodeOutput, AdapterError> {
         self(spec, manifest)
-    }
-}
-
-/// Named runtime ports keep construction type-safe without forcing workflow
-/// code to own a mutable SessionEngine or a vendor subprocess handle.
-pub trait NativeExecutionPort: WorkflowExecutionPort {}
-impl<T: WorkflowExecutionPort + ?Sized> NativeExecutionPort for T {}
-
-pub trait ConductorExecutionPort: WorkflowExecutionPort {}
-impl<T: WorkflowExecutionPort + ?Sized> ConductorExecutionPort for T {}
-
-// ─── NativeAdapter ───────────────────────────────────────────────────────────
-
-/// Native session lane backed by an injected governed runtime port.
-pub struct NativeAdapter {
-    /// Session lane injected by daemon startup. A concrete port serializes
-    /// `SessionEngine::submit_user_message` or driver-host lifecycle calls.
-    session_engine: Option<Arc<dyn NativeExecutionPort>>,
-}
-
-impl NativeAdapter {
-    /// Build an adapter with no runtime handle. Useful for tests and for
-    /// daemons that want to construct the adapter up-front before the
-    /// `SessionEngine` is built (e.g. when the feature gate is disabled).
-    pub fn new() -> Self {
-        Self {
-            session_engine: None,
-        }
-    }
-}
-
-impl Default for NativeAdapter {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ExecutorAdapter for NativeAdapter {
-    fn name(&self) -> &'static str {
-        "native"
-    }
-
-    fn supports(&self, kind: NodeKind) -> bool {
-        matches!(kind, NodeKind::Agent | NodeKind::Recipe)
-    }
-
-    fn check_capability(
-        &self,
-        spec: &NodeSpec,
-        _manifest: &ContextManifest,
-    ) -> Result<(), ExecutorError> {
-        ensure_supported_kind(self.name(), spec)
-    }
-
-    fn required_capabilities(&self, _spec: &NodeSpec) -> Vec<Capability> {
-        REQUIRED_CAPABILITIES_AGENT
-            .iter()
-            .map(|c| Capability::new(*c))
-            .collect()
-    }
-
-    fn execute(
-        &self,
-        spec: &NodeSpec,
-        manifest: &ContextManifest,
-    ) -> Result<NodeOutput, ExecutorError> {
-        debug!(
-            target: "agent_server.workflow.executors",
-            adapter = "native",
-            node_id = %spec.id,
-            manifest_hash = %manifest.provenance().content_hash,
-            "NativeAdapter::execute called without runtime port"
-        );
-        let port = self.session_engine.as_ref().ok_or_else(|| {
-            AdapterError::MissingRuntime(
-                "native",
-                "SessionEngine/driver-host port not wired".into(),
-            )
-        })?;
-        port.execute(spec, manifest).map_err(Into::into)
-    }
-}
-
-// ─── ConductorAdapter ────────────────────────────────────────────────────────
-
-/// Conductor lane backed by an injected orchestration port.
-pub struct ConductorAdapter {
-    /// Conductor lane injected by daemon startup.
-    conductor: Option<Arc<dyn ConductorExecutionPort>>,
-}
-
-impl ConductorAdapter {
-    /// Build an adapter with no runtime handle.
-    pub fn new() -> Self {
-        Self { conductor: None }
-    }
-}
-
-impl Default for ConductorAdapter {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl ExecutorAdapter for ConductorAdapter {
-    fn name(&self) -> &'static str {
-        "conductor"
-    }
-
-    fn supports(&self, kind: NodeKind) -> bool {
-        matches!(
-            kind,
-            NodeKind::Agent | NodeKind::Recipe | NodeKind::Subworkflow
-        )
-    }
-
-    fn check_capability(
-        &self,
-        spec: &NodeSpec,
-        _manifest: &ContextManifest,
-    ) -> Result<(), ExecutorError> {
-        ensure_supported_kind(self.name(), spec)
-    }
-
-    fn required_capabilities(&self, _spec: &NodeSpec) -> Vec<Capability> {
-        REQUIRED_CAPABILITIES_AGENT
-            .iter()
-            .map(|c| Capability::new(*c))
-            .collect()
-    }
-
-    fn execute(
-        &self,
-        spec: &NodeSpec,
-        manifest: &ContextManifest,
-    ) -> Result<NodeOutput, ExecutorError> {
-        debug!(
-            target: "agent_server.workflow.executors",
-            adapter = "conductor",
-            node_id = %spec.id,
-            manifest_hash = %manifest.provenance().content_hash,
-            "ConductorAdapter::execute called without runtime port"
-        );
-        let port = self.conductor.as_ref().ok_or_else(|| {
-            AdapterError::MissingRuntime("conductor", "Conductor port not wired".into())
-        })?;
-        port.execute(spec, manifest).map_err(Into::into)
     }
 }
 

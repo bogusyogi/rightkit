@@ -42,10 +42,7 @@ pub mod occurrence;
 // Public surface — what the rest of the daemon reaches into this module
 // for. Kept narrow so internal refactors of `dedupe` /
 // `occurrence` don't ripple into the rest of the workspace.
-pub use dedupe::{
-    build_normalized_canonical_json, compute_content_hash, derive_dedupe_key, derive_event_id,
-    truncate_bytes,
-};
+pub use dedupe::{derive_dedupe_key, derive_event_id, truncate_bytes};
 pub use event::{
     format_unix_ms_as_iso, parse_iso_as_unix_ms, NormalizedData, NormalizedDataError,
     NormalizedTriggerEvent, RawArtifact, TrustFinding, TrustInfo, TrustLevel, TrustOrigin,

@@ -27,6 +27,7 @@ use rightkit_llm::agent_providers::client::{
 };
 use rightkit_llm::agent_providers::registry::ModelRegistry;
 use rightkit_llm::agent_providers::registry_meta::RegistryMeta;
+#[cfg(test)]
 use rightkit_llm::agent_providers::subscription_auth::ModelAuth;
 use rightkit_llm::agent_providers::{
     strip_think_tags, transcript_to_wire, AnthropicCompatClient, OpenAiCompatClient, ProviderError,
@@ -1042,6 +1043,7 @@ pub(crate) fn route_compat_of(
     }
 }
 
+#[cfg(test)]
 impl ProviderRoute {
     /// Adapt a resolved PL-001 credential into the route consumed by the
     /// dynamic provider client. OAuth flows expose bearer credentials through

@@ -61,19 +61,6 @@ impl LiveGenerationTable {
             .expect("LiveGenerationTable mutex poisoned")
             .clone()
     }
-
-    /// Advance one binding's generation, returning the new value.
-    /// Saturates instead of overflowing.
-    pub fn advance(&self, binding_id: &str) -> u64 {
-        let mut guard = self
-            .inner
-            .lock()
-            .expect("LiveGenerationTable mutex poisoned");
-        let entry = guard.entry(binding_id.to_string()).or_insert(0);
-        let next = entry.saturating_add(1);
-        *entry = next;
-        next
-    }
 }
 
 /// The daemon's live context epoch. A single epoch covers the entire

@@ -160,8 +160,15 @@ async fn post_adapt_review_taste(
 }
 
 async fn post_adapt_adjudicate_taste(
-    Json(_body): Json<AdjudicateTasteBody>,
+    Json(body): Json<AdjudicateTasteBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
+    tracing::debug!(
+        manifest_path = body.manifest.is_some(),
+        manifest_inline = body.manifest_value.is_some(),
+        decisions_given = !body.decisions.as_os_str().is_empty(),
+        validated_at = %body.validated_at,
+        "taste adjudication requested; the adjudication service is not available"
+    );
     Err(adapt_not_available())
 }
 

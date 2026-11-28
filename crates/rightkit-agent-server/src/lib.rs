@@ -114,7 +114,6 @@ mod async_inbox_feed;
 mod audit;
 mod auth;
 mod background_provider;
-pub(crate) mod background_review_adapter;
 mod cli;
 mod cli_delegation;
 mod cli_journal;

@@ -68,6 +68,7 @@ impl DaemonState {
 
     /// Run a champion/challenger comparison for a role and, if the challenger
     /// wins all gates, promote it by persisting the model override to config.
+    #[cfg(feature = "benchmarks")]
     pub async fn run_promotion(
         &self,
         role: &str,

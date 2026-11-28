@@ -20,9 +20,7 @@ use rightkit_workflow::control_plane::domain::{
     run_id, workflow_id, workflow_version_id, ContentHash, FailureClass, LifecyclePhase,
     LifecycleState, Revision,
 };
-use rightkit_workflow::control_plane::executors::{
-    ExecutorAdapter, ExecutorError, NodeOutput as AdapterNodeOutput,
-};
+use rightkit_workflow::control_plane::executors::{ExecutorError, NodeOutput as AdapterNodeOutput};
 use rightkit_workflow::control_plane::prelude::{CompiledPlan, NodeConfig, NodeKind, NodeSpec};
 use rightkit_workflow::control_plane::reducer::Command;
 
@@ -48,8 +46,6 @@ pub struct NodeOutput {
 /// Typed failure surfaced by runtime dispatch.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum DispatcherError {
-    #[error("node executor unsupported: {0}")]
-    NodeUnsupported(String),
     #[error("runtime dispatch failed: {0}")]
     Runtime(String),
     #[error("node execution failed ({class:?}, retryable={retryable}): {message}")]
@@ -92,10 +88,6 @@ impl Drop for SessionInterruptGuard {
 }
 
 impl RuntimeNodeDispatcher {
-    pub fn new(state: Arc<crate::api::DaemonState>) -> Self {
-        Self::new_with_a2a_adapter(state, None)
-    }
-
     /// Construct the production dispatcher with a daemon-startup injected
     /// A2A adapter. `None` deliberately keeps A2A closed when no transport and
     /// trust verifier were configured.
@@ -957,39 +949,6 @@ pub trait ExecuteNode: Send + Sync {
         spec: &NodeSpec,
         ctx: &NodeDispatchContext,
     ) -> Result<NodeOutput, DispatcherError>;
-}
-
-/// Fallback dispatcher. Every `NodeKind` returns
-/// `DispatcherError::NodeUnsupported(kind_label)`. The match is exhaustive so
-/// the type system blocks a release that adds a `NodeKind` variant without
-/// updating this dispatcher.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NodeDispatcher;
-
-#[async_trait]
-impl ExecuteNode for NodeDispatcher {
-    async fn execute_node(
-        &self,
-        spec: &NodeSpec,
-        _ctx: &NodeDispatchContext,
-    ) -> Result<NodeOutput, DispatcherError> {
-        // Exhaustive match makes new node kinds a compile error here.
-        let kind_label = match spec.kind {
-            NodeKind::Agent => "Agent",
-            NodeKind::Recipe => "Recipe",
-            NodeKind::Transform => "Transform",
-            NodeKind::Condition => "Condition",
-            NodeKind::Join => "Join",
-            NodeKind::Map => "Map",
-            NodeKind::Loop => "Loop",
-            NodeKind::WaitTimer => "WaitTimer",
-            NodeKind::WaitEvent => "WaitEvent",
-            NodeKind::Approval => "Approval",
-            NodeKind::Effect => "Effect",
-            NodeKind::Subworkflow => "Subworkflow",
-        };
-        Err(DispatcherError::NodeUnsupported(kind_label.to_string()))
-    }
 }
 
 // ─── tests ───────────────────────────────────────────────────────────────────

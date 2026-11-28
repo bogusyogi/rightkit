@@ -11,7 +11,6 @@
 //! approvals, effects, review inbox, OpenAPI, and journal-backed SSE replay.
 
 #![forbid(unsafe_code)]
-#![allow(dead_code)]
 
 pub mod error;
 pub mod openapi;
