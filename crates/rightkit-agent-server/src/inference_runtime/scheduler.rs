@@ -37,7 +37,6 @@ pub struct InferenceScheduler {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InferenceLane {
     Interactive,
-    Conductor,
     Background,
 }
 
@@ -54,7 +53,6 @@ pub struct SchedulerJob {
 pub struct SchedulerPermit {
     lease: Arc<ActiveLease>,
     job: SchedulerJob,
-    cancellation: watch::Receiver<bool>,
 }
 
 struct ActiveLease {
@@ -209,7 +207,6 @@ impl InferenceScheduler {
         Ok(SchedulerPermit {
             lease,
             job: job.clone(),
-            cancellation,
         })
     }
 
@@ -252,36 +249,6 @@ impl InferenceScheduler {
                 .expect("scheduler route lock poisoned")
                 .clone(),
             buffered_events: self.buffered_events.load(Ordering::SeqCst),
-        }
-    }
-}
-
-impl SchedulerJob {
-    pub fn cancel(&self) {
-        let _ = self.cancellation.send(true);
-        if let Some(lease) = self
-            .active
-            .lock()
-            .expect("scheduler job lock poisoned")
-            .take()
-        {
-            lease.release();
-        }
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        *self.cancellation.borrow()
-    }
-}
-
-impl SchedulerPermit {
-    pub fn is_cancelled(&self) -> bool {
-        *self.cancellation.borrow()
-    }
-
-    pub async fn cancelled(&mut self) {
-        if !*self.cancellation.borrow() {
-            let _ = self.cancellation.changed().await;
         }
     }
 }

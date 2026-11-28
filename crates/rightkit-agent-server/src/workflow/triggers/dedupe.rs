@@ -11,14 +11,6 @@
 //!   to collapse redeliveries. It folds in the content hash and the
 //!   trigger id (when known) so two deliveries with different content but
 //!   the same external id do not silently merge.
-//! - [`compute_content_hash`] wraps the canonical-JSON SHA-256 used for both
-//!   the event id and the dedupe key, and exposes the result in the
-//!   `sha256:<hex64>` form the schema mandates.
-//! - [`build_normalized_canonical_json`] is the canonical-JSON serializer
-//!   used for hashing. We avoid pulling in `serde_json::to_string` because
-//!   the upstream caller controls the input shape; the canonical form
-//!   pins object key order so two semantically equal envelopes hash to the
-//!   same digest.
 //!
 //! ## Why a single module?
 //!
@@ -30,8 +22,6 @@
 //! expected to collapse redeliveries correctly.
 
 #![forbid(unsafe_code)]
-
-use serde_json::Value;
 
 use rightkit_workflow::control_plane::domain::{trigger_event_id, ContentHash, TriggerEventId};
 
@@ -102,38 +92,6 @@ pub fn derive_dedupe_key(
     truncate_bytes(&buf, MAX_DEDUPE_KEY_BYTES)
 }
 
-/// Compute the canonical SHA-256 of a canonical-JSON byte slice. The
-/// result is rendered as `sha256:<hex64>` to match the schema and the
-/// rest of the workflow crate.
-pub fn compute_content_hash(canonical_bytes: &[u8]) -> ContentHash {
-    let mut hasher = rightkit_fs::digest::Sha256Hasher::new();
-    hasher.update(format!("{}:trigger-content-v1\x1f", crate::host_identity::app()).as_bytes());
-    hasher.update(canonical_bytes);
-    let digest = hasher.finalize_bytes();
-    ContentHash::sha256(&digest)
-}
-
-/// Build the canonical-JSON form used for hashing. We do not pull in
-/// `serde_json::to_vec` here because the input has already been
-/// normalised into [`NormalizedData`](super::event::NormalizedData) by the
-/// time we see it. The canonical form is:
-///
-/// 1. Re-serialise through [`serde_json::to_string`] — this is
-///    deterministic for `BTreeMap`-backed JSON objects but not for
-///    `serde_json::Map`. We therefore sort object keys at the top level
-///    and within nested objects.
-/// 2. Re-parse and re-serialise with `serde_json::Serializer::with_formatter`
-///    so the byte order matches across processes.
-///
-/// For non-object data the canonical form is the JSON value itself.
-pub fn build_normalized_canonical_json(
-    data: &super::event::NormalizedData,
-) -> Result<Vec<u8>, serde_json::Error> {
-    let value = data.as_value();
-    let sorted = sort_object_keys(value);
-    serde_json::to_vec(&sorted)
-}
-
 /// Truncate `value` to at most `max_bytes` UTF-8 bytes. Operates on the
 /// nearest valid UTF-8 boundary so we never split a code point in the
 /// middle.
@@ -150,25 +108,4 @@ pub fn truncate_bytes(value: &str, max_bytes: usize) -> String {
         end = next;
     }
     value[..end].to_string()
-}
-
-/// Recursively sort object keys so two semantically equal JSON values
-/// serialize to the same byte string. The schema is closed for objects
-/// (`NormalizedData::Object` carries a `serde_json::Map`), but the
-/// `BTreeMap` in `NormalizedTriggerEvent::extensions` and the inbound
-/// `serde_json::Value::Object` form are not necessarily sorted.
-fn sort_object_keys(value: Value) -> Value {
-    match value {
-        Value::Object(map) => {
-            let mut entries: Vec<(String, Value)> = map.into_iter().collect();
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
-            let mut sorted = serde_json::Map::with_capacity(entries.len());
-            for (k, v) in entries {
-                sorted.insert(k, sort_object_keys(v));
-            }
-            Value::Object(sorted)
-        }
-        Value::Array(items) => Value::Array(items.into_iter().map(sort_object_keys).collect()),
-        other => other,
-    }
 }

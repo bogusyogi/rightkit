@@ -45,25 +45,6 @@ pub enum ObservationKind {
 }
 
 impl ObservationKind {
-    /// Deterministically classify a provider/source label and signal summary.
-    /// Callers with a provider-native enum may set `ExternalObservationInput::kind`
-    /// directly; this helper keeps string-based pollers on the same taxonomy.
-    pub fn classify(source: &str, signal: &str) -> Self {
-        let text = format!("{} {}", source, signal).to_ascii_lowercase();
-        if text.contains("conflict") || text.contains("merge failure") {
-            Self::MergeConflict
-        } else if text.contains("review")
-            || text.contains("finding")
-            || text.contains("pull request")
-        {
-            Self::ReviewFinding
-        } else if text.contains("regression") {
-            Self::CheckRegression
-        } else {
-            Self::CiFailure
-        }
-    }
-
     fn as_str(self) -> &'static str {
         match self {
             Self::CiFailure => "ciFailure",
@@ -142,21 +123,9 @@ pub struct ExternalObservationFact {
 }
 
 /// The result of recording one observation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ObservationDisposition {
-    New,
-    Duplicate,
-    Updated,
-    Resolved,
-    Reopened,
-}
-
 #[derive(Debug, Clone)]
 pub struct ObservationReceipt {
     pub observation_id: String,
-    pub disposition: ObservationDisposition,
-    pub newly_actionable: bool,
-    pub fact: ExternalObservationFact,
 }
 
 /// Serialized durable state.  Keep this type public so the daemon's storage
@@ -194,8 +163,6 @@ pub struct ReactionPolicy {
     pub policy_allows: bool,
     pub approval_granted: bool,
 }
-
-impl ReactionPolicy {}
 
 /// A lease identifies the currently active observation controller.  A stale
 /// lease can never deliver a reaction after takeover/rotation.
@@ -318,10 +285,6 @@ impl ExternalObservationLoop {
         &self.ledger
     }
 
-    pub fn fact(&self, id: &str) -> Option<&ExternalObservationFact> {
-        self.ledger.facts.get(id)
-    }
-
     pub fn facts(&self) -> impl Iterator<Item = &ExternalObservationFact> {
         self.ledger.facts.values()
     }
@@ -383,7 +346,6 @@ impl ExternalObservationLoop {
             fact.revision = fact.revision.saturating_add(1);
             fact.observed_by_controller_epoch = controller_epoch;
 
-            let newly_actionable = input.actionable && !was_actionable;
             fact.actionable = input.actionable;
             fact.state = if input.actionable {
                 ObservationState::Active
@@ -391,30 +353,15 @@ impl ExternalObservationLoop {
                 ObservationState::Resolved
             };
 
-            let disposition = if input.actionable && was_resolved {
+            // A fact that becomes actionable again (reopened after a resolution, or
+            // actionable for the first time) starts a new reaction epoch.
+            if input.actionable && (was_resolved || !was_actionable) {
                 fact.actionability_epoch = fact.actionability_epoch.saturating_add(1).max(1);
                 fact.reaction_emitted = false;
                 fact.resolution_emitted = false;
-                ObservationDisposition::Reopened
-            } else if !input.actionable && was_actionable {
-                ObservationDisposition::Resolved
-            } else if newly_actionable {
-                fact.actionability_epoch = fact.actionability_epoch.saturating_add(1).max(1);
-                fact.reaction_emitted = false;
-                fact.resolution_emitted = false;
-                ObservationDisposition::Updated
-            } else if input.actionable {
-                ObservationDisposition::Duplicate
-            } else {
-                ObservationDisposition::Resolved
-            };
+            }
 
-            return Ok(ObservationReceipt {
-                observation_id,
-                disposition,
-                newly_actionable,
-                fact: fact.clone(),
-            });
+            return Ok(ObservationReceipt { observation_id });
         }
 
         let actionability_epoch = if input.actionable { 1 } else { 0 };
@@ -445,15 +392,8 @@ impl ExternalObservationLoop {
             resolution_emitted: false,
             observed_by_controller_epoch: controller_epoch,
         };
-        self.ledger
-            .facts
-            .insert(observation_id.clone(), fact.clone());
-        Ok(ObservationReceipt {
-            observation_id,
-            disposition: ObservationDisposition::New,
-            newly_actionable: input.actionable,
-            fact,
-        })
+        self.ledger.facts.insert(observation_id.clone(), fact);
+        Ok(ObservationReceipt { observation_id })
     }
 
     /// Deliver all currently pending facts through PL-006's canonical

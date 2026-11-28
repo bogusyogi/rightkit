@@ -340,12 +340,6 @@ impl LicenseGate {
         Self::build(license_dir).unwrap_or_else(|_| Self::closed())
     }
 
-    /// Open the gate over the owner's ledger. Holds no snapshot yet, so it is not Pro until the
-    /// owner delivers one. Opens nothing for writing and no credential store.
-    pub fn open(locators: &LicenseLocators) -> Result<Self, String> {
-        Self::build(locators.license_dir.as_deref())
-    }
-
     fn build(license_dir: Option<&Path>) -> Result<Self, String> {
         let cell = EngineSnapshotCell::new();
         let now = system_now_unix().map_err(|error| format!("no wall clock: {error}"))?;

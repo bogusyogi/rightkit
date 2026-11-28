@@ -98,8 +98,7 @@ fn spawn_client_presence_reaper(state: DaemonState) {
             // holding a sync mutex across it starves every request handler
             // that needs settings (std mutexes are not fair). The probe
             // itself only runs when shutdown is otherwise imminent.
-            let keep_toggle =
-                { lock_recover(&state.settings, "state.settings").keep_daemon_resident };
+            let keep_toggle = lock_recover(&state.settings, "state.settings").keep_daemon_resident;
             let would_shut_down = state
                 .presence
                 .should_shut_down(std::time::Instant::now(), any_running);

@@ -5164,7 +5164,9 @@ struct RenderState {
     /// Text of every row of the frame last drawn. A width-changing resize
     /// makes the terminal wrap those rows, pushing the old viewport's top up
     /// by the wrapped rows above the cursor; the stale-paint clear must start
-    /// at that real top or the live tail is left painted twice.
+    /// at that real top or the live tail is left painted twice. Only the Windows
+    /// resize path reads it.
+    #[cfg(windows)]
     drawn_rows: Vec<String>,
     /// Plain text of the newest rows inserted into scrollback. A row that
     /// matches both the old frame and one of these is real history (the live
@@ -11649,7 +11651,10 @@ fn render(
     match draw_result {
         Ok(_) => {
             state.last_error = None;
-            state.drawn_rows = term.drawn_row_text();
+            #[cfg(windows)]
+            {
+                state.drawn_rows = term.drawn_row_text();
+            }
         }
         Err(e) => note_render_fault(state, session, transcript, format!("draw: {e}")),
     }

@@ -1,4 +1,3 @@
-#![allow(dead_code, unused)]
 //! The agent server a product app runs as its one binary: the `serve` daemon, the CLI
 //! subcommands, the interactive session and service management.
 //!
@@ -115,7 +114,6 @@ mod async_inbox_feed;
 mod audit;
 mod auth;
 mod background_provider;
-pub(crate) mod background_review_adapter;
 mod cli;
 mod cli_delegation;
 mod cli_journal;

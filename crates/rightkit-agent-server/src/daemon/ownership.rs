@@ -68,16 +68,20 @@ pub(crate) fn same_db_path(a: &Path, b: &Path) -> bool {
 /// `<lock>.owner` JSON diagnostics). Dropping it releases the lock; the lock
 /// file itself is left on disk. The recorded owner is advisory only: the OS
 /// lock provides the actual exclusion.
-#[derive(Debug)]
 pub struct OwnershipLock {
+    /// Holding it keeps the OS lock until drop.
     lock: FileLock,
 }
 
-impl OwnershipLock {
-    pub(crate) fn lock_path(&self) -> &Path {
-        self.lock.path()
+impl std::fmt::Debug for OwnershipLock {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OwnershipLock")
+            .field("path", &self.lock.path())
+            .finish()
     }
+}
 
+impl OwnershipLock {
     /// Take the exclusive lock and record the current PID as owner.
     ///
     /// - `Ok(Some(_))` - lock acquired; hold the returned guard for the

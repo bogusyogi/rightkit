@@ -272,6 +272,7 @@ pub(crate) fn compose_session_system_prompt(parts: SessionPromptParts<'_>) -> Op
 /// Lower-case hex SHA-256 of the constant part of the shipping system prompt (identity, coding,
 /// rules and membrane sections, none of the per-session parts). The benchmark profile pins this
 /// digest so a bench run cannot drift from the product prompt (issue 50 prompt parity).
+#[cfg(feature = "benchmarks")]
 pub(crate) fn shipping_prompt_digest() -> String {
     let prompt = compose_session_system_prompt(SessionPromptParts::default()).unwrap_or_default();
     let mut hasher = rightkit_fs::digest::Sha256Hasher::new();

@@ -17,8 +17,8 @@ use crate::api::lock_recover;
 /// every install that predates it. Best-effort throughout — a directory on
 /// a filesystem without POSIX modes must not stop the daemon booting.
 pub(crate) fn harden_data_dir(dir: &std::path::Path) {
-    /// Host-owned entries directly inside the data directory. Foreign
-    /// siblings are deliberately left untouched.
+    // Host-owned entries directly inside the data directory. Foreign
+    // siblings are deliberately left untouched.
     let db = crate::host_identity::app();
     let db_file = format!("{db}.db");
     let db_wal = format!("{db}.db-wal");

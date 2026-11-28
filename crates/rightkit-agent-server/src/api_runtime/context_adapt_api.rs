@@ -7,13 +7,6 @@
 
 use std::io::Write as _;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AdaptScopeQuery {
-    #[serde(default = "default_adapt_scope")]
-    scope: String,
-}
-
 fn default_adapt_scope() -> String {
     "global".into()
 }
@@ -137,9 +130,7 @@ struct RecallBody {
 /// No Membrane CLI equivalent yet (Orthic-Labs/pulse#129).
 const ADAPT_NOT_AVAILABLE: &str = "not available via Membrane CLI (Orthic-Labs/pulse#129)";
 
-async fn get_adapt_status(
-    Query(_query): Query<AdaptScopeQuery>,
-) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
+async fn get_adapt_status() -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
     Err(adapt_not_available())
 }
 
@@ -160,8 +151,15 @@ async fn post_adapt_review_taste(
 }
 
 async fn post_adapt_adjudicate_taste(
-    Json(_body): Json<AdjudicateTasteBody>,
+    Json(body): Json<AdjudicateTasteBody>,
 ) -> Result<Json<Value>, (axum::http::StatusCode, Json<Value>)> {
+    tracing::debug!(
+        manifest_path = body.manifest.is_some(),
+        manifest_inline = body.manifest_value.is_some(),
+        decisions_given = !body.decisions.as_os_str().is_empty(),
+        validated_at = %body.validated_at,
+        "taste adjudication requested; the adjudication service is not available"
+    );
     Err(adapt_not_available())
 }
 

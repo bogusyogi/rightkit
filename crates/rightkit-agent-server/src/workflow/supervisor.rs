@@ -21,9 +21,8 @@ use tracing::{debug, info, warn};
 
 use crate::api::SharedStorage;
 use rightkit_agent_engine_storage::{
-    JournalAppend, LeaseRelease, ProjectionUpdate, Storage, StorageError, WorkflowJournalWriter,
-    WorkflowNodeStateRow, WorkflowRepository, WorkflowRunLeaseRow, WorkflowRunRow,
-    WorkflowVersionRow,
+    JournalAppend, LeaseRelease, ProjectionUpdate, StorageError, WorkflowJournalWriter,
+    WorkflowNodeStateRow, WorkflowRepository, WorkflowRunRow, WorkflowVersionRow,
 };
 use rightkit_workflow::control_plane::prelude::FailureClass;
 use rightkit_workflow::control_plane::prelude::{
@@ -40,19 +39,6 @@ use rightkit_workflow::control_plane::reducer::Command;
 pub struct SupervisorLeaseTtl {
     pub initial_secs: u64,
     pub renewal_secs: u64,
-}
-
-/// Outcome of one supervisor tick. The daemon only acts on `Claimed`; the
-/// other two variants are observational.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RunOnceOutcome {
-    /// Nothing to claim.
-    Empty,
-    /// One or more runs were claimed and are now leased to this supervisor.
-    Claimed { run_ids: Vec<String> },
-    /// The feature gate is off. Returned as a distinct outcome so a production
-    /// daemon can never accidentally enter the claim path.
-    Disabled,
 }
 
 /// Everything a worker needs to dispatch the next node for the claimed run.
@@ -130,7 +116,7 @@ impl RunSupervisor {
     }
 
     /// One supervisor tick: find unclaimed / expired leases and claim each.
-    /// The feature gate short-circuits to [`RunOnceOutcome::Disabled`] before
+    /// The feature gate short-circuits to an empty claim list before
     /// any SQL runs, so a misconfigured daemon cannot accidentally enter the
     /// claim path.
     pub async fn claim_ready(
@@ -213,24 +199,6 @@ impl RunSupervisor {
         }
         info!(count = claimed.len(), "run_once: claimed runs");
         Ok(claimed)
-    }
-
-    /// Compatibility observation wrapper for callers that only need ids.
-    pub async fn run_once(
-        &self,
-        ttl: SupervisorLeaseTtl,
-    ) -> Result<RunOnceOutcome, SupervisorError> {
-        if !self.feature.is_enabled() {
-            return Ok(RunOnceOutcome::Disabled);
-        }
-        let claimed = self.claim_ready(ttl).await?;
-        if claimed.is_empty() {
-            Ok(RunOnceOutcome::Empty)
-        } else {
-            Ok(RunOnceOutcome::Claimed {
-                run_ids: claimed.into_iter().map(|claim| claim.run_id).collect(),
-            })
-        }
     }
 
     /// CAS-fenced lease claim. If the row's existing fence is higher than

@@ -66,7 +66,13 @@ pub struct TerminalBenchRunRequest {
 
 pub(crate) async fn run_terminal_bench_task(
     _state: &DaemonState,
-    _body: TerminalBenchRunRequest,
+    body: TerminalBenchRunRequest,
 ) -> Result<Value, StatusCode> {
+    tracing::debug!(
+        task_id = %body.task_id,
+        agent = %body.agent,
+        session_id = %body.session_id,
+        "terminal-bench run refused: benchmarks are not built into this host"
+    );
     Err(StatusCode::NOT_IMPLEMENTED)
 }

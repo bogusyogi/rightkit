@@ -84,7 +84,7 @@
 
 use axum::{
     extract::{Query, State},
-    http::{Method, StatusCode},
+    http::StatusCode,
     middleware,
     response::Json,
     routing::{get, post},
@@ -214,6 +214,8 @@ pub(crate) use api_session_config::{
     CreateSession, LlmDispatchClassifier, OrchestrateBody, PatchSession, PostMessage,
     ResolveApproval, ResolvePlan, SessionQuery, SetGoal, WorkspaceQuery,
 };
+#[cfg(feature = "benchmarks")]
+pub(crate) use api_session_context::shipping_prompt_digest;
 pub(crate) use api_session_context::{
     apply_brief_default, apply_fable_mode, build_session_environment_snapshot,
     compose_session_system_prompt, decorate_user_payload_with_system_reminder,
@@ -222,8 +224,8 @@ pub(crate) use api_session_context::{
     instinct_rules_within_cap, load_stored_artifacts, now_iso, now_millis,
     persist_artifacts_snapshot, plugin_prompt_context, push_session_artifact,
     remote_channel_engine_payload, session_posture_block, session_state_note, session_state_text,
-    shipping_prompt_digest, trust_envelope, user_turn_reminder_at,
-    user_turn_reminder_with_state_at, SessionPromptParts, MAX_INSTINCT_BYTES,
+    trust_envelope, user_turn_reminder_at, user_turn_reminder_with_state_at, SessionPromptParts,
+    MAX_INSTINCT_BYTES,
 };
 pub(crate) use api_session_contract::{
     answer_question_request_schema, answer_question_response_schema, clear_goal_response_schema,

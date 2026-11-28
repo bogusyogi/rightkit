@@ -100,7 +100,6 @@ pub struct DriverHostRuntime {
     next_request_id: Arc<AtomicU64>,
     next_generation: Arc<AtomicU64>,
     process_launch_adapter: Arc<dyn ProcessLaunchAdapter>,
-    process_launch_context: rightkit_sandbox::execution::ProcessLaunchContext,
 }
 
 type StdinHandle = Arc<Mutex<Option<std::pin::Pin<Box<dyn AsyncWrite + Send>>>>>;
@@ -128,22 +127,11 @@ impl DriverHostRuntime {
             next_request_id: Arc::new(AtomicU64::new(FIRST_REQUEST_ID + 1)),
             next_generation: Arc::new(AtomicU64::new(1)),
             process_launch_adapter: default_process_launch_adapter(),
-            process_launch_context: rightkit_sandbox::execution::ProcessLaunchContext {
-                workspace_root: String::new(),
-                sandbox_profile: Some("driver".into()),
-                sandbox_required: false,
-                network_required: false,
-            },
         }
     }
 
-    pub fn with_process_launch(
-        mut self,
-        adapter: Arc<dyn ProcessLaunchAdapter>,
-        context: rightkit_sandbox::execution::ProcessLaunchContext,
-    ) -> Self {
+    pub fn with_process_launch(mut self, adapter: Arc<dyn ProcessLaunchAdapter>) -> Self {
         self.process_launch_adapter = adapter;
-        self.process_launch_context = context;
         self
     }
 

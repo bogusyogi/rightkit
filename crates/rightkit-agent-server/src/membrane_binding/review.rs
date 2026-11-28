@@ -3,11 +3,8 @@
 //! RightKit supplies provider authority & lifecycle facts.  Membrane owns
 //! semantic interpretation, proposal validation, and durable admission.
 
-use super::unavailable::{BindingSurfaceV1, UnavailableReasonV1, UnavailableStateV1};
+use super::unavailable::UnavailableReasonV1;
 use serde::{Deserialize, Serialize};
-
-pub const REVIEW_INVOCATION_SCHEMA_VERSION: u32 = 1;
-pub const FOREGROUND_MEMORY_SIGNAL_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -63,213 +60,14 @@ impl ForegroundMemoryCursorV1 {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ForegroundMemoryCompletionStateV1 {
-    Complete,
-    NotEmitted,
-    Unavailable,
-}
-
-/// Foreground memory owns this signal.  It is not inferred from assistant
-/// output, and an absent cursor never becomes an empty successful range.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ForegroundMemoryCompletionSignalV1 {
-    pub schema_version: u32,
-    pub signal_id: String,
-    pub session_id: String,
-    pub task_id: String,
-    pub state: ForegroundMemoryCompletionStateV1,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<ForegroundMemoryCursorV1>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unavailable: Option<UnavailableStateV1>,
-    pub observed_at_unix_ms: u64,
-}
-
-impl ForegroundMemoryCompletionSignalV1 {
-    pub const SCHEMA_VERSION: u32 = FOREGROUND_MEMORY_SIGNAL_SCHEMA_VERSION;
-
-    pub fn validate(&self) -> Result<(), ReviewValidationError> {
-        if self.schema_version != Self::SCHEMA_VERSION {
-            return Err(ReviewValidationError::SchemaVersion(self.schema_version));
-        }
-        for (field, value) in [
-            ("signal_id", &self.signal_id),
-            ("session_id", &self.session_id),
-            ("task_id", &self.task_id),
-        ] {
-            if value.trim().is_empty() {
-                return Err(ReviewValidationError::EmptyField(field));
-            }
-        }
-        match self.state {
-            ForegroundMemoryCompletionStateV1::Complete => {
-                let cursor = self
-                    .cursor
-                    .as_ref()
-                    .ok_or(ReviewValidationError::CursorRequired)?;
-                cursor.validate()?;
-                if cursor.session_id != self.session_id || self.unavailable.is_some() {
-                    return Err(ReviewValidationError::SignalIdentityMismatch);
-                }
-            }
-            ForegroundMemoryCompletionStateV1::NotEmitted => {
-                if self.cursor.is_some() || self.unavailable.is_some() {
-                    return Err(ReviewValidationError::SignalStateMismatch);
-                }
-            }
-            ForegroundMemoryCompletionStateV1::Unavailable => {
-                let unavailable = self
-                    .unavailable
-                    .ok_or(ReviewValidationError::UnavailableReasonRequired)?;
-                if unavailable.surface != BindingSurfaceV1::ForegroundMemoryCursor
-                    || self.cursor.is_some()
-                {
-                    return Err(ReviewValidationError::SignalStateMismatch);
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-/// One bounded request sent to configured RightKit provider authority.
-/// Input is referred to by digest; this contract does not embed Membrane
-/// candidate ranking, planning, or semantic labels.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BackgroundSemanticReviewInvocationV1 {
-    pub schema_version: u32,
-    pub invocation_id: String,
-    pub task_id: String,
-    pub session_id: String,
-    pub source_cursor: ForegroundMemoryCursorV1,
-    pub provider_authority: LiveProviderAuthorityV1,
-    pub input_digest: String,
-    pub max_input_tokens: u64,
-    pub deadline_at_unix_ms: u64,
-    pub requested_at_unix_ms: u64,
-}
-
-impl BackgroundSemanticReviewInvocationV1 {
-    pub const SCHEMA_VERSION: u32 = REVIEW_INVOCATION_SCHEMA_VERSION;
-
-    pub fn validate(&self) -> Result<(), ReviewValidationError> {
-        if self.schema_version != Self::SCHEMA_VERSION {
-            return Err(ReviewValidationError::SchemaVersion(self.schema_version));
-        }
-        for (field, value) in [
-            ("invocation_id", &self.invocation_id),
-            ("task_id", &self.task_id),
-            ("session_id", &self.session_id),
-        ] {
-            if value.trim().is_empty() {
-                return Err(ReviewValidationError::EmptyField(field));
-            }
-        }
-        self.source_cursor.validate()?;
-        if self.source_cursor.session_id != self.session_id {
-            return Err(ReviewValidationError::SignalIdentityMismatch);
-        }
-        self.provider_authority.validate()?;
-        if !valid_digest(&self.input_digest) {
-            return Err(ReviewValidationError::InvalidDigest("input_digest"));
-        }
-        if self.max_input_tokens == 0 || self.deadline_at_unix_ms <= self.requested_at_unix_ms {
-            return Err(ReviewValidationError::InvalidBudgetOrDeadline);
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReviewOutcomeStateV1 {
-    Completed,
-    Unavailable,
-    Denied,
-    Failed,
-}
-
-/// Outcome carries only lifecycle/provenance. Semantic output remains behind
-/// Membrane's proposal/admission boundary.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BackgroundSemanticReviewOutcomeV1 {
-    pub schema_version: u32,
-    pub invocation_id: String,
-    pub state: ReviewOutcomeStateV1,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_digest: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unavailable: Option<UnavailableStateV1>,
-    pub completed_at_unix_ms: u64,
-}
-
-impl BackgroundSemanticReviewOutcomeV1 {
-    pub fn validate(&self) -> Result<(), ReviewValidationError> {
-        if self.schema_version != REVIEW_INVOCATION_SCHEMA_VERSION {
-            return Err(ReviewValidationError::SchemaVersion(self.schema_version));
-        }
-        if self.invocation_id.trim().is_empty() {
-            return Err(ReviewValidationError::EmptyField("invocation_id"));
-        }
-        match self.state {
-            ReviewOutcomeStateV1::Completed => {
-                let digest = self
-                    .output_digest
-                    .as_deref()
-                    .ok_or(ReviewValidationError::OutputDigestRequired)?;
-                if !valid_digest(digest) || self.unavailable.is_some() {
-                    return Err(ReviewValidationError::OutcomeStateMismatch);
-                }
-            }
-            ReviewOutcomeStateV1::Unavailable => {
-                let unavailable = self
-                    .unavailable
-                    .ok_or(ReviewValidationError::UnavailableReasonRequired)?;
-                if unavailable.surface != BindingSurfaceV1::BackgroundSemanticReview
-                    || self.output_digest.is_some()
-                {
-                    return Err(ReviewValidationError::OutcomeStateMismatch);
-                }
-            }
-            ReviewOutcomeStateV1::Denied | ReviewOutcomeStateV1::Failed => {
-                if self.output_digest.is_some() {
-                    return Err(ReviewValidationError::OutcomeStateMismatch);
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ReviewValidationError {
-    #[error("unsupported review schema version: {0}")]
-    SchemaVersion(u32),
     #[error("review field is empty: {0}")]
     EmptyField(&'static str),
     #[error("foreground cursor is invalid")]
     InvalidCursor,
     #[error("review digest is invalid: {0}")]
     InvalidDigest(&'static str),
-    #[error("foreground completion signal requires cursor")]
-    CursorRequired,
-    #[error("foreground completion signal requires typed unavailable reason")]
-    UnavailableReasonRequired,
-    #[error("foreground completion signal state does not match fields")]
-    SignalStateMismatch,
-    #[error("foreground completion signal identity does not match cursor")]
-    SignalIdentityMismatch,
-    #[error("review invocation budget or deadline is invalid")]
-    InvalidBudgetOrDeadline,
-    #[error("completed review outcome requires output digest")]
-    OutputDigestRequired,
-    #[error("review outcome state does not match fields")]
-    OutcomeStateMismatch,
 }
 
 fn valid_digest(value: &str) -> bool {
@@ -1108,17 +906,9 @@ pub enum BackgroundSemanticReviewValidationError {
 impl From<ReviewValidationError> for BackgroundSemanticReviewValidationError {
     fn from(error: ReviewValidationError) -> Self {
         match error {
-            ReviewValidationError::SchemaVersion(version) => Self::SchemaVersion(version),
             ReviewValidationError::EmptyField(field) => Self::EmptyField(field),
             ReviewValidationError::InvalidDigest(field) => Self::InvalidDigest(field),
-            ReviewValidationError::InvalidCursor
-            | ReviewValidationError::CursorRequired
-            | ReviewValidationError::UnavailableReasonRequired
-            | ReviewValidationError::SignalStateMismatch
-            | ReviewValidationError::SignalIdentityMismatch
-            | ReviewValidationError::InvalidBudgetOrDeadline
-            | ReviewValidationError::OutputDigestRequired
-            | ReviewValidationError::OutcomeStateMismatch => Self::InvalidCursor,
+            ReviewValidationError::InvalidCursor => Self::InvalidCursor,
         }
     }
 }

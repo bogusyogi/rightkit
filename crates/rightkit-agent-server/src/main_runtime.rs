@@ -11,7 +11,6 @@ use crate::{
     api_recipes, api_specs, api_toolsets, audit, doctor, evo_db, learning, mcp_server, observation,
     scheduler, telegram_task, trajectory,
 };
-use clap::Parser;
 use rightkit_agent_orchestration::coding::registry::AgentRegistry;
 use rightkit_agent_recipes::{
     build_recipe_deeplink, recipe_checksum, render_recipe, stable_recipe_id,

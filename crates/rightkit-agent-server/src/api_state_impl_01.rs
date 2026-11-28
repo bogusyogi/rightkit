@@ -27,12 +27,6 @@ impl DaemonState {
                         true,
                     ),
                 ),
-                rightkit_sandbox::execution::ProcessLaunchContext {
-                    workspace_root: String::new(),
-                    sandbox_profile: Some("driver".into()),
-                    sandbox_required: false,
-                    network_required: false,
-                },
             ),
             None => crate::driver_host_runtime::DriverHostRuntime::new(),
         };
@@ -115,6 +109,7 @@ impl DaemonState {
             cli_recovery_live_epoch: Arc::new(
                 crate::cli_recovery_runtime::LiveContextEpochState::default(),
             ),
+            #[cfg(feature = "benchmarks")]
             comparisons: Arc::new(Mutex::new(HashMap::new())),
             trajectories: crate::trajectory::TrajectoryStore::new(),
             plugin_dir: default_plugin_dir(),

@@ -25,10 +25,9 @@
 //! 3. Restart recovers by re-running the deterministic reducer over the
 //!    journal — identical to the live path, so live and recovered state
 //!    must match.
-//! 4. The feature gate short-circuits `run_once` to `RunOnceOutcome::Empty`
+//! 4. The feature gate short-circuits `claim_ready` to an empty claim list
 //!    so a misconfigured production daemon never dispatches workflows.
 
-#![allow(dead_code, unused_imports)]
 #![allow(clippy::too_many_arguments)]
 #![allow(clippy::needless_return)]
 
@@ -44,25 +43,11 @@ pub mod triggers;
 
 pub use continuations::ContinuationWorker;
 pub use cron::CronWorker;
-pub use dispatcher::{
-    DispatcherError, ExecuteNode, NodeDispatchContext, NodeDispatcher, NodeOutput,
-};
-pub use executor::{
-    ExecutorError, NodeExecutor, PassOutcome, ResourceLimiters, ResourceReservation,
-};
-pub use executors::{A2aAdapter, A2aExecutionPort, AdapterError, ConductorAdapter, NativeAdapter};
-pub use monitor::{InternalMonitorEvent, MonitorEventQueue, MonitorWorker};
-pub use restart::{RecoveryOutcome, RecoveryWorker};
-pub use supervisor::{
-    ClaimOutcome, RunOnceOutcome, RunSupervisor, SupervisorError, SupervisorLeaseTtl,
-};
-pub use triggers::{
-    build_normalized_canonical_json, compute_content_hash, derive_dedupe_key, derive_event_id,
-    format_unix_ms_as_iso, parse_iso_as_unix_ms, truncate_bytes, NormalizedData,
-    NormalizedDataError, NormalizedTriggerEvent, OccurrenceAdmissionLayer, OccurrenceDecision,
-    OccurrenceError, OccurrenceInputs, RawArtifact, TrustFinding, TrustInfo, TrustLevel,
-    TrustOrigin, TrustSeverity,
-};
+pub use dispatcher::{DispatcherError, ExecuteNode, NodeDispatchContext, NodeOutput};
+pub use executor::{NodeExecutor, PassOutcome, ResourceLimiters};
+pub use monitor::{MonitorEventQueue, MonitorWorker};
+pub use restart::RecoveryWorker;
+pub use supervisor::{ClaimOutcome, RunSupervisor, SupervisorError, SupervisorLeaseTtl};
 
 use rightkit_workflow::control_plane::prelude::{Clock, FeatureGate};
 use std::sync::Arc;

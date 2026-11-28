@@ -101,17 +101,6 @@ pub struct WorkflowApiState {
 }
 
 impl WorkflowApiState {
-    /// Build a fresh state object already wrapped in `Arc` for axum. The
-    /// daemon wiring in `main_runtime` calls this once at startup; handlers
-    /// receive the `Arc` via the `State` extractor.
-    pub fn new(storage: SharedStorage, feature: FeatureGate) -> Arc<Self> {
-        Self::new_with_import_verifier(
-            storage,
-            feature,
-            Arc::new(rightkit_workflow::control_plane::import_export::RejectUnsignedPackage),
-        )
-    }
-
     pub fn new_with_import_verifier(
         storage: SharedStorage,
         feature: FeatureGate,

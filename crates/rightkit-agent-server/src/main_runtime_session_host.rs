@@ -914,6 +914,7 @@ impl InlineMcpProjection {
             AxumJson(request),
         )
         .await
+        .map(|_| ())
         .map_err(|status| format!("create inline MCP session: HTTP {status}"))?;
         Ok(Self {
             state,

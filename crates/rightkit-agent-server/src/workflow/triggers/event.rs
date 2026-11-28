@@ -115,16 +115,6 @@ pub enum TrustLevel {
     Trusted,
 }
 
-impl TrustLevel {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Untrusted => "untrusted",
-            Self::Authenticated => "authenticated",
-            Self::Trusted => "trusted",
-        }
-    }
-}
-
 /// Origin tag for the trust envelope. The schema enumerates the allowed
 /// origins; any other value is a parse error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -140,21 +130,6 @@ pub enum TrustOrigin {
     ConnectorDerived,
 }
 
-impl TrustOrigin {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::SessionOrigin => "session-origin",
-            Self::ToolDerived => "tool-derived",
-            Self::WebDerived => "web-derived",
-            Self::McpDerived => "mcp-derived",
-            Self::WebhookDerived => "webhook-derived",
-            Self::RemoteAgentDerived => "remote-agent-derived",
-            Self::WorkflowTemplateDerived => "workflow-template-derived",
-            Self::ConnectorDerived => "connector-derived",
-        }
-    }
-}
-
 /// Severity of a single trust finding. The schema limits to five levels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -164,18 +139,6 @@ pub enum TrustSeverity {
     Medium,
     High,
     Critical,
-}
-
-impl TrustSeverity {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Info => "info",
-            Self::Low => "low",
-            Self::Medium => "medium",
-            Self::High => "high",
-            Self::Critical => "critical",
-        }
-    }
 }
 
 /// One trust finding produced by the admission policy. Examples:
