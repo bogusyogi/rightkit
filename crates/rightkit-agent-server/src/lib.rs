@@ -1,4 +1,3 @@
-#![allow(dead_code, unused)]
 //! The agent server a product app runs as its one binary: the `serve` daemon, the CLI
 //! subcommands, the interactive session and service management.
 //!
