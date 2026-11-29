@@ -604,8 +604,23 @@ fn failure_excerpt(stdout: &str) -> String {
     let lines: Vec<&str> = stdout.lines().collect();
     match lines.iter().position(|l| l.contains("panicked at")) {
         Some(i) => lines[i..(i + 2).min(lines.len())].join(" | "),
-        None => tail(stdout.trim(), 400),
+        // A test that returns an error instead of panicking prints one long message: its start says
+        // what failed and its end is often an app log (0.10.18: only the end was kept, and a launch
+        // timeout read as a line of the app's own banner).
+        None => head_and_tail(stdout.trim(), 600, 400),
     }
+}
+
+/// `text` whole when it is short, else its first `head` bytes, a marker, and its last `tail_len`.
+fn head_and_tail(text: &str, head: usize, tail_len: usize) -> String {
+    if text.len() <= head + tail_len {
+        return text.to_string();
+    }
+    let mut end = head;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{} [...] {}", &text[..end], tail(text, tail_len))
 }
 
 /// Longest harness line quoted in a skipped result's reason, in characters.

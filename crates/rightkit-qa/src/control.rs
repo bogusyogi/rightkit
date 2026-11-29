@@ -581,11 +581,18 @@ fn launch_timeout_diagnostics(
         log
     };
     format!(
-        "; client polled suite root {} service {service} (expected endpoint {}): {polled}; \
+        "; client polled suite root {} service {service} (expected endpoint {}{}): {polled}; \
          last attempt: {}; services the app registered under that suite: {registered}; \
          app pid {pid} alive: {}; app log {} tail:\n{log}",
         suite.root().display(),
         rightkit_daemon::endpoint_for(suite, service),
+        // Outside the suite folder the endpoint is the fallback in THIS process's temp directory;
+        // the app computes its own under its own temp directory, and the two need not be the same.
+        if Path::new(&rightkit_daemon::endpoint_for(suite, service)).starts_with(suite.root()) {
+            ""
+        } else {
+            ", a fallback outside the suite folder because the in-suite socket path is too long: the app binds its fallback under its own temp directory"
+        },
         if last_error.is_empty() {
             "none"
         } else {

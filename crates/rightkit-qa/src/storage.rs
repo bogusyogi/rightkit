@@ -328,7 +328,11 @@ pub(crate) fn create_app_root(run: &mut ManagedRun) -> Result<PathBuf> {
 
 fn create_app_root_in(run: &mut ManagedRun, parent: &Path) -> Result<PathBuf> {
     let label = product_label(&run.marker.app);
-    let home = parent.join(format!("{}-{}", label, &new_id().replace('-', "")[..16]));
+    let home = parent.join(format!(
+        "{}-{}",
+        label,
+        &new_id().replace('-', "")[..home_id_len(&label)]
+    ));
     rightkit_fs::private::ensure_private_dir(&home)
         .map_err(|e| crate::util::Error(format!("cannot create private QA home: {e}")))?;
     run.marker.app_root = Some(home.clone());
@@ -712,6 +716,32 @@ fn read_binding(home: &Path) -> Option<serde_json::Value> {
         .filter(serde_json::Value::is_object)
 }
 
+/// The longest home directory name that keeps an app's control socket inside the home on a Unix
+/// host. The socket is `<parent>/<home>/suite/runtime/control-<8 hex>/control-<8 hex>.sock`;
+/// `rightkit-daemon` binds it there only while that path is at most 100 bytes and otherwise
+/// moves it to a fallback in the binding process's temp directory, which a launched app and the
+/// test process that waits for it do not share (0.10.18: Pulse's Mac journey, label `pulse-hub`,
+/// path 104 bytes, the app never published a control record and the runner waited out its 90 s).
+/// Under the macOS parent `/private/tmp/rightkit-qa` (24 bytes) 22 is the longest name that fits.
+const HOME_NAME_SOCKET_MAX: usize = 22;
+/// The shortest random suffix a home name carries; shorter ones are not written.
+const HOME_ID_MIN: usize = 8;
+/// The longest, and the length on Windows, where control endpoints are named pipes.
+const HOME_ID_MAX: usize = 16;
+
+/// How many hex digits follow the label in a new home's name: 16 where the name's length does
+/// not matter, and on Unix as many (never fewer than 8) as keep the name within
+/// [`HOME_NAME_SOCKET_MAX`]. A label over 13 bytes cannot fit; its home takes the 8-digit
+/// suffix and the launch reports the socket path when the app does not answer.
+fn home_id_len(label: &str) -> usize {
+    if cfg!(windows) {
+        return HOME_ID_MAX;
+    }
+    HOME_NAME_SOCKET_MAX
+        .saturating_sub(label.len() + 1)
+        .clamp(HOME_ID_MIN, HOME_ID_MAX)
+}
+
 /// The product label a home's directory name carries: the app key cut to [`HOME_LABEL_LEN`].
 fn product_label(app: &str) -> String {
     app.chars().take(HOME_LABEL_LEN).collect()
@@ -720,11 +750,12 @@ fn product_label(app: &str) -> String {
 /// The product label of a directory name that follows the naming pattern of a QA home, else
 /// `None`. The pattern is `<label>-<suffix>`: the label is an app key cut to 16 characters (a
 /// safe key: ASCII letters, digits, `.`, `_`, `-`, starting with a letter or digit), and the suffix
-/// is the 16 lowercase hex digits this crate appends or the 6 letters and digits `mkdtemp` appends
+/// is the 8 to 16 lowercase hex digits this crate appends (`home_id_len`; 16 before 0.10.18) or the
+/// 6 letters and digits `mkdtemp` appends
 /// in `@rightkit/qa`. Both runners write into the same root, so both suffixes are accepted.
 fn parse_home_name(name: &str) -> Option<&str> {
     let (label, suffix) = name.rsplit_once('-')?;
-    let suffix_ok = (suffix.len() == 16
+    let suffix_ok = ((HOME_ID_MIN..=HOME_ID_MAX).contains(&suffix.len())
         && suffix
             .bytes()
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')))
