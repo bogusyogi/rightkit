@@ -3130,7 +3130,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "core-foundation",
  "getrandom 0.4.3",
@@ -3210,7 +3210,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.10.17"
+version = "0.10.18"
 dependencies = [
  "getrandom 0.4.3",
  "png",
