@@ -667,7 +667,23 @@ async fn serve(
     // for every session, so no special-casing here.
     // Titled "New session" so the auto-title path (`should_auto_title`) renames
     // it from the first real message, like every user-created session.
-    let _default_session = state.create_session("default", None, "", "New session", None);
+    // It starts on the configured default model, as a session created over HTTP does
+    // (`api_sessions/lifecycle.rs`): that is what resolves its provider id from a
+    // `[provider-routes]` entry. Seeded without a model it reported the default model with no
+    // provider id, and a client that needs one for a config route could not use it.
+    let default_model = config.model.default_model.trim();
+    let _default_session = state.create_session_with_options(
+        "default",
+        None,
+        "",
+        "New session",
+        None,
+        crate::api::SessionRuntimeOptions {
+            model: (!default_model.is_empty()).then(|| default_model.to_string()),
+            fallback_models: config.model.fallback_models.clone(),
+            ..Default::default()
+        },
+    );
 
     scheduler::spawn_schedule_runner(state.clone());
     // Keep idle minimization resident from daemon birth, including the
