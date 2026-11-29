@@ -42,7 +42,7 @@ import { SCAN_TOKEN_ENV, readLedger, scanTokenOf, unclaimedLedgers } from "./car
 import { ADMISSION_POLL_MS, CARRIED_CANCEL_GRACE_MS, QUEUED_CEILING_FACTOR, createRunClock, createStatusPoller, watchBrokerAdmission } from "./broker-admission.mjs";
 import { CANCEL_WAIT_ENV, operationDeadlineEnv } from "./broker-admission.mjs";
 import { pnpmVersionAnswerAsync, windowsPnpmIdentity } from "./snapshot-dependency-reuse.mjs";
-import { compatibleTargetClasses, groupTargetDifference, meetPartitions, parseTreeFeatures, partitionByFeatures, partitionCacheKey, splitNote, stripSelectors, targetSplitNote, treeArgs, treeArgsForTargets, workspaceManifestDigest } from "./feature-partition.mjs";
+import { stripSelectors, workspaceManifestDigest } from "./cargo-selection.mjs";
 import { CLASS_A_ENV, NOT_EXECUTED_EXIT, RECEIPT_NONCE_ENV, contractJobTag, judgeSeamOutcome, normalizeWorkspace, recordContractJob, seamEnv, seamSettled, verdictForRun } from "./gate-seam.mjs";
 
 export const SCAN_RESULT_SCHEMA = "rightkit.deterministic-scans/1";
@@ -2205,7 +2205,7 @@ export function planScans({
   });
   if (groupCount.size) {
     const grouped = [...groupCount.values()].filter((n) => n > 1);
-    notes.push(`class B batching: ${scans.filter((x) => x.batchable).length} compile scan(s) in ${groupCount.size} configuration group(s); each group of one Cargo workspace runs as one cargo invocation, naming every target its members resolve alike (${grouped.reduce((a, n) => a + n, 0)} scan(s) in ${grouped.length} shared group(s)), a failed group is attributed per crate from cargo's JSON messages, every row keeps its own id and command; before a group runs, each member's own feature resolution is compared with the group's (cargo tree, feature-partition.mjs; GATE-CONTRACT GC-A18) and a member the group would compile with other features runs apart`);
+    notes.push(`class B batching: ${scans.filter((x) => x.batchable).length} compile scan(s) in ${groupCount.size} configuration group(s); each group of one Cargo workspace runs as one cargo invocation naming every member (${grouped.reduce((a, n) => a + n, 0)} scan(s) in ${grouped.length} shared group(s)), a failed group is attributed per crate from cargo's JSON messages, every row keeps its own id and command; a group is never split by feature resolution (GATE-CONTRACT GC-A18, 2026-11-29)`);
     for (const [why, n] of batchNotes) notes.push(`class B batching: ${n} compile scan(s) stay their own invocation: ${why}`);
   }
   const ids = scans.map((s) => s.id);
@@ -3581,7 +3581,6 @@ export async function runScans(plan, options = {}) {
   // Class A may run concurrently. Class B runs one scan per component at a time, `classBJobs` components at once (below).
   const aScans = ordered.filter((s) => s.class === SCAN_CLASS.A);
   const bScans = ordered.filter((s) => s.class === SCAN_CLASS.B);
-  const partitionNotes = new Set(); // GC-A18: why a crate compiled apart from its configuration group (feature-partition.mjs)
   // The seam (reset plan section 3; gate-seam.mjs): one Class A verdict per workspace at this commit, written only once every planned Class A row of
   // this run passed; a class-B-only run (classAEarlier) reads the root verdict its class A run wrote under the same deterministic name and derives a
   // nested workspace's from it. `deps.gateSeam` = { commit, tree, repoKey, snapshot, verdictDir, outputRoots }.
@@ -3687,30 +3686,21 @@ export async function runScans(plan, options = {}) {
     // ledger token, signed broker receipt and run limit. A cargo failure (code EXIT: a compile diagnostic) is attributed per crate from the invocation's own
     // `--message-format=json` diagnostics (docVerdicts: a crate with an error message fails, a crate with no artifact while another member has one fails, the rest pass);
     // nothing is bisected (store rule, GC-A18). Any other failure (a refused or unverified receipt, a timeout, a missing tool) is the group's and is not retried:
-    // running it N times would repeat it N times. Feature unification: one invocation unifies features across its crates, so before a group runs the planner
-    // resolves each member alone and in the group with `cargo tree` (feature-partition.mjs) and keeps in one invocation only the members the group resolves as they resolve alone.
+    // running it N times would repeat it N times. Feature unification: one invocation unifies features across its crates, as Cargo does for any workspace build;
+    // a group is never split because a member would resolve a shared package differently alone (GC-A18, 2026-11-29; an app ships as its workspace's unified build).
     const groupOf = new Map();
     const targetAt = (i) => bScans[i].batchable.target ?? null;
     if (options.classBBatching === true) {
       const byKey = new Map();
       bScans.forEach((s, i) => { if (s.batchable && !s.deferred && (laneOf(s) === "compile" || laneOf(s) === "doc" || (options.groupTests !== false && laneOf(s) === "tests" && s.runOutside && (/^test:rust/.test(s.id) || s.publisherRustTest === true)))) { if (!byKey.has(s.batchable.key)) byKey.set(s.batchable.key, []); byKey.get(s.batchable.key).push(i); } });
       for (const all of byKey.values()) {
-        // NN42: within one key, crates with the same set of targets form one invocation (crates x targets is exactly its members).
-        const subOf = (s) => s.args[s.args[0] === "cargo" ? 1 : 0];
-        const several = (s) => subOf(s) === "clippy" || subOf(s) === "check";
-        const targetsOf = new Map();
-        for (const i of all) { const c = bScans[i].batchable.crate; if (!targetsOf.has(c)) targetsOf.set(c, new Set()); targetsOf.get(c).add(targetAt(i) ?? ""); }
         const parts = new Map();
         // One target per invocation (2026-11-10, HeardRight on the Dell): Cargo resolves features for host dependencies and target dependencies, never per triple, so a
-        // call naming two targets gives each the union of both targets' features (the macOS-only sqlcipher-system reached the Linux target, whose C code then wanted
-        // OpenSSL headers). Rows are grouped across crates for the SAME target; a crate's rows for different targets are never one invocation.
-        // NN42 (2026-11-19): that is true where the targets resolve differently, and only there. For check and clippy (the commands the broker
-        // takes several --target for) crates with the same set of targets are one candidate group again; before it runs, featurePartition
-        // keeps in one invocation only the targets that resolve every package they share alike (targetClassesOf, cargo's own answer through
-        // `cargo tree`), and the others stay one target per invocation, each pair named with the package that separates it.
+        // call naming two targets gives each the union of both targets' features. Rows are grouped across crates for the SAME target; rows for different targets
+        // are never one invocation. Since 2026-11-29 a host plans only its own target (cross-targets.mjs), so a key has one target and this is one group per key.
         for (const i of all) {
           const s = bScans[i];
-          const part = several(s) ? [...targetsOf.get(s.batchable.crate)].sort().join(",") : (s.batchable.target ?? "");
+          const part = s.batchable.target ?? "";
           if (!parts.has(part)) parts.set(part, []); parts.get(part).push(i);
         }
         for (const members of parts.values()) if (members.length > 1) { const group = { members, promise: null }; for (const i of members) groupOf.set(i, group); }
@@ -3782,156 +3772,14 @@ export async function runScans(plan, options = {}) {
       if (options.cacheLookupOnly || !missing.length) return;
       await runParts(missing, extraEnv, budget);
     };
-    // GC-A18 (rightkit#1538): a group runs as ONE invocation only for the members whose own feature resolution the group preserves (featurePartition,
-    // cargo's own answer through `cargo tree`); the others run as smaller groups or alone, each named in the notes with the package that split it.
+    // GC-A18 (2026-11-29): a configuration group runs as ONE cargo invocation naming every member that has no stored pass. It is never split by how Cargo
+    // resolves features for one member alone (Adrian, 2026-11-04: "RK has to build all it's necessary crates together"; 2026-11-29: "even within that compiled
+    // multiple crates, etc. Was to happen together"; reset plan 2026-11-07: "one cargo call per workspace and stage"). The split removed here sent each crate
+    // whose shared dependencies resolve differently alone to the broker by itself, and the broker runs one cargo call of an app at a time: CodeRight on the
+    // Dell, 2026-11-29, 61 one-crate requests, 32 run in 7,464 s, 29 cut at the queue deadline; Legion, 81 requests, 13 cut.
     const runParts = async (idx, extraEnv, budget) => {
       if (idx.length === 1) { slots[idx[0]] = await runOne(bScans[idx[0]], extraEnv).catch((error) => failedRow(idx[0], error)); return; }
-      let parts;
-      try { parts = await featurePartition(idx); }
-      catch (error) { for (const i of idx) slots[i] = { ...failedRow(i, error), code: "FEATURE_PARTITION", detail: `the feature-equivalence partition of its group did not run: ${String(error?.message ?? error)}` }; return; }
-      if (parts.length === 1) { await runGroupBody(parts[0], extraEnv, budget); return; }
-      await Promise.all(parts.map((part) => (part.length === 1
-        ? runOne(bScans[part[0]], extraEnv).then((r) => { slots[part[0]] = r; }).catch((error) => { slots[part[0]] = failedRow(part[0], error); })
-        : runGroupBody(part, extraEnv, { remaining: Math.min(2 * part.length - 1, 31) }))));
-    };
-    // The partition of a configuration group's members (feature-partition.mjs), as index lists in plan order. A group naming several targets
-    // (NN42) keeps as one invocation only the members equivalent on every target; the others run alone.
-    const partitionMemo = new Map();
-    const treeMemo = new Map();
-    const featureProofOf = new Map();
-    const FEATURE_PARTITION_MS = 5 * 60_000;
-    const featurePartition = async (idx) => {
-      const lead = bScans[idx[0]];
-      const prefix = lead.args[0] === "cargo" ? ["cargo"] : [];
-      const { rest } = stripSelectors(lead.args.slice(prefix.length));
-      const crates = [...new Set(idx.map((i) => bScans[i].batchable.crate))];
-      const cwd = lead.cwd ?? "."; const env = lead.env ?? {};
-      const evidence = [];
-      // A command names crates x targets, so its members must be exactly that product. When some rows of a group were answered from the
-      // store and others not, the crates left can differ in which targets they still need: each set of crates with the same targets is a
-      // group of its own, and nothing is compiled for a pair that has no row here (review 2026-11-19).
-      {
-        const targetsOfCrate = new Map();
-        for (const i of idx) { const c = bScans[i].batchable.crate; if (!targetsOfCrate.has(c)) targetsOfCrate.set(c, new Set()); targetsOfCrate.get(c).add(targetAt(i) ?? ""); }
-        const shape = (c) => [...targetsOfCrate.get(c)].sort().join(",");
-        const shapes = new Set([...targetsOfCrate.keys()].map(shape));
-        if (shapes.size > 1) return (await Promise.all([...shapes].map((s) => featurePartition(idx.filter((i) => shape(bScans[i].batchable.crate) === s))))).flat();
-      }
-      // NN42: several targets share one invocation only where that changes no target's own feature resolution (targetClassesOf).
-      const named = [...new Set(idx.map((i) => targetAt(i)))];
-      if (named.length > 1) {
-        const { classes, proof } = await targetClassesOf({ tool: lead.tool, prefix, rest, crates, targets: named, cwd, env });
-        if (classes.length > 1) return (await Promise.all(classes.map((cls) => featurePartition(idx.filter((i) => cls.includes(targetAt(i))))))).flat();
-        if (proof) evidence.push(proof);
-      }
-      if (crates.length < 2) { if (evidence.length) featureProofOf.set(idx.join(","), evidence); return [idx]; }
-      const parts = await partitionCrates({ tool: lead.tool, prefix, rest, crates, targets: named, cwd, env, evidence });
-      const result = parts.map((p) => idx.filter((i) => p.crates.includes(bScans[i].batchable.crate))).filter((part) => part.length);
-      // Review 2026-11-19: the targets were found alike for ALL these crates named together. A smaller set of them can differ (a crate that
-      // turns a feature on for every target hides another crate's use of it on one target only), and the smaller set is what the command
-      // will name. So when the crates split, each part is judged again as a group of its own: its targets, then its crates.
-      if (named.length > 1 && result.length > 1) return (await Promise.all(result.map((part) => featurePartition(part)))).flat();
-      for (const part of result) featureProofOf.set(part.join(","), evidence);
-      return result;
-    };
-    // What `cargo tree` is asked under: of a row's own environment only the variables that can change how Cargo resolves (which toolchain and
-    // home, flags that set a cfg, a default target). A row's other settings (RUSTDOCFLAGS on a doc group, CC_<triple> on a cross row, its
-    // output directory) change nothing here, and with them in the key the same question was put twice (review 2026-11-19; the contract
-    // test fails any program started twice with the same arguments in the same directory).
-    const TREE_ENV = /^(RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|CARGO_BUILD_TARGET|CARGO_HOME|RUSTUP_HOME|RUSTUP_TOOLCHAIN|RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|RUSTC_BOOTSTRAP|CARGO_BUILD_RUSTC|CARGO_BUILD_RUSTC_WRAPPER|CARGO_NET_OFFLINE|CARGO_TARGET_[A-Z0-9_]+_RUSTFLAGS|CARGO_REGISTRIES_[A-Z0-9_]+|CARGO_RESOLVER_[A-Z0-9_]+|CARGO_UNSTABLE_[A-Z0-9_]+)$/;
-    // NN07 (Dell 2026-11-19, first compile: every `cargo tree` of the rk workspace started twice). A clippy group and a test group of the same
-    // crates resolve with the same tree arguments, and each asked for itself. One run asks each resolution (tool, directory, arguments, the
-    // row's own environment without its per-triple settings) once; the second caller gets the same answer, or the same failure.
-    // `target` is one triple, null, or a list of triples (the call that will name them all, NN42).
-    const treeOf = ({ tool, prefix, rest, cwd, env }) => {
-      const dir = path.join(contentRoot, cwd);
-      const tree = (packages, target) => {
-        const args = Array.isArray(target) ? treeArgsForTargets({ rest, packages, targets: target }) : treeArgs({ rest, packages, target });
-        const { CARGO_TARGET_DIR: _targetDirKey, ...keyEnv } = env; void _targetDirKey;
-        const memoKey = canonicalJson([tool, prefix, dir, args, Object.entries(keyEnv).filter(([k]) => TREE_ENV.test(k)).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))]);
-        if (!treeMemo.has(memoKey)) treeMemo.set(memoKey, treeAsked(args, packages, target));
-        return treeMemo.get(memoKey);
-      };
-      const treeAsked = async (args, packages, target) => {
-        const token = cargoLedger ? scanTokenOf(`feature-partition:${cwd}`) : null; if (token) claimedTokens.add(token);
-        const { CARGO_TARGET_DIR: _targetDir, ...rowEnv } = env; void _targetDir;
-        // Compiles nothing and must leave the tree as it is: its output directory is a scratch one outside every root (the direct read spawn gives it another).
-        const scratch = cargoReadTargetDir({ tmpRoot: options.cargoReadTargetRoot ?? tmpRoot, roots: [contentRoot, liveRoot, cargoLiveRoot] });
-        let r;
-        try { r = await deps.spawn(tool, [...prefix, ...args], { cwd: dir, env: { ...deps.env, ...rowEnv, CARGO_TARGET_DIR: scratch, ...(token ? { [SCAN_TOKEN_ENV]: token } : {}) }, timeout: FEATURE_PARTITION_MS, ...sig }); }
-        finally { try { fs.rmSync(scratch, { recursive: true, force: true }); } catch { /* a scratch directory under the gate's tmp root */ } }
-        const named = Array.isArray(target) ? target.join(", ") : target;
-        if (!r || r.error || r.status !== 0) throw new Error(`cargo tree for ${packages.join(", ")}${named ? ` (--target ${named})` : ""} in ${cwd} failed: ${r?.error?.message ?? (tail(r) || `exit ${r?.status}`)}`);
-        return r.stdout ?? "";
-      };
-      return tree;
-    };
-    // NN42: which of a group's targets may be named in ONE invocation. Each target is resolved alone (`cargo tree`, every crate of the group);
-    // targets that resolve every package they share alike form a class (compatibleTargetClasses), and cargo's own resolution of the call
-    // naming a whole class must then be each member's resolution alone (groupTargetDifference), else that class runs one target per
-    // invocation too. Every pair kept apart is printed with the package that separates it (targetSplitNote): the contract test accepts one
-    // command per target only with that note for each pair. The broker takes several --target for check and clippy only.
-    const targetClassMemo = new Map();
-    const targetClassesOf = ({ tool, prefix, rest, crates: given, targets, cwd, env }) => {
-      const sub = rest[0];
-      const apart = () => Promise.resolve({ classes: targets.map((t) => [t]), proof: null });
-      if ((sub !== "clippy" && sub !== "check") || targets.some((t) => typeof t !== "string" || !t)) return apart();
-      const crates = [...given].sort(); // the order the crate partition asks in, so the same question is one question
-      const memoKey = canonicalJson([tool, prefix, cwd, rest, crates, [...targets].sort()]);
-      if (!targetClassMemo.has(memoKey)) targetClassMemo.set(memoKey, (async () => {
-        const tree = treeOf({ tool, prefix, rest, cwd, env });
-        const texts = await Promise.all(targets.map((t) => tree(crates, t)));
-        const features = new Map(targets.map((t, i) => [t, parseTreeFeatures(texts[i])]));
-        const { classes, differences } = compatibleTargetClasses(features);
-        for (const d of differences) partitionNotes.add(targetSplitNote({ sub, cwd, crates, ...d }));
-        const out = [];
-        for (const cls of classes) {
-          if (cls.length < 2) { out.push(cls); continue; }
-          const d = groupTargetDifference(parseTreeFeatures(await tree(crates, cls)), features, cls);
-          if (!d) { out.push(cls); continue; }
-          // Cargo resolves the call naming them all differently from one of them alone: none of this class shares a command.
-          for (const t of cls) out.push([t]);
-          for (let i = 0; i < cls.length; i += 1) for (let j = i + 1; j < cls.length; j += 1) partitionNotes.add(targetSplitNote({ sub, cwd, crates, a: cls[i], b: cls[j], package: d.package, aFeatures: d.aloneFeatures, bFeatures: d.groupFeatures ?? [] }));
-        }
-        // Every target in one class: that finding is stored like a crate partition's, so a member's kept result can show it later (a result
-        // of a command naming several targets is kept for a member only with this proof). The classes themselves are asked of cargo on every
-        // run that sends such a command: the run's own ledger then shows the question behind each note.
-        let proof = null;
-        if (out.length === 1 && cache) {
-          let toolVersion = null;
-          try { toolVersion = (await probe(tool, path.join(cargoLiveRoot ?? contentRoot, cwd)))?.version ?? null; } catch { toolVersion = null; }
-          const context = { kind: "targets", rest, crates, targets: [...targets].sort(), cwd, inputs: workspaceManifestDigest(path.join(contentRoot, cwd)), toolVersion };
-          const key = targetsProofKey(context);
-          cache.write(key, { id: "feature-partition-targets", status: "pass", crates, targets: context.targets });
-          const kept = cache.read(key);
-          if (kept?.key === key && kept.row?.id === "feature-partition-targets") proof = { key, context, rowDigest: cacheEntryIdentity(kept.row) };
-        }
-        return { classes: out, proof };
-      })());
-      return targetClassMemo.get(memoKey);
-    };
-    const partitionCrates = async ({ tool, prefix, rest, crates, targets, cwd, env, evidence }) => {
-      const dir = path.join(contentRoot, cwd);
-      const inputs = workspaceManifestDigest(dir);
-      const tree = treeOf({ tool, prefix, rest, cwd, env });
-      // The cargo that resolves is part of what it resolves (fresh review 2026-11-09, E6): its version joins the key, with the module's own code (partitionCacheKey).
-      let toolVersion = null;
-      try { toolVersion = (await probe(tool, path.join(cargoLiveRoot ?? contentRoot, cwd)))?.version ?? null; } catch { toolVersion = null; }
-      const one = async (target) => {
-        const context = { rest, crates, target, cwd, inputs, toolVersion };
-        const key = partitionCacheKey(context);
-        const stored = cache?.read(key);
-        if (stored && stored.key === key && Array.isArray(stored.row?.partition)) { evidence.push({ key, context, rowDigest: cacheEntryIdentity(stored.row) }); return stored.row.partition; }
-        if (!partitionMemo.has(key)) partitionMemo.set(key, partitionByFeatures({ crates, tree: (packages) => tree(packages, target) }).then((parts) => { cache?.write(key, { id: "feature-partition", status: "pass", crates: [...crates].sort(), target, partition: parts }); return parts; }));
-        const result = await partitionMemo.get(key);
-        const retained = cache?.read(key);
-        if (retained?.key === key && Array.isArray(retained.row?.partition)) evidence.push({ key, context, rowDigest: cacheEntryIdentity(retained.row) });
-        return result;
-      };
-      // Several targets (NN42): the common refinement of the per-target partitions, so no boundary any target drew is crossed (rightkit#1538, second review).
-      const result = meetPartitions(await Promise.all(targets.map(one)));
-      for (const p of result) if (p.split) partitionNotes.add(`class B batching: ${splitNote(p.split)}`);
-      return result;
+      await runGroupBody(idx, extraEnv, budget);
     };
     const runGroupBody = async (idx, extraEnv, budget = { remaining: Math.min(2 * idx.length - 1, 31) }) => {
       if (budget.remaining <= 0 || signal?.aborted) {
@@ -4016,7 +3864,6 @@ export async function runScans(plan, options = {}) {
         const prepared = scan.quiet === true ? { ...scan, timeoutMs: Math.min(scanTimeoutMs(scan, options), QUIET_SCAN_MAX_MS) } : scan;
         item.scan = scanRowIn(prepared, null, item.owned, item.timing, item);
         item.invocationScan = scan;
-        item.featureProof = featureProofOf.get(members.join(","));
         const first = await item.scan.next();
         item.fingerprint = first.done ? classAFingerprint(scan, null, null, null, first.value.detail ?? "row not available") : first.value;
         item.done = first.done;
@@ -4062,7 +3909,7 @@ export async function runScans(plan, options = {}) {
           const hits = group.members.filter((n) => predicted.get(bScans[n].id).expected === "hit");
           const missing = group.members.filter((n) => predicted.get(bScans[n].id).expected !== "hit");
           selected.push(...hits.map((n) => singles[n]));
-          const parts = missing.length > 1 ? await featurePartition(missing) : missing.length ? [missing] : [];
+          const parts = missing.length ? [missing] : [];
           for (const part of parts) {
             const item = part.length === 1 ? singles[part[0]] : await stage(batchScanOf(part), part);
             selected.push(item);
@@ -4200,7 +4047,7 @@ export async function runScans(plan, options = {}) {
       if (!featureContextInputs.has(cwd)) featureContextInputs.set(cwd, workspaceManifestDigest(path.join(contentRoot, cwd)));
       const prefix = s.args[0] === "cargo" ? 1 : 0;
       const { rest } = stripSelectors(s.args.slice(prefix));
-      featureContext = { cwd, inputs: featureContextInputs.get(cwd), toolVersion: toolVersions[s.tool] ?? null, selection: treeArgs({ rest, packages: [s.batchable.crate], target: s.batchable.target ?? null }) };
+      featureContext = { cwd, inputs: featureContextInputs.get(cwd), toolVersion: toolVersions[s.tool] ?? null, selection: { rest, crate: s.batchable.crate, target: s.batchable.target ?? null } };
     }
     return Object.freeze({ id: s.id, key, failureKey, inputs: keyParts?.raw.inputs ?? null, toolVersion: keyParts?.raw.toolVersion ?? null, environment: keyParts?.env ?? null, retainedSourceEligible, featureContext, ...(problem ? { problem } : {}), ...(uncacheableReason ? { uncacheableReason } : {}) });
   }
@@ -4213,22 +4060,6 @@ export async function runScans(plan, options = {}) {
       const receipt = JSON.parse(bytes.toString("utf8"));
       return receipt?.id === evidence.requestId && receipt.provenance?.payload?.jobId === evidence.requestId && Boolean(receipt.provenance.signature);
     } catch { return false; }
-  }
-  /** The key of a stored "these targets resolve alike for these crates" finding (targetClassesOf). */
-  function targetsProofKey(context) { return sha256(canonicalJson({ schema: "rightkit.feature-partition-targets/1", rest: context.rest, crates: context.crates, targets: context.targets, cwd: context.cwd, inputs: context.inputs, toolVersion: context.toolVersion })); }
-  /** Whether a targets proof is about this member: same workspace state and cargo, its crate, its own target, its own selection. */
-  function targetProofCovers(proof, context, crate) {
-    const c = proof?.context;
-    if (!context || c?.kind !== "targets" || c.cwd !== context.cwd || c.inputs !== context.inputs || c.toolVersion !== context.toolVersion || !c.crates?.includes(crate)) return false;
-    const at = Array.isArray(context.selection) ? context.selection.indexOf("--target") : -1;
-    const target = at >= 0 ? context.selection[at + 1] : null;
-    if (typeof target !== "string" || !c.targets?.includes(target)) return false;
-    try { return canonicalJson(treeArgs({ rest: c.rest, packages: [crate], target })) === canonicalJson(context.selection); } catch { return false; }
-  }
-  function featureProofCovers(proof, context, crate) {
-    if (proof?.context?.kind === "targets") return false; // judged by targetProofCovers
-    if (!context || !proof?.context || proof.context.cwd !== context.cwd || proof.context.inputs !== context.inputs || proof.context.toolVersion !== context.toolVersion || !proof.context.crates?.includes(crate)) return false;
-    try { return canonicalJson(treeArgs({ rest: proof.context.rest, packages: [crate], target: proof.context.target })) === canonicalJson(context.selection); } catch { return false; }
   }
   function cacheReadOutcome(key) { return cache.readOutcome?.(key) ?? { entry: cache.read(key), issue: null }; }
   function readRowCache(key, admission) {
@@ -4363,15 +4194,8 @@ export async function runScans(plan, options = {}) {
               const stored = cache.read(key);
               const member = decision.memberFingerprints.find((entry) => entry.id === id);
               const signed = row.seam !== true || retainedReceiptValid(stored?.row?.snapshotEvidence);
-              const equivalence = admitted.featureProof;
               const memberCrate = bScans.find((scan) => scan.id === id)?.batchable?.crate;
-              // NN42: of the group's proofs, the ones about this member: the crate partition of its own target, and (for a command that named
-              // several targets) the finding that those targets resolve alike. A group of several crates needs the first, of several targets the second.
-              const memberProofs = (equivalence ?? []).filter((proof) => (proof?.context?.kind === "targets" ? targetProofCovers(proof, member?.featureContext, memberCrate) : featureProofCovers(proof, member?.featureContext, memberCrate)));
-              const groupCrates = new Set(admitted.members.map((i) => bScans[i].batchable?.crate)).size;
-              const groupTargets = new Set(admitted.members.map((i) => bScans[i].batchable?.target ?? "")).size;
-              const proven = memberProofs.length > 0 && (groupCrates < 2 || memberProofs.some((proof) => proof.context.kind !== "targets")) && (groupTargets < 2 || memberProofs.some((proof) => proof.context.kind === "targets"));
-              if (!admitted.invocationScan.coverageKey && !admitted.invocationScan.provesPublisher && member?.retainedSourceEligible && member.featureContext && member.key && signed && proven && usableStoredPass(stored, admitted.invocationScan, { cacheKey: key, viaSeam: row.seam === true })) source = { schema: "rightkit.retained-invocation/1", key, rowDigest: cacheEntryIdentity(stored.row), memberKey: member.key, memberCrate, featureContext: member.featureContext, scan: admitted.invocationScan, equivalence: memberProofs };
+              if (!admitted.invocationScan.coverageKey && !admitted.invocationScan.provesPublisher && member?.retainedSourceEligible && member.featureContext && member.key && signed && usableStoredPass(stored, admitted.invocationScan, { cacheKey: key, viaSeam: row.seam === true })) source = { schema: "rightkit.retained-invocation/2", key, rowDigest: cacheEntryIdentity(stored.row), memberKey: member.key, memberCrate, featureContext: member.featureContext, scan: admitted.invocationScan };
             }
             const entry = { id, key: row.status === "fail" ? failureKey : key, status: row.status, ...(source ? { source } : {}) };
             decision.retained.push(entry);
@@ -4557,16 +4381,11 @@ export async function runScans(plan, options = {}) {
             // Missing/changed evidence is a refused expected hit, never work.
             const source = admission.source;
             const hit = readRowCache(source.key, admission);
-            const equivalent = Array.isArray(source.equivalence) && source.equivalence.length > 0 && source.equivalence.every((proof) => {
-              const entry = readRowCache(proof.key, admission);
-              if (proof?.context?.kind === "targets") return targetProofCovers(proof, source.featureContext, source.memberCrate) && targetsProofKey(proof.context) === proof.key && entry?.key === proof.key && entry.row?.id === "feature-partition-targets" && cacheEntryIdentity(entry.row) === proof.rowDigest;
-              return featureProofCovers(proof, source.featureContext, source.memberCrate) && partitionCacheKey(proof.context) === proof.key && entry?.key === proof.key && Array.isArray(entry.row?.partition) && cacheEntryIdentity(entry.row) === proof.rowDigest;
-            });
             const signed = !viaSeam || retainedReceiptValid(hit?.row?.snapshotEvidence);
             if (viaSeam && signed) admission.receiptProof = hit.row.snapshotEvidence;
             const current = admission.fingerprint.memberFingerprint;
             const compatible = current?.retainedSourceEligible && current.featureContext && s.batchable?.crate === source.memberCrate && canonicalJson(current.featureContext) === canonicalJson(source.featureContext) && !source.scan.coverageKey && !source.scan.provesPublisher;
-            const valid = source.schema === "rightkit.retained-invocation/1" && compatible && equivalent && signed && source.memberKey === cacheKey && cacheEntryIdentity(hit?.row) === source.rowDigest && usableStoredPass(hit, source.scan, { cacheKey: source.key, viaSeam });
+            const valid = source.schema === "rightkit.retained-invocation/2" && compatible && signed && source.memberKey === cacheKey && cacheEntryIdentity(hit?.row) === source.rowDigest && usableStoredPass(hit, source.scan, { cacheKey: source.key, viaSeam });
             const observation = valid ? { id: s.id, actual: "hit", status: "pass", key: source.key } : { id: s.id, actual: "run", key: source.key, reason: "retained invocation evidence absent or invalid; removal cause unknown" };
             yield observation;
             if (!valid) return { ...row, status: "not-run", code: "CLASS_B_CACHE_DISAGREEMENT", detail: observation.reason };
@@ -5106,7 +4925,7 @@ export async function runScans(plan, options = {}) {
     schema: SCAN_RESULT_SCHEMA, ok: allPassed, complete: allPassed, classes, checker, ...(cancelled ? { cancelled: true } : {}), ...(verdictFailure ? { verdictFailure } : {}),
     inputDigest: plan.inputDigest ?? null,
     deferred: results.filter((r) => r.status === "deferred").map((r) => r.id),
-    scans: results, toolVersions, toolIdentities, cacheHits: [...cacheHits].sort(), notes: [...(plan.notes ?? []), ...batchFailureNotes, ...partitionNotes, ...seamNotes, ...(cargoLedger ? [UNOBSERVED_NESTED_CARGO_NOTE] : [])],
+    scans: results, toolVersions, toolIdentities, cacheHits: [...cacheHits].sort(), notes: [...(plan.notes ?? []), ...batchFailureNotes, ...seamNotes, ...(cargoLedger ? [UNOBSERVED_NESTED_CARGO_NOTE] : [])],
     ...(classACacheDecision ? { classACacheDecision } : {}),
     ...(classALanes.length ? { classALanes } : {}),
     ...(classBCacheDecision ? { classBCacheDecision } : {}),

@@ -52,7 +52,7 @@ function good() {
     1: [fullRun()],
     2: [quiet()],
     4: [quiet({ exit: 1, log: "rightkit-gate: RK_CACHE_DIVERGENCE {\"id\":\"license\",\"expected\":\"hit\",\"actual\":\"run\",\"reason\":\"expected entry absent; removal cause unknown\"}\nrightkit-gate: BLOCKED: license was expected to be reused and its stored result is missing; nothing ran\n", decisions: [{ commit: COMMIT, forecast: [{ id: "license", expected: "hit" }, { id: "rustfmt:2021", expected: "hit" }] }] })],
-    3: [quiet({ jobs: leaf, starts: [prog("C:\\tools\\rustfmt.exe", ["--check", "--edition", "2021", "lib.rs"], T0 + 1000, T0 + 1500)], verdicts: { [VERDICT]: sub - 1000 }, cacheWritten: [...rows3.filter((id) => !id.startsWith("clippy:")).map((id, i) => ({ name: `r${i}.json`, row: id, crates: null })), { name: "b.json", row: "clippy:batch:d4d63083", crates: ["rk-leaf"] }, { name: "p.json", row: "feature-partition-targets", crates: ["rk-leaf"] }, { name: "rule-verdicts/abc.json", row: null, crates: null }, { name: indexName("secret-scan"), row: null, crates: null }] })],
+    3: [quiet({ jobs: leaf, starts: [prog("C:\\tools\\rustfmt.exe", ["--check", "--edition", "2021", "lib.rs"], T0 + 1000, T0 + 1500)], verdicts: { [VERDICT]: sub - 1000 }, cacheWritten: [...rows3.filter((id) => !id.startsWith("clippy:")).map((id, i) => ({ name: `r${i}.json`, row: id, crates: null })), { name: "b.json", row: "clippy:batch:d4d63083", crates: ["rk-leaf"] }, { name: "rule-verdicts/abc.json", row: null, crates: null }, { name: indexName("secret-scan"), row: null, crates: null }] })],
     5: [quiet({ exit: 1, log: "json-parse failed: ci/acceptance-broken.json\nrightkit-gate: verdict deterministic failed=json-parse env=e\n", cacheWritten: [{ name: "f.json", row: "json-parse" }] }), quiet({ exit: 1, log: "json-parse failed (stored)\nrightkit-gate: verdict deterministic failed=json-parse env=e\n" })],
     6: [quiet({ exit: 1, log: "test fails_on_purpose ... FAILED\n" })],
     7: [quiet({ exit: null, signal: "SIGKILL", killed: true, locksAfter: [`${SNAP}.lock`] }), quiet()],
@@ -157,12 +157,12 @@ test("NN08: a program started twice with the same arguments, a pinned repeat ove
   assert.equal(broken("NN08", 2, (r) => { const w = prog("C:\\Windows\\System32\\cmd.exe", ["/d", "/s", "/c", "pnpm --version"], T0 + 1, T0 + 9); r.starts.push(w, prog("C:\\n\\pnpm.exe", ["--version"], T0 + 2, T0 + 3, w.pid)); }).verdict, PASS);
 });
 test("NN09: a split, a missing or unlisted command, a command sent twice, or a command held until earlier jobs ended fails", () => {
-  // the rk workspace's clippy sent as one command per target instead of one naming all three: three unlisted commands and the listed one missing
-  failsFor("NN09", 1, (r) => { const i = r.jobs.findIndex((j) => j.sub === "clippy" && j.cwd.endsWith("rk") && !j.args.includes("--features")); const [one] = r.jobs.splice(i, 1); for (const t of bc.targets) r.jobs.push(job("rk", "clippy", t, "", one.submitted)); }, /no broker command for rk \| clippy \| default features \| .* \+ /);
+  // the rk workspace's lint also sent for the two other OS targets (the rule until 2026-11-29): two commands the cases file does not list
+  failsFor("NN09", 1, (r) => { const one = r.jobs.find((j) => j.sub === "clippy" && j.cwd.endsWith("rk") && !j.args.includes("--features")); for (const t of ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]) r.jobs.push(job("rk", "clippy", t, "", one.submitted)); }, /does not list/);
   // a crate split out of its workspace's command (rk-sidecar on 0.6.63): the same group sent twice
   failsFor("NN09", 1, (r) => { r.jobs.push(job("rk", "clippy", bc.targets, "", T0 + 10_100, { crates: ["rk-sidecar"] })); }, /2 broker commands for rk \| clippy/);
-  // the Tauri shell's three targets merged into one command, which the cases file lists apart
-  failsFor("NN09", 1, (r) => { r.jobs = r.jobs.filter((j) => !(j.sub === "clippy" && j.cwd.endsWith("src-tauri") && !j.args.includes("--all-features"))); r.jobs.push(job("app/src-tauri", "clippy", bc.targets, "", T0 + 10_100)); }, /which the cases file does not list/);
+  // the Tauri shell's lint naming a second target beside the host's: not the listed command, which is then missing
+  failsFor("NN09", 1, (r) => { r.jobs = r.jobs.filter((j) => !(j.sub === "clippy" && j.cwd.endsWith("src-tauri") && !j.args.includes("--all-features"))); r.jobs.push(job("app/src-tauri", "clippy", [bc.hostTarget, "x86_64-unknown-linux-gnu"], "", T0 + 10_100)); }, /which the cases file does not list|no broker command for app\/src-tauri \| clippy/);
   failsFor("NN09", 1, (r) => { r.jobs = r.jobs.filter((j) => !(j.sub === "doc" && j.cwd.endsWith("tools"))); }, /no broker command for tools \| doc/);
   failsFor("NN09", 1, (r) => { r.jobs = r.jobs.filter((j) => j.sub !== "build"); }, /no broker command for app\/engine \| build/);
   failsFor("NN09", 1, (r) => { r.jobs.push(job("rk", "clippy", bc.targets, "--features nonsense", T0 + 10_100)); }, /does not list/);

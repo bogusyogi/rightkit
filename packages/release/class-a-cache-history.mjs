@@ -134,7 +134,7 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
     for (const { id, key, status, source } of retained) {
       const row = current.get(id);
       if (!row || !["pass", "fail"].includes(status) || !digest.test(key) || key !== (status === "pass" ? row.key : row.failureKey)) throw new Error(id + ": stored evidence does not match frozen identity");
-      if (source && (stage !== "B" || status !== "pass" || source.schema !== "rightkit.retained-invocation/1" || source.key !== key || source.memberKey !== row.memberFingerprint?.key || !digest.test(source.rowDigest) || !Array.isArray(source.equivalence) || !source.equivalence.length || source.scan?.id !== row.invocationId || !source.scan?.batch?.members?.includes(id))) throw new Error(id + ": invocation source does not match frozen member identity");
+      if (source && (stage !== "B" || status !== "pass" || source.schema !== "rightkit.retained-invocation/2" || source.key !== key || source.memberKey !== row.memberFingerprint?.key || !digest.test(source.rowDigest) || source.scan?.id !== row.invocationId || !source.scan?.batch?.members?.includes(id))) throw new Error(id + ": invocation source does not match frozen member identity");
     }
     const changes = retained.filter(({ id, key, status, source }) => {
       const previous = baseline.get(id);

@@ -3,14 +3,11 @@
   "about": "The inputs of the twelve-line acceptance run (GATE-CONTRACT GC-A27; rightkit#1514; Adrian, 2026-11-24: 'adopt the 12-line evidence table and its 4 named limits ... and the 7 fixture cases + 1 real build as the acceptance run'). Written by hand from the witness fixture's layout and the contract's rules, fixed with its hash recorded before any run it judges, never regenerated from a run. The time limits are the one exception: each is the first clean measured time multiplied by 1.25 and is filled in once, with the measurement named.",
   "fixture": {
     "repository": "rk-witness-fixture",
-    "commit": "9da554ea136a70b7a82fb466ca7e00e0fd85ce37",
+    "commit": "80801a84fe08d67bdbeee8360ce5cfd8d2307519",
     "stage": "compile",
     "host": "win32",
     "hostTriple": "x86_64-pc-windows-msvc",
-    "otherTriples": [
-      "x86_64-unknown-linux-gnu",
-      "aarch64-apple-darwin"
-    ]
+    "otherTriples": []
   },
   "classA": {
     "source": "The 46 Class A rows of the fixture, from the 18 November inventory (5a, sha256 5463eb8e... as reviewed) which was read from the gate's stored keys and source and checked by a second model. Since that inventory's commit 34788a9 the fixture changed one file (rk/crates/rk-slow/build.rs), which adds and removes no row.",
@@ -86,12 +83,10 @@
     ]
   },
   "brokerCommands": {
-    "rule": "NN09: the broker commands of a full compile are exactly this list, each sent once: nothing missing, nothing extra, nothing sent twice. One command per workspace, stage and feature set. Clippy names all three targets in one command where the workspace's crates resolve alike for every target (they have no target-specific dependency), and is one command per target for the Tauri shell app/src-tauri, whose dependency graph differs by target (the split the contract approved on 2026-11-21). A feature set is its own command only where ci/gate.config.json declares it for a crate (rk-core: alpha,excl-a and beta,excl-b; rk-slow: slow), because --features names one crate's features. Docs are built for libraries, with each crate's first declared feature set (rk-core: alpha,excl-a). app/src-tauri declares a feature and no featureSets, so it gets one --all-features lint on the host. The sidecar the Tauri shell needs is one build in app/engine. rk-darwin is not built on this host.",
+    "rule": "NN09: the broker commands of a full compile are exactly this list, each sent once: nothing missing, nothing extra, nothing sent twice. One command per workspace, stage and feature set. Every command is for the host's own target (GC-A14 superseded 2026-11-29: a host compiles and lints its own target only); a command naming another target, or more than one, is an extra command and fails. A workspace's crates are one command per stage and feature set however Cargo resolves a shared package for one of them alone (GC-A18, 2026-11-29). A feature set is its own command only where ci/gate.config.json declares it for a crate (rk-core: alpha,excl-a and beta,excl-b; rk-slow: slow), because --features names one crate's features. Docs are built for libraries, with each crate's first declared feature set (rk-core: alpha,excl-a). app/src-tauri declares a feature and no featureSets, so it gets one --all-features lint on the host. The sidecar the Tauri shell needs is one build in app/engine. rk-darwin is not built on this host.",
     "hostTarget": "x86_64-pc-windows-msvc",
     "targets": [
-      "x86_64-pc-windows-msvc",
-      "x86_64-unknown-linux-gnu",
-      "aarch64-apple-darwin"
+      "x86_64-pc-windows-msvc"
     ],
     "commands": [
       {
@@ -105,7 +100,7 @@
         "workspace": "app/engine",
         "verb": "clippy",
         "features": "",
-        "targets": "each target"
+        "targets": "host"
       },
       {
         "workspace": "app/engine",
@@ -128,18 +123,6 @@
       {
         "workspace": "app/src-tauri",
         "verb": "clippy",
-        "features": "",
-        "targets": "x86_64-unknown-linux-gnu"
-      },
-      {
-        "workspace": "app/src-tauri",
-        "verb": "clippy",
-        "features": "",
-        "targets": "aarch64-apple-darwin"
-      },
-      {
-        "workspace": "app/src-tauri",
-        "verb": "clippy",
         "features": "--all-features",
         "targets": "host"
       },
@@ -153,7 +136,7 @@
         "workspace": "tools",
         "verb": "clippy",
         "features": "",
-        "targets": "each target"
+        "targets": "host"
       },
       {
         "workspace": "tools",
@@ -171,25 +154,25 @@
         "workspace": "rk",
         "verb": "clippy",
         "features": "",
-        "targets": "each target"
+        "targets": "host"
       },
       {
         "workspace": "rk",
         "verb": "clippy",
         "features": "--features alpha,excl-a",
-        "targets": "each target"
+        "targets": "host"
       },
       {
         "workspace": "rk",
         "verb": "clippy",
         "features": "--features beta,excl-b",
-        "targets": "each target"
+        "targets": "host"
       },
       {
         "workspace": "rk",
         "verb": "clippy",
         "features": "--features slow",
-        "targets": "each target"
+        "targets": "host"
       },
       {
         "workspace": "rk",
@@ -231,7 +214,7 @@
         "workspace": "crates/rightkit-a",
         "verb": "clippy",
         "features": "",
-        "targets": "each target"
+        "targets": "host"
       },
       {
         "workspace": "crates/rightkit-a",
@@ -249,7 +232,7 @@
         "workspace": "crates/rightkit-b",
         "verb": "clippy",
         "features": "",
-        "targets": "each target"
+        "targets": "host"
       },
       {
         "workspace": "crates/rightkit-b",
@@ -426,13 +409,11 @@
         },
         "compileRows": [
           "clippy:rk:rk-leaf",
-          "clippy:rk:rk-leaf@x86_64-unknown-linux-gnu",
-          "clippy:rk:rk-leaf@aarch64-apple-darwin",
           "doc:rk:rk-leaf",
           "test:rust:rk:rk-leaf"
         ],
-        "source": "the frozen prediction of 18 November for a one-file edit to rk-leaf: five of 77 compile rows, and the two Class A rows whose read-set holds the file",
-        "brokerCommandsWhy": "one clippy naming all three targets, one test build, one doc, each naming only rk-leaf"
+        "source": "the frozen prediction of 18 November for a one-file edit to rk-leaf, less its two foreign-target lint rows (a host plans its own target only since 2026-11-29): three compile rows, and the two Class A rows whose read-set holds the file",
+        "brokerCommandsWhy": "one clippy for the host target, one test build, one doc, each naming only rk-leaf"
       }
     },
     {
@@ -559,7 +540,7 @@
     "list": [
       "C1: per-workspace and per-package commands that look alike in a process record with no folder are pinned with their exact counts (six Cargo workspaces, two npm packages).",
       "C2: the sidecar build in app/engine is an expected broker command. rk-sidecar gets no command of its own: that split was a gate fault (ci/shards.json solo) and is fixed in the gate.",
-      "C3: the broker commands are an exact list. A workspace whose crates resolve alike for every target is one clippy command naming all three targets; the Tauri shell, whose dependency graph differs by target, is one command per target.",
+      "C3: the broker commands are an exact list. Every command is for the host target only (2026-11-29); a workspace is one command per stage and feature set.",
       "C4: case 3's edit puts the new function above the test module (clippy rejects an item after a test module)."
     ]
   },

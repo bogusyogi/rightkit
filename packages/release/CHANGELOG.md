@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.95
+
+- The crates of one Cargo workspace compile together again. A run now sends the broker one request per Cargo workspace, stage (lint, docs, test build) and feature set, naming every crate of that workspace that has no stored pass. Before, the gate asked Cargo how each crate's shared dependencies resolve alone and in the group (`cargo tree`), and sent every crate that differed to the broker by itself; the broker runs one cargo call of an app at a time, so those ran one after another and rebuilt the same dependencies. Measured on the Dell on 29 Nov: CodeRight, 61 requests, 32 of them run one after another in 7,464 s and 29 cut at the two-hour queue deadline; Legion, 81 requests, 13 cut. Planned on the same commits with this release: Legion 3 requests, CodeRight 12, HeardRight 7, Pulse 31 (Pulse is seven separate Cargo workspaces). `feature-partition.mjs` and its tests are removed (GATE-CONTRACT GC-A18; bogusyogi/rightkit#1754).
+
+- A host compiles and lints its own target only. The Mac no longer lints for Windows and Linux, the Dell no longer for the Mac and Linux, and no gate run needs the zig cross toolchain. Code for another OS is judged on a host of that OS, Linux-only code in CI. The two foreign targets were 1,301 s of CodeRight's 7,464 s Dell compile (GATE-CONTRACT GC-A14, superseded 2026-11-29).
+
+- After one crate's sources change, only that crate is sent to the broker; the other crates of its workspace keep the pass of the request they were compiled in. A change to any `Cargo.toml`, the `Cargo.lock`, the toolchain file or the Cargo configuration of the workspace reruns the whole group. The stored proof that a crate resolves the same alone and in its group is no longer needed or written.
+
+- The acceptance fixture's expected broker commands are 26 (were 28): the two lints of the Tauri shell for the other OS targets are gone, and every command is for the host target. The fixture gains a crate that makes its `rk` workspace's default command unify a feature, so the acceptance run fails if a workspace's command is ever split by feature resolution again.
+
 ## 0.6.94
 
 - The acceptance judge measures NN03's gaps between the starts of Class A rows, not between every program. A cargo-deny row runs `cargo fetch --locked`, then `cargo metadata`, then `cargo deny`; the last two are the row going on. On 29 Nov one row's fetch took 4.5 s, its `cargo deny` started 2225 ms after the last program of the five deny rows beside it, and NN03 failed a run in which no row had waited. Those later programs still count as running, so a lane they hold is not read as free; a deny row whose fetch starts late beside a free lane still fails, and every other tool is judged as before.

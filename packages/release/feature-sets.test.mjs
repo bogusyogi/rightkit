@@ -107,7 +107,7 @@ const featuresOfRow = (result, id) => {
   return at < 0 ? "default" : args[at + 1];
 };
 
-test("planning: a host plans only the sets that name it, and a host-scoped set has no cross-target row", (t) => {
+test("planning: a host plans only the sets that name it, and no row names a foreign target", (t) => {
   const root = fixture();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const darwin = plan(root, "darwin", { fx: SCOPED });
@@ -119,9 +119,9 @@ test("planning: a host plans only the sets that name it, and a host-scoped set h
   assert.deepEqual(rowIds(win).filter((id) => !id.includes("@")), ["clippy:fx:0", "clippy:fx:1", "doc:fx", "test:rust:fx:0", "test:rust:fx:1"]);
   assert.equal(featuresOfRow(win, "clippy:fx:1"), "vulkan");
   assert.deepEqual(rowIds(linux), [], "the crate is scoped to darwin and win32 by platforms: no row on linux");
-  // The default set is unscoped: it keeps its cross rows (the one foreign OS its platforms scope names); the scoped sets plan none, so no row names metal or vulkan for a foreign target.
-  assert.deepEqual(rowIds(darwin).filter((id) => id.includes("@")), ["clippy:fx:0@x86_64-pc-windows-gnu"]);
-  assert.deepEqual(rowIds(win).filter((id) => id.includes("@")), ["clippy:fx:0@aarch64-apple-darwin"]);
+  // 0.6.95: a host plans rows for its own target only (crossTargetsFor returns none), for an unscoped set as for a scoped one.
+  assert.deepEqual(rowIds(darwin).filter((id) => id.includes("@")), []);
+  assert.deepEqual(rowIds(win).filter((id) => id.includes("@")), []);
   assert.ok(!rowIds(darwin).some((id) => /^clippy:fx:[12]@/.test(id)));
   // No default `--all-features` check row and no `regen` feature on any row: it is unlinted.
   for (const result of [darwin, win]) {
@@ -142,14 +142,13 @@ test("planning: every set scoped to other hosts means no compile row and a note"
   assert.ok(win.notes.some((n) => /fx: every declared feature set is scoped to other hosts/.test(n)));
 });
 
-test("planning: a crate with only array sets plans the same rows on every host as before (cross rows included)", (t) => {
+test("planning: a crate with only array sets plans its native rows as before and no foreign-target row", (t) => {
   const root = fixture();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const plain = { featureSets: [[], ["--features", "metal"]], checkFeatureSets: [["--features", "vulkan"]] };
   const darwin = plan(root, "darwin", { fx: plain });
   assert.deepEqual(rowIds(darwin), [
-    "check-features:fx:0", "clippy:fx:0", "clippy:fx:1", "clippy:fx:0@x86_64-unknown-linux-gnu", "clippy:fx:1@x86_64-unknown-linux-gnu",
-    "clippy:fx:0@x86_64-pc-windows-gnu", "clippy:fx:1@x86_64-pc-windows-gnu", "doc:fx", "test:rust:fx:0", "test:rust:fx:1",
+    "check-features:fx:0", "clippy:fx:0", "clippy:fx:1", "doc:fx", "test:rust:fx:0", "test:rust:fx:1",
   ].sort((a, b) => rowIds(darwin).indexOf(a) - rowIds(darwin).indexOf(b)));
 });
 
@@ -190,9 +189,9 @@ test("no-change proof: planScans rows of existing crates come from the configure
       const sets = Array.isArray(config[name].featureSets) && config[name].featureSets.length ? config[name].featureSets : [[]];
       const ids = new Set(result.scans.map((s) => s.id));
       sets.forEach((_set, i) => assert.ok(ids.has(sets.length === 1 ? `test:rust:${name}` : `test:rust:${name}:${i}`), `${name} ${platform} test ${i}`));
-      for (const target of Object.values(CROSS_TARGETS).filter((t) => t !== CROSS_TARGETS[platform])) {
-        sets.forEach((_set, i) => assert.ok(ids.has(`${sets.length === 1 ? `clippy:${name}` : `clippy:${name}:${i}`}@${target}`), `${name} ${platform} cross ${target} ${i}`));
-      }
+      // 0.6.95: a lint row for the host target, and no row for a foreign target.
+      assert.ok([...ids].some((id) => id.startsWith("clippy:") && id.includes(name) && !id.includes("@")), `${name} ${platform}: a lint row for its own target`);
+      for (const target of Object.values(CROSS_TARGETS)) assert.ok(![...ids].some((id) => id.startsWith(`clippy:${name}`) && id.endsWith(`@${target}`)), `${name} ${platform}: no row for ${target}`);
     }
   }
 });
@@ -283,7 +282,7 @@ test("ci/gate.config.json: the four host-scoped crates are linted on the host th
 
 // ---- local publication and the evidence it must show --------------------------------------------------------------------------------
 
-test("localTestPlan: a host plans its own sets; a host-scoped set has no cross-target step and no refusal for an unprovisioned zig", () => {
+test("localTestPlan: a host plans its own sets; no step names a foreign target and an unprovisioned zig refuses nothing", () => {
   const scopedOnly = { rust: { fx: { platforms: ["darwin", "win32"], platformsReason: "fixture", featureSets: [{ features: [], hosts: ["darwin", "win32"], hostsReason: "x" }, { features: ["--features", "metal"], hosts: ["darwin"], hostsReason: "x" }], checkFeatureSets: [[]] } } };
   const stepsOf = (config, platform) => localTestPlan({ kind: "cargo", unit: "fx", dir: "crates/fx", config, batch: false, platform }).steps.map((step) => step.args.join(" "));
   const saved = process.env.RIGHTKIT_CROSS_CC_DIR;
@@ -295,12 +294,11 @@ test("localTestPlan: a host plans its own sets; a host-scoped set has no cross-t
     assert.ok(!stepsOf(scopedOnly, "win32").some((s) => s.includes("metal")));
     assert.equal(localTestPlan({ kind: "cargo", unit: "fx", dir: "crates/fx", config: scopedOnly, platform: "win32" }).featureLabels.join("|"), "default");
     assert.deepEqual(localTestPlan({ kind: "cargo", unit: "fx", dir: "crates/fx", config: scopedOnly, platform: "linux" }).featureLabels, ["not built on linux (ci/gate.config.json platforms)"]);
-    // an unscoped set keeps its cross steps
+    // 0.6.95: an unscoped set has no cross step either
     const mixed = { rust: { fx: { platforms: ["darwin", "win32"], platformsReason: "fixture", featureSets: [[], { features: ["--features", "metal"], hosts: ["darwin"], hostsReason: "x" }] } } };
     process.env.RIGHTKIT_CROSS_CC_DIR = path.join(scratch, "zig-fixture");
     const cross = stepsOf(mixed, "darwin").filter((s) => s.includes("--target"));
-    assert.equal(cross.length, 1);
-    assert.ok(!cross[0].includes("metal"));
+    assert.equal(cross.length, 0);
   } finally { if (saved === undefined) delete process.env.RIGHTKIT_CROSS_CC_DIR; else process.env.RIGHTKIT_CROSS_CC_DIR = saved; }
 });
 
@@ -318,7 +316,7 @@ test("batchClippyInvocations: only the sets crossSetsOf names are linted for for
   } finally { if (saved === undefined) delete process.env.RIGHTKIT_CROSS_CC_DIR; else process.env.RIGHTKIT_CROSS_CC_DIR = saved; }
 });
 
-test("publication evidence: the batch must show the sets of the host that produced it, and no cross row for a host-scoped set", () => {
+test("publication evidence: the batch must show the sets of the host that produced it, and no foreign-target row is required", () => {
   const commit = "a".repeat(40); const tree = "b".repeat(40); const workspace = "crates/fx";
   const evidence = { name: "fx", commit };
   const row = (features, target) => ({
@@ -327,17 +325,17 @@ test("publication evidence: the batch must show the sets of the host that produc
   });
   const batchOf = (...rows) => ({ tree, workspaces: { fx: workspace }, checks: rows });
   const missing = (batch, platform) => batchClippyMissingForHost(batch, evidence, SCOPED, platform, workspace).map(({ features, target }) => `${features.join(" ") || "default"} @ ${target ?? "native"}`);
-  // darwin produced: default (native + the one foreign OS its platforms scope names, windows) and metal (native only)
-  const darwinBatch = batchOf(row([]), row([], CROSS_TARGETS.win32), row(["--features", "metal"]));
+  // darwin produced: default and metal, native only (0.6.95: no foreign-target row is planned or required)
+  const darwinBatch = batchOf(row([]), row(["--features", "metal"]));
   assert.deepEqual(missing(darwinBatch, "darwin"), []);
-  assert.deepEqual(missing(batchOf(row([]), row(["--features", "metal"])), "darwin"), [`default @ ${CROSS_TARGETS.win32}`]);
+  assert.deepEqual(missing(batchOf(row([])), "darwin"), ["--features metal @ native"]);
   // the same batch from win32 is not evidence of win32's sets: vulkan is missing
-  assert.deepEqual(missing(darwinBatch, "win32").sort(), [`default @ ${CROSS_TARGETS.darwin}`, "--features vulkan @ native"].sort());
+  assert.deepEqual(missing(darwinBatch, "win32").sort(), ["--features vulkan @ native"]);
   // a metal row for a foreign target is never required
   assert.ok(!missing(batchOf(row([])), "darwin").some((m) => m.startsWith("metal") && !m.endsWith("@ native")));
   // every declared set scoped to other hosts: nothing this host's batch could prove
   const other = { featureSets: [{ features: [], hosts: ["win32"], hostsReason: "x" }] };
   assert.equal(batchClippyMissingForHost(darwinBatch, evidence, other, "darwin", workspace).length, 1);
-  // an entry with no object keeps today's requirement: every set, native and every foreign target of its scope
-  assert.deepEqual(batchClippyMissingForHost(batchOf(row([])), evidence, { featureSets: [[]] }, "darwin", workspace).map((m) => m.target), [CROSS_TARGETS.linux, CROSS_TARGETS.win32]);
+  // an entry with no object: every set, native only
+  assert.deepEqual(batchClippyMissingForHost(batchOf(row([])), evidence, { featureSets: [[]] }, "darwin", workspace).map((m) => m.target), []);
 });

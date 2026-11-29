@@ -372,19 +372,18 @@ function workMatches(c, cases) {
     const expected = new Set([...(e.classARows ?? []), ...(e.compileRows ?? [])]);
     const index = new Map([...expected].map((id) => [crypto.createHash("sha256").update(`rk-row-index/1\0${id}`).digest("hex"), id]));
     const written = new Set();
-    // A combined command stores one result under its own id (clippy:batch:<hash>) and the planner stores which targets it combined (feature-partition-targets);
-    // each names its crates, and stands for the expected rows of that verb and those crates. A rule verdict of the new commit names no row and is expected.
+    // A combined command stores one result under its own id (clippy:batch:<hash>); it names its crates, and stands for the expected rows of that verb and those crates. A rule verdict of the new commit names no row and is expected.
     const verbOf = (id) => (/^test:rust/.test(id) ? "test" : String(id).split(":")[0]); const crateOf = (id) => String(id).split(":").pop().split("@")[0];
     for (const f of run.cacheWritten) {
       const id = f.row ?? index.get(path.basename(f.name, ".json")) ?? null;
       if (/^rule-verdicts\//.test(String(f.name).replaceAll("\\", "/"))) continue;
       if (id === null) { fails.push(`the scan store file ${f.name} was written and names no row`); continue; }
-      const combined = /^([a-z]+):batch:/.exec(id)?.[1] ?? (/^feature-partition/.test(id) ? "plan" : null);
+      const combined = /^([a-z]+):batch:/.exec(id)?.[1] ?? null;
       if (combined) {
         const extra = (f.crates ?? []).filter((x) => !wantCrates.has(x));
         if (!Array.isArray(f.crates) || !f.crates.length) fails.push(`the combined result ${id} was written and the launcher could not read which crates it names`);
         else if (extra.length) fails.push(`the combined result ${id} names ${extra.join(", ")}, which the edit does not touch`);
-        else if (combined !== "plan") for (const e of expected) if (verbOf(e) === combined && f.crates.includes(crateOf(e))) written.add(e);
+        else for (const e of expected) if (verbOf(e) === combined && f.crates.includes(crateOf(e))) written.add(e);
         continue;
       }
       if (!expected.has(id)) fails.push(`a result for ${id} was written, a row the edit does not touch`); else written.add(id);

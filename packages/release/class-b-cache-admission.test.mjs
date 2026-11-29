@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { defaultSpawnAsync, fileScanCache, runScans } from "./deterministic-scans.mjs";
 import { openClassBHistory } from "./class-a-cache-history.mjs";
-import { workspaceManifestDigest } from "./feature-partition.mjs";
+import { workspaceManifestDigest } from "./cargo-selection.mjs";
 
 const cold = (rows) => rows.map(({ id }) => ({ id, expected: "run" }));
 const warm = (decision, rows = decision.fingerprints) => rows.map(({ id, key, failureKey }) => {
@@ -164,7 +164,7 @@ test("editing one grouped member reuses original invocation evidence without dis
   const first = await f.run();
   assert.equal(first.ok, true, JSON.stringify(first));
   assert.deepEqual(f.argv(), [["-p", "core", "-p", "edited", "--message-format=short"]]);
-  assert.equal(f.resolutions.length, 3, "Cargo resolves group & both distinct members");
+  assert.equal(f.resolutions.length, 0, "Cargo is asked to resolve nothing: a group is never split by feature resolution (GC-A18, 2026-11-29)");
   const original = first.classBCacheDecision.fingerprints.find(({ id }) => id === "check:core");
   assert.match(original.invocationId, /^check:batch:/);
   assert.equal(original.coveredBy, original.invocationId);
@@ -231,7 +231,7 @@ test("publisher consumer transition discards ordinary group source & admits inde
   });
 });
 
-test("changed Cargo feature inputs replace old group eligibility; same-context missing proof refuses", async (t) => {
+test("changed Cargo feature inputs replace old group eligibility; a missing stored group refuses", async (t) => {
   const f = await independentGroupFixture(t);
   const first = await f.run();
   assert.equal(first.ok, true, JSON.stringify(first));
@@ -244,7 +244,7 @@ test("changed Cargo feature inputs replace old group eligibility; same-context m
   assert.equal(fs.readFileSync(path.join(f.root, "core/src/lib.rs"), "utf8"), unchanged);
   assert.deepEqual(result.classBCacheDecision.dispatchedRows, ["check:core", "check:edited"]);
   assert.deepEqual(f.argv()[1], ["-p", "core", "-p", "edited", "--message-format=short"]);
-  assert.equal(f.resolutions.length, 6, "changed manifests require new real feature partition");
+  assert.equal(f.resolutions.length, 0, "a changed manifest reruns the whole group and still asks Cargo to resolve nothing (GC-A18, 2026-11-29)");
   assert.equal(result.classBCacheDecision.memberForecast.every(({ source, expected }) => source === undefined && expected === "run"), true);
   const replacement = result.classBCacheDecision.fingerprints.find(({ id }) => id === "check:core");
   assert.notEqual(replacement.key, original.key);

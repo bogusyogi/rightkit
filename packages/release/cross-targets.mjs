@@ -1,8 +1,6 @@
-// The three OS targets every crate is checked for on every host (Adrian, 2026-11-02: "anything run through the Mac or the Windows or
-// Linux must all check for all 3"). The host builds and tests its own OS; the other two are `cargo clippy --target` checks, so code under
-// cfg(target_os = "macos") or cfg(windows) fails at the gate instead of at publish.yml native verify (five crates did on 2026-11-02:
-// system-monitor, local-gen, app-manager, dictation-models, credentials). Windows is checked as the GNU target: zig supplies its C
-// toolchain from any host (scripts/ci/provision-zig.mjs), and cfg(windows) code is the same for both Windows ABIs.
+// The OS targets by host. Until 2026-11-29 every crate was also checked for the other two on every host (`cargo clippy --target`, zig
+// supplying the C toolchain); Adrian withdrew that on 2026-11-29 (crossTargetsFor below): a host builds, lints and tests its own OS only.
+// The table and the zig helpers stay: a named `--target` still resolves its C compiler here (stage-sidecar's universal Mac build).
 // Shared by local-publish.mjs (unit plans and batch clippy), deterministic-scans.mjs (the gate's class B scans), stage-sidecar.mjs and
 // scripts/ci/gate.mjs. Imports only node:fs and node:path.
 import fs from "node:fs";
@@ -23,15 +21,16 @@ export function hostTarget(platform = process.platform, arch = process.arch) {
 }
 
 /**
- * The foreign targets every crate is checked for on `platform`: the other two of CROSS_TARGETS, always. There is no opt-out (Adrian,
- * 2026-11-03): a crate that cannot be type-checked for an OS has a bug to fix (cfg-gate its OS code, or make its build script return early
- * for a foreign CARGO_CFG_TARGET_OS). A `crossTargets` key in ci/gate.config.json is refused.
+ * The foreign targets a crate is checked for on `platform`: none. A host compiles and lints its own target only (Adrian, 2026-11-29:
+ * "Remove cross machine compilation so windows goes back to windows only and mac to mac only. Immediately."). This reverses the rule of
+ * 2026-11-02/03 (every crate checked for all three OS targets on every host): code under cfg(windows) or cfg(target_os = "macos") is now
+ * judged only where that OS's host builds it, and Linux-only code only in CI. Measured on CodeRight's Dell run of 29 Nov: the two foreign
+ * targets were 1,301 s of 7,464 s of compile. A `crossTargets` key in ci/gate.config.json is still refused: there is nothing to configure.
  */
 export function crossTargetsFor(entry = {}, platform = "darwin") {
-  if (entry?.crossTargets !== undefined || entry?.crossTargetsSkip !== undefined) throw new Error("ci/gate.config.json crossTargets/crossTargetsSkip is not allowed: every crate is checked for all three OS targets");
-  const native = CROSS_TARGETS[platform];
-  if (!native) throw new Error(`no native target for ${platform}`);
-  return Object.values(CROSS_TARGETS).filter((target) => target !== native);
+  if (entry?.crossTargets !== undefined || entry?.crossTargetsSkip !== undefined) throw new Error("ci/gate.config.json crossTargets/crossTargetsSkip is not allowed: a host checks its own target only");
+  if (!CROSS_TARGETS[platform]) throw new Error(`no native target for ${platform}`);
+  return [];
 }
 
 /**
