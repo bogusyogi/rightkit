@@ -1,0 +1,48 @@
+{
+  "name": "@rightkit/lint",
+  "version": "0.1.0",
+  "description": "The RightKit lint rule set and the check every app runs against it.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "main": "lib/rust.mjs",
+  "exports": {
+    ".": "./lib/rust.mjs",
+    "./waivers": "./lib/waivers.mjs",
+    "./rules/rust.toml": "./rules/rust.toml"
+  },
+  "bin": {
+    "rightkit-lint": "./bin/rightkit-lint.mjs"
+  },
+  "rightkit": {
+    "publishCheck": {
+      "binSmoke": {
+        "rightkit-lint": {
+          "args": [],
+          "exitCode": 64,
+          "output": "usage: rightkit-lint"
+        }
+      }
+    }
+  },
+  "files": [
+    "bin",
+    "lib",
+    "rules",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "dependencies": {
+    "smol-toml": "1.9.1"
+  },
+  "sideEffects": false,
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bogusyogi/rightkit.git",
+    "directory": "packages/lint"
+  },
+  "packageManager": "pnpm@12.16.1"
+}
