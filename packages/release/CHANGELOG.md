@@ -2,6 +2,8 @@
 
 ## 0.6.94
 
+- The acceptance judge measures NN03's gaps between the starts of Class A rows, not between every program. A cargo-deny row runs `cargo fetch --locked`, then `cargo metadata`, then `cargo deny`; the last two are the row going on. On 29 Nov one row's fetch took 4.5 s, its `cargo deny` started 2225 ms after the last program of the five deny rows beside it, and NN03 failed a run in which no row had waited. Those later programs still count as running, so a lane they hold is not read as free; a deny row whose fetch starts late beside a free lane still fails, and every other tool is judged as before.
+
 - On a broker host the gate now keeps at most four class B requests at the broker at once and files the next one when one ends. Before, it filed every row at the start. The broker runs one build of a repository at a time and ends a request that is still queued after two hours (`limits.queueDeadlineMs`), so a cold run whose rows took longer than two hours in total lost every row still waiting: CodeRight 44af35273 on the Dell, 29 Nov, lost 61 of 87 rows and then 29 with "reason queue-deadline". Rows are filed in the same order with the same commands and the same cache keys; a later member of a batch joins its batch's request and takes no place. No caller sets the number.
 
 - A scoped check now proves every other pnpm root of the commit against the offline store before it installs or compiles anything, with the proof a content check already runs (`pnpm fetch --offline`, nothing installed). The compile stage installs every root, so a root outside the check's scope that the store could not serve was refused only there: CodeRight 44af35273 on the Dell, 29 Nov, `apps/coderight-web`, 79 minutes into the run.

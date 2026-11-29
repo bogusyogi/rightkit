@@ -54,6 +54,19 @@ export function isDenyPreparation(start) {
 }
 /** NN03's view of Class A work: a row's own program, or the deny row's preparation, which starts the row on time though cargo deny starts after it. */
 const isClassAWork = (start) => isClassAProgram(start) || isDenyPreparation(start);
+/**
+ * A deny row's later programs: its `cargo metadata`, the `cargo deny` it then starts and the cargo-deny executable that one starts. The row itself began at its
+ * `cargo fetch --locked` (deterministic-scans.mjs, the deny row: fetch, then metadata, then deny, always in that order), so these are the row going on, not a
+ * row starting. 0.6.94 acceptance, 29 Nov: one row's fetch took 4.5 s; its `cargo deny` started 2225 ms after the last program of the five rows beside it and
+ * NN03 read the last row of the run as waiting beside a free lane.
+ */
+export function isDenyContinuation(start) {
+  const name = programName(start.program);
+  if (name === "cargo-deny") return true;
+  if (name !== "cargo") return false;
+  const args = (start.args ?? []).map(String).filter((a, i) => !(i === 0 && a.startsWith("+")));
+  return cargoVerb(args) === "deny" || (args[0] === "metadata" && isDenyPreparation(start));
+}
 /** The workspace, verb, feature flags and targets of a broker job: what NN09 holds against the cases file's exact list. A command that names no --target builds for the host. */
 export function groupOf(job, hostTarget) {
   const args = job.args ?? []; const snap = plain(job.gate?.snapshot); const cwd = plain(job.cwd);
@@ -239,10 +252,13 @@ const LINES = {
     const need = Math.min(lanes, progs.length);
     // A later program is a row that was still waiting at the earlier start. If a lane was free after that earlier start and the waiting row started more than
     // `slackMs` later, a row waited beside an idle lane.
+    // The gap is measured between ROW starts: a deny row's later programs (isDenyContinuation) are that row going on. They still count as running (runningAt),
+    // so a lane they hold is not read as free.
     const slackMs = cases.nn03SlackMs ?? 2000; let idle = 0; let worst = null;
-    for (let i = 1; i < progs.length; i += 1) {
-      const gap = progs[i].at - progs[i - 1].at; const free = runningAt(progs[i - 1].at) < lanes;
-      if (free && gap > slackMs) { idle += 1; if (!worst || gap > worst.gap) worst = { gap, name: programName(progs[i].program) }; }
+    const rowStarts = progs.filter((p) => !isDenyContinuation(p));
+    for (let i = 1; i < rowStarts.length; i += 1) {
+      const gap = rowStarts[i].at - rowStarts[i - 1].at; const free = runningAt(rowStarts[i - 1].at) < lanes;
+      if (free && gap > slackMs) { idle += 1; if (!worst || gap > worst.gap) worst = { gap, name: programName(rowStarts[i].program) }; }
     }
     if (idle) fails.push(`${idle} Class A program(s) started more than ${slackMs} ms after the one before while a lane was free (longest: ${programName(worst.name)} after ${worst.gap} ms)`);
     if (peak < Math.min(need, 2)) fails.push(`at most ${peak} Class A program(s) ran at a time on ${lanes} lanes`);
