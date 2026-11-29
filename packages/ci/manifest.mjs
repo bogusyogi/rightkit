@@ -2202,7 +2202,8 @@ const CLASS_A_TOOL_STEPS = Object.freeze([
   "          esac",
   "          archive=\"$RUNNER_TEMP/actionlint-$asset\"",
   "          curl --fail --silent --show-error --location --output \"$archive\" \"https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/actionlint_\"\"$ACTIONLINT_VERSION\"\"_$asset\"",
-  "          actual=\"$( (sha256sum \"$archive\" 2>/dev/null || shasum -a 256 \"$archive\") | cut -d' ' -f1)\"",
+  // Hash from stdin: GNU sha256sum escapes a path with backslashes (every Windows $RUNNER_TEMP) and prefixes the line with "\".
+  "          actual=\"$( (sha256sum < \"$archive\" 2>/dev/null || shasum -a 256 < \"$archive\") | cut -d' ' -f1)\"",
   "          [ \"$actual\" = \"$sum\" ] || { echo \"::error::actionlint archive checksum mismatch\"; exit 1; }",
   "          mkdir -p \"$RUNNER_TEMP/actionlint-bin\"",
   "          case \"$asset\" in *.zip) unzip -o -q \"$archive\" actionlint.exe -d \"$RUNNER_TEMP/actionlint-bin\" ;; *) tar -xzf \"$archive\" -C \"$RUNNER_TEMP/actionlint-bin\" actionlint ;; esac",
@@ -2213,6 +2214,8 @@ const CLASS_A_TOOL_STEPS = Object.freeze([
   "        shell: bash",
   "        run: |",
   "          set -euo pipefail",
+  // The gate's Mac default root is on /Volumes/D, which a hosted runner has not got: this run's gate steps keep their state in the runner's temp.
+  "          if [ \"$RUNNER_OS\" = macOS ]; then export RIGHTKIT_DATA_ROOT=\"$RUNNER_TEMP/rightkit-data\"; echo \"RIGHTKIT_DATA_ROOT=$RIGHTKIT_DATA_ROOT\" >> \"$GITHUB_ENV\"; fi",
   "          rk=node_modules/@rightkit/release",
   "          [ -f \"$rk/scan-tool-enrolment.mjs\" ] || exit 0",
   "          root=\"$(node --input-type=module -e \"import { resolveManagedRoots } from './$rk/managed-roots.mjs'; console.log(resolveManagedRoots().gateRoot)\")\"",
@@ -2220,7 +2223,7 @@ const CLASS_A_TOOL_STEPS = Object.freeze([
   "            tool=\"${spec%@*}\"; bin=\"$(command -v \"$tool\")\"",
   // Git Bash on Windows names the file without .exe and as /c/...: the gate spawns the Windows path of the real file.
   "            if command -v cygpath >/dev/null; then [ -f \"$bin.exe\" ] && bin=\"$bin.exe\"; bin=\"$(cygpath -w \"$bin\")\"; fi",
-  "            sum=\"$( (sha256sum \"$bin\" 2>/dev/null || shasum -a 256 \"$bin\") | cut -d' ' -f1)\"",
+  "            sum=\"$( (sha256sum < \"$bin\" 2>/dev/null || shasum -a 256 < \"$bin\") | cut -d' ' -f1)\"",
   "            node \"$rk/scan-tool-enrolment.mjs\" enroll --data-root \"$root\" --tool \"$tool\" --path \"$bin\" --sha256 \"$sum\" --version \"${spec#*@}\"",
   "          done",
 ]);

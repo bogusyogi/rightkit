@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.7
+
+- **Hashes are read from stdin.** GNU `sha256sum` escapes a file name that holds a backslash and prefixes the line with `\`, so on every Windows runner (`$RUNNER_TEMP` is `D:\a\_temp`) the pinned actionlint archive failed its checksum (Orthic-Labs/legion run 46301914944). The actionlint install and the scan-tool enrol step now hash `< file`.
+- **On a macOS runner the gate keeps its state in the runner's temp.** The gate's Mac default data root is on `/Volumes/D`, which a hosted runner has not got (`EACCES: mkdir '/Volumes/D/.rightkit-managed/scan-tools'`, same run). The enrol step sets `RIGHTKIT_DATA_ROOT=$RUNNER_TEMP/rightkit-data` for itself and, through `$GITHUB_ENV`, for the gate steps after it (bogusyogi/rightkit#1865).
+
 ## 0.3.6
 
 - **The scan-tool enrol step names the real file on Windows runners.** Git Bash answers `command -v` with a `/c/...` path and without `.exe`; the step now adds `.exe` when that file exists and converts the path with `cygpath -w`, so the gate on a Windows runner spawns an executable that exists (bogusyogi/rightkit#1865).
