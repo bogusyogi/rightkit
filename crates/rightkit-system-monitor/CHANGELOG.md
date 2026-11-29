@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- Added `WindowsBattery` and `read_windows_battery()` (Windows): percent, charging (battery flag), minutes to empty, signed watts, temperature (kept within -20 to 100 C), health (full-charge over design capacity) and charge cycles, from `GetSystemPowerStatus` and the battery driver IOCTLs already used by `read_battery` (one 30-second device cache for both). `None` on a PC with no battery. Moved from Pulse's `windows/src/sensors.rs` (bogusyogi/pulse#643). `read_battery` is unchanged. Source only: not compiled or run here.
+
 ## 0.3.2
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.

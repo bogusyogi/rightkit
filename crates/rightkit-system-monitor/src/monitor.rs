@@ -396,12 +396,79 @@ pub fn read_battery() -> BatteryStatus {
 struct BatteryDevice {
     watts: Option<f64>,
     celsius: Option<f64>,
+    /// Full-charge over design capacity, at most 1; `None` for relative units or a zero.
+    health: Option<f64>,
+    /// Charge cycles; `None` when the driver gives 0 or `u32::MAX`.
+    cycles: Option<u32>,
+}
+
+/// The Windows battery with every figure the driver gives, for a host that shows health and
+/// cycles as well (Pulse's bridge `system` block). `watts`, `celsius`, `minutes`, `health` and
+/// `cycles` are `None` when this PC's battery driver or Windows gives no reading; none is
+/// estimated. Moved from Pulse's `windows/src/sensors.rs` (bogusyogi/pulse#643).
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowsBattery {
+    /// Charge, 0 to 100.
+    pub percent: u8,
+    /// Windows' battery flag says charging (`BATTERY_FLAG_CHARGING`).
+    pub charging: bool,
+    /// Signed watts as the battery reports them: positive charging, negative discharging.
+    pub watts: Option<f32>,
+    /// Battery temperature in degrees Celsius, kept only within -20 to 100. Most Windows
+    /// batteries do not expose it.
+    pub celsius: Option<f32>,
+    /// Minutes to empty. Windows gives no estimate while charging, so none to full.
+    pub minutes: Option<u32>,
+    /// Full-charge capacity over design capacity (0 to 1), when the driver reports both.
+    pub health: Option<f32>,
+    /// Charge cycles, when the driver counts them.
+    pub cycles: Option<u32>,
+}
+
+/// The battery now, or `None` on a desktop PC (no battery) or when Windows gives no reading:
+/// `GetSystemPowerStatus` plus the battery driver's IOCTLs (cached 30 seconds, shared with
+/// [`read_battery`]); no elevation, no subprocess. Unlike [`read_battery`], charging comes from
+/// the battery flag (not the AC line), and a battery flag of "no system battery" or "unknown",
+/// or a percentage above 100, is no reading at all.
+#[cfg(windows)]
+pub fn read_windows_battery() -> Option<WindowsBattery> {
+    let mut raw = NativeSystemPowerStatus {
+        ac_line_status: 255,
+        battery_flag: 255,
+        battery_life_percent: 255,
+        system_status_flag: 0,
+        battery_life_time: u32::MAX,
+        battery_full_life_time: u32::MAX,
+    };
+    // SAFETY: `raw` is a valid, correctly laid out SYSTEM_POWER_STATUS that outlives the call.
+    if unsafe { GetSystemPowerStatus(&mut raw) } == 0 {
+        return None;
+    }
+    // Flag 128 is "no system battery"; 255 is unknown. Percent 255 is unknown.
+    if raw.battery_flag & 128 != 0 || raw.battery_flag == 255 || raw.battery_life_percent > 100 {
+        return None;
+    }
+    let charging = raw.battery_flag & 8 != 0;
+    let device = battery_device();
+    Some(WindowsBattery {
+        percent: raw.battery_life_percent,
+        charging,
+        watts: device.watts.map(|w| w as f32),
+        celsius: device
+            .celsius
+            .map(|c| c as f32)
+            .filter(|c| (-20.0..=100.0).contains(c)),
+        health: device.health.map(|h| h as f32),
+        cycles: device.cycles,
+        minutes: (!charging && raw.battery_life_time != u32::MAX)
+            .then_some(raw.battery_life_time / 60),
+    })
 }
 
 /// The battery driver's own readings (`IOCTL_BATTERY_QUERY_STATUS` rate in mW, signed;
 /// `BatteryTemperature` in tenths of a kelvin when supported), at most once every 30 seconds:
-/// finding the device walks the setup database. Direct driver calls, no subprocess. The
-/// notch has its own copy (`windows/src/sensors.rs`); it does not depend on this crate.
+/// finding the device walks the setup database. Direct driver calls, no subprocess.
 #[cfg(windows)]
 fn battery_device() -> BatteryDevice {
     use std::sync::{Mutex, PoisonError};
@@ -547,13 +614,22 @@ fn read_battery_handle(handle: windows::Win32::Foundation::HANDLE) -> Option<Bat
         AtRate: 0,
     };
     let mut info = BATTERY_INFORMATION::default();
-    // A battery reporting relative capacity has no rate in milliwatts.
-    let relative = !battery_ioctl(
+    let info_read = battery_ioctl(
         handle,
         IOCTL_BATTERY_QUERY_INFORMATION,
         &query(BatteryInformation),
         &mut info,
-    ) || info.Capabilities & BATTERY_CAPACITY_RELATIVE != 0;
+    );
+    // A battery reporting relative capacity has no rate in milliwatts.
+    let relative = !info_read || info.Capabilities & BATTERY_CAPACITY_RELATIVE != 0;
+    // Health and cycles come from the same unelevated query. Capacities in relative units, or
+    // a zero count, are no reading.
+    let health =
+        (info_read && !relative && info.DesignedCapacity > 0 && info.FullChargedCapacity > 0).then(
+            || (f64::from(info.FullChargedCapacity) / f64::from(info.DesignedCapacity)).min(1.0),
+        );
+    let cycles = (info_read && info.CycleCount > 0 && info.CycleCount != u32::MAX)
+        .then_some(info.CycleCount);
     // BATTERY_UNKNOWN_RATE is 0x80000000, which is i32::MIN as the signed rate.
     let watts = (!relative && status.Rate != i32::MIN).then(|| f64::from(status.Rate) / 1000.0);
     let mut tenth_kelvin = 0u32;
@@ -564,7 +640,12 @@ fn read_battery_handle(handle: windows::Win32::Foundation::HANDLE) -> Option<Bat
         &mut tenth_kelvin,
     )
     .then(|| f64::from(tenth_kelvin) / 10.0 - 273.15);
-    Some(BatteryDevice { watts, celsius })
+    Some(BatteryDevice {
+        watts,
+        celsius,
+        health,
+        cycles,
+    })
 }
 
 /// macOS: read `pmset -g batt` (the system's own power summary, no private API), at most once

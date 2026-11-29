@@ -13208,7 +13208,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-system-monitor"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "libc 0.2.191",
  "rightkit-app-settings",
