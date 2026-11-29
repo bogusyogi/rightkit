@@ -2218,6 +2218,8 @@ const CLASS_A_TOOL_STEPS = Object.freeze([
   "          root=\"$(node --input-type=module -e \"import { resolveManagedRoots } from './$rk/managed-roots.mjs'; console.log(resolveManagedRoots().gateRoot)\")\"",
   "          for spec in cargo-deny@0.20.2 cargo-audit@0.22.2 shellcheck@0.11.0 actionlint@1.7.12; do",
   "            tool=\"${spec%@*}\"; bin=\"$(command -v \"$tool\")\"",
+  // Git Bash on Windows names the file without .exe and as /c/...: the gate spawns the Windows path of the real file.
+  "            if command -v cygpath >/dev/null; then [ -f \"$bin.exe\" ] && bin=\"$bin.exe\"; bin=\"$(cygpath -w \"$bin\")\"; fi",
   "            sum=\"$( (sha256sum \"$bin\" 2>/dev/null || shasum -a 256 \"$bin\") | cut -d' ' -f1)\"",
   "            node \"$rk/scan-tool-enrolment.mjs\" enroll --data-root \"$root\" --tool \"$tool\" --path \"$bin\" --sha256 \"$sum\" --version \"${spec#*@}\"",
   "          done",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.6
+
+- **The scan-tool enrol step names the real file on Windows runners.** Git Bash answers `command -v` with a `/c/...` path and without `.exe`; the step now adds `.exe` when that file exists and converts the path with `cygpath -w`, so the gate on a Windows runner spawns an executable that exists (bogusyogi/rightkit#1865).
+
 ## 0.3.5
 
 - **The `check` job enrols the class A scan tools it installs.** The gate runs shellcheck, actionlint, cargo-deny and cargo-audit only from an enrolment under its data root (`scan-tool-enrolment.mjs`), never from PATH, so with 0.3.4 the check went on to fail with `TOOL_UNTRUSTED` for all four (Orthic-Labs/legion run 46298016318). A new step after the installs enrols each pinned tool (path, sha256 of the installed file, pinned version) under the gate root `managed-roots.mjs` resolves; a `@rightkit/release` without the module skips it. A repository re-syncs (`right-git sync`) after it pins 0.3.5 (bogusyogi/rightkit#1865).
