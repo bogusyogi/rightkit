@@ -6300,6 +6300,7 @@ dependencies = [
  "rightkit-crypto",
  "rightkit-fs",
  "rightkit-logs",
+ "rightkit-time",
  "serde",
  "serde_json",
  "windows-sys 0.61.2",
