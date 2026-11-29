@@ -4,8 +4,7 @@
 // scan's own run, so the scan's run limit is a stopwatch that does not tick while the broker holds every request of the scan QUEUED. The gate asks the
 // broker (`rustright status <id>`: BROKER-CONTRACT BR7 reports live broker state in every status answer, state QUEUED until a permit is held, then RUNNING)
 // about the requests the scan has made. It gives queue time no allowance of its own: how long a job may stay queued is the broker's rule (BR7 reports a queued job past
-// its deadline with the holder that blocks it). The one bound the gate does add is a wall-clock ceiling (QUEUED_CEILING_FACTOR x the scan's limit) that is not a build
-// count: a safety stop for a wedged broker queue (the broker's job deadlines are off by default, so nothing else would end a scan stuck QUEUED).
+// its deadline with the holder that blocks it). The gate adds no wall-clock ceiling (G05b, Adrian 2026-11-30): time a request spends QUEUED never counts and never ends a scan.
 //
 // What the client does not offer: its operation deadline (RUSTRIGHT_OPERATION_DEADLINE_MS, client.rs, BROKER-CONTRACT GB-52) is an absolute deadline from the
 // client's start, so it would charge queue time to the scan. A watched scan therefore sends no operation deadline; at the end of its own run time the gate
@@ -34,11 +33,6 @@ export const ADMISSION_POLL_MS = 5_000;
 const FIRST_POLL_MS = 1_000;
 /** How many `rustright status` reads the gate has in flight at once, however many scans it watches. */
 export const STATUS_POLL_CONCURRENCY = 2;
-/**
- * A watched scan is stopped when its WALL-CLOCK time (run time plus queue time) reaches its own run limit times this factor. It is a safety stop for a wedged broker queue,
- * not a count: the broker decides how many builds run and in what order, and its job deadlines are off by default, so without this a scan stuck QUEUED would wait forever.
- */
-export const QUEUED_CEILING_FACTOR = 4;
 
 /**
  * A run stopwatch: `onExpire` fires once, when `limitMs` of RUNNING time has passed. `pause()` stops it (the scan is queued at the broker) and `resume()`

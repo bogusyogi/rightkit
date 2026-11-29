@@ -39,11 +39,12 @@ import { advisoryCacheRoot, ensureAdvisoryDb, prepareDenyOverlay, readAdvisoryPi
 import { ghsaFindings } from "./ghsa-audit.mjs";
 import { OutdatedUnavailableError, resolveOutdatedBin } from "./outdated-command.mjs";
 import { SCAN_TOKEN_ENV, readLedger, scanTokenOf, unclaimedLedgers } from "./cargo-ledger.mjs";
-import { ADMISSION_POLL_MS, CARRIED_CANCEL_GRACE_MS, QUEUED_CEILING_FACTOR, createRunClock, createStatusPoller, watchBrokerAdmission } from "./broker-admission.mjs";
+import { ADMISSION_POLL_MS, CARRIED_CANCEL_GRACE_MS, createRunClock, createStatusPoller, watchBrokerAdmission } from "./broker-admission.mjs";
 import { CANCEL_WAIT_ENV, operationDeadlineEnv } from "./broker-admission.mjs";
 import { pnpmVersionAnswerAsync, windowsPnpmIdentity } from "./snapshot-dependency-reuse.mjs";
-import { stripSelectors, workspaceManifestDigest } from "./cargo-selection.mjs";
-import { CLASS_A_ENV, NOT_EXECUTED_EXIT, RECEIPT_NONCE_ENV, contractJobTag, judgeSeamOutcome, normalizeWorkspace, recordContractJob, seamEnv, seamSettled, verdictForRun } from "./gate-seam.mjs";
+import { crateFeatureContextDigest, stripSelectors } from "./cargo-selection.mjs";
+import { brokerAdmissionProbeOutcome, hasMacReleaseTarget, qaRunnerVersionProblems, rightkitFeedAndLintTableProblems, signingReadinessOutcome, signingReceiptInSnapshotProblems } from "./f7-class-a-checks.mjs";
+import { CLASS_A_ENV, NOT_EXECUTED_EXIT, RECEIPT_NONCE_ENV, classifyToolDeath, contractJobTag, judgeSeamOutcome, normalizeWorkspace, recordContractJob, seamEnv, seamSettled, verdictForRun } from "./gate-seam.mjs";
 
 export const SCAN_RESULT_SCHEMA = "rightkit.deterministic-scans/1";
 // The seam's run state for the door's lock release (reset plan section 3): a seam row whose client the gate killed, that timed out or was cancelled may have
@@ -53,17 +54,58 @@ export const SCAN_RESULT_SCHEMA = "rightkit.deterministic-scans/1";
 // rows; `unsettled` the rows and stage calls counted without a settled outcome. The lock is released only when both are 0: a run that throws before it counts leaves
 // `open` raised, so no count is ever taken as proof by its absence (fresh review of badf93c, D5).
 export const seamRunState = { rows: 0, unsettled: 0, open: 0 };
+// Generated full relative-import closure of this checker module (excludes package.json, docs and tests; checked by checker-closure.test.mjs).
+export const CHECKER_CLOSURE_FILES = Object.freeze([
+  "./advisory-db.mjs",
+  "./advisory-exceptions.mjs",
+  "./background-process.mjs",
+  "./broker-admission.mjs",
+  "./broker-client.mjs",
+  "./cargo-ledger.mjs",
+  "./cargo-manifest-text.mjs",
+  "./cargo-selection.mjs",
+  "./class-a-launch-guard.mjs",
+  "./cross-targets.mjs",
+  "./dependency-identity.mjs",
+  "./deterministic-scans.mjs",
+  "./disk-policy.mjs",
+  "./f7-class-a-checks.mjs",
+  "./feature-coverage.mjs",
+  "./feature-sets.mjs",
+  "./gate-seam.mjs",
+  "./gate-serve.mjs",
+  "./ghsa-audit.mjs",
+  "./gradle-lock.mjs",
+  "./lock-graph.mjs",
+  "./managed-root-guard.mjs",
+  "./managed-roots.mjs",
+  "./outdated-command.mjs",
+  "./python-lock.mjs",
+  "./resident-answers.mjs",
+  "./rustright-names.mjs",
+  "./scan-digest.mjs",
+  "./secret-scan.mjs",
+  "./snapshot-changes.mjs",
+  "./snapshot-dependency-reuse.mjs",
+  "./snapshot-git.mjs",
+  "./snapshot-identity.mjs",
+  "./snapshot-root-config.mjs",
+  "./snapshot.mjs",
+  "./swift-lock.mjs",
+  "./tool-version-memo.mjs",
+]);
+/** G09: the identity is the prefix plus the source hash; the package version is not part of it. */
+export const checkerIdentityOf = (name, sourceHashHex) => `${name}#${String(sourceHashHex).slice(0, 16)}`;
 /**
- * The checker that produced a scan result: `<name>@<version>#<digest>` where the digest covers this module and scan-digest.mjs,
- * so a changed checker at the same version is a different identity. null when it cannot be computed; prior class A evidence
- * then never unlocks class B (an unknown checker is not trusted, it is refused).
+ * The checker that produced a scan result: `checker#<digest>` where the digest covers the complete checker import graph
+ * (CHECKER_CLOSURE_FILES, excluding package.json version), so a changed checker invalidates stored verdicts while a
+ * version-only package.json bump does not (F2 / LR19N-3). null when any closure file cannot be read (fail closed).
  */
 export const CHECKER_IDENTITY = (() => {
   try {
-    const p = JSON.parse(fs.readFileSync(new URL("./package.json", import.meta.url), "utf8"));
     const h = crypto.createHash("sha256");
-    for (const f of ["./deterministic-scans.mjs", "./scan-digest.mjs", "./swift-lock.mjs", "./gradle-lock.mjs", "./python-lock.mjs", "./ghsa-audit.mjs", "./advisory-exceptions.mjs", "./feature-coverage.mjs", "./feature-sets.mjs", "./cargo-manifest-text.mjs", "./lock-graph.mjs"]) { h.update(f); h.update("\0"); h.update(fs.readFileSync(new URL(f, import.meta.url))); h.update("\0"); }
-    return `${p.name}@${p.version}#${h.digest("hex").slice(0, 16)}`;
+    for (const f of CHECKER_CLOSURE_FILES) { h.update(f); h.update("\0"); h.update(fs.readFileSync(new URL(f, import.meta.url))); h.update("\0"); }
+    return checkerIdentityOf("checker", h.digest("hex"));
   } catch { return null; }
 })();
 export const CHECKER_VERSION = CHECKER_IDENTITY;
@@ -85,8 +127,9 @@ export const CLASS_A_SCAN_PREFIXES = Object.freeze([
   // Everything mechanical and deterministic that does not compile is class A (Adrian, 2026-10-27): typecheck, lint, generated docs.
   "tsc", "eslint", "biome", "oxlint", "generated-docs",
   // The GitHub advisory database beside RustSec (rightkit#1461), dependency freshness as advice (rightkit#1475), the Swift type-check
-  // (rightkit#1289) and the Cargo feature coverage check (rightkit#1231).
+  // (rightkit#1289), the Cargo feature coverage check (rightkit#1231), and F7 Class A checks/probes.
   "ghsa-audit", "dependency-freshness", "swift-typecheck", "feature-coverage",
+  "qa-runner-version", "signing-receipt-in-snapshot", "rightkit-version-feed", "signing-notary-readiness", "broker-admission-probe",
 ]);
 // Class B includes compiles and tests that execute project code.
 export const CLASS_B_SCAN_PREFIXES = Object.freeze([
@@ -889,11 +932,23 @@ export function explainKeyChange(before, after) {
   // daily): a new day is their own declared input changing, like a file edit, never an unexplained miss (Mac 2026-11-07: 9 rows stopped a run at 00:02Z).
   const day = (k) => k === "day" && /^\d{4}-\d{2}-\d{2}$/.test(String(a.get(k))) && /^\d{4}-\d{2}-\d{2}$/.test(String(b.get(k)));
   const contentOnly = inputs.length > 0 && inputs.every((k) => day(k) || ((blob(a.get(k)) || !a.has(k)) && (blob(b.get(k)) || !b.has(k)) && (a.has(k) || b.has(k))));
+  const commandChanged = before?.command !== undefined && after?.command !== undefined && before.command !== after.command;
+  const toolChanged = before?.toolVersion !== after?.toolVersion;
+  const inheritedChanged = before?.inherited !== after?.inherited;
+  const changedParts = [
+    ...(toolChanged ? ["toolVersion"] : []),
+    ...(commandChanged ? ["command"] : []),
+    ...(envKeys.length ? ["env"] : []),
+    ...(inheritedChanged ? ["inheritedEnv"] : []),
+    ...(inputs.length ? ["inputs"] : []),
+  ];
   return {
     inputs: inputs.slice(0, 12), inputsChanged: inputs.length, contentOnly,
-    ...(before?.toolVersion !== after?.toolVersion ? { tool: { from: before?.toolVersion ?? null, to: after?.toolVersion ?? null } } : {}),
+    changedParts,
+    ...(commandChanged ? { command: { from: before.command, to: after.command } } : {}),
+    ...(toolChanged ? { tool: { from: before?.toolVersion ?? null, to: after?.toolVersion ?? null } } : {}),
     ...(envKeys.length ? { env: envKeys.slice(0, 12) } : {}),
-    ...(before?.inherited !== after?.inherited ? { inheritedEnv: before?.inheritedShape && after?.inheritedShape ? [...new Set([...Object.keys(before.inheritedShape), ...Object.keys(after.inheritedShape)])].filter((k) => before.inheritedShape[k] !== after.inheritedShape[k]).sort().slice(0, 20) : true } : {}),
+    ...(inheritedChanged ? { inheritedEnv: before?.inheritedShape && after?.inheritedShape ? [...new Set([...Object.keys(before.inheritedShape), ...Object.keys(after.inheritedShape)])].filter((k) => before.inheritedShape[k] !== after.inheritedShape[k]).sort().slice(0, 20) : true } : {}),
   };
 }
 /** NN41: the compile scans whose failure can be deterministic: check, clippy and doc rows (single or batched, native or cross). Test runs are never among them. */
@@ -1466,6 +1521,12 @@ export function planScans({
   // 2026-11-04) must not sit on the blocking path to a compile; update reporting (@rightkit/outdated) owns asking.
   // A caller that wants the row passes true and gets exactly the historical scan, timeouts recorded as not measured.
   freshnessAdvice = false,
+  // F7 Class A missing checks & read-only host/broker probes (offline & lease-free).
+  trackedFiles = null,
+  signingReadiness = false,
+  brokerAdmissionProbe = false,
+  // Phase 1 pre-sidecar fast diagnostics: keeps only Class A + non-sidecarBound clippy/check/doc Class B scans.
+  preSidecarFastDiag = false,
 } = {}) {
   if (!contentRoot) throw new TypeError("planScans: contentRoot is required");
   if (!Array.isArray(cargoCommand) || cargoCommand.length === 0 || !["rustright", "cargo"].includes(cargoCommand[0]) || cargoCommand.slice(1).some((a) => a !== "cargo")) {
@@ -1716,6 +1777,27 @@ export function planScans({
 
   if (exists(path.join(contentRoot, "packages/release/rightkit-ownership.json")) && exists(path.join(contentRoot, "crates/rightkit-ownership/catalog/ownership-catalog.json"))) {
     add({ id: "ownership-catalog", class: A, internal: "ownership-catalog", files: ["packages/release/rightkit-ownership.json", "crates/rightkit-ownership/catalog/ownership-catalog.json"] });
+  }
+  const f7Files = Array.isArray(trackedFiles) && trackedFiles.length ? trackedFiles : files;
+  const f7Configs = f7Files.filter((f) => /(^|\/)right-release\.config\.(?:json|mjs)$/.test(f)).sort();
+  const f7Cargo = f7Files.filter((f) => /(^|\/)Cargo\.toml$/.test(f)).sort();
+  const f7Receipts = f7Files.filter((f) => /(^|\/)\.right-release\/(?!\.gitkeep$)|(?:^|\/)(?:signing-receipt[^/]*|[^/]*\.sig-receipt|mac-signing-receipt|win-signing-receipt)\.json$|\.receipt\.json$/i.test(f)).sort();
+  if (brokerAdmissionProbe) add({ id: "broker-admission-probe", class: A, internal: "broker-admission-probe", uncacheable: true });
+  if (signingReadiness || (tier === "release" && f7Configs.length > 0)) {
+    add({ id: "signing-notary-readiness", class: A, internal: "signing-notary-readiness", hasMacTarget: hasMacReleaseTarget(contentRoot, f7Configs, readFile), tier, uncacheable: true });
+  }
+  if (f7Configs.length > 0 && f7Cargo.length > 0) {
+    add({ id: "qa-runner-version", class: A, internal: "qa-runner-version", files: [...new Set([...f7Configs, ...f7Cargo])].sort() });
+  }
+  if (f7Receipts.length > 0 || f7Configs.length > 0) {
+    add({ id: "signing-receipt-in-snapshot", class: A, internal: "signing-receipt-in-snapshot", files: [...new Set([...f7Configs, ...f7Receipts])].sort() });
+  }
+  const f7FeedFiles = ["packages/release/rightkit-versions.json", "packages/build-control-policy/src/ownership-session-versions.json", "packages/lint/package.json", "packages/lint/rules/rust.toml", "rightkit-lint.json"].filter((f) => exists(path.join(contentRoot, f)));
+  const f7WorkspaceLintFiles = f7Cargo.filter((f) => {
+    try { return /^\s*\[workspace\.lints\b/m.test(String(readFile(path.join(contentRoot, f)))); } catch { return false; }
+  });
+  if (f7FeedFiles.length > 0 || f7WorkspaceLintFiles.length > 0) {
+    add({ id: "rightkit-version-feed", class: A, internal: "rightkit-version-feed", tier, files: [...new Set([...f7FeedFiles, ...f7WorkspaceLintFiles])].sort() });
   }
   const wsRel = (ws, f) => (ws === "." ? f : f.startsWith(`${ws}/`) ? f.slice(ws.length + 1) : null);
   // Workspaces whose own root files (lock, manifest, toolchain, .cargo, vendor) changed: every unit of such a workspace is in scope.
@@ -2174,13 +2256,18 @@ export function planScans({
   scans = scans.map((x) => {
     if (x.batchUnit === undefined) return x;
     const { batchUnit: unit, ...plain } = x;
-    if (!classBBatching || x.deferred || !Array.isArray(x.args) || (x.tool !== "rustright" && x.tool !== "cargo")) return plain;
+    const isSidecarBound = sidecarBoundCrate({ dir: path.join(contentRoot, rustDir(unit)), exists, readFile }).bound;
+    const taggedPlain = isSidecarBound ? { ...plain, sidecarBound: true } : plain;
+    if (!classBBatching || x.deferred || !Array.isArray(x.args) || (x.tool !== "rustright" && x.tool !== "cargo")) return taggedPlain;
     const { at, crate, rest, target, keyRest, atKey } = batchKeyParts(x.args);
     let why = null;
     if (at < 0 || typeof crate !== "string" || x.args.indexOf("-p", at + 1) >= 0) why = "it does not name exactly one `-p <crate>`";
     else if (rest.some((w) => /^(?:--features(?:=.*)?|-F.*)$/.test(w))) why = "its feature set names crate-specific features";
     else if (clippySeparate instanceof Map && clippySeparate.has(unit)) why = String(clippySeparate.get(unit));
-    else if (sidecarBoundCrate({ dir: path.join(contentRoot, rustDir(unit)), exists, readFile }).bound) why = "sidecar-bound";
+    // Keep sidecar-bound Tauri shell crates separate ONLY for clippy/check/doc so Phase 1 (pre-sidecar lint/doc on
+    // non-Tauri crates) produces the exact same invocation key as Phase 2 (100% cache hit in Phase 2), while test
+    // rows (which only run in Phase 2 after sidecars are staged) group with the whole workspace.
+    else if (isSidecarBound && !isRustTestRowId(x.id) && x.publisherPhase !== "test") why = "sidecar-bound";
     // NN42 (LOCKED 2026-11-06): one check/clippy per stage names every --target. The target is not part of the group key: rows that differ only
     // in their `--target <triple>` and that triple's own variables (CC_/CXX_/AR_/PKG_CONFIG_/RC_<triple>) share a key, and runScans runs crates
     // with the same set of targets as ONE invocation naming all of them, so Cargo overlaps the triples' graphs under one build lock.
@@ -2194,15 +2281,18 @@ export function planScans({
       // A row that cannot join other crates (its own features, solo, separate, sidecar-bound) still names every target with its own crate's
       // other target rows: the key keeps the crate, so only this crate's rows that differ by --target share an invocation (Mac 2026-11-07:
       // rightkit-tauri-shell's feature sets ran one target at a time, 1.8 rows/min).
-      if (!target || at < 0 || typeof crate !== "string") return plain;
+      if (!target || at < 0 || typeof crate !== "string") return taggedPlain;
       const ownKey = sha256(canonicalJson({ tool: x.tool, cwd: x.cwd ?? ".", root: x.root, env: keyEnv, rest: keyRest, at: atKey, crate, only: "targets" })).slice(0, 16);
       groupCount.set(ownKey, (groupCount.get(ownKey) ?? 0) + 1);
-      return { ...plain, batchable: { key: ownKey, at, crate, unit, target } };
+      return { ...taggedPlain, batchable: { key: ownKey, at, crate, unit, target } };
     }
     const key = sha256(canonicalJson({ tool: x.tool, cwd: x.cwd ?? ".", root: x.root, env: keyEnv, rest: keyRest, at: atKey })).slice(0, 16);
     groupCount.set(key, (groupCount.get(key) ?? 0) + 1);
-    return { ...plain, batchable: { key, at, crate, unit, ...(target ? { target } : {}) } };
+    return { ...taggedPlain, batchable: { key, at, crate, unit, ...(target ? { target } : {}) } };
   });
+  if (preSidecarFastDiag) {
+    scans = scans.filter((s) => s.class === A || (s.class === B && (laneOf(s) === "compile" || laneOf(s) === "doc") && !s.sidecarBound));
+  }
   if (groupCount.size) {
     const grouped = [...groupCount.values()].filter((n) => n > 1);
     notes.push(`class B batching: ${scans.filter((x) => x.batchable).length} compile scan(s) in ${groupCount.size} configuration group(s); each group of one Cargo workspace runs as one cargo invocation naming every member (${grouped.reduce((a, n) => a + n, 0)} scan(s) in ${grouped.length} shared group(s)), a failed group is attributed per crate from cargo's JSON messages, every row keeps its own id and command; a group is never split by feature resolution (GATE-CONTRACT GC-A18, 2026-11-29)`);
@@ -2828,15 +2918,6 @@ export function isBrokerCarriedScan(scan, { brokerHost = false, seam = false } =
 /** Class B processes the broker never sees (npm or node test suites run on this host) are bounded here, one slot per suite; the broker bounds everything it carries (rightkit#1367 step 2). */
 export const LOCAL_CLASS_B_JOBS = 3;
 /**
- * How many broker-carried class B requests the gate keeps at the broker at once (rightkit-gate 0.6.94). The broker runs one build of a repository at a time and ends a
- * request that is still QUEUED after `limits.queueDeadlineMs` (two hours by default): with every row filed at once, a cold run whose rows take longer than that in total
- * lost every row still waiting (CodeRight 44af35273 on the Dell, 2026-11-29: 61 of 87 rows, then 29, "reason queue-deadline"). With a window the next row is filed when one
- * ends, so a row waits at the broker for at most the rows filed before it in the window, and the broker always holds a queued row to start next. The broker's status
- * answer reports no concurrency, so this is a constant and no caller sets it.
- */
-export const BROKER_CLASS_B_WINDOW = 4;
-
-/**
  * Whether a class B scan is the BROKER's to queue for scheduling: a cargo or rustright scan and a carried Swift build (isBrokerCarriedScan). An npm or node suite that merely makes broker
  * calls (`brokerCall`) is still a process of this host, so it holds one of the local slots; only its broker calls are carried and watched.
  */
@@ -2863,13 +2944,14 @@ export function classBChainKey(scan, carried) {
 
 /**
  * Class B on a broker host (rightkit#1367 step 2): one chain per component, its scans in plan order (compile, doc, tests: they share the component's output directory),
- * every chain started at once. A broker-carried scan is filed in plan order while fewer than `window` carried requests are in flight (no bound when `window` is not
- * given), and the broker queues and orders what it holds; a row that joins an invocation already filed (`joins(index)`: a later member of a batch) is no new request
- * and takes no place in the window. A scan the broker never sees (an npm or node suite) holds one of `localJobs` local slots while it runs. `run(index)` runs one scan
+ * every chain started at once. A broker-carried scan is filed in plan order as soon as its chain reaches it; the gate sets no limit on how many requests are at the
+ * broker (Adrian, 2026-11-01: "That is not the job of the gate."; the window of four that 0.6.94 added is removed), and the broker queues and orders what it holds.
+ * A scan the broker never sees (an npm or node suite) holds one of `localJobs` local slots while it runs. `run(index)` runs one scan
  * and never rejects.
  */
-export async function scheduleBrokerHostClassB({ scans, lanes, carried, localJobs, run, pipeline = 1, window = Number.POSITIVE_INFINITY, joins = () => false }) {
+export async function scheduleBrokerHostClassB({ scans, lanes, carried, localJobs, run, pipeline = 1, stopBeforeTests = null }) {
   const chains = new Map();
+  const fastDiagRow = new Set([...(lanes.compile ?? []), ...(lanes.doc ?? [])]);
   for (const lane of ["compile", "doc", "tests"]) {
     for (const i of lanes[lane] ?? []) { const key = classBChainKey(scans[i], carried(scans[i])); if (!chains.has(key)) chains.set(key, []); chains.get(key).push(i); }
   }
@@ -2877,41 +2959,37 @@ export async function scheduleBrokerHostClassB({ scans, lanes, carried, localJob
   let held = 0; const waiters = [];
   const take = async () => { while (held >= limit) await new Promise((resolve) => waiters.push(resolve)); held += 1; };
   const free = () => { held -= 1; waiters.shift()?.(); };
-  // The carried window: a place is handed straight to the row that has waited longest, so rows are filed in the order they asked.
-  const width = Number.isFinite(Number(window)) ? Math.max(1, Math.trunc(Number(window)) || 1) : Number.POSITIVE_INFINITY;
-  let filed = 0; const queued = [];
-  const enter = () => { if (filed < width) { filed += 1; return Promise.resolve(); } return new Promise((resolve) => queued.push(resolve)); };
-  const leave = () => { const next = queued.shift(); if (next) next(); else filed -= 1; };
-  const carry = async (i) => {
-    if (joins(i)) return run(i);
-    await enter();
-    // Its invocation was filed while it waited (the first member of its batch got a place): it gives its place back and reads that invocation's row.
-    if (joins(i)) { leave(); return run(i); }
-    try { return await run(i); } finally { leave(); }
-  };
   // B4 (rightkit#1458 audit): with `pipeline` 1 a chain runs one scan at a time, so the gate's work after one job (receipt read, signed-evidence
   // verification, ledger check) and before the next (cache key, request file) was dead time at the broker (about 10.6 s a job on the Dell). With
   // `pipeline` n, up to n carried scans of one chain are in flight: the next is submitted while the previous is still running or being verified, and the
   // broker (which owns ordering and holds one build per repository) queues it. Starts stay in plan order; a scan the broker never sees keeps its
   // local slot and runs alone, after the carried scans started before it have finished.
   const depth = Math.max(1, Number(pipeline) || 1);
-  await Promise.all([...chains.values()].map(async (chain) => {
-    const flight = new Set();
+  const runChain = async (chain, waitBetweenPhases = false) => {
+    const flight = new Set(); let fastDiagDone = false;
     for (const i of chain) {
       const local = !carried(scans[i]);
+      if (waitBetweenPhases && !fastDiagDone && !fastDiagRow.has(i)) { await Promise.all(flight); fastDiagDone = true; }
       if (local) {
         await Promise.all(flight);
         await take();
         try { await run(i); } finally { free(); }
         continue;
       }
-      const scanDepth = scans[i].executionWorkspace ? 1 : depth;
-      while (flight.size >= scanDepth) await Promise.race(flight);
-      const job = carry(i).finally(() => flight.delete(job));
+      // No per-workspace limit here (G05a, Adrian 2026-11-30): the broker runs one job per app at a time (exclusive class `workspace:<repo>#<workspace>`).
+      while (flight.size >= depth) await Promise.race(flight);
+      const job = Promise.resolve(run(i)).finally(() => flight.delete(job));
       flight.add(job);
     }
     await Promise.all(flight);
-  }));
+  };
+  if (typeof stopBeforeTests === "function") {
+    await Promise.all([...chains.values()].map((chain) => runChain(chain.filter((i) => fastDiagRow.has(i)), false)));
+    if (stopBeforeTests()) return;
+    await Promise.all([...chains.values()].map((chain) => runChain(chain.filter((i) => !fastDiagRow.has(i)), false)));
+    return;
+  }
+  await Promise.all([...chains.values()].map((chain) => runChain(chain, false)));
 }
 
 export function laneOf(scan) {
@@ -2984,7 +3062,7 @@ async function defaultLoadYaml() {
   return (await import(pathToFileURL(TRUSTED_YAML_PARSER).href)).parseYaml;
 }
 async function defaultScanSecrets() {
-  return (await import("./publish-cargo.mjs")).scanCrateForSecrets;
+  return (await import("./secret-scan.mjs")).scanCrateForSecrets;
 }
 
 /**
@@ -3210,6 +3288,17 @@ const INTERNAL = {
     try { parseToml = await ctx.deps.loadToml(); } catch (e) { return { missing: `TOML parser unavailable: ${e.message}` }; }
     return pythonLockProblems({ dir: s.dir, names: ctx.deps.readdir(path.join(ctx.contentRoot, s.dir)).map(String), read: ctx.read, parseToml });
   },
+  "qa-runner-version": (s, ctx) => qaRunnerVersionProblems({ root: ctx.contentRoot, files: ctx.trackedFiles ?? s.files ?? [], readFile: ctx.deps.readFile }),
+  "signing-receipt-in-snapshot": (s, ctx) => signingReceiptInSnapshotProblems({ root: ctx.contentRoot, files: ctx.trackedFiles ?? s.files ?? [], readFile: ctx.deps.readFile }),
+  "rightkit-version-feed": (s, ctx) => rightkitFeedAndLintTableProblems({ root: ctx.contentRoot, files: ctx.trackedFiles ?? s.files ?? [], tier: s.tier ?? ctx.tier ?? "compile", readFile: ctx.deps.readFile }),
+  "signing-notary-readiness": async (s, ctx) => {
+    const res = await signingReadinessOutcome({ platform: ctx.deps.platform, tier: s.tier ?? ctx.tier ?? "compile", hasMacTarget: s.hasMacTarget, checkHealth: ctx.deps.signingAgentHealth ?? null });
+    return res.status === "fail" ? { code: res.code, detail: res.detail } : { advice: res.advice };
+  },
+  "broker-admission-probe": async (s, ctx) => {
+    const res = await brokerAdmissionProbeOutcome({ brokerHost: ctx.brokerHost, env: ctx.deps.env, platform: ctx.deps.platform, queryStatus: ctx.deps.brokerAdmissionProbe ?? null });
+    return res.status === "fail" ? { code: res.code, detail: res.detail } : { advice: res.advice };
+  },
   "yaml-parse": async (s, ctx) => {
     let parse;
     try { parse = await ctx.deps.loadYaml(); } catch (e) { return { missing: `YAML parser unavailable: ${e.message}` }; }
@@ -3226,7 +3315,8 @@ const INTERNAL = {
   // Every Right Suite API projection must equal what the generator writes from the contract. The pure check is imported from the
   // scanner's own checkout (scripts/ sits beside packages/release), never from the content root.
   "suite-api": async (s, ctx) => {
-    const { suiteApiProblems } = await import("../../scripts/gen-suite-api.mjs");
+    const suiteApiFile = fileURLToPath(new URL("../../scripts/gen-suite-api.mjs", import.meta.url));
+    const { suiteApiProblems } = await import(pathToFileURL(suiteApiFile).href);
     return suiteApiProblems((f) => ctx.read(f));
   },
   "ownership-catalog": (s, ctx) => (ctx.read(s.files[0]) === ctx.read(s.files[1]) ? [] : ["copy packages/release/rightkit-ownership.json to crates/rightkit-ownership/catalog/ownership-catalog.json"]),
@@ -3345,13 +3435,13 @@ export async function runScans(plan, options = {}) {
   const rootDir = (r) => (r === "content" ? contentRoot : r === "parent" ? path.dirname(contentRoot) : r === "cargoLive" ? (cargoLiveRoot ?? liveRoot) : liveRoot);
   const selected = plan.scans.filter((s) => classes.includes(s.class) && !exclude(s));
   const ordered = [...selected.filter((s) => s.class === SCAN_CLASS.A), ...selected.filter((s) => s.class === SCAN_CLASS.B)];
-  // `trackedFiles` (the gate's list of the commit's own files): where the content root is not a git toplevel (a snapshot), the secret scan judges
-  // exactly these and never what a stage wrote there (rightkit#1393).
-  const ctx = { deps, contentRoot, liveRoot, cargoLiveRoot, tmpRoot, read: (f) => deps.readFile(path.join(contentRoot, f)), trackedFiles: Array.isArray(options.trackedFiles) ? options.trackedFiles : null };
   // GATE-CONTRACT GC-A11 (Adrian, 2026-11-02): Class A never runs in the broker. Class A cargo reads are never sent to it, in any stage; the gate runs them directly
   // (snapshot-metadata.mjs directReadSpawn), and cargo-deny / cargo-audit are its own enrolled tools.
   // A broker host: the gate says so (options.brokerHost, from its executor) and a seam run implies it. One predicate (isBrokerCarriedScan) names the scans the broker carries.
   const brokerHost = options.brokerHost === true || Boolean(deps.gateSeam);
+  // `trackedFiles` (the gate's list of the commit's own files): where the content root is not a git toplevel (a snapshot), the secret scan judges
+  // exactly these and never what a stage wrote there (rightkit#1393).
+  const ctx = { deps, contentRoot, liveRoot, cargoLiveRoot, tmpRoot, brokerHost, tier: options.tier ?? "compile", read: (f) => deps.readFile(path.join(contentRoot, f)), trackedFiles: Array.isArray(options.trackedFiles) ? options.trackedFiles : null };
   const carriedCtx = { brokerHost, seam: Boolean(deps.gateSeam) };
   // The broker's live state of a request (queued or running), through an ASYNCHRONOUS client call: the gate's own reader (options.brokerLive), or none.
   const brokerLive = options.brokerLive ?? null;
@@ -3375,6 +3465,7 @@ export async function runScans(plan, options = {}) {
   const classBCacheDecision = typeof options.classBCacheForecast === "function" ? { fingerprints: [], forecast: [], actual: [], mismatches: [], dispatchedRows: [], retained: [] } : null;
   const admittedB = new Map();
   const featureContextInputs = new Map();
+  const workspaceFeatureMemo = new Map();
   const admittedA = new Map();
   const admissionToolFiles = new Map();
   const admissionTrusts = new Map();
@@ -3804,7 +3895,7 @@ export async function runScans(plan, options = {}) {
       // NN40: a failed doc invocation is attributed from its own JSON messages: a crate with an error message fails, a crate with no artifact while
       // another member has one fails, the rest pass. Without usable messages (none, or no artifact for any member) every member carries the group's failure (below); nothing is bisected
       // (Adrian 2026-11-08, store rule: a row is stored only for the invocation that ran it; blame comes from Cargo's messages, not from reruns).
-      const verdicts = row.status === "fail" && bs.captureJson && row.jsonSummary?.records > 0 && !signal?.aborted ? docVerdicts(row.jsonSummary, idx.map((i) => bScans[i].batchable.unit), idx.map((i) => bScans[i].batchable.crate)) : null;
+      const verdicts = row.status === "fail" && row.code !== "SIGNAL" && row.code !== "CRASH" && bs.captureJson && row.jsonSummary?.records > 0 && !signal?.aborted ? docVerdicts(row.jsonSummary, idx.map((i) => bScans[i].batchable.unit), idx.map((i) => bScans[i].batchable.crate)) : null;
       if (verdicts && !signal?.aborted) {
         batchFailureNotes.push(`class B batching: grouped doc invocation ${bs.id} (${idx.length} crates: ${bs.batch.units.join(", ")}) failed (EXIT) and was attributed per crate from its --message-format=json output, not bisected; failing: ${verdicts.filter((v) => v.fail).map((v) => v.unit).join(", ") || "none named"}`);
         idx.forEach((i, k) => {
@@ -3824,7 +3915,7 @@ export async function runScans(plan, options = {}) {
       }
       for (const i of idx) {
         const m = bScans[i];
-        const own = { id: m.id, class: m.class, command: m.command, batchCommand: row.command, tool: m.tool ?? null, toolVersion: row.toolVersion ?? null, ...(row.seam ? { seam: true, seamSettled: row.seamSettled === true } : {}), status: row.status, ...(row.code ? { code: row.code } : {}), ...(row.detail ? { detail: row.status === "fail" ? `${row.id} (${idx.length} crates: ${bs.batch.units.join(", ")}): ${row.detail}` : row.detail } : {}), ...(row.cached ? { cached: true } : {}), timing: row.timing ?? null, batchedWith: { id: row.id, units: bs.batch.units }, ...(row.authenticatedFailure ? { authenticatedFailure: row.authenticatedFailure } : {}), ...(row.snapshotEvidence ? { snapshotEvidence: row.snapshotEvidence } : {}), ...(row.identities ? { identities: row.identities } : {}), ...(row.log ? { log: row.log } : {}), ...(options.cacheLookupOnly ? { lookupMiss: row.lookupMiss === true, uncacheable: row.uncacheable === true, ...(row.cacheMiss ? { cacheMiss: row.cacheMiss } : {}) } : {}) };
+        const own = { id: m.id, class: m.class, command: m.command, batchCommand: row.command, tool: m.tool ?? null, toolVersion: row.toolVersion ?? null, ...(row.seam ? { seam: true, seamSettled: row.seamSettled === true } : {}), status: row.status, ...(row.code ? { code: row.code } : {}), ...(row.detail ? { detail: row.status === "fail" ? `${row.id} (${idx.length} crates: ${bs.batch.units.join(", ")}): ${row.detail}` : row.detail } : {}), ...(row.cached ? { cached: true } : {}), timing: row.timing ?? null, batchedWith: { id: row.id, units: bs.batch.units }, ...(row.authenticatedFailure ? { authenticatedFailure: row.authenticatedFailure } : {}), ...(row.snapshotEvidence ? { snapshotEvidence: row.snapshotEvidence } : {}), ...(row.identities ? { identities: row.identities } : {}), ...(row.log ? { log: row.log } : {}), ...(row.cacheMiss ? { cacheMiss: row.cacheMiss } : {}), ...(options.cacheLookupOnly ? { lookupMiss: row.lookupMiss === true, uncacheable: row.uncacheable === true } : {}) };
         slots[i] = own; done += 1; settle(m.id, own);
         try { onResult(own, { done, total, seconds: Math.round((Date.now() - started) / 1000) }); } catch { /* reporting never fails a scan */ }
       }
@@ -3980,24 +4071,33 @@ export async function runScans(plan, options = {}) {
         else await item.scan.return();
       }
     }
+    const fastDiagIndices = [...lanes.compile, ...lanes.doc];
+    const fastDiagFailed = () => !options.cacheLookupOnly && !options.continueAfterFastDiagFailure && fastDiagIndices.some((i) => slots[i]?.status === "fail");
+    const skipTestsAfterFastDiag = () => {
+      for (const i of lanes.tests) {
+        if (!slots[i]) slots[i] = { id: bScans[i].id, class: bScans[i].class, command: bScans[i].command, tool: bScans[i].tool ?? null, toolVersion: null, status: "not-run", code: "SKIPPED_FAST_DIAG_FAILED", detail: "skipped because clippy/doc failed" };
+      }
+    };
     if (classBCacheDecision?.mismatches.length) {
       bScans.forEach((scan, i) => { slots[i] = { id: scan.id, class: scan.class, command: scan.command, status: "not-run", code: "CLASS_B_CACHE_DISAGREEMENT", detail: "Class B cache admission refused before dispatch" }; });
     } else if (brokerHost) {
       await scheduleBrokerHostClassB({
         scans: bScans, lanes, localJobs: bJobs, carried: (scan) => isBrokerScheduledScan(scan, carriedCtx), pipeline: options.classBPipeline ?? 1,
-        window: options.classBWindow ?? Number.POSITIVE_INFINITY, joins: (i) => Boolean(groupOf.get(i)?.promise),
+        stopBeforeTests: fastDiagFailed,
         run: async (i) => { try { slots[i] = await runB(i); } catch (error) { slots[i] = failedRow(i, error); } },
       });
+      if (fastDiagFailed()) skipTestsAfterFastDiag();
     } else {
-      await drain(lanes.compile);
-      await drain(lanes.doc);
-      await drain(lanes.tests);
+      await drain([...lanes.compile]);
+      await drain([...lanes.doc]);
+      if (fastDiagFailed()) skipTestsAfterFastDiag();
+      else await drain([...lanes.tests]);
     }
     if (lanes.quiet.length) {
       // One lease per quiet suite, as in class A above.
       for (const i of lanes.quiet) {
-        if (classAFailed || classBBlocked || classBCacheDecision?.mismatches.length || signal?.aborted) {
-          slots[i] = { id: bScans[i].id, class: bScans[i].class, command: bScans[i].command, tool: bScans[i].tool ?? null, toolVersion: null, status: "not-run", detail: signal?.aborted ? "cancelled" : classAFailed ? "class A is red; nothing in class B starts" : "class B is blocked" };
+        if (classAFailed || classBBlocked || fastDiagFailed() || classBCacheDecision?.mismatches.length || signal?.aborted) {
+          slots[i] = { id: bScans[i].id, class: bScans[i].class, command: bScans[i].command, tool: bScans[i].tool ?? null, toolVersion: null, status: "not-run", ...(fastDiagFailed() ? { code: "SKIPPED_FAST_DIAG_FAILED" } : {}), detail: signal?.aborted ? "cancelled" : classAFailed ? "class A is red; nothing in class B starts" : fastDiagFailed() ? "skipped because clippy/doc failed" : "class B is blocked" };
           continue;
         }
         let lease = null;
@@ -4044,10 +4144,12 @@ export async function runScans(plan, options = {}) {
     const retainedSourceEligible = !s.coverageKey && !s.provesPublisher && !Array.isArray(s.batchable?.features);
     if (s.class === SCAN_CLASS.B && s.batchable && retainedSourceEligible && Array.isArray(s.args)) {
       const cwd = s.cwd ?? ".";
-      if (!featureContextInputs.has(cwd)) featureContextInputs.set(cwd, workspaceManifestDigest(path.join(contentRoot, cwd)));
+      const crate = s.batchable.crate;
+      const fcKey = `${cwd}\0${crate}`;
+      if (!featureContextInputs.has(fcKey)) featureContextInputs.set(fcKey, crateFeatureContextDigest(path.join(contentRoot, cwd), crate, { env: deps.env, memo: workspaceFeatureMemo }));
       const prefix = s.args[0] === "cargo" ? 1 : 0;
       const { rest } = stripSelectors(s.args.slice(prefix));
-      featureContext = { cwd, inputs: featureContextInputs.get(cwd), toolVersion: toolVersions[s.tool] ?? null, selection: { rest, crate: s.batchable.crate, target: s.batchable.target ?? null } };
+      featureContext = { cwd, inputs: featureContextInputs.get(fcKey), toolVersion: toolVersions[s.tool] ?? null, selection: { rest, crate, target: s.batchable.target ?? null } };
     }
     return Object.freeze({ id: s.id, key, failureKey, inputs: keyParts?.raw.inputs ?? null, toolVersion: keyParts?.raw.toolVersion ?? null, environment: keyParts?.env ?? null, retainedSourceEligible, featureContext, ...(problem ? { problem } : {}), ...(uncacheableReason ? { uncacheableReason } : {}) });
   }
@@ -4195,7 +4297,7 @@ export async function runScans(plan, options = {}) {
               const member = decision.memberFingerprints.find((entry) => entry.id === id);
               const signed = row.seam !== true || retainedReceiptValid(stored?.row?.snapshotEvidence);
               const memberCrate = bScans.find((scan) => scan.id === id)?.batchable?.crate;
-              if (!admitted.invocationScan.coverageKey && !admitted.invocationScan.provesPublisher && member?.retainedSourceEligible && member.featureContext && member.key && signed && usableStoredPass(stored, admitted.invocationScan, { cacheKey: key, viaSeam: row.seam === true })) source = { schema: "rightkit.retained-invocation/2", key, rowDigest: cacheEntryIdentity(stored.row), memberKey: member.key, memberCrate, featureContext: member.featureContext, scan: admitted.invocationScan };
+              if (!admitted.invocationScan.coverageKey && !admitted.invocationScan.provesPublisher && member?.retainedSourceEligible && member.featureContext && member.key && signed && usableStoredPass(stored, admitted.invocationScan, { cacheKey: key, viaSeam: row.seam === true })) source = { schema: "rightkit.retained-invocation/2", key, rowDigest: cacheEntryIdentity(stored.row), command: admitted.invocationScan.command, memberKey: member.key, memberCrate, featureContext: member.featureContext, scan: admitted.invocationScan };
             }
             const entry = { id, key: row.status === "fail" ? failureKey : key, status: row.status, ...(source ? { source } : {}) };
             decision.retained.push(entry);
@@ -4251,7 +4353,7 @@ export async function runScans(plan, options = {}) {
           if (digest) {
             const ruleIdentity = `${INTERNAL_RULES_SCHEMA}:${CHECKER_IDENTITY}`;
             internalKey = scanCacheKey({ id: s.id, command: s.command ?? `internal:${s.internal}`, toolVersion: ruleIdentity, env: {}, inheritedEnv: inheritedEnvDigest({}), digest });
-            internalIndex = { key: sha256(`rk-row-index/1\0${s.id}`), inputs: sha256(String(digest)), env: ruleIdentity, raw: { inputs: String(digest), toolVersion: ruleIdentity, env: {}, inherited: null } };
+            internalIndex = { key: sha256(`rk-row-index/1\0${s.id}`), inputs: sha256(String(digest)), env: ruleIdentity, raw: { command: s.command ?? `internal:${s.internal}`, inputs: String(digest), toolVersion: ruleIdentity, env: {}, inherited: null } };
             // NN41: a file-only rule's violation list is a function of the same inputs, so it is keyed like its pass plus the rule code (CHECKER_IDENTITY);
             // a rule whose answer depends on the day or a remote service (FAILURE_UNCACHEABLE_INTERNAL) never has its failure reused.
             if (!FAILURE_UNCACHEABLE_INTERNAL.has(s.internal)) internalFailKey = scanCacheKey({ id: s.id, command: `${s.command ?? `internal:${s.internal}`} ;; ${FAILURE_KEY_SCHEMA}`, toolVersion: ruleIdentity, env: {}, inheritedEnv: inheritedEnvDigest({}), digest });
@@ -4265,7 +4367,11 @@ export async function runScans(plan, options = {}) {
           yield classAFingerprint(s, internalKey, internalFailKey, internalIndex, problem, uncacheableReason);
         }
         const hit = readRowCache(internalKey, admission);
-        if (internalIndex && !admission) { const idx = cache.read(internalIndex.key)?.row ?? null; row.cacheMiss = { kind: !idx ? "new" : idx.inputs === internalIndex.inputs && idx.env === internalIndex.env ? "unchanged" : "changed", ...(idx ? { last: idx.at ?? null } : {}), ...(idx?.raw ? { why: explainKeyChange(idx.raw, internalIndex.raw) } : {}), now: { inputs: internalIndex.raw.inputs.slice(0, 4000) } }; }
+        if (internalIndex) {
+          const idx = cache.read(internalIndex.key)?.row ?? null;
+          row.cacheMiss = { kind: !idx ? "new" : idx.inputs === internalIndex.inputs && idx.env === internalIndex.env ? "unchanged" : "changed", ...(idx ? { last: idx.at ?? null } : {}), ...(idx?.raw ? { why: explainKeyChange(idx.raw, internalIndex.raw) } : {}), now: { inputs: internalIndex.raw.inputs.slice(0, 4000) } };
+          row.rowIndex = { key: internalIndex.key, inputs: internalIndex.inputs, env: internalIndex.env, raw: internalIndex.raw };
+        }
         const command = s.command ?? `internal:${s.internal}`;
         const passHit = hit?.key === internalKey && hit.row?.status === "pass" && hit.row.id === s.id && hit.row.command === command;
         const failHit = passHit ? null : readRowCache(internalFailKey, admission);
@@ -4359,7 +4465,7 @@ export async function runScans(plan, options = {}) {
               const inherited = cache.narrowNodeCheck && /^node-check:/.test(s.id) ? sha256('node-check-child-env-in-digest/1') : inheritedEnvDigest(keyEnv(deps.env), s.tool ?? null);
               if (digest) {
                 cacheKey = scanCacheKey({ id: s.id, command: keyCommand(s), toolVersion, env: keyEnv(s.env ?? {}), inheritedEnv: inherited, digest });
-                keyParts = { inputs: sha256(String(digest)), env: sha256(canonicalJson({ toolVersion, env: keyEnv(s.env ?? {}), inherited })), raw: { inputs: String(digest), toolVersion, env: keyEnv(s.env ?? {}), inherited, inheritedShape: inheritedEnvShape(keyEnv(deps.env), s.tool ?? null) } };
+                keyParts = { inputs: sha256(String(digest)), env: sha256(canonicalJson({ toolVersion, env: keyEnv(s.env ?? {}), inherited })), raw: { command: s.command ?? null, inputs: String(digest), toolVersion, env: keyEnv(s.env ?? {}), inherited, inheritedShape: inheritedEnvShape(keyEnv(deps.env), s.tool ?? null) } };
                 // NN41: a deterministic compile failure is keyed like the pass plus the tool version (the client's, its identity digest), the installed broker runtime
                 // identity (options.failureIdentity: version, clientDigest, brokerDigest) and the failure namespace; the digest already binds the unit closure, lock entries and toolchain files.
                 // No identity from the caller means no failure is ever stored or reused.
@@ -4385,7 +4491,7 @@ export async function runScans(plan, options = {}) {
             if (viaSeam && signed) admission.receiptProof = hit.row.snapshotEvidence;
             const current = admission.fingerprint.memberFingerprint;
             const compatible = current?.retainedSourceEligible && current.featureContext && s.batchable?.crate === source.memberCrate && canonicalJson(current.featureContext) === canonicalJson(source.featureContext) && !source.scan.coverageKey && !source.scan.provesPublisher;
-            const valid = source.schema === "rightkit.retained-invocation/2" && compatible && signed && source.memberKey === cacheKey && cacheEntryIdentity(hit?.row) === source.rowDigest && usableStoredPass(hit, source.scan, { cacheKey: source.key, viaSeam });
+            const valid = source.schema === "rightkit.retained-invocation/2" && compatible && signed && source.memberKey === cacheKey && cacheEntryIdentity(hit?.row) === source.rowDigest && (!source.command || source.command === source.scan?.command) && typeof source.scan?.command === "string" && usableStoredPass(hit, source.scan, { cacheKey: source.key, viaSeam });
             const observation = valid ? { id: s.id, actual: "hit", status: "pass", key: source.key } : { id: s.id, actual: "run", key: source.key, reason: "retained invocation evidence absent or invalid; removal cause unknown" };
             yield observation;
             if (!valid) return { ...row, status: "not-run", code: "CLASS_B_CACHE_DISAGREEMENT", detail: observation.reason };
@@ -4403,9 +4509,8 @@ export async function runScans(plan, options = {}) {
               const rowIndexKey = sha256(`rk-row-index/1\0${s.id}`);
               const inputsDigest = keyParts.inputs;
               const envDigest = keyParts.env;
-              const strictA = admission && s.class === SCAN_CLASS.A;
-              const idx = strictA ? null : readRowCache(rowIndexKey, admission)?.row ?? null;
-              if (!strictA) row.cacheMiss = { kind: !idx ? "new" : idx.inputs === inputsDigest && idx.env === envDigest ? "unchanged" : "changed", ...(idx ? { last: idx.at ?? null } : {}), ...(idx?.raw ? { why: explainKeyChange(idx.raw, keyParts.raw) } : {}), now: { inputs: keyParts.raw.inputs.slice(0, 4000), toolVersion: keyParts.raw.toolVersion, inherited: keyParts.raw.inherited } };
+              const idx = cache.read(rowIndexKey)?.row ?? null;
+              row.cacheMiss = { kind: !idx ? "new" : idx.inputs === inputsDigest && idx.env === envDigest && (!idx.raw?.command || idx.raw.command === keyParts.raw.command) ? "unchanged" : "changed", ...(idx ? { last: idx.at ?? null } : {}), ...(idx?.raw ? { why: explainKeyChange(idx.raw, keyParts.raw) } : {}), now: { inputs: keyParts.raw.inputs.slice(0, 4000), toolVersion: keyParts.raw.toolVersion, inherited: keyParts.raw.inherited } };
               row.rowIndex = { key: rowIndexKey, inputs: inputsDigest, env: envDigest, raw: keyParts.raw };
               // A hit refreshes a row index that lacks the environment shape (stored before the shape existed), so a later key change can carry this row over.
               if (!admission && hit && hit.key === cacheKey && hit.row?.status === "pass" && !options.cacheLookupOnly && !probeScans.has(s) && !idx?.raw?.inheritedShape) {
@@ -4594,8 +4699,8 @@ export async function runScans(plan, options = {}) {
             clockExpired = true;
             if (brokerAdmission) { brokerAdmission.cancelKnown().catch(() => {}); graceTimer = setTimeout(() => timer.abort(), options.brokerCancelGraceMs ?? CARRIED_CANCEL_GRACE_MS); } else timer.abort();
           };
-          // A watched scan also has ONE wall-clock ceiling, its own limit x QUEUED_CEILING_FACTOR: a safety stop for a wedged broker queue (the broker's job deadlines are off by default), not a count.
-          const runClock = createRunClock({ limitMs, onExpire: stopScan, ...(watched ? { ceilingMs: limitMs * QUEUED_CEILING_FACTOR, onCeiling: stopScan } : {}) });
+          // G05b: no wall-clock ceiling. Time a request spends QUEUED at the broker never counts and never ends a scan; the run limit applies to the time the broker reports as running.
+          const runClock = createRunClock({ limitMs, onExpire: stopScan });
           const stopClock = () => { runClock.stop(); brokerAdmission?.stop(); if (graceTimer) clearTimeout(graceTimer); if (genRefDir) { fs.rmSync(genRefDir, { recursive: true, force: true }); genRefDir = null; } };
           const scanSignal = signal ? AbortSignal.any([signal, timer.signal]) : timer.signal;
           // A class A test row runs under the launch guard (class-a-launch-guard.mjs): its Node processes may not launch a compile.
@@ -4704,11 +4809,15 @@ export async function runScans(plan, options = {}) {
           if (signal?.aborted && (!r || r.error || r.status !== 0)) return { ...row, status: "not-run", code: "CANCELLED", detail: "cancelled while running" };
           if ((clockExpired || timer.signal.aborted || r?.error?.code === "ETIMEDOUT") && (!r || r.error || r.status !== 0)) {
             const how = `was ${brokerAdmission ? "cancelled at the broker by id and stopped" : "killed"} with its process tree; a scan that does not finish fails`;
-            if (runClock.ceilingHit) return { ...row, status: "fail", code: "TIMEOUT", detail: `${s.id} hit its wall-clock ceiling while it waited in the broker's queue (${spanText(limitMs * QUEUED_CEILING_FACTOR)}: ${QUEUED_CEILING_FACTOR} x its ${spanText(limitMs)} run limit, a safety stop for a wedged broker queue, not a count; it had waited ${spanText(runClock.queuedMs)} in the queue) and ${how}` };
             return { ...row, status: "fail", code: "TIMEOUT", detail: `${s.id} ran longer than its ${spanText(limitMs)} run limit${runClock.queuedMs > 0 ? ` (the ${spanText(runClock.queuedMs)} it waited in the broker's queue does not count)` : ""} and ${how}` };
           }
           if (!r || r.error) { status = "fail"; code = "SPAWN_ERROR"; detail = r?.error?.message ?? "no result"; }
-          else if (r.status !== 0) { status = "fail"; code = "EXIT"; detail = tail(r) || `exit ${r.status}`; }
+          else if (r.status !== 0 || r.signal) {
+            // G11: a signal, a missing exit status or a Windows NTSTATUS crash exit is a tool failure, not a verdict about the source: its own code, never stored.
+            const death = classifyToolDeath({ status: r.status, signal: r.signal, platform: deps.platform ?? process.platform });
+            if (death) { status = "fail"; code = death.code; detail = `${s.id}: the tool ${death.detail}; this is a tool failure, not a verdict, and is not stored${tail(r) ? `\n${tail(r)}` : ""}`; }
+            else { status = "fail"; code = "EXIT"; detail = tail(r) || `exit ${r.status}`; }
+          }
           // cargo-deny reports some failures only as an [ERROR] line and still exits 0 (under the broker, its nested offline
           // `cargo fetch` of crate sources is refused: "failed to fetch crates"). A deny row passes only with no [ERROR] line in
           // its complete output; output cut to the kept tail cannot prove that, so it fails too (RR, reviewer 2026-10-28).
@@ -4876,7 +4985,7 @@ export async function runScans(plan, options = {}) {
           // whose status is FAILED: a TIMED_OUT or CANCELLED job keeps its observed exit (it may be cargo's own) but its failure is the stop, never the source.
           // NN41: store a deterministic compile failure only: the broker's authenticated compile failure, or a plain exit of a compile with compiler error diagnostics and no sign of
           // the environment failing. Never a timeout, abort, SCAN_ERROR, refusal, unverified receipt, ledger problem, test run or infrastructure error (those return or carry another code).
-          if (status === "fail" && failKey && !signal?.aborted && !ledgerProblem && typeof detail === "string" && detail !== "" && (code === "EXIT" && (!carriedScan || (viaSeam && row.snapshotEvidence?.receiptStatus === "FAILED"))) && isDeterministicCompileDiagnostics(`${r?.stdout ?? ""}\n${r?.stderr ?? ""}`) && (!isRustTestRowId(s.id) || isTestCompileFailure(`${r?.stdout ?? ""}\n${r?.stderr ?? ""}`))) {
+          if (status === "fail" && failKey && !signal?.aborted && !ledgerProblem && typeof detail === "string" && detail !== "" && (code === "EXIT" && !classifyToolDeath({ status: r?.status, signal: r?.signal, platform: deps.platform ?? process.platform }) && (!carriedScan || (viaSeam && row.snapshotEvidence?.receiptStatus === "FAILED"))) && isDeterministicCompileDiagnostics(`${r?.stdout ?? ""}\n${r?.stderr ?? ""}`) && (!isRustTestRowId(s.id) || isTestCompileFailure(`${r?.stdout ?? ""}\n${r?.stderr ?? ""}`))) {
             storeScanOutcome(failKey, { id: s.id, class: s.class, command: s.command, tool: s.tool ?? null, toolVersion: row.toolVersion, status: "fail", code, detail: detail.slice(0, 6000), failureIdentity: options.failureIdentity, ...(row.authenticatedFailure ? { authenticatedFailure: row.authenticatedFailure } : {}), ...(row.jsonSummary ? { jsonSummary: row.jsonSummary } : {}) }, admission);
           }
           if (status === "pass" && !signal?.aborted) {

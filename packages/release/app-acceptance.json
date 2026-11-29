@@ -1,0 +1,28 @@
+{
+  "schema": "rightkit.app-acceptance/1",
+  "about": "The acceptance run on real apps (Adrian, 30 Nov 2026: 'acceptance should be based on a combination of HR, CR and pulse actual apps being built'). Three apps are launched together at one commit, launched again at the same commit, then at the next commit; one of them is launched twice at once. The fifteen lines AA01 to AA15 (app-acceptance-lines.mjs) are judged from those runs' own records. `base` and `next` are resolved to full commit ids when the run starts and written into the verdict.",
+  "stage": "compile",
+  "apps": [
+    { "name": "heardright", "repo": { "win32": "D:\\Claude\\heardright", "darwin": "/Volumes/D/claude/heardright" }, "base": "HEAD~1", "next": "HEAD" },
+    { "name": "coderight", "repo": { "win32": "D:\\Claude\\coderight", "darwin": "/Volumes/D/claude/coderight" }, "base": "HEAD~1", "next": "HEAD" },
+    { "name": "pulse", "repo": { "win32": "D:\\Claude\\pulse", "darwin": "/Volumes/D/claude/pulse" }, "base": "HEAD~1", "next": "HEAD" }
+  ],
+  "twiceApp": "heardright",
+  "limits": {
+    "gapMs": 2000,
+    "gapSource": "The requirement is no gap. Two seconds is the broker's own spawn preparation as its receipts recorded it on the Dell on 29 Nov (postPermitPrepareMs 345 to 1,894 ms over 31 jobs of CodeRight a039a0412); the gaps measured that day were 1.4 to 5.8 s.",
+    "sendSlackMs": 2000
+  },
+  "limitsMs": {
+    "heardright": { "first": null, "repeat": null, "next": null, "twice-1": null, "twice-2": null },
+    "coderight": { "first": null, "repeat": null, "next": null },
+    "pulse": { "first": null, "repeat": null, "next": null }
+  },
+  "limitsRule": "A limit is the whole wall clock of a run, time at the broker included. null means not yet measured, and AA14 is 'not measured' while any is null. Each limit is set from the worst time of three accepted runs of that app and phase on this host x 1.5, by the owner, in the commit that records those three runs; a limit never rises without his words.",
+  "cpu": {
+    "capPercent": 80,
+    "tolerancePercent": 5,
+    "overShare": 0.05,
+    "source": "Adrian, 4 Nov: 'max 80% usage. to let my pcs functon still'. Five points and one sample in twenty cover one-second sampling noise; they are not a second budget."
+  }
+}

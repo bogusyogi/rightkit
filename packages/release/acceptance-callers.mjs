@@ -17,7 +17,7 @@ import { pathToFileURL } from "node:url";
 export const PASS = "pass", FAIL = "fail";
 
 /** Files of `repo` (git-tracked) that name `rightkit-gate`, outside the gate's own package, its tests and the docs. */
-export function filesNamingGate(repo, { git = (args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }) } = {}) {
+export function filesNamingGate(repo, { git = (args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true }) } = {}) {
   let out = "";
   try { out = git(["grep", "-l", "rightkit-gate", "--", ".", ":!packages/release/**", ":!docs/**", ":!**/*.md", ":!**/*.test.mjs", ":!**/CHANGELOG*"]); } catch (e) { if (e.status !== 1) throw e; }
   return out.split(/\r?\n/).filter(Boolean).map((f) => f.replaceAll("\\", "/")).sort();

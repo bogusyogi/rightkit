@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { defaultSpawnAsync, fileScanCache, runScans } from "./deterministic-scans.mjs";
 import { openClassBHistory } from "./class-a-cache-history.mjs";
-import { workspaceManifestDigest } from "./cargo-selection.mjs";
+import { workspaceManifestDigest, crateFeatureContextDigest } from "./cargo-selection.mjs";
 
 const cold = (rows) => rows.map(({ id }) => ({ id, expected: "run" }));
 const warm = (decision, rows = decision.fingerprints) => rows.map(({ id, key, failureKey }) => {
@@ -133,7 +133,9 @@ async function independentGroupFixture(t) {
   const nativeCargo = native.stdout.trim();
   assert.ok(path.isAbsolute(nativeCargo) && fs.existsSync(nativeCargo), "rustup resolves installed native Cargo");
   const digest = f.cache.digest;
-  f.cache.digest = (scan) => scan.batch ? JSON.stringify({ members: digest(scan), manifests: workspaceManifestDigest(f.root) }) : digest(scan);
+  f.cache.digest = (scan) => scan.batch
+    ? JSON.stringify({ members: digest(scan), features: scan.batch.units.map((u) => [u, crateFeatureContextDigest(f.root, u)]) })
+    : JSON.stringify({ member: digest(scan), features: scan.batchable?.crate ? crateFeatureContextDigest(f.root, scan.batchable.crate) : workspaceManifestDigest(f.root) });
   // Native Cargo asks `rustc` on PATH for target information; inside a gate run that is the managed shim, which refuses this temporary
   // workspace outside the repository and managed roots (macOS, 0.6.80). The toolchain's own rustc beside native Cargo answers instead.
   const nativeRustc = path.join(path.dirname(nativeCargo), `rustc${process.platform === "win32" ? ".exe" : ""}`);
@@ -231,32 +233,99 @@ test("publisher consumer transition discards ordinary group source & admits inde
   });
 });
 
-test("changed Cargo feature inputs replace old group eligibility; a missing stored group refuses", async (t) => {
+test("F1 narrowed closure: editing unrelated sibling Cargo.toml keeps core cached while rerunning edited; missing replacement refuses", async (t) => {
   const f = await independentGroupFixture(t);
   const first = await f.run();
   assert.equal(first.ok, true, JSON.stringify(first));
-  const original = first.classBCacheDecision.fingerprints.find(({ id }) => id === "check:core");
+  const originalCore = first.classBCacheDecision.fingerprints.find(({ id }) => id === "check:core");
+  const originalEdited = first.classBCacheDecision.fingerprints.find(({ id }) => id === "check:edited");
   const unchanged = fs.readFileSync(path.join(f.root, "core/src/lib.rs"), "utf8");
   const manifest = path.join(f.root, "edited/Cargo.toml");
   fs.writeFileSync(manifest, fs.readFileSync(manifest, "utf8").replace('default = ["enabled"]', 'default = []'));
   const result = await f.run();
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(fs.readFileSync(path.join(f.root, "core/src/lib.rs"), "utf8"), unchanged);
-  assert.deepEqual(result.classBCacheDecision.dispatchedRows, ["check:core", "check:edited"]);
-  assert.deepEqual(f.argv()[1], ["-p", "core", "-p", "edited", "--message-format=short"]);
-  assert.equal(f.resolutions.length, 0, "a changed manifest reruns the whole group and still asks Cargo to resolve nothing (GC-A18, 2026-11-29)");
-  assert.equal(result.classBCacheDecision.memberForecast.every(({ source, expected }) => source === undefined && expected === "run"), true);
-  const replacement = result.classBCacheDecision.fingerprints.find(({ id }) => id === "check:core");
-  assert.notEqual(replacement.key, original.key);
-  assert.equal(f.cache.readOutcome(original.key).entry.row.status, "pass", "old evidence still exists but is ineligible");
-  fs.unlinkSync(path.join(f.root, "cache", `${replacement.key}.json`));
-  f.edit(2);
+  // With zero shared deps in Cargo.lock, edited/Cargo.toml only invalidates edited (not unrelated core).
+  assert.deepEqual(result.classBCacheDecision.dispatchedRows, ["check:edited"]);
+  assert.deepEqual(f.argv()[1], ["-p", "edited", "--message-format=short"]);
+  assert.equal(f.resolutions.length, 0, "F1 + GC-A18 ask Cargo to resolve nothing");
+  assert.equal(result.classBCacheDecision.fingerprints.find(({ id }) => id === "check:core").invocationId, originalCore.invocationId);
+  const replacementEdited = result.classBCacheDecision.fingerprints.find(({ id }) => id === "check:edited");
+  assert.notEqual(replacementEdited.key, originalEdited.key);
+  assert.equal(f.cache.readOutcome(originalCore.key).entry.row.status, "pass", "group evidence still exists and remains valid for unrelated core");
+  fs.unlinkSync(path.join(f.root, "cache", `${replacementEdited.key}.json`));
   const missing = await f.run();
   assert.equal(missing.ok, false);
-  assert.equal(missing.classBCacheDecision.memberForecast.find(({ id }) => id === "check:core").expected, "hit");
-  assert.ok(missing.classBCacheDecision.mismatches.some(({ id, expected, actual }) => id === "check:core" && expected === "hit" && actual === "run"));
+  assert.equal(missing.classBCacheDecision.memberForecast.find(({ id }) => id === "check:edited").expected, "hit");
+  assert.ok(missing.classBCacheDecision.mismatches.some(({ id, expected, actual }) => id === "check:edited" && expected === "hit" && actual === "run"));
   assert.deepEqual(missing.classBCacheDecision.dispatchedRows, []);
   assert.equal(f.argv().length, 2);
+});
+
+test("Negative control #2 (F1 unification guard): sibling changing shared-dep features reruns affected crates while unrelated hits", async (t) => {
+  const f = fixture(t, { grouped: true, withHistory: true });
+  const names = ["core", "sibling", "unrelated"];
+  fs.writeFileSync(path.join(f.root, "Cargo.toml"), '[workspace]\nmembers = ["core", "sibling", "shared", "unrelated"]\nresolver = "2"\n');
+  fs.writeFileSync(path.join(f.root, "rust-toolchain.toml"), '[toolchain]\nchannel = "1.90.0"\n');
+  fs.writeFileSync(path.join(f.root, "Cargo.lock"), [
+    "version = 3",
+    "",
+    '[[package]]\nname = "shared"\nversion = "0.1.0"\nchecksum = "aaa"\n',
+    '[[package]]\nname = "core"\nversion = "0.1.0"\ndependencies = [\n "shared",\n]\n',
+    '[[package]]\nname = "sibling"\nversion = "0.1.0"\ndependencies = [\n "shared",\n]\n',
+    '[[package]]\nname = "unrelated"\nversion = "0.1.0"\n',
+  ].join("\n"));
+  fs.mkdirSync(path.join(f.root, "shared/src"), { recursive: true });
+  fs.writeFileSync(path.join(f.root, "shared/Cargo.toml"), '[package]\nname = "shared"\nversion = "0.1.0"\nedition = "2021"\n\n[features]\ndefault = []\nextra = []\n');
+  fs.writeFileSync(path.join(f.root, "shared/src/lib.rs"), "pub fn s() -> u8 { 1 }\n");
+  for (const name of names) {
+    fs.mkdirSync(path.join(f.root, name, "src"), { recursive: true });
+    const deps = name === "unrelated" ? "" : '\n[dependencies]\nshared = { path = "../shared" }\n';
+    fs.writeFileSync(path.join(f.root, name, "Cargo.toml"), `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n${deps}`);
+    fs.writeFileSync(path.join(f.root, name, "src/lib.rs"), "pub fn v() -> u8 { 1 }\n");
+  }
+  const marker = path.join(f.root, "unify-argv.jsonl");
+  const program = `require('node:fs').appendFileSync(${JSON.stringify(marker)}, JSON.stringify(process.argv.slice(1)) + '\\n')`;
+  f.plan.scans = names.map((name) => {
+    const args = ["--eval", program, "--", "-p", name, "--message-format=short"];
+    const scan = { id: `check:${name}`, class: "B", root: "content", cwd: ".", tool: "node", args, command: `${process.execPath} ${args.join(" ")}`, batchable: { key: "unify-test", at: 3, crate: name, unit: name } };
+    f.inputs.set(scan.id, fs.readFileSync(path.join(f.root, name, "src/lib.rs"), "utf8"));
+    return scan;
+  });
+  const baseDigest = f.cache.digest;
+  f.cache.digest = (scan) => scan.batch
+    ? JSON.stringify({ members: baseDigest(scan), features: scan.batch.units.map((u) => [u, crateFeatureContextDigest(f.root, u)]) })
+    : JSON.stringify({ member: baseDigest(scan), features: baseDigest(scan) ? crateFeatureContextDigest(f.root, scan.batchable.crate) : null });
+  const run = async () => {
+    const history = f.openHistory();
+    const res = await f.run(history.forecast);
+    if (!res.classBCacheDecision.mismatches.length) history.record(res.classBCacheDecision);
+    return res;
+  };
+
+  // Run 1: cold grouped batch of all three.
+  const coldRun = await run();
+  assert.equal(coldRun.ok, true, JSON.stringify(coldRun));
+  assert.deepEqual(coldRun.classBCacheDecision.dispatchedRows, ["check:core", "check:sibling", "check:unrelated"]);
+
+  // Sibling changes features on shared dep -> feature unification forces core AND sibling to rerun; unrelated hits!
+  const sibManifest = path.join(f.root, "sibling/Cargo.toml");
+  fs.writeFileSync(sibManifest, fs.readFileSync(sibManifest, "utf8").replace('shared = { path = "../shared" }', 'shared = { path = "../shared", features = ["extra"] }'));
+  const unifyRun = await run();
+  assert.equal(unifyRun.ok, true, JSON.stringify(unifyRun));
+  assert.deepEqual(unifyRun.classBCacheDecision.dispatchedRows, ["check:core", "check:sibling"]);
+
+  // Lock change on shared dep -> reachers (core + sibling) rerun; unrelated stays cached!
+  fs.writeFileSync(path.join(f.root, "Cargo.lock"), fs.readFileSync(path.join(f.root, "Cargo.lock"), "utf8").replace('checksum = "aaa"', 'checksum = "bbb"'));
+  const lockRun = await run();
+  assert.equal(lockRun.ok, true, JSON.stringify(lockRun));
+  assert.deepEqual(lockRun.classBCacheDecision.dispatchedRows, ["check:core", "check:sibling"]);
+
+  // Workspace toolchain config change -> every crate in the workspace reruns!
+  fs.writeFileSync(path.join(f.root, "rust-toolchain.toml"), '[toolchain]\nchannel = "1.91.0"\n');
+  const tcRun = await run();
+  assert.equal(tcRun.ok, true, JSON.stringify(tcRun));
+  assert.deepEqual(tcRun.classBCacheDecision.dispatchedRows, ["check:core", "check:sibling", "check:unrelated"]);
 });
 
 test("mixed A+B mode completes A then blocks whole B set on forecast divergence", async (t) => {

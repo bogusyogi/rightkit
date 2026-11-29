@@ -801,6 +801,8 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
       if (!app) fail("externalBin on macOS needs an .app entry in sign.prePackageFiles");
       writeExternalBinReceipt(root, finishMacExternalBin(externalPlan, app.file, root));
     }
+    // Item #4: run target.preSeal right after codesigning and BEFORE any macOS notarization so ANE/engine identity drift fails before paying notarization time.
+    runMacPreSealBeforeNotarize(root);
     // Opt-in (notarize.appBeforePackage): staple the .app itself before the package step copies it into the DMG.
     if (target.notarize.appBeforePackage) await notarizeAppBeforePackage(root);
   }
@@ -906,6 +908,7 @@ if (target.postSign && opts.platform !== "win" && (opts.platform !== "mac" || ru
 }
 
 if (opts.platform === "mac") {
+  runMacPreSealBeforeNotarize(root);
   const archive = resolveReleaseArtifactPath(root, target.notarize.file);
   await mustExist(archive, `missing macOS notarization archive: ${archive}`);
   await notarizeMacos(archive, root);
@@ -1240,6 +1243,28 @@ function hasNativeTargetSpecificPrePackage(target, packageHook) {
   if (!target?.prePackage || !packageHook || target.prePackage.cmd !== packageHook.cmd) return false;
   const args = target.prePackage.args ?? [];
   return args.some((arg) => ["--platform", "--architecture", "--target", "--out"].includes(arg));
+}
+
+let macPreSealRan = false;
+function runMacPreSealBeforeNotarize(root) {
+  if (macPreSealRan || !target?.preSeal || opts.dryRun) return;
+  macPreSealRan = true;
+  const cmd = target.preSeal.cmd;
+  if (typeof cmd !== "string" || !cmd.trim()) fail("release preSeal check must declare a command");
+  const args = Array.isArray(target.preSeal.args) ? target.preSeal.args.map(String) : [];
+  const cwd = path.resolve(root, target.preSeal.cwd ?? ".");
+  const r = spawnSync(cmd, args, {
+    cwd,
+    env: {
+      ...process.env,
+      RIGHT_RELEASE_PLATFORM: opts.platform,
+      ...(process.env.RIGHT_RELEASE_RELEASE_ID ? { RIGHT_RELEASE_RELEASE_ID: process.env.RIGHT_RELEASE_RELEASE_ID } : {}),
+    },
+    stdio: "inherit",
+    windowsHide: true,
+    shell: false,
+  });
+  if (r.status !== 0) fail(`release preSeal check failed: ${cmd} ${args.join(" ")}`);
 }
 
 // Post-release target/ hygiene: `cargo sweep --installed` deletes artifacts left

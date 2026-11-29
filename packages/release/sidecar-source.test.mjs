@@ -2,8 +2,11 @@
 // workspace (acceptance case 3 on gate 0.6.63, 2026-11-24; rightkit#1514). The gate now keys the sidecar's own sources from the commit and, when they are
 // those of the last staging, only has the staged files checked.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
-import { sidecarSourceDirs, sidecarSourceKey } from "./bin/rightkit-gate.mjs";
+import { sidecarSourceDirs, sidecarSourceKey, treeScopedStaging, webBuildCacheList } from "./bin/rightkit-gate.mjs";
 import { isRememberedRead } from "./deterministic-scans.mjs";
 
 const C = "c".repeat(40);
@@ -75,5 +78,41 @@ test("a staging the sync removed is put back from its kept copy when the sources
   // put back: only when the key matches and the receipt is gone from the snapshot
   assert.match(src, /keyOf\(nowParts\) === prior\.key && Array\.isArray\(prior\.kept\) && typeof prior\.receipt === "string" && !fs\.existsSync\(path\.join\(ds\.path, prior\.receipt\)\)/);
   // kept: the receipt and every staged file, recorded in the state
-  assert.match(src, /const files = \[receiptAbs, \.\.\.\(Array\.isArray\(result\?\.files\)/); assert.match(src, /\.\.\.\(kept \? \{ kept \} : \{\}\)/);
+  assert.match(src, /const files = \[\.\.\.new Set\(\[receiptAbs, \.\.\.\[\.\.\.reportedPaths\(result\)\]\.map\(underApp\)\]\)\]/); assert.match(src, /\.\.\.\(kept \? \{ kept \} : \{\}\)/);
+});
+
+test("the kept copy of a staging holds every path the step reported, the notices of a staged library included", async () => {
+  const { reportedPaths } = await import("./stage-ledger.mjs");
+  // The shape of HeardRight's staging on the Dell (30 Nov): a library row carries its licence and notice files as nested paths.
+  const staged = { files: [
+    { kind: "cargo-bin", path: "src-tauri/binaries/engine.exe", package: "engine" },
+    { kind: "native-library", path: "src-tauri/resources/runtime/onnxruntime.dll", license: { path: "src-tauri/resources/third-party/onnxruntime/LICENSE" }, notices: [{ path: "src-tauri/resources/third-party/onnxruntime/NOTICES.txt" }] },
+  ] };
+  assert.deepEqual([...reportedPaths(staged)].sort(), ["src-tauri/binaries/engine.exe", "src-tauri/resources/runtime/onnxruntime.dll", "src-tauri/resources/third-party/onnxruntime/LICENSE", "src-tauri/resources/third-party/onnxruntime/NOTICES.txt"]);
+});
+
+test("a staging of pinned libraries beside Cargo binaries is recorded for the commit's tree; one that runs a command or follows a remote is not", () => {
+  const mixed = { files: [{ kind: "cargo-bin", package: "engine" }, { kind: "ffmpeg" }, { kind: "native-library" }, { kind: "resource" }] };
+  assert.equal(sidecarSourceDirs({ git: gitOf(base), commit: C, result: mixed }), null, "no list of source folders exists for it");
+  assert.equal(treeScopedStaging(mixed), true);
+  assert.equal(treeScopedStaging({ files: [{ kind: "cargo-bin", package: "engine" }, { kind: "command" }] }), false);
+  assert.equal(treeScopedStaging({ files: [{ kind: "remote" }] }), false);
+  assert.equal(treeScopedStaging({ files: [{ kind: "something-new" }] }), false, "a kind this gate does not know is not assumed to be pinned");
+  assert.equal(treeScopedStaging({ files: [] }), false); assert.equal(treeScopedStaging(null), false);
+  // The record of such a staging is keyed by the tree and marked, and the next run reads the key the same way.
+  const src = fs.readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
+  assert.match(src, /prior\.scope === "tree" \? treeParts\(\) : partsNow\(prior\.dirs\)/);
+  assert.match(src, /\.\.\.\(byTree \? \{ scope: "tree" \} : \{\}\)/);
+});
+
+test("the web-build cache names what the web build produced; a cache written before holds every declared input", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-webcache-"));
+  const declared = ["app/dist", "app/src-tauri/binaries", "app/src-tauri/resources/runtime"];
+  assert.equal(webBuildCacheList(dir, declared), null, "no .complete: not a finished cache");
+  fs.writeFileSync(path.join(dir, ".complete"), "2026-11-03T10:00:00.000Z\n");
+  assert.deepEqual(webBuildCacheList(dir, declared), declared, "an older cache: every declared input, as it was written");
+  fs.writeFileSync(path.join(dir, ".complete"), JSON.stringify({ schema: 2, at: "2026-11-30T00:00:00Z", outputs: ["app/dist"] }));
+  assert.deepEqual(webBuildCacheList(dir, declared), ["app/dist"], "HeardRight: the bundle alone, though the app declares its sidecars and runtime too");
+  assert.equal(webBuildCacheList(dir, ["app/other"]), null, "an output the commit no longer declares is not restored");
+  fs.rmSync(dir, { recursive: true, force: true });
 });

@@ -75,6 +75,14 @@ export function validateSigningRequest(request, { roots, stagingRoot, io = fs } 
     if (request.schema !== 1) fail("MAC_SIGNING_AGENT_PROTOCOL", "Unsupported protocol schema");
     return request;
   }
+  if (request?.type === "probe") {
+    shape(request, ["schema", "token", "type", "profile"]);
+    if (request.schema !== 1) fail("MAC_SIGNING_AGENT_PROTOCOL", "Unsupported protocol schema");
+    if (request.profile !== undefined && (typeof request.profile !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_. -]{0,127}$/.test(request.profile))) {
+      fail("MAC_SIGNING_AGENT_PROTOCOL", "Invalid keychain profile name");
+    }
+    return request;
+  }
   const notary = ["notarize", "staple"].includes(request?.type);
   if (!["codesign", "codesign-argv", "updater", "notarize", "staple"].includes(request?.type)) fail("MAC_SIGNING_AGENT_PROTOCOL", "Unsupported signing request type");
   shape(request, [...common, ...(notary ? ["path", "profile", "staple", "app", "validateOnly"] : request.type === "codesign-argv" ? ["argv", "targets"] : [request.type === "codesign" ? "items" : "files"])]);
@@ -163,7 +171,37 @@ export function authenticateSigningToken(candidate, token) {
 }
 export function executeSigningRequest(request, { run = spawnSync, home = os.userInfo().homedir,
   username = os.userInfo().username, pnpm, environmentPath, now = Date.now } = {}) {
-  if (request.type === "health") return { schema: 1, ok: true, service: AGENT_LABEL, pid: process.pid, capabilities: ["codesign", "codesign-argv", "updater", "notarize", "staple", "codesign-identifier"] };
+  if (request.type === "health") return { schema: 1, ok: true, service: AGENT_LABEL, pid: process.pid, capabilities: ["codesign", "codesign-argv", "updater", "notarize", "staple", "codesign-identifier", "probe"] };
+  if (request.type === "probe") {
+    const probeEnv = { HOME: home, PATH: environmentPath ?? "/usr/bin:/bin:/usr/sbin:/sbin", TMPDIR: path.join(signingAgentPaths(home).directory, "tmp") };
+    const probeOpts = { env: probeEnv, encoding: "utf8", stdio: "pipe", shell: false, windowsHide: true, timeout: 10000, maxBuffer: MAX_FRAME };
+    const idRes = run("/usr/bin/security", ["find-identity", "-v", "-p", "codesigning"], probeOpts);
+    const hasDeveloperId = !idRes.error && idRes.status === 0 && /"Developer ID Application:/.test(String(idRes.stdout ?? ""));
+    const kcRes = run("/usr/bin/security", ["show-keychain-info", path.join(home, "Library", "Keychains", "login.keychain-db")], probeOpts);
+    const keychainOk = !kcRes.error && kcRes.status === 0 && !/errSecInteractionNotAllowed|User interaction is not allowed/i.test(String(kcRes.stderr ?? ""));
+    let notaryOk;
+    if (request.profile) {
+      const saved = run("/usr/bin/security", ["find-generic-password", "-s", `com.apple.gke.notary.tool.saved-creds.${request.profile}`], probeOpts);
+      if (!saved.error && saved.status === 0) {
+        notaryOk = true;
+      } else {
+        const hist = run("/usr/bin/xcrun", ["notarytool", "history", "--keychain-profile", request.profile, "--output-format", "json"], probeOpts);
+        notaryOk = !hist.error && hist.status === 0;
+      }
+    }
+    const problems = [];
+    if (!hasDeveloperId) problems.push("Developer ID Application identity unavailable");
+    if (!keychainOk) problems.push("Aqua login keychain unreadable");
+    if (request.profile && notaryOk === false) problems.push(`notarytool keychain profile ${request.profile} unavailable`);
+    return {
+      schema: 1,
+      ok: true,
+      hasDeveloperId,
+      keychainOk,
+      ...(request.profile ? { notaryOk } : {}),
+      ...(problems.length ? { detail: problems.join("; ") } : {}),
+    };
+  }
   const deadline = now() + request.timeoutMs;
   const env = { HOME: home, PATH: environmentPath, TMPDIR: path.join(signingAgentPaths(home).directory, "tmp") };
   if (request.type === "codesign-argv") {

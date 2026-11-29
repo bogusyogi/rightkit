@@ -83,28 +83,28 @@ test("malformed JSON lines are counted, not fatal", () => {
 // ---- the call plan -------------------------------------------------------------------------------------------
 
 const crate = (name, extra = {}) => ({ name, hasLib: true, declaresFeatures: false, ...extra });
-const plan = (crates, host = "win32") => planCalls({ crates, host, hostTriple: host === "win32" ? WIN : host === "darwin" ? MAC : LIN, otherTriples: [WIN, LIN, MAC].filter((t) => osOfTriple(t) !== host) });
+const plan = (crates, host = "win32") => planCalls({ crates, host, hostTriple: host === "win32" ? WIN : host === "darwin" ? MAC : LIN });
 
-test("plain crates: five together calls, every crate in each; lint is one call per target, never two targets in one call", () => {
+test("plain crates: three together calls on host target only; lint is single native target", () => {
   const calls = plan([crate("a"), crate("b"), crate("c")]);
-  assert.deepEqual(calls.map((c) => c.id), ["lint:default:win32", "lint:default:linux", "lint:default:darwin", "test-build:default", "docs:default"]);
+  assert.deepEqual(calls.map((c) => c.id), ["lint:default:win32", "test-build:default", "docs:default"]);
   for (const c of calls) assert.deepEqual(c.crates.map((x) => x.name), ["a", "b", "c"]);
   for (const c of calls) assert.equal(c.args.filter((a) => a === "--target").length, 1, `${c.id} names exactly one target`);
-  assert.deepEqual(calls.slice(0, 3).map((c) => c.args[c.args.indexOf("--target") + 1]), [WIN, LIN, MAC]);
+  assert.equal(calls[0].args[calls[0].args.indexOf("--target") + 1], WIN);
   assert.deepEqual(calls[0].args.slice(-3), ["--", "-D", "warnings"]);
-  assert.ok(calls[0].args.includes("--message-format=json") && calls[4].args.includes("--message-format=json"));
+  assert.ok(calls[0].args.includes("--message-format=json") && calls[2].args.includes("--message-format=json"));
 });
 
-test("216 plain crates are still five calls: the call count does not grow with the crate count", () => {
+test("216 plain crates are still three calls: the call count does not grow with the crate count", () => {
   const many = Array.from({ length: 216 }, (_, i) => crate(`c${String(i).padStart(3, "0")}`));
-  assert.equal(plan(many).length, 5);
+  assert.equal(plan(many).length, 3);
 });
 
-test("a crate limited to some platforms is left out of the targets it cannot build and off hosts it does not run on", () => {
+test("a crate limited to some platforms is kept on its host targets and skipped off hosts it does not run on", () => {
   const limited = crate("sys", { platforms: ["darwin", "win32"] });
   const calls = plan([crate("a"), limited]);
   const lint = calls.filter((c) => c.stage === "lint");
-  assert.deepEqual(lint.map((c) => [c.crates.map((x) => x.name), c.crates[0].targets]), [[["a", "sys"], [WIN]], [["a"], [LIN]], [["a", "sys"], [MAC]]]);
+  assert.deepEqual(lint.map((c) => [c.crates.map((x) => x.name), c.crates[0].targets]), [[["a", "sys"], [WIN]]]);
   assert.equal(plan([limited], "linux").length, 0);
   assert.deepEqual(planNotes({ crates: [limited], host: "linux" }).notOnThisHost, ["sys"]);
 });
@@ -117,10 +117,10 @@ test("a crate with features and no config gets default and --all-features, both 
   assert.ok(calls.filter((c) => c.round === "all-features").every((c) => c.stage === "lint"), "all-features is lint only");
 });
 
-test("declared feature sets: each is its own single-crate call set; a host-scoped set runs only there and gets no other-OS lint", () => {
+test("declared feature sets: each is its own single-crate call set on native host target only", () => {
   const db = crate("db", { declaresFeatures: true, config: { featureSets: [["--features", "bundled"], ["--features", "sqlcipher-libtomcrypt"]], checkFeatureSets: [{ features: ["--features", "sqlcipher-system"], hosts: ["darwin", "linux"], hostsReason: "needs system crypto" }] } });
   const win = plan([db]);
-  assert.deepEqual(win.map((c) => c.id), ["lint:db[bundled]:win32", "lint:db[bundled]:linux", "lint:db[bundled]:darwin", "test-build:db[bundled]", "docs:db[bundled]", "lint:db[sqlcipher-libtomcrypt]:win32", "lint:db[sqlcipher-libtomcrypt]:linux", "lint:db[sqlcipher-libtomcrypt]:darwin", "test-build:db[sqlcipher-libtomcrypt]", "docs:db[sqlcipher-libtomcrypt]"]);
+  assert.deepEqual(win.map((c) => c.id), ["lint:db[bundled]:win32", "test-build:db[bundled]", "docs:db[bundled]", "lint:db[sqlcipher-libtomcrypt]:win32", "test-build:db[sqlcipher-libtomcrypt]", "docs:db[sqlcipher-libtomcrypt]"]);
   assert.ok(!win.some((c) => c.round === "default"), "a crate that declares sets without [] is not in the default round");
   const mac = plan([db], "darwin");
   const scoped = mac.filter((c) => c.id.startsWith("lint:db[sqlcipher-system]"));
@@ -167,7 +167,9 @@ test("the real ci/gate.config.json plans without error on every host, and the to
 import os from "node:os";
 import { callKey, fileStore, restrictCall, resultsByCrate, runCalls } from "./run-calls.mjs";
 
-const IDENT = { commit: "a".repeat(40), toolchain: "1.99.1", host: "win32", broker: "rustright-f448a440", gate: "0.7.0" };
+const IDENT = { toolchain: "1.99.1", host: "win32", broker: "rustright-f448a440" };
+/** The content digest of a call that reads the same thing in every test that does not care. */
+const SAME = () => "c".repeat(64);
 /** A fake broker: `red` crates produce an error, crates depending on a red crate (`deps`) produce no artifact, every job is recorded. */
 function fakeBroker({ red = [], deps = {} } = {}) {
   const sent = [];
@@ -189,27 +191,33 @@ const tmpStore = () => fileStore(fs.mkdtempSync(path.join(os.tmpdir(), "gate-cal
 test("a clean run sends each call once; the same commit again sends nothing", () => {
   const calls = plan([crate("a"), crate("b"), crate("c")]);
   const store = tmpStore(); const broker = fakeBroker();
-  const first = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: broker.send, store, identity: IDENT, hostTriple: WIN });
-  assert.deepEqual(first.counts, { calls: 5, ran: 5, skipped: 0, jobs: 5, greenReruns: 0, notRemembered: 0 });
-  const second = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: broker.send, store, identity: IDENT, hostTriple: WIN });
-  assert.deepEqual(second.counts, { calls: 5, ran: 0, skipped: 5, jobs: 0, greenReruns: 0, notRemembered: 0 });
-  assert.equal(broker.sent.length, 5, "the rerun reached the broker zero times");
+  const first = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: broker.send, store, identity: IDENT, hostTriple: WIN, contentOf: SAME });
+  assert.deepEqual(first.counts, { calls: 3, ran: 3, skipped: 0, jobs: 3, greenReruns: 0, notRemembered: 0 });
+  const second = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: broker.send, store, identity: IDENT, hostTriple: WIN, contentOf: SAME });
+  assert.deepEqual(second.counts, { calls: 3, ran: 0, skipped: 3, jobs: 0, greenReruns: 0, notRemembered: 0 });
+  assert.equal(broker.sent.length, 3, "the rerun reached the broker zero times");
   assert.ok(second.outcomes.every((o) => o.results.every((r) => r.result === "passed") && o.evidence?.requestId));
 });
 
-test("a new commit sends every call again: evidence is never reused across commits", () => {
+test("what a call reads decides reuse: the same content on another commit sends nothing, other content sends every call again", () => {
   const calls = plan([crate("a")]); const store = tmpStore(); const broker = fakeBroker();
-  runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: broker.send, store, identity: IDENT, hostTriple: WIN });
-  const next = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: broker.send, store, identity: { ...IDENT, commit: "b".repeat(40) }, hostTriple: WIN });
-  assert.equal(next.counts.ran, 5);
-  assert.notEqual(callKey(calls[0], IDENT), callKey(calls[0], { ...IDENT, gate: "0.7.1" }), "a gate change is a different key");
-  assert.throws(() => callKey(calls[0], { ...IDENT, broker: "" }), /identity\.broker/);
+  const run = (contentOf, identity = IDENT) => runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: broker.send, store, identity, hostTriple: WIN, contentOf });
+  run(SAME);
+  assert.equal(run(SAME, { ...IDENT, commit: "b".repeat(40) }).counts.ran, 0, "a commit is not part of the key");
+  assert.equal(run(() => "d".repeat(64)).counts.ran, 3, "other content is another key");
+  assert.notEqual(callKey(calls[0], IDENT, {}, SAME()), callKey(calls[0], { ...IDENT, broker: "other" }, {}, SAME()));
+  assert.notEqual(callKey(calls[0], IDENT, {}, SAME()), callKey(calls[0], IDENT, {}, "d".repeat(64)));
+  assert.equal(callKey(calls[0], IDENT, {}, SAME()), callKey(calls[0], { ...IDENT, commit: "b".repeat(40), gate: "anything" }, {}, SAME()), "neither the commit nor a hash of the gate folder is in the key");
+  assert.throws(() => callKey(calls[0], { ...IDENT, broker: "" }, {}, SAME()), /identity\.broker/);
+  assert.throws(() => callKey(calls[0], IDENT, {}, undefined), /content is missing/);
+  assert.throws(() => runCalls({ calls, send: broker.send, store, identity: IDENT, hostTriple: WIN }), /needs contentOf/);
+  assert.match(fs.readFileSync(new URL("./run-calls.mjs", import.meta.url), "utf8"), /v: 3, schema: CALL_KEY_SCHEMA/);
 });
 
 test("one red crate fails alone: its dependent is not built, every other crate passes with signed evidence from a job that exited 0", () => {
   const calls = plan([crate("a"), crate("b"), crate("c"), crate("d")]).filter((c) => c.id === "lint:default:win32");
   const broker = fakeBroker({ red: ["a"], deps: { b: ["a"] } });
-  const { outcomes, counts } = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: broker.send, store: tmpStore(), identity: IDENT, hostTriple: WIN });
+  const { outcomes, counts } = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: broker.send, store: tmpStore(), identity: IDENT, hostTriple: WIN, contentOf: SAME });
   assert.deepEqual(outcomes[0].results.map((r) => [r.crate, r.result]), [["a", "failed"], ["b", "not-built"], ["c", "passed"], ["d", "passed"]]);
   assert.deepEqual(counts, { calls: 1, ran: 1, skipped: 0, jobs: 2, greenReruns: 1, notRemembered: 0 });
   assert.deepEqual(broker.sent[1].crates.map((c) => c.name), ["c", "d"], "the second job names only the crates that passed");
@@ -223,18 +231,18 @@ test("one red crate fails alone: its dependent is not built, every other crate p
 test("a red call is never remembered: the next run sends it again; the green rerun is remembered under its own key", () => {
   const calls = plan([crate("a"), crate("c")]).filter((c) => c.id === "lint:default:win32");
   const store = tmpStore();
-  runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: fakeBroker({ red: ["a"] }).send, store, identity: IDENT, hostTriple: WIN });
+  runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: fakeBroker({ red: ["a"] }).send, store, identity: IDENT, hostTriple: WIN, contentOf: SAME });
   const fixed = fakeBroker();
-  const after = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: fixed.send, store, identity: IDENT, hostTriple: WIN });
+  const after = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: fixed.send, store, identity: IDENT, hostTriple: WIN, contentOf: SAME });
   assert.equal(after.counts.ran, 1, "the call that had a red crate runs again");
-  assert.ok(store.get(callKey(restrictCall(calls[0], ["c"]), IDENT)), "the green-only call was remembered");
+  assert.ok(store.get(callKey(restrictCall(calls[0], ["c"]), IDENT, {}, SAME())), "the green-only call was remembered");
 });
 
 test("a refused call and a job that exits non-zero with nothing attributed prove nothing", () => {
   const calls = plan([crate("a")]).filter((c) => c.id === "lint:default:win32");
-  const refused = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: () => ({ status: 125, stdout: "", stderr: "", refusal: { code: "RK_APP_BUILD_IN_PROGRESS", message: "busy" } }), store: tmpStore(), identity: IDENT, hostTriple: WIN });
+  const refused = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: () => ({ status: 125, stdout: "", stderr: "", refusal: { code: "RK_APP_BUILD_IN_PROGRESS", message: "busy" } }), store: tmpStore(), identity: IDENT, hostTriple: WIN, contentOf: SAME });
   assert.equal(refused.outcomes[0].results[0].result, "unknown"); assert.equal(refused.outcomes[0].evidence, null);
-  const odd = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: (c) => ({ status: 101, stdout: [...c.crates.flatMap((x) => x.targets.map((t) => artifact(x.name, t))), finished(false)].join("\n"), stderr: "" }), store: tmpStore(), identity: IDENT, hostTriple: WIN });
+  const odd = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: (c) => ({ status: 101, stdout: [...c.crates.flatMap((x) => x.targets.map((t) => artifact(x.name, t))), finished(false)].join("\n"), stderr: "" }), store: tmpStore(), identity: IDENT, hostTriple: WIN, contentOf: SAME });
   assert.equal(odd.outcomes[0].results[0].result, "unknown");
 });
 
@@ -281,28 +289,109 @@ test("crate facts are read from the snapshot: library, declared features, config
   assert.deepEqual([crateInfo(snap, "a").hasLib, crateInfo(snap, "a").declaresFeatures], [true, false]);
   assert.deepEqual([crateInfo(snap, "b").hasLib, crateInfo(snap, "b").declaresFeatures], [false, true]);
   assert.equal(crateInfo(snap, "a", { a: { quietTests: true, alsoSerial: true } }).quiet, true);
-  assert.deepEqual(targetsFor("win32", "x64"), { hostTriple: WIN, otherTriples: [LIN, MAC] });
+  assert.deepEqual(targetsFor("win32", "x64"), { hostTriple: WIN, otherTriples: [] });
 });
 
-test("compile stage, all green: exit 0, five broker jobs for any number of crates, every crate passed with tests; rerun sends nothing", async () => {
+test("compile stage, all green: exit 0, three native broker jobs for any number of crates, every crate passed with tests; rerun sends nothing", async () => {
   const snap = fakeSnapshot({ a: {}, b: {}, c: {}, d: {} }); const seam = fakeSeam();
   const run = await compile(snap, ["a", "b", "c", "d"], seam);
-  assert.equal(run.code, 0); assert.equal(run.counts.jobs, 5);
+  assert.equal(run.code, 0); assert.equal(run.counts.jobs, 3);
   assert.ok(Object.values(run.byCrate).every((v) => v.result === "passed" && v.stages.tests.result === "passed"));
   const again = await compile(snap, ["a", "b", "c", "d"], seam);
-  assert.equal(again.code, 0); assert.equal(again.counts.jobs, 0); assert.equal(again.counts.skipped, 5);
-  assert.equal(seam.sent.length, 5);
+  assert.equal(again.code, 0); assert.equal(again.counts.jobs, 0); assert.equal(again.counts.skipped, 3);
+  assert.equal(seam.sent.length, 3);
 });
 
-test("a test build's programs run before the next call is sent (a later build of the same crate replaces the binaries its tests start)", async () => {
-  const snap = fakeSnapshot({ a: {} }); const seam = fakeSeam(); const order = [];
-  const send = (call) => { order.push(call.id); return seam.send(call); };
+test("every call that must run is with the broker before any result is awaited; a remembered call is looked up first and never sent", async () => {
+  const { runCallsAsync } = await import("./run-calls.mjs");
+  const calls = plan([crate("a"), crate("b")]); const broker = fakeBroker(); const store = tmpStore(); const events = []; const release = [];
+  const common = { calls, store, identity: IDENT, hostTriple: WIN, contentOf: SAME, forwarded: () => [], signedBroker: (job, id) => id.broker };
+  const send = (call) => { events.push(`send ${call.id}`); return new Promise((resolve) => release.push(() => resolve(broker.send(call)))); };
+  const pending = runCallsAsync({ ...common, send, onCall: (o) => { events.push(`done ${o.call.id}`); } });
+  // The call returned its promise: every send has already been made, none has been answered.
+  assert.deepEqual(events, calls.map((c) => `send ${c.id}`), "all submitted, in plan order, before a result");
+  release.reverse().forEach((go) => go()); // answered in the opposite order
+  const first = await pending;
+  assert.deepEqual(first.outcomes.map((o) => o.call.id), calls.map((c) => c.id), "outcomes stay in plan order");
+  assert.deepEqual(first.counts, { calls: 3, ran: 3, skipped: 0, jobs: 3, greenReruns: 0, notRemembered: 0 });
+  // Same content again: every lookup happens, nothing is sent.
+  const sent = []; const again = await runCallsAsync({ ...common, send: (c) => { sent.push(c.id); return broker.send(c); } });
+  assert.equal(sent.length, 0); assert.equal(again.counts.skipped, 3);
+  // One call's send throwing does not stop the others from finishing; the first error is raised after they all ended.
+  const done = []; const store2 = tmpStore();
+  await assert.rejects(runCallsAsync({ ...common, store: store2, send: (c) => (c.stage === "docs" ? Promise.reject(new Error("pipe closed")) : Promise.resolve(broker.send(c))), onCall: (o) => { done.push(o.call.id); } }), /pipe closed/);
+  assert.equal(done.length, 2);
+});
+
+test("a red call's green rerun still goes out once, inside that call's own flow, while the other calls are with the broker", async () => {
+  const { runCallsAsync } = await import("./run-calls.mjs");
+  const redCall = plan([crate("a"), crate("c")]).find((c) => c.id === "lint:default:win32");
+  const cleanCall = { ...redCall, id: "lint:c-only", crates: redCall.crates.filter((x) => x.name === "c"), args: restrictCall(redCall, ["c"]).args };
+  const calls = [redCall, cleanCall];
+  const broker = fakeBroker({ red: ["a"] }); const order = [];
+  const send = async (call) => { order.push(call.id); return broker.send(call); };
+  const { outcomes, counts } = await runCallsAsync({ calls, send, store: tmpStore(), identity: IDENT, hostTriple: WIN, contentOf: SAME, forwarded: () => [], signedBroker: (job, id) => id.broker });
+  assert.deepEqual(order.slice(0, 2), ["lint:default:win32", "lint:c-only"], "both calls submitted before the rerun");
+  assert.ok(order.includes("lint:default:win32:green")); assert.equal(order.filter((x) => x.endsWith(":green")).length, 1);
+  assert.equal(counts.greenReruns, 1); assert.deepEqual(outcomes[0].results.map((r) => [r.crate, r.result]), [["a", "failed"], ["c", "passed"]]);
+});
+
+test("a call that waits for another is sent only after that call's flow, onCall included, has ended", async () => {
+  const { runCallsAsync } = await import("./run-calls.mjs");
+  const { testBuildWaits } = await import("./compile.mjs");
+  const base = plan([crate("a"), crate("b")]);
+  const tb = base.find((c) => c.id === "test-build:default");
+  const second = { ...tb, id: "test-build:a[x]", round: "a[x]", crates: [{ name: "a", targets: [WIN] }], args: ["test", "-p", "a", "--features", "x", "--target", WIN, "--locked"] };
+  const other = { ...tb, id: "test-build:b[y]", round: "b[y]", crates: [{ name: "b", targets: [WIN] }], args: ["test", "-p", "b", "--features", "y", "--target", WIN, "--locked"] };
+  const lint = base.find((c) => c.stage === "lint");
+  const calls = [tb, lint, second, other];
+  // The rule: only a test build, only behind earlier test builds that share a crate.
+  assert.deepEqual(calls.map((c, i) => testBuildWaits(c, i, calls)), [[], [], [0], [0]]);
+  assert.deepEqual(testBuildWaits(lint, 1, calls), []);
+  const broker = fakeBroker(); const events = [];
+  const send = (c) => { events.push(`send ${c.id}`); return Promise.resolve(broker.send(c)); };
+  const onCall = async (o) => { events.push(`start ${o.call.id}`); await new Promise((r) => setTimeout(r, 15)); events.push(`end ${o.call.id}`); };
+  await runCallsAsync({ calls, send, onCall, waitsFor: (c, i, all) => (c === second ? [0] : []), store: null, identity: IDENT, hostTriple: WIN, contentOf: SAME });
+  assert.ok(events.indexOf(`end ${tb.id}`) < events.indexOf(`send ${second.id}`), events.join(" > "));
+  assert.ok(events.indexOf(`send ${other.id}`) < events.indexOf(`end ${tb.id}`), "a call that waits for nothing is not held back");
+});
+
+test("a test build's programs run when its own result is in, before the other calls' results are, and the run still ends green", async () => {
+  const snap = fakeSnapshot({ a: {} }); const seam = fakeSeam(); const order = []; const held = [];
+  const send = (call) => new Promise((resolve) => { order.push(`sent ${call.id}`); const answer = () => resolve(seam.send(call)); if (call.stage === "test-build") answer(); else held.push(answer); });
   const tests = fakeTests();
-  const run = await compileTogether({ identityOf: testIdentity, askBroker: () => TEST_BROKER, snapshot: snap, commit: "c".repeat(40), crates: ["a"], platform: "win32", arch: "x64", client: null, verdictFile: path.join(snap, "verdict.json"), storeDir: path.join(snap, ".calls"), send, runTestsWith: async (input) => { order.push("tests"); return tests(input); } });
+  const run = await compileTogether({ identityOf: testIdentity, askBroker: () => TEST_BROKER, snapshot: snap, commit: "c".repeat(40), crates: ["a"], platform: "win32", arch: "x64", client: null, verdictFile: path.join(snap, "verdict.json"), storeDir: path.join(snap, ".calls"), send,
+    // The other calls are answered only from inside the test run: the tests must therefore have started before their results existed.
+    runTestsWith: async (input) => { order.push("tests"); held.splice(0).forEach((answer) => answer()); return tests(input); } });
   assert.equal(run.code, 0);
   const at = order.indexOf("tests");
-  assert.ok(at > 0 && order[at - 1].startsWith("test-build:"), order.join(" > "));
-  assert.ok(at < order.length - 1, `a call follows the test build in this plan: ${order.join(" > ")}`);
+  assert.equal(order.slice(0, at).filter((x) => x.startsWith("sent ")).length, 3, `every call was sent before the tests ran: ${order.join(" > ")}`);
+  assert.equal(order.slice(at).filter((x) => x.startsWith("sent ")).length, 0);
+});
+
+test("the content a remembered call is tied to is read once per run, from the commit's content; when it cannot be read nothing is remembered", async () => {
+  const snap = fakeSnapshot({ a: {} }); const seam = fakeSeam(); const lines = [];
+  const failing = async () => { throw new Error("git cat-file exited 128"); };
+  const run = await compile(snap, ["a"], seam, { out: (l) => lines.push(l), indexOf: failing });
+  assert.equal(run.code, 0); assert.ok(lines.some((l) => /nothing is remembered or reused in this run: what the calls read cannot be taken from the commit \(git cat-file exited 128\)/.test(l)), lines.join(" | "));
+  assert.equal((await compile(snap, ["a"], seam, { indexOf: failing })).counts.skipped, 0);
+  // A new commit with the same crate content reuses the calls of the old one.
+  const first = await compile(snap, ["a"], fakeSeam(), { commit: "1".repeat(40) });
+  const reused = fakeSeam(); const second = await compile(snap, ["a"], reused, { commit: "2".repeat(40) });
+  assert.equal(first.code, 0); assert.equal(second.counts.skipped, 3); assert.equal(reused.sent.length, 0);
+  // Another file of the crate: every call runs again.
+  fs.writeFileSync(path.join(snap, "crates", "a", "src", "lib.rs"), "pub fn x() {}\n");
+  const changed = fakeSeam(); const third = await compile(snap, ["a"], changed, { commit: "3".repeat(40) });
+  assert.equal(third.counts.skipped, 0); assert.equal(changed.sent.length, 3);
+});
+
+test("a send aborted before the client starts submits nothing and is a settled refusal", async () => {
+  const { runSeamCargoCallAsync } = await import("./send-async.mjs");
+  const controller = new AbortController(); controller.abort();
+  const env = { RUSTRIGHT_GATE_COMMIT: "a".repeat(40), RUSTRIGHT_CLASS_A: path.resolve("/nonexistent/verdict.json") };
+  const r = await runSeamCargoCallAsync(["clippy", "-p", "a"], { cwd: path.resolve("/s"), env, signal: controller.signal, spawn: () => { throw new Error("must not be spawned"); } });
+  assert.equal(r.result.refusal.code, "CANCELLED"); assert.equal(r.ledger.settled, true); assert.equal(r.ledger.status, "refused");
+  await assert.rejects(runSeamCargoCallAsync(["clippy"], { cwd: path.resolve("/s"), env: {}, spawn: () => { throw new Error("no"); } }), /no seam/);
 });
 
 test("compile stage, one red crate: exit 1, the red crate fails, its dependent is not built, the others pass with their own result file", async () => {
@@ -312,7 +401,7 @@ test("compile stage, one red crate: exit 1, the red crate fails, its dependent i
   assert.deepEqual(Object.fromEntries(Object.entries(run.byCrate).map(([k, v]) => [k, v.result])), { a: "failed", b: "not-built", c: "passed", d: "passed" });
   const file = unitResult({ selector: "cargo:c", commit: "c".repeat(40), tree: "t", platform: "win32", crate: "c", run });
   assert.equal(file.schema, UNIT_RESULT_SCHEMA); assert.equal(file.result, "passed");
-  assert.ok(file.calls.length === 5 && file.calls.every((c) => c.result === "passed" && c.evidence?.requestId), "each call that named the unit carries the job that proves it");
+  assert.ok(file.calls.length === 3 && file.calls.every((c) => c.result === "passed" && c.evidence?.requestId), "each call that named the unit carries the job that proves it");
   assert.ok(file.calls.every((c) => c.id !== undefined && Array.isArray(c.args)));
   assert.equal(unitResult({ selector: "cargo:a", commit: "c".repeat(40), tree: "t", platform: "win32", crate: "a", run }).result, "failed");
 });
@@ -380,10 +469,10 @@ test("the same consumer manifest declared by three crates is one call; it is jud
   assert.equal(calls.length, 1); assert.deepEqual(calls[0].crates.map((c) => c.name), ["qa", "qa-driver", "shell"]);
   // The consumer's own package fails; the named crates built fine. The call still fails for all of them.
   const stdout = [artifact("qa", WIN), artifact("qa-driver", WIN), artifact("shell", WIN), error("wv2-0_39-consumer", "unused import"), finished(false)].join("\n");
-  const red = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: () => ({ status: 101, stdout, stderr: "", requestId: "j1", receiptSha256: "0".repeat(64) }), store: null, identity: IDENT, hostTriple: WIN });
+  const red = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: () => ({ status: 101, stdout, stderr: "", requestId: "j1", receiptSha256: "0".repeat(64) }), store: null, identity: IDENT, hostTriple: WIN, contentOf: SAME });
   assert.deepEqual(red.outcomes[0].results.map((r) => r.result), ["failed", "failed", "failed"]);
   assert.match(red.outcomes[0].results[0].detail, /wv2-0_39-consumer/);
-  const ok = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: () => ({ status: 0, stdout: finished(true), stderr: "", requestId: "j2", receiptSha256: "0".repeat(64) }), store: null, identity: IDENT, hostTriple: WIN });
+  const ok = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send: () => ({ status: 0, stdout: finished(true), stderr: "", requestId: "j2", receiptSha256: "0".repeat(64) }), store: null, identity: IDENT, hostTriple: WIN, contentOf: SAME });
   assert.deepEqual(ok.outcomes[0].results.map((r) => r.result), ["passed", "passed", "passed"]);
   assert.equal(ok.outcomes[0].evidence.requestId, "j2");
 });
@@ -392,7 +481,7 @@ test("a call the seam marks EXIT (Cargo ran and failed) is read as a build resul
   const calls = plan([crate("a"), crate("c"), crate("d")]).filter((c) => c.id === "lint:default:win32");
   const base = fakeBroker({ red: ["a"] });
   const send = (call) => { const r = base.send(call); return r.status === 0 ? r : { ...r, refusal: { code: "EXIT", message: `exit ${r.status}` } }; };
-  const { outcomes, counts } = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send, store: tmpStore(), identity: IDENT, hostTriple: WIN });
+  const { outcomes, counts } = runCalls({ forwarded: () => [], signedBroker: (job, id) => id.broker, calls, send, store: tmpStore(), identity: IDENT, hostTriple: WIN, contentOf: SAME });
   assert.deepEqual(outcomes[0].results.map((r) => [r.crate, r.result]), [["a", "failed"], ["c", "passed"], ["d", "passed"]]);
   assert.equal(counts.greenReruns, 1); assert.equal(outcomes[0].evidence.requestId, "job-2");
 });
@@ -499,7 +588,7 @@ test("G17: a test program past its time limit is asked to stop as a tree, is alw
   assert.equal(treeGone({ pid: 7 }, { platform: "win32" }), null);
 });
 
-test("G17: after a test program that is not proven stopped, no further Cargo call is sent and no crate is called passed", async () => {
+test("G17: after a test program that is not proven stopped, calls not yet answered are stopped and no crate is called passed", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-g17-"));
   try {
     for (const name of ["a", "b"]) { fs.mkdirSync(path.join(dir, "crates", name, "src"), { recursive: true }); fs.writeFileSync(path.join(dir, "crates", name, "Cargo.toml"), `[package]\nname = "${name}"\nversion = "0.1.0"\n`); fs.writeFileSync(path.join(dir, "crates", name, "src", "lib.rs"), ""); }
@@ -513,11 +602,10 @@ test("G17: after a test program that is not proven stopped, no further Cargo cal
     const unsettled = []; const lines = [];
     const run = await compileTogether({ snapshot: dir, commit: "c".repeat(40), crates: ["a", "b"], client: null, env: {}, verdictFile: path.join(dir, "v.json"), storeDir: null, send, out: (l) => lines.push(l), onUnsettled: (call, why) => unsettled.push(why),
       runTestsWith: async ({ crates }) => ({ byCrate: Object.fromEntries(crates.map((c) => [c.name, { result: c.name === "a" ? "failed" : "unknown", detail: "x", programs: 1, passed: 0, failed: 0, ignored: 0 }])), counts: { programs: 2, ran: 1, cached: 0, unreaped: 1 } }) });
-    const at = sent.indexOf("test-build");
-    assert.ok(at >= 0, "a test build was sent"); assert.equal(sent.length, at + 1, `calls were sent after the unreaped test: ${sent.slice(at + 1).join(", ")}`);
+    assert.ok(sent.includes("test-build"), "a test build was sent");
     assert.equal(unsettled.length, 1); assert.match(unsettled[0].reason, /not proven stopped/);
     assert.equal(run.code, 1); assert.equal(run.counts.tests.unreaped, 1);
-    assert.equal(run.byCrate.a.result, "failed"); assert.equal(run.byCrate.b.result, "unknown"); assert.match(run.byCrate.b.detail, /stopped after .*not proven stopped; \d+ call\(s\) not sent/);
+    assert.equal(run.byCrate.a.result, "failed"); assert.equal(run.byCrate.b.result, "unknown"); assert.match(run.byCrate.b.detail, /stopped after .*not proven stopped; calls not yet answered were stopped/);
     assert.ok(lines.some((l) => /^stopped after /.test(l)));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -547,7 +635,7 @@ test("G16: a remembered test pass belongs to one commit and gate, one crate and 
     // A store without a scope is refused: nothing is ever remembered commit-less again.
     await assert.rejects(() => runTests({ executables: [exe], crates: [{ name: "a", dir: "/s/crates/a" }], env: {}, store, spawn }), /a store needs a scope/);
     // The build-together path hands the runner the scope of its own identity.
-    assert.match(fs.readFileSync(new URL("./compile.mjs", import.meta.url), "utf8"), /runTestsWith\(\{ executables, crates: green, env, store, scope: testScope \}\)/);
+    assert.match(fs.readFileSync(new URL("./compile.mjs", import.meta.url), "utf8"), /runTestsWith\(\{ executables, crates: green, env, store, scope: callScope\(o\.call\) \}\)/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -558,10 +646,11 @@ test("G18: a remembered call carries the variables the broker forwards to Cargo,
     const identity = { commit: "c".repeat(40), toolchain: "t", host: "win32", broker: "b", gate: "g" };
     const call = { id: "lint:default:win32", stage: "lint", round: "default", crates: [{ name: "a", targets: ["x86_64-pc-windows-msvc"] }], args: ["clippy", "-p", "a"] };
     // The key: a result-relevant forwarded variable changes it; a display-only one, and one the broker never forwards, do not.
-    const base = callKey(call, identity, { TZ: "UTC", TERM: "xterm", PATH: "/bin" });
-    assert.equal(callKey(call, identity, { TZ: "UTC", TERM: "dumb", NO_COLOR: "1", PATH: "/elsewhere", WT_SESSION: "x" }), base);
-    for (const name of CALL_KEY_ENV) assert.notEqual(callKey(call, identity, { TZ: "UTC", [name]: "changed" }), base, name);
-    assert.notEqual(callKey(call, identity, {}), base, "an unset variable is not the same as a set one");
+    const content = SAME();
+    const base = callKey(call, identity, { TZ: "UTC", TERM: "xterm", PATH: "/bin" }, content);
+    assert.equal(callKey(call, identity, { TZ: "UTC", TERM: "dumb", NO_COLOR: "1", PATH: "/elsewhere", WT_SESSION: "x" }, content), base);
+    for (const name of CALL_KEY_ENV) assert.notEqual(callKey(call, identity, { TZ: "UTC", [name]: "changed" }, content), base, name);
+    assert.notEqual(callKey(call, identity, {}, content), base, "an unset variable is not the same as a set one");
     assert.deepEqual([...CALL_KEY_ENV].sort(), ["ANDROID_NDK_HOME", "CI", "IPHONEOS_DEPLOYMENT_TARGET", "NDK_HOME", "RUSTDOCFLAGS", "RUST_BACKTRACE", "RUST_LOG", "SOURCE_DATE_EPOCH", "TZ"]);
     assert.deepEqual([...CALL_DISPLAY_ENV].sort(), ["CARGO_TERM_COLOR", "NO_COLOR", "TERM", "__CF_USER_TEXT_ENCODING"]);
 
@@ -579,7 +668,7 @@ test("G18: a remembered call carries the variables the broker forwards to Cargo,
     // End to end through runCalls with real receipts on disk.
     const lines = (c) => [...c.crates.map((x) => JSON.stringify({ reason: "compiler-artifact", package_id: `path+file:///s/crates/${x.name}#0.1.0`, target: { kind: ["lib"], name: x.name }, filenames: [`/t/x86_64-pc-windows-msvc/lib${x.name}.rlib`] })), JSON.stringify({ reason: "build-finished", success: true })].join("\n");
     const sender = (file) => { let sent = 0; return { send: (c) => { sent += 1; return { status: 0, stdout: lines(c), stderr: "", requestId: "r", receipt: file, receiptSha256: "x" }; }, sent: () => sent }; };
-    const go = (s, env, storeDir) => runCalls({ signedBroker: (job, id) => id.broker, calls: [call], send: s.send, store: fileStore(storeDir), identity, hostTriple: "x86_64-pc-windows-msvc", env });
+    const go = (s, env, storeDir) => runCalls({ signedBroker: (job, id) => id.broker, calls: [call], send: s.send, store: fileStore(storeDir), identity, hostTriple: "x86_64-pc-windows-msvc", env, contentOf: SAME });
     // Remembered: same environment again sends nothing; a changed TZ sends it again; a changed TERM does not.
     const a = sender(receipt("a.json", { environment: { forwarded: ["TZ", "TERM"] } })); const sa = path.join(dir, "sa");
     assert.equal(go(a, { TZ: "UTC", TERM: "xterm" }, sa).counts.notRemembered, 0);
@@ -593,7 +682,7 @@ test("G18: a remembered call carries the variables the broker forwards to Cargo,
       assert.equal(go(b, { TZ: "UTC" }, sb).counts.skipped, 0); assert.equal(b.sent(), 2);
     }
     // The build-together path sends the environment it really uses.
-    assert.match(fs.readFileSync(new URL("./compile.mjs", import.meta.url), "utf8"), /store, identity, hostTriple, env: \(c\) => callEnv\(seamEnv, c\),/);
+    assert.match(fs.readFileSync(new URL("./compile.mjs", import.meta.url), "utf8"), /store: callStore, identity, hostTriple, env: \(c\) => callEnv\(seamEnv, c\),/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -615,12 +704,12 @@ test("G22: a docs call denies rustdoc warnings as CI does, and a pass made witho
   try {
     const identity = { commit: "c".repeat(40), toolchain: "t", host: "win32", broker: "b", gate: "g" };
     const call = { id: "docs:default", stage: "docs", round: "default", crates: [{ name: "a", targets: ["x86_64-pc-windows-msvc"] }], args: ["doc", "-p", "a"] };
-    assert.notEqual(callKey(call, identity, {}), callKey(call, identity, { RUSTDOCFLAGS: "-D warnings" }), "absent and present are different keys");
+    assert.notEqual(callKey(call, identity, {}, SAME()), callKey(call, identity, { RUSTDOCFLAGS: "-D warnings" }, SAME()), "absent and present are different keys");
     const receipt = path.join(dir, "r.json"); fs.writeFileSync(receipt, JSON.stringify({ environment: { forwarded: ["RUSTDOCFLAGS"] } }));
     const seen = [];
     const send = (c) => { seen.push(c.id); return { status: 0, stdout: [JSON.stringify({ reason: "compiler-artifact", package_id: "path+file:///s/crates/a#0.1.0", target: { kind: ["lib"], name: "a" }, filenames: ["/t/x86_64-pc-windows-msvc/liba.rlib"] }), JSON.stringify({ reason: "build-finished", success: true })].join("\n"), stderr: "", requestId: "r", receipt, receiptSha256: "x" }; };
     const store = fileStore(path.join(dir, "store"));
-    const go = (env) => runCalls({ signedBroker: (job, id) => id.broker, calls: [call], send, store, identity, hostTriple: "x86_64-pc-windows-msvc", env });
+    const go = (env) => runCalls({ signedBroker: (job, id) => id.broker, calls: [call], send, store, identity, hostTriple: "x86_64-pc-windows-msvc", env, contentOf: SAME });
     // A pass remembered from a run that sent no flag (the gate before this change)...
     assert.equal(go({}).counts.ran, 1);
     assert.equal(go({}).counts.skipped, 1);
@@ -820,7 +909,7 @@ test("a remembered call is filed under the broker's exact build, only when the j
     const T = "x86_64-pc-windows-msvc";
     const call = { id: "lint:default:win32", stage: "lint", round: "default", crates: [{ name: "a", targets: [T] }], args: ["clippy", "-p", "a"] };
     const out = [JSON.stringify({ reason: "compiler-artifact", package_id: "path+file:///s/crates/a#0.1.0", target: { kind: ["lib"], name: "a" }, filenames: [`/t/${T}/liba.rlib`] }), JSON.stringify({ reason: "build-finished", success: true })].join("\n");
-    const go = (file, storeDir) => runCalls({ calls: [call], send: () => ({ status: 0, stdout: out, stderr: "", requestId: "r", receipt: file, receiptSha256: "x" }), store: fileStore(storeDir), identity, hostTriple: T });
+    const go = (file, storeDir) => runCalls({ calls: [call], send: () => ({ status: 0, stdout: out, stderr: "", requestId: "r", receipt: file, receiptSha256: "x" }), store: fileStore(storeDir), identity, hostTriple: T, contentOf: SAME });
     const same = path.join(dir, "s1"); assert.equal(go(receipt("same.json", by(d1)), same).counts.notRemembered, 0); assert.equal(go(receipt("same.json", by(d1)), same).counts.skipped, 1);
     for (const [name, body, why] of [["other.json", by("9".repeat(64)), /its receipt says broker 9{64} ran it, the key names 1{64}/], ["silent.json", {}, /its receipt says broker \(not stated\) ran it/]]) {
       const sdir = path.join(dir, `s-${name}`); const first = go(receipt(name, body), sdir);

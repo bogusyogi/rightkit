@@ -95,6 +95,9 @@ export async function requestSigningAgent(request, { paths = signingAgentPaths()
             validateNotaryAgentReport(report);
           } else if (request.type === "health") {
             if (report.service !== "dev.rightkit.signing-agent" || !Number.isInteger(report.pid)) throw new Error();
+          } else if (request.type === "probe") {
+            if (typeof report.hasDeveloperId !== "boolean" || typeof report.keychainOk !== "boolean"
+              || (report.notaryOk !== undefined && typeof report.notaryOk !== "boolean")) throw new Error();
           } else if (request.type === "codesign-argv") {
             if (!Array.isArray(report.results) || report.results.length !== 1
               || report.results.some((r) => !Number.isInteger(r.status) || r.status < 0 || r.status > 255

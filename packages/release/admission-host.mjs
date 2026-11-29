@@ -10,6 +10,8 @@ import { brokerManagedHost } from "./cargo-contract.mjs";
 import { CredentialProviderError, providerPlatformOf, updaterCredentialProvider } from "./credential-provider.mjs";
 import { ManagedHostEnvSecretError, isManagedHost } from "./managed-host-secrets.mjs";
 import { resolveMacosDeveloperIdIdentity } from "./macos-signing-identity.mjs";
+import { detectMacSigningSession } from "./macos-signing-session.mjs";
+import { requestSigningAgentSync } from "./signing-agent-client.mjs";
 import { notarytoolAuthArgs } from "./notary-auth.mjs";
 import { requiredBuildExecutables } from "./project-type.mjs";
 import { resolveReleaseCacheMode } from "./release-cache-mode.mjs";
@@ -299,15 +301,31 @@ export const HOST_ROWS = Object.freeze([
       if (platform !== "mac") return { na: "not a macOS target" };
       const found = [];
       const onMac = ctx.hostPlatform === "darwin";
-      if (onMac) { try { resolveMacosDeveloperIdIdentity({ env, run: ctx.spawn }); } catch (error) { found.push(error.message); } }
+      let session = { guiRunner: false, reason: "direct" };
+      if (onMac) {
+        try { session = (ctx.detectMacSigningSession ?? detectMacSigningSession)({ env, run: ctx.spawn }); }
+        catch (error) { if (error?.code !== "MAC_SIGNING_SESSION_UNKNOWN") found.push(error.message); }
+      }
       let inconclusive = null;
+      let profile = null;
       if (target?.notarize) {
-        let args = null;
-        // How the profile is chosen needs only the config and the environment, so it is judged on any host. A managed host
-        // refusing the APPLE_API_* variables is the host-secret-env finding.
-        try { args = notarytoolAuthArgs({ profile: target.notarize.profile, env }); } catch (error) { if (!(error instanceof ManagedHostEnvSecretError)) found.push(error.message); }
-        if (onMac && args?.[0] === "--keychain-profile") {
-          const profile = args[1];
+        try {
+          const args = notarytoolAuthArgs({ profile: target.notarize.profile, env });
+          if (args?.[0] === "--keychain-profile") profile = args[1];
+        } catch (error) { if (!(error instanceof ManagedHostEnvSecretError)) found.push(error.message); }
+      }
+      if (onMac && session.guiRunner) {
+        try {
+          const probe = (ctx.probeSigningAgent ?? ((req) => requestSigningAgentSync(req)))({ schema: 1, type: "probe", ...(profile ? { profile } : {}) });
+          if (probe?.hasDeveloperId === false) found.push("Developer ID Application signing identity is missing from the Aqua login keychain");
+          if (probe?.keychainOk === false) found.push("Aqua login keychain is locked or unreadable from the signing agent");
+          if (profile && probe?.notaryOk === false) found.push(`notarytool keychain profile ${profile} is not stored or unreadable in the Aqua Keychain; store it once with: xcrun notarytool store-credentials ${profile}`);
+        } catch (error) {
+          found.push(`macOS signing/notary readiness in SSH/non-Aqua session requires the Aqua signing agent (${error.message})`);
+        }
+      } else {
+        if (onMac) { try { resolveMacosDeveloperIdIdentity({ env, run: ctx.spawn }); } catch (error) { found.push(error.message); } }
+        if (onMac && profile) {
           const stored = ctx.spawn("security", ["find-generic-password", "-s", `com.apple.gke.notary.tool.saved-creds.${profile}`], { encoding: "utf8", windowsHide: true });
           if (stored.status !== 0) {
             // The Keychain item name is notarytool's own; ask notarytool when it is not found under that name.

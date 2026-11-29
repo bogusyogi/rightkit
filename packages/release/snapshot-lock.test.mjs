@@ -375,3 +375,11 @@ test("NN22: a sync that removes anything names what it removed (a build output l
   assert.deepEqual([...second.removedPaths].sort(), ["app/", "stray.txt"]);
   fs.rmSync(f.base, { recursive: true, force: true });
 });
+
+test("GC-A29 / F3: gate holds no internal snapshot queue or wait loop (takeSnapshotLockInLine removed)", async () => {
+  const snapMod = await import("./snapshot.mjs");
+  assert.equal("takeSnapshotLockInLine" in snapMod, false);
+  assert.equal("SNAPSHOT_LINE_DEADLINE_MS" in snapMod, false);
+  const gateSrc = fs.readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(gateSrc, /takeSnapshotLockInLine|snapshotLineDeadlineMs|snapshotLinePollMs/);
+});

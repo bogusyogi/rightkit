@@ -319,7 +319,7 @@ export function serveRequest(req, { env = process.env, root = null, timeoutMs = 
   try { res = askInProcess(req, timeoutMs, { sock }); }
   catch {
     // A host where a worker thread cannot be made: the old way, one process per question, rather than no resident proof at all.
-    const r = spawnSync(process.execPath, [SELF, "ask", JSON.stringify(req), String(timeoutMs)], { encoding: "utf8", timeout: timeoutMs + 2000, maxBuffer: 1 << 28, env: { ...env } });
+    const r = spawnSync(process.execPath, [SELF, "ask", JSON.stringify(req), String(timeoutMs)], { encoding: "utf8", timeout: timeoutMs + 2000, maxBuffer: 1 << 28, env: { ...env }, windowsHide: true });
     try { res = JSON.parse(String(r.stdout ?? "").trim().split("\n").pop()); } catch { res = null; }
   }
   // Start a server only when none is listening; a bad reply or a timeout from a live one never starts a second.
@@ -380,7 +380,7 @@ function startOutsideJobs({ root, childEnv, logDir, env }) {
  * GC-A11 `cargo metadata` for a directory inside a gate snapshot, answered by the resident gate (cached per snapshot while it is unchanged), else
  * run directly with `cargo` (an absolute path) and `env`. Returns `{ status, stdout, stderr, served, cached }`. Never through the broker.
  */
-export function snapshotCargoMetadata({ cwd, args, cargo, env, snapshotRootDir, run = spawnSync }) {
+export function snapshotCargoMetadata({ cwd, args, cargo, env, snapshotRootDir, run = (cmd, a, opts) => spawnSync(cmd, a, { ...opts, windowsHide: true }) }) {
   let snapshotDir = null;
   try {
     const realRoot = fs.realpathSync(snapshotRootDir); const realCwd = fs.realpathSync(cwd);

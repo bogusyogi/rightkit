@@ -95,7 +95,9 @@ async function requireGreenCheck() {
       process.exit(2);
     }
     // The door run itself was proven by readSourceSplit (live, this checkout, this commit); the app rules read the commit from the checkout.
-    const refusedSplit = guardCommand({ args, source: { repo: split.checkout, commit: split.commit } });
+    // They read the gate's snapshot of that commit in place, and a pass is kept per commit tree and tier (guard-verdict.mjs): a gate run starts several of
+    // these commands, and each one used to export the whole commit and run every rule again.
+    const refusedSplit = guardCommand({ args, source: { repo: split.checkout, commit: split.commit, snapshot: split.snapshot, tree: split.tree, commonDir: split.commonDir } });
     if (!refusedSplit) return;
     for (const line of refusedSplit.lines) console.error(line);
     process.exit(refusedSplit.exitCode);

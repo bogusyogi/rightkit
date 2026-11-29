@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { BROKER_CODE, CLASS_A_ENV, CLASS_A_VERDICT_SCHEMA, GATE_COMMIT_ENV, brokerVerdict, classAVerdict, judgeSeamOutcome, normalizeWorkspace, parseIdentity, parseResultLine, processIdentity, readSeamReceipt, samePath, seamEnv, snapshotLockBody, verdictFileName, verdictForRun, writeClassAVerdict } from "./gate-seam.mjs";
+import { classifyToolDeath } from "./gate-seam.mjs";
 import { SNAPSHOT_STATUS_SCHEMA, snapshotStatusAllowsReclaim, snapshotStatusMessage, snapshotStatusSync } from "./gate-seam.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { RECLAIM_QUERY_MS, snapshotReclaimJudge } from "./seam-broker.mjs";
@@ -315,9 +316,9 @@ test("the receipt's postconditions are judged before the exit code; a refusal ke
   // killed AFTER a line that says exit 0 (the gate's timeout landed as the client was replying): the kill wins, the row never passes on the line alone
   const killedLate = judgeSeamOutcome({ child: { status: null, signal: "SIGTERM" }, stderr: line({ receipt: r1 }), commit, tree, classA: "/v/class-a.json" });
   assert.equal(killedLate.status, "fail"); assert.equal(killedLate.code, "CLIENT_KILLED");
-  // the executed command died by a signal, reported as the broker spells it (a number): EXIT with the signal named, never a pass
+  // the executed command died by a signal, reported as the broker spells it (a number): SIGNAL (G11: a tool failure, never EXIT, which a failure store accepts) with the signal named, never a pass
   const sigChild = judgeSeamOutcome({ child: { status: 137 }, stderr: `rustright-result ${JSON.stringify({ requestId: "r1", exit: null, signal: 9, outputDir: "/t/out", receipt: r1, receiptPersisted: true })}\n`, commit, tree, classA: "/v/class-a.json" });
-  assert.equal(sigChild.status, "fail"); assert.equal(sigChild.code, "EXIT"); assert.match(sigChild.detail, /signal 9/);
+  assert.equal(sigChild.status, "fail"); assert.equal(sigChild.code, "SIGNAL"); assert.match(sigChild.detail, /signal 9/);
   assert.deepEqual(readSeamReceipt(path.join(dir, "missing.json"), { commit, tree }).problems.length, 1);
 });
 
@@ -589,4 +590,22 @@ test("G26: a contract-test run tags each broker job with a nonce computed from t
   const src = (f) => fsm.readFileSync(new URL(f, import.meta.url), "utf8");
   assert.match(src("./seam-broker.mjs"), /delete env\[RECEIPT_NONCE_ENV\];\n\s+if \(tag\) env\[RECEIPT_NONCE_ENV\] = tag\.nonce;/);
   assert.match(src("./deterministic-scans.mjs"), /if \(contractTag\) seamVars = \{ \.\.\.seamVars, \[RECEIPT_NONCE_ENV\]: contractTag\.nonce \};/);
+});
+
+test("G11: a signal, a missing exit status and a Windows NTSTATUS crash are tool failures, a plain nonzero exit is not", () => {
+  assert.equal(classifyToolDeath({ status: null, signal: "SIGKILL" }).code, "SIGNAL");
+  assert.equal(classifyToolDeath({ status: 137, signal: 9 }).code, "SIGNAL");
+  assert.equal(classifyToolDeath({ status: null, signal: null }).code, "CRASH");
+  assert.equal(classifyToolDeath({ status: 0xC0000005, platform: "win32" }).code, "CRASH");
+  assert.equal(classifyToolDeath({ status: 0xC0000005 | 0, platform: "win32" }).code, "CRASH");
+  assert.equal(classifyToolDeath({ status: -1073741819, platform: "win32" }).code, "CRASH");
+  assert.equal(classifyToolDeath({ status: 101, platform: "win32" }), null);
+  assert.equal(classifyToolDeath({ status: 1, signal: null, platform: "linux" }), null);
+  assert.equal(classifyToolDeath({ status: 0xC0000005, platform: "linux" }), null);
+  assert.equal(classifyToolDeath({ status: 0, signal: null }), null);
+});
+test("G11: the seam judge never reports a crash exit or a missing exit as EXIT", () => {
+  const src = fs.readFileSync(new URL("./gate-seam.mjs", import.meta.url), "utf8");
+  assert.match(src, /classifyToolDeath\(\{ status: result\.exit, signal: result\.signal \}\)/);
+  assert.match(src, /encoding: "utf8", windowsHide: true \}\);/);
 });

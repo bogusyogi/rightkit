@@ -37,6 +37,15 @@
 //   lint-waiver-added G30 (compile tier) a Rust file holding more lint waivers (allow/expect attributes, cfg_attr waivers, [lints] "allow",
 //                         lint-disabling rustflags) than at the merge-base with origin/main (first parent for a commit already there); rightkit#1830
 //
+// Early checks (early-checks.mjs; Adrian, 30 Nov 2026: Class A runs first and fully, before any compile). Four refusals the build used to find only
+// after compiling; none runs a compiler, cargo, git or the network:
+//   version-already-sealed   EC-01 (release tier) the app's version already has a sealed set from a different commit (release-state.mjs's package-stage refusal)
+//   sign-receipt-in-snapshot EC-02 (release tier) a sign.receipt, sign.installerReceipt or notarize.receipt path inside the snapshot (build-release.mjs's sealing refusal)
+//   qa-runner-pin-mismatch   EC-03 (compile tier) the release config's qa.version (a managed runner) is not admitted by a rightkit-qa requirement in the app's Cargo manifests
+//   lint-table-not-adopted   EC-04 (compile tier) Rust without @rightkit/lint declared and installed, or Cargo lint tables / clippy.toml short of its rules/rust.toml
+//   rightkit-pin-behind-feed EC-05 (compile tier) direct @rightkit/* or rightkit-* pins behind the bundled RightKit feed latest
+//   preseal-script-missing   EC-06 (compile tier) literal preSeal script path missing from committed files
+//
 // Suite trust roots (lane C3; logic in suite-trust-roots.mjs). The licence and updater public keys have one owner,
 // contracts/right-suite-api.v1.json (generated into suite-api.generated.mjs):
 //   suite-key-literal C3-04  the licence public key pasted as a byte array, 64 hex digits or base64, or the updater key text outside
@@ -117,6 +126,8 @@ import { waiverKindOf, waiversIn } from "./lint-waivers.mjs";
 import { CONSUMER_SOURCE_RULES } from "./consumer-source-contracts.mjs";
 import { CONSUMER_POLICY_RULES } from "./consumer-policy.mjs";
 import { engineRecordStore, suiteKeyLiteral, suiteUpdaterKey } from "./suite-trust-roots.mjs";
+import { EARLY_CHECK_RULES } from "./early-checks.mjs";
+import { guardVerdict } from "./guard-verdict.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), "utf8"); } catch { return null; } };
@@ -1400,6 +1411,7 @@ export const RULES = Object.freeze([
   { id: "suite-key-literal", gap: "C3-04", run: ({ root, files }) => suiteKeyLiteral(root, files) },
   { id: "suite-updater-key", gap: "C3-14", run: ({ root, files }) => suiteUpdaterKey(root, files) },
   { id: "engine-record-store", gap: "C3-05", run: ({ root, files }) => engineRecordStore(root, files) },
+  ...EARLY_CHECK_RULES,
   ...SHELL_CONTRACT_RULES,
   ...CONSUMER_CONTRACT_RULES,
   ...CONSUMER_INPUT_RULES,
@@ -1426,6 +1438,9 @@ export const COMPILE_TIER_IDS = Object.freeze(new Set([
   "scratch-checkout",
   // bogusyogi/rightkit#1830: no new lint waiver from the first compile on. It is true in every app on the day it ships (it judges only what a commit adds).
   "lint-waiver-added",
+  // Adrian, 30 Nov 2026: what a compile would only find out later is judged before it (early-checks.mjs). The two release-tier early checks
+  // (version-already-sealed, sign-receipt-in-snapshot) are not listed: they judge the package and qualify runs, which is where they were refused.
+  "qa-runner-pin-mismatch", "lint-table-not-adopted", "rightkit-pin-behind-feed", "preseal-script-missing",
 ]));
 /** The tier a rule runs from: compile for the 0.6.6 set, release for everything added since. */
 export const tierOf = (rule) => (COMPILE_TIER_IDS.has(rule.id) ? "compile" : "release");
@@ -1538,14 +1553,14 @@ export function resolveCommit(repo, rev) {
 }
 
 /** Run the selected rules over an exported tree. Returns { failures: [{ rule, gap, problem, fix, file?, subject?, identity? }], timings }. */
-export function runRules({ root, commit, files, repo = process.cwd(), only = null, rules = RULES, now = new Date() }) {
+export function runRules({ root, commit, files, repo = process.cwd(), only = null, rules = RULES, now = new Date(), tier = null }) {
   const failures = [];
   const timings = [];
   for (const rule of rules) {
     if (only && !only.includes(rule.id)) continue;
     const started = Date.now();
     let found;
-    try { found = rule.run({ root, commit, files, repo, now }); }
+    try { found = rule.run({ root, commit, files, repo, now, tier }); }
     catch (error) { found = [{ problem: `the rule itself failed: ${error.message}` }]; }
     timings.push({ rule: rule.id, ms: Date.now() - started, failures: found.length });
     for (const f of found) failures.push({ rule: rule.id, gap: rule.gap, ...f, ...(f.file && f.subject !== undefined ? { identity: `${rule.id}|${f.file}|${f.subject}` } : {}) });
@@ -1762,7 +1777,8 @@ export function runAppCheck({ repo, mode = "commit", commit, only = null, baseli
     return finish(2);
   }
   try {
-    const { failures: found } = runRules({ root, commit: checked, files, repo, only, rules, now });
+    // `tier` reaches a rule that judges differently at the two tiers (lint-table-not-adopted tolerates an `adopting` entry at compile only); null when --only or a caller's own list ran.
+    const { failures: found } = runRules({ root, commit: checked, files, repo, only, rules, now, tier: tiered ? (tier ?? "compile") : tier });
     if (printBaseline) {
       lines.push(JSON.stringify([...new Set(found.map((f) => f.identity).filter(Boolean))].sort(), null, 2));
       const unkeyed = found.filter((f) => !f.identity).length;
@@ -1851,7 +1867,7 @@ export function checkedCommandOf(args) {
 /** Rules whose findings a baseline cannot excuse before a build, doctor or release step: the build refuses them whatever the baseline
  * says (no switches inventory: the release-switches scan has nothing to prove against), so tolerating one only moves the failure
  * minutes into the build. */
-export const BUILD_REFUSES = Object.freeze(["switches-inventory"]);
+export const BUILD_REFUSES = Object.freeze(["switches-inventory", "version-already-sealed", "sign-receipt-in-snapshot"]);
 /** Rules no baseline excuses at any door (rightkit#1299, GATE-CONTRACT [GC-T19]): an ownership finding (OW-05, OW-06) is excused only by a
  * ratified ruling in RightKit (appAmendments.<app> in ownership-mandatory-set.json, each entry with approvedBy), the only path to an app's
  * exception ledger being accepted. Both are release-tier rules: the dev and test doors do not run them, qualify and release do. */
@@ -1957,7 +1973,7 @@ export const appDirectory = (args, cwd) => {
  * check is green (nothing is printed then), else { exitCode: 1, lines } for the caller to print: the findings and why nothing
  * was started. A check that cannot run is red too.
  */
-export function guardCommand({ args, cwd = process.cwd(), run = runAppCheck, source = null } = {}) {
+export function guardCommand({ args, cwd = process.cwd(), run = runAppCheck, source = null, verdict = guardVerdict } = {}) {
   const checkMode = checkModeFor(args);
   if (!checkMode) return null;
   const name = args[0].startsWith("-") ? "build" : checkedCommandOf(args) ?? args[0];
@@ -1968,8 +1984,15 @@ export function guardCommand({ args, cwd = process.cwd(), run = runAppCheck, sou
   const dir = source ? source.repo : appDirectory(args, cwd);
   const repo = source ? source.repo : repoRoot(dir);
   if (!repo) return { exitCode: 1, lines: [`right-release ${name}: the app check needs a git repository and ${dir} is not inside one; nothing was started`] };
-  const result = run({ repo, mode, ...(source ? { commit: source.commit } : {}), tier: tierForCommand(name, args), label: "check", refuse: BUILD_REFUSES });
-  if (result.exitCode === 0) return null;
+  const tier = tierForCommand(name, args);
+  // In a split the rules read the gate's snapshot of the commit where it lies (`source.snapshot`: no export of every committed file to a temporary
+  // folder), and a pass is kept for the commit's tree, the tier and the rule code (guard-verdict.mjs). The first command of a commit runs the rules once;
+  // every later command, in this gate run or another, reads the kept pass. Outside a split nothing is kept: the tree on disk has no id to keep it under.
+  const inSnapshot = Boolean(source && typeof source.snapshot === "string" && source.snapshot);
+  const kept = inSnapshot ? verdict({ commonDir: source.commonDir, tree: source.tree, tier, refuse: BUILD_REFUSES }) : null;
+  if (kept?.passed()) return null;
+  const result = run({ repo, mode, ...(source ? { commit: source.commit } : {}), ...(inSnapshot ? { snapshot: source.snapshot } : {}), tier, label: "check", refuse: BUILD_REFUSES });
+  if (result.exitCode === 0) { kept?.pass(); return null; }
   const why = result.exitCode === 2 ? "could not run" : "found problems";
   return { exitCode: 1, lines: [...result.lines, ...result.errLines, `right-release ${name}: the app check ${why} in ${repo}; nothing was started. Fix the above and commit, then run it again.`] };
 }

@@ -286,6 +286,18 @@ export function readSeamReceipt(file, { commit, tree, classA = null, expect = nu
  * executed command that failed keeps its exit as code EXIT; otherwise pass, with the evidence downstream reads (outputDir,
  * testExecutables, receipt digest).
  */
+/**
+ * G11: whether a finished tool died instead of giving a verdict: null when it exited normally (any integer exit that is not an NTSTATUS crash), else
+ * `{ code: "SIGNAL" | "CRASH", detail }`. SIGNAL: a signal name or number. CRASH: no exit status at all, or on Windows an NTSTATUS exit
+ * (0xC0000000 and above, also as the negative 32-bit number). Neither is ever stored as a deterministic failure.
+ */
+export function classifyToolDeath({ status, signal = null, platform = process.platform } = {}) {
+  if (typeof signal === "string" ? signal !== "" : (Number.isInteger(signal) && signal !== 0)) return { code: "SIGNAL", detail: `was stopped by signal ${signal}` };
+  if (status === null || status === undefined) return { code: "CRASH", detail: "ended with no exit status (it was killed or crashed)" };
+  if (platform === "win32" && Number.isInteger(status) && status >= -0x80000000 && status <= 0xFFFFFFFF && (status >>> 0) >= 0xC0000000) return { code: "CRASH", detail: `crashed with the Windows exit status 0x${(status >>> 0).toString(16).toUpperCase()}` };
+  return null;
+}
+
 export function judgeSeamOutcome({ child, stderr, commit, tree, classA = null, expect = null, fsApi = fs }) {
   let result;
   try { result = parseResultLine(stderr); } catch (e) { return { status: "fail", code: e.code, detail: e.message, result: null, evidence: null }; }
@@ -320,7 +332,12 @@ export function judgeSeamOutcome({ child, stderr, commit, tree, classA = null, e
   const post = brokerVerdict(read.receipt);
   if (post.failed.length) return { status: "fail", code: post.code ?? "RK_BROKER_POST_CHECK", detail: `the broker failed the job on its own check(s) ${post.failed.join(", ")} after the command exited ${result.exit}${brokerWords(post) ? `: ${brokerWords(post)}` : ""}`, result, evidence: null, receiptRead };
   if (child && Number.isInteger(child.status) && result.exit !== null && child.status !== result.exit) return { status: "fail", code: "RESULT_EXIT_MISMATCH", detail: `the client exited ${child.status} but its result line says ${result.exit}`, result, evidence, receiptRead };
-  if (result.exit !== 0 || result.signal) return { status: "fail", code: "EXIT", detail: result.signal ? `the command was stopped by signal ${result.signal}` : `exit ${result.exit}`, result, evidence, receiptRead };
+  if (result.exit !== 0 || result.signal) {
+    // G11: a signal, a missing exit or an NTSTATUS crash exit is a tool failure (SIGNAL / CRASH), never the source's verdict, so it is never the code EXIT that a failure store accepts.
+    const death = classifyToolDeath({ status: result.exit, signal: result.signal });
+    if (death) return { status: "fail", code: death.code, detail: `the command ${death.detail}`, result, evidence, receiptRead };
+    return { status: "fail", code: "EXIT", detail: `exit ${result.exit}`, result, evidence, receiptRead };
+  }
   // An exit 0 is a pass only for a job the broker finished as SUCCEEDED: a job cancelled or timed out after its process exited 0 keeps that observed exit in its receipt
   // (rustright finish_impl.rs: executed commands keep their actual exit), and its result line says exit 0, but the broker stopped it. Every receipt names its status.
   if (read.receipt.status !== "SUCCEEDED") return { status: "fail", code: "RECEIPT_NOT_SUCCEEDED", detail: `the command exited 0 but the broker finished the job ${JSON.stringify(read.receipt.status ?? null)}, not SUCCEEDED`, result, evidence, receiptRead };
@@ -349,7 +366,7 @@ export function processIdentity(pid = process.pid, { platform = process.platform
   if (platform === "win32") {
     if (typeof spawnSync !== "function") return null;
     // CIM CreationDate in UTC, as milliseconds since the Unix epoch; the broker's GetProcessTimes value matches it.
-    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p) { [DateTimeOffset]::new($p.CreationDate.ToUniversalTime()).ToUnixTimeMilliseconds() }`], { encoding: "utf8" });
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p) { [DateTimeOffset]::new($p.CreationDate.ToUniversalTime()).ToUnixTimeMilliseconds() }`], { encoding: "utf8", windowsHide: true });
     const ms = String(r?.stdout ?? "").trim();
     return r && r.status === 0 && /^\d+$/.test(ms) ? `win32:${pid}:${ms}` : null;
   }

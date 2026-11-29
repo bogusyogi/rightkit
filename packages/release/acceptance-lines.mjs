@@ -1249,7 +1249,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     try {
       const text = process.platform === "win32"
         ? execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(pid)}'; if ($p) { $p.CreationDate.ToUniversalTime().ToString('o') }`], { encoding: "utf8", windowsHide: true }).trim()
-        : execFileSync("ps", ["-o", "lstart=", "-p", String(Number(pid))], { encoding: "utf8" }).trim();
+        : execFileSync("ps", ["-o", "lstart=", "-p", String(Number(pid))], { encoding: "utf8", windowsHide: true }).trim();
       const t = Date.parse(text); out = text === "" ? undefined : Number.isFinite(t) ? t : null;
     } catch { out = null; }
     startCache.set(pid, out); return out;
@@ -1260,7 +1260,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const inventory = () => {
     try {
       if (process.platform === "win32") return execFileSync("tasklist", ["/FO", "CSV", "/NH"], { encoding: "utf8", windowsHide: true }).split(/\r?\n/).filter(Boolean).map((l) => ({ pid: Number(l.split('","')[1]) })).filter((p) => Number.isInteger(p.pid));
-      return execFileSync("ps", ["-A", "-o", "pid="], { encoding: "utf8" }).split(/\r?\n/).map((l) => ({ pid: Number(l.trim()) })).filter((p) => Number.isInteger(p.pid) && p.pid > 0);
+      return execFileSync("ps", ["-A", "-o", "pid="], { encoding: "utf8", windowsHide: true }).split(/\r?\n/).map((l) => ({ pid: Number(l.trim()) })).filter((p) => Number.isInteger(p.pid) && p.pid > 0);
     } catch { return null; }
   };
   const live = process.argv.includes("--live") ? { exists: (p) => fs.existsSync(p), alive, locksIn, inventory } : null;

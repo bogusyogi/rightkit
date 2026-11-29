@@ -155,7 +155,7 @@ async function indexEntry(name, version, fetchImpl = fetch) {
   return null;
 }
 
-export async function publishLocalCargo(argv, { run = spawnSync, log = console.log, fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), env = process.env, platform = process.platform } = {}) {
+export async function publishLocalCargo(argv, { run = (cmd, args, opts) => spawnSync(cmd, args, { ...opts, windowsHide: true }), log = console.log, fetchImpl = fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), env = process.env, platform = process.platform } = {}) {
   const o = parseArgs(argv);
   const git = (args) => {
     const r = run("git", args, { cwd: o.repo, encoding: "utf8", maxBuffer: 1 << 26 });

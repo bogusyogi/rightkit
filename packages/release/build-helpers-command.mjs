@@ -22,7 +22,7 @@ import { crossCompileEnv, crossTargetsFor } from "./cross-targets.mjs";
 import { resolveManagedRoots } from "./managed-roots.mjs";
 import { directCargoPath } from "./managed-cargo.mjs";
 
-function hostFacts(run = spawnSync) {
+function hostFacts(run = (cmd, args, opts) => spawnSync(cmd, args, { ...opts, windowsHide: true })) {
   const r = run("rustc", ["-vV"], { encoding: "utf8" });
   if (r.error || r.status !== 0) throw new Error(`rustc -vV failed (${r.error?.message ?? `exit ${r.status}`})`);
   const host = /^host: (\S+)$/m.exec(r.stdout)?.[1];
@@ -39,7 +39,7 @@ const jobs = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); const limit =
 const results = new Array(jobs.length); let next = 0; let done = 0;
 const start = (i) => new Promise((resolve) => {
   const j = jobs[i]; let child;
-  try { child = spawn(j.cmd, j.args, { env: j.env, stdio: ["ignore", "ignore", "pipe"] }); } catch (e) { results[i] = { status: -1, error: e.message }; resolve(); return; }
+  try { child = spawn(j.cmd, j.args, { env: j.env, stdio: ["ignore", "ignore", "pipe"], windowsHide: true }); } catch (e) { results[i] = { status: -1, error: e.message }; resolve(); return; }
   let tail = ""; child.stderr.on("data", (d) => { tail = (tail + d).slice(-2000); });
   const finish = (r) => { if (results[i]) return; results[i] = r; done += 1; process.stdout.write("  [" + done + "/" + jobs.length + "] " + j.label + (r.status === 0 ? " built" : " failed") + "\\n"); resolve(); };
   child.on("error", (e) => finish({ pid: child.pid, status: -1, error: e.message }));
@@ -48,7 +48,7 @@ const start = (i) => new Promise((resolve) => {
 const worker = async () => { while (next < jobs.length) { const i = next++; await start(i); } };
 Promise.all(Array.from({ length: Math.min(limit, jobs.length) }, worker)).then(() => fs.writeFileSync(process.argv[2], JSON.stringify(results)));`;
 
-export function inventory({ manifestPath, run = spawnSync, readFile = (f) => fs.readFileSync(f, "utf8"), platform = process.platform }) {
+export function inventory({ manifestPath, run = (cmd, args, opts) => spawnSync(cmd, args, { ...opts, windowsHide: true }), readFile = (f) => fs.readFileSync(f, "utf8"), platform = process.platform }) {
   const host = hostFacts(run);
   // The host's own target plus the two targets every crate is cross-checked for: each target's resolved graph and features.
   const targets = [host.target, ...crossTargetsFor({}, platform)];
@@ -91,9 +91,9 @@ function traceAll(argv, { env, platform, log, err }) {
   let keepAlive = null;
   if (platform === "darwin") {
     log("right-release build-helpers trace-all: eslogger needs administrator rights (and Full Disk Access for this terminal); enter your password once.");
-    const ok = spawnSync("sudo", ["-v"], { stdio: "inherit" });
+    const ok = spawnSync("sudo", ["-v"], { stdio: "inherit", windowsHide: true });
     if (ok.status !== 0) { err("right-release build-helpers trace-all: sudo was not granted; nothing traced"); return 2; }
-    keepAlive = spawn("sh", ["-c", `while kill -0 ${process.pid} 2>/dev/null; do sudo -n -v; sleep 50; done`], { stdio: "ignore", detached: true });
+    keepAlive = spawn("sh", ["-c", `while kill -0 ${process.pid} 2>/dev/null; do sudo -n -v; sleep 50; done`], { stdio: "ignore", detached: true, windowsHide: true });
     keepAlive.unref();
   }
   const workspaces = roots.flatMap((r) => cargoWorkspaces(r));
@@ -121,7 +121,7 @@ export function main(argv = process.argv.slice(2), { env = process.env, platform
   const pathKey = platform === "win32" ? (Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "Path") : "PATH";
   const directPath = directCargoPath({ env: { ...env, PATH: env[pathKey] }, platform, gateWrappers: true }).path;
   const scratchTarget = fs.mkdtempSync(path.join(os.tmpdir(), "rk-bh-target-"));
-  const run = runRaw ?? ((cmd, args, opts = {}) => spawnSync(cmd, args, { ...opts, env: { ...env, ...(opts.env ?? {}), [pathKey]: directPath, CARGO_TARGET_DIR: opts.env?.CARGO_TARGET_DIR ?? scratchTarget } }));
+  const run = runRaw ?? ((cmd, args, opts = {}) => spawnSync(cmd, args, { ...opts, windowsHide: true, env: { ...env, ...(opts.env ?? {}), [pathKey]: directPath, CARGO_TARGET_DIR: opts.env?.CARGO_TARGET_DIR ?? scratchTarget } }));
   // The parallel trace builds are spawned by the batch runner with the job's own env: that env carries the direct PATH too, so no build
   // ever goes through the RustRight shim (which refuses a build that redirects its output folder).
   const directEnv = { ...env, [pathKey]: directPath };

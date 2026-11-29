@@ -27,7 +27,9 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { performance } from "node:perf_hooks";
 import { spawnSync } from "./background-process.mjs";
+import { runInMacAquaSession, shouldUseAquaQaRunner } from "./macos-aqua-runner.mjs";
 import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
 import { NO_REPOSITORY_CODE, assertBindsSource, assertInsideSource, assertReleaseSource, gitRootOf, isSnapshotSource, resolveReleaseSource, snapshotSourceIdentity } from "./release-source-identity.mjs";
 import { verifySealedRelease } from "./release-state.mjs";
@@ -125,6 +127,12 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
   if (stage !== "installed") throw new Error(`--stage must be installed (${SOURCE_QA_REMOVED})`);
   if ((deps.env ?? process.env)[QA_RUN_ENV]) throw new Error(`refusing to seal a QA receipt inside a QA run (${QA_RUN_ENV} is set): sealing and signing happen outside test execution`);
   const executionStartedAt = new Date();
+  // Step timings in ms from a monotonic clock (deps.now is the test seam). Each step is printed as it finishes and sealed into execution.timingsMs.
+  const clock = deps.now ?? (() => performance.now());
+  const msSince = (start) => Math.round(clock() - start);
+  const timingStart = clock();
+  const timingsMs = { mount: null, install: null, run: null, journeys: null, total: null };
+  const reportTiming = (step, ms) => { timingsMs[step] = ms; if (!deps.quiet) console.error(`[qa] timing step=${step} ms=${ms}`); };
   const gitRunner = deps.gitRunner ?? spawnSync;
   const appRoot = path.dirname(configPath);
   // Source identity (release-source-identity.mjs, item 7 row 7.04). Outside a door run the checkout is the source, proven by the primary
@@ -186,12 +194,18 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
   // #184: opt in with `qa.installed: { installDir? }`. Mounts the sealed DMG (mac) or runs the sealed NSIS installer into a
   // throwaway directory (win) and hands the runner the opened app; always cleaned up, even when the runner throws.
   let installedQa = null;
+  // The one prepare call does the mount (macOS, hdiutil attach) or the silent NSIS install (Windows), so its time is
+  // reported as `mount` on mac and `install` on win; the other step stays null. Cleanup time is added to that step.
+  let installedStep = null, installedMs = 0;
   if (stage === "installed" && config.qa.installed && config.qa.installed !== false) {
+    const prepareStart = clock();
     installedQa = (deps.prepareInstalled ?? prepareInstalledArtifacts)({
       sealedDir: sealed.sealedDir, manifest: sealed.manifest, platform,
       installDir: typeof config.qa.installed === "object" ? config.qa.installed.installDir ?? null : null,
       deps: { log: (event) => { if (!deps.quiet) console.error(`[qa] ${JSON.stringify(event)}`); } },
     });
+    installedStep = platform === "win" ? "install" : "mount";
+    installedMs = msSince(prepareStart);
   }
   let run, journeysRun = null;
   let evidenceFile = null, evidence = null, evidenceSha256 = null;
@@ -216,10 +230,21 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
       ...(sealed ? { RIGHT_RELEASE_QA_SEALED_DIR: sealed.sealedDir } : {}), ...(installedDirs.length ? { RIGHTKIT_QA_INSTALLED_DIRS: installedDirs.join(";") } : {}), ...(installedQa?.env ?? {}),
     };
     const args = ["run", "--config", qaConfig, ...((config.qa.args?.[stage] ?? []).map(expand))];
-    run = (deps.spawnRunner ?? spawnSync)(runnerFile, args, {
+    // Which app binary the runner is told to use: the installed copy this stage opened, else RIGHTKIT_QA_APP_BINARY from the environment, else the runner's own default.
+    const installedApp = installedQa?.env?.RIGHT_RELEASE_QA_INSTALLED_APP;
+    const envApp = runEnv.RIGHTKIT_QA_APP_BINARY;
+    const binarySource = installedApp ? "installed" : envApp ? "env" : "runner-default";
+    if (!deps.quiet) console.error(`[qa] binary ${installedApp || envApp ? path.resolve(String(installedApp || envApp)) : "not set"} source=${binarySource}`);
+    const useAqua = (deps.shouldUseAquaQaRunner ?? shouldUseAquaQaRunner)({ platform: deps.hostPlatform ?? process.platform, env: stageEnv });
+    const runViaAqua = (cmd, argv, opts) => (deps.runInAqua ?? runInMacAquaSession)({ command: cmd, args: argv, cwd: opts?.cwd, env: opts?.env });
+    const execRunner = deps.spawnRunner ?? (useAqua ? runViaAqua : spawnSync);
+    const execJourneys = deps.spawnJourneys ?? deps.spawnRunner ?? (useAqua ? runViaAqua : spawnSync);
+    const runStart = clock();
+    run = execRunner(runnerFile, args, {
       cwd: runCwd, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024,
       env: runEnv,
     });
+    reportTiming("run", msSince(runStart));
     // Read the run's evidence now: the journeys run that follows can remove this run's folder (HeardRight 0.1.237, 2026-11-26: the
     // floor read `smoke.launch: missing` after `[qa] PASS app.launch`, because the evidence file was gone by the time it was read).
     evidenceFile = evidencePathFromOutput(run.stdout);
@@ -230,12 +255,16 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     }
     // Journeys lane: the one release proof (ADR-0001 item 10). A receipt named in the config is read as is.
     if (journeysConfig && !journeysConfig.receipt) {
-      journeysRun = (deps.spawnJourneys ?? deps.spawnRunner ?? spawnSync)(runnerFile, ["journeys", "run", "--root", runCwd, ...((journeysConfig.args?.[stage] ?? []).map(expand))], {
+      const journeysStart = clock();
+      journeysRun = execJourneys(runnerFile, ["journeys", "run", "--root", runCwd, ...((journeysConfig.args?.[stage] ?? []).map(expand))], {
         cwd: runCwd, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: runEnv,
       });
+      reportTiming("journeys", msSince(journeysStart));
     }
   } finally {
+    const cleanupStart = clock();
     installedQa?.cleanup();
+    if (installedStep) reportTiming(installedStep, installedMs + msSince(cleanupStart));
   }
   if (!deps.quiet) { process.stdout.write(String(run.stdout ?? "")); process.stderr.write(String(run.stderr ?? "")); }
   // The runner binary that produced the evidence is the one that was digested; a swap during the run is refused.
@@ -254,6 +283,8 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     required = required.map((item) => (item.id === floor.journeys.floorId ? journeyRequiredItem({ floorId: item.id, validation }) : item));
   }
   const executionFinishedAt = new Date();
+  timingsMs.total = msSince(timingStart);
+  if (!deps.quiet) console.error(`[qa] timing total ms=${timingsMs.total}`);
   // A passing receipt needs the runner to exit cleanly AND an evidence bundle that itself passed.
   if (run.status !== 0 && evidence) evidence = { ...evidence, status: "failed" };
   const receipt = sealQaReceipt(buildQaReceipt({
@@ -265,6 +296,7 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     execution: {
       startedAt: executionStartedAt.toISOString(), finishedAt: executionFinishedAt.toISOString(),
       runnerPids: [run.pid, journeysRun?.pid].filter((pid) => Number.isInteger(pid) && pid > 0), sealerPid: process.pid,
+      timingsMs: { ...timingsMs },
     },
   }), key);
   const file = qaReceiptPath({ repoRoot, releaseId, platform, stage });

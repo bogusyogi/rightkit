@@ -40,7 +40,8 @@ export function createNodeCheckCacheDigest({ snapshot, tree, files, gateIdentity
     const executable = fs.realpathSync(nodePath);
     const nodeHash = hash(fs.readFileSync(executable));
     const helperHash = hash(fs.readFileSync(fileURLToPath(import.meta.url)));
-    const walkGate = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.name === 'node_modules' || e.name.startsWith('.') ? [] : e.isDirectory() ? walkGate(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+    const isGateCodeFile = (rel) => !(/(?:^|\/)(?:package\.json|CHANGELOG\.md|rightkit-versions\.json)$|\.md$|\.test\.(?:mjs|cjs|js)$/i.test(rel));
+    const walkGate = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.name === 'node_modules' || e.name.startsWith('.') ? [] : e.isDirectory() ? walkGate(path.join(dir, e.name)) : isGateCodeFile(path.relative(gatePackage, path.join(dir, e.name)).split(path.sep).join('/')) ? [path.join(dir, e.name)] : []));
     const gateFiles = walkGate(gatePackage).sort().map((f) => [path.relative(gatePackage, f), hash(fs.readFileSync(f))]);
     const gatePackageHash = nodeCheckFingerprint(gateFiles);
     const committed = new Set(files);

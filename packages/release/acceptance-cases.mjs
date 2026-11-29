@@ -150,7 +150,9 @@ export function repeats(run, legitimate = []) {
   return fails;
 }
 /** NN10, a run that built tests: the broker compiled them without running them and signed each program's hash; the gate started exactly those programs, after they were built. */
-export function testsBuiltByBrokerRunByGate(run) {
+export function testsBuiltByBrokerRunByGate(run, { notRunHere = () => false } = {}) {
+  // `notRunHere(job)`: the test programs of this build belong to a later stage than the one the run stopped at (an end-to-end crate's programs run in
+  // qualify, against the built app). In such a run the gate must start none of them; they are still built by the broker and signed.
   const fails = []; const tests = run.jobs.filter((j) => j.sub === "test");
   if (!tests.length) return ["no broker receipt is a test build, so that the broker compiled the tests is not shown"];
   const signed = new Map();
@@ -161,13 +163,14 @@ export function testsBuiltByBrokerRunByGate(run) {
     for (const exe of j.testExecutables) {
       const file = typeof exe === "string" ? exe : exe?.path; const digest = typeof exe === "object" ? exe?.sha256 : null;
       if (typeof file !== "string" || typeof digest !== "string") { fails.push(`${jobName(j)} lists a test program with no path or no hash`); continue; }
-      signed.set(plain(file), { file, digest, ended: j.ended });
+      signed.set(plain(file), { file, digest, ended: j.ended, later: notRunHere(j) === true });
     }
   }
   if (!signed.size && !fails.length) fails.push("the test builds sign no test program at all, so there was nothing for the gate to run");
   for (const [key, s] of signed) {
     const ran = run.starts.filter((p) => plain(p.exe) === key);
-    if (ran.length !== 1) fails.push(`${path.basename(s.file)} was started ${ran.length} times by the gate, not once`);
+    if (s.later) { if (ran.length) fails.push(`${path.basename(s.file)} was started ${ran.length} time(s) in a stage that does not run it`); }
+    else if (ran.length !== 1) fails.push(`${path.basename(s.file)} was started ${ran.length} times by the gate, not once`);
     if (ran.some((p) => Number.isFinite(s.ended) && p.at < s.ended)) fails.push(`${path.basename(s.file)} was started before the broker finished building it`);
     const now = run.imageNow?.[key];
     if (now !== s.digest) fails.push(`${path.basename(s.file)} does not have the signed hash after the run (${String(now).slice(0, 12)} against ${s.digest.slice(0, 12)})`);

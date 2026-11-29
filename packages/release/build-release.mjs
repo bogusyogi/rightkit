@@ -67,18 +67,22 @@ const IOS_PIPELINE_FINGERPRINT = createHash("sha256")
 // and test-only edits and would force a cold Rust rebuild of every app each time.
 // Cached target directories must not outlive changes to these signing helpers.
 
-const PIPELINE_FINGERPRINT_SOURCES = ["release.mjs", "sign-windows.mjs", "sign-macos.mjs", "macos-signing-session.mjs", "codesign-environment.mjs", "codesign-shim.mjs", "codesign-argv.mjs", "osascript-guard.mjs", "dmg-build.mjs", "dmg-layout.mjs", "dmg-spec.mjs", "swift-mac-dmg.mjs", "mac-bundle-signing.mjs", "media-sidecar.mjs", "media-sidecar-catalog.mjs", "mac-signing-matrix.mjs", "mac-sign-core.mjs", "macos-file-evidence.mjs", "swift-mac-app.mjs", "rightkit-signing-agent.mjs", "notarize-macos.mjs", "macos-notarization.mjs", "signing-receipts.mjs", "tauri-bundle-marker.mjs", "nsis-payload.mjs", "msix-build.mjs", "msix-plan.mjs"];
-const PIPELINE_FINGERPRINT = createHash("sha256")
-  .update(PIPELINE_FINGERPRINT_SOURCES.map((file) => `${file}:${createHash("sha256").update(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), file))).digest("hex")}`).join("\n"))
-  .digest("hex")
-  .slice(0, 16);
-// The Android lane's own signing/scan code. Kept out of PIPELINE_FINGERPRINT_SOURCES so a change here never cold-rebuilds win/mac,
+// F2 (Amendment 1.3): platform-scoped packaging/signing pipeline fingerprints so an unrelated platform edit
+// or top-level CLI refactor never rejects sealed output reuse on another OS.
+const SHARED_PIPELINE_FINGERPRINT_SOURCES = ["signing-receipts.mjs", "tauri-bundle-marker.mjs", "media-sidecar.mjs", "media-sidecar-catalog.mjs"];
+const WIN_PIPELINE_FINGERPRINT_SOURCES = [...SHARED_PIPELINE_FINGERPRINT_SOURCES, "sign-windows.mjs", "signing-env.mjs", "signing-identity.mjs", "nsis-payload.mjs", "msix-build.mjs", "msix-plan.mjs"];
+const MAC_PIPELINE_FINGERPRINT_SOURCES = [...SHARED_PIPELINE_FINGERPRINT_SOURCES, "sign-macos.mjs", "macos-signing-session.mjs", "codesign-environment.mjs", "codesign-shim.mjs", "codesign-argv.mjs", "osascript-guard.mjs", "dmg-build.mjs", "dmg-layout.mjs", "dmg-spec.mjs", "swift-mac-dmg.mjs", "mac-bundle-signing.mjs", "mac-signing-matrix.mjs", "mac-sign-core.mjs", "macos-file-evidence.mjs", "swift-mac-app.mjs", "rightkit-signing-agent.mjs", "notarize-macos.mjs", "macos-notarization.mjs"];
+const digestPipelineSources = (sources, extra = "") => {
+  const h = createHash("sha256");
+  h.update(sources.map((file) => `${file}:${createHash("sha256").update(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), file))).digest("hex")}`).join("\n"));
+  if (extra) h.update(extra);
+  return h.digest("hex").slice(0, 16);
+};
+const WIN_PIPELINE_FINGERPRINT = digestPipelineSources(WIN_PIPELINE_FINGERPRINT_SOURCES);
+const MAC_PIPELINE_FINGERPRINT = digestPipelineSources(MAC_PIPELINE_FINGERPRINT_SOURCES);
+// The Android lane's own signing/scan code. Kept out of win/mac pipeline fingerprints so a change here never cold-rebuilds win/mac,
 // but still part of the android signing identity so a changed scanner or receipt shape retires cached android output.
-const ANDROID_PIPELINE_FINGERPRINT = createHash("sha256")
-  .update(["android-release.mjs", "android-aab-scan.mjs", "android-ndk.mjs"].map((file) => `${file}:${createHash("sha256").update(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), file))).digest("hex")}`).join("\n"))
-  .update(PIPELINE_FINGERPRINT)
-  .digest("hex")
-  .slice(0, 16);
+const ANDROID_PIPELINE_FINGERPRINT = digestPipelineSources(["android-release.mjs", "android-aab-scan.mjs", "android-ndk.mjs", ...SHARED_PIPELINE_FINGERPRINT_SOURCES]);
 
 /** Assemble preflight inputs from the app's own files (mirrors release.mjs). */
 function buildPreflight({ config, configPath, appRoot, repoRoot, platform, nativeLayout, target, pinnedCargoLocks = [], releaseSource = null, sourceRoot = repoRoot, artifactPaths = null }) {
@@ -285,7 +289,7 @@ try {
     // signing or packaging logic leaves the previous logic's target directory
     // eligible for reuse — which is how outputs from a known-bad pipeline
     // outlived the change that was supposed to retire them.
-    pipeline: PIPELINE_FINGERPRINT,
+    pipeline: WIN_PIPELINE_FINGERPRINT,
     configSha256: hashFile(configPath),
     // Resolve each phase receipt the same way signing does: the config's
     // sign.receipt / sign.installerReceipt override wins, the default
@@ -295,7 +299,7 @@ try {
     receiptInputs: ["raw-exe", "installer", "embedding"].map((phase) => signingReceiptPath({ appRoot, target, platform, phase, stateRoot })),
   } : platform === "mac" ? {
     contract: target.signingContract ?? "<missing>",
-    pipeline: PIPELINE_FINGERPRINT,
+    pipeline: MAC_PIPELINE_FINGERPRINT,
     configSha256: hashFile(configPath),
     // Mac portable releases produce one Developer ID receipt before packaging
     // and one Accepted notarization receipt after. Both must be part of cache
@@ -492,6 +496,7 @@ try {
     env[SNAPSHOT_ENV] = rightKitSnapshotFile;
   }
   env.RIGHT_RELEASE_VAULT_STATE_ROOT = path.join(vaultRoot, "state");
+  env.RIGHT_RELEASE_RELEASE_ID = releaseId;
   const lockPayload = {
     schema: 1,
     releaseId,
@@ -600,7 +605,8 @@ try {
       // hook: Right Release still owns signing, hardening, and sealing; apps
       // may only inspect their candidate and emit a pass/fail result.
       preSeal: async ({ sealedDir }) => {
-        if (!target.preSeal) return;
+        // On macOS, release.mjs already runs target.preSeal after signing and before notarization.
+        if (!target.preSeal || platform === "mac") return;
         await runConfiguredReleaseCheck(target.preSeal, {
           root: appRoot,
           env: {

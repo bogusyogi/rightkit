@@ -63,9 +63,8 @@
 // statically) are all identical. Stored in <git common dir>/rightkit-gate-cache; a hit prints
 // `cached` and is listed in the result's cacheHits. A deterministic failure (NN41: a compile's authenticated or diagnosed failure, a file-only rule's violations) is cached too and prints `cached-fail`; timeouts, aborts, refusals, infrastructure errors and test runs never are.
 // Class A scan concurrency is the host's core count; no caller sets it. Class B on a broker host (rightkit#1367 step 2): the gate does not count builds; every
-// component's broker-carried scans (cargo, rustright, carried Swift, and npm suites that declare a broker call) are filed in plan order, at most BROKER_CLASS_B_WINDOW
-// requests at the broker at once (0.6.94: a request the broker holds QUEUED past its queue deadline is ended, so the gate files the next when one ends),
-// and the broker queues and orders them. A carried scan's run limit is a stopwatch that stops while the broker holds all its requests QUEUED (broker-admission.mjs),
+// component's broker-carried scans (cargo, rustright, carried Swift, and npm suites that declare a broker call) are filed in plan order with no gate limit,
+// and the broker queues and orders them (it alone decides how many run and in what order; the window of four that 0.6.94 added is removed). A carried scan's run limit is a stopwatch that stops while the broker holds all its requests QUEUED (broker-admission.mjs),
 // so queue time is neither charged to the scan nor bounded by a gate allowance. Only class B suites the broker never sees (npm or node tests run on this host)
 // keep a local limit of 3, one slot per suite. On a host with no broker 3 components' class B scans run at once; one
 // component's scans stay in order (rightkit#1285).
@@ -87,7 +86,8 @@ import { FOREIGN_PRE_COMMIT, retireHooksIn } from "../hook-retirement.mjs";
 import { fileURLToPath } from "node:url";
 import { installIdentity, installStateBytes } from "../dependency-identity.mjs";
 import { pnpmVersionAnswer } from "../snapshot-dependency-reuse.mjs";
-import { BIOME_CONFIG_FILES, CHECKER_IDENTITY, OXLINT_CONFIG_FILES, ESLINT_CONFIG_FILES, LOCAL_CLASS_B_JOBS, BROKER_CLASS_B_WINDOW, WORKSPACE_RUST_FILE, ancestorConfigChanged, ancestorDirsOf, canonicalJson, defaultSpawn, defaultSpawnAsync, rememberReads, judgeUnitList, blockedUnitsOf, digestScanSet, fileScanCache, findRustfmt, metadataArgs, planScans, planUnitListScans, publisherRequirementScan, runScans, sidecarBoundCrate, scanToolPolicyFromPipeline, scanDeferrals, scanFailures, seamRunState } from "../deterministic-scans.mjs";
+import { BIOME_CONFIG_FILES, CHECKER_IDENTITY, OXLINT_CONFIG_FILES, ESLINT_CONFIG_FILES, LOCAL_CLASS_B_JOBS, WORKSPACE_RUST_FILE, ancestorConfigChanged, ancestorDirsOf, canonicalJson, defaultSpawn, defaultSpawnAsync, rememberReads, judgeUnitList, blockedUnitsOf, digestScanSet, fileScanCache, findRustfmt, metadataArgs, planScans, planUnitListScans, publisherRequirementScan, runScans, sidecarBoundCrate, scanToolPolicyFromPipeline, scanDeferrals, scanFailures, seamRunState } from "../deterministic-scans.mjs";
+import { codeClosure } from "../code-closure.mjs";
 import { changedLockNames, parseLock, reach } from "../lock-graph.mjs";
 import { resolveExecutor } from "../gate-executor.mjs";
 // The gate's own executor: an outer gate's cargo wrapper on PATH is never this gate's cargo (gate-executor.mjs `gateWrappers`).
@@ -111,7 +111,11 @@ import { nativeHelpersFromConfig } from "../native-helpers.mjs";
 import { buildCoverageReport, limitedEvidenceOf, seconds, writeCoverageReport } from "../gate-coverage.mjs";
 import { renderViews, renderViewsOf } from "../render-views.mjs";
 import { LINUX_BROKER_ROUTE, NO_BROKER_ENV, directCargoPath, directPlatform, managedRuntimeClient, realCargoOf, runCargoSync } from "../managed-cargo.mjs";
-import { createBrokerLive } from "../broker-admission.mjs";
+import { createBrokerLive, wireStatus } from "../broker-admission.mjs";
+import { qaAppAlreadyRunningProblems, qaKeychainSshReadinessOutcome, shouldRunPackageAdmission } from "../f7-class-a-checks.mjs";
+import { requestSigningAgent } from "../signing-agent-client.mjs";
+import { detectMacSigningSession } from "../macos-signing-session.mjs";
+import { requireMacGuiSession } from "../signing-agent-install.mjs";
 import { bindingOf, builtBinsOfRun, compileOutputsRecord, compileReuseProblem, compileStageReuse, endRun, readReceipt, RECEIPT_SCHEMA, receiptKey, sameBinding, sameSource, sealedFor, stagesTo, startRun, STAGES, STAGE_SOURCES, writeReceipt } from "../gate-stages.mjs";
 import { spawnSync as spawnInherit } from "../background-process.mjs";
 // GC-A21: a run that stamps its own lines also stamps its inherited-output children's lines, through stamp-relay.mjs in front of the child
@@ -136,6 +140,7 @@ import { SNAPSHOT_PROOF_COUNTS, snapshotProofLine } from "../snapshot.mjs";
 import { contentStore, installProbeMemo } from "../probe-memo.mjs";
 import { discoveryRun, sealedRepoInfo, setTreeListingStore } from "../snapshot-git.mjs";
 import { processIdentity, snapshotLockBody, verdictFileName } from "../gate-seam.mjs";
+import { closeDeadRuns, endOf, openRunRecord, recordsRun } from "../run-record.mjs";
 
 const PRIVATE_SCOPED_COMPILE = Symbol("private scoped compile");
 const CLASS_A_HISTORY = Symbol("Class A cache history");
@@ -183,16 +188,90 @@ export function ruleVerdictCache({ checkout, spawn }) {
     };
   } catch { return null; }
 }
-/** sha256 over every file of the gate package (the rule code a rule verdict depends on). */
+/** Metadata, changelogs, docs and test files never change runtime gate behaviour (F2 / Amendment 1.3). */
+const isNonCodePackageFile = (rel) => /(?:^|\/)(?:package\.json|CHANGELOG\.md|rightkit-versions\.json)$|\.md$|\.test\.(?:mjs|cjs|js)$/i.test(rel);
+/** sha256 over the runtime files of the gate package (fallback when a custom test dir is passed without entry files). */
 const gatePackageMemo = new Map();
 function gatePackageIdentity(gatePackage = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")) {
   if (!gatePackageMemo.has(gatePackage)) {
     const h = createHash("sha256");
-    const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)).forEach((e) => { if (e.name === "node_modules" || e.name.startsWith(".")) return; const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (e.isFile()) { h.update(path.relative(gatePackage, p)); h.update("\0"); h.update(fs.readFileSync(p)); } });
+    const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)).forEach((e) => { if (e.name === "node_modules" || e.name.startsWith(".")) return; const p = path.join(d, e.name); const rel = path.relative(gatePackage, p).split(path.sep).join("/"); if (e.isDirectory()) walk(p); else if (e.isFile() && !isNonCodePackageFile(rel)) { h.update(rel); h.update("\0"); h.update(fs.readFileSync(p)); } });
     walk(gatePackage);
     gatePackageMemo.set(gatePackage, h.digest("hex"));
   }
   return gatePackageMemo.get(gatePackage);
+}
+/**
+ * The broker's own account of a row's request, from its receipt: how long the request waited in the broker's queue, how long it ran, and how many units
+ * Cargo rebuilt (null where the receipt does not say). The seconds a row's line printed before were the gate's clock since the stage began, so a request
+ * that waited an hour to do one second of work read as one long row (CodeRight, 29 Nov: 3,728 s queued, 1 s run).
+ */
+export function brokerTimesOf(row, readFile = fs.readFileSync) {
+  const file = row?.snapshotEvidence?.receiptPath;
+  if (typeof file !== "string" || !file) return null;
+  try {
+    const doc = JSON.parse(readFile(file, "utf8"));
+    const d = doc?.provenance?.payload && typeof doc.provenance.payload === "object" ? { ...doc, ...doc.provenance.payload } : doc;
+    const num = (v) => (Number.isFinite(Number(v)) && v !== null && v !== undefined ? Number(v) : null);
+    const times = { queueMs: num(d.queueMs), runMs: num(d.runMs), rebuilt: num(d.attribution?.rebuilt?.count) };
+    return times.queueMs === null && times.runMs === null ? null : times;
+  } catch { return null; }
+}
+const brokerTimesText = (row) => {
+  if (row?.cached) return "";
+  const t = brokerTimesOf(row);
+  if (!t) return "";
+  const s = (ms) => (ms === null ? "?" : `${Math.round(ms / 1000)}s`);
+  return ` [broker: queued ${s(t.queueMs)}, ran ${s(t.runMs)}${t.rebuilt === null ? "" : `, rebuilt ${t.rebuilt} unit(s)`}]`;
+};
+const closureGateMemo = new Map();
+function closureIdentityFor(gatePackage, schema, entryFiles, dataFiles = []) {
+  const pkg = gatePackage ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const key = `${schema}\0${pkg}`;
+  if (closureGateMemo.has(key)) return closureGateMemo.get(key);
+  const absEntries = entryFiles.map((f) => path.join(pkg, f));
+  let digest;
+  if (absEntries.every((f) => fs.existsSync(f))) {
+    const h = createHash("sha256");
+    h.update(`${schema}\0`);
+    for (const { name, text } of codeClosure(absEntries, pkg)) {
+      if (isNonCodePackageFile(name)) continue;
+      h.update(name); h.update("\0"); h.update(text); h.update("\0");
+    }
+    for (const rel of dataFiles) {
+      const f = path.join(pkg, rel);
+      try { h.update(rel); h.update("\0"); h.update(fs.readFileSync(f)); h.update("\0"); } catch { /* optional data file */ }
+    }
+    digest = h.digest("hex");
+  } else {
+    digest = gatePackageIdentity(pkg);
+  }
+  closureGateMemo.set(key, digest);
+  return digest;
+}
+/** Closure-scoped identity for sidecar staging reuse (F2 / Amendment 1.3): omits package.json, docs, tests and unrelated gate modules. */
+export function sidecarGateIdentity(gatePackage = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")) {
+  return closureIdentityFor(gatePackage, "rightkit.sidecar-gate/1", ["stage-sidecar.mjs", "seam-broker.mjs", "managed-cargo.mjs"]);
+}
+/** Closure-scoped identity for cached app-check verdicts (F2 / Amendment 1.3): omits package.json, docs, tests and unrelated gate modules. */
+export function appRuleGateIdentity(gatePackage = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")) {
+  return closureIdentityFor(gatePackage, "rightkit.app-rule-gate/1", ["app-check.mjs", "cargo-profile-contract.mjs"], ["consumer-contracts.json", "ownership-mandatory-set.json", "templates/cargo-profiles.toml"]);
+}
+/** Mandatory concise tag showing why a non-cached scan ran (F2). */
+export function formatMissTag(row) {
+  const miss = row?.cacheMiss;
+  if (!miss) return `[miss: ${row?.cacheKeyError ? "key-error" : "uncacheable"}]`;
+  if (miss.kind === "new") return "[miss: new]";
+  if (miss.kind === "unchanged") return "[miss: unchanged]";
+  const why = miss.why ?? {};
+  const parts = [];
+  if (why.tool) parts.push("toolVersion");
+  if (why.command) parts.push("command");
+  if (Array.isArray(why.env) && why.env.length) parts.push(`env(${why.env.slice(0, 4).join(",")})`);
+  if (why.inheritedEnv === true) parts.push("inheritedEnv");
+  else if (Array.isArray(why.inheritedEnv) && why.inheritedEnv.length) parts.push(`inheritedEnv(${why.inheritedEnv.slice(0, 4).join(",")})`);
+  if (why.inputsChanged > 0) parts.push(`inputs(${(why.inputs ?? []).slice(0, 4).join(",")})`);
+  return `[miss: ${parts.join(", ") || "changed"}]`;
 }
 // GC-A24: the class A key schema a standalone-tool row carries in place of the environment digest; bumped when what a class A key covers changes.
 // Bump when any class A rule's verdict for the same inputs changes (NN23): the class A key names the rules' version, never every gate file's bytes.
@@ -209,13 +288,22 @@ const CLASS_B_JUDGE_FILES = Object.freeze({
   seam: ["gate-seam.mjs", "seam-broker.mjs", "cargo-target-shim.mjs", "cargo-ledger.mjs"],
   direct: ["cargo-target-shim.mjs", "snapshot-metadata.mjs", "cargo-ledger.mjs", "gate-seam.mjs"],
 });
+/**
+ * What a stored class B pass means on each route, as a number raised by hand. The key used to hash the bytes of the judge files above, so
+ * every edit to one of them, a comment or an added `windowsHide` included, left every app with 0 class B hits (GATE-CONTRACT NN23: "a gate
+ * upgrade that changes no key-relevant code keeps every hit"; 43 gate versions in 22 days). Raise a route's number in the commit that
+ * changes how that route decides a pass; `class-b-judge-schema.test.mjs` fails when a judge file changes until its recorded digest is
+ * updated there, which is the moment to decide.
+ */
+export const CLASS_B_JUDGE_SCHEMA = Object.freeze({ seam: "seam/1", direct: "direct/1" });
+export const classBJudgeFiles = () => CLASS_B_JUDGE_FILES;
 const classBKeyIdentityMemo2 = new Map();
 function classBKeyIdentity(route = "direct") {
   if (!classBKeyIdentityMemo2.has(route)) {
     const h = createHash("sha256");
     h.update(CLASS_B_KEY_SCHEMA);
     h.update(`\0route:${route}\0`);
-    for (const f of CLASS_B_JUDGE_FILES[route]) { h.update(`\0${f}\0`); h.update(fs.readFileSync(new URL(`../${f}`, import.meta.url))); }
+    h.update(`\0judge:${CLASS_B_JUDGE_SCHEMA[route]}\0`);
     classBKeyIdentityMemo2.set(route, h.digest("hex").slice(0, 24));
   }
   return classBKeyIdentityMemo2.get(route);
@@ -1101,15 +1189,45 @@ export function externalInputs({ dir, files, readBlob, exists, includeRuntimePat
  * projection records) and the membership arrays of `[workspace]` (a member is a lock package); comment-only lines dropped.
  * `[workspace.dependencies]` stays whole: its feature lists reach every `workspace = true` dependent without touching the lock.
  */
-export function manifestCompileProjection(text) {
+export function manifestCompileProjection(text, { usedWorkspaceDeps = null } = {}) {
   const out = {};
   const strip = (t) => String(t ?? "").split("\n").filter((l) => !/^\s*(#.*)?$/.test(l)).join("\n");
+  const used = usedWorkspaceDeps instanceof Set ? usedWorkspaceDeps : null;
   for (const [name, body] of manifestTables(text)) {
     if (/^patch\./.test(name)) continue;
-    const kept = (name === "workspace" ? strip(body).replace(WORKSPACE_MEMBERSHIP_KEYS, "") : strip(body)).trim();
+    let kept = (name === "workspace" ? strip(body).replace(WORKSPACE_MEMBERSHIP_KEYS, "") : strip(body)).trim();
+    if (used) {
+      // A crate's key holds only the `[workspace.dependencies]` entries its own closure names with `workspace = true` (Adrian: "a row's
+      // key holds only what its tool reads"). Before, the table was kept whole, so one pin bump changed every crate's key in the
+      // workspace (CodeRight 0.1.138, 29 Nov: a pins-only commit reran 88 of 88 class B rows). The resolved versions are in the lock
+      // projection already. A table whose lines cannot be told apart entry by entry is kept whole.
+      const sub = /^workspace\.dependencies\.(.+)$/.exec(name);
+      if (sub) { if (!used.has(sub[1].trim().replace(/^["']|["']$/g, ""))) continue; }
+      else if (name === "workspace.dependencies") {
+        const lines = kept.split("\n");
+        const keyOf = (l) => /^\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))\s*(?:\.[A-Za-z0-9_-]+\s*)*=/.exec(l);
+        if (lines.every((l) => keyOf(l))) kept = lines.filter((l) => { const m = keyOf(l); return used.has(m[1] ?? m[2] ?? m[3]); }).join("\n").trim();
+      }
+    }
     if (kept) out[name] = kept;
   }
   return out;
+}
+
+/** The dependency names a member manifest takes from `[workspace.dependencies]` (`name.workspace = true`, `name = { workspace = true }`, `[dependencies.name] workspace = true`), in every dependency table. */
+export function workspaceDependencyNames(text) {
+  const names = new Set();
+  for (const [name, body] of manifestTables(text)) {
+    const table = /(?:^|\.)(?:dev-|build-)?dependencies$/.test(name);
+    const own = /(?:^|\.)(?:dev-|build-)?dependencies\.(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))$/.exec(name);
+    if (own) { if (/^\s*workspace\s*=\s*true\b/m.test(body)) names.add(own[1] ?? own[2] ?? own[3]); continue; }
+    if (!table) continue;
+    for (const line of String(body).split("\n")) {
+      const m = /^\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))\s*(?:\.\s*workspace\s*=\s*true\b|=\s*\{[^}]*\bworkspace\s*=\s*true\b)/.exec(line);
+      if (m) names.add(m[1] ?? m[2] ?? m[3]);
+    }
+  }
+  return names;
 }
 
 const plainRelative = (p) => typeof p === "string" && p !== "" && !path.posix.isAbsolute(p) && !/^[A-Za-z]:/.test(p) && !p.includes("\\") && path.posix.normalize(p) === p && p !== "." && p !== ".." && !p.startsWith("../");
@@ -1224,7 +1342,7 @@ export function buildCacheDigest({ objectId, headTree, rustUnits = [], npmUnits 
   // content scan with an explicit file list is keyed on those files' blob ids; a crate's package list on the crate, its manifest
   // projection and its own lock entry; anything else (cargo metadata, licence, ownership catalog, secret scan) on the whole tree,
   // so it is reused for a rerun of the same commit and nothing else.
-  const liveScan = (id) => /^(cargo-deny|cargo-audit|pnpm-audit|pnpm-lockfile|advisory-exceptions)(:|$)/.test(id);
+  const liveScan = (id) => /^(cargo-deny|cargo-audit|pnpm-audit|pnpm-lockfile|advisory-exceptions|signing-notary-readiness|broker-admission-probe)(:|$)/.test(id);
   // GC-A24: pnpm-lockfile asks the registry as pnpm-audit does, so it takes the same day-bounded key (GC-A19).
   // GC-A24 table: ghsa-audit and advisory-exceptions take GC-A19 keys (their inputs plus the UTC day) like cargo-deny and cargo-audit.
   const ADVISORY_SCAN = /^(cargo-deny|cargo-audit|pnpm-audit|pnpm-lockfile|ghsa-audit|advisory-exceptions)(:|$)/;
@@ -1503,7 +1621,13 @@ export function buildCacheDigest({ objectId, headTree, rustUnits = [], npmUnits 
       const vendored = lockNames.map((n) => `vendor/${n}`).filter((p) => idOf(p) !== null && idOf(p) !== undefined).map((p) => [p, idOf(p)]);
       const manifestPath = inWs(ws, "Cargo.toml");
       let manifest;
-      try { manifest = manifestCompileProjection(readBlob(manifestPath)); } catch { manifest = ["raw", manifestPath, idOf(manifestPath)]; }
+      try {
+        // Every closure member's own manifest is in the key through its directory's tree id; here only the names it takes from the root.
+        // A member manifest that cannot be read keeps the root's dependency table whole.
+        let usedWorkspaceDeps = new Set();
+        try { for (const m of closure) for (const n of workspaceDependencyNames(readBlob(m.dir === "." ? "Cargo.toml" : `${m.dir}/Cargo.toml`))) usedWorkspaceDeps.add(n); } catch { usedWorkspaceDeps = null; }
+        manifest = manifestCompileProjection(readBlob(manifestPath), { usedWorkspaceDeps });
+      } catch { manifest = ["raw", manifestPath, idOf(manifestPath)]; }
       const cargoConfig = dirs.flatMap((dir) => {
         const cfg = inWs(dir, ".cargo");
         if (idOf(cfg) === null || idOf(cfg) === undefined) return [];
@@ -1912,7 +2036,7 @@ export async function runSharedUnitList({ o, io, stage, commit, selected, invent
   if (!runUnit && !io.runUnitForList && !io.unitListLock && root && o.env.GITHUB_ACTIONS !== "true") {
     const snap = await import("../snapshot.mjs");
     const snapshotsAt = o.snapshotRoot ?? snap.snapshotRoot({ platform: o.platform, env: o.env });
-    const taken = takeRunLock({ o, checkout: root, snapshotsAt, commit, snap, tag });
+    const taken = await takeRunLock({ o, checkout: root, snapshotsAt, commit, snap, tag });
     if (taken.exit !== undefined) return taken.exit;
     listLock = { ...taken, started: false };
   }
@@ -2130,7 +2254,7 @@ async function runStages(o, args, root, git, io) {
     // The run's one exclusion, the snapshot lock (reset plan section 3): taken before the sync, held through the whole door run, every job and every test, and released in the finally
     // below only on the gate's own proof that no job of this run can still be live in the broker. The lock body is { pid, identity, commit, token } on a broker host, which the
     // broker reads at submission and before spawn; a dead holder's lock is reclaimed only on the broker's SNAPSHOT_STATUS IDLE proof (gate-seam.mjs). A host with no broker takes the legacy lock.
-    const taken = takeRunLock({ o, checkout: root, snapshotsAt, commit: selected.commit, snap, tag });
+    const taken = await takeRunLock({ o, checkout: root, snapshotsAt, commit: selected.commit, snap, tag });
     if (taken.exit !== undefined) return taken.exit;
     let started = false;
     try {
@@ -2365,6 +2489,18 @@ async function runStages(o, args, root, git, io) {
       if (ok && stages.includes("qualify") && !mobile && PLATFORMS.includes(platform)) {
         const shape = await journeysShapeProblems({ o, git, commit, appDir, base: ds ? ds.path : root, platform });
         if (shape.length) { for (const line of shape) o.err(`${tag} BLOCKED: [check] ${line}`); ok = false; }
+        if (ok && !o.skipQualifyReadiness) {
+          const baseDir = ds ? ds.path : root;
+          const listed = git("ls-tree", "-r", "--name-only", "-z", ds ? commit : "HEAD");
+          const allFiles = failed(listed) ? [] : text(listed).split("\0").filter(Boolean);
+          const scopedFiles = appDir === "." ? allFiles : allFiles.filter((f) => f === appDir || f.startsWith(`${appDir}/`));
+          const running = qaAppAlreadyRunningProblems({ platform: o.platform, files: scopedFiles, root: baseDir, readFile: o.readFile, spawnSync: (c, a, opts) => o.spawn(c, a, opts) });
+          for (const problem of running) { o.err(`${tag} BLOCKED: [check] ${problem}`); ok = false; }
+          if (ok) {
+            const kc = await qaKeychainSshReadinessOutcome({ platform: o.platform, env: o.env, files: scopedFiles, root: baseDir, readFile: o.readFile, detectSession: detectMacSigningSession, requireGui: requireMacGuiSession, probeAgent: () => requestSigningAgent({ schema: 1, type: "probe" }) });
+            if (kc.status === "fail") { o.err(`${tag} BLOCKED: [check] ${kc.detail}`); ok = false; }
+          }
+        }
       }
       extra = { ruleTier: earlyTier };
     }
@@ -2382,7 +2518,8 @@ async function runStages(o, args, root, git, io) {
       // RK_SPLIT_TARGET_UNRESOLVED (HeardRight on the Dell, 2026-11-10: "the Cargo target directory <snapshot>/tauri-app-next/target is inside the snapshot"). There it runs
       // right after the sidecars are staged, whose receipts name the target; an app with no carried call before its compile skips the early dry-run, and the package
       // stage's own `right-release build` runs the same admission rows at its start.
-      const wantsAdmission = stages.includes("package") && !mobile && PLATFORMS.includes(platform);
+      // Amendment 1.1 (GATE-CONTRACT.md:18): sealed-version & registry admission run on package/qualify/release only, never block `--to compile`.
+      const wantsAdmission = shouldRunPackageAdmission({ stages, mobile, platform });
       const admissionDryRun = async (when) => {
         o.out(`${tag} [compile] release admission dry-run for ${platform} ${when} (right-release build --platform ${platform} --dry-run)`);
         if (!await rightRelease(stage, ["build", "--platform", platform, "--dry-run"])) { o.err(`${tag} BLOCKED: [compile] the release admission (pin freshness, host tools, credentials, signing hosts) refused ${platform}; nothing compiled`); return false; }
@@ -2406,6 +2543,11 @@ async function runStages(o, args, root, git, io) {
       // rightkit#1331: the declared compile inputs that are the app's web build output are produced in the snapshot before ANY compile reads them,
       // the sidecar builds included: the broker admits a compile only when every declared input is in the snapshot (HeardRight Mac 2026-11-02:
       // stage-sidecar's cargo build REJECTED "snapshot admission: tauri-app-next/dist: No such file or directory").
+      if (ok && ds && sidecarConfigs.length > 0 && !o.runCompile) {
+        // Phase 1 fast diagnostics: lint and doc all non-Tauri crates before expensive web builds, Windows identity packs, or sidecar staging.
+        o.out(`${tag} [compile] running non-sidecar clippy/doc checks before staging web assets and sidecars`);
+        ok = (await main(["--all", "--commit", commit, "--snapshot", ds.path], { ...io, cwd: root, readStdin: () => "", snapshotLock: ds.lock, classAEarlier: true, preSidecarFastDiag: true, seamScope: appDir === "." ? null : [appDir], snapshotLedger: ds.ledger?.entries ?? [] })) === 0;
+      }
       if (ok && ds) ok = await stageWebBuildOnce({ o, ds, root, git, appDir, cli, commonDir, commit, tree, stage, executor });
       // The Windows package-identity MSIX a Tauri app bundles (its release config's windows.identity), produced in the snapshot on Windows only, for the same reason.
       if (ok && ds) ok = await stageWindowsIdentityOnce({ o, ds, root, git, appDir, cli, commonDir, commit, tree, stage, executor });
@@ -2936,12 +3078,20 @@ export const SIDECAR_KEY_ENV = /^(RUSTFLAGS|RUSTDOCFLAGS|CARGO_ENCODED_RUSTFLAGS
 export function sidecarKeyParts({ config, target, mode, nodeVersion, gateIdentity, env, toolchains, files }) {
   const d = (v) => createHash("sha256").update(JSON.stringify(v ?? null)).digest("hex").slice(0, 16);
   const rustEnv = Object.entries(env ?? {}).filter(([k]) => SIDECAR_KEY_ENV.test(k)).sort(([a], [b]) => (a < b ? -1 : 1));
-  return { schema: "rightkit.sidecar-source/2", config: d(config), target: d(target), mode: d(mode), node: d(nodeVersion), gate: d(gateIdentity), env: d(rustEnv), toolchains: d(toolchains), files: d(files) };
+  void nodeVersion;
+  return { schema: "rightkit.sidecar-source/3", config: d(config), target: d(target), mode: d(mode), gate: d(gateIdentity), env: d(rustEnv), toolchains: d(toolchains), files: d(files) };
 }
 function rustupChannelManifests(env) {
   const home = env?.RUSTUP_HOME || path.join(env?.USERPROFILE || env?.HOME || os.homedir(), ".rustup");
   try { return fs.readdirSync(path.join(home, "toolchains")).sort().map((n) => { try { const st = fs.statSync(path.join(home, "toolchains", n, "lib", "rustlib", "multirust-channel-manifest.toml")); return [n, st.size, Math.trunc(st.mtimeMs)]; } catch { return [n, null, null]; } }); } catch { return null; }
 }
+/**
+ * The kinds of staged file whose bytes the commit decides: built from committed sources, copied from a committed path, or fetched and checked against a
+ * digest the commit pins. A staging made of these alone is the same for the same commit tree. `command` (runs what the app names) and `remote` (may follow
+ * a "latest" pointer in a dev build) are not in it: a staging that holds one is recorded only when it is Cargo binaries with known source folders, as before.
+ */
+export const TREE_SCOPED_SIDECAR_KINDS = Object.freeze(new Set(["cargo-bin", "ffmpeg", "onnxruntime", "native-library", "resource", "cmake", "prebuilt", "runtime-manifest"]));
+export const treeScopedStaging = (result) => { const files = Array.isArray(result?.files) ? result.files : []; return files.length > 0 && files.every((f) => TREE_SCOPED_SIDECAR_KINDS.has(f?.kind)); };
 /** `<managed root>/sidecar-state/<repo key>/<config, target and mode>.json`, beside the snapshot: the key and receipt of the last staging. */
 const sidecarStateFile = (snapshotPath, { config, target, mode }) => path.join(path.dirname(path.dirname(snapshotPath)), "sidecar-state", path.basename(snapshotPath), `${createHash("sha256").update(JSON.stringify([config, target, mode])).digest("hex").slice(0, 32)}.json`);
 const fileSha256 = (file) => { try { return createHash("sha256").update(fs.readFileSync(file)).digest("hex"); } catch { return null; } };
@@ -2979,10 +3129,13 @@ export async function stageSidecarsOnce({ o, ds, root, git = null, configs, appD
     // file is still there with its recorded sha256 (--if-stale); nothing is built. Anything else stages as before.
     const mode = stage === "dev" ? "dev" : "release"; const stateFile = sidecarStateFile(ds.path, { config, target: key, mode });
     let prior = null; try { prior = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { prior = null; }
-    const partsNow = (dirs) => (git && Array.isArray(dirs) ? sidecarSourceKeyParts({ git, commit, config, target: key, mode, dirs, env: o.env, gateIdentity: gatePackageIdentity(o.gatePackage) }) : null);
+    const partsNow = (dirs) => (git && Array.isArray(dirs) ? sidecarSourceKeyParts({ git, commit, config, target: key, mode, dirs, env: o.env, gateIdentity: sidecarGateIdentity(o.gatePackage) }) : null);
     const keyOf = (parts) => (parts ? createHash("sha256").update(JSON.stringify(parts)).digest("hex") : null);
-    const keyNow = (dirs) => keyOf(partsNow(dirs));
-    const nowParts = prior?.schema === 2 ? partsNow(prior.dirs) : null;
+    // A staging that is not Cargo binaries alone (pinned runtime libraries, ffmpeg, copied resources) has no list of source folders to key on, and until
+    // 30 Nov nothing was recorded for it: HeardRight and Pulse staged everything again on every run (Pulse built `membrane` for 285 s on a commit it had
+    // already built). Such a staging is recorded for the commit's whole tree: the same commit reuses it, any other commit stages again.
+    const treeParts = () => (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(tree ?? "")) ? sidecarKeyParts({ config, target: key, mode, gateIdentity: sidecarGateIdentity(o.gatePackage), env: o.env, toolchains: (o.rustupChannelManifests ?? rustupChannelManifests)(o.env), files: [["tree", tree]] }) : null);
+    const nowParts = prior?.schema === 2 ? (prior.scope === "tree" ? treeParts() : partsNow(prior.dirs)) : null;
     // The snapshot sync removes ignored outputs (app/src-tauri/binaries/) when the commit changes (acceptance case 3 on 0.6.70). When the sources are those of
     // the last staging, its kept copy is put back, as the web build's dist cache is; stage-sidecar --if-stale then checks the files and builds nothing.
     const keptDir = stateFile.replace(/\.json$/, ".files");
@@ -3022,10 +3175,15 @@ export async function stageSidecarsOnce({ o, ds, root, git = null, configs, appD
     if (receiptAbs) { try { (ds.stagedReceipts ??= new Map()).set(receiptAbs, fs.readFileSync(path.join(ds.path, receiptAbs), "utf8")); } catch { /* the close names the change without the field diff */ } }
     // The sources this staging was built from, for the next run (NN07). Not recordable (a sidecar not built by Cargo, a package not found): the state is removed.
     try {
-      const dirs = git ? sidecarSourceDirs({ git, commit, result }) : null; const k = dirs ? keyNow(dirs) : null; const sha = receiptAbs ? stagedFilesDigest(path.join(ds.path, receiptAbs)) : null;
+      const dirs = git ? sidecarSourceDirs({ git, commit, result }) : null;
+      const byTree = !dirs && treeScopedStaging(result);
+      const recorded = dirs ? partsNow(dirs) : byTree ? treeParts() : null;
+      const k = keyOf(recorded); const sha = receiptAbs ? stagedFilesDigest(path.join(ds.path, receiptAbs)) : null;
       let kept = null;
-      if (k && sha) { try { const files = [receiptAbs, ...(Array.isArray(result?.files) ? result.files.map((x) => (typeof x?.path === "string" ? underApp(x.path) : null)).filter(Boolean) : [])]; fs.rmSync(keptDir, { recursive: true, force: true }); for (const rel of files) { const from = path.join(ds.path, ...rel.split("/")); const to = path.join(keptDir, ...rel.split("/")); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); const st = fs.statSync(from); fs.utimesSync(to, st.atime, st.mtime); } kept = files; } catch (e) { kept = null; o.out(tag + " [" + stage + "] stage-sidecar " + config + ": the staging was not kept (" + e.message + "); the next run builds again"); } }
-      if (k && sha) { fs.mkdirSync(path.dirname(stateFile), { recursive: true }); const tmp = `${stateFile}.${process.pid}.tmp`; fs.writeFileSync(tmp, `${JSON.stringify({ schema: 2, key: k, parts: partsNow(dirs), dirs, receipt: receiptAbs, receiptSha256: sha, ...(kept ? { kept } : {}) })}\n`); fs.renameSync(tmp, stateFile); }
+      // Every path the step reported is kept, the notices and licence texts of a staged library included (reportedPaths): a copy put back without them
+      // would pass the staged-file check and ship without its third-party notices.
+      if (k && sha) { try { const files = [...new Set([receiptAbs, ...[...reportedPaths(result)].map(underApp)])]; fs.rmSync(keptDir, { recursive: true, force: true }); for (const rel of files) { const from = path.join(ds.path, ...rel.split("/")); const to = path.join(keptDir, ...rel.split("/")); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); const st = fs.statSync(from); fs.utimesSync(to, st.atime, st.mtime); } kept = files; } catch (e) { kept = null; o.out(tag + " [" + stage + "] stage-sidecar " + config + ": the staging was not kept (" + e.message + "); the next run builds again"); } }
+      if (k && sha) { fs.mkdirSync(path.dirname(stateFile), { recursive: true }); const tmp = `${stateFile}.${process.pid}.tmp`; fs.writeFileSync(tmp, `${JSON.stringify({ schema: 2, key: k, parts: recorded, dirs, ...(byTree ? { scope: "tree" } : {}), receipt: receiptAbs, receiptSha256: sha, ...(kept ? { kept } : {}) })}\n`); fs.renameSync(tmp, stateFile); }
       else fs.rmSync(stateFile, { force: true });
     } catch (e) { o.out(`${tag} [${stage}] stage-sidecar ${config}: the staging state was not recorded (${e.message}); the next run stages again`); }
   }
@@ -3127,6 +3285,17 @@ function copyDeclared(declared, from, to) {
   return true;
 }
 
+/**
+ * The declared outputs a finished web-build cache holds, or null when the folder is not a finished cache. A cache written by this gate names them in
+ * `.complete`; one written before (a date in `.complete`) holds every declared input. A name that is no longer declared is not restored.
+ */
+export function webBuildCacheList(cacheDir, declared) {
+  let body; try { body = fs.readFileSync(path.join(cacheDir, ".complete"), "utf8"); } catch { return null; }
+  let listed = null; try { const j = JSON.parse(body); if (j?.schema === 2 && Array.isArray(j.outputs)) listed = j.outputs.filter((x) => typeof x === "string"); } catch { listed = null; }
+  if (listed === null) return [...declared];
+  return listed.every((rel) => declared.includes(rel)) ? listed : null;
+}
+
 export async function stageWebBuildOnce({ o, ds, root, git = null, appDir, cli, commonDir, commit, tree, stage, executor = null, tag = "rightkit-gate:" }) {
   if (ds.webBuilt) return true;
   ds.webBuilt = true;
@@ -3152,7 +3321,13 @@ export async function stageWebBuildOnce({ o, ds, root, git = null, appDir, cli, 
     // times and skip vite, so the Tauri crate that embeds it stays fresh (Adrian, 2026-11-03: vite output was rebuilt on every gate run).
     const key = git ? (o.webBuildCacheKey ?? webBuildCacheKey)({ git, commit, config, env: o.env }) : null;
     const cacheDir = key ? path.join(webBuildCacheRoot(ds.path), key) : null;
-    const restored = Boolean(cacheDir && fs.existsSync(path.join(cacheDir, ".complete")) && copyDeclared(declared, cacheDir, ds.path));
+    // What the cache holds is what the web build itself produced, named in `.complete`. It is not every declared input: an app that also declares its sidecar
+    // binaries, runtime files or identity package (made by later steps) never had all of them present when the web build ended, so nothing was ever stored
+    // for it and vite ran on every run (HeardRight on the Dell, 30 Nov: an empty cache folder, 72 s a run). A cache written before this names nothing
+    // and holds every declared input.
+    const absentBefore = absent();
+    const cached = cacheDir ? webBuildCacheList(cacheDir, declared) : null;
+    const restored = Boolean(cached && cached.length && copyDeclared(cached, cacheDir, ds.path));
     if (restored) o.out(`${tag} [${stage}] web-build ${config}: restored from the dist cache (${key.slice(0, 12)}); vite not run`);
     const run = restored ? null : startRun({ commonDir, commit, tree, stage, source });
     let r = restored ? { status: 0 } : null;
@@ -3174,8 +3349,9 @@ export async function stageWebBuildOnce({ o, ds, root, git = null, appDir, cli, 
       try {
         const staging = `${cacheDir}.tmp-${process.pid}`;
         fs.rmSync(staging, { recursive: true, force: true });
-        if (copyDeclared(declared, ds.path, staging)) {
-          fs.writeFileSync(path.join(staging, ".complete"), `${new Date().toISOString()}\n`);
+        const produced = absentBefore.filter((rel) => (o.exists ?? fs.existsSync)(path.join(ds.path, ...rel.split("/"))));
+        if (produced.length && copyDeclared(produced, ds.path, staging)) {
+          fs.writeFileSync(path.join(staging, ".complete"), `${JSON.stringify({ schema: 2, at: new Date().toISOString(), outputs: produced })}\n`);
           fs.rmSync(cacheDir, { recursive: true, force: true });
           fs.renameSync(staging, cacheDir);
           const root = webBuildCacheRoot(ds.path);
@@ -3218,22 +3394,33 @@ export async function stageWindowsIdentityOnce({ o, ds, root, git = null, appDir
   const source = sourceSplitOf({ root, ds, appDir });
   const { TAURI_CONFIG: inherited, ...cleanEnv } = o.env; void inherited;
   const producer = path.join(path.dirname(cli), "..", "windows-identity.mjs");
+  const { diffEntries } = await import("../stage-ledger.mjs");
   for (const config of configs) {
     const before = ds.ledger?.entries ?? [];
-    const carrier = await carrierForChildren({ o, ds, root, git, executor, stage, tag, appDir });
-    if (carrier.refusal) { o.err(`${tag} BLOCKED: ${carrier.refusal}; the Windows identity package did not build`); return false; }
-    const run = startRun({ commonDir, commit, tree, stage, source });
-    let r;
-    try {
-      o.out(`${tag} [${stage}] windows-identity --config ${path.join(ds.path, config)} (from the snapshot ${ds.path})`);
-      r = (o.spawnCapture ?? ((cmd, a, opts) => spawnInherit(cmd, a, { ...opts, encoding: "utf8", maxBuffer: 1 << 26 })))(process.execPath, [producer, "--config", path.join(ds.path, config), "--json"], { cwd: snapshotAppRootOf(ds.path, appDir), env: carriedEnv(carrier, { ...cleanEnv, ...run.env }) });
-    } finally { endRun(run); }
-    const carriedOk = await carrier.finish({ stage });
-    if (r?.stderr) o.err(String(r.stderr).trimEnd());
-    if (!r || r.status !== 0) { o.err(`${tag} [${stage}] windows-identity for ${config} failed${r?.error ? ` (${r.error.message})` : ""}`); return false; }
-    if (!carriedOk) return false;
-    let result;
-    try { result = JSON.parse(String(r.stdout ?? "").trim()); } catch { o.err(`${tag} RK_CHECK_ERROR: [${stage}] windows-identity --json for ${config} did not print its result; its writes cannot be attributed`); return false; }
+    // One identity package per commit (Adrian's list of 29 Nov, item 9: "never delete and rebuild one that exists for that commit"). The snapshot sync
+    // removes the package at the start of every run, and until 30 Nov it was packed and signed again each time (HeardRight on the Dell: 43 s, then 29 s on
+    // the second run of the same commit; a signed package never has the same bytes twice, so the crate that embeds it compiled again too). The package a run
+    // built is kept beside the snapshot under the commit's tree and this gate's code, and put back with its dates when the same commit is run again.
+    const idState = identityStateFile(ds.path, config); const idKept = idState.replace(/\.json$/, ".files");
+    const idKey = identityStateKey({ config, tree, code: (o.identityCode ?? identityProducerCode)(o.gatePackage) });
+    let result = idKey ? restoreIdentityPackage({ stateFile: idState, keptDir: idKept, key: idKey, snapshot: ds.path }) : null;
+    if (result) o.out(`${tag} [${stage}] windows-identity ${config}: the package built for this commit is put back (${idKey.slice(0, 12)}); nothing is packed or signed`);
+    else {
+      const carrier = await carrierForChildren({ o, ds, root, git, executor, stage, tag, appDir });
+      if (carrier.refusal) { o.err(`${tag} BLOCKED: ${carrier.refusal}; the Windows identity package did not build`); return false; }
+      const run = startRun({ commonDir, commit, tree, stage, source });
+      let r;
+      try {
+        o.out(`${tag} [${stage}] windows-identity --config ${path.join(ds.path, config)} (from the snapshot ${ds.path})`);
+        r = (o.spawnCapture ?? ((cmd, a, opts) => spawnInherit(cmd, a, { ...opts, encoding: "utf8", maxBuffer: 1 << 26 })))(process.execPath, [producer, "--config", path.join(ds.path, config), "--json"], { cwd: snapshotAppRootOf(ds.path, appDir), env: carriedEnv(carrier, { ...cleanEnv, ...run.env }) });
+      } finally { endRun(run); }
+      const carriedOk = await carrier.finish({ stage });
+      if (r?.stderr) o.err(String(r.stderr).trimEnd());
+      if (!r || r.status !== 0) { o.err(`${tag} [${stage}] windows-identity for ${config} failed${r?.error ? ` (${r.error.message})` : ""}`); return false; }
+      if (!carriedOk) return false;
+      try { result = JSON.parse(String(r.stdout ?? "").trim()); } catch { o.err(`${tag} RK_CHECK_ERROR: [${stage}] windows-identity --json for ${config} did not print its result; its writes cannot be attributed`); return false; }
+    }
+    const builtNow = !result.restored && !result.skipped;
     let walked;
     try { walked = await walkDoorSnapshot(o, ds, root); } catch (e) { o.err(`${tag} RK_CHECK_ERROR: [${stage}] ${e.message}`); return false; }
     const configDir = path.posix.dirname(String(config).replaceAll("\\", "/"));
@@ -3244,8 +3431,58 @@ export async function stageWindowsIdentityOnce({ o, ds, root, git = null, appDir
     if (problems.length) { for (const p of problems.slice(0, 10)) o.err(`${tag} RK_CHECK_ERROR: [${stage}] windows-identity ${config}: ${p}`); return false; }
     const priorByPath = new Map(before.map((e) => [e.path, e]));
     ds.ledger = { entries: walked.entries.map((e) => (priorByPath.get(e.path)?.sha256 === e.sha256 ? priorByPath.get(e.path) : { ...e, kind: "generated", producer: { stage: "windows-identity", step: config } })) };
+    // What this build added, kept for the next run of the same commit: each file with the hash the gate's own walk gave it.
+    if (builtNow && idKey) {
+      const d = diffEntries(before, walked.entries); const byPath = new Map(walked.entries.map((e) => [e.path, e]));
+      const note = keepIdentityPackage({ stateFile: idState, keptDir: idKept, key: idKey, snapshot: ds.path, out: result.out, packageFile: result.package, files: [...d.added, ...d.changed].map((p) => ({ path: p, sha256: byPath.get(p)?.sha256 ?? null })) });
+      if (note) o.out(`${tag} [${stage}] windows-identity ${config}: ${note}; the next run builds it again`);
+    }
   }
   return true;
+}
+
+/** `<managed root>/identity-state/<repo key>/<config>.json`, beside the snapshot: the key and the files of the last identity package built. */
+const identityStateFile = (snapshotPath, config) => path.join(path.dirname(path.dirname(snapshotPath)), "identity-state", path.basename(snapshotPath), `${createHash("sha256").update(String(config)).digest("hex").slice(0, 32)}.json`);
+/** The code that builds an identity package: the producer and the plan it follows. Unreadable code gives no identity, so nothing is kept or put back. */
+function identityProducerCode(gatePackage = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")) {
+  try { const h = createHash("sha256"); for (const f of ["windows-identity.mjs", "windows-identity-plan.mjs", "command-spec.mjs", "release-config.mjs"]) { h.update(f); h.update("\0"); h.update(fs.readFileSync(path.join(gatePackage, f))); h.update("\0"); } return h.digest("hex"); } catch { return null; }
+}
+/** The key a kept identity package is stored under: the release config's path, the commit's tree, the producer's code and the host. Null when a part is missing. */
+export function identityStateKey({ config, tree, code, platform = `${process.platform}-${process.arch}` }) {
+  if (typeof config !== "string" || !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(tree ?? "")) || typeof code !== "string" || !code) return null;
+  return createHash("sha256").update(JSON.stringify({ schema: "rightkit.identity-state/1", config, tree, code, platform })).digest("hex");
+}
+/**
+ * Puts the kept identity package back into `snapshot` when the state is for `key`, every kept file still has its recorded hash, and none of them is in
+ * the snapshot already. Returns the result the producer would have printed (`{ restored: true, skipped: null, out, package, files }`), or null: then the
+ * producer runs. A copy that fails part-way is undone, so the producer never meets half a package.
+ */
+export function restoreIdentityPackage({ stateFile, keptDir, key, snapshot }) {
+  let state; try { state = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { return null; }
+  if (state?.schema !== 1 || state.key !== key || typeof state.out !== "string" || typeof state.package !== "string" || !Array.isArray(state.files) || !state.files.length) return null;
+  const rels = state.files.map((f) => f?.path);
+  if (rels.some((rel) => typeof rel !== "string" || rel.startsWith("/") || rel.split("/").includes("..") || /^[A-Za-z]:/.test(rel))) return null;
+  const at = (base, rel) => path.join(base, ...rel.split("/"));
+  try {
+    for (const f of state.files) { if (fs.existsSync(at(snapshot, f.path))) return null; if (typeof f.sha256 !== "string" || createHash("sha256").update(fs.readFileSync(at(keptDir, f.path))).digest("hex") !== f.sha256) return null; }
+  } catch { return null; }
+  const done = [];
+  try {
+    for (const rel of rels) { const from = at(keptDir, rel); const to = at(snapshot, rel); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); done.push(to); const st = fs.statSync(from); fs.utimesSync(to, st.atime, st.mtime); }
+  } catch { for (const to of done) { try { fs.rmSync(to, { force: true }); } catch { /* the producer overwrites it */ } } return null; }
+  return { restored: true, skipped: null, out: state.out, package: state.package, files: rels };
+}
+/** Keeps the files an identity build added, with their dates, and records them under `key`. Returns null, or why nothing was kept. */
+export function keepIdentityPackage({ stateFile, keptDir, key, snapshot, out, packageFile, files }) {
+  try {
+    if (!files.length || files.some((f) => typeof f.sha256 !== "string")) return "the package was not kept (its files have no hash)";
+    const at = (base, rel) => path.join(base, ...rel.split("/"));
+    fs.rmSync(keptDir, { recursive: true, force: true }); fs.rmSync(stateFile, { force: true });
+    for (const f of files) { const from = at(snapshot, f.path); const to = at(keptDir, f.path); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); const st = fs.statSync(from); fs.utimesSync(to, st.atime, st.mtime); }
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true }); const tmp = `${stateFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, `${JSON.stringify({ schema: 1, key, out, package: packageFile, files })}\n`); fs.renameSync(tmp, stateFile);
+    return null;
+  } catch (e) { try { fs.rmSync(stateFile, { force: true }); } catch { /* nothing recorded */ } return `the package was not kept (${e.message})`; }
 }
 const diffProblems = (before, after) => { const b = new Map(before.map((e) => [e.path, e.sha256])); return after.filter((e) => b.get(e.path) !== e.sha256).map((e) => `${e.path} was written although the identity build reported a skip`); };
 
@@ -3348,14 +3585,17 @@ function releaseSeamLock({ o, release, seamBody, tag }) {
  * The one exclusion of a snapshot run: takes the snapshot lock of `checkout`'s repository before anything is synced or read, and says so in the log
  * (`snapshot lock held <token>`, with `(reclaimed from <owner>: <proof>)` when a dead holder's lock was reclaimed). `{ release, body, view }`: `release` frees it
  * (releaseSeamLock), `view` is what every nested gate is handed to join it, `body` is the seam body (null for the legacy lock). A refusal prints under the route's own
- * prefix and returns `{ exit }`: `door` (BLOCKED, exit 1) or `check` (RK_CHECK_ERROR, exit 2). Nothing is created when the lock cannot be taken.
+ * prefix and returns `{ exit }`: `door` (BLOCKED, exit 1) or `check` (RK_CHECK_ERROR, exit 2). Nothing is created when the lock cannot be taken. The gate holds no
+ * queue or wait loop of its own (F3, GC-A29): when the snapshot is held by a live run, it refuses at once.
  */
-function takeRunLock({ o, checkout, snapshotsAt, commit, snap, tag, route = "door" }) {
+async function takeRunLock({ o, checkout, snapshotsAt, commit, snap, tag, route = "door" }) {
   const refuse = (message, created) => { o.err(route === "check" ? `${tag} RK_CHECK_ERROR: ${message}; nothing ran${created === false ? ", nothing created" : ""}` : `${tag} BLOCKED: ${message}; nothing ran${created === false ? ", nothing created" : ""}`); return { exit: route === "check" ? 2 : 1 }; };
   const taken = seamLockFor({ o, root: checkout, snapshotsAt, commit, snap, tag });
   if (taken.refusal) { o.err(taken.refusal); return { exit: route === "check" ? 2 : 1 }; }
   let release;
-  try { release = (o.takeSnapshotLock ?? snap.takeSnapshotLock)({ checkout, root: snapshotsAt, lock: taken.lock }); }
+  try {
+    release = await (o.takeSnapshotLock ?? snap.takeSnapshotLock)({ checkout, root: snapshotsAt, lock: taken.lock });
+  }
   catch (e) {
     if (e.code === "busy") return refuse(e.message);
     if (e.code === "refused") return refuse(e.message, false);
@@ -3507,7 +3747,7 @@ async function runUnitSnapshot(o, args, root, git, io, option) {
   // The same one exclusion as the door (takeRunLock): on a broker host the unit's stage calls are seam requests, which the broker admits only under the snapshot lock.
   // A unit of a unit list joins the list's one lock (runSharedUnitList, NN13): the lock is not re-entrant, so a second take by this same
   // process would be refused as busy. Every other unit run takes its own.
-  const taken = io.unitListLock ?? takeRunLock({ o, checkout: root, snapshotsAt, commit, snap, tag });
+  const taken = io.unitListLock ?? await takeRunLock({ o, checkout: root, snapshotsAt, commit, snap, tag });
   if (taken.exit !== undefined) return taken.exit;
   let started = false;
   try {
@@ -3669,6 +3909,8 @@ async function runUnionSnapshot({ o, io, root, git, ds, union, unitListClassA })
         snapshot: path.resolve(ds.path), commit: ds.commit, crates: union.selected.map((row) => row.selector.slice("cargo:".length)), rustConfig: config.rust ?? {},
         platform: o.platform, client: together.client ?? "rustright", env: o.env, verdictFile, storeDir: `${path.resolve(ds.path)}.calls`,
         out: (line) => o.out(`${tag} ${line}`), onUnsettled: () => { seamRunState.unsettled += 1; },
+        // A remembered pass is tied to the content the call reads, read from the commit's git objects (call-content.mjs), never to the commit id.
+        gitDir: (() => { const c = git("rev-parse", "--git-common-dir"); return failed(c) ? null : path.resolve(root, text(c).trim()); })(),
       });
       union.fresh = { ...run, tree: ds.tree, platform: o.platform };
       code = run.code;
@@ -4410,13 +4652,23 @@ export function ignoredCallerVariable(name, platform = process.platform) {
   if (n === "RIGHTKIT_SCRATCH_ROOT" || n === "RIGHTKIT_STAGE_SIDECAR_ALLOW_NESTED" || n === "RUSTRIGHT_OPERATION_DEADLINE_MS") return true;
   return (platform === "win32" || platform === "darwin") && /^(RUSTRIGHT|RIGHTKIT)_(DATA_ROOT|MANAGED_ROOT|EXTERNAL_ROOT|GATE_ROOT|CONTROL_ROOT|RUNTIME_ROOT)$/.test(n);
 }
+export const QUIET_NOTICE_MS = 10_000;
+const quietClock = { last: 0 };
+export function withQuietNotice(write, { now = () => Date.now(), clock = quietClock, afterMs = QUIET_NOTICE_MS } = {}) {
+  return (m) => {
+    const t = now();
+    if (clock.last && t - clock.last >= afterMs) write(`rightkit-gate: ${Math.round((t - clock.last) / 1000)} s passed since the gate's own last line`);
+    clock.last = t;
+    write(m);
+  };
+}
 export async function main(argv, io = {}) {
   const o = {
     // defaultSpawn remembers its read-only answers itself (deterministic-scans.mjs isRememberedRead); a wrapper here switched off the pnpm answers kept
     // across runs, which test `spawn === defaultSpawn`.
     spawn: defaultSpawn, exists: fs.existsSync, readFile: (f) => fs.readFileSync(f, "utf8"), writeFile: fs.writeFileSync, mkdir: fs.mkdirSync, chmod: fs.chmodSync, readdir: fs.readdirSync,
     readStdin: () => { try { return process.stdin.isTTY ? "" : fs.readFileSync(0, "utf8"); } catch { return ""; } },
-    out: (m) => console.log(m), err: (m) => console.error(m), cwd: process.cwd(), env: process.env, platform: process.platform,
+    out: withQuietNotice((m) => console.log(m)), err: withQuietNotice((m) => console.error(m)), cwd: process.cwd(), env: process.env, platform: process.platform,
     // Where this gate runs from (the door puts its own shims first on PATH when it is an installed package: doorPath).
     gateFile: fileURLToPath(import.meta.url), ...io,
   };
@@ -4524,7 +4776,7 @@ export async function main(argv, io = {}) {
       const selected = sc.commitOf(checkout, option("--commit") ?? "HEAD", o.spawn);
       const snapshotsAt = o.snapshotRoot ?? snap.snapshotRoot({ platform: o.platform, env: o.env });
       if (!view) {
-        taken = takeRunLock({ o, checkout, snapshotsAt, commit: selected.commit, snap, tag: "rightkit-gate:", route: "check" });
+        taken = await takeRunLock({ o, checkout, snapshotsAt, commit: selected.commit, snap, tag: "rightkit-gate:", route: "check" });
         if (taken.exit !== undefined) return taken.exit;
         view = taken.view;
       }
@@ -4554,7 +4806,7 @@ export async function main(argv, io = {}) {
     const snapshotRootHere = o.snapshotRoot ?? snap.snapshotRoot({ platform: o.platform, env: o.env });
     if (path.basename(option("--snapshot") ?? "") !== key || path.resolve(o.cwd, path.dirname(option("--snapshot"))) !== path.resolve(o.cwd, snapshotRootHere)) { o.err(`rightkit-gate: RK_CHECK_ERROR: --snapshot ${option("--snapshot")} is not the snapshot of repository ${key} (its directory name must be the repository key, inside the snapshot root ${snapshotRootHere}); nothing ran`); return 2; }
     let commit = null; try { commit = snap.resolveCommit(checkout, option("--commit") ?? "HEAD").commit; } catch { commit = null; }
-    const taken = takeRunLock({ o, checkout, snapshotsAt: snapshotRootHere, commit, snap, tag: "rightkit-gate:", route: "check" });
+    const taken = await takeRunLock({ o, checkout, snapshotsAt: snapshotRootHere, commit, snap, tag: "rightkit-gate:", route: "check" });
     if (taken.exit !== undefined) return taken.exit;
     try { return await main(argv, { ...io, snapshotLock: taken.view }); }
     finally { releaseSeamLock({ o, release: taken.release, seamBody: taken.body, tag: "rightkit-gate:" }); }
@@ -4609,7 +4861,7 @@ export async function main(argv, io = {}) {
       } catch (error) { o.err(`rightkit-gate: BLOCKED: ${error.message}`); return 1; }
     }
     const ruleCache = snapshotDir && snapshotCommit && !args.includes("--worktree") && !o.appCheck ? ruleVerdictCache({ checkout: snapshotCheckout, spawn: o.spawn }) : null;
-    const appKey = ruleCache ? ruleCache.key({ rule: "app-check", tree: snapshotCommit.tree, args: appArgs, gate: gatePackageIdentity(o.gatePackage) }) : null;
+    const appKey = ruleCache ? ruleCache.key({ rule: "app-check", tree: snapshotCommit.tree, args: appArgs, gate: appRuleGateIdentity(o.gatePackage) }) : null;
     const appStored = appKey ? ruleCache.passed(appKey, { needRules: true }) : null; const appCached = Boolean(appStored);
     // A reused verdict prints the same pass line a fresh run prints, with the stored rule count, so a caller that reads it (publish admission's
     // gateVerdict) takes a cached pass and a fresh one alike (rightkit#1695). The fresh run's count is read from its own pass line and stored with the pass.
@@ -4632,6 +4884,11 @@ export async function main(argv, io = {}) {
       } catch (error) { o.err(`rightkit-gate: BLOCKED: the Cargo profile rule (GC-A15) could not be judged: ${error.message}`); return 1; }
     }
     if (appKey && appCheck === 0) ruleCache.pass(appKey, appRules);
+    // Store the app-check-entry pass for the same tree, tier and closure identity so the compile entry skips re-running identical rules.
+    if (appKey && appCheck === 0 && fullAdmission && snapshotDir && snapshotCommit && !args.includes("--worktree") && !appArgs.includes("--baseline")) {
+      const tierNow = appArgs.includes("--rule-tier") ? appArgs[appArgs.indexOf("--rule-tier") + 1] : "compile";
+      ruleCache.pass(ruleCache.key({ rule: "app-check-entry", tree: snapshotCommit.tree, args: ["--commit", snapshotCommit.commit, "--rule-tier", tierNow], gate: appRuleGateIdentity(o.gatePackage) }));
+    }
     if (args.includes("--list") || args.includes("--print-baseline") || args.includes("--only") || o.classA === false) {
       // A view of the app rules, never a class A verdict: say so, so no caller can take its exit 0 for a full check.
       // A green partial view exits PARTIAL_EXIT (3), never 0, so a caller that admits only exit 0 rejects it by status alone.
@@ -4986,7 +5243,7 @@ export async function main(argv, io = {}) {
     const appArgv = ["--repo", root, "--commit", snapshot, "--rule-tier", option("--rule-tier") ?? "compile"];
     const appTree = o.appCheck ? null : git("rev-parse", `${snapshot}^{tree}`);
     const appCache = appTree && !failed(appTree) ? ruleVerdictCache({ checkout: root, spawn: o.spawn }) : null;
-    const appRulesKey = appCache ? appCache.key({ rule: "app-check-entry", tree: text(appTree).trim(), args: appArgv.slice(2), gate: gatePackageIdentity(o.gatePackage) }) : null;
+    const appRulesKey = appCache ? appCache.key({ rule: "app-check-entry", tree: text(appTree).trim(), args: appArgv.slice(2), gate: appRuleGateIdentity(o.gatePackage) }) : null;
     const appRules = appRulesKey && appCache.passed(appRulesKey)
       ? (o.out(`check: ${String(snapshot).slice(0, 12)} app rules (${option("--rule-tier") ?? "compile"} tier): cached pass (tree ${text(appTree).trim().slice(0, 12)})`), 0)
       : await (o.appCheck ?? (await import("../app-check.mjs")).main)(appArgv, { out: o.out, err: o.err, label: "check", cwd: o.cwd });
@@ -5246,7 +5503,7 @@ export async function main(argv, io = {}) {
           const judged = inputsModule.judgeCompileInputs(snapshotB);
           const refused = judged.malformed ? [judged.malformed] : judged.findings.filter((f) => !judged.missing.includes(f));
           if (refused.length) throw Object.assign(new Error(`the snapshot's declared compile inputs are refused: ${refused.join("; ")}`), { code: "RK_COMPILE_INPUTS" });
-          for (const f of judged.missing) o.out(`${tag} declared compile input: ${f}`);
+          if (!o.preSidecarFastDiag) for (const f of judged.missing) o.out(`${tag} declared compile input: ${f}`);
           if (executor.kind === "direct") {
             directDeclared = judged.inputs;
             directDeclaredNotes = judged.missing.map((f) => `declared compile input: ${f}`);
@@ -5367,6 +5624,7 @@ export async function main(argv, io = {}) {
       classBBatching: !o[PRIVATE_SCOPED_COMPILE], shardSolo: shardSoloOf(o, repo),
       // The broker (or, on a direct host, the gate itself) admits compiles; no separate grant file decides it here.
       localCompile: true,
+      preSidecarFastDiag: Boolean(o.preSidecarFastDiag),
       exists: o.exists, readFile: o.readFile, platform: o.platform,
     });
     // A broker-managed host whose broker is unreachable runs no class B scan: npm tests and scripts can compile native code the
@@ -5695,7 +5953,10 @@ export async function main(argv, io = {}) {
         const nodeCheckDigest = nodeCheckModule ? nodeCheckModule.createNodeCheckCacheDigest({ snapshot: liveBase, tree: digestOf(files), files, gateIdentity: gateCodeIdentity(), gatePackage: o.gatePackage, nodePath: process.execPath, onReject: countNodeCheckRejection, ...(o.env.RIGHTKIT_PREPARATION_DIAGNOSTIC_DIR && nodeCheckDiagnosticId ? { onDiagnostic: (record) => { nodeCheckDiagnosticState = "eligible"; nodeCheckModule.writeNodeCheckDiagnostic(o.env.RIGHTKIT_PREPARATION_DIAGNOSTIC_DIR, record); }, diagnosticScanId: nodeCheckDiagnosticId } : {}) }) : null;
         // entryNow: a path's content id in this run's tree, for carryOverProof (a pass stored under an earlier key form is carried when its files are unchanged).
         cache = { ...store, narrowNodeCheck: false, uncacheableReason: (scan) => uncacheableReasons.get(scan.id), entryNow: (p) => objectId(p), digest: (scan, context) => {
-          if (/^build-helpers(:|$)/.test(scan.id) || scan.cargoWorkspaceUncacheable) return null;
+          if (/^(?:build-helpers|signing-notary-readiness|broker-admission-probe)(:|$)/.test(scan.id) || scan.uncacheable || scan.cargoWorkspaceUncacheable) {
+            if (!uncacheableReasons.has(scan.id)) uncacheable(scan, "live host/broker readiness probe");
+            return null;
+          }
           // This narrow key applies only to the helper's proven plain snapshot node --check.
           // Uncertain rows miss rather than falling back to a less specific key.
           const key = digest(scan);
@@ -5720,28 +5981,36 @@ export async function main(argv, io = {}) {
         if (headSha && treeId && !failed(common) && text(common).trim()) {
           // Every blob and tree id of the commit from one listing, read the first time an id is asked for (GC-A27 "no waste": one `git ls-tree <sha> -- <path>`
           // per path was 545 processes a fixture run, 23 s on a quiet Dell and three minutes on a busy one; the commit's ids cannot change during the run).
-          let treeIds = null;
+          let treeIds = null; let treeFiles = null;
+          const loadTree = () => {
+            if (treeIds) return;
+            const r = git("ls-tree", "-r", "-t", "-z", headSha);
+            if (failed(r)) throw new Error(`git ls-tree failed: ${why(r)}`);
+            treeIds = new Map(); treeFiles = [];
+            for (const entry of text(r).split("\0").filter(Boolean)) { const tab = entry.indexOf("\t"); const head = entry.slice(0, tab).split(/\s+/); const p = entry.slice(tab + 1); treeIds.set(p, head[2] ?? null); if (head[1] !== "tree") treeFiles.push(p); }
+          };
           const objectId = (p) => {
-            if (!treeIds) {
-              const r = git("ls-tree", "-r", "-t", "-z", headSha);
-              if (failed(r)) throw new Error(`git ls-tree failed: ${why(r)}`);
-              treeIds = new Map();
-              for (const entry of text(r).split("\0").filter(Boolean)) { const tab = entry.indexOf("\t"); treeIds.set(entry.slice(tab + 1), entry.slice(0, tab).split(/\s+/)[2] ?? null); }
-            }
+            loadTree();
             const key = String(p).replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
             return key === "" || key === "." ? treeId : (treeIds.get(key) ?? null);
           };
+          const keyFromSnapshot = Boolean(snapshotB && snapshotBCommit && snapshotBCommit.commit === headSha && !o.keyReadsFromGit);
           const storeDir = path.join(path.resolve(root, text(common).trim()), "rightkit-gate-cache");
           if (needsForecast) classBHistory = openClassBHistory({ historyRoot: path.join(gateRunsRoot({ env: o.env, platform: o.platform }), "rightkit-class-a-history"), storeDir, onRestart: cacheRestartNote(o) });
           // Mixed A+B in one invocation needs its Class A history too; boundFullA opened it above when that block ran.
           if (needsForecast && !classAHistory && !(snapshotB && o.classAEarlier === true)) classAHistory = o[CLASS_A_HISTORY] ?? openClassAHistory({ historyRoot: path.join(gateRunsRoot({ env: o.env, platform: o.platform }), "rightkit-class-a-history"), storeDir, onRestart: cacheRestartNote(o) });
           const store = fileScanCache(storeDir);
           const listFiles = (dir) => {
+            if (keyFromSnapshot) {
+              loadTree(); const d = posix(dir).replace(/^\.\//, "").replace(/\/+$/, "");
+              return d === "" || d === "." ? [...treeFiles] : treeFiles.filter((p) => p === d || p.startsWith(`${d}/`));
+            }
             const r = git("ls-tree", "-r", "--name-only", "-z", headSha, "--", dir);
             if (failed(r)) throw new Error(`git ls-tree failed: ${why(r)}`);
             return text(r).split("\0").filter(Boolean).map(posix);
           };
           const readBlob = (p) => {
+            if (keyFromSnapshot) { try { return fs.readFileSync(path.join(snapshotB, ...posix(p).split("/")), "utf8"); } catch { /* not on disk: git answers below */ } }
             const r = git("show", `${headSha}:${p}`);
             if (failed(r)) throw new Error(`git show failed: ${why(r)}`);
             return text(r);
@@ -5806,7 +6075,27 @@ export async function main(argv, io = {}) {
     }
     directTiming.cargoStart = Date.now();
     const stageClasses = classAOnly ? ["A"] : classAEarlier ? ["B"] : ["A", "B"];
+    const signingAgentHealth = typeof o.signingAgentHealth === "function" ? o.signingAgentHealth : (o.platform === "darwin" ? async () => {
+      try { return await requestSigningAgent({ schema: 1, type: "probe" }); }
+      catch (error) {
+        if (error?.code === "MAC_SIGNING_AGENT_PROTOCOL") return requestSigningAgent({ type: "health" });
+        throw error;
+      }
+    } : null);
+    const brokerAdmissionProbe = typeof o.brokerAdmissionProbe === "function" ? o.brokerAdmissionProbe : (!brokerHost ? null : async () => {
+      const target = brokerControlTarget({ ...o, env: { ...o.env, ...(executor.env ?? {}) } }, { client: brokerClient ?? executor?.client ?? cargoCommand[0] });
+      if (!target.ok) return { ok: false, code: "RK_BROKER_ADMISSION_REFUSED", message: target.problem };
+      const frame = await wireStatus({ endpoint: target.endpoint, protocol: BUILD_CONTROL_PROTOCOL, runtime: target.identity, id: HANDSHAKE_PROBE_ID });
+      if (!frame) return { ok: false, code: "RK_BROKER_UNAVAILABLE", message: `no read-only STATUS answer from broker at ${target.endpoint}` };
+      if (frame.status === "REJECTED" || frame.authorized === false || frame.leaseRights === false) {
+        return { ok: false, code: frame.code ?? "RK_BROKER_ADMISSION_REFUSED", message: frame.message ?? frame.reason ?? "broker status refused admission" };
+      }
+      return { ok: true, dataRoot: frame.roots?.dataRoot ?? null, leaseRights: frame.leaseRights, sshCallerAllowed: frame.sshCallerAllowed, capabilities: frame.capabilities };
+    });
     const scanOptions = {
+      tier: fullA ? "release" : (option("--rule-tier") ?? "compile"),
+      ...(signingAgentHealth ? { signingAgentHealth } : {}),
+      ...(brokerAdmissionProbe ? { brokerAdmissionProbe } : {}),
       ...(authenticateCargoWorkspace ? { cargoWorkspaceFactsFor: authenticateCargoWorkspace } : {}),
       ...(classACargoPath ? { classAToolPaths: { cargo: classACargoPath } } : {}),
       // NN09: the broker's compiler is read from its host configuration in this process; no `rustright cargo --version` starts (broker-toolchain.mjs).
@@ -5817,7 +6106,7 @@ export async function main(argv, io = {}) {
       // GC-A27 NN09 (Adrian, 2026-11-25: "I'm not relaxing NN09"): every carried command is handed to the broker as soon as it is ready. The broker holds one job of a
       // repository at a time (its `exclusive:workspace:<repo>` blocker, seen on every receipt of the 0.6.64 run), so commands of one workspace never run side by
       // side. 0.6.66 held them back on a misreading: the "two Cargo processes" seen then were one clippy job's own tree (cargo clippy, cargo-clippy, cargo check).
-      classBPipeline: Number.POSITIVE_INFINITY, classBWindow: BROKER_CLASS_B_WINDOW, ...(brokerHost ? { brokerHost: true } : {}), ...(brokerLive ? { brokerLive } : {}), signal: ac.signal, ...(cache ? { cache } : {}),
+      classBPipeline: Number.POSITIVE_INFINITY, ...(brokerHost ? { brokerHost: true } : {}), ...(brokerLive ? { brokerLive } : {}), signal: ac.signal, ...(cache ? { cache } : {}),
       // NN41: the installed broker runtime's identity keys every cached compile failure; null (a direct host, an unreadable manifest) means no failure is cached.
       ...(brokerHost && cache ? (() => { const identity = brokerRuntimeIdentityText({ clients: [brokerClient, executor?.client, cargoCommand[0]], env: { ...o.env, ...(executor.env ?? {}) }, platform: o.platform }); return identity ? { failureIdentity: identity } : {}; })() : {}),
       // The declared Linux broker route: the scans are planned with the logical `rustright`, which this spawn (and scanSpawn's pass-through below) starts as the
@@ -5855,7 +6144,7 @@ export async function main(argv, io = {}) {
           return path.join(base, "rightkit-gate-scan-logs", `${path.basename(root)}-${stamp}-${process.pid}`);
         } catch { return null; }
       })(),
-      onResult: (row, p) => o.out(`${tag} [${p.done}/${p.total}] ${(row.cached ? (row.status === "pass" ? "cached" : "cached-fail") : row.status).padEnd(11)} ${row.id} (${p.seconds}s)${row.batchedWith ? ` [batch of ${row.batchedWith.units.length}]` : ""}${row.status === "fail" ? ` :: ${String(row.detail ?? "").slice(0, 300)}` : row.advice ? ` :: ${String(row.advice).slice(0, 300)}` : ""}`),
+      onResult: (row, p) => o.out(`${tag} [${p.done}/${p.total}] ${(row.cached ? (row.status === "pass" ? "cached" : "cached-fail") : row.status).padEnd(11)} ${row.id} (${p.seconds}s)${row.batchedWith ? ` [batch of ${row.batchedWith.units.length}]` : ""}${!row.cached && (row.status === "pass" || row.status === "fail") ? ` ${formatMissTag(row)}` : ""}${brokerTimesText(row)}${row.status === "fail" ? ` :: ${String(row.detail ?? "").slice(0, 300)}` : row.advice ? ` :: ${String(row.advice).slice(0, 300)}` : ""}`),
     };
     // Adrian 2026-11-18 cache rule supersedes the 2026-11-08 explained-runs path:
     // every cached class in this invocation needs its independent forecast history.
@@ -6161,6 +6450,22 @@ if (invokedDirectly) {
   }
   // NN11/NN28: how this run proved the snapshot, once, at the end (snapshot.mjs SNAPSHOT_PROOF_COUNTS).
   process.once("exit", () => { const c = SNAPSHOT_PROOF_COUNTS; if (c.treeHashes + c.verifyWalks + c.residentProofs > 0) { try { process.stdout.write(`${stampChildLines ? `${new Date().toISOString()} ` : ""}rightkit-gate: ${snapshotProofLine(c.changeSource ?? "none")}\n`); } catch { /* stdout closed */ } } });
+  // The run's own record that it started and how it ended (run-record.mjs).
+  try {
+    const runArgv = process.argv.slice(2);
+    if (recordsRun(runArgv) && !process.env.RK_GATE_RUN_RECORD) {
+      const recordsDir = path.join(gateRunsRoot({ env: process.env, platform: process.platform }), "records");
+      for (const dead of closeDeadRuns(recordsDir)) process.stderr.write(`rightkit-gate: an earlier run ended without a verdict: pid ${dead.pid}, started ${dead.startedAt}, in ${dead.cwd}, \`${dead.argv.join(" ")}\`; ${dead.end.reason} (${dead.file})\n`);
+      const record = openRunRecord({ dir: recordsDir, argv: runArgv });
+      process.env.RK_GATE_RUN_RECORD = record.file;
+      let endSignal = null; let crash = null;
+      for (const name of ["SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"]) { try { process.prependListener(name, () => { endSignal ??= name; }); } catch { /* a signal this platform does not have */ } }
+      const defaultStop = (name) => () => { if (process.listenerCount(name) === 2) { record.end(endOf({ exit: name === "SIGINT" ? 130 : 143, signal: name })); process.exit(name === "SIGINT" ? 130 : 143); } };
+      for (const name of ["SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"]) { try { process.on(name, defaultStop(name)); } catch { /* as above */ } }
+      process.once("uncaughtException", (e) => { crash = e; try { console.error(`rightkit-gate: ${e?.stack ?? e}`); } finally { record.end(endOf({ exit: 2, crash })); process.exit(2); } });
+      process.once("exit", (code) => { record.end(endOf({ exit: code, signal: endSignal, crash })); });
+    }
+  } catch { /* no record; the run goes on */ }
   // Every child this run starts that can reach rustright (scans, unit stages, right-release dev/test, their builds) inherits it.
   process.env.RUSTRIGHT_CALLING_GATE = callingGatePath();
   delete process.env.RIGHTKIT_CALLING_GATE; // one spelling, never both

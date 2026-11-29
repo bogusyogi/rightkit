@@ -1,8 +1,10 @@
-// Runs the call list of one run (design sections 6, 9 and 17). One call after another, because the broker runs one Cargo process per app.
+// Runs the call list of one run (design sections 6, 9 and 17). `runCalls` goes one call after another; `runCallsAsync` hands every call that must
+// run to the broker at once (the broker decides order and count: it runs one Cargo process per app and queues the rest).
 //
 // Three rules and nothing else:
-//   1. Skip: a call that already passed for this exact commit, command, toolchain, host, broker and gate version is not sent again.
-//      The key has no per-crate input. Of the environment it carries exactly the variables the broker passes on to Cargo that can change a
+//   1. Skip: a call that already passed for the same command, toolchain, host, broker and schema, reading the same content (the crates it names,
+//      what they depend on by path, the lock, the config: call-content.mjs), is not sent again, whatever commit it was first run at.
+//      The key has no per-crate input beyond that content. Of the environment it carries exactly the variables the broker passes on to Cargo that can change a
 //      result (CALL_KEY_ENV); the whole environment in a key was the cache-miss loop. A call is remembered only when its signed receipt shows
 //      the broker forwarded nothing outside the names this file knows, so a broker that starts forwarding more cannot be keyed too narrowly.
 //   2. Result: each crate's result is read from the call's own Cargo output (crate-results.mjs).
@@ -97,12 +99,26 @@ export function unrememberable(forwarded) {
   return odd.length ? `the broker forwarded ${odd.slice(0, 6).join(", ")}${odd.length > 6 ? `, +${odd.length - 6} more` : ""}, which the remembered-call key does not carry` : null;
 }
 
-/** The skip key of a call. `identity`: { commit, toolchain, host, broker, gate } (every field a string; a missing one refuses the run). `env`: the environment the call is sent with. */
-export function callKey(call, identity, env = {}) {
-  for (const field of ["commit", "toolchain", "host", "broker", "gate"]) {
+/**
+ * Bumped BY HAND when the meaning of a stored call changes (how a call is judged, what a stored job proves, what `content` covers). It replaces the old
+ * hash of the whole gate/ folder: an edit to a comment or an unrelated stage no longer voids every remembered pass. A pass stored under another
+ * schema is never read.
+ */
+export const CALL_KEY_SCHEMA = "rightkit.gate-call-key/3";
+
+/**
+ * The skip key of a call: what it runs (cwd, args, the key environment), what runs it (toolchain, host, broker build) and what it reads (`content`).
+ * `content`: the 64-hex digest of the call's inputs taken from the selected commit (call-content.mjs contentOf): the directories of the crates the
+ * call names and of the workspace crates they depend on by path, the root manifest and lock, toolchain and cargo config, and the gate config. There is
+ * no commit in the key: two commits with the same inputs share it. `identity`: { toolchain, host, broker } (every field a string; a missing one refuses
+ * the run). `env`: the environment the call is sent with.
+ */
+export function callKey(call, identity, env = {}, content) {
+  for (const field of ["toolchain", "host", "broker"]) {
     if (typeof identity?.[field] !== "string" || !identity[field]) throw new TypeError(`callKey: identity.${field} is missing; a call cannot be remembered without it`);
   }
-  return sha256(JSON.stringify({ v: 2, commit: identity.commit, toolchain: identity.toolchain, host: identity.host, broker: identity.broker, gate: identity.gate, cwd: call.cwd ?? ".", args: call.args, env: CALL_KEY_ENV.map((n) => [n, typeof env?.[n] === "string" ? env[n] : null]) }));
+  if (typeof content !== "string" || !/^[0-9a-f]{64}$/.test(content)) throw new TypeError("callKey: content is missing; a call cannot be remembered without the digest of what it reads");
+  return sha256(JSON.stringify({ v: 3, schema: CALL_KEY_SCHEMA, toolchain: identity.toolchain, host: identity.host, broker: identity.broker, content, cwd: call.cwd ?? ".", args: call.args, env: CALL_KEY_ENV.map((n) => [n, typeof env?.[n] === "string" ? env[n] : null]) }));
 }
 
 /** A store of passed calls: one small JSON file per key under `dir`. Only a call whose every crate passed is ever written. */
@@ -136,20 +152,71 @@ const jobOf = (sent) => ({ exit: sent.status ?? null, requestId: sent.requestId 
  * Returns { outcomes: [{ call, state: "skipped"|"ran", results, jobs, evidence, notRemembered? }], counts: { calls, ran, skipped, jobs, greenReruns, notRemembered } }.
  * `evidence` is the job that proves each passed crate: for a clean call its one job, after a green rerun the second job.
  */
-export function runCalls({ calls, send, store = null, identity, hostTriple, onCall = () => {}, env = {}, forwarded = forwardedOf, output = fullOutputOf, signedBroker = signedBrokerOf }) {
+export function runCalls(options) {
+  const { flows, outcomes, counts } = callFlows(options);
+  const { send, onCall = () => {} } = options;
+  // One call after another: a call is looked up only when the one before it has finished.
+  flows.forEach((flow, i) => {
+    let step = flow.next();
+    while (!step.done) step = flow.next(send(step.value));
+    outcomes[i] = step.value; onCall(step.value);
+  });
+  return { outcomes, counts };
+}
+
+/**
+ * The same calls, all at once. Every call is looked up in the store first; then every call that must run is handed to `send` (which returns a
+ * Promise of the same result `runCalls`' send returns) before any result is awaited, so the broker, which decides order and count, has the whole
+ * list. `onCall(outcome)` may return a Promise: it is awaited as part of that call's own flow, so work that depends on one call's result
+ * (the test programs of a test build) starts the moment that result is in, not after the others. A call finishes in its own time; `outcomes`
+ * stays in plan order.
+ * `waitsFor(call, index, calls)`: indexes (all lower than `index`) of calls whose whole flow, `onCall` included, must end before this call is
+ *   sent. Only for a call that must not start while an earlier one's follow-up work still reads what it would replace.
+ * Throws the first error any send raised, after every flow has ended.
+ */
+export async function runCallsAsync(options) {
+  const { flows, outcomes, counts } = callFlows(options);
+  const { send, onCall = () => {}, waitsFor = () => [], calls } = options;
+  const steps = flows.map((flow) => flow.next()); // lookups; nothing is sent yet
+  const waits = calls.map((call, i) => (steps[i].done ? [] : waitsFor(call, i, calls).filter((j) => Number.isInteger(j) && j >= 0 && j < i)));
+  const submit = (call) => { try { return Promise.resolve(send(call)); } catch (error) { return Promise.reject(error); } };
+  // Every call that waits for no other is submitted here, in plan order, before anything is awaited.
+  const first = steps.map((step, i) => (step.done || waits[i].length ? null : submit(step.value)));
+  const ended = [];
+  const run = async (i) => {
+    let step = steps[i]; let sent = first[i];
+    if (!step.done && sent === null) { await Promise.allSettled(waits[i].map((j) => ended[j])); sent = submit(step.value); }
+    while (!step.done) { const result = await sent; step = flows[i].next(result); sent = step.done ? null : submit(step.value); }
+    outcomes[i] = step.value;
+    await onCall(step.value);
+  };
+  for (let i = 0; i < flows.length; i += 1) ended[i] = run(i);
+  const settled = await Promise.allSettled(ended);
+  const failed = settled.find((s) => s.status === "rejected");
+  if (failed) throw failed.reason;
+  return { outcomes, counts };
+}
+
+/**
+ * Shared by both drivers: one generator per call. It looks the call up (skipped: returns its outcome at once) and otherwise yields each call it needs
+ * sent, the call itself and, when some crates are red, the green rerun, receives the sent result, and returns the call's outcome.
+ */
+function callFlows({ calls, store = null, identity, hostTriple, env = {}, forwarded = forwardedOf, output = fullOutputOf, signedBroker = signedBrokerOf, contentOf = null }) {
   const outcomes = [];
   const counts = { calls: calls.length, ran: 0, skipped: 0, jobs: 0, greenReruns: 0, notRemembered: 0 };
   const envOf = (which) => (typeof env === "function" ? env(which) : env);
-  let brokerChanged = false;
+  if (store && typeof contentOf !== "function") throw new TypeError("runCalls: a store needs contentOf(call), the digest of what the call reads; a pass cannot be remembered without it");
   // Remembers a passed job, unless its receipt shows the key is too narrow for what the broker forwarded. Returns the reason it was not remembered, or null.
-  const remember = (which, job) => {
+  // `state.brokerChanged` is set when the job was signed by another broker build than the key names.
+  const remember = (which, job, state) => {
     if (!store) return null;
     // The key names a broker build; the pass is filed under it only when the job's own signed receipt says that build ran it.
     const ranBy = signedBroker(job, identity);
-    if (ranBy !== identity.broker) { counts.notRemembered += 1; brokerChanged = true; return `its receipt says broker ${ranBy ?? "(not stated)"} ran it, the key names ${identity.broker}`; }
+    if (ranBy !== identity.broker) { counts.notRemembered += 1; state.brokerChanged = true; return `its receipt says broker ${ranBy ?? "(not stated)"} ran it, the key names ${identity.broker}`; }
     const why = unrememberable(forwarded(job));
     if (why) { counts.notRemembered += 1; return why; }
-    store.put(callKey(which, identity, envOf(which)), { call: { id: which.id, cwd: which.cwd ?? ".", args: which.args }, job, crates: which.crates.map((c) => c.name) });
+    const content = contentOf(which);
+    store.put(callKey(which, identity, envOf(which), content), { call: { id: which.id, cwd: which.cwd ?? ".", args: which.args }, content, job, crates: which.crates.map((c) => c.name) });
     return null;
   };
   const judge = (call, sent0) => {
@@ -178,36 +245,34 @@ export function runCalls({ calls, send, store = null, identity, hostTriple, onCa
     }
     return crateResults({ crates: call.crates, stdout: sent.stdout ?? "", stderr: sent.stderr ?? "", exit: sent.status ?? null, refusal, host: hostTriple });
   };
-  for (const call of calls) {
-    const key = callKey(call, identity, envOf(call));
-    const remembered = store?.get(key) ?? null;
-    let notRemembered = null; brokerChanged = false;
+  const flow = function* (call) {
+    const remembered = store ? store.get(callKey(call, identity, envOf(call), contentOf(call))) ?? null : null;
+    let notRemembered = null; const state = { brokerChanged: false };
     if (remembered) {
       counts.skipped += 1;
-      const outcome = { call, state: "skipped", results: call.crates.map((c) => ({ crate: c.name, result: "passed", detail: "" })), jobs: [], evidence: remembered.job };
-      outcomes.push(outcome); onCall(outcome); continue;
+      return { call, state: "skipped", results: call.crates.map((c) => ({ crate: c.name, result: "passed", detail: "" })), jobs: [], evidence: remembered.job };
     }
     counts.ran += 1; counts.jobs += 1;
-    const first = send(call);
+    const first = yield call;
     let results = judge(call, first);
     const jobs = [jobOf(first)];
     let evidence = null;
     // A job that exited 0 with every crate passed is its own evidence, and the only kind that is remembered.
     if (allPassed(results) && first.status === 0 && !refusalOf(first)) {
       evidence = jobs[0];
-      notRemembered = remember(call, evidence);
+      notRemembered = remember(call, evidence, state);
     } else {
       const green = results.filter((r) => r.result === "passed").map((r) => r.crate);
       const reduced = green.length ? restrictCall(call, green) : null;
       if (reduced && reduced !== call && reduced.crates.length < call.crates.length) {
         counts.jobs += 1; counts.greenReruns += 1;
-        const second = send(reduced);
+        const second = yield reduced;
         const again = judge(reduced, second);
         jobs.push(jobOf(second));
         const proven = allPassed(again) && second.status === 0 && !refusalOf(second);
         if (proven) {
           evidence = jobs[1];
-          notRemembered = remember(reduced, evidence);
+          notRemembered = remember(reduced, evidence, state);
         } else {
           // The crates looked green in the first call but the call naming only them did not pass: nothing is proven for them.
           const byName = new Map(again.map((r) => [r.crate, r]));
@@ -218,10 +283,9 @@ export function runCalls({ calls, send, store = null, identity, hostTriple, onCa
         results = results.map((r) => (r.result === "passed" ? { crate: r.crate, result: "unknown", detail: `the job exited ${first.status} with no failure attributed to a crate; nothing is proven` } : r));
       }
     }
-    const outcome = { call, state: "ran", results, jobs, evidence, ...(notRemembered ? { notRemembered } : {}), ...(brokerChanged ? { brokerChanged: true } : {}) };
-    outcomes.push(outcome); onCall(outcome);
-  }
-  return { outcomes, counts };
+    return { call, state: "ran", results, jobs, evidence, ...(notRemembered ? { notRemembered } : {}), ...(state.brokerChanged ? { brokerChanged: true } : {}) };
+  };
+  return { flows: calls.map((call) => flow(call)), outcomes, counts };
 }
 
 /** Every selected crate's result per stage over the whole run: { crate: { lint, "test-build", docs } }, each { result, detail, evidence: [job...] }. */

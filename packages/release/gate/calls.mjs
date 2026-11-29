@@ -46,14 +46,15 @@ export function cratePlan(crate, host) {
 
 /**
  * Every call of a run.
- * `crates`: the selected crates of ONE Cargo workspace. `host`: process.platform. `hostTriple`: this host's target. `otherTriples`: the other OS targets linted here.
+ * `crates`: the selected crates of ONE Cargo workspace. `host`: process.platform. `hostTriple`: this host's target (native host target only, Amendment 1.2).
  * Order: the together calls first (they do the compile work), then the single-crate feature calls, then consumer manifests.
  */
-export function planCalls({ crates, host, hostTriple, otherTriples = [] }) {
+export function planCalls({ crates, host, hostTriple }) {
   const here = crates.filter((c) => runsOn(c, host)).sort((a, b) => a.name.localeCompare(b.name));
   const plans = new Map(here.map((c) => [c.name, cratePlan(c, host)]));
   const calls = [];
-  const lintTargets = (crate, scoped) => [hostTriple, ...(scoped ? [] : otherTriples.filter((t) => runsOn(crate, osOfTriple(t))))];
+  // Amendment 1.2 (D33 / D42): gate compile calls target only the native host triple; no cross-target triples.
+  const lintTargets = () => [hostTriple];
   const lintCalls = (round, members, features) => {
     // One call per target triple, naming every crate that builds for it. Never several targets in one call: Cargo resolves features for
     // host dependencies and target dependencies, not per triple, so a call naming two targets gives each the union of both targets'

@@ -123,7 +123,7 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
       const changes = explainKeyChange(prior.last, { inputs, toolVersion, inherited: environment });
       if (knownSource && !source) changes.invocationContext = { reason: retainedSourceEligible === false ? "consumer requires its own invocation evidence" : "feature-resolution context changed", from: knownSource.featureContext ?? null, to: featureContext ?? null };
       if (stage === "B" && prior.last.invocationId !== invocationId) changes.invocation = { from: prior.last.invocationId ?? null, to: invocationId ?? null };
-      if (!changes.inputsChanged && !changes.tool && !changes.inheritedEnv && !changes.invocation) throw new Error(id + ": result key changed without an identified change to its inputs, tool, environment or invocation. Cause unknown. Previous key " + prior.last.key + ", current key " + key);
+      if (!changes.inputsChanged && !changes.tool && !changes.inheritedEnv && !changes.invocation && !changes.invocationContext && !changes.command) throw new Error(id + ": result key changed without an identified change to its inputs, tool, environment or invocation. Cause unknown. Previous key " + prior.last.key + ", current key " + key);
       return { id, key, priorKey: prior.last.key, expected: "run", changes, reason: "no prior result for this input, tool & environment identity" };
     });
   }
