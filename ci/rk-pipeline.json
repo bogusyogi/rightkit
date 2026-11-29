@@ -76,7 +76,7 @@
     "maxAttemptsPerUnit": 1,
     "exceptions": {
       "rightkit-ffmpeg": {
-        "version": "0.3.3",
+        "version": "0.3.4",
         "allow": [
           "allow_missing_assets"
         ],
