@@ -4,11 +4,12 @@
 //!
 //! The crate stays product-neutral: the host passes the service type (for example
 //! `_myapp._tcp.local.`), the instance and host names and the TXT properties, and builds its own
-//! rows from [`Resolved`]. Nothing here opens a listener; the host binds its own port and passes
-//! it to [`advertise`].
+//! rows from [`Resolved`](crate::lan_discovery::Resolved). Nothing here opens a listener; the host
+//! binds its own port and passes it to [`advertise`](crate::lan_discovery::advertise).
 //!
 //! The feature is off by default because it brings in `mdns-sd`, which spawns one background
-//! thread per [`Advertisement`] (and one for the duration of each [`browse`] call).
+//! thread per [`Advertisement`](crate::lan_discovery::Advertisement) (and one for the duration of each
+//! [`browse`](crate::lan_discovery::browse) call).
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
