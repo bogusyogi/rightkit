@@ -3639,7 +3639,7 @@
       "pkId": "PK145",
       "id": "ci/consumers/rightkit-dictation-runtime/src/main.rs",
       "files": {
-        "Cargo.toml": "e546934fbad6fe6f06ca7527b881eedc8999e1f215967a1f9aa4a7baa0e151eb",
+        "Cargo.toml": "0d5f2886fcc802e82c1e24eaa5c1e5e93baf9d14f95a12f9f4e8f13bdcbf75e8",
         "README.md": "5c5d15313087a1644b9180193a9ad68f0277b0445d710e5330ed40833cea7f6b",
         "src/main.rs": "a0034cee9bf7df975f1593bb7e83fc7b60ff0af3547e9391c5de79170179a493"
       },
@@ -3991,7 +3991,7 @@
       "pkId": "PK181",
       "id": "ci/consumers/rightkit-dictation-tauri/src/main.rs",
       "files": {
-        "Cargo.toml": "2c771ea1233bf90c1bf1edeb532c87055f773db7197c41b14f0591af6a36bd2d",
+        "Cargo.toml": "500c50b916e48f4a79aa2cde4bd10cf5393a9518163c73b7efa5710501b17078",
         "README.md": "3f49a4e649953c2e48e170fad962304a232a65b61ffe72ead19866cf73c286c3",
         "src/main.rs": "d08e3088050bd0e411a5c2fcf51e9a911ef55898d84d48016d8e2ed0dc7649d1"
       },

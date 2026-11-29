@@ -696,20 +696,15 @@ pub fn seal_capture_for_stop_at(released: OriginalReleaseMark) -> bool {
         Some("held") => token.as_ref().is_none_or(|token| token.capture_begun()),
         _ => false,
     };
+    // An unconfirmed seal never costs the user the recording. A pending attempt keeps the original
+    // edge for replay after commit; a committed session's stop proceeds, and the worker's stop
+    // seals the recording itself (the release instant travels in the frame, so a late seal still
+    // cuts at the release). A late reply on a busy machine discarded whole recordings before.
     if !confirmed {
         if let Some(token) = &token {
             token.note_unsealed_release(released.clone());
         }
-    }
-    // Pending attempts keep their original edge for replay after commit. Committed sessions
-    // with unconfirmed exact seals are cancelled before any successful stop can be sent.
-    if !confirmed
-        && token
-            .as_ref()
-            .is_none_or(|token| token.committed_session().is_some())
-    {
-        abort_unsealed_capture(&token, target.1.as_deref());
-        return false;
+        crate::telemetry::log_message("capture_seal_unconfirmed", "phase=stop_proceeds");
     }
     true
 }
@@ -733,24 +728,25 @@ fn abort_unsealed_capture(token: &Option<Arc<PendingStart>>, session: Option<&st
 /// [`seal_capture_for_stop`]) but capture had begun: seal the committed session NOW at that
 /// original instant (`release_age_ms` = the time since it), BEFORE the press's deferred stop is
 /// dispatched. The worker's seal is idempotent, so a seal that was applied meanwhile wins and this
-/// is a no-op ack. An unconfirmed exact replay cancels this session & refuses finalization.
+/// is a no-op ack. Returns whether the engine confirmed the seal. An unconfirmed replay is logged
+/// and the caller still runs the deferred stop: the worker's stop seals the recording itself, so
+/// the recording is kept.
 pub fn seal_capture_at_recorded_release(token: &PendingStart) -> bool {
     let Some(released) = token.unsealed_release() else {
         return true;
     };
     let status = send_capture_seal((token.attempt(), token.committed_session()), released);
-    if !matches!(
+    let confirmed = matches!(
         status.as_deref(),
         Some("sealed") | Some("held") | Some("noop")
-    ) {
+    );
+    if !confirmed {
         crate::telemetry::log_message(
             "capture_seal_reapply_unconfirmed",
-            "phase=before_deferred_stop",
+            "phase=deferred_stop_proceeds",
         );
-        abort_unsealed_capture(&None, token.committed_session().as_deref());
-        return false;
     }
-    true
+    confirmed
 }
 
 /// The pending start's token, if a start is in flight (or committed with its reservation held).

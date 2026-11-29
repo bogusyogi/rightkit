@@ -47,7 +47,6 @@ impl Worker {
         self.session_sealed = false;
         self.session_seal_provenance = None;
         self.session_seal_failed = false;
-        self.session_exact_failed = false;
         let start_received_at = Instant::now();
         rightkit_dictation_inference::timeline_recorder::session_started();
         trace_recording_start(&session_id, "worker_start_received", 0);
@@ -143,14 +142,12 @@ impl Worker {
         // A failed drain leaves the clip unsealed; the stop finalizes it without a cut.
         match self.capture.take_release(start_attempt, &session_id) {
             Ok(Some(released_at)) => {
-                if !self.seal_session(released_at) && self.session_exact_failed {
-                    return Flow::SkipPass;
-                }
+                // Unsealed on failure: the recording continues to its stop and is kept.
+                self.seal_session(released_at);
             }
             Ok(None) => {}
             Err(error) => {
-                self.reject_exact_seal(error);
-                return Flow::SkipPass;
+                self.keep_unsealed(error);
             }
         }
         // Keep capture live while the fallback model check runs. The reload

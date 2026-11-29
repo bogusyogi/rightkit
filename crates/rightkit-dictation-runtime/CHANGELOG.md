@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.8
+
+- A failed exact cut at the release no longer discards the recording. When `seal_exact` fails (a late device buffer on a busy machine, `precise capture timeout: no post-cut watermark`, or a lost epoch) or a held release cannot be taken at the start, the worker keeps the clip unsealed, as a failed drain already did: nothing more is pumped and the stop finalizes the buffer without the cut. Before, the worker cancelled the session and answered the stop with `Capture release could not be sealed; recording discarded.`, so the user lost everything they said. A second exact seal with a different edge keeps the first seal instead of discarding. `session_exact_failed` is removed.
+
 ## 0.2.7
 
 - The open session (VO-2, VO-5). `WorkerCmd::OpenFollowUp` / `CloseFollowUp` and the engine frames `FollowUpOpen` / `FollowUpClose` (rightkit-dictation-core 0.3.6) keep the microphone open for a window (500 to 30000 ms) after a command or a reply. While it is open the worker polls instead of parking (`WakeListener::is_active`). Speech that begins inside it (125 ms of voiced audio, after the agent's own voice is taken out with `rightkit_audio::echo`) starts an addressed recording with no wake word, announced as the existing `WakeFired` event with `model: "follow-up"`; an expired window closes and pauses capture; a key press ends it. A wake alone still submits nothing. The window length is the host's.

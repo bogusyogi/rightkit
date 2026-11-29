@@ -657,8 +657,8 @@
     "rightkit-dictation-inference": "0.2.5",
     "rightkit-dictation-models": "0.3.4",
     "rightkit-dictation-pill": "0.1.2",
-    "rightkit-dictation-runtime": "0.2.7",
-    "rightkit-dictation-tauri": "0.3.5",
+    "rightkit-dictation-runtime": "0.2.8",
+    "rightkit-dictation-tauri": "0.3.6",
     "rightkit-dictation-telemetry": "0.2.4",
     "rightkit-dictation-text-pipeline": "0.2.8",
     "rightkit-disk-cleanup": "0.2.4",
@@ -1230,12 +1230,14 @@
       "0.1.1"
     ],
     "rightkit-dictation-runtime": [
-      "0.2.5"
+      "0.2.5",
+      "0.2.7"
     ],
     "rightkit-dictation-tauri": [
       "0.3.1",
       "0.3.3",
-      "0.3.4"
+      "0.3.4",
+      "0.3.5"
     ],
     "rightkit-dictation-telemetry": [
       "0.2.0",

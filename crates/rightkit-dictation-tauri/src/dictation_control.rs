@@ -919,11 +919,9 @@ fn run_reserved_start(
             // Capture had begun, but the release could not reach the engine when it happened (a
             // retirement, a missed ack): apply the ORIGINAL release instant as the seal cutoff
             // first, so the stop below finalizes audio that ends at the release, not at this stop.
-            if runtime::seal_capture_at_recorded_release(&token) {
-                run_deferred_stop(shell.as_ref(), stop, &session_id)
-            } else {
-                Err("Capture release could not be sealed; recording discarded.".into())
-            }
+            // Unconfirmed, the stop still runs: the worker's stop seals the recording itself.
+            let _confirmed = runtime::seal_capture_at_recorded_release(&token);
+            run_deferred_stop(shell.as_ref(), stop, &session_id)
         }
         None => result,
     };

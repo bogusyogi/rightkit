@@ -101,12 +101,10 @@ pub(crate) struct Worker {
     session_sealed: bool,
     /// Immutable proof kind & edge for this exact attempt/session.
     session_seal_provenance: Option<CaptureRelease>,
-    /// The seal's final drain failed: the clip is NOT sealed and no cut applies. Nothing more is
-    /// pumped, no further seal is attempted and the stop finalizes the buffer as it is. Cleared at
-    /// every start.
+    /// The seal's final drain or exact cut failed: the clip is NOT sealed and no cut applies.
+    /// Nothing more is pumped, no further seal is attempted and the stop finalizes the buffer as
+    /// it is, so the recording is kept. Cleared at every start.
     session_seal_failed: bool,
-    /// Exact edge failed: successful finalization is forbidden for this session.
-    session_exact_failed: bool,
 }
 
 pub(crate) fn worker_main(
@@ -192,7 +190,6 @@ pub(crate) fn worker_main(
         session_sealed: false,
         session_seal_provenance: None,
         session_seal_failed: false,
-        session_exact_failed: false,
     };
     worker.run();
 }
@@ -293,7 +290,7 @@ impl Worker {
     /// earlier exists to keep) keeps ZERO samples (the clip is empty: every sample was captured
     /// after the release, the cold seed included), a replay stream or an unknown capture origin
     /// applies no cut, and the recording is still sealed. Idempotent. Returns whether the clip is
-    /// sealed: `false` when the final drain failed (the clip is then marked unsealed:
+    /// sealed: `false` when the final drain or the exact cut failed (the clip is then marked unsealed:
     /// `session_seal_failed`, no cut is applied, the stop finalizes the buffer as it is) or when
     /// there is no session.
     fn seal_session(&mut self, release: CaptureRelease) -> bool {
@@ -305,9 +302,11 @@ impl Worker {
                 {
                     return true;
                 }
-                return self.reject_exact_seal("sealed capture identity or edge differs".into());
+                // The first seal already cut this clip; a different later edge never replaces it.
+                tracing::warn!("sealed capture identity or edge differs; the first seal stands");
+                return true;
             }
-            if self.session_exact_failed || self.session.is_none() {
+            if self.session_seal_failed || self.session.is_none() {
                 return false;
             }
             let sealed_edge = edge.clone();
@@ -320,7 +319,7 @@ impl Worker {
                     return true;
                 }
                 Err(error) => {
-                    return self.reject_exact_seal(error);
+                    return self.keep_unsealed(error);
                 }
             }
         }
@@ -394,19 +393,13 @@ impl Worker {
         true
     }
 
-    fn reject_exact_seal(&mut self, error: String) -> bool {
-        tracing::warn!(%error, "exact capture seal rejected; recording aborted");
-        self.capture.pause();
+    /// The exact cut at the release could not be applied (a late device buffer on a busy machine,
+    /// a lost epoch): keep the recording. The clip is left unsealed like a failed drain, nothing
+    /// more is pumped and the stop finalizes the buffer without a cut. Losing the user's audio is
+    /// never the answer to a missed cut.
+    fn keep_unsealed(&mut self, error: String) -> bool {
+        tracing::warn!(%error, "exact capture seal failed; clip left unsealed, recording kept");
         self.session_seal_failed = true;
-        self.session_exact_failed = true;
-        let failed_session = self.session.as_ref().map(|session| session.id.clone());
-        let _ = self.retire_session(Decoding::Cancel);
-        if let Some(session_id) = failed_session {
-            let _ = self.event_tx.send(WorkerEvent::CaptureFailed {
-                session_id,
-                message: "Capture release could not be sealed; recording discarded.".into(),
-            });
-        }
         false
     }
 

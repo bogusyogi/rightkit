@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.6
+
+- A stop whose capture seal the engine does not confirm within `CAPTURE_SEAL_WAIT` (300 ms) proceeds instead of cancelling the session. The engine's stop seals the recording itself, and the release instant travels in the seal frame, so a late seal still cuts at the release. Before, `seal_capture_for_stop_at` cancelled a committed session on a missing or late reply and every stop path returned `Capture release could not be sealed; recording discarded.`, contrary to the function's own contract; on a busy machine whole dictations were lost (HeardRight Windows journey J-016, 29 Nov). `seal_capture_at_recorded_release` returns whether the engine confirmed and the deferred stop runs either way. The telemetry line `capture_seal_unconfirmed` (`phase=stop_proceeds`) marks the case.
+
 ## 0.3.5
 
 - Add `state_decisions::{session_busy, TrayLook, tray_look, AlertSignal, microphone_alert}`: the in-flight check (recording, transcribing or pasting), the tray icon look per committed state, and the microphone-blocked alert decision (raise on a denied-capture error, clear on recording or transcribing, else keep). `sidecar` now uses `session_busy` in place of its private copy.
