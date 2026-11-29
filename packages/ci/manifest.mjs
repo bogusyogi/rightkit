@@ -2207,6 +2207,20 @@ const CLASS_A_TOOL_STEPS = Object.freeze([
   "          mkdir -p \"$RUNNER_TEMP/actionlint-bin\"",
   "          case \"$asset\" in *.zip) unzip -o -q \"$archive\" actionlint.exe -d \"$RUNNER_TEMP/actionlint-bin\" ;; *) tar -xzf \"$archive\" -C \"$RUNNER_TEMP/actionlint-bin\" actionlint ;; esac",
   "          echo \"$RUNNER_TEMP/actionlint-bin\" >> \"$GITHUB_PATH\"",
+  // The gate runs a scan tool only from an enrolment under its data root, never from PATH (scan-tool-enrolment.mjs); a gate without
+  // enrolment has no such module and needs no step (rightkit#1865).
+  "      - name: Enrol the class A scan tools with the gate",
+  "        shell: bash",
+  "        run: |",
+  "          set -euo pipefail",
+  "          rk=node_modules/@rightkit/release",
+  "          [ -f \"$rk/scan-tool-enrolment.mjs\" ] || exit 0",
+  "          root=\"$(node --input-type=module -e \"import { resolveManagedRoots } from './$rk/managed-roots.mjs'; console.log(resolveManagedRoots().gateRoot)\")\"",
+  "          for spec in cargo-deny@0.20.2 cargo-audit@0.22.2 shellcheck@0.11.0 actionlint@1.7.12; do",
+  "            tool=\"${spec%@*}\"; bin=\"$(command -v \"$tool\")\"",
+  "            sum=\"$( (sha256sum \"$bin\" 2>/dev/null || shasum -a 256 \"$bin\") | cut -d' ' -f1)\"",
+  "            node \"$rk/scan-tool-enrolment.mjs\" enroll --data-root \"$root\" --tool \"$tool\" --path \"$bin\" --sha256 \"$sum\" --version \"${spec#*@}\"",
+  "          done",
 ]);
 
 export const CHECK_JOB_LANES = Object.freeze(["ci", "qualification", "package-smoke", "release-candidate", "swift-check", "publish-npm"]);
