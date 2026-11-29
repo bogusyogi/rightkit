@@ -16,6 +16,51 @@ use std::pin::Pin;
 const DEFAULT_TIMEOUT_MS: u64 = 300_000;
 const MAX_TIMEOUT_MS: u64 = 3_600_000;
 const MAX_OUTPUT_BYTES: usize = 50_000;
+/// Most bytes a launch adapter keeps from one stream of a media subprocess.
+/// Anything past `MAX_OUTPUT_BYTES` is truncated before it reaches the
+/// model anyway, so this only leaves room for the truncation marker; the
+/// rest of the stream is read and discarded so the child never blocks.
+pub const MAX_CAPTURED_STREAM_BYTES: usize = 2 * MAX_OUTPUT_BYTES;
+
+/// Read `reader` to its end, keeping at most `cap` bytes in memory and
+/// discarding the rest (drained, so a child writing to a pipe never blocks).
+pub async fn read_capped<R>(reader: &mut R, cap: usize) -> std::io::Result<Vec<u8>>
+where
+    R: tokio::io::AsyncRead + Unpin + ?Sized,
+{
+    use tokio::io::AsyncReadExt as _;
+    let mut kept = Vec::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = reader.read(&mut buffer).await?;
+        if read == 0 {
+            return Ok(kept);
+        }
+        let room = cap.saturating_sub(kept.len());
+        kept.extend_from_slice(&buffer[..read.min(room)]);
+    }
+}
+
+static HARDENED_ARGUMENTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Choose the hardened argument rules for every media tool in this process. Set at most once,
+/// before the first tool schema is read or tool is run; returns `false` when it was already set
+/// (the first value stays).
+///
+/// Off (the default) a model may pass `binary` (the program to run) and `extra_args` (more argv)
+/// to `ocr`, `web_extract`, `media_fetch` and `ffmpeg_extract`, values that start with `-` are
+/// passed on, and `ocr_onnx` reads any readable path with no time limit. On, the schemas do not
+/// offer `binary` or `extra_args` and both are ignored if sent, a path, URL, format or language
+/// that starts with `-` is refused (`<key> must not start with '-'.`), and `ocr_onnx` reads only
+/// files inside the workspace (symlinks and `..` that leave it are refused) within `timeout_ms`.
+pub fn set_hardened_arguments(enabled: bool) -> bool {
+    HARDENED_ARGUMENTS.set(enabled).is_ok()
+}
+
+/// Whether the hardened argument rules are on (see [`set_hardened_arguments`]); `false` until set.
+pub fn hardened_arguments() -> bool {
+    HARDENED_ARGUMENTS.get().copied().unwrap_or(false)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaToolKind {
@@ -154,7 +199,7 @@ impl MediaToolKind {
     }
 
     fn input_schema(self) -> Value {
-        match self {
+        let mut schema = match self {
             Self::Ocr => json!({
                 "type": "object",
                 "required": ["image_path"],
@@ -215,7 +260,15 @@ impl MediaToolKind {
                     "extra_args": { "type": "array", "items": { "type": "string" }, "description": "Additional argv tokens inserted before output_path." }
                 }
             }),
+        };
+        if !hardened_arguments() {
+            return schema;
         }
+        if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
+            properties.remove("binary");
+            properties.remove("extra_args");
+        }
+        schema
     }
 
     fn command_spec(self, args: &Value) -> Result<CommandSpec, MediaToolResult> {
@@ -223,13 +276,18 @@ impl MediaToolKind {
             .as_u64()
             .unwrap_or(DEFAULT_TIMEOUT_MS)
             .min(MAX_TIMEOUT_MS);
-        let extra_args = optional_string_array(args, "extra_args")?;
+        let hardened = hardened_arguments();
+        let extra_args = if hardened {
+            Vec::new()
+        } else {
+            optional_string_array(args, "extra_args")?
+        };
 
         let spec = match self {
             Self::Ocr => {
-                let image_path = required_string(args, "image_path")?;
+                let image_path = required_value(args, "image_path", hardened)?;
                 let mut argv = vec![image_path, "stdout".to_string()];
-                if let Some(language) = optional_string(args, "language") {
+                if let Some(language) = optional_value(args, "language", hardened)? {
                     argv.extend(["-l".to_string(), language]);
                 }
                 if let Some(psm) = args["psm"].as_u64() {
@@ -237,7 +295,7 @@ impl MediaToolKind {
                 }
                 argv.extend(extra_args);
                 CommandSpec {
-                    program: optional_string(args, "binary").unwrap_or_else(|| "tesseract".into()),
+                    program: program_for(args, hardened, "tesseract"),
                     args: argv,
                     timeout_ms,
                 }
@@ -248,26 +306,26 @@ impl MediaToolKind {
                 ));
             }
             Self::WebExtract => {
-                let url = required_string(args, "url")?;
+                let url = required_value(args, "url", hardened)?;
                 let mut argv = Vec::new();
-                if let Some(format) = optional_string(args, "format") {
+                if let Some(format) = optional_value(args, "format", hardened)? {
                     argv.extend(["--format".to_string(), format]);
                 }
                 argv.extend(extra_args);
                 argv.push(url);
                 CommandSpec {
-                    program: optional_string(args, "binary").unwrap_or_else(|| "scrape".into()),
+                    program: program_for(args, hardened, "scrape"),
                     args: argv,
                     timeout_ms,
                 }
             }
             Self::MediaFetch => {
-                let url = required_string(args, "url")?;
+                let url = required_value(args, "url", hardened)?;
                 let mut argv = Vec::new();
-                if let Some(format) = optional_string(args, "format") {
+                if let Some(format) = optional_value(args, "format", hardened)? {
                     argv.extend(["-f".to_string(), format]);
                 }
-                if let Some(output_path) = optional_string(args, "output_path") {
+                if let Some(output_path) = optional_value(args, "output_path", hardened)? {
                     argv.extend(["-o".to_string(), output_path]);
                 } else {
                     argv.push("--dump-json".to_string());
@@ -275,14 +333,14 @@ impl MediaToolKind {
                 argv.extend(extra_args);
                 argv.push(url);
                 CommandSpec {
-                    program: optional_string(args, "binary").unwrap_or_else(|| "yt-dlp".into()),
+                    program: program_for(args, hardened, "yt-dlp"),
                     args: argv,
                     timeout_ms,
                 }
             }
             Self::FfmpegExtract => {
-                let input_path = required_string(args, "input_path")?;
-                let output_path = required_string(args, "output_path")?;
+                let input_path = required_value(args, "input_path", hardened)?;
+                let output_path = required_value(args, "output_path", hardened)?;
                 let mode = match optional_string(args, "mode").as_deref() {
                     Some("audio") => Some(crate::ExtractMode::AudioOnly),
                     Some("copy") => Some(crate::ExtractMode::Copy),
@@ -315,7 +373,7 @@ impl MediaToolKind {
                 .map(|arg| arg.to_string_lossy().into_owned())
                 .collect();
                 CommandSpec {
-                    program: optional_string(args, "binary").unwrap_or_else(|| "ffmpeg".into()),
+                    program: program_for(args, hardened, "ffmpeg"),
                     args: argv,
                     timeout_ms,
                 }
@@ -391,7 +449,25 @@ async fn execute_native_media_tool(
 
     // In-process backends bypass the shell-out path entirely.
     if matches!(kind, MediaToolKind::OcrOnnx) {
-        return execute_ocr_onnx(&args, ctx).await;
+        return match execute_ocr_onnx(&args, ctx).await {
+            OnnxOutcome::Done(result) => result,
+            // The OS has no native recogniser (a capability verdict, never a
+            // quality one): run the same request as `ocr` (tesseract) through
+            // the same permission check and launch adapter, and say so.
+            OnnxOutcome::BackendUnavailable => {
+                let mut result = Box::pin(execute_native_media_tool(
+                    MediaToolKind::Ocr,
+                    args,
+                    ctx,
+                    adapter,
+                ))
+                .await;
+                if !result.is_error {
+                    result.content = format!("{OCR_FALLBACK_NOTE}\n{}", result.content);
+                }
+                result
+            }
+        };
     }
     let spec = match kind.command_spec(&args) {
         Ok(spec) => spec,
@@ -467,15 +543,18 @@ async fn execute_native_media_tool(
     process_output(launched.output, launched.process_id)
 }
 
-/// OS-native OCR through RightKit, native backend only (no ONNX fallback).
+/// OS-native OCR through the registered provider, native backend only (no ONNX fallback).
 /// Output is the newline-joined line text, the same shape the host app always returned.
-fn ocr_image_native(path: &std::path::Path) -> Result<String, String> {
+fn ocr_image_native(path: &std::path::Path) -> Result<String, OcrFailure> {
+    if let Some(provider) = CHECKED_OCR_PROVIDER.get() {
+        return provider(path);
+    }
     match OCR_PROVIDER.get() {
-        Some(provider) => provider(path),
-        None => Err(
+        Some(provider) => provider(path).map_err(OcrFailure::Failed),
+        None => Err(OcrFailure::Failed(
             "no OCR provider is registered; the host calls agent_media::set_ocr_provider first"
                 .to_string(),
-        ),
+        )),
     }
 }
 
@@ -490,40 +569,120 @@ pub fn set_ocr_provider(provider: OcrProvider) -> bool {
     OCR_PROVIDER.set(provider).is_ok()
 }
 
+/// Why an in-process OCR provider returned no text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OcrFailure {
+    /// The operating system has no native recogniser (a capability verdict, never a quality
+    /// one). `ocr_onnx` then runs the same request as `ocr` (tesseract) and says so.
+    BackendUnavailable,
+    /// The recogniser ran and failed; the text is its message, shown as `ocr_onnx failed: <text>`.
+    Failed(String),
+}
+
+/// An in-process OCR function that tells "no native recogniser on this OS" from a failed read.
+pub type CheckedOcrProvider = fn(&std::path::Path) -> Result<String, OcrFailure>;
+
+static CHECKED_OCR_PROVIDER: std::sync::OnceLock<CheckedOcrProvider> = std::sync::OnceLock::new();
+
+/// Register the checked OCR function once per process; it takes the place of the one set with
+/// [`set_ocr_provider`]. Returns false when one is already registered.
+pub fn set_checked_ocr_provider(provider: CheckedOcrProvider) -> bool {
+    CHECKED_OCR_PROVIDER.set(provider).is_ok()
+}
+
+/// Prefix of a result that `ocr_onnx` answered through tesseract.
+pub const OCR_FALLBACK_NOTE: &str =
+    "ocr_onnx: native OCR is unavailable on this platform; used tesseract.";
+
+enum OnnxOutcome {
+    Done(MediaToolResult),
+    BackendUnavailable,
+}
+
 /// In-process OS-native OCR backend (Apple Vision / Windows.Media.Ocr).
 ///
-/// Calls rightkit-ocr directly -- no shell-out, no subprocess, no permission-gate
+/// Calls the registered OCR provider directly -- no shell-out, no subprocess, no permission-gate
 /// shell check (reading an image is read-only). Since 2026-07-18 there are no models and no
 /// ONNX Runtime in this path, so nothing needs resolving before the call; the `model_dir`
-/// argument is accepted and ignored for tool-contract stability.
-async fn execute_ocr_onnx(args: &Value, ctx: &MediaExecutionContext) -> MediaToolResult {
-    use std::path::PathBuf;
+/// argument is accepted and ignored for tool-contract stability. With the hardened argument
+/// rules on ([`set_hardened_arguments`]) the read stays inside the workspace and is bounded by
+/// `timeout_ms`.
+async fn execute_ocr_onnx(args: &Value, ctx: &MediaExecutionContext) -> OnnxOutcome {
+    let hardened = hardened_arguments();
+    let error = |message: String| OnnxOutcome::Done(MediaToolResult::error(message));
 
     let image_path = match args.get("image_path").and_then(|v| v.as_str()) {
         Some(p) => PathBuf::from(p),
-        None => return MediaToolResult::error("ocr_onnx requires an image_path argument."),
+        None => return error("ocr_onnx requires an image_path argument.".to_string()),
     };
-    let image_path = if image_path.is_absolute() {
-        image_path
+    let image_path = if hardened {
+        match confine_to_workspace(&image_path, &ctx.workspace_root) {
+            Ok(path) => path,
+            Err(message) => return error(format!("ocr_onnx: {message}")),
+        }
     } else {
-        ctx.workspace_root.join(&image_path)
+        let joined = if image_path.is_absolute() {
+            image_path
+        } else {
+            ctx.workspace_root.join(&image_path)
+        };
+        if !joined.exists() {
+            return error(format!("ocr_onnx: image not found at {}", joined.display()));
+        }
+        joined
     };
-    if !image_path.exists() {
-        return MediaToolResult::error(format!(
-            "ocr_onnx: image not found at {}",
-            image_path.display()
-        ));
-    }
+    let timeout_ms = args["timeout_ms"]
+        .as_u64()
+        .unwrap_or(DEFAULT_TIMEOUT_MS)
+        .min(MAX_TIMEOUT_MS);
 
     // OCR is CPU-bound in the OS framework. Run in spawn_blocking so we do not stall the
     // executor. The engine handle is free to construct now, so no caching is warranted.
-    let path_for_blocking = image_path.clone();
-    let join = tokio::task::spawn_blocking(move || ocr_image_native(&path_for_blocking)).await;
+    // A blocking task cannot be cancelled: on timeout the call returns and the worker
+    // finishes on its own.
+    let blocking = tokio::task::spawn_blocking(move || ocr_image_native(&image_path));
+    let join = if hardened {
+        match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), blocking).await {
+            Ok(joined) => joined,
+            Err(_) => return error(format!("ocr_onnx timed out after {timeout_ms}ms")),
+        }
+    } else {
+        blocking.await
+    };
     match join {
-        Ok(Ok(text)) => MediaToolResult::ok(text),
-        Ok(Err(e)) => MediaToolResult::error(format!("ocr_onnx failed: {e}")),
-        Err(e) => MediaToolResult::error(format!("ocr_onnx worker panicked: {e}")),
+        Ok(Ok(text)) => OnnxOutcome::Done(MediaToolResult::ok(text)),
+        Ok(Err(OcrFailure::BackendUnavailable)) => OnnxOutcome::BackendUnavailable,
+        Ok(Err(OcrFailure::Failed(e))) => error(format!("ocr_onnx failed: {e}")),
+        Err(e) => error(format!("ocr_onnx worker panicked: {e}")),
     }
+}
+
+/// Resolve `path` (relative to `workspace_root`, or absolute) to an existing
+/// file inside the workspace. Both sides are canonicalized, so `..` segments
+/// and symlinks that leave the workspace are refused.
+fn confine_to_workspace(
+    path: &std::path::Path,
+    workspace_root: &std::path::Path,
+) -> Result<PathBuf, String> {
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        workspace_root.join(path)
+    };
+    let resolved = std::fs::canonicalize(&joined)
+        .map_err(|_| format!("image not found at {}", joined.display()))?;
+    let root = std::fs::canonicalize(workspace_root)
+        .map_err(|error| format!("workspace root is not readable: {error}"))?;
+    if !resolved.starts_with(&root) {
+        return Err(format!(
+            "image {} is outside the workspace; only files inside the workspace can be read",
+            joined.display()
+        ));
+    }
+    if !resolved.is_file() {
+        return Err(format!("{} is not a file", joined.display()));
+    }
+    Ok(resolved)
 }
 
 fn process_output(output: std::process::Output, process_id: Option<String>) -> MediaToolResult {
@@ -552,10 +711,14 @@ fn truncate_output(output: &mut String) {
     if output.len() <= MAX_OUTPUT_BYTES {
         return;
     }
-    while !output.is_char_boundary(MAX_OUTPUT_BYTES) {
-        output.pop();
+    // Cut at the last char boundary at or below the limit. Byte 0 is always a
+    // boundary, so this terminates; popping chars instead could step from above
+    // the limit to below it and never meet a boundary at exactly the limit.
+    let mut cut = MAX_OUTPUT_BYTES;
+    while !output.is_char_boundary(cut) {
+        cut -= 1;
     }
-    output.truncate(MAX_OUTPUT_BYTES);
+    output.truncate(cut);
     output.push_str("\n[truncated]");
 }
 
@@ -598,6 +761,40 @@ fn optional_string(args: &Value, key: &str) -> Option<String> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned)
+}
+
+/// Refuse a value an argv-consuming CLI would parse as an option, when the hardened argument
+/// rules are on.
+fn checked_value(key: &str, value: String, hardened: bool) -> Result<String, MediaToolResult> {
+    if hardened && value.starts_with('-') {
+        return Err(MediaToolResult::error(format!(
+            "{key} must not start with '-'."
+        )));
+    }
+    Ok(value)
+}
+
+fn required_value(args: &Value, key: &str, hardened: bool) -> Result<String, MediaToolResult> {
+    checked_value(key, required_string(args, key)?, hardened)
+}
+
+fn optional_value(
+    args: &Value,
+    key: &str,
+    hardened: bool,
+) -> Result<Option<String>, MediaToolResult> {
+    optional_string(args, key)
+        .map(|value| checked_value(key, value, hardened))
+        .transpose()
+}
+
+/// The program to run: the model's `binary` argument, or `default` when none is sent or the
+/// hardened argument rules are on.
+fn program_for(args: &Value, hardened: bool, default: &str) -> String {
+    if hardened {
+        return default.to_string();
+    }
+    optional_string(args, "binary").unwrap_or_else(|| default.to_string())
 }
 
 fn optional_string_array(args: &Value, key: &str) -> Result<Vec<String>, MediaToolResult> {
