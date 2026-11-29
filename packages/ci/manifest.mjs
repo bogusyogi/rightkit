@@ -2250,7 +2250,8 @@ export function checkJob(manifest, lane = "ci") {
     `      - uses: ${pins.checkout}`,
     "        with:",
     ...(ref ? [`          ref: ${ref}`] : []),
-    "          fetch-depth: 1",
+    // Depth 2: the gate's lint-waiver-added rule (G30) compares a commit already on main with its first parent (rightkit#1865).
+    "          fetch-depth: 2",
     "          persist-credentials: false",
     `      - uses: ${pins.setupNode}`,
     "        with:",

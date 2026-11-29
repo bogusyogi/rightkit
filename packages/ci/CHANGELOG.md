@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- **The `check` job checks out the commit and its parent (`fetch-depth: 2`).** The gate's `lint-waiver-added` rule (G30, `@rightkit/release` 0.6.91 and later) compares a commit already on `origin/main` with its first parent; at depth 1 the parent is missing, so every push to main failed the check with "the commit is on origin/main and has no parent" before any compile (Orthic-Labs/legion runs 46184440272 and 46186097906). A repository re-syncs (`right-git sync`) after it pins 0.3.4 (bogusyogi/rightkit#1865).
+
 ## 0.3.3
 
 - **The rust-hybrid `sign-existing` verify step fits the gate's own run-script limit.** The step rendered to 3897 bytes (measured by the gate's own `oversizedRunScripts`), over the 3800 bytes the gate allows an inline `run:` script while actionlint 1.7.12 is pinned (rhysd/actionlint#702), so every repository with that lane failed Class A on its own managed workflow, and one that moved the step into a script (Legion) was then refused as not the protected shape. The step now renders to 3787 bytes, 13 under the limit; the step text is fixed and takes nothing from a repository's configuration, so every repository renders the same size: the same checks in the same order and the same `source-verification.json`, with one-letter jq argument names. A repository with the `sign-existing` lane re-syncs (`right-git sync`) after it pins 0.3.3 (bogusyogi/rightkit#1754).
