@@ -165,7 +165,9 @@ pub fn configure_turn_taking(turn_taking: TurnTaking) -> bool {
     TURN_TAKING.set(turn_taking).is_ok()
 }
 
-/// A fresh tracker for one addressed recording, when the host turned turn-taking on.
+/// A fresh tracker for one addressed recording, when the host turned turn-taking on. Its only caller,
+/// the worker, is built on macOS and Windows only.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn new_turn_tracker() -> Option<rightkit_audio::turn::TurnTracker> {
     let turn_taking = TURN_TAKING.get()?;
     Some(rightkit_audio::turn::TurnTracker::new(

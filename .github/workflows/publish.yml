@@ -118,6 +118,13 @@ jobs:
           path: live
           persist-credentials: false
           submodules: false
+      # Class A's lint-waiver rule (G30) diffs the commit against origin/main; a single-commit checkout has no such ref.
+      - name: Fetch main for the merge-base checks
+        run: |
+          for dir in source live; do
+            git -C "$dir" fetch --no-tags --depth=200 origin +refs/heads/main:refs/remotes/origin/main
+            git -C "$dir" fetch --no-tags --deepen=200 origin "${{ github.sha }}" || true
+          done
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "26.8.1"
