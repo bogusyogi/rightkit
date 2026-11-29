@@ -167,7 +167,12 @@ jobs:
           echo "$RUNNER_TEMP/shellcheck-bin" >> "$GITHUB_PATH"
       - name: Install workspace dependencies without lifecycle scripts for the class B type and lint scans
         working-directory: live
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        # Every pnpm root with its own lockfile: the deterministic scans' offline store check reads each root.
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          for root in desktop-app-template e2e-app packages/sync-worker; do
+            pnpm --dir "$root" install --frozen-lockfile --ignore-scripts
+          done
       - name: Run deterministic scans over requested units & shared inputs
         env:
           SCAN_CONTENT_ROOT: ${{ github.workspace }}/source

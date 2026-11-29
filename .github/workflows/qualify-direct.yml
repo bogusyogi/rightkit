@@ -86,7 +86,13 @@ jobs:
           version: 12.16.1
           run_install: false
       - name: Install workspace dependencies without lifecycle scripts
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        # Every pnpm root with its own lockfile, not only the workspace: class A's offline store check reads each root
+        # (run 46321104265 refused desktop-app-template: ERR_PNPM_NO_OFFLINE_META, binding-linux-x64-gnu missing).
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          for root in desktop-app-template e2e-app packages/sync-worker; do
+            pnpm --dir "$root" install --frozen-lockfile --ignore-scripts
+          done
       - uses: dtolnay/rust-toolchain@f8be11a05b1d4f3fcebe6410cc16743212b999b0
         with:
           toolchain: 1.98.0
