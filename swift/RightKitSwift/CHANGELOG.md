@@ -1,6 +1,6 @@
 # RightKitSwift changelog
 
-## 0.9.7
+## 0.9.7 - 2026-11-29
 
 - RightKitSystem: `RightKitRuntime.xctestEnvironmentKeys` is empty in a release build, so a shipped app carries no XCTest environment variable names (the release switch scan refused `XCTestBundlePath` and the others in Pulse.app). Debug builds and tests keep the three names; a release build still recognises an XCTest host by its `XCTestCase` class and loaded `.xctest` bundle.
 
