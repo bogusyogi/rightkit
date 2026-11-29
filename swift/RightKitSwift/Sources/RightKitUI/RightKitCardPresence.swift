@@ -1,9 +1,4 @@
 import SwiftUI
-#if canImport(AppKit) && !targetEnvironment(macCatalyst)
-import AppKit
-#elseif canImport(UIKit)
-import UIKit
-#endif
 
 /// Card entrance and exit: opacity, a slight scale and a short slide, driven by one animation each
 /// way. With Reduce Motion on, the card appears and disappears without animation. The card stops
@@ -15,10 +10,10 @@ struct RightKitCardPresence: ViewModifier {
     let entranceOffset: CGFloat
     let anchor: UnitPoint
     @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        let reduced = Self.reduceMotion
-        let visible = reduced ? presented : shown
+        let visible = reduceMotion ? presented : shown
         content
             .opacity(visible ? 1 : 0)
             .scaleEffect(visible ? 1 : entranceScale, anchor: anchor)
@@ -30,21 +25,11 @@ struct RightKitCardPresence: ViewModifier {
     }
 
     private func present(_ next: Bool) {
-        if Self.reduceMotion {
+        if reduceMotion {
             shown = next
         } else {
             withAnimation(animation) { shown = next }
         }
-    }
-
-    private static var reduceMotion: Bool {
-        #if canImport(AppKit) && !targetEnvironment(macCatalyst)
-        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        #elseif canImport(UIKit)
-        UIAccessibility.isReduceMotionEnabled
-        #else
-        false
-        #endif
     }
 }
 
