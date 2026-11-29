@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+- The seeded `default` session starts on the configured default model, as a session created over HTTP does, so its provider id resolves from a `[provider-routes]` entry. Before, it reported the default model with no provider id, and a client that requires one for a config route (CodeRight desktop) showed the model as unavailable and sent nothing.
+
 ## 0.3.2
 
 - No blanket lint allowance: the crate-level `#![allow(dead_code, unused)]` and the module-level allows in `workflow/` and `api_workflows/` are gone, and the crate compiles with `-D warnings` on macOS, Linux and Windows in every feature state. Dead items found on the way are deleted, among them the unused workflow trigger inbox, the never-constructed native and conductor workflow adapters, two dead membrane-binding files and several unused helpers; items only tests or one feature use are gated with their users.

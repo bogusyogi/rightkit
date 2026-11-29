@@ -7,4 +7,4 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-agent-server = { version = "=0.3.2" }
+rightkit-agent-server = { version = "=0.3.3" }

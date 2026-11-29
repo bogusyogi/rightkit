@@ -3910,9 +3910,9 @@
       "pkId": "PK172",
       "id": "ci/consumers/rightkit-agent-server/src/main.rs",
       "files": {
-        "Cargo.toml": "58df82c815bef867d5e8ec16de06b7bdf23bc31d4727bbafc339a32e3e82f886",
-        "README.md": "694f3de29e8d6b831363485d448a524e5198451e864f6ca4a620aba49b2e0934",
-        "src/main.rs": "8c5e61b919958f4a00a9ce6b668c37a5ddf0e39c8a6570c90ae636e8c856153f"
+        "Cargo.toml": "7a70c728cce6d70df8d3dea93bee43fce393f3ea26d168ca0f7b5571d4e8f972",
+        "README.md": "ad9496a48ad63d85236486a2dab9f9016965fdb5c119cceba0ed835e4bbe881f",
+        "src/main.rs": "be762334bd5b257424fc1337723f25f0d5b589b5abcadd1634c4e4dbdd7b227b"
       }
     },
     "rightkit-agent-skills": {
