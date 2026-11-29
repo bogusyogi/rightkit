@@ -9,6 +9,8 @@ pub mod activity;
 pub mod cleanup;
 pub mod cleanup_runs;
 pub mod cleanup_scan;
+#[cfg(feature = "encode")]
+pub mod compress_run;
 pub mod compression;
 pub mod duplicates;
 #[cfg(windows)]
@@ -25,6 +27,7 @@ pub mod rules;
 pub mod scan;
 pub mod snapshot;
 pub mod storage_browser;
+pub mod storage_search;
 pub mod store;
 pub mod volumes;
 

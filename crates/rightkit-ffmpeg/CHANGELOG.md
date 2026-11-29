@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5
+
+- Additive: module `reencode` (re-exported at the crate root): `ReencodeKind` (`Jpeg`, `Png`, `Mp4`, `Mov`), `ReencodeResize` (`Keep`, `MaxDimension`, `ScalePercent`), `reencode_args` (the argument list for a one-file JPEG, PNG, MP4 or MOV re-encode at a quality of 1 to 100, clamped), `pick_reencode_encoder` (the platform hardware H.264 encoder or the listed software one, NVENC not tried), `run_reencode` (the run under a time limit and a `CancellationToken`) and `ReencodeError`. Moved from Pulse's `engine/src/compress.rs` (bogusyogi/pulse#202, #643). No new dependency.
+
 ## 0.3.4
 
 - Feature `agent_media`, additive: `set_hardened_arguments(bool)` / `hardened_arguments()` (default off, which is the 0.3.3 behaviour). On, the tool schemas of `ocr`, `ocr_onnx`, `web_extract`, `media_fetch` and `ffmpeg_extract` do not offer `binary` or `extra_args` and both are ignored if sent, a path, URL, format or language that starts with `-` is refused (`<key> must not start with '-'.`), and `ocr_onnx` reads only files inside the workspace (symlinks and `..` that leave it are refused) within `timeout_ms`. A host that runs a model's tool calls should turn it on: off, the model chooses the program and extra argv of a shell-out, and `ocr_onnx` reads any readable path.

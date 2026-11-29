@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-disk-cleanup"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2024"
 rust-version = "1.98.0"
 description = "Disk usage scanning and safe cleanup: symlink-safe bounded scan, cleanup rules with evidence, duplicates, folder growth, crash-safe snapshot store and an undoable cleanup journal."
@@ -13,7 +13,12 @@ include = ["src/**", "data/**", "rules/**", "README.md", "CHANGELOG.md", "LICENS
 name = "rightkit_disk_cleanup"
 path = "src/lib.rs"
 
+[features]
+# `compress_run`: compress one file through a verified FFmpeg (moved from Pulse). Off by default so other consumers link no FFmpeg code.
+encode = ["dep:rightkit-ffmpeg"]
+
 [dependencies]
+rightkit-ffmpeg = { version = "0.3.5", default-features = false, optional = true, path = "../rightkit-ffmpeg" }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
 rightkit-fs = { version = "0.5.0", default-features = false, features = ["fs", "lock", "digest"], path = "../rightkit-fs" }
 rightkit-search = { version = "0.4.1", default-features = false, features = ["filename-index"], path = "../rightkit-search" }

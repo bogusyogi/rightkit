@@ -11681,10 +11681,11 @@ dependencies = [
 
 [[package]]
 name = "rightkit-disk-cleanup"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "libc 0.2.191",
  "rightkit-app-settings",
+ "rightkit-ffmpeg",
  "rightkit-fs",
  "rightkit-fsindex",
  "rightkit-search",
@@ -11890,7 +11891,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-ffmpeg"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "rightkit-agent-policy",
  "rightkit-child-process",

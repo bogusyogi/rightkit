@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.4
+
+- `storage_search`: search of a saved storage scan by name, moved from Pulse's `scanner.rs` (bogusyogi/pulse#643). `Search::new` normalises a query (trimmed, lower-cased; extensions without dot or case; limit default 100, clamped 1..=1000), `Search::in_names(&scan::NameIndex)` matches over the name rows largest first with an extension, size (`min_bytes`) and modified-range (`Changed`) bound and counts matches left out for having no date, `Search::in_folders(&folder_index::Index)` does the same over the folder view when a scan kept no name rows, and `Search::fetch` is how many hits a ranked source should be asked for before the size bound. Additive; nothing existing changed.
+- Additive, feature `encode` (off by default; enables an optional `rightkit-ffmpeg` 0.3.5 dependency, default features off): module `compress_run`, the native adapter `compression.rs` asks for. `compress_file(&CompressRun, resolve_ffmpeg, &CancellationToken) -> Result<Compressed, CompressRunError>` compresses one JPEG, PNG, MP4 or MOV into a separate copy in a folder beside the original (plan validated, source revalidated after the run, a copy not smaller than the original deleted, exclusive publish that replaces nothing, savings measured from the written file), `free_output_name`, and `CompressionFormat::from_path_extension`. Errors are `CompressRunError` values; the caller words them. Moved from Pulse's `engine/src/compress.rs` (bogusyogi/pulse#202, #643).
+
 ## 0.2.3
 
 - `refresh_schedule`: when to read a changed folder of a live index again (a hold that doubles while it keeps changing) and in what order, moved from Pulse's `scanner.rs` (bogusyogi/pulse#643).

@@ -32,6 +32,7 @@ pub mod loudnorm;
 pub mod native;
 pub mod probe;
 pub mod quickprobe;
+pub mod reencode;
 pub mod runner;
 pub mod staging;
 pub mod unverified;
@@ -60,6 +61,9 @@ pub use handle::{
 pub use native::{
     verified_libraries, verified_libraries_in, verified_library, verified_library_in, HostProof,
     VerifiedLibrary,
+};
+pub use reencode::{
+    pick_reencode_encoder, reencode_args, run_reencode, ReencodeError, ReencodeKind, ReencodeResize,
 };
 /// Re-exports of the `rightkit-child-process` types that appear in this crate's public signatures
 /// ([`runner::spawn_streaming`] returns an [`OwnedChild`]; its wait methods return

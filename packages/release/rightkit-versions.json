@@ -661,7 +661,7 @@
     "rightkit-dictation-tauri": "0.3.5",
     "rightkit-dictation-telemetry": "0.2.4",
     "rightkit-dictation-text-pipeline": "0.2.8",
-    "rightkit-disk-cleanup": "0.2.3",
+    "rightkit-disk-cleanup": "0.2.4",
     "rightkit-docs": "0.1.6",
     "rightkit-doctor": "0.2.0",
     "rightkit-document-workspace": "0.2.1",
@@ -676,7 +676,7 @@
     "rightkit-evidence-governance": "0.1.1",
     "rightkit-evidence-report": "0.1.1",
     "rightkit-feed": "0.1.0",
-    "rightkit-ffmpeg": "0.3.4",
+    "rightkit-ffmpeg": "0.3.5",
     "rightkit-file-watch": "0.4.4",
     "rightkit-fs": "0.5.2",
     "rightkit-fsindex": "0.6.3",
@@ -1269,7 +1269,8 @@
       "0.2.9",
       "0.2.10",
       "0.3.2",
-      "0.3.3"
+      "0.3.3",
+      "0.3.4"
     ],
     "rightkit-file-watch": [
       "0.4.0",
@@ -1800,7 +1801,8 @@
     "rightkit-disk-cleanup": [
       "0.2.0",
       "0.2.1",
-      "0.2.2"
+      "0.2.2",
+      "0.2.3"
     ],
     "rightkit-agent-task-journal": [
       "0.1.0"
