@@ -17,8 +17,15 @@ public enum RightKitRuntimeError: Error, Equatable, Sendable {
 /// `refuseUnderTest`, `realHome` or `realApplicationSupport`, so a run that reaches one stops with a
 /// message naming it instead of reading the folder. Inject a temporary directory.
 public enum RightKitRuntime {
+    #if DEBUG
     /// Environment variables that mark an XCTest host.
     public static let xctestEnvironmentKeys = ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCTestSessionIdentifier"]
+    #else
+    /// Empty in a release build, so a shipped binary carries no XCTest variable names (the release
+    /// switch scan refuses them). A release build still recognises an XCTest host by its
+    /// `XCTestCase` class and its loaded `.xctest` bundle.
+    public static let xctestEnvironmentKeys: [String] = []
+    #endif
 
     /// Pure decision over an environment, so it is testable. `extraFlags` are variable names that
     /// mean "automated run" when set to `1` (an app's own render or tour mode).

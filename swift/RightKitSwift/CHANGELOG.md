@@ -1,8 +1,10 @@
 # RightKitSwift changelog
 
-## 0.9.7 - additive
+## 0.9.7
 
-Additive only: no existing signature, behaviour or dependency changes. Written, not compiled, not run on a Mac. No tests added.
+- RightKitSystem: `RightKitRuntime.xctestEnvironmentKeys` is empty in a release build, so a shipped app carries no XCTest environment variable names (the release switch scan refused `XCTestBundlePath` and the others in Pulse.app). Debug builds and tests keep the three names; a release build still recognises an XCTest host by its `XCTestCase` class and loaded `.xctest` bundle.
+
+Additive (no existing signature, behaviour or dependency changes):
 
 - RightKitUI adds `RightKitHoverRegion(tooltip:onChange:)` and `RightKitSecondaryClickRegion(action:)` (macOS, NSViewRepresentable pointer overlays; hover is `.activeAlways` and never hit-tests, the secondary-click view hit-tests only for a right mouse down), `RightKitFonts.register(names:in:additionalRoots:)` (idempotent per file name, looks in `<bundle>/Resources/fonts` then the extra roots), `RightKitTextMetrics.width(_:font:)` (ceil of the rendered glyph width, macOS), `CoreTextWarmup.prime(fontName:size:sample:)` (draws once into a private bitmap, safe off main) and `View.rightKitCardPresence(presented:animation:entranceScale:entranceOffset:anchor:)` (opacity, scale and slide in and out, instant under Reduce Motion, no hits and hidden from accessibility while not presented).
 - RightKitAudio adds `PCMWavWriter.wavData(mono:sampleRate:)`: the in-memory mono 16-bit PCM WAV (same header as `write`), for hosts that synthesize their own samples.
