@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.4
+
+- Feature `agent_media`, additive: `set_hardened_arguments(bool)` / `hardened_arguments()` (default off, which is the 0.3.3 behaviour). On, the tool schemas of `ocr`, `ocr_onnx`, `web_extract`, `media_fetch` and `ffmpeg_extract` do not offer `binary` or `extra_args` and both are ignored if sent, a path, URL, format or language that starts with `-` is refused (`<key> must not start with '-'.`), and `ocr_onnx` reads only files inside the workspace (symlinks and `..` that leave it are refused) within `timeout_ms`. A host that runs a model's tool calls should turn it on: off, the model chooses the program and extra argv of a shell-out, and `ocr_onnx` reads any readable path.
+- `set_checked_ocr_provider` with `OcrFailure` (`BackendUnavailable` or `Failed(message)`) and `CheckedOcrProvider`: an OCR provider that tells "this OS has no native recogniser" from a failed read. With it registered, `ocr_onnx` answers such a request through tesseract (the same permission check and launch adapter) and starts the result with `OCR_FALLBACK_NOTE`. `set_ocr_provider` is unchanged and never falls back.
+- `MAX_CAPTURED_STREAM_BYTES` and `read_capped`: the cap for a media subprocess stream and a reader that keeps at most that many bytes while draining the rest.
+- Fixed: a tool output over 50 000 bytes with a multi-byte character across the limit was emptied before the `[truncated]` marker; it is now cut at the last character boundary at or below the limit.
+- The `agent_media` feature enables tokio's `rt` (it already called `spawn_blocking`).
+
 ## 0.3.3
 
 - Released with the `rightkit-fs` 0.5 dependency already on main (the published previous version still required `rightkit-fs` ^0.4, so consumers carried two `rightkit-fs` versions; bogusyogi/pulse#643).

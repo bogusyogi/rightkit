@@ -674,7 +674,7 @@
     "rightkit-evidence-governance": "0.1.1",
     "rightkit-evidence-report": "0.1.1",
     "rightkit-feed": "0.1.0",
-    "rightkit-ffmpeg": "0.3.3",
+    "rightkit-ffmpeg": "0.3.4",
     "rightkit-file-watch": "0.4.4",
     "rightkit-fs": "0.5.2",
     "rightkit-fsindex": "0.6.3",
@@ -1265,7 +1265,8 @@
       "0.2.6",
       "0.2.9",
       "0.2.10",
-      "0.3.2"
+      "0.3.2",
+      "0.3.3"
     ],
     "rightkit-file-watch": [
       "0.4.0",
