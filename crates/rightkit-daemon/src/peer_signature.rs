@@ -257,6 +257,99 @@ pub fn verify_held_windows_publisher(
     }
 }
 
+/// One attribute of a certificate subject name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WindowsNameAttribute {
+    /// Common name (OID 2.5.4.3).
+    CommonName,
+    /// Organization (OID 2.5.4.10).
+    Organization,
+    /// Locality (OID 2.5.4.7).
+    Locality,
+    /// State or province (OID 2.5.4.8).
+    StateOrProvince,
+    /// Country (OID 2.5.4.6).
+    Country,
+}
+
+/// A Windows publisher pinned by its whole leaf subject and the chain above it, for publishers
+/// whose short-lived leaf certificates rotate (Azure Trusted Signing). All values must come from
+/// trusted caller policy, independently of the candidate file. Every field must be non-empty.
+#[derive(Debug, Clone, Copy)]
+pub struct WindowsPinnedPublisher<'a> {
+    /// Leaf subject attributes, each compared exactly and case-sensitively. A missing or empty
+    /// attribute on the leaf never matches.
+    pub subject: &'a [(WindowsNameAttribute, &'a str)],
+    /// Publisher-specific OID that the leaf's enhanced key usage extension must hold, beside the
+    /// code-signing usage (1.3.6.1.5.5.7.3.3), which is always required.
+    pub identity_eku: &'a str,
+    /// The issuing CA's common name must start with this.
+    pub issuer_cn_prefix: &'a str,
+    /// The issuing CA's organization, compared exactly.
+    pub issuer_organization: &'a str,
+    /// SHA-1 thumbprint of the CA one level below the root.
+    pub parent_ca_sha1: [u8; 20],
+    /// SHA-1 thumbprint of the trust root.
+    pub root_ca_sha1: [u8; 20],
+}
+
+/// Why [`verify_held_windows_pinned_publisher`] refused a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WindowsPublisherRefusal {
+    /// Revocation could not be confirmed (no check possible, offline, or the check failed). The
+    /// signature is unknown, not known bad.
+    RevocationUnconfirmed,
+    /// `WinVerifyTrust` did not accept the signature (unsigned, altered, untrusted or revoked),
+    /// or the held file's path could not be resolved.
+    SignatureInvalid,
+    /// The signature is valid but its signer or chain is not the pinned publisher.
+    SignerMismatch,
+    /// This platform has no Authenticode.
+    Unsupported,
+}
+
+impl std::fmt::Display for WindowsPublisherRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            WindowsPublisherRefusal::RevocationUnconfirmed => {
+                "revocation of the signature chain could not be confirmed"
+            }
+            WindowsPublisherRefusal::SignatureInvalid => "the Authenticode signature is not valid",
+            WindowsPublisherRefusal::SignerMismatch => "the signer is not the pinned publisher",
+            WindowsPublisherRefusal::Unsupported => "Authenticode is a Windows signature",
+        })
+    }
+}
+
+impl std::error::Error for WindowsPublisherRefusal {}
+
+/// Verify a write-excluded, open Windows file against a [`WindowsPinnedPublisher`]:
+/// `WinVerifyTrust` (no UI) on that handle with revocation checked over the whole chain except
+/// the root, fetched from the network when not cached, then the primary signer's chain must be
+/// exactly leaf, issuing CA, parent CA and root, matching every pin. Only a proven valid
+/// signature by that publisher is `Ok`; an unconfirmable revocation is
+/// [`WindowsPublisherRefusal::RevocationUnconfirmed`], any other `WinVerifyTrust` failure
+/// [`WindowsPublisherRefusal::SignatureInvalid`], another signer
+/// [`WindowsPublisherRefusal::SignerMismatch`]. The caller must keep writes excluded and
+/// independently bind product identity and launch to the same file. Other platforms return
+/// [`WindowsPublisherRefusal::Unsupported`].
+pub fn verify_held_windows_pinned_publisher(
+    file: &std::fs::File,
+    publisher: &WindowsPinnedPublisher<'_>,
+) -> Result<(), WindowsPublisherRefusal> {
+    #[cfg(windows)]
+    {
+        platform::pinned_publisher(file, publisher)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (file, publisher);
+        Err(WindowsPublisherRefusal::Unsupported)
+    }
+}
+
 /// The macOS code requirement for `team_id`, or `None` when it is not a ten-character
 /// upper-case alphanumeric team identifier.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -414,7 +507,8 @@ mod tests {
 #[cfg(windows)]
 mod platform {
     use super::{
-        signer_matches, AuthenticodeSigner, SignatureError, SigningIdentity, WindowsPublisherPolicy,
+        signer_matches, AuthenticodeSigner, SignatureError, SigningIdentity, WindowsNameAttribute,
+        WindowsPinnedPublisher, WindowsPublisherPolicy, WindowsPublisherRefusal,
     };
     use crate::host_identity::HostProcess;
     use std::ffi::{c_void, CStr, OsString};
@@ -429,8 +523,10 @@ mod platform {
         INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::Security::Cryptography::{
-        szOID_COMMON_NAME, CertGetEnhancedKeyUsage, CertGetNameStringW, CryptHashCertificate2,
-        CERT_CONTEXT, CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG, CERT_NAME_ATTR_TYPE,
+        szOID_COMMON_NAME, szOID_COUNTRY_NAME, szOID_LOCALITY_NAME, szOID_ORGANIZATION_NAME,
+        szOID_STATE_OR_PROVINCE_NAME, CertGetCertificateContextProperty, CertGetEnhancedKeyUsage,
+        CertGetNameStringW, CryptHashCertificate2, CERT_CONTEXT,
+        CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG, CERT_NAME_ATTR_TYPE, CERT_SHA1_HASH_PROP_ID,
         CERT_TRUST_IS_OFFLINE_REVOCATION, CERT_TRUST_IS_REVOKED,
         CERT_TRUST_REVOCATION_STATUS_UNKNOWN, CTL_USAGE,
     };
@@ -736,6 +832,214 @@ mod platform {
             publisher |= oid == identity.as_bytes();
         }
         code_signing && publisher
+    }
+
+    /// The code-signing enhanced key usage every pinned publisher's leaf must hold.
+    const CODE_SIGNING_EKU: &str = "1.3.6.1.5.5.7.3.3";
+
+    pub(super) fn pinned_publisher(
+        file: &File,
+        publisher: &WindowsPinnedPublisher<'_>,
+    ) -> Result<(), WindowsPublisherRefusal> {
+        // An empty pin would match vacuously (`all` of nothing, `starts_with("")`), so a policy
+        // with one is refused rather than trusted.
+        if publisher.subject.is_empty()
+            || publisher.subject.iter().any(|(_, want)| want.is_empty())
+            || publisher.identity_eku.is_empty()
+            || publisher.issuer_cn_prefix.is_empty()
+            || publisher.issuer_organization.is_empty()
+        {
+            return Err(WindowsPublisherRefusal::SignerMismatch);
+        }
+        let path = rightkit_fs::handle::final_path_verbatim(file)
+            .map_err(|_| WindowsPublisherRefusal::SignatureInvalid)?;
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: structures are zero-initialised then filled; `file`, `wide` and the structures
+        // outlive both WinVerifyTrust calls; the state opened by VERIFY is read only by
+        // `pinned_signer` while it is open, and is released by the CLOSE call below on every path.
+        unsafe {
+            let mut info = WINTRUST_FILE_INFO {
+                cbStruct: std::mem::size_of::<WINTRUST_FILE_INFO>() as u32,
+                pcwszFilePath: wide.as_ptr(),
+                hFile: file.as_raw_handle(),
+                ..Default::default()
+            };
+            let mut data = WINTRUST_DATA {
+                cbStruct: std::mem::size_of::<WINTRUST_DATA>() as u32,
+                dwUIChoice: WTD_UI_NONE,
+                fdwRevocationChecks: WTD_REVOKE_WHOLECHAIN,
+                dwUnionChoice: WTD_CHOICE_FILE,
+                Anonymous: WINTRUST_DATA_0 { pFile: &mut info },
+                dwStateAction: WTD_STATEACTION_VERIFY,
+                dwProvFlags: WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT,
+                ..Default::default()
+            };
+            let mut action = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+            let status = WinVerifyTrust(
+                INVALID_HANDLE_VALUE,
+                &mut action,
+                (&mut data as *mut WINTRUST_DATA).cast::<c_void>(),
+            );
+            let outcome = match status {
+                0 => pinned_signer(data.hWVTStateData, publisher),
+                CERT_E_REVOCATION_FAILURE
+                | CRYPT_E_NO_REVOCATION_CHECK
+                | CRYPT_E_REVOCATION_OFFLINE => Err(WindowsPublisherRefusal::RevocationUnconfirmed),
+                _ => Err(WindowsPublisherRefusal::SignatureInvalid),
+            };
+            data.dwStateAction = WTD_STATEACTION_CLOSE;
+            WinVerifyTrust(
+                INVALID_HANDLE_VALUE,
+                &mut action,
+                (&mut data as *mut WINTRUST_DATA).cast::<c_void>(),
+            );
+            outcome
+        }
+    }
+
+    /// Whether the primary signer of a verified file is the pinned publisher: exactly leaf,
+    /// issuing CA, parent CA and root, each as `publisher` says.
+    ///
+    /// # Safety
+    /// `state` is the state data of a successful `WinVerifyTrust` verify that is not closed yet.
+    unsafe fn pinned_signer(
+        state: HANDLE,
+        publisher: &WindowsPinnedPublisher<'_>,
+    ) -> Result<(), WindowsPublisherRefusal> {
+        const MISMATCH: WindowsPublisherRefusal = WindowsPublisherRefusal::SignerMismatch;
+        // SAFETY (whole body): the caller's contract; wintrust returns null for anything it does
+        // not hold, every pointer below is checked before it is read, and the chain lives as long
+        // as `state`.
+        let signer = verified_signer(state).ok_or(MISMATCH)?;
+        let context = (*signer).pChainContext.as_ref().ok_or(MISMATCH)?;
+        if context.cChain < 1 || context.rgpChain.is_null() {
+            return Err(MISMATCH);
+        }
+        let simple = (*context.rgpChain).as_ref().ok_or(MISMATCH)?;
+        if simple.cElement != 4 || simple.rgpElement.is_null() {
+            return Err(MISMATCH);
+        }
+        let mut certs = [null::<CERT_CONTEXT>(); 4];
+        for (index, cert) in certs.iter_mut().enumerate() {
+            let element = (*simple.rgpElement.add(index)).as_ref().ok_or(MISMATCH)?;
+            if element.pCertContext.is_null() {
+                return Err(MISMATCH);
+            }
+            *cert = element.pCertContext;
+        }
+        let [leaf, issuing, parent, root] = certs;
+        let pinned =
+            publisher.subject.iter().all(|(attribute, want)| {
+                name_attribute(leaf, *attribute).as_deref() == Some(*want)
+            }) && {
+                let usages = enhanced_key_usages(leaf);
+                usages.iter().any(|usage| usage == publisher.identity_eku)
+                    && usages.iter().any(|usage| usage == CODE_SIGNING_EKU)
+            } && name_by_oid(issuing, szOID_COMMON_NAME)
+                .is_some_and(|name| name.starts_with(publisher.issuer_cn_prefix))
+                && name_by_oid(issuing, szOID_ORGANIZATION_NAME).as_deref()
+                    == Some(publisher.issuer_organization)
+                && sha1_thumbprint(parent) == Some(publisher.parent_ca_sha1)
+                && sha1_thumbprint(root) == Some(publisher.root_ca_sha1);
+        if pinned {
+            Ok(())
+        } else {
+            Err(MISMATCH)
+        }
+    }
+
+    /// One attribute of a certificate's subject, or `None` when it has none.
+    ///
+    /// # Safety
+    /// `cert` is a live certificate context.
+    unsafe fn name_attribute(
+        cert: *const CERT_CONTEXT,
+        attribute: WindowsNameAttribute,
+    ) -> Option<String> {
+        let oid = match attribute {
+            WindowsNameAttribute::CommonName => szOID_COMMON_NAME,
+            WindowsNameAttribute::Organization => szOID_ORGANIZATION_NAME,
+            WindowsNameAttribute::Locality => szOID_LOCALITY_NAME,
+            WindowsNameAttribute::StateOrProvince => szOID_STATE_OR_PROVINCE_NAME,
+            WindowsNameAttribute::Country => szOID_COUNTRY_NAME,
+        };
+        name_by_oid(cert, oid)
+    }
+
+    /// One attribute (`oid`, a NUL-terminated OID string) of a certificate's subject, or `None`
+    /// when it has none.
+    ///
+    /// # Safety
+    /// `cert` is a live certificate context.
+    unsafe fn name_by_oid(
+        cert: *const CERT_CONTEXT,
+        oid: windows_sys::core::PCSTR,
+    ) -> Option<String> {
+        let mut buffer = [0u16; 256];
+        // `cert` is live (the caller's contract), `oid` is a NUL-terminated OID string and the
+        // buffer's length goes with it.
+        let written = CertGetNameStringW(
+            cert,
+            CERT_NAME_ATTR_TYPE,
+            0,
+            oid as *const c_void,
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+        ) as usize;
+        // `written` counts the closing NUL: 1 is an empty string, an absent attribute.
+        (written > 1 && written <= buffer.len())
+            .then(|| String::from_utf16_lossy(&buffer[..written - 1]))
+    }
+
+    /// The certificate's enhanced key usage OIDs, from its extension only (never a property a
+    /// local store could have added).
+    ///
+    /// # Safety
+    /// `cert` is a live certificate context.
+    unsafe fn enhanced_key_usages(cert: *const CERT_CONTEXT) -> Vec<String> {
+        let flags = CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG;
+        let mut size = 0u32;
+        // SAFETY: `cert` is live; a size query writes only `size`.
+        if CertGetEnhancedKeyUsage(cert, flags, null_mut(), &mut size) == 0 || size == 0 {
+            return Vec::new();
+        }
+        // u64 cells keep the CTL_USAGE at the head of the buffer aligned.
+        let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
+        let usage = buffer.as_mut_ptr().cast::<CTL_USAGE>();
+        // SAFETY: the buffer holds at least `size` bytes, aligned for CTL_USAGE.
+        if CertGetEnhancedKeyUsage(cert, flags, usage, &mut size) == 0 {
+            return Vec::new();
+        }
+        // SAFETY: on success the buffer holds a CTL_USAGE whose identifiers point into it, each a
+        // NUL-terminated string.
+        if (*usage).cUsageIdentifier == 0 || (*usage).rgpszUsageIdentifier.is_null() {
+            return Vec::new();
+        }
+        std::slice::from_raw_parts(
+            (*usage).rgpszUsageIdentifier,
+            (*usage).cUsageIdentifier as usize,
+        )
+        .iter()
+        .filter(|id| !id.is_null())
+        .filter_map(|&id| CStr::from_ptr(id.cast()).to_str().ok().map(str::to_owned))
+        .collect()
+    }
+
+    /// The certificate's SHA-1 thumbprint.
+    ///
+    /// # Safety
+    /// `cert` is a live certificate context.
+    unsafe fn sha1_thumbprint(cert: *const CERT_CONTEXT) -> Option<[u8; 20]> {
+        let mut hash = [0u8; 20];
+        let mut size = hash.len() as u32;
+        // SAFETY: `cert` is live; the buffer's size goes with it.
+        let ok = CertGetCertificateContextProperty(
+            cert,
+            CERT_SHA1_HASH_PROP_ID,
+            hash.as_mut_ptr().cast::<c_void>(),
+            &mut size,
+        );
+        (ok != 0 && size as usize == hash.len()).then_some(hash)
     }
 }
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.5
+
+- Added `verify_held_windows_pinned_publisher` with `WindowsPinnedPublisher`, `WindowsNameAttribute` and `WindowsPublisherRefusal`: `WinVerifyTrust` on an open file with revocation checked over the whole chain except the root, then the primary signer's four-certificate chain pinned by the leaf's whole subject (common name, organization, locality, state, country), a publisher identity EKU plus code signing, the issuing CA's name prefix and organization, and the SHA-1 thumbprints of the parent CA and root. The refusal says whether revocation could not be confirmed, the signature is invalid, or the signer is not the pinned one. Taken from Pulse's updater installer check (windows/src/update.rs), which carried its own copy of this FFI (bogusyogi/pulse#643). Additive: `verify_held_windows_publisher` and every other item are unchanged. Source only: not compiled or run here.
+
 ## 0.9.4
 
 - Added the `lan-discovery` feature (off by default; optional dependency `mdns-sd` 0.13) and the `lan_discovery` module, product-neutral: `lan_ip()`, `advertise(service_type, instance_name, host_name, ip, port, properties)` returning an `Advertisement` that keeps the service announced while it lives, and `browse(service_type, wait)` returning `Resolved` rows (full name, host name, sorted addresses, port, TXT properties with lower-cased keys). The host passes the service type. Taken from CodeRight's LAN listener so CodeRight no longer depends on `mdns-sd` itself (bogusyogi/coderight#567, #566). Additive: no existing item changes and a build without the feature is unchanged. Not compiled or run in this pass (traced against `mdns-sd` 0.13.11).
