@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.7
+
+- Additive: Antigravity chats (`chat::antigravity`, kind `antigravity`). The roster lists Antigravity's conversations from its own indexes (`~/.gemini/antigravity-cli/conversation_summaries.db` and `~/.gemini/antigravity/conversation_summaries.db`, read-only, merged by id): every running one, and with terminal chats on the idle ones changed within the terminal window. A message reaches one through Antigravity's own entry, `agy agentapi send-message <conversation id> <text>` (no console window, 30 s limit): `queued` when agy accepts it, `refused` with agy's reason, `unsupported` when agy is not installed. A running turn is listed `live`/`busy`, anything else `stale`/`idle` (bogusyogi/pulse#643).
+
 ## 0.2.6
 
 - Fix (bogusyogi/pulse#644): a Chat start slower than 1 s is logged as `chat.hub.slow_start` (`doneMs`, `registeredMs`, `heartbeatMs`) instead of being set as Chat's last error, which apps show to the user as an error (Pulse J-001 failed on it).

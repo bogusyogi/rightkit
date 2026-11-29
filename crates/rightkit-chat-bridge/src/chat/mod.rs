@@ -34,6 +34,7 @@
 //! `send_text`, `receive`, `deliver_here` and the hub's control and reply paths
 //! return `Refused` (`"Chat is off on <device>"`) and keep no inbox copy.
 
+pub mod antigravity;
 pub mod brand;
 pub mod cli;
 pub mod codex_hook;
@@ -615,6 +616,8 @@ fn deliver_local_push(
     let pushed = match session.kind.as_str() {
         "claude" => deliver_claude::deliver_via(session, env, reply_socket),
         "codex" => deliver_codex::deliver(store, session, env),
+        // Antigravity has no hook: agy posts the text into the conversation (antigravity.rs).
+        antigravity::KIND => antigravity::deliver(session, env),
         // Muse reads its messages through the host app plugin's hook (core/src/chat/deliver_hook.rs).
         // Any harness that registers through the plugin's hook is reached the same way.
         kind if codex_hook::valid_hook_harness(kind) => deliver_hook::deliver(session, env),

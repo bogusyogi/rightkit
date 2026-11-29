@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 pub struct RosterEntry {
     pub session: String,
     pub name: String,
-    /// "claude", "codex" or "muse".
+    /// "claude", "codex", "muse", "antigravity" or a registered hook harness.
     pub kind: String,
     #[serde(default)]
     pub cwd: String,
@@ -1358,6 +1358,7 @@ pub fn local_sessions(store: &Store) -> Vec<LocalSession> {
         store.terminal_chats(),
     );
     add_hook_harness_sessions(&mut sessions, store, store.terminal_chats());
+    super::antigravity::add_sessions(&mut sessions, store.terminal_chats());
     sessions
 }
 
@@ -1369,6 +1370,7 @@ pub fn local_sessions_with_terminal(store: &Store) -> Vec<LocalSession> {
     let mut sessions = with_registered(store, claude, &alive);
     add_codex_threads(&mut sessions, list_threads(CODEX_THREAD_LIMIT), true);
     add_hook_harness_sessions(&mut sessions, store, true);
+    super::antigravity::add_sessions(&mut sessions, true);
     sessions
 }
 
