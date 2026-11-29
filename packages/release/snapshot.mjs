@@ -491,7 +491,7 @@ function sha256File(file) {
   return h.digest("hex");
 }
 
-function inspectSnapshot({ dir, entries, checkout, commit, platform = process.platform, originUrl, ledger, admitNew = false }) {
+function inspectSnapshot({ dir, entries, checkout, commit, platform = process.platform, originUrl, ledger, admitNew = false, staleDeps = null }) {
   const problem = (message) => ({ problem: message, admitted: [] });
   const ledgerMode = ledger !== undefined || admitNew === true;
   const fold = foldFor(platform);
@@ -505,6 +505,7 @@ function inspectSnapshot({ dir, entries, checkout, commit, platform = process.pl
   let realDir; let realCheckout = checkout;
   try { realDir = fs.realpathSync.native(dir); } catch (e) { return problem(`${dir} cannot be resolved: ${e.message}`); }
   try { realCheckout = fs.realpathSync.native(checkout); } catch { /* the path as given */ }
+  const resolves = (p) => { try { fs.realpathSync.native(p); return true; } catch { return false; } };
   const linkProblem = (rel, p) => {
     let real;
     try { real = fs.realpathSync.native(p); } catch { return `${rel} is a link that does not resolve (dangling or looping); it cannot be proven to stay inside the snapshot`; }
@@ -606,10 +607,15 @@ function inspectSnapshot({ dir, entries, checkout, commit, platform = process.pl
       if (e.isSymbolicLink()) {
         // The landing is named first when it is the worse news (into the checkout, out of the snapshot); a link the commit lacks is refused either way.
         found = linkProblem(r, p);
+        // 0.6.94, the sync only (`staleDeps`): a link inside an installed dependency directory that resolves nowhere is what an install of an earlier commit left
+        // (a workspace package the commit no longer has; the Mac, 2026-11-29: node_modules/.pnpm/node_modules/@rightkit/lint). It is no refusal there: the
+        // dependency directory that holds it is named, the sync removes that directory and the next install writes it again. A link that lands in the checkout
+        // or outside the snapshot stays a refusal, and so does every unresolved link for every other caller.
+        if (found && inDeps && staleDeps && !resolves(p)) { staleDeps.push(inDeps); found = null; }
         if (!found && !inDeps) found = !byKey.has(key) ? (ledgerMode ? `${r} is a link the commit does not have: a link is never admitted to the stage-output ledger` : `${r} is not in the commit's tree (a link the commit does not have)`) : fileProblem(r, p, byKey.get(key));
       } else if (e.isDirectory()) {
-        if (inDeps) found = walk(p, r, true);
-        else if (deps.has(key)) { depRoots.push(p); found = walk(p, r, true); }
+        if (inDeps) found = walk(p, r, inDeps);
+        else if (deps.has(key)) { depRoots.push(p); found = walk(p, r, p); }
         else if (dirs.has(key)) found = walk(p, r, false);
         else if (key === ".git") found = gitConfigProblem(r, p);
         else found = ledgerMode ? candidateDir(p, r) : `${r} is not in the commit's tree (a directory the commit does not have)`;
@@ -1361,8 +1367,25 @@ export function syncSnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), ma
     // NN11: this walk and hash are a proof like any other, and the first of the run. The open gate process is told (its change generation is
     // taken before the walk, so a change during the proof refuses the record), and every later proof of this run starts from it instead of
     // hashing the tree again. On a host's managed root only: a test's temporary root has no such process (`resident` is the transport, for tests).
-    const residentGeneration = resident ? beginResidentProof(dir, { ask: resident }) : null;
-    const extra = snapshotProblem({ dir, entries, checkout: repo.checkout, commit });
+    let residentGeneration = resident ? beginResidentProof(dir, { ask: resident }) : null;
+    // 0.6.94: installed dependency directories the sync kept that hold a link resolving nowhere are removed here (not followed: rmSync unlinks a link itself), and the
+    // proof starts again; removing one can leave a member's links without a landing, so it repeats until a walk names none. The walk that ends it names none, so it
+    // is the same proof as before; the install that follows finds the directory gone and installs (GC-A24, snapshot-check.mjs).
+    const staleDeps = [];
+    let extra = snapshotProblem({ dir, entries, checkout: repo.checkout, commit, staleDeps });
+    for (let round = 0; !extra && staleDeps.length && round < 64; round += 1) {
+      for (const depDir of new Set(staleDeps.splice(0))) {
+        const st = fs.lstatSync(depDir, { throwIfNoEntry: false });
+        if (!st) continue;
+        if (!st.isDirectory() || !inside(depDir, dir)) throw new SnapshotError("mismatch", `snapshot ${dir}: the dependency directory ${depDir} holds a link that does not resolve and is not a real directory inside the snapshot`);
+        fs.rmSync(depDir, { recursive: true, force: true });
+        // NN22: named first, so the sync line shows it whatever else the sync removed.
+        removed += 1; removedPaths.unshift(`${path.relative(dir, depDir).split(path.sep).join("/")}/ (an installed dependency directory holding a link that resolves nowhere)`);
+      }
+      residentGeneration = resident ? beginResidentProof(dir, { ask: resident }) : null;
+      extra = snapshotProblem({ dir, entries, checkout: repo.checkout, commit, staleDeps });
+    }
+    if (!extra && staleDeps.length) extra = snapshotProblem({ dir, entries, checkout: repo.checkout, commit });
     if (extra) throw new SnapshotError("mismatch", `snapshot ${dir} is not exactly commit ${commit} after sync: ${extra}`);
     const actual = snapshotTree({ checkout: repo.checkout, dir, baseTree: tree, repo });
     if (actual !== tree) throw new SnapshotError("mismatch", `snapshot ${dir} is tree ${actual} after sync, not tree ${tree} of commit ${commit}`);

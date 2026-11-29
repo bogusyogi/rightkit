@@ -63,7 +63,8 @@
 // statically) are all identical. Stored in <git common dir>/rightkit-gate-cache; a hit prints
 // `cached` and is listed in the result's cacheHits. A deterministic failure (NN41: a compile's authenticated or diagnosed failure, a file-only rule's violations) is cached too and prints `cached-fail`; timeouts, aborts, refusals, infrastructure errors and test runs never are.
 // Class A scan concurrency is the host's core count; no caller sets it. Class B on a broker host (rightkit#1367 step 2): the gate does not count builds; every
-// component's broker-carried scans (cargo, rustright, carried Swift, and npm suites that declare a broker call) start without a limit, each component in plan order,
+// component's broker-carried scans (cargo, rustright, carried Swift, and npm suites that declare a broker call) are filed in plan order, at most BROKER_CLASS_B_WINDOW
+// requests at the broker at once (0.6.94: a request the broker holds QUEUED past its queue deadline is ended, so the gate files the next when one ends),
 // and the broker queues and orders them. A carried scan's run limit is a stopwatch that stops while the broker holds all its requests QUEUED (broker-admission.mjs),
 // so queue time is neither charged to the scan nor bounded by a gate allowance. Only class B suites the broker never sees (npm or node tests run on this host)
 // keep a local limit of 3, one slot per suite. On a host with no broker 3 components' class B scans run at once; one
@@ -86,7 +87,7 @@ import { FOREIGN_PRE_COMMIT, retireHooksIn } from "../hook-retirement.mjs";
 import { fileURLToPath } from "node:url";
 import { installIdentity, installStateBytes } from "../dependency-identity.mjs";
 import { pnpmVersionAnswer } from "../snapshot-dependency-reuse.mjs";
-import { BIOME_CONFIG_FILES, CHECKER_IDENTITY, OXLINT_CONFIG_FILES, ESLINT_CONFIG_FILES, LOCAL_CLASS_B_JOBS, WORKSPACE_RUST_FILE, ancestorConfigChanged, ancestorDirsOf, canonicalJson, defaultSpawn, defaultSpawnAsync, rememberReads, judgeUnitList, blockedUnitsOf, digestScanSet, fileScanCache, findRustfmt, metadataArgs, planScans, planUnitListScans, publisherRequirementScan, runScans, sidecarBoundCrate, scanToolPolicyFromPipeline, scanDeferrals, scanFailures, seamRunState } from "../deterministic-scans.mjs";
+import { BIOME_CONFIG_FILES, CHECKER_IDENTITY, OXLINT_CONFIG_FILES, ESLINT_CONFIG_FILES, LOCAL_CLASS_B_JOBS, BROKER_CLASS_B_WINDOW, WORKSPACE_RUST_FILE, ancestorConfigChanged, ancestorDirsOf, canonicalJson, defaultSpawn, defaultSpawnAsync, rememberReads, judgeUnitList, blockedUnitsOf, digestScanSet, fileScanCache, findRustfmt, metadataArgs, planScans, planUnitListScans, publisherRequirementScan, runScans, sidecarBoundCrate, scanToolPolicyFromPipeline, scanDeferrals, scanFailures, seamRunState } from "../deterministic-scans.mjs";
 import { changedLockNames, parseLock, reach } from "../lock-graph.mjs";
 import { resolveExecutor } from "../gate-executor.mjs";
 // The gate's own executor: an outer gate's cargo wrapper on PATH is never this gate's cargo (gate-executor.mjs `gateWrappers`).
@@ -2395,7 +2396,7 @@ async function runStages(o, args, root, git, io) {
         const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "rk-door-registry-")), "admission.json");
         o.out(`${tag} [compile] registry admission for ${platform} before any compile (right-release build --platform ${platform} --registry-admission-out)`);
         if (await rightRelease(stage, ["build", "--platform", platform, "--registry-admission-out", file])) doorRegistryAdmissionFile = file;
-        else { o.err(`${tag} BLOCKED: [compile] the registry admission (pin freshness against the registries) refused ${platform}; nothing compiled`); ok = false; }
+        else { o.err(`${tag} BLOCKED: [compile] the registry admission (pin freshness against the registries; signing secrets in the environment) refused ${platform}; nothing compiled`); ok = false; }
       }
       // On the snapshot route the sidecars are staged from the snapshot's own config and sources through right-release's source split
       // (the staged files and receipt land beside the sources the compile reads; the caches and build trees stay the checkout's), before
@@ -5623,6 +5624,11 @@ export async function main(argv, io = {}) {
         live = sc.commitFiles(checkout, ct.commit, o.spawn);
         // Dependencies for the checks that execute repository code: installed into the snapshot from the commit's lockfile and the
         // primary checkout's existing store (coordinator decision A, rightkit#1257). A store miss stops here, naming the package.
+        // 0.6.94: a scoped check installs only its scope's roots, and the compile stage installs every root of the commit; a root outside the scope that the store could
+        // not serve showed only there, after the sidecars were staged (CodeRight 44af35273 on the Dell, 2026-11-29: apps/coderight-web, 75 minutes in). Those roots are
+        // proved against the store here, with no install (the same `pnpm fetch --offline` proof a content check runs), before anything is installed or compiled.
+        const unscopedRoots = npmRoots.filter((r) => !installRoots.includes(r));
+        if (unscopedRoots.length) for (const r of sc.verifySnapshotStore({ checkout, snapshot: snapshotA, ...ct, roots: unscopedRoots, tmpRoot: gateTmpRoot({ env: o.env, platform: o.platform, exists: o.exists }), env: o.env, spawn: o.spawn })) o.out(`${tag} ${sc.describeStoreCheck(r)}`);
         const installed = sc.installSnapshotDependencies({ checkout, snapshot: snapshotA, ...ct, roots: installRoots, ...(closure ? { packageDirs: npm.filter((u) => closure.npm.has(u.name)).map((u) => u.dir) } : {}), env: o.env, spawn: o.spawn });
         for (const r of installed) o.out(`${tag} ${sc.describeInstall(r)}`);
       } catch (error) { o.err(`${tag} ${error.code === "RK_CHECK_ERROR" ? "RK_CHECK_ERROR" : "BLOCKED"}: ${error.message}`); return error.code === "RK_CHECK_ERROR" ? 2 : 1; }
@@ -5811,7 +5817,7 @@ export async function main(argv, io = {}) {
       // GC-A27 NN09 (Adrian, 2026-11-25: "I'm not relaxing NN09"): every carried command is handed to the broker as soon as it is ready. The broker holds one job of a
       // repository at a time (its `exclusive:workspace:<repo>` blocker, seen on every receipt of the 0.6.64 run), so commands of one workspace never run side by
       // side. 0.6.66 held them back on a misreading: the "two Cargo processes" seen then were one clippy job's own tree (cargo clippy, cargo-clippy, cargo check).
-      classBPipeline: Number.POSITIVE_INFINITY, ...(brokerHost ? { brokerHost: true } : {}), ...(brokerLive ? { brokerLive } : {}), signal: ac.signal, ...(cache ? { cache } : {}),
+      classBPipeline: Number.POSITIVE_INFINITY, classBWindow: BROKER_CLASS_B_WINDOW, ...(brokerHost ? { brokerHost: true } : {}), ...(brokerLive ? { brokerLive } : {}), signal: ac.signal, ...(cache ? { cache } : {}),
       // NN41: the installed broker runtime's identity keys every cached compile failure; null (a direct host, an unreadable manifest) means no failure is cached.
       ...(brokerHost && cache ? (() => { const identity = brokerRuntimeIdentityText({ clients: [brokerClient, executor?.client, cargoCommand[0]], env: { ...o.env, ...(executor.env ?? {}) }, platform: o.platform }); return identity ? { failureIdentity: identity } : {}; })() : {}),
       // The declared Linux broker route: the scans are planned with the logical `rustright`, which this spawn (and scanSpawn's pass-through below) starts as the

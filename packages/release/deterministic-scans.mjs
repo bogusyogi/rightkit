@@ -2827,6 +2827,14 @@ export function isBrokerCarriedScan(scan, { brokerHost = false, seam = false } =
 
 /** Class B processes the broker never sees (npm or node test suites run on this host) are bounded here, one slot per suite; the broker bounds everything it carries (rightkit#1367 step 2). */
 export const LOCAL_CLASS_B_JOBS = 3;
+/**
+ * How many broker-carried class B requests the gate keeps at the broker at once (rightkit-gate 0.6.94). The broker runs one build of a repository at a time and ends a
+ * request that is still QUEUED after `limits.queueDeadlineMs` (two hours by default): with every row filed at once, a cold run whose rows take longer than that in total
+ * lost every row still waiting (CodeRight 44af35273 on the Dell, 2026-11-29: 61 of 87 rows, then 29, "reason queue-deadline"). With a window the next row is filed when one
+ * ends, so a row waits at the broker for at most the rows filed before it in the window, and the broker always holds a queued row to start next. The broker's status
+ * answer reports no concurrency, so this is a constant and no caller sets it.
+ */
+export const BROKER_CLASS_B_WINDOW = 4;
 
 /**
  * Whether a class B scan is the BROKER's to queue for scheduling: a cargo or rustright scan and a carried Swift build (isBrokerCarriedScan). An npm or node suite that merely makes broker
@@ -2855,10 +2863,12 @@ export function classBChainKey(scan, carried) {
 
 /**
  * Class B on a broker host (rightkit#1367 step 2): one chain per component, its scans in plan order (compile, doc, tests: they share the component's output directory),
- * every chain started at once. A broker-carried scan starts without a count; the broker queues and orders it. A scan the broker never sees (an npm or node suite) holds one
- * of `localJobs` local slots while it runs. `run(index)` runs one scan and never rejects.
+ * every chain started at once. A broker-carried scan is filed in plan order while fewer than `window` carried requests are in flight (no bound when `window` is not
+ * given), and the broker queues and orders what it holds; a row that joins an invocation already filed (`joins(index)`: a later member of a batch) is no new request
+ * and takes no place in the window. A scan the broker never sees (an npm or node suite) holds one of `localJobs` local slots while it runs. `run(index)` runs one scan
+ * and never rejects.
  */
-export async function scheduleBrokerHostClassB({ scans, lanes, carried, localJobs, run, pipeline = 1 }) {
+export async function scheduleBrokerHostClassB({ scans, lanes, carried, localJobs, run, pipeline = 1, window = Number.POSITIVE_INFINITY, joins = () => false }) {
   const chains = new Map();
   for (const lane of ["compile", "doc", "tests"]) {
     for (const i of lanes[lane] ?? []) { const key = classBChainKey(scans[i], carried(scans[i])); if (!chains.has(key)) chains.set(key, []); chains.get(key).push(i); }
@@ -2867,6 +2877,18 @@ export async function scheduleBrokerHostClassB({ scans, lanes, carried, localJob
   let held = 0; const waiters = [];
   const take = async () => { while (held >= limit) await new Promise((resolve) => waiters.push(resolve)); held += 1; };
   const free = () => { held -= 1; waiters.shift()?.(); };
+  // The carried window: a place is handed straight to the row that has waited longest, so rows are filed in the order they asked.
+  const width = Number.isFinite(Number(window)) ? Math.max(1, Math.trunc(Number(window)) || 1) : Number.POSITIVE_INFINITY;
+  let filed = 0; const queued = [];
+  const enter = () => { if (filed < width) { filed += 1; return Promise.resolve(); } return new Promise((resolve) => queued.push(resolve)); };
+  const leave = () => { const next = queued.shift(); if (next) next(); else filed -= 1; };
+  const carry = async (i) => {
+    if (joins(i)) return run(i);
+    await enter();
+    // Its invocation was filed while it waited (the first member of its batch got a place): it gives its place back and reads that invocation's row.
+    if (joins(i)) { leave(); return run(i); }
+    try { return await run(i); } finally { leave(); }
+  };
   // B4 (rightkit#1458 audit): with `pipeline` 1 a chain runs one scan at a time, so the gate's work after one job (receipt read, signed-evidence
   // verification, ledger check) and before the next (cache key, request file) was dead time at the broker (about 10.6 s a job on the Dell). With
   // `pipeline` n, up to n carried scans of one chain are in flight: the next is submitted while the previous is still running or being verified, and the
@@ -2885,7 +2907,7 @@ export async function scheduleBrokerHostClassB({ scans, lanes, carried, localJob
       }
       const scanDepth = scans[i].executionWorkspace ? 1 : depth;
       while (flight.size >= scanDepth) await Promise.race(flight);
-      const job = run(i).finally(() => flight.delete(job));
+      const job = carry(i).finally(() => flight.delete(job));
       flight.add(job);
     }
     await Promise.all(flight);
@@ -4116,6 +4138,7 @@ export async function runScans(plan, options = {}) {
     } else if (brokerHost) {
       await scheduleBrokerHostClassB({
         scans: bScans, lanes, localJobs: bJobs, carried: (scan) => isBrokerScheduledScan(scan, carriedCtx), pipeline: options.classBPipeline ?? 1,
+        window: options.classBWindow ?? Number.POSITIVE_INFINITY, joins: (i) => Boolean(groupOf.get(i)?.promise),
         run: async (i) => { try { slots[i] = await runB(i); } catch (error) { slots[i] = failedRow(i, error); } },
       });
     } else {

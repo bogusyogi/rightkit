@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.6.94
+
+- On a broker host the gate now keeps at most four class B requests at the broker at once and files the next one when one ends. Before, it filed every row at the start. The broker runs one build of a repository at a time and ends a request that is still queued after two hours (`limits.queueDeadlineMs`), so a cold run whose rows took longer than two hours in total lost every row still waiting: CodeRight 44af35273 on the Dell, 29 Nov, lost 61 of 87 rows and then 29 with "reason queue-deadline". Rows are filed in the same order with the same commands and the same cache keys; a later member of a batch joins its batch's request and takes no place. No caller sets the number.
+
+- A scoped check now proves every other pnpm root of the commit against the offline store before it installs or compiles anything, with the proof a content check already runs (`pnpm fetch --offline`, nothing installed). The compile stage installs every root, so a root outside the check's scope that the store could not serve was refused only there: CodeRight 44af35273 on the Dell, 29 Nov, `apps/coderight-web`, 79 minutes into the run.
+
+- A snapshot whose installed dependency directory holds a link that resolves nowhere is repaired by the sync instead of refused. An install of an earlier commit can leave such a link when the newer commit drops a workspace package (the Mac, 29 Nov: `node_modules/.pnpm/node_modules/@rightkit/lint`), and every later run stopped at "is a link that does not resolve". The sync removes that dependency directory without following links, names it on its sync line, proves the snapshot again, and the install that follows writes it afresh. A link that lands in the checkout or outside the snapshot is refused as before, and so is every unresolved link outside the sync.
+
+- `right-release build --registry-admission-out`, the step a door run takes before any compile, also judges the `host-secret-env` row. A shell that exported the Apple notarization variables was refused only at the package stage, after the compile (Pulse 48127453 on the Mac, 29 Nov). The row and its words are unchanged and the package stage judges it again.
 
 - New `smoke-run.mjs`: the host smoke a peer promote needs (rustright-install `trusted-gate promote --peer-result --smoke`, rightkit#1848). On a host that cannot run the acceptance (the Mac), it shows the candidate gate prints its archive version, reads the broker digest through the agent shim the way the gate does, and runs one compile through this host's broker with every job tagged by the contract-run nonce (`RK_GATE_CONTRACT_*`, step `smoke`), so the installer can bind each signed claim to that candidate. It writes `rightkit.host-smoke/1` and `job-claims/` beside it.
 

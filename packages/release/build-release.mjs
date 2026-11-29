@@ -23,7 +23,7 @@ import { preflightOwnershipScope } from "./ownership-scope.mjs";
 import { spawn, spawnSync } from "./background-process.mjs";
 import { RightKitRegistryError, SNAPSHOT_ENV, SNAPSHOT_FILE, assertManifestRegistryEvidence, loadAdmittedSnapshot, prepareRightKitResolution, registryManifestFields, rightKitLockInventory, writeAdmissionRecord, writeSnapshot } from "./rightkit-registry-resolver.mjs";
 import { formatAdmission, formatNotRun, runAdmission } from "./admission.mjs";
-import { sccacheRefusal } from "./admission-host.mjs";
+import { HOST_ROWS, sccacheRefusal } from "./admission-host.mjs";
 import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
 import { fileURLToPath } from "node:url";
 import { dirtyBuildInputs, resolveReleaseBuildInputs } from "./release-invocation.mjs";
@@ -641,6 +641,19 @@ async function registryAdmissionOnly() {
   let config;
   try { config = await importReleaseConfig(configPath, { query: `commit=${commit}` }); }
   catch (error) { console.error(`right-release build: release config could not be loaded (${configPath}): ${error instanceof Error ? error.message : String(error)}`); process.exit(1); }
+  // 0.6.94: the host-secret-env row reads the environment and the declared target only, so it is judged here too, before any compile of the door run (Pulse 48127453
+  // on the Mac, 2026-11-29: a shell that exported APPLE_API_* was refused at the package stage, after the compile). The same row, the same words; the package stage
+  // judges it again. Where the target cannot be expanded yet the row is not judged here, and the package stage's admission is the one that refuses.
+  let secretEnv = [];
+  try {
+    const early = await runAdmission({ root: appRoot, repoRoot: sourceRoot, releaseSource, configPath, config: config ?? {}, platform, commit, tiers: ["host"], rows: HOST_ROWS.filter((row) => row.id === "host-secret-env") });
+    secretEnv = early.findings.filter((finding) => finding.row === "host-secret-env");
+  } catch { secretEnv = []; }
+  if (secretEnv.length) {
+    for (const finding of secretEnv) console.error(`right-release build: host-secret-env: ${finding.detail}`);
+    console.error(`right-release build: admission found ${secretEnv.length} blocking problem(s); nothing was started`);
+    process.exit(1);
+  }
   let extraLocks;
   try {
     const inputs = resolveReleaseBuildInputs({ repoRoot: sourceRoot, appRoot, configPath, config, target: config.targets?.[platform] });
