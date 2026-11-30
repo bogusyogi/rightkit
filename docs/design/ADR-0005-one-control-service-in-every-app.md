@@ -1,12 +1,35 @@
 # ADR-0005: One build; QA drives the shipped app on real data, unlocked by an owner pass
 
-- **Status:** proposed, revision 5, 2026-11-30. Revision 4 was reviewed adversarially by the RR chat over 31 messages
+- **Status:** proposed, revision 6, 2026-11-30 (the phone is out of the door; see "Revision 6"). Was: revision 5, 2026-11-30. Revision 4 was reviewed adversarially by the RR chat over 31 messages
   (`D:\scratchr-debate-2026-11-30\`); revision 5 records what that review changed. Awaiting Adrian's go on the plan.
 - **Decision authority:** Adrian.
 - **Tracks:** fix-list items 8, 12 and O1; bogusyogi/rightkit#1514; bogusyogi/pulse#645.
 - **Earlier revisions:** 1 and 2 (a QA library loaded by a hook) and 3 (three grant levels with an in-app prompt) are
   withdrawn. The revision 3 review is `docs/design/ADR-0005-review-rev3.md` (copied from scratch in this commit). Its
   findings C1 to C5 and H1 to H8 are answered in "Review findings answered" below.
+
+## Revision 6: the phone and Pulse are out of the door
+
+Adrian, 2026-11-30, on being told the pass is signed by his phone through Pulse: "what? so the tool is linked to pulse
+and that needs my pone? what the fuck kinda stupid process is this?" Where revision 5 below disagrees with this list,
+this list is the decision.
+
+- **The owner pass is a file for one machine and one OS account, signed by a vendor key held on the owner's computer**
+  (Ed25519, the `rightkit-license` shape revision 4 had). The public key is compiled into the two door files.
+  `rightkit-qa` mints it. No phone, no Pulse, no elevated service, no enrolment.
+- **Anything running as the owner on his computers can mint a pass, and that is accepted.** His agents run QA there
+  already. The pass has one job: a customer's copy of the app cannot be driven, because no pass for that machine exists
+  and the customer cannot sign one.
+- **QA of HeardRight and CodeRight no longer depends on Pulse.** Revision 5 made all three apps wait on Pulse's phone
+  link, which has no journey, and on a new Pulse build no journey had checked.
+- **Two crates change, not four:** `rightkit-control` and `rightkit-qa`. `rightkit-owner-approvals` and
+  `rightkit-device-link-core` are untouched.
+- **Unchanged from revision 5:** one build; two endpoints; eyes and hands only; the owner endpoint bound only in a
+  session the QA runner launched, after the pass verifies; the pass check is two files that depend on no RightKit
+  crate and are judge files; compiled out on the Mac until the Mac's stage; enforcement rules E1 to E7.
+- **What is lost, said plainly:** nothing only the owner holds signs the rules. A change to a rule, to the list of
+  approved tests or to the journey list takes his typed words in a chat, quoted with the message id, and is read by a
+  chat that did not write it; the files' hash is printed in every verdict. That catches a change. It does not block one.
 
 ## Revision 5: what the review changed
 
