@@ -1135,8 +1135,8 @@ export function syncSnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), ma
     assertLockHeld();
     let residentGeneration = resident ? beginResidentProof(dir, { ask: resident }) : null;
     const staleDeps = [];
+    const preservedDirs = [];
     const inspectAfterSync = (staleList = staleDeps) => {
-      if (preservedDirs.length) return snapshotProblem({ dir, entries, checkout: repo.checkout, commit, staleDeps: staleList, ledger: [], admitNew: true });
       const problem = snapshotProblem({ dir, entries, checkout: repo.checkout, commit, staleDeps: staleList });
       return { problem, admitted: [] };
     };
