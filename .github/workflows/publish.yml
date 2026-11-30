@@ -131,14 +131,18 @@ jobs:
         with:
           node-version: "26.8.1"
           package-manager-cache: false
-      # Step 1 of docs/PIPELINE-ARCHITECTURE.md (P1): seconds, committed files only, before any tool install or scan; every
-      # other job needs scans, so a red check starts no build lane.
-      - name: Preflight (committed files only)
-        run: node live/scripts/preflight.mjs
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
           version: 12.16.1
           run_install: false
+      # The release closure only: preflight's early checks parse TOML through @rightkit/release's smol-toml dependency.
+      - name: Install the RightKit release closure without lifecycle scripts
+        working-directory: live
+        run: pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts
+      # Step 1 of docs/PIPELINE-ARCHITECTURE.md (P1): seconds, committed files only, before any scan; every
+      # other job needs scans, so a red check starts no build lane.
+      - name: Preflight (committed files only)
+        run: node live/scripts/preflight.mjs
       - uses: dtolnay/rust-toolchain@f8be11a05b1d4f3fcebe6410cc16743212b999b0
         with:
           components: clippy, rustfmt
