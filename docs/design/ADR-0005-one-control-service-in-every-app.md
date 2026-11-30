@@ -1,11 +1,42 @@
 # ADR-0005: One build; QA drives the shipped app on real data, unlocked by an owner pass
 
-- **Status:** proposed, revision 4, 2026-11-30. Not reviewed in this revision.
+- **Status:** proposed, revision 5, 2026-11-30. Revision 4 was reviewed adversarially by the RR chat over 31 messages
+  (`D:\scratchr-debate-2026-11-30\`); revision 5 records what that review changed. Awaiting Adrian's go on the plan.
 - **Decision authority:** Adrian.
 - **Tracks:** fix-list items 8, 12 and O1; bogusyogi/rightkit#1514; bogusyogi/pulse#645.
 - **Earlier revisions:** 1 and 2 (a QA library loaded by a hook) and 3 (three grant levels with an in-app prompt) are
   withdrawn. The revision 3 review is `docs/design/ADR-0005-review-rev3.md` (copied from scratch in this commit). Its
   findings C1 to C5 and H1 to H8 are answered in "Review findings answered" below.
+
+## Revision 5: what the review changed
+
+The plan that carries this decision is `D:\scratch\gate-broker-ssot\plans6-11-30-loop-exit-plan.md` (draft 5,
+stage 1 and stage J). Where a section below disagrees with this list, this list is the decision.
+
+- **No stopgap and no interim build.** Adrian, 2026-11-30: "neither, i want it gone completely. temp solution leads to
+  temporary garbage in the codebase". Every line below that keeps `qa-native` until journeys pass is withdrawn.
+- **The owner pass is signed by Adrian's phone**, not by a licence key. It is the whole record of one phone approval
+  (the fields the phone hashed and its P-256 signature), verified offline against a compiled key list. A key file on
+  disk is one an agent running as him can use; the phone's key is not, and the phone hashes what it shows. The
+  `rightkit-license` and Ed25519 wording below is withdrawn.
+- **The pass check is two files** in `rightkit-control`: the key list, the framing and hashes, the signature check
+  (calling `ring` directly), the bind of the owner endpoint, and the reads of machine, account and time. They depend
+  on no RightKit crate and are judge files, compared byte for byte by Class A. So no crate an agent can publish opens
+  the door.
+- **Two endpoints.** Public `control-<app>`: the app's declared product commands and a busy flag. Owner
+  `control-<app>-owner`: eyes (`dom`, `ax`, `screenshot`) and hands (pointer, key, type, wait, viewport, lease). No
+  script, no command order, no invoke, no private command. Bound only in a session the QA runner launched, after the
+  pass verifies. Compiled out on the Mac until the Mac's stage.
+- **The pass is bound to a machine and an OS account, not to a build, for 180 days.** No revocation in shipped apps.
+- **Minting needs a Pulse that keeps the signed record.** The installed Pulse drops the signature after checking it
+  (`rightkit-device-link-core` `chat_confirm.rs` `status_for`). Four crates change: `rightkit-owner-approvals`,
+  `rightkit-device-link-core`, `rightkit-control`, `rightkit-qa`.
+- **Found by the review, not known at revision 4:** the phone's approval key is enrolled on neither of Adrian's
+  computers and the Dell has no Pulse admin service (read 2026-11-30). Enrolment is the first act of the exit.
+- **The spike is withdrawn.** Nothing is built to find out. The evidence sheet is written before the first run.
+- **Enforcement** (rules E1 to E7, each with a planted case) and the journey list he signs are in the plan, stage 1.6.
+- **What customers are told:** one paragraph in each app's product documentation: the app can be driven by the
+  vendor's test tool only on a machine holding a vendor-signed pass for that machine, and nothing listens without it.
 
 ## Request
 
