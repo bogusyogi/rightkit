@@ -889,7 +889,7 @@ test("a remembered call is filed under the broker's exact build, only when the j
     // The identity: the digest of the runtime manifest beside the client; a version label, a missing or unreadable manifest, or no client is "not known".
     const client = path.join(dir, "rt", "rustright"); fs.mkdirSync(path.dirname(client), { recursive: true });
     const manifest = (m) => fs.writeFileSync(path.join(dir, "rt", "runtime-manifest.json"), JSON.stringify(m));
-    const id = (c = client) => gateIdentity({ commit: "c".repeat(40), snapshot: dir, platform: "win32", client: c });
+    const id = (c = client) => gateIdentity({ commit: "c".repeat(40), snapshot: dir, platform: process.platform, client: c });
     const d1 = "1".repeat(64);
     manifest({ version: "rustright-18c1f534", brokerDigest: d1 }); assert.equal(id().broker, d1); assert.equal(id().brokerKnown, true);
     manifest({ version: "rustright-18c1f534" }); assert.equal(id().broker, "unknown"); assert.equal(id().brokerKnown, false);
