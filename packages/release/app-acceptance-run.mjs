@@ -20,6 +20,8 @@ import { launch } from "./acceptance-launch.mjs";
 import { factsOfRun, groupOf } from "./acceptance-cases.mjs";
 import { verifierArgv } from "./acceptance-lines.mjs";
 import { judge, LINES } from "./app-acceptance-lines.mjs";
+import { claimOf, sealedOfGatePath } from "./acceptance-result.mjs";
+import { APP_ACCEPTANCE_VERDICT_SCHEMA, appJudgeFileHashes } from "./acceptance-admission.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const plain = (p) => String(p ?? "").replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
@@ -217,8 +219,16 @@ async function main() {
   const receiptsDir = path.join(managed, "rightkit-build-control", "receipts"); const snapshotsRoot = path.join(managed, "snapshots"); const recordsDir = path.join(managed, "runs", "records");
   const apps = cfg.apps.filter((a) => !wantApps || wantApps.includes(a.name)).map((a) => {
     const repo = a.repo[process.platform]; if (!repo) throw new Error(`${a.name} has no checkout for ${process.platform}`);
-    return { name: a.name, repo, base: git(repo, ["rev-parse", `${a.base}^{commit}`]), next: git(repo, ["rev-parse", `${a.next}^{commit}`]) };
+    const base = git(repo, ["rev-parse", `${a.base}^{commit}`]);
+    const next = git(repo, ["rev-parse", `${a.next}^{commit}`]);
+    return { name: a.name, repo, base, baseTree: git(repo, ["rev-parse", `${base}^{tree}`]), next, nextTree: git(repo, ["rev-parse", `${next}^{tree}`]) };
   });
+  const repoRoot = path.resolve(here, "../..");
+  let commit = opt("--commit"); let tree = opt("--tree");
+  if (!commit) { try { commit = git(repoRoot, ["rev-parse", "HEAD^{commit}"]); } catch { commit = null; } }
+  if (commit && !tree) { try { tree = git(repoRoot, ["rev-parse", `${commit}^{tree}`]); } catch { tree = null; } }
+  const runId = crypto.randomBytes(32).toString("hex");
+  const host = process.platform === "win32" ? "dell" : process.platform === "darwin" ? "mac" : "linux";
   const hostTarget = process.platform === "win32" ? "x86_64-pc-windows-msvc" : process.platform === "darwin" ? (process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin") : "x86_64-unknown-linux-gnu";
   console.log(`app acceptance: gate ${gate}\n  managed ${managed}\n  stage ${cfg.stage}; phases ${phasesWanted.join(", ")}${twiceWanted ? `; ${cfg.twiceApp} launched twice in the first phase` : ""}`);
   for (const a of apps) console.log(`  ${a.name}: ${a.repo} base ${a.base.slice(0, 12)} next ${a.next.slice(0, 12)}`);
@@ -277,12 +287,40 @@ async function main() {
   const touchedOf = (run) => { if (!touchedMemo.has(run.app)) { try { touchedMemo.set(run.app, touchedWorkspaces(run.repo, appOf(run).base, appOf(run).next)); } catch { touchedMemo.set(run.app, null); } } return touchedMemo.get(run.app); };
   const workspaceOf = () => (job) => { const w = groupOf(job, hostTarget).workspace; return typeof w === "string" && !/^[a-z]:\//i.test(plain(w)) && !w.startsWith("/") ? w : null; };
   const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, cpu: cpuRecord, ours, touchedOf, workspaceOf } });
+  const allRuns = [...phases.first, ...phases.repeat, ...phases.next, ...(phases.twice ? [phases.twice.second] : [])];
+  const claimsById = new Map();
+  for (const r of allRuns) for (const j of r.jobs ?? []) {
+    const doc = json(j.file); const c = doc ? claimOf(doc) : null;
+    if (c && !claimsById.has(c.id)) claimsById.set(c.id, c);
+  }
+  const claims = [...claimsById.values()];
+  fs.mkdirSync(path.join(out, "job-claims"), { recursive: true });
+  for (const c of claims) fs.writeFileSync(path.join(out, "job-claims", `${c.id}.json`), c.bytes);
+  const resolvedGate = path.resolve(gate);
+  const sealedSha256 = sealedOfGatePath(resolvedGate);
+  if (sealedSha256) {
+    const m = /[\\/]trusted-gates[\\/](?:candidates[\\/])?([0-9a-f]{64})[\\/]/i.exec(resolvedGate);
+    if (m) {
+      const folder = resolvedGate.slice(0, m.index + m[0].length - 1);
+      fs.mkdirSync(path.join(out, "gate-seal"), { recursive: true });
+      for (const [from, to] of [[`${folder}.manifest.txt`, "manifest.txt"], [path.join(folder, "trusted-gate-source.json"), "trusted-gate-source.json"]]) {
+        try { fs.copyFileSync(from, path.join(out, "gate-seal", to)); } catch { /* admission names anything missing */ }
+      }
+    }
+  }
+  const hasNullLimit = Object.values(cfg.limitsMs ?? {}).some((m) => Object.values(m ?? {}).some((v) => v === null));
+  const baselineUnmeasured = hasNullLimit && verdict.lines.AA14?.status === "not measured";
+  const pass = LINES.every((l) => (l.id === "AA14" ? (verdict.lines[l.id]?.status === "pass" || baselineUnmeasured) : verdict.lines[l.id]?.status === "pass"));
   const lite = (r) => r && ({ app: r.app, phase: r.phase, dir: r.dir, commit: r.commit, exit: r.exit, durationMs: r.durationMs, jobs: r.jobs.length, queuedMsMax: Math.max(0, ...r.jobs.map((j) => j.queueMs ?? 0)), rebuiltUnits: r.jobs.reduce((n, j) => n + (j.rebuilt ?? 0), 0), record: r.record?.status ?? null });
   const record = {
-    schema: "rightkit.app-acceptance-verdict/1", at: new Date().toISOString(), host: os.hostname(), platform: process.platform, accepted: verdict.accepted,
-    gate: path.resolve(gate), managed: path.resolve(managed), client, env: envSet, pathFirst: pathFirst ?? null, config: path.resolve(cfgFile), stage: cfg.stage,
+    schema: APP_ACCEPTANCE_VERDICT_SCHEMA, runId, at: new Date().toISOString(), host, hostname: os.hostname(), platform: process.platform,
+    commit, tree, pass, baselineUnmeasured, accepted: verdict.accepted,
+    gate: { path: resolvedGate, sealedSha256 }, judgeFiles: appJudgeFileHashes(here),
+    jobClaims: "job-claims", gateSeal: "gate-seal",
+    jobs: claims.map((c) => ({ requestId: c.id, claimSha256: c.sha256 })),
+    managed: path.resolve(managed), client, env: envSet, pathFirst: pathFirst ?? null, config: path.resolve(cfgFile), stage: cfg.stage,
     apps: apps.map((a) => ({ ...a })), lines: Object.fromEntries(LINES.map((l) => [l.id, { line: l.line, words: l.words, ...verdict.lines[l.id] }])),
-    runs: [...phases.first, ...phases.repeat, ...phases.next, ...(phases.twice ? [phases.twice.second] : [])].map(lite),
+    runs: allRuns.map(lite),
     windows: { ok: windowRecord?.ok === true, samples: windowRecord?.samples ?? 0, seen: (windowRecord?.seen ?? []).length }, cpuSamples: cpuRecord.samples.length,
   };
   const verdictFile = path.join(out, judgeOnly ? "app-verdict.rejudged.json" : "app-verdict.json");
@@ -290,8 +328,8 @@ async function main() {
   console.log("");
   for (const l of LINES) { const v = verdict.lines[l.id]; console.log(`${l.id} ${v.status.toUpperCase().padEnd(12)} ${l.line}${v.detail ? `\n     ${v.detail}` : ""}`); }
   const counts = Object.values(verdict.lines).reduce((c, v) => ({ ...c, [v.status]: (c[v.status] ?? 0) + 1 }), {});
-  console.log(`\n${verdict.accepted ? "ACCEPTED" : "NOT ACCEPTED"}: ${counts.pass ?? 0} of ${LINES.length} pass, ${counts.fail ?? 0} fail, ${counts["not measured"] ?? 0} not measured (${verdictFile})`);
-  process.exit(verdict.accepted ? 0 : 1);
+  console.log(`\n${record.pass ? "ACCEPTED" : "NOT ACCEPTED"}: ${counts.pass ?? 0} of ${LINES.length} pass, ${counts.fail ?? 0} fail, ${counts["not measured"] ?? 0} not measured (${verdictFile})`);
+  process.exit(record.pass ? 0 : 1);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main().catch((e) => { console.error(`app-acceptance-run: ${e?.stack ?? e}`); process.exit(2); });

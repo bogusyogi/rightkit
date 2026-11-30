@@ -31,7 +31,7 @@ import { createHash } from "node:crypto";
 import { CONTRACT_FILE, archiveIdentity, archiveOfSeal, verifyReleaseReceipts } from "./legacy-contract-receipt.mjs";
 import { contractJobNonce } from "./gate-seam.mjs";
 import { verifyPublicationClaim } from "./receipt-signature.mjs";
-import { ACCEPTANCE_RESULT_SCHEMA, admitAcceptanceResult, judgeFileHashes } from "./acceptance-admission.mjs";
+import { ACCEPTANCE_RESULT_SCHEMA, APP_ACCEPTANCE_VERDICT_SCHEMA, admitAcceptanceResult, admitAppAcceptanceResult, appJudgeFileHashes, judgeFileHashes } from "./acceptance-admission.mjs";
 import { execFileSync } from "node:child_process";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -134,7 +134,17 @@ export function admitFromFiles({ receiptFile, archiveFile, commit, pipelineFile 
   const pipeline = read("the pipeline file", pipelineFile ?? path.resolve(here, "..", "..", "ci", "rk-pipeline.json"), true);
   const sealed = read("contract-nn.json", path.join(here, "contract-nn.json"), true);
   if (problems.length) return { ok: false, problems, facts: null };
-  // A twelve-line result (GC-A27) is admitted by its own rules; any other record is the old contract-test receipt, read as before so results sealed earlier stay readable.
+  // A real-app verdict (rightkit.app-acceptance-verdict/1) or twelve-line result (GC-A27) is admitted by its own rules; any other record is the old contract-test receipt.
+  if (receipt.schema === APP_ACCEPTANCE_VERDICT_SCHEMA) {
+    if (receipt.jobClaims !== "job-claims") return { ok: false, problems: [`the result names its job claims folder as ${JSON.stringify(receipt.jobClaims)}, expected "job-claims"`], facts: null };
+    const dir = path.dirname(path.resolve(receiptFile));
+    const orNull = (f) => { try { return fs.readFileSync(f); } catch { return null; } };
+    const seal = receipt.gateSeal === "gate-seal" ? path.join(dir, "gate-seal") : null;
+    let tree = null; try { tree = treeOf(commit); } catch (e) { problems.push(`the tree of ${commit} cannot be read (${e.message})`); }
+    const admitted = admitAppAcceptanceResult({ result: receipt, readJob: (id) => fs.readFileSync(path.join(dir, "job-claims", `${id}.json`)), archiveBytes, commit, tree, pipeline, appJudgeFiles: appJudgeFileHashes(),
+      manifestBytes: seal ? orNull(path.join(seal, "manifest.txt")) : null, sourceBytes: seal ? orNull(path.join(seal, "trusted-gate-source.json")) : null });
+    return { ...admitted, ok: admitted.ok && problems.length === 0, problems: [...problems, ...admitted.problems] };
+  }
   if (receipt.schema === ACCEPTANCE_RESULT_SCHEMA) {
     if (receipt.jobClaims !== "job-claims") return { ok: false, problems: [`the result names its job claims folder as ${JSON.stringify(receipt.jobClaims)}, expected "job-claims"`], facts: null };
     const dir = path.dirname(path.resolve(receiptFile));

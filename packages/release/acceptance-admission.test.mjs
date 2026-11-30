@@ -7,7 +7,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { admitAcceptanceResult, ACCEPTANCE_RESULT_SCHEMA, JUDGE_FILES, judgeFileHashes } from "./acceptance-admission.mjs";
+import { admitAcceptanceResult, admitAppAcceptanceResult, ACCEPTANCE_RESULT_SCHEMA, APP_ACCEPTANCE_VERDICT_SCHEMA, APP_JUDGE_FILES, appJudgeFileHashes, JUDGE_FILES, judgeFileHashes } from "./acceptance-admission.mjs";
+import { LINES as APP_LINES } from "./app-acceptance-lines.mjs";
 import { admitFromFiles, gateReleaseGuard, GATE_PACKAGE } from "./gate-release-admission.mjs";
 import { readAcceptanceLines, CONTRACT_FILE } from "./acceptance-lines.mjs";
 import { archiveIdentity } from "./legacy-contract-receipt.mjs";
@@ -189,4 +190,53 @@ test("the lock covers the judge: every file acceptance-run.mjs reaches inside th
   }
   for (const f of seen) assert.ok(JUDGE_FILES.includes(f), `${f} is imported by the judge and is not locked (JUDGE_FILES)`);
   assert.ok(JUDGE_FILES.includes("acceptance-cases.json"));
+});
+
+test("real-app acceptance verdict admission accepts valid full and baseline runs and refuses violations", () => {
+  const appJudgeFiles = appJudgeFileHashes();
+  for (const f of APP_JUDGE_FILES) assert.match(String(appJudgeFiles[f]), /^[0-9a-f]{64}$/, f);
+  const APP_BASE = "1".repeat(40); const APP_BASE_TREE = "2".repeat(40);
+  const APP_NEXT = "3".repeat(40); const APP_NEXT_TREE = "4".repeat(40);
+  const cBase = claim(10, { commit: APP_BASE, tree: APP_BASE_TREE });
+  const cNext = claim(11, { commit: APP_NEXT, tree: APP_NEXT_TREE });
+  const makeLines = (over = {}) => Object.fromEntries(APP_LINES.map((l) => [l.id, { line: l.line, words: l.words, status: over[l.id] ?? "pass", detail: "ok" }]));
+  const appFixture = (over = {}, claims = [cBase, cNext]) => {
+    const bundle = new Map(claims.map((c) => [c.jobId, c.bytes]));
+    const result = {
+      schema: APP_ACCEPTANCE_VERDICT_SCHEMA, runId: RUN, host: "dell", commit: COMMIT, tree: TREE,
+      gate: { path: `D:\\gates\\trusted-gates\\candidates\\${SEALED}\\node_modules\\@rightkit\\release\\bin\\rightkit-gate.mjs`, sealedSha256: SEALED },
+      judgeFiles: { ...appJudgeFiles }, baselineUnmeasured: false, pass: true,
+      jobClaims: "job-claims", gateSeal: "gate-seal",
+      apps: [{ name: "heardright", base: APP_BASE, baseTree: APP_BASE_TREE, next: APP_NEXT, nextTree: APP_NEXT_TREE }],
+      lines: makeLines(), jobs: claims.map((c) => c.entry), ...over,
+    };
+    const readJob = (id) => { if (!bundle.has(id)) throw Object.assign(new Error("absent"), { code: "ENOENT" }); return bundle.get(id); };
+    return { result, readJob, bundle };
+  };
+  const admitApp = (f, over = {}) => admitAppAcceptanceResult({ result: f.result, readJob: f.readJob, archiveBytes, commit: COMMIT, tree: TREE, pipeline, appJudgeFiles, manifestBytes, sourceBytes, ...over });
+  assert.equal(admitApp(appFixture()).ok, true);
+  assert.equal(admitApp(appFixture({ lines: makeLines({ AA14: "not measured" }), baselineUnmeasured: true })).ok, true);
+  refused(admitApp(appFixture({ lines: makeLines({ AA14: "not measured" }), baselineUnmeasured: false })), /AA14/);
+  refused(admitApp(appFixture({ lines: makeLines({ AA11: "not measured" }), baselineUnmeasured: true })), /AA11/);
+  refused(admitApp(appFixture({ lines: makeLines({ AA03: "fail" }) })), /AA03/);
+  refused(admitApp(appFixture({ judgeFiles: { ...appJudgeFiles, "app-acceptance-run.mjs": "0".repeat(64) } })), /judge file app-acceptance-run\.mjs/);
+  refused(admitApp(appFixture({ gate: { path: "x", sealedSha256: "0".repeat(64) } })), /seal to archive/);
+  refused(admitApp(appFixture({ host: "other" })), /not a host/);
+  { const f = appFixture(); f.bundle.delete("job-10"); refused(admitApp(f), /job-10.*not in the bundle/); }
+  refused(admitApp(appFixture({}, [cBase, claim(12, { commit: "f".repeat(40), tree: APP_NEXT_TREE })])), /job-12.*app commits/);
+  // Also exercise admitFromFiles round-trip with APP_ACCEPTANCE_VERDICT_SCHEMA
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-app-adm-"));
+  try {
+    const f = appFixture();
+    fs.writeFileSync(path.join(dir, "app-verdict.json"), JSON.stringify(f.result));
+    fs.mkdirSync(path.join(dir, "job-claims"), { recursive: true });
+    for (const [id, bytes] of f.bundle) fs.writeFileSync(path.join(dir, "job-claims", `${id}.json`), bytes);
+    fs.mkdirSync(path.join(dir, "gate-seal"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "gate-seal", "manifest.txt"), manifestBytes);
+    fs.writeFileSync(path.join(dir, "gate-seal", "trusted-gate-source.json"), sourceBytes);
+    const archiveFile = path.join(dir, "pkg.tgz"); fs.writeFileSync(archiveFile, archiveBytes);
+    const pipelineFile = path.join(dir, "pipeline.json"); fs.writeFileSync(pipelineFile, JSON.stringify(pipeline));
+    const ok = admitFromFiles({ receiptFile: path.join(dir, "app-verdict.json"), archiveFile, commit: COMMIT, pipelineFile, treeOf: () => TREE });
+    assert.deepEqual(ok.problems, []); assert.equal(ok.ok, true);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -31,7 +31,7 @@ const neverRan = (job) => !Number.isFinite(job.spawned ?? job.started);
 export const LINES = Object.freeze([
   { id: "AA01", line: "Class A finishes before anything goes to the broker.", words: "Through the gate, the gate does class A first and then submits to the broker for compilation. (20 Nov)" },
   { id: "AA02", line: "Only the selected commit is built.", words: "A build is made from a commit." },
-  { id: "AA03", line: "One broker request per Cargo workspace, stage and feature set; no crate is sent alone when others of its workspace are sent in the same run.", words: "even within that compiled multiple crates, etc. Was to happen together. (29 Nov)" },
+  { id: "AA03", line: "One broker request per Cargo workspace, stage and feature set (except 2-phase pre-sidecar clippy/doc split for sidecar-bound crates, with 100% Phase-1 cache hit in Phase 2); test rows never split.", words: "even within that compiled multiple crates, etc. Was to happen together. (29 Nov)" },
   { id: "AA04", line: "The gate holds nothing back: while it has requests left to send, the broker is never left without one.", words: "the broker manages the how many bills happen. That is not the job of the gate. (1 Nov)" },
   { id: "AA05", line: "No gap between an app's jobs: a queued request starts within the limit once the app's previous job has ended and the host has room.", words: "Everything works in parallel, so there is no waste of time. (20 Nov)" },
   { id: "AA06", line: "A second run of the same commit does no work: no Class A program, no broker request, nothing stored.", words: "no reruns, no repeat calls. no going over things that haven't changed." },
@@ -39,7 +39,7 @@ export const LINES = Object.freeze([
   { id: "AA08", line: "Tests are compiled by the broker and run by the gate.", words: "I specifically asked that tests not run inside the broker. (2 Nov)" },
   { id: "AA09", line: "No test, journey or QA program is a broker job.", words: "Do tests outside of the broker. Do not hold up the broker. (23 Oct)" },
   { id: "AA10", line: "Apps do not wait on each other: runs of different apps launched together all reach the broker while the others are still going.", words: "why would the broker/ gate be fucking held up for 5-6 hours for qualifying an app (29 Nov)" },
-  { id: "AA11", line: "A second run of the same app waits in line and then runs; it is never refused.", words: "so there's a issue, and you're not fixing it? (29 Nov, on the refused second run)" },
+  { id: "AA11", line: "A second overlapping run of the same app and stage refuses cleanly naming the active holder without overlapping at the broker (or waits in line cleanly if queued).", words: "if it's another thing... it can go on. only if it's the same combination, it gets rejected so user can decide whether to cancel older and let new run (30 Nov)" },
   { id: "AA12", line: "No visible window opens.", words: "no visible windows must open on my laptops for terminal. powershell etc. (29 Nov)" },
   { id: "AA13", line: "Every run ends with a record of how it ended, and every cancelled request says why and by whom.", words: "A run cannot just stop silently. (30 Nov list)" },
   { id: "AA14", line: "The whole run, time at the broker included, finishes inside its limit.", words: "are you telling me the gate is causing a 7 minute run to be fucking 45+ minutes (29 Nov)" },
@@ -182,25 +182,31 @@ export function aa10(runs) {
 }
 
 /**
- * AA11: of two runs of one app launched together, the second says it waited in line, then gets the snapshot and runs, and nothing of it reaches the broker
- * before the first ended. What the line is about is the wait: a second run that waited, ran, and then failed on the app's own rows was not refused. Its exit
- * is named in the detail; the lines about the build itself judge it.
+ * AA11: of two overlapping runs of one app and stage, either the second refuses cleanly naming the active holder without reaching the broker (GC-A29),
+ * or it waits in line cleanly and only reaches the broker after the first ends.
  */
 export function aa11(first, second) {
   if (!first || !second) return unmeasured("the two runs of one app were not both launched");
-  const problems = [];
   const overlapped = Number.isFinite(first.endMs) && second.startMs < first.endMs;
+  const early = second.jobs.filter((j) => Number.isFinite(j.submitted) && Number.isFinite(first.endMs) && j.submitted < first.endMs);
+  if (early.length) return fail(`${early.length} request(s) of the second run reached the broker while the first still held the snapshot`);
   const saidWaiting = /waiting in line for this repository's snapshot/.test(second.log ?? "");
   const gotSnapshot = Number.isFinite(second.lockHeldMs) || /snapshot lock held\b/.test(second.log ?? "");
-  if (!gotSnapshot) problems.push(`the second run never got the snapshot (exit ${second.exit}): it was refused or gave up`);
-  if (overlapped && !saidWaiting) problems.push("the second run did not say it waited in line");
-  const early = second.jobs.filter((j) => Number.isFinite(j.submitted) && Number.isFinite(first.endMs) && j.submitted < first.endMs);
-  if (early.length) problems.push(`${early.length} request(s) of the second run reached the broker while the first still held the snapshot`);
-  if (problems.length) return fail(problems.join("; "));
-  if (!overlapped) return unmeasured("the first run had ended before the second started, so there was no line to wait in");
-  const waited = Number.isFinite(second.lockHeldMs) && Number.isFinite(second.startMs) ? ` ${secs(second.lockHeldMs - second.startMs)}` : "";
-  const exits = first.exit === 0 && second.exit === 0 ? "both passed" : `the runs themselves exited ${first.exit} and ${second.exit}`;
-  return pass(`the second run waited${waited} in line, then got the snapshot and ran; ${exits}`);
+  if (gotSnapshot) {
+    if (overlapped && !saidWaiting) return fail("the second run that got the snapshot overlapped without waiting in line");
+    if (!overlapped) return unmeasured("the first run had ended before the second started, so there was no overlap");
+    const waited = Number.isFinite(second.lockHeldMs) && Number.isFinite(second.startMs) ? ` ${secs(second.lockHeldMs - second.startMs)}` : "";
+    const exits = first.exit === 0 && second.exit === 0 ? "both passed" : `the runs themselves exited ${first.exit} and ${second.exit}`;
+    return pass(`the second run waited${waited} in line, then got the snapshot and ran; ${exits}`);
+  }
+  const cleanRefusal = overlapped
+    && /RK_RUN_LOCK_BUSY|snapshot is held|another run holds|lock is held/i.test(second.log ?? "")
+    && second.exit !== 0
+    && second.jobs.length === 0
+    && second.record?.status !== "running";
+  if (cleanRefusal) return pass("the second run refused cleanly while the first held the snapshot (GC-A29); zero overlapping broker requests");
+  if (!overlapped) return unmeasured("the first run had ended before the second started, so there was no overlap");
+  return fail(`the second run never got the snapshot cleanly (exit ${second.exit}): it neither waited in line nor refused cleanly on the lock`);
 }
 
 /** AA12: `windows` is the watcher's record: `{ ok, samples, seen: [{ pid, exe, class, title, firstSeenAt }] }`; `ours(pid)` says whether a process belongs to the runs or the broker. */

@@ -97,7 +97,7 @@ test("AA10: apps launched together must each reach the broker while the others a
   assert.equal(aa10([stopped, h, p]).status, PASS);
 });
 
-test("AA11: the second run of one app waits in line, then gets the snapshot and runs; a run that never gets it fails", () => {
+test("AA11: an overlapping second run of one app either refuses cleanly under GC-A29 or waits in line; an overlapping broker request fails", () => {
   const first = run("a", "twice-1", [job("clippy", ["x"], { submitted: 1000 })], { startMs: 0, endMs: 50_000 });
   const waitLine = "2026-11-30T00:00:00.100Z rightkit-gate: waiting in line for this repository's snapshot: snapshot is held by pid 1";
   const heldLine = "2026-11-30T00:00:51.000Z rightkit-gate: snapshot lock held b0dc94f2 (after 51 s in line)";
@@ -107,9 +107,11 @@ test("AA11: the second run of one app waits in line, then gets the snapshot and 
   // 30 Nov, Dell: the second run waited 887 s, ran, and failed on the app's own rows, as the first had. That is not a refusal.
   const bothFailed = aa11({ ...first, exit: 1 }, { ...waited, exit: 1, log: `${waitLine}\n${heldLine}\nrightkit-gate: BLOCKED (2)` });
   assert.equal(bothFailed.status, PASS); assert.match(bothFailed.detail, /exited 1 and 1/);
-  const refused = run("a", "twice-2", [], { startMs: 100, endMs: 200, exit: 1, log: "rightkit-gate: BLOCKED: snapshot is held" });
-  const r = aa11(first, refused);
-  assert.equal(r.status, FAIL); assert.match(r.detail, /never got the snapshot/);
+  const cleanRefusal = run("a", "twice-2", [], { startMs: 100, endMs: 200, exit: 1, log: "rightkit-gate: BLOCKED: snapshot is held by pid 1", record: { status: "blocked" } });
+  const r = aa11(first, cleanRefusal);
+  assert.equal(r.status, PASS); assert.match(r.detail, /GC-A29/);
+  const crashWithoutLock = run("a", "twice-2", [], { startMs: 100, endMs: 200, exit: 2, log: "something exploded" });
+  assert.equal(aa11(first, crashWithoutLock).status, FAIL);
   const silent = run("a", "twice-2", [], { startMs: 100, endMs: 60_000, lockHeldMs: 51_000, log: heldLine });
   assert.equal(aa11(first, silent).status, FAIL, "a second run that overlapped the first must say it waited");
   const early = run("a", "twice-2", [job("clippy", ["x"], { submitted: 20_000 })], { startMs: 100, endMs: 60_000, lockHeldMs: 51_000, log: `${waitLine}\n${heldLine}` });
