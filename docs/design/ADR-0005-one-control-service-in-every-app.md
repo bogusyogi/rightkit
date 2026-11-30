@@ -1,209 +1,281 @@
-# ADR-0005: One control service ships in every app; QA, agents and other apps use it
+# ADR-0005: One build; QA drives the shipped app on real data, unlocked by an owner pass
 
-Status: proposed, revision 3, 2026-11-30. Decision authority: Adrian. Not yet reviewed in this revision.
-Revision 2 (a QA library loaded at run time by a hook) is withdrawn: an EGM review found six blockers
-(`D:/scratch/gate-broker-fix-list-egm-2026-11-30.md`, Part 2) and Adrian chose this direction instead. Revisions 1
-and 2 are in git under the earlier file name, `ADR-0005-qa-control-loaded-at-run-time.md`. Tracks fix-list items 8,
-12 and O1, bogusyogi/rightkit#1514.
+- **Status:** proposed, revision 4, 2026-11-30. Not reviewed in this revision.
+- **Decision authority:** Adrian.
+- **Tracks:** fix-list items 8, 12 and O1; bogusyogi/rightkit#1514; bogusyogi/pulse#645.
+- **Earlier revisions:** 1 and 2 (a QA library loaded by a hook) and 3 (three grant levels with an in-app prompt) are
+  withdrawn. The revision 3 review is `docs/design/ADR-0005-review-rev3.md` (copied from scratch in this commit). Its
+  findings C1 to C5 and H1 to H8 are answered in "Review findings answered" below.
 
 ## Request
 
-Adrian, 2026-11-30: "what is the downside of shipping qa inside the production app ... can agents use it instead? can
-we combine them into 1 tool that ships with prod can be used for qa as well as for apps to interact with each other".
-After the answer: "go on, write it".
+Adrian, 2026-11-30:
+
+- "can we combine them into 1 tool that ships with prod can be used for qa as well as for apps to interact with each
+  other"
+- "the whole point is to just remove something that isn't needed in production. doesnt' mean i need to unecessarily
+  complicate things"
+- "how does that prevent customer from thinking that it's a backdoor etc? ... is there something that is only owned by
+  me, that plugs in and can run the app or what?"
+- "i have said multiple times that no fake data, so why the fuck is that still a thing?"
 
 ## Charter
 
-- **Significance:** significant. It changes locked contract clauses (GATE-CONTRACT GC-A07, rules M21 and M23), what
-  ships to customers, three apps, the QA runner and the gate.
+- **Significance:** significant. It changes a locked contract clause (GC-A07), what ships to customers, three apps,
+  the QA runner and the gate.
 - **Depth:** D2. **Rigor:** standard. **Objective:** best shape.
-- **Reopened from revision 2.** Cause: owner direction. Scope: the mechanism and driver D2. The baseline and the
-  current-state survey carry over.
+- **Reopened from revision 3.** Cause: the no-fake-data ruling and the review. Scope: the mechanism, the unlock and
+  the surface. The measured baseline carries over.
+
+## What the no-fake-data ruling removes
+
+The testing standard already says it (`docs/E2E-TESTING-STANDARD.md`): "no dummy data, no fucking made up shit. real
+data. snapshot and restore." Revision 3 still carried seeding, page fixtures and script evaluation as things QA does.
+They are not kept. With them gone, QA needs three things from an app and nothing else:
+
+1. **Read the screen:** text, roles and positions of what the window shows, and a screenshot.
+2. **Act like a person:** click, type, press keys, scroll, in a window nobody sees.
+3. **Run real product actions:** the commands the app already offers to agents.
+
+Everything else the QA server has today is a test power, and every test power is either fake data or a way to get it:
+
+| Deleted, from the QA tool and from every app | Why |
+|---|---|
+| Script evaluation (`eval`) | It runs caller code inside the app and reaches every command and secret the page can |
+| Page fixtures (`ipc_fixture.js`: replaces the app's answers) | Fake data |
+| Mock provider (`rightkit_qa::mock::MockServer`) | Fake data |
+| Seed commands (HeardRight `seed_history`) | Fake data |
+| Data-root, store, suite and identity overrides | Redirected folders |
+| Credential-owner mode (`--rightkit-qa-credentials`) | A secret reader in the shipped app |
+| `test-mode`, `qa-native`, `devFeatures` | A second build |
 
 ## Current state (read 2026-11-30)
 
-- **Two servers share one service name.** A release build of HeardRight starts a commands-only service
-  (`rightkit-agent-tools` `serve_commands`: `health` plus three read-only commands) named `control-heardright`. A dev
-  build starts the QA control server (`rightkit-qa` feature `control`, `src/embedded/`, 3,825 lines) under the same
-  name instead (HeardRight `agent_tools.rs:1-16`, `app_lib.rs:86`). The build feature `qa-native` picks which.
-- **One client already exists.** `rightkit-agent-tools` 0.4.4 is "one typed tool interface for agents" over each
-  app's control service: a toolbox with one gate (hard exposure rules, per-caller allowlist, argument schema,
-  admission hook, journal), the `right-ctl <app> <command>` CLI and an MCP provider. It can name the verified
-  executable of a caller for a consent prompt (`src/peer.rs`).
-- **What the QA server does.** Input into a hidden window, DOM and accessibility reads, screenshots, script
-  evaluation, typed app commands, page fixtures. It listens only when launched with `RIGHTKIT_CONTROL_SERVICE` and a
-  per-run token file.
-- **What the second build costs (broker receipts, Dell, 28 to 30 November, run time only):**
+- **Two servers share one service name.** A release HeardRight serves `control-heardright` with `health`, `version`,
+  `list_models` and `model_status` (`rightkit-agent-tools` `serve_commands`). A dev build serves the QA control server
+  under the same name instead (`rightkit-qa` feature `control`, `src/embedded/`, 3,825 lines). The feature `qa-native`
+  picks which.
+- **The QA server's orders** (`embedded/mod.rs:1251-1480`): `set_viewport`, `focus`, `move`, `pointer`, `click`,
+  `drag`, `wheel`, `key`, `type`, `wait`, `eval`, `dom`, `ax`, `screenshot`, `command`, and four lease orders. It
+  listens only when launched with `RIGHTKIT_CONTROL_SERVICE` and a per-run token file.
+- **What the second build costs** (broker receipts, Dell, 28 to 30 November):
 
-  | App | Dev (`qa-native`) build after a release build of the same tree | Crates recompiled | Switching back |
-  |---|---|---|---|
-  | HeardRight | median 269 s (177 to 610; 5 builds) | not shown in the log | not measured |
-  | Pulse | median 578 s (381 to 1,039; 6 sets) | 1 to 7 | 115 to 191 s (4 sets) |
+  | App | Dev build after a release build of the same tree | Switching back |
+  |---|---|---|
+  | HeardRight | median 269 s (177 to 610; 5 builds) | not measured |
+  | Pulse | median 578 s (381 to 1,039; 6 sets) | 115 to 191 s (4 sets) |
 
-  The time is in each binary's top crate and link. Source: `D:/scratch/pulse-qualify/build-receipts.json`.
-- **Release rules today.** M23: "release code cannot use env/settings to select a test, data-root, executable,
-  library or identity". The release-switch scan enforces it with 27 deny names in classes S1 (test mode), S3
-  (executable, library or service) and S4 (data root); `RIGHTKIT_CONTROL_SERVICE` is S3 and `RIGHTKIT_QA_HIDDEN` is S1
-  (`release-switch-registry.json`). The web half of QA is built only in dev (`__RIGHTKIT_QA__`,
-  `qa-web-pairing.mjs`); sidecars are built a second time with `devFeatures`.
-- **`qa-native` gates app code too:** 91 sites in Pulse (mostly data-root and store overrides), 25 in HeardRight
-  (typed QA commands, hidden mode, a credential-owner mode in `main.rs:13-16`), 6 in CodeRight.
+- **Fake data still in the apps:** HeardRight seeds history in four test files; CodeRight's
+  `apps/coderight-tauri/qa-e2e/src/main.rs` uses a mock provider; Pulse's fixture tour was deleted today
+  (pulse `d06d755e4`, pulse#645) and its notch view shots, Membrane overrides and core test overrides remain.
+- **Release rule today.** M23 (`docs/APP-BOUNDARY.md`, enforced by `packages/release/release-switch-scan.mjs`):
+  "release code cannot use env/settings to select a test, data-root, executable, library or identity". Classes S1
+  (test activation), S2 (authority or identity), S3 (executable, library or model) and S4 (state or data root) are
+  refused in a release binary. `RIGHTKIT_CONTROL_SERVICE` is S3 and `RIGHTKIT_QA_HIDDEN` is S1.
+- **Pieces that already exist and are reused:** `rightkit-license` verifies an Ed25519-signed, device-bound token
+  offline (`verify_token`, `lib.rs:552`); `rightkit-daemon` gives a current-user-only pipe and can verify the code
+  signature of the program on the other end (`peer_signature.rs` `verify_peer`, `PeerPolicy::signed_by`);
+  `rightkit-qa` snapshots and restores the owner's real data and credentials (`snapshot`).
 
 ## Drivers
 
 | Id | Driver | Check |
 |---|---|---|
-| D1 | One build per commit | No `qa-native` feature, dev build or `devFeatures` exists; a QA run sends the broker no compile request |
-| D2 | What is tested is what ships | The installed files under QA are the package-stage output, byte for byte |
-| D3 | No commercial harm from what ships | None of the three harm classes below is reachable in a shipped build (release-switch scan) |
-| D4 | One interface for QA, agents and other apps | QA journeys, `right-ctl` and one app calling another all use the same service and protocol |
-| D5 | Headless QA keeps working | The existing journeys pass hidden on the single build |
-| D6 | Less machinery than today | More deleted than added: count of gate rules, build recipes and scans |
-
-**The three harm classes** (what makes shipping test code a business risk):
-1. **Getting paid features without paying:** a switch that points the app at a fake licence or provider.
-2. **Reading or restoring secrets:** the credential-owner mode.
-3. **Redirecting where data or identity lives:** data-root, store and identity overrides.
-
-Driving the app (click, type, read the screen, run its commands) is none of these. It is what an agent needs.
+| D1 | One build per commit | No `qa-native`, dev build or `devFeatures` exists; a QA run sends the broker no compile request |
+| D2 | What is tested is what ships | The installed files under QA are the package-stage output, byte for byte (sha256) |
+| D3 | No fake data | No seed, fixture, mock or redirect exists in the QA tool or any app; a scan refuses them |
+| D4 | A customer cannot call it a back door | Nothing listens for driving on a machine without an owner pass; the interface is documented; no network path |
+| D5 | Headless QA keeps working | The journeys pass in a window nobody sees, on the single build |
+| D6 | Less machinery than today | Lines and gate rules deleted exceed those added (counted in the spike) |
 
 ## Prior art (fetched 2026-11-30)
 
-| Project | Relevant fact | Adoption, licence | Verdict |
-|---|---|---|---|
-| Chrome remote debugging ([Chrome blog](https://developer.chrome.com/blog/remote-debugging-port)) | A control interface that ships in production, off unless launched with a switch. Malware used it to steal data, so "from Chrome 136 ... these switches will no longer be respected if attempting to debug the default Chrome data directory" | ships in every Chrome; BSD-style | Lesson reused: a launch switch alone must not give control over the user's real data. Hence grants (decision 3) |
-| Android debug bridge ([Android docs](https://developer.android.com/tools/adb)) | Ships on every device, off by default; "the system shows a dialog asking whether to accept an RSA key that allows debugging through this computer" | Apache-2.0 | Model reused: off by default, one remembered approval per controlling program |
-| [playwright-mcp](https://github.com/microsoft/playwright-mcp), [MCP servers](https://github.com/modelcontextprotocol/servers) | Agents drive software through a tool interface the product exposes | 40,336 and 92,373 stars | Confirms the product value of D4. `rightkit-agent-tools` already provides the MCP side; REUSE the owner |
-| [@wdio/tauri-service](https://github.com/webdriverio/desktop-mobile) | Tauri testing through "an embedded WebDriver server inside your app"; "this is how macOS is supported" ([Tauri guide](https://v2.tauri.app/develop/tests/webdriver/)) | 613,424 npm downloads in 30 days; MIT | NOT_REUSE: `rightkit-qa` already owns the capability. Confirms the server belongs inside the app |
-
-Shared platform: `rightkit-agent-tools` (agent-tools) and `rightkit-daemon` (local-services) are reused. One new
-crate is recorded below with its reason.
+| Project | Relevant fact | Verdict |
+|---|---|---|
+| Chrome remote debugging ([Chrome blog](https://developer.chrome.com/blog/remote-debugging-port)) | Shipped in production behind a launch switch. Malware used it, so "from Chrome 136 ... these switches will no longer be respected if attempting to debug the default Chrome data directory" | A launch switch alone must not unlock driving on real data. Reason for the pass |
+| Android debug bridge ([Android docs](https://developer.android.com/tools/adb)) | Ships on every device, off by default; unlocked per computer by a key the owner accepts | Model reused: off by default, unlocked by a key, bound to one machine |
+| [@wdio/tauri-service](https://github.com/webdriverio/desktop-mobile), [Tauri WebDriver guide](https://v2.tauri.app/develop/tests/webdriver/) | Tauri testing through a server embedded in the app; the only route on macOS | Confirms the driver belongs inside the app. Not reused: `rightkit-qa` owns the capability |
 
 ## Options
 
 | Id | Option | D1 | D2 | D3 | D4 | D5 | D6 | Outcome |
 |---|---|---|---|---|---|---|---|---|
-| C-6 | Ship one control service; what a caller may do is decided by a grant; harm-class switches stay forbidden | yes | yes | yes | yes | to prove | yes | **selected** |
-| C-1 | Revision 2: a QA library loaded by a hook | yes | yes | yes | no | to prove | no: new library, C interface, signing, scan changes | withdrawn |
-| C-3 | Today: `qa-native`, two builds | no | no | yes | no | yes | no | rejected: 4.5 to 10 minutes per commit |
-| C-4 | Ship everything QA has today, switched on by the launch variables alone | yes | yes | no: harm classes 1 to 3 ship, and Chrome's lesson applies | yes | yes | yes | rejected |
-| C-5 | Drive the app from outside only | yes | yes | yes | no | no: macOS has no such driver | yes | rejected |
+| C-7 | One build. A fixed driving interface ships, with no test powers; it listens only where an owner pass is installed | yes | yes | yes | yes | to prove | yes | **selected** |
+| C-6 | Revision 3: three levels, in-app grant prompt, grant store, Settings list | yes | yes | no: full level keeps `eval` and seeding | weak: a prompt any same-user program can pre-seed | to prove | no | withdrawn |
+| C-4 | Ship today's QA server behind the launch variables alone | yes | yes | no | no: Chrome's lesson | yes | yes | rejected |
+| C-1 | A QA library loaded by a hook | yes | yes | yes | no: a loader in the app is the back door | to prove | no | withdrawn |
+| C-5 | Drive from outside the app only (UI Automation) | yes | yes | yes | yes | no: macOS has no such driver | yes | rejected |
+| C-3 | Today: `qa-native`, two builds | no | no | no | yes | yes | no | rejected: 4.5 to 10 minutes per commit |
 
 ## Decision
 
-1. **One control service in every app, always compiled.** The server moves out of `rightkit-qa` into a small crate,
-   `rightkit-control`, that depends on Tauri and `rightkit-daemon` only. Reason for a new crate: a shipped app must
-   not link the QA harness. The commands-only host (`serve_commands`) folds into it. `qa-native` is deleted.
-2. **Three levels, decided by the service for each caller:**
+1. **One build.** `qa-native`, the dev build, the qualify build, `DEV_TIER_FEATURES` and sidecar `devFeatures` are
+   deleted. The installed dev app is the package output.
+2. **Two doors, one service** (`control-<app>`, the fixed name `serve_commands` uses today; no variable selects it).
 
-   | Level | Who | Can do |
-   |---|---|---|
-   | none | any program without a grant | `health` only |
-   | commands | agents (`right-ctl`, MCP) and other Right apps | the app's declared commands, inside the hard exposure rules that exist today (no pasteboard, ever; HeardRight: no dictation, text delivery or history) |
-   | full | a test tool | everything the QA server does today: input, reads, screenshots, script, page fixtures, hidden windows, the app's QA commands |
+   | Door | Who | What | Unlocked by |
+   |---|---|---|---|
+   | Public | Agents (`right-ctl`, MCP) and other Right apps | The app's declared product commands, inside the hard exposure rules that exist today | Unchanged from today. Own apps are recognised by code signature (`verify_peer`) |
+   | Owner | The QA runner | Driving: `set_viewport`, `focus`, `move`, `pointer`, `click`, `drag`, `wheel`, `key`, `type`, `wait`, `dom`, `ax`, `screenshot`, the lease orders | An owner pass on that machine, plus the per-run token |
 
-3. **A level above none needs a grant.** A grant binds the caller's verified executable to a level. It is created
-   only by a prompt inside the app that names the program ("rightkit-qa wants full control of HeardRight"), is
-   remembered, and is listed and revocable in Settings. A QA host grants its runner once; runs after that are
-   headless. Every call is journalled (the toolbox journal exists).
-4. **The launch variables stay, as session options of a granted full-level caller only:** service name, token file,
-   hidden windows, mute. They select nothing in harm classes 1 to 3.
-5. **Never shipped (M23 stays):** data-root, store, identity, executable and library selectors; licence or provider
-   endpoint overrides; the credential-owner mode; `test-mode`. QA runs on the real data root with the snapshot and
-   restore the runner already has (GC-A09, GC-A10). Pulse's override sites are deleted from shipped code, so
-   pulse#490 stays closed; unit tests that need them keep a test-only feature that no app build enables.
-6. **The page side is injected, not built.** The service already injects `ipc_fixture.js` and `mute_media.js` for a
-   QA session; the rest of the web QA code goes the same way. `__RIGHTKIT_QA__` and the dev web build are deleted.
-7. **The gate builds once.** Deleted: the dev build, the qualify build, `DEV_TIER_FEATURES`, sidecar `devFeatures`,
-   the QA marker scans and the dev marker checks. QA runs outside the gate on an install of the package output, with
-   the journey binary the compile stage built (`--from-cargo-json`, `--prebuilt-attestation`).
-8. **One protocol now, one client later.** The QA runner and `rightkit-agent-tools` both speak to the same service.
-   Merging the runner's own client code into the toolbox is optional follow-up, not needed for D1 to D5.
+   The owner door has no `eval`. `dom` and `wait` take a selector, a role or a text and return text, attributes,
+   visibility and a box; the script that does it is the service's own, compiled in. A caller sends no code.
+3. **The owner pass.** A small file signed with a private key only Adrian holds. The public key is compiled into the
+   service. The pass names the machine (the `rightkit-license` device id), the apps and an expiry, and is verified
+   offline with the same verifier licences use.
+   - It lives at one fixed per-user path. No variable or setting can point elsewhere. It is signed, so a writable
+     file is safe: nobody else can make one.
+   - Without a valid pass the owner door does not exist: no listener, and the session variables are ignored and
+     logged. That is every customer machine.
+   - Minting is one command Adrian runs once per machine (`right-ctl pass mint`), with his key. No prompt, no grant
+     store, no Settings list, no off switch.
+4. **Order of events at launch.** The runner starts the app with the token-file variable (and `hidden`, `mute`). The
+   service reads the pass from its fixed path, verifies signature, machine, app and expiry, and only then opens the
+   owner door and honours the session options. Each connection must present the per-run token; the pass is
+   re-checked per connection, never cached.
+5. **QA runs on real data.** The runner refuses to start while the app runs, snapshots the real folders and
+   credentials, runs, restores and verifies (GC-A10, unchanged). One run at a time per app per machine; a developer's
+   running app must be quit first. That is today's rule, stated here because isolated suite roots go away.
+6. **Never shipped and no longer built anywhere:** the table in "What the no-fake-data ruling removes".
+7. **The gate builds once and runs no QA build.** QA runs outside the gate on an install of the package output,
+   with the journey binary the compile stage built (`--from-cargo-json`, `--prebuilt-attestation`). This restores
+   the prebuilt route of GC-I10 on purpose; its text is amended, not left superseded.
+8. **A new small crate, `rightkit-control`,** holds the service so a shipped app does not link the QA harness. Its
+   real dependencies (review C4): Tauri, `rightkit-daemon`, `rightkit-automation` (admission, lease, keys),
+   `rightkit-roots`, `rightkit-license` (the verifier), and on Windows `webview2-com` and `windows` with one `wv2-*`
+   feature. Moves in: `embedded/mod.rs` without `eval` and fixtures, `win_view.rs`, `mac_view.rs`, the token check,
+   `mute_media.js`. Stays in `rightkit-qa`: snapshot, runner, journeys, receipts. `serve_commands` folds in.
 
-## What ships and what does not
+## How this answers the back-door question
 
-| Ships in every app | Never ships |
-|---|---|
-| The control service, silent until a granted caller connects | Fake licence or provider switches |
-| The app's commands for agents and other apps | Credential-owner mode |
-| The app's QA commands, reachable at full level only | Data-root, store and identity overrides |
-| The grant list in Settings | `test-mode` |
+- On a customer's machine nothing listens for driving and nothing can turn it on: there is no pass, and only
+  Adrian's key can make one.
+- A pass works on one named machine. Copied to another machine it fails.
+- There is no network path. The service is a current-user pipe that rejects remote clients (`rightkit-daemon`).
+- The interface is documented in the product docs, with the three lines above. It is a developer mode that needs
+  the vendor's signed file for one named machine, not a hidden switch.
+- The public door is the product feature customers are told about: agents and other apps run the app's commands.
 
 ## Contract and rule changes (dated amendments, in the same commits as the code)
 
-- **GC-A07:** "2026-11-30 supersedes 2026-11-02 'dev is release plus `qa-native`'. There is one build. The control
-  service ships. Full control needs a grant." It quotes Adrian's words above. The same-profile constraint lapses
-  with the dev build.
-- **M21, M23 and the release-switch registry:** `RIGHTKIT_CONTROL_SERVICE`, the token-file variable,
-  `RIGHTKIT_QA_HIDDEN` and `RIGHTKIT_QA_MUTE` move from the deny list to a new class, "control session", readable
-  only inside `rightkit-control`. Classes S3 and S4 and `--rightkit-qa-credentials` stay denied.
-- **GC-A10:** the installed-app guard stops looking for the QA marker and checks the grant instead.
-- **The locked exposure rules need one amendment, and the spike cannot pass on HeardRight without it.** Today the
-  rules are "not overridable by configuration" (`rightkit-agent-tools` `exposure.rs:1-2`): no pasteboard or clipboard
-  command for any app, and for HeardRight (locked by app name, `backends/control.rs:52`) no dictation, delivery or
-  history command and no generic read channel (script, DOM, accessibility, screenshot). The QA server is outside
-  those rules only because it is a separate surface compiled under `qa-native`. All 12 J-016 tests use something the
-  rules refuse to agents (9 use script, DOM, click or screenshot; 2 use `toggle_recording`; 1 uses `seed_history`).
-  Amendment for Adrian's yes: "The exposure rules bind the commands level: agents and other apps. The full level is a
-  test tool, not an agent; it is a separate path that does not pass the agent exposure filter, exactly as the QA
-  build is today." The commands level stays as strict as now, in code as well as in wording.
-- **EC-03** (`qa-runner-pin-mismatch`) compares the runner with `rightkit-control`.
+| Where | Today | Amendment |
+|---|---|---|
+| `docs/GATE-CONTRACT.md` GC-A07 (`:44`, `:52`) | "The dev copy is the release build ... plus exactly one feature, `qa-native`"; locked quote "Control server: dev only. Release cannot have it." | "2026-11-30 supersedes the 2026-11-02 definition. There is one build. The driving interface ships with no test powers and opens only for an owner pass." Quotes Adrian's four lines above. Needs his recorded yes because it reverses a locked sentence |
+| GC-A09 (`:65`) | No `test-mode`; journeys on real data | Adds: no seed, fixture, mock or redirect in the QA tool or any app |
+| GC-A10 (`:67`) | The installed-app guard looks for the QA marker | The guard checks that the app answers the owner door for a valid pass |
+| GC-I10 (`:509`) | Superseded by GC-A07 | Restored: QA takes the compile stage's journey binary and compiles nothing |
+| `docs/APP-BOUNDARY.md` M21, M23 | Test switch excluded from release; no selector in release | Unchanged in wording. S1 to S4 stay refused. One new class, below |
+| `release-switch-scan.mjs`, `release-switch-registry.json` | Classes S1 to S7; `RIGHTKIT_QA_HIDDEN` S1, `RIGHTKIT_CONTROL_SERVICE` S3 | New class **S8, owner-session option**: the token-file variable, `RIGHTKIT_QA_HIDDEN`, `RIGHTKIT_QA_MUTE`. Source layer: an S8 name may be read only in the crate `rightkit-control`; anywhere else is `owner-session-read-outside-owner`. Binary layer: S8 names are allowed; S1 to S4, `--rightkit-qa-credentials` and the `test-mode` marker stay refused. `RIGHTKIT_CONTROL_SERVICE` is deleted, not moved. Runs in class A before compile |
+| `qa-build-features.mjs`, `qa-control-scan.mjs`, `qa-web-pairing.mjs`, `qa-contract.mjs`, `stage-sidecar.mjs`, `development.mjs`, the dev-marker check in the scan | Assume a QA marker in a dev binary | Deleted or reduced to "no forbidden feature in any build" |
+| `early-checks.mjs` EC-03 `qa-runner-pin-mismatch` | Config `qa.version` against the app's `rightkit-qa` requirement | Runner protocol version against the `rightkit-control` protocol version the app links |
+| `rightkit-agent-tools` exposure rules (`exposure.rs`, `backends/control.rs:52`) | Bind the one service | Bind the public door, unchanged. The owner door is a separate path, as the QA build is today |
+| New scan, class A | none | `no-fake-data`: refuses `seed_`, `fixture`, `mock` and data-root overrides in an app's journey code and QA config |
 
-## Consequences
+## Per-app migration (review C5)
 
-- One compile, one install kind, one artifact. The measured second build goes away.
-- Every Right app becomes operable by agents and by other Right apps through one interface.
-- The interface becomes a product surface: its commands need stable names and a version.
-- Business buyers will ask for an off switch: a policy setting that refuses all grants.
+| App | `qa-native` use today | Disposition |
+|---|---|---|
+| Pulse | QA control plugin; hidden mode; hub not tied to the notch; `qa-probes` | Service always compiled; the three behaviours become "an owner session is open" inside `rightkit-control` |
+| Pulse | Fixture home, index root, suite root, managed root, hang file, Membrane overrides in the engine | Deleted today (pulse `d06d755e4`) |
+| Pulse | Notch `qa-views`; Membrane `qa_env.rs` (48 sites); core `test-overrides` | Delete (pulse#645). Tests that need them become journeys on real data or are deleted |
+| HeardRight | `seed_history` and typed QA commands | Seed deleted. A command a user can do becomes a product command; the rest is deleted |
+| HeardRight | Suite-root and single-instance overrides (`heardright-env` `lib.rs:23-42`, `app_run.rs:185-196`) | Deleted; real root, one run at a time |
+| HeardRight | Credential-owner entry (`main.rs:13-19`) | Deleted. Windows: the runner reads and restores Credential Manager items itself. macOS: open, A-3 |
+| HeardRight | `qa-shot`, `in-app-shot`; `exclude_from_capture: !cfg!(feature = "qa-native")` | `screenshot` order; capture exclusion lifts only while an owner session is open |
+| HeardRight | `agent_tools` module gated "not qa-native" (`app_lib.rs:86`) | Always on; one service, so the name race ends |
+| CodeRight | 6 sites; mock provider in `qa-e2e/src/main.rs` | Mock deleted; journeys call the real provider on the owner's account, or the journey is deleted |
+
+No app deletes its `qa-native` path until its journeys pass on the single build. Pulse J-001 has never run, so Pulse
+has no baseline and goes last.
+
+## Order of work
+
+1. **Spike, throwaway (HeardRight, Windows).** Build once with the service always compiled and a real pass minted
+   for the Dell. Run, hidden, from `qa-e2e/tests/release_windows.rs`:
+   `about_legal::about_shows_the_version_and_the_notices` (rewritten from script to `dom` and `click`) and
+   `dictation_capture::a_recording_from_the_real_microphone_seals`. `history::a_deleted_transcript_stays_deleted` is
+   rewritten to delete a real transcript the test dictated, with no seed.
+   - **Pass:** both journeys pass twice; no compile request reaches the broker during QA (by request id); installed
+     files equal the package output (sha256); no visible window; start-up p95 within 5 percent of the release
+     baseline; installer growth under 2 percent; release compile plus link grows by under 30 s.
+   - **Negative, all must hold:** no pass, no listener; a pass for another machine is refused; an expired pass is
+     refused; the session variables without a pass do nothing; a wrong token is refused; a second program cannot
+     take the pipe name; no `eval` order exists; the public door still refuses dictation, delivery, history and
+     pasteboard.
+   - **Fail:** any line above. Then `qa-native` stays and this ADR is reopened.
+2. RightKit: `rightkit-control`, the pass verifier and `right-ctl pass mint`, class S8 and the `no-fake-data` scan,
+   the runner on the new crate, `eval`, fixtures and `mock` deleted from `rightkit-qa`.
+3. HeardRight, then CodeRight, then Pulse, each by the table above.
+4. Gate deletions and the contract amendments, in the same commits.
+5. macOS after Windows, with its own spike.
+
+Independent of this ADR and already ordered ahead of it (fix list A): H2 history per schema, H3 same-commit
+snapshot, H1 prebuilt journey flags, F1 and F2 for the Pulse hub. HeardRight 0.1.260 is QA'd on today's path.
 
 ## Risks and assumptions to prove
 
 | Id | Risk or assumption | Handling |
 |---|---|---|
-| R-1 | On Windows, a program already running as the user can forge a grant or inject into the app. The grant stops other programs and agents by default; it does not stop malware | Accepted and stated. No design removes it on Windows |
-| R-2 | On macOS the service could let a program without Accessibility permission drive the app | The grant prompt is the consent step. Proof waits for the Mac phase |
-| A-1 | The journeys pass hidden on a single build with a pre-granted runner and no prompt | Spike, step 1 |
-| A-2 | Always compiling the service does not slow start-up or grow the installer materially | Measured in the spike |
-| A-3 | macOS credential snapshot (HeardRight J-017) works without the credential-owner mode | Open. Mac phase; may need a different snapshot design |
-| A-4 | Pulse journeys can run on real roots with snapshot and restore | Pulse J-001 has never run; proven when Pulse adopts |
+| R-1 | On a machine that holds a pass, a program already running as the user can copy the token or inject into the app | Accepted. That program can already drive the app with OS automation. It cannot mint a pass for another machine |
+| R-2 | Adrian's signing key leaks | A pass is machine-bound and expires; the public key rotates with an app release. The key is kept like the release signing key |
+| R-3 | A real-data run changes data a restore cannot undo (mail sent, an app uninstalled) | The standard already says so. Journeys skip such actions by a named list; the receipt does not claim them undone |
+| A-1 | The journeys pass hidden with `dom`, `ax` and `click` and no script | Spike |
+| A-2 | Always compiling the service costs under the spike's limits | Spike |
+| A-3 | macOS credential snapshot works without the credential-owner mode | Open. Candidate: a runner helper signed with the same team id and keychain access group. Mac spike |
+| A-4 | The web code has no branch that needs a QA build (`__RIGHTKIT_QA__`, `QA_BUILD`, 32 package files) | Not audited. Audited in step 2; each branch is deleted or made unconditional |
 
-## Order of work
+## Review findings answered (`ADR-0005-review-rev3.md`)
 
-1. **Spike, throwaway (HeardRight, Windows):** build once with the server always on and a stub grant; run three
-   J-016 tests hidden (`qa-e2e/tests/release_windows.rs`, last pass run 0a61a201):
-   `about_legal::about_shows_the_version_and_the_notices` (script, click, screenshot),
-   `history::a_deleted_transcript_stays_deleted` (`seed_history`, and a grant that survives a restart) and
-   `dictation_capture::a_recording_from_the_real_microphone_seals` (`toggle_recording`, real microphone). Record QA
-   time, start-up time and installer size; confirm zero compile requests during QA. Fail rule: any of the three fails
-   for a reason the single build causes.
-2. RightKit: `rightkit-control` with levels, grants and the prompt; registry class; runner and `right-ctl` on it.
-3. HeardRight, then CodeRight, then Pulse (delete overrides, journeys on snapshot and restore).
-4. Gate deletions and the contract amendments.
-5. macOS after Windows.
+| Finding | Answer |
+|---|---|
+| C1 grant has no trust anchor, store or headless first run | No grants. The anchor is Adrian's key; the pass is a signed file at a fixed path; minting is one named command; a missing pass is a named refusal, not a hang |
+| C2 "full" reaches the harm classes | No full level. `eval`, fixtures, seeding and the credential mode are deleted, not gated |
+| C3 scan change under-specified | Class S8 defined with source and binary semantics, a negative finding id, file list and its class A placement |
+| C4 crate dependencies understated | True list in decision 8; cost limits in the spike |
+| C5 no per-app migration; isolation loss unstated | Table above; serial real-data runs stated in decision 5 |
+| H1 heavier than the steer | Prompt, grant store, Settings list and off switch removed |
+| H2 three levels are really two | Two doors |
+| H3 transport unspecified | Fixed service name, current-user pipe, remote clients rejected, first-instance creation tested in the spike |
+| H4 QA on real data in a customer's hands | A customer has no pass, so no driving and no runner session |
+| H5 spike not falsifiable | Named tests, thresholds, negative list, fail rule |
+| H6 amendments cite the wrong places | Table by file and clause; GC-A07's locked sentence named |
+| H7 prebuilt route revives GC-I10 | Said so; GC-I10 amended |
+| H8 web half hand-waved | `ipc_fixture.js` deleted; `mute_media.js` named; the rest is A-4, not claimed |
+
+## Decisions needed from Adrian
+
+1. **The owner pass (decision 3).** Recommended. The alternative is the per-run token alone, which is today's
+   mechanism shipped to customers: simpler, but any program on any customer machine could start the app with the
+   variables and drive it, which is the back door.
+2. **Reversing "Control server: dev only. Release cannot have it."** (GC-A07). This ADR needs that sentence replaced.
+3. **Real provider calls in CodeRight journeys** cost money per run, on your account. Yes, or those journeys go.
 
 ```yaml
 schema: architecture-decision.v1
 decision_id: ADR-0005
+rev: 4
+review_status: not_reviewed
 record_worthiness: { hard_to_reverse: true, surprising_without_context: true, real_trade_off: true }
 decision_status: proposed
 realization_status: not_started
-date: 2026-11-30T11:39:00Z
-owner: rightkit-agent-tools
+date: 2026-11-30T15:00:00Z
+owner: rightkit-control
 decision_authority: Adrian
-decision_question: Should the QA control ship inside the production app, and if so as what?
+decision_question: How does QA drive the shipped app on real data with one build and nothing a customer can call a back door?
 alternatives:
-  - { id: C-6, description: one shipped control service with grant levels; harm-class switches stay forbidden, disposition: selected }
+  - { id: C-7, description: one build; fixed driving interface with no test powers; owner pass unlocks it per machine, disposition: selected }
+  - { id: C-6, description: three levels with an in-app grant prompt (revision 3), disposition: withdrawn }
+  - { id: C-4, description: ship the QA server behind launch variables alone, disposition: rejected }
   - { id: C-1, description: QA library loaded by a hook (revision 2), disposition: withdrawn }
-  - { id: C-3, description: qa-native feature and two builds (today), disposition: rejected }
-  - { id: C-4, description: ship all QA code behind launch variables alone, disposition: rejected }
   - { id: C-5, description: out-of-process drivers only, disposition: rejected }
-decision: C-6
-rationale: One build and tested-equals-shipped, plus an agent and app-to-app interface, with the three harm classes still excluded by M23.
-evidence_refs: [crates/rightkit-agent-tools/src/lib.rs, crates/rightkit-qa/src/embedded/mod.rs, packages/release/release-switch-registry.json, "D:/scratch/pulse-qualify/build-receipts.json", "https://developer.chrome.com/blog/remote-debugging-port"]
-consequences: [GC-A07 superseded, release-switch registry gains a control-session class, qa-native and the dev build deleted, control interface becomes a product surface]
-residual_risks: [R-1 same-user forgery on Windows, R-2 macOS consent unproven, A-3 macOS credential snapshot open]
-reversibility_and_exit: Until step 4 the qa-native path still exists; an app returns to it by re-enabling the feature. After customers rely on the interface, removal is a product decision.
-review_triggers: [spike fails, a harm-class switch is found reachable in a shipped build, a buyer requires the service absent rather than off]
-dependents: [GATE-CONTRACT GC-A07 GC-A10, rules M21 M23, heardright, coderight, pulse, rightkit-qa, rightkit-agent-tools]
+  - { id: C-3, description: qa-native feature and two builds (today), disposition: rejected }
+decision: C-7
+rationale: One build and tested-equals-shipped. With fake data gone, QA needs only reads, input and product commands, so no test power ships. An owner-signed, machine-bound pass makes the driving door absent on customer machines.
+evidence_refs: [crates/rightkit-qa/src/embedded/mod.rs, crates/rightkit-license/src/lib.rs, crates/rightkit-daemon/src/peer_signature.rs, packages/release/release-switch-scan.mjs, docs/E2E-TESTING-STANDARD.md, docs/design/ADR-0005-review-rev3.md, "D:/scratch/pulse-qualify/build-receipts.json"]
+consequences: [GC-A07 definition superseded, GC-I10 restored, release-switch class S8 added, no-fake-data scan added, qa-native and the dev build deleted, eval fixtures and mock deleted from rightkit-qa, driving interface documented as a product surface]
+residual_risks: [R-1 same-user program on a pass-holding machine, R-2 owner key leak, R-3 effects a restore cannot undo, A-3 macOS credential snapshot open, A-4 web QA branches not audited]
+reversibility_and_exit: Until step 4 each app still has its qa-native path and returns to it by keeping the feature. After step 4 the dev build is gone; going back means restoring the gate's dev tier from git.
+review_triggers: [spike fails, a test power is found reachable in a shipped build, a buyer requires the driving code absent rather than inert, the owner key is exposed]
+dependents: [GATE-CONTRACT GC-A07 GC-A09 GC-A10 GC-I10, APP-BOUNDARY M21 M23, heardright, coderight, pulse, rightkit-qa, rightkit-agent-tools, rightkit-license]
 related_decisions: [ADR-0001]
 ```
