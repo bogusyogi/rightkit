@@ -26,7 +26,7 @@ that file once (`npm config set //registry.npmjs.org/:_authToken <token> --locat
 `@rightkit/release` is published only as the archive its acceptance run admitted (GATE-CONTRACT NN31), so its route is:
 1. Mac: `rightkit-host-gate --to package --unit npm:@rightkit/release` packs it with its Developer-ID-signed `bin/darwin/rightkit-swap`.
 2. Dell: `rustright-install trusted-gate --version <v> --from-archive <tgz> ...` stages that file as a candidate; the acceptance run
-   (`acceptance-run.mjs`, then `acceptance-result.mjs --acceptance`) tests it.
+   (`app-acceptance-run.mjs` on HeardRight, CodeRight and Pulse, which writes `app-verdict.json`) tests it.
 3. Mac: `right-release publish-local npm --package @rightkit/release --commit <sha> --archive <tgz>` with `RK_GATE_CONTRACT_RECEIPT`
    naming the acceptance result; the guard refuses any other file before a credential is used.
 `--from-archive` is RustRight's (branch `gate/trusted-gate-from-archive`, landing with the next RustRight release); until it lands the

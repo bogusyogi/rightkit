@@ -1,0 +1,159 @@
+// Admission of a gate release judged by the real-app acceptance verdict (HeardRight, CodeRight and Pulse built through the gate; rightkit#1514).
+// Real ES256 signatures, real hashes, no broker and no network. The twelve-line fixture result that was admitted here until 30 Nov 2026 is refused by name.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { admitAppAcceptanceResult, APP_ACCEPTANCE_VERDICT_SCHEMA, APP_JUDGE_FILES, RETIRED_TWELVE_LINE_SCHEMA, appJudgeFileHashes } from "./app-acceptance-admission.mjs";
+import { LINES as APP_LINES } from "./app-acceptance-lines.mjs";
+import { admitFromFiles, gateReleaseGuard, GATE_PACKAGE } from "./gate-release-admission.mjs";
+import { CONTRACT_FILE, archiveIdentity } from "./legacy-contract-receipt.mjs";
+import { claimSignedBytes, PUBLICATION_CLAIM_SCHEMA } from "./receipt-signature.mjs";
+
+const sha = (b) => createHash("sha256").update(b).digest("hex");
+function makeKey(host, brokerDigest) {
+  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const jwk = publicKey.export({ format: "jwk" });
+  const publicKeyHex = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x, "base64url"), Buffer.from(jwk.y, "base64url")]).toString("hex");
+  return { privateKey, pin: { publicKey: publicKeyHex, keyId: sha(Buffer.from(publicKeyHex, "hex")), host, brokerDigest } };
+}
+const BROKER = "d".repeat(64); const HOST = "BOGUS-DELL";
+const key = makeKey(HOST, BROKER); const other = makeKey(HOST, BROKER);
+const COMMIT = "c".repeat(40); const TREE = "9".repeat(40); const RUN = "1".repeat(64);
+const archiveBytes = Buffer.from("the packed gate archive"); const archive = archiveIdentity(archiveBytes);
+const sourceOf = (over = {}) => Buffer.from(JSON.stringify({ schema: "rustright.trusted-gate-source/1", package: "@rightkit/release", version: "0.6.62", integrity: archive.integrity, sha256: archive.sha256, origin: "ci-artifact", ...over }));
+const manifestOf = (source) => Buffer.from(`./node_modules/@rightkit/release/package.json\tfile\t-\t${"3".repeat(64)}\n./trusted-gate-source.json\tfile\t-\t${sha(source)}\n`);
+const sourceBytes = sourceOf(); const manifestBytes = manifestOf(sourceBytes); const SEALED = sha(manifestBytes);
+const pipeline = { attestation: { win32: key.pin } };
+const contractText = fs.readFileSync(CONTRACT_FILE, "utf8");
+
+/** One broker job as handed over: { id, publication }, signed by `signer`, with the commit and tree the broker signed. */
+function claim(n, { signer = key, commit = COMMIT, tree = TREE, command = "clippy", extra = {} } = {}) {
+  const jobId = `job-${n}`;
+  const payload = { schema: PUBLICATION_CLAIM_SCHEMA, keyId: signer.pin.keyId, host: signer.pin.host, broker: { brokerDigest: signer.pin.brokerDigest, version: "rustright-x" }, jobId, nonce: String(n).repeat(64).slice(0, 64), gate: { commit, tree }, result: { status: "SUCCEEDED", exitCode: 0 }, command, payloadSha256: "5".repeat(64), ...extra };
+  const doc = { id: jobId, publication: { schema: PUBLICATION_CLAIM_SCHEMA, payload, signature: { alg: "ES256", keyId: signer.pin.keyId, value: sign("sha256", claimSignedBytes(payload), { key: signer.privateKey, dsaEncoding: "ieee-p1363" }).toString("hex") } } };
+  const bytes = Buffer.from(JSON.stringify(doc));
+  return { jobId, bytes, entry: { requestId: jobId, claimSha256: sha(bytes) } };
+}
+const refused = (r, re) => { assert.equal(r.ok, false, "must be refused"); assert.match(r.problems.join(" | "), re); };
+
+test("contract-nn.json names the real-app judge's files and the contract's hash, and keeps the hashes of the retired contract test", async () => {
+  const listed = JSON.parse(fs.readFileSync(new URL("./contract-nn.json", import.meta.url), "utf8"));
+  assert.deepEqual(Object.keys(listed), ["schema", "contractSha256", "runnerFiles", "ids", "retiredRunner"]);
+  assert.equal(listed.schema, "rightkit.contract-nn/1");
+  assert.equal(listed.contractSha256, sha(fs.readFileSync(CONTRACT_FILE)), "docs/GATE-CONTRACT.md changed: write its sha256 into packages/release/contract-nn.json (contractSha256)");
+  assert.deepEqual(listed.runnerFiles, [...APP_JUDGE_FILES].sort(), "the sealed list names the files that judge the real-app acceptance");
+  for (const name of listed.runnerFiles) assert.ok(fs.existsSync(new URL(`./${name}`, import.meta.url)), `${name} is in the package`);
+  // The broker installer reads this list before it lets a gate become trusted (rustright trusted_gate.rs contract_inputs): it refuses a package whose list names
+  // no NN id or whose files do not include acceptance-lines.mjs. The ids name no test here any more: the twelve-line fixture acceptance is removed.
+  assert.ok(listed.runnerFiles.includes("acceptance-lines.mjs"));
+  assert.ok(listed.ids.length > 0 && listed.ids.every((id) => /^NN\d\d$/.test(id)));
+  const files = JSON.parse(fs.readFileSync(new URL("./package.json", import.meta.url), "utf8")).files;
+  assert.ok(files.includes("*.json") && files.includes("*.mjs"), "the package carries contract-nn.json and the judge");
+  // Nothing of the twelve-line fixture acceptance is left to run.
+  for (const gone of ["./acceptance-cases.json", "./acceptance-run.mjs", "./acceptance-callers.mjs", "./acceptance-result.mjs", "./acceptance-lines.test.mjs", "./acceptance-cases.test.mjs"]) assert.equal(fs.existsSync(new URL(gone, import.meta.url)), false, `${gone} was deleted`);
+  const reader = await import("./acceptance-lines.mjs"); const facts = await import("./acceptance-cases.mjs");
+  for (const judge of ["judgeRun", "readAcceptanceLines", "parseAcceptanceLines", "CHECK_IDS"]) assert.equal(judge in reader, false, `acceptance-lines.mjs still exports ${judge}`);
+  for (const judge of ["decideAll", "decideCase", "decideRealBuild", "LINE_IDS"]) assert.equal(judge in facts, false, `acceptance-cases.mjs still exports ${judge}`);
+  // The retired runner: what an old receipt is judged against, and nothing that runs.
+  const retired = listed.retiredRunner;
+  assert.equal(retired.retiredIn, "rightkit#1514 step 9");
+  for (const field of ["contractSha256", "budgetsSha256", "runnerSha256"]) assert.match(retired[field], /^[0-9a-f]{64}$/, field);
+  assert.equal(retired.ids.length, 43); assert.deepEqual(retired.signedLaunches.map((l) => l.label), ["S12:crate", "S12:manifest"]);
+  assert.ok(retired.runnerFiles.some((f) => f.name === "gate-acceptance.mjs" && f.sha256 === retired.runnerSha256), "the retired runner's own hash is in its file list");
+  assert.ok(retired.runnerFiles.every((f) => /^[0-9a-f]{64}$/.test(f.sha256) && !f.name.includes("..")));
+  for (const gone of ["./gate-acceptance.mjs", "../../ci/gate-acceptance-budgets.json"]) assert.equal(fs.existsSync(new URL(gone, import.meta.url)), false, `${gone} was deleted`);
+});
+
+test("9.6 an old contract-test receipt is still read, against the retired runner's recorded hashes, and is refused when it is not that runner's", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-legacy-"));
+  try {
+    fs.mkdirSync(path.join(dir, "job-claims"));
+    const receiptFile = path.join(dir, "receipt.json"); const archiveFile = path.join(dir, "a.tgz");
+    fs.writeFileSync(archiveFile, archiveBytes);
+    const old = { schema: "rightkit.contract-test-receipt/1", jobClaims: "job-claims", host: "dell", gate: { kind: "candidate", sealedSha256: SEALED }, contractSha256: "a".repeat(64), runnerSha256: "e".repeat(64), budgetsSha256: "b".repeat(64), jobs: [] };
+    fs.writeFileSync(receiptFile, JSON.stringify(old));
+    const pipelineFile = path.join(dir, "pipeline.json"); fs.writeFileSync(pipelineFile, JSON.stringify(pipeline));
+    const result = admitFromFiles({ receiptFile, archiveFile, commit: COMMIT, pipelineFile, treeOf: () => TREE });
+    refused(result, /./);
+    const text = result.problems.join(" | ");
+    assert.doesNotMatch(text, /cannot be read/, "nothing it reads is missing from the tree");
+    // Each of these is compared with what contract-nn.json recorded of the retired runner.
+    for (const re of [/the contract changed after the dell receipt was written/, /the runner changed after the dell receipt was written/, /judged against other budgets/, /runner files are not this runner's; not listed: background-process\.mjs/, /launch S12:crate cannot be served from a cache/]) assert.match(text, re);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the contract's GC-A27 table is the fifteen real-app lines, word for word as the judge has them", () => {
+  for (const l of APP_LINES) assert.ok(contractText.includes(`| \`${l.id}\` | ${l.line} |`), `docs/GATE-CONTRACT.md GC-A27 does not carry ${l.id} as the judge words it`);
+  assert.equal(APP_LINES.length, 15);
+});
+
+test("real-app acceptance verdict admission accepts valid full and baseline runs and refuses violations", () => {
+  const appJudgeFiles = appJudgeFileHashes();
+  for (const f of APP_JUDGE_FILES) assert.match(String(appJudgeFiles[f]), /^[0-9a-f]{64}$/, f);
+  const APP_BASE = "1".repeat(40); const APP_BASE_TREE = "2".repeat(40);
+  const APP_NEXT = "3".repeat(40); const APP_NEXT_TREE = "4".repeat(40);
+  const cBase = claim(10, { commit: APP_BASE, tree: APP_BASE_TREE });
+  const cNext = claim(11, { commit: APP_NEXT, tree: APP_NEXT_TREE });
+  const makeLines = (over = {}) => Object.fromEntries(APP_LINES.map((l) => [l.id, { line: l.line, words: l.words, status: over[l.id] ?? "pass", detail: "ok" }]));
+  const appFixture = (over = {}, claims = [cBase, cNext]) => {
+    const bundle = new Map(claims.map((c) => [c.jobId, c.bytes]));
+    const result = {
+      schema: APP_ACCEPTANCE_VERDICT_SCHEMA, runId: RUN, host: "dell", commit: COMMIT, tree: TREE,
+      gate: { path: `D:\\gates\\trusted-gates\\candidates\\${SEALED}\\node_modules\\@rightkit\\release\\bin\\rightkit-gate.mjs`, sealedSha256: SEALED },
+      judgeFiles: { ...appJudgeFiles }, baselineUnmeasured: false, pass: true,
+      jobClaims: "job-claims", gateSeal: "gate-seal",
+      apps: [{ name: "heardright", base: APP_BASE, baseTree: APP_BASE_TREE, next: APP_NEXT, nextTree: APP_NEXT_TREE }],
+      lines: makeLines(), jobs: claims.map((c) => c.entry), ...over,
+    };
+    const readJob = (id) => { if (!bundle.has(id)) throw Object.assign(new Error("absent"), { code: "ENOENT" }); return bundle.get(id); };
+    return { result, readJob, bundle };
+  };
+  const admitApp = (f, over = {}) => admitAppAcceptanceResult({ result: f.result, readJob: f.readJob, archiveBytes, commit: COMMIT, tree: TREE, pipeline, appJudgeFiles, manifestBytes, sourceBytes, ...over });
+  assert.equal(admitApp(appFixture()).ok, true);
+  assert.equal(admitApp(appFixture({ lines: makeLines({ AA14: "not measured" }), baselineUnmeasured: true })).ok, true);
+  refused(admitApp(appFixture({ lines: makeLines({ AA14: "not measured" }), baselineUnmeasured: false })), /AA14/);
+  refused(admitApp(appFixture({ lines: makeLines({ AA11: "not measured" }), baselineUnmeasured: true })), /AA11/);
+  refused(admitApp(appFixture({ lines: makeLines({ AA03: "fail" }) })), /AA03/);
+  refused(admitApp(appFixture({ judgeFiles: { ...appJudgeFiles, "app-acceptance-run.mjs": "0".repeat(64) } })), /judge file app-acceptance-run\.mjs/);
+  refused(admitApp(appFixture({ gate: { path: "x", sealedSha256: "0".repeat(64) } })), /seal to archive/);
+  refused(admitApp(appFixture({ host: "other" })), /not a host/);
+  { const f = appFixture(); f.bundle.delete("job-10"); refused(admitApp(f), /job-10.*not in the bundle/); }
+  refused(admitApp(appFixture({}, [cBase, claim(12, { commit: "f".repeat(40), tree: APP_NEXT_TREE })])), /job-12.*app commits/);
+  // Also exercise admitFromFiles round-trip with APP_ACCEPTANCE_VERDICT_SCHEMA
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-app-adm-"));
+  try {
+    const f = appFixture();
+    fs.writeFileSync(path.join(dir, "app-verdict.json"), JSON.stringify(f.result));
+    fs.mkdirSync(path.join(dir, "job-claims"), { recursive: true });
+    for (const [id, bytes] of f.bundle) fs.writeFileSync(path.join(dir, "job-claims", `${id}.json`), bytes);
+    fs.mkdirSync(path.join(dir, "gate-seal"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "gate-seal", "manifest.txt"), manifestBytes);
+    fs.writeFileSync(path.join(dir, "gate-seal", "trusted-gate-source.json"), sourceBytes);
+    const archiveFile = path.join(dir, "pkg.tgz"); fs.writeFileSync(archiveFile, archiveBytes);
+    const pipelineFile = path.join(dir, "pipeline.json"); fs.writeFileSync(pipelineFile, JSON.stringify(pipeline));
+    const ok = admitFromFiles({ receiptFile: path.join(dir, "app-verdict.json"), archiveFile, commit: COMMIT, pipelineFile, treeOf: () => TREE });
+    assert.deepEqual(ok.problems, []); assert.equal(ok.ok, true);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a twelve-line fixture result is refused by name, and a refused real-app verdict throws before the publish entry starts npm", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-acc-adm-"));
+  try {
+    const archiveFile = path.join(dir, "pkg.tgz"); fs.writeFileSync(archiveFile, archiveBytes);
+    const pipelineFile = path.join(dir, "rk-pipeline.json"); fs.writeFileSync(pipelineFile, JSON.stringify(pipeline));
+    const receiptFile = path.join(dir, "result.json");
+    fs.writeFileSync(receiptFile, JSON.stringify({ schema: RETIRED_TWELVE_LINE_SCHEMA, pass: true, lines: [], jobs: [], jobClaims: "job-claims", gateSeal: "gate-seal" }));
+    const old = admitFromFiles({ receiptFile, archiveFile, commit: COMMIT, pipelineFile, treeOf: () => TREE });
+    refused(old, /twelve-line fixture acceptance, removed on 30 Nov 2026.*real-app acceptance verdict/);
+    let publishes = 0;
+    const enter = () => { gateReleaseGuard({ name: GATE_PACKAGE, archiveFile, commit: COMMIT, env: { RK_GATE_CONTRACT_RECEIPT: receiptFile }, pipelineFile, admit: (a) => admitFromFiles({ ...a, treeOf: () => TREE }) }); publishes += 1; };
+    assert.throws(enter, /is not published: its contract-test receipt does not admit this archive/); assert.equal(publishes, 0, "no publish after the twelve-line result");
+    // A real-app verdict with one line failed: refused the same way, before any publish.
+    const lines = Object.fromEntries(APP_LINES.map((l) => [l.id, { line: l.line, words: l.words, status: l.id === "AA06" ? "fail" : "pass", detail: "x" }]));
+    fs.writeFileSync(receiptFile, JSON.stringify({ schema: APP_ACCEPTANCE_VERDICT_SCHEMA, host: "dell", commit: COMMIT, tree: TREE, gate: { path: "x", sealedSha256: SEALED }, judgeFiles: appJudgeFileHashes(), pass: false, jobClaims: "job-claims", gateSeal: "gate-seal", apps: [], lines, jobs: [] }));
+    assert.throws(enter, /AA06 is "fail"/); assert.equal(publishes, 0, "no publish after a failed line");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

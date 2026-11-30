@@ -18,7 +18,7 @@ import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { CONTRACT_JOBS_ENV, CONTRACT_RUN_ID_ENV, CONTRACT_SEALED_ENV, CONTRACT_STEP_ENV } from "./gate-seam.mjs";
-import { claimOf } from "./acceptance-result.mjs";
+import { claimOf } from "./receipt-claim.mjs";
 
 export const SMOKE_SCHEMA = "rightkit.host-smoke/1";
 export const SMOKE_STEP = "smoke";

@@ -1,34 +1,29 @@
-// Admission of a gate-package release judged by the twelve-line result (docs/GATE-CONTRACT.md GC-A27, rightkit#1514 step 9; design table
-// D:/scratch/loop-review/twelve-line-step9/design-table.md). Run where the archive is about to be published, with no broker: it judges only what it is handed.
+// Admission of a gate-package release judged by the real-app acceptance (docs/GATE-CONTRACT.md GC-A27; Adrian, 30 Nov 2026: "acceptance should be based on a
+// combination of HR, CR and pulse actual apps being built"). Run where the archive is about to be published, with no broker: it judges only what it is handed.
 // It refuses unless every one of the following holds (default refuse).
-//   1. The record is a rightkit.acceptance-result/1 (the judge's --result file).
-//   2. Its lines are exactly the checkout's GC-A27 table: the twelve ids, in order, with the sentences character for character.
-//   3. Every verdict is "pass" and `pass` says so.
-//   4. The files that judged the run (acceptance-lines.mjs, its test, acceptance-launch.mjs) hash to this checkout's.
-//   5. The contract text is this checkout's.
-//   6. It is for the release commit and that commit's tree.
-//   7. The host is one the committed pipeline file pins (key, key id, host, broker digest).
-//   8. The run was of the archive's gate: the sealed gate's manifest and source record hash to gate.sealedSha256 and name exactly the archive in question.
-//   9. The broker's claims: the list is not empty; each claim is in the bundle with the listed hash, is only { id, publication }, carries the pinned broker's
-//      signature for that host and build, is for that job id, and names the result's commit and tree.
-// What this proves, and no more: real jobs of this commit and tree went through that host's broker, and the judge, as this checkout has it, found every line
-// true from that run's own records. A publication claim carries no time and the gate's nonces in a twelve-line run are not derived from the run, so a claim is
-// bound to the result by its signed commit and tree, not by the run. The verdict is the judge's own judgement and the result says so (nnBasis).
+//   1. The record is a rightkit.app-acceptance-verdict/1 (written by app-acceptance-run.mjs).
+//   2. Every line AA01 to AA15 is "pass" and `pass` says so (AA14 may be "not measured" only while the record says its time limits are not yet set).
+//   3. The files that judged the run (APP_JUDGE_FILES) hash to this checkout's.
+//   4. When a release commit is given, the record is for it and its tree.
+//   5. The host is one the committed pipeline file pins (key, key id, host, broker digest).
+//   6. The run was of the archive's gate: the sealed gate's manifest and source record hash to gate.sealedSha256 and name exactly the archive in question.
+//   7. The broker's claims: the list is not empty; each claim is in the bundle with the listed hash, is only { id, publication }, carries the pinned broker's
+//      signature for that host and build, is for that job id, and names one of the app commits and trees the record lists.
+// What this proves, and no more: real jobs of those app commits went through that host's broker, and the judge, as this checkout has it, found every line
+// true from those runs' own records. The verdict is the judge's own judgement and the result says so (nnBasis).
+// The twelve-line fixture acceptance this file also admitted until 30 Nov 2026 (rightkit.acceptance-result/1) is removed, with its judge and its cases.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { archiveIdentity, archiveOfSeal } from "./legacy-contract-receipt.mjs";
-import { readAcceptanceLines } from "./acceptance-lines.mjs";
 import { LINE_IDS as APP_LINE_IDS } from "./app-acceptance-lines.mjs";
 import { verifyPublicationClaim } from "./receipt-signature.mjs";
 
-export const ACCEPTANCE_RESULT_SCHEMA = "rightkit.acceptance-result/1";
+/** The schema of the removed twelve-line fixture result: named only so that a record of it is refused by name. */
+export const RETIRED_TWELVE_LINE_SCHEMA = "rightkit.acceptance-result/1";
 export const APP_ACCEPTANCE_VERDICT_SCHEMA = "rightkit.app-acceptance-verdict/1";
-/** The files the twelve-line judgement is made of, relative to the package. */
-// Step F, the lock (Adrian, 2026-11-25): every file the acceptance judge imports (acceptance-run.mjs and everything it reaches inside this package), the cases
-// file it judges against, and the old judge's test. A file the judge comes to import that is not listed here fails acceptance-admission.test.mjs.
-export const JUDGE_FILES = Object.freeze(["acceptance-callers.mjs","acceptance-cases.json","acceptance-cases.mjs","acceptance-launch.mjs","acceptance-lines.mjs","acceptance-lines.test.mjs","acceptance-rows.mjs","acceptance-run.mjs","atomic-write.mjs","background-process.mjs","broker-client.mjs","disk-policy.mjs","gate-seam.mjs","gate-serve.mjs","gate-stages.mjs","managed-root-guard.mjs","managed-roots.mjs","platform-dir.mjs","rustright-names.mjs","snapshot-changes.mjs","snapshot-git.mjs","snapshot-identity.mjs","snapshot-root-config.mjs","snapshot.mjs"]);
+/** The files the real-app judgement is made of, relative to the package (the broker installer checks the same seven by name: rustright trusted_gate.rs). */
 export const APP_JUDGE_FILES = Object.freeze(["acceptance-cases.mjs", "acceptance-launch.mjs", "acceptance-lines.mjs", "app-acceptance-lines.mjs", "app-acceptance-run.mjs", "app-acceptance.json", "background-process.mjs"]);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -36,11 +31,6 @@ const PLATFORM_OF = Object.freeze({ mac: "darwin", dell: "win32" });
 
 function hashListedFiles(names, dir = here) {
   return Object.fromEntries(names.map((name) => { try { return [name, sha256(fs.readFileSync(path.join(dir, name)))]; } catch { return [name, null]; } }));
-}
-
-/** The sha256 of each judge file in `dir` (this package by default); a file that cannot be read is null. */
-export function judgeFileHashes(dir = here) {
-  return hashListedFiles(JUDGE_FILES, dir);
 }
 
 /** The sha256 of each real-app acceptance judge file in `dir` (this package by default); a file that cannot be read is null. */
@@ -93,56 +83,6 @@ function verifyClaimBundle({ jobs, pins, readJob, problems, facts, onPayload }) 
     let payload; try { payload = verifyPublicationClaim(doc, pins, job.requestId); } catch (e) { problems.push(`${name}: ${e.code ? `${e.code}: ` : ""}${e.message}`); continue; }
     if (onPayload(name, payload)) facts.jobsVerified += 1;
   }
-}
-
-/**
- * `result`: the parsed acceptance result. `readJob(requestId)`: the bytes of that job's claim from the bundle (throws when absent). `archiveBytes`: the archive in
- * question. `commit`, `tree`: the release commit and its tree. `pipeline`: ci/rk-pipeline.json (parsed). `contractText`, `contractSha256`: of this checkout.
- * `judgeFiles`: judgeFileHashes() of this checkout. `manifestBytes`, `sourceBytes`: the sealed gate's manifest and source record. Returns { ok, problems, facts }.
- */
-export function admitAcceptanceResult({ result, readJob, archiveBytes, commit, tree, pipeline, contractText, contractSha256, judgeFiles, manifestBytes = null, sourceBytes = null }) {
-  const problems = [];
-  const facts = { host: result?.host ?? null, version: null, sealedSha256: result?.gate?.sealedSha256 ?? null, archiveSha256: null, jobsListed: 0, jobsVerified: 0, signedSteps: [], nnBasis: "twelve-line-judge" };
-  // 1
-  if (result?.schema !== ACCEPTANCE_RESULT_SCHEMA) { problems.push(`the record's schema is ${JSON.stringify(result?.schema ?? null)}, not ${ACCEPTANCE_RESULT_SCHEMA}`); return { ok: false, problems, facts }; }
-  // 2 and 3: the twelve lines as the checkout's table has them, every one a pass
-  let want = []; try { want = readAcceptanceLines(contractText); } catch (e) { problems.push(`this checkout's GC-A27 table cannot be read (${e.message})`); }
-  const lines = Array.isArray(result.lines) ? result.lines : [];
-  if (want.length && (lines.length !== want.length || want.some((w, i) => lines[i]?.id !== w.id))) problems.push(`the result does not carry the twelve lines ${want.map((w) => w.id).join(", ")} in that order (it carries ${lines.map((l) => l?.id).join(", ") || "none"})`);
-  else for (const [i, w] of want.entries()) {
-    if (lines[i].text !== w.text) problems.push(`${w.id}: the sentence in the result is not this checkout's text`);
-    if (lines[i].verdict !== "pass") problems.push(`${w.id} is ${lines[i].verdict}, not "pass"`);
-  }
-  if (result.pass !== true) problems.push(`the result's pass is ${JSON.stringify(result.pass ?? null)}, not true`);
-  // 4 and 5: judged by this checkout's judge, against this checkout's contract
-  for (const name of JUDGE_FILES) {
-    const have = result.judgeFiles?.[name]; const mine = judgeFiles?.[name] ?? null;
-    if (typeof have !== "string" || mine === null || have !== mine) problems.push(`judge file ${name} is ${have ?? "absent"} in the result, this checkout's is ${mine ?? "absent"}`);
-  }
-  if (result.contractSha256 !== contractSha256) problems.push(`the contract the result was judged against (${String(result.contractSha256).slice(0, 12)}) is not this checkout's (${String(contractSha256).slice(0, 12)})`);
-  // 6
-  if (!commit || !/^[0-9a-f]{40}$/.test(commit)) problems.push("no release commit was given");
-  else if (result.commit !== commit) problems.push(`the result is for commit ${String(result.commit).slice(0, 12)}, the release commit is ${commit.slice(0, 12)}`);
-  if (!tree) problems.push("no tree for the release commit was given");
-  else if (result.tree !== tree) problems.push(`the result's tree ${String(result.tree).slice(0, 12)} is not the release commit's tree ${tree.slice(0, 12)}`);
-  // 7
-  const pins = verifyHostPins({ host: result.host, pipeline, problems });
-  // 8: the run was of the archive's gate
-  verifySealedArchive({ gate: result.gate, archiveBytes, manifestBytes, sourceBytes, problems, facts });
-  // 9: the broker's claims
-  verifyClaimBundle({
-    jobs: result.jobs,
-    pins,
-    readJob,
-    problems,
-    facts,
-    onPayload: (name, payload) => {
-      if (payload.gate?.commit !== result.commit) { problems.push(`${name}: the broker signed commit ${String(payload.gate?.commit).slice(0, 12)}, the result is for ${String(result.commit).slice(0, 12)}`); return false; }
-      if (payload.gate?.tree !== result.tree) { problems.push(`${name}: the broker signed tree ${String(payload.gate?.tree).slice(0, 12)}, the result is for ${String(result.tree).slice(0, 12)}`); return false; }
-      return true;
-    },
-  });
-  return { ok: problems.length === 0, problems, facts };
 }
 
 /**

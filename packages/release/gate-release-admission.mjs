@@ -1,4 +1,6 @@
-// The twelve-line result (rightkit.acceptance-result/1, acceptance-admission.mjs) is admitted first; what follows describes the old contract-test receipt, still read against the
+// A real-app acceptance verdict (rightkit.app-acceptance-verdict/1, app-acceptance-admission.mjs: HeardRight, CodeRight and Pulse built through the gate) is admitted
+// first. The twelve-line fixture result (rightkit.acceptance-result/1) is no longer admitted: that test was removed on 30 Nov 2026 (Adrian: "acceptance should be
+// based on a combination of HR, CR and pulse actual apps being built"). What follows describes the old contract-test receipt, still read against the
 // hashes contract-nn.json keeps of the retired runner (`retiredRunner`; the runner itself was deleted in rightkit#1514 step 9).
 // Admission of a gate-package release (docs/GATE-CONTRACT.md NN31: no gate is released without a passing contract test; loop matrix G21, G26).
 //
@@ -31,7 +33,7 @@ import { createHash } from "node:crypto";
 import { CONTRACT_FILE, archiveIdentity, archiveOfSeal, verifyReleaseReceipts } from "./legacy-contract-receipt.mjs";
 import { contractJobNonce } from "./gate-seam.mjs";
 import { verifyPublicationClaim } from "./receipt-signature.mjs";
-import { ACCEPTANCE_RESULT_SCHEMA, APP_ACCEPTANCE_VERDICT_SCHEMA, admitAcceptanceResult, admitAppAcceptanceResult, appJudgeFileHashes, judgeFileHashes } from "./acceptance-admission.mjs";
+import { APP_ACCEPTANCE_VERDICT_SCHEMA, RETIRED_TWELVE_LINE_SCHEMA, admitAppAcceptanceResult, appJudgeFileHashes } from "./app-acceptance-admission.mjs";
 import { execFileSync } from "node:child_process";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -134,7 +136,9 @@ export function admitFromFiles({ receiptFile, archiveFile, commit, pipelineFile 
   const pipeline = read("the pipeline file", pipelineFile ?? path.resolve(here, "..", "..", "ci", "rk-pipeline.json"), true);
   const sealed = read("contract-nn.json", path.join(here, "contract-nn.json"), true);
   if (problems.length) return { ok: false, problems, facts: null };
-  // A real-app verdict (rightkit.app-acceptance-verdict/1) or twelve-line result (GC-A27) is admitted by its own rules; any other record is the old contract-test receipt.
+  // A real-app verdict (rightkit.app-acceptance-verdict/1) is admitted by its own rules. A twelve-line fixture result is refused by name: its judge is gone.
+  // Any other record is the old contract-test receipt.
+  if (receipt.schema === RETIRED_TWELVE_LINE_SCHEMA) return { ok: false, problems: [`the record is a ${RETIRED_TWELVE_LINE_SCHEMA} (the twelve-line fixture acceptance, removed on 30 Nov 2026): a gate release is admitted on a real-app acceptance verdict (${APP_ACCEPTANCE_VERDICT_SCHEMA})`], facts: null };
   if (receipt.schema === APP_ACCEPTANCE_VERDICT_SCHEMA) {
     if (receipt.jobClaims !== "job-claims") return { ok: false, problems: [`the result names its job claims folder as ${JSON.stringify(receipt.jobClaims)}, expected "job-claims"`], facts: null };
     const dir = path.dirname(path.resolve(receiptFile));
@@ -142,17 +146,6 @@ export function admitFromFiles({ receiptFile, archiveFile, commit, pipelineFile 
     const seal = receipt.gateSeal === "gate-seal" ? path.join(dir, "gate-seal") : null;
     let tree = null; try { tree = treeOf(commit); } catch (e) { problems.push(`the tree of ${commit} cannot be read (${e.message})`); }
     const admitted = admitAppAcceptanceResult({ result: receipt, readJob: (id) => fs.readFileSync(path.join(dir, "job-claims", `${id}.json`)), archiveBytes, commit, tree, pipeline, appJudgeFiles: appJudgeFileHashes(),
-      manifestBytes: seal ? orNull(path.join(seal, "manifest.txt")) : null, sourceBytes: seal ? orNull(path.join(seal, "trusted-gate-source.json")) : null });
-    return { ...admitted, ok: admitted.ok && problems.length === 0, problems: [...problems, ...admitted.problems] };
-  }
-  if (receipt.schema === ACCEPTANCE_RESULT_SCHEMA) {
-    if (receipt.jobClaims !== "job-claims") return { ok: false, problems: [`the result names its job claims folder as ${JSON.stringify(receipt.jobClaims)}, expected "job-claims"`], facts: null };
-    const dir = path.dirname(path.resolve(receiptFile));
-    const orNull = (f) => { try { return fs.readFileSync(f); } catch { return null; } };
-    const seal = receipt.gateSeal === "gate-seal" ? path.join(dir, "gate-seal") : null;
-    let tree = null; try { tree = treeOf(commit); } catch (e) { problems.push(`the tree of ${commit} cannot be read (${e.message})`); }
-    const contractText = String(fs.readFileSync(CONTRACT_FILE));
-    const admitted = admitAcceptanceResult({ result: receipt, readJob: (id) => fs.readFileSync(path.join(dir, "job-claims", `${id}.json`)), archiveBytes, commit, tree, pipeline, contractText, contractSha256: sha256(contractText), judgeFiles: judgeFileHashes(),
       manifestBytes: seal ? orNull(path.join(seal, "manifest.txt")) : null, sourceBytes: seal ? orNull(path.join(seal, "trusted-gate-source.json")) : null });
     return { ...admitted, ok: admitted.ok && problems.length === 0, problems: [...problems, ...admitted.problems] };
   }

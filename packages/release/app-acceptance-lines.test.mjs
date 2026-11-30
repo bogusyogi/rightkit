@@ -97,23 +97,23 @@ test("AA10: apps launched together must each reach the broker while the others a
   assert.equal(aa10([stopped, h, p]).status, PASS);
 });
 
-test("AA11: an overlapping second run of one app either refuses cleanly under GC-A29 or waits in line; an overlapping broker request fails", () => {
+test("AA11: an overlapping second run of one app and the same kind is refused at once (GC-A29); one that waited and ran, or reached the broker, fails", () => {
   const first = run("a", "twice-1", [job("clippy", ["x"], { submitted: 1000 })], { startMs: 0, endMs: 50_000 });
-  const waitLine = "2026-11-30T00:00:00.100Z rightkit-gate: waiting in line for this repository's snapshot: snapshot is held by pid 1";
-  const heldLine = "2026-11-30T00:00:51.000Z rightkit-gate: snapshot lock held b0dc94f2 (after 51 s in line)";
-  const waited = run("a", "twice-2", [job("clippy", ["x"], { submitted: 52_000 })], { startMs: 100, endMs: 60_000, lockHeldMs: 51_000, log: `${waitLine}\n${heldLine}` });
-  const ok = aa11(first, waited);
-  assert.equal(ok.status, PASS); assert.match(ok.detail, /waited 50\.9 s in line/); assert.match(ok.detail, /both passed/);
-  // 30 Nov, Dell: the second run waited 887 s, ran, and failed on the app's own rows, as the first had. That is not a refusal.
-  const bothFailed = aa11({ ...first, exit: 1 }, { ...waited, exit: 1, log: `${waitLine}\n${heldLine}\nrightkit-gate: BLOCKED (2)` });
-  assert.equal(bothFailed.status, PASS); assert.match(bothFailed.detail, /exited 1 and 1/);
-  const cleanRefusal = run("a", "twice-2", [], { startMs: 100, endMs: 200, exit: 1, log: "rightkit-gate: BLOCKED: snapshot is held by pid 1", record: { status: "blocked" } });
+  const waitLine = "2026-11-30T00:00:00.100Z rightkit-gate: waiting in line for this repository's snapshot: it is held by a \"check\" run (pid 1, commit 0123456789ab)";
+  const heldLine = "2026-11-30T00:00:51.000Z rightkit-gate: snapshot lock held b0dc94f2";
+  // The gate's own refusal of a run of the holder's kind (snapshot.mjs takeSnapshotLockForRun).
+  const refusal = "rightkit-gate: BLOCKED: this repository's snapshot is held by a \"compile\" run (pid 1, commit 0123456789ab), the same kind as this one: two runs of one kind are never queued; cancel that run to let this one go, or let it finish; nothing ran";
+  const cleanRefusal = run("a", "twice-2", [], { startMs: 100, endMs: 200, exit: 1, log: refusal, record: { status: "blocked" } });
   const r = aa11(first, cleanRefusal);
   assert.equal(r.status, PASS); assert.match(r.detail, /GC-A29/);
+  // Waiting in line is for a run of another kind. Two of one kind: the second that waited 51 s and then ran was not refused.
+  const waited = run("a", "twice-2", [job("clippy", ["x"], { submitted: 52_000 })], { startMs: 100, endMs: 60_000, lockHeldMs: 51_000, log: `${waitLine}\n${heldLine}` });
+  const notRefused = aa11(first, waited);
+  assert.equal(notRefused.status, FAIL); assert.match(notRefused.detail, /was not refused: it waited in line and then ran/);
   const crashWithoutLock = run("a", "twice-2", [], { startMs: 100, endMs: 200, exit: 2, log: "something exploded" });
   assert.equal(aa11(first, crashWithoutLock).status, FAIL);
   const silent = run("a", "twice-2", [], { startMs: 100, endMs: 60_000, lockHeldMs: 51_000, log: heldLine });
-  assert.equal(aa11(first, silent).status, FAIL, "a second run that overlapped the first must say it waited");
+  assert.equal(aa11(first, silent).status, FAIL, "a second run of the same kind that got the snapshot while the first was going was not refused");
   const early = run("a", "twice-2", [job("clippy", ["x"], { submitted: 20_000 })], { startMs: 100, endMs: 60_000, lockHeldMs: 51_000, log: `${waitLine}\n${heldLine}` });
   assert.equal(aa11(first, early).status, FAIL, "nothing of the second run may reach the broker before the first ended");
   const after = run("a", "twice-2", [], { startMs: 70_000, endMs: 90_000, lockHeldMs: 70_500, log: heldLine });

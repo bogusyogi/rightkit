@@ -112,13 +112,6 @@ test("NN08: the probe shares the Class A digest's pnpm version where no pin exis
   assert.equal(await run(pinned, plainC), 2, "a pin: separate answers");
 });
 
-test("NN06: the acceptance run does not start case 2 within 45 minutes of UTC midnight", async () => {
-  const { minutesToUtcMidnight, MIDNIGHT_MARGIN_MIN } = await import("./acceptance-run.mjs");
-  assert.equal(MIDNIGHT_MARGIN_MIN, 45);
-  assert.equal(minutesToUtcMidnight(new Date("2026-11-24T23:59:00Z")), 1);
-  assert.equal(minutesToUtcMidnight(new Date("2026-11-25T00:03:00Z")), 1437);
-});
-
 test("NN08: the pnpm probe keeps its answer behind the snapshot's direct-read wrapper, never behind a test fake", async () => {
   const { startsRealPrograms, defaultSpawnAsync } = await import("./deterministic-scans.mjs");
   const { directReadSpawn } = await import("./snapshot-metadata.mjs");

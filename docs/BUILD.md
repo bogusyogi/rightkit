@@ -82,7 +82,7 @@ Verification pending: RESET-A/W/C/O & migrated P1/P2/P3/recovery are prepared, n
 
 ### Kept from before the reset
 
-The twelve GC-A27 acceptance lines (NN01 to NN12) are judged by `packages/release/acceptance-lines.mjs` from the records of one run launched by `acceptance-launch.mjs`; `acceptance-result.mjs` writes that run's result and `gate-release-admission.mjs` admits a gate release only on a result in which all twelve lines passed. The earlier 43-rule test (`gate-acceptance.mjs`) was retired in rightkit#1514 step 9 (GATE-CONTRACT.md, GC-A27 history).
+The GC-A27 acceptance is a run on three real apps (HeardRight, CodeRight and Pulse; `packages/release/app-acceptance.json`): `app-acceptance-run.mjs` launches them, `app-acceptance-lines.mjs` judges its fifteen lines (AA01 to AA15) from the runs' own records and writes `app-verdict.json`, and `gate-release-admission.mjs` admits a gate release only on a verdict in which every line passed. The twelve-line fixture test (NN01 to NN13, `rk-witness-fixture`) was removed on 2026-11-30. The earlier 43-rule test (`gate-acceptance.mjs`) was retired in rightkit#1514 step 9 (GATE-CONTRACT.md, GC-A27 history).
 
 | Check | Rule |
 |---|---|

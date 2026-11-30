@@ -20,8 +20,8 @@ import { launch } from "./acceptance-launch.mjs";
 import { factsOfRun, groupOf } from "./acceptance-cases.mjs";
 import { verifierArgv } from "./acceptance-lines.mjs";
 import { judge, LINES } from "./app-acceptance-lines.mjs";
-import { claimOf, sealedOfGatePath } from "./acceptance-result.mjs";
-import { APP_ACCEPTANCE_VERDICT_SCHEMA, appJudgeFileHashes } from "./acceptance-admission.mjs";
+import { claimOf, sealedOfGatePath } from "./receipt-claim.mjs";
+import { APP_ACCEPTANCE_VERDICT_SCHEMA, appJudgeFileHashes } from "./app-acceptance-admission.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const plain = (p) => String(p ?? "").replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();

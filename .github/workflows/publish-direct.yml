@@ -29,7 +29,7 @@ on:
         type: string
         required: true
       gate_acceptance:
-        description: "Only for a run that sealed @rightkit/release: base64 of a gzip tar of the acceptance folder (acceptance-result.json, job-claims/, gate-seal/) that packages/release/acceptance-result.mjs writes"
+        description: "Only for a run that sealed @rightkit/release: base64 of a gzip tar of the real-app acceptance folder (app-verdict.json, job-claims/, gate-seal/) that packages/release/app-acceptance-run.mjs writes"
         type: string
         required: false
         default: ""
@@ -121,7 +121,7 @@ jobs:
           printf '%s' "$GATE_ACCEPTANCE" | base64 -d | gzip -dc | head -c 67108864 > "${RUNNER_TEMP}/gate-acceptance.tar"
           if tar -tvf "${RUNNER_TEMP}/gate-acceptance.tar" | grep -qv '^[-d]'; then echo "the acceptance folder holds a member that is neither a file nor a directory" >&2; exit 1; fi
           tar -xf "${RUNNER_TEMP}/gate-acceptance.tar" --no-same-owner --no-same-permissions -C "$dir"
-          node packages/release/gate-release-admission.mjs --receipt "$dir/acceptance-result.json" --archive "$GATE_ARCHIVE" --commit "$GATE_COMMIT" --pipeline ci/rk-pipeline.json --record "$out/gate-admission.json"
+          node packages/release/gate-release-admission.mjs --receipt "$dir/app-verdict.json" --archive "$GATE_ARCHIVE" --commit "$GATE_COMMIT" --pipeline ci/rk-pipeline.json --record "$out/gate-admission.json"
           echo "artifact=gate-admission-record-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - name: Keep the admission record
         if: ${{ steps.record.outputs.artifact != '' }}

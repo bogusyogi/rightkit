@@ -228,9 +228,30 @@ Adrian, 2026-11-03: "i wnat all dev completely gone. all debug too. completely g
 
 [GC-A27] 2026-11-05: **One end-to-end acceptance run shows what a gate pass is, against the whole contract.** Adrian, 2026-11-05: "does the gate have a e2e test that shows what pass looks like? one that achieves the full contract?" / "isn't that the right call?" (rightkit#1514).
 
+**The acceptance test is a run on three real apps: HeardRight, CodeRight and Pulse** (2026-11-30; Adrian: "acceptance should be based on a combination of HR, CR and pulse actual apps being built"; rightkit#1514). `packages/release/app-acceptance.json` names the apps and their commits. `app-acceptance-run.mjs` launches the three together at one commit, launches them again at the same commit, then at the next commit, and launches one of them twice at once. A pass is all fifteen lines below true for those runs, judged only from the runs' own records (`app-acceptance-lines.mjs`; `app-acceptance-admission.test.mjs` holds this table equal to the judge's wording). A line with no record to judge it from is "not measured", never a pass. A gate release is admitted on that verdict (`rightkit.app-acceptance-verdict/1`, `app-acceptance-admission.mjs`). As of 2026-11-30 this test has not passed: its one run (29 November, the first phase only) gave 5 lines pass, 2 fail and 8 not measured.
+
+| Id | Line |
+|---|---|
+| `AA01` | Class A finishes before anything goes to the broker. |
+| `AA02` | Only the selected commit is built. |
+| `AA03` | One broker request per Cargo workspace, stage and feature set (except 2-phase pre-sidecar clippy/doc split for sidecar-bound crates, with 100% Phase-1 cache hit in Phase 2); test rows never split. |
+| `AA04` | The gate holds nothing back: while it has requests left to send, the broker is never left without one. |
+| `AA05` | No gap between an app's jobs: a queued request starts within the limit once the app's previous job has ended and the host has room. |
+| `AA06` | A second run of the same commit does no work: no Class A program, no broker request, nothing stored. |
+| `AA07` | The next commit reruns only the workspaces its changes touch. |
+| `AA08` | Tests are compiled by the broker and run by the gate. |
+| `AA09` | No test, journey or QA program is a broker job. |
+| `AA10` | Apps do not wait on each other: runs of different apps launched together all reach the broker while the others are still going. |
+| `AA11` | A second overlapping run of the same app and the same kind is refused at once, naming the run that holds the app, and sends nothing to the broker. |
+| `AA12` | No visible window opens. |
+| `AA13` | Every run ends with a record of how it ended, and every cancelled request says why and by whom. |
+| `AA14` | The whole run, time at the broker included, finishes inside its limit. |
+| `AA15` | The host stays usable: processor use stays at the cap. |
+
+**History (2026-11-20 to 2026-11-29): the twelve-line fixture test.** Removed on 2026-11-30 on Adrian's word (dictated: "I specifically asked that the acceptance tests that were in Right be removed, and for CodeWrite, HerdWrite, and Pulse to be used for acceptance testing", meaning RightKit, CodeRight and HeardRight). Its seven fixture cases, its judge, its driver, its result writer and its admission are deleted from `packages/release`, and its fixture repository `rk-witness-fixture` is gone; a `rightkit.acceptance-result/1` record is refused by name. `acceptance-lines.mjs`, `acceptance-cases.mjs` and `acceptance-launch.mjs` keep their names because the broker installer names them (rustright `trusted_gate.rs` `APP_JUDGE_FILES`); they hold only the reading of a run's records and its launcher, and no test. Everything from here to the 43-rule history below is the record of that test. Nothing runs it and nothing admits its result.
+
 **The acceptance test is these twelve lines** (2026-11-20; Adrian: "An acceptance test should be a single list of things that has to pass any run"; the twelve agreed by Adrian, chat "gate" and chat "gatecodex"; rightkit#1514). A pass is all twelve lines true for one run, judged only from that run's own records. A line with no record to judge it from is "not measured", never a pass. `packages/release/acceptance-lines.mjs` reads its lines from the table between the two markers below, and refuses to judge if a line has no check or a check has no line. Each id is written in backticks so that the retiring runner, which reads every `| NNxx |` row in this file, does not read these twelve as duplicates of the history table further down.
 
-<!-- acceptance-lines:begin -->
 | Id | Line |
 |---|---|
 | `NN01` | Only the selected commit is built. |
@@ -246,7 +267,6 @@ Adrian, 2026-11-03: "i wnat all dev completely gone. all debug too. completely g
 | `NN11` | The gate's own part of the run, its wall time less the time the shared broker holds its jobs, finishes inside its time limit. |
 | `NN12` | The run ends clean, even if killed: the next ordinary run starts safely by itself. |
 | `NN13` | Every caller of the gate takes its answer as written: each one, run against a clean commit, gets the answer it needs, and an admission refuses a run that skipped checks. |
-<!-- acceptance-lines:end -->
 
 **The twelve-line test is locked** (2026-11-21, rightkit#1514; Adrian: "get rhrough all the steps immediately. no more reviews"). The independent sign-off of step 4 was not done: the reviews were stopped on his word, so no reviewer signed the test off and none is claimed. The lines above are not reworded. The files that judge them, as committed, with their sha256: `packages/release/acceptance-lines.mjs` `a812f01a339720ce6a958142bc3b0789547bae58d7adece50d57606a418fca04`; `packages/release/acceptance-lines.test.mjs` `d7dfd747c1db0fd3035d8f67eea1d792ea296e2ba496e2417ea160ca7f8546f0`; `packages/release/acceptance-launch.mjs` `aec5181e27fa5b0790b1edebdd8b27887662e865a0994f9599dd2b9d97d6df1f`. A change to any of the three after this line needs Adrian's approval, cited in its commit. Re-recorded again 2026-11-21 after four more changes the real runs showed (Adrian: "Approve all four"): the receipt verifier gets the pinned broker digest and the receipt's own job id, nonce and request digest; NN05 fails a broker job no known row explains only when the inventory covers every kind of row; `rustright trampoline-capability` is a known probe; NN09 accepts a split by target (below). Before that, re-recorded after six changes the first real Dell runs showed (Adrian: "Approve all six"): the Windows console host and cargo's own rustc target-info probe are not programs the run chose to start; a readiness derived from the last discovery probe, or an owed row with no program in the record, is never a fail; the snapshot lock's job holder may end just after the gate; the Security log export is read with wevtutil and parsed in Node, because PowerShell 5.1's ConvertTo-Json left a quote unescaped in a nested-JSON command line and took 63 ms an event. Lines NN03, NN04, NN05 and the image identity of NN10 are "not measured" on every run until Adrian decides what outside record shows them (his four open decisions); that is stated, not hidden.
 
