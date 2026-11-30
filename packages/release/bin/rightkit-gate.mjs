@@ -6112,7 +6112,7 @@ export async function main(argv, io = {}) {
     const signingAgentHealth = typeof o.signingAgentHealth === "function" ? o.signingAgentHealth : (o.platform === "darwin" ? async () => {
       try { return await requestSigningAgent({ schema: 1, type: "probe" }); }
       catch (error) {
-        if (error?.code === "MAC_SIGNING_AGENT_PROTOCOL") return requestSigningAgent({ type: "health" });
+        if (error?.code === "MAC_SIGNING_AGENT_PROTOCOL") return requestSigningAgent({ schema: 1, type: "health" });
         throw error;
       }
     } : null);
