@@ -1093,7 +1093,7 @@ fn register_chat(harness: &str, session: &str, hook: &HookEvent) {
     {
         return;
     }
-    let Some(pid) = harness_pid(harness) else {
+    let Some(pid) = harness_pid(harness, session) else {
         return;
     };
     let looked_up = if renew {
@@ -1118,26 +1118,49 @@ fn register_chat(harness: &str, session: &str, hook: &HookEvent) {
 
 /// The process of `harness` this hook runs under: the nearest ancestor whose name contains the
 /// harness's name, else the hook's parent. `None` when neither can be found.
-fn harness_pid(harness: &str) -> Option<u32> {
-    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+fn harness_pid(harness: &str, session: &str) -> Option<u32> {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     let mut system = System::new().ok()?;
-    system.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing());
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
+    );
+    // The harness's own process: its name is the harness, or the harness followed by `-` or `.`
+    // (`muse`, `muse.exe`, `muse-bin-1.4.11-R6667.1`), never a name that merely contains it.
+    let own = |process: &sysinfo::Process| {
+        let name = process.name().to_string_lossy().to_ascii_lowercase();
+        name.strip_prefix(harness)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', '.']))
+    };
     let parent = system
         .process(Pid::from_u32(std::process::id()))?
         .parent()?;
     let mut at = Some(parent);
     for _ in 0..8 {
-        let process = system.process(at?)?;
-        // The harness's own process: its name is the harness, or the harness followed by `-` or
-        // `.` (`muse`, `muse.exe`, `muse-bin-1.4.11-R6667.1`), never a name that merely contains it.
-        let name = process.name().to_string_lossy().to_ascii_lowercase();
-        let own = name
-            .strip_prefix(harness)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', '.']));
-        if own {
+        let Some(process) = at.and_then(|pid| system.process(pid)) else {
+            break;
+        };
+        if own(process) {
             return Some(process.pid().as_u32());
         }
         at = process.parent();
+    }
+    // The ancestry broke before reaching the harness: on Windows the plugin launcher starts the hook
+    // detached, so its parent has already exited and recording it made a running Muse chat look gone
+    // ("no chat matches", 2026-11-30). Take the live harness process that names this session on its
+    // command line (`muse resume <id>`), else the only live harness process, else the old answer.
+    let live: Vec<&sysinfo::Process> = system.processes().values().filter(|p| own(p)).collect();
+    let naming = live.iter().find(|p| {
+        p.cmd()
+            .iter()
+            .any(|arg| arg.to_string_lossy().contains(session))
+    });
+    if let Some(process) = naming {
+        return Some(process.pid().as_u32());
+    }
+    if let [only] = live.as_slice() {
+        return Some(only.pid().as_u32());
     }
     Some(parent.as_u32())
 }

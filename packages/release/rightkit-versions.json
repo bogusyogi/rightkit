@@ -614,7 +614,7 @@
     "rightkit-captions": "0.1.1",
     "rightkit-catalog": "0.1.0",
     "rightkit-channel-memory": "0.2.3",
-    "rightkit-chat-bridge": "0.2.7",
+    "rightkit-chat-bridge": "0.2.8",
     "rightkit-child-process": "0.5.17",
     "rightkit-clipboard": "0.1.0",
     "rightkit-clipboard-history": "0.4.0",
@@ -680,7 +680,7 @@
     "rightkit-ffmpeg": "0.3.5",
     "rightkit-file-watch": "0.4.4",
     "rightkit-fs": "0.5.2",
-    "rightkit-fsindex": "0.6.3",
+    "rightkit-fsindex": "0.6.4",
     "rightkit-github": "0.2.1",
     "rightkit-google-apis": "0.2.3",
     "rightkit-google-identity": "0.3.0",
@@ -1092,7 +1092,8 @@
       "0.2.3",
       "0.2.4",
       "0.2.5",
-      "0.2.6"
+      "0.2.6",
+      "0.2.7"
     ],
     "rightkit-child-process": [
       "0.4.0",
@@ -1305,7 +1306,8 @@
       "0.3.0",
       "0.4.1",
       "0.5.0",
-      "0.6.2"
+      "0.6.2",
+      "0.6.3"
     ],
     "rightkit-google-apis": [
       "0.2.0",

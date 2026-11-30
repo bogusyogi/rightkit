@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.8
+
+- Fix: a hook harness whose hook runs detached (Muse on Windows: the plugin launcher's parent has exited) registers the live harness process, the one naming the session on its command line (`muse resume <id>`) or the only one running, instead of the exited launcher, which made a running Muse chat look gone ("no chat matches", 2026-11-30).
+
 ## 0.2.7
 
 - Additive: Antigravity chats (`chat::antigravity`, kind `antigravity`). The roster lists Antigravity's conversations from its own indexes (`~/.gemini/antigravity-cli/conversation_summaries.db` and `~/.gemini/antigravity/conversation_summaries.db`, read-only, merged by id): every running one, and with terminal chats on the idle ones changed within the terminal window. A message reaches one through Antigravity's own entry, `agy agentapi send-message <conversation id> <text>` (no console window, 30 s limit): `queued` when agy accepts it, `refused` with agy's reason, `unsupported` when agy is not installed. A running turn is listed `live`/`busy`, anything else `stale`/`idle` (bogusyogi/pulse#643).
