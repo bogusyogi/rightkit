@@ -1622,10 +1622,11 @@ async function runStages(o, args, root, git, io) {
   }
   if (REMOVED_GATE_STAGES.has(to)) { o.err(removedStageRefusalMessage(to)); return 2; }
   try {
-    const branchRaw = git("rev-parse", "--abbrev-ref", "HEAD");
+    const branchRaw = (o.doorSnapshot || (o.env ?? {}).RK_GATE_RUN) ? null : git("rev-parse", "--abbrev-ref", "HEAD");
+    if (branchRaw === null) throw new Error("nested door run: outer run already judged L16");
     const branch = failed(branchRaw) ? null : text(branchRaw).trim();
     const problem = mainOnlyProblem({ branch: branch === "HEAD" ? null : branch, env: o.env ?? {}, commitArg: option("--commit") ?? null, checkoutBranch: branch === "HEAD" ? null : branch });
-    if (problem && !o.doorSnapshot) { o.err(`${tag} BLOCKED: ${problem}; nothing ran`); return 2; }
+    if (problem && !o.doorSnapshot && !(o.env ?? {}).RK_GATE_RUN) { o.err(`${tag} BLOCKED: ${problem}; nothing ran`); return 2; }
   } catch {  }
   const STAGE_EXPECTED_MS = { check: 300000, compile: 1800000, package: 600000, tool: 600000 };
   if (stagesTo(to)) o.out(`${tag} expected: ${expectedStageLine(stagesTo(to).map((name) => ({ name, expectedMs: STAGE_EXPECTED_MS[name] ?? 600000 })))} (cap: classA concurrency ${classAConcurrency({})} per app, 3 apps <=80% CPU)`);
