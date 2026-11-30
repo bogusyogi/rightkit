@@ -14,9 +14,14 @@ Adrian, 2026-11-30, on being told the pass is signed by his phone through Pulse:
 and that needs my pone? what the fuck kinda stupid process is this?" Where revision 5 below disagrees with this list,
 this list is the decision.
 
-- **The owner pass is a file for one machine and one OS account, signed by a vendor key held on the owner's computer**
-  (Ed25519, the `rightkit-license` shape revision 4 had). The public key is compiled into the two door files.
-  `rightkit-qa` mints it. No phone, no Pulse, no elevated service, no enrolment.
+- **The owner pass is one small signed record for one machine and one OS account** (machine id hash, account id, apps,
+  expiry). It is signed by a P-256 key that `rightkit-qa` makes once inside the computer's security chip (on Windows the
+  Microsoft Platform Crypto Provider), where it cannot be copied out. The public half is compiled into the two door
+  files, which check it with `ring` as before. No phone, no Pulse, no elevated service, no enrolment, no step for the
+  owner. The key is never a plain file: a file can be copied by any program running as the owner, and a copy opens the
+  door on every customer's machine until every app ships a new key (the RR chat's point, taken).
+- **First check of the step, before any other code:** make the key in the chip without elevation, sign one value, verify
+  it. Not tried yet. If the chip refuses, the fallback is a non-exportable key in the Windows software key store.
 - **Anything running as the owner on his computers can mint a pass, and that is accepted.** His agents run QA there
   already. The pass has one job: a customer's copy of the app cannot be driven, because no pass for that machine exists
   and the customer cannot sign one.
