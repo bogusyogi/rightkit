@@ -542,41 +542,6 @@ impl RuntimeApp {
         }
     }
 
-    pub fn dev_seed_history_record(
-        &mut self,
-        transcript: String,
-    ) -> Result<DeliveryRecord, String> {
-        let text = transcript.trim();
-        if text.is_empty() {
-            return Err("seed transcript is empty".to_string());
-        }
-        let record = DeliveryRecord::new(
-            rightkit_transcript_library::delivery::next_delivery_id(0),
-            text,
-            crate::delivery::DeliveryOutcome::CopiedFallback {
-                reason: CopyFallbackReason::NoTextField,
-            },
-            crate::delivery::TargetSnapshot {
-                process_id: None,
-                process_name: Some("native-regression-gate".to_string()),
-                window_title: Some("Native Regression Gate".to_string()),
-                window_handle: None,
-                focused_control_handle: None,
-                foreground_target: None,
-                focused_text_input: Some(false),
-                is_elevated: Some(false),
-                stop_continuity: None,
-                exe_path: None,
-            },
-        );
-        match self {
-            Self::Engine(runtime) => {
-                runtime.dev_seed_history_record(record.clone())?;
-                Ok(record)
-            }
-        }
-    }
-
     pub fn delete_history_item(&mut self, delivery_id: &str) -> Result<bool, String> {
         match self {
             Self::Engine(runtime) => runtime.delete_history_item(delivery_id),

@@ -3991,7 +3991,7 @@
       "pkId": "PK181",
       "id": "ci/consumers/rightkit-dictation-tauri/src/main.rs",
       "files": {
-        "Cargo.toml": "500c50b916e48f4a79aa2cde4bd10cf5393a9518163c73b7efa5710501b17078",
+        "Cargo.toml": "af93222a1d7492a55c0f46d20fb59a12ce52cf9838a00e9afa5d3b1275a0e308",
         "README.md": "3f49a4e649953c2e48e170fad962304a232a65b61ffe72ead19866cf73c286c3",
         "src/main.rs": "d08e3088050bd0e411a5c2fcf51e9a911ef55898d84d48016d8e2ed0dc7649d1"
       },

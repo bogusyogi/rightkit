@@ -97,14 +97,6 @@ impl EngineRuntime {
         Ok(())
     }
 
-    pub fn dev_seed_history_record(&mut self, record: DeliveryRecord) -> Result<(), String> {
-        self.mirror_sidecar_manual_delivery(record)?;
-        if let Err(sync_err) = self.sync_sidecar_recent_history() {
-            crate::telemetry::log_message("dev_control_seed_history_sync", &sync_err);
-        }
-        Ok(())
-    }
-
     pub fn is_no_last_delivery_error(message: &str) -> bool {
         message.contains("no last delivery")
     }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Removed `dev_seed_history_record` (the `Runtime` method and the engine runtime's): it wrote a made-up delivery into the real history. No fake data exists in QA (Adrian, 2026-11-03 "no dummy data ... real data. snapshot and restore"; 2026-11-30 "i have said multiple times that no fake data"). HeardRight's `seed_history` QA command, its only caller, is gone (heardright 3f195de6). Breaking: a caller dictates for real instead.
+
 ## 0.3.6
 
 - A stop whose capture seal the engine does not confirm within `CAPTURE_SEAL_WAIT` (300 ms) proceeds instead of cancelling the session. The engine's stop seals the recording itself, and the release instant travels in the seal frame, so a late seal still cuts at the release. Before, `seal_capture_for_stop_at` cancelled a committed session on a missing or late reply and every stop path returned `Capture release could not be sealed; recording discarded.`, contrary to the function's own contract; on a busy machine whole dictations were lost (HeardRight Windows journey J-016, 29 Nov). `seal_capture_at_recorded_release` returns whether the engine confirmed and the deferred stop runs either way. The telemetry line `capture_seal_unconfirmed` (`phase=stop_proceeds`) marks the case.
