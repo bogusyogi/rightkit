@@ -50,6 +50,29 @@ export function lockHeldMsOf(log) {
 export function workspacesAt(repo, commit, run = git) {
   return run(repo, ["ls-tree", "-r", "--name-only", commit]).split("\n").filter((p) => /(^|\/)Cargo\.lock$/.test(p)).map((p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : ".")).sort();
 }
+/** Crates whose Tauri config at `commit` declares bundle.externalBin (sidecar-bound: their build needs staged sidecars first), read from the commit itself, never from gate reporting. */
+export function sidecarBoundCratesAt(repo, commit, run = git) {
+  const files = run(repo, ["ls-tree", "-r", "--name-only", commit]).split("\n").filter(Boolean);
+  const manifests = new Set(files.filter((p) => /(^|\/)Cargo\.toml$/.test(p)));
+  const bound = new Set();
+  for (const conf of files.filter((p) => /(^|\/)(tauri\.conf\.json|tauri\.conf\.json5|Tauri\.toml)$/.test(p))) {
+    let body = ""; try { body = run(repo, ["show", `${commit}:${conf}`]); } catch { continue; }
+    let hasExternalBin = false;
+    try { const parsed = JSON.parse(body); const list = parsed?.bundle?.externalBin ?? parsed?.tauri?.bundle?.externalBin; hasExternalBin = Array.isArray(list) && list.length > 0; } catch { hasExternalBin = /(^|[\s{,"'])externalBin["']?\s*[:=]\s*\[\s*["']/.test(body); }
+    if (!hasExternalBin) continue;
+    // nearest Cargo.toml at the config's directory or above it names the bound crate
+    const dirs = []; for (let d = conf.includes("/") ? conf.slice(0, conf.lastIndexOf("/")) : "."; ; d = d.includes("/") ? d.slice(0, d.lastIndexOf("/")) : ".") { dirs.push(d); if (d === ".") break; }
+    for (const dir of dirs) {
+      const manifest = dir === "." ? "Cargo.toml" : `${dir}/Cargo.toml`;
+      if (!manifests.has(manifest)) continue;
+      let text = ""; try { text = run(repo, ["show", `${commit}:${manifest}`]); } catch { break; }
+      const name = /\[package\][^[]*?^name\s*=\s*"([^"]+)"/m.exec(text)?.[1];
+      if (name) bound.add(name);
+      break;
+    }
+  }
+  return bound;
+}
 /** Every directory a workspace compiles from: itself and each `path = "..."` dependency its manifests name, followed to the end. */
 export function workspaceSources(repo, commit, ws, run = git) {
   const files = run(repo, ["ls-tree", "-r", "--name-only", commit]).split("\n");
@@ -498,7 +521,9 @@ async function main() {
   const appOf = (run) => apps.find((a) => a.name === run.app);
   const touchedOf = (run) => { if (!touchedMemo.has(run.app)) { try { touchedMemo.set(run.app, touchedWorkspaces(run.repo, appOf(run).base, appOf(run).next)); } catch { touchedMemo.set(run.app, null); } } return touchedMemo.get(run.app); };
   const workspaceOf = () => (job) => { const w = groupOf(job, hostTarget).workspace; return typeof w === "string" && !/^[a-z]:\//i.test(plain(w)) && !w.startsWith("/") ? w : null; };
-  const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, cpu: cpuRecord, ours, touchedOf, workspaceOf } });
+  const sidecarMemo = new Map();
+const sidecarBoundOf = (run) => { const key = `${run.app}:${run.commit}`; if (!sidecarMemo.has(key)) { try { sidecarMemo.set(key, sidecarBoundCratesAt(run.repo, run.commit)); } catch { sidecarMemo.set(key, null); } } return sidecarMemo.get(key); };
+const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, cpu: cpuRecord, ours, touchedOf, workspaceOf, sidecarBoundOf } });
   const allRuns = [
     ...phases.first,
     ...phases.repeat,

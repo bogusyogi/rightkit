@@ -156,7 +156,7 @@ export async function judgeCallers(defs = APP_CALLERS, repo, { run, verdictOf = 
       try { decide = await verdictOf(c); } catch (e) { fails.push(`caller ${c.id}: cannot load ${c.verdictExport} from ${c.file}: ${e.message}`); continue; }
       if (typeof decide !== "function") { fails.push(`caller ${c.id}: ${c.file} exports no function ${c.verdictExport}`); continue; }
       const full = run(c, c.args);
-      try { decide(full, full.sha, c.scope ?? []); seen.push(c.id); } catch (e) { fails.push(`caller ${c.id} (${c.file}) refused the full gate run of clean commit ${full.sha?.slice(0, 12)} (${c.repo}): ${e.message}`); }
+      try { decide(full, full.sha, c.scope ?? []); seen.push(c.id); } catch (e) { const tail = `${full.stderr ?? ""}\n${full.stdout ?? ""}`.trim().split(/\r?\n/).slice(-3).join(" / ").slice(0, 600); fails.push(`caller ${c.id} (${c.file}) refused the full gate run of clean commit ${full.sha?.slice(0, 12)} (${c.repo}): ${e.message}${tail ? ` | gate tail: ${tail}` : ""}`); }
       const partial = run(c, c.refuseArgs);
       let admitted = false;
       try { decide(partial, partial.sha, c.scope ?? []); admitted = true; } catch { /* refused, as it must */ }

@@ -14,8 +14,9 @@ import { CLASS_B_JUDGE_SCHEMA, classBJudgeFiles } from "./bin/rightkit-gate.mjs"
 //   no  -> update the digest only (every app keeps its hits).
 // Line endings are normalised so a CRLF checkout gives the same digest.
 const RECORDED = {
-  seam: { schema: "seam/1", digest: "add84d197bdc2f3e77baa2a6590e0cf017f6ac05a1a0a1be8fd35ac8f8ab5ade" },
-  direct: { schema: "direct/1", digest: "78848d44a0fd3b4173a4f9b7648cd4e8d875e379b5027952e3843a4ed43b9a56" },
+  // 2026-11-30: gate-seam verdict write timing only (identical derived verdict not rewritten); a stored pass means the same on both routes, schema unchanged.
+  seam: { schema: "seam/1", digest: "ffa2a9a25305960f7f9c33a47186a0d003b9c1f3bb7c6547a2a5d869592d9330" },
+  direct: { schema: "direct/1", digest: "0b2c817427676273d08552bacfc8673f1f8f4be95b2b5f98871d790ff92ae880" },
 };
 
 const here = path.dirname(fileURLToPath(import.meta.url));

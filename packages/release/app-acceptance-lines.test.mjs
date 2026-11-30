@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { aa03, aa04, aa05, aa06, aa07, aa08, aa09, aa10, aa11, aa12, aa13, aa14, aa15, aa16, aa17, aa18, aa19, aa20, aa21, FAIL, judge, LINE_IDS, LINES, NOT_MEASURED, PASS, pkgs, worst } from "./app-acceptance-lines.mjs";
-import { ownerTracer } from "./app-acceptance-run.mjs";
+import { ownerTracer, sidecarBoundCratesAt } from "./app-acceptance-run.mjs";
 
 const HOST = "x86_64-pc-windows-msvc";
 const SNAP = "D:/m/snapshots/52cd6e2910aa0001";
@@ -30,6 +30,8 @@ test("AA03: the 29 Nov shape, one crate per request and other machines' targets,
   assert.equal(aa03(together, { hostTarget: HOST }).status, PASS);
   const featureSets = run("pulse", "first", [job("clippy", ["pulse-windows"]), job("clippy", ["pulse-windows"], { extra: ["--features", "qa-views"] })]);
   assert.equal(aa03(featureSets, { hostTarget: HOST }).status, PASS, "a feature set is its own request");
+  const scopedSolo = run("pulse", "first", [job("clippy", ["membrane"], { ws: "membrane/engine", extra: ["--features", "qa-native"] }), job("clippy", ["membrane-runtime"], { ws: "membrane/engine", extra: ["--features", "qa-native"] }), job("clippy", ["cortex-store"], { ws: "membrane/engine", extra: ["--features", "qa-native"] })]);
+  assert.equal(aa03(scopedSolo, { hostTarget: HOST }).status, PASS, "an unqualified feature names each solo crate's own feature: three distinct scoped sets");
   const twoPhase = run("heardright", "first", [
     job("clippy", ["hr-core", "hr-audio"], { ws: "." }),
     job("clippy", ["heardright-tauri"], { ws: "." }),
@@ -128,6 +130,21 @@ test("AA12: a window from our process trees fails, one from another program does
   assert.equal(aa12({ ok: true, samples: 100, seen }, { ours: () => false }).status, PASS);
   assert.equal(aa12({ ok: true, samples: 100, seen }, { ours: () => null }).status, NOT_MEASURED);
   assert.equal(aa12({ ok: false, samples: 0, seen: [] }, { ours: () => false }).status, NOT_MEASURED);
+});
+
+test("sidecarBoundCratesAt: reads bundle.externalBin from the commit itself, naming the nearest crate", () => {
+  const files = {
+    "c:Cargo.toml": '[package]\nname = "app-shell"\n',
+    "c:src-tauri/tauri.conf.json": JSON.stringify({ bundle: { externalBin: ["binaries/helper"] } }),
+    "c:plain/Cargo.toml": '[package]\nname = "plain"\n',
+    "c:plain/tauri.conf.json": JSON.stringify({ bundle: {} }),
+  };
+  const run = (_repo, args) => {
+    if (args[0] === "ls-tree") return ["Cargo.toml", "src-tauri/tauri.conf.json", "plain/Cargo.toml", "plain/tauri.conf.json"].join("\n");
+    if (args[0] === "show") return files[args[1]] ?? "";
+    throw new Error(`unexpected git ${args}`);
+  };
+  assert.deepEqual([...sidecarBoundCratesAt("repo", "c", run)], ["app-shell"]);
 });
 
 test("ownerTracer: a window is ours only when its process descends from a gate of this run or from the broker", () => {

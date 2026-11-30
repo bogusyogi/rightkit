@@ -26,8 +26,12 @@ export function groupOf(job, hostTarget) {
   const args = job.args ?? []; const snap = plain(job.gate?.snapshot); const cwd = plain(job.cwd);
   const workspace = snap && cwd.startsWith(snap) ? cwd.slice(snap.length).replace(/^\//, "") || "." : cwd;
   const named = valuesOf(args, "--target"); const feats = valuesOf(args, "--features", "-F");
-  const features = args.includes("--all-features") ? "--all-features" : feats.length ? `--features ${feats.join(",")}` : "";
-  return { workspace, verb: job.sub, targets: (named.length ? [...new Set(named)] : [hostTarget]).sort(), features, crates: valuesOf(args, "--package", "-p") };
+  const crates = valuesOf(args, "--package", "-p");
+  // An unqualified --features name applies to the selected package only in Cargo semantics: with one -p it names
+  // that crate's feature, so two solo rows for different crates are different feature sets, not one split group.
+  const scopedFeats = crates.length === 1 ? feats.flatMap((f) => String(f).split(/[,\s]+/).filter(Boolean).map((name) => (name.includes("/") ? name : `${crates[0]}/${name}`))) : feats;
+  const features = args.includes("--all-features") ? "--all-features" : scopedFeats.length ? `--features ${scopedFeats.join(",")}` : "";
+  return { workspace, verb: job.sub, targets: (named.length ? [...new Set(named)] : [hostTarget]).sort(), features, crates };
 }
 const jobName = (j) => `broker job ${j.jobId ?? "(no id)"}`;
 const firstSubmission = (run) => Math.min(...run.jobs.map((j) => j.submitted).filter(Number.isFinite));

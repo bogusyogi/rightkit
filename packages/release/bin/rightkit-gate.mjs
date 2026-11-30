@@ -1465,23 +1465,38 @@ export function buildCacheDigest({ objectId, headTree, rustUnits = [], npmUnits 
         checkedRc.add(rc);
       }
     }
-    // Prove only complete, simple lines. Compound commands, substitutions and other
-    // source-resolution mechanisms are left to the real tool and receive no reusable key.
-    const safeWord = String.raw`(?:[-\w./:@%+,]+|'[^']*'|"[^"\\$\x60]*")`;
-    const safeLine = new RegExp(String.raw`^(?:(?:set|printf|echo|cd|exit|return|true|false|:)(?:[ \t]+${safeWord})*|[a-zA-Z_]\w*=${safeWord})$`);
-    const literalSource = /^(?:source|\.)[ \t]+(?:"([\w./@+-]+)"|'([\w./@+-]+)'|([\w./@+-]+))$/;
+    // Bind only what ShellCheck itself can open: the entry files (hashed as inputs), rc files (checked above) and
+    // statically named sourced files. Other lines change no read set: ShellCheck parses them, it does not execute
+    // them, and a source it cannot name statically it reports (SC1090) without opening. A source named dynamically
+    // (variable, substitution, glob, absolute or parent-escaping path) stays unproven and gets no reusable key.
+    const sourceCommand = /(?:^|[;&|(][ \t]*|\bthen[ \t]+|\bdo[ \t]+|\belse[ \t]+)(?:source|\.)[ \t]+([^\s;&|]+)/g;
+    const unquote = (token) => (token.startsWith('"') && token.endsWith('"')) || (token.startsWith("'") && token.endsWith("'")) ? token.slice(1, -1) : token;
     const queue = [...entries]; const visited = new Set(queue);
+    const followSource = (file, i, rawToken) => {
+      const literal = unquote(rawToken);
+      if (literal === "/dev/null") return;
+      if (!literal || /[$`\\*?[]/.test(literal) || literal.startsWith("-") || path.posix.isAbsolute(literal))
+        throw new Error(file + ":" + (i + 1) + ": ShellCheck read set is unproven for source " + literal);
+      const fromFile = path.posix.normalize(path.posix.join(path.posix.dirname(file), literal));
+      const fromRoot = path.posix.normalize(literal);
+      const relative = [fromFile, fromRoot].find((candidate) => plainRelative(candidate) && !candidate.split("/").includes("..") && tracked.has(candidate));
+      if (!relative) throw new Error(file + ":" + (i + 1) + ": ShellCheck read set is unproven for source " + literal);
+      if (!visited.has(relative)) { visited.add(relative); queue.push(relative); }
+    };
     for (const file of queue) {
       for (const [i, line] of readInput(file).entries()) {
-        const annotation = /^#[ \t\u00a0]*shellcheck(?:[ \t\u00a0]+(.*))?$/.exec(line);
-        if (!line || (line.startsWith("#") && !line.endsWith("\\") && (!annotation || safeDirective.test(annotation[1] ?? ""))) || safeLine.test(line)) continue;
-        const source = literalSource.exec(line);
-        const literal = source?.[1] ?? source?.[2] ?? source?.[3];
-        if (literal === "/dev/null") continue;
-        const relative = literal && path.posix.normalize(literal);
-        if (!plainRelative(relative) || literal.startsWith("-") || literal.split("/").includes("..") || !tracked.has(relative))
-          throw new Error(file + ":" + (i + 1) + ": ShellCheck read set is unproven" + (literal ? " for source " + literal : ""));
-        if (!visited.has(relative)) { visited.add(relative); queue.push(relative); }
+        if (!line) continue;
+        if (line.startsWith("#")) {
+          const annotation = /^#[ \t\u00a0]*shellcheck(?:[ \t\u00a0]+(.*))?$/.exec(line);
+          if (annotation) {
+            for (const token of (annotation[1] ?? "").split(/\s+#/)[0].split(/[ \t]+/).filter(Boolean)) {
+              if (token.startsWith("source=")) followSource(file, i, token.slice("source=".length));
+              else if (!safeDirective.test(token)) throw new Error(file + ":" + (i + 1) + ": ShellCheck read set is unproven");
+            }
+          }
+          continue;
+        }
+        for (const match of line.matchAll(sourceCommand)) followSource(file, i, match[1]);
       }
     }
     return [...inputs];

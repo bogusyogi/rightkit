@@ -109,7 +109,7 @@ export function classAVerdict({ commit, tree, repoKey, workspace, scans, scope =
 /** When this gate process started, a second early: a verdict file written at or after it is this run's own. */
 const RUN_STARTED_MS = Date.now() - Math.ceil(process.uptime() * 1000) - 1000;
 /** Writes a verdict atomically (temp file, rename) with mode 0600 and returns its absolute path. Refuses a relative directory. */
-export function writeClassAVerdict(dir, verdict, { fsApi = fs, since = RUN_STARTED_MS } = {}) {
+export function writeClassAVerdict(dir, verdict, { fsApi = fs, since = RUN_STARTED_MS, preserveIdentical = false } = {}) {
   if (!path.isAbsolute(dir)) throw new SeamError("VERDICT", `verdict directory ${dir} must be absolute`);
   if (verdict?.schema !== CLASS_A_VERDICT_SCHEMA || verdict.status !== "pass") throw new SeamError("VERDICT", "only a passing verdict of the current schema is written");
   fsApi.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -117,7 +117,7 @@ export function writeClassAVerdict(dir, verdict, { fsApi = fs, since = RUN_START
   const body = `${JSON.stringify(verdict)}\n`;
   // The same verdict this run already wrote is not written again (GC-A27 NN02, NN08): a second write moved the file's time past the submission of a job that
   // named it, so the file no longer showed it was there first (acceptance case 1 on 0.6.63, 2026-11-24). A file an earlier run left is always written afresh.
-  try { const st = fsApi.statSync(file); if (st.mtimeMs >= since && fsApi.readFileSync(file, "utf8") === body) return file; } catch { /* not there yet */ }
+  try { const st = fsApi.statSync(file); if (((preserveIdentical) || st.mtimeMs >= since) && fsApi.readFileSync(file, "utf8") === body) return file; } catch { /* not there yet */ }
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
   fsApi.writeFileSync(tmp, body, { mode: 0o600 });
   fsApi.renameSync(tmp, file);
@@ -154,7 +154,10 @@ export function verdictForRun({ seam, workspace, classARows = null, fsApi = fs }
   const best = covering[0];
   if (!best) throw new SeamError("VERDICT", `no Class A verdict covering this run's scope (${scope === "full" ? "full" : scope.join(", ")}) for ${String(seam.commit).slice(0, 12)} in ${seam.verdictDir}; class A must run on this snapshot first`);
   if (ws === ".") return best.file;
-  return writeClassAVerdict(seam.verdictDir, classAVerdict({ commit: seam.commit, tree: seam.tree, repoKey: seam.repoKey, workspace: ws, scans: best.v.scans, scope: best.vScope }), { fsApi });
+  // A derived verdict is a pure function of the covering verdict it was read from: an identical file already on disk
+  // (written before the first job that named it) keeps its time, so a later stage deriving it again does not move
+  // the file past those jobs' submissions (AA01 judges by that order).
+  return writeClassAVerdict(seam.verdictDir, classAVerdict({ commit: seam.commit, tree: seam.tree, repoKey: seam.repoKey, workspace: ws, scans: best.v.scans, scope: best.vScope }), { fsApi, preserveIdentical: true });
 }
 
 /** The two variables that carry the seam; nothing else is added to the child's environment by the seam. */

@@ -122,16 +122,17 @@ export function aa03(run, { hostTarget, sidecarBoundCrates = null } = {}) {
 
 /** AA04: sorted by submission, a request sent at or after the end of every request before it means the gate left the broker empty while it still had work to send. */
 export function aa04(run, { slackMs = 2000 } = {}) {
-  const jobs = run.jobs.filter((j) => Number.isFinite(j.submitted) && !isStagingBuild(j)).sort((a, b) => a.submitted - b.submitted);
+  // Staging builds are broker work too: they count toward "the broker was not empty", but only non-staging sends are judged held.
+  const jobs = run.jobs.filter((j) => Number.isFinite(j.submitted)).sort((a, b) => a.submitted - b.submitted);
   const held = [];
   let lastEnd = -Infinity;
   let any = false;
   for (const j of jobs) {
-    if (any && Number.isFinite(lastEnd) && j.submitted > lastEnd + slackMs && !j.dependsOnEarlier) held.push(`${short(j)} was sent ${secs(j.submitted - lastEnd)} after the broker had finished everything sent before it`);
+    if (any && !isStagingBuild(j) && Number.isFinite(lastEnd) && j.submitted > lastEnd + slackMs && !j.dependsOnEarlier) held.push(`${short(j)} was sent ${secs(j.submitted - lastEnd)} after the broker had finished everything sent before it`);
     if (Number.isFinite(j.ended)) lastEnd = Math.max(lastEnd, j.ended); else lastEnd = Infinity;
     any = true;
   }
-  return held.length ? fail(held.join("; ")) : pass(`${jobs.length} request(s), none sent into an empty broker`);
+  return held.length ? fail(held.join("; ")) : pass(`${jobs.filter((j) => !isStagingBuild(j)).length} request(s), none sent into an empty broker`);
 }
 
 /** AA05: between consecutive jobs of the run, when the next was already waiting and only the app's own job stood in its way, it starts within `gapMs` of the previous end. */
@@ -498,7 +499,7 @@ export function judge({ phases, cfg, host }) {
   const lines = {
     AA01: each(building, aa01),
     AA02: each(building, aa02),
-    AA03: each(building, (r) => aa03(r, { hostTarget: host.hostTarget })),
+    AA03: each(building, (r) => aa03(r, { hostTarget: host.hostTarget, sidecarBoundCrates: typeof host.sidecarBoundOf === "function" ? host.sidecarBoundOf(r) : null })),
     AA04: each(building, (r) => aa04(r, { slackMs: cfg.limits?.sendSlackMs })),
     AA05: each(building, (r) => aa05(r, { gapMs: cfg.limits?.gapMs })),
     AA06: (phases.repeat ?? []).length ? each(phases.repeat, aa06) : unmeasured("the repeat was not run"),

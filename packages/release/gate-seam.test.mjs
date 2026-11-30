@@ -236,6 +236,10 @@ test("a verdict is bound to the scope its class A covered: a class B run reads i
   // a nested workspace's verdict is derived with the covering scope and its own workspace binding
   const nested = verdictForRun({ seam: seamFor(["crates/b"]), workspace: "crates/b" });
   const nv = JSON.parse(fs.readFileSync(nested, "utf8")); assert.equal(nv.workspace, "crates/b"); assert.deepEqual(nv.scope, ["crates/a", "crates/b"]);
+  // deriving the same nested verdict again (a later stage of the same door run) never moves its file time past the first jobs that named it
+  { const born = new Date(Date.now() - 60000); fs.utimesSync(nested, born, born);
+    assert.equal(verdictForRun({ seam: seamFor(["crates/b"]), workspace: "crates/b" }), nested);
+    assert.equal(fs.statSync(nested).mtimeMs, born.getTime(), "an identical derived verdict keeps its original time"); }
   // a red row: nothing written
   assert.throws(() => verdictForRun({ seam: seamFor(["x"]), workspace: ".", classARows: [{ id: "a", status: "fail" }] }), /not complete and green/);
   // a file whose name and recorded scope disagree, or of another tree, is never read; the pre-scope name (class-a-<c>-root.json) is never matched
