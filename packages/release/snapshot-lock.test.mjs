@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { SnapshotError, WINDOWS_JOB_SCHEMA, acquireSnapshotLock, containLockHolder, liveLockChildren, queryJobHolder, lockView, recordLockChild, windowsJobLive, repositoryOf, snapshotCommand, syncSnapshot, takeSnapshotLock } from "./snapshot.mjs";
+import { SnapshotError, WINDOWS_JOB_SCHEMA, acquireSnapshotLock, containLockHolder, liveLockChildren, lockHolderRun, queryJobHolder, lockView, recordLockChild, windowsJobLive, repositoryOf, snapshotCommand, syncSnapshot, takeSnapshotLock, takeSnapshotLockForRun } from "./snapshot.mjs";
 import { spawn as spawnAsync } from "node:child_process";
 
 const GIT_ENV = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
@@ -376,10 +376,47 @@ test("NN22: a sync that removes anything names what it removed (a build output l
   fs.rmSync(f.base, { recursive: true, force: true });
 });
 
-test("GC-A29 / F3: gate holds no internal snapshot queue or wait loop (takeSnapshotLockInLine removed)", async () => {
-  const snapMod = await import("./snapshot.mjs");
-  assert.equal("takeSnapshotLockInLine" in snapMod, false);
-  assert.equal("SNAPSHOT_LINE_DEADLINE_MS" in snapMod, false);
-  const gateSrc = fs.readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
-  assert.doesNotMatch(gateSrc, /takeSnapshotLockInLine|snapshotLineDeadlineMs|snapshotLinePollMs/);
+// GC-A29 (Adrian, 30 November 2026: "if it's another thing, say check is running and clippy comes in, it can go on. only if it's the same combination, it
+// gets rejected so user can decide whether to cancel older and let new run").
+const takeAs = (f, kind) => () => takeSnapshotLock({ checkout: f.repo, root: f.root, managedRoot: null, run: { kind, commit: f.commit } });
+
+test("GC-A29: a run of the same kind is refused at once naming the holder; a run of another kind waits in line, then takes the snapshot", async () => {
+  const f = fixture();
+  const first = await takeSnapshotLockForRun({ take: takeAs(f, "compile"), kind: "compile" });
+  const holder = lockHolderRun(f.lockFile);
+  assert.deepEqual({ kind: holder.kind, token: holder.token, pid: holder.pid }, { kind: "compile", token: first.token, pid: process.pid });
+  // The same kind: refused at once. Nothing sleeps, nothing is said about a line.
+  const sleeps = []; const said = [];
+  await assert.rejects(takeSnapshotLockForRun({ take: takeAs(f, "compile"), kind: "compile", note: (l) => said.push(l), sleep: async (ms) => { sleeps.push(ms); } }),
+    (e) => e instanceof SnapshotError && e.code === "busy" && e.sameKind === true && /snapshot is held by a "compile" run \(pid \d+, commit [0-9a-f]{12}/.test(e.message) && /cancel that run to let this one go/.test(e.message));
+  assert.deepEqual([sleeps, said], [[], []]);
+  assert.equal(first.held(), true, "the refused run changed nothing of the holder's lock");
+  // Another kind: it says once that it waits, and takes the snapshot when the holder lets go.
+  const notes = []; let polls = 0;
+  const second = await takeSnapshotLockForRun({ take: takeAs(f, "clippy"), kind: "clippy", note: (l) => notes.push(l), sleep: async () => { polls += 1; if (polls === 3) first(); } });
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /^waiting in line for this repository's snapshot: it is held by a "compile" run \(pid \d+, commit [0-9a-f]{12}.*this "clippy" run starts when that one lets go$/);
+  assert.equal(polls, 3, "the waiting run took the snapshot at the first look after the holder let go");
+  assert.equal(lockHolderRun(f.lockFile).kind, "clippy"); assert.equal(second.held(), true);
+  second();
+  assert.equal(fs.existsSync(f.lockFile), false); assert.equal(lockHolderRun(f.lockFile), null);
+  fs.rmSync(f.base, { recursive: true, force: true });
+});
+
+test("GC-A29: a holder that recorded no kind, or is not proven live, is never waited on: the lock's own refusal stands", async () => {
+  const f = fixture();
+  const old = take(f); // a holder that says no kind (a gate older than 30 November 2026)
+  // A kind record left by an earlier holder of this lock name is not this holder's.
+  fs.mkdirSync(`${f.lockFile}.children`, { recursive: true });
+  fs.writeFileSync(path.join(`${f.lockFile}.children`, "run.json"), JSON.stringify({ schema: "rightkit.snapshot-lock-run/1", token: "an-earlier-holder", pid: 1, kind: "clippy", commit: f.commit }));
+  assert.equal(lockHolderRun(f.lockFile).kind, null);
+  const notes = [];
+  await assert.rejects(takeSnapshotLockForRun({ take: takeAs(f, "clippy"), kind: "clippy", graceMs: 5, note: (l) => notes.push(l) }),
+    (e) => e instanceof SnapshotError && e.code === "busy" && e.sameKind !== true && /held by pid/.test(e.message));
+  assert.deepEqual(notes, []);
+  old();
+  writeLock(f, "not a lock");
+  await assert.rejects(takeSnapshotLockForRun({ take: takeAs(f, "clippy"), kind: "clippy", sleep: async () => assert.fail("a lock that cannot be read is not waited on") }),
+    (e) => e instanceof SnapshotError && e.code === "busy" && e.live !== true && /cannot be read as a lock/.test(e.message));
+  fs.rmSync(f.base, { recursive: true, force: true });
 });

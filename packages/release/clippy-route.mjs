@@ -468,8 +468,13 @@ export async function clippyCommand(o, args, deps = {}) {
     seamLock = deps.seamLockFor ? deps.seamLockFor({ o, root, snapshotsAt, commit: selected.commit, snap, tag }) : { refusal: `${tag} BLOCKED: RK_SEAM: the gate gave the route no seam lock; nothing ran` };
     if (seamLock.refusal) { o.err(seamLock.refusal); return BLOCKED; }
   }
-  try { lock = (deps.takeSnapshotLock ?? snap.takeSnapshotLock)({ checkout: root, root: snapshotsAt, ...(brokerHost ? { lock: seamLock.lock } : {}) }); }
-  catch (e) { if (e.code !== "busy" && e.code !== "refused") throw e; o.err(`${tag} BLOCKED: ${e.message}; ${e.code === "refused" ? "nothing ran, nothing created" : "the route never re-syncs a snapshot another request holds; nothing ran"}`); return BLOCKED; }
+  // A clippy request is a run of kind "clippy" (GC-A29): refused at once while another clippy request of this repository runs, in line behind a run of another kind.
+  try {
+    const take = () => (deps.takeSnapshotLock ?? snap.takeSnapshotLock)({ checkout: root, root: snapshotsAt, ...(brokerHost ? { lock: seamLock.lock } : {}), run: { kind: "clippy", commit: selected.commit } });
+    const forRun = snap.takeSnapshotLockForRun ?? (await import("./snapshot.mjs")).takeSnapshotLockForRun;
+    lock = await forRun({ take, kind: "clippy", note: (line) => o.out(`${tag} ${line}`), ...(deps.snapshotLineWait ?? {}) });
+  }
+  catch (e) { if (e.code !== "busy" && e.code !== "refused") throw e; o.err(`${tag} BLOCKED: ${e.message}; ${e.code === "refused" ? "nothing ran, nothing created" : "nothing ran"}`); return BLOCKED; }
   o.out(`${tag} snapshot lock held ${lock.token}${lock.reclaimed ? ` (reclaimed from ${lock.reclaimed.from}: ${lock.reclaimed.proof})` : ""}`);
   const lockView = snap.lockView(lock);
   const abort = o.abort ?? new AbortController();

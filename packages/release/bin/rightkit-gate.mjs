@@ -2036,7 +2036,7 @@ export async function runSharedUnitList({ o, io, stage, commit, selected, invent
   if (!runUnit && !io.runUnitForList && !io.unitListLock && root && o.env.GITHUB_ACTIONS !== "true") {
     const snap = await import("../snapshot.mjs");
     const snapshotsAt = o.snapshotRoot ?? snap.snapshotRoot({ platform: o.platform, env: o.env });
-    const taken = await takeRunLock({ o, checkout: root, snapshotsAt, commit, snap, tag });
+    const taken = await takeRunLock({ o, checkout: root, snapshotsAt, commit, snap, tag, kind: `${stage ?? "run"} (unit list)` });
     if (taken.exit !== undefined) return taken.exit;
     listLock = { ...taken, started: false };
   }
@@ -2254,7 +2254,7 @@ async function runStages(o, args, root, git, io) {
     // The run's one exclusion, the snapshot lock (reset plan section 3): taken before the sync, held through the whole door run, every job and every test, and released in the finally
     // below only on the gate's own proof that no job of this run can still be live in the broker. The lock body is { pid, identity, commit, token } on a broker host, which the
     // broker reads at submission and before spawn; a dead holder's lock is reclaimed only on the broker's SNAPSHOT_STATUS IDLE proof (gate-seam.mjs). A host with no broker takes the legacy lock.
-    const taken = await takeRunLock({ o, checkout: root, snapshotsAt, commit: selected.commit, snap, tag });
+    const taken = await takeRunLock({ o, checkout: root, snapshotsAt, commit: selected.commit, snap, tag, kind: String(to) });
     if (taken.exit !== undefined) return taken.exit;
     let started = false;
     try {
@@ -3585,16 +3585,18 @@ function releaseSeamLock({ o, release, seamBody, tag }) {
  * The one exclusion of a snapshot run: takes the snapshot lock of `checkout`'s repository before anything is synced or read, and says so in the log
  * (`snapshot lock held <token>`, with `(reclaimed from <owner>: <proof>)` when a dead holder's lock was reclaimed). `{ release, body, view }`: `release` frees it
  * (releaseSeamLock), `view` is what every nested gate is handed to join it, `body` is the seam body (null for the legacy lock). A refusal prints under the route's own
- * prefix and returns `{ exit }`: `door` (BLOCKED, exit 1) or `check` (RK_CHECK_ERROR, exit 2). Nothing is created when the lock cannot be taken. The gate holds no
- * queue or wait loop of its own (F3, GC-A29): when the snapshot is held by a live run, it refuses at once.
+ * prefix and returns `{ exit }`: `door` (BLOCKED, exit 1) or `check` (RK_CHECK_ERROR, exit 2). Nothing is created when the lock cannot be taken.
+ * `kind` is what the run is (the stage it runs to, `check`, `clippy`): while a live run of the SAME kind holds the snapshot this one is refused at once,
+ * naming it; while a run of ANOTHER kind holds it this one waits in line and then runs (GC-A29, snapshot.mjs takeSnapshotLockForRun).
  */
-async function takeRunLock({ o, checkout, snapshotsAt, commit, snap, tag, route = "door" }) {
+async function takeRunLock({ o, checkout, snapshotsAt, commit, snap, tag, route = "door", kind = route === "check" ? "check" : "run" }) {
   const refuse = (message, created) => { o.err(route === "check" ? `${tag} RK_CHECK_ERROR: ${message}; nothing ran${created === false ? ", nothing created" : ""}` : `${tag} BLOCKED: ${message}; nothing ran${created === false ? ", nothing created" : ""}`); return { exit: route === "check" ? 2 : 1 }; };
   const taken = seamLockFor({ o, root: checkout, snapshotsAt, commit, snap, tag });
   if (taken.refusal) { o.err(taken.refusal); return { exit: route === "check" ? 2 : 1 }; }
   let release;
   try {
-    release = await (o.takeSnapshotLock ?? snap.takeSnapshotLock)({ checkout, root: snapshotsAt, lock: taken.lock });
+    const take = () => (o.takeSnapshotLock ?? snap.takeSnapshotLock)({ checkout, root: snapshotsAt, lock: taken.lock, run: { kind, commit } });
+    release = await snap.takeSnapshotLockForRun({ take, kind, note: (line) => o.out(`${tag} ${line}`), ...(o.snapshotLineWait ?? {}) });
   }
   catch (e) {
     if (e.code === "busy") return refuse(e.message);
@@ -3747,7 +3749,7 @@ async function runUnitSnapshot(o, args, root, git, io, option) {
   // The same one exclusion as the door (takeRunLock): on a broker host the unit's stage calls are seam requests, which the broker admits only under the snapshot lock.
   // A unit of a unit list joins the list's one lock (runSharedUnitList, NN13): the lock is not re-entrant, so a second take by this same
   // process would be refused as busy. Every other unit run takes its own.
-  const taken = io.unitListLock ?? await takeRunLock({ o, checkout: root, snapshotsAt, commit, snap, tag });
+  const taken = io.unitListLock ?? await takeRunLock({ o, checkout: root, snapshotsAt, commit, snap, tag, kind: `${option("--to")} ${option("--unit") ?? "(unit)"}` });
   if (taken.exit !== undefined) return taken.exit;
   let started = false;
   try {

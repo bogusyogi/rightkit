@@ -954,7 +954,62 @@ export function liveLockChildren(lockFile, { kill = (pid, sig) => process.kill(p
   return live;
 }
 
-export function acquireSnapshotLock(lockFile, hooks = {}, { body: seamBody = null, judge = null, platform = process.platform, windowsOps = windowsJobOps, identityOf = (pid) => processIdentity(pid, { platform: process.platform, spawnSync: (c, a, o) => spawnSync(c, a, o) }) } = {}) {
+/** What kind of run holds a snapshot lock (`<lock>.children/run.json`): written by the holder as it takes the lock, removed with the lock's other records. */
+const LOCK_RUN_SCHEMA = "rightkit.snapshot-lock-run/1";
+const runRecordOf = (lockFile) => path.join(childrenDirOf(lockFile), "run.json");
+function writeLockRun(lockFile, token, run) {
+  const dir = childrenDirOf(lockFile); fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, `run.${crypto.randomUUID()}.tmp`);
+  fs.writeFileSync(tmp, JSON.stringify({ schema: LOCK_RUN_SCHEMA, token, pid: process.pid, kind: String(run.kind), commit: run.commit ?? null, at: new Date().toISOString() }), { flag: "wx", mode: 0o600 });
+  try { fs.renameSync(tmp, runRecordOf(lockFile)); } finally { fs.rmSync(tmp, { force: true }); }
+}
+/**
+ * The run that holds `lockFile` now: `{ pid, commit, token, kind, at }`, or null when no lock is there (or it cannot be read as one). `kind` is null when
+ * the holder left no record of its own (a gate older than 30 November 2026) or the record names an earlier holder's token.
+ */
+export function lockHolderRun(lockFile) {
+  let holder = null;
+  try { holder = JSON.parse(fs.readFileSync(lockFile, "utf8")); } catch { return null; }
+  if (!holder || typeof holder.token !== "string" || !holder.token) return null;
+  let run = null;
+  try { run = JSON.parse(fs.readFileSync(runRecordOf(lockFile), "utf8")); } catch { run = null; }
+  const mine = run?.schema === LOCK_RUN_SCHEMA && run.token === holder.token && typeof run.kind === "string" && run.kind;
+  return { pid: holder.pid ?? null, commit: holder.commit ?? (mine ? run.commit : null) ?? null, token: holder.token, kind: mine ? run.kind : null, at: mine ? run.at : holder.startedAt ?? null };
+}
+
+/**
+ * Takes a repository's snapshot lock for a run of one kind (Adrian, 30 November 2026: "if it's another thing, say check is running and clippy comes in, it can
+ * go on. only if it's the same combination, it gets rejected so user can decide whether to cancel older and let new run"). A repository has one snapshot
+ * (GC-T14), so a second run cannot use it while a live run holds it:
+ *  - the holder is a run of the SAME kind: refused at once (`busy`, `sameKind: true`), naming the holder's pid, kind and commit; nothing waits;
+ *  - the holder is a run of ANOTHER kind: this run goes on. It says once that it is waiting in line, takes the snapshot when the holder lets go, and runs;
+ *  - the holder says no kind (an older gate), or is not proven live: refused as before, with the lock's own reason.
+ * `take()` is one attempt (takeSnapshotLock with `run: { kind, commit }`, which records this run's kind as it takes the lock). While waiting, the lock file is
+ * read every `pollMs`; a full attempt, which judges a dead holder, is made when it changes or goes, and at least every `retakeMs`.
+ */
+export async function takeSnapshotLockForRun({ take, kind, note = () => {}, pollMs = 1000, retakeMs = 30_000, graceMs = 3000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, holderOf = lockHolderRun }) {
+  let said = false;
+  for (;;) {
+    let busy;
+    try { return await take(); }
+    catch (e) { if (!(e instanceof SnapshotError) || e.code !== "busy" || e.live !== true || !e.lockFile) throw e; busy = e; }
+    // The holder records its kind as it takes the lock: a lock seen in that instant is given `graceMs` to say it.
+    let holder = holderOf(busy.lockFile);
+    for (const until = now() + graceMs; holder && !holder.kind && now() < until;) { await sleep(100); holder = holderOf(busy.lockFile); }
+    if (!holder) continue; // the holder let go meanwhile
+    if (!holder.kind) throw busy;
+    const who = `a "${holder.kind}" run (pid ${holder.pid}, commit ${String(holder.commit ?? "unknown").slice(0, 12)}${holder.at ? `, since ${holder.at}` : ""})`;
+    if (holder.kind === kind) {
+      const same = new SnapshotError("busy", `this repository's snapshot is held by ${who}, the same kind as this one: two runs of one kind are never queued; cancel that run to let this one go, or let it finish`);
+      same.sameKind = true; same.holder = holder;
+      throw same;
+    }
+    if (!said) { note(`waiting in line for this repository's snapshot: it is held by ${who}; this "${kind}" run starts when that one lets go`); said = true; }
+    for (const until = now() + retakeMs; now() < until;) { await sleep(pollMs); const seen = holderOf(busy.lockFile); if (!seen || seen.token !== holder.token) break; }
+  }
+}
+
+export function acquireSnapshotLock(lockFile, hooks = {}, { body: seamBody = null, judge = null, run = null, platform = process.platform, windowsOps = windowsJobOps, identityOf = (pid) => processIdentity(pid, { platform: process.platform, spawnSync: (c, a, o) => spawnSync(c, a, o) }) } = {}) {
   // The seam's lock body (reset plan section 3, gate-seam.mjs snapshotLockBody): exactly { pid, identity, commit, token }, which the broker reads at
   // submission and before spawn. Without one, the legacy body { pid, host, startedAt, token } is written.
   // The legacy body also names this process's birth identity (when readable), so a reused pid is told from the holder on a host with no broker proof to lean on.
@@ -962,6 +1017,8 @@ export function acquireSnapshotLock(lockFile, hooks = {}, { body: seamBody = nul
   const body = JSON.stringify(seamBody ?? { pid: process.pid, host: os.hostname(), startedAt: new Date().toISOString(), token: crypto.randomUUID(), ...(typeof birth === "string" && birth ? { birth } : {}) });
   const held = () => { try { return fs.readFileSync(lockFile, "utf8") === body; } catch { return false; } };
   const busy = (why) => new SnapshotError("busy", why);
+  // A holder proven live on this host: the one refusal a run of another kind waits out (takeSnapshotLockForRun).
+  const busyLive = (why) => Object.assign(busy(why), { live: true, lockFile });
   const publish = (target, text) => {
     const tmp = `${target}.${crypto.randomUUID()}.tmp`;
     fs.writeFileSync(tmp, text, { flag: "wx", mode: 0o600 });
@@ -972,6 +1029,11 @@ export function acquireSnapshotLock(lockFile, hooks = {}, { body: seamBody = nul
   const create = () => {
     if (!publish(lockFile, body)) return false;
     if (!held()) throw busy(`snapshot lock ${lockFile} was replaced by another process`);
+    // This run's kind, before anything slow (the Windows job holder below takes seconds), so a run arriving now can tell a run of its own kind from another.
+    if (run && typeof run.kind === "string" && run.kind) {
+      try { writeLockRun(lockFile, JSON.parse(body).token, run); }
+      catch (error) { try { fs.rmSync(childrenDirOf(lockFile), { recursive: true, force: true }); } catch { /* left */ } fs.rmSync(lockFile, { force: true }); throw new SnapshotError("error", `snapshot lock ${lockFile}: this run's kind could not be recorded (${error.message}); the lock was not kept`); }
+    }
     if (platform === "win32") {
       try { containLockHolder(lockFile, JSON.parse(body).token, { ops: windowsOps }); }
       catch (error) { try { fs.rmSync(childrenDirOf(lockFile), { recursive: true, force: true }); } catch { /* left */ } fs.rmSync(lockFile, { force: true }); throw new SnapshotError("error", `snapshot lock ${lockFile}: ${error.message}; the lock was not kept`); }
@@ -1013,7 +1075,7 @@ export function acquireSnapshotLock(lockFile, hooks = {}, { body: seamBody = nul
       // broker's proof still decides the reclaim, below); the same one means it is live; an identity that cannot be read proves nothing and leaves the lock alone.
       let now = null; try { now = identityOf(holder.pid); } catch { now = null; }
       if (typeof now !== "string" || !now) throw busy(`snapshot lock holder pid ${holder.pid} is alive and its birth identity cannot be read to tell it from a reused pid (${holder.identity})`);
-      if (now === holder.identity) throw busy(`snapshot is held by ${holder.identity} for commit ${holder.commit}`);
+      if (now === holder.identity) throw busyLive(`snapshot is held by ${holder.identity} for commit ${holder.commit}`);
       probe = "ESRCH"; // the pid now belongs to another process: the holder is gone
     }
     if (probe === null && typeof holder.birth === "string" && holder.birth) {
@@ -1021,7 +1083,7 @@ export function acquireSnapshotLock(lockFile, hooks = {}, { body: seamBody = nul
       let now = null; try { now = identityOf(holder.pid); } catch { now = null; }
       if (typeof now === "string" && now && now !== holder.birth) probe = "ESRCH";
     }
-    if (probe === null) throw busy(`snapshot is held by pid ${holder.pid} since ${holder.startedAt}`);
+    if (probe === null) throw busyLive(`snapshot is held by pid ${holder.pid} since ${holder.startedAt}`);
     if (probe !== "ESRCH") throw busy(`snapshot lock holder pid ${holder.pid} cannot be proven gone (${probe})`);
     // The holder is gone, but a process group it started (a test executable, a build, a heavy command) may still run against the snapshot: never reclaimed then.
     const groups = (hooks.liveChildren ?? liveLockChildren)(lockFile);
@@ -1151,10 +1213,10 @@ function prepareSnapshotDir({ repo, root, managedRoot, device }) {
  * as `acquireSnapshotLock` takes them (the seam's body and broker proof on a broker host; none on a host with no broker). Throws SnapshotError("busy")
  * while another process holds the snapshot.
  */
-export function takeSnapshotLock({ checkout, root = snapshotRoot(), managedRoot = hostManagedRootFor(root), device, lock = {} } = {}) {
+export function takeSnapshotLock({ checkout, root = snapshotRoot(), managedRoot = hostManagedRootFor(root), device, lock = {}, run = null } = {}) {
   const repo = repositoryOf(checkout);
   const { dir } = prepareSnapshotDir({ repo, root, managedRoot, device });
-  return acquireSnapshotLock(`${dir}.lock`, {}, { body: lock.body ?? null, judge: lock.judge ?? null, ...(lock.identityOf ? { identityOf: lock.identityOf } : {}) });
+  return acquireSnapshotLock(`${dir}.lock`, {}, { body: lock.body ?? null, judge: lock.judge ?? null, run, ...(lock.identityOf ? { identityOf: lock.identityOf } : {}) });
 }
 
 /**
