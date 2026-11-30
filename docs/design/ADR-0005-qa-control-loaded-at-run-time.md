@@ -20,8 +20,18 @@ the spike below. Decision authority: Adrian. Owner: `rightkit-qa` (capability `d
 | M5 | No measured cost of the second build; a lighter mechanism may do | accepted | Baseline first |
 
 **Before any mechanism is chosen:**
-1. **Baseline (broker receipts, HeardRight on the Dell):** units rebuilt and seconds for the dev build after a release
-   build of the same commit. This is the cost the whole change removes.
+1. **Baseline: done (broker receipts on the Dell, 28 to 30 November; run time only, queue excluded).**
+
+   | App | Dev build (`qa-native`) after a release build of the same tree | Crates recompiled | Next release build after it |
+   |---|---|---|---|
+   | HeardRight | median 269 s, range 177 to 610 s (5 builds, `build --bins --features qa-native,tauri/custom-protocol`); a release build of the same shape: median 275 s (7 builds) | not shown in the nested build's log | not measured |
+   | Pulse | median 578 s, range 381 to 1,039 s (6 dev sets: engine 7 to 140 s, Membrane 2 to 9 s, hub 193 to 618 s, then the Tauri bundle build 150 to 280 s) | engine 1, Membrane 0 to 1, hub 1 to 7 | 115 to 191 s (4 sets): the release build recompiles one crate per binary to switch back |
+
+   Reading: the second build costs about as much as the first (HeardRight about 4.5 minutes, Pulse about 10 minutes
+   plus about 3 to switch back), yet it recompiles only one to seven crates. The time is in the top crate of each
+   binary and its link, not in the lower crates. So moving the feature up to the top crate only (EGM P2-M5 option c)
+   would save little; only a design with one binary removes the cost. Source: `D:\scratch\pulse-qualifyuild-receipts.json`
+   (1,979 `cargo build` receipts; 267 with `qa-native`).
 2. **Throwaway spike (HeardRight, Windows), two mechanisms side by side:** (a) the control as a loaded library behind a
    plugin hook; (b) no in-app control at all: the runner drives WebView2 over its debugging protocol, which
    `rightkit-qa` already speaks for browsers through `rightkit-browser`, with typed QA commands as ordinary app
