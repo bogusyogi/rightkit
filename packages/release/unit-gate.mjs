@@ -8,7 +8,7 @@ import { publicationRowProblem } from "./publication-outcomes.mjs";
 import { localBuildGranted } from "./execution-policy.mjs";
 import { readCargoPackage } from "./crate-graph.mjs";
 import { spawnSync as nodeSpawnSync } from "./background-process.mjs";
-import { endRun, startRun, stagesTo } from "./gate-stages.mjs";
+import { endRun, startRun, unitStagesTo } from "./gate-stages.mjs";
 import { RIGHTKIT_REPOSITORY, buildDirectOrigin, directStageEvidence, verifyDirectOrigin } from "./direct-origin.mjs";
 import { SWAP_HELPER_ARCHIVE_BIN, exclusionsFor } from "./pack-digest.mjs";
 import { verifyQualificationReceipts } from "./qualification-verify.mjs";
@@ -367,7 +367,7 @@ export function knownRedEntry({ unit, root, platform, toRelease = false, readTex
  * Cargo output pin. Without `source` every behavior is the checkout route's, unchanged.
  */
 export async function runUnitGate({ selector, to, root, commonDir, commit, tree, executor, env, platform, check, source = null, stageGuard = null, envExtra = {}, loadOwner = () => import("./local-publish.mjs"), out = console.log, err = console.error, releaser = null, loadPipeline = loadInGatePipeline, resolve = resolveUnit, writeReport, fetchReceipt = readBrokerReceipt, stageCommands = defaultStageCommands, readKnownRed, verifyReceipts = verifyQualificationReceipts, selfGit = null, ciProofOut = null }) {
-  const stages = stagesTo(to);
+  const stages = unitStagesTo(to);
   if (!stages) { err(`rightkit-gate: invalid unit stage ${to}`); return 2; }
   let unit;
   try { unit = resolve(selector, root); } catch (error) { err(`rightkit-gate: BLOCKED: ${error.message}`); return 1; }

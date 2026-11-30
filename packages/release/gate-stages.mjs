@@ -96,6 +96,16 @@ export function stagesTo(target) {
   return i < 0 ? null : STAGES.slice(0, i + 1);
 }
 
+/** A RightKit unit's stages: the app door's three, then qualify and release, which hand one crate or package to the publish
+ *  workflow (qualify-direct.yml); app dev, QA and render stay outside the gate. */
+export const UNIT_STAGES = Object.freeze([...STAGES, "qualify", "release"]);
+
+/** The stages a unit run to `target` covers, in order; null when `target` is not a unit stage. */
+export function unitStagesTo(target) {
+  const i = UNIT_STAGES.indexOf(target);
+  return i < 0 ? null : UNIT_STAGES.slice(0, i + 1);
+}
+
 /** The door's state directory under the repository's git common dir. */
 export function gateStateDir(commonDir) {
   return path.join(commonDir, "rightkit-gate");
