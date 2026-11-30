@@ -1,3 +1,4 @@
+import { gateLockFileEnv } from "./step1c.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -446,7 +447,7 @@ export async function clippyCommand(o, args, deps = {}) {
     const transformations = brokerHost ? parsed.transformations.filter((t) => t.arg !== "--keep-going") : parsed.transformations;
     const launchCommand = brokerHost ? brokerClient : shim.shim;
     const launchArgs = brokerHost ? ["cargo", "clippy", ...finalArgv] : ["clippy", ...finalArgv];
-    const launchEnv = brokerHost ? { ...o.env, ...brokerSeam.env, RUSTRIGHT_GATE_LOCK_FILE: lock.lockFile } : scanEnv;
+    const launchEnv = brokerHost ? { ...o.env, ...brokerSeam.env, ...gateLockFileEnv(lock.lockFile) } : scanEnv;
     if (brokerHost) carriedSettled = false;
 
     t = Date.now();

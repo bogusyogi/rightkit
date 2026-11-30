@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { openClassAHistory, openClassBHistory } from "../class-a-cache-history.mjs";
-import { mainOnlyProblem, qaReceiptProblem, compileRowKeyPart, classAConcurrency, expectedStageLine, overrunEvents, journeyReceiptEntries } from "../step1c.mjs";
+import { mainOnlyProblem, qaReceiptProblem, compileRowKeyPart, classAConcurrency, expectedStageLine, overrunEvents, journeyReceiptEntries, gateLockFileEnv } from "../step1c.mjs";
 import { scanEnforcement, EN_RULES } from "../enforcement.mjs";
 const cacheRestartNote = (o) => ({ store, reason, storeAside }) => (o.out ?? console.log)(`rightkit-gate: cache restarted: ${store} could not be used (${reason}); ${storeAside ? `the old one is kept at ${storeAside}` : "there was no old store to keep"}; every row is checked once more and stored here`);
 import { writeFileAtomic } from "../atomic-write.mjs";
@@ -2870,7 +2870,7 @@ async function runUnitSnapshot(o, args, root, git, io, option) {
       } };
     const unitDir = path.posix.dirname(manifest);
     const shared = io.unitListClassA?.dirs?.includes(unitDir) ? io.unitListClassA : null;
-    const unitEnvExtra = { ...envExtra, ...(executor.kind === "broker" ? { RUSTRIGHT_GATE_COMMIT: ds.commit, RUSTRIGHT_CLASS_A: path.join(path.dirname(path.dirname(path.resolve(ds.path))), "class-a-verdicts", verdictFileName({ commit: ds.commit, scope: shared ? shared.dirs : [unitDir], workspace: "." })), ...(ds.lock?.lockFile ? { RUSTRIGHT_GATE_LOCK_FILE: ds.lock.lockFile } : {}) } : {}) };
+    const unitEnvExtra = { ...envExtra, ...(executor.kind === "broker" ? { RUSTRIGHT_GATE_COMMIT: ds.commit, RUSTRIGHT_CLASS_A: path.join(path.dirname(path.dirname(path.resolve(ds.path))), "class-a-verdicts", verdictFileName({ commit: ds.commit, scope: shared ? shared.dirs : [unitDir], workspace: "." })), ...gateLockFileEnv(ds.lock?.lockFile) } : {}) };
     const runCheck = async (tier) => {
       const memoKey = `${ds.commit}:${tier}`;
       if (shared && shared.memo.has(memoKey)) { const remembered = shared.memo.get(memoKey); o.out(`${tag} class A (${tier} tier) of this unit list already ${remembered === 0 ? "passed" : `failed (exit ${remembered})`} on ${ds.commit.slice(0, 12)}: not run again`); return remembered; }
@@ -2971,7 +2971,7 @@ async function runUnionSnapshot({ o, io, root, git, ds, union, unitListClassA })
       const verdictFile = path.join(path.dirname(path.dirname(path.resolve(ds.path))), "class-a-verdicts", verdictFileName({ commit: ds.commit, scope: unitListClassA.dirs, workspace: "." }));
       const run = await compileTogether({
         snapshot: path.resolve(ds.path), commit: ds.commit, crates: union.selected.map((row) => row.selector.slice("cargo:".length)), rustConfig: config.rust ?? {},
-        platform: o.platform, client: together.client ?? "rustright", env: ds.lock?.lockFile ? { ...o.env, RUSTRIGHT_GATE_LOCK_FILE: ds.lock.lockFile } : o.env, verdictFile, storeDir: `${path.resolve(ds.path)}.calls`,
+        platform: o.platform, client: together.client ?? "rustright", env: { ...o.env, ...gateLockFileEnv(ds.lock?.lockFile) }, verdictFile, storeDir: `${path.resolve(ds.path)}.calls`,
         out: (line) => o.out(`${tag} ${line}`), onUnsettled: () => { seamRunState.unsettled += 1; },
         gitDir: (() => { const c = git("rev-parse", "--git-common-dir"); return failed(c) ? null : path.resolve(root, text(c).trim()); })(),
       });
@@ -3251,7 +3251,7 @@ function seamStageEnvOf({ ds, executor, appDir = "." }) {
   return {
     RUSTRIGHT_GATE_COMMIT: ds.commit,
     RUSTRIGHT_CLASS_A: path.join(path.dirname(path.dirname(path.resolve(ds.path))), "class-a-verdicts", verdictFileName({ commit: ds.commit, scope: appDir === "." ? null : [appDir], workspace: "." })),
-    ...(ds.lock?.lockFile ? { RUSTRIGHT_GATE_LOCK_FILE: ds.lock.lockFile } : {}),
+    ...gateLockFileEnv(ds.lock?.lockFile),
   };
 }
 
@@ -4636,8 +4636,8 @@ export async function main(argv, io = {}) {
       ...(scanSpawn ? { spawn: scanSpawn, tmpRoot: gateTmpRoot({ env: o.env, platform: o.platform, exists: o.exists }) } : {}),
       ...(!scanSpawn ? { cargoReadTargetRoot: gateTmpRoot({ env: o.env, platform: o.platform, exists: o.exists }) } : {}),
       ...(cargoShim
-        ? { env: o.snapshotLock?.lockFile ? { ...cargoShim.scanEnv, RUSTRIGHT_GATE_LOCK_FILE: o.snapshotLock.lockFile } : cargoShim.scanEnv, nodeCheckShimContext: { shim: cargoShim.shim, bin: cargoShim.bin, sentinel: cargoShim.sentinel, originalEnv: o.env }, ...(cargoShim.sentinel ? { cargoSentinel: cargoShim.sentinel } : {}), cargoLedger: { dir: cargoShim.ledgerDir } }
-        : o.snapshotLock?.lockFile ? { env: { ...o.env, RUSTRIGHT_GATE_LOCK_FILE: o.snapshotLock.lockFile } } : {}),
+        ? { env: { ...cargoShim.scanEnv, ...gateLockFileEnv(o.snapshotLock?.lockFile) }, nodeCheckShimContext: { shim: cargoShim.shim, bin: cargoShim.bin, sentinel: cargoShim.sentinel, originalEnv: o.env }, ...(cargoShim.sentinel ? { cargoSentinel: cargoShim.sentinel } : {}), cargoLedger: { dir: cargoShim.ledgerDir } }
+        : { env: { ...o.env, ...gateLockFileEnv(o.snapshotLock?.lockFile) } }),
       ...(classAOnly && !fullA ? { exclude: (s) => s.executes === true } : {}),
       quietLane: quietLeaseLane(o, { tag, executor, reason: `rightkit-gate-quiet-tests@${snapshotCommitId ? snapshotCommitId.commit.slice(0, 12) : snapshotBCommit ? snapshotBCommit.commit.slice(0, 12) : text(git("rev-parse", "--short", "HEAD")).trim()}` }),
       requireQuietLease: executor.kind === "broker",

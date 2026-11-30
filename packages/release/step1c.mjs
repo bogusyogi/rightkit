@@ -20,6 +20,12 @@ export function qaReceiptProblem(r) {
   if (!r.session || typeof r.session !== "object") return "L18: QA receipt session record missing";
   return null;
 }
+export function gateLockFileEnv(lockFile) {
+  if (!lockFile) return {};
+  const base = String(lockFile).split(/[\\/]/).pop();
+  const m = /^[^.]+\.([^.]+)\.lock$/.exec(base ?? "");
+  return m && m[1] ? { RUSTRIGHT_GATE_LOCK_FILE: base } : {};
+}
 export const compileRowKeyPart = ({ brokerProtocolVersion, clientBinaryHash } = {}) => {
   if (!brokerProtocolVersion) throw new Error("compile rows key on broker client protocol version; none given");
   return `broker-protocol:${brokerProtocolVersion}`; // clientBinaryHash deliberately unused (3.9)
