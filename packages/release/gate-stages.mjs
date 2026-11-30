@@ -14,7 +14,7 @@ import path from "node:path";
 import { writeFileAtomic } from "./atomic-write.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
 
-export const STAGES = Object.freeze(["check", "compile", "package", "qualify", "release"]);
+export const STAGES = Object.freeze(["check", "compile", "package"]);
 export const RECEIPT_SCHEMA = "rightkit.gate-receipt/1";
 export const RUN_ENV = "RK_GATE_RUN";
 /** Set beside RUN_ENV for a run that carries a source split: the checkout whose git directory holds the run file. */
@@ -124,7 +124,7 @@ export function endRun(run, rm = fs.rmSync) {
  * whose pid is gone, or that names another commit, is no run.
  */
 export function requireDoorRun({ env = process.env, commonDir, commit, readFile = (f) => fs.readFileSync(f, "utf8"), alive = pidAlive, command = "this command" }) {
-  const refusal = `${command} runs only through the one door: rightkit-gate --to <check|compile|package|qualify|release> (it runs class A first, then every stage in order)`;
+  const refusal = `${command} runs only through the one door: rightkit-gate --to <check|compile|package> (it runs class A first, then every stage in order)`;
   const found = readDoorRun({ env, commonDir, readFile, alive });
   if (found.problem === "none") return refusal;
   if (found.problem === "unread") return `${refusal}; RK_GATE_RUN names no live door run`;
@@ -177,13 +177,15 @@ export function writeReceipt({ commonDir, receipt, write = (file, data) => write
  * The inputs a receipt binds besides the commit: the tree id, each lockfile's digest, the gate's own digest and the toolchain versions.
  * A receipt from an earlier run counts for a stage only when every one of these is unchanged.
  */
-export function bindingOf({ tree, lockFiles = {}, gateFile, gateJudge = null, readFile = (f) => fs.readFileSync(f), toolchain = {}, executor }) {
-  let gate = null;
-  try {
-    const bytes = readFile(gateFile);
-    // Imported judging code can change while the entrypoint stays byte-identical. A whole-stage hit must not bypass that judge.
-    gate = sha256(gateJudge ? Buffer.concat([Buffer.from(bytes), Buffer.from(`\0judge:${gateJudge}`)]) : bytes);
-  } catch { /* unreadable: no binding, nothing reused */ }
+export function bindingOf({ tree, lockFiles = {}, gate: explicitGate = null, gateFile, gateJudge = null, readFile = (f) => fs.readFileSync(f), toolchain = {}, executor }) {
+  let gate = typeof explicitGate === "string" && explicitGate ? explicitGate : null;
+  if (!gate) {
+    try {
+      const bytes = readFile(gateFile);
+      // Imported judging code can change while the entrypoint stays byte-identical. A whole-stage hit must not bypass that judge.
+      gate = sha256(gateJudge ? Buffer.concat([Buffer.from(bytes), Buffer.from(`\0judge:${gateJudge}`)]) : bytes);
+    } catch { /* unreadable: no binding, nothing reused */ }
+  }
   return { tree, locks: Object.fromEntries(Object.entries(lockFiles).map(([k, v]) => [k, sha256(v)]).sort(([a], [b]) => a.localeCompare(b))), gate, toolchain, executor };
 }
 

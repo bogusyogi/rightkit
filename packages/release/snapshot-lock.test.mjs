@@ -7,8 +7,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { SnapshotError, WINDOWS_JOB_SCHEMA, acquireSnapshotLock, containLockHolder, liveLockChildren, lockHolderRun, queryJobHolder, lockView, recordLockChild, windowsJobLive, repositoryOf, snapshotCommand, syncSnapshot, takeSnapshotLock, takeSnapshotLockForRun } from "./snapshot.mjs";
+import { SnapshotError, WINDOWS_JOB_SCHEMA, acquireSnapshotLock, containLockHolder, liveLockChildren, lockHolderRun, queryJobHolder, lockView, recordLockChild, windowsJobLive, repositoryOf, snapshotCommand, syncSnapshot, takeSnapshotLock } from "./snapshot.mjs";
 import { spawn as spawnAsync } from "node:child_process";
 
 const GIT_ENV = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
@@ -376,47 +377,144 @@ test("NN22: a sync that removes anything names what it removed (a build output l
   fs.rmSync(f.base, { recursive: true, force: true });
 });
 
-// GC-A29 (Adrian, 30 November 2026: "if it's another thing, say check is running and clippy comes in, it can go on. only if it's the same combination, it
-// gets rejected so user can decide whether to cancel older and let new run").
-const takeAs = (f, kind) => () => takeSnapshotLock({ checkout: f.repo, root: f.root, managedRoot: null, run: { kind, commit: f.commit } });
+// GC-A29 (no wait loops; same-kind or different-commit refuses immediately; different-kind same-commit co-holds immediately).
+test("GC-A29: takeSnapshotLockForRun and lock wait loops are absent from snapshot.mjs and bin/rightkit-gate.mjs", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const snapSrc = fs.readFileSync(path.join(here, "snapshot.mjs"), "utf8");
+  const gateSrc = fs.readFileSync(path.join(here, "bin", "rightkit-gate.mjs"), "utf8");
+  const clippySrc = fs.readFileSync(path.join(here, "clippy-route.mjs"), "utf8");
+  for (const src of [snapSrc, gateSrc, clippySrc]) {
+    assert.equal(src.includes("takeSnapshotLockForRun"), false);
+  }
+  assert.equal(/waiting in line for this repository's snapshot/.test(snapSrc), false);
+});
 
-test("GC-A29: a run of the same kind is refused at once naming the holder; a run of another kind waits in line, then takes the snapshot", async () => {
+test("GC-A29: same-kind and different-commit overlaps refuse immediately naming holder; different-kind same-commit co-holds without waiting", () => {
   const f = fixture();
-  const first = await takeSnapshotLockForRun({ take: takeAs(f, "compile"), kind: "compile" });
+  fs.mkdirSync(f.root, { recursive: true });
+  const winFake = { windowsOps: fakeWindowsOps() };
+  const first = acquireSnapshotLock(f.lockFile, {}, { run: { kind: "compile", commit: f.commit }, ...winFake });
   const holder = lockHolderRun(f.lockFile);
-  assert.deepEqual({ kind: holder.kind, token: holder.token, pid: holder.pid }, { kind: "compile", token: first.token, pid: process.pid });
-  // The same kind: refused at once. Nothing sleeps, nothing is said about a line.
-  const sleeps = []; const said = [];
-  await assert.rejects(takeSnapshotLockForRun({ take: takeAs(f, "compile"), kind: "compile", note: (l) => said.push(l), sleep: async (ms) => { sleeps.push(ms); } }),
-    (e) => e instanceof SnapshotError && e.code === "busy" && e.sameKind === true && /snapshot is held by a "compile" run \(pid \d+, commit [0-9a-f]{12}/.test(e.message) && /cancel that run to let this one go/.test(e.message));
-  assert.deepEqual([sleeps, said], [[], []]);
-  assert.equal(first.held(), true, "the refused run changed nothing of the holder's lock");
-  // Another kind: it says once that it waits, and takes the snapshot when the holder lets go.
-  const notes = []; let polls = 0;
-  const second = await takeSnapshotLockForRun({ take: takeAs(f, "clippy"), kind: "clippy", note: (l) => notes.push(l), sleep: async () => { polls += 1; if (polls === 3) first(); } });
-  assert.equal(notes.length, 1);
-  assert.match(notes[0], /^waiting in line for this repository's snapshot: it is held by a "compile" run \(pid \d+, commit [0-9a-f]{12}.*this "clippy" run starts when that one lets go$/);
-  assert.equal(polls, 3, "the waiting run took the snapshot at the first look after the holder let go");
-  assert.equal(lockHolderRun(f.lockFile).kind, "clippy"); assert.equal(second.held(), true);
+  assert.deepEqual({ kind: holder.kind, commit: holder.commit, token: holder.token, pid: holder.pid }, { kind: "compile", commit: f.commit, token: first.token, pid: process.pid });
+
+  // Same-kind overlap: refuses immediately with RK_RUN_LOCK_BUSY & sameKind=true, naming PID, commit, and kind.
+  assert.throws(
+    () => acquireSnapshotLock(f.lockFile, {}, { run: { kind: "compile", commit: f.commit }, ...winFake }),
+    (e) => e instanceof SnapshotError
+      && e.code === "busy"
+      && e.reason === "RK_RUN_LOCK_BUSY"
+      && e.sameKind === true
+      && e.message.includes(String(process.pid))
+      && e.message.includes(f.commit)
+      && e.message.includes("compile"),
+  );
+  assert.equal(first.held(), true, "refused same-kind run left primary lock untouched");
+
+  // Different-commit overlap (even different kind): refuses immediately with RK_RUN_LOCK_BUSY & sameKind=false.
+  const otherCommit = "b".repeat(40);
+  assert.throws(
+    () => acquireSnapshotLock(f.lockFile, {}, { run: { kind: "clippy", commit: otherCommit }, ...winFake }),
+    (e) => e instanceof SnapshotError
+      && e.code === "busy"
+      && e.reason === "RK_RUN_LOCK_BUSY"
+      && e.sameKind === false
+      && e.message.includes(String(process.pid))
+      && e.message.includes(f.commit)
+      && e.message.includes("compile"),
+  );
+
+  // Different-kind same-commit: acquires co-holder lock <repo-key>.<token>.lock immediately without waiting!
+  const second = acquireSnapshotLock(f.lockFile, {}, { run: { kind: "clippy", commit: f.commit }, ...winFake });
+  assert.equal(second.coHeld, true);
+  assert.notEqual(second.lockFile, f.lockFile);
+  assert.equal(path.basename(second.lockFile), `${path.basename(f.lockFile, ".lock")}.${second.token}.lock`);
+  assert.equal(second.held(), true);
+  assert.equal(first.held(), true);
+
+  // Sync with the primary lock first, then verify co-held sync without mutating or pruning.
+  const seeded = sync(f, { held: lockView(first) });
+  assert.equal(seeded.commit, f.commit);
+  const coSync = syncSnapshot({ checkout: f.repo, rev: f.commit, root: f.root, managedRoot: null, lock: { held: lockView(second) } });
+  assert.equal(coSync.coHeld, true);
+  assert.equal(coSync.written, 0);
+  assert.equal(coSync.removed, 0);
+
+  // A third run with the SAME kind as the co-holder refuses immediately even after primary releases!
+  drainFake(f.lockFile);
+  first();
+  assert.equal(fs.existsSync(f.lockFile), false);
+  assert.throws(
+    () => acquireSnapshotLock(f.lockFile, {}, { run: { kind: "clippy", commit: f.commit }, ...winFake }),
+    (e) => e instanceof SnapshotError && e.code === "busy" && e.reason === "RK_RUN_LOCK_BUSY" && e.sameKind === true && e.message.includes("clippy"),
+  );
+
+  drainFake(second.lockFile);
   second();
-  assert.equal(fs.existsSync(f.lockFile), false); assert.equal(lockHolderRun(f.lockFile), null);
+  assert.equal(fs.existsSync(second.lockFile), false);
   fs.rmSync(f.base, { recursive: true, force: true });
 });
 
-test("GC-A29: a holder that recorded no kind, or is not proven live, is never waited on: the lock's own refusal stands", async () => {
+test("GC-A29: a holder with unknown kind refuses immediately with RK_RUN_LOCK_BUSY", () => {
   const f = fixture();
-  const old = take(f); // a holder that says no kind (a gate older than 30 November 2026)
-  // A kind record left by an earlier holder of this lock name is not this holder's.
-  fs.mkdirSync(`${f.lockFile}.children`, { recursive: true });
-  fs.writeFileSync(path.join(`${f.lockFile}.children`, "run.json"), JSON.stringify({ schema: "rightkit.snapshot-lock-run/1", token: "an-earlier-holder", pid: 1, kind: "clippy", commit: f.commit }));
+  fs.mkdirSync(f.root, { recursive: true });
+  const winFake = { windowsOps: fakeWindowsOps() };
+  const old = acquireSnapshotLock(f.lockFile, {}, winFake);
   assert.equal(lockHolderRun(f.lockFile).kind, null);
-  const notes = [];
-  await assert.rejects(takeSnapshotLockForRun({ take: takeAs(f, "clippy"), kind: "clippy", graceMs: 5, note: (l) => notes.push(l) }),
-    (e) => e instanceof SnapshotError && e.code === "busy" && e.sameKind !== true && /held by pid/.test(e.message));
-  assert.deepEqual(notes, []);
+  assert.throws(
+    () => acquireSnapshotLock(f.lockFile, {}, { run: { kind: "clippy", commit: f.commit }, ...winFake }),
+    (e) => e instanceof SnapshotError && e.code === "busy" && e.reason === "RK_RUN_LOCK_BUSY" && e.sameKind === false,
+  );
+  drainFake(f.lockFile);
   old();
-  writeLock(f, "not a lock");
-  await assert.rejects(takeSnapshotLockForRun({ take: takeAs(f, "clippy"), kind: "clippy", sleep: async () => assert.fail("a lock that cannot be read is not waited on") }),
-    (e) => e instanceof SnapshotError && e.code === "busy" && e.live !== true && /cannot be read as a lock/.test(e.message));
   fs.rmSync(f.base, { recursive: true, force: true });
+});
+
+test("same-commit sync preserves ignored staged output directories across repeated runs", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preserve-staged-"));
+  const repo = path.join(base, "repo");
+  fs.mkdirSync(repo);
+  const git = (...args) => {
+    const r = spawnSync("git", args, { cwd: repo, encoding: "utf8", env: { ...process.env, ...GIT_ENV } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  git("init", "-q");
+  fs.writeFileSync(path.join(repo, ".gitignore"), "dist/\nsrc-tauri/binaries/\nsrc-tauri/gen/\nsrc-tauri/resources/\nsrc-tauri/windows/identity/dist/\n");
+  fs.writeFileSync(path.join(repo, "a.txt"), "a\n");
+  git("add", ".gitignore", "a.txt");
+  git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "one");
+  const commit1 = git("rev-parse", "HEAD");
+  const root = path.join(base, "snapshots");
+
+  const first = syncSnapshot({ checkout: repo, rev: commit1, root, managedRoot: null });
+  const stagedFiles = [
+    "dist/index.html",
+    "src-tauri/binaries/sidecar.exe",
+    "src-tauri/gen/schemas/cap.json",
+    "src-tauri/resources/data.bin",
+    "src-tauri/windows/identity/dist/id.msix",
+  ];
+  for (const rel of stagedFiles) {
+    const target = path.join(first.path, ...rel.split("/"));
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, `staged:${rel}`);
+  }
+  fs.writeFileSync(path.join(first.path, "stray-ignored.tmp"), "remove me");
+  const second = syncSnapshot({ checkout: repo, rev: commit1, root, managedRoot: null });
+  assert.equal(second.removed, 1, "only the unpreserved stray file is removed");
+  assert.deepEqual(second.removedPaths, ["stray-ignored.tmp"]);
+  assert.equal(second.preservedDirs.length, 5);
+  for (const rel of stagedFiles) {
+    assert.equal(fs.readFileSync(path.join(second.path, ...rel.split("/")), "utf8"), `staged:${rel}`);
+  }
+  assert.equal(second.preservedEntries.length, 5);
+
+  // A different commit still prunes stale staged outputs.
+  fs.writeFileSync(path.join(repo, "a.txt"), "b\n");
+  git("add", "a.txt");
+  git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "two");
+  const commit2 = git("rev-parse", "HEAD");
+  const third = syncSnapshot({ checkout: repo, rev: commit2, root, managedRoot: null });
+  assert.equal(fs.existsSync(path.join(third.path, "dist")), false);
+  fs.rmSync(base, { recursive: true, force: true });
 });

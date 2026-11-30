@@ -53,7 +53,8 @@ test("contract-nn.json names the real-app judge's files and the contract's hash,
   const files = JSON.parse(fs.readFileSync(new URL("./package.json", import.meta.url), "utf8")).files;
   assert.ok(files.includes("*.json") && files.includes("*.mjs"), "the package carries contract-nn.json and the judge");
   // Nothing of the twelve-line fixture acceptance is left to run.
-  for (const gone of ["./acceptance-cases.json", "./acceptance-run.mjs", "./acceptance-callers.mjs", "./acceptance-result.mjs", "./acceptance-lines.test.mjs", "./acceptance-cases.test.mjs"]) assert.equal(fs.existsSync(new URL(gone, import.meta.url)), false, `${gone} was deleted`);
+  for (const gone of ["./acceptance-cases.json", "./acceptance-run.mjs", "./acceptance-result.mjs", "./acceptance-lines.test.mjs", "./acceptance-cases.test.mjs"]) assert.equal(fs.existsSync(new URL(gone, import.meta.url)), false, `${gone} was deleted`);
+  assert.equal(fs.existsSync(new URL("./acceptance-callers.mjs", import.meta.url)), true, "acceptance-callers.mjs is restored for AA20");
   const reader = await import("./acceptance-lines.mjs"); const facts = await import("./acceptance-cases.mjs");
   for (const judge of ["judgeRun", "readAcceptanceLines", "parseAcceptanceLines", "CHECK_IDS"]) assert.equal(judge in reader, false, `acceptance-lines.mjs still exports ${judge}`);
   for (const judge of ["decideAll", "decideCase", "decideRealBuild", "LINE_IDS"]) assert.equal(judge in facts, false, `acceptance-cases.mjs still exports ${judge}`);
@@ -85,9 +86,9 @@ test("9.6 an old contract-test receipt is still read, against the retired runner
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("the contract's GC-A27 table is the fifteen real-app lines, word for word as the judge has them", () => {
+test("the contract's GC-A27 table is the twenty-one real-app lines, word for word as the judge has them", () => {
   for (const l of APP_LINES) assert.ok(contractText.includes(`| \`${l.id}\` | ${l.line} |`), `docs/GATE-CONTRACT.md GC-A27 does not carry ${l.id} as the judge words it`);
-  assert.equal(APP_LINES.length, 15);
+  assert.equal(APP_LINES.length, 21);
 });
 
 test("real-app acceptance verdict admission accepts valid full and baseline runs and refuses violations", () => {
@@ -116,6 +117,8 @@ test("real-app acceptance verdict admission accepts valid full and baseline runs
   assert.equal(admitApp(appFixture({ lines: makeLines({ AA14: "not measured" }), baselineUnmeasured: true })).ok, true);
   refused(admitApp(appFixture({ lines: makeLines({ AA14: "not measured" }), baselineUnmeasured: false })), /AA14/);
   refused(admitApp(appFixture({ lines: makeLines({ AA11: "not measured" }), baselineUnmeasured: true })), /AA11/);
+  refused(admitApp(appFixture({ lines: makeLines({ AA17: "not measured" }), baselineUnmeasured: true })), /AA17/);
+  refused(admitApp(appFixture({ lines: makeLines({ AA21: "fail" }) })), /AA21/);
   refused(admitApp(appFixture({ lines: makeLines({ AA03: "fail" }) })), /AA03/);
   refused(admitApp(appFixture({ judgeFiles: { ...appJudgeFiles, "app-acceptance-run.mjs": "0".repeat(64) } })), /judge file app-acceptance-run\.mjs/);
   refused(admitApp(appFixture({ gate: { path: "x", sealedSha256: "0".repeat(64) } })), /seal to archive/);

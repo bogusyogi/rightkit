@@ -280,17 +280,19 @@ export { canonicalJson, digestScanSet, requiredScanIds, allFeaturesCheckIsRedund
 // RUSTRIGHT_QUIET_LEASE (a lease id) do not change a scan's verdict.
 const BUILD_ENV_NAMES = new Set(["CI", "GITHUB_ACTIONS", "CC", "CXX", "AR", "LD", "RANLIB", "RUSTC", "RUSTDOC", "RUSTFLAGS", "RUSTDOCFLAGS", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER",
   "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "CARGO_HOME", "CARGO", "TARGET", "HOST", "NODE_OPTIONS", "NODE_ENV", "SOURCE_DATE_EPOCH", "MACOSX_DEPLOYMENT_TARGET", "SDKROOT", "DEVELOPER_DIR",
-  "VCINSTALLDIR", "LIB", "INCLUDE", "LIBPATH", "CFLAGS", "CXXFLAGS", "LDFLAGS", "CPPFLAGS", "PKG_CONFIG_PATH", "PKG_CONFIG_LIBDIR", "OPENSSL_DIR", "OPENSSL_LIB_DIR", "OPENSSL_INCLUDE_DIR",
+  "VCINSTALLDIR", "LIB", "INCLUDE", "LIBPATH", "CFLAGS", "CXXFLAGS", "LDFLAGS", "CPPFLAGS", "OPENSSL_DIR", "OPENSSL_LIB_DIR", "OPENSSL_INCLUDE_DIR",
   "LIBCLANG_PATH", "LLVM_CONFIG_PATH", "ORT_LIB_LOCATION", "ORT_STRATEGY", "PROTOC", "WEBVIEW2_", "TAURI_"]);
-const BUILD_ENV_PREFIXES = ["CARGO_", "RUST", "SCCACHE_", "RK_", "RIGHTKIT_", "RUSTRIGHT_", "PNPM_", "NPM_CONFIG_", "CMAKE_", "CFLAGS_", "CXXFLAGS_", "OPENSSL_", "ORT_", "ONNX", "TAURI_", "WEBVIEW2_", "WINDOWS_SDK", "MSVC"];
+const BUILD_ENV_PREFIXES = ["CARGO_", "RUSTC_", "RUSTUP_", "SCCACHE_", "RK_", "RIGHTKIT_", "PNPM_", "NPM_CONFIG_", "CMAKE_", "CFLAGS_", "CXXFLAGS_", "OPENSSL_", "ORT_", "ONNX", "TAURI_", "WEBVIEW2_", "WINDOWS_SDK", "MSVC"];
 // Per-run identities never key a result (they change on every run, so the cache could never hit; measured 2026-11-02: HR Class A wrote
 // 3,809 entries and hit none across identical runs): the run's ownership handle, the attest nonce, the request-id file, the carried call's
 // snapshot request and cargo map, the direct receipt path.
 // The broker's control socket path (RUSTRIGHT_BUILD_BROKER_SOCKET) says where the client connects, never what a row proves; a launch wrapper that names it
 // explicitly made 171 rows miss with no input change (rightkit#1552, Mac 2026-11-09, inheritedEnv [RUSTRIGHT_BUILD_BROKER_SOCKET] only).
+// RUSTRIGHT_* (including RUSTRIGHT_CALLING_GATE, RUSTRIGHT_GATE_COMMIT, RUSTRIGHT_CLASS_A, RUSTRIGHT_OPERATION_DEADLINE_MS,
+// RUSTRIGHT_GATE_LOCK_FILE, RUSTRIGHT_QUIET_LEASE, etc.) are gate/broker control variables and never key any row.
 // A network proxy (NPM_CONFIG_HTTPS_PROXY, NPM_CONFIG_NOPROXY, ...) changes how a download is routed, never what a scan proves, and a
 // cloud host sets it per session (measured 2026-11-06: the cloud's NPM_CONFIG_HTTPS_PROXY moved between two runs and 1,115 rows missed).
-const BUILD_ENV_EXCLUDED = /^(RK_GATE_|RUSTRIGHT_GATE_RUN$|RUSTRIGHT_QUIET_LEASE$|RIGHTKIT_BUILD_OWNERSHIP$|RIGHTKIT_CARRIED_CARGO_MAP$|RUSTRIGHT_ATTEST_NONCE$|RUSTRIGHT_RECEIPT_NONCE$|RUSTRIGHT_REQUEST_ID_FILE$|RUSTRIGHT_SNAPSHOT_REQUEST$|RK_DIRECT_RECEIPT$|RUSTRIGHT_BUILD_BROKER_SOCKET$|RIGHTKIT_CROSS_CC_DIR$|.*PROXY)/;
+const BUILD_ENV_EXCLUDED = /^(RK_GATE_|RUSTRIGHT_|RIGHTKIT_BUILD_OWNERSHIP$|RIGHTKIT_CARRIED_CARGO_MAP$|RK_DIRECT_RECEIPT$|RIGHTKIT_CROSS_CC_DIR$|.*PROXY)/;
 // PNPM_HOME (where pnpm keeps its own binaries; the calling app profile picks it) is not an input of any scan and is to leave this key once every row's stored index carries
 // its environment shape (a row that only hits never refreshed its index; excluding it first made 74 rows that had no shape miss; Mac 2026-11-07).
 // RIGHTKIT_CROSS_CC_DIR is where the zig wrappers live, not what they are: a cross clippy row keys on its own CC_/CXX_/AR_ variables
@@ -310,7 +312,7 @@ export const buildEnvName = (name) => {
 // transport and switches), and a shell that differs only in those made 103 of 119 rows miss with no input change (batch 051b). The row's OWN environment (what the
 // planner set on it) is keyed in full elsewhere (keyEnv(s.env)); this filter is for what the child inherits from the gate's process.
 const CARGO_ENV_NAMES = new Set([...BUILD_ENV_NAMES].filter((n) => !/^(NODE_OPTIONS|NODE_ENV)$/.test(n)));
-const CARGO_ENV_PREFIXES = ["CARGO_", "RUST", "SCCACHE_", "CMAKE_", "CFLAGS_", "CXXFLAGS_", "OPENSSL_", "ORT_", "ONNX", "TAURI_", "WEBVIEW2_", "WINDOWS_SDK", "MSVC"];
+const CARGO_ENV_PREFIXES = ["CARGO_", "RUSTC_", "RUSTUP_", "SCCACHE_", "CMAKE_", "CFLAGS_", "CXXFLAGS_", "OPENSSL_", "ORT_", "ONNX", "TAURI_", "WEBVIEW2_", "WINDOWS_SDK", "MSVC"];
 const NODE_ENV_NAMES = new Set(["CI", "GITHUB_ACTIONS", "NODE_OPTIONS", "NODE_ENV", "SOURCE_DATE_EPOCH"]);
 const NODE_ENV_PREFIXES = ["NPM_CONFIG_", "PNPM_"];
 // Locations, not inputs: where pnpm keeps its binaries and where npm caches downloads change no verdict (Mac 2026-11-07 and 2026-11-08).
@@ -357,8 +359,9 @@ export function classACacheMismatch(expected, observed, fingerprint) {
     && (expected.expected !== "hit" || !expected.key || expected.key === observed.key)) return null;
   return {
     id: fingerprint.id, expected: expected.expected, actual: observed.actual,
-    reason: observed.reason ?? "validated lookup differs from forecast",
+    reason: expected.unexpectedDrift ? `${expected.reason ?? "source inputs unchanged; unexpected non-input key drift"}: ${JSON.stringify(expected.unexpectedDrift)}` : (observed.reason ?? "validated lookup differs from forecast"),
     key: fingerprint.key, failureKey: fingerprint.failureKey,
+    ...(expected.unexpectedDrift ? { unexpectedDrift: expected.unexpectedDrift, forecastReason: expected.reason } : {}),
     ...(expected.key ? { expectedKey: expected.key } : {}),
     ...(observed.key ? { actualKey: observed.key } : {}),
     ...(expected.status ? { expectedStatus: expected.status } : {}),
@@ -4151,7 +4154,7 @@ export async function runScans(plan, options = {}) {
       const { rest } = stripSelectors(s.args.slice(prefix));
       featureContext = { cwd, inputs: featureContextInputs.get(fcKey), toolVersion: toolVersions[s.tool] ?? null, selection: { rest, crate, target: s.batchable.target ?? null } };
     }
-    return Object.freeze({ id: s.id, key, failureKey, inputs: keyParts?.raw.inputs ?? null, toolVersion: keyParts?.raw.toolVersion ?? null, environment: keyParts?.env ?? null, retainedSourceEligible, featureContext, ...(problem ? { problem } : {}), ...(uncacheableReason ? { uncacheableReason } : {}) });
+    return Object.freeze({ id: s.id, key, failureKey, command: keyParts?.raw.command ?? s.command ?? null, inputs: keyParts?.raw.inputs ?? null, toolVersion: keyParts?.raw.toolVersion ?? null, environment: keyParts?.env ?? null, retainedSourceEligible, featureContext, ...(problem ? { problem } : {}), ...(uncacheableReason ? { uncacheableReason } : {}) });
   }
   function cacheEntryIdentity(entry) { return entry === null || entry === undefined ? null : sha256(canonicalJson(entry)); }
   function retainedReceiptValid(evidence) {
@@ -4344,17 +4347,17 @@ export async function runScans(plan, options = {}) {
       return { ...row, status: "deferred", detail: s.deferred };
     }
     try {
-      // GC-A24: a deterministic internal rule (its verdict a function of the files it reads and the rule code) is reused by its input key,
-      // with the rule code's identity (CHECKER_IDENTITY) as its tool version. Network and advice rules are never reused this way.
+      // GC-A24: a deterministic internal rule (its verdict a function of the files it reads and the semantic rule schema) is reused by its input key,
+      // with INTERNAL_RULES_SCHEMA as its tool version so unrelated gate .mjs edits or path moves leave internal Class A rows cache-warm.
       let internalKey = null; let internalFailKey = null; let internalIndex = null;
       if (s.internal && cache && CACHEABLE_INTERNAL.has(s.internal) && typeof CHECKER_IDENTITY === "string") {
         try {
           const digest = cache.digest(s, {});
           if (digest) {
-            const ruleIdentity = `${INTERNAL_RULES_SCHEMA}:${CHECKER_IDENTITY}`;
+            const ruleIdentity = INTERNAL_RULES_SCHEMA;
             internalKey = scanCacheKey({ id: s.id, command: s.command ?? `internal:${s.internal}`, toolVersion: ruleIdentity, env: {}, inheritedEnv: inheritedEnvDigest({}), digest });
             internalIndex = { key: sha256(`rk-row-index/1\0${s.id}`), inputs: sha256(String(digest)), env: ruleIdentity, raw: { command: s.command ?? `internal:${s.internal}`, inputs: String(digest), toolVersion: ruleIdentity, env: {}, inherited: null } };
-            // NN41: a file-only rule's violation list is a function of the same inputs, so it is keyed like its pass plus the rule code (CHECKER_IDENTITY);
+            // NN41: a file-only rule's violation list is a function of the same inputs, so it is keyed like its pass plus INTERNAL_RULES_SCHEMA;
             // a rule whose answer depends on the day or a remote service (FAILURE_UNCACHEABLE_INTERNAL) never has its failure reused.
             if (!FAILURE_UNCACHEABLE_INTERNAL.has(s.internal)) internalFailKey = scanCacheKey({ id: s.id, command: `${s.command ?? `internal:${s.internal}`} ;; ${FAILURE_KEY_SCHEMA}`, toolVersion: ruleIdentity, env: {}, inheritedEnv: inheritedEnvDigest({}), digest });
           }

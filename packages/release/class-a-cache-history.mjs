@@ -100,7 +100,7 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
   }
 
   function forecast(fingerprints) {
-    return fingerprints.map(({ id, key, failureKey, inputs, toolVersion, environment, invocationId, retainedSourceEligible, featureContext, problem, uncacheableReason }) => {
+    return fingerprints.map(({ id, key, failureKey, command, inputs, toolVersion, environment, invocationId, retainedSourceEligible, featureContext, problem, uncacheableReason }) => {
       const prior = baseline.get(id);
       if (problem) throw new Error(id + ": " + problem);
       if (!key && uncacheableReason) return { id, expected: "uncacheable", reason: uncacheableReason };
@@ -120,11 +120,17 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
       }
       if (pass || fail) return { id, key: pass ? key : failureKey, expected: "hit", status: pass ? "pass" : "fail", reason: "prior verified result for this key" };
       if (!prior) return { id, key, expected: "run", reason: "first observation of row in this store" };
-      const changes = explainKeyChange(prior.last, { inputs, toolVersion, inherited: environment });
+      const changes = explainKeyChange(prior.last, { inputs, toolVersion, inherited: environment, ...(command !== undefined ? { command } : {}) });
       if (knownSource && !source) changes.invocationContext = { reason: retainedSourceEligible === false ? "consumer requires its own invocation evidence" : "feature-resolution context changed", from: knownSource.featureContext ?? null, to: featureContext ?? null };
       if (stage === "B" && prior.last.invocationId !== invocationId) changes.invocation = { from: prior.last.invocationId ?? null, to: invocationId ?? null };
       if (!changes.inputsChanged && !changes.tool && !changes.inheritedEnv && !changes.invocation && !changes.invocationContext && !changes.command) throw new Error(id + ": result key changed without an identified change to its inputs, tool, environment or invocation. Cause unknown. Previous key " + prior.last.key + ", current key " + key);
-      return { id, key, priorKey: prior.last.key, expected: "run", changes, reason: "no prior result for this input, tool & environment identity" };
+      const commandChanged = Boolean(changes.command) || (prior.last.command !== undefined && command !== undefined && prior.last.command !== command);
+      if (changes.inputs.length > 0 || commandChanged || changes.invocation || changes.invocationContext) {
+        return { id, key, priorKey: prior.last.key, expected: "run", changes, reason: "no prior result for this input, tool & environment identity" };
+      }
+      // D15 / Nov 19 rule: source inputs & command stayed identical, so only non-input key parts (inheritedEnv, toolVersion, environment) drifted.
+      // Predict "hit" so classACacheMismatch sees expected "hit" vs actual "run" and stops before dispatch with RK_CACHE_DIVERGENCE.
+      return { id, key, priorKey: prior.last.key, expected: "hit", unexpectedDrift: changes, reason: "source inputs unchanged; unexpected non-input key drift" };
     });
   }
 
@@ -158,7 +164,7 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
           entry.sources = entry.sources.filter((item) => item.memberKey !== source.memberKey);
           entry.sources.push(source);
         }
-        entry.last = { key, inputs: row.inputs, toolVersion: row.toolVersion, inherited: row.environment, ...(stage === "B" ? { invocationId: row.invocationId } : {}) };
+        entry.last = { key, inputs: row.inputs, toolVersion: row.toolVersion, inherited: row.environment, ...(row.command !== undefined ? { command: row.command } : {}), ...(stage === "B" ? { invocationId: row.invocationId } : {}) };
         merged.set(id, entry);
       }
       if (document.schema === 1) document.rows = [...merged];

@@ -9,7 +9,7 @@ import { installIdentity } from './dependency-identity.mjs';
 import { answerKey, fileMarks, recallAnswer, rememberAnswer } from './resident-answers.mjs';
 import { resolveOnPath } from './tool-version-memo.mjs';
 
-const PER_RUN_BOOKKEEPING = /^(?:RK_GATE_|RIGHTKIT_BUILD_OWNERSHIP$|RUSTRIGHT_GATE_RUN$|RUSTRIGHT_QUIET_LEASE$|RIGHTKIT_CARRIED_CARGO_MAP$|RUSTRIGHT_ATTEST_NONCE$|RUSTRIGHT_RECEIPT_NONCE$|RUSTRIGHT_REQUEST_ID_FILE$|RUSTRIGHT_SNAPSHOT_REQUEST$|RK_DIRECT_RECEIPT$)/;
+const PER_RUN_BOOKKEEPING = /^(?:RK_GATE_|RUSTRIGHT_|RIGHTKIT_BUILD_OWNERSHIP$|RIGHTKIT_CARRIED_CARGO_MAP$|RK_DIRECT_RECEIPT$|PKG_CONFIG_PATH$|PKG_CONFIG_LIBDIR$)/;
 
 const hash = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 const inside = (p, dir) => p === dir || p.startsWith(dir + path.sep);
@@ -312,12 +312,12 @@ export function pnpmConfigIdentity({ dir, env, spawn, remember = false }) {
   // setting edited between two calls of one run (install, then match) asks pnpm again, as it did before answers were kept at all.
   const dependencies = pnpmConfigDependencies({ dir, env });
   const marksNow = fileMarks(dependencies.files);
-  const scope = hash(JSON.stringify([path.resolve(String(dir)), Object.entries(env ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)), marksNow]));
+  const lastingEnv = Object.entries(env ?? {}).filter(([name]) => !PER_RUN_BOOKKEEPING.test(String(name).toUpperCase())).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const scope = hash(JSON.stringify([path.resolve(String(dir)), lastingEnv, marksNow]));
   // NN25 (Dell 2026-11-19, every warm check: `pnpm config list --json`, `get userconfig`, `get globalconfig`): with `remember` (the real spawn
   // only; an injected spawn sees every call) the open gate process keeps each answer for the runs after this one (resident-answers.mjs). It is
   // keyed by the question, the directory and the environment less the gate's per-run bookkeeping (the reuse record's own rule, below), and is
   // given back only while every file it depends on still has the mark it had before pnpm was asked. No pnpm program named: nothing is kept.
-  const lastingEnv = remember ? Object.entries(env ?? {}).filter(([name]) => !PER_RUN_BOOKKEEPING.test(String(name).toUpperCase())).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) : null;
   const lastingKey = (args) => (remember && dependencies.program ? answerKey(['rightkit.pnpm-config-answer/2', path.resolve(String(dir)), lastingEnv, args]) : null);
   const ask = (args) => {
     const key = `${scope}\u0000${args.join(' ')}`;

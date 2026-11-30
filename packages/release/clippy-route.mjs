@@ -468,14 +468,12 @@ export async function clippyCommand(o, args, deps = {}) {
     seamLock = deps.seamLockFor ? deps.seamLockFor({ o, root, snapshotsAt, commit: selected.commit, snap, tag }) : { refusal: `${tag} BLOCKED: RK_SEAM: the gate gave the route no seam lock; nothing ran` };
     if (seamLock.refusal) { o.err(seamLock.refusal); return BLOCKED; }
   }
-  // A clippy request is a run of kind "clippy" (GC-A29): refused at once while another clippy request of this repository runs, in line behind a run of another kind.
+  // A clippy request is a run of kind "clippy" (GC-A29): refused immediately while another clippy run holds the snapshot, and co-held on the same commit while another kind holds it.
   try {
-    const take = () => (deps.takeSnapshotLock ?? snap.takeSnapshotLock)({ checkout: root, root: snapshotsAt, ...(brokerHost ? { lock: seamLock.lock } : {}), run: { kind: "clippy", commit: selected.commit } });
-    const forRun = snap.takeSnapshotLockForRun ?? (await import("./snapshot.mjs")).takeSnapshotLockForRun;
-    lock = await forRun({ take, kind: "clippy", note: (line) => o.out(`${tag} ${line}`), ...(deps.snapshotLineWait ?? {}) });
+    lock = await (deps.takeSnapshotLock ?? snap.takeSnapshotLock)({ checkout: root, root: snapshotsAt, ...(brokerHost ? { lock: seamLock.lock } : {}), run: { kind: "clippy", commit: selected.commit } });
   }
   catch (e) { if (e.code !== "busy" && e.code !== "refused") throw e; o.err(`${tag} BLOCKED: ${e.message}; ${e.code === "refused" ? "nothing ran, nothing created" : "nothing ran"}`); return BLOCKED; }
-  o.out(`${tag} snapshot lock held ${lock.token}${lock.reclaimed ? ` (reclaimed from ${lock.reclaimed.from}: ${lock.reclaimed.proof})` : ""}`);
+  o.out(`${tag} snapshot lock held ${lock.token}${lock.coHeld ? ` (co-held at ${lock.lockFile})` : lock.reclaimed ? ` (reclaimed from ${lock.reclaimed.from}: ${lock.reclaimed.proof})` : ""}`);
   const lockView = snap.lockView(lock);
   const abort = o.abort ?? new AbortController();
   let shimDir = null; let messagesFile = null; let carriedSettled = true;
@@ -488,7 +486,7 @@ export async function clippyCommand(o, args, deps = {}) {
     try { synced = (deps.syncSnapshot ?? snap.syncSnapshot)({ checkout: root, rev: selected.commit, root: snapshotsAt, lock: { held: lockView } }); }
     catch (e) { o.err(`${tag} ${e.code === "error" ? "RK_CHECK_ERROR" : "BLOCKED"}: snapshot ${e.message}; nothing ran`); return e.code === "error" ? REFUSED_EXIT : BLOCKED; }
     lap("sync", t);
-    o.out(`${tag} snapshot ${synced.path} is commit ${synced.commit} tree ${synced.tree} (written=${synced.written} removed=${synced.removed} unchanged=${synced.unchanged})`);
+    o.out(`${tag} snapshot ${synced.path} is commit ${synced.commit} tree ${synced.tree} (written=${synced.written} removed=${synced.removed} unchanged=${synced.unchanged})${synced.coHeld ? " (co-held: verified without mutating)" : ""}`);
 
     // FULL class A first (D8-2, E1): the door's own check of the snapshot. A red class A starts no Clippy.
     t = Date.now();
@@ -499,7 +497,10 @@ export async function clippyCommand(o, args, deps = {}) {
     const realCheckout = fs.realpathSync.native(root);
     const realSnapshot = fs.realpathSync.native(synced.path);
     let treeAtStart;
-    try { treeAtStart = sc.verifySnapshotDir({ checkout: realCheckout, dir: synced.path, commit: synced.commit, tree: synced.tree, when: "before Clippy" }); }
+    try {
+      const verifiedStart = sc.verifySnapshotDir({ checkout: realCheckout, dir: synced.path, commit: synced.commit, tree: synced.tree, when: "before Clippy", ...(lock.coHeld ? { admitNew: true } : {}) });
+      treeAtStart = typeof verifiedStart === "string" ? verifiedStart : verifiedStart.tree;
+    }
     catch (e) { o.err(`${tag} RK_CHECK_ERROR: ${e.message}; nothing was compiled`); return REFUSED_EXIT; }
 
     // The snapshot's working directory for the request, and the Cargo workspace it names, resolved from the commit's own manifests.
@@ -572,7 +573,7 @@ export async function clippyCommand(o, args, deps = {}) {
     const transformations = brokerHost ? parsed.transformations.filter((t) => t.arg !== "--keep-going") : parsed.transformations;
     const launchCommand = brokerHost ? brokerClient : shim.shim;
     const launchArgs = brokerHost ? ["cargo", "clippy", ...finalArgv] : ["clippy", ...finalArgv];
-    const launchEnv = brokerHost ? { ...o.env, ...brokerSeam.env } : scanEnv;
+    const launchEnv = brokerHost ? { ...o.env, ...brokerSeam.env, RUSTRIGHT_GATE_LOCK_FILE: lock.lockFile } : scanEnv;
     if (brokerHost) carriedSettled = false; // from here a broker job may exist until the client reports its exit
 
     t = Date.now();
@@ -598,7 +599,10 @@ export async function clippyCommand(o, args, deps = {}) {
     // The result covers the commit only if the snapshot is still its tree after cargo exits (E6): otherwise the diagnostics are discarded.
     t = Date.now();
     let treeAtExit;
-    try { treeAtExit = sc.verifySnapshotDir({ checkout: realCheckout, dir: synced.path, commit: synced.commit, tree: synced.tree, when: "after Clippy" }); }
+    try {
+      const verifiedExit = sc.verifySnapshotDir({ checkout: realCheckout, dir: synced.path, commit: synced.commit, tree: synced.tree, when: "after Clippy", ...(lock.coHeld ? { admitNew: true } : {}) });
+      treeAtExit = typeof verifiedExit === "string" ? verifiedExit : verifiedExit.tree;
+    }
     catch (e) { fs.rmSync(messagesFile, { force: true }); o.err(`${tag} RK_CHECK_ERROR: ${e.message}; the diagnostics are discarded, they cover no known bytes`); resultLine(o, tag, { result: "FAILED", code: "RK_CHECK_ERROR", discarded: true, commit: synced.commit }); return REFUSED_EXIT; }
     lap("afterExitBind", t);
     if (!lock.held()) { fs.rmSync(messagesFile, { force: true }); o.err(`${tag} RK_CHECK_ERROR: the snapshot lock ${lock.token} is no longer held; the diagnostics are discarded`); return REFUSED_EXIT; }

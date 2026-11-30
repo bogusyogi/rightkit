@@ -249,13 +249,13 @@ function closureIdentityFor(gatePackage, schema, entryFiles, dataFiles = []) {
   closureGateMemo.set(key, digest);
   return digest;
 }
-/** Closure-scoped identity for sidecar staging reuse (F2 / Amendment 1.3): omits package.json, docs, tests and unrelated gate modules. */
-export function sidecarGateIdentity(gatePackage = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")) {
-  return closureIdentityFor(gatePackage, "rightkit.sidecar-gate/1", ["stage-sidecar.mjs", "seam-broker.mjs", "managed-cargo.mjs"]);
+/** Stable schema identity for sidecar staging reuse: independent of .mjs file bytes or version bumps. */
+export function sidecarGateIdentity() {
+  return "rightkit.sidecar-stage/2";
 }
-/** Closure-scoped identity for cached app-check verdicts (F2 / Amendment 1.3): omits package.json, docs, tests and unrelated gate modules. */
+/** Data-only identity for cached app-check verdicts: hashes only schema + contract/profile data files (no .mjs bytes). */
 export function appRuleGateIdentity(gatePackage = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")) {
-  return closureIdentityFor(gatePackage, "rightkit.app-rule-gate/1", ["app-check.mjs", "cargo-profile-contract.mjs"], ["consumer-contracts.json", "ownership-mandatory-set.json", "templates/cargo-profiles.toml"]);
+  return closureIdentityFor(gatePackage, "rightkit.app-rule-gate/2", [], ["consumer-contracts.json", "ownership-mandatory-set.json", "templates/cargo-profiles.toml"]);
 }
 /** Mandatory concise tag showing why a non-cached scan ran (F2). */
 export function formatMissTag(row) {
@@ -335,7 +335,19 @@ function directCargoBinOf(o) {
   return null;
 }
 
-const USAGE = `usage: rightkit-gate --to check|compile|package|qualify|release [--platform mac|win|ios|android] [--tier patch|update] [--receipt-in <file>] [--receipt-out <file>] | rightkit-gate --to check|compile|package|qualify|release --unit npm:@rightkit/<name>|cargo:rightkit-<name> [--receipt-out <file>] | rightkit-gate --to tool --unit cargo:rightkit-qa|cargo:rightkit-credentials [--no-broker <exception-id>] [--receipt-out <file>] [--commit <rev>] (builds the unit's release binary from the commit and enrols it: cargo:rightkit-qa as the managed rightkit-qa runner, cargo:rightkit-credentials as the managed OS credential provider updater signing runs; Mac and Windows) | rightkit-gate --to check|compile|package|qualify --changed [--base <ref>] [--receipt-dir <absolute dir>] | rightkit-gate --to check|compile|package|qualify --units-file <json {"units":[<selector>,...]} written for this run> [--receipt-dir <absolute dir>] | rightkit-gate --to check|compile|package|qualify --all-units-exception <id> (RightKit only: its unit is named on every run, or every unit by Adrian's entry in ci/all-units-exceptions.json of the commit) | rightkit-gate --to check|compile|package|qualify [--unit <selector>] --no-broker <exception-id> (Mac and Dell only; Adrian's recorded exception in .rightkit/broker-exceptions.json of the commit) | rightkit-gate --to dev|test [--commit <rev>] [-- <right-release args>] | rightkit-gate --to render [--commit <rev>] (builds the app's declared renderViews target from ci/gate.config.json through the carrier, runs it headless and stores the PNGs and a hashed receipt) | rightkit-gate --to check|compile|package|qualify|dev|test --route [--platform mac|win|ios|android] [--commit <rev>] | rightkit-gate stage --platform mac|win [--tier patch|update] | rightkit-gate [--base <ref>] [--plan] | rightkit-gate install-hook | rightkit-gate env-digest | rightkit-gate snapshot [--commit <rev>] [--verify [--env <sha256>]] [--json] | rightkit-gate live-scans --repo <root> | rightkit-gate clippy [<cargo clippy args>] | rightkit-gate env-digest [--snapshot <dir> --commit <sha>] | rightkit-gate check [--repo <dir>] [--commit <rev> | --worktree] [--rule-tier compile|release] [--only <rule,...>] [--list] [--print-baseline] [--baseline <file>] | rightkit-gate check --commit <sha> --full-a --snapshot <dir> | --version`;
+const REMOVED_GATE_STAGES = new Set(["dev", "qualify", "test", "render", "release"]);
+function removedStageRefusalMessage(stage) {
+  return `rightkit-gate: --to ${stage} is no longer supported at the gate door: the gate ends at check -> compile -> package. Install, QA, dev, render, and publish/upload run outside the gate via right-release without holding any snapshot lock or invoking the broker.`;
+}
+function recordStageOutcome(receipt, stage, entry) {
+  if (!entry.ok && receipt.stages[stage]?.ok === true) {
+    receipt.stages[stage] = { ...receipt.stages[stage], lastFailure: entry };
+    return;
+  }
+  receipt.stages[stage] = entry;
+}
+
+const USAGE = `usage: rightkit-gate --to check|compile|package [--platform mac|win|ios|android] [--receipt-in <file>] [--receipt-out <file>] | rightkit-gate --to check|compile|package --unit npm:@rightkit/<name>|cargo:rightkit-<name> [--receipt-out <file>] | rightkit-gate --to tool --unit cargo:rightkit-qa|cargo:rightkit-credentials [--no-broker <exception-id>] [--receipt-out <file>] [--commit <rev>] (builds the unit's release binary from the commit and enrols it: cargo:rightkit-qa as the managed rightkit-qa runner, cargo:rightkit-credentials as the managed OS credential provider updater signing runs; Mac and Windows) | rightkit-gate --to check|compile|package --changed [--base <ref>] [--receipt-dir <absolute dir>] | rightkit-gate --to check|compile|package --units-file <json {"units":[<selector>,...]} written for this run> [--receipt-dir <absolute dir>] | rightkit-gate --to check|compile|package --all-units-exception <id> (RightKit only: its unit is named on every run, or every unit by Adrian's entry in ci/all-units-exceptions.json of the commit) | rightkit-gate --to check|compile|package [--unit <selector>] --no-broker <exception-id> (Mac and Dell only; Adrian's recorded exception in .rightkit/broker-exceptions.json of the commit) | rightkit-gate --to check|compile|package --route [--platform mac|win|ios|android] [--commit <rev>] | rightkit-gate stage --platform mac|win [--tier patch|update] | rightkit-gate [--base <ref>] [--plan] | rightkit-gate install-hook | rightkit-gate env-digest | rightkit-gate snapshot [--commit <rev>] [--verify [--env <sha256>]] [--json] | rightkit-gate live-scans --repo <root> | rightkit-gate clippy [<cargo clippy args>] | rightkit-gate env-digest [--snapshot <dir> --commit <sha>] | rightkit-gate check [--repo <dir>] [--commit <rev> | --worktree] [--rule-tier compile|release] [--only <rule,...>] [--list] [--print-baseline] [--baseline <file>] | rightkit-gate check --commit <sha> --full-a --snapshot <dir> | --version`;
 /** The host platform (process.platform) that constructs each platform's artifact; a platform missing here (android) builds on any host. */
 const STAGE_NATIVE_HOST = Object.freeze({ mac: "darwin", ios: "darwin", win: "win32" });
 
@@ -2185,26 +2197,16 @@ async function runStages(o, args, root, git, io) {
   const option = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
   const tag = "rightkit-gate:";
   const to = option("--to");
-  // dev and test are door stages like the rest: the same commit-only route (select a commit, sync its snapshot under the snapshot lock, class A
-  // of the snapshot), then right-release dev|test with the snapshot's app root as its cwd. They have no stage list of their own.
-  // render (rightkit#1288) is a door stage of the same family: class A of the snapshot, then the app's declared view-render target built through the carrier and run headless.
-  const devTest = to === "dev" || to === "test" || to === "render";
-  let stages = devTest ? [] : stagesTo(to);
-  if (!stages) { o.err(`${tag} --to must be one of ${[...STAGES, "dev", "test", "render"].join(", ")}${to === "tool" ? " (--to tool builds one named tool unit: --to tool --unit cargo:rightkit-qa or --to tool --unit cargo:rightkit-credentials)" : ""}`); return 2; }
-  // Every stage the door runs has a row naming where it reads its source from (gate-stages.mjs STAGE_SOURCES, drift-tested in
-  // door-stages.test.mjs); a stage added without one is refused rather than run with an unstated source.
+  if (REMOVED_GATE_STAGES.has(to)) { o.err(removedStageRefusalMessage(to)); return 2; }
+  let stages = stagesTo(to);
+  if (!stages) { o.err(`${tag} --to must be one of ${STAGES.join(", ")}${to === "tool" ? " (--to tool builds one named tool unit: --to tool --unit cargo:rightkit-qa or --to tool --unit cargo:rightkit-credentials)" : ""}`); return 2; }
+  // Every stage the door runs has a row naming where it reads its source from (gate-stages.mjs STAGE_SOURCES); a stage added without one is refused rather than run with an unstated source.
   if (!STAGE_SOURCES[to]) { o.err(`${tag} BLOCKED: stage ${to} has no STAGE_SOURCES row naming its source; nothing ran`); return 2; }
+  const devTest = false;
   const platform = option("--platform");
   const tier = option("--tier");
   if (stages.includes("package") && !PLATFORMS.includes(platform)) { o.err(`${tag} --to ${to} needs --platform ${PLATFORMS.join("|")}`); return 2; }
-  // iOS and Android (Adrian, 2026-10-26: every app build goes through the door, class A first): check, compile and package run here as
-  // for desktop; there is no installed-QA lane for them, so the qualify stage does not exist for a mobile platform and is never
-  // recorded as passed. Qualification is the store's test track, after the release stage uploads the sealed build from this host
-  // (TestFlight, Play internal track; right-release upload --apply, no patch/update tier).
   const mobile = MOBILE_PLATFORMS.has(platform);
-  if (mobile && to === "qualify") { o.err(`${tag} --to qualify has no stage for ${platform}: there is no installed-QA lane for a mobile build; qualification is the store's test track after --to release. Run --to package or --to release.`); return 2; }
-  if (mobile) stages = stages.filter((s) => s !== "qualify");
-  if (stages.includes("release") && !mobile && !["patch", "update"].includes(tier)) { o.err(`${tag} --to release needs --tier patch|update (chosen explicitly, never defaulted)`); return 2; }
   // The commit this run is for is selected FIRST (--commit <rev>, default HEAD; the door snapshot's commit inside a door run; HEAD on hosted CI, whose runner
   // checkout is the commit), and the app scope is read from THAT commit's tree (committedConfigDirs): the checkout's present files never decide it.
   const hosted = o.env.GITHUB_ACTIONS === "true";
@@ -2262,10 +2264,14 @@ async function runStages(o, args, root, git, io) {
       let synced;
       try { synced = (o.syncSnapshot ?? snap.syncSnapshot)({ checkout: root, rev: selected.commit, root: snapshotsAt, lock: { held: taken.view } }); }
       catch (e) { o.err(`${tag} ${e.code === "error" ? "RK_CHECK_ERROR" : "BLOCKED"}: snapshot ${e.message}; nothing ran`); return e.code === "error" ? 2 : 1; }
-      o.out(`${tag} snapshot ${synced.path} is commit ${synced.commit} tree ${synced.tree} (written=${synced.written} removed=${synced.removed} unchanged=${synced.unchanged})${synced.removedPaths?.length ? ` removed: ${synced.removedPaths.join(", ")}` : ""}`);
+      o.out(`${tag} snapshot ${synced.path} is commit ${synced.commit} tree ${synced.tree} (written=${synced.written} removed=${synced.removed} unchanged=${synced.unchanged})${synced.removedPaths?.length ? ` removed: ${synced.removedPaths.join(", ")}` : ""}${synced.coHeld ? " (co-held: verified without mutating)" : ""}`);
+      if (synced.preservedDirs?.length) o.out(`${tag} preserved same-commit staged output dir(s): ${synced.preservedDirs.join(", ")}`);
       if (synced.identity) o.out(`${tag} source identity ${synced.identity.file}: ${synced.identity.written ? "written" : synced.identity.kept ? "kept" : `not written (${synced.identity.reason})`}`);
       started = true;
-      return await runStages({ ...o, snapshotLock: taken.view, doorSnapshot: { lock: taken.view, path: synced.path, commit: synced.commit, tree: synced.tree, root: snapshotsAt, ledger: { entries: [] } } }, args, root, git, { ...io, snapshotLock: taken.view });
+      const initialLedger = Array.isArray(synced.preservedEntries) && synced.preservedEntries.length
+        ? synced.preservedEntries.map((e) => ({ ...e, kind: "generated", producer: { stage: "preserved", step: "sync" } }))
+        : [];
+      return await runStages({ ...o, snapshotLock: taken.view, doorSnapshot: { lock: taken.view, path: synced.path, commit: synced.commit, tree: synced.tree, root: snapshotsAt, ledger: { entries: initialLedger } } }, args, root, git, { ...io, snapshotLock: taken.view });
     } finally {
       // The lock, held through the batch, is released only here, after every job and test of the door run ended, and only when the gate can prove by itself
       // that no job of this run can still be live in the broker: every seam row ended with a result (none killed by the gate, timed out, cancelled or left without a
@@ -2302,7 +2308,7 @@ async function runStages(o, args, root, git, io) {
     const shown = git("show", `${commit}:${f}`); if (!failed(shown)) lockFiles[f] = text(shown);
   }
   const binding = bindingOf({
-    tree, lockFiles, gateFile: fileURLToPath(import.meta.url), gateJudge: gateCodeIdentity(), executor: o.brokerException ? `${executor.kind}:exception:${o.brokerException.exceptionId}` : executor.kind,
+    tree, lockFiles, gate: "rightkit.stage-binding/2", executor: o.brokerException ? `${executor.kind}:exception:${o.brokerException.exceptionId}` : executor.kind,
     toolchain: { classA: { "cargo-deny": version("cargo-deny", ["--version"]), "cargo-audit": version("cargo-audit", ["--version"]), actionlint: version("actionlint", ["-version"]), shellcheck: version("shellcheck", ["--version"]) }, node: process.version, rustc: brokerToolchainOf(o, executor)?.rustc.version ?? version(executor.kind === "broker" && executor.cargo.length > 1 ? executor.cargo[0] : "rustc", executor.kind === "broker" && executor.cargo.length > 1 ? ["rustc", "-V"] : ["-V"]), pnpm: version("pnpm", ["--version"]) },
   });
   // Release writes to R2. The write credential lives only in the trusted publisher: a GitHub Actions job in the protected
@@ -2469,7 +2475,7 @@ async function runStages(o, args, root, git, io) {
       return 1;
     }
     // The start of every stage: the snapshot is exactly tree + dependencies + the ledger of the stages before it (7.08, decision 2 Q1).
-    if (ds && !(await openSnapshotStage({ o, ds, root, stage, tag }))) { receipt.stages[stage] = { ok: false, at: new Date().toISOString(), snapshot: { path: ds.path, tree: ds.tree, intactAfter: false }, snapshotLock: ds.lock.token }; save(); o.err(`${tag} --to ${to} stopped before ${stage}: the snapshot is not the commit's bytes plus the ledger; nothing ran`); return 2; }
+    if (ds && !(await openSnapshotStage({ o, ds, root, stage, tag }))) { recordStageOutcome(receipt, stage, { ok: false, at: new Date().toISOString(), snapshot: { path: ds.path, tree: ds.tree, intactAfter: false }, snapshotLock: ds.lock.token }); save(); o.err(`${tag} --to ${to} stopped before ${stage}: the snapshot is not the commit's bytes plus the ledger; nothing ran`); return 2; }
     let ok = false; const at = new Date().toISOString(); const stageStartedMs = Date.now(); let extra = {}; let directReceipt = null; let packageSigned = new Map();
     if (stage === "check") {
       { const problem = await pinFloor(false); if (problem) { o.err(`${tag} BLOCKED: ${problem.message}; no class A row ran and nothing compiled`); return 1; } }
@@ -2483,7 +2489,7 @@ async function runStages(o, args, root, git, io) {
           if (note) o.out(`${tag} [check] note: ${note}`);
         }
       } catch { /* informational only */ }
-      ok = (await (o.runCheck ?? (() => main(["check", "--commit", ds ? commit : "HEAD", "--full-a", ...(ds ? ["--snapshot", ds.path] : []), ...appScope, "--rule-tier", earlyTier], { ...io, cwd: root, ...(ds ? { snapshotLock: ds.lock } : {}) })))(earlyTier)) === 0;
+      ok = (await (o.runCheck ?? (() => main(["check", "--commit", ds ? commit : "HEAD", "--full-a", ...(ds ? ["--snapshot", ds.path] : []), ...appScope, "--rule-tier", earlyTier], { ...io, cwd: root, ...(ds ? { snapshotLock: ds.lock, snapshotLedger: ds.ledger?.entries ?? [] } : {}) })))(earlyTier)) === 0;
       // A run that goes on to qualify: a journeys manifest whose release-critical journeys cannot pass one installed-QA run is refused here,
       // before anything compiles (release-qa-hardening.mjs criticalJourneySelectionProblems; CodeRight 2026-11-26: four adapters, found after notarization).
       if (ok && stages.includes("qualify") && !mobile && PLATFORMS.includes(platform)) {
@@ -2658,7 +2664,7 @@ async function runStages(o, args, root, git, io) {
         if (drift.length) {
           for (const problem of drift.slice(0, 10)) o.err(`${tag} ${SPLIT_TARGET_DRIFT_CODE}: [package] ${problem}`);
           const closedDrift = await closeSnapshotStage({ o, ds, root, stage, step: stage, tag });
-          receipt.stages[stage] = { ok: false, at, voided: SPLIT_TARGET_DRIFT_CODE, ...extra, snapshot: { path: ds.path, tree: ds.tree, intactAfter: closedDrift.ok }, snapshotLock: ds.lock.token };
+          recordStageOutcome(receipt, stage, { ok: false, at, voided: SPLIT_TARGET_DRIFT_CODE, ...extra, snapshot: { path: ds.path, tree: ds.tree, intactAfter: closedDrift.ok }, snapshotLock: ds.lock.token });
           save();
           o.err(`${tag} --to ${to} stopped at ${stage}: ${SPLIT_TARGET_DRIFT_CODE}; the sealed set is void and nothing after it ran`);
           return 2;
@@ -2682,7 +2688,7 @@ async function runStages(o, args, root, git, io) {
         if (drift.length) {
           for (const problem of drift.slice(0, 10)) o.err(`${tag} ${SPLIT_TARGET_DRIFT_CODE}: [package] ${problem}`);
           const closedDrift = await closeSnapshotStage({ o, ds, root, stage, step: stage, tag });
-          receipt.stages[stage] = { ok: false, at, voided: SPLIT_TARGET_DRIFT_CODE, ...extra, snapshot: { path: ds.path, tree: ds.tree, intactAfter: closedDrift.ok }, snapshotLock: ds.lock.token };
+          recordStageOutcome(receipt, stage, { ok: false, at, voided: SPLIT_TARGET_DRIFT_CODE, ...extra, snapshot: { path: ds.path, tree: ds.tree, intactAfter: closedDrift.ok }, snapshotLock: ds.lock.token });
           save();
           o.err(`${tag} --to ${to} stopped at ${stage}: ${SPLIT_TARGET_DRIFT_CODE}; the sealed set is void and nothing after it ran`);
           return 2;
@@ -2734,9 +2740,9 @@ async function runStages(o, args, root, git, io) {
       const closed = await closeSnapshotStage({ o, ds, root, stage, step: stage, tag, signedInPlace: packageSigned });
       const { receiptLedger } = await import("../stage-ledger.mjs");
       extra = { ...extra, snapshot: { path: ds.path, tree: ds.tree, intactAfter: closed.ok, ledger: receiptLedger(closed.entries) }, snapshotLock: ds.lock.token };
-      if (!closed.ok) { receipt.stages[stage] = { ok: false, at, ...extra }; save(); o.err(`${tag} --to ${to} stopped at ${stage}: the result covers no known bytes`); return 2; }
+      if (!closed.ok) { recordStageOutcome(receipt, stage, { ok: false, at, ...extra }); save(); o.err(`${tag} --to ${to} stopped at ${stage}: the result covers no known bytes`); return 2; }
     }
-    receipt.stages[stage] = { ok, at, ...extra };
+    recordStageOutcome(receipt, stage, { ok, at, ...extra });
     save();
     // rightkit#1463: each stage's own wall-clock time, and the run's phases in one line at the end.
     phaseTimings.push(`${stage} ${seconds(Date.now() - stageStartedMs)}${ok ? "" : " (failed)"}`);
@@ -3583,11 +3589,9 @@ function releaseSeamLock({ o, release, seamBody, tag }) {
 
 /**
  * The one exclusion of a snapshot run: takes the snapshot lock of `checkout`'s repository before anything is synced or read, and says so in the log
- * (`snapshot lock held <token>`, with `(reclaimed from <owner>: <proof>)` when a dead holder's lock was reclaimed). `{ release, body, view }`: `release` frees it
- * (releaseSeamLock), `view` is what every nested gate is handed to join it, `body` is the seam body (null for the legacy lock). A refusal prints under the route's own
- * prefix and returns `{ exit }`: `door` (BLOCKED, exit 1) or `check` (RK_CHECK_ERROR, exit 2). Nothing is created when the lock cannot be taken.
- * `kind` is what the run is (the stage it runs to, `check`, `clippy`): while a live run of the SAME kind holds the snapshot this one is refused at once,
- * naming it; while a run of ANOTHER kind holds it this one waits in line and then runs (GC-A29, snapshot.mjs takeSnapshotLockForRun).
+ * (`snapshot lock held <token>`, with `(co-held at <file>)` on same-commit different-kind co-holding or `(reclaimed from <owner>: <proof>)` when a dead holder's lock was reclaimed).
+ * `release` frees it (releaseSeamLock), `view` is what every nested gate is handed to join it, `body` is the seam body (null for the legacy lock).
+ * `kind` and `commit` identify the run (GC-A29): same-kind or different-commit overlaps refuse immediately with `RK_RUN_LOCK_BUSY`; different-kind same-commit runs co-hold without waiting.
  */
 async function takeRunLock({ o, checkout, snapshotsAt, commit, snap, tag, route = "door", kind = route === "check" ? "check" : "run" }) {
   const refuse = (message, created) => { o.err(route === "check" ? `${tag} RK_CHECK_ERROR: ${message}; nothing ran${created === false ? ", nothing created" : ""}` : `${tag} BLOCKED: ${message}; nothing ran${created === false ? ", nothing created" : ""}`); return { exit: route === "check" ? 2 : 1 }; };
@@ -3595,8 +3599,7 @@ async function takeRunLock({ o, checkout, snapshotsAt, commit, snap, tag, route 
   if (taken.refusal) { o.err(taken.refusal); return { exit: route === "check" ? 2 : 1 }; }
   let release;
   try {
-    const take = () => (o.takeSnapshotLock ?? snap.takeSnapshotLock)({ checkout, root: snapshotsAt, lock: taken.lock, run: { kind, commit } });
-    release = await snap.takeSnapshotLockForRun({ take, kind, note: (line) => o.out(`${tag} ${line}`), ...(o.snapshotLineWait ?? {}) });
+    release = await (o.takeSnapshotLock ?? snap.takeSnapshotLock)({ checkout, root: snapshotsAt, lock: taken.lock, run: { kind, commit } });
   }
   catch (e) {
     if (e.code === "busy") return refuse(e.message);
@@ -3604,7 +3607,7 @@ async function takeRunLock({ o, checkout, snapshotsAt, commit, snap, tag, route 
     if (e.code === "error") { o.err(`${tag} RK_CHECK_ERROR: snapshot lock ${e.message}; nothing ran`); return { exit: 2 }; }
     throw e;
   }
-  o.out(`${tag} snapshot lock held ${release.token}${release.reclaimed ? ` (reclaimed from ${release.reclaimed.from}: ${release.reclaimed.proof})` : ""}`);
+  o.out(`${tag} snapshot lock held ${release.token}${release.coHeld ? ` (co-held at ${release.lockFile})` : release.reclaimed ? ` (reclaimed from ${release.reclaimed.from}: ${release.reclaimed.proof})` : ""}`);
   return { release, body: taken.body, view: snap.lockView(release) };
 }
 
@@ -3757,9 +3760,13 @@ async function runUnitSnapshot(o, args, root, git, io, option) {
     try { synced = (o.syncSnapshot ?? snap.syncSnapshot)({ checkout: root, rev: commit, root: snapshotsAt, lock: { held: taken.view } }); }
     catch (e) { o.err(`${tag} ${e.code === "error" ? "RK_CHECK_ERROR" : "BLOCKED"}: snapshot ${e.message}; nothing ran`); return e.code === "error" ? 2 : 1; }
     started = true;
-    o.out(`${tag} snapshot ${synced.path} is commit ${synced.commit} tree ${synced.tree} (written=${synced.written} removed=${synced.removed} unchanged=${synced.unchanged})${synced.removedPaths?.length ? ` removed: ${synced.removedPaths.join(", ")}` : ""}`);
+    o.out(`${tag} snapshot ${synced.path} is commit ${synced.commit} tree ${synced.tree} (written=${synced.written} removed=${synced.removed} unchanged=${synced.unchanged})${synced.removedPaths?.length ? ` removed: ${synced.removedPaths.join(", ")}` : ""}${synced.coHeld ? " (co-held: verified without mutating)" : ""}`);
+    if (synced.preservedDirs?.length) o.out(`${tag} preserved same-commit staged output dir(s): ${synced.preservedDirs.join(", ")}`);
     if (synced.identity) o.out(`${tag} source identity ${synced.identity.file}: ${synced.identity.written ? "written" : synced.identity.kept ? "kept" : `not written (${synced.identity.reason})`}`);
-    const ds = { lock: taken.view, path: synced.path, commit: synced.commit, tree: synced.tree, root: snapshotsAt, ledger: { entries: [] } };
+    const initialUnitLedger = Array.isArray(synced.preservedEntries) && synced.preservedEntries.length
+      ? synced.preservedEntries.map((e) => ({ ...e, kind: "generated", producer: { stage: "preserved", step: "sync" } }))
+      : [];
+    const ds = { lock: taken.view, path: synced.path, commit: synced.commit, tree: synced.tree, root: snapshotsAt, ledger: { entries: initialUnitLedger } };
     if (io[UNIT_LIST_UNION]) return await runUnionSnapshot({ o, io, root, git, ds, union: io[UNIT_LIST_UNION], unitListClassA: io.unitListClassA });
     // A unit's test or pack that reaches Cargo must never write `target/` into the snapshot (npm units included): see bindUnitCargo.
     // A check starts no unit command: its own Class A path binds read-only Cargo calls. Resolving every unit's compile output
@@ -3801,14 +3808,14 @@ async function runUnitSnapshot(o, args, root, git, io, option) {
     const shared = io.unitListClassA?.dirs?.includes(unitDir) ? io.unitListClassA : null;
     // The unit's stage children (its tests, pack and adapters, through the runtime cargo wrapper and the stage seam) name the root verdict of the scope its own class A
     // writes (runCheck below: the unit's directory, or every listed unit's for a unit list); each call derives its own directory's verdict from it (seam-broker.mjs verdictForCwd).
-    const unitEnvExtra = { ...envExtra, ...(executor.kind === "broker" ? { RUSTRIGHT_GATE_COMMIT: ds.commit, RUSTRIGHT_CLASS_A: path.join(path.dirname(path.dirname(path.resolve(ds.path))), "class-a-verdicts", verdictFileName({ commit: ds.commit, scope: shared ? shared.dirs : [unitDir], workspace: "." })) } : {}) };
+    const unitEnvExtra = { ...envExtra, ...(executor.kind === "broker" ? { RUSTRIGHT_GATE_COMMIT: ds.commit, RUSTRIGHT_CLASS_A: path.join(path.dirname(path.dirname(path.resolve(ds.path))), "class-a-verdicts", verdictFileName({ commit: ds.commit, scope: shared ? shared.dirs : [unitDir], workspace: "." })), ...(ds.lock?.lockFile ? { RUSTRIGHT_GATE_LOCK_FILE: ds.lock.lockFile } : {}) } : {}) };
     const runCheck = async (tier) => {
       const memoKey = `${ds.commit}:${tier}`;
       // One Class A verdict per commit and tier for the whole list, pass or fail: the scope is every listed unit's
       // directory, so re-running it per unit after a failure would repeat the same red scans once per unit.
       if (shared && shared.memo.has(memoKey)) { const remembered = shared.memo.get(memoKey); o.out(`${tag} class A (${tier} tier) of this unit list already ${remembered === 0 ? "passed" : `failed (exit ${remembered})`} on ${ds.commit.slice(0, 12)}: not run again`); return remembered; }
       const scopes = shared ? shared.dirs : [unitDir];
-      const code = await (o.runCheck ?? (() => main(["check", "--commit", ds.commit, "--full-a", "--snapshot", ds.path, "--rule-tier", tier, ...scopes.flatMap((d) => ["--scope", d])], { ...io, cwd: root, snapshotLock: ds.lock })))(tier);
+      const code = await (o.runCheck ?? (() => main(["check", "--commit", ds.commit, "--full-a", "--snapshot", ds.path, "--rule-tier", tier, ...scopes.flatMap((d) => ["--scope", d])], { ...io, cwd: root, snapshotLock: ds.lock, snapshotLedger: ds.ledger?.entries ?? [] })))(tier);
       if (shared) shared.memo.set(memoKey, code);
       return code;
     };
@@ -3890,7 +3897,7 @@ async function runUnionSnapshot({ o, io, root, git, ds, union, unitListClassA })
   } catch (error) { o.err(`${tag} BLOCKED: cannot prepare unit-list scope: ${error.message}`); return 1; }
   if (!await openSnapshotStage({ o, ds, root, stage: "check", tag })) return 1;
   let check = 1;
-  try { check = await (o.runCheck ?? (() => main(["check", "--commit", ds.commit, "--full-a", "--snapshot", ds.path, "--rule-tier", "compile", ...unitListClassA.dirs.flatMap((dir) => ["--scope", dir])], { ...io, cwd: root, snapshotLock: ds.lock, [UNIT_LIST_UNION]: union, ...((ds.ledger?.entries ?? []).length === 0 ? { snapshotProvedBefore: ds.path } : {}) })))("compile"); }
+  try { check = await (o.runCheck ?? (() => main(["check", "--commit", ds.commit, "--full-a", "--snapshot", ds.path, "--rule-tier", "compile", ...unitListClassA.dirs.flatMap((dir) => ["--scope", dir])], { ...io, cwd: root, snapshotLock: ds.lock, snapshotLedger: ds.ledger?.entries ?? [], [UNIT_LIST_UNION]: union, ...((ds.ledger?.entries ?? []).length === 0 ? { snapshotProvedBefore: ds.path } : {}) })))("compile"); }
   catch (error) { o.err(`${tag} unit-list check: ${error.message}`); }
   if (!(await closeSnapshotStage({ o, ds, root, stage: "check", tag })).ok || check !== 0) return check || 1;
   if (!await openSnapshotStage({ o, ds, root, stage: "compile", tag })) return 1;
@@ -3909,7 +3916,7 @@ async function runUnionSnapshot({ o, io, root, git, ds, union, unitListClassA })
       const verdictFile = path.join(path.dirname(path.dirname(path.resolve(ds.path))), "class-a-verdicts", verdictFileName({ commit: ds.commit, scope: unitListClassA.dirs, workspace: "." }));
       const run = await compileTogether({
         snapshot: path.resolve(ds.path), commit: ds.commit, crates: union.selected.map((row) => row.selector.slice("cargo:".length)), rustConfig: config.rust ?? {},
-        platform: o.platform, client: together.client ?? "rustright", env: o.env, verdictFile, storeDir: `${path.resolve(ds.path)}.calls`,
+        platform: o.platform, client: together.client ?? "rustright", env: ds.lock?.lockFile ? { ...o.env, RUSTRIGHT_GATE_LOCK_FILE: ds.lock.lockFile } : o.env, verdictFile, storeDir: `${path.resolve(ds.path)}.calls`,
         out: (line) => o.out(`${tag} ${line}`), onUnsettled: () => { seamRunState.unsettled += 1; },
         // A remembered pass is tied to the content the call reads, read from the commit's git objects (call-content.mjs), never to the commit id.
         gitDir: (() => { const c = git("rev-parse", "--git-common-dir"); return failed(c) ? null : path.resolve(root, text(c).trim()); })(),
@@ -3972,8 +3979,8 @@ export const ROUTE_REFUSAL_CODES = Object.freeze(["RK_TAURI_CONFIG_OVERRIDE", "R
   ...SIGNING_REFUSAL_CODES,
   // The Mac's shared native helper list (targets.mac.macPackage.nativeHelpers) must validate before a Mac test, dev or package stage runs (rightkit#1308).
   "NATIVE_HELPERS_INVALID"]);
-/** The stages `--route` can answer for (`release` writes to the publisher and has no route of its own on a host). */
-export const ROUTE_PROBE_STAGES = Object.freeze(["check", "compile", "package", "qualify", "dev", "test", "render"]);
+/** The stages `--route` can answer for (gate ends at check -> compile -> package). */
+export const ROUTE_PROBE_STAGES = Object.freeze(["check", "compile", "package"]);
 export const ROUTE_SCHEMA = "rightkit-gate.route/1";
 
 
@@ -4298,7 +4305,11 @@ async function snapshotCargoWorkspaces({ git, ds, root }) {
  */
 function seamStageEnvOf({ ds, executor, appDir = "." }) {
   if (!ds || executor?.kind !== "broker" || !/^[0-9a-f]{40}$/.test(String(ds.commit))) return {};
-  return { RUSTRIGHT_GATE_COMMIT: ds.commit, RUSTRIGHT_CLASS_A: path.join(path.dirname(path.dirname(path.resolve(ds.path))), "class-a-verdicts", verdictFileName({ commit: ds.commit, scope: appDir === "." ? null : [appDir], workspace: "." })) };
+  return {
+    RUSTRIGHT_GATE_COMMIT: ds.commit,
+    RUSTRIGHT_CLASS_A: path.join(path.dirname(path.dirname(path.resolve(ds.path))), "class-a-verdicts", verdictFileName({ commit: ds.commit, scope: appDir === "." ? null : [appDir], workspace: "." })),
+    ...(ds.lock?.lockFile ? { RUSTRIGHT_GATE_LOCK_FILE: ds.lock.lockFile } : {}),
+  };
 }
 
 async function carrierForChildren({ o, ds, root, git, executor, stage, tag = "rightkit-gate:", appDir = "." }) {
@@ -4585,7 +4596,7 @@ export function stageArgsProblem(args) {
     if (STAGE_BOOLEAN_FLAGS.includes(a)) continue;
     if (STAGE_VALUE_FLAGS.includes(a)) {
       const value = gate[i + 1];
-      if (value === undefined || value.startsWith("--")) return a === "--to" ? `--to needs a stage (${[...STAGES, "dev", "test", "render"].join("|")})` : `${a} needs a value`;
+      if (value === undefined || value.startsWith("--")) return a === "--to" ? `--to needs a stage (${STAGES.join("|")})` : `${a} needs a value`;
       if (seen.has(a)) return `${a} was given twice`;
       seen.add(a); i += 1; continue;
     }
@@ -4785,13 +4796,15 @@ export async function main(argv, io = {}) {
       let synced;
       try { synced = (o.syncSnapshot ?? snap.syncSnapshot)({ checkout, rev: selected.commit, root: snapshotsAt, lock: { held: view } }); }
       catch (e) { o.err(`rightkit-gate: ${e.code === "error" ? sc.CHECK_ERROR : "BLOCKED"}: snapshot ${e.message}; nothing ran`); return e.code === "error" ? 2 : 1; }
-      o.out(`rightkit-gate: snapshot ${synced.path} is commit ${synced.commit} tree ${synced.tree} (written=${synced.written} removed=${synced.removed} unchanged=${synced.unchanged})${synced.removedPaths?.length ? ` removed: ${synced.removedPaths.join(", ")}` : ""}`);
+      o.out(`rightkit-gate: snapshot ${synced.path} is commit ${synced.commit} tree ${synced.tree} (written=${synced.written} removed=${synced.removed} unchanged=${synced.unchanged})${synced.removedPaths?.length ? ` removed: ${synced.removedPaths.join(", ")}` : ""}${synced.coHeld ? " (co-held: verified without mutating)" : ""}`);
+      if (synced.preservedDirs?.length) o.out(`rightkit-gate: preserved same-commit staged output dir(s): ${synced.preservedDirs.join(", ")}`);
       if (synced.identity) o.out(`rightkit-gate: source identity ${synced.identity.file}: ${synced.identity.written ? "written" : synced.identity.kept ? "kept" : `not written (${synced.identity.reason})`}`);
       const next = [...argv]; const ci = next.indexOf("--commit");
       if (ci >= 0) next.splice(ci, 2, "--commit", synced.commit); else next.push("--commit", synced.commit);
       next.push("--snapshot", synced.path);
       started = true;
-      return await main(next, { ...io, snapshotLock: view });
+      const preservedLedger = Array.isArray(synced.preservedEntries) && synced.preservedEntries.length ? synced.preservedEntries : o.snapshotLedger;
+      return await main(next, { ...io, snapshotLock: view, ...(preservedLedger ? { snapshotLedger: preservedLedger } : {}) });
     } catch (e) { if (e instanceof sc.CheckError) { o.err(`rightkit-gate: ${sc.CHECK_ERROR}: ${e.message}`); return 2; } throw e; }
     finally { if (taken) releaseSeamLock({ o, release: taken.release, seamBody: started ? taken.body : null, tag: "rightkit-gate:" }); }
   }
@@ -4831,7 +4844,7 @@ export async function main(argv, io = {}) {
         // before the check), which is this same proof; the check does not walk the tree a second time.
         if (o.snapshotProvedBefore === snapshotDir) o.out(`rightkit-gate: snapshot ${snapshotDir} is commit ${snapshotCommit.commit} tree ${snapshotCommit.tree} (proved by the door before the check)`);
         else {
-          sc.verifySnapshotDir({ checkout: snapshotCheckout, dir: snapshotDir, ...snapshotCommit, when: "before the check" });
+          sc.verifySnapshotDir({ checkout: snapshotCheckout, dir: snapshotDir, ...snapshotCommit, when: "before the check", ...(Array.isArray(o.snapshotLedger) && o.snapshotLedger.length ? { ledger: o.snapshotLedger } : o.snapshotLock?.coHeld ? { admitNew: true } : {}) });
           o.out(`rightkit-gate: snapshot ${snapshotDir} is commit ${snapshotCommit.commit} tree ${snapshotCommit.tree} (verified before the check)`);
         }
       } catch (e) { o.err(`rightkit-gate: ${sc.CHECK_ERROR}: ${e.message}`); return 2; }
@@ -5128,6 +5141,11 @@ export async function main(argv, io = {}) {
     const problem = stageArgsProblem(args);
     if (problem) { o.err(`rightkit-gate: ${problem}\n${USAGE}`); return 2; }
   }
+  const requestedTo = option("--to");
+  if (REMOVED_GATE_STAGES.has(requestedTo)) {
+    o.err(removedStageRefusalMessage(requestedTo));
+    return 2;
+  }
   // `--route` is a gate flag only before a `--` separator (after it the arguments belong to right-release). It answers which route a
   // stage takes and runs nothing, so it takes no unit, receipt or release stage (rightkit#1297).
   const gateArgs = separator < 0 ? args : args.slice(0, separator);
@@ -5135,7 +5153,6 @@ export async function main(argv, io = {}) {
     const routeTo = option("--to");
     const clash = ["--unit", "--units-file", "--all-units-exception", "--changed", "--receipt-in", "--receipt-out"].filter((f) => gateArgs.includes(f));
     if (routeTo === undefined) { o.err(`rightkit-gate: --route needs --to ${ROUTE_PROBE_STAGES.join("|")}\n${USAGE}`); return 2; }
-    if (routeTo === "release") { o.err("rightkit-gate: --route answers for --to check|compile|package|qualify|dev|test; release uploads and has no route of its own"); return 2; }
     if (clash.length) { o.err(`rightkit-gate: --route runs nothing and takes no ${clash.join(" or ")}`); return 2; }
     o.routeProbe = true;
   }
@@ -6128,7 +6145,9 @@ export async function main(argv, io = {}) {
       ...(!scanSpawn ? { cargoReadTargetRoot: gateTmpRoot({ env: o.env, platform: o.platform, exists: o.exists }) } : {}),
       // The runtime cargo wrapper is first on PATH and named in CARGO for every scan of a snapshot compile; CARGO (a path named by the
       // wrapper's identity) is in every scan's cache key, so no result cached without the wrapper or with another map is reused.
-      ...(cargoShim ? { env: cargoShim.scanEnv, nodeCheckShimContext: { shim: cargoShim.shim, bin: cargoShim.bin, sentinel: cargoShim.sentinel, originalEnv: o.env }, ...(cargoShim.sentinel ? { cargoSentinel: cargoShim.sentinel } : {}), cargoLedger: { dir: cargoShim.ledgerDir } } : {}),
+      ...(cargoShim
+        ? { env: o.snapshotLock?.lockFile ? { ...cargoShim.scanEnv, RUSTRIGHT_GATE_LOCK_FILE: o.snapshotLock.lockFile } : cargoShim.scanEnv, nodeCheckShimContext: { shim: cargoShim.shim, bin: cargoShim.bin, sentinel: cargoShim.sentinel, originalEnv: o.env }, ...(cargoShim.sentinel ? { cargoSentinel: cargoShim.sentinel } : {}), cargoLedger: { dir: cargoShim.ledgerDir } }
+        : o.snapshotLock?.lockFile ? { env: { ...o.env, RUSTRIGHT_GATE_LOCK_FILE: o.snapshotLock.lockFile } } : {}),
       // `check` (and the broker's compile admission, which runs it on a captured copy of the tree without node_modules) judges the
       // content: it never executes the repository's own code. The class A checks that do (tests, typecheck, lint, generated docs:
       // `executes`) run in the full gate (--all, the push hook, the door's compile stage), after the content checks and before any compile.
@@ -6261,7 +6280,7 @@ export async function main(argv, io = {}) {
         if (digestNow !== liveSnapshot) return { prefix: "BLOCKED", exit: 1, problem: "the working tree changed while class A ran; the verdict does not cover the current bytes. Run again." };
       }
       if (snapFullA) {
-        try { (await import("../snapshot-check.mjs")).verifySnapshotDir({ checkout: fs.realpathSync.native(root), dir: snapshotA, ...snapshotCommitId, when: "after class A" }); }
+        try { (await import("../snapshot-check.mjs")).verifySnapshotDir({ checkout: fs.realpathSync.native(root), dir: snapshotA, ...snapshotCommitId, when: "after class A", ...(Array.isArray(o.snapshotLedger) && o.snapshotLedger.length ? { ledger: o.snapshotLedger } : o.snapshotLock?.coHeld ? { admitNew: true } : {}) }); }
         catch (error) { return { prefix: "RK_CHECK_ERROR", exit: 2, problem: `${error.message}; the verdict covers no known bytes` }; }
       }
       if (!live) return { env: null, notes: [] };

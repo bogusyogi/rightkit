@@ -2,7 +2,7 @@
 // combination of HR, CR and pulse actual apps being built"). Run where the archive is about to be published, with no broker: it judges only what it is handed.
 // It refuses unless every one of the following holds (default refuse).
 //   1. The record is a rightkit.app-acceptance-verdict/1 (written by app-acceptance-run.mjs).
-//   2. Every line AA01 to AA15 is "pass" and `pass` says so (AA14 may be "not measured" only while the record says its time limits are not yet set).
+//   2. Every line AA01 to AA21 is "pass" and `pass` says so (AA14 may be "not measured" only while the record says its time limits are not yet set).
 //   3. The files that judged the run (APP_JUDGE_FILES) hash to this checkout's.
 //   4. When a release commit is given, the record is for it and its tree.
 //   5. The host is one the committed pipeline file pins (key, key id, host, broker digest).
@@ -23,8 +23,8 @@ import { verifyPublicationClaim } from "./receipt-signature.mjs";
 /** The schema of the removed twelve-line fixture result: named only so that a record of it is refused by name. */
 export const RETIRED_TWELVE_LINE_SCHEMA = "rightkit.acceptance-result/1";
 export const APP_ACCEPTANCE_VERDICT_SCHEMA = "rightkit.app-acceptance-verdict/1";
-/** The files the real-app judgement is made of, relative to the package (the broker installer checks the same seven by name: rustright trusted_gate.rs). */
-export const APP_JUDGE_FILES = Object.freeze(["acceptance-cases.mjs", "acceptance-launch.mjs", "acceptance-lines.mjs", "app-acceptance-lines.mjs", "app-acceptance-run.mjs", "app-acceptance.json", "background-process.mjs"]);
+/** The files the real-app judgement is made of, relative to the package (the broker installer checks the same eight by name: rustright trusted_gate.rs). */
+export const APP_JUDGE_FILES = Object.freeze(["acceptance-cases.mjs", "acceptance-launch.mjs", "acceptance-lines.mjs", "acceptance-callers.mjs", "app-acceptance-lines.mjs", "app-acceptance-run.mjs", "app-acceptance.json", "background-process.mjs"]);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const PLATFORM_OF = Object.freeze({ mac: "darwin", dell: "win32" });
@@ -87,7 +87,7 @@ function verifyClaimBundle({ jobs, pins, readJob, problems, facts, onPayload }) 
 
 /**
  * Admission of a real-app acceptance verdict (`rightkit.app-acceptance-verdict/1`, written by `app-acceptance-run.mjs`).
- * Enforces AA01-AA13 + AA15 == "pass", AA14 == "pass" (or "not measured" when `baselineUnmeasured === true`),
+ * Enforces AA01-AA13 + AA15-AA21 == "pass", AA14 == "pass" (or "not measured" when `baselineUnmeasured === true`),
  * locked judge file hashes (`APP_JUDGE_FILES`), archive/seal match, host pins, and signed claims bound to listed app commits/trees.
  */
 export function admitAppAcceptanceResult({ result, readJob, archiveBytes, commit = null, tree = null, pipeline, appJudgeFiles, manifestBytes = null, sourceBytes = null }) {

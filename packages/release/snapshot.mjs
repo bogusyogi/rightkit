@@ -333,13 +333,13 @@ function pruneToTree(dir, entries, platform = process.platform, keepRoot = new S
   const files = new Set(entries.map((e) => fold(e.path)));
   const dirs = new Set();
   for (const e of entries) { const parts = e.path.split("/"); for (let i = 1; i < parts.length; i++) dirs.add(fold(parts.slice(0, i).join("/"))); }
+  for (const k of keepDirs) { const parts = k.split("/"); for (let i = 1; i < parts.length; i++) dirs.add(fold(parts.slice(0, i).join("/"))); }
   let removed = 0;
   const walk = (d, rel) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const r = rel ? `${rel}/${e.name}` : e.name;
       const p = path.join(d, e.name);
-      // keepDirs: the commit's own generated pnpm dependency directories (dependencyDirs), real directories only, kept whole for the
-      // dependency step, which reuses them only when every installed byte matches its last completed install and otherwise removes them.
+      // keepDirs: the commit's own generated pnpm dependency directories (dependencyDirs) and same-commit preserved staged output directories.
       if (e.isDirectory()) { if (keepDirs.has(fold(r))) continue; if (dirs.has(fold(r))) walk(p, r); else { fs.rmSync(p, { recursive: true, force: true }); removed++; removedPaths?.push(`${r}/`); } }
       else if (!files.has(fold(r)) && !(rel === "" && keepRoot.has(fold(r)))) { fs.unlinkSync(p); removed++; removedPaths?.push(r); }
     }
@@ -957,6 +957,23 @@ export function liveLockChildren(lockFile, { kill = (pid, sig) => process.kill(p
 /** What kind of run holds a snapshot lock (`<lock>.children/run.json`): written by the holder as it takes the lock, removed with the lock's other records. */
 const LOCK_RUN_SCHEMA = "rightkit.snapshot-lock-run/1";
 const runRecordOf = (lockFile) => path.join(childrenDirOf(lockFile), "run.json");
+const coHolderLockPath = (lockFile, token) => `${lockFile.slice(0, -5)}.${token}.lock`;
+function isCoHolderLockFile(candidate, primaryLockFile) {
+  if (!primaryLockFile.endsWith(".lock")) return false;
+  const dir = path.dirname(primaryLockFile);
+  if (path.dirname(candidate) !== dir) return false;
+  const base = path.basename(primaryLockFile, ".lock");
+  const name = path.basename(candidate);
+  if (!name.startsWith(`${base}.`) || !name.endsWith(".lock") || name === `${base}.lock`) return false;
+  const middle = name.slice(base.length + 1, -5);
+  return /^[A-Za-z0-9_-]+$/.test(middle);
+}
+function siblingCoLocks(primaryLockFile) {
+  const dir = path.dirname(primaryLockFile);
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return []; }
+  return names.map((n) => path.join(dir, n)).filter((p) => isCoHolderLockFile(p, primaryLockFile)).sort();
+}
 function writeLockRun(lockFile, token, run) {
   const dir = childrenDirOf(lockFile); fs.mkdirSync(dir, { recursive: true });
   const tmp = path.join(dir, `run.${crypto.randomUUID()}.tmp`);
@@ -967,58 +984,29 @@ function writeLockRun(lockFile, token, run) {
  * The run that holds `lockFile` now: `{ pid, commit, token, kind, at }`, or null when no lock is there (or it cannot be read as one). `kind` is null when
  * the holder left no record of its own (a gate older than 30 November 2026) or the record names an earlier holder's token.
  */
-export function lockHolderRun(lockFile) {
+export function lockHolderRun(lockFile, raw = null) {
   let holder = null;
-  try { holder = JSON.parse(fs.readFileSync(lockFile, "utf8")); } catch { return null; }
+  try { holder = JSON.parse(raw ?? fs.readFileSync(lockFile, "utf8")); } catch { return null; }
   if (!holder || typeof holder.token !== "string" || !holder.token) return null;
   let run = null;
   try { run = JSON.parse(fs.readFileSync(runRecordOf(lockFile), "utf8")); } catch { run = null; }
   const mine = run?.schema === LOCK_RUN_SCHEMA && run.token === holder.token && typeof run.kind === "string" && run.kind;
-  return { pid: holder.pid ?? null, commit: holder.commit ?? (mine ? run.commit : null) ?? null, token: holder.token, kind: mine ? run.kind : null, at: mine ? run.at : holder.startedAt ?? null };
-}
-
-/**
- * Takes a repository's snapshot lock for a run of one kind (Adrian, 30 November 2026: "if it's another thing, say check is running and clippy comes in, it can
- * go on. only if it's the same combination, it gets rejected so user can decide whether to cancel older and let new run"). A repository has one snapshot
- * (GC-T14), so a second run cannot use it while a live run holds it:
- *  - the holder is a run of the SAME kind: refused at once (`busy`, `sameKind: true`), naming the holder's pid, kind and commit; nothing waits;
- *  - the holder is a run of ANOTHER kind: this run goes on. It says once that it is waiting in line, takes the snapshot when the holder lets go, and runs;
- *  - the holder says no kind (an older gate), or is not proven live: refused as before, with the lock's own reason.
- * `take()` is one attempt (takeSnapshotLock with `run: { kind, commit }`, which records this run's kind as it takes the lock). While waiting, the lock file is
- * read every `pollMs`; a full attempt, which judges a dead holder, is made when it changes or goes, and at least every `retakeMs`.
- */
-export async function takeSnapshotLockForRun({ take, kind, note = () => {}, pollMs = 1000, retakeMs = 30_000, graceMs = 3000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, holderOf = lockHolderRun }) {
-  let said = false;
-  for (;;) {
-    let busy;
-    try { return await take(); }
-    catch (e) { if (!(e instanceof SnapshotError) || e.code !== "busy" || e.live !== true || !e.lockFile) throw e; busy = e; }
-    // The holder records its kind as it takes the lock: a lock seen in that instant is given `graceMs` to say it.
-    let holder = holderOf(busy.lockFile);
-    for (const until = now() + graceMs; holder && !holder.kind && now() < until;) { await sleep(100); holder = holderOf(busy.lockFile); }
-    if (!holder) continue; // the holder let go meanwhile
-    if (!holder.kind) throw busy;
-    const who = `a "${holder.kind}" run (pid ${holder.pid}, commit ${String(holder.commit ?? "unknown").slice(0, 12)}${holder.at ? `, since ${holder.at}` : ""})`;
-    if (holder.kind === kind) {
-      const same = new SnapshotError("busy", `this repository's snapshot is held by ${who}, the same kind as this one: two runs of one kind are never queued; cancel that run to let this one go, or let it finish`);
-      same.sameKind = true; same.holder = holder;
-      throw same;
-    }
-    if (!said) { note(`waiting in line for this repository's snapshot: it is held by ${who}; this "${kind}" run starts when that one lets go`); said = true; }
-    for (const until = now() + retakeMs; now() < until;) { await sleep(pollMs); const seen = holderOf(busy.lockFile); if (!seen || seen.token !== holder.token) break; }
-  }
+  const kind = (typeof holder.kind === "string" && holder.kind) ? holder.kind : (mine ? run.kind : null);
+  return { pid: holder.pid ?? null, commit: holder.commit ?? (mine ? run.commit : null) ?? null, token: holder.token, kind, at: holder.startedAt ?? (mine ? run.at : null) ?? null };
 }
 
 export function acquireSnapshotLock(lockFile, hooks = {}, { body: seamBody = null, judge = null, run = null, platform = process.platform, windowsOps = windowsJobOps, identityOf = (pid) => processIdentity(pid, { platform: process.platform, spawnSync: (c, a, o) => spawnSync(c, a, o) }) } = {}) {
-  // The seam's lock body (reset plan section 3, gate-seam.mjs snapshotLockBody): exactly { pid, identity, commit, token }, which the broker reads at
-  // submission and before spawn. Without one, the legacy body { pid, host, startedAt, token } is written.
+  // The seam's lock body (reset plan section 3, gate-seam.mjs snapshotLockBody): { pid, identity, commit, token }, which the broker reads at
+  // submission and before spawn (plus { kind } when a run kind is passed). Without one, the legacy body { pid, host, startedAt, token } is written.
   // The legacy body also names this process's birth identity (when readable), so a reused pid is told from the holder on a host with no broker proof to lean on.
   let birth = null; if (!seamBody) { try { birth = identityOf(process.pid) ?? null; } catch { birth = null; } }
-  const body = JSON.stringify(seamBody ?? { pid: process.pid, host: os.hostname(), startedAt: new Date().toISOString(), token: crypto.randomUUID(), ...(typeof birth === "string" && birth ? { birth } : {}) });
-  const held = () => { try { return fs.readFileSync(lockFile, "utf8") === body; } catch { return false; } };
+  const baseBody = seamBody ?? { pid: process.pid, host: os.hostname(), startedAt: new Date().toISOString(), token: crypto.randomUUID(), ...(typeof birth === "string" && birth ? { birth } : {}) };
+  const bodyObj = run && typeof run.kind === "string" && run.kind
+    ? { ...baseBody, kind: String(run.kind), ...(run.commit ? { commit: run.commit } : {}) }
+    : baseBody;
+  const body = JSON.stringify(bodyObj);
+  const heldAt = (targetFile) => { try { return fs.readFileSync(targetFile, "utf8") === body; } catch { return false; } };
   const busy = (why) => new SnapshotError("busy", why);
-  // A holder proven live on this host: the one refusal a run of another kind waits out (takeSnapshotLockForRun).
-  const busyLive = (why) => Object.assign(busy(why), { live: true, lockFile });
   const publish = (target, text) => {
     const tmp = `${target}.${crypto.randomUUID()}.tmp`;
     fs.writeFileSync(tmp, text, { flag: "wx", mode: 0o600 });
@@ -1026,45 +1014,45 @@ export function acquireSnapshotLock(lockFile, hooks = {}, { body: seamBody = nul
     catch (e) { if (e.code === "EEXIST") return false; throw new SnapshotError("error", `cannot create ${target}: ${e.message}`); }
     finally { fs.rmSync(tmp, { force: true }); }
   };
-  const create = () => {
-    if (!publish(lockFile, body)) return false;
-    if (!held()) throw busy(`snapshot lock ${lockFile} was replaced by another process`);
-    // This run's kind, before anything slow (the Windows job holder below takes seconds), so a run arriving now can tell a run of its own kind from another.
+  const createAt = (targetFile, { coHeld = false } = {}) => {
+    if (!publish(targetFile, body)) return false;
+    if (!heldAt(targetFile)) throw busy(`snapshot lock ${targetFile} was replaced by another process`);
     if (run && typeof run.kind === "string" && run.kind) {
-      try { writeLockRun(lockFile, JSON.parse(body).token, run); }
-      catch (error) { try { fs.rmSync(childrenDirOf(lockFile), { recursive: true, force: true }); } catch { /* left */ } fs.rmSync(lockFile, { force: true }); throw new SnapshotError("error", `snapshot lock ${lockFile}: this run's kind could not be recorded (${error.message}); the lock was not kept`); }
+      try { writeLockRun(targetFile, bodyObj.token, run); }
+      catch (error) { try { fs.rmSync(childrenDirOf(targetFile), { recursive: true, force: true }); } catch { /* left */ } fs.rmSync(targetFile, { force: true }); throw new SnapshotError("error", `snapshot lock ${targetFile}: this run's kind could not be recorded (${error.message}); the lock was not kept`); }
     }
     if (platform === "win32") {
-      try { containLockHolder(lockFile, JSON.parse(body).token, { ops: windowsOps }); }
-      catch (error) { try { fs.rmSync(childrenDirOf(lockFile), { recursive: true, force: true }); } catch { /* left */ } fs.rmSync(lockFile, { force: true }); throw new SnapshotError("error", `snapshot lock ${lockFile}: ${error.message}; the lock was not kept`); }
+      try { containLockHolder(targetFile, bodyObj.token, { ops: windowsOps }); }
+      catch (error) { try { fs.rmSync(childrenDirOf(targetFile), { recursive: true, force: true }); } catch { /* left */ } fs.rmSync(targetFile, { force: true }); throw new SnapshotError("error", `snapshot lock ${targetFile}: ${error.message}; the lock was not kept`); }
     }
-    heldLockFile = lockFile;
-    process.env[LOCK_CHILDREN_ENV] = childrenDirOf(lockFile); // inherited by this process's children (they spawn with process.env or a copy made after this)
+    heldLockFile = targetFile;
+    process.env[LOCK_CHILDREN_ENV] = childrenDirOf(targetFile); // inherited by this process's children (they spawn with process.env or a copy made after this)
     const release = () => {
-      if (!held()) return;
+      if (!heldAt(targetFile)) return;
       // A recorded child group still running keeps the lock: its holder is this process, so a later run sees a live holder, and after this process exits the reclaim waits for the group.
-      if (liveLockChildren(lockFile, { self: 1 }).length) return;
-      try { fs.rmSync(childrenDirOf(lockFile), { recursive: true, force: true }); } catch { /* empty records */ }
-      fs.rmSync(lockFile, { force: true });
-      if (heldLockFile === lockFile) { heldLockFile = null; delete process.env[LOCK_CHILDREN_ENV]; }
+      if (liveLockChildren(targetFile, { self: 1 }).length) return;
+      try { fs.rmSync(childrenDirOf(targetFile), { recursive: true, force: true }); } catch { /* empty records */ }
+      fs.rmSync(targetFile, { force: true });
+      if (heldLockFile === targetFile) { heldLockFile = null; delete process.env[LOCK_CHILDREN_ENV]; }
     };
-    release.held = held;
-    release.lockFile = lockFile;
-    release.token = JSON.parse(body).token;
+    release.held = () => heldAt(targetFile);
+    release.lockFile = targetFile;
+    release.token = bodyObj.token;
+    if (coHeld) release.coHeld = true;
     return release;
   };
-  const read = () => { try { return fs.readFileSync(lockFile, "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw new SnapshotError("error", `cannot read ${lockFile}: ${e.message}`); } };
-  const judgeStale = (observed) => {
+  const readAt = (targetFile) => { try { return fs.readFileSync(targetFile, "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw new SnapshotError("error", `cannot read ${targetFile}: ${e.message}`); } };
+  const judgeStale = (observed, targetFile) => {
     let holder = null;
     try { holder = JSON.parse(observed); } catch { holder = null; }
     // Locks appear whole, so one that cannot be parsed was not written by this protocol: never reclaimed automatically.
-    if (!holder || !Number.isInteger(holder.pid) || holder.pid <= 0 || holder.pid > 0x7fffffff) throw busy(`snapshot lock ${lockFile} cannot be read as a lock; remove it only if no sync is running`);
+    if (!holder || !Number.isInteger(holder.pid) || holder.pid <= 0 || holder.pid > 0x7fffffff) throw busy(`snapshot lock ${targetFile} cannot be read as a lock; remove it only if no sync is running`);
     const seam = typeof holder.identity === "string" ? parseIdentity(holder.identity) : null;
     if (seam) {
       // A seam lock: the holder's identity names its platform and pid; another platform's lock is never ours to judge.
       if (seam.pid !== holder.pid || seam.platform !== process.platform) throw busy(`snapshot is held by ${holder.identity} for commit ${holder.commit}`);
     } else {
-      if (typeof holder.host !== "string" || !holder.host) throw busy(`snapshot lock ${lockFile} cannot be read as a lock; remove it only if no sync is running`);
+      if (typeof holder.host !== "string" || !holder.host) throw busy(`snapshot lock ${targetFile} cannot be read as a lock; remove it only if no sync is running`);
       if (holder.host !== os.hostname()) throw busy(`snapshot is held by pid ${holder.pid} on ${holder.host} since ${holder.startedAt}`);
     }
     // Only a holder proven gone (ESRCH) is stale; any other answer, EPERM included, leaves the lock alone.
@@ -1075,7 +1063,7 @@ export function acquireSnapshotLock(lockFile, hooks = {}, { body: seamBody = nul
       // broker's proof still decides the reclaim, below); the same one means it is live; an identity that cannot be read proves nothing and leaves the lock alone.
       let now = null; try { now = identityOf(holder.pid); } catch { now = null; }
       if (typeof now !== "string" || !now) throw busy(`snapshot lock holder pid ${holder.pid} is alive and its birth identity cannot be read to tell it from a reused pid (${holder.identity})`);
-      if (now === holder.identity) throw busyLive(`snapshot is held by ${holder.identity} for commit ${holder.commit}`);
+      if (now === holder.identity) return { live: true, holder: lockHolderRun(targetFile, observed), why: `snapshot is held by ${holder.identity} for commit ${holder.commit}` };
       probe = "ESRCH"; // the pid now belongs to another process: the holder is gone
     }
     if (probe === null && typeof holder.birth === "string" && holder.birth) {
@@ -1083,39 +1071,90 @@ export function acquireSnapshotLock(lockFile, hooks = {}, { body: seamBody = nul
       let now = null; try { now = identityOf(holder.pid); } catch { now = null; }
       if (typeof now === "string" && now && now !== holder.birth) probe = "ESRCH";
     }
-    if (probe === null) throw busyLive(`snapshot is held by pid ${holder.pid} since ${holder.startedAt}`);
+    if (probe === null) return { live: true, holder: lockHolderRun(targetFile, observed), why: `snapshot is held by pid ${holder.pid} since ${holder.startedAt}` };
     if (probe !== "ESRCH") throw busy(`snapshot lock holder pid ${holder.pid} cannot be proven gone (${probe})`);
     // The holder is gone, but a process group it started (a test executable, a build, a heavy command) may still run against the snapshot: never reclaimed then.
-    const groups = (hooks.liveChildren ?? liveLockChildren)(lockFile);
+    const groups = (hooks.liveChildren ?? liveLockChildren)(targetFile);
     if (groups.length) throw busy(`snapshot lock holder pid ${holder.pid} is gone, but process group(s) it started still run (${groups.join(", ")}); the lock is reclaimed once they end`);
     // A dead seam holder may still have jobs queued, running or finalizing in the broker, or an unreaped process tree: its lock is reclaimed only when
     // the caller's `judge(holder)` returns true on the broker's proof that all use of the snapshot ended. No judge, or an inconclusive one, means busy.
     if (seam && (typeof judge !== "function" || judge(holder) !== true)) throw busy(`snapshot lock holder ${holder.identity} is gone, but the lock is reclaimed only on the broker's proof that every job of commit ${holder.commit} ended${typeof judge === "function" ? " (the broker gave no such proof)" : " (no broker proof is wired: GAP, reset plan section 3)"}`);
     // The proof the reclaim rests on, named for the run's log line (`snapshot lock held <token> (reclaimed from <from>: <proof>)`).
-    return seam
-      ? { from: holder.identity, proof: `owner ${holder.identity} is gone and the broker showed the snapshot idle for commit ${holder.commit}` }
-      : { from: `pid ${holder.pid}`, proof: `owner pid ${holder.pid} on ${holder.host} is gone (no process answers to it)` };
+    return {
+      live: false,
+      reclaimed: seam
+        ? { from: holder.identity, proof: `owner ${holder.identity} is gone and the broker showed the snapshot idle for commit ${holder.commit}` }
+        : { from: `pid ${holder.pid}`, proof: `owner pid ${holder.pid} on ${holder.host} is gone (no process answers to it)` },
+    };
   };
-  const first = create();
-  if (first) return first;
-  const observed = read();
-  if (observed === null) { const again = create(); if (again) return again; throw busy(`snapshot lock ${lockFile} was taken by another process`); }
-  const reclaimed = judgeStale(observed);
-  hooks.afterStaleRead?.();
-  const reclaim = `${lockFile}.reclaim`;
-  if (!publish(reclaim, body)) throw busy(`snapshot lock ${lockFile} is being reclaimed by another process (remove ${reclaim} only if no sync is running)`);
-  try {
-    hooks.whileReclaiming?.();
-    if (read() !== observed) throw busy(`snapshot lock ${lockFile} changed before it could be reclaimed`);
-    fs.rmSync(lockFile, { force: true });
-    try { fs.rmSync(childrenDirOf(lockFile), { recursive: true, force: true }); } catch { /* only dead groups were recorded */ }
-    const mine = create();
-    if (!mine) throw busy(`snapshot lock ${lockFile} was taken by another process`);
-    mine.reclaimed = reclaimed;
-    return mine;
-  } finally {
-    fs.rmSync(reclaim, { force: true });
+  const removeStaleAt = (targetFile, observed, { primary = false } = {}) => {
+    if (primary) hooks.afterStaleRead?.();
+    const reclaim = `${targetFile}.reclaim`;
+    if (!publish(reclaim, body)) throw busy(`snapshot lock ${targetFile} is being reclaimed by another process (remove ${reclaim} only if no sync is running)`);
+    try {
+      if (primary) hooks.whileReclaiming?.();
+      if (readAt(targetFile) !== observed) throw busy(`snapshot lock ${targetFile} changed before it could be reclaimed`);
+      fs.rmSync(targetFile, { force: true });
+      try { fs.rmSync(childrenDirOf(targetFile), { recursive: true, force: true }); } catch { /* only dead groups were recorded */ }
+    } finally {
+      fs.rmSync(reclaim, { force: true });
+    }
+  };
+  const liveHolders = [];
+  let primaryReclaimed = null;
+  for (const targetFile of [lockFile, ...siblingCoLocks(lockFile)]) {
+    const observed = readAt(targetFile);
+    if (observed === null) continue;
+    const res = judgeStale(observed, targetFile);
+    if (res.live) { liveHolders.push({ file: targetFile, holder: res.holder, why: res.why }); continue; }
+    removeStaleAt(targetFile, observed, { primary: targetFile === lockFile });
+    if (targetFile === lockFile) primaryReclaimed = res.reclaimed;
   }
+  if (liveHolders.length === 0) {
+    const mine = createAt(lockFile, { coHeld: false });
+    if (mine) {
+      if (primaryReclaimed) mine.reclaimed = primaryReclaimed;
+      return mine;
+    }
+    const raced = readAt(lockFile);
+    if (raced === null) {
+      const again = createAt(lockFile, { coHeld: false });
+      if (again) { if (primaryReclaimed) again.reclaimed = primaryReclaimed; return again; }
+      throw busy(`snapshot lock ${lockFile} was taken by another process`);
+    }
+    const res = judgeStale(raced, lockFile);
+    if (!res.live) {
+      removeStaleAt(lockFile, raced, { primary: true });
+      const mineAfter = createAt(lockFile, { coHeld: false });
+      if (!mineAfter) throw busy(`snapshot lock ${lockFile} was taken by another process`);
+      mineAfter.reclaimed = res.reclaimed;
+      return mineAfter;
+    }
+    liveHolders.push({ file: lockFile, holder: res.holder, why: res.why });
+  }
+  if (!run || typeof run.kind !== "string" || !run.kind) throw busy(liveHolders[0].why);
+  for (const h of liveHolders) {
+    const pidText = h.holder?.pid ?? "unknown";
+    const commitText = h.holder?.commit ?? "unknown";
+    const kindText = h.holder?.kind ?? "unknown";
+    const who = `pid ${pidText}, commit ${commitText}, kind ${kindText}`;
+    if (h.holder?.kind === String(run.kind)) {
+      throw Object.assign(
+        busy(`RK_RUN_LOCK_BUSY: snapshot lock is held by an active ${kindText} run (${who}); refusing immediate same-kind overlap`),
+        { reason: "RK_RUN_LOCK_BUSY", sameKind: true, holder: h.holder, lockFile: h.file },
+      );
+    }
+    if (!run.commit || !h.holder?.kind || !h.holder?.commit || h.holder.commit !== run.commit) {
+      throw Object.assign(
+        busy(`RK_RUN_LOCK_BUSY: snapshot lock is held by an active ${kindText} run (${who}); requested commit ${run.commit ?? "unknown"} cannot co-hold snapshot`),
+        { reason: "RK_RUN_LOCK_BUSY", sameKind: false, holder: h.holder, lockFile: h.file },
+      );
+    }
+  }
+  const coFile = coHolderLockPath(lockFile, bodyObj.token);
+  const coRelease = createAt(coFile, { coHeld: true });
+  if (!coRelease) throw busy(`snapshot co-holder lock ${coFile} already exists`);
+  return coRelease;
 }
 
 function readState(file) {
@@ -1223,7 +1262,73 @@ export function takeSnapshotLock({ checkout, root = snapshotRoot(), managedRoot 
  * What a nested gate is handed to join the lock of the run that holds it: the token, the lock file and `held()`, and no way to release it. A nested check,
  * compile or sync passes it down and never takes a second lock; only the process that took the lock releases it.
  */
-export const lockView = (release) => ({ token: release.token, lockFile: release.lockFile, held: release.held, joined: true });
+export const lockView = (release) => ({ token: release.token, lockFile: release.lockFile, held: release.held, joined: true, ...(release.coHeld ? { coHeld: true } : {}) });
+
+const STAGED_OUTPUT_DIR_RE = /(?:^|\/)(?:dist|src-tauri\/(?:binaries|gen|resources|windows\/identity\/dist))$/;
+
+function collectPreservedStagedDirs({ dir, entries, platform = process.platform }) {
+  const fold = foldFor(platform);
+  const tracked = new Set(entries.map((e) => fold(e.path)));
+  const deps = dependencyDirs(entries, platform);
+  const candidates = [];
+  const matchDirs = [];
+
+  const scanCandidateTree = (absDir, relDir, localFiles) => {
+    let items;
+    try { items = fs.readdirSync(absDir, { withFileTypes: true }); } catch { return false; }
+    for (const item of items) {
+      const r = `${relDir}/${item.name}`;
+      const p = path.join(absDir, item.name);
+      const key = fold(r);
+      if (item.isSymbolicLink()) return false;
+      const seg = fold(item.name);
+      if (RESERVED_SEGMENTS.has(seg)) return false;
+      if (item.isDirectory()) {
+        if (!scanCandidateTree(p, r, localFiles)) return false;
+      } else if (item.isFile()) {
+        if (tracked.has(key)) continue;
+        if (seg === ".gitignore") return false;
+        const st = lstat(p);
+        if (!st || !st.isFile() || st.nlink > 1n) return false;
+        localFiles.push(r);
+      } else {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const findDirs = (absDir, relDir) => {
+    let items;
+    try { items = fs.readdirSync(absDir, { withFileTypes: true }); } catch { return; }
+    for (const item of items) {
+      if (item.isSymbolicLink() || !item.isDirectory()) continue;
+      const r = relDir ? `${relDir}/${item.name}` : item.name;
+      const key = fold(r);
+      if (deps.has(key) || RESERVED_SEGMENTS.has(fold(item.name))) continue;
+      const p = path.join(absDir, item.name);
+      if (STAGED_OUTPUT_DIR_RE.test(r)) {
+        const localFiles = [];
+        if (scanCandidateTree(p, r, localFiles) && localFiles.length > 0) {
+          matchDirs.push({ rel: r, key, files: localFiles });
+          candidates.push(r, ...localFiles);
+        }
+        continue;
+      }
+      findDirs(p, r);
+    }
+  };
+
+  findDirs(dir, "");
+  if (!matchDirs.length) return [];
+  let ignored;
+  try { ignored = neutralIgnored(dir, candidates); } catch { return []; }
+  const keep = [];
+  for (const m of matchDirs) {
+    if (m.files.every((f) => ignored.has(f))) keep.push(m.rel);
+  }
+  return keep;
+}
 
 /**
  * Syncs commit `rev` of the repository at `checkout` into its snapshot directory and verifies the result is exactly the commit's
@@ -1247,17 +1352,26 @@ export function syncSnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), ma
   const { dir } = prepareSnapshotDir({ repo, root, managedRoot, device });
   const joined = lock.held ?? null;
   if (joined) {
-    if (typeof joined.held !== "function" || joined.lockFile !== `${dir}.lock`) throw new SnapshotError("error", `the snapshot lock ${joined.lockFile ?? "(none)"} is not the lock of ${dir}`);
-    if (!joined.held()) throw new SnapshotError("busy", `snapshot lock ${dir}.lock is not held by this process`);
+    const validLock = joined.lockFile === `${dir}.lock` || (joined.coHeld === true && isCoHolderLockFile(joined.lockFile, `${dir}.lock`));
+    if (typeof joined.held !== "function" || !validLock) throw new SnapshotError("error", `the snapshot lock ${joined.lockFile ?? "(none)"} is not the lock of ${dir}`);
+    if (!joined.held()) throw new SnapshotError("busy", `snapshot lock ${joined.lockFile} is not held by this process`);
   }
   const release = joined ?? acquireSnapshotLock(`${dir}.lock`, {}, { body: lock.body ?? null, judge: lock.judge ?? null, ...(lock.identityOf ? { identityOf: lock.identityOf } : {}) });
-  const assertLockHeld = () => { if (!release.held()) throw new SnapshotError("busy", `snapshot lock ${dir}.lock is no longer held by this sync`); };
+  const assertLockHeld = () => { if (!release.held()) throw new SnapshotError("busy", `snapshot lock ${release.lockFile ?? `${dir}.lock`} is no longer held by this sync`); };
   try {
+    const stateFile = `${dir}.state.json`;
+    const prior = readState(stateFile);
+    if (joined?.coHeld === true) {
+      assertLockHeld();
+      if (!prior || prior.commit !== commit || prior.tree !== tree) {
+        throw new SnapshotError("mismatch", `snapshot ${dir} is not synced to commit ${commit} (state=${prior?.commit ?? "none"}) for co-held run`);
+      }
+      verifySnapshot({ checkout: repo.checkout, rev: commit, root, dir, managedRoot, device, resident, admitNew: true });
+      return { schema: SNAPSHOT_SCHEMA, path: dir, repoKey: repo.key, commit, tree, written: 0, removed: 0, removedPaths: [], modesFixed: 0, unchanged: entries.length, linksRemoved: 0, hardLinksReplaced: 0, casesFixed: 0, coHeld: true, preservedDirs: [], preservedEntries: [], ms: now() - started };
+    }
     const existing = lstat(dir);
     if (existing && !existing.isDirectory()) removeEntry(dir);
     fs.mkdirSync(dir, { recursive: true, mode: 0o755 });
-    const stateFile = `${dir}.state.json`;
-    const prior = readState(stateFile);
     const wanted = new Map(entries.map((e) => [e.path, e]));
     const cache = prior?.stat ?? {};
     let removed = 0, written = 0, modesFixed = 0, unchanged = 0, linksRemoved = 0, hardLinksReplaced = 0, casesFixed = 0;
@@ -1398,6 +1512,10 @@ export function syncSnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), ma
     })();
     const keepDeps = dependencyDirs(entries, process.platform);
     if (keepGit) keepDeps.add(foldFor(process.platform)(".git"));
+    const preservedDirs = prior?.commit === commit && prior?.tree === tree
+      ? collectPreservedStagedDirs({ dir, entries, platform: process.platform })
+      : [];
+    for (const rel of preservedDirs) keepDeps.add(foldFor(process.platform)(rel));
     // NN22: what was removed is named (the first 8), so a warm sync that removes anything says what (the sync line in rightkit-gate).
     const removedPaths = [];
     removed += pruneToTree(dir, entries, process.platform, keepIdentity ? new Set([foldFor(process.platform)(SOURCE_IDENTITY_FILE)]) : new Set(), keepDeps, removedPaths);
@@ -1434,8 +1552,13 @@ export function syncSnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), ma
     // proof starts again; removing one can leave a member's links without a landing, so it repeats until a walk names none. The walk that ends it names none, so it
     // is the same proof as before; the install that follows finds the directory gone and installs (GC-A24, snapshot-check.mjs).
     const staleDeps = [];
-    let extra = snapshotProblem({ dir, entries, checkout: repo.checkout, commit, staleDeps });
-    for (let round = 0; !extra && staleDeps.length && round < 64; round += 1) {
+    const inspectAfterSync = (staleList = staleDeps) => {
+      if (preservedDirs.length) return snapshotProblem({ dir, entries, checkout: repo.checkout, commit, staleDeps: staleList, ledger: [], admitNew: true });
+      const problem = snapshotProblem({ dir, entries, checkout: repo.checkout, commit, staleDeps: staleList });
+      return { problem, admitted: [] };
+    };
+    let checked = inspectAfterSync(staleDeps);
+    for (let round = 0; !checked.problem && staleDeps.length && round < 64; round += 1) {
       for (const depDir of new Set(staleDeps.splice(0))) {
         const st = fs.lstatSync(depDir, { throwIfNoEntry: false });
         if (!st) continue;
@@ -1445,15 +1568,16 @@ export function syncSnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), ma
         removed += 1; removedPaths.unshift(`${path.relative(dir, depDir).split(path.sep).join("/")}/ (an installed dependency directory holding a link that resolves nowhere)`);
       }
       residentGeneration = resident ? beginResidentProof(dir, { ask: resident }) : null;
-      extra = snapshotProblem({ dir, entries, checkout: repo.checkout, commit, staleDeps });
+      checked = inspectAfterSync(staleDeps);
     }
-    if (!extra && staleDeps.length) extra = snapshotProblem({ dir, entries, checkout: repo.checkout, commit });
-    if (extra) throw new SnapshotError("mismatch", `snapshot ${dir} is not exactly commit ${commit} after sync: ${extra}`);
+    if (!checked.problem && staleDeps.length) checked = inspectAfterSync(undefined);
+    if (checked.problem) throw new SnapshotError("mismatch", `snapshot ${dir} is not exactly commit ${commit} after sync: ${checked.problem}`);
+    const preservedEntries = (checked.admitted ?? []).filter((e) => e.type === "file");
     const actual = snapshotTree({ checkout: repo.checkout, dir, baseTree: tree, repo });
     if (actual !== tree) throw new SnapshotError("mismatch", `snapshot ${dir} is tree ${actual} after sync, not tree ${tree} of commit ${commit}`);
     if (residentGeneration !== null) resident({ op: "record", dir, tree, generation: residentGeneration });
     writeState(stateFile, { schema: STATE_SCHEMA, repo: repo.checkout, repoKey: repo.key, commit, tree, paths: [...wanted.keys()], stat: nextStat, syncedAt: new Date(now()).toISOString() });
-    return { schema: SNAPSHOT_SCHEMA, path: dir, repoKey: repo.key, commit, tree, written, removed, removedPaths: removedPaths.slice(0, 8), modesFixed, unchanged, linksRemoved, hardLinksReplaced, casesFixed, identity, ms: now() - started };
+    return { schema: SNAPSHOT_SCHEMA, path: dir, repoKey: repo.key, commit, tree, written, removed, removedPaths: removedPaths.slice(0, 8), modesFixed, unchanged, linksRemoved, hardLinksReplaced, casesFixed, identity, preservedDirs, preservedEntries, ms: now() - started };
   } finally {
     // A lock the caller took is the caller's to release; a lock this sync took ends with it.
     if (!joined) release();
@@ -1492,7 +1616,7 @@ export function verifySnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), 
   const nothingAdmitted = (ledger === undefined || (Array.isArray(ledger) && ledger.length === 0)) && environment === undefined;
   let residentGeneration = null;
   // Asked in every case: with outputs admitted the answer is never "nothing changed", but it still says what changed since the tree was proven.
-  const c = noteChangeSource(resident({ op: "check", dir: at, tree }, { root: path.dirname(path.resolve(at)) }));
+  const c = noteChangeSource(typeof resident === "function" ? resident({ op: "check", dir: at, tree }, { root: path.dirname(path.resolve(at)) }) : null);
   if (nothingAdmitted && c?.clean === true) { SNAPSHOT_PROOF_COUNTS.residentProofs += 1; return { schema: SNAPSHOT_SCHEMA, path: at, repoKey: repo.key, commit, tree, ...(ledger !== undefined || admitNew ? { ledger: [] } : {}) }; }
   if (Number.isInteger(c?.generation)) residentGeneration = c.generation;
   // The seeded tree id cannot see an ignored file or follow a link, so the directory itself is walked first (E6, §1 exact snapshot).

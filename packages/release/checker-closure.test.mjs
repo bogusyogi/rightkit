@@ -89,6 +89,62 @@ test("Negative control #3 (F2): package.json version bump leaves checker, sideca
   assert.notEqual(await loadId("3"), idBefore);
 });
 
+test("Internal Class A row keys stay invariant when gate .mjs files move to a new path or change unrelated modules", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-internal-invariant-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const gateA = path.join(dir, "sealed-gate-a");
+  const gateB = path.join(dir, "sealed-gate-b");
+  const closure = codeClosure([path.join(HERE, "deterministic-scans.mjs")], HERE);
+  for (const gateDir of [gateA, gateB]) {
+    for (const { name, text } of closure) {
+      const out = path.join(gateDir, name);
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      fs.writeFileSync(out, text);
+    }
+  }
+  // Change an unrelated module inside CHECKER_CLOSURE_FILES in gateB so CHECKER_IDENTITY diverges.
+  fs.appendFileSync(path.join(gateB, "lock-graph.mjs"), "\n// unrelated gate edit\n");
+
+  const modA = await import(pathToFileURL(path.join(gateA, "deterministic-scans.mjs")).href);
+  const modB = await import(pathToFileURL(path.join(gateB, "deterministic-scans.mjs")).href);
+  assert.notEqual(modB.CHECKER_IDENTITY, modA.CHECKER_IDENTITY);
+  assert.equal(modA.INTERNAL_RULES_SCHEMA, "rightkit.internal-rules/1");
+
+  const repo = path.join(dir, "repo");
+  const cacheDir = path.join(dir, "cache");
+  fs.mkdirSync(repo, { recursive: true });
+  fs.writeFileSync(path.join(repo, "package.json"), '{"name":"invariant-fixture","license":"MIT"}');
+
+  const digestVal = JSON.stringify({ files: [["package.json", "a".repeat(40)]] }) + ":" + "0".repeat(64);
+  const plan = {
+    roots: { contentRoot: repo, liveRoot: repo },
+    scans: [{ id: "license", class: "A", command: "internal:license", internal: "license", files: ["package.json"] }],
+  };
+
+  const cacheA = { ...modA.fileScanCache(cacheDir), digest: () => digestVal };
+  const runA = await modA.runScans(plan, { classes: ["A"], cache: cacheA, classACacheForecast: (rows) => rows.map((r) => ({ id: r.id, expected: "run" })) });
+  assert.equal(runA.ok, true);
+  assert.deepEqual(runA.classACacheDecision.dispatchedRows, ["license"]);
+
+  const keyA = runA.classACacheDecision.fingerprints[0].key;
+  assert.equal(runA.classACacheDecision.fingerprints[0].toolVersion, "rightkit.internal-rules/1");
+
+  const cacheB = { ...modB.fileScanCache(cacheDir), digest: () => digestVal };
+  const runB = await modB.runScans(plan, {
+    classes: ["A"],
+    cache: cacheB,
+    classACacheForecast: (rows) => {
+      assert.equal(rows[0].key, keyA);
+      assert.equal(rows[0].toolVersion, "rightkit.internal-rules/1");
+      return rows.map((r) => ({ id: r.id, key: keyA, expected: "hit", status: "pass" }));
+    },
+  });
+  assert.equal(runB.ok, true);
+  assert.deepEqual(runB.cacheHits, ["license"]);
+  assert.deepEqual(runB.classACacheDecision.dispatchedRows, []);
+});
+
 test("F2: miss reason is recorded under admission & formatted cleanly for every non-cached row", async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-miss-diff-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

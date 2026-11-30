@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { aa03, aa04, aa05, aa06, aa07, aa08, aa09, aa10, aa11, aa12, aa13, aa14, aa15, FAIL, judge, LINE_IDS, LINES, NOT_MEASURED, PASS, pkgs, worst } from "./app-acceptance-lines.mjs";
+import { aa03, aa04, aa05, aa06, aa07, aa08, aa09, aa10, aa11, aa12, aa13, aa14, aa15, aa16, aa17, aa18, aa19, aa20, aa21, FAIL, judge, LINE_IDS, LINES, NOT_MEASURED, PASS, pkgs, worst } from "./app-acceptance-lines.mjs";
 import { ownerTracer } from "./app-acceptance-run.mjs";
 
 const HOST = "x86_64-pc-windows-msvc";
@@ -14,7 +14,7 @@ const job = (verb, crates, { ws = "engine", submitted = 0, spawned = submitted, 
 const run = (app, phase, jobs, more = {}) => ({ app, phase, jobs, commit: "c".repeat(40), exit: 0, log: "", starts: [], cacheWritten: [], startMs: 0, endMs: 100_000, durationMs: 100_000, record: { status: "passed", endedAt: "2026-11-30T00:00:00Z", end: { by: "the gate itself", reason: null } }, ...more });
 
 test("every line has an id, a sentence and the words it comes from", () => {
-  assert.equal(LINE_IDS.length, 15);
+  assert.equal(LINE_IDS.length, 21);
   for (const l of LINES) { assert.match(l.id, /^AA\d\d$/); assert.ok(l.line.length > 20); assert.ok(l.words.length > 10); }
 });
 
@@ -97,27 +97,28 @@ test("AA10: apps launched together must each reach the broker while the others a
   assert.equal(aa10([stopped, h, p]).status, PASS);
 });
 
-test("AA11: an overlapping second run of one app and the same kind is refused at once (GC-A29); one that waited and ran, or reached the broker, fails", () => {
+test("AA11: an overlapping second run of one app and the same kind is refused at once from OS/broker facts only (GC-A29); waiting or running fails", () => {
   const first = run("a", "twice-1", [job("clippy", ["x"], { submitted: 1000 })], { startMs: 0, endMs: 50_000 });
-  const waitLine = "2026-11-30T00:00:00.100Z rightkit-gate: waiting in line for this repository's snapshot: it is held by a \"check\" run (pid 1, commit 0123456789ab)";
-  const heldLine = "2026-11-30T00:00:51.000Z rightkit-gate: snapshot lock held b0dc94f2";
-  // The gate's own refusal of a run of the holder's kind (snapshot.mjs takeSnapshotLockForRun).
-  const refusal = "rightkit-gate: BLOCKED: this repository's snapshot is held by a \"compile\" run (pid 1, commit 0123456789ab), the same kind as this one: two runs of one kind are never queued; cancel that run to let this one go, or let it finish; nothing ran";
-  const cleanRefusal = run("a", "twice-2", [], { startMs: 100, endMs: 200, exit: 1, log: refusal, record: { status: "blocked" } });
+  // Judged purely from OS/broker facts: exit !== 0, 0 jobs, overlap, no log string required.
+  const cleanRefusal = run("a", "twice-2", [], { startMs: 100, endMs: 200, exit: 1, log: "", record: { status: "blocked", endedAt: "2026-11-30T00:00:00Z" } });
   const r = aa11(first, cleanRefusal);
   assert.equal(r.status, PASS); assert.match(r.detail, /GC-A29/);
-  // Waiting in line is for a run of another kind. Two of one kind: the second that waited 51 s and then ran was not refused.
-  const waited = run("a", "twice-2", [job("clippy", ["x"], { submitted: 52_000 })], { startMs: 100, endMs: 60_000, lockHeldMs: 51_000, log: `${waitLine}\n${heldLine}` });
+  // Waited and sent jobs after first ended -> fails.
+  const waited = run("a", "twice-2", [job("clippy", ["x"], { submitted: 52_000 })], { startMs: 100, endMs: 60_000, exit: 0 });
   const notRefused = aa11(first, waited);
-  assert.equal(notRefused.status, FAIL); assert.match(notRefused.detail, /was not refused: it waited in line and then ran/);
-  const crashWithoutLock = run("a", "twice-2", [], { startMs: 100, endMs: 200, exit: 2, log: "something exploded" });
-  assert.equal(aa11(first, crashWithoutLock).status, FAIL);
-  const silent = run("a", "twice-2", [], { startMs: 100, endMs: 60_000, lockHeldMs: 51_000, log: heldLine });
-  assert.equal(aa11(first, silent).status, FAIL, "a second run of the same kind that got the snapshot while the first was going was not refused");
-  const early = run("a", "twice-2", [job("clippy", ["x"], { submitted: 20_000 })], { startMs: 100, endMs: 60_000, lockHeldMs: 51_000, log: `${waitLine}\n${heldLine}` });
-  assert.equal(aa11(first, early).status, FAIL, "nothing of the second run may reach the broker before the first ended");
-  const after = run("a", "twice-2", [], { startMs: 70_000, endMs: 90_000, lockHeldMs: 70_500, log: heldLine });
-  assert.equal(aa11(first, after).status, NOT_MEASURED, "no overlap, no line");
+  assert.equal(notRefused.status, FAIL); assert.match(notRefused.detail, /was not refused: it ran after waiting/);
+  // Exited 0 while overlapping with 0 jobs -> fails.
+  const silentZero = run("a", "twice-2", [], { startMs: 100, endMs: 60_000, exit: 0 });
+  assert.equal(aa11(first, silentZero).status, FAIL);
+  // Record stayed running -> fails.
+  const stillRunning = run("a", "twice-2", [], { startMs: 100, endMs: 200, exit: 1, record: { status: "running" } });
+  assert.equal(aa11(first, stillRunning).status, FAIL);
+  // Broker request sent while first held snapshot -> fails.
+  const early = run("a", "twice-2", [job("clippy", ["x"], { submitted: 20_000 })], { startMs: 100, endMs: 60_000, exit: 0 });
+  assert.equal(aa11(first, early).status, FAIL);
+  // Non-overlapping -> not measured.
+  const after = run("a", "twice-2", [], { startMs: 70_000, endMs: 90_000, exit: 0 });
+  assert.equal(aa11(first, after).status, NOT_MEASURED);
   assert.equal(aa11(first, null).status, NOT_MEASURED);
 });
 
@@ -204,16 +205,85 @@ test("AA15: processor use above the cap for more than the allowed share of sampl
   assert.equal(aa15(calm, cfg).status, PASS); assert.equal(aa15(hot, cfg).status, FAIL); assert.equal(aa15({ samples: [1, 2] }, cfg).status, NOT_MEASURED);
 });
 
+test("AA16: Class A starts ready independent work in parallel whenever an eligible lane is free", () => {
+  const prog = (exe, at, end, args = []) => ({ program: exe, exe, args, cwd: SNAP, at, end, pid: at + 10, ppid: 1, argsKnown: true, ambiguous: false });
+  const parallel = run("a", "first", [], { lanes: 4, processGaps: [], starts: [prog("C:/t/oxlint.exe", 100, 3000), prog("C:/t/rustfmt.exe", 200, 1500, ["--check", "a.rs"])] });
+  assert.equal(aa16(parallel).status, PASS);
+  const serial = run("a", "first", [], { lanes: 4, processGaps: [], starts: [prog("C:/t/oxlint.exe", 100, 3100), prog("C:/t/rustfmt.exe", 3500, 4500, ["--check", "a.rs"])] });
+  assert.equal(aa16(serial).status, FAIL);
+  assert.equal(aa16(run("a", "first", [], { lanes: null })).status, NOT_MEASURED);
+});
+
+test("AA17: forecast is written before lookup, and an unexpected miss stops before broker dispatch with RK_CACHE_DIVERGENCE", () => {
+  const probe = {
+    row: "license",
+    run: run("a", "cache-tamper", [], {
+      exit: 1,
+      processGaps: [],
+      decisions: [{ stage: "class-a", forecast: [{ id: "license", expected: "hit" }] }],
+      log: 'rightkit-gate: RK_CACHE_DIVERGENCE {"id":"license","expected":"hit","actual":"run","reason":"cache entry missing"}',
+    }),
+  };
+  assert.equal(aa17(probe).status, PASS);
+  assert.equal(aa17({ row: "license", run: { ...probe.run, exit: 0 } }).status, FAIL);
+  assert.equal(aa17({ row: "license", run: { ...probe.run, jobs: [job("clippy", ["x"])] } }).status, FAIL);
+  assert.equal(aa17({ row: "license", run: { ...probe.run, log: "failed without marker" } }).status, FAIL);
+  assert.equal(aa17({ row: "license", run: { ...probe.run, decisions: [] } }).status, FAIL);
+  assert.equal(aa17(null).status, NOT_MEASURED);
+});
+
+test("AA18: duplicate OS process starts with same (program, args, cwd) and duplicate broker commands fail; probes & distinct cwds pass", () => {
+  const s = (program, args, cwd, pid = 10) => ({ program, exe: program, args, cwd, pid, ppid: 1, at: pid, end: pid + 5, argsKnown: true, ambiguous: false });
+  const ok = run("a", "first", [job("clippy", ["x"], { ws: "ws1" })], {
+    rootPid: 1, processGaps: [],
+    starts: [s("C:/t/cargo.exe", ["metadata", "--no-deps"], `${SNAP}/ws1`, 10), s("C:/t/cargo.exe", ["metadata", "--no-deps"], `${SNAP}/ws2`, 11), s("C:/t/rustc.exe", ["-vV"], `${SNAP}`, 12), s("C:/t/rustc.exe", ["-vV"], `${SNAP}`, 13)],
+  });
+  assert.equal(aa18(ok).status, PASS);
+  const dupProc = run("a", "first", [], { rootPid: 1, processGaps: [], starts: [s("C:/t/rustfmt.exe", ["--check", "a.rs"], SNAP, 10), s("C:/t/rustfmt.exe", ["--check", "a.rs"], SNAP, 11)] });
+  assert.equal(aa18(dupProc).status, FAIL);
+  const dupBroker = run("a", "first", [job("clippy", ["x"]), job("clippy", ["x"])], { rootPid: 1, processGaps: [], starts: [] });
+  assert.equal(aa18(dupBroker).status, FAIL);
+});
+
+test("AA19: killed run leaves no live children; next ordinary run recovers cleanly and exits 0", () => {
+  const baseOpts = { rootAlive: false, locksKnown: true, locksAfter: [], snapshot: SNAP, processGaps: [] };
+  const killed = run("a", "kill-killed", [], { ...baseOpts, exit: 1, killed: true, starts: [{ program: "C:/t/cargo.exe", exe: "C:/t/cargo.exe", at: 1, end: 5 }] });
+  const after = run("a", "kill-after", [], { ...baseOpts, exit: 0, killed: false, starts: [] });
+  assert.equal(aa19({ killed, after }).status, PASS);
+  assert.equal(aa19({ killed: { ...killed, killed: false }, after }).status, FAIL);
+  assert.equal(aa19({ killed, after: { ...after, exit: 1 } }).status, FAIL);
+  assert.equal(aa19({ killed, after: { ...after, locksAfter: [`${SNAP}.lock`] } }).status, FAIL);
+  assert.equal(aa19({ killed: { ...killed, starts: [{ program: "C:/t/cargo.exe", exe: "C:/t/cargo.exe", at: 1, end: null }] }, after }).status, FAIL);
+  assert.equal(aa19(null).status, NOT_MEASURED);
+});
+
+test("AA20: callers check passes when acceptance-callers verdict passes", () => {
+  assert.equal(aa20({ verdict: PASS, why: "6 callers ok" }).status, PASS);
+  assert.equal(aa20({ verdict: FAIL, why: "caller ci exited 3" }).status, FAIL);
+  assert.equal(aa20(null).status, NOT_MEASURED);
+});
+
+test("AA21: cross-gate cache reuse reruns 0 Class A rows and 0 Class B broker jobs", () => {
+  const ok = run("a", "cross-gate", [], { exit: 0, processGaps: [], differentGate: true, alteredPkgConfig: true, starts: [], cacheWritten: [] });
+  assert.equal(aa21(ok).status, PASS);
+  assert.equal(aa21({ ...ok, jobs: [job("clippy", ["x"])] }).status, FAIL);
+  assert.equal(aa21({ ...ok, starts: [{ program: "C:/t/rustfmt.exe", args: ["--check", "a.rs"] }] }).status, FAIL);
+  assert.equal(aa21({ ...ok, differentGate: false }).status, FAIL);
+  assert.equal(aa21({ ...ok, alteredPkgConfig: false }).status, FAIL);
+  assert.equal(aa21(null).status, NOT_MEASURED);
+});
+
 test("worst: a fail beats not measured beats pass", () => {
   assert.equal(worst([{ status: PASS, detail: "a" }, { status: NOT_MEASURED, detail: "b" }]).status, NOT_MEASURED);
   assert.equal(worst([{ status: PASS, detail: "a" }, { status: NOT_MEASURED, detail: "b" }, { status: FAIL, detail: "c" }]).status, FAIL);
 });
 
 test("judge: accepted only when every line passes; an unmeasured line is not a pass", () => {
-  const mk = (app, phase, jobs = []) => run(app, phase, jobs);
+  const mk = (app, phase, jobs = []) => run(app, phase, jobs, { lanes: 4, processGaps: [], rootAlive: false, locksKnown: true, locksAfter: [], snapshot: SNAP });
   const phases = { first: [mk("heardright", "first"), mk("coderight", "first")], repeat: [mk("heardright", "repeat")], next: [], twice: null };
   const v = judge({ phases, cfg: { limits: { gapMs: 2000 }, limitsMs: {}, cpu: { capPercent: 80, tolerancePercent: 5, overShare: 0.05 } }, host: { hostTarget: HOST, windows: null, cpu: null, ours: () => false, touchedOf: () => new Set(), workspaceOf: () => () => null } });
   assert.equal(v.accepted, false);
   assert.deepEqual(Object.keys(v.lines), [...LINE_IDS]);
   assert.equal(v.lines.AA11.status, NOT_MEASURED); assert.equal(v.lines.AA12.status, NOT_MEASURED); assert.equal(v.lines.AA06.status, PASS);
+  assert.equal(v.lines.AA17.status, NOT_MEASURED); assert.equal(v.lines.AA19.status, NOT_MEASURED); assert.equal(v.lines.AA20.status, NOT_MEASURED); assert.equal(v.lines.AA21.status, NOT_MEASURED);
 });

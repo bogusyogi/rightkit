@@ -69,7 +69,7 @@ const args = process.argv.slice(2);
 const first = args[0];
 // The commands that compile, package, sign, ship or inspect a release run the app check (../app-check.mjs, CHECKED_COMMANDS) in this
 // process before they start a child. A red check prints its findings and exits 1; there is no flag that skips it.
-const WORKTREE_COMPILES = new Set(["dev", "test", "stage-sidecar", "stage-xcframework"]);
+const WORKTREE_COMPILES = new Set(["stage-sidecar", "stage-xcframework"]);
 // The commands that run inside a source split (source-split.mjs): the door's snapshot of a commit, with the checkout kept for the git
 // context and every output. build, package, release and qa take their identity from release-source-identity.mjs (row 7.04): the selected
 // commit's objects plus the door's verified snapshot, never the checkout's HEAD, status or branch (each re-proves it through
@@ -102,46 +102,41 @@ async function requireGreenCheck() {
     for (const line of refusedSplit.lines) console.error(line);
     process.exit(refusedSplit.exitCode);
   }
-  // One door (Adrian, 2026-10-25): a commit-bound command (build, package, release, qa, upload, publish, signing) runs only when
-  // rightkit-gate --to launched it for HEAD, after class A and the compile stage passed.
-  const checked = checkedCommandOf(args);
-  // dev, test and stage-sidecar work on the uncommitted tree but compile, so they too run only under a door run
-  // (rightkit-gate --to dev|test, class A on the working tree first).
-  // Gate on the mode, not the key: a flag-first call (`right-release --platform mac`) is a build with no command word.
-  if (checkModeFor(args) === "commit" || (checked && WORKTREE_COMPILES.has(checked))) {
-    const { requireDoorRun } = await import("../gate-stages.mjs");
-    const { spawnSync } = await import("../background-process.mjs");
-    const cwd = appDirectory(args, process.cwd());
-    const gitOut = (a) => { const r = spawnSync("git", a, { cwd, encoding: "utf8" }); return r.status === 0 ? r.stdout.trim() : ""; };
-    const common = gitOut(["rev-parse", "--git-common-dir"]);
-    // Outside a git repository the app check below refuses (nothing can be bound to a commit); inside one, only a door run admits.
-    if (common) {
-      const refusal = requireDoorRun({ commonDir: path.resolve(cwd, common), commit: gitOut(["rev-parse", "HEAD"]), command: `right-release ${checked ?? args.join(" ")}`.trim() });
-      if (refusal) { console.error(`right-release: ${refusal}`); process.exit(2); }
-    }
-  }
+  // Standalone right-release commands (qa, install-app, build, package, upload, publish, etc.) run outside the gate without requiring RK_GATE_RUN.
+  void WORKTREE_COMPILES;
   const refused = guardCommand({ args });
   if (!refused) return;
   for (const line of refused.lines) console.error(line);
   process.exit(refused.exitCode);
 }
-if (first === "dev") {
-  await requireGreenCheck();
-  import("../development.mjs").then(({ main }) => main(args.slice(1))).catch((error) => {
+const helpOrVersion = args.includes("-h") || args.includes("--help") || args.includes("-v") || args.includes("--version");
+if (!first || first === "-h" || first === "--help") {
+  printHelp();
+  process.exit(0);
+}
+if (first === "--version" || first === "-v") {
+  run("release.mjs", ["--version"]);
+} else if (first === "dev") {
+  if (!helpOrVersion) await requireGreenCheck();
+  try {
+    const { main } = await import("../development.mjs");
+    await main(args.slice(1));
+  } catch (error) {
     console.error(`right-release dev: ${error.code ? `[${error.code}] ` : ""}${error.message}`);
     process.exitCode = 1;
-  });
-} else {
+  }
+  process.exit(process.exitCode ?? 0);
+}
 const githubBuildCommands = new Set(["release", "build", "package", "swift-package", "sign-windows", "sign-updater", "create-mac-updater", "cargo-target", "web-build", "test"]);
 
 try {
-  if (githubBuildCommands.has(first)
+  if (!helpOrVersion && (githubBuildCommands.has(first)
     || first?.startsWith("-")
     || (first === "addon" && args[1] === "build")
     || (first === "direct-release" && args[1] === "finalize")
     || (first === "dmg" && args[1] === "build")
     || first === "qualify"
-    || (first === "publish" && ["cargo", "swift"].includes(args[1]))) {
+    || (first === "publish" && ["cargo", "swift"].includes(args[1])))) {
     assertReleaseExecutionAllowed({ command: `right-release ${args.join(" ")}`.trim() });
   }
 } catch (error) {
@@ -149,16 +144,9 @@ try {
   process.exit(125);
 }
 
-if (!first || first === "-h" || first === "--help") {
-  printHelp();
-  process.exit(0);
-}
+if (!helpOrVersion) await requireGreenCheck();
 
-await requireGreenCheck();
-
-if (first === "--version" || first === "-v") {
-  run("release.mjs", ["--version"]);
-} else if (first === "doctor") {
+if (first === "doctor") {
   if (args.includes("--all")) {
     runTest(["--test", path.join(packageRoot, "right-suite-contract.test.mjs")]);
   } else {
@@ -481,5 +469,4 @@ Commands:
 
 Direct flags are treated as: right-release build <flags>.
 Build is tier-neutral. Upload requires an explicit tier. Dev builds are incremental and unsigned.`);
-}
 }
