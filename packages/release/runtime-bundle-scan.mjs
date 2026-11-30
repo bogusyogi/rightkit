@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// Fails when a built or installed bundle carries a Node or Python runtime,
-// interpreter libraries, or script sources (M19 owner gap 2; replaces the
-// per-app scan-bundle.mjs copies in CutRight and GenRight).
-// Usage: right-release bundle-scan [--allow-name <basename>]... <bundle-root>...
 import { readdirSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +10,6 @@ export const BANNED_NAMES = Object.freeze([
 export const BANNED_EXTENSIONS = Object.freeze(new Set([".js", ".mjs", ".cjs", ".py", ".pyc", ".pyo", ".pyd", ".pyz"]));
 export const BANNED_DIRECTORIES = Object.freeze(new Set(["node_modules", "site-packages", "__pycache__"]));
 
-/** Scan one bundle root. `allowNames` exempts exact basenames (product-declared exceptions). */
 export function scanRuntimeBundle(root, { allowNames = [] } = {}) {
   const allowed = new Set(allowNames);
   const offenders = [];

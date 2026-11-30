@@ -33,18 +33,13 @@ function createEvidence(repoRoot, {
   requireCleanCheckout = false,
   allowPendingAdvisory = false,
   policyBundleProvider = runningPolicyBundle,
-  // A door source split (release-source-identity.mjs `resolveReleaseSource`, item 7 row 7.04): the evidence binds the SELECTED commit's
-  // objects, read from the checkout's object database, and never the checkout's HEAD or status. null (and a checkout-mode source) is today's behaviour.
   releaseSource = null,
 } = {}, readAuthority = readCommittedKeyAuthority, scanCommitted = checkCommittedApp) {
   if (releaseSource !== null && !isReleaseSource(releaseSource)) throw new Error("ownership evidence: the release source was not resolved by resolveReleaseSource");
   const snapshotSource = releaseSource?.mode === "snapshot" ? releaseSource : null;
   const root = path.resolve(repoRoot);
-  // Real paths on both sides: Git's root is resolved (macOS /private/var), callers may pass /var or /tmp.
   const realPath = (p) => { try { return realpathSync.native(p); } catch { return path.resolve(p); } };
   if (snapshotSource && realPath(root) !== realPath(snapshotSource.checkout)) throw new Error(`ownership evidence: in a door source split the git root is the run's checkout ${snapshotSource.checkout}, not ${root}`);
-  // The caller names its app root in the snapshot (its cwd); the committed scan places it by its path inside the repository, which is the
-  // same relative path in the checkout. Nothing is read from either: the scan reads committed objects.
   if (snapshotSource) {
     const relative = path.relative(realPath(snapshotSource.snapshot), realPath(scanRoot));
     if (relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))) scanRoot = path.join(snapshotSource.checkout, relative);
@@ -58,16 +53,8 @@ function createEvidence(repoRoot, {
   if (trustState.protection?.ok !== true && !pendingWithoutTrust) throw new Error("protected ownership trust location was not verified");
   if (!trustState.trust && !pendingWithoutTrust) throw new Error("protected ownership trust registry is missing");
   let enrollmentPending = trustState.enrolled !== true;
-  // Pending approval enrollment is a reported warning, never a failure: enrollment existed only for retired signed approvals (#262).
-  // A valid protected registry with incomplete key enrollment can still drive
-  // a useful local backlog scan. It cannot assert a protected source binding or verify
-  // approval signatures, so this result is deliberately advisory.
   const useCommittedSource = committed && (!enrollmentPending || Boolean(trustState.trust?.rootFingerprint));
-  // In a split the evidence is the selected commit's committed source or nothing: the advisory fallback would scan a mutable tree and
-  // read HEAD, which are exactly the reads a split replaces. Fail closed.
   if (snapshotSource && !useCommittedSource) throw new Error("ownership evidence in a door source split needs the committed-source scan; this host's trust enrollment cannot provide it (RK_SOURCE_SPLIT)");
-  // The clean-checkout condition guards "bytes scanned (committed blobs) = bytes built (working tree)". A split builds a verified snapshot
-  // of the commit instead, so the checkout's cleanliness is irrelevant there (GC:24, GC:156 item 1).
   if (useCommittedSource && requireCleanCheckout && !snapshotSource) assertCommittedCheckoutClean(root);
   const selected = snapshotSource ? { commit: snapshotSource.commit, expectedTree: snapshotSource.tree } : {};
   const source = useCommittedSource ? acquireCommittedSource(root, { ...selected, requiredPaths: [...(trustState.trust?.provenance ?? []).flatMap((record) => record.paths ?? []), ...(trustState.trust?.rootFingerprint && !trustState.trust?.keyAuthority ? [".rightkit/ownership-keys.json"] : [])] }) : null;
@@ -99,11 +86,6 @@ function createEvidence(repoRoot, {
   const scannerVersion = SCANNER_VERSION;
   const catalogVersion = manifest.version ?? String(manifest.schema ?? "1");
   const catalogDigest = scanCatalogDigest(manifest);
-  // When a protected registry exists, key enrollment controls signing
-  // authority; scanner and catalog floors still apply during pending enrollment.
-  // Step 2: the protected trust pins the policy bundle (catalog + registry + dependency allowlist + scanner version +
-  // scanner source digests). It is fingerprinted and compared for drift only: a pin that differs, or a bundle that cannot be
-  // computed, is a warning, never a block (trust-sync is retired).
   let policyBundleDigest;
   let bundleProblem = null;
   if (trustState.trust?.policyBundle?.digest) {
@@ -139,7 +121,6 @@ function createEvidence(repoRoot, {
   }
   const registration = registrationCheck?.registration ?? null;
   if (scope && !useCommittedSource) throw new Error("a scoped ownership scan requires the committed-source scan; this host's trust enrollment cannot provide it");
-  // A scoped scan covers its scope roots; the unscoped scan covers the requested root.
   const coverageTargets = scope ?? [requestedRoot];
   const unregisteredTargets = registration ? coverageTargets.filter((target) => !registration.roots.some((registered) => rootContains(registered, target))) : [];
   const requestedRootRegistered = unregisteredTargets.length === 0;
@@ -148,9 +129,6 @@ function createEvidence(repoRoot, {
     evidenceDiagnostics.push(`requested scan root is outside protected ownership roots during pending enrollment: ${target}`);
   }
 
-  // The release app's manifest/config can be nested, but the external registry
-  // defines repository coverage. Scan every protected root so a nested release
-  // cannot omit sibling packages or engine source by narrowing scanRoot.
   const overlapsScope = (registered) => !scope || scope.some((target) => rootContains(registered, target) || rootContains(target, registered));
   const scanRoots = registration?.roots ? registration.roots.filter(overlapsScope) : [];
   if (scope) { for (const target of unregisteredTargets) if (!scanRoots.includes(target)) scanRoots.push(target); }
@@ -187,7 +165,6 @@ function createEvidence(repoRoot, {
     problems: scans.flatMap(({ scanned }) => scanned.problems ?? []),
     rows: scans.flatMap(({ scanned, root: registered }) => (scanned.rows ?? []).map((row) => ({ ...row, root: registered }))),
     covered: scans.flatMap(({ scanned, prefix }) => (scanned.covered ?? []).map((entry) => rebase(entry, prefix))),
-    // Stale plain exception entries (match no finding) are warnings, never blockers (Orthic-Labs/rightkit#262).
     ...(resultWarnings.length ? { warnings: resultWarnings } : {}),
     coverage: contentCoverage,
     metadata: {
@@ -220,50 +197,41 @@ function createEvidence(repoRoot, {
   return { ok: result.ok && floor.ok && contentCoverage.length === 0, ...(enrollmentPending ? { enrollmentPending: true, warning } : {}), ...(floor.warnings.length ? { warnings: floor.warnings } : {}), evidence, result, floor, contentCoverage };
 }
 
-/** Create scan evidence bound to committed source, catalog, and signed exceptions. */
 export function createOwnershipEvidence(repoRoot, scanRoot = repoRoot, scope = null, releaseSource = null) {
   return createEvidence(repoRoot, { scanRoot, scope, committed: true, requireCleanCheckout: true, allowPendingAdvisory: true, releaseSource });
 }
 
-/** Alias spelling makes the immutable-source contract explicit at adapter boundaries. */
 export function createCommittedOwnershipEvidence(repoRoot, scanRoot = repoRoot, scope = null, releaseSource = null) {
   return createEvidence(repoRoot, { scanRoot, scope, committed: true, requireCleanCheckout: true, releaseSource });
 }
 
-// Injection seam is deliberately named for tests and is not used by release commands.
 export function createOwnershipEvidenceForTest(repoRoot, options) {
   const reader = options?.readAuthorityForTest;
   return createEvidence(repoRoot, { ...options, scan: options?.scan ?? ((root, manifest, context) => checkAppForTest(root, manifest, { ...context, readAuthorityForTest: reader })) }, reader,
     (root, manifest, context) => checkCommittedAppForTest(root, manifest, { ...context, readAuthorityForTest: reader }));
 }
 
-/** Test-only access to the production committed-tree evidence path. */
 export function createCommittedOwnershipEvidenceForTest(repoRoot, options = {}) {
   return createOwnershipEvidenceForTest(repoRoot, { ...options, committed: true });
 }
 
-/** Entry point for an OS-protected local hook/adapter on private repositories. */
 export function runProtectedLocalOwnershipCheck(repoRoot, scanRoot = repoRoot) {
   const checked = createCommittedOwnershipEvidence(repoRoot, scanRoot);
   if (checked.evidence.visibility !== "private") throw new Error("protected local ownership adapter only accepts registered private repositories");
   return checked;
 }
 
-/** Re-scan exact source and compare every sealed binding before release upload. */
 export function verifyOwnershipEvidence(expected, repoRoot, scanRoot = repoRoot, scope = null, releaseSource = null) {
   return verifyEvidence(expected, repoRoot, scanRoot, () => createCommittedOwnershipEvidence(repoRoot, scanRoot, scope, releaseSource), scope);
 }
 
 export function verifyOwnershipEvidenceForTest(expected, repoRoot, options) {
-  // Re-scan the way the evidence was made: committed-git-tree evidence (always the case in a door source split) through the
-  // committed-source scan, as verifyOwnershipEvidence does in production.
   const rescan = expected?.source === "committed-git-tree" ? createCommittedOwnershipEvidenceForTest : createOwnershipEvidenceForTest;
   return verifyEvidence(expected, repoRoot, options.scanRoot ?? repoRoot, () => rescan(repoRoot, options), options.scope ?? null);
 }
 
 function verifyEvidence(expected, repoRoot, _scanRoot, createCurrent, scope = null) {
   if (!expected || expected.schema !== 1) return { ok: false, reason: "sealed ownership evidence is missing or malformed" };
-  // The sealed scope must equal what the current config yields; the re-scan below uses that same scope.
   const wanted = scope ? [...new Set(scope)].sort() : null;
   if (JSON.stringify(expected.ownershipScope ?? null) !== JSON.stringify(wanted)) return { ok: false, reason: "ownership evidence ownershipScope changed after build" };
   let current;

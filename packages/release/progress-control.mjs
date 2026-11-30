@@ -31,7 +31,6 @@ export function releaseProgressLimits(env = process.env, { livenessOwnerTimeoutM
 
 function runRightkitControl(args, { cwd, env, timeoutMs = 30_000 } = {}) {
   return new Promise((resolve) => {
-    // The client starts the way every gate child starts it (broker-client.mjs): no shell; on Windows the .cmd shim's .exe target.
     let launch;
     try { launch = brokerClientInvocation("rustright", args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true }, { probe: spawnSync }); }
     catch (error) { resolve(Object.freeze({ code: 125, output: "", timedOut: false, error: error.message })); return; }
@@ -63,7 +62,7 @@ export function terminalResultFromOutput(output) {
     try {
       const candidate = JSON.parse(line);
       if (candidate?.type === "RESULT" && typeof candidate.status === "string") return candidate;
-    } catch { /* streamed build output is not JSON */ }
+    } catch {  }
   }
   return null;
 }

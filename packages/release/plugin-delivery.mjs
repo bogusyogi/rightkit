@@ -1,14 +1,4 @@
 #!/usr/bin/env node
-// Plugin delivery with the app (rightkit#1442): the app's Claude plugin is packaged in the app, installed and updated by the same install transaction, and
-// read back, so no plugin ever depends on a hand copy into a catalog or a dev checkout.
-//
-//   packaging   `targets.<platform>.plugin: { dir: "plugins/<app>" }` (release.mjs): the plugin must be valid and its version EQUAL the release version. The
-//               plugin folder ships inside the app (bundle resources / payload); this check is what keeps the two from drifting.
-//   install     `right-release install-app ... --plugin-dir <installed app's plugin folder>` and `right-release plugin-install` call registerAppPlugin after the
-//               app itself is installed: a local marketplace `<app>-installed` is generated in the user's data folder from the INSTALLED plugin folder, added to
-//               every Claude config root (the default one, CLAUDE_CONFIG_DIR, and every profile under `~/ClaudeProfiles`), the plugin is installed or updated
-//               there with Claude's own CLI, and the version Claude recorded (`plugins/installed_plugins.json`) is read back and must equal the app's.
-// Codex: no plugin install CLI contract is evidenced in this workspace, so Codex is NOT driven from here (the result reports it as not covered).
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -22,7 +12,6 @@ const fail = (message) => { throw new PluginDeliveryError(message); };
 const NAME = /^[a-z][a-z0-9-]{1,40}$/;
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 
-/** `<dir>/.claude-plugin/plugin.json` -> { name, version, description }. Throws when it is missing, unreadable, or its name or version is not valid. */
 export function readPluginManifest(dir, { fs = { existsSync, readFileSync } } = {}) {
   const file = path.join(dir, ".claude-plugin", "plugin.json");
   if (!fs.existsSync(file)) fail(`${dir} is not a Claude plugin: ${file} is missing (right-ax plugin init)`);
@@ -33,7 +22,6 @@ export function readPluginManifest(dir, { fs = { existsSync, readFileSync } } = 
   return { name: manifest.name, version: manifest.version, description: typeof manifest.description === "string" ? manifest.description : manifest.name };
 }
 
-/** The release-gate check: the plugin at `root/<dir>` is valid and carries exactly the app's version. */
 export function assertPluginMatchesApp({ root, plugin, version, fs }) {
   if (plugin === null || typeof plugin !== "object" || Array.isArray(plugin) || typeof plugin.dir !== "string" || Object.keys(plugin).some((key) => key !== "dir")) fail("targets.<platform>.plugin must be { dir: \"<app-relative plugin folder>\" }");
   if (path.isAbsolute(plugin.dir) || path.win32.isAbsolute(plugin.dir) || plugin.dir.split(/[\\/]/).includes("..")) fail(`plugin.dir must be a relative path inside the app: ${plugin.dir}`);
@@ -42,7 +30,6 @@ export function assertPluginMatchesApp({ root, plugin, version, fs }) {
   return manifest;
 }
 
-/** Claude config roots to register in: explicit `roots`, else `~/.claude`, `CLAUDE_CONFIG_DIR`, and the `.claude` folder of each profile under `~/ClaudeProfiles`. Existing directories only, de-duplicated. */
 export function claudeConfigRoots({ home = os.userInfo().homedir, env = process.env, roots, fs = { existsSync, readdirSync } } = {}) {
   const candidates = roots ?? [path.join(home, ".claude"), ...(env.CLAUDE_CONFIG_DIR ? [env.CLAUDE_CONFIG_DIR] : [])];
   if (!roots) {
@@ -53,7 +40,6 @@ export function claudeConfigRoots({ home = os.userInfo().homedir, env = process.
   return candidates.map((root) => path.resolve(root)).filter((root) => fs.existsSync(root) && !seen.has(root) && seen.add(root));
 }
 
-/** The marketplace folder for an app, in the user's data folder (never inside the signed app). */
 export function marketplaceDir({ app, home = os.userInfo().homedir, platform = process.platform, env = process.env }) {
   if (!NAME.test(app)) fail(`app ${JSON.stringify(app)} is not an app slug`);
   const base = platform === "win32" ? path.join(env.LOCALAPPDATA || path.join(home, "AppData", "Local"), "RightKit")
@@ -62,7 +48,6 @@ export function marketplaceDir({ app, home = os.userInfo().homedir, platform = p
   return path.join(base, "plugin-marketplaces", app);
 }
 
-/** Rebuild the local marketplace from the installed plugin folder: a copy of the plugin and its `.claude-plugin/marketplace.json`, swapped in by rename. */
 export function writeLocalMarketplace({ app, pluginDir, dir, fs = { cpSync, mkdirSync, renameSync, rmSync, writeFileSync, existsSync, readFileSync } }) {
   const manifest = readPluginManifest(pluginDir, { fs });
   const name = `${app}-installed`;
@@ -77,7 +62,6 @@ export function writeLocalMarketplace({ app, pluginDir, dir, fs = { cpSync, mkdi
   return { marketplace: name, plugin: manifest.name, version: manifest.version, dir };
 }
 
-/** The version Claude recorded for `plugin@marketplace` in one config root (user scope first), or null. */
 export function installedPluginVersion({ root, plugin, marketplace, fs = { readFileSync } }) {
   let recorded;
   try { recorded = JSON.parse(String(fs.readFileSync(path.join(root, "plugins", "installed_plugins.json"), "utf8"))); } catch { return null; }
@@ -86,11 +70,6 @@ export function installedPluginVersion({ root, plugin, marketplace, fs = { readF
   return (entries.find((entry) => entry?.scope === "user") ?? entries[0])?.version ?? null;
 }
 
-/**
- * Register the app's plugin in every Claude config root and read the version back. `pluginDir` is the INSTALLED app's plugin folder; `version` the app's.
- * Returns { roots: [{ root, version }], codex: "not covered" }. Throws PluginDeliveryError listing every root that did not end at `version`.
- * Injectable: run, fs, roots, home, env, claude (the CLI path).
- */
 export function registerAppPlugin({ app, pluginDir, version, roots, claude = "claude", home = os.userInfo().homedir, env = process.env, platform = process.platform, run = spawnSync, fs, log = (line) => console.log(line) }) {
   const local = fs ? { fs } : {};
   const market = writeLocalMarketplace({ app, pluginDir, dir: marketplaceDir({ app, home, platform, env }), ...local });
@@ -101,7 +80,6 @@ export function registerAppPlugin({ app, pluginDir, version, roots, claude = "cl
   const problems = [];
   const results = [];
   for (const root of targets) {
-    // HOME from the password database and this root as the config dir: the registration lands in the root named, never in the invoking shell's profile.
     const childEnv = { ...env, HOME: home, CLAUDE_CONFIG_DIR: root };
     const step = (args) => run(claude, args, { env: childEnv, encoding: "utf8", windowsHide: true, shell: false });
     const added = step(["plugin", "marketplace", "add", market.dir]);

@@ -1,7 +1,3 @@
-// NN13: a unit list is one run under one snapshot lock (bin/rightkit-gate.mjs runSharedUnitList). The lock is taken once for the list, every
-// unit's run joins it (runUnitSnapshot reads io.unitListLock) and it is released once, after the last unit. The lock is real here and is not
-// re-entrant: a unit that took its own would be refused as busy, which is what the first form of this change did (2026-11-20: the join sat in
-// the door's stage runner, which a `--unit` run never reaches, so every unit after the list's lock would have been refused).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,7 +9,6 @@ import { takeSnapshotLock } from "./snapshot.mjs";
 
 const GIT = ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"];
 
-/** A checkout with one commit that tracks two units and the local-build grant a unit run asks for. Returns { dir, commit, base }. */
 function checkout(t) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-unit-list-lock-")));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
@@ -29,7 +24,6 @@ function checkout(t) {
   return { dir, commit: git("rev-parse", "HEAD"), base };
 }
 
-/** What a gate run is given: git answers from the checkout, nothing else starts, no broker on this host, and the snapshot sync stops the unit. */
 function harness(f, { sync }) {
   const lines = []; const taken = []; const released = [];
   const io = {
@@ -40,7 +34,6 @@ function harness(f, { sync }) {
     resolveExecutor: () => ({ kind: "direct", cargo: ["cargo"], env: {} }),
     snapshotRoot: path.join(f.base, "snapshots"),
     takeSnapshotLock: (args) => {
-      // The real lock (on Windows it takes several seconds to contain its holder; that is the lock's own cost, not this change's).
       const release = takeSnapshotLock({ ...args, managedRoot: null });
       taken.push(release.token);
       const counted = () => { released.push(release.token); release(); };

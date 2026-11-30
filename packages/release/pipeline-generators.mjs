@@ -1,15 +1,3 @@
-// M24 R4: the typed shared-generator registry.
-//
-// Product-source generation (an icon pass, a schema codegen, an engine stage) may sit inside a pipeline only as an explicitly admitted
-// shared step. Each registry entry binds one generator to its script, its executable dependency closure (every file the script loads),
-// its interpreter, its exact argument vector and its I/O limits, by sha256. An app cannot register one: the registry is a RightKit file
-// (`pipeline-generators.json`), so a new capability is a RightKit change. An admitted generator can reach no network and perform no
-// signing, installation or upload; the registry refuses an entry that claims otherwise, and the static check below refuses a
-// generator source that names a pipeline tool or dispatches RightKit again (a generator may never start another pipeline).
-//
-// Static review is NOT a sandbox. The process, network and output limits are enforced by native containment, which this package does
-// not yet implement for any platform: `detectContainment` reports it unsupported, and an unsupported containment REFUSES the
-// generator (the target stays unqualified) instead of running it unconfined. Callers inject a real containment to admit one.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -38,7 +26,6 @@ function relativePath(value, label) {
   return parts.join("/");
 }
 
-/** Validate one registry entry; returns the normalised entry. */
 export function validateGeneratorEntry(entry, label = "generator") {
   if (!isObject(entry)) bad(`${label} must be an object`);
   const unknown = Object.keys(entry).filter((key) => !ENTRY_KEYS.includes(key));
@@ -67,7 +54,6 @@ export function validateGeneratorEntry(entry, label = "generator") {
   return { ...entry, script, closure, args: [...entry.args], inputs: [...entry.inputs], outputs: [...entry.outputs] };
 }
 
-/** Load and validate the registry. A missing or malformed file throws: the shipped registry always exists (empty means no generator is admitted). */
 export function loadGeneratorRegistry(file = path.join(here, GENERATOR_REGISTRY_FILE), { readText = (target) => readFileSync(target, "utf8") } = {}) {
   let parsed;
   try { parsed = JSON.parse(readText(file)); } catch (error) { bad(`the generator registry ${file} cannot be read: ${error.message}`); }
@@ -82,14 +68,12 @@ export function loadGeneratorRegistry(file = path.join(here, GENERATOR_REGISTRY_
   return { schema: 1, generators };
 }
 
-/** Native containment for a generator (no network, bounded output and processes). None is implemented yet: report it, never fake it. */
 export function detectContainment({ platform = process.platform } = {}) {
   return { supported: false, mechanism: null, reason: `no native containment (network-, output- and process-restricted) is implemented for ${platform}; the generator is refused and the target stays unqualified` };
 }
 
 const sha256File = (file, readBytes) => createHash("sha256").update(readBytes(file)).digest("hex");
 
-/** Static refusals on a generator file's text: a pipeline tool, or RightKit dispatched again. */
 export function generatorSourceProblems(text, label) {
   const problems = [];
   for (const hit of scanTextForPipelineTools(text, { kind: "code" })) problems.push(`${label}:${hit.line} runs ${hit.tool} (${hit.stage}); a generator cannot sign, install or upload`);
@@ -102,11 +86,6 @@ export function generatorSourceProblems(text, label) {
   return problems;
 }
 
-/**
- * Is `node <script> <args...>` an admitted generator for `app`? Returns `{ admitted: true, id }` or `{ admitted: false, code, reason }`.
- * Revalidates the files at the moment of the call (a hash recorded earlier is not enough). All file access and the containment
- * probe are injectable.
- */
 export function admitGeneratorScript({ registry, app, appRoot, script, args = [], containment = detectContainment, readBytes = (file) => readFileSync(file), readText = (file) => readFileSync(file, "utf8") }) {
   const refuse = (code, reason) => ({ admitted: false, code, reason });
   const entries = (registry?.generators ?? []).filter((entry) => entry.app === app && entry.script === script);
@@ -131,7 +110,6 @@ export function admitGeneratorScript({ registry, app, appRoot, script, args = []
   return { admitted: true, id: entry.id, interpreter: entry.interpreter, limits: entry.limits, containment: contained.mechanism };
 }
 
-/** The `admitGenerator` option for `admitInvocation`, bound to one app. */
 export function makeGeneratorAdmitter({ registry, app, appRoot, ...injected }) {
   return ({ script, args }) => admitGeneratorScript({ registry, app, appRoot, script, args, ...injected });
 }

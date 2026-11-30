@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// RightKit adoption drift: which @rightkit/* and rightkit-* pins in an app are behind the latest
-// published versions, and (with --apply) move them forward and refresh the lockfiles.
-// Self-contained (node: built-ins only) so the SessionStart hook can carry a byte copy of it.
-//   node rightkit-drift.mjs [--apply [--all]] [app-root]   (--all also adopts breaking bumps)
 import { nonCompilingCargoEnv } from "./managed-cargo.mjs";
 import { spawnSync } from "./background-process.mjs";
 import { existsSync, readFileSync, writeFileSync, realpathSync } from "node:fs";
@@ -23,21 +19,17 @@ export function loadRightkitVersions() {
 
 const numeric = (value) => String(value).split("-")[0].split(".").map((part) => Number.parseInt(part, 10) || 0);
 const newer = (candidate, current) => { const a = numeric(candidate); const b = numeric(current); for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i] > b[i]; return false; };
-/** Semver-breaking for 0.x crates/packages is a minor bump; from 1.0 it is a major bump. */
 export const breakingBump = (from, to) => { const a = numeric(from); const b = numeric(to); return a[0] === 0 && b[0] === 0 ? a[1] !== b[1] : a[0] !== b[0]; };
-// Only versions the registry is known to serve: a staged version may not be published yet.
 const latestFor = (versions, ecosystem, name) => versions.registry
   ? versions.registry[ecosystem]?.[name]
   : ecosystem === "npm" ? versions.stagedNpm?.[name] ?? versions.npm?.[name] : versions.stagedCargo?.[name] ?? versions.cargo?.[name];
 
-/** Tracked package.json and Cargo.toml files, excluding RightKit's own source tree and vendored trees. */
 export function dependencyManifests(appRoot) {
   const listed = spawnSync("git", ["-C", appRoot, "ls-files", "-z", "--", "package.json", "*/package.json", "Cargo.toml", "*/Cargo.toml"], { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
   const files = listed.status === 0 ? listed.stdout.split("\0").filter(Boolean) : ["package.json", "Cargo.toml"].filter((file) => existsSync(path.join(appRoot, file)));
   return files.filter((file) => !/(^|\/)(node_modules|vendor|target|dist)\//.test(file) && !file.startsWith("rightkit/"));
 }
 
-/** Pins behind the latest published RightKit version. Workspace, path, git and range-less specs are skipped. */
 export function rightkitDrift(appRoot, versions = loadRightkitVersions()) {
   const drift = [];
   for (const file of dependencyManifests(appRoot)) {
@@ -65,11 +57,6 @@ export function rightkitDrift(appRoot, versions = loadRightkitVersions()) {
 
 const SHIM_EXE_LINE = /^"([A-Za-z]:\\[^"%\r\n<>|&^!*?]+\.exe)" %\*$/m;
 
-/**
- * How a command starts (GB-08, BR11/B31). `rustright` on Windows is the managed agent shim `rustright.cmd`, which node cannot start without
- * a shell (EINVAL; a shell would re-quote the argv): its target .exe is read from the shim and started directly, argv array, no shell.
- * Anything else keeps the old launch (pnpm on Windows is a .cmd and keeps its shell). A client that cannot be resolved throws before anything runs.
- */
 export function launchOf(command, args, { platform = process.platform, spawn = spawnSync, readFile = (f) => readFileSync(f, "utf8") } = {}) {
   if (command !== "rustright") return { command, args, shell: platform === "win32" };
   if (platform !== "win32") return { command, args, shell: false };
@@ -90,8 +77,6 @@ function run(command, args, cwd, { spawn = spawnSync, platform = process.platfor
   if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed in ${cwd} (exit ${result.status ?? result.error?.message})`);
 }
 
-/** Move drifted pins to the latest version (keeping their = ^ ~ prefix), then refresh lockfiles.
- * Breaking bumps need code changes, so they are adopted only with includeBreaking. */
 export function applyRightkitAdoption(appRoot, versions = loadRightkitVersions(), { refreshLocks = true, includeBreaking = false, runOptions = {} } = {}) {
   const drift = rightkitDrift(appRoot, versions).filter((item) => includeBreaking || !item.breaking);
   const byFile = Map.groupBy(drift, (item) => item.file);

@@ -1,22 +1,17 @@
-// Cargo manifest helpers for the release gates: package identity, workspace path-dependency
-// closure and Cargo.lock dependency closure. Pure TOML parsing (smol-toml); nothing shells out to cargo.
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
-// smol-toml loads on first parse, not at import: CI jobs whose closure reaches this module without installing
-// @rightkit/release dependencies (publish.yml crates pack, bind) never parse TOML here (rightkit#1341).
 let smolTomlParse;
 const parse = (text) => (smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
 
 const DEP_TABLES = ["dependencies", "build-dependencies", "dev-dependencies"];
 
-/** Nearest ancestor (or self) directory whose Cargo.toml has a [workspace] table, or null. */
 export function findWorkspaceRoot(dir, { exists = existsSync, readFile = readFileSync } = {}) {
   let current = path.resolve(dir);
   for (;;) {
     const manifest = path.join(current, "Cargo.toml");
     if (exists(manifest)) {
-      try { if (parse(readFile(manifest, "utf8")).workspace) return current; } catch { /* unreadable: keep climbing */ }
+      try { if (parse(readFile(manifest, "utf8")).workspace) return current; } catch {  }
     }
     const parent = path.dirname(current);
     if (parent === current) return null;
@@ -24,11 +19,6 @@ export function findWorkspaceRoot(dir, { exists = existsSync, readFile = readFil
   }
 }
 
-/**
- * `{ name, version, manifest }` from a crate's Cargo.toml, parsed (not pattern-matched).
- * `version.workspace = true` resolves through the workspace root's `[workspace.package].version`.
- * `version` is null when it cannot be resolved to a string.
- */
 export function readCargoPackage(crateDir, deps = {}) {
   const { exists = existsSync, readFile = readFileSync } = deps;
   const manifest = parse(readFile(path.join(crateDir, "Cargo.toml"), "utf8"));
@@ -54,11 +44,6 @@ function depTables(manifest, includeDev) {
   return tables;
 }
 
-/**
- * Absolute directories of the workspace crates `crateDir` depends on through `path` dependencies,
- * transitively. Dev-dependencies count for the crate itself (benches and tests use them) and not for
- * its dependencies. `{ workspace = true }` entries resolve through `[workspace.dependencies]`.
- */
 export function pathDependencyDirs(crateDir, deps = {}) {
   const { exists = existsSync, readFile = readFileSync } = deps;
   const root = findWorkspaceRoot(crateDir, { exists, readFile });
@@ -76,7 +61,6 @@ export function pathDependencyDirs(crateDir, deps = {}) {
         found.add(target);
         visit(target, false);
       }
-      // Workspace-inherited path dependencies, keyed by dependency name.
       for (const [name, spec] of Object.entries(table)) {
         if (spec && typeof spec === "object" && spec.workspace === true && workspaceDeps[name]?.path !== undefined) {
           const target = path.resolve(root, workspaceDeps[name].path);
@@ -93,11 +77,6 @@ export function pathDependencyDirs(crateDir, deps = {}) {
 
 const depName = (entry) => String(entry).split(" ")[0];
 
-/**
- * Canonical [[package]] entries of Cargo.lock reachable from `name`: the crate, every workspace crate
- * and every external crate in its dependency graph, with version, source, checksum and edges. Two
- * lock files give equal closures exactly when nothing in that graph changed.
- */
 export function lockClosure(lockText, name) {
   const packages = parse(lockText).package ?? [];
   const byName = new Map();

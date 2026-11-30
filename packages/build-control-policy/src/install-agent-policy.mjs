@@ -13,12 +13,6 @@ function quotedHookCommand(node, script) {
   return `${quote(node)} ${quote(script)}`;
 }
 
-/**
- * Codex runs hook commands through PowerShell on Windows (rightkit#798). PowerShell rejects a quoted string followed by
- * another string ("Unexpected token"), so the Claude Code form (`"node" "script"`, run by bash) never ran there. The
- * call operator with single-quoted literals is valid PowerShell for any path, spaces included; an apostrophe inside a
- * literal is doubled. Other platforms run Codex hooks through a POSIX shell, where the quoted form is right.
- */
 export function codexHookCommand(node, script, platform = process.platform) {
   if (platform !== 'win32') return quotedHookCommand(node, script);
   const literal = (value) => `'${value.replaceAll("'", "''")}'`;
@@ -37,12 +31,6 @@ const folded = (value, platform) => {
 };
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/**
- * How a registered command relates to one RightKit hook: 'launcher' when it runs this root's stable launcher,
- * 'content' when it runs the hook script from a content-<sha256> directory of a managed root (the pre-launcher
- * registration that every policy activation used to invalidate), else null. The path must be the command's last
- * token and start at a token boundary, so unrelated commands that merely mention such a path are never claimed.
- */
 export function registeredHookKind(command, { root, roots = [root], launcher, target, platform = process.platform }) {
   if (typeof command !== 'string') return null;
   const text = folded(command.trimEnd().replace(/["']$/, ''), platform);
@@ -53,12 +41,6 @@ export function registeredHookKind(command, { root, roots = [root], launcher, ta
   return content ? 'content' : null;
 }
 
-/**
- * Register `commandText` for one hook in `groups[event]`. Every existing RightKit registration of that hook (the launcher
- * with any node path, or a content-<sha256> script of a managed root) is the same registration: the first one in a group
- * with the wanted matcher is updated in place (position and every other field kept), later or differently-matched ones
- * are dropped, and a new group is appended only when none was kept. Hooks that are not RightKit's are never touched.
- */
 export function appendHook(groups, event, record, commandText, policy) {
   if (groups[event] !== undefined && !Array.isArray(groups[event])) throw new TypeError(`${event} must be an array`);
   if (!policy?.root || !policy.launcher || !policy.target) throw new TypeError('appendHook requires the policy root, launcher and target');
@@ -93,10 +75,6 @@ async function writeConfig(path, config, mode, expectedRaw) {
   }
 }
 
-/**
- * `root` and `sourceRoot` are test seams (a temporary policy root, a copy of this package's src/). Agents are given the
- * stable launcher command, so re-running this after a policy change rewrites no host config.
- */
 export async function installAgentPolicyHooks({ home = homedir(), platform = process.platform, nodePath = process.execPath, root, sourceRoot } = {}) {
   const managed = resolveManagedRoots({ platform });
   const policyRoot = root ?? managed.agentPolicy;
@@ -119,7 +97,6 @@ export async function installAgentPolicyHooks({ home = homedir(), platform = pro
   appendHook(codex.config.hooks, 'PreToolUse', { matcher: 'Bash|apply_patch|exec_command|functions\\.exec' }, codexWriteCommand, policy('write'));
   appendHook(codex.config.hooks, 'SessionStart', {}, codexSessionCommand, policy('session'));
 
-  // A config that already holds the launcher commands is not rewritten: no reformatting, no new file, nothing for an agent to re-review.
   const claudeChanged = JSON.stringify(claude.config) !== claude.fingerprint;
   const codexChanged = JSON.stringify(codex.config) !== codex.fingerprint;
   if (claudeChanged) await writeConfig(claudePath, claude.config, claude.mode, claude.raw);

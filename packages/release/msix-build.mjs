@@ -1,9 +1,3 @@
-// Windows MSIX packaging for staged desktop apps (SwiftPM exe + app-local DLLs).
-// Order mirrors the Windows rule in docs/rules/release-signing.md: sign raw PE
-// files first, pack the exact signed bytes, then sign the package. All signing
-// goes through sign-windows.mjs (provisioned Azure Artifact Signing); this module
-// never touches credentials and never authenticates anything itself.
-
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,7 +37,6 @@ export function generateAppxManifest(o) {
   }
   const virt = v ? [["fileSystemWrite", "FileSystemWriteVirtualization"], ["registryWrite", "RegistryWriteVirtualization"]]
     .filter(([k]) => v[k]).map(([k, el]) => `\n    <desktop6:${el}>${v[k]}</desktop6:${el}>`).join("") : "";
-  // Opting out of virtualization is a restricted capability.
   const unvirtualized = v && (v.fileSystemWrite === "disabled" || v.registryWrite === "disabled") ? '\n    <rescap:Capability Name="unvirtualizedResources" />' : "";
   return `<?xml version="1.0" encoding="utf-8"?>
 <Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -76,7 +69,6 @@ ${deps.join("\n")}${deps.length ? "\n" : ""}  </Dependencies>
 
 const ASSETS = { storeLogo: "StoreLogo.png", square150: "Square150x150Logo.png", square44: "Square44x44Logo.png" };
 
-/** Copy a staged directory plus assets and manifest into a package root. */
 export function assembleMsixRoot({ stageDir, root, manifest, assets }) {
   stageDir = path.resolve(stageDir); root = path.resolve(root);
   if (!existsSync(path.join(stageDir, manifest.executable))) throw fail("MSIX_MISSING_EXECUTABLE", `executable not in staged directory: ${manifest.executable}`);
@@ -96,21 +88,12 @@ export function assembleMsixRoot({ stageDir, root, manifest, assets }) {
   return root;
 }
 
-/** PE files the package ships; these get Authenticode before packing. */
 export function peFilesIn(root) {
   return readdirSync(root).filter((name) => /\.(exe|dll)$/i.test(name)).sort().map((name) => path.join(root, name));
 }
 
 const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
-/**
- * Pack + sign. `run` is injectable for tests. Ordered per planMsixSigning():
- *  assemble, verify-inventory, sign-pe (DLLs then EXEs, raw bytes), pack, sign-msix, verify-msix,
- *  verify-publisher, appinstaller, seal. Windows-only unless dryRun.
- * readSubject(file) defaults to reading AppxSignature.p7x (msix-signer.mjs) and may be overridden.
- * options.runtime = { dlls, systemDlls, dependencies } (declared inventory, verified fail-closed);
- * options.appInstaller = { uri, msixUri, out, ... } generates the update route after the package is signed.
- */
 export function buildMsix({ stageDir, out, workDir, manifest, assets, runtime, appInstaller, sign = true, dryRun = false, receiptDir, peReceipt, msixReceipt },
   { platform = process.platform, run = spawnSync, findTool = findWindowsSdkTool, env = process.env, log = (e) => console.error(JSON.stringify(e)), readSubject = readMsixSignerSubject } = {}) {
   out = path.resolve(out);

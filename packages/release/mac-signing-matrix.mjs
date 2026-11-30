@@ -1,32 +1,16 @@
-// Per-file macOS signing matrix for `sign.prePackageFiles[]` object entries and `sign.nestedCode`.
-//
-//   sign: {
-//     prePackageFiles: ["dist/tool", { file: "dist/App.app", entitlements: "release/app.entitlements.plist" },
-//                       { file: "dist/legion-hook", identifier: "com.example.legion-hook" }],
-//     nestedCode: { "Contents/Helpers/Helper": { options: ["library"], identifier: "com.example.helper" },
-//                   "Contents/PlugIns/Ext.appex": { entitlements: "release/ext.entitlements.plist" } },
-//   }
-//
-// This module owns the config shape (validation, fail-early at `right-release doctor`) and the
-// inside-out plan. It never runs codesign: sign-macos.mjs (via mac-sign-core.mjs) executes the plan.
 import { existsSync, lstatSync, openSync, closeSync, readSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { expandMacSigningEntries, mainExecutableName, resolveNestedSigningSettings } from "./mac-bundle-signing.mjs";
 
 const invalid = (message) => Object.assign(new Error(message), { code: "MAC_SIGN_CONFIG_INVALID" });
 
-/** codesign `--options` names accepted in `options[]` (man codesign, OPTION FLAGS). `runtime` is always on. */
 export const CODESIGN_OPTION_FLAGS = Object.freeze(["expires", "hard", "host", "kill", "library", "runtime"]);
 const ENTRY_KEYS = new Set(["file", "entitlements", "hardenedRuntime", "options", "identifier"]);
 const SETTING_KEYS = new Set(["entitlements", "hardenedRuntime", "options", "identifier"]);
-// A stable per-file code identity: codesign `--identifier`. A loose tool otherwise gets an identifier derived from its file
-// name or cdhash, and macOS keys privacy grants (TCC) to the code identity, so it must not change between builds.
-// Same pattern as mac-sign-core.mjs (not imported: that module imports this one).
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/;
 
 const isPlainObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** Plist sniff: XML plists contain `<plist`, binary plists start with `bplist00`. Catches wrong or empty files. */
 function looksLikePlist(file) {
   const fd = openSync(file, "r");
   try {
@@ -85,8 +69,6 @@ function validateNestedKey(key) {
   return null;
 }
 
-// Per-path nested signing maps: `sign.identifiers`, `sign.identifierTemplate` and an object-valued `sign.entitlements`.
-// Same strictness as the per-item settings above: reverse-DNS identifiers, contained relative plist paths that exist.
 function validateNestedSigningMaps(sign, { root, errors, isFile }) {
   const declared = {};
   const check = (map, label, value) => {
@@ -124,20 +106,11 @@ function validateNestedSigningMaps(sign, { root, errors, isFile }) {
     declared.entitlements = sign.entitlements;
   }
   if (errors.length || !Object.keys(declared).length) return undefined;
-  // Delegate key globs and template tokens to the shared resolver so release and development read them identically.
   try { resolveNestedSigningSettings([], { app: "x.app", sign: declared, bundleId: "a.b", root, exists: () => true }); }
   catch (error) { errors.push(error.message); return undefined; }
   return declared;
 }
 
-/**
- * Validate and normalize `sign` for a macOS target. Collects every problem, then throws one
- * MAC_SIGN_CONFIG_INVALID error. Returns { entries, nestedCode, nestedSigning? } where
- *   entries:       [{ file, identifier?, entitlements?: absolute, options: [] }]   (file stays as declared)
- *   nestedCode:    [{ key, identifier?, entitlements?: absolute, options: [] }]
- *   nestedSigning: { identifiers?, identifierTemplate?, entitlements? } as declared; present only when one is declared
- * Injectable: isFile.
- */
 export function validateMacSigningConfig(sign, { root, isFile = (file) => existsSync(file) && statSync(file).isFile() } = {}) {
   const errors = [];
   const entries = [];
@@ -188,20 +161,10 @@ export function validateMacSigningConfig(sign, { root, isFile = (file) => exists
   return { entries, nestedCode, ...(nestedSigning ? { nestedSigning } : {}) };
 }
 
-/** True when an entry or nested item carries anything beyond the default (hardened runtime, no entitlements). */
 export const hasNonDefaultSettings = (item) => Boolean(item.entitlements) || Boolean(item.identifier) || (item.options?.length ?? 0) > 0;
 
 const depth = (file) => file.split(path.sep).length;
 
-/**
- * Inside-out signing plan for a macOS target.
- *   entries:    [{ file: absolute, entitlements?, options }]  top-level signing entries, in declared order
- *   nestedCode: validated `sign.nestedCode` items (paths relative to the single .app entry)
- * Returns { nested, top }: `nested` is every nested code item of each .app entry, deepest first,
- * defaults unless named by nestedCode; `top` is the entries themselves. Fails (before any signing) when
- * a nestedCode path is missing, is a symlink, escapes the bundle, or names the bundle's main executable.
- * Injectable: expand, lstat, realpath, mainName.
- */
 export function planMacSigning({ entries, nestedCode = [], nestedSigning, root, resolveSettings = resolveNestedSigningSettings, expand = expandMacSigningEntries, lstat = lstatSync, realpath = realpathSync, mainName = mainExecutableName }) {
   const { nested: discovered } = expand(entries.map((entry) => entry.file));
   const byPath = new Map(discovered.map((file) => [file, { file, options: [] }]));
@@ -222,16 +185,10 @@ export function planMacSigning({ entries, nestedCode = [], nestedSigning, root, 
       byPath.set(file, { file, ...(item.identifier ? { identifier: item.identifier } : {}), ...(item.entitlements ? { entitlements: item.entitlements } : {}), options: item.options });
     }
   }
-  // Per-path maps (sign.identifiers / identifierTemplate / per-path sign.entitlements) fill in only what a nestedCode item left
-  // unset. Nothing declared: this block is skipped and the items stay exactly as discovered.
   if (nestedSigning && Object.keys(nestedSigning).length) {
     const apps = entries.map((entry) => entry.file).filter((file) => /\.app\/?$/.test(file)).map((file) => file.replace(/\/+$/, ""));
     for (const app of apps) {
       const own = [...byPath.values()].filter((item) => item.file.startsWith(app + path.sep) || item.file.startsWith(`${app}/`));
-      // A per-path sign.entitlements entry reaches nested code only: the bundle and its main executable are signed by the bundle's own
-      // sign.prePackageFiles entry. A key naming either, or an exact key naming no nested code at all, used to be dropped in silence and the
-      // binary shipped hardened with no entitlements (HeardRight's macOS config, found by reading 2026-11-26). It is refused here, where the
-      // main executable's name is known, with the message sign.nestedCode already gives for the same mistake.
       if (nestedSigning.entitlements && typeof nestedSigning.entitlements === "object" && !Array.isArray(nestedSigning.entitlements)) {
         const mainRelative = `Contents/MacOS/${mainName(app)}`;
         const nestedRelative = new Set(own.map((item) => path.relative(app, item.file).split(path.sep).join("/")));
@@ -258,7 +215,6 @@ export function planMacSigning({ entries, nestedCode = [], nestedSigning, root, 
   return { nested, top: entries };
 }
 
-/** Receipt-side check: every entry's recorded entitlements digest and options match the plan. */
 export function matrixReceiptProblems(evidenceFiles, entries, hashFile) {
   const problems = [];
   const byFile = new Map((evidenceFiles ?? []).map((item) => [path.resolve(item.file), item]));

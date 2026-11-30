@@ -1,17 +1,3 @@
-// Declarative macOS packaging recipe (bogusyogi/rightkit#345). A mac target that sets `macPackage` and has no
-// `prePackage` / `package` hook scripts is packaged by this module instead of a per-app mac-dmg.mjs:
-//
-//   1. universal check   every Mach-O (main executable + nested) must hold x86_64 and arm64 (macPackage.universal)
-//   2. sign nested code  Developer ID, hardened runtime, no entitlements, deepest first
-//   3. sign the app      Developer ID, hardened runtime, optional entitlements
-//   4. build the DMG     branded, from the signed app (dmg-build)
-//   5. sign the DMG      Developer ID with a secure timestamp (no hardened runtime, as for a disk image)
-//   6. notarize + staple the DMG and the app (macos-notarization), when macPackage.notarize
-//   7. updater tarball   tar.gz of the stapled app's Contents + the updater signature, when macPackage.updater
-//
-// Every external effect is injectable through `deps`; nothing here reads the host unless a default is used.
-// Fails closed: every problem throws MacPackageRecipeError, and a failure after the DMG exists removes the
-// half-processed DMG / updater files so a later seal cannot pick up an artifact that skipped a step.
 import * as nodeFs from "node:fs";
 import path from "node:path";
 import { buildDmg } from "./dmg-build.mjs";
@@ -25,11 +11,6 @@ import { runMacCodesignCommands, signMacUpdaterFiles } from "./macos-signing-ses
 import { discoverNestedCode } from "./swift-mac-app.mjs";
 import { assertUpdaterMatchesShippedKey } from "./updater-shipped-key.mjs";
 
-/**
- * Typed error. Codes: MAC_PACKAGE_CONFIG_INVALID, MAC_PACKAGE_HOST_UNSUPPORTED, MAC_PACKAGE_INPUT_MISSING,
- * MAC_PACKAGE_UNIVERSAL_FAILED, MAC_PACKAGE_SIGN_FAILED, MAC_PACKAGE_DMG_FAILED, MAC_PACKAGE_NOTARIZE_FAILED,
- * MAC_PACKAGE_UPDATER_FAILED.
- */
 export class MacPackageRecipeError extends Error {
   constructor(code, message, options) { super(message, options); this.name = "MacPackageRecipeError"; this.code = code; }
 }
@@ -57,7 +38,6 @@ const requireBoolean = (value, label) => {
   return value;
 };
 
-/** A bundle-relative glob: forward slashes only, no `..`, no absolute path, only `*`, `**` and `?` wildcards. */
 function validateGlob(pattern, label) {
   if (typeof pattern !== "string" || !pattern.trim()) throw invalid(`${label} must be a non-empty string`);
   if (pattern.startsWith("/") || /^[A-Za-z]:/.test(pattern) || pattern.includes("\\")) throw invalid(`${label} must be a bundle-relative path with forward slashes: ${pattern}`);
@@ -68,7 +48,6 @@ function validateGlob(pattern, label) {
   return pattern;
 }
 
-/** Strictly validate and normalize a `macPackage` value. Unknown keys, wrong types and missing fields throw. */
 export function validateMacPackageConfig(macPackage) {
   if (!isPlainObject(macPackage)) throw invalid("must be an object");
   rejectUnknown(macPackage, MACPACKAGE_KEYS, "macPackage");
@@ -99,8 +78,6 @@ export function validateMacPackageConfig(macPackage) {
     if (new Set(nested).size !== nested.length) throw invalid("nested globs must be unique");
   }
   if (macPackage.entitlements !== undefined && (typeof macPackage.entitlements !== "string" || !macPackage.entitlements.trim())) throw invalid("entitlements must be a path string");
-  // rightkit#1443 (hrmac: R2 checked the production APNs entitlement in the signed app): `requiredEntitlements` maps a bundle-relative
-  // executable to entitlement keys and the exact value each must carry after signing (a string, or true for a boolean entitlement).
   let requiredEntitlements = null;
   if (macPackage.requiredEntitlements !== undefined) {
     const re = macPackage.requiredEntitlements;
@@ -115,10 +92,6 @@ export function validateMacPackageConfig(macPackage) {
   return { universal, dmg: normalized, notarize, updater, nested, ...(macPackage.entitlements ? { entitlements: macPackage.entitlements } : {}), ...(requiredEntitlements ? { requiredEntitlements } : {}) };
 }
 
-/**
- * Validate the mac target around `macPackage`: the declarative recipe and the hook scripts are mutually exclusive, and the
- * app / DMG paths come from the existing `notarize.app` and `notarize.file` fields so there is one source of truth.
- */
 export function validateMacPackageTarget(target) {
   if (!isPlainObject(target)) throw invalid("the mac target must be an object");
   if (target.prePackage !== undefined || target.package !== undefined) throw invalid("a target with macPackage must not also declare prePackage or package; delete the hook scripts");
@@ -131,7 +104,6 @@ export function validateMacPackageTarget(target) {
   return { recipe, app, dmgFile: file };
 }
 
-/** Bundle-relative glob to RegExp; `**` spans path segments, `*` and `?` stay inside one. */
 export function globToRegExp(pattern) {
   const segments = pattern.split("/");
   const body = segments.map((segment, index) => {
@@ -165,16 +137,6 @@ const defaultInspect = (cmd, args) => {
   return output;
 };
 
-/**
- * Run the declarative mac package recipe. Returns { steps, app, dmg, updater, receipt, signing } where `steps` lists the
- * steps that actually ran, in order. Throws MacPackageRecipeError on the first failure.
- *
- * deps (all optional): platform, env, fs, resolveArtifact(root, p), resolveIdentity({env}), signOne(codesignArgs),
- * inspect(cmd, args) -> output, evidence(file), hashFile(file), discover(app, mainName), mainName(app),
- * listFiles(dir) -> bundle-relative posix paths, buildDmg(options), notarize(options), run(cmd, args, opts),
- * signUpdater(files, options), receiptPath, log(event).
- */
-/** Every required entitlement is present, with its exact value, in the signed executable (`codesign -d --entitlements :-`, an XML plist). */
 export function macRequiredEntitlementsCheck({ app, required, run = spawnSync, env = process.env }) {
   const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   for (const [file, keys] of Object.entries(required)) {
@@ -189,7 +151,6 @@ export function macRequiredEntitlementsCheck({ app, required, run = spawnSync, e
   }
 }
 
-/** Gatekeeper's verdict on the shipped app and DMG, as a user's Mac reaches it: staple validation and spctl assessment. Throws on any refusal. */
 export function macGatekeeperCheck({ app, dmg, run = spawnSync, env = process.env }) {
   const checks = [
     ["xcrun", ["stapler", "validate", app]],
@@ -208,7 +169,6 @@ export function runMacPackageRecipe({ appRoot, config = {}, target, deps = {} })
   const { recipe, app: declaredApp, dmgFile } = validateMacPackageTarget(target);
   const {
     platform = process.platform, env = process.env, fs = nodeFs,
-    // A door split (row 7.04c, R-T2) reads a declared target path in the bound Cargo target, never the snapshot's or the checkout's; outside a split this is path.resolve.
     resolveArtifact = (root, p) => { artifactPaths ??= splitArtifactContext({ cwd: root, env, target }); return artifactPaths.mode === "split" ? resolveArtifactPath(p, artifactPaths) : path.resolve(root, p); },
     resolveIdentity = resolveMacosDeveloperIdIdentity,
     signOne = (codesignArgs) => runMacCodesignCommands([codesignArgs], { env })[0],
@@ -231,7 +191,6 @@ export function runMacPackageRecipe({ appRoot, config = {}, target, deps = {} })
   const wrap = (code, step, error) => (error instanceof MacPackageRecipeError ? error
     : new MacPackageRecipeError(code, `macPackage ${step} failed: ${error?.message ?? error}`, { cause: error }));
 
-  // Resolve every input before any effect so a typo cannot leave a half-signed app.
   if (!fs.existsSync(app)) throw missing("app bundle", app);
   const infoPlist = path.join(app, "Contents", "Info.plist");
   if (!fs.existsSync(infoPlist)) throw missing("Contents/Info.plist in the app bundle", infoPlist);
@@ -254,7 +213,6 @@ export function runMacPackageRecipe({ appRoot, config = {}, target, deps = {} })
   }
   nestedSet.delete(mainBinary);
   nestedSet.delete(app);
-  // Inside-out: a path nested deeper is always signed before the code that contains it.
   const nested = [...nestedSet].sort((a, b) => depth(b) - depth(a));
 
   const steps = [];
@@ -264,8 +222,6 @@ export function runMacPackageRecipe({ appRoot, config = {}, target, deps = {} })
   let receipt;
   let updaterFiles = [];
   try {
-    // 1) universal: verify every Mach-O holds both architectures. A thin slice makes the whole app Intel- or
-    //    Apple-Silicon-only, which compiles, signs and notarizes fine and then fails on half the users' Macs.
     if (recipe.universal) {
       const archsOf = (file) => String(inspect("lipo", ["-archs", file])).trim().split(/\s+/);
       const assertFat = (file) => {
@@ -274,19 +230,18 @@ export function runMacPackageRecipe({ appRoot, config = {}, target, deps = {} })
         if (lacking.length) throw new Error(`${path.relative(app, file)} is not universal (has: ${archs.join(" ")}; missing: ${lacking.join(" ")})`);
       };
       try {
-        assertFat(mainBinary); // an unreadable main executable is a failure, not a skip
+        assertFat(mainBinary);
         for (const file of nested) {
           let isFile = false;
-          try { isFile = fs.statSync(file).isFile(); } catch { /* absent: signing reports it */ }
-          if (!isFile) continue; // code bundles are covered by the Mach-O files inside them
-          try { archsOf(file); } catch { continue; } // lipo rejects non-Mach-O files (scripts, resources matched by a glob)
+          try { isFile = fs.statSync(file).isFile(); } catch {  }
+          if (!isFile) continue;
+          try { archsOf(file); } catch { continue; }
           assertFat(file);
         }
       } catch (error) { throw wrap("MAC_PACKAGE_UNIVERSAL_FAILED", "universal check", error); }
       record("universal");
     }
 
-    // 2-3) sign nested code, then the app. One identity for the whole run.
     let identity;
     try { identity = resolveIdentity({ env }); } catch (error) { throw wrap("MAC_PACKAGE_SIGN_FAILED", "identity lookup", error); }
     if (typeof identity !== "string" || !identity.trim()) throw new MacPackageRecipeError("MAC_PACKAGE_SIGN_FAILED", "macPackage signing identity is empty");
@@ -303,7 +258,6 @@ export function runMacPackageRecipe({ appRoot, config = {}, target, deps = {} })
     }
     record("sign-app");
 
-    // 4) branded DMG from the signed app.
     fs.rmSync(dmg, { force: true });
     try {
       build({
@@ -317,29 +271,22 @@ export function runMacPackageRecipe({ appRoot, config = {}, target, deps = {} })
     if (!fs.existsSync(dmg)) throw new MacPackageRecipeError("MAC_PACKAGE_DMG_FAILED", `DMG build reported success but ${dmg} does not exist`);
     record("dmg");
 
-    // 5) sign the DMG: secure timestamp, no hardened runtime (a disk image has none).
     try { signing.push(...signMacosEntries([{ file: dmg, hardenedRuntime: false, options: [] }], { identity, ...signOptions })); }
     catch (error) { throw wrap("MAC_PACKAGE_SIGN_FAILED", "DMG signing", error); }
     record("sign-dmg");
 
-    // 6) notarize + staple. The DMG submission covers the app inside it; the app is stapled too so the updater tarball carries the ticket.
     if (recipe.notarize) {
       try { receipt = notarize({ archive: dmg, app, receiptPath, env, run }); }
       catch (error) { throw wrap("MAC_PACKAGE_NOTARIZE_FAILED", "notarization", error); }
       if (!receipt || receipt.notarization?.status !== "Accepted") throw new MacPackageRecipeError("MAC_PACKAGE_NOTARIZE_FAILED", `macPackage notarization did not report Accepted for ${dmg}`);
-      // rightkit#1443 (hrmac: R2's verify-macos-release-artifacts.mjs did this; the gate had dropped it): what a user's Mac will check, checked
-      // here: the staple of the app and the DMG validates, and Gatekeeper accepts the app (execute) and the DMG (open, primary signature).
       try { (deps.gatekeeper ?? macGatekeeperCheck)({ app, dmg, run, env }); }
       catch (error) { throw wrap("MAC_PACKAGE_NOTARIZE_FAILED", "Gatekeeper and staple validation", error); }
       record("notarize");
     }
 
-    // 7) updater tarball from the final (stapled) app, then its signature.
     if (recipe.updater) {
       updaterFiles = [updater, `${updater}.sig`];
       for (const file of updaterFiles) fs.rmSync(file, { force: true });
-      // bsdtar otherwise serializes extended attributes as AppleDouble `._*` entries, which Tauri's extractor writes
-      // into the bundle and invalidates the seal. The explicit App.app/ directory entry is omitted for the same extractor.
       let packed;
       try { packed = run("tar", ["-czf", updater, "-C", path.dirname(app), path.join(path.basename(app), "Contents")], { cwd: appRoot, env: { ...env, COPYFILE_DISABLE: "1" }, encoding: "utf8", stdio: "pipe" }); }
       catch (error) { throw wrap("MAC_PACKAGE_UPDATER_FAILED", "updater tar", error); }
@@ -352,8 +299,7 @@ export function runMacPackageRecipe({ appRoot, config = {}, target, deps = {} })
       record("updater");
     }
   } catch (error) {
-    // Fail closed: never leave a DMG or updater that skipped a step where the seal can find it.
-    for (const file of [dmg, ...updaterFiles]) { try { fs.rmSync(file, { force: true }); } catch { /* best effort */ } }
+    for (const file of [dmg, ...updaterFiles]) { try { fs.rmSync(file, { force: true }); } catch {  } }
     throw error;
   }
   return { steps, app, dmg, updater: recipe.updater ? updater : null, receipt: receipt ?? null, receiptPath: receipt ? receiptPath : null, signing };

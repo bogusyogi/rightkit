@@ -1,33 +1,3 @@
-// Ownership class rules for the app check (plan items 0.5 and 0.6). Code is placed by class, never by consumer count:
-//   foundation    a row of ownership-mandatory-set.json for the app's profile: the app must use its owner;
-//   add-on        any other catalogued capability: RightKit-owned from its first consumer;
-//   app-specific  product domain logic and presentation only.
-// Non-product code stays in an app only under an approved, expiring entry of .rightkit/ownership-exceptions.json that names the
-// RightKit issue that moves it. These two rules run wherever the app check runs (`rightkit-gate check`, `right-release check`, the
-// start of every checked right-release command and RightKit's own preflight):
-//
-//   mandatory-foundation  OW-05  an app whose profile requires a foundation owner the app does not declare as a dependency (missing,
-//                                or dev-only), or that selects an unknown or unratified profile. An app is a repository whose root
-//                                holds its declaration, rightkit-mandatory.json, or that ships a desktop app: a root
-//                                right-release.config.(mjs|json), or one beside a src-tauri/tauri.conf.json; when that directory
-//                                holds its own declaration (RightKit's desktop-app-template), its rulings are checked here and its
-//                                owners when the directory is checked as its own root (no TOML parser is needed before install). An app without the
-//                                declaration is a finding, so a missing declaration is never an exemption. A row the app declares not applicable is
-//                                excused only by a ratified ruling: appAmendments.<app>.notApplicable.<row> for the `app` the
-//                                declaration names and its profile, with the reason copied verbatim; any other not-applicable row is
-//                                a finding and the row still applies (rightkit#1140). Owner-pending rows never fail. Below-required versions
-//                                and path/git overrides stay with `right-release ownership-mandatory --enforce` (versions move with
-//                                every publish). Findings carry an identity, so an app may ratchet them in its baseline.
-//   ownership-exceptions  OW-06  every committed .rightkit/ownership-exceptions.json: { schema?: 1, generated?, exceptions: [...] };
-//                                each entry holds only the known keys, with capability, package (or crate), reason, owner,
-//                                approvedBy, a real `date` not later than today, a real `expires` not before `date`, and `issue`, a
-//                                RightKit issue (`<owner>/rightkit#<n>` or https://github.com/<owner>/rightkit/issues/<n>). Schema
-//                                findings carry an identity (an adoption ratchet, bounded by the baseline's 90-day sunset); an entry
-//                                past its `expires` date is a finding with no identity, so no baseline can silence an expiry. Each
-//                                entry must also match a ratified ruling, appAmendments.<app>.exceptions in ownership-mandatory-set.json
-//                                for the `app` the root rightkit-mandatory.json names: same capability, package (or crate), path when
-//                                the ruling names one, and RightKit issue, expiring no later than the ruling. `approvedBy` alone is
-//                                text the app writes; an entry no ruling covers is a finding.
 import fs from "node:fs";
 import path from "node:path";
 import { requiresDesktopAgentSurface } from "./ownership-applicability.mjs";
@@ -35,8 +5,6 @@ import { requiresDesktopAgentSurface } from "./ownership-applicability.mjs";
 const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), "utf8"); } catch { return null; } };
 const readJson = (root, rel) => { const text = readText(root, rel); try { return text === null ? null : JSON.parse(text); } catch { return null; } };
 
-// The mandatory-set evaluator parses Cargo.toml (smol-toml). It is loaded only when a checked tree is an app, so a copy of the check
-// without it still runs every other rule; an app whose check cannot load it fails the rule ("the rule itself failed").
 let mandatorySet = null;
 let mandatorySetError = null;
 try { mandatorySet = await import("./ownership-mandatory-set.mjs"); } catch (error) { mandatorySetError = error; }
@@ -46,7 +14,6 @@ export const APP_DECLARATION_FILE = "rightkit-mandatory.json";
 const RELEASE_CONFIG = /^(?:(.+)\/)?right-release\.config\.(?:mjs|json)$/;
 const SKIPPED_TREE = /(^|\/)(node_modules|vendor|target)\//;
 const MANDATORY_DATA = new URL("./ownership-mandatory-set.json", import.meta.url);
-/** The mandatory-set data, read as JSON (no TOML parser needed), or null when it cannot be read. */
 export function mandatoryData() { try { return JSON.parse(fs.readFileSync(MANDATORY_DATA, "utf8")); } catch { return null; } }
 export const OWNERSHIP_LEDGER_FILE = ".rightkit/ownership-exceptions.json";
 export const LEDGER_TOP_KEYS = Object.freeze(["schema", "generated", "exceptions"]);
@@ -54,14 +21,12 @@ export const LEDGER_ENTRY_KEYS = Object.freeze(["capability", "package", "crate"
 const RIGHTKIT_ISSUE = /^(?:https:\/\/github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/rightkit\/issues\/([1-9]\d*)|([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/rightkit#([1-9]\d*))$/i;
 const todayOf = (now) => (now instanceof Date ? now : new Date()).toISOString().slice(0, 10);
 
-/** True when `text` is a real calendar date written YYYY-MM-DD (UTC). */
 export function isRealDate(text) {
   if (typeof text !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
   const parsed = new Date(`${text}T00:00:00Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === text;
 }
 
-/** The RightKit issue an `issue` field names, as `<owner>/rightkit#<n>`, or null when it names no RightKit issue. */
 export function rightkitIssue(text) {
   const m = typeof text === "string" ? RIGHTKIT_ISSUE.exec(text.trim()) : null;
   return m ? `${m[1] ?? m[3]}/rightkit#${m[2] ?? m[4]}` : null;
@@ -69,10 +34,6 @@ export function rightkitIssue(text) {
 
 const nonEmpty = (value) => typeof value === "string" && value.trim().length > 0;
 
-/**
- * Validate one ledger entry. Returns { problems: [string], expired: boolean }; `expired` is set only for an otherwise dated entry
- * whose `expires` is before `today` (YYYY-MM-DD, UTC).
- */
 export function validateLedgerEntry(entry, { today = todayOf() } = {}) {
   const problems = [];
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return { problems: ["is not an object"], expired: false };
@@ -93,10 +54,6 @@ export function validateLedgerEntry(entry, { today = todayOf() } = {}) {
   return { problems, expired: expiring && entry.expires < today };
 }
 
-/**
- * Validate one ledger document (parsed JSON, or null when unparseable). Returns [{ problem, fix, subject?, expired? }]:
- * a schema finding carries a `subject`; an expired entry carries `expired: true` and no subject.
- */
 export function validateLedger(doc, { today = todayOf() } = {}) {
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return [{ problem: "is not a JSON object { exceptions: [...] }", fix: "write { \"exceptions\": [] } and add approved, expiring entries", subject: "document" }];
   const out = [];
@@ -113,10 +70,6 @@ export function validateLedger(doc, { today = todayOf() } = {}) {
   return out;
 }
 
-/**
- * The ratified ruling that covers a ledger entry, or null. `rulings` is appAmendments.<app>.exceptions: [{ capability, package | crate,
- * path?, issue, expires }]. A ruling with no `path` covers every path of its capability and package.
- */
 export function rulingFor(entry, rulings) {
   if (!entry || typeof entry !== "object" || !Array.isArray(rulings)) return null;
   const issue = rightkitIssue(entry.issue);
@@ -125,7 +78,6 @@ export function rulingFor(entry, rulings) {
     && isRealDate(r.expires) && isRealDate(entry.expires) && entry.expires <= r.expires) ?? null;
 }
 
-/** One declared not-applicable value: the bare reason, or `{ reason, issue, expires }` (the same reading as ownership-mandatory-set.mjs notApplicableEntry). */
 function notApplicableEntry(id, value) {
   const reason = typeof value === "string" ? value : value && typeof value === "object" && !Array.isArray(value) ? value.reason : undefined;
   if (typeof reason !== "string" || reason.trim().length < 10) return { problem: `${id}: reason too short` };
@@ -136,7 +88,6 @@ function notApplicableEntry(id, value) {
   return { reason: reason.trim(), issue: value.issue?.trim() ?? null, expires: value.expires ?? null };
 }
 
-/** The declaration as ownership-mandatory-set.mjs reads it (profile and not-applicable rows of 10+ characters), without its TOML parser. */
 function declarationOf(appRoot, data) {
   const doc = readJson(appRoot, data.appDeclarationFile) ?? {};
   const notApplicable = {}, notApplicableDetail = {};
@@ -149,13 +100,11 @@ function declarationOf(appRoot, data) {
   return { app: declaredApp(appRoot), profile: doc.profile ?? data.defaultProfile, notApplicable, notApplicableDetail, records: {}, problems: [] };
 }
 
-/** The `app` a root declaration names, or null. */
 export function declaredApp(root) {
   const doc = readJson(root, APP_DECLARATION_FILE);
   return doc && typeof doc === "object" && typeof doc.app === "string" && doc.app.trim() ? doc.app.trim() : null;
 }
 
-/** The ownership-exceptions rule: every committed ledger in the tree. */
 export function ownershipExceptions({ root, files, now }, { data = mandatoryData() } = {}) {
   const today = todayOf(now);
   const app = declaredApp(root);
@@ -187,15 +136,10 @@ export function ownershipExceptions({ root, files, now }, { data = mandatoryData
   return out;
 }
 
-/** The marker files that make the checked root an app, in APP_MARKERS order. */
 export function appMarkers(root) {
   return APP_MARKERS.filter((name) => readText(root, name) !== null);
 }
 
-/**
- * The release configs that make a tree an app even without its declaration: a root right-release.config.(mjs|json), or one whose
- * directory also holds src-tauri/tauri.conf.json (a packaged desktop app).
- */
 export function releaseAppMarkers(files) {
   const tracked = new Set(files ?? []);
   return [...tracked].filter((file) => {
@@ -205,10 +149,6 @@ export function releaseAppMarkers(files) {
   }).sort();
 }
 
-/**
- * Split declared not-applicable rows into those a ratified ruling covers and those it does not. An amendment marked
- * `"status": "proposed"` is a draft and ratifies nothing; a declared `expires` (object form) that has passed un-ratifies the row.
- */
 export function ratifiedNotApplicable(declared, { app, profile, data, details = {}, now }) {
   const amendment = app && data?.appAmendments ? data.appAmendments[app] : undefined;
   const proposed = amendment?.status === "proposed";
@@ -224,11 +164,6 @@ export function ratifiedNotApplicable(declared, { app, profile, data, details = 
   return { ratified, unratified, ruled: Boolean(amendment), proposed };
 }
 
-/**
- * The findings of one app root (`dir` relative to the checked root, "" for the root itself). `owners: false` runs only the checks
- * that need no TOML parser (the declaration parses; every not-applicable row is ratified): a nested app's foundation owners are
- * checked when its own directory is checked, so RightKit's preflight, which runs before any install, can still see the rulings.
- */
 function checkAppRoot({ root, dir, evaluator, data, owners = true }) {
   const appRoot = dir ? path.join(root, dir) : root;
   const declarationFile = data.appDeclarationFile;
@@ -273,11 +208,6 @@ function checkAppRoot({ root, dir, evaluator, data, owners = true }) {
   return out;
 }
 
-/**
- * The mandatory-foundation rule. The root declaration makes the whole tree one app. Without it, every release config that ships a
- * desktop app (releaseAppMarkers) is an app: one whose own directory holds a declaration is checked from there; the others are one
- * finding, the missing declaration (no profile is chosen for the app, so none of its rows can be excused or checked).
- */
 export function mandatoryFoundation({ root, files }, { evaluator = mandatorySet } = {}) {
   const markers = appMarkers(root);
   const releaseMarkers = markers.length ? [] : releaseAppMarkers(files);

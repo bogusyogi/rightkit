@@ -15,14 +15,10 @@ import { evaluateBinding, installStableRoot, readScheduleBinding, selfCheck } fr
 export const LAUNCHD_LABEL = "dev.rightkit.disk-hygiene";
 export const WINDOWS_TASK = "RightKit Disk Hygiene";
 
-// One trigger on both hosts, every hour, running `disk run --auto`. The first run after the full-pass time is the full pass;
-// every other run is the light one (see fullPassDue), so no second trigger or launchd calendar key is needed.
 export const RUN_INTERVAL_SECONDS = 3600;
 export const FULL_PASS_HOUR = 3;
 export const FULL_PASS_MINUTE = 30;
 
-/** True when no full pass has finished since the most recent local `hour:minute` at or before `now` (a missed fire runs full
- * at the next trigger, and after one full pass the remaining runs of that day are light). No full pass on record is due. */
 export function fullPassDue({ now, lastFullMs, hour = FULL_PASS_HOUR, minute = FULL_PASS_MINUTE }) {
   if (lastFullMs === null || lastFullMs === undefined || !Number.isFinite(lastFullMs)) return true;
   const slot = new Date(now);
@@ -31,18 +27,12 @@ export function fullPassDue({ now, lastFullMs, hour = FULL_PASS_HOUR, minute = F
   return lastFullMs < slot.getTime();
 }
 
-/** The floor every run event reports: the agent volume's (readable or not: an unmounted D: logs null free bytes, never the internal
- * drive's), else the first readable floor, else the first. Its `id` is logged next to the number as `floorId`. */
 export function leadFloor(floors) {
   return floors.find((f) => f.agentVolume) ?? floors.find((f) => !f.absent) ?? floors[0];
 }
 
 const floorKey = (f) => f.id ?? f.label;
 
-/** Why an emergency purge must not run yet, or null when it may: `uncalibrated` (no `disk.calibrated` event), `calibration-stale` (the
- * log holds one, but none lists every agentVolume floor of this policy with the threshold it has now; a floor that cannot be read has
- * no threshold to compare), `log-unreadable` (any read error but a missing log: nothing proves a calibration, so it counts as none).
- * The calibration is searched backwards through the whole log, so a busy day of sweep lines cannot bury it. */
 export function calibrationGap({ logFile, floors }) {
   const agent = floors.filter((f) => f.agentVolume);
   const covers = (e) => Array.isArray(e.floors) && agent.every((f) => Number.isFinite(f.thresholdBytes) && e.floors.some((r) => r && r.id === floorKey(f) && r.thresholdBytes === f.thresholdBytes));
@@ -98,7 +88,6 @@ export function renderSweep(plan, applied, { all = false } = {}) {
   const reportOnly = plan.skipped.filter((s) => s.reason === "report-only");
   if (reportOnly.length) lines.push(`  workspace-unknown is report-only on this host: ${reportOnly.length} unknown entr${reportOnly.length === 1 ? "y" : "ies"} will not be moved (opt in with: right-release disk allow-workspace-sweep)`);
   if (plan.skipped.length) lines.push(`  skipped: ${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ")}`);
-  // Items that were kept, leased or touched between the plan and the move are left where they are.
   if (applied?.skipped?.length) lines.push(`  left in place at apply time: ${applied.skipped.map((r) => `${path.basename(r.path)} (${r.reason})`).join(", ")}`);
   return lines.join("\n");
 }
@@ -125,10 +114,7 @@ function parse(rest, command) {
   return opts;
 }
 
-// A path inside any git checkout (a `.git` entry on an ancestor) is development code, never an installed package.
 export function insideGitCheckout(file, exists = existsSync) {
-  // A pnpm store is an install location even when it sits inside a workspace that is itself a git checkout (the Mac keeps
-  // .pnpm-store under /Volumes/D/claude).
   if (file.split(/[\\/]+/).some((seg) => seg === ".pnpm-store" || seg === ".pnpm")) return false;
   let dir = path.dirname(file);
   for (;;) {
@@ -142,8 +128,6 @@ export function insideGitCheckout(file, exists = existsSync) {
 const CLI_TAIL = path.join("@rightkit", "release", "cli", "right-release.mjs");
 const SHIM_TARGET = /(%~dp0|%dp0%|\$basedir|\$PSScriptRoot)?([^\s"'%$=;~]*node_modules[\\/]@rightkit[\\/]release[\\/]cli[\\/]right-release\.mjs)/;
 
-/** Target `cli/right-release.mjs` behind the `right-release` bin on PATH: the realpath of the bin when it is the script
- * itself, otherwise the path a pnpm/npm shim (.cmd, .ps1 or sh script) names, resolved against the shim's directory. */
 export function cliFromPathBin({ env = process.env, exists = existsSync, readFile = (f) => readFileSync(f, "utf8") } = {}) {
   const found = [];
   for (const dir of String(env.PATH ?? env.Path ?? "").split(path.delimiter).filter(Boolean)) {
@@ -151,12 +135,12 @@ export function cliFromPathBin({ env = process.env, exists = existsSync, readFil
       const bin = path.join(dir, name);
       if (!exists(bin)) continue;
       let real = bin;
-      try { real = realpathSync(bin); } catch { /* keep lexical */ }
+      try { real = realpathSync(bin); } catch {  }
       if (real.endsWith(path.join("cli", "right-release.mjs"))) { found.push(real); continue; }
       try {
         const m = SHIM_TARGET.exec(readFile(real));
         if (m) found.push(path.resolve(dir, (m[1] ? m[2].replace(/^[\\/]+/, "") : m[2]).split(/[\\/]/).join(path.sep)));
-      } catch { /* unreadable shim */ }
+      } catch {  }
     }
   }
   return found;
@@ -166,14 +150,12 @@ const versionOf = (cli, readFile) => {
   try { return JSON.parse(readFile(path.join(path.dirname(cli), "..", "package.json"))).version; } catch { return "0.0.0"; }
 };
 
-/** Global-root candidates: `<root>/@rightkit/release/...` (npm, pnpm <= 10) and `<root>/<hash>/node_modules/@rightkit/release/...`
- * (pnpm 11 global layout), highest installed version first. */
 export function cliFromGlobalRoots(roots, { exists = existsSync, readdir = (d) => readdirSync(d), readFile = (f) => readFileSync(f, "utf8") } = {}) {
   const found = [];
   for (const root of roots) {
     found.push(path.join(root, CLI_TAIL));
     let names = [];
-    try { names = readdir(root); } catch { /* root absent */ }
+    try { names = readdir(root); } catch {  }
     for (const name of names) found.push(path.join(root, name, "node_modules", CLI_TAIL));
   }
   return found.filter((f) => exists(f))
@@ -182,9 +164,6 @@ export function cliFromGlobalRoots(roots, { exists = existsSync, readdir = (d) =
     .map((x) => x.f);
 }
 
-/** Installed @rightkit/release CLI for the Windows task: explicit --cli / RIGHT_RELEASE_INSTALLED_CLI, else the target of the
- * `right-release` bin on PATH, else the global package roots (`npm root -g`, `pnpm root -g`, hashed pnpm 11 layout included).
- * Only a candidate inside a git checkout is refused; the installed package may itself run install. */
 export function resolveInstalledCli({ explicit, env = process.env, globalRoots = defaultGlobalRoots, exists = existsSync, readFile, readdir, pathBin = cliFromPathBin } = {}) {
   const fixed = explicit || env.RIGHT_RELEASE_INSTALLED_CLI;
   const candidates = fixed
@@ -193,7 +172,7 @@ export function resolveInstalledCli({ explicit, env = process.env, globalRoots =
   for (const candidate of candidates) {
     if (!exists(candidate)) continue;
     let real = candidate;
-    try { real = realpathSync(candidate); } catch { /* keep lexical */ }
+    try { real = realpathSync(candidate); } catch {  }
     if (insideGitCheckout(real, exists)) continue;
     return candidate;
   }
@@ -210,13 +189,9 @@ function defaultGlobalRoots() {
   return roots;
 }
 
-// The node a scheduled job runs is the real file, never a version manager's link to it: nvm-windows' C:\\nvm4w\\nodejs is a symlink into the user profile that a
-// scheduled task context cannot always follow (the Dell task failed with 0x80070003, path not found, 2026-11-02).
 const realNode = () => { try { return realpathSync.native(process.execPath); } catch { return process.execPath; } };
 export function scheduleSpec({ platform = process.platform, nodePath = realNode(), cli = path.join(path.dirname(fileURLToPath(import.meta.url)), "cli", "right-release.mjs"), home = os.homedir() } = {}) {
   if (platform === "darwin") {
-    // launchd cannot open log files on an external volume for a background job (spawn fails with EX_CONFIG);
-    // `disk run` writes its own structured log to disk-hygiene.jsonl on the heavy volume.
     const file = path.join(home, "Library", "LaunchAgents", `${LAUNCHD_LABEL}.plist`);
     const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -241,12 +216,10 @@ Register-ScheduledTask -TaskName '${WINDOWS_TASK}' -Action $a -Trigger $t -Setti
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-/** CLI to copy into the stable root: --cli / RIGHT_RELEASE_INSTALLED_CLI, else this very package when it is not a checkout
- * (the usual `right-release disk schedule install` from the installed package), else the discovered installed package. */
 export function sourceCli({ explicit, env = process.env, self = path.join(here, "cli", "right-release.mjs"), resolve = resolveInstalledCli } = {}) {
   if (explicit || env.RIGHT_RELEASE_INSTALLED_CLI) return resolve({ explicit, env });
   let real = self;
-  try { real = realpathSync(self); } catch { /* keep lexical */ }
+  try { real = realpathSync(self); } catch {  }
   if (existsSync(self) && !insideGitCheckout(real)) return self;
   return resolve({ explicit, env });
 }
@@ -257,9 +230,6 @@ const AGE_LIMIT_HOURS = 26;
 
 const humanAge = (ms) => (ms < 3600_000 ? `${Math.max(0, Math.round(ms / 60_000))} min` : `${(ms / 3600_000).toFixed(1)} h`);
 
-/** What the log says about the hourly job: the newest completed full pass (disk.run.ok or disk.floor.warn; a legacy line without
- * `pass` is a full pass) and the newest light pass. A problem when there is no full pass on record or it is older than `maxHours`.
- * A light pass alone never satisfies the requirement: it proves the job fires, not that the daily work ran. Pure. */
 export function evaluateRunAge({ events, now, maxHours = AGE_LIMIT_HOURS }) {
   const newest = (accept) => events.filter(accept).sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts)).at(-1) ?? null;
   const lastFull = newest((e) => (e.event === "disk.run.ok" || e.event === "disk.floor.warn") && e.pass !== "light" && Number.isFinite(Date.parse(e.ts)));
@@ -294,8 +264,6 @@ function scheduleStatus({ platform, stdout, env = process.env, home: defaultHome
   stdout("  binding ok: stable root, target present");
   const now = injected.now ?? Date.now();
   const logFile = injected.logFile ?? path.join(readDiskPolicy().heavyVolume[platformKey(platform)], "disk-hygiene.jsonl");
-  // The newest full and light lines, each found by a backwards scan that grows until it hits one (a busy day can bury them under
-  // thousands of sweep lines). A log that cannot be read is said so: "no completed full run" would be a guess.
   let events;
   try {
     events = injected.readEvents ? injected.readEvents(logFile) : [lastEvent(logFile, ["disk.run.ok", "disk.floor.warn"], { accept: (e) => e.pass !== "light" }), lastEvent(logFile, ["disk.run.light"])].filter(Boolean);
@@ -308,9 +276,8 @@ function scheduleStatus({ platform, stdout, env = process.env, home: defaultHome
   if (age.lastLight) stdout(`  last light run: ${humanAge(now - Date.parse(age.lastLight.ts))} ago`);
   else stdout("  last light run: none recorded");
   for (const p of age.problems) stdout(`  PROBLEM: ${p}`);
-  // Informational: the emergency purge is simply off until a calibration is recorded, which is not a fault of the job.
   let calibrated = null;
-  try { calibrated = lastEvent(logFile, ["disk.calibrated"]); } catch { /* an unreadable log counts as no calibration */ }
+  try { calibrated = lastEvent(logFile, ["disk.calibrated"]); } catch {  }
   const calibratedAt = calibrated ? Date.parse(calibrated.ts) : NaN;
   stdout(Number.isFinite(calibratedAt) ? `  calibration: recorded ${humanAge(now - calibratedAt)} ago` : "  calibration: NOT RECORDED (emergency purge disabled)");
   return loaded && age.ok ? 0 : 1;
@@ -359,13 +326,10 @@ function schedule(sub, { stdout, cli, platform = process.platform, env = process
   return 0;
 }
 
-// ---- agent-env and probe: keep every agent and child-tool write on the external root (Adrian, 2026-10-17) -------------------
-
 const defaultAgentFs = { existsSync, statSync, mkdirSync, writeFileSync, unlinkSync, realpathSync };
 
 const pathFor = (platform) => (platform === "win32" ? path.win32 : path.posix);
 
-/** External root used when --root is absent: D:\ on Windows, /Volumes/D on macOS. No other platform is supported. */
 export function defaultExternalRoot(platform = process.platform) {
   if (platform === "win32") return "D:\\";
   if (platform === "darwin") return "/Volumes/D";
@@ -378,9 +342,6 @@ function envValue(env, name, platform) {
   return key === undefined ? undefined : env[key];
 }
 
-/** The one table of agent-environment paths, relative to the external root, identical on Windows and macOS (these are the D:
- * paths RustRight already applied to the user environment). RustRight's broker imports this. `agentHome` rows are emitted only
- * with --include-agent-homes. CARGO_TARGET_DIR is deliberately absent: RustRight owns cargo targets. */
 export const AGENT_ENV_TABLE = Object.freeze([
   { name: "TEMP", segments: ["agent-cache", "tmp"] },
   { name: "TMP", segments: ["agent-cache", "tmp"] },
@@ -410,7 +371,6 @@ export const AGENT_ENV_TABLE = Object.freeze([
   { name: "CLAUDE_CONFIG_DIR", segments: ["agent-home", "claude"], agentHome: true },
 ]);
 
-/** Ordered variable map for one external root from AGENT_ENV_TABLE. Pure. */
 export function agentEnvMap({ root, platform = process.platform, includeAgentHomes = false } = {}) {
   if (!root) throw new Error("agentEnvMap needs a root");
   const p = pathFor(platform);
@@ -425,7 +385,6 @@ export const AGENT_ENV_NOTES = [
 const shQuote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
 const psQuote = (v) => `'${String(v).replace(/'/g, "''")}'`;
 
-/** Render the map as a shell script, a PowerShell script, a cmd batch or JSON. Pure. */
 export function renderAgentEnv(map, { format, root, notes = AGENT_ENV_NOTES } = {}) {
   if (format === "json") return JSON.stringify({ root, env: Object.fromEntries(map.map((m) => [m.name, m.value])), notes }, null, 2);
   if (format === "sh") return [...notes.map((n) => `# ${n}`), ...map.map((m) => `export ${m.name}=${shQuote(m.value)}`)].join("\n");
@@ -452,12 +411,11 @@ function parseAgentEnv(rest, platform) {
 
 const LOCAL_UNC_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]", "."]);
 
-/** Realpath of `value`, resolving its nearest existing ancestor when the path itself does not exist yet. Null when nothing resolves. */
 function realpathOfExisting(value, realpath) {
   let current = value;
   let rest = "";
   for (;;) {
-    try { return rest ? path.posix.join(realpath(current), rest) : realpath(current); } catch { /* try the parent */ }
+    try { return rest ? path.posix.join(realpath(current), rest) : realpath(current); } catch {  }
     const up = path.posix.dirname(current);
     if (up === current) return null;
     rest = rest ? `${path.posix.basename(current)}/${rest}` : path.posix.basename(current);
@@ -465,11 +423,6 @@ function realpathOfExisting(value, realpath) {
   }
 }
 
-/** True when `value` lies on the internal drive, or cannot be proven external. Windows: a path on the system drive, including the
- * `\\?\C:\`, `\\.\C:\` and `\\?\UNC\localhost\C$\` / `\\localhost\C$\` spellings; any other path on this machine's own host name or
- * loopback, a relative path and any device or volume-GUID path are unprovable and count as internal. macOS: any path outside
- * /Volumes, and a /Volumes entry that resolves outside it (`/Volumes/Macintosh HD` is a symlink to /). Pure apart from the
- * injectable `realpath` used on macOS. */
 export function pointsAtInternalDrive(value, { platform = process.platform, env = {}, realpath = realpathSync } = {}) {
   const v = String(value ?? "");
   if (platform === "win32") {
@@ -516,11 +469,8 @@ function uniqueProbeName(nonce) {
   return `.rk-disk-probe-${process.pid}-${nonce ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`}`;
 }
 
-/** Create then immediately remove one 0-byte uniquely named file in `dir`. Writes nothing else. Pure with injected fs. */
 const BLOCKED_CODES = new Set(["EACCES", "EPERM", "EROFS"]);
 
-/** Outcome: `allowed` (created and removed), `blocked` (EACCES/EPERM/EROFS), or `error` (missing directory or any other
- * failure, with its code). A failed removal is `allowed` with code `UNLINK_<code>` and `leftover` set. */
 export function probeDirectory(dir, { fs = defaultAgentFs, nonce, platform = process.platform } = {}) {
   let file;
   try {
@@ -540,8 +490,6 @@ export function probeDirectory(dir, { fs = defaultAgentFs, nonce, platform = pro
   return { outcome: "allowed", code: null };
 }
 
-/** Locations that must be blocked for agents: user profile root, local temp (AppData\Local\Temp / default OS temp), OS temp, and
- * the external root. */
 export function probeLocations({ platform = process.platform, env = process.env, home = os.homedir(), tmpdir = os.tmpdir(), root } = {}) {
   const p = pathFor(platform);
   const localTemp = platform === "win32"
@@ -557,15 +505,10 @@ export function probeLocations({ platform = process.platform, env = process.env,
 
 export const PROBE_SCHEMA = "rightkit.disk.probe.v1";
 
-/** Probe all four locations; the report is the exact `rightkit.disk.probe.v1` shape. `internalWritable` is true when any
- * internal location (profile, local-temp, os-temp) accepted the probe file. */
 export function runProbe({ platform = process.platform, env = process.env, home, tmpdir, root, fs = defaultAgentFs, nonce, host = os.hostname() } = {}) {
   const locations = probeLocations({ platform, env, ...(home ? { home } : {}), ...(tmpdir ? { tmpdir } : {}), root });
   const probed = locations.map((l) => ({ l, r: probeDirectory(l.dir, { fs, nonce, platform }) }));
   const external = locations.find((l) => l.location === "external-root").dir;
-  // Fail closed. An internal location is sealed only when the write was refused (EACCES, EPERM, EROFS) or the directory does not
-  // exist (ENOENT); ENOSPC, EBUSY and every other error prove nothing, so they count against the probe. The external root must
-  // accept the probe file, or agent writes have nowhere to go.
   const problems = [];
   for (const { l, r } of probed) {
     if (l.location === "external-root") {
@@ -588,8 +531,6 @@ export function renderProbe(report) {
   return [...report.results.map((r) => `${r.outcome.toUpperCase().padEnd(8)} ${r.location.padEnd(14)} ${r.path}${r.code ? `  (${r.code})` : ""}`), report.internalWritable ? "INTERNAL DRIVE IS WRITABLE" : "internal drive is not writable"].join("\n");
 }
 
-/** Compare the live environment with the map. Each row: ok (under root), elsewhere (external, not under root), internal (set on
- * the internal drive), unset (tool default lands on the internal drive). */
 export function checkAgentEnv(map, { env = process.env, platform = process.platform, root } = {}) {
   return map.map(({ name, value }) => {
     const current = envValue(env, name, platform);
@@ -612,7 +553,7 @@ function agentEnvCommand(rest, { env, stdout, platform, deps }) {
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) return fail(`root ${root} is missing`);
   if (platform === "darwin") {
     let real = root;
-    try { real = fs.realpathSync(root); } catch { /* keep lexical */ }
+    try { real = fs.realpathSync(root); } catch {  }
     if (!real.startsWith("/Volumes/")) return fail(`root ${root} resolves to ${real}, not an external volume`);
   }
   const writable = probeDirectory(root, { fs, nonce: deps.nonce, platform });
@@ -712,7 +653,6 @@ export async function runDiskCommand(args = process.argv.slice(2), { env = proce
     const floors = checkFloors({ policy, platform, ...(deps.check?.space ? { space: deps.check.space } : {}) });
     const below = floors.filter((f) => f.agentVolume && f.warn);
     if (below.length) {
-      // Recording a calibration while the volume is already under its floor would make a chronically low volume an accident.
       const lines = below.map((f) => (f.error ? `${f.label}: free space cannot be read (${f.error})` : `${f.label}: ${formatBytes(f.freeBytes)} free, ${formatBytes(f.thresholdBytes - f.freeBytes)} below its floor of ${formatBytes(f.thresholdBytes)}`));
       lines.push("Nothing was recorded: lower the floor in disk-policy.json or free space first, so that running this volume low is a decision, never an accident.");
       out({ calibrated: false, below: below.map((f) => ({ id: floorKey(f), freeBytes: f.freeBytes ?? null, thresholdBytes: f.thresholdBytes ?? null })) }, lines.join("\n"));
@@ -721,9 +661,8 @@ export async function runDiskCommand(args = process.argv.slice(2), { env = proce
     const ts = new Date(nowMs).toISOString();
     const recorded = floors.map((f) => ({ id: floorKey(f), label: f.label, path: f.path, thresholdBytes: f.thresholdBytes ?? null, freeBytes: f.freeBytes ?? null, agentVolume: Boolean(f.agentVolume) }));
     logEvent(logFile, { ts, event: "disk.calibrated", floors: recorded });
-    // logEvent never throws; read the line back so "recorded" is only ever said about a line that is in the log.
     let found = false;
-    try { found = Boolean(lastEvent(logFile, ["disk.calibrated"], { accept: (e) => e.ts === ts })); } catch { /* not found */ }
+    try { found = Boolean(lastEvent(logFile, ["disk.calibrated"], { accept: (e) => e.ts === ts })); } catch {  }
     if (!found) {
       out({ calibrated: false, error: `cannot write ${logFile}` }, `Nothing was recorded: ${logFile} cannot be written`);
       return { exitCode: 1, calibrated: false, floors };
@@ -750,7 +689,6 @@ export async function runDiskCommand(args = process.argv.slice(2), { env = proce
     return { exitCode: purged.results.some((r) => !r.ok) ? 1 : 0, purged };
   }
   if (command === "run") {
-    // Self-check first: a broken binding (non-stable target, missing package or dependency) is logged and fails the run.
     const self = (deps.selfCheck ?? selfCheck)({ moduleDir: path.resolve(here, "."), platform, env, ...(deps.selfCheckOptions ?? {}) });
     if (!self.ok) {
       for (const problem of self.problems) stdout(`ERROR: disk run self-check: ${problem}`);
@@ -759,21 +697,13 @@ export async function runDiskCommand(args = process.argv.slice(2), { env = proce
     }
     const nowMs = deps.now ?? Date.now();
     const log = (event) => logEvent(logFile, { ts: new Date(nowMs).toISOString(), ...event });
-    // The hourly job passes --auto: the first run after the full-pass time is the full pass, every other run is light.
-    // A bare `disk run` is always the full pass.
-    // A log that does not exist means the job never ran (full pass due). A log that exists but cannot be read (EIO, a volume that went away)
-    // proves nothing about the last full pass: the run stays light instead of repeating the full pass every hour.
     let lastFull = null;
     let logReadError = null;
     if (opts.auto) {
       try { lastFull = lastEvent(logFile, ["disk.run.ok", "disk.floor.warn"], { accept: (e) => e.pass !== "light" }); } catch (error) { logReadError = error; }
     }
     const light = opts.light || (opts.auto && (logReadError !== null || !fullPassDue({ now: nowMs, lastFullMs: lastFull ? Date.parse(lastFull.ts) : null })));
-    // Only the agent volume running below its soft floor is an emergency: the undo window is spent
-    // (days 0, so what this pass just moved is purged too). Warnings from other floors or writers are not.
     const emergencyFloor = (floors) => floors.find((f) => f.agentVolume && f.warn && !f.absent);
-    // Purging without an undo window on numbers nobody has looked at is how a mis-set floor would empty every holding folder each
-    // hour, so it waits for a recorded calibration (`disk check --calibrate`). Without one the run is an ordinary run: null.
     const emergencyPurge = (squeezed, floors) => {
       const gap = calibrationGap({ logFile, floors });
       if (gap) {
@@ -781,7 +711,6 @@ export async function runDiskCommand(args = process.argv.slice(2), { env = proce
         stdout(`EMERGENCY SKIPPED (${gap}): ${squeezed.label} is below its floor but no calibration is recorded; run \`right-release disk check --json\`, compare freeBytes with the floor, then \`right-release disk check --calibrate\``);
         return null;
       }
-      // Only the holding bases on the squeezed volume: emptying another volume's undo window would free nothing here.
       const bases = holdingBasesOnVolume(squeezed.path, { policy, platform, env, ...(deps.deviceOf ? { deviceOf: deps.deviceOf } : {}) });
       const purged = purgeHoldings({ policy, platform, env, days: 0, bases, ...deps.purge });
       stdout(`purged ${purged.results.filter((r) => r.ok).length} holding dir(s), ${formatBytes(purged.purgedBytes)}`);
@@ -791,8 +720,6 @@ export async function runDiskCommand(args = process.argv.slice(2), { env = proce
     };
 
     if (light) {
-      // Stat-only: free space of the floors, the cheap temp-like writers and the scratch roots. No du of any writer, no workspace
-      // scan, no stray walk, and lsof only once a candidate exists. It purges nothing but in the emergency.
       ensureScratchRoots({ policy, platform, env });
       const floorOptions = { policy, platform, ...(deps.check?.space ? { space: deps.check.space } : {}) };
       const floorsBefore = checkFloors(floorOptions);
@@ -831,9 +758,8 @@ export async function runDiskCommand(args = process.argv.slice(2), { env = proce
     const warn = after.warn;
     const lead = leadFloor(after.floors ?? [after.floor]);
     log({ event: warn ? "disk.floor.warn" : "disk.run.ok", pass: "full", warnings: after.warnings, freeBytes: lead.freeBytes ?? null, floorId: lead.id ?? lead.label, movedBytes: applied.movedBytes, kept: p.skipped.filter((s) => s.reason === "kept").length, leased: p.skipped.filter((s) => s.reason === "leased").length });
-    // One report a UTC day: its per-unit sizes need a du per scratch run, which only the daily pass may afford.
     let previousReport = null;
-    try { previousReport = lastEvent(logFile, ["disk.report"]); } catch { /* unreadable log: this report has no delta */ }
+    try { previousReport = lastEvent(logFile, ["disk.report"]); } catch {  }
     if (reportDue({ lastReportTs: previousReport?.ts, now: nowMs })) {
       const scratchUnits = measureScratchUnits({ policy, platform, env, ...(deps.check?.size ? { size: deps.check.size } : {}) });
       log(buildDiskReport({ check: after, previous: previousReport, now: nowMs, policy, scratchUnits, moved: applied.movedBytes, purged: purged.purgedBytes }));

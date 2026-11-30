@@ -1,4 +1,3 @@
-// Map a validated targets.win.msix config block onto buildMsix() options.
 import path from "node:path";
 import { assertValidMsixTarget, updaterKind } from "./msix-config.mjs";
 

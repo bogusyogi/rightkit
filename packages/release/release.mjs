@@ -80,7 +80,6 @@ const SIGN_MACOS = path.resolve(TOOL_ROOT, "sign-macos.mjs");
 const NOTARIZE_MACOS = path.resolve(TOOL_ROOT, "notarize-macos.mjs");
 const SIGN_UPDATER = path.resolve(TOOL_ROOT, "sign-updater.mjs");
 const RIGHTKIT_VERSIONS = JSON.parse(readFileSync(path.resolve(TOOL_ROOT, "rightkit-versions.json"), "utf8"));
-// The running package's own version: the bundled feed lags by one release (it is written after the publish).
 const VERSION = JSON.parse(readFileSync(path.resolve(TOOL_ROOT, "package.json"), "utf8")).version;
 const TIERS = new Set(["patch", "update"]);
 const RIGHTKIT_ALLOWED = buildAllowedVersions(
@@ -96,27 +95,16 @@ const RIGHTKIT_CARGO_ALLOWED = buildAllowedVersions(
   RIGHTKIT_VERSIONS.registry?.cargo,
 );
 const RIGHTKIT_OWNERSHIP = JSON.parse(readFileSync(path.resolve(TOOL_ROOT, "rightkit-ownership.json"), "utf8"));
-// Exact RightKit versions proven against the canonical registries for THIS app's locks (see rightkit-registry-resolver.mjs).
-// Exact membership only: a verified version never widens the bundled min..max range.
 let rightKitVerifiedNpm = new Map();
 const FORBIDDEN_RIGHTKIT_SPEC = /^(?:git|file|link|workspace):|github|github\.com/i;
 const WINDOWS_NSIS_SIGNING_CONTRACT = "windows-raw-exe-authenticode-before-nsis-v1";
 const WINDOWS_PORTABLE_SIGNING_CONTRACT = "windows-raw-exe-authenticode-before-portable-v1";
-// A native multi-exe payload (no Tauri bundle) packed by its own NSIS script (rightkit#428, #871): every payload file is Authenticode-signed first,
-// the installer is assembled from the signed bytes (`right-release nsis-pack`), each signed file is proved embedded, then the installer is signed.
 const WINDOWS_PAYLOAD_SIGNING_CONTRACT = "windows-payload-authenticode-before-nsis-v1";
 const DEFAULT_NOTARIZATION_TIMEOUT_MS = 30 * 60 * 1000;
 
-// Apple Developer ID and notary secrets: the only secrets the signing jobs of the managed release chain
-// (macos-sign, and dev-mac-sign when devArtifact.mac is "notarize") may reference.
 const APPLE_RELEASE_SECRETS = ["APPLE_CERTIFICATE_BASE64", "APPLE_CERTIFICATE_PASSWORD", "APPLE_KEYCHAIN_PASSWORD", "APPLE_API_KEY_BASE64", "APPLE_API_KEY", "APPLE_API_ISSUER"];
-// Package-manager publication tokens of the managed publish-package-managers lane.
 const PACKAGE_MANAGER_PUBLISH_SECRETS = ["HOMEBREW_TAP_TOKEN", "WINGET_CREATE_GITHUB_TOKEN"];
 
-// @rightkit/ci `swift.privatePackages` (0.2.41) renders one configure step and one cleanup step, with the
-// token passed through step `env` as `RIGHT_GIT_PRIVATE_TOKEN_<n>: ${{ secrets.<NAME> }}`, into exactly these
-// workflow/job pairs. Nothing else may reference the declared secret: not another job of these workflows, not
-// package-smoke, publish-npm or publish-package-managers, and not a signing, qualification or publish job.
 const SWIFT_PRIVATE_STEP_NAMES = new Set(["Configure private Swift package access", "Remove private Swift package access"]);
 const SWIFT_PRIVATE_ANY_PROFILE = { only: "any profile", allows: () => true };
 const SWIFT_PRIVATE_NODE_PROFILE = { only: "the node profile", allows: (manifest) => (manifest?.profile ?? "node") === "node" };
@@ -133,8 +121,6 @@ const SWIFT_PRIVATE_JOBS = new Map([
   ["release-candidate.yml", new Map([["candidate", SWIFT_PRIVATE_ANY_PROFILE]])],
   ["regenerate.yml", new Map([["regenerate", SWIFT_PRIVATE_ANY_PROFILE]])],
 ]);
-// release-candidate.yml and regenerate.yml are dispatch lanes by design. In ci.yml and qualification.yml a
-// workflow_dispatch trigger would let a manual run of any ref reach the credential.
 const SWIFT_PRIVATE_DISPATCH_WORKFLOWS = new Set(["release-candidate.yml", "regenerate.yml"]);
 
 const args = process.argv.slice(2);
@@ -154,20 +140,10 @@ const opts = {
   resumeFrom: null,
 };
 
-// E01: every independent problem of one run is collected and reported together; the doctor and the build share it.
-// `check` / `reject` record a finding and continue; a check whose input comes from a failed one is not run on that bad input
-// but reported as `not run because <check> failed` (one line, not a finding: the failed check is the one blocking problem of that
-// cause); a throw inside a check is a finding, never a crash. `fail` stays for what cannot continue (it prints what was
-// collected first). The build stops at one checkpoint (before the release lock, install, checks and compile) when any finding
-// exists, so no build step or other side effect ever follows a failed check.
-const problems = []; // { name, detail }
-const notRunLines = []; // what a failed check kept from running; reported beside the findings, never counted as one
+const problems = [];
+const notRunLines = [];
 const failedChecks = new Set();
-// The three rows only the doctor owns (admission.mjs skips them in its own pass) are not admission findings, so nothing else puts
-// their id before the text. The doctor does, as it does for every admission row: `right-release: <row>: <text>`, the text the
-// build's controller prints after `right-release build: <row>: `.
 const DOCTOR_OWNED_ROWS = new Set(["rightkit-registry", "build-inputs", "dirty-inputs"]);
-// The list entry when this release is for a repository RightKit does not bind (unbound-repository.mjs), else null. Read once, on first use.
 let unboundMemo;
 function unbound() {
   if (unboundMemo === undefined) unboundMemo = unboundRepository({ root, source: workerSource });
@@ -179,8 +155,6 @@ function reject(name, detail) {
   failedChecks.add(name);
   problems.push({ name, detail: opts.doctor && DOCTOR_OWNED_ROWS.has(name) ? `${name}: ${detail}` : detail });
 }
-// A validator that runs inside a check() refuses with this instead of calling fail(): the check records it as a finding and the
-// doctor goes on to the next rule. `rowId` names the rule; `problems` lists every finding the rule has when it has more than one.
 class ReleaseRefusal extends Error {
   constructor(message, rowId, found = [message]) {
     super(message);
@@ -192,7 +166,6 @@ class ReleaseRefusal extends Error {
 function rejectBlocked(name, blockers, what = name) {
   const blocker = blockers.find((candidate) => failedChecks.has(candidate));
   if (!blocker) return false;
-  // The check counts as failed for the checks that read it (they are not run either), but it adds no problem of its own.
   failedChecks.add(name);
   notRunLines.push(`${what} not run because ${blocker} failed`);
   return true;
@@ -225,7 +198,6 @@ for (let i = 0; i < args.length; i++) {
   else if (arg === "--skip-hardening") fail("--skip-hardening is forbidden; use exact artifact/source-bound hardeningAllowances");
   else if (arg === "--doctor") opts.doctor = true;
   else if (arg === "--gates") opts.gates = true;
-  // The doctor applies the build's admission by default; --admission is the old spelling of that, kept so scripts still run.
   else if (arg === "--admission") opts.admission = true;
   else if (arg === "--inspect") opts.inspect = true;
   else if (arg === "--strict") opts.strict = true;
@@ -251,7 +223,6 @@ if (opts.resumeFrom && !MAC_RESUME_PHASES.includes(opts.resumeFrom)) usage(2, `i
 const sccacheVersion = assertSharedSccachePrerequisite();
 
 const requestedConfigPath = path.resolve(opts.config);
-// Native: expands a Windows short name (RUNNER~1), so the path compares with Git's long root below.
 const configPath = opts.doctor ? realpathSync.native(requestedConfigPath) : requestedConfigPath;
 let doctorInvocation;
 if (opts.doctor) {
@@ -269,36 +240,26 @@ let config;
 try { config = await importReleaseConfig(configPath); } catch (error) { fail(`release config could not be loaded (${configPath}): ${error instanceof Error ? error.message : String(error)}`); }
 if (!config) usage(2, `config did not export default: ${configPath}`);
 if (config.schema !== 1) fail(`unsupported config schema: ${config.schema ?? "<missing>"} (expected 1)`);
-// Field-level config refusals (updater.keyFile: keys come from the OS credential provider) are listed with every other finding.
 for (const refusal of releaseConfigFieldProblems(config)) reject(refusal.name, refusal.detail);
 
-// Hosted-workflow policy patterns: defined before the top-level await below uses them.
 const SIGN_EXISTING_SECRETS = new Set(["APPLE_CERTIFICATE_BASE64", "APPLE_CERTIFICATE_PASSWORD", "APPLE_KEYCHAIN_PASSWORD"]);
 const SIGN_EXISTING_ACTIONS = new Set(["actions/checkout", "actions/setup-node", "pnpm/action-setup", "actions/download-artifact", "actions/upload-artifact"]);
 const SIGN_EXISTING_RIGHT_RELEASE_COMMANDS = new Set(["ownership", "sign-dev-artifact"]);
 const SIGN_EXISTING_BUILD_RE = /\b(?:cargo|rustc|xcodebuild|tauri|cmake|msbuild|gradle|notarytool|stapler)\b|swift build|right-release build|--release\b|\b(?:npm|pnpm|yarn) (?:run|build)\b/;
 const SIGN_EXISTING_GUARD = "  private-repo-guard:\n    runs-on: ubuntu-24.04\n    steps:\n      - name: Refuse private repository\n        if: ${{ github.event.repository.private }}\n        run: exit 1\n";
 const SIGN_EXISTING_JOB_HEAD = /^(?:    #[^\n]*\n)*    needs: \[private-repo-guard\]\n    if: \$\{\{ github\.event_name == 'workflow_dispatch' && github\.ref_name == github\.event\.repository\.default_branch \}\}\n    environment: [A-Za-z0-9][A-Za-z0-9._-]*\n    runs-on: (?:macos|xcode)-[A-Za-z0-9._-]+\n(?:    timeout-minutes: \d+\n)?    permissions:\n      contents: read\n      actions: read\n    steps:\n/;
-// Head of the managed `supersede` job (the span starts at the preceding newline, before the job key line).
 const SUPERSEDE_JOB_HEAD = /^\n  supersede:\n    needs: \[private-repo-guard\]\n    if: \$\{\{ github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch \}\}\n    runs-on: ubuntu-[0-9.]+\n    timeout-minutes: \d+\n    permissions:\n      contents: read\n      actions: write\n    steps:\n/;
 
 const root = path.dirname(configPath);
 const workdir = path.resolve(root, config.workdir ?? ".");
-// A native iOS app (xcodegen project; Rust built by iosPackage.prepare) with no src-tauri and no declared nativeAssembly
-// manifest owns no Cargo layout: null, so the Cargo-derived preflight, sweep and package-contract steps are skipped for it.
 const nativeIos = opts.platform === "ios" && !hasDefaultTauriManifest({ appRoot: root });
 const nativeLayout = nativeIos ? null : resolveNativeCargoLayout({ appRoot: root, config });
 const nativeAssembly = config.nativeAssembly;
 const nativeFinalizer = resolveNativeFinalizerConfig(nativeAssembly);
-// RightKit pins are proven against the canonical registries once per release, at build admission by the controller
-// (build-release.mjs). This worker, a resume and the upload consume only that admitted snapshot, through the release's own
-// state root and admission record; a snapshot from anywhere else is refused. The standalone doctor resolves live.
 const rightKitSnapshotFile = process.env[SNAPSHOT_ENV] || null;
-let rightKitResolution = null; // null when the registry resolution failed (recorded as the `rightkit-registry` finding)
-// The worker of a door split (row 7.04): its cwd is the snapshot, which has no git directory. Its commit and source root are the selected
-// commit's and the snapshot's (release-source-identity.mjs); the checkout route reads them from git as before.
+let rightKitResolution = null;
 let workerSource = null;
-let artifactPathContext = null; // the declared-artifact resolver's context (artifactContext, row 7.04c)
+let artifactPathContext = null;
 if (!opts.doctor && process.env.RK_GATE_CHECKOUT) {
   try { workerSource = resolveReleaseSource({ cwd: process.cwd() }); } catch (error) { fail(`${error.code ?? "RK_SOURCE_IDENTITY"}: ${error.message}`); }
 }
@@ -307,7 +268,7 @@ try {
     try {
       const repoRoot = workerSource ? sourceRootOf(workerSource) : git(root, ["rev-parse", "--show-toplevel"]);
       let canonicalTarget = config.targets?.[opts.platform];
-      try { canonicalTarget = expandPackageRecipeTarget(canonicalTarget, { platform: opts.platform, appRoot: root, config }); } catch { /* reported later */ }
+      try { canonicalTarget = expandPackageRecipeTarget(canonicalTarget, { platform: opts.platform, appRoot: root, config }); } catch {  }
       const inputs = resolveReleaseBuildInputs({ repoRoot, appRoot: root, configPath, config, target: canonicalTarget });
       return rightKitLockInventory({ requiredInputs: inputs.requiredInputs, cargoLockPaths: inputs.cargoLockPaths, nativeLayout: inputs.nativeLayout, config, root });
     } catch {
@@ -329,8 +290,6 @@ try {
     ownership: RIGHTKIT_OWNERSHIP,
     releaseVersion: VERSION,
     boundSnapshot,
-    // The doctor is the build's own admission: a pin behind latest is refused, as the build refuses it. --inspect is the
-    // informational view (newer versions are listed, not refused).
     admission: opts.doctor && !opts.inspect,
   });
 } catch (error) {
@@ -346,9 +305,6 @@ if (rightKitResolution) {
   for (const line of notes) console.error(`right-release: note ${line}`);
 }
 if (rightKitResolution) rightKitVerifiedNpm = rightKitResolution.verified.npm;
-// The contracts below are independent of each other; the two that read the proven RightKit versions need the registry resolution.
-// A SwiftPM app or a native iOS app without a package.json has no Node package contract to validate. Each package rule is its
-// own finding (a failed one blocks only the rules that read its result), so one run lists every violation.
 if (!((nativeIos || resolveProjectType({ appRoot: root, config, target: config.targets?.[opts.platform] }) === "swiftpm") && !existsSync(path.join(root, "package.json")))) {
   const packageJson = await check("package-json", [], async () => JSON.parse(await readFile(path.join(root, "package.json"), "utf8")));
   const packageLabel = () => config.app ?? packageJson.value?.name ?? "app";
@@ -362,21 +318,15 @@ if (!((nativeIos || resolveProjectType({ appRoot: root, config, target: config.t
 await check("rightkit-cargo-contract", ["rightkit-registry"], () => {
   validateRightKitCargoContract(root, mergeVerifiedVersions(RIGHTKIT_CARGO_ALLOWED, rightKitResolution.verified.cargo), config.app ?? path.basename(root));
 });
-// One standard dev profile and panic = "unwind" in every app (templates/cargo-profiles.toml).
 await check("cargo-profile-contract", [], () => assertCargoProfileContract(root, config.app ?? path.basename(root)));
-// RightKit QA is mandatory for every app (also SwiftPM apps without a package.json): no QA lane refuses the release.
 await check("qa-adoption", [], () => assertQaAdoption({ appRoot: root, app: config.app }));
 let target = config.targets?.[opts.platform];
-// Declarative winPackage / macPackage (#345) expand to the same hook shape every gate below already checks.
-// When it fails, `target` is not usable: every check that reads it is reported as not run because `target` failed.
 await check("target", [], () => {
   let expanded;
   try { expanded = expandPackageRecipeTarget(target, { platform: opts.platform, appRoot: root, config }); } catch (error) { throw new Error(`${config.app ?? "app"} ${opts.platform} ${error.message}`); }
   if (!expanded) throw new Error(`${config.app ?? "app"} has no ${opts.platform} release target`);
   target = expanded;
 });
-// Row 7.04c (R-T1, R-T4): in a door split each Cargo manifest's target is bound now, once, before any step runs, and no step the app owns may name
-// a target-relative path (the snapshot has no target directory). Checkout mode checks nothing here.
 await check("split-artifact-paths", ["target"], () => {
   if (!workerSource) return;
   assertSplitCommandPaths(releaseCommandSteps({ target, config, root }), artifactContext());
@@ -384,18 +334,15 @@ await check("split-artifact-paths", ["target"], () => {
 const legalCheck = await check("legal-contract", [], () => (config.legal
   ? assertLegalReleaseContract(root, config.legal, config.app ?? path.basename(root), opts.platform)
   : null));
-// CSP and Tauri capability drift (#1136): files only, the same row in the doctor and the build.
 await check("security-policy", [], () => (config.security ? assertSecurityPolicy(root, config.security, config.app ?? path.basename(root)) : null));
 const legalContract = legalCheck.ok ? legalCheck.value : null;
-let runtimeManifests = []; // validated sign.runtimeManifests: refreshed after nested/sidecar signing, before the app is sealed (rightkit#722)
-let macSigning; // validated macOS sign.prePackageFiles / sign.nestedCode (mac only)
-let mediaSidecarConfig = null; // validated targets.<mac|win>.mediaSidecar (rightkit-ffmpeg decode sidecar)
-let externalBinConfig = null; // validated targets.<mac|win>.externalBin (generic Tauri externalBin sidecars, #270)
-let androidTarget; // validated Android AAB target (android only; see android-release.mjs)
-let iosSpec; // validated iOS iosPackage spec (ios only; package-recipe-targets.mjs expands targets.ios, ios-package-recipe.mjs runs it)
+let runtimeManifests = [];
+let macSigning;
+let mediaSidecarConfig = null;
+let externalBinConfig = null;
+let androidTarget;
+let iosSpec;
 const app = config.app ?? "app";
-// Everything below reads the expanded target. Each independent refusal is its own finding; a check that needs the output of
-// another (mac signing reads the sidecar config, the iOS prepare check reads the iOS spec) is not run (reported as such), never run on it.
 if (!rejectBlocked("target-checks", ["target"], "the target checks (signed, mediaSidecar, externalBin, publishBlocked and the platform signing and package contract)")) {
   if (target.signed !== true) reject("target-signed", `${app} ${opts.platform} must declare signed: true; unsigned release targets are forbidden`);
   if (target.mediaSidecar !== undefined) {
@@ -415,7 +362,6 @@ if (!rejectBlocked("target-checks", ["target"], "the target checks (signed, medi
     else await check("runtime-manifests", [], () => { try { runtimeManifests = validateRuntimeManifestPaths(target.sign.runtimeManifests); } catch (error) { throw new Error(`${app} ${opts.platform} ${error.message}`); } });
   }
   if (target.plugin !== undefined) {
-    // The app's agent plugin ships with it and carries exactly the app's version (rightkit#1442).
     await check("plugin", [], () => { try { assertPluginMatchesApp({ root, plugin: target.plugin, version: config.version }); } catch (error) { throw new Error(`${app} ${opts.platform} ${error.message}`); } });
   }
   if (target.sign?.stageReceipt !== undefined) {
@@ -431,7 +377,6 @@ if (!rejectBlocked("target-checks", ["target"], "the target checks (signed, medi
     if (isMsix) {
       await check("win-msix", [], () => assertValidMsixTarget(target, app));
     } else {
-      // The NSIS and portable rules below depend on which contract the target declares.
       rejectBlocked("win-contract-rules", ["win-signing-contract"], "the win NSIS and portable rules (sign.files, distinct raw EXE and installer files)");
       if (!target.prePackage?.cmd) reject("win-prepackage", `${app} win must declare prePackage for the raw EXE build`);
       const rawFiles = target.sign?.prePackageFiles;
@@ -454,10 +399,6 @@ if (!rejectBlocked("target-checks", ["target"], "the target checks (signed, medi
   if (opts.platform === "mac") {
     if (target.signingContract !== MACOS_PORTABLE_SIGNING_CONTRACT) reject("mac-signing-contract", `${app} mac must declare signingContract: ${MACOS_PORTABLE_SIGNING_CONTRACT}`);
     if (!target.prePackage?.cmd) reject("mac-prepackage", `${app} mac must declare prePackage to materialize Developer ID signing files`);
-    // A string sign.entitlements is the development-signing form (development-signing.mjs reads it for the dev install). Release signing never
-    // reads it. With no sign.prePackageFiles entry carrying entitlements the app would be signed hardened with none and nothing would say so
-    // (CodeRight until 5603d8560). That combination is refused here, before anything builds; the string beside an entry that does carry
-    // entitlements is the dev route's setting and stays allowed.
     if (typeof target.sign?.entitlements === "string" && !(target.sign.prePackageFiles ?? []).some((entry) => entry && typeof entry === "object" && typeof entry.entitlements === "string" && entry.entitlements.trim())) {
       reject("mac-sign-entitlements-string", `${app} mac sign.entitlements is a string, which only development signing reads: release signing would sign the app with no entitlements. Set them on the bundle's sign.prePackageFiles entry ({ file, entitlements })`);
     }
@@ -507,10 +448,6 @@ if (!rejectBlocked("target-checks", ["target"], "the target checks (signed, medi
   }
   if (opts.upload && target.publishBlocked) reject("publish-blocked", `${app} ${opts.platform} publish blocked: ${target.publishBlocked}`);
 }
-/**
- * Assemble preflight inputs from the app's own files. Kept here (not in
- * preflight.mjs) so the check module stays free of release.mjs's config shape.
- */
 function releasePreflight({ config, configPath, root, repoRoot, platform, nativeLayout: suppliedNativeLayout = nativeLayout, projectTarget = config.targets?.[platform], pinnedCargoLocks = [] }) {
   let version;
   try {
@@ -518,15 +455,11 @@ function releasePreflight({ config, configPath, root, repoRoot, platform, native
   } catch {
     version = undefined;
   }
-  // Every Cargo.lock the build compiles from; a vendored-OpenSSL edge in any of
-  // them means the build needs a real Windows Perl.
   const cargoLockPaths = [
     ...(suppliedNativeLayout?.lockCandidates ?? []),
     ...pinnedCargoLocks,
     ...(config.cargoLocks ?? []).map((entry) => path.resolve(root, entry)),
   ].filter((entry, index, entries) => entries.indexOf(entry) === index);
-  // Same scope the build uses (rightkit#927): an iOS target is checked over its Xcode project and local packages only.
-  // The doctor reports a refused scope as an ownership FAIL (never a crash, never a whole-repo scan); the build still throws.
   let ownershipScope = null;
   let ownershipScopeError = null;
   try {
@@ -554,7 +487,6 @@ function releasePreflight({ config, configPath, root, repoRoot, platform, native
 }
 
 if (opts.doctor) {
-  // Every check below is independent unless it names what it needs; a failed input blocks (never feeds) what reads it.
   const inputs = await check("build-inputs", ["target"], () => resolveReleaseBuildInputs({
     repoRoot: doctorInvocation.repoRoot,
     appRoot: root,
@@ -566,8 +498,6 @@ if (opts.doctor) {
     const dirtyInputs = dirtyBuildInputs(doctorInvocation.repoRoot, inputs.value.buildInputs, doctorInvocation.commit);
     if (dirtyInputs.length > 0) throw new Error(`dirty files can change the packaged app; resolve them before release:\n${dirtyInputs.map((file) => `- ${file}`).join("\n")}`);
   });
-  // The build's own admission rows (admission.mjs): the files the build would read and this machine, run with the texts and the
-  // rows the build runs before it takes its lock. The registry, the build inputs and the dirty inputs are this doctor's own steps.
   let notRun = [];
   const admission = await check("admission", ["target"], () => runAdmission({
     root, repoRoot: doctorInvocation.repoRoot, configPath, config, platform: opts.platform, target, tiers: ["files", "host"],
@@ -613,9 +543,6 @@ if (opts.doctor) {
     } else console.log("artifact-storage: no installer-copy scripts detected");
   });
 
-  // Config above, MACHINE below. Printing config never told anyone whether this
-  // box could finish a build; these checks do. The machine preflight reads the resolved build inputs, so it is
-  // BLOCKED when those could not be resolved.
   let failures = [];
   const machine = await check("preflight", ["target", "build-inputs"], () => {
     const { nativeLayout: resolvedNativeLayout, cargoLockPaths: pinnedCargoLocks } = inputs.value;
@@ -626,9 +553,6 @@ if (opts.doctor) {
     console.log(formatPreflight(machine.value));
     failures = preflightFailures(machine.value);
   }
-  // --gates: run the build's pre-build source gates (release-switch scan, feature closure, release dependencies,
-  // devtools, production mode) over this app and report each finding as a FAIL row. They read the expanded target
-  // (and, on iOS, the iOS spec), so a failed one of those blocks them.
   let gateFindings = [];
   if (opts.gates) {
     const blocker = ["target", ...(opts.platform === "ios" ? ["ios-target"] : [])].find((name) => failedChecks.has(name));
@@ -636,18 +560,15 @@ if (opts.doctor) {
       ? [{ name: "prebuild-gates", detail: `BLOCKED by ${blocker}` }]
       : evaluatePrebuildGates({ root, config, target, platform: opts.platform, iosSpec, nativeIos, nativeAssembly, nativeFinalizer, strict: !opts.dryRun }).findings;
   }
-  // The same rule as the build: the release-switch inventory gates are advice for an unbound repository.
   if (unbound()) {
     for (const finding of gateFindings.filter((entry) => UNBOUND_ADVICE_GATES.has(entry.name))) console.error(adviceLine(`gate ${finding.name}`, finding.detail));
     gateFindings = gateFindings.filter((entry) => !UNBOUND_ADVICE_GATES.has(entry.name));
   }
   const configProblems = problems.length;
-  // The config findings (stderr, as every early refusal always was) and the gate rows (stdout) of this one run.
   printProblems();
   if (gateFindings.length) {
     console.log(gateFindings.map((finding) => `  [FAIL] gate:${finding.name}: ${finding.detail}`).join("\n"));
   }
-  // A row that could not run on this host is not a pass; --strict makes it a blocking problem.
   for (const line of formatNotRun({ notRun })) console.error(`right-release: ${line}`);
   const total = failures.length + gateFindings.length + configProblems + (opts.strict ? notRun.length : 0);
   if (total > 0) {
@@ -657,17 +578,11 @@ if (opts.doctor) {
   process.exit(0);
 }
 
-let prePackScanned = false; // set once a pre-pack payload scan has seen a native binary
-// One checkpoint for the build: every config finding of this run and every source-gate finding are reported together, and
-// nothing below (lock, install, checks, compile, signing) runs while any exists.
-// Source-level gates (release-switch scan, devtools, feature closure, release dependencies, production mode) live in
-// prebuild-gates.mjs so `doctor --gates` runs the exact same code in the same order. They read the expanded target (and the
-// iOS spec), so a failed one of those blocks them.
+let prePackScanned = false;
 const prebuildBlocker = ["target", ...(opts.platform === "ios" ? ["ios-target"] : [])].find((name) => failedChecks.has(name));
 const { findings: allPrebuildFindings, devtoolsAllowance, inventoryText: releaseSwitchInventoryText, presenceAccepted: releasePresenceAccepted } = prebuildBlocker
   ? { findings: [{ name: "prebuild-gates", detail: `BLOCKED by ${prebuildBlocker}` }], devtoolsAllowance: { mode: "denied" }, inventoryText: null }
   : evaluatePrebuildGates({ root, config, target, platform: opts.platform, iosSpec, nativeIos, nativeAssembly, nativeFinalizer, strict: !opts.dryRun });
-// The release-switch inventory gates are advice for an unbound repository; every other prebuild gate still refuses.
 const prebuildAdvice = unbound() ? allPrebuildFindings.filter((finding) => UNBOUND_ADVICE_GATES.has(finding.name)) : [];
 const prebuildFindings = allPrebuildFindings.filter((finding) => !prebuildAdvice.includes(finding));
 for (const finding of prebuildAdvice) console.error(adviceLine(`gate ${finding.name}`, finding.detail));
@@ -677,8 +592,6 @@ if (problems.length || prebuildFindings.length) {
   process.exit(1);
 }
 
-// The lock is an output, so a door split keeps it in the checkout's app directory: the snapshot is the commit's bytes, and a lock directory left
-// there fails the door's after-stage verify (HeardRight Windows package, 2026-11-01: ".cache/right-release is an empty directory the commit does not have").
 const lockRoot = (() => {
   if (!workerSource || !isSnapshotSource(workerSource)) return root;
   const relative = path.relative(sourceRootOf(workerSource), root);
@@ -711,18 +624,13 @@ let nativeFinalization = null;
 let bundleMarkerReceipts = [];
 let windowsExternalBins = null;
 if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT) {
-  // MSIX order: prePackage builds + stages the payload; buildMsix signs inner PE files (DLLs, EXEs),
-  // packs the exact signed bytes, signs the package through sign-windows, verifies signer == Publisher,
-  // writes the App Installer route and the seal record. Never a second signer.
   await runCommand(target.prePackage, root);
-  // Raw payload scan BEFORE the package is packed (a packed MSIX is only readable through its ZIP directory).
   assertNoQaControlBinaries("msix staged payload", [resolveDeclaredPath(root, target.msix.stageDir)], { requireBinary: true, prePack: true });
   const options = msixBuildOptions({ root, target, app: config.app, dryRun: opts.dryRun, receipts: {
     pe: windowsReceiptPath(root, "raw-exe"), msix: windowsReceiptPath(root, "installer"),
     dir: path.dirname(windowsReceiptPath(root, "raw-exe")) } });
   const built = buildMsix(options, { log: (event) => console.log(`right-release: ${JSON.stringify(event)}`) });
   console.log(`right-release: msix ${built.dryRun ? "dry-run" : "built"} ${options.out}`);
-  // Second layer: read the finished package through its ZIP central directory (stored and deflate entries).
   if (!built.dryRun) assertNoQaControlBinaries("msix package", [options.out], { requireBinary: true });
 } else if (opts.platform === "win") {
   const rawFiles = target.sign.prePackageFiles.map((p) => resolveDeclaredPath(root, p));
@@ -730,25 +638,18 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
   const externalPlan = await prepareExternalBin(root);
   await runCommand(target.prePackage, root);
   for (const file of rawFiles) await mustExist(file, `missing raw EXE signing artifact: ${file}`);
-  // Opt-in (sign.stageReceipt): the staged files and every hand-assembled payload copy must still be the bytes the stage receipt recorded, and the receipt a release one.
   if (target.sign?.stageReceipt && !opts.dryRun) { try { assertStageReceiptGuard({ root, config: target.sign.stageReceipt, mode: "release" }); } catch (error) { fail(error.message); } }
   const sidecarPre = sidecarPlan && !opts.dryRun ? verifyStagedSidecars(sidecarPlan) : [];
   const externalPre = externalPlan && !opts.dryRun ? verifyExternalBins(externalPlan) : [];
   const sidecarFiles = [...sidecarPre, ...externalPre].map((file) => file.stagedPath);
   assertNoQaControlBinaries("windows media sidecar and externalBin", sidecarFiles, { prePack: true });
-  // Before signing and packaging: the raw EXE is uncompressed, so a QA control server is visible here.
   assertNoQaControlBinaries("windows raw EXE", rawFiles, { requireBinary: true, prePack: true });
-  // The marker must reach its FINAL value before signing. Tauri rewrites it during
-  // bundling, and doing that to signed bytes invalidates Authenticode — the exact
-  // defect that shipped invalid binaries. Idempotent, so an app that still patches
-  // in its own prePackage script simply reports alreadyPatched here.
   const isNsis = target.signingContract === WINDOWS_NSIS_SIGNING_CONTRACT;
   bundleMarkerReceipts = !isNsis || opts.dryRun ? [] : rawFiles.map((file) => patchTauriBundleType(file, { bundle: target.bundleMarker ?? "nsis" }));
   for (const receipt of bundleMarkerReceipts) {
     console.log(`right-release: bundle marker ${receipt.bundle} ${receipt.alreadyPatched ? "already applied" : "applied"} at offset ${receipt.offset} in ${path.basename(receipt.file)}`);
   }
   await signWindows([...rawFiles, ...sidecarFiles], "raw-exe", root);
-  // Re-signed runtime files changed bytes: re-describe the bundled runtime manifest(s) before the installer wraps them (rightkit#722).
   if (runtimeManifests.length && !opts.dryRun) {
     try { refreshRuntimeManifests({ base: root, manifests: runtimeManifests, log: (line) => console.log(line) }); } catch (error) { fail(error.message); }
   }
@@ -777,13 +678,10 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
   const sidecarPlan = await prepareMediaSidecar(root, { stage: runMacPhase("prepackage") });
   const externalPlan = await prepareExternalBin(root, { stage: runMacPhase("prepackage") });
   if (runMacPhase("prepackage")) await runCommand(target.prePackage, root);
-  // Resolve after prePackage: with storage governance the artifact may live only in RIGHT_RELEASE_ARTIFACT_DIR.
   const signingEntries = macSigning.entries.map((entry) => ({ ...entry, file: resolveReleaseArtifactPath(root, entry.file) }));
   for (const { file } of signingEntries) await mustExist(file, `missing macOS Developer ID signing artifact: ${file}`);
-  // Opt-in (sign.stageReceipt): refuse a dev receipt or a drifted staged / hand-assembled file before anything is signed.
   if (target.sign?.stageReceipt && !opts.dryRun) { try { assertStageReceiptGuard({ root, config: target.sign.stageReceipt, mode: "release" }); } catch (error) { fail(error.message); } }
   assertNoQaControlBinaries("macOS signing set", signingEntries.map(({ file }) => file), { requireBinary: true, prePack: true });
-  // The DMG is built from the .app (notarize.app / the signing set); a compressed DMG cannot be scanned afterwards.
   if (target.notarize.app) {
     const stagedApp = resolveReleaseArtifactPath(root, target.notarize.app);
     await mustExist(stagedApp, `missing macOS app to be packed into the DMG: ${stagedApp}`);
@@ -801,18 +699,13 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
       if (!app) fail("externalBin on macOS needs an .app entry in sign.prePackageFiles");
       writeExternalBinReceipt(root, finishMacExternalBin(externalPlan, app.file, root));
     }
-    // Item #4: run target.preSeal right after codesigning and BEFORE any macOS notarization so ANE/engine identity drift fails before paying notarization time.
     runMacPreSealBeforeNotarize(root);
-    // Opt-in (notarize.appBeforePackage): staple the .app itself before the package step copies it into the DMG.
     if (target.notarize.appBeforePackage) await notarizeAppBeforePackage(root);
   }
 } else if (opts.platform === "android") {
-  // Gradle bundleRelease with upload-key signing (secrets by file path only), then the in-process AAB scan, signer pin and receipt.
   await runAndroidRelease({
     root, app: config.app ?? path.basename(root), target: androidTarget, dryRun: opts.dryRun,
     runGradle: (gradle, env) => runCommand(gradle, root, { env }),
-    // RA-07/RA-08: the production runner of the native compile phases (build-launch.mjs createNativeRunner): the carrier or the resolved executor's client, never a spawn of its own, a fixed result shape with the
-    // receipt's output mapping, and the signing-properties file as a typed path handoff (`signingFile`), never an environment. An injected executor is not accepted here.
     native: createNativeRunner({ cwd: root, env: process.env }),
     resolveArtifact: (declared) => resolveReleaseArtifactPath(root, declared),
     scanFiles: (label, files, scanOptions) => assertNoQaControlBinaries(label, files, scanOptions),
@@ -820,15 +713,11 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
     allowContentOnlyDevtools: devtoolsAllowance.mode === "content-only",
   });
 } else if (opts.platform === "ios") {
-  // Archive and export with Xcode automatic signing in the GUI session, then the IPA verification and the receipt (macOS only;
-  // --dry-run prints the plan anywhere). Upload is a separate command: `right-release upload --platform ios`.
   await runIosPackageRecipe({
     root, app: config.app ?? path.basename(root), spec: iosSpec, dryRun: opts.dryRun,
-    // RA-09: the production runner of the native compile phases (xcodegen, xcodebuild archive/export/test), never an injected executor or a spawn: build-launch.mjs createNativeRunner.
     native: createNativeRunner({ cwd: root, env: process.env }),
     receiptDir: path.resolve(process.env.RIGHT_RELEASE_STATE_ROOT ?? path.join(root, ".right-release", "receipts")),
     scanFiles: (label, files, scanOptions) => assertNoQaControlBinaries(label, files, scanOptions),
-    // The build number counter outlives every release id: it lives in the vault state root that right-release build exports.
     ...(process.env.RIGHT_RELEASE_VAULT_STATE_ROOT ? { counterDir: path.join(path.resolve(process.env.RIGHT_RELEASE_VAULT_STATE_ROOT), "ios-build-numbers") } : {}),
   });
 } else if (nativeAssembly) {
@@ -844,14 +733,11 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
   }
 }
 
-// Extra files or directories the app declares (for example the unpacked bundle or a staged payload).
 assertNoQaControlBinaries("target.qaControlScan", (target.qaControlScan ?? []).map((p) => resolveReleaseArtifactPath(root, p)), { requireBinary: (target.qaControlScan ?? []).length > 0, prePack: true });
 
-// Frontend bundle: no browser-QA mock may ship. Read-only, so it also runs under --dry-run (against a dist that already exists).
 assertNoWebBundleMocksInFrontend("pre-package", { required: false });
 
 if (opts.platform === "mac" && runMacPhase("package")) {
-  // SwiftPM + appBeforePackage: the .app is stapled by now, so right-release packs it into the DMG itself.
   const swiftDmg = swiftMacDmgPlan({ target, projectType: resolveProjectType({ appRoot: root, config, target }), appName: config.app ?? path.basename(root), resolve: (p) => resolveReleaseArtifactPath(root, p) });
   if (swiftDmg) {
     if (opts.dryRun) console.log(`dry-run: build DMG ${swiftDmg.out} from stapled app ${swiftDmg.app}, then sign it`);
@@ -859,7 +745,6 @@ if (opts.platform === "mac" && runMacPhase("package")) {
   }
 }
 if (command && (opts.platform !== "mac" || runMacPhase("package"))) await runCommand(command, root);
-// The package command builds the frontend; a real run must now find and clean it.
 assertNoWebBundleMocksInFrontend("post-package", { required: !opts.dryRun });
 
 for (const rel of target.artifacts ?? []) {
@@ -883,22 +768,15 @@ if (opts.platform === "win" && target.signingContract === WINDOWS_PAYLOAD_SIGNIN
 if (opts.platform === "win" && target.signingContract === WINDOWS_NSIS_SIGNING_CONTRACT) {
   const files = target.sign.files.map((p) => resolveReleaseArtifactPath(root, p));
   for (const file of files) await mustExist(file, `missing signing artifact: ${file}`);
-  // Before the installer earns its own signature, prove it carries the bytes we
-  // signed. An installer-only signature on a mutated payload verifies perfectly
-  // and still installs a binary Windows rejects.
   await verifyWindowsEmbedding({ root, target, files, markers: bundleMarkerReceipts, externalBins: windowsExternalBins });
   await signWindows(files, "installer", root);
   if (target.postSign) await runCommands(target.postSign, root);
   const updaterFiles = [...new Set((target.updater?.artifacts ?? []).map((artifact) => resolveReleaseArtifactPath(root, artifact.file)))];
   const updaterDisabled = winPackageUpdaterDisabled(config.targets?.win, target);
   if (!updaterFiles.length && !updaterDisabled) fail(`${config.app} win must declare updater.artifacts for post-code-signing minisign`);
-  // The key comes from the OS credential provider inside sign-updater; targets.win.updater.keyFile is refused at config validation and never forwarded.
   if (updaterFiles.length) await run("node", [SIGN_UPDATER, ...(opts.dryRun ? ["--dry-run"] : []), ...updaterFiles.flatMap((file) => ["--file", file])], root);
 }
 
-// The portable contract signs every executable before packaging (sign.prePackageFiles) and has no installer-signing block above, so its
-// declared postSign steps were never run on Windows: the line below this one excludes win, and only the NSIS and payload blocks run them.
-// An app that declares post-sign checks under this contract (Pulse: verify-staged and its candidate checks) had them skipped without a word.
 if (opts.platform === "win" && target.signingContract === WINDOWS_PORTABLE_SIGNING_CONTRACT && target.postSign) {
   await runCommands(target.postSign, root);
 }
@@ -924,8 +802,6 @@ if (opts.platform !== "mac" || runMacPhase("harden")) {
       hardeningEvidence = path.join(receiptRoot, opts.platform + "-hardening-evidence.json");
       materializeHardeningEvidence({ root, allowances: target.hardeningAllowances, outputPath: hardeningEvidence });
     }
-    // Fail closed: the installer itself (NSIS LZMA, compressed DMG) cannot be read, so the raw/staged payload must
-    // have been scanned before packing. Inputs that are only ZIP containers (MSIX) are scanned in place.
     if (!opts.dryRun && !prePackScanned) fail("no pre-pack payload scan ran for this release (raw EXE, staged payload or .app); an installer cannot be scanned after packing");
     assertNoQaControlBinaries("hardening targets", scanTargets.map((p) => resolveReleaseArtifactPath(root, p)));
     await run("node", [
@@ -963,21 +839,10 @@ function usage(code, message) {
   process.exit(code);
 }
 
-// Product package scripts may emit final installer bytes directly into the
-// managed artifact directory. Keep legacy target-relative paths working while
-// preferring managed output when the local path does not exist.
-// Release and update builds never contain the QA control server (rightkit-qa-driver `qa-control`).
-// The development lane (development.mjs) does not run this file and is allowed to contain it.
-// `requireBinary`: an input holding no native binary (missing or empty staging dir) is a failure, not a pass.
-// `prePack`: marks that the raw payload was scanned before packing. What stays unscannable after packing
-// (NSIS LZMA payload, compressed DMG) is logged so the release record says so.
 function assertNoQaControlBinaries(label, files, { requireBinary = false, prePack = false } = {}) {
   if (opts.dryRun || files.length === 0) return;
   try {
     const stats = assertNoQaControl(files, label, { requireBinary, allowContentOnlyDevtools: devtoolsAllowance.mode === "content-only" });
-    // D4 binary layer, same inputs: no test-mode marker and no S1-S4 selector name in any native binary.
-    // An unbound repository's own inventory is advice (unbound-repository.mjs), so its declared names are not denied in its binaries;
-    // the test-mode marker and the registry's own deny names are still refused.
     const unboundHere = unbound();
     assertNoReleaseSwitches({ binaryPaths: files, devtools: devtoolsAllowance, inventoryText: unboundHere ? undefined : releaseSwitchInventoryText ?? undefined, appForbid: unboundHere ? [] : config.releaseSwitches?.forbid ?? [], requireBinary: false, presenceAccepted: releasePresenceAccepted ?? [] }, `${label} (release switches)`);
     if (prePack && stats.binaries > 0) prePackScanned = true;
@@ -989,8 +854,6 @@ function assertNoQaControlBinaries(label, files, { requireBinary = false, prePac
   }
 }
 
-// Frontend dist directories to scan: `target.webBundleScan` (explicit, relative to the app root) or, when absent, the
-// Tauri `build.frontendDist` / `build.distDir` of src-tauri/tauri.conf.json. A URL (dev server) is not a bundle.
 function frontendBundleDirs() {
   if (Array.isArray(target.webBundleScan)) return target.webBundleScan.map((p) => path.resolve(root, p));
   const confPath = path.join(root, "src-tauri", "tauri.conf.json");
@@ -1014,8 +877,6 @@ function assertNoWebBundleMocksInFrontend(phase, { required }) {
   } catch (error) { fail(error.message); }
 }
 
-// Row 7.04c (R-T2): one resolver for every declared artifact path. Checkout mode is the historical rule, byte for byte (the app root, then
-// RIGHT_RELEASE_ARTIFACT_DIR); a door split maps a target-prefixed path to its bound Cargo target and never reads the checkout.
 function artifactContext() {
   artifactPathContext ??= splitArtifactContext({
     cwd: root, env: process.env, nativeLayout, config, target: config.targets?.[opts.platform],
@@ -1029,7 +890,6 @@ function resolveReleaseArtifactPath(root, declared) {
   catch (error) { if (error instanceof ArtifactPathError) fail(error.message); throw error; }
 }
 
-/** A declared path that never fell back to the managed artifact directory (a staged payload, a raw EXE): the app root, or in a split the same resolver. */
 function resolveDeclaredPath(root, declared) {
   const context = artifactContext();
   return context.mode === "split" ? resolveReleaseArtifactPath(root, declared) : path.resolve(root, declared);
@@ -1088,11 +948,6 @@ async function runNativeFinalizer({ finalizer, nativeAssembly, target, root, sig
     ...finalizer,
     args: finalizer.args.map((arg) => expandFinalizerToken(arg, { provenance, outputPath, packageIdentity })),
   };
-  // A finalization receipt at outputPath from a PREVIOUS run must not
-  // survive into this one: the file is preferred over the finalizer's
-  // stdout below, and a stale receipt carries the prior run's provenance,
-  // which fails the identity check against this run's mint. Any file
-  // present after the finalizer returns was written by this run.
   if (!opts.dryRun) rmSync(outputPath, { force: true });
   const stdout = await runCommand(finalizerCommand, root, {
     captureStdout: true,
@@ -1173,7 +1028,6 @@ function nativeSignedArtifacts(files, root) {
     const declared = typeof value === "string" ? value : value?.path ?? value?.file;
     if (!declared) fail("native finalizer signed artifact path is missing");
     const absolute = resolveDeclaredPath(root, declared);
-    // A split's bound target lies outside the app: its absolute path is the evidence there.
     const evidencePath = () => { const relative = path.relative(root, absolute).replaceAll("\\", "/"); return relative.startsWith("..") ? absolute.replaceAll("\\", "/") : relative; };
     if (opts.dryRun) return { path: evidencePath() };
     if (!existsSync(absolute)) fail(`native finalizer signed artifact missing: ${absolute}`);
@@ -1267,13 +1121,7 @@ function runMacPreSealBeforeNotarize(root) {
   if (r.status !== 0) fail(`release preSeal check failed: ${cmd} ${args.join(" ")}`);
 }
 
-// Post-release target/ hygiene: `cargo sweep --installed` deletes artifacts left
-// by toolchains rustup no longer has (each update orphans a multi-GB pile per
-// app) and never touches anything the current toolchains produced. Runs after
-// publish so it cannot race an artifact, and is best-effort: a missing
-// cargo-sweep or a sweep failure must never fail a release.
 function sweepStaleRustArtifacts() {
-  // No Cargo host, nothing of ours to sweep.
   if (!nativeLayout) return;
   const candidates = [...new Set([root, workdir, nativeLayout.manifestDir, nativeLayout.workspaceRoot])];
   const projects = candidates.filter((dir) => existsSync(path.join(dir, "target")));
@@ -1303,45 +1151,31 @@ async function runInstall(pm, cwd) {
 
 async function runPackageScript(pm, script, cwd, options = {}) {
   if (script === false) return null;
-  // A package script (a check or a web build) goes through the one door (build-launch.mjs): a broker job on a managed host.
   const target = buildLaunch(pm, ["run", script], { cwd, exists: existsSync });
   const output = await run(target.command, target.args, cwd, target.env ?? {}, options.captureStdout ? { captureStdout: true } : {});
-  if (!options.captureStdout || opts.dryRun) return null; // a dry run captures nothing, so it asserts nothing (release-checks.mjs)
-  if (output) process.stdout.write(output); // the captured output is still the build log
+  if (!options.captureStdout || opts.dryRun) return null;
+  if (output) process.stdout.write(output);
   return output;
 }
 
-// A hook may be one command object or an ordered array of them (e.g. create-mac-updater then lsclean).
 function commandList(value) {
   if (value == null) return [];
   return Array.isArray(value) ? value : [value];
 }
 
-// Runs in order; run() exits the process on the first failure, so the chain fails closed.
 async function runCommands(value, root, options) {
   for (const command of commandList(value)) await runCommand(command, root, options);
 }
 
-// Every configured hook (prePackage, the package command and hook, sidecar stages, gradle, the finalizer, postSign, publish) is
-// arbitrary code that can build, so it goes through the one door (build-launch.mjs): this package's own right-release steps run as
-// they are (their builds come back through the door), node, pnpm, cargo and rightkit-qa are broker jobs, and anything else is refused
-// on a broker-managed host (rightkit#1241).
 async function runCommand(command, root, { env = {}, captureStdout = false } = {}) {
   const cwd = path.resolve(root, command.cwd ?? ".");
-  // RA-08: the dynamic signing-properties file path of a native tool (Gradle) is a typed FILE handoff of the provisioned signer session, not a step environment: it is taken out of the environment the door
-  // sees (so it never reaches RUSTRIGHT_ADAPTER_ENV or a client's environment) and handed to the door as `signingFile`. A broker route refuses it before launch when no broker can carry it (build-launch.mjs,
-  // nativeSigningFileRefusal); a direct host's launch puts the same path back in its own Gradle's environment (`target.env`). No password is in it: only the file's path.
   const nativeCommand = nativeToolOf(command.cmd) !== null;
   const { [NATIVE_SIGNING_FILE_ENV]: signingFile, ...dynamicEnv } = env;
   const commandEnvironment = { ...(await commandEnv(command, root)), ...(nativeCommand ? dynamicEnv : env) };
-  // GC-A28: an assemble-app step stamps CFBundleVersion from RIGHT_BUILD_NUMBER, which the gate counted in the checkout (the snapshot's `.git` stub
-  // cannot). On a broker host the step is an adapter job whose environment carries only the names the step declares, so the number is declared here,
-  // for that step only; the adapter's registry entry must list RIGHT_BUILD_NUMBER (RK_ADAPTER_ENV_DENIED otherwise).
   const assembles = (command.args ?? []).map(String).includes("assemble-app");
   const buildNumber = assembles && /^[1-9][0-9]*$/.test(process.env.RIGHT_BUILD_NUMBER ?? "") ? { RIGHT_BUILD_NUMBER: process.env.RIGHT_BUILD_NUMBER } : {};
   const stepEnv = Object.keys(buildNumber).length ? { ...(command.env ?? {}), ...buildNumber } : command.env;
   const target = buildLaunch(command.cmd, command.args ?? [], { env: { ...process.env, ...commandEnvironment }, stepEnv, cwd, exists: existsSync, ...(nativeCommand && signingFile ? { signingFile } : {}) });
-  // A direct (Linux) launch carries PATH without RustRight shim directories (build-launch `env`).
   return run(target.command, target.args, cwd, { ...commandEnvironment, ...(target.env ?? {}) }, {
     ...command,
     captureStdout,
@@ -1357,7 +1191,6 @@ function commandTimeoutMs(command) {
     : undefined;
 }
 
-// The workflow files of the repository, when it has any, against the hostedWorkflows policy.
 async function validateHostedWorkflowFiles(root, appName, hostedWorkflows, artifacts = []) {
   const workflowDir = path.join(root, ".github", "workflows");
   if (!existsSync(workflowDir)) return;
@@ -1378,7 +1211,6 @@ function validateNoParentWorkspaceScripts(pkg, appName) {
   }
 }
 
-// Every @rightkit/* dependency, each violation its own line of the finding.
 function validateRightKitPinSpecs(pkg, appName) {
   const found = [];
   const rightKitDeps = { ...(pkg.dependencies ?? {}), ...(pkg.devDependencies ?? {}) };
@@ -1403,7 +1235,6 @@ function validateRightKitReleaseSupported(pkg, appName) {
   }
 }
 
-// The top-level `on:` block(s) of a workflow: the `on` line and every indented, blank or comment line after it.
 function workflowTriggerBlocks(source) {
   const lines = source.split("\n");
   const blocks = [];
@@ -1416,7 +1247,6 @@ function workflowTriggerBlocks(source) {
   return blocks;
 }
 
-// The job of a managed workflow that holds `index` ({ name, start }), or null when the offset sits outside every job.
 function workflowJobAt(source, index) {
   const marker = "\njobs:\n";
   const jobsAt = source.indexOf(marker);
@@ -1435,8 +1265,6 @@ function workflowJobAt(source, index) {
   return job;
 }
 
-// Why a `secrets.<name>` reference at `index` is not the declared swift.privatePackages credential in its
-// exact rendered place, or null when it is. Callers handle the signing and publish allowances first.
 function swiftPrivateSecretRefusal({ source, workflow, manifest, lanes, name, index }) {
   const refuse = (reason) => `secrets.${name}: ${reason}`;
   const entries = manifest?.swift?.privatePackages;
@@ -1478,8 +1306,6 @@ function swiftPrivateSecretRefusal({ source, workflow, manifest, lanes, name, in
   if (!envLine || envLine[2] !== name || entries[Number(envLine[1])]?.secret !== name) {
     return refuse("not a RIGHT_GIT_PRIVATE_TOKEN_<n> env line naming entry <n> of swift.privatePackages");
   }
-  // The owning step is the nearest preceding step line (`      - ...`) of the same job, and the line must
-  // sit in that step's own `env:` block.
   const beforeLine = source.slice(job.start, lineStart);
   const owner = [...beforeLine.matchAll(/^ {6}- [^\n]*$/gm)].at(-1);
   const ownerName = /^ {6}- name: (.+)$/.exec(owner?.[0] ?? "")?.[1];
@@ -1491,12 +1317,6 @@ function swiftPrivateSecretRefusal({ source, workflow, manifest, lanes, name, in
   }
   return null;
 }
-
-// @rightkit/ci `sign-existing` lane (0.2.49, Orthic-Labs/rightkit#257): signs an already-qualified artifact of another run.
-// It is accepted only in its exact rendered shape: workflow_dispatch only; jobs private-repo-guard and sign-existing only;
-// the default-branch gate behind the private-repo guard; the protected environment; contents: read and actions: read
-// (workflow and job); exactly the three Apple Developer ID secrets, referenced inside the sign-existing job only; pinned
-// allowlisted actions; and no build, notarization or release step. Returns null when the shape matches, else the reason.
 
 function signExistingRefusal(source) {
   const jobsAt = source.indexOf("\njobs:\n");
@@ -1530,11 +1350,6 @@ function signExistingRefusal(source) {
   return null;
 }
 
-// The checks above are a denylist backstop. The authority is byte equality with what @rightkit/ci renders for this repository's
-// manifest: an extra step (for example one that copies a secret into `env:` and posts it somewhere, or one that interpolates
-// `${{ inputs.* }}` straight into `run:`) passes every pattern above but can never equal the managed render.
-// The renderer comes from this monorepo's own packages/ci when present, else from the repository's installed @rightkit/ci; with
-// neither the file is refused, because an unverifiable sign-existing.yml must not be accepted.
 async function loadRightKitCiRenderer(root) {
   return (await loadRightKitCiModule(root, "sync.mjs", "renderLanes"))?.renderLanes ?? null;
 }
@@ -1544,7 +1359,6 @@ async function loadRightKitCiModule(root, file, exportName) {
   try {
     candidates.push(pathToFileURL(createRequire(path.join(root, "package.json")).resolve(`@rightkit/ci/${file}`)).href);
   } catch {
-    // not installed in the repository; the sibling candidate may still apply
   }
   for (const href of candidates) {
     try {
@@ -1552,7 +1366,6 @@ async function loadRightKitCiModule(root, file, exportName) {
       const loaded = await import(href);
       if (typeof loaded[exportName] === "function") return loaded;
     } catch {
-      // try the next candidate
     }
   }
   return null;
@@ -1573,8 +1386,6 @@ async function signExistingRenderRefusal(root, manifest, source) {
 }
 
 
-// `workflows` block entries render from code, so they are admitted only when the block passes @rightkit/ci's own
-// validateWorkflows and each file is byte-for-byte the @rightkit/ci render. With no resolvable @rightkit/ci they are refused.
 async function validateDeclaredWorkflowBlock(root, appName, manifest, declaredFiles) {
   const validator = (await loadRightKitCiModule(root, "workflows.mjs", "validateWorkflows"))?.validateWorkflows;
   const renderLanes = await loadRightKitCiRenderer(root);
@@ -1597,9 +1408,6 @@ async function validateDeclaredWorkflowBlock(root, appName, manifest, declaredFi
   }
 }
 
-// Structural backstop for declared workflows (after render equality): the one top-level permissions block is exactly
-// `contents: read`, no other permissions key exists, no secrets reference, every `uses:` is commit-pinned, and every
-// checkout step sets persist-credentials: false. Steps are split on step-list indentation, not matched as free text.
 function declaredWorkflowPolicyRefusal(appName, workflow, source) {
   const refuse = (why) => { throw new ReleaseRefusal(`${appName} right-git managed ${workflow} violates the declared-workflow policy: ${why}`, "hosted-workflows"); };
   const lines = source.replace(/\r\n?/g, "\n").split("\n");
@@ -1625,8 +1433,6 @@ function declaredWorkflowPolicyRefusal(appName, workflow, source) {
 }
 
 async function validateHostedWorkflows(root, appName, workflows, policy, artifacts = []) {
-  // A repository that ships more than the released app (a monorepo's web or server pipeline) declares each workflow and why;
-  // none may reach a secret but GITHUB_TOKEN or run release machinery (hosted-workflow-policy.mjs).
   if (policy !== null && typeof policy === "object" && policy.policy === DECLARED_UNRELATED_POLICY) {
     const texts = new Map();
     for (const file of workflows) texts.set(file, await readFile(path.join(root, ".github", "workflows", file), "utf8"));
@@ -1645,7 +1451,6 @@ async function validateHostedWorkflows(root, appName, workflows, policy, artifac
     throw new ReleaseRefusal(`${appName} right-git-ci-only policy requires a valid .rightgit.json`, "hosted-workflows");
   }
   const lanes = manifest?.lanes;
-  // Mirrors the `lanes` enum in @rightkit/ci manifest.schema.json.
   const safeLanes = new Set(["ci", "swift-check", "qualification", "package-smoke", "release-candidate", "publish-npm", "publish-package-managers", "regenerate", "sign-existing"]);
   if (manifest?.schemaVersion !== 1
     || manifest?.compile !== "github-actions-only"
@@ -1656,8 +1461,6 @@ async function validateHostedWorkflows(root, appName, workflows, policy, artifac
     || lanes.some((lane) => !safeLanes.has(lane))) {
     throw new ReleaseRefusal(`${appName} right-git-ci-only policy requires compile=github-actions-only plus unique .rightgit.json lanes drawn from [${[...safeLanes].map((lane) => `"${lane}"`).join(", ")}] and including "ci" or "swift-check"`, "hosted-workflows");
   }
-  // Workflows declared under the manifest's `workflows` block (@rightkit/ci workflows.mjs: explicit `file`,
-  // else `<name>.yml`) are managed files too, in addition to the lane files.
   const declaredWorkflows = manifest?.workflows;
   if (declaredWorkflows !== undefined && (declaredWorkflows === null || typeof declaredWorkflows !== "object" || Array.isArray(declaredWorkflows))) {
     throw new ReleaseRefusal(`${appName} right-git-ci-only policy requires .rightgit.json workflows to be an object`, "hosted-workflows");
@@ -1696,19 +1499,10 @@ async function validateHostedWorkflows(root, appName, workflows, policy, artifac
     const windowsSource = windowsSpan ? source.slice(windowsSpan.start, windowsSpan.end) : "";
     const macosSource = macosSpan ? source.slice(macosSpan.start, macosSpan.end) : "";
     const publishSource = publishSpan ? source.slice(publishSpan.start, publishSpan.end) : "";
-    // Two release-chain shapes are accepted: the retired tag-first lane (a pushed
-    // `refs/tags/v*` — or, for signing only, an explicit manual `signed_qualification`
-    // dispatch — gates signing/publish) and the current tag-last lane (one admitted
-    // dispatch binds every stage to an exact main commit; an `admission` job validates
-    // the dispatch envelope and publication itself mints the tag last). Both must prove
-    // the same thing — signing is unreachable without qualification actually being
-    // requested for this run, and publish is unreachable unless that qualification
-    // verified success in this same run — only the mechanism differs.
     const legacySigningGate = (job) => new RegExp(
       `${job}:\\n    needs: \\[candidate\\]\\n    if: \\$\\{\\{ startsWith\\(github\\.ref, 'refs\\/tags\\/v'\\)(?: \\|\\| \\(github\\.event_name == 'workflow_dispatch' && inputs\\.signed_qualification == true\\))? \\}\\}`,
     );
     const admittedSigningGate = (job) => new RegExp(
-      // `, dev-qualification` (@rightkit/ci candidate.devQualification, #107) only adds a gate.
       `${job}:\\n    needs: \\[admission, candidate(?:, dev-qualification)?\\]\\n    if: \\$\\{\\{ needs\\.admission\\.outputs\\.signed_qualification == 'true' \\}\\}`,
     );
     const protectedWindowsSigning = workflow === "release-candidate.yml"
@@ -1717,15 +1511,6 @@ async function validateHostedWorkflows(root, appName, workflows, policy, artifac
     const protectedMacosSigning = workflow === "release-candidate.yml"
       && manifest?.candidate?.signMacos === true
       && (legacySigningGate("macos-sign").test(macosSource) || admittedSigningGate("macos-sign").test(macosSource));
-    // @rightkit/ci `devArtifact.mac: "sign"` renders a `dev-mac-sign` job into
-    // the managed ci.yml: push to the default branch only, release environment,
-    // Developer ID certificate secrets only (no notarization keys).
-    // @rightkit/ci `regenerate` lane: manual-only, opens a pull request from a
-    // right-git/regenerate-<run> branch and never writes to the default branch.
-    // `contents: write` and `pull-requests: write` are accepted only inside that
-    // job, only when the manifest declares `regenerate`, and only when the
-    // workflow has no trigger other than workflow_dispatch and pushes solely to
-    // the right-git/regenerate-* branch namespace.
     const regenerateSpan = workflow === "regenerate.yml" ? jobSpan("regenerate") : null;
     const regenerateSource = regenerateSpan ? source.slice(regenerateSpan.start, regenerateSpan.end) : "";
     const protectedRegenerate = workflow === "regenerate.yml"
@@ -1736,10 +1521,6 @@ async function validateHostedWorkflows(root, appName, workflows, policy, artifac
       && /git push origin "HEAD:refs\/heads\/\$branch"\n/.test(regenerateSource)
       && !/git push(?![^\n]*"HEAD:refs\/heads\/\$branch")/.test(regenerateSource);
     const allowedRegeneratePermissions = new Set(["contents", "pull-requests"]);
-    // @rightkit/ci `supersede` job (one CI run per repo, #338): `actions: write` is accepted only for the
-    // job whose head matches the managed shape exactly (push to the default branch only, needs only
-    // private-repo-guard, contents: read plus actions: write, no action `uses:`), and only in ci.yml when
-    // the manifest has not opted into `concurrency.mainPushes: "queue"` (which renders no such job).
     const supersedeSpan = workflow === "ci.yml" ? jobSpan("supersede") : null;
     const supersedeSource = supersedeSpan ? source.slice(supersedeSpan.start, supersedeSpan.end) : "";
     const protectedSupersede = workflow === "ci.yml"
@@ -1748,15 +1529,12 @@ async function validateHostedWorkflows(root, appName, workflows, policy, artifac
       && !/^\s*-?\s*uses:/m.test(supersedeSource);
     const devMacSpan = workflow === "ci.yml" ? jobSpan("dev-mac-sign") : null;
     const devMacSource = devMacSpan ? source.slice(devMacSpan.start, devMacSpan.end) : "";
-    // `mac: "notarize"` additionally allows the notary API key secrets; the
-    // job gate (push to the default branch, release environment) is the same.
     const allowedDevMacSecrets = manifest?.devArtifact?.mac === "notarize"
       ? allowedMacosSecrets
       : new Set(["APPLE_CERTIFICATE_BASE64", "APPLE_CERTIFICATE_PASSWORD", "APPLE_KEYCHAIN_PASSWORD"]);
     const protectedDevMacSigning = workflow === "ci.yml"
       && (manifest?.devArtifact?.mac === "sign" || manifest?.devArtifact?.mac === "notarize")
       && /dev-mac-sign:\n(?:    #[^\n]*\n)*    needs: \[ci\]\n    if: \$\{\{ github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch \}\}\n    environment: /.test(devMacSource);
-    // @rightkit/ci `sign-existing` lane: any deviation from the exact managed shape is refused outright.
     const signExistingSpan = workflow === "sign-existing.yml" ? jobSpan("sign-existing") : null;
     let protectedSignExisting = false;
     if (workflow === "sign-existing.yml") {
@@ -1766,26 +1544,14 @@ async function validateHostedWorkflows(root, appName, workflows, policy, artifac
       if (reason !== null) throw new ReleaseRefusal(`${appName} right-git managed sign-existing.yml is not the protected sign-existing shape: ${reason}`, "hosted-workflows");
       protectedSignExisting = true;
     }
-    // @rightkit/ci `swift.privatePackages` credential: allowed only in the workflow/job pairs and on the
-    // env lines listed with SWIFT_PRIVATE_JOBS; swiftPrivateSecretRefusal explains every other reference.
     const releaseChain = workflow === "release-candidate.yml" ? manifest?.candidate?.releaseChain : undefined;
     const allowedReleaseSecrets = new Set(releaseChain?.publishSecrets ?? []);
     const writePermissions = [...source.matchAll(/^\s*(actions|attestations|checks|contents|deployments|discussions|id-token|issues|models|packages|pages|pull-requests|security-events|statuses):\s*write\s*$/gmi)].map((match) => ({ name: match[1].toLowerCase(), index: match.index }));
-    // Legacy: publish requires a pushed tag AND same-run installed-qualification
-    // success — the tag is the sole gate because tag-first signing already proved
-    // qualification before the tag existed. Tag-last: there is no tag to check;
-    // instead publish requires the admission job's `publish` output (which itself
-    // implies `signed_qualification` was requested — see the admission job's own
-    // envelope validation) AND same-run success of BOTH installed-qualification
-    // (Windows) and macos-sign (macOS), so publish is unreachable unless every
-    // signing/qualification stage actually verified in this exact run.
     const legacyReleasePublishGate = /publish:\n    needs: \[[^\n]*installed-qualification[^\n]*\]\n    if: \$\{\{ startsWith\(github\.ref, 'refs\/tags\/v'\) && needs\.installed-qualification\.result == 'success'/.test(publishSource);
     const admittedReleasePublishGate = /publish:\n    needs: \[(?=[^\n]*\badmission\b)(?=[^\n]*\binstalled-qualification\b)(?=[^\n]*\bmacos-sign\b)[^\n]*\]\n    if: \$\{\{ needs\.admission\.outputs\.publish == 'true' && needs\.installed-qualification\.result == 'success' && needs\.macos-sign\.result == 'success' \}\}/.test(publishSource);
     const protectedReleasePublish = releaseChain
       && (legacyReleasePublishGate || admittedReleasePublishGate)
       && /\n    permissions:\n      contents: write\n/.test(publishSource);
-    // A secret reference is refused unless a signing or publish allowance above covers it or it is the
-    // declared swift.privatePackages credential in its exact rendered place.
     const refusedSecrets = requestedSecrets
       .filter(({ name, index }) => !(protectedMacosSigning && inside(index, macosSpan) && allowedMacosSecrets.has(name))
         && !(protectedDevMacSigning && inside(index, devMacSpan) && allowedDevMacSecrets.has(name))
@@ -1849,11 +1615,8 @@ function expandEnv(value) {
   return String(value).replace(/%([^%]+)%/g, (_, name) => process.env[name] ?? "");
 }
 
-// rightkit-ffmpeg decode sidecar (media-sidecar.mjs): plan from the catalog the app compiled against, write the LGPL
-// notices and the source offer, optionally run the app's stage command, and (before signing) check the staged files.
 async function prepareMediaSidecar(root, { stage = true } = {}) {
   if (!mediaSidecarConfig) return null;
-  // Unreachable for iOS (mediaSidecar is mac and win only, refused above); a Cargo-less layout must still never be dereferenced.
   if (!nativeLayout) fail(`${config.app ?? "app"} ${opts.platform} mediaSidecar needs a native Cargo manifest to read the sidecar catalog, and this app has none`);
   let plan;
   try {
@@ -1895,7 +1658,6 @@ function finishMacSidecar(plan, appPath, root) {
   return buildMediaSidecarReceipt(plan, preSign, signed);
 }
 
-// Generic Tauri externalBin sidecars (external-bin.mjs, #270): the app's own stage command writes <name>-<triple>[.exe].
 async function prepareExternalBin(root, { stage = true } = {}) {
   if (!externalBinConfig) return null;
   const plan = planExternalBin({ config: externalBinConfig, root });
@@ -1961,8 +1723,6 @@ function windowsReceiptPath(root, phase) {
   return signingReceiptPath({ appRoot: root, target, platform: "win", phase, stateRoot: process.env.RIGHT_RELEASE_STATE_ROOT });
 }
 
-// A signing step with per-file settings (entitlements, codesign options, a stable identifier) goes to sign-macos.mjs as a manifest;
-// a step with only defaults keeps the historical positional invocation.
 function macSignInvocation(items, receiptPath, extra = []) {
   if (opts.dryRun || !items.some(hasNonDefaultSettings)) return [SIGN_MACOS, ...extra, "--receipt", receiptPath, ...items.map((item) => item.file)];
   const manifest = path.resolve(path.dirname(receiptPath), `${path.basename(receiptPath, ".json")}.manifest.json`);
@@ -1974,7 +1734,6 @@ function macSignInvocation(items, receiptPath, extra = []) {
 async function signMacos(entries, root, phase = "signing", nestedCode = [], nestedSigning) {
   const files = entries.map((entry) => entry.file);
   const receipt = phase === "signing" ? macosReceiptPath(root, "signing") : path.resolve(process.env.RIGHT_RELEASE_STATE_ROOT ?? path.join(root, ".right-release", "receipts"), `macos-${phase}.json`);
-  // Directory entries (.app bundles): nested code first (default settings unless sign.nestedCode names it), then the bundle itself.
   let nested = [];
   try { ({ nested } = opts.dryRun ? { nested: [] } : planMacSigning({ entries, nestedCode, nestedSigning, root })); } catch (error) { fail(error.message); }
   if (opts.dryRun && (nestedCode.length || entries.some(hasNonDefaultSettings))) {
@@ -1987,7 +1746,6 @@ async function signMacos(entries, root, phase = "signing", nestedCode = [], nest
     await run("node", macSignInvocation(nested, nestedReceipt), root);
     verifyMacosSigningSettings(nestedReceipt, nested);
   }
-  // The re-signed nested runtime binaries changed bytes: re-describe the bundled runtime manifest(s) BEFORE the app seal (rightkit#722).
   if (runtimeManifests.length && !opts.dryRun) {
     const apps = entries.filter((entry) => /\.app\/?$/.test(entry.file));
     if (!apps.length) fail("sign.runtimeManifests needs a .app entry in sign.prePackageFiles to resolve its paths against");
@@ -2007,7 +1765,6 @@ async function notarizeMacos(archive, root) {
   args.push("--receipt", receipt);
   if (target.notarize.profile) args.push("--profile", target.notarize.profile);
   if (target.notarize.staple === false) args.push("--no-staple");
-  // With appBeforePackage the app already carries its own stapled ticket inside the packaged DMG.
   if (target.notarize.app && !target.notarize.appBeforePackage) args.push("--app", resolveReleaseArtifactPath(root, target.notarize.app));
   args.push(archive);
   if (!opts.dryRun && existsSync(receipt)) unlinkSync(receipt);
@@ -2049,7 +1806,6 @@ function verifyMacosSigningReceipt(receipt, files) {
     || evidence.files.some((item) => item.codesign !== "strict-valid" || item.identity !== expectedIdentity || item.timestampPresent !== true || item.after?.sha256 !== hashes.get(path.resolve(item.file)))) fail(`invalid macOS Developer ID signing receipt evidence: ${receipt}`);
 }
 
-// The receipt must record the entitlements digest and codesign options the plan asked for.
 function verifyMacosSigningSettings(receipt, items) {
   if (!items.some(hasNonDefaultSettings)) return;
   let evidence;
@@ -2063,18 +1819,6 @@ function verifyMacosNotarizationReceipt(receipt, archive) {
   catch (error) { fail(error.message); }
 }
 
-/**
- * Close the gap between "the raw EXE was signed" and "the installer ships that
- * EXE". Three independent facts, each able to fail on its own:
- *   1. the signed EXE on disk is byte-identical to what the signing receipt says
- *      (catches an in-place rewrite during bundling),
- *   2. it still verifies as Authenticode-valid (catches a mutation that somehow
- *      preserved the hash we recorded), and
- *   3. the executable extracted back out of the installer matches it byte for
- *      byte (catches a bundler that patched its own copy and left ours alone).
- * Only the third is proof the shipped artifact is correct; the first two name
- * the cause when it is not.
- */
 async function verifyWindowsEmbedding({ root, target, files, markers, externalBins }) {
   if (opts.dryRun) {
     console.log("dry-run: verify installer embeds the signed raw EXE and external binaries");
@@ -2136,10 +1880,6 @@ async function verifyWindowsEmbedding({ root, target, files, markers, externalBi
   }, null, 2)}\n`);
 }
 
-/**
- * Multi-file counterpart of verifyWindowsEmbedding (payload contract): every signed payload file is still byte-identical to its signing
- * receipt row, still Authenticode-valid, and the file extracted back out of each installer matches it byte for byte.
- */
 async function verifyWindowsPayloadEmbedding({ root, target, files }) {
   if (opts.dryRun) {
     console.log("dry-run: verify the installer embeds every signed payload file");
@@ -2196,7 +1936,6 @@ function run(cmd, runArgs, cwd, env = {}, options = {}) {
     const useShell = process.platform === "win32" && !/\.(?:exe|com)$/i.test(cmd);
     const child = spawn(cmd, runArgs, {
       cwd,
-      // Build children resolve in production mode; package installs keep the caller's NODE_ENV (production drops devDependencies).
       env: macosCodesignEnvironment(options.install ? { ...process.env, ...releaseEnv, ...env } : productionBuildEnv({ ...process.env, ...releaseEnv, ...env })),
       stdio: options.captureStdout ? ["inherit", "pipe", "inherit"] : "inherit",
       shell: useShell,
@@ -2260,7 +1999,6 @@ function acquireReleaseLock(root, app, platform, tier) {
       try {
         unlinkSync(lockPath);
       } catch {
-        // already gone
       }
     }
   };

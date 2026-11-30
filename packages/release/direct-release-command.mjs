@@ -1,29 +1,4 @@
 #!/usr/bin/env node
-// `right-release direct-release finalize --config <file> [--output-dir <dir>] [--dry-run]`: the finalize route of a direct (non-store) release
-// (#1142). It composes the owner functions of direct-bootstrap.mjs, so an app keeps no staging or finalize script of its own:
-//
-//   1. optional payload archive: `createPortableArchive` zips `sourceDir` into `archive` for every asset that names a `sourceDir`;
-//   2. `collectReleaseAsset` binds each archive to its SLSA provenance and CycloneDX SBOM (both validated against the archive's sha256);
-//      an asset that omits `provenance` or `sbom` gets that file written first (see the config block below);
-//   3. `materializeDirectRelease` writes checksums.json, the release manifest and its detached Azure-signed catalog (Windows signing host);
-//   4. `renderPowerShellBootstrap` writes install.ps1 (the signer the manifest was just signed with is the one it accepts), checked by
-//      `validatePowerShellBootstrap`, and `planBootstrapPublication` writes the bootstrap publication plan (publication is its own step).
-//
-//   directRelease: {
-//     product: "coderight-engine", repository: "owner/repo",           // GitHub repository holding the immutable release assets
-//     minimumBootstrapVersion: "1.0.0", bootstrapVersion: "1.0.0",
-//     outputDir: "dist/direct-release",                                 // optional (default); --output-dir overrides
-//     assets: [{ target: "windows-x86_64", name: "engine-win-x64.zip", archive: "dist/engine-win-x64.zip", sourceDir?: "dist/payload",
-//                executablePath: "bin/engine.exe", nativeSignaturePolicy: "authenticode-valid",
-//                provenance?: "dist/engine-win-x64.intoto.jsonl", sbom?: "dist/engine-win-x64.cdx.json" }],
-//                // omit both: finalize writes provenance-<target>.intoto.jsonl and sbom-<target>.cdx.json in outputDir from the archive's sha256,
-//                // the source commit and the repository
-//     bootstrap: { installRootSubdir, executablePath, activationArgs, statusArgs, preflightArgs?, expectedStatusKind? | healthAssertions?,
-//                  expectedStatus?, priorExecutableMinVersion?, allowLocalReleaseRoot? }
-//   }
-//
-// The release version is the config's `version`; the source commit is HEAD of a clean checkout. `--dry-run` validates the config and every
-// input file and signs, writes and uploads nothing. Uploads are not part of this route (the R2 upload is its own step).
 import { existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -40,7 +15,6 @@ const KEYS = ["product", "repository", "minimumBootstrapVersion", "bootstrapVers
 const ASSET_KEYS = ["target", "name", "archive", "sourceDir", "executablePath", "nativeSignaturePolicy", "provenance", "sbom"];
 const BOOTSTRAP_KEYS = ["installRootSubdir", "executablePath", "activationArgs", "statusArgs", "preflightArgs", "expectedStatusKind", "expectedStatus", "healthAssertions", "priorExecutableMinVersion", "allowLocalReleaseRoot"];
 
-/** Validate `directRelease` and return it with every path checked as app-relative. The deeper contracts are the owner functions' own. */
 export function resolveDirectReleaseOptions(config, flags = {}) {
   const declared = config?.directRelease;
   if (!isObject(declared)) fail("no directRelease block in the release config; see right-release direct-release --help");
@@ -81,7 +55,6 @@ const gitText = (cwd, args) => {
   return String(result.stdout ?? "");
 };
 
-/** Finalize the direct release for the app at `appRoot`. Returns what was written (or would be, under `dryRun`). */
 export function finalizeDirectRelease({ appRoot, config, flags = {}, dryRun = false, repoRoot = gitText(appRoot, ["rev-parse", "--show-toplevel"]).trim() }) {
   const options = resolveDirectReleaseOptions(config, flags);
   const inApp = (relative) => path.join(appRoot, relative);

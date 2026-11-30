@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// `right-release ownership-approval` is retired (Orthic-Labs/rightkit#262), under the proportional-trust rule, like trust-sync.
-// Ownership exceptions are plain entries in the repository's .rightkit/ownership-exceptions.json, reviewed through git:
-// no drafts, signatures, Touch ID or native helper. The command is a no-op that says so and always succeeds.
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

@@ -1,35 +1,6 @@
-// Consumer semantic policy (Class A row 13). An app declares, as data in its own commit, the semantic contracts that its own
-// scripts used to enforce by running repository code; these rules judge them from committed files alone. Nothing here imports,
-// evaluates or spawns repository code: the policy is JSON, the source files are read as text and import edges come from the
-// lexer below, which only reads module specifiers.
-//
-// The declaration is `.rightkit/consumer-policy.json` (CONSUMER_POLICY_FILE). An app without it has nothing to check. Shape:
-//
-//   { "schema": 1,
-//     "retiredTokens":  [{ "id", "tokens": [..], "caseInsensitive"?, "include": [glob], "exclude"?: [glob], "extensions"?: [".ts", ..],
-//                          "allowFiles"?: [{ "file", "reason" }], "allowFragments"?: [{ "file", "text", "kind"?: "text" | "identifier" | "string", "reason" }] }],
-//     "routeDenyPolicies": [{ "id", "routes": "<route table or OpenAPI json>" | [..], "policy": "<deny policy json>", "prefix": "/v1/admin/" }],
-//     "layerBoundaries": [{ "id", "root": "<dir>", "aliases"?: { "~/": "src/" }, "from": { "include", "exclude"? },
-//                          "forbid": { "include", "exclude"? }, "stop"?: [glob], "extensions"?: [..] }],
-//     "specRouteParity": [{ "id", "spec": "<openapi json>", "routes": "<route table json>" }] }
-//
-//   route table: { "routes": ["METHOD /path/{param}", ..], "undocumented"?: ["METHOD /path", ..] } (a `:param` is read as `{param}`)
-//   deny policy: { "denied": ["METHOD /path", ..] | { "METHOD /path": "<group>" }, "exceptions"?: [..],
-//                  "irreversible": { "segments": [..], "fragments": [..] } }
-//
-//   retired-token      CA-13 a declared retired token in a scoped file, outside a whole-file or exact-fragment exception
-//   route-deny-policy  CA-13 the deny-set invariants over the committed route table: a denied or excepted route that is not a route,
-//                            a DELETE that is not denied, an irreversible-looking mutation that is neither denied nor excepted, a route
-//                            both denied and excepted, and a denied non-DELETE route the irreversible marks do not cover (its removal
-//                            would go unnoticed)
-//   layer-reach        CA-13 a file reached through value imports from a `from` file that lands on a `forbid` file, or an import in a
-//                            reached file that cannot be read statically; a `stop` file (a reviewed public API) is accepted and not walked
-//   spec-route-parity  CA-13 the committed API spec and the committed route table disagree: a documented route missing from the spec,
-//                            a spec operation that is not a route, or an undocumented route that the spec documents
 import fs from "node:fs";
 import path from "node:path";
 
-// Not imported from app-check.mjs: app-check imports this module, and a cycle would leave its RULES half-built.
 const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), "utf8"); } catch { return null; } };
 
 export const CONSUMER_POLICY_FILE = ".rightkit/consumer-policy.json";
@@ -37,9 +8,6 @@ const FIX_POLICY = `fix ${CONSUMER_POLICY_FILE} (see packages/release/consumer-p
 const DEFAULT_CODE_EXT = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"];
 const HTTP_METHODS = ["get", "post", "put", "patch", "delete", "head", "options"];
 
-// ---- shared ------------------------------------------------------------------------------------------------------------------
-
-/** The policy, or { error } when it is present but unreadable; null when the app declares none. */
 export function loadPolicy(root, files) {
   if (!files.includes(CONSUMER_POLICY_FILE)) return null;
   const text = readText(root, CONSUMER_POLICY_FILE);
@@ -52,7 +20,6 @@ export function loadPolicy(root, files) {
 
 const policyError = (problem, subject = "policy") => ({ file: CONSUMER_POLICY_FILE, subject, problem, fix: FIX_POLICY });
 
-/** Entries of one section, each checked for an id; a malformed section is one finding. */
 function sectionOf(policy, key) {
   if (policy[key] === undefined) return { entries: [] };
   if (!Array.isArray(policy[key])) return { error: policyError(`${CONSUMER_POLICY_FILE} ${key} is not an array`, key) };
@@ -67,7 +34,6 @@ function sectionOf(policy, key) {
 
 const isStringList = (v) => Array.isArray(v) && v.every((s) => typeof s === "string" && s !== "");
 
-/** A repository-relative posix path: no leading '/', no '.', '..' or empty segment, no backslash. */
 const cleanRel = (p) => typeof p === "string" && p !== "" && !p.includes("\\") && !p.includes("\0") && !p.startsWith("/") && p.split("/").every((s) => s !== "" && s !== "." && s !== "..");
 
 const segmentRegex = new Map();
@@ -87,7 +53,6 @@ function matchParts(pattern, pi, parts, si) {
   }
   return si < parts.length && segmentMatches(pattern[pi], parts[si]) && matchParts(pattern, pi + 1, parts, si + 1);
 }
-/** Per-segment glob: `*` and `?` stay inside one segment, `**` (a whole segment) is zero or more segments, `[` `]` are literal. */
 export function matchGlob(pattern, rel) {
   return matchParts(pattern.split("/"), 0, rel.split("/"), 0);
 }
@@ -96,10 +61,6 @@ const globsOk = (v) => v === undefined || (isStringList(v) && v.every((g) => cle
 
 const lineOf = (text, index) => text.slice(0, index).split("\n").length;
 
-// ---- retired-token -------------------------------------------------------------------------------------------------------------
-
-// An exact-fragment exception: "text" is any occurrence; "identifier" an occurrence with no identifier character on either side;
-// "string" the whole body of a quoted string ('', "" or ``).
 export const FRAGMENT_KINDS = ["text", "identifier", "string"];
 const IDENT_CHAR = /[A-Za-z0-9_$]/;
 export function blankFragment(text, { text: fragment, kind = "text" }) {
@@ -145,9 +106,7 @@ function retiredTokens({ root, files }) {
     for (const file of files) {
       if (!inSet(entry, file) || !exts.includes(path.posix.extname(file).toLowerCase()) || wholeFile.has(file)) continue;
       const original = readText(root, file);
-      if (original === null || original.includes("\0")) continue; // binary
-      // Each excepted fragment is blanked to spaces of its own length (newlines kept), longest first, so lines stay true and two
-      // halves of a token on either side of an excepted fragment never join into one.
+      if (original === null || original.includes("\0")) continue;
       let text = original;
       for (const a of [...(fragments.get(file) ?? [])].sort((x, y) => y.text.length - x.text.length)) text = blankFragment(text, a);
       const haystack = norm(text);
@@ -161,19 +120,12 @@ function retiredTokens({ root, files }) {
   return out;
 }
 
-// ---- route tables --------------------------------------------------------------------------------------------------------------
-
-/** "METHOD /a/:b{[0-9]+}/c" -> "METHOD /a/{b}/c". */
 export function routeKey(raw) {
   const m = /^([A-Z]+) (\/\S*)$/.exec(String(raw).trim());
   if (!m) return null;
   return `${m[1]} ${m[2].split("/").map((s) => s.replace(/^:([A-Za-z0-9_]+)(?:\{[^}]*\})?$/, "{$1}")).join("/")}`;
 }
 
-/**
- * The routes of one or more committed files: a route table ({ routes, undocumented? }) or an OpenAPI document ({ paths }), whose
- * operations are routes. Several sources are a union (an API spec lists the documented routes, a table the rest).
- */
 function readRoutes(root, files, sources) {
   const list = typeof sources === "string" ? [sources] : sources;
   if (!isStringList(list) || list.length === 0) return { error: "routes must name a route table or OpenAPI file, or a list of them" };
@@ -192,7 +144,6 @@ function readRoutes(root, files, sources) {
   return { routes, undocumented };
 }
 
-/** "METHOD /path/{param}" for every operation of an OpenAPI document. */
 function specOperations(spec) {
   const ops = new Set();
   for (const [p, item] of Object.entries(spec.paths)) for (const m of Object.keys(item ?? {})) if (HTTP_METHODS.includes(m)) { const k = routeKey(`${m.toUpperCase()} ${p}`); if (k) ops.add(k); }
@@ -217,9 +168,6 @@ function readRouteTable(root, files, rel) {
   return { routes: new Set(routes.keys), undocumented: new Set(undocumented.keys) };
 }
 
-// ---- route-deny-policy --------------------------------------------------------------------------------------------------------
-
-/** True when `routePath` carries an irreversible mark: a segment preceded by '/' or '-' and followed by '/' or the end, or a fragment. */
 export function irreversible(marks, routePath) {
   const p = routePath;
   for (const s of marks.segments ?? []) {
@@ -277,8 +225,6 @@ function routeDenyPolicies({ root, files }) {
   return out;
 }
 
-// ---- spec-route-parity ---------------------------------------------------------------------------------------------------------
-
 function specRouteParity({ root, files }) {
   const policy = loadPolicy(root, files);
   if (!policy) return [];
@@ -307,31 +253,18 @@ function specRouteParity({ root, files }) {
   return out;
 }
 
-// ---- layer-reach ---------------------------------------------------------------------------------------------------------------
-
 const ID_START = /[A-Za-z_$]/;
 const ID_PART = /[A-Za-z0-9_$]/;
 const REGEX_AFTER = new Set([..."(,=:[!&|?{};+-*%<>~^"]);
 const REGEX_AFTER_WORD = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
 
-/**
- * The module specifiers of a JS/TS source, read lexically: comments, strings, templates and regular expressions are skipped, and
- * `import ... from 'x'`, `import 'x'`, `export ... from 'x'`, `import('x')` and `require('x')` are returned as
- * { spec, typeOnly, via, index }; a dynamic import or require whose argument is not one string literal has spec null. A quote
- * string ends at a newline (JSX text such as Don't cannot swallow the file). The `${...}` holes of a template are code and are
- * read the same way. `import('x').T` and `typeof import('x')` are type-only only in a type position: a `type`, `interface` or
- * `declare` statement, or right after the annotation colon of a `let`, `const`, `var` or `function` before any `=`; anywhere else
- * they load the module and are edges.
- */
 export function moduleSpecifiers(text) {
   const out = [];
   const n = text.length;
   let i = 0;
-  let prev = ""; // the last significant character, or a word
-  let prev2 = ""; // the one before it
+  let prev = "";
+  let prev2 = "";
   const setPrev = (t) => { prev2 = prev; prev = t; };
-  // the statement being read: its first word (`export` skipped), whether its `=` has passed, and whether an enclosing brace
-  // belongs to a type statement
   let stmtWord = "";
   let stmtEq = false;
   const typeStack = [false];
@@ -347,7 +280,7 @@ export function moduleSpecifiers(text) {
       return j;
     }
   };
-  const readString = (j) => { // j at a quote; returns { value, end } or null
+  const readString = (j) => {
     const q = text[j];
     let v = "";
     for (let k = j + 1; k < n; k++) {
@@ -359,7 +292,6 @@ export function moduleSpecifiers(text) {
     }
     return null;
   };
-  // j after the opening backtick; returns the index after the closing one. `holes` collects the [start, end) of each `${...}`.
   const skipTemplate = (j, holes = null) => {
     let depth = 0;
     let hole = 0;
@@ -379,7 +311,6 @@ export function moduleSpecifiers(text) {
   };
   const word = (j) => { let k = j; while (k < n && ID_PART.test(text[k])) k++; return text.slice(j, k); };
   const quoted = (j) => (text[j] === "'" || text[j] === '"' ? readString(j) : null);
-  // a call argument: one string literal (or a template without substitutions) followed by ')' or ','
   const literalArg = (j) => {
     j = skipWs(j);
     let s = quoted(j);
@@ -392,7 +323,6 @@ export function moduleSpecifiers(text) {
     const after = skipWs(s.end);
     return text[after] === ")" || text[after] === "," ? s.value : null;
   };
-  // from j (after `import` or `export`), the clause up to `from` and the string after it, at depth 0 of braces
   const clauseFrom = (j) => {
     let depth = 0;
     for (let k = j; k < n;) {
@@ -417,7 +347,7 @@ export function moduleSpecifiers(text) {
   };
   const typeOnlyClause = (clause) => {
     const c = clause.trim();
-    if (/^type\s/.test(c) && !/^type\s*,/.test(c) && !/^type\s+from\b/.test(c)) return true; // import type X / export type { X }
+    if (/^type\s/.test(c) && !/^type\s*,/.test(c) && !/^type\s+from\b/.test(c)) return true;
     const m = /^\{([\s\S]*)\}$/.exec(c);
     if (!m) return false;
     const names = m[1].split(",").map((s) => s.trim()).filter(Boolean);
@@ -436,7 +366,7 @@ export function moduleSpecifiers(text) {
       continue;
     }
     if (c === "/") {
-      if (prev === "" || REGEX_AFTER.has(prev) || REGEX_AFTER_WORD.has(prev)) { // a regular expression literal
+      if (prev === "" || REGEX_AFTER.has(prev) || REGEX_AFTER_WORD.has(prev)) {
         let k = i + 1;
         let cls = false;
         for (; k < n && text[k] !== "\n"; k++) {
@@ -461,7 +391,6 @@ export function moduleSpecifiers(text) {
         const j = skipWs(i);
         if (w === "require" || (w === "import" && text[j] === "(")) {
           if (text[j] === "(") {
-            // import('x').Name (Name not then/catch/finally) and typeof import('x') are types only in a type position
             let typeOnly = false;
             if (w === "import") {
               const close = text.indexOf(")", j);
@@ -501,14 +430,13 @@ export function moduleSpecifiers(text) {
 
 const JS_TO_TS = { ".js": [".ts", ".tsx", ".js"], ".jsx": [".tsx", ".jsx"], ".mjs": [".mts", ".mjs"], ".cjs": [".cts", ".cjs"] };
 
-/** The committed file a specifier names, resolved like a bundler (extension and index probing), or null. */
 export function resolveSpecifier(spec, fromRel, { root, aliases, fileSet, extensions }) {
   const clean = spec.replace(/[?#].*$/, "");
   let base;
   if (clean.startsWith("./") || clean.startsWith("../") || clean === "." || clean === "..") base = path.posix.join(path.posix.dirname(fromRel), clean);
   else {
     const alias = Object.keys(aliases).sort((a, b) => b.length - a.length).find((a) => clean.startsWith(a));
-    if (alias === undefined) return null; // a package
+    if (alias === undefined) return null;
     base = path.posix.join(root, aliases[alias], clean.slice(alias.length));
   }
   if (base.startsWith("../") || base === "..") return null;

@@ -1,6 +1,3 @@
-// Human-readable summary of what a protected ownership trust update will change. It runs the SAME pure
-// functions the elevated child runs (prepare -> registry merge -> floor raise) over the exact request
-// bytes about to be installed, so the approval dialog describes the real change.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -19,7 +16,6 @@ const diffSets = (before, after) => ({ added: [...after].filter((x) => !before.h
 const NAME_LIMIT = 12;
 const names = (list) => list.length > NAME_LIMIT ? `${list.slice(0, NAME_LIMIT).join(", ")}, +${list.length - NAME_LIMIT} more` : list.join(", ");
 
-/** Semantic description of a policy-bundle change: scanner files, allowlist entries, registry and catalog digests. */
 function policyLines(existing, next) {
   const before = existing?.policyBundle, after = next.policyBundle;
   const lines = [];
@@ -111,7 +107,6 @@ export function summarizeTrustChange({ existing, requestBytes, manifest, registr
   return { changed, lines, payloadDigest, next };
 }
 
-/** Parse + verify the pinned request file, then summarize exactly those bytes. */
 export function summarizeRequestFile({ file, digest, existing, ...rest }) {
   const bytes = readFileSync(file);
   if (createHash("sha256").update(bytes).digest("hex") !== digest) throw new Error("trust request bytes do not match pinned SHA-256; refusing to summarize");

@@ -1,6 +1,3 @@
-// Denies shell commands that intrude on the user's live desktop (raise windows,
-// capture the screen, synthesize input). Agents must use RightKit hidden QA
-// (`rightkit-qa` hidden mode) or `right-ctl` / `rightkit-qa-driver` instead.
 import { basename } from 'node:path';
 
 const SANCTIONED = new Set(['rightkit-qa', 'right-ctl', 'rightkit-qa-driver']);
@@ -13,8 +10,6 @@ const WINDOWS_TEXT = /SetForegroundWindow|SendKeys|CopyFromScreen/i;
 
 export const DESKTOP_INTRUSION_REASON = 'Blocked: this would intrude on Adrian\'s live desktop (raise a window, capture his screen, or synthesize input). Use RightKit hidden mode instead: `rightkit-qa` (hidden mode) for app QA, or `right-ctl` / `rightkit-qa-driver` to drive installed apps in the background.';
 
-// Quote-aware split into segments (on ; & | newline, ( ) and `) of word tokens.
-// $( ... ) and backtick bodies become their own segments.
 function segments(command) {
   const out = []; let words = []; let word = null; let quote = null;
   const endWord = () => { if (word !== null) { words.push(word); word = null; } };
@@ -38,7 +33,6 @@ function segments(command) {
   return out;
 }
 
-// Heredoc bodies are data (often scripts), not commands: drop them.
 function stripHeredocBodies(command) {
   const lines = command.split('\n'); const kept = []; let end = null; let strip = false;
   for (const line of lines) {

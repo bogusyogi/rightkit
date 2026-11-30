@@ -16,16 +16,11 @@ test("a tool's version is asked once while its program file is unchanged; a shim
   assert.equal(rememberedVersion("actionlint", ["-version"], { run, env, storeFile: store }), "1.7.12");
   assert.equal(rememberedVersion("actionlint", ["-version"], { run, env, storeFile: store }), "1.7.12");
   assert.equal(asked, 1, "the second run starts no process");
-  // Another argument is another question.
   rememberedVersion("actionlint", ["--version"], { run, env, storeFile: store }); assert.equal(asked, 2);
-  // The program replaced (size changes): asked again.
   fs.writeFileSync(exe, "binary v2 is longer"); rememberedVersion("actionlint", ["-version"], { run, env, storeFile: store }); assert.equal(asked, 3);
-  // A .cmd shim is never remembered (Windows only: elsewhere a .cmd is not resolved by PATHEXT).
   if (process.platform === "win32") { assert.equal(versionKey("pnpm", ["--version"], resolveOnPath("pnpm", { env })), null); rememberedVersion("pnpm", ["--version"], { run, env, storeFile: store }); rememberedVersion("pnpm", ["--version"], { run, env, storeFile: store }); assert.equal(asked, 5); }
-  // A failed answer is not stored.
   let n = 0; const fail = () => { n += 1; return null; };
   rememberedVersion("actionlint", ["-x"], { run: fail, env, storeFile: store }); rememberedVersion("actionlint", ["-x"], { run: fail, env, storeFile: store }); assert.equal(n, 2);
-  // Not on PATH, or no store: asked every time.
   assert.equal(resolveOnPath("nope", { env }), null);
   let m = 0; rememberedVersion("actionlint", ["-version"], { run: () => { m += 1; return "x"; }, env, storeFile: null }); rememberedVersion("actionlint", ["-version"], { run: () => { m += 1; return "x"; }, env, storeFile: null }); assert.equal(m, 2);
 });

@@ -1,6 +1,3 @@
-// Case definitions for the ownership contract fixtures. Pure data: generate.mjs runs them
-// through the CURRENT Node implementation and records the output as expected.json.
-// Signed-approval cases are deliberately absent (see CONTRACT.md, "Uncovered").
 import { createHash } from "node:crypto";
 
 export const IDENT = "https://github.com/test/repo";
@@ -8,7 +5,6 @@ export const NOW = "2026-10-09T00:00:00.000Z";
 export const SCANNER_POLICY_DIGEST = createHash("sha256").update("rightkit-ownership-fixture-scanner-policy-v1").digest("hex");
 const H = (c) => c.repeat(64);
 
-// ---------------------------------------------------------------- catalog
 export const CATALOG = {
   schema: 1, version: "1", capabilities: [
     { package: "rightkit-http", capability: "http-client", tier: "block", fingerprints: [
@@ -27,17 +23,13 @@ export const CATALOG = {
   ],
 };
 
-// ---------------------------------------------------------------- trust
 export function baseTrust(extra = {}) {
-  // TEST ONLY placeholders: no key material. The committed scan re-derives enrollment from
-  // trust.hosts (distinct, non-revoked keyId + publicKeyPem), so a clean pass needs both entries.
   return { schema: 1, revokedKeyIds: [], verifiedTrackingEvidence: [], minimumScannerVersion: "2.0.0", minimumCatalogVersion: "1",
     repositories: [{ repositoryIdentity: IDENT, roots: ["."], visibility: "private" }],
     hosts: { windows: { keyId: "win-" + "1".repeat(64), publicKeyPem: "TEST-ONLY-PLACEHOLDER-WINDOWS" }, macos: { keyId: "mac-" + "2".repeat(64), publicKeyPem: "TEST-ONLY-PLACEHOLDER-MACOS" } }, ...extra };
 }
 const state = (trust, extra = {}) => ({ trust, enrolled: true, pending: false, protection: { ok: true, mechanism: "fixture" }, ...extra });
 
-// ---------------------------------------------------------------- verdict-level helpers
 const vTrust = baseTrust;
 const vMeta = (o = {}) => ({ repositoryIdentity: IDENT, scannerVersion: "2.6.0", catalogVersion: "1", catalogDigest: H("a"), coverage: [], roots: [{ root: "." }], ...o });
 export const vRep = (o = {}) => ({ ok: true, enrollmentPending: false, violations: [], problems: [], coverage: [], metadata: vMeta(), ...o });
@@ -162,7 +154,6 @@ export function cacheKeyCases() {
     const i = inputs(); delete i[key];
     list.push(c(`cache-key-missing-${key}`, "RK_OWNERSHIP_INVALID_INPUTS", `Binding ${key} is required.`, i));
   }
-  // Each single-binding change must yield a distinct key (checked by the test, recorded here).
   for (const [key, value] of [["contentDigest", H("9")], ["catalogDigest", H("9")], ["trustDigest", H("9")], ["approvalsDigest", H("9")], ["scannerPolicyDigest", H("9")]]) {
     list.push(c(`cache-key-changed-${key}`, "OK", `Changing ${key} changes the key.`, inputs({ [key]: value })));
   }
@@ -171,8 +162,6 @@ export function cacheKeyCases() {
   return list;
 }
 
-// Canonical repository identity (ownership-approval.mjs:61-74). Values are recorded as the
-// Node implementation behaves today, including quirks (see CONTRACT.md).
 export function identityCases() {
   const values = [
     ["https-plain", "https://github.com/test/repo"], ["https-trailing-git", "https://github.com/test/repo.git"], ["https-trailing-slash", "https://github.com/test/repo/"],
@@ -197,8 +186,6 @@ export function identityCases() {
   return [...values, ...nonStrings].map(([name, value]) => [`identity-${name}`, { kind: "identity", description: `canonicalRepositoryIdentity(${JSON.stringify(value)?.slice(0, 80)})`, value }]);
 }
 
-// ---------------------------------------------------------------- admission (broker) scenarios
-// Drives the real OwnershipAdmission (ownership-admission.mjs) with scripted worker responses.
 const aInputs = (o = {}) => ({ contentDigest: H("1"), catalogDigest: H("2"), trustDigest: H("3"), approvalsDigest: H("4"), scannerPolicyDigest: H("5"), protectedFloors: { minimumScannerVersion: "2.0.0", minimumCatalogVersion: "1", minimumCatalogDigest: null }, ...o });
 const observed = (o = {}) => ({ inputs: aInputs(), trust: baseTrust(), complete: true, ...o });
 const scanned = (report, o = {}) => ({ report, trust: baseTrust(), inputs: aInputs(), ...o });
@@ -258,7 +245,6 @@ export function admissionCases() {
   return out;
 }
 
-// ---------------------------------------------------------------- scan-level helpers
 const CARGO = (extra = "") => `[package]\nname = "fixture-app"\nversion = "0.1.0"\nedition = "2021"\n${extra}`;
 const MAIN_OK = "fn main() {}\n";
 const MAIN_FETCH = "fn main() {\n    http_fetch();\n}\n";
@@ -304,8 +290,6 @@ export function scanCases() {
     s("scan-coverage-git-dependency", "RK_OWNERSHIP_INCOMPLETE_COVERAGE", "git dependency source is unscanned.", { files: { "Cargo.toml": CARGO('\n[dependencies]\nfoo = { git = "https://example.com/foo.git", rev = "abc" }\n'), "Cargo.lock": LOCK_NODEPS, "src/main.rs": MAIN_OK } }),
     s("scan-path-local-dependency-outside-repository", "RK_OWNERSHIP_INCOMPLETE_COVERAGE", "path dependency escaping the repository (../).", { files: { "Cargo.toml": CARGO('\n[dependencies]\nsibling = { path = "../sibling" }\n'), "Cargo.lock": LOCK_NODEPS, "src/main.rs": MAIN_OK } }),
     s("scan-path-windows-separator-dependency", "RK_OWNERSHIP_INCOMPLETE_COVERAGE", "Backslash path dependency is treated as outside-repository in committed mode (not normalised).", { files: { "Cargo.toml": CARGO('\n[dependencies]\nsibling = { path = "crates\\\\sibling" }\n'), "Cargo.lock": LOCK_NODEPS, "src/main.rs": MAIN_OK } }),
-    // No src/main.rs beside src/MAIN.RS: on a case-insensitive filesystem the two names are one file, and the fixture generated
-    // there reported the violation at src/main.rs while a case-sensitive host reports src/MAIN.RS (fixture drift found 2026-10-25).
     s("scan-path-uppercase-extension-detected", "RK_OWNERSHIP_VIOLATION", "Extension matching lowercases the extension (.RS is scanned) but the fingerprint extensions list is compared as written; the finding names the path as written.", { files: { "Cargo.toml": CARGO(), "Cargo.lock": LOCK_NODEPS, "src/MAIN.RS": MAIN_FETCH } }),
     s("scan-path-uppercase-manifest-name-ignored", "RK_OWNERSHIP_CLEAN", "AMBIGUITY: manifest basenames are case-sensitive, so sub/CARGO.TOML with a blocked dependency is silently not parsed.", { files: { ...clean, "sub/CARGO.TOML": CARGO('\n[dependencies]\nreqwest = "0.12"\n') } }),
     s("scan-path-sort-order-locale-compare", "RK_OWNERSHIP_CLEAN", "AMBIGUITY: contentDigests and the content inventory digest are sorted with String.localeCompare (ICU collation), not byte order: 'a_b.rs' < 'a-b.rs' < 'A.rs' < 'B.rs' < 'c.rs' < 'Z.rs' (byte order would put Z before a). A port must reproduce this order or the digests differ.", { files: { ...clean, "A.rs": "fn upper() {}\n", "a-b.rs": "fn hyphen() {}\n", "a_b.rs": "fn underscore() {}\n", "B.rs": "fn bupper() {}\n", "c.rs": "fn clower() {}\n", "Z.rs": "fn zupper() {}\n" } }),
@@ -319,7 +303,6 @@ export function scanCases() {
   ];
 }
 
-// ---------------------------------------------------------------- worker transport (runScanWorker)
 const ECHO = "process.stdout.write(JSON.stringify({ argv: process.argv.slice(2) }) + '\\n');";
 export function transportCases() {
   const t = (name, description, o) => [name, { kind: "transport", description, timeoutMs: 20000, inputsOnly: false, execPath: "node", ...o }];

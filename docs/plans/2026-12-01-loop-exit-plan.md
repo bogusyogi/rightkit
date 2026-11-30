@@ -1,9 +1,21 @@
 # Loop Exit Plan: Gate, Broker, Control Service & App Standardization
 
 - **Date:** 2026-12-01
-- **Status:** Revised 3-step straight-line plan (supersedes the circular Plan v2/v3 draft in `D:\scratch\gate-broker-ssot\plans\2026-11-30-loop-exit-plan.md`).
+- **Status:** In progress — **Step 1A & 1B DONE** (Dell broker `rustright-2eb95f3` live & `OK`); **Step 1C coded, Step 1D IN PROGRESS** (`0.6.96` bumped + CI pin updated, not yet committed/packed/accepted); **Steps 2 & 3 NOT STARTED**.
+- **Last checked:** 2026-12-01 04:40+07:00
 - **Scope:** Windows (Dell) first; Mac follows at its own stage.
 - **Tracks:** `bogusyogi/rightkit#1514`, `docs/design/ADR-0005-one-control-service-in-every-app.md`.
+
+## Live Progress Summary (2026-12-01 04:40+07:00)
+
+| Step | State | Verified Evidence |
+|---|---|---|
+| **1A. Dell prep** | **DONE** | 5 schema-2 histories restored; dangling pnpm shim deleted; `config.json` updated (`coalesceIdenticalRequests: false`, dead `admission.trustedEntry` removed); `measure-contract.py:27` pointed at `D:\.rightkit-managed\rightkit-build-control\receipts` (`ok: true`, exit 0). |
+| **1B. RustRight broker + cutover** | **DONE** | Built on `0.6.94` (`2eb95f3e`, pushed `origin/main`), signed via `xps-stage.ps1` (`CN=Damned Ventures LLC`), cut over on Dell (PID `148052`). Verified on disk: `health.json` `state: READY`, `health: OK`, `directory-census` 2 runs / 0 skips, `maintenance-gc` 2 runs / 0 skips; `install-readback.json` `attestedProbe: true`; `pins/broker-win32.json` rotated to `0a83e94f…`. |
+| **1C. RightKit gate `0.6.96` code** | **DONE (uncommitted)** | All Step 1C fixes + `GATE-CONTRACT.md` (`NN` SHA `b4d30a87…`) + `ci/rk-pipeline.json` Dell pin + `0.6.96` version bump coded in `D:\Claude\rightkit`. **Flag:** at `04:28:55`, a `delete-comment` sweep modified ~500 files across `packages/release` & `packages/build-control-policy` (+ untracked `ADR-0006`) before committing `0.6.96`. |
+| **1D. Pack, accept & promote `0.6.96`** | **IN PROGRESS (not started yet)** | No `0.6.96` commit on `main`, no candidate staged in `trusted-gates/candidates`, no `gate-pointer.json`, no active acceptance `node` process running yet. |
+| **2. `rightkit-control` + `rightkit-qa`** | **NOT STARTED** | Waits for Step 1D (`0.6.96` promoted). |
+| **3. Apps (`HeardRight` → `CodeRight` → `Pulse`)** | **NOT STARTED** | Waits for Step 2. |
 
 ## Core Shape (Five Things, Straight Line)
 
@@ -31,20 +43,20 @@
 
 *Goal: a healthy Dell broker and promoted gate `0.6.96` building all 3 apps cleanly to `package` before touching any app repo.*
 
-### 1A. Dell Pre-Flight Hygiene (No Compile)
-- Restore the 5 schema-2 history backups (`*.set-aside-20261130T04*Z`) so installed gate `0.6.94` can build `rustright`.
-- Delete the dangling global pnpm shim `C:\Users\adrds\AppData\Local\pnpm\bin\rightkit-gate.ps1`.
-- Update `D:\.rightkit-managed\config.json`: set `"coalesceIdenticalRequests": false` and remove dead `0.6.29` `admission.trustedEntry`.
-- Point `measure-contract.py:27` at `D:\.rightkit-managed\receipts` and fail closed when missing.
+### 1A. Dell Pre-Flight Hygiene (No Compile) — `[DONE]`
+- [x] Restore the 5 schema-2 history backups (`*.set-aside-20261130T04*Z`) so installed gate `0.6.94` can build `rustright`.
+- [x] Delete the dangling global pnpm shim `C:\Users\adrds\AppData\Local\pnpm\bin\rightkit-gate.ps1`.
+- [x] Update `D:\.rightkit-managed\config.json`: set `"coalesceIdenticalRequests": false` and remove dead `0.6.29` `admission.trustedEntry`.
+- [x] Point `measure-contract.py:27` at `D:\.rightkit-managed\rightkit-build-control\receipts` and fail closed when missing (`ok: true`, exit 0).
 
-### 1B. Broker Fixes (`rustright`) → Build Once & Cut Over (via `0.6.94`)
+### 1B. Broker Fixes (`rustright`) → Build Once & Cut Over (via `0.6.94`) — `[DONE — commit 2eb95f3e, live PID 148052, health: OK]`
 - **Health & GC:** fix `directory-census` 60 s deadline reset loop (`storage_impl.rs:580-587`) so `health.json` returns to `HEALTHY`. Teach `evict.rs` to trim stale units against the *current* `Cargo.lock` instead of declining `lockfile-changed-since-last-good-build`; keep whole-target fallback only under cap/floor pressure with a scheduler permit (`gc.rs`).
 - **80% host cap:** charge `warmAnalysis` against the machine memory/compile budget (`run_impl.rs:439`); require adapters and native build tools to hold a pool token.
 - **Admission & routing:** refuse non-host targets (`L12`); refuse caller-chosen build directories (`L21`); confine Class A verdict paths under `<gateRoot>/class-a-verdicts` and validate scan completeness (`gate_admission.rs`); forward `RUSTRIGHT_GATE_LOCK_FILE`; distinguish identical args across separate workspaces of one app.
 - **Scheduling, windows & `sccache`:** start an app's next queued job as soon as its previous process tree exits (`AA05` ≤ 2 s); add no-window flag to `rustright-agent-launch`; size/evict `sccache`, record hit/miss counts + compile command in receipts, and verify `#130` (concurrent sysroot) under 3 concurrent app builds.
 - **Installer (`rustright-install`):** promote a gate only on this host's real-app acceptance verdict with broker-signed job verification (`GB-98`/`GB-103`); delete legacy contract-test and 12-line paths; add `demote`; verify `"attestedProbe": true` in `install-readback.json`; print broker digest for CI pin.
 
-### 1C. Gate `0.6.96` (`rightkit/packages/release`) + Contract Sync
+### 1C. Gate `0.6.96` (`rightkit/packages/release`) + Contract Sync — `[DONE — coded, uncommitted]`
 - **Safe coexistence & launcher:** write schema-3 history to a new filename so older gates never break (`L3`); delete `collectPreservedStagedDirs` (rely on commit/stage/role staging records); verify `secret-scan.mjs` ships in the published tarball; pointer-file launcher updated only by `promote`/`demote` with pinned Node.
 - **Workspace grouping & cache integrity:** keep 2-phase pre-sidecar lint (`GATE-CONTRACT.md:128`) and extend `sidecarBoundCrate` to web-bundle crates (`frontendDist` even when `externalBin` is null); remove `clippySeparate`/`--features` solo splits; never cache proc-macro panics or missing generated inputs (`isDeterministicCompileDiagnostics`) and purge Pulse's poisoned clippy cache; fix `test:rust` `testGroup` `cacheMiss` drop (`deterministic-scans.mjs:3892`); key compile rows on broker client protocol version instead of binary hash; remove false `"shared build input changed (ci/gate.config.json)"` and locate `license` cache deletion.
 - **Class A first & 80% cap:** move early checks to Class A before any compile (G28 commit citations, version-already-sealed, notice digests, registry pins on compile-only runs, RightKit version feed, signing readiness); stop swallowing TOML load errors (`early-checks.mjs:300, 640`); cap gate-side Class A (`rightkit-gate.mjs:65`) and test-runner (`deterministic-scans.mjs:2808`) concurrency so 3 concurrent apps stay within 80% CPU (`AA15`); windowless spawns (`generate-npm-license-appendix.mjs:24`, `check-comment-only-diff.mjs:7`); `L16` `main`-only check with GitHub Actions detached-`HEAD` and `--commit <base>` carve-outs; serialize snapshot staging under `L5` co-holding; emit expected stage times + immediate overrun events (`L17`).
@@ -55,7 +67,7 @@
   - Inline all replacement/new clauses verbatim (no `"unchanged from draft 2"` cross-references).
   - Update contradicting operative rows: supersede `GC-A16` and `GC-A28`, update `GC-A17`, keep `GC-A18` + `AA03` aligned with 2-phase pre-sidecar/web lint, update `GC-A07`/`A09`/`A10`/`I10`/`A30`–`A32`; in `BROKER-CONTRACT.md`, reconcile line `747`, replace Item `20a` (host target only), update Item `21` (`:768–769` for `warmAnalysis` budget + adapter tokens), update `GB-98`/`GB-103`, retire `GB-112`.
 
-### 1D. Qualification List, Pulse Verification & Promoting `0.6.96`
+### 1D. Qualification List, Pulse Verification & Promoting `0.6.96` — `[IN PROGRESS — CI pin & 0.6.96 version bumped, awaiting commit/pack/acceptance]`
 
 **Authoritative qualification lists:**
 - **Pass list:** `docs/GATE-CONTRACT.md` lines `239–259` (`AA01`–`AA21`), plus the non-duplicate build checks below (`L1`, `L3`, `L4`, `L5`, `L7`, `L12`, broker health).
@@ -78,7 +90,7 @@
 
 ---
 
-## Step 2: Build & Publish `rightkit-control` + `rightkit-qa` (`rightkit` only, via `0.6.96`)
+## Step 2: Build & Publish `rightkit-control` + `rightkit-qa` (`rightkit` only, via `0.6.96`) — `[NOT STARTED]`
 
 *Runs through the already-promoted `0.6.96` gate — zero `0.6.94` cross-compile deadlock.*
 
@@ -99,7 +111,7 @@
 
 ---
 
-## Step 3: Standardize Apps One by One (`HeardRight` → `CodeRight` → `Pulse`)
+## Step 3: Standardize Apps One by One (`HeardRight` → `CodeRight` → `Pulse`) — `[NOT STARTED]`
 
 Each app runs the same isolated 4-step migration — a journey failure in one app never blocks the gate or the other two apps:
 

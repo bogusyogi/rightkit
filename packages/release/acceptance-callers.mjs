@@ -1,13 +1,3 @@
-// AA20 (restored NN13): every caller of `rightkit-gate check` in RightKit takes the installed gate's answer the way it is written (rightkit#1695:
-// gate 0.6.67 made a content-only check exit 3; CI, publish admission, publish-app and every consumer app's check job read exit 0 and broke).
-//
-// Three parts, all decided here, none by the runner:
-//   1. discovery: every file of RightKit that names `rightkit-gate` outside the gate's own package is listed in APP_CALLERS, either as a caller or as
-//      a file that only names it (with the reason). A new file that names the gate fails AA20 until someone decides which it is.
-//   2. drift: each caller's file still contains the exact command text APP_CALLERS records, so a caller that changed its call is looked at again.
-//   3. the answer: each caller's command runs against a real app commit (or RightKit itself for RightKit callers) with the installed gate, and the
-//      caller's own rule is applied to the result: "exit0" callers (a shell step under set -e, an npm script, the rendered check job) need exit 0;
-//      "admission" callers apply their own exported verdict function, which must accept the full run and refuse the content-only run (PARTIAL).
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -110,14 +100,12 @@ export const APP_CALLERS = Object.freeze({
   }),
 });
 
-/** Files of `repo` (git-tracked) that name `rightkit-gate`, outside the gate's own package, its tests and the docs. */
 export function filesNamingGate(repo, { git = (args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }) } = {}) {
   let out = "";
   try { out = git(["grep", "-l", "rightkit-gate", "--", ".", ":!packages/release/**", ":!docs/**", ":!**/*.md", ":!**/*.test.mjs", ":!**/CHANGELOG*"]); } catch (e) { if (e.status !== 1) throw e; }
   return out.split(/\r?\n/).filter(Boolean).map((f) => f.replaceAll("\\", "/")).sort();
 }
 
-/** Discovery and drift: the problems with `defs` (APP_CALLERS by default) against the repository's files. */
 export function callerListProblems(defs = APP_CALLERS, repo, { files = filesNamingGate(repo), read = (f) => fs.readFileSync(path.join(repo, f), "utf8") } = {}) {
   const problems = [];
   const listed = new Set([...(defs?.callers ?? []).map((c) => c.file), ...Object.keys(defs?.namesOnly ?? {})]);
@@ -130,7 +118,6 @@ export function callerListProblems(defs = APP_CALLERS, repo, { files = filesNami
   return problems;
 }
 
-/** Runs one gate invocation in `dir`; `{sha}` in an argument becomes `sha`. */
 export function runGateFor(gate, dir, args, sha, { env = process.env, spawn = spawnSync } = {}) {
   const argv = args.map((a) => a.replaceAll("{sha}", sha));
   const r = spawn(process.execPath, [gate, ...argv], { cwd: dir, env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024, windowsHide: true });
@@ -139,10 +126,6 @@ export function runGateFor(gate, dir, args, sha, { env = process.env, spawn = sp
 
 const tail = (r) => `${r.stderr}\n${r.stdout}`.trim().split(/\r?\n/).slice(-3).join(" / ").slice(0, 400);
 
-/**
- * Judges every caller. `run(caller, args)` runs the gate where that caller runs and returns `{ sha, args, status, stdout, stderr, error }`;
- * `verdictOf(c)` loads an admission caller's verdict function.
- */
 export async function judgeCallers(defs = APP_CALLERS, repo, { run, verdictOf = async (c) => (await import(pathToFileURL(path.join(repo, c.file)).href))[c.verdictExport], listProblems = callerListProblems(defs, repo) } = {}) {
   const fails = [...listProblems];
   const seen = [];
@@ -159,7 +142,7 @@ export async function judgeCallers(defs = APP_CALLERS, repo, { run, verdictOf = 
       try { decide(full, full.sha, c.scope ?? []); seen.push(c.id); } catch (e) { const tail = `${full.stderr ?? ""}\n${full.stdout ?? ""}`.trim().split(/\r?\n/).slice(-3).join(" / ").slice(0, 600); fails.push(`caller ${c.id} (${c.file}) refused the full gate run of clean commit ${full.sha?.slice(0, 12)} (${c.repo}): ${e.message}${tail ? ` | gate tail: ${tail}` : ""}`); }
       const partial = run(c, c.refuseArgs);
       let admitted = false;
-      try { decide(partial, partial.sha, c.scope ?? []); admitted = true; } catch { /* refused, as it must */ }
+      try { decide(partial, partial.sha, c.scope ?? []); admitted = true; } catch {  }
       if (admitted) fails.push(`caller ${c.id} (${c.file}) admitted the content-only run \`rightkit-gate ${partial.args.join(" ")}\` (exit ${partial.status}), which skipped the checks that execute repository code`);
     } else fails.push(`caller ${c.id}: unknown kind ${c.kind}`);
   }

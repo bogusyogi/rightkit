@@ -1,19 +1,5 @@
 #!/usr/bin/env node
 import { committedCargoWorkspace } from "./committed-cargo-workspace.mjs";
-// `right-release publish npm|cargo ... --local`: publish ONE @rightkit npm package or crate from the Mac (npm and
-// crates) or from Windows (crates only) under Adrian's local-build grant (2026-10-14, committed
-// .rightkit-local-build.json). It does not weaken the publication gate: it runs the unit's own CI tests
-// (ci/gate.config.json, ci/asset-gated.json, scripts/ci/gate.mjs semantics), packs the artifact, writes a
-// schema-1 evidence file with one receipt for the publishing host (hostPolicy "darwin-only" on the Mac,
-// "win32-only" on Windows), then calls the EXISTING enforcePublicationGate and the EXISTING publisher
-// (publishGatedTarball for npm, runCargoPublish for cargo). There is no way to skip a test or the evidence.
-//
-// Batch mode (`cargo --crates a,b,c | --crates-file f --local`): fmt, the secret scan and clippy run ONCE for
-// the batch at one commit and tree and are recorded in every crate's evidence as a `batch` receipt that the
-// publication gate validates (publication-gate.mjs batchReceiptProblems); each crate still runs its own tests,
-// all-features check, packaging, gate, publish and registry readback, and writes its own evidence file. Crates
-// of one dependency layer publish concurrently (bounded); layer N+1 starts only after every layer-N crate is
-// visible in the registry index with the verified checksum.
 import { buildLaunch } from "./build-launch.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -41,20 +27,12 @@ export const LOCAL_OPERATOR = "agent (local-build grant)";
 export const LOCAL_HOST_POLICY_REASON = "Adrian 2026-10-14 local-build grant (.rightkit-local-build.json); Windows covered by the next CI run";
 export const LOCAL_WIN32_HOST_POLICY_REASON = "Adrian 2026-10-14 local-build grant (.rightkit-local-build.json); published from the Windows host, the macOS run is not part of this receipt";
 export const LOCAL_LINUX_HOST_POLICY_REASON = "GATE-CONTRACT Linux direct origin (GB-29, rightkit#1341): compiled and qualified locally with no broker; the macOS and Windows qualification is the publish run's own native verify jobs";
-// The hosts `--local` accepts and the host policy each records in the evidence. A Linux direct origin records "linux-direct": it is
-// not a single-host policy (isDarwinOnlyPolicy / isWin32OnlyPolicy stay false), so both native hosts are still required on CI.
 export const LOCAL_HOST_POLICIES = Object.freeze({ darwin: "darwin-only", win32: "win32-only", linux: "linux-direct" });
 const localHostPolicyReason = (platform) => (platform === "win32" ? LOCAL_WIN32_HOST_POLICY_REASON : platform === "linux" ? LOCAL_LINUX_HOST_POLICY_REASON : LOCAL_HOST_POLICY_REASON);
 const STEP_TIMEOUT_MS = 30 * 60 * 1000;
 
-/** The broker's reply to a `cargo test` it compiled and did not run (GATE-CONTRACT GC-A08). */
 export const BROKER_COMPILED_ONLY = /^rustright: compiled, ready for testing\b/m;
 
-/**
- * The test executables the broker signed for the compile job `requestId` (receipt.testExecutables, ADR-001 C2, rightkit#1454), read from
- * the broker's status of that job exactly as the gate's class B rows read it. { listed: false } when the receipt carries no such field (an
- * older broker: containment only, as class B); otherwise { listed: true, testExecutables, reason } where a null list names the broker's reason.
- */
 export function brokerTestListOf(requestId, { run = spawnSync, platform = process.platform, env = process.env, readFile } = {}) {
   const r = spawnBrokerClient(run, locateBrokerClient({ platform, env, probe: run }), ["status", requestId], { encoding: "utf8", timeout: 60_000, windowsHide: true, shell: false, maxBuffer: 64 * 1024 * 1024 }, { platform, readFile });
   if (r.error || r.status !== 0) throw new Error(`the broker cannot report job ${requestId} (rustright status failed)`);
@@ -65,14 +43,6 @@ export function brokerTestListOf(requestId, { run = spawnSync, platform = proces
   return Object.hasOwn(receipt, "testExecutables") ? { listed: true, testExecutables: receipt.testExecutables, reason: receipt.testExecutablesReason ?? null } : { listed: false };
 }
 
-/**
- * Run the test executables a broker-compiled test step listed, outside the broker (GC-A08), with the run arguments after its `--`.
- * The listing must have finished and name at least one test executable; every executable must sit inside the compile's output directory
- * (the carried receipt's, else the workspace's target directory) and, as in the gate's class B rows, be in the broker's signed test
- * executable list for that compile with the same sha256 (signedTestExecutableProblems; rightkit#1500). A compile that carries no broker job
- * id cannot show its list and runs nothing. Doctests are out of scope: the broker's test build compiles none and end-to-end tests are the
- * only tests (Adrian, 2026-11-03), so a doctest never stops a publish. Returns runTestBinaries' { status, code?, detail?, results }.
- */
 export async function runCompiledTests({ unit, step, result, cwd, env, scans, readTestList = brokerTestListOf, platform = process.platform }) {
   const ds = scans ?? await import("./deterministic-scans.mjs");
   const { resolveTargetRoot } = await import("./cargo-target.mjs");
@@ -91,10 +61,8 @@ export async function runCompiledTests({ unit, step, result, cwd, env, scans, re
   const sep = step.args.indexOf("--");
   const runArgs = sep >= 0 ? step.args.slice(sep + 1) : [];
   const scan = { id: `test:${unit}`, runOutside: { args: runArgs } };
-  // Each executable's output is kept so the caller's ResultScanner still counts SKIP markers (an asset-gated proof that returned early).
   const outputs = [];
   const spawn = async (...a) => { const r = await ds.defaultSpawnAsync(...a); outputs.push(r); return r; };
-  // A serial step stays serial across executables, as `cargo test -- --test-threads=1` runs them one after another.
   const concurrency = runArgs.includes("--test-threads=1") ? 1 : undefined;
   const ran = await ds.runTestBinaries({ scan, binaries: contained.accepted, spawn, env, limitMs: STEP_TIMEOUT_MS, ...(concurrency ? { concurrency } : {}) });
   return { ...ran, outputs };
@@ -105,16 +73,8 @@ export class LocalPublishError extends Error {
 }
 const refuse = (message) => { throw new LocalPublishError(message); };
 
-/** Lines of a failed step's output kept in its refusal: the tail, where test failures and the final errors are. */
 export const STEP_FAILURE_LINES = 400;
 
-/**
- * A failed step's output as a refusal can carry it. cargo's `--message-format=json-render-diagnostics` stdout is mostly
- * compiler-artifact and build-script records (megabytes for a large crate); embedded whole, the refusal was cut off as the
- * process exited and the test failures after them never reached the log. Artifact, build-script and build-finished records are
- * dropped, a compiler message keeps its rendered text, and only the last STEP_FAILURE_LINES lines are kept, with a count of
- * what was cut.
- */
 export function stepFailureOutput(text, limit = STEP_FAILURE_LINES) {
   const lines = [];
   for (const line of String(text ?? "").split("\n")) {
@@ -134,14 +94,8 @@ export const DEFAULT_CONCURRENCY = 4;
 const MAX_CONCURRENCY = 8;
 const CRATE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const JOBS_SUBCOMMANDS = new Set(["test", "clippy", "check", "package"]);
-// The argv of the broker jobs a unit's compile and package stages launch. Built here, once, for the stages themselves and for
-// stage-commands.mjs, which derives what a qualification's signed receipts must show (the hosted admission and the gate share it).
 export const qualifyFmtArgs = (unit) => ["fmt", "-p", unit, "--check"];
 export const npmPackArgs = (packDir, scratch) => ["--dir", packDir, "pack", "--pack-destination", scratch];
-// A qualify-only pack verifies (compiles) the archive on the packing host, except for a crate whose ci/gate.config.json `platforms` leave that host
-// out (crateRunsOn): it cannot build there (rightkit-tts-qwen-sys has no bindings for linux), so the archive is packed --no-verify and its
-// compile is proven by the hosts it is scoped to (publish.yml's native verify jobs build and run the sealed archive). `entry` is the crate's
-// gate config entry and `platform` the packing host's process.platform; with no platform the pack verifies, as before.
 export const cargoPackageArgs = (unit, qualifyOnly, entry, platform) => ["package", "--locked", ...(qualifyOnly && (platform === undefined || crateRunsOn(entry, platform)) ? [] : ["--no-verify"]), "-p", unit];
 export const CARGO_METADATA_ARGS = Object.freeze(["metadata", "--offline", "--format-version", "1", "--no-deps"]);
 export function withCargoJobs(args, jobs) {
@@ -155,10 +109,6 @@ const crateList = (text, what) => {
   return names;
 };
 
-/**
- * A crates file: one crate per line, blank lines separate dependency layers (earlier layers publish first),
- * `#` starts a comment. Returns the layers; refuses a bad name, a repeated crate or an empty file.
- */
 export function parseCrateLayers(text) {
   const layers = []; let current = [];
   const flush = () => { if (current.length) layers.push(current); current = []; };
@@ -177,7 +127,6 @@ export function parseCrateLayers(text) {
   return layers;
 }
 
-/** An explicit layering must put every in-batch dependency of a crate in a STRICTLY earlier layer. */
 export function checkCrateLayers(layers, dependsOn) {
   const layerOf = new Map();
   layers.forEach((layer, index) => layer.forEach((name) => layerOf.set(name, index)));
@@ -190,7 +139,6 @@ export function checkCrateLayers(layers, dependsOn) {
   return layers;
 }
 
-/** Layers derived from the in-batch dependency edges: layer = 1 + the deepest in-batch dependency. */
 export function deriveCrateLayers(crates, dependsOn) {
   const member = new Set(crates);
   const level = new Map(); const visiting = new Set();
@@ -221,7 +169,6 @@ export function parseLocalPublishArgs(kind, argv, cwd = process.cwd()) {
     else if (arg === "--workspace") workspace = argv[++i];
     else if (arg === "--qualify-only") qualifyOnly = true;
     else if (arg === "--bundle") bundle = argv[++i];
-    // Same meaning as publish.yml's allow_ignored: this unit may have ignored tests; the count is recorded.
     else if (arg === "--allow-ignored") allowIgnored = true;
     else if (kind === "cargo" && arg === "--crates") crates = crateList(argv[++i], "--crates");
     else if (kind === "cargo" && arg === "--crates-file") cratesFile = argv[++i];
@@ -267,8 +214,6 @@ const defaultReadJson = (file) => { try { return JSON.parse(fs.readFileSync(file
 
 async function defaultRegistryHas({ kind, name, version }) {
   if (kind === "npm") {
-    // npm is a .cmd shim on Windows, which Node starts only through cmd.exe: started directly it never ran and the error was empty (0.6.81 on the
-    // Dell, the first npm unit packaged there). The arguments are a validated package name, a version and a fixed URL.
     const args = ["view", `${name}@${version}`, "version", "--prefer-online", "--registry", "https://registry.npmjs.org/"];
     const view = process.platform === "win32"
       ? spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", "npm", ...args], { encoding: "utf8", windowsHide: true })
@@ -289,17 +234,11 @@ function defaultRun(command, args, options) {
   return command === "cargo" ? runCargoSync(args, settings) : spawnSync(command, args, settings);
 }
 
-// Async twin used by batch mode so crates of one layer can overlap their uploads and index waits. The broker
-// still runs builds one at a time; `await` on a synchronous fake works the same.
 function defaultRunAsync(command, args, options) {
   const settings = { encoding: "utf8", maxBuffer: 512 * 1024 * 1024, timeout: STEP_TIMEOUT_MS, windowsHide: true, ...options };
   return command === "cargo" ? runCargoAsync(args, settings) : spawnCollect(command, args, settings);
 }
 
-/**
- * `execute` for runCargoPublish in batch mode: the async Cargo runner, with the output of a step that would
- * inherit stdio echoed line by line under the crate name (concurrent crates would otherwise interleave raw).
- */
 export function batchCargoExecute(label, { run = runCargoAsync, out = process.stdout, err = process.stderr } = {}) {
   return async (_command, args, settings) => {
     const { stdio, ...rest } = settings;
@@ -313,9 +252,6 @@ export function batchCargoExecute(label, { run = runCargoAsync, out = process.st
   };
 }
 
-// Registry versions-file writers (recordPublished, stageSourceVersions) read-modify-write one shared JSON file
-// and its consumer copies. They are synchronous, but the lock keeps the whole write one unit even if a writer
-// becomes async, so concurrent crates of a layer can never interleave two updates.
 let versionsTail = Promise.resolve();
 const withVersionsLock = (task) => {
   const result = versionsTail.then(task);
@@ -329,13 +265,7 @@ async function defaultLoadWorkspaceModules(workspaceRoot) {
   return { results, checkNpmTarball: upload.checkNpmTarball };
 }
 
-/**
- * Feature sets that must at least compile, beyond the tested ones. A crate whose tested sets already
- * include `--all-features` needs none. `checkFeatureSets` (ci/gate.config.json) lists them explicitly for
- * crates with mutually exclusive features; otherwise one `--all-features` check runs. Mirrored in scripts/ci/gate.mjs.
- */
 export function allFeatureCheckSets(entry = {}, platform = undefined, crate = "<crate>") {
-  // The sets this host plans (feature-sets.mjs): a set scoped to other hosts is neither tested nor checked here.
   const tested = hostFeatureSets(entry, platform, "featureSets", crate) ?? [[]];
   if (tested.some((features) => features.includes("--all-features"))) return [];
   return hostFeatureSets(entry, platform, "checkFeatureSets", crate) ?? defaultCheckFeatureSets(entry, crate);
@@ -345,20 +275,11 @@ const CONSUMER_ROW_KEYS = new Set(["manifestPath", "args", "kind", "targets", "l
 const CONSUMER_KINDS = new Set(["check"]);
 const CONSUMER_MANIFEST = /^ci\/consumers\/(?:[A-Za-z0-9._-]+\/)+Cargo\.toml$/;
 const CONSUMER_TARGET = /^[A-Za-z0-9_]+(?:-[A-Za-z0-9_.]+){2,3}$/;
-// The row owns manifest, lock, target and output format; arguments may only choose features and target kinds.
-// An ALLOWLIST (0.4.1 review A1): any token not listed is refused, so --help/-h/--version (a "passing" no-op),
-// --target-dir, -C/--directory, --color, --timings, -Z and every other Cargo option stay out of a row.
-// Keep in step with scripts/ci/gate.mjs.
 const CONSUMER_ARG_FLAGS = new Set(["--no-default-features", "--all-features", "--lib", "--bins", "--tests", "--examples", "--benches", "--all-targets"]);
 const CONSUMER_FEATURE_FLAGS = new Set(["--features", "-F"]);
 const CONSUMER_FEATURE_LIST = /^[A-Za-z0-9_][A-Za-z0-9_.+/?:,-]*$/;
 const CONSUMER_ARGS_ALLOWED = `--features <list> (or --features=<list>, -F <list>), ${[...CONSUMER_ARG_FLAGS].join(", ")}`;
 
-/**
- * Validate the `consumerRows` of one crate's ci/gate.config.json entry and return them normalised. A consumer row
- * checks the owning crate through a SEPARATE Cargo workspace (its own Cargo.lock), run as
- * `cargo check --manifest-path <manifestPath> --locked [--target <t>] <args>`. Unknown fields are refused.
- */
 export function consumerRows(unit, entry = {}) {
   const rows = entry.consumerRows;
   if (rows === undefined) return [];
@@ -399,18 +320,11 @@ export function consumerRows(unit, entry = {}) {
   });
 }
 
-/** One Cargo step per target (or one host step when no target is named) for one consumer row. */
 export function consumerRowInvocations(row) {
   const targets = row.targets.length ? row.targets : [null];
   return targets.map((target) => ({ command: "cargo", args: [row.kind, "--manifest-path", row.manifestPath, "--locked", ...(target ? ["--target", target] : []), ...row.args], test: false }));
 }
 
-/**
- * Refuse a consumer row whose manifest or lock is missing from the workspace, is not tracked by git, or resolves
- * (through a symlink) to anywhere but its own path inside the workspace (fail closed before any command;
- * 0.4.1 review A5). The clean-tree check covers only the files git sees under the consumer directory, so a
- * symlinked or ignored file would otherwise be a checked file nobody reviewed.
- */
 function assertConsumerFiles(workspaceRoot, unit, rows, git = defaultGit) {
   let realRoot;
   try { realRoot = fs.realpathSync(workspaceRoot); } catch { refuse(`${unit}: cannot resolve the workspace ${workspaceRoot}`); }
@@ -426,27 +340,19 @@ function assertConsumerFiles(workspaceRoot, unit, rows, git = defaultGit) {
   }
 }
 
-/** The directories whose cleanliness a set of consumer rows depends on. */
 const consumerDirs = (rows) => [...new Set(rows.map((row) => path.posix.dirname(row.manifestPath)))];
 
-// The files that decide WHICH steps a publish runs: an uncommitted edit would change the plan the evidence is bound to
-// (0.4.1 review A3). Chosen over reading the HEAD blob so the publisher, the replay and the batch apply one rule:
-// the file on disk must be the committed file, or the publish is refused.
 export const GATE_CONFIG_FILES = Object.freeze(["ci/gate.config.json", "ci/asset-gated.json"]);
 
 export { CROSS_TARGETS, ZIG_TARGETS, CROSS_CC_ENV, crossTargetsFor, crossCompileEnv } from "./cross-targets.mjs";
 
-/** Build a selected npm package and its workspace dependency closure, in dependency order. */
 export function npmBuildClosureArgs(unit) {
   if (typeof unit !== "string" || unit.length > 214 || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(unit) || unit.includes("...")) throw new Error("invalid npm package name for workspace build");
-  // Adapter registration accepts --if-present after run, not as a leading option.
   return ["-r", "--workspace-concurrency=1", "--filter", `${unit}...`, "run", "--if-present", "build"];
 }
 
-/** Local compile and test commands for one unit, aligned with CI's selected-unit coverage. */
 export function localTestPlan({ kind, unit, dir, config, manifest, batch = false, platform = "darwin" }) {
   if (kind === "npm") {
-    // End-to-end tests only (Adrian, 2026-11-03): an npm unit with no test script has no test step, as a crate with no test qualifies on its other steps.
     return {
       id: `npm:${dir}`, featureLabels: ["default"],
       steps: [
@@ -456,49 +362,34 @@ export function localTestPlan({ kind, unit, dir, config, manifest, batch = false
     };
   }
   const entry = config?.rust?.[unit] ?? {};
-  // gate.config.json names hosts "macos" and "windows" (scripts/ci/gate.mjs HOST).
   const gateHost = platform === "win32" ? "windows" : "macos";
   if (entry.os && !entry.os.includes(gateHost)) refuse(`${unit} is restricted to ${entry.os.join(", ")} by ci/gate.config.json; it cannot be qualified on this ${platform === "win32" ? "Windows host" : "Mac"}`);
   const featureSets = hostFeatureSets(entry, platform, "featureSets", unit) ?? [[]];
-  // The sets also linted for the other OSes' targets: a host-scoped set is a native-host set and has no cross-target row (feature-sets.mjs).
   const crossSets = crossFeatureSets(entry, platform, "featureSets", unit) ?? [[]];
-  // Stream Cargo artifact records to the broker; libtest summaries remain plain text for ResultScanner.
   const steps = [];
   for (const features of featureSets) {
     steps.push({ command: "cargo", args: ["test", "-p", unit, "--message-format=json-render-diagnostics", ...features, "--no-fail-fast", "--", "--show-output"], test: true });
     if (entry.alsoSerial) steps.push({ command: "cargo", args: ["test", "-p", unit, "--message-format=json-render-diagnostics", ...features, "--no-fail-fast", "--", "--test-threads=1", "--show-output"], test: true });
   }
-  // Batch mode lints the whole batch once (batchClippyInvocations) and records it as a batch receipt.
-  // Every tested feature set is linted (-D warnings), not only the first.
   if (!batch) for (const features of featureSets) steps.push({ command: "cargo", args: ["clippy", "-p", unit, "--message-format=json-render-diagnostics", "--no-deps", "--all-targets", ...features, "--", "-D", "warnings"], test: false });
-  // Every crate is checked for the other two OS targets too, every tested feature set, -D warnings (CROSS_TARGETS). Batch mode
-  // lints them with the batch's own clippy (batchClippyInvocations crossTargetsOf).
-  // A crate scoped to some OSes (ci/gate.config.json platforms) is checked only for those OSes' targets, as planScans does (scopedCrossTargets).
   if (!batch) for (const target of scopedCrossTargets(entry, platform)) {
     for (const features of crossSets) {
       const env = crossCompileEnv(target);
-      // GC-A14: a host without the zig C toolchain fails the check, never skips it.
       if (!env) refuse(`RK_CROSS_CC_UNPROVISIONED: the zig C toolchain for ${target} is not provisioned; run node scripts/ci/provision-zig.mjs <managed data root>/zig (or set RIGHTKIT_CROSS_CC_DIR)`);
       steps.push({ command: "cargo", args: ["clippy", "-p", unit, "--message-format=json-render-diagnostics", "--no-deps", "--all-targets", "--target", target, ...features, "--", "-D", "warnings"], test: false, ...(env ? { env } : {}) });
     }
   }
   const checkSets = allFeatureCheckSets(entry, platform, unit);
   for (const features of checkSets) steps.push({ command: "cargo", args: ["check", "-p", unit, "--message-format=json-render-diagnostics", "--all-targets", ...features], test: false });
-  // rustdoc with -D warnings, for the tested and the checked feature sets: the same rows the CI shards (scripts/ci/gate.mjs) and
-  // publish.yml's native verify run, so a broken or private intra-doc link fails this unit stage instead of a later verify.
   const docSets = [...new Map([...featureSets, ...checkSets].map((features) => [JSON.stringify(features), features])).values()];
   for (const features of docSets) steps.push({ command: "cargo", args: ["doc", "-p", unit, "--message-format=json-render-diagnostics", "--no-deps", ...features], test: false, env: { RUSTDOCFLAGS: "-D warnings" } });
-  // Consumer rows (separate Cargo workspaces) gate only this crate: they come from this crate's own entry.
   const consumers = consumerRows(unit, entry);
   for (const row of consumers) steps.push(...consumerRowInvocations(row));
-  // A crate scoped away from this host (platforms) plans no set here: the receipt names that instead of an empty list, which the gate refuses as
-  // "features". A crate that runs on the host and still plans no set keeps the empty list and the refusal (a config error, not a scope).
   const featureLabels = featureSets.map((features) => features.join(" ") || "default");
   if (featureLabels.length === 0 && !crateRunsOn(entry, platform)) featureLabels.push(`not built on ${platform} (ci/gate.config.json platforms)`);
   return { id: `rust:${unit}`, featureLabels, consumerRows: consumers, steps };
 }
 
-/** Publisher compile-stage obligations. Caller supplies authenticated source policy and execution environment. */
 export function compileRequirements({ kind, unit, dir, config, manifest, platform = "darwin", workspace, env, assetGated = {}, allowIgnored = false, allowIgnoredUnits = [], jobs, formatProven = false }) {
   if (kind !== "cargo" && kind !== "npm") throw new Error(`unsupported compile requirement kind ${kind}`);
   if (kind === "cargo" && (typeof workspace !== "string" || !workspace)) throw new Error("authenticated Cargo workspace is required");
@@ -510,8 +401,6 @@ export function compileRequirements({ kind, unit, dir, config, manifest, platfor
   const configReason = kind === "cargo" && typeof config?.rust?.[unit]?.allowIgnored === "string" ? config.rust[unit].allowIgnored.trim() : "";
   const ignoredAllowed = Boolean(allowIgnored || allowIgnoredUnits.includes(unit) || configReason);
   const steps = [...plan.steps];
-  // A gate run that already passed class A's rustfmt rows over every Rust file of this same snapshot passes formatProven: the crate's own
-  // `cargo fmt -p <crate> --check` would repeat that check, one crate at a time (a 140-crate unit list spent minutes on it, 2026-11-05).
   if (kind === "cargo" && !formatProven) steps.unshift({ command: "cargo", args: qualifyFmtArgs(unit), test: false });
   const requirements = [];
   const add = (requirement) => requirements.push({ id: `publisher:${kind}:${unit}:${requirements.length}`, ...requirement, coverageKey: sha256(JSON.stringify(requirement)) });
@@ -520,8 +409,6 @@ export function compileRequirements({ kind, unit, dir, config, manifest, platfor
     const consumer = step.command === "cargo" && step.args.includes("--manifest-path");
     const manifestIndex = step.args.indexOf("--manifest-path");
     const requirementWorkspace = consumer ? path.posix.dirname(step.args[manifestIndex + 1]) : kind === "cargo" ? workspace : ".";
-    // A consumer row runs from its own manifest's directory, without --manifest-path: the RustRight client refuses an invocation it
-    // would have to rewrite ("the client would rewrite this invocation (for example --manifest-path)"), so the flag never reaches it.
     const cwd = consumer ? requirementWorkspace : kind === "npm" ? "." : dir;
     const stepArgs = consumer ? step.args.filter((_, i) => i !== manifestIndex && i !== manifestIndex + 1) : step.args;
     const argv = step.command === "cargo" ? oneOutput(withCargoJobs(stepArgs, jobs), { platform }) : [...stepArgs];
@@ -534,14 +421,9 @@ export function compileRequirements({ kind, unit, dir, config, manifest, platfor
   };
 }
 
-// ---- A unit-list run's publisher requirements (reset plan step 5: moved from unit-list-compile.mjs, the grouped publisher scheduler, which is deleted) ----------
-// The scheduling (union plan, coalescing, serial admission, lockstep) is gone: deterministic-scans.mjs planUnitListScans / judgeUnitList plan and judge the
-// same requirements over runScans' own class B grouping. What stays here has no planScans replacement: the requirements themselves, the file-only secret scan,
-// and the proof that a narrow package-selected invocation may run at its workspace root.
 const bodyOf = ({ workspace, cwd, executable, internal, argv, env, phase }) => ({ workspace, cwd, executable, ...(internal === undefined ? {} : { internal }), argv, env, phase });
 
 
-/** Prove that moving a narrow package-selected Cargo invocation to its workspace root preserves discovery. */
 export function proveWorkspaceCwd({ requirement: r, snapshot, checkout, toolchainOf, exists = fs.existsSync }) {
   const no = (reason) => ({ cwd: r.cwd, normalized: false, reason });
   const testRow = r.phase === "test" && r.argv[0] === "test";
@@ -549,9 +431,6 @@ export function proveWorkspaceCwd({ requirement: r, snapshot, checkout, toolchai
   const workspace = path.resolve(snapshot, r.workspace); const cwd = path.resolve(snapshot, r.cwd);
   const relative = path.relative(workspace, cwd);
   if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return no("working directory is outside workspace");
-  // Only the publisher's package-selected, path-free shape can move. Cargo's configuration and toolchain
-  // lookups depend on cwd; inspect every intermediate directory in both trees, including crate itself.
-  // A test row's arguments after `--` go to its test executables, which run in their own package directory (CARGO_MANIFEST_DIR), never the cargo cwd: plain flags only.
   const cut = testRow ? r.argv.indexOf("--") : -1;
   if (cut >= 0 && !r.argv.slice(cut + 1).every((a) => /^--[a-z][a-z0-9-]*(?:=[0-9]+)?$/.test(a))) return no("unproven test executable argument");
   const args = cut >= 0 ? r.argv.slice(0, cut) : r.argv; let packages = 0;
@@ -584,7 +463,6 @@ export function proveWorkspaceCwd({ requirement: r, snapshot, checkout, toolchai
   return { cwd: r.workspace, normalized: true, reason: "matching Cargo config and effective toolchain" };
 }
 
-/** Run the publisher's own file-only crate scan against the guarded snapshot. */
 export async function runPublisherSecretRequirement({ requirement, snapshot, commit, tree, verifySnapshot }) {
   if (requirement?.internal !== "scanCrateForSecrets" || requirement.phase !== "check" || requirement.executable !== null || requirement.argv?.length !== 1 || requirement.argv[0] !== requirement.cwd || sha256(JSON.stringify(bodyOf(requirement))) !== requirement.coverageKey || !/^crates\/rightkit-[a-z0-9-]+$/.test(requirement.cwd) || typeof verifySnapshot !== "function" || !/^[0-9a-f]{40,64}$/.test(commit ?? "") || !/^[0-9a-f]{40,64}$/.test(tree ?? "")) throw new Error("invalid publisher secret scan or snapshot binding");
   const root = fs.realpathSync(snapshot); const directory = fs.realpathSync(path.join(root, requirement.cwd));
@@ -596,7 +474,6 @@ export async function runPublisherSecretRequirement({ requirement, snapshot, com
   return { ...evidence, evidenceHash: sha256(JSON.stringify(evidence)) };
 }
 
-/** Build publisher requirements from one verified snapshot and its Cargo/npm discovery results. */
 export function publisherRequirementsForUnits({ selected, snapshot, rustUnits, npmUnits, platform, env }) {
   if (!Array.isArray(selected) || !Array.isArray(rustUnits) || !Array.isArray(npmUnits)) throw new Error("verified unit discovery is required");
   const readJson = (file) => JSON.parse(fs.readFileSync(path.join(snapshot, file), "utf8"));
@@ -616,28 +493,15 @@ export function publisherRequirementsForUnits({ selected, snapshot, rustUnits, n
     const manifest = npm ? readJson(`${dir}/package.json`) : null;
     if (npm && manifest?.name !== unit) throw new Error(`${row.selector}: npm manifest identity differs`);
     if (npm && manifest.private === true && !manifest.scripts?.build && !manifest.scripts?.test) throw new Error(`${row.selector}: private unit has no own build or test script; recursive workspace build cannot prove its coverage`);
-    // Class A's full pass (rustfmt over every Rust file of this snapshot) precedes these requirements in the same run: no per-crate fmt (GC-A24).
     const planned = compileRequirements({ kind, unit, dir, config, manifest, platform, workspace: cargo ? discovered.cargoDir : ".", env, assetGated, formatProven: true });
     out.push({ selector: row.selector, dir, ...planned });
   }
   return out;
 }
 
-/**
- * The clippy invocations that replace each crate's own `cargo clippy -p <crate> --no-deps --all-targets
- * <features> -- -D warnings`: same flags and lint level, so the same lints on the same code. RightKit is one Cargo
- * workspace (GC-T24, rightkit#1505 superseding #1285's one workspace per crate), so crates whose invocation would
- * differ only in `-p <crate>` share ONE invocation naming every crate, run at the workspace root. Grouping is exact:
- * same feature set, same target (or none), same asset-gated environment. A feature set that names crate-specific
- * features (`--features`/`-F <names>`) never groups: one invocation would apply those names to every crate in it, so
- * such a crate keeps its own invocation, exactly as deterministic-scans.mjs `batchable` refuses the same sets.
- * Feature unification inside one invocation is the GC-I11 caveat the scan batching already carries; the members of
- * a group share the invocation's verdict through the batch receipt, and each crate's tested/check/doc steps still
- * run per crate in its own publish flow.
- */
 export function batchClippyInvocations(layer, { featuresOf = () => [], featureSetsOf = (unit) => [featuresOf(unit)], crossSetsOf = featureSetsOf, assetGatedOf = () => false, crossTargetsOf = () => [], workspaceOf = () => "." } = {}) {
   const invocations = [];
-  const groups = new Map(); // group key -> invocation being built (its index in `invocations` stays at first sight)
+  const groups = new Map();
   const namesFeatures = (features) => features.some((f) => f === "--features" || f === "-F" || f.startsWith("--features=") || /^-F.+/.test(f));
   const add = (unit, features, target) => {
     const env = target ? crossCompileEnv(target) : null;
@@ -654,10 +518,8 @@ export function batchClippyInvocations(layer, { featuresOf = () => [], featureSe
     invocations.push(invocation);
   };
   for (const unit of layer) {
-    // Every tested feature set of a crate is linted, in order; identical sets of one crate collapse to one run.
     const sets = featureSetsOf(unit) ?? [[]];
     const unique = sets.filter((set, index) => sets.findIndex((other) => JSON.stringify(other ?? []) === JSON.stringify(set ?? [])) === index);
-    // Only the sets crossSetsOf names are also linted for foreign targets: a host-scoped set is a native-host set (feature-sets.mjs).
     const crossKeys = new Set((crossSetsOf(unit) ?? sets).map((set) => JSON.stringify(set ?? [])));
     for (const set of unique) {
       const features = set ?? [];
@@ -672,27 +534,16 @@ const sha256 = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex"
 const tarballName = (name, version) => `${name.replace(/^@/, "").replace("/", "-")}-${version}.tgz`;
 const tail = (text, lines = 40) => String(text ?? "").split(/\r?\n/).slice(-lines).join("\n");
 
-// Tests run under hosted-CI conditions: no inherited credentials (a managed host refuses a token from the
-// environment) and no sibling product checkouts (CI holds rightkit alone).
 const testEnv = (deps, isAssetGated) => testProgramEnv(deps.env ?? process.env, isAssetGated);
 
 function assertLocalHost(deps, workspaceRoot, kind, { qualifyOnly = false, unit = null } = {}) {
   const platform = deps.platform ?? process.platform;
   if (!(deps.localBuildGranted ?? localBuildGranted)(workspaceRoot)) refuse(`--local needs the local-build grant: a committed ${LOCAL_BUILD_FILE} (allow "build-test-publish") naming this repository at ${workspaceRoot}`);
   if (!Object.hasOwn(LOCAL_HOST_POLICIES, platform)) refuse(`--local runs on the Mac (host policy: darwin-only), Windows (host policy: win32-only) or a Linux direct origin (linux-direct); this host is ${platform}`);
-  // A qualification reads no registry token (the upload is publish.yml), so the Mac, Windows and a Linux direct origin all qualify every npm
-  // package, @rightkit/release included: off the Mac its Developer-ID-signed helper is built and signed hosted (publish.yml build-swap/sign-swap)
-  // and is left out of the content digest (pack-digest exclusionsFor). Host uploads are retired (host-upload-refusal.mjs), so --local without
-  // --qualify-only stays refused off the Mac as before; the direct npm upload is `right-release publish-local npm` (publish-local-npm.mjs).
   if (kind === "npm" && platform !== "darwin" && !qualifyOnly) refuse(`publish npm --local uploads only through publish-local npm; on ${platform} it qualifies (--qualify-only, the gate's unit stages)`);
   return platform;
 }
 
-// Host uploads are retired: only --qualify-only (no upload) runs. The upload engine below is kept for direct calls in
-// tests; no CLI path reaches it (see host-upload-refusal.mjs).
-/** One door: a publish engine entry (the CLI's `publish <kind> --local`, or a direct call of the engine) runs only inside a
- * live rightkit-gate door run for the workspace's HEAD (RK_GATE_RUN; gate-stages requireDoorRun). The unit stages
- * (compileLocalUnit and its successors) never pass through here: they are the gate's own path and carry their own door. */
 export function requireEngineDoor(parsed, { env = process.env, git = defaultGit, command = "right-release publish --local" } = {}) {
   const root = parsed.workspaceRoot;
   const common = git(["rev-parse", "--git-common-dir"], root);
@@ -716,16 +567,8 @@ export async function runLocalPublishUploadEngine(kind, argv, deps = {}) {
   return publishUnit(parsed, deps, null);
 }
 
-// Stage state never leaves this process: persisted receipts are reports, not authority to skip unit tests.
 const unitStages = new WeakMap();
 
-/**
- * A unit stage built from a door SNAPSHOT (item 7 row 7.06a): `source` is { checkout, commit, tree } of the commit the door selected,
- * and `--workspace` is the gate-owned snapshot of it. Identity is that commit's immutable objects, read from the CHECKOUT's object
- * database, plus the door's start and end verification of the snapshot; it is never the checkout's HEAD or status. The git calls of
- * the unit flow are mapped: HEAD and its tree are the selection, `status` is clean by the door's verify, `show HEAD:<path>` and
- * `ls-files --error-unmatch` read the selected commit, and everything else runs in the checkout.
- */
 export function sourceGit(source, git = defaultGit) {
   return (args, cwd) => {
     const [a, b] = args;
@@ -738,7 +581,6 @@ export function sourceGit(source, git = defaultGit) {
   };
 }
 
-/** The local-build grant read from the SELECTED COMMIT (`git show <commit>:.rightkit-local-build.json`), its repository checked against the checkout's origin. */
 export function localBuildGrantedAt(source, git = defaultGit) {
   try {
     const grant = JSON.parse(git(["show", `${source.commit}:${LOCAL_BUILD_FILE}`], source.checkout) ?? "null");
@@ -755,7 +597,6 @@ function assertUnitDoor(root, stage, env, identity, source = null) {
   const common = defaultGit(["rev-parse", "--git-common-dir"], source ? source.checkout : root);
   if (!/^[0-9a-f]{40}$/.test(commit ?? "") || !/^[0-9a-f]{40}$/.test(tree ?? "") || !common) refuse("cannot bind unit stage to HEAD and tree");
   if (identity && (identity.commit !== commit || identity.tree !== tree)) refuse("unit stage HEAD or tree changed");
-  // The snapshot route has no checkout cleanliness to ask: the door verifies the snapshot against the commit at each stage's start and end.
   const dirty = source ? "" : defaultGit(["status", "--porcelain", "--untracked-files=no"], root);
   if (dirty === null || dirty !== "") refuse("unit stage requires a clean tracked checkout");
   const commonDir = path.resolve(source ? source.checkout : root, common);
@@ -799,21 +640,13 @@ async function advanceLocalUnit(state, expected, stage, env) {
 
 export const packageLocalUnit = (state, { env = process.env } = {}) => advanceLocalUnit(state, "compile", "package", env);
 export const qualifyLocalUnit = (state, { env = process.env } = {}) => advanceLocalUnit(state, "package", "qualify", env);
-/** The broker request ids of this process's completed compile stage (the package stage's ride on its result). */
 export const localUnitCompileRequests = (state) => [...(unitStages.get(state)?.compileRequests ?? [])];
-/** The compile stage's test counts ({ executed, skipped, ignored, assetGated }), or null when the unit ran no test step that reported any. */
 export const localUnitCompileTests = (state) => unitStages.get(state)?.tests ?? null;
 export async function closeLocalUnit(state) {
   const entry = unitStages.get(state);
   if (entry) { unitStages.delete(state); await entry.runner.return(); }
 }
 
-/**
- * Qualify and publish ONE unit. `batch` (cargo batch mode only) is `{ head, tree, receipt, commands }`: the
- * batch-level fmt, secret scan and clippy already ran at `head`/`tree`, so this unit skips its own clippy and
- * copies the receipt into its evidence; everything else (tests, all-features check, packaging, the gate, the
- * publish and the registry readback) runs for this unit exactly as in single mode.
- */
 async function publishUnit(parsed, deps, batch) {
   const runner = publishUnitStages(parsed, deps, batch);
   let result;
@@ -822,10 +655,6 @@ async function publishUnit(parsed, deps, batch) {
 }
 
 
-/**
- * The host's scratch root for an npm pack: the disk policy's root (`/Volumes/D/scratch`, `D:\scratch`) where it exists, the system temp directory where it does not
- * (a hosted runner, a cloud container, any host the disk policy does not govern). The pack destination is always a fresh child of the root that is returned.
- */
 export function hostScratchRoot(platform, exists = fs.existsSync) {
   const root = platform === "win32" ? "D:\\scratch" : "/Volumes/D/scratch";
   return exists(root) ? root : os.tmpdir();
@@ -836,16 +665,9 @@ async function* publishUnitStages(parsed, deps, batch) {
   const { kind, unit, allowIgnored, workspaceRoot } = parsed;
   const git = deps.git ?? defaultGit;
   const readJson = deps.readJson ?? defaultReadJson;
-  // Every broker job a stage launches prints `rustright: request <id>`; the unit gate fetches those jobs' signed receipts, so the ids
-  // are collected here per stage and handed over at each stage yield (compile, then package). Nothing about what runs changes.
   const brokerRequests = [];
   const noteBrokerRequests = (result) => { for (const [, id] of `${result?.stdout ?? ""}\n${result?.stderr ?? ""}`.matchAll(/^rustright: request ([0-9a-f-]{36})/gm)) if (!brokerRequests.includes(id)) brokerRequests.push(id); return result; };
   const launch = deps.run ?? (batch ? defaultRunAsync : defaultRun);
-  // Every pnpm step goes through the one door for build and test launches (build-launch.mjs): a rightkit-pnpm broker job on a
-  // managed host (refused, never run directly, when the broker is unreachable), direct on a host without one. A run headed to release
-  // then also has the signed receipt each stage owes (stage-commands.mjs). Other commands (cargo is already a broker job) are unchanged.
-  // Every pnpm and Cargo step of a snapshot stage is a seam call of its own (build-launch.mjs routes pnpm to the stage adapter runner, stage-seam.mjs
-  // runStageAdapter); the client mints each call's nonce, so no step is given one and none sets RUSTRIGHT_ATTEST_NONCE.
   const run = (command, args, options) => {
     const target = command === "pnpm" ? buildLaunch(command, args, { env: options?.env ?? process.env, platform: deps.platform ?? process.platform, exists: fs.existsSync }) : { command, args };
     const result = launch(target.command, target.args, options);
@@ -853,7 +675,6 @@ async function* publishUnitStages(parsed, deps, batch) {
   };
 
 
-  // 1. Preconditions, fail closed.
   const platform = assertLocalHost(deps, workspaceRoot, kind, { qualifyOnly: parsed.qualifyOnly, unit: parsed.unit });
   if (platform === "linux" && !parsed.qualifyOnly) refuse("a Linux direct origin qualifies only (--qualify-only); the upload is publish.yml with admission=direct (GB-29, rightkit#1341)");
   if (parsed.qualifyOnly && fs.existsSync(parsed.bundleDir)) refuse(`qualification bundle already exists: ${parsed.bundleDir}`);
@@ -875,14 +696,11 @@ async function* publishUnitStages(parsed, deps, batch) {
   const head = git(["rev-parse", "HEAD"], workspaceRoot);
   if (!head || !/^[0-9a-f]{40}$/.test(head)) refuse("cannot resolve HEAD");
   if (batch) {
-    // The batch receipt is valid for one commit and tree only; a moved HEAD would make it describe other code.
     if (head !== batch.head) refuse(`${unit}: HEAD moved to ${head} during the batch (batch commit ${batch.head})`);
     const tree = git(["rev-parse", "HEAD^{tree}"], workspaceRoot);
     if (tree !== batch.tree) refuse(`${unit}: HEAD tree ${tree} differs from the batch tree ${batch.tree}`);
   }
   const feedPath = "packages/release/rightkit-versions.json";
-  // `dir` holds the crate's own Cargo.toml and Cargo.lock (each crate is its own workspace, #1285); a sibling crate it path-depends on
-  // shapes what is built, so its directory must match the commit too.
   const siblingDirs = kind === "cargo" ? pathDependencyDirs(unitPath).map((sibling) => path.relative(workspaceRoot, sibling).split(path.sep).join("/")).filter((sibling) => sibling && !sibling.startsWith("..")) : [];
   const guardedPaths = [dir, ...siblingDirs, ...GATE_CONFIG_FILES, ...(parsed.qualifyOnly && kind === "npm" ? [feedPath] : [])];
   const dirty = git(["status", "--porcelain", "--", ...guardedPaths], workspaceRoot);
@@ -900,14 +718,12 @@ async function* publishUnitStages(parsed, deps, batch) {
   }
   log(`[right-release] local publish ${kind}:${unit}@${version} at ${head.slice(0, 12)} (local-build grant, ${LOCAL_HOST_POLICIES[platform]} policy)`);
 
-  // 2. The unit's own tests, exactly as the CI gate defines them.
   const gateConfig = readJson(path.join(workspaceRoot, "ci", "gate.config.json")) ?? {};
   const assetGated = readJson(path.join(workspaceRoot, "ci", "asset-gated.json")) ?? {};
   const gatedSection = assetGated[kind === "npm" ? "npm" : "crates"] ?? {};
   const isAssetGated = Object.hasOwn(gatedSection, unit);
   const plan = localTestPlan({ kind, unit, dir, config: gateConfig, manifest, batch: Boolean(batch), platform });
   if (plan.consumerRows?.length) {
-    // The consumer workspaces are part of the qualified commit: present, and unmodified like the unit itself.
     assertConsumerFiles(workspaceRoot, unit, plan.consumerRows, git);
     const consumerDirty = git(["status", "--porcelain", "--", ...consumerDirs(plan.consumerRows)], workspaceRoot);
     if (consumerDirty === null) refuse(`cannot read git status for the consumer rows of ${unit}`);
@@ -921,16 +737,12 @@ async function* publishUnitStages(parsed, deps, batch) {
   const modules = await (deps.loadWorkspaceModules ?? defaultLoadWorkspaceModules)(workspaceRoot);
   const { ResultScanner, TEST_COMMAND, judgeUnit } = modules.results;
   const env = testEnv(deps, isAssetGated);
-  // Ignored tests are refused unless the unit is named: --allow-ignored / --allow-ignored-units, or a
-  // written reason in ci/gate.config.json (rust.<crate>.allowIgnored). The count stays in the evidence.
   const configReason = kind === "cargo" && typeof gateConfig?.rust?.[unit]?.allowIgnored === "string" ? gateConfig.rust[unit].allowIgnored.trim() : "";
   const ignoredAllowed = Boolean(allowIgnored || parsed.allowIgnoredUnits?.includes(unit) || configReason);
   const steps = parsed.qualifyOnly && kind === "cargo" ? [{ command: `scanCrateForSecrets ${dir}`, ok: true }] : [];
   for (const step of plan.steps) {
     const commandText = `${step.command} ${step.args.join(" ")}`;
     log(`[right-release] ${plan.id}: ${commandText}`);
-    // A crate's own steps run in its Cargo workspace (its own Cargo.lock and target directory, #1285); a consumer row names its
-    // separate workspace by --manifest-path relative to the repository root.
     const stepCwd = kind === "cargo" && step.command === "cargo" && !step.args.includes("--manifest-path") ? unitPath : workspaceRoot;
     const result = await run(step.command, step.command === "cargo" ? oneOutput(withCargoJobs(step.args, parsed.jobs), { platform }) : step.args, { cwd: stepCwd, env: step.env ? { ...env, ...step.env } : env });
     const row = { command: commandText, ok: false, isTest: step.test && TEST_COMMAND.test(commandText) };
@@ -939,13 +751,9 @@ async function* publishUnitStages(parsed, deps, batch) {
       refuse(`${plan.id} step failed (${result.error?.message ?? `exit ${result.status}`}): ${commandText}\nstdout:\n${stepFailureOutput(result.stdout)}\nstderr:\n${stepFailureOutput(result.stderr)}`);
     }
     row.ok = true;
-    // GATE-CONTRACT GC-A08: a broker compiles a `cargo test` and never runs it. Its reply names that; the executables its JSON listing
-    // names are then run here, outside the broker, exactly as the gate's class B test rows run them (runCompiledTests).
     if (row.isTest && step.command === "cargo" && BROKER_COMPILED_ONLY.test(`${result.stderr ?? ""}\n${result.stdout ?? ""}`)) {
       const ran = await (deps.runCompiledTests ?? runCompiledTests)({ unit, step, result, cwd: stepCwd, env: step.env ? { ...env, ...step.env } : env });
       if (ran.status !== "pass") { steps.push(row); refuse(`${plan.id} tests not run or failed (${ran.code}): ${ran.detail}`); }
-      // SKIP markers come from the executables' own output, read the way the old in-cargo run was read.
-      // An output cut at the kept tail could hide an early SKIP line; such a run proves nothing.
       if ((ran.outputs ?? []).some((o) => o?.truncated === true)) { steps.push(row); refuse(`${plan.id}: a test executable's output exceeded the kept tail, so its SKIP markers cannot be counted`); }
       const marks = new ResultScanner(); for (const o of ran.outputs ?? []) { marks.push(`${o?.stdout ?? ""}\n`); marks.push(`${o?.stderr ?? ""}\n`); }
       const scanned = marks.finish();
@@ -964,45 +772,26 @@ async function* publishUnitStages(parsed, deps, batch) {
   const verdict = judgeUnit({ name: unit, steps: steps.map((s) => ({ ...s, unit: plan.id })), allowNoTests: true, allowIgnored: ignoredAllowed ? [unit] : [], allowMissingAssets: isAssetGated ? [unit] : [] });
   if (verdict.status === "fail" || steps.some((s) => s.failed > 0)) refuse(`${plan.id} not qualified: ${verdict.problems.join("; ") || "failed tests reported"}`);
   log(`[right-release] ${plan.id}: ${verdict.executed} passed, 0 failed, ${verdict.skipped} skipped, ${verdict.ignored} ignored${isAssetGated ? " (asset-gated: RIGHTKIT_REQUIRE_ASSETS=0, skips recorded)" : ""}`);
-  // The test counts travel with the compile result (rightkit#1754): `skipped` counts SKIP marker lines, so a unit whose asset-gated tests
-  // returned early is told from one whose tests ran.
   const packageEnv = yield { stage: "compile", kind, name: unit, version, commit: head, brokerRequests: brokerRequests.splice(0), tests: { executed: verdict.executed, skipped: verdict.skipped, ignored: verdict.ignored, assetGated: Boolean(isAssetGated) } };
   if (packageEnv) Object.assign(env, testEnv({ env: packageEnv }, isAssetGated));
 
-  // Availability is a publication/qualification precondition, not a compile precondition.
-  // A gate that stops at compile never advances past the yield above and never needs a new version.
   if (await (deps.registryHas ?? defaultRegistryHas)({ kind, name: unit, version })) refuse(`${unit}@${version} is already on the ${kind === "npm" ? "npm" : "crates.io"} registry; bump the version`);
 
-  // 3. Pack the artifact and hash it.
-  // An npm pack is a broker job whose --pack-destination the adapter accepts only as an empty child of the host's scratch root, so the
-  // tarball goes there (the workspace rule for run output) rather than in the OS temp directory; the package itself is packed from the
-  // snapshot (relative --dir).
   const scratchRoot = deps.tmpdir ?? (kind === "npm" ? hostScratchRoot(platform, deps.exists ?? fs.existsSync) : os.tmpdir());
   const scratch = fs.mkdtempSync(path.join(scratchRoot, "rk-local-publish-"));
   const cleanup = () => fs.rmSync(scratch, { recursive: true, force: true });
   try {
     let artifactFile; const packCommands = [];
     if (kind === "npm" && unit === SWAP_HELPER_PACKAGE && platform === "darwin") {
-      // Windows and a Linux direct origin skip this (only the Mac can Developer-ID sign): they pack without the helper and the hosted
-      // sign-swap job binds the sealed one.
-      // #258: the package ships a Developer-ID-signed bin/darwin/rightkit-swap; build, sign and verify it before packing (fails closed). The
-      // helper and its signing receipt are written into the unit's own directory of the snapshot (packages/release/bin/darwin, both ignored by
-      // packages/release/.gitignore): declared stage outputs of this stage, recorded by the gate's stage-output ledger (stage-ledger.mjs) like
-      // any ignored generated file, never a copy of the package kept outside the snapshot, so the pack below runs from the snapshot.
       try { (deps.prepareSwapHelper ?? prepareSwapHelper)({ workspaceRoot, packageDir: unitPath, platform, run, env, log }); }
       catch (error) { refuse(`${error.code ? `[${error.code}] ` : ""}${error.message}`); }
       packCommands.push(`rustright cargo ${SWAP_HELPER_CARGO_ARGS.join(" ")} && codesign --verify --strict bin/darwin/rightkit-swap`);
     }
     if (kind === "npm") {
-      // The feed a tarball ships must list the version it ships with (#319): stage it before packing.
       const feedFile = path.join(workspaceRoot, "packages", "release", "rightkit-versions.json");
       if (!parsed.qualifyOnly && fs.existsSync(feedFile)) await withVersionsLock(() => (deps.stageSourceVersions ?? stageSourceVersions)([{ registry: "npm", name: unit, version }], { file: feedFile, root: workspaceRoot, log }));
-      // The tarball goes to an empty `pack` directory inside the scratch directory: the adapter takes --pack-destination only as a
-      // child of a scratch directory (never the scratch directory itself) and refuses one that already holds a tarball.
       const packOut = path.join(scratch, "pack");
       fs.mkdirSync(packOut);
-      // `--dir` is the unit's directory RELATIVE to the repository root, where the step runs: a snapshot-bound adapter job refuses an absolute --dir; only
-      // --pack-destination is outside the snapshot (an empty child of the scratch directory).
       const args = npmPackArgs(dir, packOut);
       packCommands.push(`pnpm ${args.join(" ")}`);
       const packed = await run("pnpm", args, { cwd: workspaceRoot, env });
@@ -1012,8 +801,6 @@ async function* publishUnitStages(parsed, deps, batch) {
       const checked = modules.checkNpmTarball({ file: artifactFile, name: unit, version, dir, spawn: deps.spawnSync ?? spawnSync });
       if (checked.problems.length) refuse(`${unit}: packed tarball refused:\n  - ${checked.problems.join("\n  - ")}`);
     } else {
-      // A combined publish verifies once in `cargo publish`; detached qualification verifies here before
-      // its evidence leaves this host, so the publishing host can reuse that exact archive's proof.
       const packageArgs = cargoPackageArgs(unit, parsed.qualifyOnly, gateConfig?.rust?.[unit], platform);
       packCommands.push(`cargo ${packageArgs.join(" ")}`);
       const packed = await run("cargo", withCargoJobs(packageArgs, parsed.jobs), { cwd: unitPath, env });
@@ -1025,7 +812,7 @@ async function* publishUnitStages(parsed, deps, batch) {
       const actualMetadataArgs = meta.usedOfflineFallback ? metadataArgs.filter((arg) => arg !== "--offline") : metadataArgs;
       packCommands.push(`cargo ${actualMetadataArgs.join(" ")}`);
       let targetDir;
-      try { targetDir = JSON.parse(meta.stdout).target_directory; } catch { /* refused below */ }
+      try { targetDir = JSON.parse(meta.stdout).target_directory; } catch {  }
       if (meta.error || meta.status !== 0 || typeof targetDir !== "string" || !path.isAbsolute(targetDir)) {
         refuse(`cannot read the Cargo target directory\n${tail(`${meta.error?.message ?? ""}\n${meta.stdout ?? ""}\n${meta.stderr ?? ""}`)}`);
       }
@@ -1041,8 +828,6 @@ async function* publishUnitStages(parsed, deps, batch) {
       fs.copyFileSync(artifactFile, bundledArtifact, fs.constants.COPYFILE_EXCL);
       if (sha256(fs.readFileSync(bundledArtifact)) !== artifactSha256) refuse("qualification archive changed while copying");
       artifactFile = bundledArtifact;
-      // An npm archive is bound hosted by what it ships (pack-digest.mjs), not by its bytes; the swap helper and its signing receipt are
-      // the only entries left out, for @rightkit/release alone, and their presence is recorded.
       if (kind === "npm") {
         try { const digest = npmContentDigest(artifactFile, { exclude: exclusionsFor(unit) }); contentSha256 = digest.contentSha256; contentExcluded = Object.keys(digest.excluded).sort(); }
         catch (error) { refuse(`${unit}: cannot read the packed archive for its content digest (${error.message})`); }
@@ -1051,7 +836,6 @@ async function* publishUnitStages(parsed, deps, batch) {
       if (sha256(fs.readFileSync(artifactFile)) !== artifactSha256) refuse("qualification archive changed after packaging");
     }
 
-    // 4. Evidence in the normal schema, then the EXISTING gate.
     const commands = [...plan.steps.map((s) => `${s.command} ${s.args.join(" ")}`), ...packCommands, ...(batch ? batch.commands : [])];
     const timestamp = (deps.now ?? (() => new Date().toISOString()))();
     const evidence = {
@@ -1068,33 +852,23 @@ async function* publishUnitStages(parsed, deps, batch) {
         steps: steps.map(({ command, ok, executed, failed, ignored, skipped, binaries }) => ({ command, ok, ...(executed === undefined ? {} : { executed, failed, ignored, skipped, binaries }) })),
       }],
     };
-    // A qualification writes its evidence beside the bytes, in the bundle: the tracked release-evidence/gate file is the record of a
-    // host publish, and rewriting it would dirty the checkout the unit door guards (the first `--to release --unit` run stopped
-    // there, 2026-10-27). Never overwrite a bundle's evidence.
     const evidencePath = parsed.qualifyOnly ? path.join(parsed.bundleDir, "gate.json") : path.resolve(defaultEvidencePath(workspaceRoot, kind, unit));
     fs.mkdirSync(path.dirname(evidencePath), { recursive: true });
     fs.writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`, { flag: parsed.qualifyOnly ? "wx" : "w" });
     log(`[right-release] wrote ${evidencePath} (artifact sha256 ${artifactSha256})`);
-    // The gate reads source identity through the same git the stages use (a unit snapshot has no .git; sourceGit answers for its commit).
-    // A Linux direct origin only ever qualifies (GB-29): its bundle proves the Linux run, and the upload's own native jobs prove Mac and Windows.
     const gateOptions = { kind, name: unit, version, packagePath: unitPath, evidencePath, artifactBytes: fs.readFileSync(artifactFile),
       ...(deps.git ? { git: deps.git } : {}), ...(platform === "linux" && parsed.qualifyOnly ? { directLinux: true } : {}) };
     (deps.enforceGate ?? enforcePublicationGate)(gateOptions, { write: (line) => log(line.replace(/\n$/, "")) });
 
     if (parsed.qualifyOnly) {
-      // Bytes and evidence stay together outside the checkout.
       const bundledEvidence = evidencePath;
       log(`[right-release] qualified ${unit}@${version}; bundle ${parsed.bundleDir}${kind === "cargo" ? `; publish cargo --crate ${unit} --from-evidence ${bundledEvidence}` : ""}`);
       return { kind, name: unit, version, commit: head, artifactSha256, ...(contentSha256 ? { contentSha256, contentExcluded } : {}), evidencePath: bundledEvidence, artifactFile, qualifiedOnly: true };
     }
 
-    // 5. The EXISTING publish path.
     if (kind === "npm") {
       (deps.publishGatedTarball ?? publishGatedTarball)({ name: unit, version, tarball: artifactFile, evidencePath, workspaceRoot }, deps.publishDeps ?? {});
     } else {
-      // trustEvidenceSteps: the evidence just written (and validated by the gate above) proves this commit's tests
-      // and clippy, so the publisher does not repeat them; verifyOnPublish: Cargo's verify build runs in the
-      // publish itself. Package contents, the runtime budget, the archive hash and the readback always run.
       const execute = deps.cargoExecute ?? (batch ? batchCargoExecute(unit) : undefined);
       const published = await (deps.runCargoPublish ?? runCargoPublish)({ crate: unit, dryRun: false, allowDirty: false, workspaceRoot, evidence: evidencePath, trustEvidenceSteps: true, verifyOnPublish: true, offlineReadOnly: true }, execute, deps.cargoDeps ?? {});
       await withVersionsLock(() => (deps.recordPublished ?? recordPublished)({ registry: "cargo", name: published.name, version: published.version }, workspaceFeedOptions(workspaceRoot)));
@@ -1106,13 +880,6 @@ async function* publishUnitStages(parsed, deps, batch) {
   }
 }
 
-/**
- * Batch publish (cargo only): validate the whole batch and run fmt, the secret scan and clippy once at one
- * commit and tree, failing the batch closed before anything is uploaded; then publish layer by layer, the
- * crates of a layer concurrently (bounded by --concurrency). A failure stops new work: no crate of a later
- * layer starts, crates of the failing layer that were already running finish, and the refusal lists what
- * published. Re-run with the published crates removed from the list.
- */
 async function runLocalPublishBatch(parsed, deps) {
   const log = deps.log ?? ((line) => process.stdout.write(`${line}\n`));
   const { workspaceRoot, concurrency } = parsed;
@@ -1122,7 +889,6 @@ async function runLocalPublishBatch(parsed, deps) {
   const platform = assertLocalHost(deps, workspaceRoot, "cargo");
   if (platform === "linux") refuse("a Linux direct origin qualifies one unit at a time; batch publish runs on the Mac or Windows (GB-29, rightkit#1341)");
 
-  // 1. The crate list and its dependency layers.
   const requested = parsed.batch.file ? parseCrateLayers((deps.readText ?? ((file) => fs.readFileSync(file, "utf8")))(parsed.batch.file)) : [parsed.batch.crates];
   const crates = requested.flat();
   const dependenciesOf = deps.batchDependencies ?? ((unit) => {
@@ -1131,7 +897,6 @@ async function runLocalPublishBatch(parsed, deps) {
   });
   const layers = parsed.batch.file ? checkCrateLayers(requested, dependenciesOf) : deriveCrateLayers(crates, dependenciesOf);
 
-  // 2. Preconditions for every crate before anything runs, fail closed.
   const gateConfig = readJson(path.join(workspaceRoot, "ci", "gate.config.json")) ?? {};
   const assetGated = readJson(path.join(workspaceRoot, "ci", "asset-gated.json")) ?? {};
   const isAssetGated = (unit) => Object.hasOwn(assetGated.crates ?? {}, unit);
@@ -1144,7 +909,6 @@ async function runLocalPublishBatch(parsed, deps) {
     if (pkg.name !== unit) refuse(`Cargo.toml [package].name ${JSON.stringify(pkg.name)} differs from --crates entry ${unit}`);
     if (typeof pkg.version !== "string" || !pkg.version.trim()) refuse(`${unit} has no literal version`);
     versions.set(unit, pkg.version);
-    // Refuses an OS-restricted crate, a malformed consumer row, or an untracked or symlinked consumer file now, not mid-batch.
     const rows = localTestPlan({ kind: "cargo", unit, dir, config: gateConfig, batch: true, platform }).consumerRows ?? [];
     assertConsumerFiles(workspaceRoot, unit, rows, git);
     for (const consumerDir of consumerDirs(rows)) batchConsumerDirs.add(consumerDir);
@@ -1153,8 +917,6 @@ async function runLocalPublishBatch(parsed, deps) {
   if (!head || !/^[0-9a-f]{40}$/.test(head)) refuse("cannot resolve HEAD");
   const tree = git(["rev-parse", "HEAD^{tree}"], workspaceRoot);
   if (!tree || !/^[0-9a-f]{40}$/.test(tree)) refuse("cannot resolve the HEAD tree");
-  // Every batch crate (its own Cargo.toml and Cargo.lock live in its directory, #1285), the gate config and EVERY crate's
-  // consumer directories must match the commit the batch checks are bound to, before the first layer publishes (0.4.1 review A3, A4).
   const dirty = git(["status", "--porcelain", "--", ...crates.map((unit) => `crates/${unit}`), ...GATE_CONFIG_FILES, ...batchConsumerDirs], workspaceRoot);
   if (dirty === null) refuse("cannot read git status for the batch");
   if (dirty !== "") refuse(`tree is not clean for the batch crates, the gate config or a consumer directory; commit first:\n${dirty}`);
@@ -1163,7 +925,6 @@ async function runLocalPublishBatch(parsed, deps) {
   if (published.length) refuse(`already on the crates.io registry: ${published.join(", ")}; bump the version or remove them from the batch`);
   log(`[right-release] local publish cargo batch: ${crates.length} crate(s) in ${layers.length} layer(s) at ${head.slice(0, 12)}, concurrency ${concurrency} (local-build grant, ${LOCAL_HOST_POLICIES[platform]} policy)`);
 
-  // Resolve membership independently from selected commit blobs, never from the receipt or live files.
   const env = testEnv(deps, false);
   const workspaces = {};
   const manifests = new Map();
@@ -1185,7 +946,6 @@ async function runLocalPublishBatch(parsed, deps) {
   const workspaceDirty = git(["status", "--porcelain", "--", ...workspacePaths], workspaceRoot);
   if (workspaceDirty === null || workspaceDirty !== "") refuse(`Cargo workspace manifests or locks are not clean: ${workspaceDirty ?? "cannot read git status"}`);
 
-  // Each row records the workspace and exact units covered by that invocation.
   const stamp = { commit: head, tree };
   const checks = []; const commands = [];
   const batchCheck = async (name, command, args, crateNames, runEnv = env, workspace = ".") => {
@@ -1216,8 +976,6 @@ async function runLocalPublishBatch(parsed, deps) {
   }
   const receipt = { id: `batch-${head.slice(0, 12)}-${sha256(JSON.stringify(layers)).slice(0, 8)}`, ...stamp, crates, workspaces, checks };
 
-  // 4. Publish layer by layer. A crate's publish returns only after its registry readback proved the exact
-  // checksum visible in the index, so layer N+1 starts only once every layer-N dependency is visible.
   const batch = { head, tree, receipt, commands };
   const results = [];
   for (const [index, layer] of layers.entries()) {

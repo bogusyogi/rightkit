@@ -1,19 +1,8 @@
-// GB-51 / RA-07, RA-08, RA-09: the gate's launch mapping of the native build tools (xcodegen, xcodebuild, Gradle, CMake) onto their broker adapters, and nothing more. Plan section 4
-// ("no capability table, no adapter grammar"): the gate no longer holds RustRight's reference registrations, its argument grammar, its shape rules or its file rules. The broker refuses at
-// admission, before spawn: an adapter that is not registered (RK_ADAPTER_UNKNOWN), an unregistered flag, a value of the wrong kind or a denied build setting (RK_ADAPTER_ARGV_DENIED,
-// adapter.rs check_argv), an environment key (RK_ADAPTER_ENV_DENIED), and, before it makes any state, a call with no managed form, an export options file it will not read and a Gradle wrapper
-// whose distribution is not pinned (native_call_problem: RK_ADAPTER_ARGV_DENIED, RK_ADAPTER_PIN_REQUIRED). What stays here is what only the caller can do or read back:
-//   - the tool-to-adapter mapping (`rustright run rightkit-<tool> -- <args>`);
-//   - making a path the gate generated as an absolute one under the step's directory relative to it (a snapshot-bound adapter takes relative paths);
-//   - the signing-properties file handoff: no secret rides an argument or an environment key. The one transient Android signing-properties file is a typed FILE handoff (`signingFileProblem`
-//     mirrors the broker's `signing_file_problem`); RustRight has no request field that carries it, so a broker route refuses it before launch (`nativeSigningFileRefusal`), a refusal no broker makes;
-//   - the receipt's output mapping (`nativeManagedOutputs`, `nativeOutputsFromReceipt`): the roles and absolute paths under the job's managed state, read back and compared with the receipt, never guessed.
 import { createHash } from "node:crypto";
 import nodeFs from "node:fs";
 import path from "node:path";
 import { SIGNING_FILE_ENV } from "./adapter-env.mjs";
 
-/** The broker adapter of each native tool (the broker's configuration registers exactly these ids; an unregistered one is RK_ADAPTER_UNKNOWN at admission). */
 export const NATIVE_ADAPTERS = Object.freeze({
   xcodegen: Object.freeze({ adapter: "rightkit-xcodegen" }),
   xcodebuild: Object.freeze({ adapter: "rightkit-xcodebuild" }),
@@ -22,17 +11,10 @@ export const NATIVE_ADAPTERS = Object.freeze({
 });
 
 const base = (command) => path.basename(String(command ?? "").replaceAll("\\", "/")).replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
-/** The native tool a command names (`./gradlew` is Gradle), or null. */
 export const nativeToolOf = (command) => { const b = base(command); const tool = b === "gradlew" ? "gradle" : b; return Object.hasOwn(NATIVE_ADAPTERS, tool) ? tool : null; };
 
-// Flags whose value is a path the gate generated as an absolute one under the step's directory: a snapshot-bound adapter takes it relative to the job's cwd.
 const PATH_VALUED = Object.freeze({ xcodegen: ["--spec", "--project"], xcodebuild: ["-project", "-exportOptionsPlist"], gradle: ["-p", "--project-dir"], cmake: ["-S"] });
 
-/**
- * The argv a carried native-tool step sends: a path flag the gate wrote as an absolute path inside `cwd` is made relative to it (one outside `cwd` is refused: a snapshot-bound call names only
- * the snapshot). Nothing else is judged or changed: the broker refuses an output override, an unregistered flag or a call it has no managed form for. Pure: it reads no file.
- * `{ args }` or `{ refusal: { code, message } }`.
- */
 export function nativeToolLaunch(tool, args, { cwd }) {
   const words = args.map(String);
   const refuse = (message) => ({ refusal: { code: "RK_NATIVE_TOOL_REFUSED", message: `${tool} ${words.join(" ")}: ${message}; a snapshot-bound call names only the snapshot, so it is not sent` } });
@@ -65,20 +47,11 @@ export function nativeToolLaunch(tool, args, { cwd }) {
   return { args: out };
 }
 
-// ---- the signing-properties file (RA-08) ----------------------------------------------------------------------------------------------------------------------------
-/** The environment variable an Android release hands its Gradle command the path of the transient signing-properties file in (android-release.mjs). Only its PATH ever travels. */
 export const NATIVE_SIGNING_FILE_ENV = SIGNING_FILE_ENV;
-/** The typed capability a broker would advertise for carrying that file (a lease bound to the owned signing phase). RustRight defines none today (its `SigningFileLease` has no request field). */
 export const NATIVE_SIGNING_FILE_CAPABILITY = "native-signing-file-v1";
 export const NATIVE_SIGNING_FILE_UNSUPPORTED = "RK_NATIVE_SIGNING_FILE_UNSUPPORTED";
-/** The largest signing-properties file a lease binds (native_adapters.rs SIGNING_FILE_MAX_BYTES). */
 export const SIGNING_FILE_MAX_BYTES = 16 * 1024;
 
-/**
- * Why `file` is not an acceptable transient signing-properties file of the provisioned signer session (native_adapters.rs `signing_file_problem`, mirrored), or null: an absolute path without
- * `.` or `..` segments, a plain file name, a regular file that is not a link, non-empty and small, reachable only by its owner (POSIX), in a directory not writable by others whose real path is
- * inside the canonical `signerRoot` (the host's own configuration, never a request's). The file holds the secrets; they never ride an argument, an environment value, a carrier or a log.
- */
 export function signingFileProblem(file, { signerRoot, fsOps = nodeFs, platform = process.platform } = {}) {
   const shown = String(file);
   if (typeof file !== "string" || shown.includes("\0") || !path.isAbsolute(shown) || shown.split(/[\\/]/).some((part) => part === "." || part === "..")) return `signing file ${shown} must be an absolute path without \`.\` or \`..\``;
@@ -102,12 +75,6 @@ export function signingFileProblem(file, { signerRoot, fsOps = nodeFs, platform 
   return null;
 }
 
-/**
- * The refusal of a signing-file handoff on a broker route, or null when no file is handed. The broker's grammar carries no signing identity and every adapter's `env` is empty, and RustRight
- * has no request field that binds the file to the owned signing phase (its `SigningFileLease` is not wired to a request; the signed Android release phase is an open policy), so the only
- * honest answer today is a typed refusal BEFORE launch: the path never rides RUSTRIGHT_ADAPTER_ENV, an argument or the client's environment, and nothing is sent. A host without a broker
- * (a direct Linux host) never reaches this: its Gradle runs in the gate's own session with the path in its environment, as before.
- */
 export function nativeSigningFileRefusal(tool, signingFile, { signerRoot } = {}) {
   if (signingFile === undefined || signingFile === null || signingFile === "") return null;
   const entry = NATIVE_ADAPTERS[tool];
@@ -115,27 +82,20 @@ export function nativeSigningFileRefusal(tool, signingFile, { signerRoot } = {})
   return { code: NATIVE_SIGNING_FILE_UNSUPPORTED, message: `${tool}: a signing-properties file handoff (${NATIVE_SIGNING_FILE_ENV}, path only) needs the broker capability ${NATIVE_SIGNING_FILE_CAPABILITY}, which no RustRight broker advertises: its ${entry?.adapter ?? tool} adapter admits no environment, and the signed Android release phase is an open policy (the release task itself is refused by the grammar)${shape ? `; the file is also not acceptable (${shape})` : ""}; nothing was sent, and the path is never forwarded in an argument or an environment` };
 }
 
-// ---- the managed output mapping (RA-07, RA-09) ------------------------------------------------------------------------------------------------------------------------
-/** The leaves under a call's managed state, one per managed location (native_adapters.rs LEAF_*). */
 export const NATIVE_STATE_LEAVES = Object.freeze({
   xcodegenCache: "cache", derivedData: "derived-data", archive: "archive/App.xcarchive", export: "export", results: "results",
   gradleHome: "gradle-user-home", gradleCache: "project-cache", gradleBuild: "gradle-build", gradleInit: "output.init.gradle", cmakeBuild: "cmake-build", cmakeInstall: "cmake-install",
 });
 
-/** The token naming a job's run-unique leaves (service.rs `native_run_token`): the job id itself when it is 1 to 64 of A-Z, a-z, 0-9, `_`, `-`; else `j` plus 32 hex of its SHA-256. */
 export const nativeRunToken = (jobId) => (typeof jobId === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(jobId) ? jobId : `j${createHash("sha256").update(String(jobId)).digest("hex").slice(0, 32)}`);
 
-/** The one managed directory of a tool's state for a call run in `relativeCwd` (snapshot-relative): `<outputDir>/native/<tool>/<sha256 of the components joined by "/">` (native_output_dir). */
 export function nativeStateDir(outputDir, tool, relativeCwd = "") {
   const key = String(relativeCwd).split(/[\\/]/).filter((part) => part !== "" && part !== ".").join("/");
   return path.join(outputDir, "native", tool, createHash("sha256").update(key).digest("hex"));
 }
 
-/** Whether a call writes managed state at all (xcodegen without `--use-cache` writes only the snapshot inputs it exists to generate). */
 export const nativeStateNeeded = (tool, args) => tool !== "xcodegen" || args.map(String).includes("--use-cache");
 
-// What a call is, as the broker reads it (native_adapters.rs `xcodebuild_mode`, `cmake_mode`), for an argv the broker has ADMITTED: it decides which managed locations the receipt must name.
-// Not a judgment of the argv: a call the broker refuses never has a receipt.
 const XCODEBUILD_VALUED = new Set(["-project", "-scheme", "-configuration", "-destination", "-sdk", "-testPlan", "-exportOptionsPlist"]);
 const XCODEBUILD_TEST_ACTIONS = ["test", "test-without-building", "build-for-testing"];
 function xcodebuildMode(args) {
@@ -151,11 +111,6 @@ function xcodebuildMode(args) {
 }
 const cmakeMode = (args) => (args[0] === "--build" ? "build" : args[0] === "--install" ? "install" : "configure");
 
-/**
- * The locations a call may write, by role, exactly as the broker's `managed_call` names them in the receipt (`[{ role, path }]`, in the broker's order), for the call's SENT args under `state`.
- * `jobId` names the run-unique result bundle of a test action; without it that one entry is `{ role: "result-bundle", path: null, unresolved: true }` (the directory is `results`).
- * `{ outputs }`.
- */
 export function nativeManagedOutputs(tool, args, { state, jobId } = {}) {
   const caller = args.map(String);
   const at = (leaf) => path.join(state, leaf);
@@ -180,12 +135,6 @@ export function nativeManagedOutputs(tool, args, { state, jobId } = {}) {
   return { outputs: out };
 }
 
-/**
- * The receipt's output mapping read back (RA-07, RA-09): the signed receipt's `executable.managedOutputs` (`{ tool, state, outputs: [{ role, path }] }`, which the broker writes from the
- * call it really spawned) is accepted only when it is exactly what the SENT args map to under the job's verified `outputDir` and the step's snapshot-relative directory: the same tool, the
- * same state directory, the same roles and paths in the same order. `{ ok: true, state, outputs, byRole }` or `{ ok: false, problem }`; a caller consumes `byRole` (role to absolute path),
- * never a path it composed itself.
- */
 export function nativeOutputsFromReceipt(managed, { tool, args, outputDir, relativeCwd = "", jobId }) {
   const bad = (problem) => ({ ok: false, problem });
   if (managed === null || typeof managed !== "object" || !Array.isArray(managed.outputs)) return bad("the receipt carries no managedOutputs (the broker did not report the native call's output mapping)");

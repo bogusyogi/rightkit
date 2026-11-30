@@ -19,7 +19,6 @@ test("a command in the gate's snapshot reads the snapshot in place, and its pass
   assert.equal(calls.length, 1);
   assert.equal(calls[0].snapshot, "D:/snap/app", "no export of the commit: the rules read the snapshot");
   assert.equal(calls[0].commit, "c".repeat(40)); assert.equal(calls[0].mode, "commit"); assert.equal(calls[0].tier, "compile");
-  // The second command of the run, and a command of a later run of the same commit: the kept pass, no rule run.
   assert.equal(guardCommand({ args: ["stage-sidecar", "--config", "x"], source: split(commonDir), run }), null);
   assert.equal(guardCommand({ args: ["build", "--config", "x"], source: split(commonDir), run }), null);
   assert.equal(calls.length, 1, "the rules ran once for this tree and tier");
@@ -49,7 +48,6 @@ test("a failure is never kept: it runs again and refuses again", () => {
 test("outside a snapshot nothing is kept and nothing changes: the rules run on every command", () => {
   const commonDir = tmp(); const calls = [];
   const run = (a) => { calls.push(a); return green; };
-  // The older shape of `source` (no snapshot named) and a split with no tree: both run the rules, neither reads nor writes a kept pass.
   guardCommand({ args: ["web-build"], source: { repo: "D:/app", commit: "c".repeat(40) }, run });
   guardCommand({ args: ["web-build"], source: { repo: "D:/app", commit: "c".repeat(40) }, run });
   assert.equal(calls.length, 2); assert.equal("snapshot" in calls[0], false);

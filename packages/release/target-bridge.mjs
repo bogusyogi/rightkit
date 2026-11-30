@@ -71,8 +71,6 @@ export function createTargetBridge({
         created = true;
       } else {
         if (!pointsAtTarget) {
-          // Stale link from an earlier fingerprint, or one whose cache entry a
-          // prune already removed. Both are ours to repoint.
           unlink(link);
           symlink(target, link, "dir");
           entry = lstat(link);
@@ -159,11 +157,6 @@ function readEntry(file, lstat) {
   }
 }
 
-/**
- * True when `link` is a symlink RightKit may repoint: it resolves inside
- * `ownedRoot`, or it dangles entirely (its cache entry was pruned). A link
- * resolving anywhere else is someone else's and is never touched.
- */
 function isReclaimableLink(link, ownedRoot, realpath, platform) {
   if (!ownedRoot) return false;
   const canonical = (value) => {
@@ -174,7 +167,6 @@ function isReclaimableLink(link, ownedRoot, realpath, platform) {
   try {
     resolved = canonical(realpath(link));
   } catch (error) {
-    // Dangling link: the entry it pointed at is gone, so nothing can be lost.
     if (error?.code === "ENOENT") return true;
     throw error;
   }

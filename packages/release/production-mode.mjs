@@ -1,9 +1,3 @@
-// The release frontend build always resolves in production mode (M12: `@rightkit/license/testing` and
-// other development-only conditional exports must not resolve into a release bundle). Release build
-// children get NODE_ENV=production, which Vite's build honours ahead of a `.env` NODE_ENV and of any
-// custom `--mode` (vite.dev/guide/env-and-mode, "NODE_ENV and Modes"). What the pin cannot override is
-// a config that lists the `development` resolve condition explicitly, so the preflight refuses that.
-// Package installs keep the caller's NODE_ENV (production would drop devDependencies).
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
@@ -27,8 +21,6 @@ function walk(dir, depth, visit) {
   }
 }
 
-/** Vite configs that would resolve development-only exports even in a production build. A text scan:
- * a computed conditions array is not seen (the post-build web-bundle marker scan is the backstop). */
 export function productionModeProblems({ appRoot, depth = 3 }) {
   const problems = [];
   if (!appRoot || !existsSync(appRoot)) return problems;

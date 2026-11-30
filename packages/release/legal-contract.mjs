@@ -2,10 +2,6 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-// The role table mirrors @rightkit/legal src/core.ts (REQUIRED_ROLES, OSS_REQUIRED_ROLES, assertLegalManifest): this package cannot import
-// @rightkit/legal without a dependency cycle (legal declares release as an optional peer, #972), so the two lists are kept identical here.
-// A manifest declares `profile: "proprietary"` (the default) or `"oss"`; every role stays a valid document role, but an oss manifest is
-// required to carry only privacy_notice and third_party_notices (#1043).
 const REQUIRED_ROLES = new Set([
   "license",
   "eula",
@@ -143,15 +139,6 @@ export function assertLegalReleaseContract(root, legal, appName, platform) {
     appendices.push({ ...appendix, absolutePath: realFile });
   }
 
-  // The in-app gate is the SINGLE assent surface (Adrian, 2026-07-17). An
-  // installer/DMG can only PRESENT the text: it cannot record who agreed, cannot ask
-  // the individual-vs-enterprise basis, and passive updaters reach neither — so a
-  // license page is duplicate presentation that captures nothing. This gate
-  // previously REQUIRED bundle.licenseFile; it now requires its absence.
-  //
-  // Checked on EVERY platform, not just Windows: one bundle.licenseFile drives BOTH
-  // the NSIS license page and the macOS DMG SLA (branded-dmg.mjs derives its --eula
-  // from it), so a win-only check would let a mac build reintroduce the SLA.
   if (typeof legal.tauriConfig !== "string") fail(appName, "the legal gate requires legal.tauriConfig");
   const tauriPath = path.resolve(appRoot, legal.tauriConfig);
   if (!within(appRoot, tauriPath) || !existsSync(tauriPath)) fail(appName, `missing Tauri config: ${legal.tauriConfig}`);

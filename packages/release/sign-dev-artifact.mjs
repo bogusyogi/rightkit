@@ -1,10 +1,4 @@
 #!/usr/bin/env node
-// right-release sign-dev-artifact: Developer ID sign an EXISTING, already-qualified CI dev artifact in place (Orthic-Labs/rightkit#257).
-// It never builds, notarizes, publishes or installs. Steps: verify the artifact's recorded hashes, sign each manifest file with its fixed
-// codesign identifier (mac-sign-core signMacosEntries, the provisioned Developer ID only), verify strictly, read back Identifier and
-// TeamIdentifier, refresh the payload metadata, and write evidence JSON. An optional declarative `refresh` in the sign manifest
-// (dev-artifact-refresh.mjs) recomputes digests recorded in JSON files after the code they describe is signed and before the bundle
-// that contains those files is signed, so that bundle seals their final bytes; the payload metadata refresh then records everything.
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -23,11 +17,6 @@ export const DEFAULT_PAYLOAD_METADATA = "payload.json";
 
 export { SignDevArtifactError };
 
-/**
- * Sign manifest for this command: `{ schema: 1, entries: [{ file, identifier, entitlements?, options?, hardenedRuntime? }] }`.
- * `file` is relative to the artifact directory (a loose executable or the installer .app); `identifier` is required on every entry.
- * Entries sign in the given order, so list nested code before the bundle that contains it. Returns absolute-path entries.
- */
 export function readDevArtifactSignManifest(file, artifact) {
   let raw;
   try { raw = JSON.parse(readFileSync(file, "utf8")); } catch { fail("SIGN_DEV_ARTIFACT_MANIFEST_INVALID", `sign manifest is not readable JSON: ${file}`); }
@@ -55,14 +44,12 @@ export function readDevArtifactSignManifest(file, artifact) {
   return entries;
 }
 
-/** The optional declarative `refresh` of the sign manifest (see dev-artifact-refresh.mjs): `{ root, operations }`, absolute paths, validated. */
 export function readDevArtifactRefreshPlan(file, artifact) {
   let raw;
   try { raw = JSON.parse(readFileSync(file, "utf8")); } catch { fail("SIGN_DEV_ARTIFACT_MANIFEST_INVALID", `sign manifest is not readable JSON: ${file}`); }
   return readRefreshPlan(raw, artifact);
 }
 
-/** Read the artifact's payload metadata `{ schema: 1, files: [{ path, sha256, ... }] }` and verify every recorded hash against disk. */
 export function verifyDevArtifactPayload(artifact, metadataFile) {
   let metadata;
   try { metadata = JSON.parse(readFileSync(metadataFile, "utf8")); } catch { fail("SIGN_DEV_ARTIFACT_METADATA_INVALID", `payload metadata is not readable JSON: ${metadataFile}`); }
@@ -88,10 +75,6 @@ const defaultInspect = (run, env) => (command, args) => {
   return output;
 };
 
-/**
- * Sign an existing dev artifact. Injectable for tests: `resolveSigning`, `signOne`, `inspect`, `evidenceOf`.
- * Returns the evidence object (also written to `evidencePath`). With `dryRun` only the hash verification and manifest parsing run.
- */
 export function signDevArtifact({
   artifact, manifestPath, metadataPath, evidencePath, dryRun = false,
   env = process.env, run = spawnSync, platform = process.platform,
@@ -116,7 +99,6 @@ export function signDevArtifact({
   if (platform !== "darwin") fail("SIGN_DEV_ARTIFACT_PLATFORM", "sign-dev-artifact must run on macOS");
   if (!evidencePath) fail("SIGN_DEV_ARTIFACT_USAGE", "--evidence requires a path");
 
-  // Same Developer ID resolution as dev signing: no ad hoc and no Apple Development fallback.
   const signing = resolveSigning({ root, bundle: root, descriptor: {}, config: {}, env, run });
   if (signing.adhoc || !/^Developer ID Application:/.test(signing.identity ?? "")) {
     throw new MacosDevelopmentSigningError("DEV_MAC_SIGNING_DEVELOPER_ID_REQUIRED", `sign-dev-artifact needs the provisioned Developer ID Application identity; got ${JSON.stringify(signing.identity)}. There is no ad hoc or Apple Development fallback.`, { identity: signing.identity });
@@ -124,10 +106,7 @@ export function signDevArtifact({
   const { identity, teamIdentifier } = signing;
 
   const sha256Before = new Map(entries.map((entry) => [entry.file, evidenceOf(entry.file).sha256]));
-  // Entries before the refresh sign first, then the declared metadata is recomputed from their final bytes, then the entries that
-  // contain the refreshed files (the wrapper bundle) sign over them. Without a refresh this is one signing pass, as before.
   const signingOptions = { identity, signOne, inspect, evidence: evidenceOf, bundle: root };
-  // The manifest paths were checked when it was read; check them on disk again right before codesign touches them.
   const recheck = (list) => {
     for (const entry of list) {
       assertInsideOnDisk(root, entry.file, `sign manifest file ${path.relative(root, entry.file)}`);
@@ -151,7 +130,6 @@ export function signDevArtifact({
     return { path: rel, sha256Before: sha256Before.get(record.file), sha256After: record.after.sha256, identifier, teamIdentifier: team, designatedRequirement };
   });
 
-  // Refresh the payload metadata: every recorded hash is recomputed (a signed bundle changes its tree digest too).
   const payloadFiles = before.metadata.files.map((item) => {
     const evidence = evidenceOf(contained(root, item.path, "payload metadata path"));
     return { ...item, sha256: evidence.sha256, ...(item.sizeBytes !== undefined ? { sizeBytes: evidence.sizeBytes } : {}) };
@@ -159,7 +137,7 @@ export function signDevArtifact({
   const metadata = { ...before.metadata, files: payloadFiles, signing: { contract: MACOS_PORTABLE_SIGNING_CONTRACT, identity, teamIdentifier, signedPaths: files.map((file) => file.path) } };
   const metadataBefore = evidenceOf(metadataFile).sha256;
   const staging = `${metadataFile}.signing`;
-  rmSync(staging, { force: true }); // a stale file or planted link is removed itself, never written through
+  rmSync(staging, { force: true });
   writeFileSync(staging, `${JSON.stringify(metadata, null, 2)}\n`, { flag: "wx" });
   renameSync(staging, metadataFile);
   verifyDevArtifactPayload(root, metadataFile);

@@ -1,4 +1,3 @@
-// Test-only builders for tiny fixture AABs (ZIP files) and PKCS#7 signature blocks. Nothing here is a real certificate.
 import { createHash } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
 import { crc32 } from "./android-aab-scan.mjs";
@@ -17,11 +16,9 @@ export function derLength(length) {
 }
 export const der = (tag, ...parts) => { const body = Buffer.concat(parts); return Buffer.concat([Buffer.from([tag]), derLength(body.length), body]); };
 
-// A stand-in "certificate": any DER SEQUENCE. `subject` text lets a test plant the debug-certificate marker.
 export const fakeCertificate = (subject = "CN=Fixture Upload Key") => der(0x30, der(0x0c, Buffer.from(subject)));
 export const sha256Hex = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-// PKCS#7 SignedData: ContentInfo { OID, [0] { SignedData { version, digestAlgorithms, contentInfo, [0] certificates, signerInfos } } }
 export function pkcs7(certificates) {
   const oid = der(0x06, Buffer.from([0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02]));
   const signedData = der(0x30,
@@ -33,7 +30,6 @@ export function pkcs7(certificates) {
   return der(0x30, oid, der(0xa0, signedData));
 }
 
-// entries: [{ name, data, method?: "store" | "deflate" }]; returns the ZIP bytes (no ZIP64, no comment).
 export function zip(entries) {
   const locals = []; const centrals = []; let offset = 0;
   for (const { name, data, method = "deflate" } of entries) {
@@ -58,7 +54,6 @@ export function zip(entries) {
 export const FIXTURE_CERT = fakeCertificate();
 export const FIXTURE_CERT_SHA256 = sha256Hex(FIXTURE_CERT);
 
-// A well-formed, signed AAB. `override` replaces or (with null) removes entries by name; `extra` appends entries.
 export function aab({ libs, certificate = FIXTURE_CERT, override = {}, extra = [], signed = true } = {}) {
   const base = [
     { name: "BundleConfig.pb", data: Buffer.from("config") },

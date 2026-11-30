@@ -33,14 +33,11 @@ const metadata = (value) => fields(value, { repositoryIdentity: nullableText, sc
 const validReport = (value) => fields(value, { ok: (v) => typeof v === "boolean", enrollmentPending: (v) => typeof v === "boolean", violations: findings, problems: strings, coverage, metadata }, {
   findings, covered: (v) => Array.isArray(v) && v.every((entry) => finding(entry, { exception: object })), rows, warnings: strings, warning: text,
 });
-/** Only `block`-tier or banned findings fail a scan; `advise` findings are reported, never refused. */
 export const isBlockingFinding = (f) => f?.policy === "banned" || f?.tier !== "advise";
 const refuse = (code, problems) => ({ admit: false, code, problems });
 
-/** One fail-closed contract for protected scan workers & broker admission. */
 export function ownershipVerdict(report, trust) {
   if (!validReport(report)) return refuse("RK_OWNERSHIP_MALFORMED_REPORT", ["ownership report has missing, unknown, or wrong-typed fields"]);
-  // Pending approval enrollment is a reported warning, never a refusal (#262): every real finding gate below still applies.
   const warnings = report.enrollmentPending ? ["protected ownership approval enrollment is pending (warning only; it existed only for retired signed approvals)"] : [];
   const withWarnings = (verdict) => (warnings.length ? { ...verdict, warnings } : verdict);
   const noRegistry = report.enrollmentPending && !trust;
@@ -70,7 +67,6 @@ export function ownershipVerdict(report, trust) {
   return withWarnings({ admit: true, code: "RK_OWNERSHIP_CLEAN", problems: [] });
 }
 
-/** SHA-256 over every required authenticated cache binding; never directory or age. */
 export function ownershipCacheKey(inputs) {
   if (!fields(inputs, { contentDigest: digest, catalogDigest: digest, trustDigest: digest, approvalsDigest: digest, scannerPolicyDigest: digest,
     protectedFloors: (value) => fields(value, { minimumScannerVersion: (v) => v === null || version(v), minimumCatalogVersion: (v) => v === null || version(v), minimumCatalogDigest: (v) => v === null || digest(v) }) }))

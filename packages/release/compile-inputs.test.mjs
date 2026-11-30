@@ -1,4 +1,3 @@
-// The declared compile inputs of a gate snapshot (reset plan step 5: the broker captures none, the gate judges them in the snapshot).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";

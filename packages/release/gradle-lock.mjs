@@ -1,19 +1,11 @@
-// File-only Gradle dependency-locking check (class A scan `gradle-lock`). Gradle resolves dependencies at build time, so a build with no
-// committed lock can drift between hosts; with a lock, a stale one fails here instead of inside the compile. This module reads committed
-// files and executes nothing (no Gradle, no wrapper). It checks DIRECT dependencies only: each project directory that declares dependencies
-// must have its own gradle.lockfile (or legacy gradle/dependency-locks/*.lockfile), and every literal direct dependency (build.gradle[.kts]
-// strings and the libs.versions.toml entries the build references) must have a locked version at or above the declared one. Dynamic or
-// interpolated versions are checked for presence only; a declaration that cannot be read literally is a finding, never a silent pass.
 const NOT_SET_UP = "Gradle dependency locking is not set up: run ./gradlew dependencies --write-locks and commit gradle.lockfile";
 const join = (dir, f) => (dir === "" || dir === "." ? f : `${dir}/${f}`);
 const SKIP_DIRS = new Set([".git", ".gradle", "build", "node_modules", ".idea", "out", "target", ".build"]);
 const BUILD_FILE = /^build\.gradle(\.kts)?$/;
 export const GRADLE_BUILD_FILE = /(^|\/)(build|settings)\.gradle(\.kts)?$/;
 
-// ---- versions -------------------------------------------------------------------------------------------------------------
 const tokensOf = (v) => String(v).split(/[.\-_+]/).filter((t) => t !== "");
 const RELEASE_WORDS = new Set(["final", "ga", "release", "sp"]);
-/** Gradle-like version order (approximate): numeric segments by value, qualifiers below the plain release. */
 export function compareGradleVersions(a, b) {
   const x = tokensOf(a); const y = tokensOf(b);
   for (let i = 0; i < Math.max(x.length, y.length); i++) {
@@ -29,8 +21,6 @@ export function compareGradleVersions(a, b) {
 }
 const isDynamic = (v) => v === null || v === undefined || /[+[\](),]|^latest\.|\$/.test(v);
 
-// ---- lockfiles ------------------------------------------------------------------------------------------------------------
-/** Map "group:artifact" -> Set of locked versions, from gradle.lockfile text (`g:a:v=config,config`; comments and `empty=` ignored). */
 export function parseLockfile(text, into = new Map()) {
   for (const raw of String(text).split(/\r?\n/)) {
     const line = raw.trim();
@@ -44,7 +34,6 @@ export function parseLockfile(text, into = new Map()) {
   return into;
 }
 
-// ---- libs.versions.toml (the literal shapes Gradle documents; no TOML library needed) -------------------------------------
 function stripTomlComment(line) {
   let inStr = false;
   for (let i = 0; i < line.length; i++) {
@@ -56,14 +45,12 @@ function stripTomlComment(line) {
 }
 const tomlStr = (s) => { const m = /^"((?:[^"\\]|\\.)*)"$/.exec(String(s).trim()); return m ? m[1] : null; };
 function inlineFields(body) {
-  // `key = "v"`, `key.ref = "v"`, `key = { ref = "v" }` inside one inline table (one level of nesting).
   const out = {}; const re = /([A-Za-z_][\w.-]*)\s*=\s*("(?:[^"\\]|\\.)*"|\{[^}]*\})/g; let m;
   while ((m = re.exec(body))) {
     if (m[2].startsWith("{")) { for (const [k, v] of Object.entries(inlineFields(m[2].slice(1, -1)))) out[`${m[1]}.${k}`] = v; } else out[m[1]] = tomlStr(m[2]);
   }
   return out;
 }
-/** { versions, libraries: Map(alias -> { module, version, line }), bundles: Map(name -> [alias]), problems: [{ line, text }] } */
 export function parseCatalog(text) {
   const versions = {}; const libraries = new Map(); const bundles = new Map(); const problems = []; const refs = [];
   let section = null;
@@ -109,13 +96,11 @@ export function parseCatalog(text) {
 }
 const aliasKey = (a) => a.replace(/[-_.]/g, ".").toLowerCase();
 
-// ---- build files ----------------------------------------------------------------------------------------------------------
 const CONFIG = "(?:api|implementation|compileOnly|runtimeOnly|compile|runtime|annotationProcessor|kapt|ksp|coreLibraryDesugaring|lintChecks|lintPublish|[a-z][A-Za-z]*(?:Implementation|Api|CompileOnly|RuntimeOnly|AnnotationProcessor|Kapt|Ksp|Compile|Runtime))";
 const DEP_LINE = new RegExp(`^\\s*(${CONFIG})\\b\\s*\\(?\\s*(?:platform\\(\\s*|enforcedPlatform\\(\\s*)?(.*)$`);
 function stripGradleComments(text) {
   return String(text).replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).split("\n").map((l) => l.replace(/(^|[^:"'\w])\/\/.*$/, "$1")).join("\n");
 }
-/** [{ line, config, kind: "gav"|"alias"|"bundle"|"unreadable", group, name, version, alias, text }] from a build.gradle[.kts]'s dependency lines. */
 export function parseBuildDependencies(source) {
   const out = [];
   stripGradleComments(source).split("\n").forEach((l, i) => {
@@ -134,17 +119,12 @@ export function parseBuildDependencies(source) {
   return out;
 }
 
-/** null when `locked` (Set) holds the dependency at or above `version`; else why not. Dynamic versions need only presence. */
 function lockedProblem(locked, version) {
   if (!locked || locked.size === 0) return "has no locked version";
   if (isDynamic(version)) return null;
   return [...locked].some((v) => compareGradleVersions(v, version) >= 0) ? null : `is locked at ${[...locked].join(", ")}, below the declared ${version}`;
 }
 
-/**
- * Findings for the Gradle build rooted at `dir` ("." for the repository root). `read(file)` / `exists(file)` take repo-relative paths;
- * `list(dir) -> [{ name, isDir }]` lists a directory.
- */
 export function gradleLockProblems({ dir, read, exists, list }) {
   const out = [];
   const catalogFile = join(dir, "gradle/libs.versions.toml");
@@ -167,7 +147,7 @@ export function gradleLockProblems({ dir, read, exists, list }) {
     const locks = new Map(); let any = false;
     if (exists(lockFile)) { parseLockfile(read(lockFile), locks); any = true; }
     const legacy = join(projectDir, "gradle/dependency-locks");
-    try { for (const e of list(legacy)) if (!e.isDir && e.name.endsWith(".lockfile")) { parseLockfile(read(`${legacy}/${e.name}`), locks); any = true; } } catch { /* no legacy lock directory */ }
+    try { for (const e of list(legacy)) if (!e.isDir && e.name.endsWith(".lockfile")) { parseLockfile(read(`${legacy}/${e.name}`), locks); any = true; } } catch {  }
     if (!any) { out.push(`${file}: ${deps.length} declared ${deps.length === 1 ? "dependency" : "dependencies"} and no ${lockFile}: ${NOT_SET_UP}`); continue; }
     const expand = [];
     for (const d of deps) {
@@ -198,7 +178,6 @@ export function gradleLockProblems({ dir, read, exists, list }) {
   return out;
 }
 
-/** Repo-relative Gradle build root for a changed file: the nearest ancestor with settings.gradle[.kts], else the nearest with build.gradle[.kts]. */
 export function gradleOwnerOf(file, { exists, ancestorDirs }) {
   const dirs = ancestorDirs(file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : ".").reverse();
   const has = (d, names) => names.some((n) => exists(join(d, n)));

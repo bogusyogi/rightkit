@@ -54,8 +54,6 @@ const provider = config?.distribution?.provider;
 if (provider !== "r2-rightapps" && provider !== "github-releases") {
   fail("release config distribution.provider must be r2-rightapps or github-releases");
 }
-// github-releases: the same sealed, suite-key-signed updater artifacts, published as release assets plus a Tauri v2
-// static latest.json (github-updater-release.mjs). Nothing below forks the r2 signing or platforms code.
 const githubLane = provider === "github-releases";
 let githubRepo = "";
 if (githubLane) {
@@ -84,12 +82,9 @@ if (!dryRun || releaseId) {
   if (!configured.length) throw new PublicationError("PUBLICATION_ROUTE_INVALID", "seal has no configured upload route");
   const installer = sealed.manifest.files.find((item) => item.role.split("+").includes("installer"));
   if (!installer && !githubLane) throw new PublicationError("PUBLICATION_SIGNATURE_MISSING", "sealed installer required for platform trust verification");
-  // A github-releases app may ship only updater bundles and portable zips; their trust is the sealed signing
-  // receipts plus the updater signature, so platform trust runs only when a sealed installer exists.
   if (installer) verifyPlatformTrust({ sealed, installer: path.join(sealed.sealedDir, installer.name) });
   else console.log("no sealed installer; skipping installer platform trust check (github-releases updater-only seal)");
   for (const artifact of sealed.artifacts.values()) assertArtifactUnchanged(artifact);
-  // Hardening step 4: installed QA is recorded, not enforced (R2 patch + update tiers); a missing receipt warns and is written to state.
   if (!dryRun) {
     admitInstalledQa({ repoRoot, manifest: sealed.manifest, platform, configName: path.relative(process.cwd(), configPath) || configName, releaseConfigSha256: digestBytes(readFileSync(configPath)) }, { provider: githubLane ? "github-releases" : "r2" });
   }
@@ -101,8 +96,6 @@ const artifactFile = (declared) => {
   return artifact.file;
 };
 const verifiedArtifact = (file) => sealed.artifacts.get(path.basename(file));
-// MSIX updates (updater.kind appinstaller) trust the package Authenticode signature (publisher-pinned in
-// the manifest), so no minisign .sig exists; the route records the sealed package digest instead.
 const appInstallerKind = target?.updater?.kind === "appinstaller";
 const signatureFor = (artifact) => appInstallerKind
   ? `msix-authenticode-sha256:${assertArtifactUnchanged(verifiedArtifact(artifact.file)) && verifiedArtifact(artifact.file).sha256}`
@@ -121,10 +114,6 @@ function git(args) {
 if (!githubLane && tier === "patch" && !installers.length) fail(`${config?.app ?? "app"} ${platform} patch has no installer.artifacts`);
 if ((githubLane || tier === "update") && !artifacts.length) fail(`${config?.app ?? "app"} ${platform} update has no updater.artifacts`);
 
-// Cryptographic gate before any upload: every sealed minisign signature must verify over the exact final artifact
-// bytes against the updater trust root. A Right Suite app takes that key, and its key id, from the Right Suite contract
-// (a declared key must be the contract's) and is always pinned to the id; any other app must declare
-// distribution.updaterPublicKey, and without one a sealed (real) publish fails closed.
 const updaterPublicKey = config.distribution?.updaterPublicKey ?? config.distribution?.updaterPubkey ?? target?.updater?.pubkey ?? target?.updater?.publicKey;
 const trust = sealed && artifacts.length && !appInstallerKind
   ? resolveUpdaterTrust({ app: config.app, configuredPublicKey: updaterPublicKey, configuredKeyId: config.distribution.updaterKeyId })
@@ -133,7 +122,6 @@ if (sealed) for (const artifact of artifacts) {
   const signature = signatureFor(artifact);
   if (trust) {
     const label = `signature of ${path.basename(artifact.file)}`;
-    // The id comes first: a signature by another key would otherwise fail verification without saying whose it is.
     assertUpdaterKeyId(signature, trust.keyId, label, { app: config.app });
     assertUpdaterSignature(assertArtifactUnchanged(verifiedArtifact(artifact.file)), signature, trust.publicKey, label);
   }
@@ -159,7 +147,6 @@ if (githubLane) {
       assertUpdaterPlatform(artifact.platform);
       const file = artifactFile(artifact.file);
       const name = assertAssetName(path.basename(file));
-      // Same signature source and process as the r2 lane: the sealed minisign .sig written by sign-updater.
       const signature = dryRun ? `<signature:${artifact.signature ?? "msix-authenticode"}>` : signatureFor(artifact);
       if (!dryRun && !appInstallerKind) assertUpdaterKeyId(signature, trust.keyId, `signature of ${name}`, { app: config.app });
       platforms[artifact.platform] = { signature, url: githubAssetUrl(githubRepo, tag, name) };
@@ -244,8 +231,6 @@ if (tier === "patch") {
       ...metadata,
       updaterSignature: null,
     });
-    // The versioned copy is the App Installer install source: Windows repairs by re-adding from the URI the
-    // package came from, so it must outlive the version that replaces it.
     if (installer.versionedKey && !uploadedKeys.has(installer.versionedKey)) {
       console.log(`${dryRun ? "[dry-run] " : ""}UPLOAD public/${installer.versionedKey}`);
       if (!dryRun) await putVerifiedR2Artifact(verifiedArtifact(file), installer.versionedKey, "public");
@@ -403,7 +388,6 @@ function assertCurrentKey(key, kind) {
   }
 }
 
-// Current + versioned installer keys: both stay public so the old install source is never deleted.
 function installerKeepKeys() {
   return installers.flatMap((artifact) => [artifact.key, ...(artifact.versionedKey ? [artifact.versionedKey] : [])]);
 }
@@ -430,7 +414,6 @@ async function register(route, body) {
   }
 }
 
-// After the remote bytes were verified and the version recorded: bound the sealed and state folders by count and age, loudly (rightkit#763).
 function retainPublished() {
   try { retainAfterPublish({ root: git(["rev-parse", "--show-toplevel"]), keep: { releaseId }, log: (line) => console.log(line) }); }
   catch (error) { console.error(`publish-update: published, but ${error.message}`); process.exitCode = 1; }

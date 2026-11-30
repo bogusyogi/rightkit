@@ -1,6 +1,5 @@
 import path from "node:path";
 
-// One resolver for the worker that writes receipts & the build that seals them.
 export function signingReceiptPath({ appRoot, target, platform, phase, stateRoot }) {
   const configured = platform === "mac"
     ? phase === "signing" ? target.sign?.receipt : target.notarize?.receipt

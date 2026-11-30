@@ -42,7 +42,6 @@ function readLog(root) {
 }
 function ensureCleanMetadata(root, run, rels) {
   for (const rel of rels) assertSafeMetadataParents(root, rel);
-  // Limited to the metadata paths: an unscoped status of a large checkout overflows the child's output buffer.
   const result = run("git", ["-C", root, "status", "--porcelain=v1", "--untracked-files=all", "--", ...rels]);
   if (result.status !== 0) throw new Error("could not inspect repository metadata status");
   const status = String(result.stdout ?? "");
@@ -359,8 +358,6 @@ export async function main(args, deps = {}) {
   try {
     if (!platform) throw new Error(`ownership key management unsupported platform: ${process.platform}`);
     const refresh = args[0] === "trust-refresh";
-    // Delegate BEFORE taking the command lock: the desktop-session child needs that same lock.
-    // trust-refresh signs nothing, so it never touches the native key helper.
     const helper = deps.helper ?? (refresh ? null : helperFor(run));
     const lockPath = deps.lockPath ?? path.join(os.tmpdir(), "rightkit-key-command.lock");
     let lockFd;
@@ -369,8 +366,6 @@ export async function main(args, deps = {}) {
       commandTemp = mkdtempSync(path.join(os.tmpdir(), "rightkit-key-command-"));
       const authority = resolveAuthority(root, run, deps.authority);
       if (refresh) {
-        // Key-neutral: no key log event, no metadata commit, so no minimize hook. A dry run changes nothing at all,
-        // so it also skips the fetch and fast-forward that the real ceremony performs.
         const dryRun = args.includes("--dry-run");
         const transport = dryRun ? null : syncBeforeCeremony(root, run);
         const headSnapshot = dryRun ? null : git(run, root, ["rev-parse", "HEAD"]);
@@ -393,7 +388,6 @@ export async function main(args, deps = {}) {
   } catch (error) { print(`[right-release] ownership ${args[0] ?? "keys"} failed: ${error.message}`); return 1; }
 }
 const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
-/** Exclusive lock file holding the owner pid; a lock whose pid is dead (killed run) is reclaimed. */
 export function acquireCommandLock(lockPath, { alive = pidAlive, now = Date.now } = {}) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
@@ -430,7 +424,6 @@ async function enroll(args, d) {
     const record = nativeEvent?.payload?.subject;
     if (!record || record.platform !== platform || record.deviceName !== (name || "Root device") || record.keyId !== keyFingerprint(record.publicKeyPem)) throw new Error("native helper returned malformed signed root event");
     try {
-      // Root enrollment uses one native authorization call; helper returns its signed event beside key data.
       const next = { schema: 1, events: [nativeEvent] };
       const checked = verifyKeyLog(next, { rootFingerprint: record.keyId });
       if (!checked.ok) throw new Error(`native root signature invalid: ${checked.problems.join("; ")}`);
@@ -454,7 +447,7 @@ async function enroll(args, d) {
   let publicRecord;
   try {
     publicRecord = validateNative(helperFile(run, helper, ["--public-key", "--out", publicPath], publicPath, "native public key"));
-  } catch { /* Fresh devices may not have a public key; pending requests are checked before enrollment resumes. */ }
+  } catch {  }
   if (!publicRecord) {
     const trust = (d.trustLoader ?? trustState)();
     const requestDir = path.join(root, REQUEST_DIR);
@@ -586,13 +579,6 @@ async function revoke(args, d) {
 }
 const repositoryNames = (list) => list.map((identity) => String(identity).replace(/^https:\/\/github\.com\//i, "")).join(", ");
 
-/**
- * Key-neutral elevated trust update. Builds the same request an approve-key checkpoint update sends (current committed
- * key log, the host's pinned root fingerprint, the protected authority) so performProtectedTrustUpdate runs its
- * additions-only registration merge and floor raise from the INSTALLED release. It adds no key event, writes nothing
- * under .rightkit/ and creates no commit. Elevation, the pinned request digest and the installed-sibling-script rule
- * are the unchanged elevate() path.
- */
 async function trustRefresh(args, d) {
   const { print, root } = d;
   const dryRun = args.includes("--dry-run");
@@ -605,7 +591,6 @@ async function trustRefresh(args, d) {
   if (!existing?.rootFingerprint) throw new Error("this host is not enrolled: protected ownership trust has no pinned root. trust-refresh never creates trust; run `right-release ownership enroll` first");
   const log = readLog(root);
   if (!log.events.length) throw new Error("no root key log exists in this checkout");
-  // Verifies the local log against the pinned root, the protected authority, and (unless injected) the committed HEAD blob.
   currentLogTrust(root, log, hostTrust, d.authority, Boolean(d.resolveTrust));
   const pin = existing.rootFingerprint;
   const requestBytes = Buffer.from(json({ schema: 1, log, rootFingerprint: pin, baseline: null, authority: d.authority }));

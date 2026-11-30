@@ -1,13 +1,3 @@
-// M24 R3: the build, sign, notarize, package and upload tool inventory, and the text scanner that finds those tools in a pipeline
-// context (an app script, a package hook, a workflow step, a framework hook, a build.rs). Pure functions: no file access.
-//
-// Scope (Astra, M24 R3): the tools below are tracked when a pipeline context or a helper reachable from one runs them. Read-only
-// forms (`gh release view`, `codesign --verify`, `signtool verify`, `stapler validate`, `aws s3 ls`, ...) are not an upload or a
-// signature and are never reported. This is a static text scan: it proves nothing about what a native tool does, and ordinary
-// product runtime code (src/, crates) is never scanned by it, so there is no blanket ban on a product that happens to sign
-// or package something at runtime.
-
-/** The tool ids R3 inventories, with the pipeline stage each one acts in. */
 export const PIPELINE_TOOL_IDS = Object.freeze([
   "codesign", "notarytool", "altool", "stapler", "signtool", "azuresigntool", "productbuild", "pkgbuild", "hdiutil", "create-dmg",
   "makensis", "iscc", "wix", "wrangler", "rclone", "aws-s3", "gh-release", "cargo-publish", "npm-publish", "pnpm-publish",
@@ -16,7 +6,6 @@ export const PIPELINE_TOOL_IDS = Object.freeze([
 
 const READ_ONLY = (list) => (rest) => list.includes(String(rest[0] ?? "").toLowerCase());
 
-/** name (lowercased basename without a script or exe extension) -> classifier of the remaining argument tokens. */
 const RULES = [
   { id: "codesign", stage: "sign", names: ["codesign"], flagged: (rest) => {
     const flags = rest.filter((arg) => arg.startsWith("-"));
@@ -52,21 +41,17 @@ const RULES = [
   { id: "xcode-archive", stage: "package", names: ["xcodebuild"], flagged: (rest) => rest.some((arg) => /^(?:archive|-exportArchive|-archivePath|-exportOptionsPlist)$/.test(arg)) },
 ];
 
-/** `rustright cargo publish` reaches the same crates.io upload through the managed client. */
 const MANAGED_CLIENT_RULE = { id: "cargo-publish", stage: "upload" };
 
-/** Wrapper words that run another command: skipped so the tool behind them is the one classified. */
 const WRAPPERS = new Set(["sudo", "env", "time", "command", "exec", "call", "start", "nohup", "xcrun", "npx", "corepack", "pwsh", "powershell", "bash", "sh", "zsh", "cmd", "node", "python", "python3", "py"]);
 
 const stripQuotes = (token) => String(token).replace(/^[\s"'`@&]+|[\s"'`,;]+$/g, "");
 export const commandBaseName = (token) => stripQuotes(token).split(/[\\/]/).pop().toLowerCase().replace(/\.(?:exe|cmd|bat|ps1|sh|com|command)$/i, "");
 
-/** Split one script line into command segments at the shell operators. */
 export function splitSegments(line) {
   return String(line).split(/&&|\|\||\$\(|[;|&`()]/).map((part) => part.trim()).filter(Boolean);
 }
 
-/** Tokens of one segment after the leading VAR=value assignments and wrapper words. */
 export function segmentTokens(segment) {
   let tokens = segment.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
   tokens = tokens.map((token) => token.replace(/^["']|["']$/g, ""));
@@ -76,9 +61,7 @@ export function segmentTokens(segment) {
     if (name === "pnpm" && (tokens[1] === "exec" || tokens[1] === "dlx")) { tokens = tokens.slice(2); continue; }
     if (name === "npm" && tokens[1] === "exec") { const dash = tokens.indexOf("--"); tokens = dash >= 0 ? tokens.slice(dash + 1) : tokens.slice(2); continue; }
     if (WRAPPERS.has(name) && tokens.length > 1) {
-      // Interpreters and shells run a script, not another tool, unless they take -c/-Command text: keep scanning the rest.
       tokens = tokens.slice(1).filter((token, index) => !(index === 0 && /^-+(?:c|command|noprofile|nologo|noninteractive|executionpolicy|file|f|e|s)$/i.test(token)));
-      // `bash -c "tool args"` and `powershell -Command "tool args"`: the quoted text is the command line.
       if (tokens.length && /\s/.test(tokens[0])) tokens = [...tokens[0].trim().split(/\s+/), ...tokens.slice(1)];
       continue;
     }
@@ -87,11 +70,8 @@ export function segmentTokens(segment) {
   return tokens;
 }
 
-/** The RustRight client's names. `rightkit` is its retired name (rustright#91): never admitted (pipeline-admission.mjs refuses
- * it, scripts/preflight.mjs retired-alias fails it), but still recognised here, so a script that uses it is classified, never missed. */
 export const MANAGED_CLIENT_NAMES = Object.freeze(["rustright", "rightkit"]);
 
-/** Classify one command's tokens against the R3 inventory: `{ id, stage, tool }` for a pipeline tool run in a write form, else null. */
 export function classifyTokens(tokens) {
   if (!tokens.length) return null;
   const name = commandBaseName(tokens[0]);
@@ -103,7 +83,6 @@ export function classifyTokens(tokens) {
   return null;
 }
 
-/** True when the tokens run RightKit's own pipeline CLI or managed client (a generator must never dispatch another pipeline). */
 export function dispatchesRightKit(tokens) {
   if (!tokens.length) return false;
   const name = commandBaseName(tokens[0]);
@@ -114,12 +93,6 @@ export function dispatchesRightKit(tokens) {
 const YAML_RUN_PREFIX = /^\s*(?:-\s+)?(?:run|script|command)\s*:\s*[|>]?[-+]?\s*/;
 const COMMENT_LINE = /^\s*(?:#|\/\/|::|rem\s|@rem\s)/i;
 
-/**
- * Pipeline tool matches in the text of a shell-like source (a script, a hook, a workflow). `kind`:
- *  - "shell": every line is read as a command line (sh, ps1, bat, cmd, command, yml run steps, a package.json script value);
- *  - "code": quoted tool names in a js/mjs/py/rs source (`spawnSync("codesign", ...)`), qualified by the next literals.
- * Returns `[{ line, id, stage, tool, text }]` (1-based lines).
- */
 export function scanTextForPipelineTools(text, { kind = "shell" } = {}) {
   const found = [];
   const lines = String(text).split(/\r?\n/);
@@ -133,7 +106,6 @@ export function scanTextForPipelineTools(text, { kind = "shell" } = {}) {
         const first = commandBaseName(tokens[0]);
         const rule = names.get(first) ?? (MANAGED_CLIENT_NAMES.includes(first) ? MANAGED_CLIENT_RULE : null);
         if (!rule) continue;
-        // The arguments are the rest of this literal, then the next few literals of the same call (an argv array).
         const tail = line.slice(literal.index + literal[0].length, literal.index + literal[0].length + 240);
         const following = [...tail.matchAll(/["'`]([^"'`\n]{0,120})["'`]/g)].map((match) => match[1]);
         const rest = [...tokens.slice(1), ...following].map((arg) => arg.trim()).filter(Boolean);
@@ -154,7 +126,6 @@ export function scanTextForPipelineTools(text, { kind = "shell" } = {}) {
   return found;
 }
 
-/** GitHub Actions that build, sign or upload on their own (R3: the same tools behind an action). */
 export const PIPELINE_ACTIONS = Object.freeze([
   { pattern: /^tauri-apps\/tauri-action(?:@|$)/i, id: "tauri-build", stage: "build" },
   { pattern: /^apple-actions\//i, id: "codesign", stage: "sign" },

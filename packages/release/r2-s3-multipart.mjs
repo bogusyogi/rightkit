@@ -1,20 +1,8 @@
-// S3-compatible R2 transport for objects above the wrangler 300 MiB cap (#902): a multipart upload and a streamed sha256 + size readback, both
-// signed with AWS Signature V4 using node:crypto and fetch only (no S3 client dependency).
-//
-// Credentials are derived in memory from the Cloudflare API token and never printed, logged, put on a command line or written to disk
-// (docs/rules/cloudflare-access.md "R2 - app distribution"): the Access Key ID is the token's id (what the token-verify endpoint returns for
-// it) and the Secret Access Key is the SHA-256 of the token value (https://developers.cloudflare.com/r2/api/tokens/). Every error message
-// carries an HTTP status and the S3 error code, never a header, URL query or credential.
-//
-// The upload hashes the bytes it sends and compares the whole-file sha256 with the publication evidence before it completes the object, so an
-// object that does not match the evidence is aborted, never created. The readback streams GetObject through a sha256 and a byte counter, so no
-// large object is held in memory or written to disk, and `wrangler r2 object get` (which aborts mid-stream on large objects, Rule 6) is not used.
 import { createHash, createHmac } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { PublicationError } from "./publication-artifacts.mjs";
 
 export const R2_ACCOUNT_ID = "03ae77ccd7a07bcbb2dcfde47fa7ba3a";
-/** At or above this size the object goes through the S3 route; below it wrangler's single request (cap 300 MiB) is used. */
 export const R2_MULTIPART_THRESHOLD_BYTES = 200 * 1024 * 1024;
 export const R2_PART_BYTES = 64 * 1024 * 1024;
 const MAX_PARTS = 10000;
@@ -29,7 +17,6 @@ const sha256Hex = (data) => createHash("sha256").update(data).digest("hex");
 const hmac = (key, data) => createHmac("sha256", key).update(data).digest();
 const rfc3986 = (value) => encodeURIComponent(value).replace(/[!'()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
 
-/** { accessKeyId, secretAccessKey } for an R2-capable API token, derived in memory. Throws PUBLICATION_UPLOAD_FAILED without detail that could carry the token. */
 export async function deriveR2S3Credentials(token, { account = R2_ACCOUNT_ID, fetchImpl = fetch } = {}) {
   if (typeof token !== "string" || !token.trim()) throw new PublicationError("PUBLICATION_UPLOAD_FAILED", "CLOUDFLARE_API_TOKEN is required for the S3-compatible R2 route");
   let lastStatus = "no response";
@@ -48,7 +35,6 @@ export async function deriveR2S3Credentials(token, { account = R2_ACCOUNT_ID, fe
   throw new PublicationError("PUBLICATION_UPLOAD_FAILED", `the Cloudflare API token could not be verified for R2 S3 credentials (${lastStatus})`);
 }
 
-/** The Authorization and x-amz-* headers of one SigV4 request. `query` is an array of [name, value]; `payloadHash` is the hex sha256 of the body. */
 export function signRequest({ method, host, pathname, query = [], payloadHash, credentials, now = new Date(), headers = {} }) {
   const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
   const date = amzDate.slice(0, 8);
@@ -67,10 +53,6 @@ export function signRequest({ method, host, pathname, query = [], payloadHash, c
   };
 }
 
-/**
- * A time-limited GET URL for one private object (SigV4 query authentication, `UNSIGNED-PAYLOAD`, host header only), rightkit#1230. The URL is the
- * product of this call and the only place the signature appears; the credentials themselves are never returned. `expiresSeconds` is 60..86400.
- */
 export function presignGetUrl({ bucket, key, credentials, account = R2_ACCOUNT_ID, expiresSeconds = 3600, now = new Date() }) {
   if (!Number.isInteger(expiresSeconds) || expiresSeconds < 60 || expiresSeconds > 86400) throw new PublicationError("PUBLICATION_ROUTE_INVALID", "a presigned URL lives 60 to 86400 seconds");
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(key ?? "") || key.includes("..") || !/^[a-z0-9][a-z0-9-]*$/.test(bucket ?? "")) throw new PublicationError("PUBLICATION_ROUTE_INVALID", "invalid R2 object route");
@@ -108,7 +90,6 @@ function s3Client({ bucket, credentials, account = R2_ACCOUNT_ID, fetchImpl = fe
         if (response.ok) return response;
         const text = await response.text().catch(() => "");
         failure = `HTTP ${response.status}${xmlText(text, "Code") ? ` ${xmlText(text, "Code")}` : ""}`;
-        // A client error other than throttling is final; a server error or throttle is retried.
         if (response.status < 500 && response.status !== 429 && response.status !== 408) break;
       }
       if (attempt < retries) await sleep(500 * 2 ** (attempt - 1));
@@ -118,7 +99,6 @@ function s3Client({ bucket, credentials, account = R2_ACCOUNT_ID, fetchImpl = fe
   return { send };
 }
 
-/** Read `length` bytes at `position` of an open file descriptor into a fresh Buffer. */
 function readPart(fd, position, length) {
   const buffer = Buffer.allocUnsafe(length);
   let filled = 0;
@@ -130,10 +110,6 @@ function readPart(fd, position, length) {
   return buffer;
 }
 
-/**
- * Upload `file` to `bucket/key` as one multipart object. The whole-file sha256 and size of what was sent must equal `evidence` before the object is
- * completed; any failure aborts the multipart upload. Returns { parts, sizeBytes }.
- */
 export async function uploadMultipart({ file, evidence, bucket, key, credentials, partBytes = R2_PART_BYTES, account, fetchImpl, sleep }) {
   const client = s3Client({ bucket, credentials, account, fetchImpl, sleep });
   const fd = openSync(file, "r");
@@ -159,7 +135,6 @@ export async function uploadMultipart({ file, evidence, bucket, key, credentials
     const xml = `<CompleteMultipartUpload>${etags.map(({ number, etag }) => `<Part><PartNumber>${number}</PartNumber><ETag>${escapeXml(etag)}</ETag></Part>`).join("")}</CompleteMultipartUpload>`;
     const completeBody = Buffer.from(xml);
     const completed = await client.send("POST", key, { query: [["uploadId", uploadId]], body: completeBody, payloadHash: sha256Hex(completeBody), headers: { "content-type": "application/xml" } });
-    // CompleteMultipartUpload can answer 200 with an error document.
     const text = await completed.text();
     if (/<Error>/.test(text)) throw new Error(`CompleteMultipartUpload failed (${xmlText(text, "Code") ?? "error"})`);
     uploadId = undefined;
@@ -170,12 +145,6 @@ export async function uploadMultipart({ file, evidence, bucket, key, credentials
   } finally { closeSync(fd); }
 }
 
-/**
- * Upload `body` (a Buffer below R2_MULTIPART_THRESHOLD_BYTES) to `bucket/key` in one signed PutObject. Its sha256 and size must equal `evidence`
- * before anything is sent, so an object that does not match the evidence is never created; the caller still reads the remote bytes back with
- * streamObjectDigest. This replaces `pnpm dlx wrangler r2 object put` on the publication path: no child process, no credential leaves this process,
- * nothing is downloaded at publish time. Returns { sizeBytes }.
- */
 export async function putObject({ body, evidence, bucket, key, credentials, account, fetchImpl, sleep }) {
   if (!Buffer.isBuffer(body)) throw new PublicationError("PUBLICATION_ROUTE_INVALID", "putObject takes the verified bytes as a Buffer");
   if (body.length >= R2_MULTIPART_THRESHOLD_BYTES) throw new PublicationError("PUBLICATION_ROUTE_INVALID", `an object of ${body.length} bytes goes up as a multipart upload`);
@@ -187,13 +156,11 @@ export async function putObject({ body, evidence, bucket, key, credentials, acco
   return { sizeBytes: body.length };
 }
 
-/** One signed GetObject response (optionally `range: "bytes=N-"`): the body is streamed by the caller. Throws with the HTTP status only. */
 export async function getObject({ bucket, key, credentials, account, fetchImpl, sleep, range }) {
   const client = s3Client({ bucket, credentials, account, fetchImpl, sleep });
   return client.send("GET", key, { payloadHash: sha256Hex(""), stream: true, ...(range ? { headers: { range } } : {}) });
 }
 
-/** Stream `bucket/key` through a sha256 and a byte counter. Returns { sha256, sizeBytes }; nothing is held in memory or written to disk. */
 export async function streamObjectDigest({ bucket, key, credentials, account, fetchImpl, sleep }) {
   const client = s3Client({ bucket, credentials, account, fetchImpl, sleep });
   const response = await client.send("GET", key, { payloadHash: sha256Hex(""), stream: true });

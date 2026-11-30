@@ -1,16 +1,11 @@
-// Process liveness and identity for a lock a coordinator keeps (scripts/ci/rk-pipeline.mjs acquireLock): pid + start time + boot time. A LEAF module (node builtins and
-// background-process.mjs only). A holder is dead only when its pid is gone, or the pid now runs a process that started at another time, or the host rebooted. This is the
-// minimum any such lock needs; the gate's snapshot lock names its holder by the birth identity of gate-seam.mjs `processIdentity` instead, which the broker compares.
 import fs from "node:fs";
 import { spawnSync } from "./background-process.mjs";
 
-/** An absolute path for a system tool (a child of the gate may hold no PATH): the first candidate that exists, else the bare name. */
 const systemTool = (name, candidates) => candidates.find((c) => { try { return fs.statSync(c).isFile(); } catch { return false; } }) ?? name;
 const PS = () => systemTool("ps", ["/bin/ps", "/usr/bin/ps"]);
 const SYSCTL = () => systemTool("sysctl", ["/usr/sbin/sysctl", "/sbin/sysctl"]);
 const run = (spawn, command, args, env = {}) => spawn(command, args, { encoding: "utf8", env: { ...process.env, ...env }, timeout: 30_000, maxBuffer: 1 << 20 });
 
-/** This host's boot time in epoch ms (Linux btime, macOS kern.boottime, Windows LastBootUpTime); throws when it cannot be read, so a caller never treats a guess as a boot. */
 export function lockBootTimeMs({ platform = process.platform, readFile = fs.readFileSync, spawn = spawnSync } = {}) {
   if (platform === "linux") {
     const m = /^btime (\d+)$/m.exec(String(readFile("/proc/stat", "utf8")));
@@ -33,10 +28,6 @@ export function lockBootTimeMs({ platform = process.platform, readFile = fs.read
   throw new Error(`no boot time on ${platform}`);
 }
 
-/**
- * `{ alive, startedMs }` for `pid`; throws when it cannot be established (the caller then treats the holder as live: fail closed).
- * Unix: kill(pid, 0) for existence, `ps -o lstart=` for the start. Windows: this process from its time origin, another from Get-Process.
- */
 export function lockProcessIdentity(pid, { platform = process.platform, spawn = spawnSync, kill = process.kill.bind(process) } = {}) {
   if (pid === process.pid && platform === "win32") return { alive: true, startedMs: Math.round(performance.timeOrigin) };
   let exists = true;

@@ -1,57 +1,3 @@
-// Runtime budget gate for long-running shared crates (docs/RUNTIME-BUDGETS.md).
-//
-// Membership is fail-closed: every crate that reaches `right-release publish cargo` must carry an
-// explicit declaration, either
-//   * `runtime-budget.json` (a continuous crate: ceilings, status pointer, measurements with raw
-//     bench evidence), or
-//   * `[package.metadata.rightkit] continuous = false` plus a one-line `continuous_reason`.
-// A crate with neither is refused. A crate declared `continuous = false` is refused when its non-test
-// `src` matches a continuous-work pattern (CONTINUOUS_PATTERNS) that the reason does not name, so a
-// false positive is a reviewed decision, never a silent one. The 10 crates in RUNTIME_BUDGET_CRATES
-// can never declare `continuous = false`.
-//
-// runtime-budget.json (schema 1):
-//   {
-//     "schema": 1,
-//     "crate": "rightkit-fsindex",
-//     "hostPolicy": "darwin-only",            // optional; must agree with the release evidence hostPolicy
-//     "hostPolicyReason": "no Windows backend",
-//     "ceilings": { "residentMemoryBytes": N, "idleCpuPercent": N, "wakeupsPerSecond": N, "diskOpsPerSecond": N },  // null = undeclared, refused
-//     "ceilingSources": { "residentMemoryBytes": "path:line" },
-//     "ceilingBasis": { "wakeupsPerSecond": "delta-over-bare" },   // optional; see "Delta basis" below
-//     "deltaCeilings": { "wakeupsPerSecond": N },                  // required for, and only for, a figure with a delta basis
-//     "requiredScale": { "unit": "entries", "minCount": 1000000, "source": "path:line" },  // null = undeclared, refused
-//     "status": { "api": "Index::status()", "file": "src/index.rs", "exposes": ["residentMemoryBytes", ...] },
-//     "measurements": [ {
-//       "host": { "os": "darwin", "arch": "arm64", "model": ".." }, "crateVersion": "0.2.0",
-//       "commit": "<40-hex>", "date": "2026-10-11", "scope": "synthetic" | "real" | "installed",
-//       "app": { "name": "..", "version": ".." },                      // installed scope only
-//       "dataScale": { "description": "..", "unit": "entries", "count": 1000000 },
-//       "command": "..", "observed": { "residentMemoryBytes": N, "idleCpuPercent": N, "wakeupsPerSecond": N, "diskOpsPerSecond": N },
-//       "evidence": { "file": "runtime-budget.evidence/darwin-arm64-0.2.0-synthetic.txt", "sha256": "<64-hex>" }
-//     } ]
-//   }
-// Measurements are written by `node runtime-budgets.mjs record`, never typed: the raw bench output is
-// stored under runtime-budget.evidence/, and the gate re-parses it and compares every value.
-//
-// Delta basis. A whole-process wake-up rate on a desktop host is dominated by host and window-server
-// activity the crate does not own. A crate may declare `ceilingBasis.wakeupsPerSecond = "delta-over-bare"`:
-// its synthetic bench then measures the crate's workload and a bare runtime loop back to back (separate
-// processes), and the gate compares (wake-ups - bare wake-ups), computed here from the two raw figures,
-// to `deltaCeilings.wakeupsPerSecond`. A synthetic measurement of that crate must carry `baseline` and
-// `delta` (`{ wakeupsPerSecond }`); one without a baseline is refused, and a reported delta that differs
-// from raw minus bare is refused (the gate never trusts it). `ceilings.wakeupsPerSecond` stays the
-// whole-process ceiling and keeps governing every other scope (real, installed) and app adoption, so an
-// installed app is never compared to a delta ceiling and nothing weakens for apps. Measurements of
-// other versions are history and are not re-gated, so they need no baseline.
-//
-// Bench output the `record` command accepts (exactly one such line in the file):
-//   RESULT budget crate=<name> version=<semver> resident_bytes=<int> idle_cpu_percent=<n> wakeups_per_s=<n> disk_ops_per_s=<n> scale_unit=<word> scale_count=<int>
-// optionally followed by `bare_wakeups_per_s=<n> wakeups_delta_per_s=<n>` (both or neither; delta may be negative).
-//
-// Check objects use the preflight shape ({ name, status, detail, fix }) so formatPreflight() in
-// preflight.mjs prints them as `[FAIL] runtime-budget: ...`.
-
 import crypto from "node:crypto";
 import fs, { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -59,8 +5,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "./background-process.mjs";
 import { createRequire } from "node:module";
-// smol-toml loads on first parse, not at import: CI jobs whose closure reaches this module without installing
-// @rightkit/release dependencies (publish.yml crates pack, bind) never parse TOML here (rightkit#1341).
 let smolTomlParse;
 const parse = (text) => (smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
 import { RUNTIME_BUDGET_CRATES } from "./runtime-budget-crates.mjs";
@@ -82,26 +26,18 @@ const FIGURE_LABEL = Object.freeze({
   wakeupsPerSecond: "wake-ups",
   diskOpsPerSecond: "disk operations",
 });
-// The crate's own paths, and the paths of every workspace crate it depends on through `path`
-// dependencies, whose change after a measurement makes the measurement stale (see measuredPathspecs).
 export const CRATE_PATHS = Object.freeze(["src", "benches", "Cargo.toml", "build.rs"]);
 export const DEPENDENCY_PATHS = Object.freeze(["src", "Cargo.toml", "build.rs"]);
-// Same host rule as the publication gate (publication-gate.mjs REQUIRED_HOSTS).
 const HOSTS = Object.freeze({ darwin: "macOS", win32: "Windows" });
 const SHA = /^[0-9a-f]{40}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const SCOPES = Object.freeze(["synthetic", "real", "installed"]);
-// Figures that may be gated as a delta over a bare-runtime baseline, and the only scope that carries one.
 export const CEILING_BASIS_DELTA = "delta-over-bare";
 export const DELTA_FIGURES = Object.freeze(["wakeupsPerSecond"]);
 const DELTA_SCOPE = "synthetic";
-// Each rate is printed to 3 decimals, so raw - bare and the printed delta may differ by rounding only.
 const DELTA_TOLERANCE = 0.002;
-// A baseline more than this far above its own watchdog run is a mismatched or corrupt pair, not a quiet crate.
 const DELTA_FLOOR = -2;
 
-// Long-lived work a crate must declare. Each id must be named in `continuous_reason` for a `continuous = false`
-// crate; for a held-resource crate every file that matches must be listed in `resources`.
 export const CONTINUOUS_PATTERNS = Object.freeze({
   "thread-spawn": /\b(?:std::)?thread::(?:spawn|Builder|scope)\b|\brayon::(?:spawn|ThreadPoolBuilder)\b/,
   "task-spawn": /\b(?:tokio|async_std|smol)::(?:task::)?spawn(?:_blocking|_local)?\b|\btask::spawn(?:_blocking|_local)?\b|\bspawn_blocking\b|\bspawn_local\b|\bJoinSet\b/,
@@ -115,13 +51,10 @@ export const CONTINUOUS_PATTERNS = Object.freeze({
   "onnx-session": /\bSession::builder\b|\bSessionBuilder\b|\bort::init\b|\bGlobalThreadPoolOptions\b|\bwith_(?:intra|inter)_threads\b|\bEnvironment::builder\b/,
   ggml: /\bggml_(?:init|backend_\w+|threadpool\w*|graph_compute|gallocr\w*)\b|\bthreadpool_(?:new|create)\b/,
   "conn-pool": /\br2d2\b|\bdeadpool\b|\bbb8\b|\bPooledConnection\b|\bConnectionPool\b|\bPool::builder\b|\bpool_max_idle_per_host\b|\bClient::builder\b|\breqwest::Client\b/,
-  // A static holding a collection, lock, lazily built value or model: process-wide residency, for review.
   "resident-static": /\bstatic\s+(?:mut\s+)?\w+\s*:\s*[^=;]*\b(?:OnceLock|LazyLock|OnceCell|Lazy|HashMap|HashSet|BTreeMap|BTreeSet|Vec|VecDeque|Mutex|RwLock|Arc)\b|\blazy_static!|\bthread_local!/,
-  // A child that outlives the caller by construction. Never behind a held value.
   "detached-child": /\bspawn_detached\b|\bDETACHED_PROCESS\b|\bprocess_group\s*\(\s*0\s*\)|\bsetsid\b/,
 });
 
-// Strongest pattern -> resource kind it requires a listed resource to hold.
 const PATTERN_HOLDS = Object.freeze({ "thread-spawn": "thread", "task-spawn": "task", "runtime-builder": "task", listener: "listener" });
 export const HELD_KINDS = Object.freeze(["thread", "task", "listener", "child", "memory"]);
 export const CLASSES_FILE = "runtime-budget-classes.json";
@@ -130,7 +63,6 @@ export const APP_ADOPTION_FILE = "runtime-budget-adoption.json";
 const isNumber = (v) => typeof v === "number" && Number.isFinite(v);
 const nonEmpty = (v) => typeof v === "string" && v.trim() !== "";
 
-/** Reads `[package.metadata.rightkit] runtime_budget` from Cargo.toml text. Undefined when unset. */
 export function runtimeBudgetOptIn(manifestText) {
   const manifest = parse(manifestText);
   const value = manifest.package?.metadata?.rightkit?.runtime_budget;
@@ -140,19 +72,15 @@ export function runtimeBudgetOptIn(manifestText) {
   return value;
 }
 
-/** True when the crate is listed, or its manifest opts in with runtime_budget = true. */
 export function isRuntimeBudgetCrate(crate, manifestText) {
   if (RUNTIME_BUDGET_CRATES.includes(crate)) return true;
   return manifestText !== undefined && runtimeBudgetOptIn(manifestText) === true;
 }
 
-/** Hosts the budget must be measured on. `evidence` (release evidence) is the policy authority when given. */
 export function requiredBudgetHosts(budget, evidence) {
   const single = singleHostOfPolicy(evidence ?? budget);
   return single ? [single] : ["darwin", "win32"];
 }
-
-// ---------------------------------------------------------------- README view (generated from the JSON)
 
 function sectionBounds(lines) {
   let fenced = false;
@@ -172,11 +100,6 @@ function sectionBounds(lines) {
   return start < 0 ? null : { start, end };
 }
 
-/**
- * Lines of the `## Runtime budget` section (exact level-2 heading), ending at the next `#` or `##`
- * heading. `###` subsections stay inside. Headings inside fenced code blocks are ignored.
- * Returns null when the section is absent.
- */
 export function runtimeBudgetSection(readmeText) {
   const lines = String(readmeText).split(/\r?\n/);
   const bounds = sectionBounds(lines);
@@ -193,7 +116,6 @@ const FORMAT = Object.freeze({
 });
 const figure = (key, value) => (typeof value === "number" && Number.isFinite(value) ? FORMAT[key](value) : "undeclared");
 
-/** The README section body generated from a parsed runtime-budget.json (no heading line). */
 export function renderRuntimeBudgetBody(budget) {
   const out = [];
   out.push("Generated from `runtime-budget.json`; edit that file, then run `node packages/release/runtime-budgets.mjs sync <crate-dir>`.");
@@ -229,7 +151,6 @@ export function renderRuntimeBudgetBody(budget) {
 
 const normalizeLines = (lines) => lines.map((line) => line.trim()).filter(Boolean);
 
-/** README text with its `## Runtime budget` section replaced (or appended) from the JSON. */
 export function syncRuntimeBudgetReadme(readmeText, budget) {
   const lines = String(readmeText).split(/\r?\n/);
   const block = ["## Runtime budget", "", ...renderRuntimeBudgetBody(budget), ""];
@@ -241,8 +162,6 @@ export function syncRuntimeBudgetReadme(readmeText, budget) {
   return [...lines.slice(0, bounds.start), ...block, ...lines.slice(bounds.end)].join("\n");
 }
 
-// ---------------------------------------------------------------- freshness (git)
-
 function defaultGit(args, cwd) {
   const result = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true, maxBuffer: 256 * 1024 * 1024 });
   if (result.error) return { status: 1, stdout: "" };
@@ -251,20 +170,9 @@ function defaultGit(args, cwd) {
 
 const posix = (p) => p.split(path.sep).join("/");
 
-/**
- * The git pathspecs (relative to the workspace root) whose change makes a measurement stale: the
- * crate's src, benches, Cargo.toml (features) and build.rs, plus src, Cargo.toml and build.rs of every
- * workspace crate it reaches through `path` dependencies (transitively). Returns { root, specs, problems }.
- * Every crate is its own Cargo workspace (rightkit#1285), so `root` is the crate directory (its own Cargo.toml and Cargo.lock)
- * and a sibling crate's paths are `../<x>/...`. `deps.base` names the directory the specs are relative to (default: the
- * workspace root); a caller that runs git at the repository root passes it so the specs read crates/<x>/....
- * Callers must refuse incomplete metadata rather than using a partial dependency scope.
- */
 export function measuredPathspecs(crateDir, deps = {}) {
   const { exists = existsSync, readFile = readFileSync, base } = deps;
   const problems = [];
-  // Workspace discovery deliberately tolerates bad ancestor manifests elsewhere. Freshness cannot:
-  // a swallowed read/parse failure could hide inherited dependencies and shrink the measured graph.
   const checkedRead = (file, encoding) => {
     try {
       const contents = readFile(file, encoding);
@@ -287,7 +195,6 @@ export function measuredPathspecs(crateDir, deps = {}) {
     for (const dir of [path.resolve(crateDir), ...dependencies]) {
       const manifestPath = path.join(dir, "Cargo.toml");
       if (!exists(manifestPath)) {
-        // A manifest-free standalone path has no Cargo graph. A declared path dependency must exist.
         if (dir !== path.resolve(crateDir)) problems.push(`dependency manifest is missing: ${manifestPath}`);
         continue;
       }
@@ -311,8 +218,6 @@ export function measuredPathspecs(crateDir, deps = {}) {
   return { root, specs: [...new Set(specs)], problems: [...new Set(problems)] };
 }
 
-// lockClosure compares reachable entries, but its permissive parser can return an empty/partial graph.
-// Require the root and every reachable edge before allowing equality to establish freshness.
 function completeLockClosure(contents, name) {
   const packages = parse(contents).package;
   if (!Array.isArray(packages)) throw new Error("missing [[package]] entries");
@@ -339,16 +244,6 @@ function completeLockClosure(contents, name) {
   return lockClosure(contents, name);
 }
 
-/**
- * Why a measurement no longer describes the crate, or null when it does. Fails closed on any git error.
- *
- * Stale when, against the measured commit: any measured path changed in the working tree (commits since
- * and uncommitted edits alike), a new untracked file appeared under one, the measured commit is not in
- * this checkout (a too-shallow clone) or not an ancestor of HEAD, or the Cargo.lock closure of the
- * crate changed. "In the graph" is exact: the closure starts at the crate's [[package]] entry and
- * follows every `dependencies` edge, so a lock change to a package the crate (transitively) uses
- * counts and a change to an unrelated package does not.
- */
 export function measurementStaleness(commit, crateDir, git = defaultGit, deps = {}) {
   const { exists = existsSync, readFile = readFileSync } = deps;
   if (!SHA.test(String(commit ?? ""))) return "commit is not a full 40-character SHA";
@@ -357,7 +252,6 @@ export function measurementStaleness(commit, crateDir, git = defaultGit, deps = 
   if (git(["merge-base", "--is-ancestor", commit, "HEAD"], crateDir).status !== 0) return `commit ${commit.slice(0, 12)} is not an ancestor of HEAD`;
   const { root, specs, problems } = measuredPathspecs(crateDir, { exists, readFile });
   if (problems.length) return `cannot resolve measured dependency graph: ${problems.join("; ")}`;
-  // `git diff <commit>` (no second revision) compares the working tree to the commit.
   const changed = git(["diff", "--name-only", commit, "--", ...specs], root);
   if (changed.status !== 0) return "cannot diff the crate against the measured commit";
   if (changed.stdout !== "") return `crate or workspace dependency changed since commit ${commit.slice(0, 12)}: ${changed.stdout.split("\n").slice(0, 5).join(", ")}`;
@@ -372,7 +266,6 @@ export function measurementStaleness(commit, crateDir, git = defaultGit, deps = 
     }
   } catch (error) { return `cannot resolve Cargo.lock package identity: ${error.message}`; }
   if (name) {
-    // The crate's own workspace lock: root is the crate directory when the crate is its own workspace (#1285).
     const lockPath = path.join(root, "Cargo.lock");
     let now;
     try { now = exists(lockPath) ? readFile(lockPath, "utf8") : null; }
@@ -382,7 +275,6 @@ export function measurementStaleness(commit, crateDir, git = defaultGit, deps = 
     if (now === null && had) return "Cargo.lock was removed since the measurement";
     if (now !== null && !had) return "Cargo.lock did not exist at the measured commit";
     if (now === null && !had) {
-      // A failed show alone cannot distinguish an absent lock from an unreadable Git object.
       const listed = git(["ls-tree", commit, "--", "Cargo.lock"], root);
       if (listed.status !== 0 || listed.stdout !== "") return "cannot establish that Cargo.lock was absent at the measured commit";
     }
@@ -397,18 +289,12 @@ export function measurementStaleness(commit, crateDir, git = defaultGit, deps = 
   return null;
 }
 
-// ---------------------------------------------------------------- bench evidence
-
-// Figures a host cannot measure by design. macOS has no per-process disk-operation count (rightkit-child-process
-// usage.rs: ru_inblock/ru_oublock stay 0 there), so disk_ops_per_s may be "unavailable" on darwin only.
 export const HOST_UNAVAILABLE_FIGURES = Object.freeze({ darwin: Object.freeze(["diskOpsPerSecond"]) });
 export const figureUnavailableOn = (os, key) => (HOST_UNAVAILABLE_FIGURES[os] ?? []).includes(key);
 const RESULT_NUMBERS = Object.freeze({ resident_bytes: "residentMemoryBytes", idle_cpu_percent: "idleCpuPercent", wakeups_per_s: "wakeupsPerSecond", disk_ops_per_s: "diskOpsPerSecond", scale_count: "scaleCount" });
 const RESULT_WORDS = Object.freeze(["crate", "version", "scale_unit"]);
-// Optional pair emitted by a delta-basis bench: the bare-runtime wake-up rate and the bench's own reported delta.
 const RESULT_DELTA = Object.freeze({ bare_wakeups_per_s: "bareWakeupsPerSecond", wakeups_delta_per_s: "wakeupsDeltaPerSecond" });
 
-/** Parses the one `RESULT budget ...` line of a bench's raw output. */
 export function parseBudgetResult(text) {
   const lines = String(text).split(/\r?\n/).filter((line) => /^RESULT budget(?:\s|$)/.test(line));
   if (lines.length !== 1) return { ok: false, problems: [`expected exactly one "RESULT budget" line, found ${lines.length}`] };
@@ -434,7 +320,6 @@ export function parseBudgetResult(text) {
   if (present.length === 1) problems.push(`fields ${Object.keys(RESULT_DELTA).join(" and ")} must appear together`);
   for (const key of present) {
     const n = Number(fields[key]);
-    // The delta is a difference and may be negative; the bare rate is a rate and may not.
     if (fields[key] === "" || !Number.isFinite(n) || (key === "bare_wakeups_per_s" && n < 0)) problems.push(`field ${key} must be a ${key === "bare_wakeups_per_s" ? "non-negative " : ""}number`);
     else value[RESULT_DELTA[key]] = n;
   }
@@ -461,7 +346,6 @@ function checkEvidence(m, index, budget, crateDir, { exists, readFile }) {
   if (v.version !== m.crateVersion) problems.push(`evidence version ${v.version} != recorded ${m.crateVersion}`);
   for (const key of BUDGET_FIGURES) if (v[key] !== m.observed[key]) problems.push(`evidence ${key} ${v[key]} != recorded ${m.observed[key]}`);
   if (v.scale_unit !== m.dataScale.unit || v.scaleCount !== m.dataScale.count) problems.push("evidence data scale differs from the record");
-  // The baseline and delta belong to the record exactly when the raw output carries them.
   const recordedBare = m.baseline?.wakeupsPerSecond;
   const recordedDelta = m.delta?.wakeupsPerSecond;
   if (v.bareWakeupsPerSecond !== recordedBare) problems.push(`evidence bare_wakeups_per_s ${v.bareWakeupsPerSecond} != recorded baseline ${recordedBare}`);
@@ -472,14 +356,10 @@ function checkEvidence(m, index, budget, crateDir, { exists, readFile }) {
   return problems.map((p) => `${at} ${p}`);
 }
 
-// ---------------------------------------------------------------- evaluation
-
 const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
 
-// `use`, `pub use` and `pub(crate) use` declarations, including multi-line `{ ... }` lists: an import cannot start work.
 const stripImports = (text) => text.replace(/^[ \t]*(?:pub(?:\([^)]*\))?\s+)?use\s[^;]*;/gm, "");
 
-/** Source with `#[cfg(test)]` modules removed (brace-balanced), for scanning shipped code only. */
 function withoutTestModules(text) {
   const out = [];
   const lines = text.split("\n");
@@ -510,7 +390,6 @@ function rustFiles(dir) {
   return files;
 }
 
-/** `{ "src/x.rs": [ids] }` for every shipped (non-test) source file that matches a CONTINUOUS_PATTERNS entry. */
 export function scanContinuousFiles(crateDir) {
   const files = {};
   for (const file of rustFiles(path.join(crateDir, "src")).sort()) {
@@ -521,7 +400,6 @@ export function scanContinuousFiles(crateDir) {
   return files;
 }
 
-/** Ids of CONTINUOUS_PATTERNS matched in the crate's shipped (non-test) src, with the first file for each. */
 export function scanContinuousPatterns(crateDir) {
   const hits = {};
   for (const [file, ids] of Object.entries(scanContinuousFiles(crateDir))) for (const id of ids) hits[id] ??= file;
@@ -549,7 +427,6 @@ function validateMeasurement(m, index) {
   if (isNumber(m.observed?.residentMemoryBytes) && m.observed.residentMemoryBytes === 0) {
     problems.push(`${at} observed.residentMemoryBytes of 0 is implausible for a running process`);
   }
-  // Optional bare-runtime baseline and reported delta: shape only here; the gate recomputes the delta.
   for (const [field, signed] of [["baseline", false], ["delta", true]]) {
     if (m[field] === undefined) continue;
     const ok = m[field] && typeof m[field] === "object" && Object.keys(m[field]).every((key) => DELTA_FIGURES.includes(key) && isNumber(m[field][key]) && (signed || m[field][key] >= 0));
@@ -559,12 +436,10 @@ function validateMeasurement(m, index) {
   return problems;
 }
 
-/** Figures of `budget` gated as a delta over the bare baseline (validated separately; unknown bases never match). */
 const deltaFiguresOf = (budget) => DELTA_FIGURES.filter((key) => budget.ceilingBasis?.[key] === CEILING_BASIS_DELTA);
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** True when `api` (`Type::method()` or a bare type) is a `pub fn` / `pub struct|enum|trait` item in `source`, not in a comment. */
 export function statusApiDeclared(api, source) {
   const code = stripComments(source);
   const symbol = api.replace(/\(.*$/, "").split(/::|\./).pop();
@@ -574,17 +449,10 @@ export function statusApiDeclared(api, source) {
   return api.includes("(") || api.includes("::") ? fn.test(code) : (type.test(code) || fn.test(code));
 }
 
-/**
- * Evaluates runtime-budget.json for one crate. Returns { ok, problems }; problems name every
- * refusal so the author can fix them in one pass. `version` is the version being published and
- * `evidence` is the release gate evidence for it (the host-policy authority). `requireInstalled`
- * (adoption) additionally needs a fresh in-ceiling installed-app measurement, optionally for `app`.
- */
 export function evaluateRuntimeBudget(options, deps = {}) {
   return evaluateRuntimeBudgetOwned(options, deps);
 }
 
-// Private owner mode: no caller-supplied boolean can weaken publication or adoption.
 const STRUCTURE_ONLY = Symbol("runtime-budget-structure-only");
 function evaluateRuntimeBudgetOwned({ crate, crateDir, version, evidence, requireInstalled = false, app, heldResource = false }, { readFile = readFileSync, exists = existsSync, git = defaultGit } = {}, mode) {
   const structural = mode === STRUCTURE_ONLY;
@@ -601,7 +469,6 @@ function evaluateRuntimeBudgetOwned({ crate, crateDir, version, evidence, requir
   if (!nonEmpty(version)) problems.push("publishing version is unknown, cannot bind the measurements to it");
   if (budget.hostPolicy !== undefined && budget.hostPolicy !== "darwin-only" && budget.hostPolicy !== "win32-only") problems.push('hostPolicy must be "darwin-only" or "win32-only" when present');
   if ((budget.hostPolicy === "darwin-only" || budget.hostPolicy === "win32-only") && !nonEmpty(budget.hostPolicyReason)) problems.push(`hostPolicy ${budget.hostPolicy} needs a hostPolicyReason`);
-  // One source of truth for the host policy: the release evidence. The budget file may repeat it, never differ.
   if (evidence) {
     const policyLabel = (hosts) => (hosts.length === 1 ? `${hosts[0]}-only` : "macOS and Windows");
     const evidenceHosts = requiredBudgetHosts(null, evidence);
@@ -611,7 +478,6 @@ function evaluateRuntimeBudgetOwned({ crate, crateDir, version, evidence, requir
     }
   }
 
-  // Ceilings: declared, finite, positive.
   const ceilings = {};
   for (const key of BUDGET_FIGURES) {
     const value = budget.ceilings?.[key];
@@ -620,8 +486,6 @@ function evaluateRuntimeBudgetOwned({ crate, crateDir, version, evidence, requir
     else ceilings[key] = value;
   }
 
-  // Ceiling basis: an explicit, closed declaration. A delta figure needs its own positive delta ceiling,
-  // and a delta ceiling without the basis would be dead text, so both directions are refused.
   const basis = budget.ceilingBasis;
   if (basis !== undefined && (!basis || typeof basis !== "object" || Array.isArray(basis))) problems.push("ceilingBasis must be an object");
   else for (const [key, value] of Object.entries(basis ?? {})) {
@@ -638,14 +502,12 @@ function evaluateRuntimeBudgetOwned({ crate, crateDir, version, evidence, requir
     } else if (value !== undefined) problems.push(`deltaCeilings.${key} is declared but ceilingBasis.${key} is not ${CEILING_BASIS_DELTA}`);
   }
 
-  // Required scale: the unit and minimum the crate's measurement must reach.
   const scale = budget.requiredScale;
   let requiredScale = null;
   if (scale === null || scale === undefined) problems.push("requiredScale is undeclared (unit and minCount the measurement must reach)");
   else if (!nonEmpty(scale.unit) || !isNumber(scale.minCount) || scale.minCount <= 0) problems.push("requiredScale must name unit and a positive minCount");
   else requiredScale = scale;
 
-  // Status exposure pointer: a real pub item in the named file, exposing the resident figure.
   const status = budget.status;
   if (!status || !nonEmpty(status.api) || !nonEmpty(status.file)) problems.push("status exposure is not recorded (status.api and status.file)");
   else {
@@ -659,7 +521,6 @@ function evaluateRuntimeBudgetOwned({ crate, crateDir, version, evidence, requir
     for (const key of exposes) if (!BUDGET_FIGURES.includes(key)) problems.push(`status.exposes names unknown figure ${key}`);
   }
 
-  // Measurements.
   const records = Array.isArray(budget.measurements) ? budget.measurements : [];
   if (!structural && records.length === 0) problems.push("no measurements recorded (a declared ceiling is not evidence)");
   const valid = [];
@@ -673,19 +534,16 @@ function evaluateRuntimeBudgetOwned({ crate, crateDir, version, evidence, requir
   if (!structural && valid.length && nonEmpty(version) && counted.length === 0) {
     problems.push(`no measurement for version ${version} (recorded: ${[...new Set(valid.map(({ m }) => m.crateVersion))].join(", ")})`);
   }
-  // Why a measurement fails one figure, or null. A delta-basis figure of a synthetic measurement is gated on
-  // observed - baseline, recomputed here; the reported delta must agree and the baseline must exist. Every
-  // other scope (real, installed) keeps the whole-process ceiling, so an app is never held to a delta.
   const usesDelta = (m, key) => deltaFigures.includes(key) && m.scope === DELTA_SCOPE;
   const figureFailure = (m, key) => {
     if (usesDelta(m, key)) {
       const raw = m.observed[key];
       const bare = m.baseline?.[key];
       const reported = m.delta?.[key];
-      if (deltaCeilings[key] === undefined) return null; // the declaration problem is already reported
+      if (deltaCeilings[key] === undefined) return null;
       if (!isNumber(raw)) return `${FIGURE_LABEL[key]} is not measurable here but the ${FIGURE_LABEL[key]} ceiling is a delta over a bare baseline`;
       if (!isNumber(bare) || !isNumber(reported)) return `has no bare baseline for ${FIGURE_LABEL[key]} (ceilingBasis.${key} is ${CEILING_BASIS_DELTA}; re-run the bench and record it again)`;
-      const delta = Number((raw - bare).toFixed(3)); // the bench prints 3 decimals; compare at that precision
+      const delta = Number((raw - bare).toFixed(3));
       if (Math.abs(delta - reported) > DELTA_TOLERANCE) return `reported ${FIGURE_LABEL[key]} delta ${reported} disagrees with observed ${raw} minus baseline ${bare}`;
       if (delta < DELTA_FLOOR) return `bare baseline ${bare} is more than ${-DELTA_FLOOR} ${FIGURE_LABEL[key]}/s above observed ${raw}: a mismatched pair; re-run the bench`;
       return delta > deltaCeilings[key] ? `exceeds the ${FIGURE_LABEL[key]} delta ceiling over the bare baseline: ${raw} - ${bare} = ${delta} > ${deltaCeilings[key]}` : null;
@@ -717,8 +575,6 @@ function evaluateRuntimeBudgetOwned({ crate, crateDir, version, evidence, requir
     return staleness.get(m.commit);
   };
 
-  // Required hosts: one fresh, in-ceiling, at-scale measurement of this version on each.
-  // A held-resource crate defers measurement to adoption: no per-host publish measurement is required.
   const required = heldResource || structural ? [] : requiredBudgetHosts(budget, evidence);
   for (const host of required) {
     const onHost = counted.filter(({ m }) => m.host.os === host);
@@ -732,7 +588,6 @@ function evaluateRuntimeBudgetOwned({ crate, crateDir, version, evidence, requir
     }
   }
 
-  // Adoption: the figures come from the installed app, not the bench.
   if (requireInstalled) {
     if (heldResource && !nonEmpty(app)) problems.push("adoption of a held-resource crate must name the app whose installed measurement is required");
     const installed = counted.filter(({ m }) => m.scope === "installed" && (!app || m.app.name === app));
@@ -740,7 +595,6 @@ function evaluateRuntimeBudgetOwned({ crate, crateDir, version, evidence, requir
     else if (!installed.some(({ m }) => stale(m) === null && withinCeilings(m) && atScale(m))) problems.push("no fresh installed-app measurement within all ceilings at the required scale");
   }
 
-  // README human view must say what the JSON says.
   const readmePath = path.join(crateDir, "README.md");
   if (!exists(readmePath)) problems.push("README.md is missing");
   else {
@@ -753,17 +607,11 @@ function evaluateRuntimeBudgetOwned({ crate, crateDir, version, evidence, requir
   return { ok: problems.length === 0, problems };
 }
 
-// ---------------------------------------------------------------- membership (fail closed)
-
 const fail = (crate, crateDir, problems, fix) => ({
   name: RUNTIME_BUDGET_CHECK, status: "fail", detail: `${crate}: ${problems.join("; ")}`,
   fix: fix ?? `measure the crate and record it in ${path.join(crateDir, RUNTIME_BUDGET_FILE)}, then regenerate the README section (docs/RUNTIME-BUDGETS.md)`,
 });
 
-/**
- * The class a crate declares in `[package.metadata.rightkit]`: `continuous` is `false`, `true`/"always-on"
- * or "held-resource". Returns { kind: "false" | "always-on" | "held-resource" | "undeclared", error? }.
- */
 export function crateClass(meta, { hasFile = false } = {}) {
   const value = meta.continuous;
   if (value === false) return { kind: "false" };
@@ -773,11 +621,6 @@ export function crateClass(meta, { hasFile = false } = {}) {
   return { kind: meta.runtime_budget === true || hasFile ? "always-on" : "undeclared" };
 }
 
-/**
- * Problems with a held-resource declaration (empty when it holds). Held-resource crates are checked for
- * a complete `resources` table whose entries resolve to `pub` items, and for the scanner finding no
- * continuous pattern in a file the table does not cover. Nothing is measured at crate publish.
- */
 export function heldResourceProblems({ crate, crateDir, meta }, { readFile = readFileSync, exists = existsSync } = {}) {
   const problems = [];
   if (RUNTIME_BUDGET_CRATES.includes(crate)) problems.push("a listed continuous owner (RUNTIME_BUDGET_CRATES) cannot use held-resource; it stays always-on");
@@ -818,16 +661,10 @@ export function heldResourceProblems({ crate, crateDir, meta }, { readFile = rea
   return problems;
 }
 
-/**
- * Preflight-shaped check for one crate directory. Never null: a crate must be declared `false` (reason
- * naming every matched pattern), "held-resource" (resources table, adoption-time proof) or always-on
- * (runtime-budget.json, fully checked). `readFile`, `exists` and `git` are injectable.
- */
 export function runtimeBudgetCheck(options, deps = {}) {
   return runtimeBudgetCheckOwned(options, deps);
 }
 
-/** Source structure only; grants no runtime qualification or semantic admission. */
 export function runtimeBudgetStructureCheck(options, deps = {}) {
   const result = runtimeBudgetCheckOwned({ ...options, requireInstalled: false }, deps, STRUCTURE_ONLY);
   return { ...result, name: "runtime-budget-structure" };
@@ -855,7 +692,6 @@ function runtimeBudgetCheckOwned({ crate, crateDir, version, evidence, requireIn
     const reason = typeof meta.continuous_reason === "string" ? meta.continuous_reason.trim() : "";
     if (!reason) return fail(crate, crateDir, ["continuous = false needs a one-line continuous_reason"], 'add continuous_reason = "<why this crate runs no continuous work>"');
     const hits = scanContinuousPatterns(crateDir);
-    // The id must appear as a whole token (hyphens included), not inside another word.
     const unnamed = Object.keys(hits).filter((id) => !new RegExp(`(?<![\\w-])${id}(?![\\w-])`).test(reason));
     if (unnamed.length) {
       return fail(crate, crateDir, [`declares continuous = false but src matches ${unnamed.map((id) => `${id} (${hits[id]})`).join(", ")}; continuous_reason must name each pattern it justifies`],
@@ -887,21 +723,10 @@ function runtimeBudgetCheckOwned({ crate, crateDir, version, evidence, requireIn
   return fail(crate, crateDir, result.problems);
 }
 
-/**
- * Adoption variant: the same artifact, plus a fresh installed-app measurement (optionally for `app`).
- * For a held-resource crate this is the only place its budget is proven, and `app` is required.
- */
 export function runtimeBudgetAdoptionCheck(options, deps = {}) {
   return runtimeBudgetCheck({ ...options, requireInstalled: true }, deps);
 }
 
-// ---------------------------------------------------------------- app adoption (held-resource crates)
-
-/**
- * `{ crate: { ceilings, requiredScale } }` for every held-resource crate under `cratesDir`, read from each
- * crate's manifest and (optional) runtime-budget.json. This is what ships in runtime-budget-classes.json so
- * an app, which has no access to crate source, can be checked at qualification.
- */
 export function heldResourceClasses(cratesDir) {
   const out = {};
   for (const entry of fs.readdirSync(cratesDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -919,7 +744,6 @@ export function heldResourceClasses(cratesDir) {
   return out;
 }
 
-/** The shipped classes document for `heldResourceClasses`. */
 export const renderClasses = (classes) => `${JSON.stringify({ schema: 1, heldResource: classes }, null, 2)}\n`;
 
 function lockedPackages(lockPaths, { readFile = readFileSync, exists = existsSync } = {}) {
@@ -934,14 +758,6 @@ function lockedPackages(lockPaths, { readFile = readFileSync, exists = existsSyn
   return seen;
 }
 
-/**
- * App qualification: an app whose Cargo.lock contains a held-resource crate must carry an installed-scope
- * measurement of THAT app, of the locked crate version, in `runtime-budget-adoption.json` at the app root
- * (records have the crate-measurement shape plus `crate`, with raw bench evidence under
- * `runtime-budget.evidence/`). The measurement must be within the crate's declared ceilings and at its
- * declared scale, and taken at the app's current version. Returns null when the app uses no held-resource
- * crate. Runs from preflight (`collectPreflight`), i.e. right-release doctor, --dry-run and every build.
- */
 export function appRuntimeBudgetAdoptionCheck({ appRoot, app, version, cargoLockPaths = [] }, deps = {}) {
   const { readFile = readFileSync, exists = existsSync } = deps;
   let classes = deps.classes;
@@ -956,8 +772,6 @@ export function appRuntimeBudgetAdoptionCheck({ appRoot, app, version, cargoLock
   const used = Object.keys(classes).filter((name) => locked.has(name));
   if (used.length === 0) return null;
   const problems = [];
-  // A crate whose ceilings or scale RightKit has not declared yet cannot be measured against anything, so it
-  // never blocks an app: it is reported as pending (warn) until the crate declares its budget.
   const pending = used.filter((name) => !classes[name].ceilings || !classes[name].requiredScale);
   const measurable = used.filter((name) => !pending.includes(name));
   const adoptionPath = path.join(appRoot, APP_ADOPTION_FILE);
@@ -994,9 +808,6 @@ export function appRuntimeBudgetAdoptionCheck({ appRoot, app, version, cargoLock
   return { name: RUNTIME_BUDGET_CHECK, status: "ok", detail: `${app} has installed measurements for ${used.join(", ")}` };
 }
 
-// ---------------------------------------------------------------- record (measurement provenance)
-
-/** os/arch/model of this machine. `model` is the hardware model on macOS, else the CPU model. */
 export function detectHost(deps = {}) {
   const platform = deps.platform ?? process.platform;
   const arch = deps.arch ?? process.arch;
@@ -1011,12 +822,6 @@ export function detectHost(deps = {}) {
   return { os: platform, arch, ...(model ? { model } : {}) };
 }
 
-/**
- * Writes the measurement record for a bench run: raw output copied to runtime-budget.evidence/, its
- * sha256 stored in the record, host and commit detected (never typed). Refuses when the measured paths
- * are not at HEAD (a measurement of uncommitted code cannot be reproduced) or the output disagrees with
- * the crate. Replaces a record for the same host, version, scope and app.
- */
 export function recordMeasurement({ crateDir, resultFile, scope, command, description, app, date }, deps = {}) {
   const git = deps.git ?? defaultGit;
   const host = deps.host ?? detectHost();
@@ -1066,8 +871,6 @@ export function recordMeasurement({ crateDir, resultFile, scope, command, descri
   return record;
 }
 
-// `node runtime-budgets.mjs sync <crate-dir>` regenerates the README section from runtime-budget.json.
-// `node runtime-budgets.mjs record <crate-dir> --result <file> --scope <s> --command <c> --description <d> [--app <n> --app-version <v>]`
 const realOrSelf = (file) => { try { return realpathSync(file); } catch { return path.resolve(file); } };
 if (process.argv[1] && realOrSelf(process.argv[1]) === realOrSelf(fileURLToPath(import.meta.url))) {
   const [command, dir, ...rest] = process.argv.slice(2);

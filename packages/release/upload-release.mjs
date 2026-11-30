@@ -32,21 +32,16 @@ for (let index = 0; index < args.length; index += 1) {
   else fail(`unknown argument: ${arg}`);
 }
 
-// Android: the Google Play internal track, with its own gate and a dry run by default (android-play-upload.mjs). No tier: the
-// internal track has no patch/update feed.
 if (platform === "android") {
   const { main } = await import("./android-play-upload.mjs");
   process.exit(await main({ releaseId, configName, apply, dryRun }));
 }
-// iOS: TestFlight through the App Store Connect build-upload API (in process, no key file), with its own gate and a dry run by default (ios-upload.mjs).
 if (platform === "ios") {
   const { main } = await import("./ios-upload.mjs");
   process.exit(await main({ releaseId, configName, apply, dryRun }));
 }
 if (apply) fail("--apply is Android and iOS only; win and mac preview with --dry-run");
 
-// Tier, primary checkout, clean tree, sealed commit, ownership evidence, provider and repository are checked by
-// the gate that `right-release github --release` also uses; nothing below runs until it passes.
 let authority;
 try {
   authority = await authorizeGitHubUpload({ command: "right-release upload", tier, releaseId, platform, configName, repo });
@@ -56,7 +51,6 @@ try {
 const { repoRoot, platformDir, sealed, configPath } = authority;
 repo = authority.repo;
 
-// Hardening step 4: installed QA is recorded, not enforced; a missing receipt warns and the outcome is written to state.
 if (!dryRun) {
   admitInstalledQa({ repoRoot, manifest: sealed.manifest, platform, configName: path.relative(process.cwd(), configPath) || configName, releaseConfigSha256: createHash("sha256").update(readFileSync(configPath)).digest("hex") }, { provider: "github-releases" });
 }
@@ -78,11 +72,8 @@ if (!dryRun) writeJson(verifiedMarker, {
   tag: result.tag,
   verifiedAt: new Date().toISOString(),
 });
-// This runs only after GitHub has returned successful remote byte verification.
-// Candidate builds never enter published.json.
 if (!dryRun) recordPublishedVersion({ app: sealed.manifest.app, version: sealed.manifest.version, platform });
 console.log(`right-release upload: ${dryRun ? "dry-run " : ""}${result.status} ${releaseId} tier=${tier} repo=${repo}`);
-// Only after the remote bytes were verified: bound what the sealed and state folders keep by count and age, and fail loudly above the size limit (rightkit#763).
 if (!dryRun) {
   try { retainAfterPublish({ root: repoRoot, keep: { releaseId }, log: (line) => console.log(line) }); }
   catch (error) { console.error(`right-release upload: published, but ${error.message}`); process.exitCode = 1; }

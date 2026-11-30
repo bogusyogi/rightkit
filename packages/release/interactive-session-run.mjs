@@ -1,16 +1,4 @@
 #!/usr/bin/env node
-// `right-release session-run [--state-dir <dir>] [--timeout-ms <n>] -- <command> [args...]` (rightkit#816, #428): run one command in the signing user's
-// interactive Windows logon session and return its exit code and output.
-//
-// Why: the Azure signer (sign-windows.mjs) needs the token cache of the logon session (sign-windows.mjs names it: AzureCliCredential finds a token only
-// in the desktop session that signed in). A command started from an SSH shell, a service or an agent shell runs in another session and finds none. The
-// way into the logon session without a prompt is a ONE-SHOT scheduled task registered for the current user with `/IT` (interactive only): it starts,
-// runs the command hidden, and is deleted again. Nothing stays registered, no credential is passed or stored, and nothing runs with elevated rights
-// (`/RL LIMITED`).
-//
-// The command and its arguments travel as JSON in the state folder and are read by a fixed PowerShell wrapper that calls the program with an argument
-// array, so there is no shell quoting of a user string anywhere (no injection through an argument). The wrapper writes `exit.txt` last; the runner
-// polls for it, copies the log to stdout, removes the task and the state folder, and exits with the command's code.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -53,7 +41,6 @@ export function parseSessionRunArgs(argv) {
   return opts;
 }
 
-/** The one-shot task's `/TR` text: a hidden PowerShell running the fixed wrapper. The wrapper path never holds a user string. */
 export function sessionTaskAction(wrapperPath) {
   if (/["\r\n]/.test(wrapperPath)) fail("the state folder path must not contain a quote or a line break");
   return `powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${wrapperPath}"`;
@@ -87,7 +74,7 @@ export async function runInInteractiveSession(opts, deps = {}) {
     if (output) write(output.endsWith("\n") ? output : `${output}\n`);
     return { code: Number.isInteger(code) ? code : 1, task };
   } finally {
-    if (registered) { try { schtasks(["/End", "/TN", task]); } catch { /* not running */ } try { schtasks(["/Delete", "/TN", task, "/F"]); } catch (error) { log(`session-run: could not delete task ${task} (${error.message})`); } }
+    if (registered) { try { schtasks(["/End", "/TN", task]); } catch {  } try { schtasks(["/Delete", "/TN", task, "/F"]); } catch (error) { log(`session-run: could not delete task ${task} (${error.message})`); } }
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }

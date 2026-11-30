@@ -1,9 +1,3 @@
-// The published package must contain every module its entry points load.
-//
-// 0.6.57 was published without the `gate` folder: `files` did not list it, bin/rightkit-gate.mjs loads `../gate/compile.mjs` with
-// `import()`, and an installed gate failed every unit-list compile on a broker host with ERR_MODULE_NOT_FOUND. A checkout has the folder,
-// so nothing run from a checkout could see it. This test walks the relative imports of each entry point (static and `import()` with a
-// string literal) and requires each file reached to be one the `files` list publishes.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -14,22 +8,17 @@ const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
 const posix = (p) => p.split(path.sep).join("/");
 
-/** One `files` pattern as a test of a package-relative posix path. `*` matches within one path segment, as npm reads it for these entries. */
 function matcher(pattern) {
   const body = pattern.replace(/^!/, "");
   const re = new RegExp(`^${body.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*")}(?:/.*)?$`);
   return (file) => re.test(file);
 }
 const rules = pkg.files.map((f) => ({ include: !f.startsWith("!"), test: matcher(f) }));
-/** True when `files` publishes this package-relative path. package.json is always published. npm reads the list in order: the last
- * entry that matches decides, so an entry after a negation re-includes (acceptance-lines.test.mjs, a contract-test file promote requires). */
 export const published = (file) => file === "package.json" || rules.reduce((decided, rule) => (rule.test(file) ? rule.include : decided), false);
 
-/** Relative specifiers a module loads: `from "./x"`, `import "./x"` and `import("./x")` with a string literal. */
 function relativeImports(source) {
   const found = new Set();
   for (const re of [/\bfrom\s+["'](\.{1,2}\/[^"']+)["']/g, /\bimport\s+["'](\.{1,2}\/[^"']+)["']/g, /\bimport\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g]) {
-    // Node resolves a relative ESM specifier only with its extension, so one without is prose in a comment or a string, not an import.
     for (const m of source.matchAll(re)) if (/\.(?:mjs|cjs|js|json)$/.test(m[1])) found.add(m[1]);
   }
   return [...found];
@@ -62,7 +51,7 @@ test("every module the entry points import is published", () => {
     if (!/\.m?js$/.test(file)) continue;
     for (const spec of relativeImports(fs.readFileSync(abs, "utf8"))) {
       const target = posix(path.normalize(path.join(path.dirname(file), spec)));
-      if (target.startsWith("..")) continue; // outside the package: another workspace package, resolved by name at run time
+      if (target.startsWith("..")) continue;
       queue.push(target);
     }
   }

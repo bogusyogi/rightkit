@@ -1,15 +1,3 @@
-// Refresh a bundled runtime manifest after nested code was re-signed (rightkit#722).
-//
-// An app that ships native runtime libraries or models (ffmpeg, ffprobe, onnxruntime, DirectML, ONNX models) describes them in a
-// bundled `runtime/manifest.json`: { schema, ..., files: [{ path, sha256, bytes }] } with every `path` relative to the manifest's
-// directory. Signing rewrites a binary's bytes, so a manifest written before signing no longer matches, and the app's fail-closed
-// runtime check rejects the shipped files. The sign step therefore calls this between "nested code signed" and "app sealed": it
-// re-hashes every listed file in full and rewrites ONLY `sha256` and `bytes` of the rows (every other field, and the row order,
-// stay as the app wrote them). A listed file that is missing, outside the manifest directory, a symlink or a directory refuses.
-//
-// Config: `sign.runtimeManifests: ["<path to manifest.json>", ...]`. On macOS each path is relative to the signed .app bundle
-// (`Contents/Resources/runtime/manifest.json`); on Windows it is relative to the app root (the staged resource folder that the
-// installer wraps). The check is `validateRuntimeManifestPaths`; the effect is `refreshRuntimeManifest`.
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, renameSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -20,7 +8,6 @@ export class RuntimeManifestError extends Error {
 const fail = (message) => { throw new RuntimeManifestError(message); };
 const SHA256 = /^[0-9a-f]{64}$/;
 
-/** `sign.runtimeManifests`: a non-empty list of unique relative .json paths with no `..`. Returns the normalized list (empty when absent). */
 export function validateRuntimeManifestPaths(value, label = "sign.runtimeManifests") {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length === 0) fail(`${label} must be a non-empty array of relative manifest.json paths`);
@@ -38,10 +25,6 @@ export function validateRuntimeManifestPaths(value, label = "sign.runtimeManifes
 
 const sha256Of = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/**
- * Re-describe every file of one manifest. Returns { manifest, changed: [paths whose sha256 or bytes changed], files: n }.
- * The file is rewritten (temp file beside it, then rename) only when a row changed.
- */
 export function refreshRuntimeManifest({ manifest, fs = {} }) {
   const lstat = fs.lstatSync ?? lstatSync;
   const read = fs.readFileSync ?? readFileSync;
@@ -78,7 +61,6 @@ export function refreshRuntimeManifest({ manifest, fs = {} }) {
   return { manifest, changed, files: files.length };
 }
 
-/** Refresh every declared manifest under `base` (the signed .app on macOS, the app root on Windows). */
 export function refreshRuntimeManifests({ base, manifests, fs = {}, log = () => {} }) {
   return manifests.map((relative) => {
     const result = refreshRuntimeManifest({ manifest: path.join(base, ...relative.split("/")), fs });

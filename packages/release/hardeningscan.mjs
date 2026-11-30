@@ -14,9 +14,6 @@ if (rawArgs.length === 0 || rawArgs.includes("-h") || rawArgs.includes("--help")
 const allowIndex = rawArgs.indexOf("--allow-evidence");
 const allowEvidencePath = allowIndex >= 0 ? rawArgs[allowIndex + 1] : null;
 if (allowIndex >= 0 && !allowEvidencePath) throw new Error("--allow-evidence requires a JSON path");
-// Only strip the flag pair when the flag is present: with allowIndex = -1,
-// filtering out index `allowIndex + 1` would silently drop the first
-// artifact path (a lone artifact arg then failed as "no artifact path").
 const args = allowIndex >= 0
   ? rawArgs.filter((_, index) => index !== allowIndex && index !== allowIndex + 1)
   : rawArgs;
@@ -69,7 +66,6 @@ const contentRules = [
   ["secret-env-name", /OPENAI_API_KEY|ANTHROPIC_API_KEY|APPLE_PASSWORD|NOTARY_PROFILE/gi, "secret/env key name leaked"],
   ["gpl-flag", /--enable-gpl|--enable-nonfree/gi, "GPL/nonfree ffmpeg flag leaked"],
   ["stale-model", /tdt_w15_p6/gi, "stale TDT p6 string leaked"],
-  // Not allowable through hardening evidence: a shipped artifact never contains the QA control server.
   ["qa-control-marker", new RegExp(QA_CONTROL_MARKER, "g"), "QA control server shipped (rightkit-qa control, or rightkit-qa-driver qa-control)"],
   ["experiment-model", /Canary-Qwen|Nemotron|dqlstm|bias-experiments/gi, "experiment/model-history marker leaked"],
 ];

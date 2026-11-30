@@ -1,4 +1,3 @@
-// Signed RightKit ownership exception records. Trust is deliberately external to repositories.
 import { createHash, createPublicKey, verify as cryptoVerify } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -20,7 +19,6 @@ const WINDOWS_ANCESTOR_CREATE_MASK = 0x00000116;
 const WINDOWS_GENERIC_WRITE = 0x40000000;
 const WINDOWS_GENERIC_ALL = 0x10000000;
 
-/** Evaluate one native Windows security descriptor using numeric SIDs & masks. */
 export function evaluateWindowsAcl(info, { target, requireNonElevated = true } = {}) {
   const problems = [];
   const fail = (message) => problems.push(message);
@@ -110,7 +108,6 @@ export function occurrenceHash(finding) {
   return sha256({ v: 2, kind, fingerprint: finding.fingerprint, path: finding.file, ecosystem, name: finding.name, alias: finding.alias, section: finding.section, requirement: finding.requirement,
     features: [...new Set(finding.features)].sort(), defaultFeatures: finding.defaultFeatures, source: finding.source, resolvedVersion: finding.resolvedVersion });
 }
-// Schema-v2 draft envelopes retain source/dependency kinds; lock routes are dependency occurrences.
 const exceptionOccurrenceKind = (f) => f.kind === "transitive-dependency" ? "dependency" : f.kind ?? (f.ecosystem ? "dependency" : "source");
 function nullableString(value) { return value === null || typeof value === "string" && value.length > 0; }
 function validFingerprint(value) { return typeof value === "string" && /^[a-z0-9][a-z0-9._-]{1,127}$/.test(value) && !HEX.test(value); }
@@ -172,7 +169,6 @@ export function validateTrustRegistry(trust) {
   if (!Array.isArray(trust?.revokedKeyIds) || !Array.isArray(trust?.verifiedTrackingEvidence) || trust.verifiedTrackingEvidence.some((x) => !HEX.test(x))) problems.push("trust revocation or tracking evidence lists are malformed");
   if (!/^\d+(?:\.\d+)*$/.test(trust?.minimumScannerVersion ?? "") || !/^\d+(?:\.\d+)*$/.test(trust?.minimumCatalogVersion ?? "")) problems.push("scanner/catalog floors are missing or malformed");
   if (trust?.minimumCatalogDigest !== undefined && !HEX.test(trust.minimumCatalogDigest)) problems.push("minimum catalog digest is malformed");
-  // Policy bundle + allowlist are optional so trust written before they existed stays valid (treated as unpinned).
   if (trust?.policyBundle !== undefined) {
     const bundle = trust.policyBundle;
     if (!bundle || typeof bundle !== "object" || Array.isArray(bundle) || bundle.schema !== 1 || !HEX.test(bundle.digest ?? "") || !HEX.test(bundle.catalogDigest ?? "")
@@ -210,7 +206,6 @@ export function validateTrustRegistry(trust) {
   return { ok: problems.length === 0, problems };
 }
 
-/** Resolve protected N-device keys against the supplied immutable log bytes. */
 export function resolveKeyLogTrust(trust, logBytes) {
   if (!trust?.rootFingerprint) return { ok: false, problems: ["protected key-log root pin is missing"], trust };
   if (!HEX.test(trust.rootFingerprint) || !trust.keyCheckpoint || !Number.isSafeInteger(trust.keyCheckpoint.sequence) || trust.keyCheckpoint.sequence < 0 || !HEX.test(trust.keyCheckpoint.head ?? "")) return { ok: false, problems: ["protected key-log root pin or checkpoint is malformed"], trust };
@@ -230,9 +225,6 @@ export function resolveKeyLogTrust(trust, logBytes) {
   const enrollmentComplete = REQUIRED_HOSTS.every((platform) => completedPlatforms.has(platform));
   return { ok: true, trust: { ...trust, ownershipKeys: verified.keys, ownershipAllKeys: verified.allKeys, enrollmentComplete, revokedKeyIds: [...new Set([...(trust.revokedKeyIds ?? []), ...verified.revokedKeyIds])] }, keyLogDigest: logDigest, checkpoint: verified.checkpoint };
 }
-// The registry this gate ships (ownership-repositories.json). The host's protected copy was written by the retired
-// trust-sync and can no longer be refreshed, so a repository registered here but missing there (a renamed origin, a new
-// app) takes its registration from the shipped list (#1775). A repository in neither is still refused.
 let shippedRegistry;
 export function shippedRepositories() {
   if (shippedRegistry === undefined) {
@@ -284,7 +276,6 @@ export function createDraft({ repositoryIdentity, policyDigest, fingerprint, fin
   return { schema: APPROVAL_SCHEMA, payload, signature: null };
 }
 
-// External trust can be loaded only from the platform-owned canonical location.
 export function trustedPath() {
   const platform = process.platform;
   const selected = DEFAULT_TRUST_PATH[platform];
@@ -301,9 +292,6 @@ function versionAtLeast(actual, minimum) {
   }
   return true;
 }
-// The protected policy bundle (scanner source, catalog, registry, dependency allowlist) is still fingerprinted and a pin
-// that differs from the running bundle is reported, but only as a warning: trust-sync, the human-approved way to
-// re-pin it, is retired (Adrian, decisions.md), so no check refuses on a missing or stale pinned bundle.
 export const TRUST_SYNC_RETIRED = "right-release ownership trust-sync is retired: no release, ownership or QA check needs a human-approved policy bundle any more. The bundle is still fingerprinted; `right-release ownership trust-compare` reports drift as a warning with a semantic diff.";
 
 export const TRUST_REFRESH_RETIRED = "right-release ownership trust-refresh is retired, like trust-sync: nothing needs an administrator or a refreshed host trust file. A repository registration or a dependency allowlist entry the host's protected copy lacks is read from the lists this gate ships (ownership-repositories.json, ownership-dependency-allowlist.json); add it there and release RightKit.";
@@ -315,18 +303,10 @@ export function validateOwnershipFloor(trust, { scannerVersion, catalogVersion, 
   if (!trust) return { ok: false, problems: ["external ownership trust unavailable"], warnings };
   if (!versionAtLeast(scannerVersion, trust.minimumScannerVersion)) problems.push("scanner version missing, malformed, or below protected minimum");
   if (!versionAtLeast(catalogVersion, trust.minimumCatalogVersion)) problems.push("catalog version missing, malformed, or below protected minimum");
-  // Digest drift is policy-bundle drift (the catalog is part of the bundle): a warning, never a refusal, because
-  // trust-sync, the only way to re-pin it, is retired (decisions.md 2026-10-15, docs/OWNERSHIP-ENFORCEMENT.md).
-  // The numeric scanner and catalog minimums above stay hard floors.
   if (trust.minimumCatalogDigest && trust.minimumCatalogDigest !== catalogDigest) warnings.push(CATALOG_DIGEST_DRIFT_WARNING);
-  // Trust written before the bundle existed has no policyBundle: nothing to compare.
   if (trust.policyBundle?.digest && policyBundleDigest !== undefined && trust.policyBundle.digest !== policyBundleDigest) warnings.push(POLICY_BUNDLE_DRIFT_WARNING);
   return { ok: problems.length === 0, problems, warnings };
 }
-// Windows ACL answers, per runner, for a short window: every trust check walks the same ancestor directories (C:\, C:\Users, ...)
-// and each answer costs a Windows PowerShell start (~2 s), so a scan of many files repeated the same lookups hundreds of times
-// (the fingerprint-samples test: 187 scanner runs, ~8 ancestors each). An ACL that changes within the window is caught on the
-// next check after it; a failed lookup is never cached.
 const WINDOWS_ACL_MEMO = new WeakMap();
 export const WINDOWS_ACL_MEMO_TTL_MS = 30_000;
 function windowsAclLookup(runner, target, script, now) {
@@ -343,7 +323,6 @@ function protectedLocation(file, platform, { runner = spawnSync, inspect = lstat
   const problems = [];
   if (platform === "win32") {
     const dirs = [];
-    // Audit the requested platform's ancestors even when fixtures run on another host.
     let current = path.win32.dirname(file);
     while (true) {
       dirs.push(current);
@@ -385,8 +364,6 @@ function protectedLocation(file, platform, { runner = spawnSync, inspect = lstat
 }
 export function loadTrustedExternal() {
   const platform = process.platform;
-  // Hosts without a protected trust location (Linux CI admission runners) can never hold
-  // enrolled trust: report the same pending, trust-absent state as an unenrolled host.
   if (!DEFAULT_TRUST_PATH[platform]) return { enrolled: false, pending: true, protection: { ok: false, reason: "external trust file is absent" }, trust: null, path: null };
   const file = trustedPath();
   if (!existsSync(file)) return { enrolled: false, pending: true, protection: { ok: false, reason: "external trust file is absent" }, trust: null, path: file };
@@ -411,13 +388,12 @@ export function loadTrustedExternal() {
   const protectionResult = { ok: true, mechanism: platform === "win32" ? "PowerShell ACL owner/ACE audit" : "owner/mode/ACL audit" };
   const hostKeys = REQUIRED_HOSTS.map((host) => trust.hosts?.[host]);
   const enrolled = trust.rootFingerprint
-    ? Boolean(HEX.test(trust.rootFingerprint) && trust.keyCheckpoint && Number.isSafeInteger(trust.keyCheckpoint.sequence) && trust.keyCheckpoint.sequence >= 0 && HEX.test(trust.keyCheckpoint.head ?? "")) // Provisional; scan paths replace this from verified log history.
+    ? Boolean(HEX.test(trust.rootFingerprint) && trust.keyCheckpoint && Number.isSafeInteger(trust.keyCheckpoint.sequence) && trust.keyCheckpoint.sequence >= 0 && HEX.test(trust.keyCheckpoint.head ?? ""))
     : hostKeys.every((host) => host?.keyId && host.publicKeyPem && !revoked.has(normalize(host.keyId)))
       && normalize(hostKeys[0]?.keyId) !== normalize(hostKeys[1]?.keyId) && hostKeys[0]?.publicKeyPem !== hostKeys[1]?.publicKeyPem;
   return { enrolled, pending: !enrolled, protection: protectionResult, trust, path: file };
 }
 
-// Test-only seam: production callers must use loadTrustedExternal's fixed canonical path.
 export const __testOnly = Object.freeze({ protectedLocation, signatureProblems });
 
 function signatureProblems(record, trust) {
@@ -452,6 +428,3 @@ function signatureProblems(record, trust) {
   } catch { return ["malformed signature or public key"];
   }
 }
-
-// Exception records are plain, git-reviewed entries (Orthic-Labs/rightkit#262); verifyException and native signing are retired.
-// signatureProblems stays only as the enrolled-key signature check used by key-log tests.

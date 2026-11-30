@@ -1,8 +1,3 @@
-// Find the rightkit-ffmpeg crate (its catalog and notice files) for a release.
-//
-// Order: `mediaSidecar.catalog` in the release config (the crate's catalog/artifacts.json; the crate directory is the
-// catalog's grandparent), otherwise the crate Cargo resolves for the app's native manifest (`cargo metadata --offline`,
-// so the catalog is exactly the one the app was compiled against, at the version in its Cargo.lock).
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { runCargoSync } from "./managed-cargo.mjs";
@@ -24,7 +19,6 @@ export function cargoFfmpegCrate(manifestPath, { run = runCargoSync } = {}) {
   return { crateDir: path.dirname(crates[0].manifest_path), crateVersion: crates[0].version };
 }
 
-/** Returns { catalog, catalogBytes, crateDir, crateVersion }. Injectable: read, crateFor. */
 export function loadSidecarCatalog({ config, root, manifestPath, read = readFileSync, crateFor = cargoFfmpegCrate }) {
   let crateDir;
   let crateVersion;

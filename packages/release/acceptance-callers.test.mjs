@@ -14,7 +14,6 @@ const defs = {
 };
 const files = { "ci.yml": "run: rightkit-gate check --repo . --commit x", "admit.mjs": "const c = `check --full-a`;" };
 const list = (over = {}) => callerListProblems(defs, "/repo", { files: Object.keys({ ...files, "notes.md": 1, ...over.extra }), read: (f) => { const t = (over.files ?? files)[f]; if (t === undefined) throw new Error("gone"); return t; } });
-// The admission verdict as publish-admission applies it: exit 0 and a full pass line, never PARTIAL.
 const gateVerdict = (r) => { if (r.status !== 0 || !/class A (scoped|full) pass/.test(r.stdout) || /PARTIAL/.test(r.stdout)) throw new Error("refused"); };
 const gate = (answers) => (c, args) => ({ sha: SHA, args, ...(answers[args.join(" ")] ?? { status: 0, stdout: "" }), stderr: "", error: null });
 const full = { status: 0, stdout: "rightkit-gate: class A full pass: 9 deterministic check(s)" };
@@ -31,7 +30,7 @@ test("AA20 fails on rightkit#1695: a plain check that exits 3 breaks an exit-0 c
 });
 
 test("AA20 fails when an admission caller admits the content-only run", async () => {
-  const lax = (r) => { if (r.status !== 0) throw new Error("refused"); }; // reads the exit alone
+  const lax = (r) => { if (r.status !== 0) throw new Error("refused"); };
   const r = await judgeCallers(defs, "/repo", { run: gate({ "check --full-a": full, check: partial0 }), verdictOf: async () => lax, listProblems: [] });
   assert.equal(r.verdict, FAIL); assert.match(r.why, /admitted the content-only run/);
 });

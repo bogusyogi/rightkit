@@ -25,7 +25,6 @@ export const DEFAULT_SCCACHE_MAX_BYTES = 32 * 1024 ** 3;
 export const DEFAULT_DESIRED_FREE_BYTES = 60 * 1024 ** 3;
 export const DEFAULT_HARD_FREE_BYTES = 25 * 1024 ** 3;
 export const DEFAULT_BACKUP_RETENTION_DAYS = 7;
-// Any build holds release -> suite slot -> GC -> entry lease; prune holds only GC.
 export const CACHE_LOCK_ORDER = ["release", "suite-build-slot", "gc", "entry-lease"];
 
 const MARKER = ".rightkit-cache-entry.json";
@@ -51,9 +50,6 @@ export function resolveSharedCacheRoot({ platform = process.platform, env = proc
   });
 }
 
-// resolveStableRoot centralizes platform-native root derivation for both cache roots
-// (waste-tolerant, may split) and lock roots (must never split, or mutual exclusion
-// silently breaks). Route every such root through this one primitive.
 export function resolveStableRoot({
   platform = process.platform,
   env = process.env,
@@ -78,10 +74,6 @@ export function resolveStableRoot({
   if (platform === "darwin" || platform === "mac") {
     return path.posix.join(home, ...darwinSegments);
   }
-  // Never read a shell-profile-scoped variable (XDG_CACHE_HOME, XDG_CONFIG_HOME,
-  // npm_config_cache, etc.) as an implicit default here: those differ between login
-  // and non-login shells, so the same process can resolve to two different roots
-  // depending on how it was launched. Always derive from the OS home directory instead.
   return path.posix.resolve(path.posix.join(home, ...otherBaseSegments), ...otherSegments);
 }
 
@@ -146,12 +138,6 @@ function sha256(value) {
   return createHash("sha256").update(value).digest("hex");
 }
 
-/**
- * Cargo invalidates local crates from their manifests and sources inside a
- * reused target directory. Their package version is release metadata, not a
- * dependency artifact identity. Registry and Git packages retain every byte,
- * including source, version, and checksum.
- */
 function normalizeCargoLockForCache(source) {
   const lines = String(source).replace(/\r\n?/g, "\n").split("\n");
   const normalized = [];
@@ -392,7 +378,7 @@ export function migrateLegacyCache({ legacyRoot, legacyTargetRoot, legacyCargoHo
       onPostMove?.("before-receipt");
       writeMigrationReceipt(receipt, { ...outcome, moved: true, dryRun: false, completedAt: iso(new Date()) });
       outcome.moved = true;
-      if (linkPath !== source) { try { if (lstatSync(linkPath).isSymbolicLink()) unlinkSync(linkPath); } catch { /* already absent */ } }
+      if (linkPath !== source) { try { if (lstatSync(linkPath).isSymbolicLink()) unlinkSync(linkPath); } catch {  } }
     } catch (error) {
       if (movedCargoHome && existsSync(sharedCargoHome) && !existsSync(legacyCargoHome)) renameSync(sharedCargoHome, legacyCargoHome);
       if (replacedEmptyCargoHome && !existsSync(sharedCargoHome)) mkdirSafeDescendant(root, sharedCargoHome);
@@ -468,7 +454,7 @@ function safeDevice(dir) { try { return statSync(dir).dev; } catch { return unde
 function isEmptyDirectory(dir) { try { return readdirSync(dir).length === 0; } catch { return false; } }
 function isLiveLease(lease) { return Boolean(lease && Number.isInteger(Number(lease.pid)) && Number(lease.pid) > 0 && processIsAlive(lease.pid)); }
 function processIsAlive(pid) { try { process.kill(Number(pid), 0); return true; } catch (error) { return error?.code === "EPERM"; } }
-function safeUnlink(file) { try { unlinkSync(file); } catch { /* already gone */ } }
+function safeUnlink(file) { try { unlinkSync(file); } catch {  } }
 function acquireAtomicLock(file, payload, label, now) {
   mkdirSync(path.dirname(file), { recursive: true });
   try { const fd = openSync(file, "wx", 0o600); writeFileSync(fd, `${JSON.stringify(payload)}\n`); closeSync(fd); return; } catch (error) {
@@ -519,10 +505,6 @@ function resolveForPlatform(value) { return isWindowsAbsolute(value) ? path.win3
 function readRustcVerbose() { const result = spawnSync("rustc", ["-vV"], { encoding: "utf8", windowsHide: true }); if (result.status !== 0) throw new Error(`rustc -vV failed: ${(result.stderr || result.error?.message || `exit ${result.status}`).trim()}`); return result.stdout.trim(); }
 function cargoNativeFeatures(cargoTomlPath) { if (!cargoTomlPath || !existsSync(cargoTomlPath)) return []; return [...readFileSync(cargoTomlPath, "utf8").matchAll(/features\s*=\s*\[([^\]]+)\]/g)].flatMap((match) => match[1].match(/"([^"]+)"/g) ?? []).map((value) => value.slice(1, -1)).filter((value) => /sqlcipher|openssl/i.test(value)); }
 
-/**
- * SwiftPM counterpart of resolveSharedCacheIdentity: identity is the Swift toolchain, Package.resolved
- * (dependency pins; absent for dependency-free packages), target architecture and profile. No Rust inputs.
- */
 export function resolveSwiftCacheIdentity({ swiftVersion, packageResolvedPath, architecture, profile = "release" } = {}) {
   if (!swiftVersion || !String(swiftVersion).trim()) throw new Error("swift --version did not report a toolchain");
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(architecture ?? "")) throw new Error("invalid Swift target architecture");

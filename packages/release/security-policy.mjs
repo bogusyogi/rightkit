@@ -1,19 +1,3 @@
-// `security` in the release config: the Content Security Policy and the Tauri capability set the app ships must not drift from the approved
-// values (#1136). Read-only: it reads `tauri.conf.json` and the capability files and writes nothing, so the doctor and the build report the
-// same rows (`security-policy` in release.mjs).
-//
-//   security: {
-//     tauriConfig: "src-tauri/tauri.conf.json",                   // optional (this is the default)
-//     csp: { exact: "default-src 'self'; connect-src 'self' https://api.example.com" }          // the policy equals this, directive by directive
-//        | { allow: { "connect-src": ["'self'", "https://api.example.com"], "default-src": ["'self'"] },   // an allow-list: every directive and source
-//            require?: { "connect-src": ["https://api.example.com"] } },                      // the app's policy uses must be listed; `require` must be present
-//     capabilities: {
-//       dir: "src-tauri/capabilities",                           // optional (this is the default)
-//       expected: { main: { exact?: ["core:default", "process:allow-restart"], require?: ["process:allow-restart"], forbid?: ["updater:"] } }
-//     }                                                          // `forbid` entries are permission identifier prefixes
-//   }
-//
-// Every capability file in `dir` must be named in `expected` (a new, unreviewed capability is drift), and every `expected` capability must exist.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -34,13 +18,11 @@ function insideApp(root, relative, label) {
   return path.join(root, relative);
 }
 
-/** { directive: [sources] } of a CSP given as a string, or as the object/array form Tauri accepts. */
 export function parseCsp(value) {
   const directives = {};
   const add = (name, sources) => {
     const key = String(name).trim().toLowerCase();
     if (!key) return;
-    // The first occurrence of a directive wins in a browser; a repeat is ignored, so it is ignored here too.
     if (!(key in directives)) directives[key] = [...new Set(sources)].sort();
   };
   if (typeof value === "string") {
@@ -56,7 +38,6 @@ export function parseCsp(value) {
 
 const describe = (directives) => Object.entries(directives).map(([name, sources]) => `${name} ${sources.join(" ")}`.trim()).join("; ");
 
-/** Problems (empty when the policy is as approved) of one app CSP against `security.csp`. */
 export function cspProblems(actual, rule) {
   const problems = [];
   if (rule.exact !== undefined) {
@@ -84,12 +65,10 @@ export function cspProblems(actual, rule) {
   return problems;
 }
 
-/** Permission identifiers of a capability document ("core:default" or { identifier, allow, deny }). */
 export function capabilityPermissions(capability) {
   return [...new Set((capability.permissions ?? []).map((entry) => (typeof entry === "string" ? entry : entry?.identifier)).filter((id) => typeof id === "string"))].sort();
 }
 
-/** Validate the `security` block's shape. Throws on the first malformed value. */
 export function validateSecurityConfig(security) {
   if (!isObject(security)) throw new Error("security must be an object");
   const unknown = Object.keys(security).filter((key) => !KEYS.includes(key));
@@ -137,7 +116,6 @@ function readCapabilityFiles(dir) {
     } catch (error) {
       throw new Error(`capability file ${entry.name} is not valid ${/\.toml$/i.test(entry.name) ? "TOML" : "JSON"}: ${error.message}`);
     }
-    // Tauri names a capability by its `identifier`; a file without one is named by its file stem.
     const id = typeof document.identifier === "string" && document.identifier ? document.identifier : path.basename(entry.name, path.extname(entry.name));
     if (found.has(id)) throw new Error(`capability ${id} is defined twice (${found.get(id).file} and ${entry.name})`);
     found.set(id, { file: entry.name, permissions: capabilityPermissions(document) });
@@ -145,7 +123,6 @@ function readCapabilityFiles(dir) {
   return found;
 }
 
-/** Every drift of the app's CSP and capability set from `security`; throws a single Error naming them all, returns the checked summary otherwise. */
 export function assertSecurityPolicy(root, security, label = path.basename(root)) {
   validateSecurityConfig(security);
   const problems = [];
@@ -155,7 +132,6 @@ export function assertSecurityPolicy(root, security, label = path.basename(root)
     if (!existsSync(tauriConfigPath)) throw new Error(`${label} security.csp: ${path.relative(root, tauriConfigPath)} does not exist`);
     let tauriConfig;
     try { tauriConfig = JSON.parse(readFileSync(tauriConfigPath, "utf8")); } catch (error) { throw new Error(`${label} ${path.relative(root, tauriConfigPath)} is not valid JSON: ${error.message}`); }
-    // Tauri 2 keeps the policy at app.security.csp, Tauri 1 at tauri.security.csp.
     const raw = tauriConfig?.app?.security?.csp ?? tauriConfig?.tauri?.security?.csp;
     if (raw === undefined || raw === null || raw === "") problems.push(`the app has no Content Security Policy in ${path.relative(root, tauriConfigPath)} (app.security.csp); security.csp requires one`);
     else {

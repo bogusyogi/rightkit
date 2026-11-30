@@ -31,11 +31,6 @@ function fileEvidence(file) {
   return { sha256: createHash("sha256").update(readFileSync(file)).digest("hex"), sizeBytes: statSync(file).size };
 }
 
-// DMG/PKG receive their own ticket. For a separately submitted app ZIP,
-// target.notarize.app (CLI --app) identifies the bundle to staple before packaging.
-// `staple: false` is for archives of bare Mach-O executables (portable CLIs):
-// the notary ticket is recorded online and nothing can carry a staple, so the
-// receipt records `staplingSkipped` instead of stapling evidence.
 export const STAPLING_SKIPPED_PORTABLE = "portable-executables";
 
 export function notarizeMacosArtifact({ archive, receiptPath, authArgs, profile, app, staple = true, run = spawnSync, env = process.env, ...agentOptions }) {
@@ -53,8 +48,6 @@ export function notarizeMacosArtifact({ archive, receiptPath, authArgs, profile,
   }
   let result, stapling;
   if (detectMacSigningSession({ env, run }).guiRunner) {
-    // SSH ignores API credential environment/argv entirely. Only profile name
-    // reaches Aqua, where Keychain authentication already works.
     const selectedProfile = profile ?? (authArgs?.[0] === "--keychain-profile" && authArgs.length === 2 ? authArgs[1] : undefined);
     const report = runMacGuiNotarization({ ...agentOptions, kind: "notarize", file: archive, app, profile: selectedProfile, env, run });
     result = report.notarization;
@@ -66,7 +59,6 @@ export function notarizeMacosArtifact({ archive, receiptPath, authArgs, profile,
     if (result.status !== "Accepted") throw new Error(`notarization was not accepted for ${archive}: ${result.status ?? "missing status"}`);
     stapling = [...new Set(stapleTargets)].map((file) => stapleMacosArtifact(file, { run, env }));
   }
-  // Stapling changes container bytes. Record final bytes, never the submission digest.
   const receipt = {
     schema: 1,
     signingContract: MACOS_PORTABLE_SIGNING_CONTRACT,
@@ -80,12 +72,6 @@ export function notarizeMacosArtifact({ archive, receiptPath, authArgs, profile,
   return receipt;
 }
 
-/**
- * Notarize and staple a signed .app BEFORE it is packaged into a DMG, so a copy dragged out of the
- * DMG passes `stapler validate` offline. The app is zipped with ditto (notarytool cannot take a bare
- * bundle), submitted, and its own ticket stapled; the DMG is then notarized and stapled as usual.
- * The caller removes the zip after validating the receipt, which hashes it. The receipt records the submitted zip; its stapling evidence names the app bundle.
- */
 export function notarizeAppBundle({ app, receiptPath, profile, authArgs, zip, run = spawnSync, env = process.env, ...agentOptions }) {
   app = path.resolve(app);
   if (!/\.app$/i.test(app)) throw new Error(`notarize.app must name an app bundle: ${app}`);

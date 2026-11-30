@@ -1,12 +1,3 @@
-// QA admission plus the ad hoc `right-release qa audit` scan.
-//
-// Per-app policy (qa-admission-policy.json, release-qa-policy.mjs): `warn` is the default, `refuse` is switched on
-// per app once the app has earned it. Only the publication (installed) admission exists (GATE-CONTRACT GC-A07: no source QA stage). The gates in release-qa-receipt.mjs verify receipts, and the
-// hardening in release-qa-hardening.mjs re-checks platform, release id, approved runner digest (for that platform),
-// every release-critical journey and the signing/test separation. In warn mode a refusal becomes a loud stderr
-// warning and a durable record (`state/<releaseId>/<platformDir>/qa-installed.json`). In refuse mode the same refusal
-// throws a QaAdmissionError and nothing is sealed or published. `qa audit` reads the records so a weekly run can
-// flag released builds that lack passing QA.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
@@ -18,7 +9,6 @@ import { platformDirOf, platformOfDir } from "./platform-dir.mjs";
 
 const MOBILE_PLATFORMS = new Set(["ios", "android"]);
 
-/** "missing" when no receipt exists; "rejected" for anything else the gate refused (bad receipt, no key, wrong commit). */
 function refusalStatus(error) {
   return /^no installed QA receipt/.test(error.message) ? "missing" : "rejected";
 }
@@ -28,7 +18,6 @@ export function formatQaWarning({ status, reason, command }) {
   return `[right-release] QA warning: ${reason}; release continues and is recorded as QA ${status} for audit.${command ? ` Run: ${command}` : ""}`;
 }
 
-/** App name of a source release id `<app>-<version>-<commit8>` (callers should pass `app` explicitly). */
 export const appOfReleaseId = (releaseId) => String(releaseId).match(/^(.+?)-\d+\.\d+\.\d+(?:[-+].*)?-[0-9a-f]{8}$/)?.[1] ?? String(releaseId);
 
 function admit(check, { warn = (line) => console.error(line), mode = { mode: "warn" }, app } = {}) {
@@ -61,10 +50,7 @@ function hardening(stage, opts, loaded, hooks) {
 export const installedQaRecordPath = ({ repoRoot, releaseId, platform }) =>
   path.join(repoRoot, ".right-release", "state", releaseId, platformDirOf(platform), "qa-installed.json");
 
-/** Publication stage (upload, publish-update, github). Records the outcome durably; throws in `refuse` mode. */
 export function admitInstalledQa(opts, { provider, now = () => new Date(), ...hooks } = {}) {
-  // iOS and Android have no installed-QA lane: the qa command takes mac|win only, and qualification is the store's test track
-  // (the CHANGELOG door-platforms entry). Nothing can produce a receipt for them, so no warning names a command that cannot run (#976).
   if (MOBILE_PLATFORMS.has(opts.platform)) {
     const record = { status: "not-applicable", reason: `${opts.platform} has no installed QA lane; qualification is the store test track`, checkedAt: now().toISOString(), provider };
     const file = installedQaRecordPath({ repoRoot: opts.repoRoot, releaseId: opts.manifest.releaseId, platform: opts.platform });
@@ -104,13 +90,11 @@ function installedStatus({ repoRoot, releaseId, platformDir }) {
   if (record) return { uploaded: true, status: record.status, ...(record.reason ? { reason: record.reason } : {}), ...(record.checkedAt ? { checkedAt: record.checkedAt } : {}) };
   if (!published) return { uploaded: false, status: "not-uploaded" };
   if (MOBILE_PLATFORMS.has(platformDir)) return { uploaded: true, status: "not-applicable", reason: `${platformDir} has no installed QA lane; qualification is the store test track` };
-  // Uploaded before outcomes were recorded: fall back to the receipt file the old gate required.
   const receipt = readQaReceipt(qaReceiptPath({ repoRoot, releaseId, platform: platformOfDir(platformDir), stage: "installed" }));
   if (receipt?.status === "passed") return { uploaded: true, status: "passed", reason: "legacy upload; receipt file present, not re-verified" };
   return { uploaded: true, status: "missing", reason: "uploaded with no recorded installed QA outcome" };
 }
 
-/** Scan the app repo's sealed manifests and state. Returns rows plus `ok` (false when any uploaded build lacks passing QA). */
 export function auditQa({ repoRoot, since } = {}) {
   const sealedRoot = path.join(repoRoot, ".right-release", "sealed");
   const rows = [];

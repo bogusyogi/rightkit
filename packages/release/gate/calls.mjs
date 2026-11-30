@@ -1,18 +1,6 @@
-// The Cargo calls of one run (design section 7, docs/design/2026-11-10-gate-fresh-design.md). Pure: selection + config in, call list out.
-//
-// Crates build together (Adrian, 2026-11-04: "RK has to build all it's necessary crates together. today, the agent built each one
-// separately."). A call names every selected crate it applies to; there are no per-crate rows, no batching step and no feature
-// partition. A crate-specific feature set is the one thing that is a call of its own, because `--features` names one crate's features.
-//
-// Input crate: { name, platforms?: ["darwin"|"win32"|"linux"], hasLib: boolean, declaresFeatures: boolean, config?: <ci/gate.config.json rust.<name>> }
-// A docs call is sent with RUSTDOCFLAGS set to DOC_DENY (compile.mjs callEnv): a rustdoc warning fails here as it fails in CI.
-// Output call: { id, stage: "lint"|"test-build"|"docs", round, crates: [{ name, targets }], args: [...], cwd?: <dir for a consumer manifest> }
 import { featureSetEntries, unlintedFeatures } from "../feature-sets.mjs";
 
-/** What a docs call sets RUSTDOCFLAGS to. The same value CI uses (deterministic-scans.mjs DOC_RUSTDOCFLAGS; a test keeps them equal) and the only one the broker admits. */
 export const DOC_DENY = "-D warnings";
-
-/** process.platform word of a target triple. */
 
 export const osOfTriple = (triple) => (/-apple-/.test(triple) ? "darwin" : /-windows-/.test(triple) ? "win32" : /-linux-/.test(triple) ? "linux" : null);
 
@@ -20,18 +8,11 @@ const runsOn = (crate, os) => !Array.isArray(crate.platforms) || crate.platforms
 const packages = (names) => names.flatMap((n) => ["-p", n]);
 const key = (list) => list.join(" ");
 
-/** The sets of `list` planned on `host` as [{ features, scoped }]; `scoped` (a host-scoped set) gets no other-OS lint. */
 function setsOn(list, host, which, name) {
   if (list === undefined) return undefined;
   return featureSetEntries(list, which, name).filter((s) => s.hosts === null || s.hosts.includes(host)).map((s) => ({ features: s.features, scoped: s.hosts !== null }));
 }
 
-/**
- * The lint sets and lint-only sets of one crate on this host, mirroring what the config has always meant:
- *  - `featureSets` absent: default features; and `--all-features` too when the crate declares features and names none unlinted;
- *  - `featureSets` present: exactly those sets (lint, test build and docs each);
- *  - `checkFeatureSets`: lint only; absent means one `--all-features` lint unless a lint set already is `--all-features` or the crate names unlinted features.
- */
 export function cratePlan(crate, host) {
   const cfg = crate.config ?? {};
   const declared = setsOn(cfg.featureSets, host, "featureSets", crate.name);
@@ -44,22 +25,12 @@ export function cratePlan(crate, host) {
   return { full, lintOnly };
 }
 
-/**
- * Every call of a run.
- * `crates`: the selected crates of ONE Cargo workspace. `host`: process.platform. `hostTriple`: this host's target (native host target only, Amendment 1.2).
- * Order: the together calls first (they do the compile work), then the single-crate feature calls, then consumer manifests.
- */
 export function planCalls({ crates, host, hostTriple }) {
   const here = crates.filter((c) => runsOn(c, host)).sort((a, b) => a.name.localeCompare(b.name));
   const plans = new Map(here.map((c) => [c.name, cratePlan(c, host)]));
   const calls = [];
-  // Amendment 1.2 (D33 / D42): gate compile calls target only the native host triple; no cross-target triples.
   const lintTargets = () => [hostTriple];
   const lintCalls = (round, members, features) => {
-    // One call per target triple, naming every crate that builds for it. Never several targets in one call: Cargo resolves features for
-    // host dependencies and target dependencies, not per triple, so a call naming two targets gives each the union of both targets'
-    // features (HeardRight on the Dell, 2026-11-10: the macOS-only `sqlcipher-system` was switched on for the Linux target and its C code
-    // then wanted OpenSSL headers). A crate is never asked for a target it cannot build.
     const triples = [...new Set(members.flatMap((m) => m.targets))];
     for (const triple of triples) {
       const group = members.filter((m) => m.targets.includes(triple)).map((m) => ({ name: m.name, targets: [triple] }));
@@ -74,7 +45,6 @@ export function planCalls({ crates, host, hostTriple }) {
     if (libs.length) calls.push({ id: `docs:${round}`, stage: "docs", round, crates: libs.map((name) => ({ name, targets: [hostTriple] })), args: ["doc", ...packages(libs), ...features, "--no-deps", "--lib", "--target", hostTriple, "--locked", "--message-format=json"] });
   };
 
-  // Together rounds: the feature flags that mean the same for every crate (none, --all-features).
   for (const [round, flags] of [["default", []], ["all-features", ["--all-features"]]]) {
     const full = here.filter((c) => plans.get(c.name).full.some((s) => key(s.features) === key(flags)));
     const lintOnly = here.filter((c) => plans.get(c.name).lintOnly.some((s) => key(s.features) === key(flags)));
@@ -83,7 +53,6 @@ export function planCalls({ crates, host, hostTriple }) {
     buildCalls(round, full.map((c) => c.name), flags, full.filter((c) => c.hasLib).map((c) => c.name));
   }
 
-  // Crate-specific sets: one crate per call.
   for (const c of here) {
     const { full, lintOnly } = plans.get(c.name);
     const specific = (s) => s.features.length > 0 && key(s.features) !== "--all-features";
@@ -98,9 +67,6 @@ export function planCalls({ crates, host, hostTriple }) {
     });
   }
 
-  // Consumer manifests: small separate workspaces that exercise a crate the way an app would.
-  // The same manifest with the same arguments is one call, whichever crates declare it; each of them gets its result. A consumer call is judged
-  // whole (run-calls.mjs): its own package is not one of the named crates, so the call passes for them only when the whole call succeeded.
   const consumers = new Map();
   for (const c of here) {
     for (const row of c.config?.consumerRows ?? []) {
@@ -114,7 +80,6 @@ export function planCalls({ crates, host, hostTriple }) {
   return calls;
 }
 
-/** What the plan does not lint, for the run summary: { crate: { feature: reason } } and crates that do not run on this host. */
 export function planNotes({ crates, host }) {
   const notLinted = {};
   for (const c of crates) { const u = unlintedFeatures(c.config ?? {}, c.name); if (Object.keys(u).length) notLinted[c.name] = u; }

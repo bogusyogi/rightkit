@@ -8,7 +8,6 @@ import { BROKER_TOOLCHAIN_SCHEMA, brokerToolchain, cargoVersionText, channelVers
 
 const sha = (b) => createHash("sha256").update(b).digest("hex");
 
-/** A managed root with a launcher, a toolchain of two programs and a host configuration registering them. `edit(config)` may change the configuration. */
 function host(edit = (c) => c, { manifest = '[pkg.cargo]\nversion = "0.100.0 (5f94df478 2026-08-27)"\n\n[pkg.rust]\nversion = "9.9.9 (not this one)"\n\n[pkg.rustc]\nversion = "1.99.1 (58cf8f9c3 2026-10-13)"\n' } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-broker-toolchain-")));
   const bin = path.join(root, "toolchains", "1.99.1-x", "bin");
@@ -40,7 +39,6 @@ test("cargo is named as cargo names itself: the Rust release it ships with and i
   assert.equal(cargoVersionText("0.100.0 (5f94df478 2026-08-27)", "1.99.1 (58cf8f9c3 2026-10-13)"), "cargo 1.99.1 (5f94df478 2026-08-27)");
   assert.equal(cargoVersionText("0.99.0 (0123abc 2026-07-01)", "1.98.0 (fedcba9 2026-08-20)"), "cargo 1.98.0 (0123abc 2026-07-01)");
   assert.equal(cargoVersionText("0.101.0-beta.2 (0123abc 2026-09-01)", "1.100.0-beta.2 (fedcba9 2026-09-02)"), "cargo 1.100.0-beta.2 (0123abc 2026-09-01)");
-  // Anything that is not of that shape gives no text, and the caller then asks the client as before.
   assert.equal(cargoVersionText("0.100.0", "1.99.1 (58cf8f9c3 2026-10-13)"), null);
   assert.equal(cargoVersionText("0.100.0 (5f94df478 2026-08-27)", "1.99.1"), null);
   assert.equal(cargoVersionText("0.100.0 (not-a-commit 2026-08-27)", "1.99.1 (58cf8f9c3 2026-10-13)"), null);
@@ -54,10 +52,9 @@ test("the registered cargo and rustc are answered with their versions and bytes,
     assert.equal(a.ok, true, a.why);
     assert.equal(a.schema, BROKER_TOOLCHAIN_SCHEMA);
     assert.equal(a.cargo.path, h.cargo); assert.equal(a.rustc.path, h.rustc);
-    // As cargo names itself (`cargo --version` on this toolchain, Dell 2026-11-18: "cargo 1.99.1 (5f94df478 2026-08-27)"), never the crate version 0.100.0.
     assert.equal(a.cargo.version, `cargo 1.99.1 (5f94df478 2026-08-27) sha256:${sha("cargo bytes").slice(0, 16)}`);
     assert.equal(a.rustc.version, `rustc 1.99.1 (58cf8f9c3 2026-10-13) sha256:${sha("rustc bytes").slice(0, 16)}`);
-    assert.match(a.rustc.version, /rustc (\d+\.\d+\.\d+)/); // the contract test reads the version out of the receipt's binding this way
+    assert.match(a.rustc.version, /rustc (\d+\.\d+\.\d+)/);
     assert.equal(a.toolchain, "1.99.1-x");
     assert.equal(a.files.length, 4);
   } finally { h.done(); }
@@ -103,7 +100,7 @@ test("a kept answer is not given back after the configuration or a program chang
   try {
     const first = brokerToolchain({ launcher: h.launcher });
     assert.equal(first.ok, true, first.why);
-    assert.equal(brokerToolchain({ launcher: h.launcher }), first); // same files, same state: the kept answer
+    assert.equal(brokerToolchain({ launcher: h.launcher }), first);
     fs.writeFileSync(h.rustc, "rustc bytes, changed and longer");
     const second = brokerToolchain({ launcher: h.launcher });
     assert.equal(second.ok, false);

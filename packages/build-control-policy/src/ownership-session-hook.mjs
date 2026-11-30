@@ -22,7 +22,6 @@ function availabilityFrom(item, versionManifest) {
   return ownershipAvailability(item, versionManifest).map((row) => `${row.package}@${row.version} [${row.state}]`).join(', ');
 }
 
-/** The session's repository pins that lag the latest published RightKit versions, with the adopt command. */
 export function sessionDrift(cwd) {
   if (!cwd) return null;
   try {

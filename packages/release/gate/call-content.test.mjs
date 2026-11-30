@@ -1,5 +1,3 @@
-// What a call reads, as a digest of the commit's content (call-content.mjs). `node --test packages/release/gate/call-content.test.mjs`. No git, no broker, no cargo:
-// a commit is a temp directory (dirSource) or an in-memory file map behind a fake `git cat-file` (gitSource).
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -33,7 +31,6 @@ const BASE = {
   "ci/consumers/x/src/main.rs": "fn main() {}\n",
 };
 const dirs = [];
-/** A "commit": BASE with `over` applied (a path to its new text, or null to remove it), written to a temp directory. */
 function commit(over = {}) {
   const files = { ...BASE, ...over };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-content-")); dirs.push(dir);
@@ -53,7 +50,6 @@ test("two commits whose named crates, path dependencies and top files are byte-i
   const two = await digestsOf({ "README.md": "readme 2\n", "docs/new.md": "new\n", "crates/c/src/lib.rs": "pub fn c2() {}\n", "crates/d/src/lib.rs": "// changed\n" });
   assert.equal(two.of(call("a")), one.of(call("a")));
   assert.equal(two.of(consumer), one.of(consumer), "a consumer reads its own directory and the crates it depends on");
-  // ...and a call that does name the changed crate sees it.
   assert.notEqual(two.of(call("c")), one.of(call("c")));
   assert.notEqual(two.of(call("a", "c")), one.of(call("a", "c")));
   assert.match(one.of(call("a")), /^[0-9a-f]{64}$/);
@@ -75,7 +71,6 @@ test("a change to a named crate's file, a path dependency's file (transitively),
     "a clippy.toml at the root": { "clippy.toml": "msrv = \"1.70\"\n" },
   };
   for (const [what, over] of Object.entries(changes)) assert.notEqual((await digestsOf(over)).of(call("a")), base, what);
-  // A crate that is not in a's closure moves nothing for a; a dependency's change moves only the calls that reach it.
   const withC = await digestsOf({ "crates/c/src/lib.rs": "pub fn c2() {}\n" }); assert.equal(withC.of(call("a")), base);
   const withB = await digestsOf({ "crates/b/src/lib.rs": "pub fn b2() {}\n" }); assert.equal(withB.of(call("c")), (await digestsOf({})).of(call("c")));
 });
@@ -111,7 +106,6 @@ test("a consumer manifest is keyed on its own directory and the crates it depend
 
 test("the same inputs through git objects: batch reads, no working tree, and the same rules", async () => {
   const sha1 = (s) => crypto.createHash("sha1").update(s).digest("hex");
-  /** A fake `git cat-file` over an in-memory commit: blob id = sha1 of text, tree id = sha1 of its sorted entries. */
   const repo = (files) => {
     const idOf = (p) => {
       if (p in files) return sha1(`blob ${files[p]}`);
@@ -134,10 +128,8 @@ test("the same inputs through git objects: batch reads, no working tree, and the
   assert.equal(two.idx.contentOf(call("a")), one.idx.contentOf(call("a")), "another commit, the same inputs: the same digest");
   assert.notEqual(two.idx.contentOf(call("c")), one.idx.contentOf(call("c")));
   for (const over of [{ "crates/b/src/lib.rs": "x\n" }, { "Cargo.lock": "# 2\n" }, { "ci/gate.config.json": "{}\n" }]) assert.notEqual((await make(over)).idx.contentOf(call("a")), one.idx.contentOf(call("a")), Object.keys(over)[0]);
-  // A handful of git processes for the whole run, never one per file, and none of them a worktree read.
   assert.ok(one.r.runs.length <= 20, `${one.r.runs.length} git runs: ${one.r.runs.join(" | ")}`);
   assert.ok(one.r.runs.every((a) => /^cat-file --batch(-check)?$/.test(a)));
-  // A missing path is null, a tree is not text.
   const src = gitSource({ gitDir: "/g", commit: SHA, run: repo({ "d/f.txt": "hi" }).run });
   assert.equal((await src.oids(["nope"])).get("nope"), null); assert.equal((await src.texts(["d/f.txt", "d", "nope"])).get("d/f.txt"), "hi");
   const t = await src.texts(["d", "nope"]); assert.equal(t.get("d"), null); assert.equal(t.get("nope"), null);

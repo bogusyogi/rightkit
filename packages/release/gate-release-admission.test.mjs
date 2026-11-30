@@ -1,4 +1,3 @@
-// Admission of a gate-package release: real ES256 signatures, real hashes, no broker and no network.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -23,7 +22,6 @@ const BROKER = "d".repeat(64); const HOST = "BOGUS-DELL";
 const key = makeKey(HOST, BROKER);
 const RUN = "1".repeat(64); const COMMIT = "c".repeat(40); const FIXTURE = "f".repeat(40); const EDIT1 = "a".repeat(40); const EDIT2 = "b".repeat(40);
 const archiveBytes = Buffer.from("the packed gate archive"); const archive = archiveIdentity(archiveBytes);
-// The sealed gate: its source record names the archive, its manifest lists that record, and the seal is the manifest's sha256.
 const sourceOf = (over = {}) => Buffer.from(JSON.stringify({ schema: "rustright.trusted-gate-source/1", package: "@rightkit/release", version: "0.6.58", integrity: archive.integrity, sha256: archive.sha256, origin: "ci-archive", ...over }));
 const manifestOf = (source, extra = "") => Buffer.from(`./node_modules/@rightkit/release/package.json\tfile\t-\t${"3".repeat(64)}\n./trusted-gate-source.json\tfile\t-\t${sha(source)}\n${extra}`);
 const sourceBytes = sourceOf(); const manifestBytes = manifestOf(sourceBytes); const SEALED = sha(manifestBytes);
@@ -31,7 +29,6 @@ const hashes = { contractSha256: "a".repeat(64), budgetsSha256: "b".repeat(64), 
 const sealed = { signedLaunches: CONTRACT_SIGNED_LAUNCHES.map((l) => ({ label: l.label, commands: [...l.commands], exitCode: l.exitCode, commit: l.commit })) };
 const pipeline = { attestation: { win32: key.pin } };
 
-/** One broker job of the run as it is handed over: { id, publication } signed by `signer`, and its entry in the contract receipt. */
 function job(step, n, { signer = key, nonce, sealedSha256 = SEALED, over = {}, payloadOver = {}, command = "clippy", exitCode = 0, commit = EDIT1 } = {}) {
   const requestId = `job-${n}`; const call = String(n).repeat(32).slice(0, 32);
   const payload = { schema: PUBLICATION_CLAIM_SCHEMA, keyId: signer.pin.keyId, host: signer.pin.host, broker: { brokerDigest: signer.pin.brokerDigest, version: "rustright-x" }, jobId: requestId,
@@ -49,7 +46,6 @@ function fixture(jobs, receiptOver = {}) {
   return { receipt, readJob, bundle };
 }
 const admit = (f, over = {}) => admitGateRelease({ receipt: f.receipt, readJob: f.readJob, archiveBytes, commit: COMMIT, pipeline, sealed, manifestBytes, sourceBytes, ...hashes, ...over });
-// A real compile launch sends several jobs on one commit; a warm launch elsewhere sends one.
 const goodJobs = () => [job("S2:compile", 2, { commit: FIXTURE }), job("S12:crate", 3), job("S12:crate", 4, { command: "test" }), job("S12:manifest", 5, { commit: EDIT2 }), job("S12:manifest", 6, { command: "doc", commit: EDIT2 })];
 const has = (r, re) => { assert.equal(r.ok, false); assert.match(r.problems.join(" | "), re); };
 
@@ -57,7 +53,6 @@ test("a gate release is admitted when the receipt, the archive, the committed ho
   const r = admit(fixture(goodJobs()));
   assert.deepEqual(r.problems, []); assert.equal(r.ok, true);
   assert.deepEqual(r.facts, { host: "dell", version: "0.6.58", sealedSha256: SEALED, archiveSha256: archive.sha256, jobsListed: 5, jobsVerified: 5, signedSteps: ["S12", "S2"], nnBasis: "runner-claim", launchesProven: ["S12:crate", "S12:manifest"] });
-  // A job the broker refused before it existed is listed, proves nothing, and is not counted.
   const withRefused = fixture(goodJobs()); withRefused.receipt.jobs.push({ step: "S7:neg", call: "9".repeat(32), nonce: "0".repeat(64), requestId: null, receiptSha256: null, claimSha256: null, argv: [], status: 125 });
   const r2 = admit(withRefused); assert.equal(r2.ok, true); assert.equal(r2.facts.jobsListed, 6); assert.equal(r2.facts.jobsVerified, 5);
 });
@@ -72,7 +67,6 @@ test("the archive, the commit, the receipt and the host must be the ones in ques
   has(admit(fixture(goodJobs(), { contractSha256: "0".repeat(64) })), /contract changed/);
   has(admit(fixture(goodJobs(), { budgetsSha256: "0".repeat(64) })), /other budgets/);
   has(admit(fixture(goodJobs(), { runnerFiles: [] })), /runner files are not this runner's/);
-  // The host: unknown, not in the committed list, or running a broker that is not the committed one (loop matrix C9).
   has(admit(fixture(goodJobs(), { host: "linux" })), /not a host this repository names/);
   has(admit(fixture(goodJobs()), { pipeline: { attestation: {} } }), /no complete attestation\.win32/);
   has(admit(fixture(goodJobs(), { broker: { runtimeDigest: "9".repeat(64) } })), /made with the broker 9{64}, this host runs d{64}/);
@@ -82,10 +76,8 @@ test("the publication claim: only the small signed statement is accepted, with e
   const j = job("S12:crate", 3);
   assert.equal(verifyPublicationClaim(j.doc, key.pin, "job-3").command, "clippy");
   const code = (fn) => { try { fn(); return null; } catch (e) { return e.code; } };
-  // A full envelope's bytes signed by the same key do not verify as a claim: the first signed line differs.
   { const p = j.doc.publication.payload; const asEnvelope = { id: "job-3", publication: { schema: PUBLICATION_CLAIM_SCHEMA, payload: p, signature: { alg: "ES256", keyId: key.pin.keyId, value: sign("sha256", signedBytes(p), { key: key.privateKey, dsaEncoding: "ieee-p1363" }).toString("hex") } } };
     assert.equal(code(() => verifyPublicationClaim(asEnvelope, key.pin, "job-3")), "signature"); }
-  // A claim carrying anything beyond the ten fields is refused even under a valid signature: nothing private can ride along.
   { const extra = job("S12:crate", 3, { payloadOver: { outputDir: "D:\\private" } }); assert.equal(code(() => verifyPublicationClaim(extra.doc, key.pin, "job-3")), "malformed");
     try { verifyPublicationClaim(extra.doc, key.pin, "job-3"); } catch (e) { assert.match(e.message, /carries fields it may not: outputDir/); } }
   assert.equal(code(() => verifyPublicationClaim({ id: "job-3" }, key.pin, "job-3")), "legacy");
@@ -94,7 +86,6 @@ test("the publication claim: only the small signed statement is accepted, with e
   assert.equal(code(() => verifyPublicationClaim(j.doc, { ...key.pin, brokerDigest: "7".repeat(64) }, "job-3")), "runtime");
   assert.equal(code(() => verifyPublicationClaim(j.doc, key.pin, "job-9")), "job");
   { const t = JSON.parse(JSON.stringify(j.doc)); t.publication.payload.result.exitCode = 1; assert.equal(code(() => verifyPublicationClaim(t, key.pin, "job-3")), "signature"); }
-  // Admission: a whole receipt or a full envelope in the bundle is refused; a job whose broker made no claim cannot be checked here.
   const one = (bad) => fixture([...goodJobs().filter((x) => x.entry.requestId !== bad.entry.requestId), bad]);
   { const f = one(job("S12:crate", 3)); const whole = Buffer.from(JSON.stringify({ ...JSON.parse(String(f.bundle.get("job-3"))), provenance: { payload: { br19Evidence: { environment: { dropped: ["SOME_NAME"] } } } } })); f.bundle.set("job-3", whole); f.receipt.jobs.find((x) => x.requestId === "job-3").claimSha256 = sha(whole); has(admit(f), /holds more than the claim \(only id and publication may be handed over\)/); }
   has(admit(one(job("S12:crate", 3, { over: { claimSha256: null } }))), /job job-3 \(S12:crate\): it carries no publication claim \(its broker made none\)/);
@@ -111,7 +102,6 @@ test("the run's broker jobs: none listed, and every way one job can fail to veri
   has(admit(one(job("S12:crate", 4, { signer: { ...key, pin: { ...key.pin, host: "OTHER-HOST" } } }))), /job job-4 .*signed for another host/);
   has(admit(one(job("S12:crate", 4, { signer: { ...key, pin: { ...key.pin, brokerDigest: "7".repeat(64) } } }))), /job job-4 .*signed by another broker runtime/);
   has(admit(one(job("S12:crate", 4, { payloadOver: { jobId: "job-999" } }))), /job job-4 .*for another job/);
-  // A real signed job of another run, of another gate, or of another launch, passed off as this one's.
   has(admit(one(job("S12:crate", 4, { nonce: contractJobNonce({ runId: "9".repeat(64), sealedSha256: SEALED, step: "S12:crate", call: "4".repeat(32) }) }))), /nonce the broker signed is not this run's/);
   has(admit(one(job("S12:crate", 4, { sealedSha256: "9".repeat(64) }))), /nonce the broker signed is not this run's/);
   has(admit(one(job("S2:compile", 4, { over: { step: "S12:crate" } }))), /nonce the broker signed is not this run's/);
@@ -119,22 +109,15 @@ test("the run's broker jobs: none listed, and every way one job can fail to veri
 });
 
 test("the sealed launches: each must show its own kind of work, its expected result and one commit made for it; the receipt cannot choose them", () => {
-  // A launch that cannot be a cache hit shows no verified job.
   has(admit(fixture(goodJobs().filter((j) => !j.entry.step.startsWith("S12:manifest")))), /launch S12:manifest cannot be served from a cache and shows no verified broker job/);
   has(admit(fixture(goodJobs()), { sealed: {} }), /seals no launches that must show signed jobs/);
-  // The receipt's own lists are ignored: it cannot name its launches or steps as proven.
   has(admit(fixture(goodJobs().filter((j) => !j.entry.step.startsWith("S12:manifest")), { signedSteps: ["S12"], launchesProven: ["S12:crate", "S12:manifest"] })), /launch S12:manifest cannot be served/);
-  // A signed job of this run filed under the launch's label, but not that launch's kind of work: a metadata call is not a compile.
   has(admit(fixture([job("S12:crate", 3, { command: "metadata" }), job("S12:manifest", 5, { commit: EDIT2 })])), /launch S12:crate: none of its jobs is one of clippy, test, build, check, doc \(found: metadata\)/);
-  // A compile that failed: the broker signed a non-zero exit.
   has(admit(fixture([job("S12:crate", 3), job("S12:crate", 4, { command: "test", exitCode: 101 }), job("S12:manifest", 5, { commit: EDIT2 })])), /launch S12:crate: job job-4 \(S12:crate\) ended with exit 101, the launch requires 0/);
-  // Exit 0 is not enough: the broker must have signed the job as succeeded. A job a later check did not let stand, a cancelled or a timed-out one never counts.
   for (const status of ["FAILED", "CANCELLED", "TIMED_OUT", "succeeded", null]) has(admit(fixture([job("S12:crate", 3, { payloadOver: { result: { status, exitCode: 0 } } }), job("S12:manifest", 5, { commit: EDIT2 })])), /launch S12:crate: job job-3 \(S12:crate\) ended as .*, expected SUCCEEDED/);
-  // Not on a commit made for the launch: on the fixture commit, on two commits, or on none.
   has(admit(fixture([job("S12:crate", 3, { commit: FIXTURE }), job("S12:manifest", 5, { commit: EDIT2 })])), /launch S12:crate: its jobs ran on the fixture commit, not on a commit made for this launch/);
   has(admit(fixture([job("S12:crate", 3), job("S12:crate", 4, { commit: EDIT2 }), job("S12:manifest", 5, { commit: EDIT2 })])), /launch S12:crate: its jobs name 2 different commits/);
   has(admit(fixture([job("S12:crate", 3, { payloadOver: { gate: null } }), job("S12:manifest", 5, { commit: EDIT2 })])), /launch S12:crate: job job-3 \(S12:crate\) names no commit/);
-  // A launch sealed to run on the fixture commit is held to it.
   const fixed = { signedLaunches: [{ label: "S2:compile", commands: ["clippy"], exitCode: 0, commit: "fixture" }] };
   assert.equal(admit(fixture(goodJobs()), { sealed: fixed }).ok, true);
   has(admit(fixture([job("S2:compile", 2, { commit: EDIT1 })]), { sealed: fixed }), /launch S2:compile: its jobs did not run on the fixture commit the receipt states/);
@@ -143,12 +126,9 @@ test("the sealed launches: each must show its own kind of work, its expected res
 test("the archive is tied to the tested gate by the seal itself, not by what the receipt says", () => {
   assert.deepEqual(archiveOfSeal({ sealedSha256: SEALED, manifestBytes, sourceBytes }), { ok: true, problems: [], archive: { sha256: archive.sha256, integrity: archive.integrity, version: "0.6.58" } });
   has(admit(fixture(goodJobs()), { manifestBytes: null, sourceBytes: null }), /nothing ties the archive to the seal but the receipt's own statement/);
-  // A receipt that claims the archive in question for a gate that was really installed from another archive. Its claim matches; the seal does not.
   const otherSource = sourceOf({ sha256: "9".repeat(64) });
   has(admit(fixture(goodJobs()), { sourceBytes: otherSource }), /seal to archive: the source record handed over is not the one under the seal/);
-  // The same forgery done consistently (a manifest listing the other record) no longer hashes to the tested seal, which every signed nonce carries.
   has(admit(fixture(goodJobs()), { sourceBytes: otherSource, manifestBytes: manifestOf(otherSource) }), /seal to archive: the manifest handed over hashes to [0-9a-f]{64}, the tested gate's seal is/);
-  // A gate really sealed from another archive, tested for real: every signature verifies for that seal, and the archive in question is refused.
   { const m = manifestOf(otherSource); const seal2 = sha(m);
     const jobs = [job("S12:crate", 3, { sealedSha256: seal2 }), job("S12:manifest", 5, { sealedSha256: seal2, commit: EDIT2 })];
     const f = fixture(jobs, { gate: { kind: "candidate", version: "0.6.58", sealedSha256: seal2, archiveSha256: archive.sha256, archiveIntegrity: archive.integrity } });
@@ -169,7 +149,6 @@ test("the real command and the publication entries: refused by name without an a
     const run = (...args) => { const r = spawnSync(process.execPath, [script, ...args], { encoding: "utf8", timeout: 60000, windowsHide: true }); return { code: r.status, text: `${r.stdout}${r.stderr}` }; };
     const none = run(); assert.equal(none.code, 1); assert.match(none.text, /--receipt <contract-test receipt> is required/); assert.match(none.text, /--archive .* is required/); assert.match(none.text, /--commit <40-hex release commit> is required/);
     assert.equal(run("--nope").code, 64);
-    // A receipt for another archive, read from disk with its folders, against this checkout: refused, it names the archive, writes no record.
     const f = fixture(goodJobs());
     const receiptFile = path.join(dir, "contract-test-receipt.dell.json"); fs.writeFileSync(receiptFile, JSON.stringify(f.receipt));
     fs.mkdirSync(path.join(dir, "job-claims")); for (const [id, bytes] of f.bundle) fs.writeFileSync(path.join(dir, "job-claims", `${id}.json`), bytes);
@@ -185,7 +164,6 @@ test("the real command and the publication entries: refused by name without an a
     assert.match(run("--receipt", receiptFile, "--archive", archiveFile, "--commit", COMMIT, "--pipeline", pipelineFile).text, /names its job claims folder as "\.\.\/elsewhere"/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 
-  // The guard a publish entry calls.
   assert.equal(GATE_PACKAGE, "@rightkit/release"); assert.equal(GATE_RECEIPT_ENV, "RK_GATE_CONTRACT_RECEIPT");
   let asked = 0; const never = () => { asked += 1; return { ok: false, problems: ["x"] }; };
   assert.deepEqual(gateReleaseGuard({ name: "@rightkit/theme", archiveFile: "/p/t.tgz", commit: COMMIT, env: {}, admit: never }), { required: false }); assert.equal(asked, 0);
@@ -199,7 +177,6 @@ test("the real command and the publication entries: refused by name without an a
   assert.equal(missing.ok, false); assert.match(missing.problems.join(" | "), /the receipt .* cannot be read \(ENOENT\)/);
   assert.match(admitFromFiles({ receiptFile: "x", archiveFile: "y", commit: "short" }).problems.join(" | "), /no 40-hex release commit was given/);
 
-  // Each actual entry, by its source (they are inline scripts with no seam to run them in a test; this is order in source, not a run).
   const src = (rel) => fs.readFileSync(new URL(rel, import.meta.url), "utf8");
   const upload = src("../../scripts/ci/upload.mjs");
   const guardAt = upload.indexOf("const refusal = gateAdmissionProblem({ unit, commit: manifest.commit, env });");
@@ -210,7 +187,6 @@ test("the real command and the publication entries: refused by name without an a
   const localAt = local.indexOf("gateReleaseGuard({ name: o.pkg, archiveFile: tgzFile, commit })");
   const firstPublish = local.indexOf('tool("npm", [...publishArgs');
   assert.ok(localAt > 0 && firstPublish > 0 && localAt < local.indexOf("const token = readToken();") && localAt < firstPublish, "publish-local-npm.mjs calls the guard on the file it publishes (packed or --archive) before the token and before npm, on the Mac and on Windows");
-  // The hand-started owner workflow publishes the gate on the owner's decision (Adrian, 2026-11-24, rightkit#1514); it carries no refusal.
 });
 
 test("the upload entry reads an admission record: required for the gate package, bound to the exact sealed unit", async () => {

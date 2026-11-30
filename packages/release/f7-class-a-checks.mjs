@@ -1,6 +1,3 @@
-// F7 Class A missing checks & Amendment 1.1 compile-vs-package admission separation.
-// File-only rules stay offline and deterministic (no online registry fetch and no sealed-version
-// bump check on --to check / --to compile); live readiness probes take no lease and admit nothing.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -18,19 +15,17 @@ const underDir = (file, dir) => dir === "." || file === dir || file.startsWith(`
 const normPath = (p) => String(p ?? "").replaceAll("\\", "/");
 const stripVersionOps = (v) => String(v ?? "").trim().replace(/^[=^~]+\s*/, "").split(/\s*,/)[0].trim();
 
-/** Amendment 1.1 (GATE-CONTRACT.md:18): sealed-version & registry admission run on package/qualify/release only, never --to compile. */
 export function shouldRunPackageAdmission({ stages = [], mobile = false, platform = process.platform, platforms = ["win", "mac"] } = {}) {
   if (mobile || !platforms.includes(platform)) return false;
   return stages.includes("package") || stages.includes("qualify") || stages.includes("release");
 }
 
-/** True when any release config in `configFiles` declares a `targets.mac` section. */
 export function hasMacReleaseTarget(root, configFiles, readFile = (f) => fs.readFileSync(f, "utf8")) {
   for (const file of configFiles) {
     const raw = readSafe(root, file, readFile);
     if (raw === null) continue;
     if (file.endsWith(".json")) {
-      try { if (JSON.parse(raw.replace(/^\uFEFF/, ""))?.targets?.mac) return true; } catch { /* ignore */ }
+      try { if (JSON.parse(raw.replace(/^\uFEFF/, ""))?.targets?.mac) return true; } catch {  }
     } else {
       const clean = blankJsComments(raw);
       const m = /\btargets\s*:\s*\{/.exec(clean);
@@ -45,7 +40,6 @@ function readSafe(root, file, readFile) {
   try { return String(readFile(path.join(root, ...file.split("/")))); } catch { return null; }
 }
 
-/** Blank line/block comments outside string literals in legacy .mjs config text so static parsing ignores comments safely. */
 function blankJsComments(text) {
   let out = ""; let quote = null; let lineComment = false; let blockComment = false;
   for (let i = 0; i < text.length; i += 1) {
@@ -66,7 +60,6 @@ function blankJsComments(text) {
   return out;
 }
 
-/** Balanced `{ ... }` slice starting at openBrace offset, or "". */
 function braceBlock(text, openBrace) {
   let depth = 0; let quote = null;
   for (let i = openBrace; i < text.length; i += 1) {
@@ -83,7 +76,6 @@ function braceBlock(text, openBrace) {
   return "";
 }
 
-/** Statically extract `qa.version` from right-release.config.json or right-release.config.mjs without executing JS. */
 export function extractQaConfigVersion(file, rawText) {
   if (typeof rawText !== "string") return null;
   if (file.endsWith(".json")) {
@@ -126,10 +118,6 @@ function collectRightkitQaSpecs(doc) {
   return specs;
 }
 
-/**
- * F7: Compare declared `qa.version` in right-release.config.(json|mjs) against `rightkit-qa` crate pins in Cargo.toml
- * within each app scope (catches e.g. CodeRight config 0.10.15 vs Cargo.toml 0.10.17).
- */
 export function qaRunnerVersionProblems({ root, files, readFile = (f) => fs.readFileSync(f, "utf8") }) {
   const problems = [];
   const normFiles = files.map(normPath);
@@ -137,7 +125,7 @@ export function qaRunnerVersionProblems({ root, files, readFile = (f) => fs.read
   for (const f of normFiles.filter((x) => /(^|\/)Cargo\.toml$/.test(x) && !SKIPPED_TREE.test(x) && !FIXTURE_TREE.test(x))) {
     const raw = readSafe(root, f, readFile);
     if (raw === null) continue;
-    try { manifests.set(f, parseToml(raw)); } catch { /* toml-parse reports parse failures */ }
+    try { manifests.set(f, parseToml(raw)); } catch {  }
   }
   const workspaceQaVersion = (fromDir) => {
     for (let dir = fromDir; ; dir = dirOf(dir)) {
@@ -179,7 +167,6 @@ const SIGNING_RECEIPT_PATH = /(^|\/)\.right-release\/(?!\.gitkeep$)/i;
 const SIGNING_RECEIPT_NAME = /(?:^|\/)(?:signing-receipt[^/]*|[^/]*\.sig-receipt|mac-signing-receipt|win-signing-receipt)\.json$/i;
 const TEST_FILE = /\.test\.[cm]?[jt]s$/;
 
-/** F7: Refuse tracked/staged signing receipts or `.right-release/` build state inside the checked commit/snapshot. */
 export function signingReceiptInSnapshotProblems({ root, files, readFile = (f) => fs.readFileSync(f, "utf8") }) {
   const problems = [];
   for (const rawFile of files) {
@@ -197,7 +184,7 @@ export function signingReceiptInSnapshotProblems({ root, files, readFile = (f) =
           if (doc && typeof doc === "object" && (typeof doc.signingContract === "string" || typeof doc.installerSha256 === "string" || Array.isArray(doc.sealedFiles))) {
             problems.push(`${file}: sealed signing receipt (${doc.signingContract ?? "sealed artifact"}) tracked inside commit/snapshot`);
           }
-        } catch { /* json-parse catches broken JSON */ }
+        } catch {  }
       }
     }
   }
@@ -206,17 +193,11 @@ export function signingReceiptInSnapshotProblems({ root, files, readFile = (f) =
 
 const lintLevel = (v) => (typeof v === "string" ? v : v && typeof v === "object" && typeof v.level === "string" ? v.level : null);
 
-/**
- * F7: Check RightKit version feed (`rightkit-versions.json`, offline schema + `@rightkit/lint` entry + session copy parity)
- * and `@rightkit/lint` rule table (`rules/rust.toml` + `[workspace.lints]` / `rightkitLint` tables in workspaces that configure them).
- * Never touches network registries and never enforces sealed-version bumps on compile (Amendment 1.1).
- */
 export function rightkitFeedAndLintTableProblems({ root, files, tier = "compile", readFile = (f) => fs.readFileSync(f, "utf8"), lintRulesText = null }) {
   const problems = [];
   const normFiles = files.map(normPath);
   const hasFile = (f) => normFiles.includes(f);
 
-  // 1. RightKit version feed consistency (offline file checks only)
   const feedPath = "packages/release/rightkit-versions.json";
   if (hasFile(feedPath)) {
     const rawFeed = readSafe(root, feedPath, readFile);
@@ -244,7 +225,7 @@ export function rightkitFeedAndLintTableProblems({ root, files, tier = "compile"
             if (lintPkg.version && feed.stagedNpm?.["@rightkit/lint"] && feed.stagedNpm["@rightkit/lint"] !== lintPkg.version) {
               problems.push(`${feedPath}: stagedNpm["@rightkit/lint"] is ${JSON.stringify(feed.stagedNpm["@rightkit/lint"])} but packages/lint/package.json is ${JSON.stringify(lintPkg.version)}`);
             }
-          } catch { /* json-parse handles malformed package.json */ }
+          } catch {  }
         }
         const sessionCopy = "packages/build-control-policy/src/ownership-session-versions.json";
         if (hasFile(sessionCopy)) {
@@ -255,7 +236,6 @@ export function rightkitFeedAndLintTableProblems({ root, files, tier = "compile"
     }
   }
 
-  // 2. @rightkit/lint rule table validation (offline TOML check)
   let rawRules = hasFile("packages/lint/rules/rust.toml") ? readSafe(root, "packages/lint/rules/rust.toml", readFile) : lintRulesText;
   if (!rawRules) {
     try { rawRules = fs.readFileSync(new URL("../lint/rules/rust.toml", import.meta.url), "utf8"); } catch { rawRules = null; }
@@ -275,9 +255,9 @@ export function rightkitFeedAndLintTableProblems({ root, files, tier = "compile"
     let adopting = new Set();
     const lintCfg = hasFile("rightkit-lint.json") ? readSafe(root, "rightkit-lint.json", readFile) : null;
     if (lintCfg) {
-      try { const j = JSON.parse(lintCfg); if (Array.isArray(j.adopting)) adopting = new Set(j.adopting); } catch { /* json-parse handles malformed JSON */ }
+      try { const j = JSON.parse(lintCfg); if (Array.isArray(j.adopting)) adopting = new Set(j.adopting); } catch {  }
     } else if (hasFile("package.json")) {
-      try { const j = JSON.parse(readSafe(root, "package.json", readFile) ?? "{}"); if (Array.isArray(j?.rightkitLint?.adopting)) adopting = new Set(j.rightkitLint.adopting); } catch { /* skip */ }
+      try { const j = JSON.parse(readSafe(root, "package.json", readFile) ?? "{}"); if (Array.isArray(j?.rightkitLint?.adopting)) adopting = new Set(j.rightkitLint.adopting); } catch {  }
     }
     const cargoManifests = normFiles.filter((f) => /(^|\/)Cargo\.toml$/.test(f) && !SKIPPED_TREE.test(f) && !FIXTURE_TREE.test(f)).sort();
     for (const mf of cargoManifests) {
@@ -305,10 +285,6 @@ export function rightkitFeedAndLintTableProblems({ root, files, tier = "compile"
   return problems;
 }
 
-/**
- * F7: Signing/notary readiness check via signing-agent health (Mac only).
- * On Dell (win32) and Linux, always returns `not-applicable` stated explicitly.
- */
 export async function signingReadinessOutcome({
   platform = process.platform,
   tier = "compile",
@@ -351,11 +327,6 @@ export async function signingReadinessOutcome({
   }
 }
 
-/**
- * F7 + Negative Control #6: Read-only broker admission status/capability probe.
- * Takes NO lease, acquires NO quiet lock, and admits NO compile job (D1/D2/GC-A11 preserved).
- * Refuses SSH callers that lack broker lease rights with a single Class A refusal before any compile row runs.
- */
 export async function brokerAdmissionProbeOutcome({
   brokerHost = false,
   env = process.env,
@@ -395,10 +366,6 @@ export async function brokerAdmissionProbeOutcome({
   return { status: "fail", code: "RK_BROKER_UNAVAILABLE", detail: "broker admission probe: broker control endpoint returned no capability/status answer" };
 }
 
-/**
- * Class A qualify readiness #5: when running on macOS over SSH/non-Aqua and `rightkit-qa.toml` declares
- * `[[snapshot.credentials]]`, verify an Aqua GUI session exists and the signing agent's `probe` confirms `keychainOk`.
- */
 export async function qaKeychainSshReadinessOutcome({
   platform = process.platform,
   env = process.env,
@@ -423,7 +390,7 @@ export async function qaKeychainSshReadinessOutcome({
         needsCredentials = true;
         break;
       }
-    } catch { /* broken TOML handled elsewhere */ }
+    } catch {  }
   }
   if (!needsCredentials) {
     return { status: "pass", notApplicable: true, advice: "QA keychain SSH readiness: not-applicable (no [[snapshot.credentials]] declared)" };
@@ -477,10 +444,6 @@ const normalizeProcName = (name, platform) => {
   return platform === "win32" ? base.replace(/\.exe$/i, "").toLowerCase() : path.posix.basename(base);
 };
 
-/**
- * Class A qualify readiness #6: check `[snapshot].process_names` in `rightkit-qa.toml` against live processes
- * before compiling or launching QA so an already-running target app fails in seconds rather than after packaging.
- */
 export function qaAppAlreadyRunningProblems({
   platform = process.platform,
   files = [],
@@ -499,7 +462,7 @@ export function qaAppAlreadyRunningProblems({
       for (const name of names) {
         if (typeof name === "string" && name.trim()) wanted.push({ cfg, name: name.trim(), key: normalizeProcName(name, platform) });
       }
-    } catch { /* invalid TOML handled elsewhere */ }
+    } catch {  }
   }
   if (!wanted.length) return [];
   const res = platform === "win32"

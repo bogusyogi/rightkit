@@ -1,13 +1,3 @@
-// appdmg-style DMG spec (`dmg build --spec <file.json>`, `targets.mac.dmg.spec`) mapped onto the
-// headless hdiutil pipeline in dmg-build.mjs. Only fields the pipeline can render are accepted; any
-// other appdmg field fails with DMG_SPEC_UNSUPPORTED instead of being silently dropped.
-//
-// Supported:  title, icon (.icns volume icon), background (PNG/TIFF), icon-size,
-//             window.size {width,height}, window.position {x,y}, format "UDZO", filesystem "HFS+",
-//             contents: one `file` entry for the .app and one `link` entry to /Applications (x,y = icon centre).
-// Unsupported: background-color, code-sign (the release pipeline signs the DMG), license, other formats and
-//             filesystems, extra files or links, `position` entries, any unknown key.
-// Relative `background` / `icon` paths resolve against the spec file's directory.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -25,7 +15,6 @@ const int = (value, label, { min = 0 } = {}) => {
   return value;
 };
 
-/** Parse an appdmg-style spec object into buildDmg options. `app` (optional) is the .app path being packed. */
 export function parseDmgSpec(spec, { baseDir = process.cwd(), app } = {}) {
   if (!isObject(spec)) throw fail("DMG spec must be a JSON object");
   for (const key of Object.keys(spec)) {
@@ -86,7 +75,6 @@ export function parseDmgSpec(spec, { baseDir = process.cwd(), app } = {}) {
   return options;
 }
 
-/** Read and parse a spec file. */
 export function readDmgSpec(specPath, { app } = {}) {
   const file = path.resolve(specPath);
   let text;

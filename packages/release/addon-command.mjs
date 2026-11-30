@@ -101,7 +101,6 @@ async function upload({ config, root, repoRoot, options }) {
 }
 
 export function publishR2Addon({ manifestPath, repoRoot, config, commit, platform, dryRun = false }, { run = spawnSync, env = process.env, credentialStore } = {}) {
-  // Credential resolution precedes any read or mutation; dry runs only enforce managed-host refusal.
   const token = resolveCloudflareApiToken({ env, credentialStore, required: !dryRun });
   const manifest = validateAddonManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
   if (manifest.addon !== config.addon || manifest.version !== config.version || manifest.platform !== platform || manifest.commit !== commit) throw new Error("sealed add-on identity mismatch");
@@ -112,7 +111,6 @@ export function publishR2Addon({ manifestPath, repoRoot, config, commit, platfor
     return [route.key, readVerifiedArtifact(source, { sha256: route.sha256, sizeBytes: entry?.sizeBytes })];
   }));
   if (dryRun) return routes;
-  // The token reaches only the Wrangler child environment, never the caller's env object.
   const uploadEnv = { ...env, CLOUDFLARE_API_TOKEN: token };
   for (const route of routes) putImmutable({ artifact: artifacts.get(route.key), route, repoRoot, run, env: uploadEnv });
   return routes;
@@ -159,8 +157,6 @@ async function adopt(options) {
     mkdirSync(path.join(stage, subdir), { recursive: true });
     const installed = path.join(stage, subdir, file.name);
     copyFileSync(sourceFile, installed);
-    // Tauri resolves externalBin artifacts by Rust target triple. Keep the
-    // portable role name too, then provide the required target-qualified alias.
     if (file.role === "command" || file.role === "service") {
       const base = file.name.replace(/\.exe$/i, "");
       const suffix = manifest.platform === "win" ? `${base}-${manifest.targetTriple}.exe` : `${base}-${manifest.targetTriple}`;
@@ -172,8 +168,6 @@ async function adopt(options) {
     }
   }
   copyFileSync(path.join(source, "addon-manifest.json"), path.join(stage, "addon-manifest.json"));
-  // Directory rename is atomic on one filesystem. No `<destination>.previous` is retained (D01): the
-  // verified staged copy replaces the fixed path and any stale `.previous` is removed.
   mkdirSync(output, { recursive: true });
   swapInPlace({ staging: stage, destination, previous: null });
   if (temporary) rmSync(temporary, { recursive: true, force: true });

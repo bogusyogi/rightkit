@@ -1,22 +1,4 @@
 #!/usr/bin/env node
-// `right-release publish-local npm --package @rightkit/<name> --commit <sha>`: the local npm route (Adrian, 2026-11-03, rightkit#1471:
-// "i want you to publish it from local. the npm and crates are both local. we will do a provenance skip fuck your ci. feel free to push
-// but no ci"). On the Mac the token is the granular @rightkit token with 2FA bypass in the Keychain item npm-rightkit-publish, read inside
-// this process, never printed, never on a command line, never left on disk. On Windows (Adrian, 2026-11-25: npm is signed in on the Dell
-// too; publishing is local on the Mac and the Dell) npm publishes with the account's own npm sign-in, the .npmrc in the account's profile
-// folder (os.userInfo().homedir, not $HOME, which an agent profile can move); this process never reads it. Elsewhere it is refused.
-// `--archive <tgz>` publishes that exact packed file instead of packing the commit (it must be the commit's package and version): the
-// gate package is published as the archive its acceptance run admitted (GATE-CONTRACT NN31), with its Mac-signed helper inside.
-//
-// It publishes exactly the bytes of one commit, and only after:
-//   1. the commit is on origin/main (pushed; [skip ci] is fine);
-//   2. the gate's Class A for the package passes on that commit (`rightkit-gate --to check --unit npm:<name> --commit <sha>`, this
-//      package's own gate, so a release publishes through the gate it ships);
-//   3. the version is not on npm yet.
-// The commit's whole tree is exported (git archive), its dependencies are installed there offline from the commit's own lockfile and the
-// checkout's pnpm store (a package whose prepack builds needs its devDependencies, rightkit#1493), and the package is packed there; the
-// checkout and the gate's snapshot are never written. npm provenance is off (rightkit#1472). After publishing, the registry's shasum must
-// equal the packed tarball's, or the command fails.
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -31,11 +13,6 @@ const GATE = fileURLToPath(new URL("./bin/rightkit-gate.mjs", import.meta.url));
 
 function fail(message) { throw new Error(message); }
 
-/**
- * The registry's version document for `name@version`, asked directly (not through `npm view`, which can answer from its own cache and
- * hides the status and stderr of a failed try, rightkit#1487) with cache-control: no-cache. Returns { status, body, error }: `status` is
- * the HTTP status (0 when no response came), `body` the parsed JSON on a 200, `error` the reason when there is no usable answer.
- */
 export function fetchVersionDocument(run, name, version) {
   const url = `${REGISTRY}${name.replace("/", "%2f")}/${version}`;
   const r = run("curl", ["-sS", "--max-time", "30", "-H", "cache-control: no-cache", "-H", "pragma: no-cache", "-H", "accept: application/json", "-w", "\n%{http_code}", url], { encoding: "utf8", maxBuffer: 1 << 24 });
@@ -47,19 +24,16 @@ export function fetchVersionDocument(run, name, version) {
   if (status === 200) {
     try { return { status, body: JSON.parse(text.slice(0, cut)) }; } catch (e) { return { status, error: `HTTP 200 with an unreadable body: ${e.message}` }; }
   }
-  // The per-version address can keep answering a cached 404 for minutes after the registry has the version (seen on 0.6.84 and
-  // 0.6.85: 20 tries of 404 while the package document already listed it). Ask the package document before calling it absent.
   const all = run("curl", ["-sS", "--max-time", "30", "-H", "cache-control: no-cache", "-H", "pragma: no-cache", "-H", "accept: application/vnd.npm.install-v1+json", `${REGISTRY}${name.replace("/", "%2f")}`], { encoding: "utf8", maxBuffer: 1 << 26 });
   if (!all.error && all.status === 0) {
     try {
       const listed = JSON.parse(String(all.stdout ?? ""))?.versions?.[version];
       if (listed?.dist) return { status: 200, body: listed };
-    } catch { /* not a package document: the version address's answer stands */ }
+    } catch {  }
   }
   return { status, error: `HTTP ${status}` };
 }
 
-/** The pnpm store the checkout installed from (`storeDir` in its node_modules/.modules.yaml, e.g. /Volumes/D/.pnpm-store/v11), as a `--store-dir` value (its parent). */
 export function checkoutStoreDir(repo, readFile = (f) => fs.readFileSync(f, "utf8")) {
   let text;
   try { text = readFile(path.join(repo, "node_modules", ".modules.yaml")); } catch { fail(`${repo}/node_modules/.modules.yaml is missing: install the checkout once so its pnpm store is known`); }
@@ -84,11 +58,8 @@ export function parseArgs(argv) {
   return out;
 }
 
-/** The account's own npm config on Windows: <profile folder>/.npmrc, where `npm login` on that account writes its sign-in. */
 export const accountNpmrc = () => path.join(os.userInfo().homedir, ".npmrc");
 
-/** npm and pnpm are .cmd shims on Windows, which Node starts only through cmd.exe; elsewhere they run as they are. Arguments here are
- * validated names, versions, hex shas and paths this process made, so cmd.exe sees no caller text. */
 export function toolCommand(command, args, platform = process.platform, comspec = process.env.ComSpec || "cmd.exe") {
   if (platform === "win32" && (command === "npm" || command === "pnpm")) return [comspec, ["/d", "/s", "/c", command, ...args]];
   return [command, args];
@@ -122,17 +93,14 @@ export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd
   const classA = run(process.execPath, [GATE, "--to", "check", "--unit", `npm:${o.pkg}`, "--commit", commit], { cwd: o.repo, stdio: ["ignore", "inherit", "inherit"] });
   if (classA.status !== 0) fail(`Class A failed for npm:${o.pkg} on ${commit} (exit ${classA.status}); nothing published`);
 
-  // The agent volume, not the internal drive: the export holds a full install (workspace rule: run output under /Volumes/D/scratch).
   const scratchRoot = ["/Volumes/D/scratch", "D:\\scratch"].find((d) => fs.existsSync(d)) ?? os.tmpdir();
   const work = fs.mkdtempSync(path.join(scratchRoot, "rk-publish-local-"));
   try {
     let tgzFile;
     if (o.archive) {
-      // The exact file given: it must be this commit's package at this version (its own package/package.json says so).
       if (!fs.existsSync(o.archive)) fail(`--archive ${o.archive} does not exist`);
       tgzFile = path.join(work, path.basename(o.archive));
       fs.copyFileSync(o.archive, tgzFile, fs.constants.COPYFILE_EXCL);
-      // By name from its own folder: GNU tar (first on PATH under Git Bash) reads a drive-letter path such as D:\x.tgz as a remote host.
       const inner = run("tar", ["-xzOf", path.basename(tgzFile), "package/package.json"], { cwd: work, encoding: "utf8", maxBuffer: 1 << 24 });
       let packedManifest = null;
       try { packedManifest = inner.status === 0 ? JSON.parse(String(inner.stdout ?? "")) : null; } catch { packedManifest = null; }
@@ -145,10 +113,8 @@ export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd
       if (archive.status !== 0) fail(`git archive ${commit} failed`);
       const tarIn = run("tar", ["-x", "-f", "-", "-C", tree], { input: archive.stdout });
       if (tarIn.status !== 0) fail("unpacking the commit's tree failed");
-      // The package and its workspace dependencies, from the commit's lockfile only, offline from the store; no dependency's install scripts run.
       const install = tool("pnpm", ["install", "--frozen-lockfile", "--offline", "--ignore-scripts", "--ignore-pnpmfile", "--store-dir", checkoutStoreDir(o.repo), "--filter", `${o.pkg}...`], { cwd: tree, encoding: "utf8", maxBuffer: 1 << 28 });
       if (install.status !== 0) fail(`pnpm install (offline, frozen lockfile) for ${o.pkg} failed: ${String(install.stderr || install.stdout || "").trim().split(/\r?\n/).slice(-3).join(" | ")}`);
-      // Workspace dependencies resolve through their dist/ (gitignored, so not in the export): build them first, in dependency order.
       const deps = tool("pnpm", ["-r", "--filter", `${o.pkg}^...`, "run", "--if-present", "build"], { cwd: tree, encoding: "utf8", maxBuffer: 1 << 28 });
       if (deps.status !== 0) fail(`building ${o.pkg}'s workspace dependencies failed: ${String(deps.stderr || deps.stdout || "").trim().split(/\r?\n/).slice(-3).join(" | ")}`);
       const pkgDir = path.join(tree, dir);
@@ -162,12 +128,10 @@ export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd
     const sha1 = crypto.createHash("sha1").update(bytes).digest("hex");
     log(`publish-local: ${o.archive ? "given" : "packed"} ${path.basename(tgzFile)} sha1 ${sha1}`);
 
-    // GATE-CONTRACT NN31: the gate package is published only with a passing contract-test receipt for this exact file. Before any credential is used.
     try { gateReleaseGuard({ name: o.pkg, archiveFile: tgzFile, commit }); } catch (error) { fail(error.message); }
     const publishArgs = ["publish", tgzFile, "--access", "public", "--provenance=false", "--registry", REGISTRY];
     let pub;
     if (userNpmrc) {
-      // Windows: npm reads the account's own sign-in from that file itself; this process neither reads it nor passes a token.
       pub = tool("npm", [...publishArgs, "--userconfig", userNpmrc], { encoding: "utf8" });
       if (pub.status !== 0) fail(`npm publish failed:\n${`${pub.stdout ?? ""}${pub.stderr ?? ""}`.trim()}`);
     } else {
@@ -179,8 +143,6 @@ export function publishLocalNpm(argv, { run = (cmd, args, opts) => spawnSync(cmd
       if (pub.status !== 0) fail(`npm publish failed:\n${redact(`${pub.stdout ?? ""}${pub.stderr ?? ""}`).trim()}`);
     }
 
-    // The registry may take a moment to serve a new version. Every try asks the registry directly, logs its status when it has no answer, and the
-    // command fails only after the whole wait (verifyTries x verifyDelaySeconds); a served version with another shasum fails at once.
     let shasum = "";
     let last = "no try ran";
     for (let i = 1; i <= verifyTries && !shasum; i += 1) {

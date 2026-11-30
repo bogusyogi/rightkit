@@ -1,32 +1,8 @@
-// Legion's semantic catalog and provenance contracts, as RightKit-owned class A rules for the app check. Legion (Orthic-Labs/legion)
-// enforces each of these with its own code only after its CI has built `legion-dev` (minutes into a Windows or macOS job); the
-// relations themselves are pure data over committed files and git history, so they are read here before any build, by trusted
-// adapters: no Legion code runs, no network, no clock. Each relation is copied from the producer that owns its meaning, cited by
-// path:line at Orthic-Labs/legion 26459d5 (unchanged at the historical commits below unless stated), and every exemption it honours
-// is that producer's, fixed here, never one a repository chooses.
-//
-//   legion-schema-projection  LG-02  a JSON schema that Legion's schema generator byte-compares (`generate-schemas --check`) is not
-//                                    pinned against line-ending conversion in .gitattributes (a Windows checkout rewrites it to
-//                                    CRLF and the check reports SCHEMA DRIFT: run 31302567212, jobs 93217599020 and 93217599034),
-//                                    or one of its `enum` arrays is not the code-owned string list it is generated from
-//   legion-legacy-tokens      LG-03  a legacy token (seer, nemesis, forge, sentinel, sorcerer) in a tracked path or file that
-//                                    src/config/naming-legacy-allowlist.json does not classify, or classifies with a different exact
-//                                    occurrence count (jobs 120707319434/491, 118763807969/988)
-//   legion-retirement-ledger  LG-04  a skill, script, hook, doctrine, agent-rule or native command file deleted after c1d80c9d with no
-//                                    row in docs/provenance/retirements.md (job 119412709257/288)
-//   legion-authority-body     LG-05  an agent card that does not carry its doctrine body verbatim (job 117161756781/757149), a
-//                                    variant card without its roster bodies, or a council-seat card whose body differs from doctrine
-//
-// A contract applies when its producer or its data file is in the tree (ANCHORS); once it applies, a missing input is a finding.
-// What stays with Legion's own gate: anything its generators compute (the rest of a schema's shape, the plugin surface, skill
-// catalogs and manifests: canonical regeneration runs `legion-dev`, class B), and the naming check's semantic half (authority sets
-// read from Rust and README), which is not this ledger.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 
-// git's repository-location variables are dropped, as app-check.mjs does: a hook runs with some of them set.
 const GIT_LOCATION = /^GIT_(?:DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|PREFIX|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE)$/i;
 const gitEnv = () => Object.fromEntries(Object.entries(process.env).filter(([key]) => !GIT_LOCATION.test(key)));
 function git(repo, args, { input } = {}) {
@@ -36,14 +12,12 @@ function git(repo, args, { input } = {}) {
 
 const readBytes = (root, rel) => { try { return fs.readFileSync(path.join(root, rel)); } catch { return null; } };
 const isFile = (root, rel) => { try { return fs.statSync(path.join(root, rel)).isFile(); } catch { return false; } };
-/** Legion's read_text (checks/mod.rs:117-123): null for a NUL byte or invalid UTF-8; a BOM is kept, as Rust keeps it. */
 export function decodeText(bytes) {
   if (bytes === null || bytes.includes(0)) return null;
   try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); } catch { return null; }
 }
 const readText = (root, rel) => decodeText(readBytes(root, rel));
 
-/** The files and paths each contract is anchored to: any of them in the tree makes the contract apply. */
 export const ANCHORS = Object.freeze({
   "legion-schema-projection": ["engine/bins/legion-dev/src/generators/schemas.rs", "scripts/generate-schemas.mjs"],
   "legion-legacy-tokens": ["engine/bins/legion-dev/src/checks/canonical_names.rs", "src/config/naming-legacy-allowlist.json"],
@@ -52,16 +26,6 @@ export const ANCHORS = Object.freeze({
 });
 const applies = (id, files) => ANCHORS[id].some((anchor) => files.has(anchor));
 
-// ---- LG-02 schema projection ------------------------------------------------------------------------------------------------------
-
-/**
- * The schemas each generator writes and compares byte for byte, and the enum arrays it projects from code. Current producer:
- * engine/bins/legion-dev/src/generators/schemas.rs: build_schemas() :202-216 names the targets, run() :224-238 compares the committed
- * text with the rendering, :31 projects PROVIDER_STATUS, :81 EVIDENCE_STRENGTH and :82 SECURITY_VERDICTS, all from
- * engine/crates/legion-contracts/src/enums.rs (:15, :83, :160). Historical producer (Orthic-Labs/legion 8c275f0c, the failing
- * run): scripts/generate-schemas.mjs buildSchemas() :157-163 and main() :189-216 (`committed !== generated`, :195); its enums are
- * JavaScript modules, which a class A rule does not evaluate, so only its line-ending pin is checked here.
- */
 export const SCHEMA_PROJECTIONS = Object.freeze([
   Object.freeze({
     producer: "engine/bins/legion-dev/src/generators/schemas.rs",
@@ -81,10 +45,6 @@ export const SCHEMA_PROJECTIONS = Object.freeze([
   }),
 ]);
 
-/**
- * The string list of `pub const NAME: &[&str] = &[ "a", "b", ... ];` in Rust source, read as data: string literals with the simple
- * escapes, commas, whitespace and line comments only. Returns { values } or { problem }; anything else is refused, never evaluated.
- */
 export function rustStrList(source, name) {
   const head = new RegExp(`(?:^|\\n)[ \\t]*pub(?:\\([^)\\n]*\\))?[ \\t]+const[ \\t]+${name}[ \\t]*:[ \\t]*&(?:'static[ \\t]+)?\\[[ \\t]*&(?:'static[ \\t]+)?str[ \\t]*\\][ \\t]*=[ \\t\\n]*&\\[`, "g");
   const starts = [...source.matchAll(head)].map((m) => m.index + m[0].length);
@@ -104,12 +64,6 @@ export function rustStrList(source, name) {
 const pointerGet = (value, pointer) => pointer.split("/").slice(1).map((part) => part.replace(/~1/g, "/").replace(/~0/g, "~"))
   .reduce((node, key) => (node !== null && typeof node === "object" && Object.hasOwn(node, key) ? node[key] : undefined), value);
 
-/**
- * git's text and eol attributes of `rels` as the checked commit alone sets them: `check-attr --source <commit>` reads only the
- * .gitattributes files of that tree, run from an empty scratch repository that borrows the checked repository's objects (so its
- * $GIT_DIR/info/attributes and index are the scratch's, empty), with HOME and XDG_CONFIG_HOME isolated, no global or system
- * config and no system attributes. Nothing outside the committed tree can pin, or unpin, a path.
- */
 function attributesOf(repo, commit, rels) {
   const objects = git(repo, ["rev-parse", "--path-format=absolute", "--git-path", "objects"]);
   if (!objects.ok) throw new Error(`cannot locate the object store: ${objects.err}`);
@@ -174,11 +128,6 @@ export function legionSchemaProjection({ root, commit, files, repo = process.cwd
   return out;
 }
 
-// ---- LG-03 legacy occurrence ledger -----------------------------------------------------------------------------------------------
-
-// engine/bins/legion-dev/src/checks/canonical_names.rs: TOKENS :17, SKIP_PREFIXES :18-28 (the `records/*/evidence/` and
-// `evidence/` rows arrived after 118763807969 failed on immutable evidence at b797eec5), is_active_source :46-52, occurrences :56-82,
-// matching_rule :84-99, allowlist_issues :101-171, the scan :388-458, skipped_naming_path :494-510.
 export const LEGACY_TOKENS = Object.freeze(["seer", "nemesis", "forge", "sentinel", "sorcerer"]);
 export const LEGACY_SKIP_PREFIXES = Object.freeze([
   ".git/", ".agent/", ".audit/", ".cache/", "docs/foundation/", "node_modules/",
@@ -187,7 +136,6 @@ export const LEGACY_SKIP_PREFIXES = Object.freeze([
 export const LEGACY_ALLOWLIST = "src/config/naming-legacy-allowlist.json";
 const ACTIVE_SOURCE = /\.(?:cjs|js|json|jsx|md|mjs|py|sh|toml|ts|tsx|ya?ml)$/i;
 
-/** skipped_naming_path: a `*` covers exactly one non-empty directory, never its siblings. */
 export function legacySkipped(rel) {
   const p = `${rel}/`;
   return LEGACY_SKIP_PREFIXES.some((prefix) => {
@@ -201,13 +149,9 @@ export function legacySkipped(rel) {
 }
 
 const isAlnum = (b) => (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
-/**
- * The line of every whole-word, ASCII case-insensitive occurrence of each token (canonical_names.rs occurrences, byte for byte):
- * { token: [line, ...] } for every token in `tokens`.
- */
 export function tokenLinesAll(text, tokens = LEGACY_TOKENS) {
   const found = Object.fromEntries(tokens.map((t) => [t, []]));
-  const folded = text.toLowerCase(); // a superset filter only: ASCII matches survive Unicode lowercasing
+  const folded = text.toLowerCase();
   const wanted = tokens.filter((t) => folded.includes(t.toLowerCase()));
   if (!wanted.length) return found;
   const bytes = Buffer.from(text, "utf8");
@@ -245,13 +189,11 @@ export function legionLegacyTokens({ root, files }) {
   catch (error) { return [{ file: LEGACY_ALLOWLIST, subject: "ledger", problem: `${LEGACY_ALLOWLIST} is missing or not JSON (${error.message}): the legacy-token ledger cannot be read`, fix: "restore the ledger; Legion's canonical-names check fails without it too" }]; }
   const rules = Array.isArray(allowlist?.rules) ? allowlist.rules : [];
   const scanned = [...tracked].filter((rel) => !legacySkipped(rel) && isFile(root, rel)).sort();
-  // One read per file: the occurrences of every token in its path and its text (null text: binary or not UTF-8).
   const seen = new Map(scanned.map((rel) => {
     const text = readText(root, rel);
     return [rel, { name: tokenLinesAll(rel), text: text === null ? null : tokenLinesAll(text) }];
   }));
   const ledger = [];
-  // The ledger's own shape: every rule has a target, tokens, class and reason; names known tokens; matches files; is used.
   rules.forEach((rule, index) => {
     const at = `${LEGACY_ALLOWLIST}#rules[${index}]`;
     const target = typeof rule?.path === "string" ? rule.path : typeof rule?.pathPrefix === "string" ? rule.pathPrefix : null;
@@ -284,13 +226,6 @@ export function legionLegacyTokens({ root, files }) {
   return [...ledger, ...out];
 }
 
-// ---- LG-04 retirement ledger ------------------------------------------------------------------------------------------------------
-
-// engine/bins/legion-dev/src/checks/retirements.rs: BASELINE :20 (Legion writes "c1d80c9d"; RightKit binds the full id
-// c1d80c9d190e0f45dfd630d4d65e8bed748381ce, Orthic-Labs/legion 2026-10-08), LEDGER :21,
-// EXEMPT_PREFIXES :22, is_ledger_surface :25-40, deleted_paths :44-54 (still absent at HEAD), ledger_entries :58-77, glob_matches
-// :80-100, is_covered :102-111, the history read :160-178 (`git log -M --diff-filter=D --name-only --format= BASELINE..HEAD`).
-// Legion skips locally when history is shallow and fails in CI; a class A rule cannot tell, so it always fails: unverified is not clean.
 export const RETIREMENT_BASELINE = "c1d80c9d190e0f45dfd630d4d65e8bed748381ce";
 export const RETIREMENT_LEDGER = "docs/provenance/retirements.md";
 const RETIREMENT_EXEMPT = Object.freeze(["skills/manifests/"]);
@@ -300,7 +235,6 @@ export function onLedgerSurface(rel) {
   return /^(?:skills\/|scripts\/|hooks\/|doctrine\/|docs\/agent-rules)/.test(rel) || /^engine\/bins\/[^/]+\/src\/commands\//.test(rel);
 }
 
-/** Backtick spans in the first column of every table row. */
 export function ledgerEntries(text) {
   const entries = [];
   for (const raw of text.split("\n")) {
@@ -317,7 +251,6 @@ export function ledgerEntries(text) {
 }
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&");
-/** `*` within a segment, `**` across segments, then the path or anything below it. */
 export function ledgerGlob(pattern, rel) {
   let re = "^";
   for (let i = 0; i < pattern.length;) {
@@ -332,19 +265,16 @@ export const ledgerCovers = (rel, entries) => entries.some((entry) => {
   return rel === e || rel.startsWith(`${e}/`);
 });
 
-/** The LG-04 rule bound to a full baseline object id: RETIREMENT_BASELINE in the app check; a fixture's own commit in tests only. */
 export const retirementLedgerFor = (baseline) => ({ root, commit, files, repo }) => legionRetirementLedger({ root, commit, files, repo, baseline });
 
 export function legionRetirementLedger({ root, commit, files, repo = process.cwd(), baseline = RETIREMENT_BASELINE }) {
   const tracked = new Set(files ?? []);
   if (!applies("legion-retirement-ledger", tracked)) return [];
-  const shown = String(baseline).slice(0, 8); // how Legion names it in its messages
+  const shown = String(baseline).slice(0, 8);
   const unverified = (why) => [{ file: RETIREMENT_LEDGER, subject: "history", problem: `cannot enumerate files deleted since ${shown}: ${why}; a ledger that is not checked is not clean`, fix: `check with full history (actions/checkout fetch-depth: 0, or git fetch --unshallow)` }];
   const shallow = git(repo, ["rev-parse", "--is-shallow-repository"]);
   if (!shallow.ok) return unverified(`not a git repository (${shallow.err})`);
   if (shallow.out.trim() !== "false") return unverified("the clone is shallow");
-  // The baseline is exactly one object id, never a prefix and never a ref: that object must be a commit here and an ancestor of what
-  // is checked. A different commit that merely shares its first digits is not the baseline.
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(String(baseline))) return unverified(`the baseline ${baseline} is not a full object id`);
   if (git(repo, ["cat-file", "-t", baseline]).out.trim() !== "commit") return unverified(`${baseline} is not a commit here`);
   const base = { out: baseline };
@@ -354,7 +284,6 @@ export function legionRetirementLedger({ root, commit, files, repo = process.cwd
   const log = git(repo, ["log", "-M", "--diff-filter=D", "--name-only", "--format=", `${base.out.trim()}..${end}`]);
   if (!log.ok) throw new Error(`git log failed: ${log.err}`);
   let names = log.out;
-  // --worktree checks a tree: what HEAD has and the tree lacks is deleted too.
   if (!isCommit && commit) {
     const diff = git(repo, ["diff", "-M", "--diff-filter=D", "--name-only", "HEAD", commit]);
     if (!diff.ok) throw new Error(`git diff failed: ${diff.err}`);
@@ -375,15 +304,9 @@ export function legionRetirementLedger({ root, commit, files, repo = process.cwd
   }));
 }
 
-// ---- LG-05 authority body parity --------------------------------------------------------------------------------------------------
-
-// engine/bins/legion-dev/src/checks/authority_parity.rs: ROLES :14, VARIANTS :18-19 (card, base role), cards() :23-29,
-// body_after_frontmatter :262-267, the council seat's body equality :289-301, check_method_embedded :336-379 (the doctrine body
-// verbatim in the card, a variant's two roster bodies too, and no `doctrine/` or `src/roster/` outside the embedded method).
 export const AUTHORITY_CARDS = Object.freeze([["sage", "sage"], ["alchemist", "alchemist"], ["oracle", "oracle"], ["sentry", "sentry"], ["alchemist-specialist", "alchemist"]]);
 const AUTHORITY_VARIANTS = Object.freeze({ "alchemist-specialist": "alchemist" });
 
-/** The text after a leading `---` frontmatter block, CRLF as LF, trimmed. */
 export const bodyAfterFrontmatter = (text) => text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").replace(/\r\n/g, "\n").trim();
 
 export function legionAuthorityBody({ root, files }) {

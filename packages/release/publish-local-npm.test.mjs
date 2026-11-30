@@ -9,7 +9,6 @@ import { publishLocalNpm, toolCommand } from "./publish-local-npm.mjs";
 const SHA = "a".repeat(40);
 const manifest = { name: "@rightkit/ci", version: "9.9.9" };
 
-// A fake host: git answers for one commit on origin/main, the registry says 404 before the publish and serves the packed shasum after it.
 function fakeHost({ packedManifest = manifest } = {}) {
   const calls = [];
   let published = false; let sha1 = null;

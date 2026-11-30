@@ -1,6 +1,3 @@
-// GC-A27 NN07: a row whose inputs did not change does no work. The sidecar's cargo build was sent to the broker on every run, even for an edit in another
-// workspace (acceptance case 3 on gate 0.6.63, 2026-11-24; rightkit#1514). The gate now keys the sidecar's own sources from the commit and, when they are
-// those of the last staging, only has the staged files checked.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -10,7 +7,6 @@ import { sidecarSourceDirs, sidecarSourceKey, treeScopedStaging, webBuildCacheLi
 import { isRememberedRead } from "./deterministic-scans.mjs";
 
 const C = "c".repeat(40);
-/** A fake git over a tree of { path: content }; blob ids are derived from content so an edit changes the id. */
 function gitOf(tree) {
   const oid = (s) => Buffer.from(s).toString("hex").padEnd(40, "0").slice(0, 40);
   const blobs = new Map(Object.values(tree).map((s) => [oid(s), s]));
@@ -41,7 +37,6 @@ test("the key holds for an edit elsewhere and changes for an edit the sidecar re
     assert.notEqual(keyOf({ ...base, [file]: body }), k, `an edit to ${file} changes the key`);
   assert.notEqual(keyOf(base, { mode: "dev" }), k); assert.notEqual(keyOf(base, { target: "aarch64-apple-darwin" }), k);
   assert.notEqual(keyOf(base, { gateIdentity: "h" }), k); assert.notEqual(keyOf(base, { env: { RUSTFLAGS: "-C x" } }), k);
-  // folders and wrappers the run picks do not change what Cargo builds, and change on every run: they are not in the key
   assert.equal(keyOf(base, { env: { CARGO_TARGET_DIR: "D:\\t\\run-1", CARGO_HOME: "D:\\h", RUSTC_WRAPPER: "sccache", CARGO: "D:\\shim-1\\cargo.exe" } }), k); assert.notEqual(keyOf(base, { toolchains: [["stable", 1, 2]] }), k);
 });
 test("nothing is skipped when a staged file is not built by Cargo, its package is not found, or a path dependency is not a committed crate", () => {
@@ -75,15 +70,12 @@ test("the staged files are compared by path and sha256, not by when the receipt 
 });
 test("a staging the sync removed is put back from its kept copy when the sources match, and kept after each staging", async () => {
   const src = (await import("node:fs")).readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
-  // put back: only when the key matches and the receipt is gone from the snapshot
   assert.match(src, /keyOf\(nowParts\) === prior\.key && Array\.isArray\(prior\.kept\) && typeof prior\.receipt === "string" && !fs\.existsSync\(path\.join\(ds\.path, prior\.receipt\)\)/);
-  // kept: the receipt and every staged file, recorded in the state
   assert.match(src, /const files = \[\.\.\.new Set\(\[receiptAbs, \.\.\.\[\.\.\.reportedPaths\(result\)\]\.map\(underApp\)\]\)\]/); assert.match(src, /\.\.\.\(kept \? \{ kept \} : \{\}\)/);
 });
 
 test("the kept copy of a staging holds every path the step reported, the notices of a staged library included", async () => {
   const { reportedPaths } = await import("./stage-ledger.mjs");
-  // The shape of HeardRight's staging on the Dell (30 Nov): a library row carries its licence and notice files as nested paths.
   const staged = { files: [
     { kind: "cargo-bin", path: "src-tauri/binaries/engine.exe", package: "engine" },
     { kind: "native-library", path: "src-tauri/resources/runtime/onnxruntime.dll", license: { path: "src-tauri/resources/third-party/onnxruntime/LICENSE" }, notices: [{ path: "src-tauri/resources/third-party/onnxruntime/NOTICES.txt" }] },
@@ -99,7 +91,6 @@ test("a staging of pinned libraries beside Cargo binaries is recorded for the co
   assert.equal(treeScopedStaging({ files: [{ kind: "remote" }] }), false);
   assert.equal(treeScopedStaging({ files: [{ kind: "something-new" }] }), false, "a kind this gate does not know is not assumed to be pinned");
   assert.equal(treeScopedStaging({ files: [] }), false); assert.equal(treeScopedStaging(null), false);
-  // The record of such a staging is keyed by the tree and marked, and the next run reads the key the same way.
   const src = fs.readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
   assert.match(src, /prior\.scope === "tree" \? treeParts\(\) : partsNow\(prior\.dirs\)/);
   assert.match(src, /\.\.\.\(byTree \? \{ scope: "tree" \} : \{\}\)/);

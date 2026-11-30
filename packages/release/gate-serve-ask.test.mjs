@@ -5,7 +5,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-// The client blocks its own thread while it waits, so the fake server must be another process.
 const serverScript = `
 const net = require("node:net"); const [sock, mode] = process.argv.slice(1); let n = 0;
 net.createServer((c) => { let buf = ""; c.on("data", (d) => { buf += d; if (!buf.includes("\\n")) return; n += 1;
@@ -32,7 +31,6 @@ test("the gate asks the resident gate from its own process: a reply comes back, 
     const before = fs.existsSync(ledger) ? fs.readFileSync(ledger, "utf8").split("\n").filter(Boolean).length : 0;
     const a = askInProcess({ op: "status" }, 3000, { sock: s.sock });
     assert.equal(a.ok, true); assert.equal(a.echo, "status"); assert.equal(a.schema, "rightkit.gate-serve/1"); assert.equal(a.hasIdentity, true); assert.equal(a.n, 1);
-    // Again, and a large reply (a cargo metadata answer is megabytes): each is its own connection, whole.
     const b = askInProcess({ op: "check", size: 3_000_000 }, 5000, { sock: s.sock });
     assert.equal(b.n, 2); assert.equal(b.big.length, 3_000_000);
     const c = serveRequest({ op: "check" }, { env: {}, sock: s.sock });

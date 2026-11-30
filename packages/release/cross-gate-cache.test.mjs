@@ -107,7 +107,6 @@ test("cross-gate RUSTRIGHT_CALLING_GATE and PKG_CONFIG_PATH/LIBDIR produce ident
     assert.deepEqual(inheritedEnvShape(gateAEnv, tool), inheritedEnvShape(gateBEnv, tool));
   }
 
-  // Gate A cold run populates cache + Class A/B histories.
   const histA1 = openClassAHistory({ historyRoot, storeDir });
   const histB1 = openClassBHistory({ historyRoot, storeDir });
   const resA = await runScans(plan, {
@@ -125,7 +124,6 @@ test("cross-gate RUSTRIGHT_CALLING_GATE and PKG_CONFIG_PATH/LIBDIR produce ident
   histA1.record(resA.classACacheDecision);
   histB1.record(resA.classBCacheDecision);
 
-  // Gate B warm run with different RUSTRIGHT_* & PKG_CONFIG_* env vars must produce identical keys and 0 dispatches.
   const histA2 = openClassAHistory({ historyRoot, storeDir });
   const histB2 = openClassBHistory({ historyRoot, storeDir });
   const resB = await runScans(plan, {
@@ -239,7 +237,6 @@ test("forecast() returns expected:'hit' on non-input key drift (inheritedEnv or 
   ];
   const plan = { roots: { contentRoot: repo, liveRoot: repo }, scans };
 
-  // Seed warm baseline.
   const hA0 = openClassAHistory({ historyRoot, storeDir });
   const hB0 = openClassBHistory({ historyRoot, storeDir });
   const seed = await runScans(plan, {
@@ -255,7 +252,6 @@ test("forecast() returns expected:'hit' on non-input key drift (inheritedEnv or 
   hA0.record(seed.classACacheDecision);
   hB0.record(seed.classBCacheDecision);
 
-  // 1. inheritedEnv drifted while source inputs & command stayed identical -> Class A forecast predicts "hit", admission blocks before dispatch!
   const hA1 = openClassAHistory({ historyRoot, storeDir });
   const driftedEnv = await runScans(plan, {
     classes: ["A"],
@@ -275,7 +271,6 @@ test("forecast() returns expected:'hit' on non-input key drift (inheritedEnv or 
   assert.equal(driftedEnv.scans[0].code, "CLASS_A_CACHE_DISAGREEMENT");
   assert.equal(dispatches, 2, "must stop before dispatching Class A");
 
-  // 2. toolVersion drifted while source inputs & command stayed identical -> Class B forecast predicts "hit", admission blocks before dispatch!
   nodeVersion = "v22.9.9";
   const hB1 = openClassBHistory({ historyRoot, storeDir });
   const driftedTool = await runScans(plan, {
@@ -295,7 +290,6 @@ test("forecast() returns expected:'hit' on non-input key drift (inheritedEnv or 
   assert.equal(driftedTool.scans[0].code, "CLASS_B_CACHE_DISAGREEMENT");
   assert.equal(dispatches, 2, "must stop before dispatching Class B");
 
-  // 3. Direct forecast check: changing inputs or command is a legitimate invalidation ("run").
   nodeVersion = "v22.0.0";
   const [fp] = seed.classBCacheDecision.fingerprints;
   const hBCheck = openClassBHistory({ historyRoot, storeDir });

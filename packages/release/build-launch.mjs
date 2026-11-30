@@ -1,37 +1,3 @@
-// The one door for the build and test commands RightKit launches for an app or a unit (rightkit#1241): on a broker-managed host
-// every such command is a broker job, so class A admission, the one-build-per-app claim, the in-place freeze and the host's
-// resource limits apply to it as they do to a cargo build; on a host without a broker it runs directly, as before.
-//
-// - pnpm <args>                 -> <rustright> run rightkit-pnpm -- <args>   (the broker's pnpm adapter; compile-flagged on the broker)
-// - node <script> <args>        -> <rustright> run rightkit-node -- <script> <args>   (a script inside the job's workspace, relative path)
-// - cargo <args>               -> <rustright> cargo <args>   (by the resolved broker client, whatever path the caller named: a real
-//                                  cargo binary is never launched around the broker)
-// - rustright <args>           -> <rustright> <args>         (the resolved broker client)
-// - rightkit-qa <args>         -> refused on every route (GATE-CONTRACT GC-A07): a build stage runs no QA step; QA journeys run after the build
-//                                  against the installed dev copy (`right-release qa --stage installed`, which starts the runner itself, never through this door)
-// - this package's right-release -> unchanged (same NODE_OPTIONS as this process): it orchestrates, and every build it starts comes back
-//                                  through this door
-// A SNAPSHOT STAGE (the gate's carrier map is in the environment, RIGHTKIT_CARRIED_CARGO_MAP) carries every one of those steps itself: a
-// `cargo` step, and a pnpm, node or swift step as a snapshot-bound adapter job (carried-adapter-run.mjs, rustright#190), one signed,
-// ledgered request each, with the compiles of the step's children (the Tauri CLI) nested under it. A pnpm `install` step of a snapshot
-// stage is skipped: the gate already installed the snapshot's dependencies.
-// - swift <args>                -> <rustright> run rightkit-swift -- <args>   (a native helper's SwiftPM build; carried like the others on a snapshot stage)
-// A carried adapter step's own environment (the `env` the step declares, passed as `host.stepEnv`) is forwarded as the adapter request's
-// environment: the door sets RUSTRIGHT_ADAPTER_ENV to exactly those names (adapter-env.mjs), the broker accepts the names the adapter's
-// registration lists in `env` (RK_ADAPTER_ENV_DENIED, adapter.rs check_environment; the client refuses a reserved name first, shims.rs adapter_environment), and the
-// values are bound into the signed request. A step with no env gets no RUSTRIGHT_ADAPTER_ENV.
-// - rustright run <adapter> -- <args> on a snapshot stage -> the same step as the adapter's own program (pnpm, node, swift), so
-//                                  the door's rules apply to it; any other `rustright <command>` there is refused (RK_BUILD_LAUNCH_REFUSED)
-// - pnpm exec <target>          -> only a target in EXEC_TARGETS (tauri) on a broker host; pnpm exec right-release runs the gate's own right-release: the door keeps this one list because the
-//                                  broker enforces a target list only when the operator's pnpm registration carries `opaqueTargets.exec`, so `pnpm exec node -e ...` would otherwise pass the node flag ban
-// - anything else               -> refused on a managed host: no broker adapter runs it yet, and running it directly would bypass the
-//                                  broker (fail closed; the per-app impact is mapped in rightkit#1241)
-// - xcodegen | xcodebuild | gradle (./gradlew) | cmake -> the tool's own adapter (native-adapters.mjs maps the tool to `rightkit-<tool>` and makes its paths relative to the step's directory); the broker
-//                                  judges the argv, the call's shape and its files at admission (RK_ADAPTER_UNKNOWN, RK_ADAPTER_ARGV_DENIED, RK_ADAPTER_PIN_REQUIRED); never an environment; a
-//                                  signing-properties file is a typed path handoff that a broker route refuses before launch (RK_NATIVE_SIGNING_FILE_UNSUPPORTED). The client of an uncarried one is the resolved
-//                                  executor's (the declared Linux broker's, else the managed runtime client), never a PATH lookup. `createNativeRunner` is the production runner the iOS and Android lanes inject.
-// A launch from inside a broker job is routed the same way: the broker attributes it to its parent job by the parent's own
-// capability token (never by an environment marker this module reads), so no launch here decides to skip the broker.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,29 +12,19 @@ import { cargoCommandIndex, expandCargoAliases } from "./cargo-target-shim.mjs";
 import { swiftScratchRefusal } from "./swift-scratch.mjs";
 import { NATIVE_ADAPTERS, NATIVE_SIGNING_FILE_ENV, nativeManagedOutputs, nativeOutputsFromReceipt, nativeSigningFileRefusal, nativeStateDir, nativeToolLaunch, nativeToolOf } from "./native-adapters.mjs";
 
-/** The environment variable the door sets for a stage that runs from a commit snapshot (gate-stages.mjs CHECKOUT_ENV). */
 const SNAPSHOT_STAGE_ENV = "RK_GATE_CHECKOUT";
 
 export const BUILD_LAUNCH_REFUSED = "RK_BUILD_LAUNCH_REFUSED";
-/** Why a `rightkit-qa` step never launches through this door (GATE-CONTRACT GC-A07). */
 const QA_STEP_REMOVED = "a build or test step runs no QA (GATE-CONTRACT GC-A07): QA journeys run after the build against the installed dev copy, started by `right-release qa --stage installed`";
 const OWN_RIGHT_RELEASE = fileURLToPath(new URL("./cli/right-release.mjs", import.meta.url));
-// GB-06: the helpers the package recipes generate (package-recipe-targets.mjs) are this package's own release operations, run by this very Node binary at their exact installed
-// paths, like right-release itself: they orchestrate in the gate's own session, and every build-capable child they start comes back through this door as a carried step.
-// Only these exact files qualify; an edited app or a copy under its node_modules is a different path and is refused like any other script outside the job's workspace.
 const RECIPE_BUILD_HELPER = fileURLToPath(new URL("./recipe-build.mjs", import.meta.url));
 const CREATE_MAC_UPDATER_HELPER = fileURLToPath(new URL("./create-mac-updater.mjs", import.meta.url));
 export const INTERNAL_RELEASE_HELPERS = Object.freeze([OWN_RIGHT_RELEASE, RECIPE_BUILD_HELPER, CREATE_MAC_UPDATER_HELPER]);
 const CARRIED_RUN = fileURLToPath(new URL("./carried-cargo-run.mjs", import.meta.url));
 const CARRIED_ADAPTER_RUN = fileURLToPath(new URL("./carried-adapter-run.mjs", import.meta.url));
-// pnpm options that take the next argument as their value (so that value is not the command).
 const PNPM_VALUE_OPTIONS = new Set(["--dir", "-C", "--filter", "-F", "--prefix", "--config", "--reporter", "--workspace-concurrency"]);
-// Node flags that change no code path; everything else before the script (-e, --eval, -p, --import, -r, --require, --loader, …) refuses.
 const NODE_FLAGS = /^--(?:disable-warning=[A-Za-z0-9_-]+|no-experimental-webstorage|no-warnings|enable-source-maps|max-old-space-size=\d+|stack-size=\d+)$/;
-/** The pnpm `exec` targets the door sends to the broker: exactly the reference registration's `opaqueTargets.exec` (GB-03; rightkit#1528). `pnpm exec right-release`
- * runs this package's own right-release in the gate's Node (GB-06, below); vite runs through a committed package script (`pnpm run <script>`). */
 export const EXEC_TARGETS = Object.freeze(["tauri"]);
-/** The broker adapter a `rustright run <adapter> -- ...` names, and the program whose door rules judge the step. */
 const ADAPTER_PROGRAMS = Object.freeze({ "rightkit-pnpm": "pnpm", "rightkit-node": "node", "rightkit-swift": "swift", "rightkit-xcodegen": "xcodegen", "rightkit-xcodebuild": "xcodebuild", "rightkit-gradle": "gradle", "rightkit-cmake": "cmake" });
 const name = (program) => path.basename(String(program ?? "").replaceAll("\\", "/")).replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
 
@@ -79,7 +35,6 @@ function refuse(message, reason) {
   throw error;
 }
 
-/** Why a `cargo ndk` output directory (`-o` / `--output-dir`) is one the broker refuses on its text alone (empty, the directory itself, anywhere inside `.git`), or null. Links and the workspace root are the broker's to judge. */
 export function cargoNdkOutputProblem(words) {
   const sub = words.find((word) => !word.startsWith("-"));
   if (sub !== "ndk") return null;
@@ -95,7 +50,6 @@ export function cargoNdkOutputProblem(words) {
   return null;
 }
 
-/** The index of the pnpm command in an argv (the first word that is not an option or an option's value), or -1. */
 function pnpmCommandAt(words) {
   for (let i = 0; i < words.length; i += 1) {
     const w = words[i];
@@ -106,51 +60,30 @@ function pnpmCommandAt(words) {
   return -1;
 }
 
-/**
- * The pnpm command of an argv read LENIENTLY (the first word that is not an option or an option's value), or null. Only the install-skip of a snapshot
- * stage uses it (a stage that skips `install` runs nothing, so a lenient reading can only skip more); everything the door SENDS is judged by the
- * broker's own adapter parser at admission (RK_ADAPTER_ARGV_DENIED, rustright admission_impl.rs `admit_adapter`).
- */
 export function pnpmCommandOf(args) {
   const words = args.map(String);
   const at = pnpmCommandAt(words);
   return at < 0 ? null : words[at];
 }
 
-/** Whether this environment belongs to a snapshot stage: the gate's carrier map or its source split is in it. */
 export const onSnapshotRoute = (env) => Boolean(env?.[CARRIED_MAP_ENV] || env?.[SNAPSHOT_STAGE_ENV]);
 
-/**
- * Why a pnpm step is skipped on the snapshot route, or null: an `install` step (`pnpm install`, `pnpm --dir hub install --frozen-lockfile`)
- * would write into the commit's snapshot after the gate installed its dependencies, and the broker's pnpm adapter refuses it there. The
- * gate's own install is the one the stage runs on (snapshot-check.mjs installSnapshotDependencies).
- */
 export function snapshotInstallSkip(command, args, env) {
   if (name(command) !== "pnpm" || !onSnapshotRoute(env)) return null;
   const sub = pnpmCommandOf(args);
   return sub === "install" || sub === "i" ? `pnpm ${args.join(" ")}: the gate already installed this snapshot's dependencies` : null;
 }
 
-/**
- * `{ command, args }` to launch for a build or test command, or a refusal. `host` carries env, platform, exists, which and readFile
- * (resolveExecutor's inputs); `which` defaults to a PATH lookup over `env`.
- */
 export function buildLaunch(command, args = [], host = {}) {
   if (name(command) === "rightkit-qa") refuse(`rightkit-qa ${args.join(" ")}: ${QA_STEP_REMOVED}`);
   const env = host.env ?? process.env;
   const platform = host.platform ?? process.platform;
   const exists = host.exists;
   const lookup = (cmd) => { const found = resolveExecutable(cmd, { env, hostPlatform: platform, exists: exists ?? (() => false) }); return found ? [found] : []; };
-  // A snapshot stage never installs into the snapshot (the gate did): the step is a logged no-op, on every host.
   if (snapshotInstallSkip(command, args, env)) return { command: process.execPath, args: [CARRIED_ADAPTER_RUN, "--skip-install", ...args.map(String)] };
-  // Inside a gate run outside the broker by Adrian's recorded exception (managed-cargo.mjs NO_BROKER_ENV, set only for that live door run's
-  // children), a child step (web-build's tsc, a native helper) takes the same direct route as the gate's own cargo children, not a refusal.
   const executor = resolveExecutor({ env, platform, exists, which: host.which ?? lookup, readFile: host.readFile ?? ((file) => readFileSync(file, "utf8")), forceDirect: gateNoBroker(env) });
   if (executor.kind === "refuse") refuse(`${name(command)} ${args.join(" ")}: ${executor.problem}`);
-  // A direct (Linux) host: the real toolchain, RustRight shim directories off PATH (`env`, to merge into the launch env); a configured
-  // `rustright cargo|rustc|rustdoc …` runs that tool directly; any other `rustright` command has no direct form and is refused.
   if (executor.kind === "direct") {
-    // RA-08: a direct host has no broker, so a native tool (Gradle) runs in the gate's own session, and the signing-properties file's PATH (never its contents) reaches it in its environment, as it always did.
     const signingEnv = host.signingFile && nativeToolOf(command) !== null ? { [NATIVE_SIGNING_FILE_ENV]: String(host.signingFile) } : null;
     const extra = executor.env || signingEnv ? { env: { ...(executor.env ?? {}), ...(signingEnv ?? {}) } } : {};
     if (name(command) === "rustright") {
@@ -165,9 +98,6 @@ export function buildLaunch(command, args = [], host = {}) {
     for (const key of QA_HANDOFF_ENV) if (typeof env[key] === "string" && env[key] !== "") found[key] = env[key];
     return found;
   };
-  // GB-05: a Cargo suite consumer (`cargo test|bench|run|nextest`) receives the signed handoff names the same way, through RUSTRIGHT_FORWARD_ENV
-  // (the client forwards the caller's value for each name, for these runtime commands only; the repository declares both names in `forwardEnv` of its
-  // `.rustright/broker.json`, or the host lists them in `buildRules.forwardTestEnv`). Nothing here carries a signing key or credential.
   const cargoHandoffEnv = (cargoArgs) => {
     const present = Object.keys(handoffEnv());
     const cargoWords = expandCargoAliases(cargoArgs.map(String));
@@ -179,25 +109,15 @@ export function buildLaunch(command, args = [], host = {}) {
     const existing = String(env.RUSTRIGHT_FORWARD_ENV ?? "").split(",").map((n) => n.trim()).filter(Boolean);
     return { env: { RUSTRIGHT_FORWARD_ENV: [...new Set([...existing, ...present])].join(",") } };
   };
-  // A snapshot stage's `cargo` and `rustright cargo` steps are carried (stage-seam.mjs), never sent to the client: one signed, ledgered
-  // request per call, from the step's working directory, on every platform (rightkit#1301 F3).
   const carriedArgs = program === "cargo" ? args : program === "rustright" && String(args[0]) === "cargo" ? args.slice(1) : null;
-  // R3-X02: the broker's cargo-ndk output rule (rustright-policy ndk.rs `check_output_dir`): the libraries go to a directory strictly inside the workspace, never `.git`. The lexical half is judged here, before the send.
   const ndkProblem = carriedArgs ? cargoNdkOutputProblem(carriedArgs.map(String)) : null;
   if (ndkProblem) refuse(`RK_NDK_OUTPUT_DENIED: cargo ${carriedArgs.join(" ")}: ${ndkProblem}; the broker's cargo-ndk output check would refuse it, so it is not sent`, "RK_NDK_OUTPUT_DENIED");
   const carried = carriedArgs ? carriedCargoMapOf(env) : null;
-  // A carrier map that cannot be read is a refusal, never a fallback to the uncarried client (rightkit#1301 M1).
   if (carried?.error) refuse(`${name(command)} ${args.join(" ")}: ${carried.error}; a snapshot stage's Cargo step is never sent to the client around its carrier`);
   if (carriedArgs && carried?.map) return { command: process.execPath, args: [CARRIED_RUN, ...carriedArgs.map(String)], ...cargoHandoffEnv(carriedArgs) };
   const client = () => lookup("rustright")[0] ?? refuse(`rustright is not on PATH: on a broker-managed host ${program} runs only as a broker job`);
-  // A snapshot stage's pnpm, node and swift steps are carried adapter jobs (carried-adapter-run.mjs); anywhere else they are the client's `run`.
-  // A QA step is not one of them: the door refuses it (see the rightkit-qa branch below).
   const adapterMap = ["pnpm", "node", "swift"].includes(program) || nativeToolOf(command) !== null ? carriedCargoMapOf(env) : null;
   if (adapterMap?.error) refuse(`${name(command)} ${args.join(" ")}: ${adapterMap.error}; a snapshot stage's step is never sent to the client around its carrier`);
-  // The step's own environment rides the adapter request (adapter-env.mjs): RUSTRIGHT_ADAPTER_ENV names exactly what the step declares, plus the
-  // signed-artifact handoff (GB-05) when a sign step set it in this environment. The gate judges only what it alone can (signing material, a name or value that
-  // cannot ride the list); a reserved or unregistered key is refused by the client (shims.rs adapter_environment) and by the broker's admission
-  // (RK_ADAPTER_ENV_DENIED, admission_impl.rs `admit_adapter`, adapter.rs check_environment), naming the key and the registered set.
   const stepEnvLaunch = () => {
     try {
       return adapterEnvLaunch({ ...(host.stepEnv ?? {}), ...handoffEnv() });
@@ -208,9 +128,6 @@ export function buildLaunch(command, args = [], host = {}) {
       throw refusal;
     }
   };
-  // The client a NATIVE launch uses is the resolved executor's, never a PATH lookup: the declared Linux broker's validated client (executor.client), else the installed managed runtime client of a
-  // Mac or Dell host (managedRuntimeClient: the live runtime at its final RustRight path, the control root's, the pre-cutover link). A `rustright` on PATH is a name the executor choice noticed, not an
-  // identity: nothing is launched until the exact client is found, and none is found by searching PATH.
   const executorClient = () => executor.client ?? managedRuntimeClient(env, platform, exists) ?? refuse(`${name(command)} ${args.join(" ")}: no installed RustRight client for this broker-managed ${platform} host (the declared Linux broker client, or the managed runtime client); a native build tool is never launched through a PATH lookup`, "RK_NATIVE_CLIENT_UNRESOLVED");
   const adapterLaunch = (adapter, adapterArgs, resolveClient = client) => {
     const stepLaunchEnv = stepEnvLaunch();
@@ -221,21 +138,14 @@ export function buildLaunch(command, args = [], host = {}) {
   if (program === "rustright") {
     const snapshotMap = carriedCargoMapOf(env);
     if (!snapshotMap) {
-      // The client spelling of the QA adapter is refused as well (GATE-CONTRACT GC-A07).
       if (args[0] === "run" && String(args[1]) === "rightkit-qa") refuse(`rustright ${args.join(" ")}: ${QA_STEP_REMOVED}`);
       return { command: client(), args: args.map(String) };
     }
     if (snapshotMap.error) refuse(`rustright ${args.join(" ")}: ${snapshotMap.error}; a snapshot stage's step is never sent to the client around its carrier`);
-    // A snapshot stage: `rustright run <adapter> -- <args>` is that adapter's step (judged by the door's rules for its program, then carried);
-    // any other `rustright <command>` is an uncarried client call that no registered adapter takes, so it is refused, naming the step.
     const adapterProgram = args[0] === "run" && args[2] === "--" ? ADAPTER_PROGRAMS[String(args[1])] : undefined;
     if (!adapterProgram) refuse(`rustright ${args.join(" ")}: a snapshot stage carries every compile, and this client call maps to no registered adapter (rustright run rightkit-pnpm|rightkit-node|rightkit-swift -- <args>); it is never sent to the client uncarried`);
     return buildLaunch(adapterProgram, args.slice(3), host);
   }
-  // GB-51 / RA-07..RA-09: a declared native build tool (xcodegen, xcodebuild, Gradle and its wrapper, CMake) is a snapshot-bound adapter job of its own constrained adapter (native-adapters.mjs): its argv is
-  // judged by the broker at admission (an output override, an unregistered flag or a shape it has no managed form for is refused there: RK_ADAPTER_ARGV_DENIED, RK_ADAPTER_PIN_REQUIRED), its paths are made
-  // relative to the step's directory here, and the step carries no environment of its own: the signing-properties file is a typed handoff, never an environment, and refuses
-  // here when no broker can carry it. The client is the resolved executor's. Nothing runs the tool around the broker, and no generic spawn stands in for a compiler-capable phase.
   const nativeTool = nativeToolOf(command);
   if (nativeTool !== null) {
     const entry = NATIVE_ADAPTERS[nativeTool];
@@ -245,32 +155,23 @@ export function buildLaunch(command, args = [], host = {}) {
     const signing = nativeSigningFileRefusal(nativeTool, host.signingFile, { signerRoot: host.signerRoot });
     if (signing) refuse(`${signing.code}: ${signing.message}`, signing.code);
     const launchedBare = adapterLaunch(entry.adapter, launch.args, executorClient);
-    // The declared Linux broker's client talks to the endpoint the route validated (executor.env), not to whatever the environment names.
     const launched = !adapterMap?.map && executor.env ? { ...launchedBare, env: { ...(launchedBare.env ?? {}), ...executor.env } } : launchedBare;
-    // What the caller needs to map the receipt back: the tool, the adapter, the argv as SENT and the step's snapshot-relative directory (the broker keys its per-project state by it).
     const snapshotRoot = adapterMap?.map?.broker?.snapshot?.path;
     const real = (dir) => { try { return realpathSync(dir); } catch { return path.resolve(dir); } };
     const relativeCwd = typeof snapshotRoot === "string" && snapshotRoot ? path.relative(real(snapshotRoot), real(cwd)).split(path.sep).join("/") : null;
     return { ...launched, native: { tool: nativeTool, adapter: entry.adapter, args: launch.args, relativeCwd, carried: Boolean(adapterMap?.map) } };
   }
   if (program === "swift") {
-    // GB-67: the broker owns SwiftPM's scratch and build path; a caller that names one is refused here, typed, before anything is sent.
     const owned = swiftScratchRefusal(args.map(String));
     if (owned) refuse(`${owned.code}: ${owned.message}`);
     return adapterLaunch("rightkit-swift", args.map(String));
   }
-  // This package's own right-release, run by this very Node binary (not any executable named node), with no startup code added by
-  // the caller: NODE_OPTIONS is empty or exactly this process's own string (a hook's env could otherwise --import code that builds
-  // outside the broker; reordered tokens can re-pair an option with another value, so nothing short of equality is accepted).
   if (command === process.execPath && INTERNAL_RELEASE_HELPERS.includes(path.resolve(String(args[0] ?? "")))) {
     const options = String(env.NODE_OPTIONS ?? "");
     if (options.trim() !== "" && options !== String(process.env.NODE_OPTIONS ?? "")) refuse(`right-release ${args.slice(1).join(" ")}: NODE_OPTIONS is neither empty nor exactly this process's own; on a broker-managed host the door's own right-release runs with no added startup code (rightkit#1241)`);
     return { command, args };
   }
   if (program === "node") {
-    // Leading node flags are limited to ones that change no code path (warnings, web storage, heap/stack size); an eval, import,
-    // require or loader flag would run code that is not the script, so it is refused. The adapter takes the script as a path
-    // relative to the job's workspace (its cwd); an absolute or escaping path is refused here and by the broker's relpath check.
     const at = args.findIndex((a) => !String(a).startsWith("-"));
     const flags = (at < 0 ? args : args.slice(0, at)).map(String);
     const bad = flags.find((f) => !NODE_FLAGS.test(f));
@@ -282,16 +183,11 @@ export function buildLaunch(command, args = [], host = {}) {
   }
   if (program === "pnpm") {
     const words = args.map(String);
-    // rightkit#1528: an app config's `pnpm exec right-release <args>` is this package's own right-release (GB-06), run in the gate's Node under the same
-    // NODE_OPTIONS rule; the broker's registration admits only `tauri` as an exec target, so it is never sent there.
     if (words[0] === "exec" && words[1] === "right-release") {
       const options = String(env.NODE_OPTIONS ?? "");
       if (options.trim() !== "" && options !== String(process.env.NODE_OPTIONS ?? "")) refuse(`pnpm ${words.join(" ")}: NODE_OPTIONS is neither empty nor exactly this process's own; on a broker-managed host the door runs right-release only with no added startup code`);
       return { command: process.execPath, args: [OWN_RIGHT_RELEASE, ...words.slice(2)] };
     }
-    // The pnpm argv grammar (command token, global flags, `--if-present`, the opaque tail, the pack destination, the snapshot subcommands) is judged by the broker at
-    // admission (RK_ADAPTER_ARGV_DENIED, admission_impl.rs `admit_adapter` -> adapter.rs check_argv and snapshot_argv_check), not mirrored here; nothing is rewritten.
-    // `pnpm exec <target> ...`: the door keeps its own list of the targets the apps' configs run (the broker's target list exists only when the registration has one).
     const execAt = pnpmCommandAt(words);
     if (execAt >= 0 && words[execAt] === "exec" && !EXEC_TARGETS.includes(words[execAt + 1] ?? "")) refuse(`pnpm ${words.join(" ")}: pnpm exec target ${JSON.stringify(words[execAt + 1] ?? null)} is not allowed (allowed: ${EXEC_TARGETS.join(", ")}); on a broker-managed host pnpm exec runs only those, as a broker job (rightkit#1241)`);
     return adapterLaunch("rightkit-pnpm", words);
@@ -299,24 +195,6 @@ export function buildLaunch(command, args = [], host = {}) {
   return refuse(`${program} ${args.join(" ")}: no broker adapter runs this command yet, and on a broker-managed host a build or test command never runs around the broker (rightkit#1241)`);
 }
 
-/**
- * The production runner of the native compile phases (RA-07, RA-08, RA-09), for the iOS and Android callers to inject: `createNativeRunner({ cwd, env, ... }).run(command, args, options)`.
- * It is the real route and nothing else: `buildLaunch` decides (the tool-to-adapter mapping, the relative paths, the executor's client, the typed signing-file handoff; the broker judges the call), a carried step goes
- * through the carrier in this process (`runStageAdapter`: one seam call filed in the stage's ledger, its receipt read), an uncarried one through the resolved executor's client (the broker decides). There is NO
- * executor parameter: a test injects a host description (`which`, `exists`, `readFile`) to `plan`, which only maps and spawns nothing. A command that is not a native build tool is
- * refused (`RK_NATIVE_TOOL_REFUSED`): a compiler-capable phase never falls back to a generic spawn, and a non-compiling query (`plutil`, `git`) is the caller's own direct step.
- *
- * `plan(command, args, options)` returns the launch (`{ command, args, env?, native }`) or throws the door's refusal (`code` RK_BUILD_LAUNCH_REFUSED, `reason` the typed code).
- * `run(command, args, options)` is synchronous and returns this fixed shape (spawnSync-compatible: `status`, `signal`, `stdout`, `stderr`, `error`):
- *   { ok, status, signal, stdout, stderr, error, refusal: { code, message } | null,             // a refusal is before any launch: nothing was sent, status is null
- *     tool, adapter, argv, carried, relativeCwd,                                  // what was sent (argv after relativization); null on a refusal before the plan
- *     requestId, outputDir,                                                                    // the verified job (carried and verified), else null
- *     outputs: { ok, source: "receipt" | "grammar", state, outputs: [{ role, path }], byRole, unresolved?: [role] } | { ok: false, problem } | null,
- *     nestedChildren }
- * `outputs` maps the call's managed locations by role under the job's verified output directory: "receipt" when the verified signed receipt's `executable.managedOutputs` was read back and equals the grammar's
- * mapping; "grammar" when the carrier surfaced only the output directory (the result bundle of a test action is then `unresolved` unless the request id is known). A caller consumes `byRole`, never a path of its own.
- * options: `cwd`, `env` (the step's own launch environment, none of it forwarded), `stdio`, `timeout`, `signingFile` and `signerRoot` (the signing-properties file handoff, path only).
- */
 export function createNativeRunner({ cwd = process.cwd(), env = process.env, platform = process.platform, exists = existsSync, which, readFile, signerRoot } = {}) {
   const hostOf = (options) => ({
     env: options.env ?? env, platform, exists, cwd: options.cwd ?? cwd,

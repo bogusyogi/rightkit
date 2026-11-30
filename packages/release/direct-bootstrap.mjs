@@ -23,12 +23,6 @@ export function sha256File(path) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
-// The RightRelease PowerShell bootstrap is still generated and published to R2
-// as the branded installer's outer verifier. It must not be embedded into the
-// Membrane Tauri NSIS installer resource set: Section Install now lays the
-// versioned payload down and runs `membrane activate` directly (see
-// docs/MEMBRANE-INSTALLER-SIMPLIFICATION-CONTRACT-2026-09-02.md). This guard
-// throws loudly if anyone re-wires the payload into that resource set.
 export function assertBootstrapNotEmbeddedInNsis(product, resourceNames) {
   if (product !== "membrane") return;
   const embedded = [...(resourceNames ?? [])].filter((name) => /(^|[\\/])install\.ps1$/i.test(String(name)));
@@ -93,11 +87,6 @@ export function createPortableArchive({ sourceDir, outputPath, commandRunner = s
   const source = realpathSync(sourceDir);
   const outputDir = resolve(dirname(outputPath));
   mkdirSync(outputDir, { recursive: true });
-  // On Windows, resolve the System32 bsdtar explicitly: PATH often finds GNU
-  // tar (Git Bash) first, which reads a colon in -f as a remote host spec and
-  // cannot write zip at all — its -a silently emits plain tar bytes for a
-  // .zip suffix. bsdtar writes a real zip. Run from the output directory with
-  // a bare filename so the invocation stays safe under either tar.
   const tarProgram = process.platform === "win32"
     ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe")
     : "tar";
@@ -271,10 +260,6 @@ export function renderPowerShellBootstrap({
     ...(priorExecutableMinVersion ? { priorExecutableMinVersion } : {}),
     ...(allowLocalReleaseRoot ? { allowLocalReleaseRoot: true } : {}),
   };
-  // Bind generated contract metadata so a caller cannot pass a marker plus an
-  // arbitrary base64 payload and have it treated as a RightRelease bootstrap.
-  // This is not a replacement for manifest catalog signing; it is a structural
-  // integrity fence for the executable bootstrap source itself.
   contract.contractSha256 = createHash("sha256").update(canonicalJson(contract)).digest("hex");
   const contractB64 = Buffer.from(JSON.stringify(contract)).toString("base64");
   const lines = [
@@ -288,8 +273,6 @@ export function renderPowerShellBootstrap({
     "$Contract = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(" + psQuote(contractB64) + ")) | ConvertFrom-Json",
     "$AcceptedSigners = @{}; $Contract.acceptedManifestSigners.PSObject.Properties | ForEach-Object { $AcceptedSigners[$_.Name] = $_.Value }",
     "$InstallRoot = Join-Path $env:LOCALAPPDATA " + psQuote(installRootSubdir),
-    // In place at one fixed path: no versions/ folder, no per-version, per-digest or per-run directory, no junction.
-    // `current` is the real install; `current.staging` is written and verified but never run; `current.previous` is a transient park, deleted on success.
     "$Current = Join-Path $InstallRoot 'current'",
     "$Staging = Join-Path $InstallRoot 'current.staging'",
     "$Previous = Join-Path $InstallRoot 'current.previous'",
@@ -299,9 +282,6 @@ export function renderPowerShellBootstrap({
     "function Resolve-HealthPath($Value, [string]$JsonPath) { $CurrentValue = $Value; foreach ($Segment in $JsonPath.Split('.')) { if ($Segment -match '^\\d+$') { $Index = [int]$Segment; if ($null -eq $CurrentValue -or $Index -ge @($CurrentValue).Count) { throw ('Health path is missing: ' + $JsonPath) }; $CurrentValue = @($CurrentValue)[$Index] } else { $Property = $CurrentValue.PSObject.Properties[$Segment]; if ($null -eq $Property) { throw ('Health path is missing: ' + $JsonPath) }; $CurrentValue = $Property.Value } }; return $CurrentValue }",
     "function Assert-Health($Health, [string]$ActiveVersion) { foreach ($Assertion in $Contract.healthAssertions) { $Actual = Resolve-HealthPath $Health ([string]$Assertion.path); if ($Assertion.PSObject.Properties.Name -contains 'equals') { $Expected = $Assertion.equals; if ($Expected -is [string]) { $Expected = $Expected.Replace('{version}', $ActiveVersion).Replace('{current}', $Current).Replace('{installRoot}', $InstallRoot) }; if ($Actual -ne $Expected) { throw ('Health assertion failed: ' + $Assertion.path) } } elseif ($Assertion.nonempty -eq $true) { if ($null -eq $Actual -or ([string]$Actual).Trim().Length -eq 0) { throw ('Health assertion failed: ' + $Assertion.path) } } elseif (@($Actual).Count -lt [int]$Assertion.minCount) { throw ('Health assertion failed: ' + $Assertion.path) } } }",
     "function Resolve-PriorVersion($PriorExePath, $PriorLeaf) { if ($PriorExePath -and (Test-Path -LiteralPath $PriorExePath -PathType Leaf)) { $Info = (Get-Item -LiteralPath $PriorExePath).VersionInfo; $Candidate = [string]$Info.ProductVersion; if ([string]::IsNullOrWhiteSpace($Candidate)) { $Candidate = [string]$Info.FileVersion }; $Match = [regex]::Match($Candidate, '(\\d+\\.\\d+\\.\\d+)'); if ($Match.Success) { return $Match.Groups[1].Value } }; if ($PriorLeaf) { $LeafMatch = [regex]::Match([string]$PriorLeaf, '^(\\d+\\.\\d+\\.\\d+)(?:-|$)'); if ($LeafMatch.Success) { return $LeafMatch.Groups[1].Value } }; return $null }",
-    // Every executable the installer invokes (prior probes, activation,
-    // health) runs through one bounded launcher: a hung or TUI-launching
-    // legacy binary must never stall installation or rollback forever.
     String.raw`function ConvertTo-NativeArgument([AllowEmptyString()][string]$Value) {
   # Start-Process joins ArgumentList with spaces; quote each argv element for
   # the Windows native command-line parser, including empty/trailing-slash args.
@@ -355,8 +335,6 @@ function Invoke-BoundedExe($Path, [string[]]$Arguments, [int]$TimeoutSeconds) {
       "$ReleaseBase = if ($Version) { " + psQuote("https://github.com/" + repository + "/releases/download/v") + " + $Version } else { $null }",
       "$Work = Join-Path ([IO.Path]::GetTempPath()) (" + psQuote(product + "-install-") + " + [guid]::NewGuid())",
       "New-Item -ItemType Directory -Force -Path $Work | Out-Null",
-      // Early failures (download, catalog, checksum, preflight) throw before the activation
-      // try/finally; the trap removes $Work for them, and stale dirs from older bootstraps are swept.
       "trap { try { if ($Work -and (Test-Path -LiteralPath $Work)) { Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue } } catch {}; break }",
       "Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter " + psQuote(product + "-install-*") + " -ErrorAction SilentlyContinue | Where-Object { $_.FullName -ne $Work -and $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }",
       "$ManifestPath = Join-Path $Work 'release-manifest.json'; $SignaturePath = Join-Path $Work 'release-manifest.cat'; $ChecksumsPath = Join-Path $Work 'checksums.json'",
@@ -373,8 +351,6 @@ function Invoke-BoundedExe($Path, [string[]]$Arguments, [int]$TimeoutSeconds) {
       "$ReleaseBase = " + psQuote("https://github.com/" + repository + "/releases/download/v") + " + $Version",
       "$Work = Join-Path ([IO.Path]::GetTempPath()) (" + psQuote(product + "-install-") + " + [guid]::NewGuid())",
       "New-Item -ItemType Directory -Force -Path $Work | Out-Null",
-      // Early failures (download, catalog, checksum, preflight) throw before the activation
-      // try/finally; the trap removes $Work for them, and stale dirs from older bootstraps are swept.
       "trap { try { if ($Work -and (Test-Path -LiteralPath $Work)) { Remove-Item -LiteralPath $Work -Recurse -Force -ErrorAction SilentlyContinue } } catch {}; break }",
       "Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter " + psQuote(product + "-install-*") + " -ErrorAction SilentlyContinue | Where-Object { $_.FullName -ne $Work -and $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }",
       "$ManifestPath = Join-Path $Work 'release-manifest.json'; $SignaturePath = Join-Path $Work 'release-manifest.cat'; $ChecksumsPath = Join-Path $Work 'checksums.json'",
@@ -429,10 +405,6 @@ function Invoke-BoundedExe($Path, [string[]]$Arguments, [int]$TimeoutSeconds) {
     "$StatusArgsTemplate = " + psArray(statusArgs),
     "$PreflightArgsTemplate = " + psArray(preflightArgs),
     "$PreflightArgs = @(Expand-BootstrapArgs $PreflightArgsTemplate $VersionRoot $Version)",
-    // A prior executable predating the installer verb surface (statusArgs /
-    // activationArgs) must never be invoked: legacy binaries can fall through
-    // to an interactive UI whose startup side effects (services, daemons,
-    // resident workers) corrupt the new install's own probes.
     "$PriorCliCapable = $true; if ($Contract.priorExecutableMinVersion) { $PriorCliCapable = ($null -ne $PriorVersion -and ([version]$PriorVersion -ge [version]$Contract.priorExecutableMinVersion)) }",
     "$PriorStatus = $null; if ($PriorTarget -and $PriorCliCapable) { $PriorExe = Join-Path $Current " + psQuote(executablePath.replaceAll("/", "\\")) + "; $PriorStatusArgs = @(Expand-BootstrapArgs $StatusArgsTemplate ([string]$PriorTarget) $PriorVersion); try { $PriorStatus = ((Invoke-BoundedExe $PriorExe $PriorStatusArgs 60) | Out-String).Trim() } catch {} }",
     "@{ schemaVersion=1; priorTarget=$PriorTarget; priorVersion=$PriorVersion; targetVersion=$Version; priorStatus=$PriorStatus } | ConvertTo-Json -Depth 8 | Set-Content -Encoding UTF8 $Journal",
@@ -441,16 +413,12 @@ function Invoke-BoundedExe($Path, [string[]]$Arguments, [int]$TimeoutSeconds) {
     "try {",
     "  if (Test-Path $Current) { Rename-Item -LiteralPath $Current -NewName (Split-Path -Leaf $Previous); $PriorDetached = $true }; Rename-Item -LiteralPath $Staging -NewName (Split-Path -Leaf $Current); $Switched = $true",
     "  $StableExe = Join-Path $Current " + psQuote(executablePath.replaceAll("/", "\\")),
-    // Nothing runs from a new path: the preflight, activation and health probes all run at the fixed `current` path, and a failure renames `current.previous` back.
     "  if ($PreflightArgs.Count) { Invoke-BoundedExe $StableExe $PreflightArgs 120 | Out-Null; if ($LASTEXITCODE -ne 0) { throw 'Activation preflight failed' } }",
     "  $ActivationArgs = @(Expand-BootstrapArgs $ActivationArgsTemplate $VersionRoot $Version); $StatusArgs = @(Expand-BootstrapArgs $StatusArgsTemplate $VersionRoot $Version)",
     "  Invoke-BoundedExe $StableExe $ActivationArgs 240 | Out-Null; if ($LASTEXITCODE -ne 0) { throw 'Activation failed' }",
     "  $HealthText = ((Invoke-BoundedExe $StableExe $StatusArgs 120) | Out-String).Trim(); if ($LASTEXITCODE -ne 0) { throw 'Health command failed' }; $Health = $HealthText | ConvertFrom-Json",
     "  Assert-Health $Health $Version",
     "  $StableBin = Split-Path $StableExe -Parent; $InstallRootResolved = [IO.Path]::GetFullPath($InstallRoot).TrimEnd([IO.Path]::DirectorySeparatorChar); $UserPath = [Environment]::GetEnvironmentVariable('Path','User'); $Kept = @($UserPath -split ';' | Where-Object { $Entry = $_.Trim(); $Entry -ne '' -and -not ($Entry.TrimEnd([IO.Path]::DirectorySeparatorChar).StartsWith(($InstallRootResolved + [IO.Path]::DirectorySeparatorChar), [StringComparison]::OrdinalIgnoreCase) -and -not $Entry.TrimEnd([IO.Path]::DirectorySeparatorChar).Equals($StableBin.TrimEnd([IO.Path]::DirectorySeparatorChar), [StringComparison]::OrdinalIgnoreCase)) }); $NewPath = ((@($StableBin) + $Kept) -join ';'); if ($NewPath -ne $UserPath) { [Environment]::SetEnvironmentVariable('Path', $NewPath, 'User') }",
-    // Fixed-path install only (D01): no versioned folders, pointer junctions or legacy-layout cleanup in the
-    // generated script. A pre-existing legacy layout under $InstallRoot is left untouched, never deleted whole.
-    // No retained rollback copy (D01): $Previous is a transient park, deleted once health passes.
     "  Remove-Retired $Previous; Remove-Item -Force $Journal; Write-Output (" + psQuote(product + " ") + " + $Version + ' installed')",
     "} catch {",
     "  $InstallError = $_; $RollbackErrors = New-Object 'System.Collections.Generic.List[string]'",
@@ -563,7 +531,6 @@ export function publishBootstrapPlan(plan, r2, { verificationPath }) {
   for (const [label, key] of [["immutable", plan.versionedKey], ["stable", plan.stableKey]]) {
     try { r2.put(plan.bucket, key, plan.scriptPath); }
     catch { throw new Error(`bootstrap upload failed; inspect remote key ${plan.bucket}/${key}`); }
-    // A successful readback must materialize fresh bytes, never reuse prior output.
     rmSync(verificationPath, { force: true });
     try {
       r2.get(plan.bucket, key, verificationPath);
@@ -612,9 +579,6 @@ export async function runInstallTransaction({
     staged = await stage();
     await verify(staged);
     await preflight(staged);
-    // switchCurrent is a compound operation (detach prior, install next). It
-    // may throw after changing state, so recovery must run even when its
-    // promise rejects before returning.
     switched = true;
     await switchCurrent(staged);
     await activate(staged);

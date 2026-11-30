@@ -1,6 +1,3 @@
-// App Installer (.appinstaller) update route for MSIX packages. Trust comes from the
-// MSIX Authenticode signature (publisher must match the manifest); no separate updater key.
-
 const xml = (value) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
 const fail = (message) => Object.assign(new Error(message), { code: "APPINSTALLER_INVALID" });
 

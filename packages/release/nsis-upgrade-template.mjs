@@ -1,14 +1,4 @@
 #!/usr/bin/env node
-// The default NSIS in-place-upgrade template (rightkit#753): `right-release nsis-template --from <Tauri stock installer.nsi> --out <file>`.
-//
-// nsis-upgrade-contract.mjs refuses a Windows release whose NSIS template has no automatic in-place upgrade. Every app used to copy the
-// same two edits into its own copy of Tauri's stock `installer.nsi`. This derives that template from the stock file instead, with
-// exactly those two edits, and fails closed (writes nothing) when the stock file no longer has the text the edits anchor on:
-//   1. `!define RIGHTKIT_AUTOMATIC_IN_PLACE_UPGRADE` ahead of the first `!include MUI2.nsh`;
-//   2. in `Function PageReinstall`, right after `nsis_tauri_utils::SemverCompare "${VERSION}" $R0` / `Pop $R0`, the skip block that aborts the
-//      reinstall page for a same-version repair and an in-place upgrade (the `$WixMode = 0` and `$R0 >= 0` shape the contract accepts).
-// The derived text is then judged by the contract's own regular expressions (`templateContractShape`, the same two the contract uses), so a
-// template that does not satisfy it is never written.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -26,7 +16,6 @@ export class NsisTemplateError extends Error {
   constructor(message) { super(message); this.name = "NsisTemplateError"; this.code = "RK_NSIS_TEMPLATE"; }
 }
 
-/** `legacy-skip-page`, `no-maintenance-page`, or null when the template does not satisfy the in-place upgrade contract. */
 export function templateContractShape(source) {
   if (!/!define\s+RIGHTKIT_AUTOMATIC_IN_PLACE_UPGRADE\b/.test(source)) return null;
   const legacySkipLogic = /\$\{If\}\s+\$WixMode\s*=\s*0[\s\S]{0,160}\$\{AndIf\}\s+\$R0\s*>=\s*0[\s\S]{0,80}\bAbort\b/.test(source);
@@ -35,7 +24,6 @@ export function templateContractShape(source) {
   return legacySkipLogic ? "legacy-skip-page" : "no-maintenance-page";
 }
 
-/** Derive the in-place-upgrade template from a stock Tauri `installer.nsi`. Throws NsisTemplateError (and returns nothing) on any anchor that is not found exactly once. */
 export function deriveInPlaceUpgradeTemplate(stock) {
   if (typeof stock !== "string" || !stock.trim()) throw new NsisTemplateError("the stock installer.nsi is empty");
   if (templateContractShape(stock)) throw new NsisTemplateError("the template already satisfies the in-place upgrade contract; nothing to derive");
@@ -50,14 +38,13 @@ export function deriveInPlaceUpgradeTemplate(stock) {
   const pageEnd = lines.findIndex((line, index) => index > pageStart[0] && /^\s*FunctionEnd\s*$/.test(line));
   if (pageEnd < 0 || compare[0] > pageEnd) throw new NsisTemplateError("the SemverCompare anchor is not inside Function PageReinstall");
   const out = [...lines];
-  out.splice(compare[0] + 2, 0, ...SKIP_BLOCK); // after Pop $R0 (the later index first, so the define's index stays valid)
+  out.splice(compare[0] + 2, 0, ...SKIP_BLOCK);
   out.splice(include[0], 0, IN_PLACE_DEFINE, "");
   const derived = out.join(eol);
   if (templateContractShape(derived) !== "legacy-skip-page") throw new NsisTemplateError("the derived template does not satisfy the in-place upgrade contract; nothing written");
   return derived;
 }
 
-/** Read `from`, derive, and write `out` (atomically, never over the stock file). Returns { out, shape }. */
 export function writeInPlaceUpgradeTemplate({ from, out, fs = {} }) {
   const exists = fs.existsSync ?? existsSync;
   const read = fs.readFileSync ?? readFileSync;

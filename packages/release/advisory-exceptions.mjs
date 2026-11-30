@@ -1,11 +1,3 @@
-// Advisory exception gate. Every crate is its own Cargo workspace (rightkit#1285), and a crate that ignores an advisory keeps its
-// own single source, crates/<crate>/.rightkit/advisory-exceptions.json (CRATE_EXCEPTIONS_FILE): the crate's deny.toml
-// [advisories].ignore and .cargo/audit.toml must match it exactly, every entry needs an owner,
-// evidence and an unexpired absolute reviewBy date, and the entry's versions must match what
-// the crate's Cargo.lock actually holds, `dependents` must equal the exact set of direct reverse
-// dependencies of the affected versions in that Cargo.lock, and every hop of `path` must be a real
-// dependency edge (scope drift fails in both directions). A crate with no ignore needs no ledger.
-// There is no repository-level ledger. Policy: Astra 2026-10-22.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,14 +6,11 @@ export const EXCEPTIONS_FILE = 'ci/advisory-exceptions.json';
 export const DENY_FILE = 'deny.toml';
 export const AUDIT_FILE = '.cargo/audit.toml';
 export const LOCK_FILE = 'Cargo.lock';
-/** The per-workspace ledger, relative to the workspace root (a crate directory). */
 export const CRATE_EXCEPTIONS_FILE = '.rightkit/advisory-exceptions.json';
 
 const REQUIRED = ['id', 'crate', 'path', 'owner', 'rationale', 'evidence', 'reviewBy', 'approvedBy'];
 const ID_RE = /^RUSTSEC-\d{4}-\d{4}$/;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-
-// ---- minimal TOML subset: tables, key = value, strings, arrays, inline tables, bare scalars ----
 
 export function parseToml(text) {
   let i = 0;
@@ -154,8 +143,6 @@ export function parseToml(text) {
   return root;
 }
 
-// ---- Cargo.lock ----
-
 export function lockedVersions(lockText) {
   const map = new Map();
   for (const block of lockText.split('[[package]]').slice(1)) {
@@ -168,9 +155,6 @@ export function lockedVersions(lockText) {
   return map;
 }
 
-// Full package graph: Map "name version" -> { name, version, deps: Set of "name version" }.
-// A dependency ref is "name" (unambiguous) or "name version" [(source)]; an ambiguous bare
-// name or an unknown ref is recorded in `unresolved` so the check fails closed.
 export function lockedGraph(lockText) {
   const pkgs = [];
   for (const block of lockText.split('[[package]]').slice(1)) {
@@ -202,7 +186,6 @@ export function lockedGraph(lockText) {
   return { graph, unresolved };
 }
 
-// A path hop is "name" or "name version"; returns the matching graph node ids.
 function hopNodes(graph, hop) {
   const [n, v] = hop.trim().split(/\s+/);
   return [...graph.keys()].filter(id => {
@@ -210,8 +193,6 @@ function hopNodes(graph, hop) {
     return node.name === n && (v === undefined || node.version === v);
   });
 }
-
-// ---- the check ----
 
 const isNonEmptyString = v => typeof v === 'string' && v.trim() !== '';
 const isStringArray = v => Array.isArray(v) && v.length > 0 && v.every(isNonEmptyString);
@@ -253,7 +234,6 @@ export function checkAdvisoryExceptions({ root = process.cwd(), now = new Date()
     return problems;
   }
 
-  // Entries.
   const byId = new Map();
   const valid = [];
   doc.exceptions.forEach((e, idx) => {
@@ -278,7 +258,6 @@ export function checkAdvisoryExceptions({ root = process.cwd(), now = new Date()
       ok = false;
     }
     if (ok) valid.push(e);
-    // Consumer scope: the exact reverse-dependency set, machine-checked from Cargo.lock.
     if (isNonEmptyString(e.crate) && Array.isArray(e.affectedVersions)) {
       if (!isStringArray(e.dependents)) {
         problems.push(`${label}: missing field dependents (non-empty array of "name version" direct reverse dependencies)`);
@@ -292,7 +271,6 @@ export function checkAdvisoryExceptions({ root = process.cwd(), now = new Date()
         for (const id of declared) if (!actual.has(id)) problems.push(`${label}: dependents lists ${id}, which does not depend on an affected ${e.crate} in ${LOCK_FILE} (stale)`);
       }
     }
-    // Path documentation: every hop must be a real dependency edge, ending at the advisory crate.
     if (isNonEmptyString(e.path) && isNonEmptyString(e.crate)) {
       const hops = e.path.split('->').map(s => s.trim());
       if (hops.length < 2 || hops.some(h => h === '')) problems.push(`${label}: path must have at least two hops separated by "->"`);
@@ -307,7 +285,6 @@ export function checkAdvisoryExceptions({ root = process.cwd(), now = new Date()
         }
       }
     }
-    // Version scope applies even to an entry that failed another rule.
     if (isNonEmptyString(e.crate) && Array.isArray(e.affectedVersions)) {
       const locked = lock.get(e.crate);
       const listed = new Set([...e.affectedVersions, ...(Array.isArray(e.unaffectedVersions) ? e.unaffectedVersions : [])]);
@@ -323,7 +300,6 @@ export function checkAdvisoryExceptions({ root = process.cwd(), now = new Date()
     }
   });
 
-  // deny.toml.
   const adv = deny.advisories;
   const denyIgnore = adv && Array.isArray(adv.ignore) ? adv.ignore : null;
   if (!denyIgnore) problems.push(`${DENY_FILE}: [advisories].ignore is missing`);
@@ -346,7 +322,6 @@ export function checkAdvisoryExceptions({ root = process.cwd(), now = new Date()
     if (adv.unmaintained !== 'workspace') problems.push(`${DENY_FILE}: [advisories] unmaintained must be "workspace"`);
   } else problems.push(`${DENY_FILE}: [advisories] section is missing`);
 
-  // audit.toml.
   const auditIgnore = audit.advisories?.ignore;
   if (!Array.isArray(auditIgnore) || !auditIgnore.every(x => typeof x === 'string')) {
     problems.push(`${AUDIT_FILE}: [advisories].ignore must be an array of string ids`);
@@ -363,17 +338,8 @@ export function checkAdvisoryExceptions({ root = process.cwd(), now = new Date()
   return problems;
 }
 
-// ---- per crate ----
-
-// A non-empty `ignore = [...]` list (an empty list followed by a later `]` is not one).
 const IGNORE_LIST_RE = /\bignore\s*=\s*\[[^\]]*[^\]\s][^\]]*\]/s;
 
-/**
- * Every crate workspace of the repository (crates/<x> holding a Cargo.toml) checked against its own ledger. A crate whose deny.toml or
- * .cargo/audit.toml ignores an advisory must have its ledger; a crate with the ledger is checked in full against its own deny.toml,
- * .cargo/audit.toml and Cargo.lock; a crate with neither is fine. Problems are prefixed with the crate directory.
- * `io` = { readFile(absPath), readdir(absDir), exists(absPath) }, for tests.
- */
 export function checkCrateAdvisoryExceptions({ root = process.cwd(), now = new Date(), allowPending = false, io = {} } = {}) {
   const readFile = io.readFile ?? (p => fs.readFileSync(p, 'utf8'));
   const readdir = io.readdir ?? (d => fs.readdirSync(d));
@@ -392,8 +358,6 @@ export function checkCrateAdvisoryExceptions({ root = process.cwd(), now = new D
     }
     for (const p of checkAdvisoryExceptions({ root: here, now, allowPending, exceptionsFile: CRATE_EXCEPTIONS_FILE, readFile: f => readFile(path.join(here, f)) })) problems.push(`${dir}: ${p}`);
   }
-  // RightKit is one Cargo workspace with one Cargo.lock (GATE-CONTRACT GC-T24): the repository root holds the ledger, deny.toml and
-  // .cargo/audit.toml for every crate that is a member of it.
   if (exists(path.join(root, 'Cargo.toml')) && exists(path.join(root, LOCK_FILE))) {
     const ignores = [DENY_FILE, AUDIT_FILE].some(f => { try { return IGNORE_LIST_RE.test(readFile(path.join(root, f))); } catch { return false; } });
     if (!exists(path.join(root, CRATE_EXCEPTIONS_FILE))) {
@@ -404,8 +368,6 @@ export function checkCrateAdvisoryExceptions({ root = process.cwd(), now = new D
   }
   return problems;
 }
-
-// ---- CLI ----
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);

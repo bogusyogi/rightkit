@@ -61,13 +61,10 @@ test("ShellCheck reports uncacheable rows with sources or options it cannot bind
     assert.equal(result.key, null);
     assert.match(result.reason, /scripts\/check\.sh:2: ShellCheck read set is unproven/);
   }
-  // Compound lines ShellCheck only parses (it executes nothing) do not widen its read set: cacheable.
   write("scripts/check.sh", "#!/bin/sh\nif true; then cd .; fi\nfor f in a b; do echo \"$f\"; done\n");
   assert.equal(digest().reason, undefined);
-  // A directive with a trailing comment (archived-evidence shape) still binds.
   write("scripts/check.sh", "#!/bin/bash\n# shellcheck shell=bash disable=SC2164,SC2086  # kept exactly as run\ncd .\n");
   assert.equal(digest().reason, undefined);
-  // A literal source after a compound keyword is followed and bound.
   write("scripts/check.sh", "#!/bin/sh\nif true; then . scripts/lib.inc; fi\n");
   write("scripts/lib.inc", "VALUE=one\n");
   assert.deepEqual(JSON.parse(digest().key).files.map(([name]) => name), [".shellcheckrc", "scripts/check.sh", "scripts/lib.inc"]);

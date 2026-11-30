@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// Publication gate: refuse to publish a shared npm package, crate, or Swift tag unless a gate
-// evidence file names the exact current commit SHA (clean tree for the package path) and carries
-// passing host run receipts from that same SHA: macOS and Windows, or macOS only for Swift.
-// Format: docs/RIGHTKIT-SHARED-PACKAGES.md, "Publication gate" -> "Evidence file format".
 import crypto from "node:crypto";
 import { crossTargetsFor, scopedCrossTargets } from "./cross-targets.mjs";
 import { crossFeatureSets, hostFeatureSets } from "./feature-sets.mjs";
@@ -19,16 +15,12 @@ import { digestBytes, readVerifiedArtifact } from "./publication-artifacts.mjs";
 export const GATE_SCHEMA = 1;
 export const MAX_CARGO_JOBS = 64;
 export const REQUIRED_HOSTS = Object.freeze(["darwin", "win32"]);
-// Swift packages (RightKitSwift) are Apple-only; Windows cannot run them.
 export const requiredHosts = (kind) => (kind === "swift" ? Object.freeze(["darwin"]) : REQUIRED_HOSTS);
 const SHA = /^[0-9a-f]{40}$/;
-// The one definition of a recorded darwin-only host policy (release evidence and the runtime budget gate share it).
 export const isDarwinOnlyPolicy = (source) => source?.hostPolicy === "darwin-only"
   && typeof source.hostPolicyReason === "string" && source.hostPolicyReason.trim() !== "";
-// The symmetric recorded win32-only host policy: a crate published from the Windows host under the local-build grant.
 export const isWin32OnlyPolicy = (source) => source?.hostPolicy === "win32-only"
   && typeof source.hostPolicyReason === "string" && source.hostPolicyReason.trim() !== "";
-/** The one host a recorded single-host policy names ("darwin" or "win32"), or null when none is recorded. */
 export const singleHostOfPolicy = (source) => (isDarwinOnlyPolicy(source) ? "darwin" : isWin32OnlyPolicy(source) ? "win32" : null);
 
 export function defaultEvidencePath(workspaceRoot, kind, name) {
@@ -41,13 +33,9 @@ function defaultGit(args, cwd) {
   return (result.stdout ?? "").trim();
 }
 
-// Explains a receipt commit that is not the publishing HEAD. The gate still refuses it (exact-commit rule,
-// docs/RIGHTKIT-SHARED-PACKAGES.md "Publication gate" rule 1); this only says whether the receipt is an
-// ancestor with an unchanged unit path (re-qualify by re-running on HEAD) or unrelated/changed.
 function describeCommitMismatch(evidenceCommit, head, packagePath, git) {
   const known = git(["cat-file", "-t", evidenceCommit], packagePath);
   if (known !== "commit") return "receipt commit is not a commit object in this repository";
-  // `merge-base --is-ancestor` prints nothing: "" means ancestor, null (non-zero exit) means not.
   const ancestor = git(["merge-base", "--is-ancestor", evidenceCommit, head], packagePath) !== null;
   const relation = ancestor ? git(["rev-list", "--count", `${evidenceCommit}..${head}`], packagePath) : null;
   const changed = git(["diff", "--name-only", evidenceCommit, head, "--", "."], packagePath);
@@ -61,10 +49,6 @@ function describeCommitMismatch(evidenceCommit, head, packagePath, git) {
 const text = (value) => typeof value === "string" && value.trim() !== "";
 const escapeRegExp = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// A batch publication (local-publish.mjs --crates) runs fmt, the secret scan and clippy ONCE for the whole
-// batch at one commit and tree, then copies that receipt into every crate's evidence run as `run.batch`.
-// The receipt proves, for THIS crate, the same three checks a per-crate run proves; it is bound to the evidence
-// commit and to the HEAD tree (the git tree of that commit), so it cannot be carried to another commit.
 export const BATCH_CHECKS = Object.freeze(["fmt", "secret-scan", "clippy"]);
 const BATCH_COMMAND = Object.freeze({
   fmt: /\bfmt\b.*--check\b/,
@@ -72,8 +56,6 @@ const BATCH_COMMAND = Object.freeze({
   clippy: /\bclippy\b.*--all-targets\b.*-D warnings\s*$/,
 });
 
-/** Problems with a batch receipt for the crate `evidence.name` (empty when it proves fmt, secret scan and clippy).
- * `tree` is the current HEAD tree when known; `undefined` skips only that comparison. */
 export function batchReceiptProblems(batch, evidence, tree, expectedWorkspace) {
   if (!batch || typeof batch !== "object" || Array.isArray(batch)) return ["batch receipt must be an object"];
   const problems = [];
@@ -102,10 +84,8 @@ export function batchReceiptProblems(batch, evidence, tree, expectedWorkspace) {
   return problems;
 }
 
-/** Missing native and cross-target configurations, each bound to the authenticated workspace. */
 export function batchClippyMissingConfigurations(batch, evidence, featureSets, targets, expectedWorkspace, crossSets = featureSets) {
   const sets = (Array.isArray(featureSets) && featureSets.length ? featureSets : [[]]);
-  // The sets that are also linted for foreign targets (feature-sets.mjs): a host-scoped set is a native-host set and owes no cross-target row.
   const crossKeys = new Set((Array.isArray(crossSets) ? crossSets : sets).map((set) => JSON.stringify(set)));
   if (!text(expectedWorkspace) || !Array.isArray(targets) || sets.some((set) => !Array.isArray(set) || set.some((arg) => !text(arg)))) throw new Error("invalid batch clippy requirements");
   const rows = (Array.isArray(batch?.checks) ? batch.checks : []).filter((row) => row?.name === "clippy" && row.ok === true
@@ -121,11 +101,6 @@ export function batchClippyMissingConfigurations(batch, evidence, featureSets, t
   return missing;
 }
 
-/**
- * `batchClippyMissingConfigurations` for the crate's own entry in ci/gate.config.json on the host that PRODUCED the evidence (`platform`: its
- * `run.host.os`): that host's feature sets (feature-sets.mjs), the foreign targets its `platforms` scope names, and a cross-target row only for
- * the sets that are not host-scoped. A crate whose every declared set is scoped to other hosts has nothing a batch on this host could prove.
- */
 export function batchClippyMissingForHost(batch, evidence, entry, platform, expectedWorkspace) {
   const sets = hostFeatureSets(entry, platform, "featureSets", evidence?.name) ?? [[]];
   if (sets.length === 0 && Array.isArray(entry?.featureSets) && entry.featureSets.length) return [{ features: [], target: null }];
@@ -133,22 +108,13 @@ export function batchClippyMissingForHost(batch, evidence, entry, platform, expe
   return batchClippyMissingConfigurations(batch, evidence, sets, scopedCrossTargets(entry, platform), expectedWorkspace, cross);
 }
 
-// Historical helper keeps its feature-array result while requiring independent workspace identity.
 export function batchClippyMissingFeatureSets(batch, evidence, featureSets, expectedWorkspace) {
   return batchClippyMissingConfigurations(batch, evidence, featureSets, [], expectedWorkspace).map((entry) => entry.features);
 }
 
-/**
- * Which per-crate publication steps the evidence ALREADY proves for this exact commit, so the publisher may
- * skip repeating them: `tests` (a passing `cargo test -p <name>` step that executed tests), `clippy` (a passing
- * `cargo clippy -p <name> ... -D warnings` step, or a valid batch receipt covering the crate), and `fmt` and
- * `secretScan` (a valid batch receipt covering the crate). Every run on the proving host (darwin, or win32 under a win32-only policy) at the evidence commit must prove a
- * step for it to count. Call after the gate accepted the evidence (the gate binds commit, tree and artifact).
- */
 export function provenGateSteps(evidence, expectedWorkspace, gateConfig) {
   const none = { tests: false, clippy: false, fmt: false, secretScan: false };
   if (!evidence || !SHA.test(String(evidence.commit ?? "")) || !text(evidence.name)) return none;
-  // The proving host is the one a recorded win32-only policy names; every other evidence is proved on darwin.
   const proofHost = isWin32OnlyPolicy(evidence) ? "win32" : "darwin";
   const runs = (Array.isArray(evidence.runs) ? evidence.runs : []).filter((run) => run?.host?.os === proofHost);
   if (!runs.length || runs.some((run) => run.commit !== evidence.commit)) return none;
@@ -170,15 +136,8 @@ export function provenGateSteps(evidence, expectedWorkspace, gateConfig) {
   };
 }
 
-/**
- * The test count rule of GATE-CONTRACT GC-A08 (Adrian, 2026-11-03, end-to-end tests only: "My decision was no unit tests. Only e2e."):
- * a positive count, or exactly zero tests with nothing skipped and nothing ignored (a crate or package with no test). The failure
- * count is the caller's own check; zero tests beside a skip or an ignore is never a pass, named or not.
- */
 export const ranTestsOrNone = (count, { skipped, ignored } = {}) => Number.isInteger(count) && (count > 0 || (count === 0 && !(skipped > 0) && !(ignored > 0)));
 
-// Names of the fields of one host run that do not qualify (empty when the run qualifies). Every run binds to
-// the same unit, commit and artifact: commit, host arch, feature set and artifactSha256 equal to the evidence.
 function invalidRunFields(run, evidence, tree, expectedWorkspace) {
   const bad = [];
   if (run.commit !== evidence.commit) bad.push(`commit (must equal ${evidence.commit})`);
@@ -188,7 +147,6 @@ function invalidRunFields(run, evidence, tree, expectedWorkspace) {
   if (!text(run.command)) bad.push("command");
   if (!text(run.operator)) bad.push("operator");
   if (!text(run.timestamp)) bad.push("timestamp");
-  // A Swift package is outside the no-test decision (crates and npm units only): its run still needs a positive count.
   if (!(evidence.kind === "swift" ? Number.isInteger(run.passed) && run.passed > 0 : ranTestsOrNone(run.passed, run))) bad.push("passed (must be > 0, or 0 with nothing skipped or ignored)");
   if (run.failed !== 0) bad.push("failed (must be 0)");
   if (run.jobs !== undefined && !(Number.isInteger(run.jobs) && run.jobs >= 1 && run.jobs <= MAX_CARGO_JOBS)) bad.push(`jobs (must be an integer from 1 to ${MAX_CARGO_JOBS})`);
@@ -203,10 +161,6 @@ function gateResult(missing, evidence, workspace) {
   return Object.freeze(result);
 }
 
-/** Validate supplied evidence against caller-authenticated source identity, without reading Git or files.
- * The caller owns authentication of expected.commit/tree and requiredHosts (for example, committed CI policy).
- * Evidence cannot relax host requirements: only an explicit, nonempty subset supplied by the caller can.
- * This proves receipt contents only; it makes no claim about working-tree cleanliness or receipt provenance. */
 export function validatePublicationEvidence({ expected = {}, evidence, artifactBytes }) {
   const { kind, name, version, commit, tree } = expected;
   const missing = [];
@@ -215,8 +169,6 @@ export function validatePublicationEvidence({ expected = {}, evidence, artifactB
   if (!SHA.test(String(commit ?? ""))) missing.push("expected commit is not a full 40-character SHA");
   const defaults = requiredHosts(kind);
   let hosts = defaults;
-  // GB-29 (rightkit#1341): a direct Linux qualification bundle proves its own Linux run; Mac and Windows are proved by the publish run's
-  // native verify jobs before upload. Only an explicit caller request with linux-direct evidence selects it; it never satisfies an upload.
   if (expected.directLinux === true) {
     if (evidence?.hostPolicy !== "linux-direct" || kind === "swift") missing.push("direct Linux qualification needs linux-direct cargo or npm evidence");
     hosts = ["linux"];
@@ -232,7 +184,6 @@ export function validatePublicationEvidence({ expected = {}, evidence, artifactB
   } else {
     if (evidence.schema !== GATE_SCHEMA) missing.push(`evidence schema must be ${GATE_SCHEMA}`);
     if (evidence.kind !== kind || evidence.name !== name) missing.push(`evidence is for ${evidence.kind}:${evidence.name}, expected ${kind}:${name}`);
-    // A missing publishing version must refuse: a skipped comparison would qualify any evidence version.
     if (typeof version !== "string" || version.trim() === "") missing.push("publishing version is unknown (manifest has no literal version), cannot bind the receipt to it");
     else if (evidence.version !== version) missing.push(`evidence version ${evidence.version} != ${version}`);
     if (!SHA.test(String(evidence.commit ?? ""))) missing.push("evidence commit is not a full 40-character SHA");
@@ -243,7 +194,6 @@ export function validatePublicationEvidence({ expected = {}, evidence, artifactB
       const label = host === "darwin" ? "macOS" : host === "linux" ? "Linux" : "Windows";
       const matching = runs.filter((run) => run?.host?.os === host);
       if (!matching.length) { missing.push(`no ${label} host run receipt`); continue; }
-      // Every run on the host must qualify: a failing run is not masked by a passing run beside it.
       matching.forEach((run, index) => {
         const fields = invalidRunFields(run, evidence, tree, expected.workspace);
         if (fields.length) missing.push(`${label} run receipt ${index} invalid: ${fields.join(", ")}`);
@@ -255,7 +205,6 @@ export function validatePublicationEvidence({ expected = {}, evidence, artifactB
   return gateResult(missing, evidence);
 }
 
-// Acquire local source identity and cleanliness, then use the same content validator as CI.
 export function checkPublicationGate({ kind, name, version, packagePath, evidencePath, artifactBytes, directLinux = false, git = defaultGit, readFile = (p) => fs.readFileSync(p, "utf8") }) {
   const missing = [];
   const head = git(["rev-parse", "HEAD"], packagePath);
@@ -288,7 +237,6 @@ export function checkPublicationGate({ kind, name, version, packagePath, evidenc
       workspace = committedCargoWorkspace({ unitDir, read });
     } catch (error) { missing.push(`cannot authenticate Cargo workspace: ${error.message}`); }
   }
-  // Local publication retains its recorded single-host grant. CI callers own their policy separately.
   const singleHost = (kind === "npm" || kind === "cargo") ? singleHostOfPolicy(evidence) : null;
   const result = validatePublicationEvidence({ expected: { kind, name, version, commit: head, tree, workspace,
     ...(directLinux ? { directLinux: true } : singleHost ? { requiredHosts: [singleHost] } : {}) }, evidence, artifactBytes });
@@ -300,7 +248,6 @@ export function checkPublicationGate({ kind, name, version, packagePath, evidenc
   return gateResult(missing, evidence, workspace);
 }
 
-// Enforce: throws on missing evidence unless dryRun (then reports and continues).
 export function enforcePublicationGate(options, { dryRun = false, write = (line) => process.stdout.write(line) } = {}) {
   const result = checkPublicationGate(options);
   if (result.ok) { write(`[right-release] publication gate OK for ${options.kind}:${options.name}\n`); return result; }
@@ -309,16 +256,8 @@ export function enforcePublicationGate(options, { dryRun = false, write = (line)
   throw new Error(report);
 }
 
-// Keychain item holding a granular npm token scoped to @rightkit with 2FA bypass (created by Adrian).
 export const NPM_KEYCHAIN_SERVICE = "npm-rightkit-publish";
 
-// `right-release publish npm --package <name> [--evidence <file>] [--dry-run]` runs the gate only.
-// Add `--publish --tarball <file>` to publish that exact gated tarball: its sha256 must equal the
-// evidence artifactSha256. Mandatory registry readback compares against captured bytes,
-// so a source-path swap cannot return success or record publication. The token is read from the macOS Keychain inside this process (never
-// printed or passed on a command line), and the registry shasum is verified after publication.
-/** `right-release publish npm --check-auth`: prove the Keychain token authenticates (whoami +
- * @rightkit package access) without publishing. Prints only the username and counts. */
 export function checkNpmAuth(deps = {}) {
   const run = deps.spawnSync ?? spawnSync;
   const token = deps.readToken ? deps.readToken() : readKeychainToken(run);
@@ -363,19 +302,12 @@ export function runNpmPreflight(argv, workspaceRoot = process.cwd(), deps = {}) 
     return;
   }
   if (dryRun) throw new Error("--publish and --dry-run are mutually exclusive");
-  // Host uploads are retired on every host with no environment override; publishGatedTarball stays for direct calls only.
   refuseHostUpload("right-release publish npm --publish");
   if (!tarball) throw new Error("--publish requires --tarball <gated .tgz>");
   enforcePublicationGate(options);
   publishGatedTarball({ name: pkg, version: manifest.version, tarball, evidencePath, workspaceRoot }, deps);
 }
 
-/**
- * Publish one gated tarball. Exported for the reviewed publisher and its tests only: it reads registry credentials, so it refuses
- * (HOST_UPLOAD_REFUSED) before reading anything unless `capability` is a publish capability (host-upload-refusal.mjs
- * createPublishCapability) created from a validated admission that names this npm archive, and the bytes about to be sent must
- * be the admitted archive's.
- */
 export function publishGatedTarball({ name, version, tarball, evidencePath, workspaceRoot, capability }, deps = {}) {
   assertPublishCapability(capability, { what: "publishGatedTarball", registry: "npm", name, version });
   const run = deps.spawnSync ?? spawnSync;
@@ -400,11 +332,9 @@ export function publishGatedTarball({ name, version, tarball, evidencePath, work
   }
   const sha1 = crypto.createHash("sha1").update(bytes).digest("hex");
   verifyNpmRegistryBytes({ name, version, sha1 }, deps);
-  // Feed and consumer copies belong to the requested workspace, never to this module's own (possibly installed) location.
   (deps.recordPublished ?? recordPublished)({ registry: "npm", name, version }, workspaceRoot ? workspaceFeedOptions(workspaceRoot) : undefined);
 }
 
-// CI and the authenticated helper share mandatory, fail-closed registry equality.
 export function prepareNpmPublication({ name, version, tarball, evidencePath }) {
   if (!name || !version) throw new Error("npm publication identity is required");
   const evidence = JSON.parse(fs.readFileSync(evidencePath, "utf8"));

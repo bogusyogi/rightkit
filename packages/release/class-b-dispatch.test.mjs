@@ -1,6 +1,3 @@
-// GC-A27 NN09: compatible compiles are combined, and independent groups go to the broker when they are ready. Found by acceptance case 1 on gate 0.6.63
-// (2026-11-24, rightkit#1514): with two rows of a workspace in flight, and a combined command counting as several rows, the last of 30 commands was submitted
-// three minutes after the first; and a crate listed `solo` in ci/shards.json (a CI job-sizing list) was compiled apart from its workspace for no build reason.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,7 +10,6 @@ const { fileScanCache, planScans, runScans, scheduleBrokerHostClassB } = scansMo
 const here = path.dirname(fileURLToPath(import.meta.url));
 const scans = Array.from({ length: 6 }, (_, i) => ({ id: `row-${i}`, cwd: "rk" }));
 const lanes = { compile: [0, 1, 2, 3], doc: [4], tests: [5] };
-/** Runs the scheduler with rows that end only when released; returns how many had started before the first one ended. */
 async function startedBeforeFirstEnd(pipeline) {
   const started = []; const release = [];
   const done = scheduleBrokerHostClassB({ scans, lanes, carried: () => true, localJobs: 3, pipeline, run: (i) => { started.push(i); return new Promise((resolve) => release.push(resolve)); } });
@@ -27,7 +23,6 @@ async function startedBeforeFirstEnd(pipeline) {
 test("on a broker host every carried row is handed over at once in plan order: the gate sets no limit, and the broker, which holds one job of a repository at a time, orders them", async () => {
   const all = await startedBeforeFirstEnd(Number.POSITIVE_INFINITY);
   assert.equal(all.count, 6); assert.deepEqual(all.order, [0, 1, 2, 3, 4, 5]);
-  // The gate has no window (Adrian, 2026-11-01: "That is not the job of the gate."): the constant 0.6.94 added is gone and no option brings it back.
   assert.equal("BROKER_CLASS_B_WINDOW" in scansModule, false);
 });
 test("every workspace has its own chain, started at the same time", async () => {

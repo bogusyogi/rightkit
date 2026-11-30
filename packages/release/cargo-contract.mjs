@@ -12,7 +12,7 @@ const CRATES_IO_SOURCES = new Set([
 const CACHE_V2_ENVIRONMENT = ["CARGO_HOME", "CARGO_TARGET_DIR", "RUSTC_WRAPPER", "SCCACHE_DIR", "SCCACHE_BASEDIRS", "RIGHT_RELEASE_CACHE_OWNER"];
 
 export function managedCargoShimOnPath(env = process.env, platform = process.platform, exists = existsSync) {
-  if (directPlatform(platform)) return false; // Linux never uses a RustRight shim (managed-cargo directPlatform)
+  if (directPlatform(platform)) return false;
   const pathApi = platform === "win32" ? path.win32 : path.posix;
   const delimiter = platform === "win32" ? ";" : ":";
   const extensions = platform === "win32"
@@ -30,10 +30,7 @@ export function managedCargoShimOnPath(env = process.env, platform = process.pla
 }
 
 export function brokerManagedHost(env = process.env, platform = process.platform, exists = existsSync) {
-  // A gate run under Adrian's recorded no-broker exception runs Cargo directly (managed-cargo gateNoBroker): the broker owns no
-  // target or cache for it, so nothing may drop the target the gate pinned, whatever RustRight is installed.
   if (gateNoBroker(env)) return false;
-  // A Linux host is broker-managed only through its explicit declared route (managed-cargo linuxBrokerDeclared), whatever socket or control root the env names.
   if (directPlatform(platform)) return linuxBrokerDeclared(env, platform);
   return Boolean(managedRuntimeClient(env, platform, exists)) || Boolean(env.RUSTRIGHT_BUILD_BROKER_SOCKET || env.RIGHTKIT_BUILD_BROKER_SOCKET) || managedCargoShimOnPath(env, platform, exists);
 }
@@ -77,7 +74,6 @@ export function validateRightKitCargoContract(root, publishedVersions, label = p
 export function assertPublishedRightKitCargoDependencies(dependencies, published, label) {
   let checked = 0;
   for (const dependency of dependencies.filter(({ name }) => name.startsWith("rightkit-"))) {
-    // An app's own path crate with the prefix that RightKit does not publish (e.g. Pulse's rightkit-mesh-ffi) is app code.
     if (dependency.path && !published.has(dependency.name)) continue;
     checked += 1;
     const configured = published.get(dependency.name);
@@ -120,12 +116,6 @@ function readCargoManifestDependencies(manifestPath, cargoHome, label) {
     },
   );
   if (result.error) {
-    // spawnSync failed to launch the process at all (no exit code, no stderr) -
-    // a missing/unspawnable binary, not cargo rejecting the manifest. Reporting
-    // this as a version-contract violation sent a real diagnosis (a Windows
-    // rustup-proxy binary that can't be spawned from a non-console session)
-    // down the wrong path: it read as "fix your Cargo.toml" instead of "cargo
-    // could not be launched here".
     throw new Error(`${label} could not launch ${cargoExecutable()} to read Cargo metadata: ${result.error.message}`);
   }
   if (result.status !== 0) {
@@ -157,9 +147,6 @@ function assertNoRightKitOverrides(parsed, label, source) {
   }
 }
 
-// Manifests and .cargo/config files are parsed in-process with smol-toml (a dependency of this package), so the same table
-// results on win32, darwin and linux and no host Python is read or spawned (#919). smol-toml loads on first parse, like
-// rightkit-registry-resolver, so a CI job whose closure only imports this module needs no install.
 let smolTomlParse;
 function readToml(file, label) {
   let text;
@@ -175,8 +162,6 @@ function readToml(file, label) {
   }
 }
 
-// Not product code: SwiftPM `.build` (dependency checkouts and build products), throwaway probe dirs (`*-probe`, `pdfprobe2`), `tmp`, and
-// `tasks/handoffs` (handoff probes and their manifests). They are never built by the product, so they are not gated.
 export function isExcludedScanDirectory(name, parentName = "") {
   if (SKIP_DIRECTORIES.has(name) || name === ".build") return true;
   if (/probe\d*$/i.test(name) || name === "tmp") return true;

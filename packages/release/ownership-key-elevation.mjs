@@ -1,5 +1,3 @@
-// Launch helpers for the protected ownership trust update. These only change HOW the
-// privileged step is authorized or started; the verified trust child itself is unchanged.
 import { mkdtempSync, readFileSync, readSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -11,21 +9,16 @@ const SCHTASKS = "C:\\Windows\\System32\\schtasks.exe";
 export const DESKTOP_DELEGATED_ENV = "RK_OWNERSHIP_DESKTOP_DELEGATED";
 export const DEFAULT_ELEVATION_LABEL = "RightKit ownership trust update";
 
-// ---- macOS: system Authorization Services prompt via osascript -----------------------
-// `do shell script ... with administrator privileges` shows the native auth dialog; the
-// password goes to Authorization Services only and never transits this process or a script.
 export function hasTerminal(stdin = process.stdin, stdout = process.stdout) {
   return stdin?.isTTY === true && stdout?.isTTY === true;
 }
 
-/** Strict POSIX single-quote escaping: the result is one shell word that equals `value` exactly. */
 export function shellQuote(value) {
   const text = String(value);
   if (text.includes("\0")) throw new Error("shell argument contains a NUL byte");
   return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
-/** Escape text for an AppleScript double-quoted string literal. */
 export function appleScriptString(value) {
   const text = String(value);
   if (/[\r\n\0]/.test(text)) throw new Error("AppleScript string contains a line break or NUL byte");
@@ -36,7 +29,6 @@ export function buildMacShellCommand(nodeExe, args) {
   return ["/usr/bin/env", "-u", "NODE_OPTIONS", "-u", "NODE_PATH", nodeExe, ...args].map(shellQuote).join(" ");
 }
 
-/** Choose the macOS launch. TTY keeps the unchanged sudo prompt; otherwise the native admin dialog via osascript. */
 export function buildMacInvocation({ tty, nodeExe, args, label = DEFAULT_ELEVATION_LABEL, env = process.env }) {
   const baseEnv = { ...env, NODE_OPTIONS: "", NODE_PATH: "" };
   if (tty) return { mode: "tty", command: "/usr/bin/sudo", args: ["-k", nodeExe, ...args], options: { stdio: "inherit", env: baseEnv } };
@@ -44,7 +36,6 @@ export function buildMacInvocation({ tty, nodeExe, args, label = DEFAULT_ELEVATI
   return { mode: "dialog", command: "/usr/bin/osascript", args: ["-e", script], options: { stdio: ["ignore", "inherit", "inherit"], env: baseEnv } };
 }
 
-// ---- Windows: hand a non-interactive/elevated run to the logged-on desktop session -
 export function isSshSession(env = process.env) {
   return Boolean(env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY);
 }
@@ -57,8 +48,6 @@ export function windowsProcessIsElevated(run) {
 export function needsDesktopDelegation({ hostPlatform = process.platform, env = process.env, run, elevatedCheck = windowsProcessIsElevated }) {
   if (hostPlatform !== "win32") return false;
   const remoteOrElevated = isSshSession(env) || elevatedCheck(run) === true;
-  // The delegated-child marker is an env var any caller can set. Honoring it from an elevated or SSH process
-  // would skip the human gate entirely, so there it is refused outright.
   if (env[DESKTOP_DELEGATED_ENV] === "1") {
     if (remoteOrElevated) throw new Error(`${DESKTOP_DELEGATED_ENV} is not honored in an elevated or SSH process; trust-sync must run in a normal interactive desktop session`);
     return false;
@@ -85,7 +74,6 @@ export function buildDesktopWrapper(command, logPath, codePath, cwd) {
   ].join("\r\n");
 }
 
-/** Decode a relayed task log: UTF-16LE (BOM or NUL-interleaved) or UTF-8, never mojibake. */
 export function decodeLog(buffer) {
   const b = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   if (b.length >= 2 && b[0] === 0xff && b[1] === 0xfe) return b.subarray(2).toString("utf16le");
@@ -102,10 +90,6 @@ export function buildSchtasksCreate(taskName, wrapperPath, user) {
 
 const USER_RE = /^[^\\/:*?"<>|\s][^\\/:*?"<>|]*\\[^\\/:*?"<>|]+$/;
 
-/**
- * Run `command` once in the logged-on user's interactive, non-elevated desktop session via a
- * one-shot scheduled task, wait for it, then clean up. Returns { status, output }.
- */
 export function delegateToDesktop({ run, command, tmp = os.tmpdir(), sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms), now = Date.now, cwd = process.cwd(), timeoutMs = 10 * 60 * 1000, pollMs = 1000, startGraceMs = 15000, suffix = randomBytes(6).toString("hex") }) {
   const env = windowsPowerShellEnvironment();
   const who = run(POWERSHELL, ["-NoProfile", "-NonInteractive", "-Command", "(Get-CimInstance -ClassName Win32_ComputerSystem).UserName"], { env, encoding: "utf8" });
@@ -146,16 +130,13 @@ export function delegateToDesktop({ run, command, tmp = os.tmpdir(), sleep = (ms
   }
 }
 
-// ---- Informed consent: show WHAT is about to be installed before any password/UAC prompt ----
 export const CONFIRM_TITLE = "RightKit ownership trust-sync";
 
-/** Escape free text for an AppleScript string expression; newlines become `return` concatenations. */
 export function appleScriptText(value) {
   const text = String(value).replaceAll("\0", "").replaceAll("\r\n", "\n").replaceAll("\r", "\n");
   return text.split("\n").map((line) => `"${line.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`).join(" & return & ");
 }
 
-/** Cap a summary for a dialog; the dropped tail is reported as "...and N more". */
 export function capSummary(lines, { maxLines = 16, maxChars = 1600 } = {}) {
   const out = [];
   let used = 0;
@@ -168,7 +149,6 @@ export function capSummary(lines, { maxLines = 16, maxChars = 1600 } = {}) {
 }
 
 export function buildMacConfirmScript(text) {
-  // The text field takes keyboard focus, so stray typing never presses a button; approval needs "yes" typed.
   return `display dialog ${appleScriptText(`${text}\n\nType the word yes below (not your password), then click Approve.`)} default answer "" with title ${appleScriptText(CONFIRM_TITLE)} buttons {"Cancel","Approve\u2026"} default button "Approve\u2026" cancel button "Cancel" with icon caution`;
 }
 
@@ -178,11 +158,9 @@ export const CONFIRM_TIMEOUT_MS = 10 * 60 * 1000;
 
 export function buildWindowsConfirmScript(text, nonce = "") {
   const lines = String(text).replaceAll("\0", "").split(/\r?\n/).map(psq).join(", ");
-  // user32 MessageBoxW with no owner: OKCANCEL | ICONWARNING | SETFOREGROUND | TOPMOST so it is drawn in front.
   return [
     "Add-Type -Namespace RK -Name Dlg -MemberDefinition '[DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int MessageBoxW(System.IntPtr h, string t, string c, uint f);'",
     `$r=[RK.Dlg]::MessageBoxW([IntPtr]::Zero, ([string]::Join([Environment]::NewLine, @(${lines}))), ${psq(CONFIRM_TITLE)}, 0x50031)`,
-    // Only the explicit OK branch prints the per-run token; every other outcome (Cancel, close, error, kill) prints nothing.
     `if ($r -eq 1) { [Console]::Out.WriteLine(${psq(`${WINDOWS_APPROVE_PREFIX}${nonce}`)}); exit 0 } else { exit 1 }`,
   ].join("; ");
 }
@@ -192,7 +170,6 @@ function readLineSync() {
   for (;;) {
     let n = 0;
     try { n = readSync(0, buf, 0, 1, null); } catch (error) {
-      // A terminal whose stdin is non-blocking reports "no input yet" as EAGAIN: wait for the human, do not treat it as an answer.
       if (error?.code === "EAGAIN") { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50); continue; }
       return line;
     }
@@ -201,10 +178,6 @@ function readLineSync() {
   }
 }
 
-/**
- * Ask the human to approve the summarized change. Prints the summary, then: TTY -> type `yes`;
- * macOS GUI -> osascript dialog; Windows GUI -> MessageBox. Throws "cancelled by user" unless approved.
- */
 export function confirmTrustChange({ lines, run, interactiveRun, print = console.log, hostPlatform = process.platform, tty = hasTerminal(), readLine = readLineSync, nonce = randomBytes(16).toString("hex") }) {
   const text = capSummary(lines);
   print(lines.join("\n"));
@@ -216,22 +189,18 @@ export function confirmTrustChange({ lines, run, interactiveRun, print = console
   }
   if (hostPlatform === "darwin") {
     const r = run("/usr/bin/osascript", ["-e", buildMacConfirmScript(text)], { encoding: "utf8", timeout: CONFIRM_TIMEOUT_MS, killSignal: "SIGKILL" });
-    // Affirmative result only: exit 0 AND the Approve button reported. Anything else (cancel, kill, timeout, error) cancels.
     const out = String(r?.stdout ?? "");
     if (r?.status === 0 && out.includes(`button returned:${MAC_APPROVE_BUTTON}`)) {
       if (/text returned:\s*yes\s*$/i.test(out.trim())) return;
       throw new Error("not approved: type yes in the dialog's field before clicking Approve");
     }
     const stderr = String(r?.stderr ?? "").trim();
-    // osascript reports Cancel (button or Escape) as error -128; everything else is a failure to ask, not a refusal.
     if (/\(-128\)/.test(stderr)) throw new Error("cancelled by user (Cancel clicked or Escape pressed)");
     throw new Error(`approval dialog could not be shown or read (exit ${r?.status ?? "none"}${r?.signal ? `, ${r.signal}` : ""}${r?.error ? `, ${r.error.message}` : ""}): ${stderr || String(r?.stdout ?? "").trim() || "no output"}`);
   }
   if (hostPlatform === "win32") {
     const encoded = Buffer.from(buildWindowsConfirmScript(text, nonce), "utf16le").toString("base64");
-    // Must be an explicitly SHOWN process: a hidden STARTUPINFO would hide the dialog's first window.
     const r = (interactiveRun ?? run)(POWERSHELL, ["-NoProfile", "-Sta", "-EncodedCommand", encoded], { env: windowsPowerShellEnvironment(), encoding: "utf8", windowsHide: false, timeout: CONFIRM_TIMEOUT_MS, killSignal: "SIGKILL" });
-    // Affirmative result only: exit 0 AND the exact per-run token only the OK branch emits. Kill/timeout/error/empty = cancel.
     if (r?.status !== 0 || r.error || !String(r.stdout ?? "").split(/\r?\n/).includes(`${WINDOWS_APPROVE_PREFIX}${nonce}`)) throw cancelled();
     return;
   }

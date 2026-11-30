@@ -1,6 +1,3 @@
-// Finder records follow dmgbuild's ds_store/mac_alias formats. No Finder IPC.
-// https://github.com/dmgbuild/ds_store/tree/main/src/ds_store
-// https://github.com/dmgbuild/mac_alias/blob/main/src/mac_alias/alias.py
 import { statSync } from "node:fs";
 import path from "node:path";
 
@@ -9,8 +6,6 @@ const u16 = (n) => { const b = Buffer.alloc(2); b.writeUInt16BE(n); return b; };
 const utf16 = (s) => Buffer.from(s, "utf16le").swap16();
 const uint = (n, size) => { const b = Buffer.alloc(size); b.writeUIntBE(n, 0, size); return b; };
 
-// Small binary-plist encoder for Finder view dictionaries (strings, data, real,
-// integer, boolean). Object references & offset widths are computed per plist.
 export function finderPlist(value) {
   const objects = [];
   function add(v, key) {
@@ -50,12 +45,11 @@ export function finderPlist(value) {
   return Buffer.concat([Buffer.from("bplist00"), ...chunks, ...offsets.map((n) => uint(n, offsetSize)), trailer]);
 }
 
-/** Carbon Alias v2, with mounted HFS+ CNIDs, dates, Unicode & volume-relative paths. */
 export function backgroundAlias({ mount, volname, relative, stat = statSync }) {
   const target = path.join(mount, relative), file = stat(target), volume = stat(mount), folder = stat(path.dirname(target));
   const macDate = (s) => Math.floor(s.birthtimeMs / 1000 + 2082844800);
   const header = Buffer.alloc(150);
-  header.writeUInt16BE(2, 6); // version; kind=file
+  header.writeUInt16BE(2, 6);
   const pascal = (text, offset, size) => {
     const bytes = Buffer.from(text.replaceAll(":", "/"));
     header[offset] = Math.min(bytes.length, size - 1); bytes.copy(header, offset + 1, 0, size - 1);
@@ -79,7 +73,6 @@ export function backgroundAlias({ mount, volname, relative, stat = statSync }) {
   return bytes;
 }
 
-/** One sorted B-tree leaf in a valid Bud1 allocator, sufficient for DMG layout. */
 export function dmgDSStore({ appName, iconSize = 128, appPosition = [158, 231],
   applicationsPosition = [492, 231], window = [660, 400], windowPosition = [100, 100], alias } = {}) {
   const entries = [];
@@ -104,7 +97,6 @@ export function dmgDSStore({ appName, iconSize = 128, appPosition = [158, 231],
   const leafData = Buffer.concat([u32(0), u32(entries.length), ...entries.map((e) => e.bytes)]);
   const pagePower = Math.max(12, Math.ceil(Math.log2(leafData.length))), pageSize = 2 ** pagePower;
   if (pagePower > 20) throw new RangeError("DMG layout too large");
-  // Larger leaf starts at its own aligned boundary; unused buddies remain free.
   const leafOffset = pageSize, file = Buffer.alloc(leafOffset + pageSize + 4);
   Buffer.concat([u32(1), Buffer.from("Bud1"), u32(2048), u32(2048), u32(2048),
     Buffer.from("0000100c000000870000200b00000000", "hex")]).copy(file);

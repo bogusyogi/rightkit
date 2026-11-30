@@ -1,26 +1,3 @@
-// Declared native Swift helpers embedded in a macOS .app (shared by the dev lane and the release lane).
-//
-//   nativeHelpers: [{
-//     name: "menubar",                       // unique label (logs, receipts)
-//     package: "macos-native/Pkg"            // app-relative SwiftPM package dir (committed in the app; a shared helper is pinned by URL + tag in its Package.swift)
-//     product: "MenuBar",                    // SwiftPM executable product
-//     kind: "app" | "executable",
-//     embed: "Contents/Library/LoginItems/MenuBar.app",   // path inside the .app
-//     universal: true,                       // arm64 + x86_64 (required, explicit)
-//     entitlements: "src-tauri/entitlements-x.plist",      // optional, app-relative
-//     // kind "app" only (wrap the SwiftPM executable as a helper .app):
-//     executable: "MenuBar",                 // CFBundleExecutable / file in Contents/MacOS (default: product)
-//     info: { bundleId, name?, displayName?, uiElement?, minimumSystemVersion? },   // Info.plist fields
-//     resources: [{ from: "src-tauri/icons/tray", to: "tray" }],   // copied into Contents/Resources
-//     appIntents: { moduleName, deploymentTarget? },               // appintentsmetadataprocessor step
-//     provisioningProfile: "src-tauri/provisioning/X.provisionprofile",  // -> Contents/embedded.provisionprofile
-//   }]
-//
-// Build: `swift build -c <release|debug> --package-path <pkg> --product <product> --arch <a> [--arch <b>]` (SwiftPM, the same
-// tool swift-package / assemble-app use; one explicit --arch per slice so the output lands in SwiftPM's xcbuild layout for
-// both thin and universal builds), then `--show-bin-path` to find the product. Embedded BEFORE the app is signed. Signing is
-// inside-out: release.mjs signs the helpers through sign.nestedCode (macPackage expansion derives it), the dev signer signs
-// nested bundles itself, and signNativeHelpers below does the same for any other caller. Every external effect is injectable.
 import { createHash } from "node:crypto";
 import { buildLaunch } from "./build-launch.mjs";
 import { carriedCargoMapOf } from "./stage-seam.mjs";
@@ -41,7 +18,6 @@ export const NATIVE_HELPER_KEYS = Object.freeze(["name", "package", "product", "
 const INFO_KEYS = ["bundleId", "name", "displayName", "uiElement", "minimumSystemVersion"];
 const APP_INTENTS_KEYS = ["moduleName", "deploymentTarget"];
 const RESOURCE_KEYS = ["from", "to"];
-/** Where a helper may be embedded: only roots the inside-out signing discovery walks. */
 const EMBED_ROOTS = ["Contents/Library/", "Contents/Helpers/", "Contents/XPCServices/", "Contents/PlugIns/", "Contents/MacOS/"];
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const PRODUCT = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
@@ -60,7 +36,6 @@ function relative(value, label, errors, { ext } = {}) {
 }
 const unknown = (object, allowed, label, errors) => { for (const key of Object.keys(object)) if (!allowed.includes(key)) errors.push(`${label}: unknown key ${JSON.stringify(key)} (allowed: ${allowed.join(", ")})`); };
 
-/** Strictly validate and normalize a `nativeHelpers` list. Every problem is reported at once (NATIVE_HELPERS_INVALID). */
 export function validateNativeHelpers(list, { label = "nativeHelpers" } = {}) {
   const errors = [];
   if (!Array.isArray(list) || !list.length) fail("NATIVE_HELPERS_INVALID", `${label} must be a non-empty array`);
@@ -68,7 +43,6 @@ export function validateNativeHelpers(list, { label = "nativeHelpers" } = {}) {
   list.forEach((raw, index) => {
     const at = `${label}[${index}]`;
     if (!isObject(raw)) { errors.push(`${at} must be an object`); return; }
-    // `sharedPackage` (a RightKit-checkout package resolved outside the commit) is retired (rightkit#1302): refuse it with its replacement.
     const { sharedPackage, ...declared } = raw;
     if (sharedPackage !== undefined) errors.push(`${at}.sharedPackage is retired: it resolved a package from RIGHTKIT_SWIFT_ROOT or the installed RightKit package root, outside the commit snapshot. Declare the helper with \`package: "<the app's SwiftPM package directory>"\` and \`product: "rightkit-cloudkit-helper"\`, with the shared helper pinned by URL and tag through that package's own Package.swift`);
     unknown(declared, NATIVE_HELPER_KEYS, at, errors);
@@ -143,22 +117,18 @@ export function validateNativeHelpers(list, { label = "nativeHelpers" } = {}) {
   return out;
 }
 
-/** Release signing config derived from the list: `sign.nestedCode[embed]` per helper (hardened runtime is implicit, entitlements per helper). */
 export function nativeHelperNestedCode(helpers) {
   return Object.fromEntries(helpers.map((helper) => [helper.embed, helper.entitlements ? { entitlements: helper.entitlements } : {}]));
 }
-/** Dev signer map `{ <bundle-relative embed>: <entitlements plist> }` for helpers that declare entitlements (merge into install.entitlements). */
 export function nativeHelperEntitlementMap(helpers) {
   return Object.fromEntries(helpers.filter((helper) => helper.entitlements).map((helper) => [helper.embed, helper.entitlements]));
 }
-/** The shared list from a release config: `targets.mac.macPackage.nativeHelpers` (undefined when none is declared). */
 export function nativeHelpersFromConfig(config) {
   const raw = config?.targets?.mac?.macPackage?.nativeHelpers;
   return raw === undefined ? undefined : validateNativeHelpers(raw, { label: "targets.mac.macPackage.nativeHelpers" });
 }
 
 const esc = (value) => String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-/** Info.plist for a wrapped helper .app (same fields the helper bundles always carried). */
 export function helperInfoPlist({ helper, executable, version }) {
   const info = helper.info;
   const rows = [
@@ -190,14 +160,6 @@ function findFile(fs, root, predicate) {
   return null;
 }
 
-/**
- * Build every helper with SwiftPM and embed it into `app` (before signing). Strictly in declared order; the first failure throws.
- * options: appRoot (absolute), app (absolute .app), helpers (validated or raw), version (required with a kind "app" helper),
- * forceArch ("arm64"|"x86_64": build only that slice for every helper, e.g. a dev build or a thin release triple),
- * configuration ("release"|"debug"), env, spawn, fs, log, replaceExisting (default false: an existing embed path is an error),
- * hostArch, tmpdir. Without forceArch a universal helper gets both slices and a thin one the host arch.
- * Returns { helpers: [{ name, embed, path, source, archs, sha256 }], events: [...] }.
- */
 export function buildAndEmbedNativeHelpers({ appRoot, app, helpers: rawHelpers, version, forceArch, configuration = "release", env = process.env, spawn = nodeSpawnSync, fs = nodeFs, log = () => {}, replaceExisting = false, hostArch = process.arch === "arm64" ? "arm64" : "x86_64", tmpdir = os.tmpdir(), packageOwner = (pkg) => { const result = nodeSpawnSync("git", ["-C", pkg, "rev-parse", "--show-toplevel"], { encoding: "utf8", windowsHide: true }); return result.status === 0 ? String(result.stdout).trim() : null; } } = {}) {
   if (typeof appRoot !== "string" || !path.isAbsolute(appRoot)) fail("NATIVE_HELPERS_INVALID", "appRoot must be an absolute path");
   if (typeof app !== "string" || !path.isAbsolute(app) || !app.replace(/\/+$/, "").endsWith(".app")) fail("NATIVE_HELPERS_INVALID", "app must be the absolute path of the .app bundle");
@@ -208,7 +170,6 @@ export function buildAndEmbedNativeHelpers({ appRoot, app, helpers: rawHelpers, 
   if (!fs.existsSync(path.join(app, "Contents", "Info.plist"))) fail("NATIVE_HELPERS_INPUT_MISSING", `${app} is not a built .app (no Contents/Info.plist); helpers are embedded after the app build`);
   const events = [];
   const results = [];
-  // The commit snapshot a carried stage builds from (the gate's carrier map names it), or null: not a snapshot stage on a broker host.
   const carrier = carriedCargoMapOf(env);
   if (carrier?.error) fail("NATIVE_HELPERS_SNAPSHOT_SOURCE", `native helpers: ${carrier.error}; a snapshot stage's Swift build is never run around its carrier`);
   const realOf = (target) => { try { return (fs.realpathSync?.native ?? fs.realpathSync)(target); } catch { return path.resolve(target); } };
@@ -224,16 +185,11 @@ export function buildAndEmbedNativeHelpers({ appRoot, app, helpers: rawHelpers, 
   for (const helper of helpers) {
     const pkgDir = path.resolve(appRoot, helper.package);
     if (path.relative(appRoot, pkgDir).startsWith("..")) fail("NATIVE_HELPERS_INVALID", `${helper.name}: package escapes the app root`);
-    // A snapshot stage on a broker host builds only what the commit holds (GATE-CONTRACT "Commit-only build"): a package outside the snapshot
-    // (a symlink out of the app) is refused here, with the code and what to supply, before a broker job could refuse its working directory or a
-    // build could read an uncommitted file.
     if (snapshotRoot !== null && !insideDir(realOf(pkgDir), snapshotRoot)) fail("NATIVE_HELPERS_SNAPSHOT_SOURCE", `${helper.name}: the Swift package ${pkgDir} is outside this stage's commit snapshot (${snapshotRoot}); a snapshot stage builds only committed source; declare a package inside the app's own repository.`, { helper: helper.name, package: pkgDir, snapshot: snapshotRoot });
     if (!fs.existsSync(path.join(pkgDir, "Package.swift"))) fail("NATIVE_HELPERS_INPUT_MISSING", `${helper.name}: no Package.swift in ${pkgDir}`);
     const entitlements = helper.entitlements ? path.resolve(appRoot, helper.entitlements) : undefined;
     if (entitlements && !fs.existsSync(entitlements)) fail("NATIVE_HELPERS_INPUT_MISSING", `${helper.name}: entitlements file not found: ${entitlements}`);
     const archs = forceArch ? [forceArch] : helper.universal ? [...ARCHS] : [hostArch];
-    // Each Swift job is admitted against the checkout that owns its package, including shared RightKit helpers.
-    // On a snapshot stage the job's directory is the snapshot (the package is inside it, checked above), never a repository the package may sit in.
     const packageRoot = snapshotRoot ?? (packageOwner(pkgDir) || appRoot);
     const relativePackage = path.relative(packageRoot, pkgDir);
     const packageArg = relativePackage === "" ? "." : relativePackage;
@@ -284,7 +240,6 @@ export function buildAndEmbedNativeHelpers({ appRoot, app, helpers: rawHelpers, 
   return { helpers: results, events };
 }
 
-/** The appintentsmetadataprocessor step: SwiftPM leaves the const-value inputs under Intermediates.noindex (xcbuild layout). */
 function embedAppIntents({ helper, run, fs, tmpdir, pkgDir, binDir, dest, archs, configuration }) {
   const { moduleName, deploymentTarget } = helper.appIntents;
   const cfg = configuration === "debug" ? "Debug" : "Release";
@@ -315,11 +270,6 @@ function embedAppIntents({ helper, run, fs, tmpdir, pkgDir, binDir, dest, archs,
 
 const depth = (file) => file.split(/[\\/]/).length;
 
-/**
- * Inside-out signing plan for embedded helpers: for every helper the code nested inside it first (a kind "app" helper's
- * own frameworks and plug-ins; its main executable is sealed with its bundle), then the helper itself with its own
- * entitlements and the hardened runtime; deepest path first overall. The app itself is NOT in the plan (it is signed last).
- */
 export function planNativeHelperSigning({ app, appRoot, helpers: rawHelpers, discover = discoverNestedCode, readExecutable }) {
   const helpers = validateNativeHelpers(rawHelpers);
   const entries = [];
@@ -334,17 +284,12 @@ export function planNativeHelperSigning({ app, appRoot, helpers: rawHelpers, dis
   return entries.sort((a, b) => depth(b.file) - depth(a.file) || a.file.localeCompare(b.file));
 }
 
-/** Sign the helpers inside-out (see planNativeHelperSigning). deps: identity, signOne(codesignArgs), inspect(cmd, args) -> text. */
 export function signNativeHelpers({ app, appRoot, helpers, identity, signOne, inspect, discover, evidence, hashFile }) {
   if (typeof identity !== "string" || !identity.trim()) fail("NATIVE_HELPERS_SIGN_FAILED", "a signing identity is required");
   const entries = planNativeHelperSigning({ app, appRoot, helpers, ...(discover ? { discover } : {}) });
   return signMacosEntries(entries, { identity, signOne, inspect, ...(evidence ? { evidence } : {}), ...(hashFile ? { hashFile } : {}) });
 }
 
-/**
- * Whole sequence for a caller that owns signing itself: build helpers, embed, sign helpers inside-out, sign the app
- * (`signApp()` supplied by the caller), verify (`codesign --verify --strict --deep`). Returns { build, signing, events }.
- */
 export function buildEmbedSignNativeHelpers({ signApp, verify = true, ...options }) {
   if (typeof signApp !== "function") fail("NATIVE_HELPERS_INVALID", "signApp is required: the app is signed after its helpers");
   const built = buildAndEmbedNativeHelpers(options);

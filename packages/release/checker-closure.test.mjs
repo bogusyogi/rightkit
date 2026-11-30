@@ -1,8 +1,3 @@
-// F2 (Row-key hygiene, items 13-15, 17, LR19N-3) & F1 (crateFeatureContextDigest):
-// 1. CHECKER_CLOSURE_FILES matches the exact recursive import closure of deterministic-scans.mjs.
-// 2. Negative control #3: version-only package.json / CHANGELOG / README / test edits leave CHECKER_IDENTITY,
-//    sidecarGateIdentity, appRuleGateIdentity and node-check-cache unchanged, while editing checker logic misses.
-// 3. Mandatory miss reason formatting names changed key parts on every non-cached row (even with admission active).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -30,7 +25,6 @@ test("Negative control #3 (F2): package.json version bump leaves checker, sideca
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-checker-closure-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  // Materialize the real closure + sidecar/app-check files in an isolated temp package copy.
   const entries = [
     path.join(HERE, "deterministic-scans.mjs"),
     path.join(HERE, "stage-sidecar.mjs"),
@@ -67,7 +61,6 @@ test("Negative control #3 (F2): package.json version bump leaves checker, sideca
     { cwd: snap, command: process.execPath, childEnv: { PATH: process.env.PATH ?? "" } },
   );
 
-  // Version-only package.json bump + changelog + docs + test edit: all 4 keys must remain identical.
   const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
   pkg.version = "9.9.9";
   fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkg, null, 2));
@@ -84,7 +77,6 @@ test("Negative control #3 (F2): package.json version bump leaves checker, sideca
   );
   assert.equal(nodeKeyAfter, nodeKeyBefore);
 
-  // Edit a module inside CHECKER_CLOSURE_FILES -> CHECKER_IDENTITY must change.
   fs.appendFileSync(path.join(dir, "lock-graph.mjs"), "\n// logic change\n");
   assert.notEqual(await loadId("3"), idBefore);
 });
@@ -103,7 +95,6 @@ test("Internal Class A row keys stay invariant when gate .mjs files move to a ne
       fs.writeFileSync(out, text);
     }
   }
-  // Change an unrelated module inside CHECKER_CLOSURE_FILES in gateB so CHECKER_IDENTITY diverges.
   fs.appendFileSync(path.join(gateB, "lock-graph.mjs"), "\n// unrelated gate edit\n");
 
   const modA = await import(pathToFileURL(path.join(gateA, "deterministic-scans.mjs")).href);
@@ -157,13 +148,11 @@ test("F2: miss reason is recorded under admission & formatted cleanly for every 
     scans: [{ id: "license", class: "A", command: "internal:license", internal: "license", files: ["package.json"] }],
   };
 
-  // Run 1 with admission active: cold miss ("new").
   const first = await runScans(plan, { classes: ["A"], cache, classACacheForecast: (rows) => rows.map((r) => ({ id: r.id, expected: "run" })) });
   assert.equal(first.ok, true);
   assert.equal(first.scans[0].cacheMiss.kind, "new");
   assert.equal(formatMissTag(first.scans[0]), "[miss: new]");
 
-  // Run 2 with changed input under admission: miss names changed input part.
   digestVal = JSON.stringify({ files: [["package.json", "b".repeat(40)]] }) + ":" + "0".repeat(64);
   const second = await runScans(plan, { classes: ["A"], cache, classACacheForecast: (rows) => rows.map((r) => ({ id: r.id, expected: "run" })) });
   assert.equal(second.ok, true);
@@ -171,7 +160,6 @@ test("F2: miss reason is recorded under admission & formatted cleanly for every 
   assert.deepEqual(second.scans[0].cacheMiss.why.inputs, ["files/package.json"]);
   assert.equal(formatMissTag(second.scans[0]), "[miss: inputs(files/package.json)]");
 
-  // Command diff check in explainKeyChange.
   const cmdDiff = explainKeyChange({ command: "cargo check -p a", inputs: "{}" }, { command: "cargo check -p a --locked", inputs: "{}" });
   assert.ok(cmdDiff.changedParts.includes("command"));
   assert.equal(formatMissTag({ cacheMiss: { kind: "changed", why: cmdDiff } }), "[miss: command]");
@@ -199,11 +187,9 @@ test("F1: crateFeatureContextDigest isolates unrelated siblings and path deps", 
   const memo = new Map();
   const a0 = crateFeatureContextDigest(dir, "a", { memo });
   const b0 = crateFeatureContextDigest(dir, "b", { memo });
-  // Edit b manifest -> b changes, a does not.
   fs.writeFileSync(path.join(dir, "b/Cargo.toml"), '[package]\nname = "b"\nversion = "0.1.0"\n[features]\ndefault = ["f"]\nf = []\n');
   assert.equal(crateFeatureContextDigest(dir, "a"), a0);
   assert.notEqual(crateFeatureContextDigest(dir, "b"), b0);
-  // Edit path-dep manifest -> a changes (dep is reachable), b stays identical!
   fs.writeFileSync(path.join(dir, "dep/Cargo.toml"), '[package]\nname = "dep"\nversion = "0.2.0"\n');
   assert.notEqual(crateFeatureContextDigest(dir, "a"), a0);
   assert.equal(crateFeatureContextDigest(dir, "b"), crateFeatureContextDigest(dir, "b"));

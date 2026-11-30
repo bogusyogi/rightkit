@@ -1,13 +1,3 @@
-// right-release ios-credentials store | check  (bogusyogi/rightkit#349, settled decision D4)
-//
-//   cat AuthKey_ABC123DEFG.p8 | right-release ios-credentials store --key-id ABC123DEFG --issuer <issuer-uuid>
-//                               [--service <key service>] [--key-id-service <name>] [--issuer-service <name>] [--account <name>]
-//   right-release ios-credentials check [same service flags]
-//
-// `store` reads the .p8 from stdin and writes the key, the key id and the issuer id into the macOS login Keychain once. The key
-// is never written to disk by this command and never appears in an argument or a log line (it goes to `security -i` on stdin).
-// Pipe it from a secure source and delete the downloaded .p8 afterwards. A key typed at a terminal is refused: it would echo.
-// `check` reads the three items back and prints the key id, the issuer id and the service names, never the key.
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

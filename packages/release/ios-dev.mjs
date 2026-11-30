@@ -1,24 +1,3 @@
-// right-release dev --platform ios: a Debug build installed on a simulator or a physical device. Never a release lane: it
-// archives nothing, uploads nothing and reads no App Store Connect credential. The simulator flow follows ScrapeRight's
-// scripts/run-e2e.sh (simctl boot, install, launch --terminate-running-process); the device flow follows HeardRight's
-// device-smoke.sh (devicectl install, process launch --terminate-existing --no-activate).
-//
-// Config (development.targets.ios):
-//   {
-//     project: "ios/Pulse.xcodeproj",
-//     projectSpec?: "ios/project.yml",         // when named, `xcodegen generate` runs first and is REQUIRED (no fallback project)
-//     scheme: "Pulse", configuration?: "Debug", teamId?: "ABCDE12345",   // teamId is required for a device build
-//     extraBuildSettings?: { NAME: "value" },    // non-secret
-//     install: { kind: "simulator", device: "<UDID or exact name>", bundleId, productName?, boot?: true, launch?: true, launchArgs?: [] }
-//           | { kind: "device",     device: "<devicectl identifier>", bundleId, productName?, launch?: true, launchArgs?: [] },
-//   }
-// The build commands are generated from the config (a hand-written `build` is refused). The device is chosen by id only, never
-// "the only device": `install.device`, `--serial` or RIGHTKIT_IOS_DEVICE.
-//
-// RA-09 / R3-M02: xcodegen and every xcodebuild call (build, build-for-testing, test-without-building) are typed native adapter jobs of the production runner (build-launch.mjs createNativeRunner,
-// `runIosDevelopmentCommands`): no -derivedDataPath, -resultBundlePath, -archivePath or -exportPath is ever named (the broker owns the output root), and the built .app and the result bundle are READ
-// BACK from the verified receipt's managed output roles (`derived-data`, `result-bundle`). A call the door cannot map (no runner route, a path outside the step's directory) is refused before anything is launched, and the broker refuses an argv with
-// no managed form at admission (RK_ADAPTER_ARGV_DENIED); there is no spawn fallback. simctl, devicectl and the app's own non-native `prepare` commands stay direct, non-compiling steps.
 import * as nodeFs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -59,7 +38,6 @@ export function iosDevelopmentDevice({ descriptor, serial, env = process.env }) 
   return text;
 }
 
-/** Validates development.targets.ios in place of the generic build/install rules. Returns the normalized target. */
 export function validateIosDevelopment(target, { root, env = process.env } = {}) {
   if (!isObject(target)) refuse("DEV_IOS_CONFIG_INVALID", "development.targets.ios must be an object");
   if (target.build !== undefined) refuse("DEV_IOS_CONFIG_INVALID", "development.targets.ios.build is generated from project, scheme and install; remove it");
@@ -108,7 +86,6 @@ export function validateIosDevelopment(target, { root, env = process.env } = {})
     if (descriptor.kind === "device" && !target.teamId) refuse("DEV_IOS_CONFIG_INVALID", "a device build needs development.targets.ios.teamId (there is no built-in default)");
     install = { ...descriptor, productName: descriptor.productName ?? target.scheme, launchArgs: [...(descriptor.launchArgs ?? [])] };
   }
-  // UI test journeys (XCUITest) run by `right-release test --platform ios` on the same device or simulator as the dev install.
   let uiTests = null;
   if (target.uiTests !== undefined) {
     const t = target.uiTests;
@@ -129,7 +106,6 @@ export function validateIosDevelopment(target, { root, env = process.env } = {})
 const destinationFor = (install, id) => (install?.kind === "device" ? `id=${id}` : `platform=iOS Simulator,id=${id}`);
 export const productsDirectory = (dev) => `${dev.configuration}-${dev.install?.kind === "device" ? "iphoneos" : "iphonesimulator"}`;
 
-/** Pure: the generated argv commands, in order. No secret is ever part of them, and none names where a build writes (the broker's xcodebuild adapter owns the output root). */
 export function iosDevelopmentBuildCommands(dev, { root, destinationId }) {
   const commands = [];
   if (dev.projectSpec) commands.push({ cmd: "xcodegen", args: ["generate", "--spec", path.resolve(root, dev.projectSpec), "--project", path.resolve(root, path.posix.dirname(dev.project))], name: "xcodegen generate" });
@@ -143,7 +119,6 @@ export function iosDevelopmentBuildCommands(dev, { root, destinationId }) {
       "-scheme", dev.scheme,
       "-configuration", dev.configuration,
       "-destination", dev.install ? destinationFor(dev.install, destinationId) : "generic/platform=iOS Simulator",
-      // GB-51 / RA-09: the xcodebuild ADAPTER owns where the build writes (the one managed output root, named by the signed receipt): the step names no -derivedDataPath or -resultBundlePath.
       ...(dev.teamId ? [`DEVELOPMENT_TEAM=${dev.teamId}`] : []),
       ...Object.entries(dev.extraBuildSettings).map(([name, value]) => `${name}=${value}`),
       ...(device ? ["-allowProvisioningUpdates", "-allowProvisioningDeviceRegistration"] : []),
@@ -153,7 +128,6 @@ export function iosDevelopmentBuildCommands(dev, { root, destinationId }) {
   return commands;
 }
 
-// ---- device and simulator lookup --------------------------------------------------------------------------------
 const xcrun = (run, args, options = {}) => run("xcrun", args, { encoding: "utf8", windowsHide: true, shell: false, timeout: 120_000, ...options });
 
 export function listSimulators(run) {
@@ -171,7 +145,6 @@ export function selectSimulator(devices, wanted) {
   return matches[0];
 }
 
-/** Port of HeardRight's check-ios-device-ready.py readiness rule. */
 export function deviceReadiness(device) {
   const props = device.deviceProperties ?? {};
   const hardware = device.hardwareProperties ?? {};
@@ -190,9 +163,6 @@ export function selectDevice(devices, wanted) {
   return { identifier: String(found.identifier ?? found.deviceProperties?.identifier ?? wanted), detail: state.detail };
 }
 
-/** CoreDevice drops an idle tunnel within seconds to minutes and listing does not re-establish it (rightkit#1228): a paired, connected
- * iPhone reads tunnel=disconnected. A disconnected device is woken (`devicectl device info details` brings the tunnel up) and read
- * again; it is refused only when it is still not ready. An unavailable device (not reachable) is refused at once. */
 export function selectReadyDevice({ list, wake, wanted }) {
   const devices = list();
   const physical = devices.filter((device) => (device.deviceProperties?.name ?? device.name) !== "My Mac" && device.hardwareProperties?.deviceType !== "Mac");
@@ -205,7 +175,6 @@ export function selectReadyDevice({ list, wake, wanted }) {
 }
 
 function wakeTunnel({ run, id }) {
-  // Its result is not trusted: the re-read list decides. A failure here only means the device stays not ready.
   xcrun(run, ["devicectl", "device", "info", "details", "--device", id, "--timeout", "30"], { timeout: 90_000 });
 }
 
@@ -219,11 +188,6 @@ function listDevices({ run, fs, tmpRoot }) {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-/**
- * Resolve the device or simulator and the final build commands BEFORE the (long) build, so a missing or unready device is refused up front.
- * Returns { build, brokerOwned, install } with install carrying the resolved id. The built .app is known only after the build, from the verified
- * receipt's managed `derived-data` role (`iosDevelopmentApp`, or `appFromOutputDir` for a caller that holds the job's output directory).
- */
 export function prepareIosDevelopment(dev, { root, env = process.env, run = spawnSync, fs = nodeFs, serial, tmpRoot = os.tmpdir() }) {
   let resolved = null;
   if (dev.install) {
@@ -238,31 +202,18 @@ export function prepareIosDevelopment(dev, { root, env = process.env, run = spaw
   }
   const build = iosDevelopmentBuildCommands(dev, { root, destinationId: resolved?.id });
   const appUnder = (derivedData) => path.join(derivedData, "Build", "Products", productsDirectory(dev), `${dev.install.productName}.app`);
-  // The managed DerivedData of a job's output directory for a call run in `relativeCwd` (snapshot-relative; "" for the snapshot root).
   const appFromOutputDir = (outputDir, { relativeCwd = "" } = {}) => appUnder(path.join(nativeStateDir(outputDir, "xcodebuild", relativeCwd), NATIVE_STATE_LEAVES.derivedData));
   return { build, brokerOwned: true, ...(dev.install ? { appFromOutputDir } : {}), install: dev.install ? { ...dev.install, resolved, app: null } : null };
 }
 
-/**
- * The built .app of a dev build, from the managed outputs of the xcodebuild call that built it (`result.outputs` of the native runner, role `derived-data`). Refuses when the
- * broker did not report the location: a broker-owned build's output is never guessed.
- */
 export function iosDevelopmentApp(dev, outputs) {
   const derived = outputs?.ok === true ? outputs.byRole?.["derived-data"] : undefined;
   if (typeof derived !== "string" || !path.isAbsolute(derived)) refuse("DEV_IOS_OUTPUT_UNKNOWN", `the broker did not report the managed derived-data location (${outputs?.ok === false ? outputs.problem : "no verified output directory"}), so there is no built app to install`);
   return path.join(derived, "Build", "Products", productsDirectory(dev), `${dev.install.productName}.app`);
 }
 
-// App arguments follow a "--" terminator so an argument such as --device or --json-output is passed to the app and can never be
-// read as an option of simctl or devicectl (the standard ArgumentParser terminator; unverified on a live Mac, see the docs).
 const launchTail = (args) => (args.length ? ["--", ...args] : []);
 
-// ---- UI test journeys -------------------------------------------------------------------------------------------
-/**
- * Pure: `xcodebuild build-for-testing` then `test-without-building` of the declared journeys on the resolved device or simulator, with the same project, configuration and
- * signing. Both calls run in the same directory, so the broker's managed DerivedData is shared between them; the result bundle is the broker's run-unique `result-bundle` role
- * of the test call (no -derivedDataPath or -resultBundlePath is named). The test plan and each selection are admitted shapes (`-testPlan <name>`, `-only-testing:Target[/Class[/test]]`).
- */
 export function iosUiTestCommands(dev, { root, destinationId }) {
   if (!dev.uiTests) throw new Error("development.targets.ios.uiTests is not declared");
   const device = dev.install?.kind === "device";
@@ -282,20 +233,11 @@ export function iosUiTestCommands(dev, { root, destinationId }) {
   ];
 }
 
-/** Resolve the device (waking a sleeping tunnel), then the UI test commands; the caller runs them with `runIosDevelopmentCommands` under its lease. */
 export function prepareIosUiTests(dev, { root, env = process.env, run = spawnSync, fs = nodeFs, serial, tmpRoot = os.tmpdir() }) {
   const prepared = prepareIosDevelopment(dev, { root, env, run, fs, serial, tmpRoot });
-  // The result bundle is the broker's run-unique `result-bundle` role of the test call, known only from its outputs (`runIosDevelopmentCommands` returns it); there is no path to choose here.
   return { ...prepared, resultBundle: null, tests: iosUiTestCommands(dev, { root, destinationId: prepared.install.resolved?.id }) };
 }
 
-// ---- running the generated commands ---------------------------------------------------------------------------------
-/**
- * Runs generated commands in order through the production native runner (`native`, build-launch.mjs createNativeRunner): xcodegen and xcodebuild are broker adapter jobs and nothing
- * else runs them. EVERY native command is planned first (the door's launch: tool-to-adapter mapping and relative paths; the broker judges the argv at each call), so a door refusal stops the whole sequence before the first launch.
- * A command that is not a native build tool (the app's own `prepare` commands) goes to `direct(command)` when the caller supplies one and is otherwise refused; it is never given to a
- * native-tool spawn. Returns { steps: [{ name, result }], outputs } where `outputs` is the LAST xcodebuild call's managed mapping and `resultBundle` the test call's `result-bundle` role.
- */
 export function runIosDevelopmentCommands(commands, { native, root, env = process.env, direct, log = console.log, timeout } = {}) {
   if (!native || typeof native.run !== "function" || typeof native.plan !== "function") refuse("DEV_IOS_NATIVE_REQUIRED", "the iOS dev and test builds need the production native runner (build-launch.mjs createNativeRunner); xcodegen and xcodebuild run only as broker adapter jobs");
   const cwdOf = (command) => path.resolve(root, command.cwd ?? ".");
@@ -327,8 +269,6 @@ export function runIosDevelopmentCommands(commands, { native, root, env = proces
   return { steps, outputs, resultBundle };
 }
 
-// ---- install ------------------------------------------------------------------------------------------------------
-/** `run` is spawnSync-shaped (tests inject a fake). Every step is bounded; the first failure stops and throws. */
 export function installIosDevelopment(install, { root, env = process.env, run = spawnSync, fs = nodeFs, tmpRoot = os.tmpdir(), log = console.log } = {}) {
   if (!install?.app || !install.resolved) refuse("DEV_IOS_APP_MISSING", "the install was not prepared (no built .app)");
   if (!fs.existsSync(install.app)) refuse("DEV_IOS_APP_MISSING", `the Debug build did not produce ${path.basename(install.app)}`);
@@ -352,7 +292,7 @@ export function installIosDevelopment(install, { root, env = process.env, run = 
       const out = path.join(dir, "launch.json");
       step("launch", ["devicectl", "device", "process", "launch", "--device", id, "--terminate-existing", "--no-activate", "--json-output", out, install.bundleId, ...launchTail(install.launchArgs)], { timeout: 120_000 });
       let payload = {};
-      try { payload = JSON.parse(fs.readFileSync(out, "utf8")); } catch { /* reported below */ }
+      try { payload = JSON.parse(fs.readFileSync(out, "utf8")); } catch {  }
       const result = payload.result ?? {};
       if (!(result.process || result.processIdentifier || result.launchResult)) refuse("DEV_IOS_LAUNCH_FAILED", "devicectl launch did not report a process result");
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -361,7 +301,6 @@ export function installIosDevelopment(install, { root, env = process.env, run = 
   return { kind: "device", device: id, bundleId: install.bundleId, app: install.app };
 }
 
-/** The GUI signing session check for a device build (the keychain must be unlocked); a simulator build signs nothing. */
 export function assertIosDevelopmentSession(dev, { env = process.env, run = spawnSync, detect, route } = {}) {
   if (dev.install?.kind !== "device") return { routed: false, skipped: true };
   try { return assertGuiSigningSession({ operation: "right-release dev --platform ios (device build)", env, run, detect, route }); }

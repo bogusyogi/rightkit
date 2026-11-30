@@ -1,5 +1,3 @@
-// What survives of feature-partition.mjs (removed 2026-11-29 with the feature-resolution split of class B groups, GC-A18): reading a cargo
-// command's selectors, and the digest of a workspace's manifests and crate feature context that a group's stored pass is tied to.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -67,7 +65,7 @@ function collectDepInfo(doc, dirRel) {
 
 function scanWorkspaceFeatureState(dir, { fsApi = fs, env = process.env } = {}) {
   const rootDir = path.resolve(dir);
-  const manifests = new Map(); // dirRel -> { rel, dirRel, bytes, doc, pkgName, pathDeps, directDepNames, inheritsWorkspace, explicitWorkspaceRel }
+  const manifests = new Map();
   const configFiles = [];
   let lockText = null;
   let parseError = false;
@@ -157,10 +155,6 @@ function scanWorkspaceFeatureState(dir, { fsApi = fs, env = process.env } = {}) 
   return { rootDir, manifests, manifestsByPkg, lock, reachMemo, targetClosure, workspaceConfigDigest, hasRootWorkspace: Boolean(rootManifest?.doc?.workspace) };
 }
 
-/**
- * `rest` without its package selectors: every `-p <crate>` / `--package <crate>` pair and `--target <triple>` removed, nothing else touched.
- * Returns { rest, crates, targets }.
- */
 export function stripSelectors(argv) {
   const rest = []; const crates = []; const targets = [];
   const stop = argv.indexOf("--"); const own = stop < 0 ? argv : argv.slice(0, stop);
@@ -175,16 +169,11 @@ export function stripSelectors(argv) {
   return { rest, crates, targets };
 }
 
-/**
- * sha256 over what `cargo tree` reads: under `dir` Cargo.lock, every Cargo.toml, rust-toolchain(.toml) and `.cargo/config(.toml)` (target, node_modules and other dot
- * directories skipped), by relative path; above it, every ancestor's and CARGO_HOME's `.cargo` configuration. The partition of a configuration group is cached on it.
- */
 export function workspaceManifestDigest(dir, { fsApi = fs, env = process.env } = {}) {
   const h = crypto.createHash("sha256");
   const walk = (d) => {
     let entries; try { entries = fsApi.readdirSync(d, { withFileTypes: true }); } catch { return; }
     for (const e of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      // `.cargo/config.toml` (patches, target cfg, rustflags) is a resolution input; every other dot directory is not.
       if ((e.name.startsWith(".") && e.name !== ".cargo") || e.name === "node_modules" || e.name === "target") continue;
       const p = path.join(d, e.name);
       const inCargoDir = path.basename(d) === ".cargo";
@@ -193,8 +182,6 @@ export function workspaceManifestDigest(dir, { fsApi = fs, env = process.env } =
     }
   };
   walk(dir);
-  // Cargo also reads the configuration of every directory above the workspace and of CARGO_HOME (Cargo's config discovery): patches, target cfg and rustflags
-  // there change what resolves, so their bytes are inputs too (fresh review of badf93c).
   const extra = [];
   for (let d = path.dirname(path.resolve(dir)); ; d = path.dirname(d)) {
     for (const n of ["config.toml", "config"]) extra.push(path.join(d, ".cargo", n));
@@ -206,14 +193,6 @@ export function workspaceManifestDigest(dir, { fsApi = fs, env = process.env } =
   return h.digest("hex");
 }
 
-/**
- * F1 (D11 / L84 / B1): per-crate feature-context digest replacing whole-workspace manifest hashing in retained-invocation checks.
- * Covers: (1) workspace config (toolchain, .cargo/config, clippy/rustfmt config, root [workspace]/[patch] settings),
- * (2) crate manifest + transitive path-dependency manifests + workspace inheritance manifests,
- * (3) bidirectional Cargo.lock closure (forward deps reached from crate + reverse dependents reaching crate),
- * (4) sibling manifests in the workspace that share any package with crate (Cargo feature-unification guard).
- * Falls back to workspaceManifestDigest on missing lock, missing crate, or unparseable manifests (never under-approximates).
- */
 export function crateFeatureContextDigest(dir, crate, { fsApi = fs, env = process.env, memo = null } = {}) {
   const fallback = () => workspaceManifestDigest(dir, { fsApi, env });
   if (typeof crate !== "string" || !crate) return fallback();
@@ -233,15 +212,12 @@ export function crateFeatureContextDigest(dir, crate, { fsApi = fs, env = proces
   const fwd = targetClosure(crate);
   const fwdNorm = new Set([...fwd].map(normalizeCrateName));
 
-  // Include bidirectional Cargo.lock entries: everything crate reaches and everything reaching crate.
   const lockNames = new Set(fwd);
   for (const pkg of lock.keys()) {
     if (reach(lock, pkg, reachMemo).has(crate)) lockNames.add(pkg);
   }
 
-  // Manifest closure: crate itself, any workspace member in bidirectional closure or sharing any dep (feature unification),
-  // plus transitive path dependencies and workspace inheritance roots.
-  const included = new Map(); // canonicalAbs -> { keyRel, bytes }
+  const included = new Map();
   const queue = [crateManifest];
   const queuedDirs = new Set([path.resolve(rootDir, crateManifest.dirRel === "." ? "" : crateManifest.dirRel)]);
 

@@ -1,15 +1,4 @@
 #!/usr/bin/env node
-// Runs the real-app acceptance (app-acceptance.json) against a gate and a broker and prints the twenty-one-line verdict (app-acceptance-lines.mjs).
-//
-//   node app-acceptance-run.mjs --out <folder> --gate <rightkit-gate.mjs> --managed <managed data root>
-//        [--config <app-acceptance.json>] [--apps heardright,coderight,pulse] [--phases first,repeat,next] [--no-twice]
-//        [--gate-second <rightkit-gate.mjs>] [--no-probes] [--probes crossGate,cacheTamper,killRecover,callers]
-//        [--rustright <client>] [--env NAME=VALUE]... [--path-first <dir>] [--broker-pid <pid>] [--plan]
-//
-// It launches the apps of the config together at `base` (phase first; the `twiceApp` is launched a second time at once), again at `base` (repeat),
-// then at `next`, plus the acceptance probes (crossGate for AA21, cacheTamper for AA17, killRecover for AA19, callers for AA20).
-// Every launch goes through acceptance-launch.mjs, so each run leaves launch.json, gate.log, the process record and the receipt listing.
-// `--plan` prints what would be launched and exits. Verdicts come from app-acceptance-lines.mjs; this file decides nothing.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -28,29 +17,22 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const ALL_PROBES = Object.freeze(["crossGate", "cacheTamper", "killRecover", "callers"]);
 const plain = (p) => String(p ?? "").replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 const git = (repo, args) => String(execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024 })).trim();
-// Windows PowerShell writes UTF-8 with a byte-order mark; JSON.parse refuses it, which read as "the watcher wrote no record" on 30 November.
 const json = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")); } catch { return null; } };
 const cpuSamplesOf = (file) => { let text = ""; try { text = fs.readFileSync(file, "utf8"); } catch { text = ""; } return { samples: text.split(/\r?\n/).slice(1).map((l) => Number(/,"?(-?[\d.]+)"?\s*$/.exec(l)?.[1])).filter(Number.isFinite) }; };
 const moveAside = (from, to) => { if (!fs.existsSync(from)) return false; fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(from, to); return true; };
 
-/** The broker client to verify receipts with when none is named: the installed runtime's, else `rustright` from PATH. */
 export function defaultClient(managed, platform = process.platform, exists = fs.existsSync) {
   const installed = path.join(managed, "runtime-current", platform === "win32" ? "rustright.exe" : "rustright");
   return exists(installed) ? installed : "rustright";
 }
-/** When the run got its repository's snapshot, from the gate's own line; NaN when it never did. A run that waited in line did nothing before this moment. */
 export function lockHeldMsOf(log) {
   const at = /^(\S+Z)\s+(?:rightkit-gate: )?snapshot lock held\b/m.exec(String(log ?? ""))?.[1];
   return at ? Date.parse(at) : NaN;
 }
 
-// ---- what a commit touches ------------------------------------------------------------------------------------------------------------------------------
-
-/** The Cargo workspace directories of a commit (the directories that hold a Cargo.lock), posix, "." for the root. */
 export function workspacesAt(repo, commit, run = git) {
   return run(repo, ["ls-tree", "-r", "--name-only", commit]).split("\n").filter((p) => /(^|\/)Cargo\.lock$/.test(p)).map((p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : ".")).sort();
 }
-/** Crates whose Tauri config at `commit` declares bundle.externalBin (sidecar-bound: their build needs staged sidecars first), read from the commit itself, never from gate reporting. */
 export function sidecarBoundCratesAt(repo, commit, run = git) {
   const files = run(repo, ["ls-tree", "-r", "--name-only", commit]).split("\n").filter(Boolean);
   const manifests = new Set(files.filter((p) => /(^|\/)Cargo\.toml$/.test(p)));
@@ -60,7 +42,6 @@ export function sidecarBoundCratesAt(repo, commit, run = git) {
     let hasExternalBin = false;
     try { const parsed = JSON.parse(body); const list = parsed?.bundle?.externalBin ?? parsed?.tauri?.bundle?.externalBin; hasExternalBin = Array.isArray(list) && list.length > 0; } catch { hasExternalBin = /(^|[\s{,"'])externalBin["']?\s*[:=]\s*\[\s*["']/.test(body); }
     if (!hasExternalBin) continue;
-    // nearest Cargo.toml at the config's directory or above it names the bound crate
     const dirs = []; for (let d = conf.includes("/") ? conf.slice(0, conf.lastIndexOf("/")) : "."; ; d = d.includes("/") ? d.slice(0, d.lastIndexOf("/")) : ".") { dirs.push(d); if (d === ".") break; }
     for (const dir of dirs) {
       const manifest = dir === "." ? "Cargo.toml" : `${dir}/Cargo.toml`;
@@ -73,7 +54,6 @@ export function sidecarBoundCratesAt(repo, commit, run = git) {
   }
   return bound;
 }
-/** Every directory a workspace compiles from: itself and each `path = "..."` dependency its manifests name, followed to the end. */
 export function workspaceSources(repo, commit, ws, run = git) {
   const files = run(repo, ["ls-tree", "-r", "--name-only", commit]).split("\n");
   const manifests = new Set(files.filter((p) => /(^|\/)Cargo\.toml$/.test(p)));
@@ -90,7 +70,6 @@ export function workspaceSources(repo, commit, ws, run = git) {
   return seen;
 }
 const SHARED = /(^|\/)(rust-toolchain(\.toml)?|\.cargo\/[^/]+)$/;
-/** The workspaces of `next` that the change from `base` touches: a changed file under one of a workspace's source directories, or a toolchain or Cargo configuration file at or above it. */
 export function touchedWorkspaces(repo, base, next, run = git) {
   const changed = run(repo, ["diff", "--name-only", base, next]).split("\n").filter(Boolean);
   const touched = new Set();
@@ -103,8 +82,6 @@ export function touchedWorkspaces(repo, base, next, run = git) {
   return touched;
 }
 
-// ---- watchers and process kill --------------------------------------------------------------------------------------------------------------------------
-
 const windowsProcesses = () => {
   try {
     const text = execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.ToUniversalTime().ToString('o') }"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
@@ -112,16 +89,15 @@ const windowsProcesses = () => {
   } catch { return null; }
 };
 
-/** Ends the gate and every child process started under it. */
 export const killTree = (pid) => {
-  if (process.platform !== "win32") { try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ } return; }
+  if (process.platform !== "win32") { try { process.kill(pid, "SIGKILL"); } catch {  } return; }
   const before = windowsProcesses();
   const root = before?.find((p) => p.pid === pid) ?? null;
   const since = root ? root.startMs - 1000 : Date.now() - 24 * 3600 * 1000;
   const tree = new Set([pid]);
   const grow = (list) => { let grew = true; while (grew) { grew = false; for (const p of list) if (!tree.has(p.pid) && tree.has(p.ppid) && p.startMs >= since) { tree.add(p.pid); grew = true; } } };
   grow(before ?? []);
-  try { execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" }); } catch { /* already gone */ }
+  try { execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" }); } catch {  }
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
     const live = windowsProcesses();
@@ -129,16 +105,15 @@ export const killTree = (pid) => {
     grow(live);
     const left = live.filter((p) => tree.has(p.pid) && p.startMs >= since);
     if (!left.length) return;
-    for (const p of left) { try { execFileSync("taskkill", ["/PID", String(p.pid), "/T", "/F"], { stdio: "ignore" }); } catch { /* already gone */ } }
+    for (const p of left) { try { execFileSync("taskkill", ["/PID", String(p.pid), "/T", "/F"], { stdio: "ignore" }); } catch {  } }
   }
 };
 
-/** Whole-host processor use, one sample a second (Windows: typeperf). `stop()` returns `{ samples }`. */
 export function startCpuSampler(file) {
   if (process.platform !== "win32") return { stop: () => ({ samples: [] }) };
   let child = null;
   try { fs.rmSync(file, { force: true }); child = spawn("typeperf", ["\\Processor(_Total)\\% Processor Time", "-si", "1", "-f", "CSV", "-o", file, "-y"], { stdio: "ignore" }); } catch { child = null; }
-  return { stop: () => { try { child?.kill(); } catch { /* gone */ } return cpuSamplesOf(file); } };
+  return { stop: () => { try { child?.kill(); } catch {  } return cpuSamplesOf(file); } };
 }
 const WINDOW_WATCH = String.raw`
 param([string]$Out,[string]$Stop)
@@ -178,10 +153,6 @@ while (-not (Test-Path -LiteralPath $Stop)) {
 }
 @{ ok = $true; samples = $n; seen = @($seen.Values); baseline = $table } | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath $Out -Encoding UTF8
 `;
-/**
- * Says whether a process belongs to the runs: true when its chain of parents reaches one of `roots` (the gates this run launched, the broker), false when the
- * chain ends elsewhere, null when the record cannot say.
- */
 export function ownerTracer({ events = [], baseline = null, roots, continuous = false }) {
   const byPid = new Map(); const add = (pid, ppid, at) => { if (!Number.isInteger(pid)) return; if (!byPid.has(pid)) byPid.set(pid, []); byPid.get(pid).push({ ppid, at }); };
   for (const b of baseline ?? []) add(b.pid, b.ppid, Date.parse(b.started));
@@ -201,19 +172,14 @@ export function ownerTracer({ events = [], baseline = null, roots, continuous = 
     return false;
   };
 }
-/** The hash each signed test program has on disk now, by plain path; a program that is gone has no entry. Taken straight after a run, before anything rebuilds. */
 export function hashTestPrograms(jobs) {
   const out = {};
   for (const j of jobs) for (const exe of Array.isArray(j.testExecutables) ? j.testExecutables : []) {
     const f = typeof exe === "string" ? exe : exe?.path; if (typeof f !== "string") continue;
-    try { out[plain(f)] = crypto.createHash("sha256").update(fs.readFileSync(f.replace(/^\\\\\?\\/, ""))).digest("hex"); } catch { /* gone: no entry, and the judge says so */ }
+    try { out[plain(f)] = crypto.createHash("sha256").update(fs.readFileSync(f.replace(/^\\\\\?\\/, ""))).digest("hex"); } catch {  }
   }
   return out;
 }
-/**
- * Records every top-level window that becomes visible while it runs (Windows only), sampled ten times a second, in a hidden PowerShell. `stop()` returns its
- * record, `{ ok, samples, seen }`, or `{ ok: false, problem }`.
- */
 export function startWindowWatch(dir) {
   if (process.platform !== "win32") return { stop: async () => ({ ok: false, problem: "no window watcher on this platform" }) };
   const out = path.join(dir, "windows.json"); const stopFile = path.join(dir, "windows.stop"); const script = path.join(dir, "window-watch.ps1");
@@ -223,17 +189,14 @@ export function startWindowWatch(dir) {
   catch (e) { problem = e.message; }
   return {
     stop: async () => {
-      try { fs.writeFileSync(stopFile, "stop"); } catch { /* the watcher is ended below */ }
+      try { fs.writeFileSync(stopFile, "stop"); } catch {  }
       for (let i = 0; i < 100 && !fs.existsSync(out); i++) await new Promise((r) => setTimeout(r, 100));
-      try { child?.kill(); } catch { /* gone */ }
+      try { child?.kill(); } catch {  }
       return json(out) ?? { ok: false, problem: problem ?? "the watcher wrote no record" };
     },
   };
 }
 
-// ---- one run's facts and probe helpers ------------------------------------------------------------------------------------------------------------------
-
-/** The fields of a receipt the fixture judge does not read: when the job's process started, what held it in the queue, what Cargo rebuilt, why it was cancelled, and its adapter. */
 export function receiptExtras(file) {
   const doc = json(file); if (!doc) return {};
   const d = doc.provenance?.payload && typeof doc.provenance.payload === "object" ? { ...doc, ...doc.provenance.payload } : doc;
@@ -247,13 +210,11 @@ export function receiptExtras(file) {
     brokerPid: d.broker?.pid ?? null, jobPid: d.processOwnership?.pid ?? null,
   };
 }
-/** The run record the gate wrote for the process `pid` (run-record.mjs), or null. */
 export function runRecordOf(recordsDir, pid) {
   let names = []; try { names = fs.readdirSync(recordsDir).filter((n) => n.endsWith(`-${pid}.json`)).sort(); } catch { return null; }
   return names.length ? json(path.join(recordsDir, names[names.length - 1])) : null;
 }
 
-/** Prepares a second gate copy under `out` when `--gate-second` is not supplied, so AA21 uses a distinct `RUSTRIGHT_CALLING_GATE`. */
 function prepareSecondGate(resolvedGate, out, explicitSecond) {
   if (explicitSecond) return path.resolve(explicitSecond);
   const pkgRoot = path.dirname(path.dirname(resolvedGate));
@@ -271,7 +232,6 @@ function prepareSecondGate(resolvedGate, out, explicitSecond) {
   return path.join(destRoot, "bin", "rightkit-gate.mjs");
 }
 
-/** Temporarily moves stage receipts for `(repo, commit)` aside so probes exercise Class A/B lookup rather than short-circuiting. */
 async function setAsideStageReceipts(repo, commit, asideDir) {
   const { gateStateDir } = await import("./gate-stages.mjs");
   const common = path.resolve(repo, git(repo, ["rev-parse", "--git-common-dir"]));
@@ -287,7 +247,6 @@ async function setAsideStageReceipts(repo, commit, asideDir) {
   };
 }
 
-/** Temporarily moves one cached Class A deterministic row's store file(s) aside for the AA17 cache-tamper probe. */
 function tamperClassACacheEntry(storeDir, heldDir) {
   if (!storeDir || !fs.existsSync(storeDir)) return { row: null, restore: () => {} };
   const entries = [];
@@ -549,7 +508,7 @@ const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, 
       const folder = resolvedGate.slice(0, m.index + m[0].length - 1);
       fs.mkdirSync(path.join(out, "gate-seal"), { recursive: true });
       for (const [from, to] of [[`${folder}.manifest.txt`, "manifest.txt"], [path.join(folder, "trusted-gate-source.json"), "trusted-gate-source.json"]]) {
-        try { fs.copyFileSync(from, path.join(out, "gate-seal", to)); } catch { /* admission names anything missing */ }
+        try { fs.copyFileSync(from, path.join(out, "gate-seal", to)); } catch {  }
       }
     }
   }

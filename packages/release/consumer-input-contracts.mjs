@@ -1,33 +1,3 @@
-// Consumer input contracts: three app-check rules (CONSUMER_INPUT_RULES, appended to the app check) for inputs a committed tree
-// declares but a later step cannot reach. Each reads committed files only (workflow YAML through the strict workflow-yaml.mjs
-// parser, JSON and Markdown as data), never runs repository code, never touches the network, and never throws on odd input.
-//
-//   checkout-step-input  CA-07  a workflow step names a tracked repository path (a script, a source file, a working-directory)
-//                         that the job's own sparse checkout (cone mode) does not materialize. SwiftRight factory-pairs.yml at
-//                         80c9be45d compiled factory/native/windows/wgc-record/wgc-record.cpp on a windows job whose sparse
-//                         checkout listed packages, probes/sr0-s/fresh-runtime, factory/pipeline and factory/tools only; the
-//                         recorder source was absent on the runner until 2a67fc182 added its directory to the cone.
-//   source-relation      CA-09  a value in one committed file names a row of another committed file that does not exist. The
-//                         relations are data: SOURCE_RELATIONS below (the ones RightKit knows) plus an app's own
-//                         .rightkit/source-relations.json of the same shape. SwiftRight commit 7655d1d87 rewrote
-//                         docs/sr1-status.md as one line with literal "\n" escapes, so its status table has no rows and
-//                         factory/tools/proven-controls/hand-entries.json's statusDocBlock "I2" names nothing (the
-//                         proven-controls drift check failed on every push after it, e.g. run 39701428805).
-//   checkout-longpaths   CA-11  a job on a GitHub-hosted Windows runner checks out tracked paths that exceed the Win32 path limit
-//                         under the runner workspace (D:\a\<repo>\<repo>\) without enabling Git long paths before the checkout.
-//                         SwiftRight run 38363145934 (windows-2025, plain actions/checkout): "Filename too long", 829 tracked paths
-//                         over the limit. Long paths are legitimate: a job passes when a step before its checkout provably runs
-//                         `git config --system|--global core.longpaths true` (or GIT_CONFIG_COUNT covers a KEY_n/VALUE_n pair), or when its
-//                         sparse checkout leaves every long path out, or when it runs on a non-Windows runner.
-//
-// Known limits, deliberate for an offline check: a non-cone sparse checkout (sparse-checkout-cone-mode: false) is not modelled, a
-// job with more than one checkout of its own repository is skipped, a path assembled from variables is matched on its literal
-// text only, and a self-hosted Windows runner (label self-hosted) is skipped because its system Git configuration is not in the
-// tree. The workspace name is the GitHub repository name from the checked repository's remote origin (git config, no network),
-// never the checker's own directory; with no GitHub origin, paths that fail under any name fail and the rest are UNSUPPORTED.
-// A pre-checkout step counts only when it provably runs and its whole script is the git config line; any other step or
-// environment that touches core.longpaths is reported as UNSUPPORTED, never passed. A workflow the strict parser refuses is a finding only
-// when it mentions a sparse checkout or a Windows runner (the two things these rules read); any other is left alone.
 import { spawnSync } from "./background-process.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -37,12 +7,9 @@ const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, r
 const WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/;
 const CHECKOUT = /^actions\/checkout@/;
 
-// ---- workflow model ------------------------------------------------------------------------------------------------------------
-
 const asList = (value) => (Array.isArray(value) ? value : value === undefined || value === null || value === "" ? [] : [value]);
 const lines = (value) => (typeof value === "string" ? value.split("\n").map((l) => l.trim()).filter(Boolean) : asList(value).map(String));
 
-/** The parsed workflows of the tree: [{ file, doc }] and [{ file, error }] for one the strict parser refuses. */
 function workflows(root, files) {
   return files.filter((f) => WORKFLOW.test(f)).sort().map((file) => {
     const text = readText(root, file);
@@ -51,8 +18,6 @@ function workflows(root, files) {
   });
 }
 
-/** The single self checkout of a job: { index, step, path, sparse: string[] | null, cone } or null when there is none or more
- * than one (a checkout of another repository, `with.repository`, is not the job's own tree). */
 function selfCheckout(job) {
   const steps = Array.isArray(job?.steps) ? job.steps : [];
   const found = [];
@@ -66,7 +31,6 @@ function selfCheckout(job) {
   return found.length === 1 ? found[0] : null;
 }
 
-/** The runner labels a job can run on: its runs-on labels, with `${{ matrix.<key> }}` expanded from strategy.matrix. */
 function runnerLabels(job) {
   const matrix = job?.strategy?.matrix && typeof job.strategy.matrix === "object" ? job.strategy.matrix : {};
   const expand = (label) => {
@@ -77,40 +41,29 @@ function runnerLabels(job) {
     return values.length ? values : [String(label)];
   };
   const runsOn = job?.["runs-on"];
-  if (runsOn && typeof runsOn === "object" && !Array.isArray(runsOn)) return asList(runsOn.labels).flatMap(expand); // { group, labels }
+  if (runsOn && typeof runsOn === "object" && !Array.isArray(runsOn)) return asList(runsOn.labels).flatMap(expand);
   return asList(runsOn).flatMap(expand);
 }
 
-// ---- cone-mode sparse checkout -------------------------------------------------------------------------------------------------
-
-/** Whether a cone-mode sparse checkout of directories `dirs` materializes the tracked file `file`: a root file, a file under a
- * listed directory, or a file directly in a parent directory of one (git's cone rules). */
 export function coneIncludesFile(dirs, file) {
   const parent = path.posix.dirname(file);
   if (parent === ".") return true;
   return dirs.some((d) => file.startsWith(`${d}/`) || d === parent || d.startsWith(`${parent}/`));
 }
-/** Whether the cone materializes anything of the tracked directory `dir` that a step would read as that directory. */
 const coneIncludesDir = (dirs, dir) => dirs.some((d) => dir === d || dir.startsWith(`${d}/`) || d.startsWith(`${dir}/`));
-
-// ---- CA-07 checkout-step-input ---------------------------------------------------------------------------------------------------
 
 const WORKSPACE_PREFIX = /^(?:\$\{\{\s*github\.workspace\s*\}\}|\$\{?GITHUB_WORKSPACE\}?|\$env:GITHUB_WORKSPACE|%GITHUB_WORKSPACE%)[\\/]+/i;
 const PATH_TOKEN = /[A-Za-z0-9_.@${}:%-][A-Za-z0-9_.@${}:%\\/-]*[\\/][A-Za-z0-9_.@\\/-]*[A-Za-z0-9_-]/g;
 const SCRIPT_COMMENT = /^\s*(?:#|REM\b|::)/i;
-// git reads its object database, not the checkout: `git diff -- dir`, `git show rev:path` name no file of the working tree.
 const GIT_COMMAND = /^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:if\s+!?\s*)?git\s/;
 
-/** The literal repository paths a step's script names: quoted strings and bare words that contain a separator, with a
- * workspace prefix or a leading ./ removed and backslashes read as separators. Comment lines, git command lines and words with a
- * glob character are skipped. */
 export function scriptPaths(script) {
   const out = new Set();
   for (const line of String(script ?? "").split("\n")) {
     if (SCRIPT_COMMENT.test(line) || GIT_COMMAND.test(line)) continue;
     const pieces = [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
     for (const piece of pieces) {
-      if (/[*?]/.test(piece)) continue; // a glob or a case pattern names no one path
+      if (/[*?]/.test(piece)) continue;
       for (const raw of piece.match(PATH_TOKEN) ?? []) {
         const token = raw.trim().replace(WORKSPACE_PREFIX, "").replace(/\\+/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
         if (!token || token.startsWith("/") || token.startsWith("../") || /[${}%]|\s/.test(token)) continue;
@@ -136,7 +89,7 @@ function checkoutStepInput({ root, files }) {
       if (!checkout || checkout.sparse === null || !checkout.cone || checkout.sparse.length === 0) continue;
       const base = checkout.path;
       const relative = (p) => (base && p.startsWith(`${base}/`) ? p.slice(base.length + 1) : base ? null : p);
-      const missing = new Map(); // repo path -> step name
+      const missing = new Map();
       job.steps.slice(checkout.index + 1).forEach((step, i) => {
         if (!step || typeof step !== "object") return;
         const name = String(step.name ?? step.uses ?? `step ${checkout.index + 2 + i}`);
@@ -166,27 +119,15 @@ function checkoutStepInput({ root, files }) {
   return out;
 }
 
-// ---- CA-11 checkout-longpaths ----------------------------------------------------------------------------------------------------
-
-// Win32 without long-path support: a full file path is at most MAX_PATH - 1 = 259 characters, and CreateDirectoryW refuses a
-// directory path of 248 (MAX_PATH - 12) or more. Git for Windows applies these unless core.longpaths is true.
 export const WIN_MAX_FILE = 259;
 export const WIN_MAX_DIR = 247;
 const HOSTED_WINDOWS = /^windows-(?:latest|\d{4}|11-arm|\d+[a-z0-9-]*)$/i;
-/** A git boolean: true, false, or "unknown" for anything git would not read as one plainly. */
 const gitBool = (value) => (/^(?:true|1|yes|on)$/i.test(String(value).trim()) ? true : /^(?:false|0|no|off)$/i.test(String(value).trim()) ? false : "unknown");
-// The one script line that sets long paths: the whole line is the command (no echo, no condition, no substitution).
 const SET_LINE = /^git\s+config\s+(--system|--global)\s+(?:--bool\s+)?(?:--(?:add|replace-all)\s+)?core\.longpaths\s+([A-Za-z0-9]+)\s*;?$/i;
-// Lines a step may carry beside it without changing whether it runs: blank lines, comments, strict-mode preambles.
 const NEUTRAL_LINE = /^(?:$|#|set\s+-[euxo]+(?:\s+pipefail)?\s*$|\$ErrorActionPreference\s*=\s*['"]Stop['"]\s*;?$)/i;
 const STANDARD_SHELLS = new Set(["bash", "pwsh", "powershell", "sh", "cmd"]);
 const MENTIONS_LONGPATHS = /core\.longpaths/i;
 
-/** The core.longpaths value git takes from the config environment (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_n, GIT_CONFIG_VALUE_n):
- * null when the environment sets none, true or false for the LAST pair below COUNT that names it (git applies pairs in index
- * order and the last value wins), or "unknown" for an expression, a COUNT git would refuse, or a value that is not a plain
- * boolean, or "error" when a pair below COUNT lacks its KEY_n or VALUE_n (git refuses to run then). Pair n counts only when
- * COUNT is a positive integer above n; an empty COUNT is 0. */
 export function envLongpaths(env) {
   if (!env || typeof env !== "object") return null;
   const values = Object.entries(env).filter(([k]) => /^GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+)$/.test(k));
@@ -203,8 +144,6 @@ export function envLongpaths(env) {
   return value;
 }
 
-/** Whether a step's `if:` provably lets it run on the Windows legs this rule judges: none, `true`, `always()`, `success()`, or
- * `runner.os == 'Windows'` (true on exactly those legs). Anything else cannot be judged from the file. */
 function alwaysRuns(condition) {
   if (condition === undefined) return true;
   const text = String(condition).trim().replace(/^\$\{\{\s*([\s\S]*?)\s*\}\}$/, "$1").trim();
@@ -213,9 +152,6 @@ function alwaysRuns(condition) {
   return false;
 }
 
-/** A pre-checkout step judged for long paths: "none" (it does not touch them), "unsupported" (it touches them in a way this
- * check cannot evaluate: a condition, echo or other shell text, a custom shell, an action, a value git would not read plainly),
- * or { system?, global? } with the value its git config lines leave in each file (the last line for a file wins). */
 function judgeStep(step) {
   if (!step || typeof step !== "object") return "none";
   if (typeof step.uses === "string") return MENTIONS_LONGPATHS.test(JSON.stringify(step)) ? "unsupported" : "none";
@@ -234,9 +170,6 @@ function judgeStep(step) {
   return Object.keys(sets).length ? sets : "unsupported";
 }
 
-/** core.longpaths as git reads it at the checkout step: the config environment overrides the files, the global file overrides
- * the system file, and within a source the last value wins; Git for Windows on a hosted runner defaults to false. Returns
- * true, false, "unknown", or "error" (an incomplete GIT_CONFIG pair set: git refuses to run). */
 export function effectiveLongpaths(steps, env) {
   const files = { system: null, global: null };
   let unknown = false;
@@ -252,11 +185,8 @@ export function effectiveLongpaths(steps, env) {
   return files.global ?? files.system ?? false;
 }
 
-/** The workspace prefix a GitHub-hosted Windows runner checks a repository out under: D:\a\<name>\<name>\ (plus with.path). */
 export const windowsWorkspace = (name, checkoutPath = "") => `D:\\a\\${name}\\${name}\\${checkoutPath ? `${checkoutPath.replace(/\//g, "\\")}\\` : ""}`;
 
-/** The GitHub repository name the runner names its workspace after, from the checked repository's remote `origin` URL (read with
- * git config, no network); null when there is none or it is not a GitHub URL. Never the checker's own directory name. */
 export function repositoryName(repo) {
   if (!repo) return null;
   const r = spawnSync("git", ["-C", String(repo), "config", "--get", "remote.origin.url"], { encoding: "utf8", windowsHide: true });
@@ -264,7 +194,6 @@ export function repositoryName(repo) {
   return r.status === 0 && m ? m[1] : null;
 }
 
-/** The tracked paths a checkout materializes that are too long for Win32 under `prefix`: { files, dirs, longest }. */
 export function overLongPaths(files, prefix, sparse = null) {
   const kept = sparse ? files.filter((f) => coneIncludesFile(sparse, f)) : files;
   const tooLong = [];
@@ -292,8 +221,6 @@ function checkoutLongpaths({ root, files, repo, repositoryName: given }) {
       if (!windows.length) continue;
       const checkout = selfCheckout(job);
       if (!checkout || (checkout.sparse !== null && !checkout.cone)) continue;
-      // Unknown repository: judge with the shortest possible name (one character); what fails there fails under any name, and
-      // what fails only under a longer one is reported as UNSUPPORTED rather than passed.
       const prefix = windowsWorkspace(name ?? "x", checkout.path);
       const long = overLongPaths(files, prefix, checkout.sparse);
       const unknownWide = name ? null : overLongPaths(files, windowsWorkspace("x".repeat(100), checkout.path), checkout.sparse);
@@ -321,10 +248,6 @@ function checkoutLongpaths({ root, files, repo, repositoryName: given }) {
   return out;
 }
 
-// ---- CA-09 source-relation -------------------------------------------------------------------------------------------------------
-
-/** The relations RightKit knows: each names a source file, a selector of string values in it, and the target file whose rows they
- * must name. An app adds its own in .rightkit/source-relations.json ({ "schema": 1, "relations": [ ... ] }). */
 export const SOURCE_RELATIONS = Object.freeze([
   Object.freeze({
     id: "proven-controls-status-row",
@@ -338,8 +261,6 @@ export const SOURCE_RELATIONS = Object.freeze([
 export const APP_RELATIONS_FILE = ".rightkit/source-relations.json";
 const ADAPTERS = new Set(["markdown-table-first-cell"]);
 
-/** The string values `select` picks from parsed JSON: dot-separated keys, `[*]` for every element of an array. Returns
- * [{ at, value }] with `at` the concrete path; a missing key yields { at, value: undefined }. */
 export function selectValues(doc, select) {
   const steps = String(select).match(/\[\*\]|[^.[\]]+/g) ?? [];
   let current = [{ at: "", value: doc }];
@@ -354,8 +275,6 @@ export function selectValues(doc, select) {
   return current;
 }
 
-/** The row ids of a Markdown status document: the first word of the first cell of each table row before the first `---` line
- * (the same reading as SwiftRight's status_doc_rows). A document whose lines are escaped into one line has no rows. */
 export function markdownFirstCells(text) {
   const ids = new Set();
   for (const line of String(text).replace(/\r\n/g, "\n").split("\n---\n")[0].split("\n")) {
@@ -392,7 +311,7 @@ function sourceRelation({ root, files }) {
   for (const problem of problems) out.push({ file: APP_RELATIONS_FILE, subject: "declaration", problem, fix: "fix the declaration" });
   const present = new Set(files);
   for (const rel of relations) {
-    if (!present.has(rel.source)) continue; // the relation applies only to a tree that has its source
+    if (!present.has(rel.source)) continue;
     let doc;
     try { doc = JSON.parse(readText(root, rel.source) ?? ""); } catch (error) {
       out.push({ file: rel.source, subject: `${rel.id}:parse`, problem: `${rel.source} is not JSON (${error.message}), so its ${rel.select} references to ${rel.target} cannot be checked`, fix: "commit valid JSON" });

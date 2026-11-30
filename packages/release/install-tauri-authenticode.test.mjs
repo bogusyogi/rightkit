@@ -48,7 +48,6 @@ test("#1549: a nested git-free snapshot classifies the selected tree and commit 
   const f = fixture(t);
   assert.equal(fs.existsSync(path.join(f.snapshot, ".git")), false);
   assert.deepEqual([...f.classify().values()], ["tracked", "ignored", "unignored"]);
-  // The checkout's current index and state's path cache must not make a selected-commit resource signable.
   git(f.repo, "rm", "--cached", tracked);
   write(f.stateFile, JSON.stringify({ ...f.state, paths: [] }));
   assert.deepEqual([...f.classify().values()], ["tracked", "ignored", "unignored"]);
@@ -91,7 +90,6 @@ test("#1549: signing sources cannot escape snapshot, follow links or share hard 
   const staged = path.join(f.snapshot, ignored);
   fs.rmSync(staged); fs.linkSync(outside, staged); refused(() => f.classify([ignored]));
   fs.rmSync(staged);
-  // Windows file-symlink creation requires a provisioned privilege; directory junctions do not.
   if (process.platform !== "win32") {
     fs.symlinkSync(outside, staged); refused(() => f.classify([ignored])); fs.rmSync(staged);
   }

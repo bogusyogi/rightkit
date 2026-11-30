@@ -1,5 +1,3 @@
-// Adrian, 30 Nov 2026: "before any compile or runs, i want the time it is expected to take, the minute it exceeds that, i need to know how and why".
-// The gate names a silent stretch in its own log, on the line that ends it.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { QUIET_NOTICE_MS, withQuietNotice } from "./bin/rightkit-gate.mjs";

@@ -15,13 +15,10 @@ export function isManagedHost(env = process.env) {
   return managedHost(env);
 }
 
-// Throws unconditionally; the message names the variable only, never its value.
 export function refuseManagedEnvSecret(name) {
   throw new ManagedHostEnvSecretError(name);
 }
 
-// On a managed host, refuse any named environment secret that is set (non-blank).
-// Unmanaged hosts are unaffected.
 export function refuseManagedEnvSecrets(env = process.env, names = []) {
   if (!isManagedHost(env)) return;
   for (const name of names) {

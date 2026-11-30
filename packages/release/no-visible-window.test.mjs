@@ -4,20 +4,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-// Text scan, not a parser. Every non-test .mjs file under packages/release is read and checked for calls to spawn,
-// spawnSync, execFile and execFileSync whose local names come from "node:child_process". A call passes when the
-// text of its own argument list (the balanced parentheses after the name) contains `windowsHide: true`. A file that
-// imports the same local name from background-process.mjs is treated as using the wrapper and is not checked.
-// `shell: true` is flagged anywhere in a checked file.
-// What this scan cannot see: a function reference passed without a call (for example `run = spawnSync` as a default
-// parameter, unless the wrapper is what gets called); an options object built in a variable before the call; a call
-// through a namespace import, a computed name or a re-export; a windowsHide key inside a comment or string; a launch
-// by any other route (native addons, COM, a shell started by another tool). Quoted strings are skipped only roughly
-// when the parentheses are balanced, so an unbalanced quote or regex literal can shift where the call's text ends.
-
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-// Files exempt from the scan, each with the reason. Keep this list short; a new entry needs an owner's decision.
 const ALLOWLIST = [
   { file: "recipe-build.mjs", reason: "resolveLaunch returns a shell launch only for a Windows .cmd shim whose arguments passed SHELL_UNSAFE; the spawner that takes it hides the window" },
   { file: "standalone-clone-verify.mjs", reason: "one pnpm shim call with validated arguments, run through a shell with windowsHide: true in the same options" },
@@ -71,7 +59,6 @@ function listSources(dir, root = dir) {
   return out.sort();
 }
 
-// Local names bound to node:child_process launch functions, mapped to the imported name.
 function childProcessLocalNames(text) {
   const names = new Map();
   for (const m of text.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']node:child_process["']/g)) {
@@ -85,7 +72,6 @@ function childProcessLocalNames(text) {
   return names;
 }
 
-// Local names this file takes from the wrapper module.
 function wrapperLocalNames(text) {
   const names = new Set();
   for (const m of text.matchAll(/import\s*\{([^}]*)\}\s*from\s*["'](?:\.\.?\/)*background-process\.mjs["']/g)) {
@@ -105,7 +91,6 @@ function lineOf(text, index) {
   return line;
 }
 
-// Index of the parenthesis that closes the one at `open`; the text end when unbalanced. Quoted strings are skipped.
 function matchParen(text, open) {
   let depth = 0;
   let quote = null;
@@ -143,7 +128,6 @@ function findViolations(text) {
     }
   }
   for (const m of text.matchAll(/\bshell\s*:\s*true\b/g)) {
-    // A mention inside a comment is not a launch.
     const before = text.slice(text.lastIndexOf("\n", m.index) + 1, m.index);
     if (before.includes("//") || before.trimStart().startsWith("*") || before.includes("/*")) continue;
     violations.push({ line: lineOf(text, m.index), what: "shell: true" });

@@ -1,8 +1,3 @@
-// Stage a SwiftPM-built Windows app for packaging: copy the executable and every
-// app-local DLL it needs (transitively) into one flat directory, and fail closed
-// on any dependency that is neither staged, a Windows system DLL, nor provided by
-// a declared package dependency. Runs on any host (pure file + PE parsing).
-
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -10,7 +5,6 @@ import { readPeImports } from "./pe-imports.mjs";
 
 const fail = (code, message) => Object.assign(new Error(message), { code });
 
-// Windows-owned DLLs present on every supported install. Anything else must ship.
 export const WINDOWS_SYSTEM_DLLS = Object.freeze([
   "kernel32.dll", "kernelbase.dll", "ntdll.dll", "user32.dll", "gdi32.dll", "gdi32full.dll", "advapi32.dll", "shell32.dll",
   "shlwapi.dll", "ole32.dll", "oleaut32.dll", "combase.dll", "rpcrt4.dll", "sechost.dll", "ws2_32.dll", "wsock32.dll",
@@ -36,11 +30,6 @@ function findInDirs(name, dirs) {
   return null;
 }
 
-/**
- * options: { exe, out, searchDirs[], include[] (extra files copied verbatim),
- *   systemDlls[] (extra allowed), dependencies[{ name, provides[] }], architecture }
- * Returns a manifest; throws SWIFT_STAGE_UNRESOLVED listing every missing DLL.
- */
 const PE_SUBSYSTEMS = { gui: 2, console: 3 };
 
 export function stageSwiftWindows({ exe, out, searchDirs = [], include = [], systemDlls = [], dependencies = [], architecture, subsystem, clean = true } = {}) {
@@ -54,9 +43,9 @@ export function stageSwiftWindows({ exe, out, searchDirs = [], include = [], sys
   if (clean) rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
 
-  const staged = new Map(); // lower name -> { file(source), name }
+  const staged = new Map();
   const queue = [{ name: path.basename(exe), source: exe, from: "<root>" }];
-  const missing = new Map(); // lower name -> importers
+  const missing = new Map();
   const seenSystem = new Set(), seenProvided = new Map();
   let arch = architecture;
   const extra = include.map((file) => path.resolve(file));

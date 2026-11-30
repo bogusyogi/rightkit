@@ -21,8 +21,6 @@ export function macosCodesignEnvironment(env = process.env, { platform = process
   const route = detect({ env }).guiRunner ? "agent" : "direct";
   const script = codesignShimScript({ route, node });
   const automationScript = `#!/bin/sh\nexec ${quote(node)} ${quote(fileURLToPath(new URL("./osascript-guard.mjs", import.meta.url)))} "$@"\n`;
-  // Tauri's script invokes /usr/bin/osascript, bypassing PATH. Its env-bash
-  // shebang & app-side `bash bundle_dmg.sh` calls both traverse this wrapper.
   const bashScript = `#!/bin/sh\nlayout_script=\nskip_layout=0\nfor arg in "$@"; do
   case "$arg" in
     */bundle_dmg.sh|bundle_dmg.sh) layout_script="$arg" ;;
@@ -33,7 +31,6 @@ if [ -n "$layout_script" ] && [ "$skip_layout" = 0 ]; then
   exec ${quote(node)} ${quote(fileURLToPath(new URL("./osascript-guard.mjs", import.meta.url)))} --caller "$layout_script"
 fi
 exec /bin/bash "$@"\n`;
-  // Immutable wrappers avoid races between GUI & SSH builds or package versions.
   const identity = createHash("sha256").update(script).update(automationScript).update(bashScript).digest("hex").slice(0, 24);
   const bin = path.join(canonicalManagedRoot(resolveManagedRoot({ env })), "signing", "codesign-bin", identity);
   ensurePrivateDirectory(bin, { io });
@@ -52,7 +49,6 @@ exec /bin/bash "$@"\n`;
     privatePath(bashFile, 0o700, { io });
     if (io.readFileSync(bashFile, "utf8") !== bashScript) throw new Error("Managed bash guard content changed");
   } else io.writeFileSync(bashFile, bashScript, { mode: 0o700, flag: "wx" });
-  // Keep every other shim (especially managed Cargo) in its original order.
   return { ...env, CI: "true", TAURI_BUNDLER_DMG_IGNORE_CI: "false",
     PATH: [bin, ...(env.PATH ?? "").split(path.delimiter).filter((entry) => entry !== bin)].join(path.delimiter) };
 }

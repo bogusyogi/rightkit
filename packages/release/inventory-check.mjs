@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// RightKit inventory check: registry parity, account parity, outdated third-party
-// requirements, app adoption, and new-package hygiene. Public endpoints only; no
-// credentials or tokens are read. Invoked as `right-release inventory check`.
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
@@ -29,7 +26,7 @@ const USER_AGENT = "rightkit-inventory-check/1 (+https://github.com/bogusyogi/ri
 const EXCLUDED_PREFIX = "build-control-";
 const OWNER_PROBE_CRATE = "rightkit-fs";
 const EXTRA_ACCOUNT_CRATES = Object.freeze([]);
-const SWIFT_REPO = "Orthic-Labs/rightkit"; // RightKitSwift is tagged on the public repository itself
+const SWIFT_REPO = "Orthic-Labs/rightkit";
 const SWIFT_KEY = "rightkit-swift";
 const SWIFT_NAME = "RightKitSwift";
 const SKIP_DIRS = new Set(["node_modules", ".git", "target", "dist", "build", ".cache"]);
@@ -77,8 +74,6 @@ export function issue(section, subject, kind, detail, severity = SEVERITY[kind] 
   return { section, subject, kind, severity, detail };
 }
 
-// ---------- versions and requirements ----------
-
 export function parseVersion(text) {
   const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(text ?? "").trim());
   return match ? { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]), pre: match[4] ?? null } : null;
@@ -90,7 +85,6 @@ function comparePair(a, b) {
 }
 const partsOfVersion = (v) => [v.major, v.minor, v.patch];
 
-// Compares two version strings or parsed versions; throws when either is not semver.
 export function compareVersions(a, b) {
   const x = typeof a === "string" ? parseVersion(a) : a;
   const y = typeof b === "string" ? parseVersion(b) : b;
@@ -103,7 +97,6 @@ export function compareVersions(a, b) {
   return x.pre < y.pre ? -1 : x.pre > y.pre ? 1 : 0;
 }
 
-// Highest version that is not yanked, deprecated, or a prerelease.
 export function latestStable(versions) {
   let best = null;
   for (const entry of versions) {
@@ -119,7 +112,6 @@ function normalizeRange(text) {
   return String(text ?? "").trim().replace(/(\^|~|>=|<=|>|<|=)\s+/g, "$1");
 }
 
-// One comparator: op, numeric parts (n = count of leading numeric parts before a wildcard).
 function parseComparator(token, ecosystem) {
   const match = /^(\^|~|>=|<=|>|<|=)?v?([0-9xX*]+(?:\.[0-9xX*]+){0,2})(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]*)?$/.exec(token);
   if (!match) return null;
@@ -162,8 +154,6 @@ function matchComparator(c, v) {
   }
 }
 
-// True when `version` lies inside the requirement; false when it is outside; null when the
-// requirement uses syntax this check does not model (tags, git, local specifiers).
 export function satisfies(range, version, ecosystem = "cargo") {
   const v = parseVersion(version);
   if (!v) return null;
@@ -190,7 +180,6 @@ export function satisfies(range, version, ecosystem = "cargo") {
   return matched;
 }
 
-// The lower bound a requirement pins to, as "M.m.p"; null for upper-bound-only or unsupported syntax.
 export function baseVersion(range, ecosystem = "cargo") {
   const first = normalizeRange(range).split("||")[0].trim().split(/\s*,\s*|\s+/).filter(Boolean)[0];
   const c = first ? parseComparator(first, ecosystem) : null;
@@ -208,8 +197,6 @@ export function behindKind(range, latest, ecosystem = "cargo") {
   return "patch";
 }
 
-// ---------- bounded concurrency ----------
-
 export async function mapLimit(items, limit, fn) {
   const results = new Array(items.length);
   let next = 0;
@@ -222,8 +209,6 @@ export async function mapLimit(items, limit, fn) {
   await Promise.all(workers);
   return results;
 }
-
-// ---------- HTTP with a one-hour on-disk cache ----------
 
 export function crateIndexPath(name) {
   const n = name.toLowerCase();
@@ -249,12 +234,9 @@ async function writeCache(file, entry) {
     await mkdir(dirname(file), { recursive: true });
     await writeFile(file, JSON.stringify(entry));
   } catch {
-    // The cache is best-effort; a failed write only costs a refetch.
   }
 }
 
-// Returns get(url) -> { status, text }. Resolves 200 and 404; throws on anything else.
-// Requests to crates.io are spaced to one per second, per the crates.io crawler policy.
 export function createFetcher(options = {}) {
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const cacheDir = "cacheDir" in options ? options.cacheDir : DEFAULT_CACHE_DIR;
@@ -323,7 +305,6 @@ export async function fetchSwiftTags(get) {
   return { versions, latest: latestStable(versions) };
 }
 
-// One memoized lookup per (ecosystem, name) so sections share registry reads.
 export function createLiveIndex(get) {
   const memo = new Map();
   return (ecosystem, name) => {
@@ -338,8 +319,6 @@ export function createLiveIndex(get) {
     return memo.get(key);
   };
 }
-
-// ---------- source inventory ----------
 
 async function childDirs(dir) {
   try {
@@ -377,7 +356,6 @@ async function readJson(path) {
   return text === null ? null : JSON.parse(text);
 }
 
-// Depth-limited file walk for the named files; skips dependency and build output.
 async function walkNamed(root, names, maxDepth, depth = 0, out = []) {
   for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
     if (entry.isDirectory()) {
@@ -404,7 +382,6 @@ export function cargoDeclarations(manifest) {
     for (const [alias, spec] of Object.entries(table)) {
       if (typeof spec === "string") out.push({ name: alias, req: spec });
       else if (spec && typeof spec === "object" && typeof spec.version === "string") out.push({ name: spec.package ?? alias, req: spec.version });
-      // path, git, and workspace-inherited entries carry no registry requirement here.
     }
   }
   return out;
@@ -469,7 +446,6 @@ export async function loadSource(repoRoot) {
   return { repoRoot, versions: versions ?? {}, records };
 }
 
-// rightkit-versions.json: recorded (last published) and staged versions per package.
 export function feedFor(record, versions) {
   if (record.ecosystem === "swift") {
     return { recorded: versions.swift?.[SWIFT_KEY]?.version ?? null, staged: versions.stagedSwift?.[SWIFT_KEY]?.version ?? null };
@@ -483,8 +459,6 @@ export function feedFor(record, versions) {
 }
 
 const subjectOf = (record) => `${record.ecosystem === "cargo" ? "crate" : record.ecosystem} ${record.name}`;
-
-// ---------- section 1: registry parity (pure) ----------
 
 export function assessParity(record) {
   const subject = subjectOf(record);
@@ -535,8 +509,6 @@ export function assessParity(record) {
   return { row, findings };
 }
 
-// ---------- section 2: account parity ----------
-
 async function searchCrateNames(get) {
   const names = [];
   for (let page = 1; page <= 10; page++) {
@@ -548,8 +520,6 @@ async function searchCrateNames(get) {
   return [...new Set(names)];
 }
 
-// Lists @rightkit/* via the scope query. That query has returned no results on some days, so an
-// empty answer falls back to a plain "@rightkit" text search and the report says so.
 async function searchNpmNames(get) {
   for (const text of ["scope:rightkit", "%40rightkit"]) {
     const names = [];
@@ -599,8 +569,6 @@ async function checkAccount({ records, get, findings }) {
       if (!known.has(name)) findings.push(issue("account", `${ecosystem === "cargo" ? "crate" : "npm"} ${name}`, "orphan-registry-package", "published under our account with no source in the repo"));
     }
     for (const record of records.filter((r) => r.ecosystem === ecosystem && r.isPublic)) {
-      // npm's listing cannot prove ownership; a published @rightkit name is ours by scope, so
-      // only never-published npm packages are reported here (section 1 covers them).
       if (owned.has(record.name) || (ecosystem === "npm" && record.live?.versions?.length)) continue;
       const hasVersions = (record.live?.versions?.length ?? 0) > 0;
       findings.push(issue("account", subjectOf(record), "missing-from-registry",
@@ -609,8 +577,6 @@ async function checkAccount({ records, get, findings }) {
   }
   return section;
 }
-
-// ---------- section 3: third-party requirements ----------
 
 async function checkThirdParty({ repoRoot, records, live, findings }) {
   const internalCargo = new Set(records.filter((r) => r.ecosystem === "cargo").map((r) => r.name));
@@ -621,7 +587,6 @@ async function checkThirdParty({ repoRoot, records, live, findings }) {
     declarations.get(key).wheres.add(where);
   };
 
-  // Every crate is its own Cargo workspace (rightkit#1285): there is no root manifest, each crate declares its own requirements.
   const cargoSources = [];
   for (const record of records.filter((r) => r.ecosystem === "cargo")) {
     cargoSources.push({ where: relative(repoRoot, join(record.dir, "Cargo.toml")), manifest: record.manifest });
@@ -673,7 +638,6 @@ async function checkThirdParty({ repoRoot, records, live, findings }) {
   });
 
   const lockDuplicates = [];
-  // One lock per crate workspace: look for duplicate resolutions in each crate's own crates/<x>/Cargo.lock.
   for (const record of records.filter((r) => r.ecosystem === "cargo").sort((a, b) => a.dir.localeCompare(b.dir))) {
     const lockFile = relative(repoRoot, join(record.dir, "Cargo.lock"));
     const lockText = await readText(join(repoRoot, lockFile));
@@ -685,8 +649,6 @@ async function checkThirdParty({ repoRoot, records, live, findings }) {
   }
   return { declarations: declarations.size, uniquePackages: unique, lockDuplicates };
 }
-
-// ---------- lock parsing ----------
 
 export function duplicateCargoVersions(lockText, filter = () => true) {
   const byName = new Map();
@@ -700,7 +662,6 @@ export function duplicateCargoVersions(lockText, filter = () => true) {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-// Versions per package in a pnpm lock's `packages:` block (v6 and v9 key forms).
 export function pnpmPackageVersions(lockText, filter = () => true) {
   const byName = new Map();
   let inPackages = false;
@@ -719,10 +680,6 @@ export function pnpmPackageVersions(lockText, filter = () => true) {
     .map(([name, versions]) => ({ name, versions: [...versions].sort() }));
 }
 
-// ---------- section 4: app adoption ----------
-
-// Reuses the adoption generator's own output (pin statuses and split pins) instead of a second
-// manifest scanner. Lock files are the one extra read; the generator does not read them.
 async function checkApps({ appsRoot, apps, generatedAdoption, findings }) {
   const rows = [];
   const lines = generatedAdoption.split("\n");
@@ -774,8 +731,6 @@ async function checkApps({ appsRoot, apps, generatedAdoption, findings }) {
   return rows;
 }
 
-// ---------- section 5: generated docs ----------
-
 function checkGenerated({ repoRoot, appsRoot, apps, findings }) {
   const local = generateLocal({ root: repoRoot });
   for (const rel of driftOf(repoRoot, local)) {
@@ -785,8 +740,6 @@ function checkGenerated({ repoRoot, appsRoot, apps, findings }) {
   for (const rel of driftOf(repoRoot, adoption)) {
     findings.push(issue("generated", rel, "generated-doc-drift", "committed adoption report differs from the app repos; run generate-index.mjs"));
   }
-  // The port matrix reads the app repos like the adoption report. Its stamp, app directories and HEADs, and per-app check counts
-  // are carried over from the committed docs/port-matrix.json, so only a change in the data itself reads as drift.
   try {
     const matrix = generatePortMatrix({ root: repoRoot, workspace: appsRoot, carry: true });
     for (const rel of driftOf(repoRoot, matrix.outputs)) {
@@ -798,8 +751,6 @@ function checkGenerated({ repoRoot, appsRoot, apps, findings }) {
   return { local, adoption: Object.values(adoption)[0] };
 }
 
-// ---------- section 6: hygiene ----------
-
 function checkHygiene(records, findings) {
   for (const record of records) {
     if (!record.hygiene.hasOwnership) findings.push(issue("hygiene", subjectOf(record), "missing-ownership-file", "no rightkit-ownership.json"));
@@ -807,8 +758,6 @@ function checkHygiene(records, findings) {
     if (!record.hygiene.inCatalog) findings.push(issue("hygiene", subjectOf(record), "missing-from-catalog", "not listed in packages/release/rightkit-ownership.json"));
   }
 }
-
-// ---------- orchestration ----------
 
 export async function runInventoryCheck(options = {}) {
   const repoRoot = resolve(options.repoRoot ?? DEFAULT_REPO_ROOT);
@@ -820,7 +769,6 @@ export async function runInventoryCheck(options = {}) {
   const source = await loadSource(repoRoot);
   const { records } = source;
 
-  // Registry lookups for every in-scope package; Swift uses GitHub tags.
   await mapLimit(records, CONCURRENCY, async (record) => {
     try {
       record.live = record.ecosystem === "swift" ? await fetchSwiftTags(get) : await liveIndex(record.ecosystem, record.name);
@@ -865,8 +813,6 @@ export async function runInventoryCheck(options = {}) {
 export function decideExit(report, warnOnly = false) {
   return warnOnly ? 0 : report.counts.action > 0 ? 1 : 0;
 }
-
-// ---------- rendering ----------
 
 const esc = (value) => String(value ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
 
@@ -929,8 +875,6 @@ export function renderMarkdown(report) {
   section("hygiene");
   return `${lines.join("\n")}\n`;
 }
-
-// ---------- CLI ----------
 
 const USAGE = `right-release inventory check [--json] [--warn-only] [--md <file>] [--no-cache] [--apps-root <dir>]
 

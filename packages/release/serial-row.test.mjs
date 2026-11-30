@@ -1,5 +1,3 @@
-// rightkit#1539 through the real runScans: the serial test row owns no compile while its plain row is in the run. Plain compiled and passed: its executables run again with
-// --test-threads=1, one compile in all; plain failed: the serial row fails on that dependency and never compiles; plain was a cache hit: the serial row reuses the stored executables when every digest still matches, else compiles once, alone.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,13 +11,12 @@ const libtestFail = "running 1 test\ntest t ... FAILED\n\ntest result: FAILED. 0
 function rig({ compileStatus = 0, plainTestsFail = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-serial-")); const target = path.join(root, "target"); fs.mkdirSync(path.join(target, "release"), { recursive: true });
   const exeLink = path.join(target, "release", "a-1"); fs.writeFileSync(exeLink, "#!/bin/sh\n", { mode: 0o755 });
-  const exe = fs.realpathSync.native(exeLink); // the gate runs the resolved path (macOS /var is /private/var)
+  const exe = fs.realpathSync.native(exeLink);
   const calls = [];
   const spawn = async (cmd, args, opts = {}) => {
     calls.push({ cmd, args: [...args], env: opts.env ?? {} });
     if (cmd === exe) return { status: plainTestsFail && !args.includes("--test-threads=1") ? 101 : 0, stdout: plainTestsFail && !args.includes("--test-threads=1") ? libtestFail : libtestOk, stderr: "" };
     if (args.includes("--version")) return { status: 0, stdout: "cargo 1.98.0 (test)\n", stderr: "" };
-    // the compile: cargo's JSON stream naming the one test executable
     const lines = [{ reason: "compiler-artifact", package_id: "path+file:///x/a#a@0.1.0", manifest_path: path.join(root, "Cargo.toml"), target: { name: "a", kind: ["lib"] }, profile: { test: true }, executable: exeLink }, { reason: "build-finished", success: compileStatus === 0 }];
     return { status: compileStatus, stdout: lines.map((l) => JSON.stringify(l)).join("\n") + "\n", stderr: compileStatus ? "error: could not compile\n" : "" };
   };
@@ -65,7 +62,6 @@ test("plain was a cache hit and its executables are unchanged: the serial row re
   const { run, calls, exe } = rig();
   const store = new Map();
   const cache = { read: (k) => store.get(k) ?? null, write: (k, row) => { store.set(k, { key: k, at: new Date().toISOString(), row }); }, digest: (scan) => `d-${scan.id}` };
-  // first run stores both passes; then only the serial row's entry is dropped, so the plain row hits and the serial row misses
   const first = await run({ cache });
   assert.equal(byId(first, "test:rust:a").status, "pass"); assert.equal(byId(first, "test:rust-serial:a").status, "pass");
   const stored = [...store.values()].find((v) => v.row.id === "test:rust:a" && v.row.status === "pass")?.row;
@@ -86,7 +82,7 @@ test("plain was a cache hit but its executable changed: the serial row compiles 
   const cache = { read: (k) => store.get(k) ?? null, write: (k, row) => { store.set(k, { key: k, at: new Date().toISOString(), row }); }, digest: (scan) => `d-${scan.id}` };
   await run({ cache });
   for (const [k, v] of [...store]) if (v.row.id === "test:rust-serial:a") store.delete(k);
-  fs.writeFileSync(exe, "#!/bin/sh\n# rebuilt\n", { mode: 0o755 }); // the proof's digest no longer matches
+  fs.writeFileSync(exe, "#!/bin/sh\n# rebuilt\n", { mode: 0o755 });
   calls.length = 0;
   const second = await run({ cache });
   const serial = byId(second, "test:rust-serial:a");
@@ -95,7 +91,6 @@ test("plain was a cache hit but its executable changed: the serial row compiles 
   assert.equal(testRuns(calls, exe).length, 1); assert.ok(testRuns(calls, exe)[0].args.includes("--test-threads=1"));
 });
 
-// A test group of crates a and b compiled as one invocation (classBBatching), with a's serial row. `cargo tree` answers alike for every set, so the group stays whole.
 function groupRig({ executables = true, e2e = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-serial-grp-")); const target = path.join(root, "target"); fs.mkdirSync(path.join(target, "release"), { recursive: true });
   fs.writeFileSync(path.join(root, "Cargo.toml"), "[workspace]\nmembers = []\n");

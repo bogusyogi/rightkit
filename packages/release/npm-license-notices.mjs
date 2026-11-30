@@ -1,15 +1,4 @@
 #!/usr/bin/env node
-// `right-release license-notices npm [--config <file>] [--output <file>] [--product-name <name>] [--check]`: writes the
-// third-party npm license appendix (one HTML file) for an app's production dependency closure, from
-// `pnpm licenses list --prod --json`, the installed packages' own LICENSE / COPYING / NOTICE files, and the lockfile hash.
-//
-//   legal: { npmNotices: { output: "legal/THIRD_PARTY_NPM_LICENSES.html", productName: "ViewRight", exclude: ["@rightkit/"] } }
-//
-// `output` and `productName` may also come from `--output` / `--product-name`. `exclude` is a list of package-name prefixes left
-// out (default `["@rightkit/"]`). A package that ships no license file gets the standard published text for its declared SPDX
-// license (MIT or ISC), labelled as a fallback; any other license without a file is an error, never invented text.
-// The page records the app version, the sha256 of `pnpm-lock.yaml` and `generated-by=right-release license-notices npm`, so the
-// same inputs always produce the same bytes. `--check` writes nothing and exits 1 when the file on disk differs.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -20,7 +9,6 @@ import { defaultReleaseConfigFile } from "./release-config.mjs";
 
 const fail = (message) => { throw new CommandSpecError(message); };
 
-// Generic published SPDX text, used ONLY when an installed package ships no license file of its own.
 export const SPDX_FALLBACK_TEXT = {
   MIT: `Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
@@ -38,7 +26,6 @@ export const escapeHtml = (value) => String(value)
   .replaceAll(">", "&gt;")
   .replaceAll('"', "&quot;");
 
-/** Flatten `pnpm licenses list --json` (license -> entries) into a sorted list, minus excluded name prefixes. */
 export function collectNpmPackages(groups, exclude = ["@rightkit/"]) {
   return Object.entries(groups)
     .flatMap(([license, entries]) => entries.map((entry) => ({ ...entry, license })))
@@ -46,13 +33,6 @@ export function collectNpmPackages(groups, exclude = ["@rightkit/"]) {
     .sort((a, b) => `${a.name}@${a.versions.join(",")}`.localeCompare(`${b.name}@${b.versions.join(",")}`));
 }
 
-/**
- * The production closure of `pnpm list --json --depth Infinity` output: every package reachable from a project's `dependencies` or
- * `optionalDependencies` through the dependencies, optional dependencies and resolved peer dependencies pnpm lists, as
- * `name@version` -> { name, version, path }. pnpm 12's `licenses list --prod` no longer follows a peer edge (an optional peer of a
- * production package that the app also installs as a dev dependency, so `@rightkit/legal` -> `@rightkit/release` -> smol-toml went
- * missing), but the package is still installed beside the production package and loadable by it; the notices must list it.
- */
 export function productionClosure(tree) {
   if (!Array.isArray(tree)) fail("pnpm list --json did not return a project array");
   const closure = new Map(), seen = new Set();
@@ -68,11 +48,6 @@ export function productionClosure(tree) {
   return closure;
 }
 
-/**
- * `groups` (the `--prod` listing) plus every closure package it lacks, with its license read from `allGroups` (the full listing,
- * fetched lazily by `loadAll`) and its installed path from the tree. A missing package that the full listing does not know is an
- * error: a notice is never silently shorter than the production closure. Excluded prefixes are skipped before the lookup.
- */
 export function completeProductionGroups(groups, closure, loadAll, exclude = ["@rightkit/"]) {
   const listed = new Set(Object.values(groups).flatMap((entries) => entries.flatMap((entry) => entry.versions.map((v) => `${entry.name}@${v}`))));
   const missing = [...closure].filter(([id, item]) => !listed.has(id) && !exclude.some((prefix) => item.name.startsWith(prefix)));
@@ -86,10 +61,6 @@ export function completeProductionGroups(groups, closure, loadAll, exclude = ["@
   return completed;
 }
 
-/**
- * Render the appendix. `readNames(dir)` lists a package directory and `readText(file)` reads one file (both injectable).
- * Returns `{ html, packageCount, fallbackCount }`.
- */
 export function renderNpmNotices({ productName, version, lockHash, packages, readNames = (dir) => readdirSync(dir), readText = (file) => readFileSync(file, "utf8") }) {
   let fallbackCount = 0;
   const sections = packages.map((entry) => {
@@ -117,7 +88,6 @@ ${sections.join("\n")}
   return { html, packageCount: packages.length, fallbackCount };
 }
 
-/** Resolve options from config + flags. */
 export function resolveNoticeOptions(config, flags = {}) {
   const declared = config?.legal?.npmNotices ?? {};
   if (typeof declared !== "object" || declared === null || Array.isArray(declared)) fail("legal.npmNotices must be an object");
@@ -134,7 +104,6 @@ export function resolveNoticeOptions(config, flags = {}) {
   return { output, productName, exclude };
 }
 
-/** Generate (or check) the appendix for the app at `appRoot`. `spawnSyncFn` is injectable. */
 export function generateNpmNotices({ appRoot, config, flags = {}, check = false, spawnSyncFn = spawnSync }) {
   const { output, productName, exclude } = resolveNoticeOptions(config, flags);
   const version = JSON.parse(readFileSync(path.join(appRoot, "package.json"), "utf8")).version;

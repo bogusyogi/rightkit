@@ -1,35 +1,10 @@
 #!/usr/bin/env node
-// right-release ownership-mandatory: Table 1 mandatory-owner-set check (plan task 5.1).
-//
-// This evaluates declarations only; it does not establish active target/features, lock resolution or production adoption.
-// A registered app must declare every Table 1 owner (enforced rows M1-M20, M22; pending rows M21, M23-M25 never fail) at or above the required version,
-// from the registry. Report mode (default) prints per-app findings and exits 0; --enforce exits 1
-// on any missing owner, below-required version, or path/git/patch override ("not-on-registry").
-// Mode switching of the ownership gate itself (Report -> Enforce) is a separate step; this check
-// is read-only and never changes ownership mode.
-//
-//   right-release ownership-mandatory [--workspace <dir>] [--app <name|dir>]... [--profile desktop|apple|cli]
-//                                     [--amendment v2.1] [--enforce] [--json]
-//
-// App-side declaration (optional): <app>/rightkit-mandatory.json
-//   { "app": "<name>", "profile": "desktop", "notApplicable": { "M16": "reason text" | { "reason": "...", "issue": "owner/rightkit#n", "expires": "YYYY-MM-DD" } },
-//     (a not-applicable row holds only when appAmendments.<app>.notApplicable.<row> in ownership-mandatory-set.json carries the same reason, the
-//      amendment is not status "proposed", and a declared `expires` has not passed; otherwise it is a problem and the row still applies)
-//     "M22": { "role": "client|host|both|absent", "entrypoints": ["src-tauri/src/agent.rs#register_tools"] } }
-//
-// PK17.scanner (report only, never enforcement): rows M21, M23, M24 and M25 stay `ownerPending` and never fail, but each lists its
-// `pendingOwners` (M21: rightkit-fs, rightkit-daemon, rightkit-qa; M23: @rightkit/release, rightkit-daemon; M24: @rightkit/issues-tracker,
-// unpublished; M25: rightkit-qa, @rightkit/qa, journeys capability unbuilt) and the report shows
-// how each app's declarations measure up (`pending[].candidateOwners`, `enforced: false`). Moving those owners into `rows` and
-// raising minimums is the separate activation step (PK17.activation). The M22 applicability record (PK15-2) is validated and
-// reported under `applicability.M22`; an invalid or contradictory record is a `problem`, which never changes the exit code.
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { requiresDesktopAgentSurface } from "./ownership-applicability.mjs";
 
-// Generated-docs preflight imports the declaration helpers before dependencies are installed.
 let smolTomlParse;
 const parseToml = (text) => (smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
 
@@ -40,15 +15,6 @@ export const loadData = () => JSON.parse(readFileSync(path.join(packageRoot, DAT
 const SKIP_DIRS = new Set(["node_modules", "target", ".git", "rk-snapshot", "vendor", "dist", "build", "examples", "fixtures", "benchmarks", ".pnpm-store"]);
 const MAX_MANIFESTS = 2000;
 
-// ---- versions -------------------------------------------------------------------------------
-/**
- * Proven minimum of a Cargo/npm requirement: a version every satisfying version is guaranteed >=, or null when
- * none can be proven (upper-only `<9`, `*`, `latest`, malformed, or a `||` branch with no proven minimum).
- * Space/comma comparators AND (proven minimum = max of lower contributions; `<`/`<=` contribute none); `||`
- * branches union (proven minimum = min of branch minima, null if any branch is unprovable). Hyphen ranges
- * contribute their lower end. `>`, `>=`, `=`, `^`, `~`, bare & wildcard partials contribute their version
- * (missing/`x`/`*` components read as 0), so `>1.2.3` proves 1.2.3 (sound, never above the true floor).
- */
 export function lowerBound(spec) {
   if (typeof spec !== "string") return null;
   const s = spec.trim().replace(/^npm:(?:@[^@/]+\/)?[^@]+@/, "").trim();
@@ -109,7 +75,6 @@ export function compareVersions(a, b) {
 }
 const show = (v) => `${v.major}.${v.minor}.${v.patch}${v.pre ? `-${v.pre}` : ""}`;
 
-// ---- manifest discovery & parsing ---------------------------------------------------------
 export function findManifests(root) {
   const found = [];
   const walk = (dir, depth) => {
@@ -129,7 +94,6 @@ export function findManifests(root) {
 
 const isNonRegistry = (v) => v && typeof v === "object" && ("path" in v || "git" in v);
 
-/** Collect dependency facts: { owner, ecosystem, kind: "registry"|"override", dev, spec, via, file }. */
 export function readManifest(file, root) {
   const rel = path.relative(root, file).split(path.sep).join("/");
   const text = readFileSync(file, "utf8");
@@ -156,7 +120,6 @@ export function readManifest(file, root) {
     sections(doc, false);
     for (const [target, table] of Object.entries(doc.target ?? {})) sections(table, false, target);
     for (const [key, raw] of Object.entries(wsTable)) {
-      // workspace.dependencies only counts through members that opt in (above); record path/git overrides here.
       if (isNonRegistry(raw)) facts.push({ owner: typeof raw.package === "string" ? raw.package : key, ecosystem: "cargo", kind: "override", dev: false, spec: raw.version ?? null, via: "workspace.dependencies path/git", file: rel, declarationOnly: true });
     }
     for (const [registry, table] of Object.entries(doc.patch ?? {})) {
@@ -186,7 +149,6 @@ export function readManifest(file, root) {
   return { rel, facts, workspaceDeps };
 }
 
-/** A member's `{ workspace = true }` names a table in an ancestor manifest's [workspace.dependencies]; resolve it across files. */
 export function resolveWorkspaceInheritance(manifests) {
   const roots = manifests.filter((m) => m.workspaceDeps && Object.keys(m.workspaceDeps).length);
   for (const m of manifests) {
@@ -208,8 +170,6 @@ export function resolveWorkspaceInheritance(manifests) {
   }
 }
 
-// ---- evaluation --------------------------------------------------------------------------
-/** Merge row owners into one requirement per (ecosystem,name): max min, any allowDev, union of rows. */
 function requirements(rows) {
   const map = new Map();
   for (const row of rows) for (const o of row.owners) {
@@ -246,12 +206,9 @@ function judge(req, facts) {
   return { ...base, status: "ok", declared: declaredAt, evidence: [] };
 }
 
-// An entrypoint is `<relative file>`, optionally `#<symbol>` or `::<symbol>`; a bare token with no path separator or extension
-// is a symbol or command name and is recorded unverified. A file part must stay inside the app root and exist.
 const entrypointFile = (entry) => entry.split(/#|::/)[0];
 const looksLikePath = (text) => /[\\/]/.test(text) || /\.[A-Za-z0-9]+$/.test(text);
 
-/** Validate one applicability record (`M22: { role, entrypoints }`); report-only, never throws. */
 export function validateApplicabilityRecord(id, raw, { spec, root }) {
   const result = { row: id, status: "unrecorded", role: null, entrypoints: [], unverifiedEntrypoints: 0, problems: [] };
   if (raw === undefined) return result;
@@ -277,7 +234,7 @@ export function validateApplicabilityRecord(id, raw, { spec, root }) {
       const normalized = file.replace(/\\/g, "/");
       if (path.isAbsolute(file) || /^[A-Za-z]:/.test(file) || normalized.split("/").includes("..")) { bad(`entrypoint ${JSON.stringify(text)} must be a relative path inside the app`); continue; }
       let isFile = false;
-      try { isFile = statSync(path.join(root, normalized)).isFile(); } catch { /* missing */ }
+      try { isFile = statSync(path.join(root, normalized)).isFile(); } catch {  }
       if (!isFile) bad(`entrypoint ${JSON.stringify(text)}: file not found under the app root`);
     }
     if (result.role === "absent" && raw.entrypoints.length) bad("role absent must list no entrypoints");
@@ -295,11 +252,6 @@ function isRealDate(text) {
 }
 const todayOf = (now) => (now instanceof Date ? now : new Date()).toISOString().slice(0, 10);
 
-/**
- * One declared not-applicable value. The string form is the bare reason; the object form is `{ reason, issue, expires }`
- * (the issue that tracks the declaration, and the last UTC day it holds, YYYY-MM-DD). Returns `{ reason, issue, expires }`
- * with null for an absent issue or expiry, or `{ problem }` when the value cannot be read.
- */
 export function notApplicableEntry(id, value) {
   const reason = typeof value === "string" ? value : value && typeof value === "object" && !Array.isArray(value) ? value.reason : undefined;
   if (typeof reason !== "string" || reason.trim().length < 10) return { problem: `${id}: N/A declaration needs a reason (>= 10 chars); ignored` };
@@ -331,12 +283,6 @@ export function loadAppDeclaration(root, data) {
   return { app, profile: doc.profile ?? data.defaultProfile, notApplicable, notApplicableDetail, records, problems };
 }
 
-/**
- * Split a declaration's not-applicable rows into those a ratified ruling covers and those it does not. A ruling is
- * `appAmendments.<app>.notApplicable.<row>` for the app the declaration names, in the declared profile, with the reason copied
- * verbatim. An amendment marked `"status": "proposed"` is a draft and ratifies nothing. A declared `expires` that has passed
- * un-ratifies the row. Each unratified row is returned with the reason it is not covered.
- */
 export function ratifyNotApplicable(declaration, { data, now } = {}) {
   const today = todayOf(now);
   const amendment = declaration.app && data?.appAmendments ? data.appAmendments[declaration.app] : undefined;
@@ -359,19 +305,16 @@ export function ratifyNotApplicable(declaration, { data, now } = {}) {
   return { ratified, unratified };
 }
 
-// A pending row's `profile` is one profile name, a list of profile names, or "all" (repository-wide: every profile, including future ones).
 export function pendingAppliesTo(row, active) {
   return row.profile === "all" || (Array.isArray(row.profile) ? row.profile.includes(active) : row.profile === active);
 }
 
-// `declaration` replaces the one read from root (the app check passes the declaration with its unratified not-applicable rows removed).
 export function checkApp(root, { data = loadData(), profile, amendments = [], declaration: override = null, now } = {}) {
   const name = path.basename(root);
   if (!existsSync(root) || !statSync(root).isDirectory()) return { app: name, root, scanned: false, profile: profile ?? data.defaultProfile, owners: [], pending: [], notApplicable: [], problems: ["app root missing"], violations: 0 };
   let declaration = override ?? loadAppDeclaration(root, data);
   const active = profile ?? declaration.profile;
   const problems = [...declaration.problems];
-  // A caller that passes its own declaration has already ratified it; otherwise a not-applicable row holds only with a ratified ruling.
   if (!override) {
     const { ratified, unratified } = ratifyNotApplicable(declaration, { data, now });
     for (const [id, why] of Object.entries(unratified)) problems.push(`${id}: notApplicable.${id} is not a ratified ruling (${why}); the row still applies`);
@@ -393,8 +336,6 @@ export function checkApp(root, { data = loadData(), profile, amendments = [], de
   resolveWorkspaceInheritance(manifests);
   for (const m of manifests) if (m.error) problems.push(`${m.rel}: ${m.error}`);
   const facts = manifests.flatMap((m) => m.facts);
-  // Pending rows never fail. Their `pendingOwners` are judged like any owner and listed as `candidateOwners` (`enforced: false`)
-  // so the report shows what activation would find; the result is never counted in `violations`.
   const pending = data.pendingRows.filter((r) => pendingAppliesTo(r, active)).map((r) => ({
     row: r.id, name: r.name, status: "owner-pending", note: r.ownerPending,
     candidateOwners: r.id in declaration.notApplicable ? [] : (r.pendingOwners ?? []).map((o) => {
@@ -402,7 +343,6 @@ export function checkApp(root, { data = loadData(), profile, amendments = [], de
       return { owner: judged.owner, ecosystem: judged.ecosystem, rows: judged.rows, required: judged.required, declared: judged.declared, declarationStatus: judged.status, evidence: judged.evidence, enforced: false };
     }),
   }));
-  // Applicability records (PK15-2): validated and reported, never enforced.
   const applicability = {};
   for (const [id, spec] of Object.entries(data.applicabilityRecords ?? {})) {
     const record = validateApplicabilityRecord(id, declaration.records[id], { spec, root });
@@ -417,7 +357,6 @@ export function checkApp(root, { data = loadData(), profile, amendments = [], de
     if (record.role && record.role !== "absent" && declaredNa) problems.push(`${id}: notApplicable.${id} is declared but the applicability record says role ${record.role}`);
   }
   const owners = [...requirements(applicable).values()].map((req) => { const result = judge(req, facts); return { ...result, declarationStatus: result.status }; });
-  // A profile that is unknown, marked unratified, or has no rows checks nothing; an app may not select it, so it fails rather than passing empty.
   const profileStatus = !data.profiles[active] ? "unknown-profile" : (data.profiles[active].ratified === false || !data.rows.some((r) => r.profile === active)) ? "unratified" : null;
   if (profileStatus) {
     problems.push(`profile "${active}" is ${profileStatus === "unratified" ? "unratified or has no rows" : "unknown"}; no mandatory set is checked`);

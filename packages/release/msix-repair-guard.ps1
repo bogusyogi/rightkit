@@ -1,50 +1,7 @@
-# RightKit MSIX repair guard (canonical source: rightkit/packages/release/msix-repair-guard.ps1). ASCII only; Windows PowerShell 5.1 compatible.
-#
-# Why this exists: cancelling an MSIX update while Windows registers it can leave the OLD package
-# "Modified, NeedsRemediation" (event 751: "Windows failed to undo changes ... The package needs to be reinstalled").
-# A package in that state cannot be launched, so nothing inside the package can repair it. This script lives OUTSIDE the
-# package (the app writes it to %LOCALAPPDATA%\<AppName>\repair\ on every normal launch) and is run by a per-user scheduled
-# task `<PFN>-Repair` (no admin) on event 751 in Microsoft-Windows-AppXDeploymentServer/Operational, at logon, and at a
-# one-shot retry time after a failed repair.
-#
-#   msix-repair-guard.ps1 -Install -Pfn <family> [-Feed <.appinstaller uri>]   register/refresh the task and write guard.json
-#   msix-repair-guard.ps1                                                      (task action) repair if needed, clean up if uninstalled
-#
-# Repair order: `Add-AppxPackage -AppInstallerFile <feed>` (known-good), then `Add-AppxPackage -Path <msix>` (the msix is downloaded
-# first and its manifest identity checked). Every decision is logged to repair.log next to this script; every run also writes a
-# machine-readable last-result.json (status, code, time, detail), because the task runs under `conhost --headless` and hides exit codes.
-#
-# Exit codes (also in last-result.json): 0 healthy / repaired / cleaned up / another run active, 1 repair failed (a retry is scheduled),
-# 2 guard misconfigured or refused (guard.json or an install input failed validation), 3 no install source known, 4 unhandled error
-# (logged; a retry is scheduled).
-#
-# Retry: after a failed repair (exit 1 or 4) the script gives the task a one-shot time trigger at +2, +5, +15, +60 minutes and then
-# hourly, for the first 24 hours from the first failure. After that it does NOT stop: it keeps exactly one attempt per 24 h window
-# (a one-shot trigger 24 h after the previous attempt; retry.json records dailyMode, windowStartEpoch and windowAttempts), never a
-# tight loop. The trigger is removed on success, when the package is healthy, or when the app is uninstalled. A later logon or
-# event 751 run still starts a repair at any time.
-#
-# Event 751: the task's event trigger fires for every package's 751, and Windows event XPath has no contains(), so the task passes the
-# event's EventRecordID ($(EventRecordID) value query) as -EventRecordID and the script reads that event and exits quietly (no
-# repair, last-result.json untouched) unless it names this app's package (Name_ and the publisher id of the family). Logon and
-# retry runs carry no record id and are never filtered; an unreadable event fails open (the repair proceeds).
-#
-# Receipts: last-result.json / install-result.json carry guardSha256 (sha256 of this script file as it is on disk, computed at run
-# time) and guardSha256Lf (same over the LF-normalised text; equals msixRepairGuard().sha256 only when the deployed copy is byte-exact, including the final newline), plus attemptLaunched (an
-# Add-AppxPackage was actually started this run), launchFailure (why none was started) and lastLaunchEpoch (retry.json).
-#
-# Uninstall cleanup: a run that finds the package absent (twice, 10 s apart) removes this folder and the task. It runs at the next
-# logon, the next event 751, or the next retry tick; Windows has no "package removed" trigger for a per-user task.
-#
-# Hardening: feed and msix URIs must be https, or http to a loopback host (a local test feed). A feed or msix whose identity (Name,
-# Publisher) differs from the installed package is refused and never installed. guard.json must name this folder's task.
-#
-# Requirement: the app's data directory must be physical (MSIX fileSystemWrite virtualization disabled), otherwise the packaged app
-# writes this folder into its private LocalCache and the task cannot see it.
 [CmdletBinding()]
 param([switch]$Install, [string]$Pfn = '', [string]$Feed = '', [string]$EventRecordID = '')
 $ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'   # Windows PowerShell 5.1 renders a progress bar per downloaded chunk: a 30 MB Invoke-WebRequest -OutFile then takes minutes
+$ProgressPreference = 'SilentlyContinue'
 $GuardVersion = 2
 $Dir = Split-Path -Parent $PSCommandPath
 $LogPath = Join-Path $Dir 'repair.log'
@@ -53,9 +10,9 @@ $RetryPath = Join-Path $Dir 'retry.json'
 $AttemptPath = Join-Path $Dir 'install-attempt.json'
 $ResultPath = Join-Path $Dir $(if ($Install) { 'install-result.json' } else { 'last-result.json' })
 $Mode = $(if ($Install) { 'install' } else { 'repair' })
-$RetryDelaysMinutes = @(2, 5, 15, 60)   # then hourly
+$RetryDelaysMinutes = @(2, 5, 15, 60)
 $RetryWindowHours = 24
-$DailyWindowHours = 24   # after the first window: one attempt per window
+$DailyWindowHours = 24
 $script:Launched = $false
 $script:LaunchFailure = ''
 $PfnPattern = '^[A-Za-z0-9][A-Za-z0-9.\-]*_[a-z0-9]{13}$'
@@ -104,7 +61,6 @@ function Finish([string]$status, [int]$code, [string]$detail) {
 function Read-Json([string]$path) { try { return (Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json) } catch { return $null } }
 function Read-Config { return (Read-Json $ConfigPath) }
 
-# ------------------------------------------------------------------ scheduled task (shared by install and the retry logic)
 function Get-TaskXml([string]$family, $retryLocal) {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
     $esc = { param($s) [Security.SecurityElement]::Escape([string]$s) }
@@ -146,7 +102,6 @@ function Get-RetryLocal {
     return $null
 }
 
-# ------------------------------------------------------------------ retry state (repair mode)
 function Clear-Retry([string]$family) {
     if (-not (Test-Path -LiteralPath $RetryPath)) { return }
     try { Remove-Item -LiteralPath $RetryPath -Force } catch { }
@@ -162,7 +117,6 @@ function Set-Retry([string]$family, [string]$why) {
         $attempt = [int]$st.attempt + 1; $first = [double]$st.firstFailureEpoch
         if ($st.dailyMode) { $daily = $true; if ($st.windowStartEpoch) { $windowStart = [double]$st.windowStartEpoch }; if ($st.windowAttempts) { $windowAttempts = [int]$st.windowAttempts } }
     }
-    # only a started installer counts as a launch; a failure before that (feed down, refused, corrupt) keeps the previous value
     if ($st -and $st.lastLaunchEpoch) { $lastLaunch = [double]$st.lastLaunchEpoch }
     if ($script:Launched) { $lastLaunch = $nowEpoch }
     if (-not $daily -and (($nowEpoch - $first) -ge ($RetryWindowHours * 3600))) { $daily = $true }
@@ -170,7 +124,6 @@ function Set-Retry([string]$family, [string]$why) {
     $next = $nowEpoch + ($delay * 60)
     if (-not $daily -and (($next - $first) -gt ($RetryWindowHours * 3600))) { $daily = $true }
     if ($daily) {
-        # first 24 h used up: one attempt per window, the next one a full window after this attempt (never a tight loop)
         $windowStart = $nowEpoch; $windowAttempts += 1
         $delay = $DailyWindowHours * 60
         $next = $nowEpoch + ($delay * 60)
@@ -183,7 +136,6 @@ function Set-Retry([string]$family, [string]$why) {
     try { Register-GuardTask $family $local; Log ('retry ' + $attempt + ' scheduled in ' + $delay + ' min at ' + $local.ToString('s') + $(if ($daily) { ' (daily window ' + $windowAttempts + ')' } else { '' })) } catch { Log ('could not schedule the retry: ' + $_.Exception.Message) }
 }
 function Test-ForeignEvent([string]$family, [string]$recordId) {
-    # '' = proceed (not an event run, or the event names this package, or it could not be read); else why the event is not ours
     if (-not $recordId -or $recordId -notmatch '^\d{1,20}$') { return '' }
     try {
         $e = Get-WinEvent -LogName 'Microsoft-Windows-AppXDeploymentServer/Operational' -FilterXPath ('*[System[EventID=751 and EventRecordID=' + $recordId + ']]') -MaxEvents 1 -ErrorAction Stop
@@ -194,7 +146,6 @@ function Test-ForeignEvent([string]$family, [string]$recordId) {
     } catch { Log ('event ' + $recordId + ' unreadable, proceeding: ' + $_.Exception.Message); return '' }
 }
 
-# ------------------------------------------------------------------ package state
 function Get-Family([string]$family) {
     $name = $family.Substring(0, $family.LastIndexOf('_'))
     return @(Get-AppxPackage -Name $name -PackageTypeFilter Main -ErrorAction SilentlyContinue | Where-Object { [string]$_.PackageFamilyName -eq $family })
@@ -228,7 +179,7 @@ function Get-FeedInfo([string]$feedUri) {
     $r = Invoke-WebRequest -Uri $feedUri -UseBasicParsing -TimeoutSec 20 -MaximumRedirection 3
     if (-not (Test-AllowedUri ([string]$r.BaseResponse.ResponseUri))) { throw ('feed redirected to a disallowed uri ' + $r.BaseResponse.ResponseUri) }
     $text = $r.Content
-    if ($text -is [byte[]]) { $text = [Text.Encoding]::UTF8.GetString($text) }   # a non-text content type returns bytes
+    if ($text -is [byte[]]) { $text = [Text.Encoding]::UTF8.GetString($text) }
     $x = [xml]($text.TrimStart([char]0xFEFF))
     $n = $x.GetElementsByTagName('MainPackage') | Select-Object -First 1
     if (-not $n) { $n = $x.GetElementsByTagName('MainBundle') | Select-Object -First 1 }
@@ -255,7 +206,6 @@ function Get-MsixIdentity([string]$file) {
     } finally { $zip.Dispose() }
 }
 
-# ================================================================== install: register / refresh the task
 if ($Install) {
     trap { Log ('UNHANDLED ERROR: ' + $_.Exception.Message + ' at line ' + $_.InvocationInfo.ScriptLineNumber); Write-Result 'error' 4 $_.Exception.Message; exit 4 }
     if (-not $Pfn) { Finish 'misconfigured' 2 'install refused: no -Pfn' }
@@ -281,7 +231,6 @@ if ($Install) {
     } else { Log 'no App Installer feed known: repair can only use a recorded msix uri' }
     if ($msix -and -not (Test-AllowedUri $msix)) { Finish 'refused' 2 ('install refused: msix uri is not https (or http to loopback): ' + $msix) }
 
-    # expected identity: what is installed now (this run is started by the packaged app), else what was recorded
     $name = $(if ($prev -and $prev.name) { [string]$prev.name } else { '' })
     $publisher = $(if ($prev -and $prev.publisher) { [string]$prev.publisher } else { '' })
     $pk = @(Get-Family $Pfn) | Select-Object -First 1
@@ -298,7 +247,6 @@ if ($Install) {
     exit 0
 }
 
-# ================================================================== repair (task action)
 trap {
     Log ('UNHANDLED ERROR: ' + $_.Exception.Message + ' at line ' + $_.InvocationInfo.ScriptLineNumber)
     Write-Result 'error' 4 $_.Exception.Message
@@ -325,11 +273,10 @@ $tmpMsix = ''
 try {
     $state = Get-StateText $family
     if ($state -eq 'absent') {
-        Start-Sleep -Seconds 10   # an update or reinstall can briefly show no package; require absence twice
+        Start-Sleep -Seconds 10
         $state = Get-StateText $family
     }
     if ($state -eq 'absent') {
-        # uninstalled: remove the repair folder (never its parent: that holds user data), then the task itself (last: it ends this run)
         $note = Join-Path $env:TEMP ($family + '-repair-cleanup.log')
         try { Add-Content -LiteralPath $note -Value ((Get-Date).ToString('o') + ' package ' + $family + ' absent; removing task ' + $cfg.task + ' and ' + $Dir) } catch { }
         try { Remove-Item -LiteralPath $Dir -Recurse -Force -ErrorAction Stop } catch { try { Add-Content -LiteralPath $note -Value ('folder removal failed: ' + $_.Exception.Message) } catch { } }
@@ -342,7 +289,6 @@ try {
     if (Test-Healthy $family) { Clear-Retry $family; Finish 'healthy' 0 ('package recovered by itself: ' + (Get-StateText $family)) }
 
     if (-not $feedUri -and -not $msix) { Finish 'no-source' 3 'FAILED: no App Installer feed and no msix uri recorded; cannot repair. Reinstall from the original source or use Settings > Apps > Advanced options > Repair.' }
-    # expected identity: recorded at install; fall back to the (broken) installed registration, which still reports Name and Publisher
     $expect = [pscustomobject]@{ name = [string]$cfg.name; publisher = [string]$cfg.publisher }
     if (-not $expect.name -or -not $expect.publisher) {
         $pk = @(Get-Family $family) | Select-Object -First 1
@@ -366,7 +312,7 @@ try {
             if ($bad) { Log ('REFUSED feed ' + $feedUri + ': ' + $bad); $why += ('feed refused: ' + $bad) }
             else {
                 $feedOk = $true
-                if ($fi.uri) { $msix = $fi.uri }   # newer than the one recorded
+                if ($fi.uri) { $msix = $fi.uri }
                 Log ('Add-AppxPackage -AppInstallerFile ' + $feedUri + ' (declares ' + $fi.version + ')')
                 $script:Launched = $true
                 try { Add-AppxPackage -AppInstallerFile $feedUri -ErrorAction Stop } catch { Log ('-AppInstallerFile failed: ' + $_.Exception.Message + ' | ' + $_.FullyQualifiedErrorId); $why += ('-AppInstallerFile failed: ' + $_.Exception.Message) }

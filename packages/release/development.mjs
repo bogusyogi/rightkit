@@ -32,11 +32,7 @@ import { devExpectPresentFindings, devSelfCheckSettings } from "./release-switch
 import { devWebQaPairing } from "./qa-web-pairing.mjs";
 import { androidDevelopmentNdkCommand, androidDevelopmentSerial, installAndroidDevelopment, validateAndroidDevelopment } from "./android-dev.mjs";
 
-// GATE-CONTRACT GC-A07: the dev installer is the release Cargo profile plus the `qa-native` feature
-// (`tauri build --features qa-native`, no `--debug`). One unit set, one cache, one output directory (GC-A15): no dev profile anywhere.
 export const DEVELOPMENT_PROFILE = "release";
-// Cargo writes the `dev` (and `test`) profile to target/<triple>/debug, never .../dev; `release` and `bench` go to release.
-// Every path built from a profile name must go through this.
 export function cargoProfileDirectory(profile) {
   if (profile === "dev" || profile === "test") return "debug";
   if (profile === "bench") return "release";
@@ -55,11 +51,7 @@ export function developmentEnvironment(env = process.env, platform = process.pla
   };
   for (const key of RELEASE_ONLY_APPLE_ENV) delete result[key];
   delete result.CARGO_INCREMENTAL;
-  // A dev build uses the dev signing identity: a release signing-properties path never reaches it.
   delete result.RIGHTKIT_ANDROID_SIGNING_PROPERTIES;
-  // A direct (Linux) host never gets the managed agent-bin on PATH or a discovered socket, even when it DECLARES a broker route: managedRuntimeClient then returns the declared,
-  // pinned client, but the agent-bin directory and socket here come from environment-derived managed roots that nothing validated. Whatever the build needs from the broker
-  // goes through the executor's validated client (buildLaunch / createNativeRunner), never a PATH lookup, and a second endpoint variable would make the declared route ambiguous.
   const client = directPlatform(platform) ? undefined : managedRuntimeClient(result, platform);
   if (client) {
     const { agentBin } = resolveManagedRoots({ env: result, platform });
@@ -67,8 +59,6 @@ export function developmentEnvironment(env = process.env, platform = process.pla
       const pathKey = Object.keys(result).find((key) => key.toLowerCase() === "path") ?? "PATH";
       result[pathKey] = [agentBin, result[pathKey]].filter(Boolean).join(path.delimiter);
     }
-    // Same default as the agent-bin `rightkit` shim: children that run the managed client directly
-    // (resolveCommand("rustright"), build scripts) must not lose the broker endpoint.
     const socket = discoverBrokerSocket(result);
     if (!result.RUSTRIGHT_BUILD_BROKER_SOCKET && !result.RIGHTKIT_BUILD_BROKER_SOCKET && socket && existsSync(socket)) result.RUSTRIGHT_BUILD_BROKER_SOCKET = socket;
   }
@@ -77,7 +67,6 @@ export function developmentEnvironment(env = process.env, platform = process.pla
 
 export function validateDevelopmentConfig(config, platform, { root = process.cwd() } = {}) {
   const target = config?.development?.targets?.[platform];
-  // iOS builds its commands from project, scheme and install (ios-dev.mjs); there is no hand-written build array.
   if (platform === "ios") return validateIosDevelopment(target, { root });
   if (!target || !Array.isArray(target.build) || target.build.length === 0) throw new Error(`development.targets.${platform}.build must be a non-empty command array`);
   for (const [index, command] of target.build.entries()) validateCommand(command, `development.targets.${platform}.build[${index}]`);
@@ -105,12 +94,10 @@ export function validateDevelopmentConfig(config, platform, { root = process.cwd
     validateAuthenticodeBuild(target.build, `development.targets.${platform}.build`, (rel) => { try { return readFileSync(path.resolve(root, rel), "utf8"); } catch { return null; } });
   } else if (target.install?.kind === ASSEMBLED_APP_KIND) {
     if (platform !== "mac" && platform !== "win") throw new Error(`the ${ASSEMBLED_APP_KIND} development installer is for --platform mac or win`);
-    // The assembly (assembly.<platform>) and the install keys are validated together, before any build.
     resolveAssembledInstall({ config, platform });
   } else if (target.install?.kind === "adb") {
     if (platform !== "android") throw new Error("the adb development installer is for --platform android");
   } else if (target.install) throw new Error(`unsupported development installer kind: ${target.install.kind}`);
-  // Linux is build-only: its artifacts are the staged sidecars bound in the stage receipt; nothing is installed on a Linux host.
   if (platform === "linux" && target.install) throw new Error("development.targets.linux is build-only: it takes no install (the staged artifacts are the result)");
   if (target.archive !== undefined && platform !== "linux") throw new Error(`development.targets.${platform}.archive: only the linux target packs an archive`);
   if (platform === "linux") validateLinuxArchive(target.archive);
@@ -121,19 +108,11 @@ export function validateDevelopmentConfig(config, platform, { root = process.cwd
 
 export function runDevelopment({ root, platform, config, buildOnly = false, dryRun = false, env = process.env, run = spawnSync, door = buildLaunch,
   codesignEnvironment = macosCodesignEnvironment, serial, uiTests = false, hostPlatform = process.platform, nativeHost = process.platform }) {
-  // UI test journeys (`right-release test --platform ios`): the declared XCUITest journeys on the dev device, under the same guards.
   if (uiTests && platform !== "ios") throw new Error("UI test journeys run for --platform ios only");
   if (!new Set(["win", "mac", "linux", "android", "ios"]).has(platform)) throw new Error("--platform must be win, mac, linux, android or ios");
-  // iOS: --dry-run validates the config and prints the plan on any host; everything else needs macOS with Xcode.
-  // `nativeHost` is the kernel the build runs on (assertNativeDevelopmentHost), `hostPlatform` the host the suite signing policy judges: the same on a real host, apart only in a fixture that
-  // runs the Mac or Windows build mechanics on another kernel under a host the signing policy exempts.
   if (!(platform === "ios" && dryRun)) assertNativeDevelopmentHost(platform, nativeHost);
   const target = validateDevelopmentConfig(config, platform, { root });
-  // One signing policy, enforced here whatever the config's format (the route probe reads JSON configs only; a legacy .mjs config is judged now): a dev
-  // target that would build ad hoc, unsigned or under another identifier is refused before it builds (rightkit#1303). Mac and Dell only.
   if (!dryRun && !uiTests) assertSuiteSigningPolicy({ config, platform: hostPlatform, env, to: "dev", devPlatform: platform, buildOnly, listFiles: fsListRustFiles(root), readFile: (rel) => { try { return readFileSync(path.resolve(root, rel), "utf8"); } catch { return null; } } });
-  // Inside the door's source split `root` is the snapshot of a commit (no git directory): the repository is the checkout the door
-  // ran in, whose primary-checkout rule and execution policy still apply, and the commit is the split's.
   const split = readSourceSplit({ env, cwd: root });
   const repoRoot = split ? split.checkout : git(root, ["rev-parse", "--show-toplevel"]);
   assertPrimaryReleaseCheckout(repoRoot, env);
@@ -143,28 +122,20 @@ export function runDevelopment({ root, platform, config, buildOnly = false, dryR
   }
   if (dryRun) return { built: false, installed: false, plan: { ...(target.ndk ? { ndk: androidDevelopmentNdkCommand(target.ndk) } : {}), build: target.build, install: buildOnly ? null : target.install ?? null, profile: DEVELOPMENT_PROFILE } };
   assertReleaseExecutionAllowed({ cwd: repoRoot, environment: env, command: `right-release dev --platform ${platform}` });
-  // Refuse an invalid or off-CI ad hoc opt-in before the (long) build, not after it.
   if (!buildOnly && platform === "mac" && target.install?.kind === "tauri") requestedCiAdhocSigning({ descriptor: target.install, env });
-  // iOS: the device or simulator is resolved (and a device proven ready) before the build, and a device build needs the GUI signing session.
   let iosPrepared = null;
   if (platform === "ios") {
     assertIosDevelopmentSession(target, { env, run });
     if (uiTests && !target.uiTests) throw new Error("development.targets.ios.uiTests is not declared: list the journeys in uiTests.onlyTesting");
     iosPrepared = uiTests ? prepareIosUiTests(target, { root, env, run, serial }) : prepareIosDevelopment(target, { root, env, run, serial });
   }
-  // Android: the device serial is required, so a missing one is refused before the (long) build too.
   if (!buildOnly && platform === "android" && target.install) androidDevelopmentSerial({ descriptor: target.install, serial, env });
   const childEnv = codesignEnvironment(developmentEnvironment(env));
-  // One lease spans every managed request this run makes, so a broker cutover cannot land between them.
   const lease = acquireManagedRunLease({ command: `right-release dev --platform ${platform}`, env });
   let releaseLease = true;
   try {
     const startedMs = Date.now();
-    // Android: cargo-ndk (the release profile) fills the generated jniLibs, then the Gradle debug build packages it.
     if (target.ndk) { rmSync(target.ndk.jniLibs, { recursive: true, force: true }); execute(androidDevelopmentNdkCommand(target.ndk), { root, env: childEnv, dryRun, run, door, label: "native build" }); }
-    // RA-09: the iOS compile steps (xcodegen, xcodebuild build / build-for-testing / test-without-building) are broker adapter jobs of the production native runner, planned together before the first
-    // launch; there is no execute() of this file's own for them. The app's own non-native `prepare` commands are the only direct steps and keep going through the door. The built app and the
-    // result bundle are read back from the verified receipt's managed output roles.
     const iosNative = (commands) => runIosDevelopmentCommands(commands, {
       native: createNativeRunner({ cwd: root, env: childEnv }), root, env: childEnv,
       direct: (command) => { execute(command, { root, env: childEnv, dryRun, run, door, label: "prepare" }); return { status: 0 }; },
@@ -178,16 +149,10 @@ export function runDevelopment({ root, platform, config, buildOnly = false, dryR
     if (iosPrepared) built = iosNative(iosPrepared.build);
     else for (const command of target.build) execute(command, { root, env: childEnv, dryRun, run, door, label: "build" });
     if (iosPrepared?.install && !dryRun) iosPrepared.install.app = iosDevelopmentApp(target, built.outputs);
-    // Dev and QA binaries run from one stable staged path, copied in place (no backup of the old copy), never from the
-    // broker's per-generation target folder or a hashed dev-targets folder.
     const staged = target.stage?.length ? stageDevelopmentBinaries(target.stage, { root, platform: platform === "win" ? "win32" : process.platform, managedOutputDirs: carriedOutputDirsSince(childEnv) }) : [];
     for (const file of staged) console.log(`right-release dev: staged ${file}`);
-    // The web and native QA halves are built together or not at all (rightkit#1480).
     if (!dryRun && (platform === "win" || platform === "mac")) assertDevWebQaPairing({ root, config, commands: target.build });
-    // Linux: the declared files become one tarball per architecture plus the digest manifest a guest link pins (rightkit#1230).
-    // Only from a clean checkout: an artifact others install must name the exact commit it was built from.
     if (platform === "linux" && target.archive && !dryRun) {
-      // A split's snapshot is exactly its commit (the door verifies it at the start and end of the stage); the checkout may hold anything.
       if (!split && git(repoRoot, ["status", "--porcelain", "--untracked-files=normal"])) throw new Error("linux artifacts are packed only from a clean checkout: commit first, so the manifest names the exact source");
       let version;
       try { version = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version; } catch { version = undefined; }
@@ -196,9 +161,7 @@ export function runDevelopment({ root, platform, config, buildOnly = false, dryR
     if (buildOnly || !target.install) return { built: true, installed: false, ...(staged.length ? { staged } : {}) };
     if (iosPrepared) return { built: true, installed: true, ios: installIosDevelopment(iosPrepared.install, { root, env: childEnv, run }) };
     if (target.install.kind === TAURI_DEVID_KIND) {
-      // installTauriDevId is async: the lease is held until it settles, so a broker cutover cannot land mid-install.
       const built = resolveTauriArtifact(target.install, { root, platform, env: childEnv });
-      // Dev = production + QA: the same native helpers the release embeds are built, embedded and signed into the dev .app too.
       const helpers = platform === "mac" ? nativeHelpersFromConfig(config) : undefined;
       if (helpers) {
         let version;
@@ -211,7 +174,6 @@ export function runDevelopment({ root, platform, config, buildOnly = false, dryR
         .finally(() => lease.release());
     }
     if (target.install.kind === TAURI_AUTHENTICODE_KIND) {
-      // The unsigned Windows installer is never run: this kind signs the exe, bundles it, signs the installer, then installs (install-tauri-authenticode.mjs).
       const descriptor = resolveAuthenticodeDescriptor(target.install, `development.targets.${platform}.install`);
       const bundleRoot = resolveBundleRoot(descriptor, { root, env: childEnv, runCargo: runCargoSync });
       const debugDir = path.resolve(bundleRoot, "..", "..");
@@ -233,7 +195,6 @@ export function runDevelopment({ root, platform, config, buildOnly = false, dryR
         const assembled = installAssembledWindows({ root, config, descriptor, spec, env: childEnv });
         return { built: true, installed: true, ...(staged.length ? { staged } : {}), assembled };
       }
-      // installAssembledMac is async: the lease is held until it settles, so a broker cutover cannot land mid-install.
       releaseLease = false;
       return installAssembledMac({ root, config, descriptor, spec, env: childEnv })
         .then((outcome) => ({ built: true, installed: true, ...(staged.length ? { staged } : {}), assembled: outcome }))
@@ -245,7 +206,6 @@ export function runDevelopment({ root, platform, config, buildOnly = false, dryR
   } finally { if (releaseLease) lease.release(); }
 }
 
-// The dev-build self-check (#397): the installed dev copy must carry the strings the release scan refuses, or that scan proves nothing.
 function assertDevSelfCheck({ config, paths }) {
   const settings = devSelfCheckSettings(config?.releaseSwitches?.devSelfCheck);
   if (settings.skip) { console.log(`right-release dev: dev self-check skipped (releaseSwitches.devSelfCheck.optOut: ${settings.skip})`); return; }
@@ -254,31 +214,23 @@ function assertDevSelfCheck({ config, paths }) {
   console.log(`right-release dev: dev self-check: the installed dev binary carries ${settings.expect.join(", ")}`);
 }
 
-// The web and native QA halves must not drift (qa-web-pairing.mjs): refuses a dev build whose bundle and Cargo features disagree.
 function assertDevWebQaPairing({ root, config, commands }) {
   const result = devWebQaPairing({ root, config, commands });
   if (result.findings.length) throw new DevelopmentInstallError("DEV_WEB_QA_PAIRING", `web/native QA pairing failed:\n${result.findings.map((f) => `- ${f.reason}`).join("\n")}`);
   if (result.checked) console.log(`right-release dev: web/native QA pairing ok (qa-native ${result.nativeQa ? "on" : "off"}, web QA marker ${result.webQa ? "present" : "absent"})`);
 }
 
-/** WSL reports `linux` as its platform under both generations; which one it is decides whether a Linux kernel runs at all. */
 export function isWsl({ env = process.env, readFile = (f) => readFileSync(f, "utf8") } = {}) {
   if (env.WSL_DISTRO_NAME || env.WSL_INTEROP) return true;
   try { return /microsoft|wsl/i.test(readFile("/proc/sys/kernel/osrelease")) || /microsoft|wsl/i.test(readFile("/proc/version")); } catch { return false; }
 }
 
-/**
- * WSL1 translates Linux system calls onto the Windows kernel (osrelease like `4.4.0-19041-Microsoft`), so it is not a Linux host.
- * WSL2 runs a genuine Linux kernel in a Hyper-V utility VM (osrelease `…-microsoft-standard-WSL2`): a Linux VM, which is what
- * native Linux builds need (rightkit#1230: "x86_64 on a Linux VM on the Dell"; Astra 2026-10-28). Unknown WSL counts as WSL1.
- */
 export function isWsl1({ env = process.env, readFile = (f) => readFileSync(f, "utf8") } = {}) {
   if (!isWsl({ env, readFile })) return false;
   try { return !/microsoft-standard-WSL2|WSL2/i.test(readFile("/proc/sys/kernel/osrelease")); } catch { return true; }
 }
 
 export function assertNativeDevelopmentHost(platform, host = process.platform, { wsl1 = () => isWsl1() } = {}) {
-  // Linux builds run on a Linux kernel of the target's architecture (no cross-compiling); WSL1 has no Linux kernel.
   if ((platform === "win" && host !== "win32") || ((platform === "mac" || platform === "ios") && host !== "darwin") || (platform === "linux" && host !== "linux")) throw new Error(`development target ${platform} requires its native host`);
   if (platform === "linux" && wsl1()) throw new Error("development target linux requires a Linux kernel; this is WSL1 (Linux system calls translated onto the Windows kernel). Use WSL2 or a Linux VM");
 }
@@ -302,17 +254,12 @@ function install(descriptor, { root, platform, config, env, run, door, sinceMs =
   return installMacosDevelopment(descriptor, { root, platform, config, env, run });
 }
 
-/** Run the silent NSIS installer of a Windows dev build in place and check the installed exe is this build's. */
 function installWindowsDevelopment(descriptor, app, { root, env, run, debugDir }) {
   {
     const built = path.resolve(debugDir, path.basename(descriptor.expectedInstalledPath));
     assertNonEmptyExecutable(built);
-    // Tauri's silent installer force-kills a running copy of the app (utils.nsh: IfSilent kill). When it
-    // was running, pass /R so the installer relaunches it as the user (RunAsUser, outside this process tree).
     const running = isWindowsProcessRunning(path.basename(descriptor.expectedInstalledPath), { run });
     if (running) console.log(`right-release dev: ${descriptor.productName} is running; the installer will close it and relaunch it`);
-    // The silent installer updates the fixed path in place. NO backup of the old copy (Orthic-Labs/rightkit#348): a stale
-    // <exe>.previous left by an older RightKit is removed, nothing is copied, and a failed install is reinstalled from an older build.
     const installedBefore = path.resolve(root, descriptor.expectedInstalledPath);
     rmSync(previousPathOf(installedBefore), { recursive: true, force: true });
     const result = run(app, windowsInstallerArguments({ running }), { cwd: root, env, stdio: "inherit", windowsHide: true, shell: false });
@@ -324,11 +271,9 @@ function installWindowsDevelopment(descriptor, app, { root, env, run, debugDir }
 
 function installMacosDevelopment(descriptor, { root, platform, config, env, run }) {
   const app = resolveTauriArtifact(descriptor, { root, platform, env });
-  // One fixed install path per app: macOS keys privacy grants to it. No /Applications/<name> guess.
   if (!descriptor.destination) throw new DevelopmentInstallError("DEV_INSTALL_DESTINATION_REQUIRED", "development.targets.mac.install.destination is required: the one fixed path this app installs to (for example /Applications/<Product>.app)");
   const destination = path.resolve(descriptor.destination);
   mkdirSync(path.dirname(destination), { recursive: true });
-  // Fixed staging name (not per-pid): the copy is signed and verified here, then renamed into place. Nothing runs from it.
   const staging = stagingPathOf(destination);
   rmSync(staging, { recursive: true, force: true });
   cpSync(app, staging, { recursive: true, verbatimSymlinks: true });
@@ -336,7 +281,6 @@ function installMacosDevelopment(descriptor, { root, platform, config, env, run 
   let executableName;
   try {
     signing = signMacosDevelopmentBundle({ root, bundle: staging, descriptor, config, env, run });
-    // Same identity as the installed copy, or fail: a changed designated requirement resets every privacy grant.
     if (!signing.adhoc && existsSync(destination)) assertStableDesignatedRequirement({ root, installed: destination, expected: signing.designatedRequirement, env, run });
     executableName = readBundleExecutable(staging, { root, env, run });
   } catch (error) { rmSync(staging, { recursive: true, force: true }); throw error; }
@@ -353,13 +297,6 @@ export class DevelopmentInstallError extends Error {
 
 const NODE_FS = { existsSync, lstatSync, mkdirSync, copyFileSync, readFileSync, renameSync, rmSync, statSync };
 
-/**
- * Move the signed staging bundle into place IN PLACE with NO backup (Orthic-Labs/rightkit#348: the old app is removed,
- * never kept as `<destination>.previous`; a stale `.previous` is removed too), and verify it: Info.plist exists and
- * the installed main executable (`executableName`, the staged CFBundleExecutable read through plutil by the caller) exists with the same SHA-256 as the staged one. Any failure removes the
- * new (absent or partial) install, does NOT restore the old app (reinstall from an older DMG), and throws a DevelopmentInstallError (code DEV_INSTALL_VERIFICATION_FAILED,
- * DEV_INSTALL_EXECUTABLE_MISSING or DEV_INSTALL_EXECUTABLE_MISMATCH). `fs` is the file-system seam (tests inject it).
- */
 export function swapInstalledMacosBundle({ staging, destination, executableName, fs = NODE_FS }) {
   if (typeof executableName !== "string" || !executableName) throw new DevelopmentInstallError("DEV_INSTALL_VERIFICATION_FAILED", "swapInstalledMacosBundle requires the staged CFBundleExecutable name");
   const executable = path.join("Contents", "MacOS", executableName);
@@ -370,7 +307,6 @@ export function swapInstalledMacosBundle({ staging, destination, executableName,
     fs.rmSync(staging, { recursive: true, force: true });
     throw new DevelopmentInstallError("DEV_INSTALL_EXECUTABLE_MISSING", `staged app has no main executable ${executable}: ${staging} (${error.message})`);
   }
-  // The old app is removed and the staged one renamed over it; no old copy survives, even on failure.
   swapInPlace({
     staging, destination, previous: null, fs,
     verify: () => {
@@ -388,13 +324,6 @@ export function resolveTauriArtifact(descriptor, { root, platform, env = process
   return resolveTauriBundleDirectory(descriptor, { root, platform, env, runCargo }).installer;
 }
 
-/**
- * GB-60 (GATE output pinning; E16/E19): a build whose compile is receipt-managed (a broker host's carried build) writes its outputs under the broker's
- * output directory a signed receipt named, never under the source tree or the snapshot. A configured path that reads "target/..." (relative to the Cargo
- * workspace) is therefore migrated EXPLICITLY onto that directory; a source-relative output path that is not under a `target` directory cannot hold what that
- * build wrote and is refused with a typed error. It is never silently ignored, never resolved to a stale same-name file in the snapshot, and never
- * replaced by a scan for the newest match. `declared` is the configured path relative to `root`; `manifestDir` the Cargo manifest's directory relative to it.
- */
 export function receiptRelativeOutputPath({ declared, root, manifestDir = ".", managedOutputDir, label }) {
   const relative = path.relative(path.resolve(root), path.resolve(root, declared)).split(path.sep).join("/");
   const segments = relative.split("/").filter(Boolean);
@@ -421,7 +350,6 @@ export function resolveTauriBundleDirectory(descriptor, { root, platform, env = 
   const entries = readdirSync(bundleRoot, { withFileTypes: true });
   const candidates = platform === "mac"
     ? entries.filter((entry) => entry.isDirectory() && entry.name === `${descriptor.productName}.app`).map((entry) => path.join(bundleRoot, entry.name))
-    // Older installers are kept for history: select this product's installer written by this run.
     : entries.filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith(".exe") && entry.name.toLowerCase().includes("setup") && entry.name.startsWith(`${descriptor.productName}_`))
       .map((entry) => path.join(bundleRoot, entry.name))
       .filter((file) => sinceMs === null || statSync(file).mtimeMs >= sinceMs);
@@ -444,10 +372,6 @@ export function assertInstalledExecutableMatches(built, installed, read = readFi
   const digest = (file) => createHash("sha256").update(withUnknownBundleMarker(file, read)).digest("hex");
   if (digest(built) !== digest(installed)) throw new Error(`installed executable does not match this dev build: ${installed}`);
 }
-// Tauri's NSIS bundler rewrites the packaged copy's bundle marker UNK -> NSS; compare both copies with every NSS marker read as UNK.
-// tauri-utils 2.10 also compiles its match literal "__TAURI_BUNDLE_TYPE_VAR_NSS" into every binary (platform.rs bundle_type), so a
-// correctly patched exe carries two NSS markers (the patched static beside the literal; HeardRight Windows dev 64d82b16, 2026-11-09).
-// Both copies normalise the same offsets, so any other byte difference still fails the comparison.
 function withUnknownBundleMarker(file, read) {
   const bytes = Buffer.from(read(file));
   const nsis = readTauriBundleMarkers(file, { read: () => bytes }).markers.nsis ?? [];
@@ -459,8 +383,6 @@ function assertNonEmptyExecutable(file) { if (!existsSync(file) || !statSync(fil
 function resolveBundleRoot(descriptor, { root, env, runCargo }) {
   if (!descriptor.manifestPath) throw new Error("Tauri installer requires manifestPath when bundleDirectory is omitted");
   const manifest = path.resolve(root, descriptor.manifestPath);
-  // The bundle root is under the output directory a signed receipt of this stage named, not under a read-only metadata call
-  // (the compile the Tauri CLI made nested under the build step's carried adapter job, from the broker's signed list of its children).
   const fromReceipt = carriedOutputDir(env, manifest, { preferNested: true });
   if (fromReceipt) return path.join(fromReceipt, descriptor.targetTriple, cargoProfileDirectory(DEVELOPMENT_PROFILE), "bundle", platformBundleKind(descriptor));
   const cwd = process.cwd();
@@ -471,7 +393,6 @@ function resolveBundleRoot(descriptor, { root, env, runCargo }) {
   } finally { process.chdir(cwd); }
   if (metadata.error || metadata.status !== 0) throw new Error(`RightKit Cargo metadata failed (${metadata.status ?? "unavailable"})${metadata.error ? `: ${metadata.error.message}` : ""}`);
   let targetDirectory;
-  // A carried call (a snapshot stage's, stage-seam.mjs) reports the signed receipt's output directory, not what metadata prints.
   if (typeof metadata.outputDir === "string") targetDirectory = metadata.outputDir;
   else try { targetDirectory = JSON.parse(metadata.stdout).target_directory; } catch { throw new Error("RightKit Cargo metadata returned invalid JSON"); }
   if (!targetDirectory || !path.isAbsolute(targetDirectory)) throw new Error("Cargo metadata omitted absolute target_directory");
@@ -486,36 +407,23 @@ function execute(command, { root, env, dryRun, run, label, door = null }) {
   if (!inside(root, cwd)) throw new Error(`development ${label} cwd must stay inside app root`);
   const args = lockedTauriArgs((command.args ?? []).map(String), env);
   if (dryRun) return { cmd: command.cmd, args, cwd };
-  // A pnpm step through the door is the broker's rightkit-pnpm job (or plain pnpm on a direct host), launched by name: the door never uses
-  // the node entry resolveCommand would find, so resolving pnpm's JavaScript CLI here would only fail a host that does not need it.
-  // The door's own `pnpm exec right-release` forms still resolve to this package's right-release.
   const ownReleaseStep = (args[0] === "exec" && args[1] === "right-release") || args[0] === "right-release";
   const resolved = door && command.cmd === "pnpm" && !ownReleaseStep ? { command: "pnpm", args } : resolveCommand(command.cmd, args, { root, env });
-  // Every dev build step goes through the one door (build-launch.mjs): the door's own right-release stays in process order, a pnpm step
-  // is the rightkit-pnpm broker job (by its own name, not the node entry resolveCommand finds), anything else as resolved.
-  // A configured command can run code regardless of its label, so installation commands use the door too.
   const own = resolved.command === process.execPath && resolved.args[0] === OWN_RIGHT_RELEASE;
   const launch = own || !door ? resolved : { ...resolved, ...door(command.cmd === "pnpm" ? "pnpm" : resolved.command, command.cmd === "pnpm" ? args : resolved.args, { env: resolved.env ?? env, stepEnv: command.env, cwd, exists: existsSync }) };
   const result = run(launch.command, launch.args, { cwd, env: launch.env && launch.env !== resolved.env ? { ...(resolved.env ?? env), ...launch.env } : (launch.env ?? env), stdio: "inherit", windowsHide: true, shell: false, timeout: command.timeoutMs });
   if (result.status !== 0) throw new Error(`development ${label} command failed (${result.status}): ${command.name ?? command.cmd}`);
 }
-/** This package's own right-release entry: the door's RightKit, whatever the app's node_modules holds. */
 const OWN_RIGHT_RELEASE = fileURLToPath(new URL("./cli/right-release.mjs", import.meta.url));
-/** `rustright <tool>` forms that map to the real toolchain on a direct (Linux) host. */
 const DIRECT_TOOLS = new Set(["cargo", "rustc", "rustdoc"]);
 export function resolveCommand(command, args, { root, env = process.env, platform = process.platform } = {}) {
   if (command === "node") return { command: process.execPath, args };
-  // A dev target's `right-release …` step runs the door's own right-release (this package), never the app's node_modules copy:
-  // `pnpm exec right-release` puts the app's bin first on PATH, so PATH order cannot decide it (HeardRight on the Dell, 2026-10-27:
-  // the app's older guard refused what the door had admitted). `pnpm exec right-release …` and `pnpm right-release …` are the same step.
   if (command === "right-release") return { command: process.execPath, args: [OWN_RIGHT_RELEASE, ...args] };
   if (command === "pnpm" && ((args[0] === "exec" && args[1] === "right-release") || args[0] === "right-release")) {
     return { command: process.execPath, args: [OWN_RIGHT_RELEASE, ...args.slice(args[0] === "exec" ? 2 : 1)] };
   }
   if (command === "pnpm") return { command: process.execPath, args: [resolvePnpmCli({ root, env }), ...args] };
   if (command === "rightkit") throw new Error("`rightkit` is the retired name of the RustRight client (rustright#91); use rustright (cmd: \"rustright\")");
-  // A direct (Linux) host has no broker: `rustright cargo <args>` runs the real cargo, RustRight shims off PATH (managed-cargo directPlatform).
-  // So does any host inside a gate run outside the broker by Adrian's recorded exception (managed-cargo.mjs NO_BROKER_ENV).
   if (command === "rustright" && (directPlatform(platform) || gateNoBroker(env))) {
     if (!DIRECT_TOOLS.has(args[0])) throw new Error(`\`rustright ${args[0] ?? ""}\` has no direct form on this ${platform} host (no broker on Linux); only \`rustright cargo|rustc|rustdoc\` map to the toolchain`);
     return { command: args[0], args: args.slice(1), env: directCargoEnv(env, platform) };
@@ -545,24 +453,18 @@ export function resolvePnpmCli({ root, env = process.env } = {}) {
     const parent = path.dirname(dir);
     if (parent === dir) break;
   }
-  // A global pnpm (no Corepack in Node >= 25) exposes its JS entry only through its PATH shim.
-  // pnpm >= 11 installed by pnpm itself writes a shim naming the package's native launcher (`...\node_modules\pnpm\pnpm`, no extension); the JavaScript
-  // entry beside it (bin/pnpm.mjs) is derived below. The Dell, 2026-11-10: sign-updater could not find pnpm.
   for (const dir of String(env.PATH ?? env.Path ?? "").split(path.delimiter).filter(Boolean)) {
     const shim = path.join(dir, "pnpm.CMD");
     if (!existsSync(shim)) continue;
     const match = /"%~dp0\\([^"]*pnpm(?:\.(?:mjs|cjs|js|exe))?)"/i.exec(readFileSync(shim, "utf8"));
     if (match) candidates.push(path.resolve(dir, match[1]));
   }
-  // Unix global pnpm exposes its JavaScript entry through a PATH symlink.
   for (const dir of String(env.PATH ?? env.Path ?? "").split(path.delimiter).filter(Boolean)) candidates.push(path.join(dir, "pnpm"));
-  // pnpm >= 11 installed through pnpm/action-setup or `npm install -g pnpm` puts a native executable behind the PATH name (and behind npm_execpath);
-  // its package keeps the JavaScript entry Corepack loads beside it at bin/pnpm.mjs, which is the entry to launch under the current node.
   for (const candidate of [...candidates]) {
     try {
       const resolved = realpathSync(candidate);
       if (!/pnpm\.(?:mjs|cjs|js)$/i.test(resolved)) candidates.push(path.join(path.dirname(resolved), "bin", "pnpm.mjs"), path.join(path.dirname(resolved), "..", "pnpm", "bin", "pnpm.mjs"));
-    } catch { /* an absent candidate is skipped */ }
+    } catch {  }
   }
   const selected = candidates.map(resolveJavaScriptEntrypoint).find(Boolean);
   if (!selected) throw new Error("could not resolve pnpm JavaScript CLI entrypoint; install/pin pnpm through Corepack");
@@ -591,7 +493,6 @@ export async function main(args = process.argv.slice(2)) {
   }
   if (!platform) throw new Error("right-release dev requires --platform win|mac|linux|android|ios");
   const absoluteConfig = path.resolve(configPath);
-  // rightkit#1555: the door's report path, read before the environment is reshaped; the report is written only after the whole dev step succeeded.
   const reportEnv = { [SIGNED_IN_PLACE_REPORT_ENV]: process.env[SIGNED_IN_PLACE_REPORT_ENV] };
   const safeEnv = developmentEnvironment(process.env);
   for (const [key, value] of Object.entries(safeEnv)) process.env[key] = value;
@@ -602,9 +503,6 @@ export async function main(args = process.argv.slice(2)) {
   const config = await importReleaseConfig(absoluteConfig, { lenient: true });
   const result = await runDevelopment({ root: path.dirname(absoluteConfig), platform, config, dryRun, buildOnly, serial });
   if (dryRun) console.log(JSON.stringify(result.plan, null, 2));
-  // Written last, on every successful route, a dry run included: the Authenticode install's verified in-place signatures, an empty list on
-  // any other route (--dry-run, --build-only, another install kind). Whatever the app's config code or a build step wrote earlier is
-  // overwritten; a failed step writes none.
   writeSignedInPlaceReport(reportEnv, result?.authenticode?.stageOutputs ?? { files: [] });
   return result;
 }
@@ -614,14 +512,8 @@ if (process.argv[1] && realOrSelf(process.argv[1]) === realOrSelf(fileURLToPath(
   main().catch((error) => { console.error(`right-release dev: ${error.code ? `[${error.code}] ` : ""}${error.message}`); process.exitCode = 1; });
 }
 
-/** The report variable a door run names for right-release dev: where the signer's in-place rewrites of staged files are reported (rightkit#1555). */
 export const SIGNED_IN_PLACE_REPORT_ENV = "RIGHTKIT_SIGNED_IN_PLACE_REPORT";
 export const SIGNED_IN_PLACE_SCHEMA = "rightkit.signed-in-place/1";
-/**
- * A door run (the gate sets RIGHTKIT_SIGNED_IN_PLACE_REPORT to a file beside, never inside, its snapshot) learns which staged files the
- * Authenticode step rewrote in place and from which bytes to which: `{ schema, files: [{ path (absolute), sha256Before, sha256After }] }`.
- * Without the variable (a manual run) nothing is written.
- */
 export function writeSignedInPlaceReport(env, stageOutputs) {
   const file = env?.[SIGNED_IN_PLACE_REPORT_ENV];
   if (typeof file !== "string" || !path.isAbsolute(file)) return null;

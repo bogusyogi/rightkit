@@ -1,24 +1,3 @@
-// Consumer contracts: source contracts that broke consumer builds late (minutes into CI, after install or compile), checked from
-// the committed files before anything runs. Each rule is { id, gap, run({ root, files, now }) } like the app-check rules and returns
-// findings [{ file, subject, problem, fix }]; `problem` starts with "<file>:<line>" where a line is known. Builtins only: no
-// node_modules, no network, no cargo, no pnpm, and no repository code is executed (a right-release.config.mjs is read as text).
-//
-//   release-config-identity  CA-01  a right-release config with no top-level `app` or `version` (build-release.mjs: "release config
-//                                   must expose app and version"; Ember run 38858187099)
-//   pnpm-node-floor          CA-05  a CI job that installs pnpm on a Node below what the pinned pnpm requires (pnpm 11 needs Node
-//                                   22.13: "No such built-in module: node:sqlite"; CutRight run 30718913302)
-//   rust-dependency-msrv     CA-05  a Cargo.lock that resolves a crate whose published rust-version is above the pinned
-//                                   rust-toolchain (cargo: "rustc 1.90.0 is not supported by the following packages"; Pulse run 38026724922)
-//   release-age              CA-06  a pnpm-lock.yaml entry younger than the workspace's minimumReleaseAge at the check's clock
-//                                   (ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION; Pulse run 37683011855)
-//   notice-lock-digest       CA-14  a third-party notice whose recorded lockfile sha256 is not the committed lockfile's (HeardRight)
-//   doc-comment-bare-cr      CA-15  a carriage return not followed by a line feed inside a Rust doc comment (rustc: "bare CR not
-//                                   allowed in doc-comment"; Pulse run 38110627257)
-//
-// Pinned inputs. The pnpm Node floor and default release age, the crates.io rust_version of RightKit's crates and the npm publish
-// times of RightKit's packages come from consumer-contracts.json, a snapshot with its source and fetch time; a rule never asks a
-// registry. A crate or package version the snapshot does not list is not judged (the snapshot's limit, not a pass). The clock is
-// the check's `now` (runRules passes it; tests pin it).
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -26,42 +5,31 @@ import path from "node:path";
 
 const DATA_FILE = new URL("./consumer-contracts.json", import.meta.url);
 let cachedData = null;
-/** The pinned registry and tool metadata the rules read. */
 export function contractData() {
   cachedData ??= JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
   return cachedData;
 }
 
 const SKIPPED_TREE = /(^|\/)(node_modules|vendor|target)\//;
-// Recorded history is not a live notice: evidence, fixtures, plans and archives keep the digests of their day.
 const HISTORY_TREE = /(^|\/)(evidence|release-evidence|receipts?|fixtures?|archive|audits|plans|handoffs?|reports?|provenance)\//i;
 const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), "utf8").replace(/^﻿/, ""); } catch { return null; } };
 const readBytes = (root, rel) => { try { return fs.readFileSync(path.join(root, rel)); } catch { return null; } };
 const lineOf = (text, offset) => { let line = 1; for (let i = text.indexOf("\n"); i !== -1 && i < offset; i = text.indexOf("\n", i + 1)) line += 1; return line; };
 const dirOf = (file) => (file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "");
 const join = (dir, rel) => (dir ? `${dir}/${rel}` : rel);
-/** `dir` and each directory above it, nearest first, ending with the root (""). */
 const upward = (dir) => { const out = []; for (let d = dir; ; d = dirOf(d)) { out.push(d); if (d === "") return out; } };
 
-// ---- versions ---------------------------------------------------------------------------------------------------------------------
-
-/** "1.90", "v22.13.0", "20.x" -> [major, minor|null, patch|null]; null when it is not a plain version (lts/*, latest, an expression). */
 export function versionParts(text) {
   const m = /^v?(\d+)(?:\.(\d+|x|\*))?(?:\.(\d+|x|\*))?$/i.exec(String(text).trim());
   if (!m) return null;
   const n = (s) => (s === undefined || /^[x*]$/i.test(s) ? null : Number(s));
   return [Number(m[1]), n(m[2]), n(m[3])];
 }
-/** Compare two full versions a.b.c; -1, 0 or 1. */
 export function compareVersions(a, b) {
   const pa = versionParts(a) ?? [0, 0, 0], pb = versionParts(b) ?? [0, 0, 0];
   for (let i = 0; i < 3; i += 1) { const d = (pa[i] ?? 0) - (pb[i] ?? 0); if (d) return Math.sign(d); }
   return 0;
 }
-/**
- * Whether a selected version (possibly partial: "20", "22.x") can be below `floor`. A missing part resolves to the newest release of
- * that line (actions/setup-node and rustup both do), so "22" satisfies 22.13.0 and "20" does not.
- */
 export function selectionBelow(selected, floor) {
   const s = versionParts(selected), f = versionParts(floor);
   if (!s || !f) return false;
@@ -71,21 +39,16 @@ export function selectionBelow(selected, floor) {
   }
   return false;
 }
-/** The row of `table` ([{ pnpm, ... }], ascending) that applies to pnpm `version`, or null. */
 const pnpmRow = (table, version) => [...table].reverse().find((row) => compareVersions(version, row.pnpm) >= 0) ?? null;
 
-/** The pnpm version a package.json pins in packageManager ("pnpm@11.16.0+sha512..." -> "11.16.0"), or null. */
 function pnpmPin(root, file) {
   try { return /^pnpm@(\d+\.\d+\.\d+)/.exec(JSON.parse(readText(root, file) ?? "null")?.packageManager ?? "")?.[1] ?? null; } catch { return null; }
 }
-
-// ---- CA-01 release-config-identity ------------------------------------------------------------------------------------------------
 
 const CONFIG_FILE = /(^|\/)right-release\.config\.(?:mjs|json)$/;
 const SAFE_APP = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SAFE_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 
-/** `text` with comments, strings and template literals blanked to spaces (same length, newlines kept), so braces can be counted. */
 export function blankJs(text) {
   let out = "";
   for (let i = 0; i < text.length;) {
@@ -103,7 +66,6 @@ export function blankJs(text) {
   return out;
 }
 
-/** The top-level keys of the object literal that opens at `open` in blanked `skel`: { keys: Map(name -> offset), spread }. */
 function objectKeys(skel, text, open) {
   const keys = new Map();
   let spread = false, depth = 0, expectKey = true;
@@ -116,7 +78,6 @@ function objectKeys(skel, text, open) {
     if (!expectKey || /\s/.test(c)) continue;
     expectKey = false;
     if (skel.startsWith("...", i)) { spread = true; continue; }
-    // A key: an identifier, or a quoted name (blanked in skel; read it from text). Shorthand `version,` counts.
     const quoted = /^(['"])([^'"\n]*)\1\s*:/.exec(text.slice(i));
     if (quoted) { keys.set(quoted[2], i); continue; }
     const ident = /^([A-Za-z_$][\w$]*)\s*(?=[:,}(])/.exec(skel.slice(i));
@@ -125,12 +86,11 @@ function objectKeys(skel, text, open) {
   return null;
 }
 
-/** The object literal a .mjs config exports by default: { open } or null when it is not a literal this reader can follow. */
 function defaultExportObject(skel) {
   const m = /\bexport\s+default\s+/.exec(skel);
   if (!m) return null;
   let at = m.index + m[0].length;
-  const call = /^[A-Za-z_$][\w$.]*\s*\(\s*/.exec(skel.slice(at)); // defineConfig({ ... })
+  const call = /^[A-Za-z_$][\w$.]*\s*\(\s*/.exec(skel.slice(at));
   if (call) at += call[0].length;
   if (skel[at] === "{") return { open: at };
   const name = /^([A-Za-z_$][\w$]*)\s*;?/.exec(skel.slice(at))?.[1];
@@ -141,7 +101,6 @@ function defaultExportObject(skel) {
   return skel[open] === "{" ? { open } : null;
 }
 
-/** The source text of the value of the property whose key starts at `offset`: { shorthand: name } or { expr, at } (offset of the value). */
 function propertyValue(skel, text, offset) {
   const key = /^(['"]?)([A-Za-z_$][\w$-]*)\1\s*/.exec(text.slice(offset));
   if (!key) return null;
@@ -160,11 +119,6 @@ function propertyValue(skel, text, offset) {
 }
 
 const NON_STRING = /^(undefined|null|true|false|void\s+0|NaN|-?\d[\d_]*(\.\d+)?([eE][+-]?\d+)?|\[[^]*\]|\{[^]*\})$/;
-/**
- * What an expression in the config is, statically: { value } for a string literal (or a top-level `const` bound to one, followed
- * through at most four names), { bad } for an absent or non-string value, { unsupported } for anything this reader cannot prove
- * (a call, a member, an interpolated template, an import, a `let`/`var`, a name with no top-level declaration).
- */
 export function staticString(skel, text, expr, seen = []) {
   const str = /^(['"])((?:[^'"\\\n]|\\.)*)\1$/.exec(expr) ?? /^(`)([^`$\\]*)`$/.exec(expr);
   if (str) return { value: str[2] };
@@ -177,7 +131,7 @@ export function staticString(skel, text, expr, seen = []) {
   for (let m; (m = decl.exec(skel));) {
     const before = skel.slice(0, m.index);
     const depth = (before.match(/[{([]/g) ?? []).length - (before.match(/[})\]]/g) ?? []).length;
-    if (depth !== 0) continue; // only top-level declarations
+    if (depth !== 0) continue;
     if (m[1] !== "const") return { unsupported: `\`${name}\`, declared with ${m[1]} (it can be reassigned)` };
     const at = m.index + m[0].length;
     let d = 0, j = at;
@@ -194,17 +148,11 @@ export function staticString(skel, text, expr, seen = []) {
 }
 
 let tomlParse;
-/** smol-toml's parse (the TOML parser release-config.mjs uses), loaded synchronously from this package's own dependencies, or null. */
 function tomlParser() {
   if (tomlParse === undefined) { try { tomlParse = createRequire(import.meta.url)("smol-toml").parse; } catch { tomlParse = null; } }
   return tomlParse;
 }
 
-/**
- * The string a { $fromJson: { file, pointer } } or { $fromToml: { file, path } } node selects, resolved as release-config.mjs does
- * (readInside :173-184, jsonPointerGet :186-196, the $fromToml walk :226-239) over the committed file: { value } for a non-empty string,
- * { bad } for a missing file, pointer or path, or a non-string value, { unsupported } when no TOML parser is installed.
- */
 export function resolveTyped(root, set, appDir, node) {
   const json = "$fromJson" in node;
   const spec = json ? node.$fromJson : node.$fromToml;
@@ -259,12 +207,10 @@ function releaseConfigIdentity({ root, files }) {
     });
     if (file.endsWith(".json")) {
       let config;
-      try { config = JSON.parse(text); } catch { continue; } // invalid JSON is release-config's (G16) finding
+      try { config = JSON.parse(text); } catch { continue; }
       if (!config || typeof config !== "object" || Array.isArray(config) || !("schema" in config)) continue;
       for (const key of ["app", "version"]) {
         const value = config[key];
-        // release-config.mjs expands a { $fromJson } / { $fromToml } node at load (release-config.mjs:217-239); the value it selects
-        // is resolved here the same way, from the committed bytes, and must be a non-empty string.
         if (value && typeof value === "object" && !Array.isArray(value) && ("$fromJson" in value || "$fromToml" in value)) {
           const r = resolveTyped(root, set, dirOf(file), value);
           if (r.unsupported) unsupported(key, 1, r.unsupported);
@@ -272,7 +218,7 @@ function releaseConfigIdentity({ root, files }) {
           else if (!(key === "app" ? SAFE_APP : SAFE_VERSION).test(r.value)) add(key, 1, `"${key}" resolves to ${JSON.stringify(r.value)}, which is not a safe release-id component`);
           continue;
         }
-        if (typeof value === "string" && value.includes("{{")) continue; // a {{token}} expands from the other values at load
+        if (typeof value === "string" && value.includes("{{")) continue;
         if (typeof value !== "string" || !value) add(key, 1, `has no top-level "${key}" string (found ${JSON.stringify(value ?? null)})`);
         else if (!(key === "app" ? SAFE_APP : SAFE_VERSION).test(value)) add(key, 1, `"${key}": ${JSON.stringify(value)} is not a safe release-id component`);
       }
@@ -284,7 +230,6 @@ function releaseConfigIdentity({ root, files }) {
     if (!target) { if (declaresSchema) unsupported("default", 1, "exported in a form this reader cannot follow (not an object literal, a wrapped one, or a const bound to one)"); continue; }
     const literal = objectKeys(skel, text, target.open);
     if (!literal) continue;
-    // Only a config that declares itself a release config (schema) is judged: partial stubs (`export default {}`) are other tools'.
     if (!literal.keys.has("schema")) continue;
     for (const key of ["app", "version"]) {
       if (!literal.keys.has(key)) {
@@ -304,12 +249,9 @@ function releaseConfigIdentity({ root, files }) {
   return out;
 }
 
-// ---- CA-05 pnpm-node-floor --------------------------------------------------------------------------------------------------------
-
 const WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/;
 const unquote = (s) => s.replace(/\s+#.*$/, "").trim().replace(/^(['"])(.*)\1$/, "$2");
 
-/** The jobs of a workflow as { id, line, steps: [{ line, lines: [{ no, text }] }] }, read by indentation (no YAML library). */
 export function workflowJobs(text) {
   const lines = text.split(/\r?\n/).map((t, i) => ({ no: i + 1, text: t }));
   const jobsAt = lines.findIndex((l) => /^jobs:\s*(#.*)?$/.test(l.text));
@@ -331,7 +273,7 @@ export function workflowJobs(text) {
     for (const l of job.lines) {
       const m = /^(\s*)-\s/.exec(l.text);
       if (m && (dash === null || m[1].length === dash)) { dash = m[1].length; job.steps.push({ line: l.no, lines: [{ no: l.no, text: l.text.slice(dash + 2) }] }); continue; }
-      if (dash !== null && indent(l.text) <= dash) { dash = null; continue; } // left the steps list
+      if (dash !== null && indent(l.text) <= dash) { dash = null; continue; }
       job.steps.at(-1)?.lines.push(l);
     }
   }
@@ -373,11 +315,8 @@ function pnpmNodeFloor({ root, files }) {
   return out;
 }
 
-// ---- CA-05 rust-dependency-msrv ---------------------------------------------------------------------------------------------------
-
 const CRATES_IO = /^(registry\+https:\/\/github\.com\/rust-lang\/crates\.io-index|sparse\+https:\/\/index\.crates\.io\/)$/;
 
-/** The [[package]] entries of a Cargo.lock: [{ name, version, source, line }]. */
 export function lockPackages(text) {
   const out = [];
   const re = /^\[\[package\]\]\s*$/gm;
@@ -391,7 +330,6 @@ export function lockPackages(text) {
   return out;
 }
 
-/** The toolchain a rust-toolchain(.toml) selects: { channel } or null. */
 export function toolchainChannel(text) {
   const toml = /^\s*channel\s*=\s*"([^"]+)"/m.exec(text);
   if (toml) return toml[1].trim();
@@ -407,7 +345,7 @@ function rustDependencyMsrv({ root, files }) {
     const toolchainFile = upward(dirOf(lock)).flatMap((d) => [join(d, "rust-toolchain.toml"), join(d, "rust-toolchain")]).find((f) => set.has(f));
     if (!toolchainFile) continue;
     const channel = toolchainChannel(readText(root, toolchainFile) ?? "");
-    if (!channel || !versionParts(channel)) continue; // stable/nightly: not a pinned toolchain, nothing to compare
+    if (!channel || !versionParts(channel)) continue;
     const text = readText(root, lock);
     if (text === null) continue;
     for (const pkg of lockPackages(text)) {
@@ -424,9 +362,6 @@ function rustDependencyMsrv({ root, files }) {
   return out;
 }
 
-// ---- CA-06 release-age ------------------------------------------------------------------------------------------------------------
-
-/** The top-level scalar and list settings of a pnpm-workspace.yaml that release age reads. */
 export function workspaceReleaseAge(text) {
   const lines = (text ?? "").split(/\r?\n/);
   let minutes = null;
@@ -447,7 +382,6 @@ export function workspaceReleaseAge(text) {
   return { minutes, exclude };
 }
 
-/** Whether an exclude entry (exact `name@version`, `name@v1 || v2`, a bare name, or a `*` pattern) covers `name`@`version`. */
 export function excluded(entries, name, version) {
   return entries.some((entry) => {
     const at = entry.lastIndexOf("@");
@@ -458,7 +392,6 @@ export function excluded(entries, name, version) {
   });
 }
 
-/** The name@version keys under `packages:` of a pnpm-lock.yaml: [{ name, version, line }]. */
 export function pnpmLockPackages(text) {
   const out = [];
   const lines = text.split(/\r?\n/);
@@ -502,22 +435,13 @@ function releaseAge({ root, files, now = new Date(), registry = contractData().n
   return out;
 }
 
-// ---- CA-14 notice-lock-digest -----------------------------------------------------------------------------------------------------
-
 const NOTICE_FILE = /(^|\/)[^/]*(notice|licen[cs]e|third[-_ ]?party)[^/]*\.(html?|md|txt)$/i;
-/** A notice CA-14 judges (repository-relative, `/`-separated): a notice or licence file outside vendored and history trees. */
 export const isJudgedNotice = (file) => NOTICE_FILE.test(file) && !SKIPPED_TREE.test(file) && !HISTORY_TREE.test(file);
 const LOCK_NAME = String.raw`(?:[\w.-]+\/)*(?:pnpm-lock\.yaml|Cargo\.lock|package-lock\.json|yarn\.lock|bun\.lock)`;
-// The two formats the generators write, both read here:
-//   `<lock> sha256=<hex>`  packages/release/npm-license-notices.mjs:74 and packages/legal/src/tooling.ts:263 (npm appendix); HeardRight's
-//                          own generator quotes it as `pnpm-lock.yaml` sha256=`<hex>`
-//   `<lock> sha256 <hex>`  packages/legal/src/tooling.ts:142-149 (legal-snapshot fills {{key}} of a notices template with the sha256 of
-//                          notices.hashes[key]); desktop-app-template/legal/NOTICES.template.md:4 `pnpm-lock.yaml sha256 {{lock}}`
 export const LOCK_DIGEST = new RegExp(String.raw`` + "`?(" + LOCK_NAME + ")`?" + String.raw`\s+sha256(?:=|[ \t]+)` + "`?" + String.raw`([0-9a-f]{64})\b`, "g");
 const LOCK_LINE = new RegExp(`(${LOCK_NAME})`);
 const HEX64 = /\b[0-9a-fA-F]{64}\b/g;
 
-/** The lock files a legal-snapshot config hashes into `notice` (packages/legal/src/tooling.ts: notices.hashes, relative to the app root). */
 function snapshotHashFiles(root, set, notice) {
   for (const dir of upward(dirOf(notice))) {
     const configFile = join(dir, "legal-snapshot.config.json");
@@ -550,7 +474,6 @@ function noticeLockDigest({ root, files }) {
       const [, ref, recorded] = m;
       consumed.add(m.index + m[0].lastIndexOf(recorded));
       const line = lineOf(text, m.index);
-      // A repository-relative lock path takes precedence over an app-relative suffix.
       const lock = declared.includes(ref) ? ref
         : declared.find((f) => f.endsWith(`/${ref}`)) ?? upward(dirOf(file)).map((d) => join(d, ref)).find((f) => set.has(f));
       if (!lock || !set.has(lock)) {
@@ -567,7 +490,6 @@ function noticeLockDigest({ root, files }) {
         fix: `regenerate the notice from the committed ${lock} (the app's notice generator) and commit both together`,
       });
     }
-    // A digest beside a lockfile name in a format neither generator writes is not silently passed.
     const lines = text.split("\n");
     let offset = 0;
     for (let i = 0; i < lines.length; offset += lines[i].length + 1, i += 1) {
@@ -577,7 +499,6 @@ function noticeLockDigest({ root, files }) {
         const segment = lines[i].slice(previous, hex.index);
         previous = hex.index + hex[0].length;
         if (consumed.has(offset + hex.index)) continue;
-        // The digest belongs to the last file named before it: judge it only when that file is a lockfile.
         const owner = [...segment.matchAll(/[\w./-]+\.[A-Za-z]+/g)].at(-1)?.[0] ?? "";
         if (!LOCK_LINE.test(owner)) continue;
         out.push({ file, subject: `${owner}:format:${i + 1}`, problem: `${file}:${i + 1} UNSUPPORTED: a sha256-length digest after ${owner} in a form this rule does not read (it reads the generated \`<lock> sha256=<hex>\` and \`<lock> sha256 <hex>\`), so its freshness is not proven`, fix: "write the digest as `<lock> sha256=<hex>` or `<lock> sha256 <hex>` (what @rightkit/legal legal-snapshot and right-release license-notices write), or regenerate the notice with them" });
@@ -588,13 +509,10 @@ function noticeLockDigest({ root, files }) {
   return out;
 }
 
-// ---- CA-15 doc-comment-bare-cr ----------------------------------------------------------------------------------------------------
-
-/** Each bare CR (a \r not followed by \n) inside a Rust doc comment: [{ line, column }]. */
 export function docCommentBareCrs(text) {
   const found = [];
   const lines = text.split("\n");
-  let block = false; // inside /** or /*! (a doc block); plain /* */ blocks are not doc comments
+  let block = false;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i].endsWith("\r") ? lines[i].slice(0, -1) : lines[i];
     const lineDoc = /^\s*\/\/(\/(?!\/)|!)/.test(line);

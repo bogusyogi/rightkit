@@ -1,15 +1,4 @@
 #!/usr/bin/env node
-// `node carried-adapter-run.mjs <adapter> -- <args>`: one pnpm, node or QA step of a snapshot stage on a broker host, carried
-// (stage-seam.mjs runStageAdapter) from this process's working directory. build-launch.mjs hands such a step to this entry instead of
-// to the RustRight client, so the step is one seam adapter call, filed in the stage's ledger, with its compiles under it, the
-// counterpart of carried-cargo-run.mjs for Cargo. Both are the process entries of the stage seam (stage-seam.mjs).
-//
-// The step's own environment arrives in this process's environment: build-launch.mjs sets RUSTRIGHT_ADAPTER_ENV to exactly the names the step
-// declares (adapter-env.mjs adapterEnvLaunch) and those variables' values; runStageAdapter sends that environment to the client unchanged and
-// the broker judges it. A step that declares no env has no RUSTRIGHT_ADAPTER_ENV, so the request carries an empty environment.
-//
-// `node carried-adapter-run.mjs --skip-install <pnpm args>` runs nothing: a snapshot stage's dependencies were installed by the gate, so a
-// step that only installs them is skipped with a log line (build-launch.mjs snapshotInstallSkip).
 import { carriedCargoMapOf, runStageAdapter } from "./stage-seam.mjs";
 
 const [first, ...rest] = process.argv.slice(2);

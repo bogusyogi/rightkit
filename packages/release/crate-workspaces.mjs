@@ -1,16 +1,9 @@
-// One Cargo workspace and lock per RightKit crate (Adrian, 2026-10-29: "I want you to have 1 cargo dot lock per component";
-// rightkit#1285). Every `crates/<x>` is its own workspace; crates that use each other link by path dependency across
-// workspaces. This module reads manifests only (no cargo) and answers which crates exist, which sibling crates each one
-// path-depends on, and which crates a change reaches: the changed crate plus every crate that path-depends on it, transitively.
-// It imports nothing outside node: CI's plan job runs it before any package install, so it reads the few manifest keys it needs
-// (the package name and dependency `path` values) line by line instead of through a TOML library.
 import fs from "node:fs";
 import path from "node:path";
 
 const posix = (p) => p.split(path.sep).join("/");
 const defaults = { readFile: (f) => fs.readFileSync(f, "utf8"), readdir: (d) => fs.readdirSync(d), exists: fs.existsSync };
 
-/** [{ name, dir: "crates/<x>", manifest, lock }] for every crates/<x>/Cargo.toml, sorted by dir. */
 export function crateWorkspaces(root, io = {}) {
   const { readFile, readdir, exists } = { ...defaults, ...io };
   const cratesDir = path.join(root, "crates");
@@ -30,7 +23,6 @@ export function crateWorkspaces(root, io = {}) {
 const DEPENDENCY_TABLE = /^(?:target\.(?:'[^']*'|"[^"]*"|[^.\]]+)\.)?(?:dev-|build-)?dependencies$/;
 const unquote = (v) => v.replace(/^(["'])(.*)\1$/, "$2");
 
-/** { name, paths }: the [package] name and every dependency `path` value (inline tables and `[dependencies.<x>]` sections). */
 export function manifestFacts(text) {
   let section = ""; let name; const paths = [];
   for (const raw of String(text).split(/\r?\n/)) {
@@ -51,7 +43,6 @@ export function manifestFacts(text) {
   return { name, paths };
 }
 
-/** Map<name, Set<name>>: each crate's direct path dependencies on sibling crates (normal, dev, build, any target). */
 export function pathDependencies(root, io = {}, workspaces = crateWorkspaces(root, io)) {
   const { readFile } = { ...defaults, ...io };
   const byDir = new Map(workspaces.map((w) => [w.dir, w.name]));
@@ -65,7 +56,6 @@ export function pathDependencies(root, io = {}, workspaces = crateWorkspaces(roo
   return deps;
 }
 
-/** Set<name>: every crate that path-depends on any of `names`, transitively; `names` themselves are excluded. */
 export function reverseDependents(names, deps) {
   const reverse = new Map();
   for (const [from, tos] of deps) for (const to of tos) (reverse.get(to) ?? reverse.set(to, new Set()).get(to)).add(from);
@@ -79,7 +69,6 @@ export function reverseDependents(names, deps) {
   return seen;
 }
 
-/** The crate whose workspace holds `file` (repository-relative, posix), or null. */
 export function crateOfFile(file, workspaces) {
   let best = null;
   for (const w of workspaces) if (file.startsWith(`${w.dir}/`) && (!best || w.dir.length > best.dir.length)) best = w;

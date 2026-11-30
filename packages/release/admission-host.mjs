@@ -1,7 +1,3 @@
-// The host tier of the admission (admission.mjs): refusals that depend on this machine, not on the committed files. Each row asks
-// the same question the build would ask later (a missing tool, a credential provider, a signing identity), through an injectable
-// env, spawn and file system, and says NOT RUN with its reason when the probe cannot run on this host (a Windows probe on a Mac).
-// NOT RUN is never a pass. Real-credential acceptance runs on the Mac and the Dell; the unit tests use fakes.
 import { readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -36,7 +32,6 @@ const tail = (text, lines = 12) => String(text ?? "").trim().split(/\r?\n/).slic
 let bundledFeed;
 const feedOf = (ctx) => ctx.feed ?? (bundledFeed ??= JSON.parse(readFileSync(new URL("./rightkit-versions.json", import.meta.url), "utf8")));
 
-/** The first match of `name` on the env's PATH (Windows: with PATHEXT), or null. The probes spawn this path, never a bare name. */
 export function resolveExecutable(name, ctx) {
   const join = pathFor(ctx.hostPlatform).join;
   const key = Object.keys(ctx.env).find((candidate) => candidate.toLowerCase() === "path") ?? "PATH";
@@ -49,18 +44,12 @@ export function resolveExecutable(name, ctx) {
   return null;
 }
 
-// A version probe that does not answer in this long (a package manager waiting for a download prompt) is a failed probe, not a hang.
-// Only the version probes have this cap. The build runs a declared check with no limit of its own (release.mjs runPackageScript);
-// the controller's liveness budget for the whole release step is releaseProgressLimits: 4 hours absolute and 10 minutes without
-// output, file or CPU progress. The doctor holds a declared check to the absolute limit; it captures the output and cannot see progress.
 const PROBE_TIMEOUT_MS = 60_000;
-// The build streams a check's output to its console; here it is captured, so the buffer is large enough for any real lint or test run.
 const CAPTURE_MAX_BUFFER = 256 * 1024 * 1024;
 
 function probe(ctx, name, args, { cwd = ctx.root, timeout = PROBE_TIMEOUT_MS, maxBuffer } = {}) {
   const file = resolveExecutable(name, ctx);
   if (!file) return { found: false };
-  // Windows starts a .cmd or .bat through the shell, which does not quote a path with spaces by itself.
   const shell = ctx.hostPlatform === "win32" && !/\.(?:exe|com)$/i.test(file);
   try {
     const result = ctx.spawn(shell ? `"${file}"` : file, args, { cwd, env: ctx.env, encoding: "utf8", windowsHide: true, shell, ...(timeout ? { timeout } : {}), ...(maxBuffer ? { maxBuffer } : {}) });
@@ -72,8 +61,6 @@ function probe(ctx, name, args, { cwd = ctx.root, timeout = PROBE_TIMEOUT_MS, ma
 const failed = (result) => result.error || result.status !== 0;
 const why = (result) => (result.error ? result.error.message : tail(result.stderr || result.stdout, 3));
 
-// A limit in the unit it is meant in: whole minutes as minutes (the 240-minute default), anything else in seconds, so a small
-// RIGHT_RELEASE_ABSOLUTE_MS never reads "0 minutes".
 function durationText(ms) {
   if (ms >= 60_000 && ms % 60_000 === 0) return ms === 60_000 ? "1 minute" : `${ms / 60_000} minutes`;
   if (ms < 1000) return `${ms} milliseconds`;
@@ -81,31 +68,23 @@ function durationText(ms) {
   return seconds === 1 ? "1 second" : `${seconds} seconds`;
 }
 
-/**
- * Why a command that ran here did not run to its end, or null. A command stopped by this tool's own buffer or clock did not fail:
- * the build, which streams the output and sets no limit, would have run it on, so it is NOT RUN here and never a finding.
- */
 function stoppedByThisTool(result, limitMs) {
   const code = result.error?.code;
   if (code === "ENOBUFS") return `wrote more than ${CAPTURE_MAX_BUFFER / 1024 / 1024} MiB of output, more than this tool captures, and was stopped before it finished`;
   if (code === "ETIMEDOUT") return limitMs ? `ran past ${durationText(limitMs)}, the build's absolute limit for a release step (RIGHT_RELEASE_ABSOLUTE_MS), and was stopped` : "did not finish in the time this tool allows and was stopped";
   return null;
 }
-// The row outcome for findings and for commands that could not run to their end: findings when there are any (NOT RUN rides along),
-// otherwise NOT RUN, otherwise the pass (an empty list).
 const verdict = (found, notRun) => (notRun.length === 0 ? found : found.length === 0 ? { notRun: notRun.join("\n") } : { findings: found, notRun: notRun.join("\n") });
 
 function readJson(ctx, file) {
   try { return JSON.parse(ctx.fs.readFileSync(file, "utf8")); } catch { return null; }
 }
 
-// The pin the app declares (package.json packageManager), or the feed's when it declares none.
 function packageManagerPin(ctx) {
   const declared = readJson(ctx, path.join(ctx.root, "package.json"))?.packageManager;
   return typeof declared === "string" && declared ? { pin: declared, source: "package.json packageManager" } : { pin: feedOf(ctx).packageManager, source: "the RightKit feed (rightkit-versions.json)" };
 }
 
-// rust-toolchain(.toml) of the app, or of the nearest directory above it up to the repository: the channel rustup selects.
 function rustToolchainChannel(ctx) {
   const join = pathFor(ctx.hostPlatform).join;
   for (let dir = ctx.root; ; dir = path.dirname(dir)) {
@@ -120,14 +99,12 @@ function rustToolchainChannel(ctx) {
   }
 }
 
-/** The refusal for a shared cache without sccache >= 0.15.0: the doctor, the build's admission and the build itself say it alike. */
 export function sccacheRefusal(found) {
   return `shared cache mode requires sccache >= 0.15.0${found ? ` (found ${found})` : ""}. Install with: cargo install sccache --locked; then verify: sccache --version`;
 }
 
 const signsUpdater = (ctx) => (ctx.platform === "win" || ctx.platform === "mac") && asList(ctx.target?.updater?.artifacts).length > 0 && ctx.target.updater?.kind !== "appinstaller";
 
-// The names sign-windows.mjs reads: each from the process environment first, then from the user's environment (Windows only).
 const SIGNING_ENV_NAMES = [
   "AZURE_SIGNTOOL_PATH", "SIGNTOOL_PATH", "LOCALAPPDATA", "ProgramFiles(x86)", "AZURE_CODESIGN_DLIB_PATH", "AZURE_ARTIFACT_SIGNING_DLIB_PATH",
   "AZURE_ARTIFACT_SIGNING_METADATA", "AZURE_SIGNING_METADATA", "AZURE_ARTIFACT_SIGNING_ENDPOINT", "AZURE_SIGNING_ENDPOINT", "AZURE_ENDPOINT",
@@ -136,7 +113,6 @@ const SIGNING_ENV_NAMES = [
 
 function windowsEnv(ctx) {
   let user = null;
-  // One PowerShell start answers every name the first time the process environment lacks one.
   const userScope = () => {
     if (user) return user;
     user = new Map();
@@ -150,7 +126,6 @@ function windowsEnv(ctx) {
 
 export const HOST_ROWS = Object.freeze([
   {
-    // build-release.mjs assertExecutables / collectToolVersions: the tools the build runs, at the versions it pins.
     id: "host-tools",
     tier: "host",
     run(ctx) {
@@ -172,15 +147,12 @@ export const HOST_ROWS = Object.freeze([
       if (present.has("pnpm")) {
         const { pin, source } = packageManagerPin(ctx);
         const feedPin = feedOf(ctx).packageManager;
-        // The doctor reports the app's pin against the feed with the package rules; the build has no such rule before the worker.
         if (ctx.mode !== "doctor" && pin !== feedPin && source.startsWith("package.json")) found.push(`${config.app ?? "app"} packageManager must be ${feedPin}, got ${pin}`);
         const expected = /^pnpm@(\d+\.\d+\.\d+)/.exec(pin)?.[1];
         const result = probe(ctx, "pnpm", ["--version"]);
         if (failed(result)) found.push(`required command failed: pnpm --version failed: ${why(result)}`);
         else if (expected && result.stdout.trim() !== expected) found.push(`pnpm ${result.stdout.trim()} is installed but ${source} pins pnpm@${expected}; install the pinned version (corepack prepare pnpm@${expected} --activate)`);
       }
-      // The toolchain version probes run from the app's PRIMARY checkout counterpart on a door split: a managed cargo/rustc shim refuses a working directory
-      // outside the primary checkout (the snapshot: RK_NOT_PRIMARY_CHECKOUT, HeardRight Dell 2026-11-02), and the counterpart selects the same rust-toolchain.
       const toolCwd = ctx.releaseSource?.mode === "snapshot" && typeof ctx.releaseSource.checkoutAppRoot === "string" && ctx.exists(ctx.releaseSource.checkoutAppRoot) ? ctx.releaseSource.checkoutAppRoot : ctx.root;
       if (present.has("cargo")) {
         const result = probe(ctx, "cargo", ["--version"], { cwd: toolCwd });
@@ -201,7 +173,6 @@ export const HOST_ROWS = Object.freeze([
     },
   },
   {
-    // sign-updater.mjs / notary-auth.mjs / managed-host-secrets.mjs: signing secrets are never taken from the shell environment.
     id: "host-secret-env",
     tier: "host",
     run(ctx) {
@@ -209,7 +180,6 @@ export const HOST_ROWS = Object.freeze([
       const managed = isManagedHost(env);
       const found = [];
       const updater = signsUpdater(ctx);
-      // notary-auth.mjs reads APPLE_API_* only when no keychain profile is named.
       const notarizes = platform === "mac" && Boolean(target?.notarize) && target.notarize.profile === undefined;
       if (!updater && !notarizes) return { na: "the target signs no updater artifact and names its notary profile" };
       if (updater) {
@@ -224,8 +194,6 @@ export const HOST_ROWS = Object.freeze([
     },
   },
   {
-    // protected-credentials.mjs execWithUpdaterCredential: the updater key is read by the ENROLLED rightkit-credentials (credential-provider.mjs), not by this tool.
-    // A Mac or Windows host resolves it from its managed data root and re-hashes it; the finding is the very refusal execWithUpdaterCredential raises.
     id: "host-updater-credential",
     tier: "host",
     run(ctx) {
@@ -236,8 +204,6 @@ export const HOST_ROWS = Object.freeze([
         if (error instanceof CredentialProviderError) return [error.message];
         throw error;
       }
-      // The key itself, not only the provider: a Windows host with the provider enrolled and no key stored passed this row and failed after the whole build,
-      // at sign-updater ("invalid credential: not found"; HeardRight on the Dell, 2026-11-10). `status` reports presence only and never reads the secret.
       if (ctx.hostPlatform === "win32") {
         const account = os.userInfo().username;
         const asked = ctx.spawn(provider, ["status", "--namespace", PROTECTED_SECRETS["updater-signing-key"].keychain, "--account", account], { encoding: "utf8", windowsHide: true, shell: false });
@@ -250,7 +216,6 @@ export const HOST_ROWS = Object.freeze([
     },
   },
   {
-    // sign-windows.mjs: signtool, the Azure Artifact Signing dlib and the account that signs.
     id: "host-signing-win",
     tier: "host",
     run(ctx) {
@@ -293,7 +258,6 @@ export const HOST_ROWS = Object.freeze([
     },
   },
   {
-    // macos-signing-identity.mjs / notary-auth.mjs: one Developer ID identity, and a notary profile the Keychain holds.
     id: "host-signing-mac",
     tier: "host",
     run(ctx) {
@@ -328,10 +292,9 @@ export const HOST_ROWS = Object.freeze([
         if (onMac && profile) {
           const stored = ctx.spawn("security", ["find-generic-password", "-s", `com.apple.gke.notary.tool.saved-creds.${profile}`], { encoding: "utf8", windowsHide: true });
           if (stored.status !== 0) {
-            // The Keychain item name is notarytool's own; ask notarytool when it is not found under that name.
             const asked = ctx.spawn("xcrun", ["notarytool", "history", "--keychain-profile", profile, "--output-format", "json"], { encoding: "utf8", windowsHide: true });
             const output = `${asked.stdout ?? ""}\n${asked.stderr ?? ""}`;
-            if (asked.status === 0) { /* the profile answers */ }
+            if (asked.status === 0) {  }
             else if (/no keychain password item found/i.test(output)) found.push(`notarytool keychain profile ${profile} is not stored in the Keychain; store it once with: xcrun notarytool store-credentials ${profile}`);
             else inconclusive = `notarytool could not be asked about keychain profile ${profile} (${tail(output, 2) || "no answer"}); check it with: xcrun notarytool history --keychain-profile ${profile}`;
           }
@@ -343,7 +306,6 @@ export const HOST_ROWS = Object.freeze([
     },
   },
   {
-    // build-release.mjs preflight op: target.preflight.env / executables / commands, which the app declares as host preconditions.
     id: "host-preflight-env",
     tier: "host",
     run(ctx) {
@@ -354,7 +316,6 @@ export const HOST_ROWS = Object.freeze([
       for (const name of asList(preflight.executables)) if (!resolveExecutable(name, ctx)) found.push(`required executable not found: ${name}`);
       for (const name of asList(preflight.env)) if (!ctx.env[name]) found.push(`missing required environment variable: ${name}`);
       for (const command of asList(preflight.commands)) {
-        // The build runs the command with inherited output and no time limit (build-release.mjs runChecked); the output is captured here.
         const result = ctx.spawn(command.cmd, command.args ?? [], { cwd: path.resolve(ctx.root, command.cwd ?? "."), env: ctx.env, encoding: "utf8", windowsHide: true, shell: false, maxBuffer: CAPTURE_MAX_BUFFER });
         const stopped = stoppedByThisTool(result);
         if (stopped) notRun.push(`preflight command ${command.cmd} ${stopped}`);
@@ -364,7 +325,6 @@ export const HOST_ROWS = Object.freeze([
     },
   },
   {
-    // build-release.mjs: on mac and win the build defaults to the shared cache, which needs sccache >= 0.15.0; a broker host does not.
     id: "host-cache-mode",
     tier: "host",
     run(ctx) {
@@ -380,9 +340,6 @@ export const HOST_ROWS = Object.freeze([
     },
   },
   {
-    // release.mjs prepareMediaSidecar: with no catalog named in the config, the rightkit-ffmpeg crate the app compiled against is found
-    // with `cargo metadata --offline` (the call the worker makes, through the same managed Cargo), and its catalog plans. A catalog
-    // the config names, and the missing Cargo manifest, are the media-sidecar-plan files row.
     id: "media-sidecar-catalog",
     tier: "host",
     after: ["build-inputs", "media-sidecar-plan"],
@@ -404,8 +361,6 @@ export const HOST_ROWS = Object.freeze([
     },
   },
   {
-    // release-checks.mjs runs config.checks (lint, typecheck) after the install. The doctor runs them when the dependencies are
-    // installed; the build runs them after its own install, so here they are skipped.
     id: "declared-checks-run",
     tier: "host",
     needsTarget: false,
@@ -425,8 +380,6 @@ export const HOST_ROWS = Object.freeze([
           await runConfiguredChecks({
             packageManager, checks: [script], workdir,
             run: async (pm, name, cwd) => {
-              // The build runs the script with inherited output and no limit but the release step's (release.mjs runPackageScript): a slow
-              // check that passes is green here too, and a check this tool had to stop is not a failed check.
               const result = probe({ ...ctx, root: cwd }, pm, ["run", name], { cwd, timeout: absoluteMs, maxBuffer: CAPTURE_MAX_BUFFER });
               if (!result.found) throw new Error(`required executable not found: ${pm}`);
               const stopped = stoppedByThisTool(result, absoluteMs);

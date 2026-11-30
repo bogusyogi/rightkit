@@ -1,16 +1,3 @@
-// M24 `--enforce` inventory: find every way an app can own, or indirectly start, a build, sign, notarize, package or upload step.
-//
-// Sources read (R2 framework hooks, R3 tool inventory, R1 alias traversal):
-//   - the release config (`right-release.config.json`: every command admitted by R1; a legacy `.mjs` config is a finding and is never opened),
-//   - package.json scripts and npm lifecycle hooks, with aliases followed to the helper files they reach,
-//   - helper and pipeline scripts under scripts/, tools/, ci/, build/, bin/, packaging/ and the app root,
-//   - GitHub workflows (a `# Managed by right-git` workflow is RightKit-owned and only inventoried),
-//   - Tauri before-dev / before-build / before-bundle hooks and signing keys in tauri.conf.json,
-//   - Cargo `build.rs` (signing or upload is forbidden; spawning an interpreter or RightKit is a generator that must be admitted),
-//   - Xcode script phases (`project.pbxproj`, XcodeGen `project.yml`).
-// A finding names its file, line, stage and ownership (`app-owned` when the app wrote the pipeline step, `unknown` when ownership could
-// not be established, which blocks exactly like an app-owned step). Every finding blocks `--enforce`. This is a static scan: it cannot
-// prove native behaviour, and ordinary product runtime code (src/, crates) is never read except build.rs.
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { admitHookString, admitTauriHook } from "./pipeline-admission.mjs";
@@ -41,7 +28,6 @@ const defaultFs = {
 
 const lineAt = (text, index) => { let line = 1; for (let i = 0; i < index && i < text.length; i += 1) if (text[i] === "\n") line += 1; return line; };
 
-/** Run the inventory for one app. `fs` is injectable. Returns `{ schema, app, root, findings, inventory, scanned }`. */
 export function scanApp({ appRoot, registry, fs = defaultFs } = {}) {
   const root = path.resolve(appRoot);
   const findings = [];
@@ -62,7 +48,6 @@ export function scanApp({ appRoot, registry, fs = defaultFs } = {}) {
     }
   };
 
-  // ---- package.json ------------------------------------------------------------------------------------------------------------
   let scripts;
   let packageText = "";
   const packageFile = path.join(root, "package.json");
@@ -74,7 +59,6 @@ export function scanApp({ appRoot, registry, fs = defaultFs } = {}) {
     } catch (error) { add({ code: "R0-package-json", file: "package.json", stage: "scan", message: `package.json is not valid JSON (${error.message}); script ownership is unknown` }); }
   }
 
-  // ---- release config (R1) -----------------------------------------------------------------------------------------------------
   const configFile = path.join(root, RELEASE_CONFIG_FILE);
   const legacyFile = path.join(root, LEGACY_RELEASE_CONFIG_FILE);
   let config;
@@ -101,7 +85,6 @@ export function scanApp({ appRoot, registry, fs = defaultFs } = {}) {
   if (useRegistry) admitGenerator = makeGeneratorAdmitter({ registry: useRegistry, app: config?.app ?? path.basename(root), appRoot: root, readBytes: (file) => Buffer.from(fs.readText(file), "utf8") });
   const aliasOptions = { scripts, admitGenerator };
 
-  // ---- helper queue (scripts reachable from pipeline entries, scripts directories) ----------------------------------------------
   const queue = [];
   const enqueue = (file, via) => { const key = path.resolve(file); if (!visited.has(key)) { visited.add(key); queue.push({ file: key, via }); } };
   const refsIn = (text) => {
@@ -138,7 +121,6 @@ export function scanApp({ appRoot, registry, fs = defaultFs } = {}) {
     }
   }
 
-  // ---- script directories and root-level scripts -------------------------------------------------------------------------------
   const walkDir = (dir, depth) => {
     let entries;
     try { entries = fs.readdir(dir); } catch { return; }
@@ -156,9 +138,8 @@ export function scanApp({ appRoot, registry, fs = defaultFs } = {}) {
       if (entry.isDirectory || entry.isSymlink) continue;
       if (SHELL_EXT.test(entry.name) || /^(?:Makefile|justfile)$/i.test(entry.name) || /^(?:package|build|release|sign|notarize|install|deploy)[-_.a-z0-9]*\.(?:mjs|cjs|js|py)$/i.test(entry.name)) enqueue(path.join(root, entry.name), "app root");
     }
-  } catch { /* an unreadable root is reported by the reads above */ }
+  } catch {  }
 
-  // The queue grows while it drains: a helper's own references join it.
   for (let index = 0; index < queue.length; index += 1) {
     const { file, via } = queue[index];
     const label = rel(file);
@@ -173,7 +154,6 @@ export function scanApp({ appRoot, registry, fs = defaultFs } = {}) {
     if (isShell) for (const ref of refsIn(text)) enqueue(path.resolve(path.dirname(file), ref).startsWith(root) && fs.exists(path.resolve(path.dirname(file), ref)) ? path.resolve(path.dirname(file), ref) : path.join(root, ref), `${label}`);
   }
 
-  // ---- GitHub workflows --------------------------------------------------------------------------------------------------------
   const workflowDir = path.join(root, ".github", "workflows");
   if (fs.exists(workflowDir)) {
     for (const entry of fs.readdir(workflowDir)) {
@@ -196,7 +176,6 @@ export function scanApp({ appRoot, registry, fs = defaultFs } = {}) {
     }
   }
 
-  // ---- framework hooks: Tauri, build.rs, Xcode --------------------------------------------------------------------------------
   const projectFiles = [];
   const find = (dir, depth) => {
     let entries;

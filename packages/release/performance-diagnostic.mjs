@@ -1,4 +1,3 @@
-// Optional bounded measurements; never part of a gate verdict or cache key.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';

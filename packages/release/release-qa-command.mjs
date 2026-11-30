@@ -1,26 +1,4 @@
 #!/usr/bin/env node
-// right-release qa: run RightKit's own QA runner (rightkit-qa) and write the sealed, MAC'd QA receipt.
-//
-//   right-release qa --stage installed --platform mac|win --release <sealed-id> [--config right-release.config.json]
-//   right-release qa audit [--app <dir>] [--json] [--since <YYYY-MM-DD>]   (release-qa-audit.mjs; exit 1 when an uploaded build lacks passing QA)
-//   right-release qa policy show | set --app <app> --mode warn|refuse --set-by <name> [--stage installed]
-//                         | approve-runner --runner <file> --version <v> --platform mac|win --set-by <name> [--note <text>]   (release-qa-policy.mjs)
-//   right-release qa runner enroll --runner <built rightkit-qa> --version <v> [--platform mac|win] [--rotate] | show   (qa-runner.mjs)
-//
-// The release config declares the app's QA plan:
-//   qa: { version: "1", config: "rightkit-qa.toml", runner?: "<path to rightkit-qa>",
-//         args?: { installed?: [..] },                                   // {sealedDir} {releaseId} expand; installed also {installedApp} {installedDir} {qaRoot}
-//         installed?: { installDir?: "<abs dir>" },                                       // opt in: mount the sealed DMG (mac) / run the sealed NSIS installer (win, needs RIGHT_RELEASE_QA_ALLOW_INSTALL=1 off CI), see release-qa-installed.mjs
-//         journeys?: { manifest?: "journeys.toml", receipt?: "<path to a rightkit.journeys.receipt/1>", args?: { installed?: [..] } },
-//         checks: { "smoke.launch": ["app.launch"], journey: ["journey.*"] } }          // floor id -> evidence check names
-// `qa.version` that is a rightkit-qa version (0.10.0) names the runner: the managed, digest-recorded one enrolled by `right-release qa runner enroll`
-// (qa-runner.mjs), never a PATH binary. A legacy plan version ("1") with no `qa.runner` still takes the first `rightkit-qa` on PATH.
-// Every id in release-qa-floor.json must be mapped; skipped/failed/missing required checks fail the receipt.
-// `qa.journeys` maps the floor's `journey` id to "every release-critical journey required on this platform passed":
-// `rightkit-qa journeys run` is run (or `receipt` is read), the receipt is validated through `rightkit-qa journeys
-// validate-receipt --manifest .. --tree ..`, and the validated summary is sealed into the receipt (release-qa-hardening.mjs).
-// There is no source stage (GATE-CONTRACT GC-A07): QA journeys run after the build against the installed dev copy.
-// This command refuses to seal from inside a QA run (RIGHT_RELEASE_QA_STAGE set): sealing is never test execution.
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -51,7 +29,6 @@ import { resolveManagedRoots } from "./managed-roots.mjs";
 
 const sha256File = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
-// First `right-release qa` on a host creates the MAC key as an owner-only file in the per-user RightKit directory.
 function provisionKeyOnHost(value, platform = process.platform) {
   const spec = PROTECTED_SECRETS["qa-receipt-key"];
   let file;
@@ -70,20 +47,10 @@ function resolveRunner({ qa, appRoot, platform = process.platform, runner = spaw
   return realpathSync(file);
 }
 
-// Windows installs land in `%LOCALAPPDATA%\<Product>`; the runner learns the product folder names from
-// RIGHTKIT_QA_INSTALLED_DIRS. Compared as strings with both separators so the answer never depends on the host OS.
 const WIN_ABSOLUTE = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 const pathParts = (value) => String(value).split(/[\\/]+/).filter(Boolean);
 const productDirOk = (name) => name.length <= 255 && ![".", ".."].includes(name) && !/[\u0000-\u001f\u007f;:]/.test(name);
 
-/**
- * Product folder names under %LOCALAPPDATA% that hold the app's installed copy, from the release config's
- * `development.targets.win.install.expectedInstalledPath` (the one place a config names the installed path; the
- * desktop-app-template sets it to `<LOCALAPPDATA>\<Product>\<exe>`). Only an absolute path inside LOCALAPPDATA
- * counts (case-insensitive, either separator); the name is the first component below it and a file must sit under it.
- * `Programs` is already a runner root, so it is dropped. Returns an array of distinct names (today at most one: the
- * config declares one installed path).
- */
 export function installedDirNames(config, env = process.env) {
   const localAppData = Object.entries(env ?? {}).find(([key]) => key.toLowerCase() === "localappdata")?.[1];
   const installed = config?.development?.targets?.win?.install?.expectedInstalledPath;
@@ -96,7 +63,6 @@ export function installedDirNames(config, env = process.env) {
   return name.toLowerCase() === "programs" || !productDirOk(name) ? [] : [name];
 }
 
-/** `rightkit-qa journeys run` prints `run <id> (<run dir>)` first; the receipt is `<run dir>/receipt.json`. */
 export function journeysReceiptFromOutput(stdout) {
   const dir = String(stdout ?? "").match(/^run \S+ \((.+)\)\s*$/m)?.[1];
   return dir ? path.join(dir, "receipt.json") : null;
@@ -107,8 +73,6 @@ export function evidencePathFromOutput(stdout) {
   return line?.match(/evidence\s+(.+?)\s*$/)?.[1] ?? null;
 }
 
-/** Run the QA plan through the runner, then seal a receipt. `deps` are test seams; production uses the defaults. */
-/** GC-A10: the QA config of an app with journeys declares `[snapshot]` (the real data and credential items rightkit-qa snapshots and restores). */
 export function assertSnapshotConfigured(qaConfigFile) {
   let table;
   try { table = createRequire(import.meta.url)("smol-toml").parse(readFileSync(qaConfigFile, "utf8")); } catch (error) {
@@ -127,7 +91,6 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
   if (stage !== "installed") throw new Error(`--stage must be installed (${SOURCE_QA_REMOVED})`);
   if ((deps.env ?? process.env)[QA_RUN_ENV]) throw new Error(`refusing to seal a QA receipt inside a QA run (${QA_RUN_ENV} is set): sealing and signing happen outside test execution`);
   const executionStartedAt = new Date();
-  // Step timings in ms from a monotonic clock (deps.now is the test seam). Each step is printed as it finishes and sealed into execution.timingsMs.
   const clock = deps.now ?? (() => performance.now());
   const msSince = (start) => Math.round(clock() - start);
   const timingStart = clock();
@@ -135,14 +98,10 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
   const reportTiming = (step, ms) => { timingsMs[step] = ms; if (!deps.quiet) console.error(`[qa] timing step=${step} ms=${ms}`); };
   const gitRunner = deps.gitRunner ?? spawnSync;
   const appRoot = path.dirname(configPath);
-  // Source identity (release-source-identity.mjs, item 7 row 7.04). Outside a door run the checkout is the source, proven by the primary
-  // worktree and a clean status exactly as before. Inside one (RK_GATE_CHECKOUT) the source is the selected commit's objects and its
-  // verified snapshot: no HEAD, status or branch of the checkout is read, and the config, QA plan and journeys all come from the snapshot.
   let release;
   try { release = resolveReleaseSource({ cwd: appRoot, env: deps.env ?? process.env, git: gitRunner }); }
   catch (error) { if (error.code === NO_REPOSITORY_CODE) throw new Error("release config must live inside a Git repository"); throw error; }
   const split = isSnapshotSource(release);
-  // Outputs, the sealed vault and the QA receipts live in the checkout's `.right-release` either way (GC:31, GC:65).
   const repoRoot = gitRootOf(release);
   assertReleaseSource(release, { commandId: "right-release qa", env: deps.env ?? process.env, git: gitRunner, skipPrimaryCheckout: Boolean(deps.skipPrimaryCheckout) });
   assertInsideSource(release, configPath, "the release config");
@@ -159,14 +118,12 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
   {
     if (!releaseId) throw new Error("--release <sealed-id> is required for the installed stage");
     sealed = (deps.verifySealedRelease ?? verifySealedRelease)(path.join(repoRoot, ".right-release", "sealed", releaseId, platformDirOf(platform)));
-    // R4: a split binds the sealed release to the selected commit (and its tree), never to the checkout's HEAD.
     if (split) assertBindsSource(release, sealed.manifest, "the sealed release");
     else if (sealed.manifest.commit !== source.commit) throw new Error("sealed release was built from a different commit than the current checkout");
     artifacts = sealed.manifest.files.map((file) => ({ name: file.name, sha256: file.sha256, sizeBytes: file.sizeBytes }));
   }
 
   const key = ensureQaReceiptKey({ env: deps.env ?? process.env, credentialStore: deps.credentialStore, provision: deps.provision ?? provisionKeyOnHost });
-  // R5: the QA plan, the journeys manifest and a named journeys receipt are read from the snapshot, and so is a runner the config names.
   const journeysDeclared = config.qa.journeys ?? null;
   assertInsideSource(release, path.resolve(appRoot, config.qa.config), "qa.config");
   if (journeysDeclared) {
@@ -174,7 +131,6 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     if (journeysDeclared.receipt) assertInsideSource(release, path.resolve(appRoot, String(journeysDeclared.receipt)), "qa.journeys.receipt");
   }
   if (config.qa.runner && !deps.runnerFile) assertInsideSource(release, path.resolve(appRoot, config.qa.runner), "qa.runner");
-  // A runner the config names is read from the source; else the managed runner of the version `qa.version` names (qa-runner.mjs); else, for a legacy plan version only, PATH.
   let managedRunner = null;
   let runnerFile = deps.runnerFile;
   if (!runnerFile) {
@@ -188,14 +144,8 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
   const journeysConfig = config.qa.journeys ?? null;
   const qaConfig = path.resolve(appRoot, config.qa.config);
   if (!existsSync(qaConfig)) throw new Error(`qa.config does not exist: ${qaConfig}`);
-  // GC-A10 (rightkit#1437): journeys run on the real data, so the QA config must declare the `[snapshot]` the runner
-  // snapshots and restores around them. No fake backend, no dummy data: a journeys lane without it is refused.
   if (journeysConfig) assertSnapshotConfigured(qaConfig);
-  // #184: opt in with `qa.installed: { installDir? }`. Mounts the sealed DMG (mac) or runs the sealed NSIS installer into a
-  // throwaway directory (win) and hands the runner the opened app; always cleaned up, even when the runner throws.
   let installedQa = null;
-  // The one prepare call does the mount (macOS, hdiutil attach) or the silent NSIS install (Windows), so its time is
-  // reported as `mount` on mac and `install` on win; the other step stays null. Cleanup time is added to that step.
   let installedStep = null, installedMs = 0;
   if (stage === "installed" && config.qa.installed && config.qa.installed !== false) {
     const prepareStart = clock();
@@ -213,15 +163,9 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     const expand = (value) => String(value).replaceAll("{sealedDir}", sealed?.sealedDir ?? "").replaceAll("{releaseId}", releaseId)
       .replaceAll("{installedApp}", installedQa?.installedApp ?? "").replaceAll("{installedDir}", installedQa?.installedDir ?? "").replaceAll("{qaRoot}", installedQa?.qaRoot ?? "");
     const installedDirs = installedDirNames(config, deps.env ?? process.env);
-    // In a door source split the journeys runner's root is the git-less snapshot: it binds its build record and scenario files to the
-    // commit's committed bytes through this listing, written outside the snapshot from the checkout's object database (qa-source-listing.mjs).
     const sourceListing = split && journeysConfig && !journeysConfig.receipt
       ? (deps.writeSourceListing ?? writeQaSourceListing)({ source: release, dir: path.join(repoRoot, ".right-release", "qa-source"), git: gitRunner })
       : null;
-    // The journeys runner builds with `rustright cargo` itself, not through the seam, so the broker checks the stage's Class A verdict
-    // against the directory rustright selects for that build: the directory of the build's `--manifest-path`, or the app root without
-    // one (journeysBuildWorkspace). Hand it the verdict for that directory, derived from the stage's root verdict exactly as the seam
-    // derives one for each of its own calls (seam-broker.mjs verdictForCwd).
     const runCwd = appRoot;
     const stageEnv = deps.env ?? process.env;
     const classAForRoot = sourceListing && stageEnv[CLASS_A_ENV] ? (deps.verdictForCwd ?? verdictForCwd)(stageEnv, journeysBuildWorkspace({ manifestFile: path.resolve(appRoot, journeysConfig.manifest ?? "journeys.toml"), appRoot, args: (journeysConfig.args?.[stage] ?? []).map(String) })) : null;
@@ -236,7 +180,6 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
       ...(sealed ? { RIGHT_RELEASE_QA_SEALED_DIR: sealed.sealedDir } : {}), ...(installedDirs.length ? { RIGHTKIT_QA_INSTALLED_DIRS: installedDirs.join(";") } : {}), ...(installedQa?.env ?? {}),
     };
     const args = ["run", "--config", qaConfig, ...((config.qa.args?.[stage] ?? []).map(expand))];
-    // Which app binary the runner is told to use: the installed copy this stage opened, else RIGHTKIT_QA_APP_BINARY from the environment, else the runner's own default.
     const installedApp = installedQa?.env?.RIGHT_RELEASE_QA_INSTALLED_APP;
     const envApp = runEnv.RIGHTKIT_QA_APP_BINARY;
     const binarySource = installedApp ? "installed" : envApp ? "env" : "runner-default";
@@ -251,15 +194,12 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
       env: runEnv,
     });
     reportTiming("run", msSince(runStart));
-    // Read the run's evidence now: the journeys run that follows can remove this run's folder (HeardRight 0.1.237, 2026-11-26: the
-    // floor read `smoke.launch: missing` after `[qa] PASS app.launch`, because the evidence file was gone by the time it was read).
     evidenceFile = evidencePathFromOutput(run.stdout);
     if (evidenceFile && existsSync(evidenceFile)) {
       const bytes = readFileSync(evidenceFile);
       evidenceSha256 = createHash("sha256").update(bytes).digest("hex");
       evidence = JSON.parse(bytes.toString("utf8"));
     }
-    // Journeys lane: the one release proof (ADR-0001 item 10). A receipt named in the config is read as is.
     if (journeysConfig && !journeysConfig.receipt) {
       const journeysStart = clock();
       journeysRun = execJourneys(runnerFile, ["journeys", "run", "--root", runCwd, ...((journeysConfig.args?.[stage] ?? []).map(expand))], {
@@ -273,7 +213,6 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     if (installedStep) reportTiming(installedStep, installedMs + msSince(cleanupStart));
   }
   if (!deps.quiet) { process.stdout.write(String(run.stdout ?? "")); process.stderr.write(String(run.stderr ?? "")); }
-  // The runner binary that produced the evidence is the one that was digested; a swap during the run is refused.
   if (sha256File(runnerFile) !== runnerSha) throw new Error("the rightkit-qa runner changed while QA was running; refusing to seal");
   let journeys = null;
   let required = evaluateRequiredChecks({ floor, stage, qa: config.qa, evidence });
@@ -291,7 +230,6 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
   const executionFinishedAt = new Date();
   timingsMs.total = msSince(timingStart);
   if (!deps.quiet) console.error(`[qa] timing total ms=${timingsMs.total}`);
-  // A passing receipt needs the runner to exit cleanly AND an evidence bundle that itself passed.
   if (run.status !== 0 && evidence) evidence = { ...evidence, status: "failed" };
   const receipt = sealQaReceipt(buildQaReceipt({
     stage, app: config.app, platform, releaseId, source, closure: dependencyClosure(repoRoot, source.commit, gitRunner),
@@ -315,14 +253,6 @@ function usage(code) {
   process.exit(code);
 }
 
-/**
- * The directory `rustright cargo` selects as its workspace for the journeys build the runner is about to make. rustright does not
- * take the process cwd when the command names `--manifest-path`: it takes the manifest's directory (rustright-cli shims.rs
- * normalized_invocation), and the broker checks the Class A verdict against that directory. The build commands are the `build`
- * arrays of the manifest's `[[adapter]]` tables (and `[app_build].command`); `--id` values in the journeys arguments narrow them to
- * the adapters of the named journeys. A build without `--manifest-path` selects the app root. Builds that select different
- * directories cannot share one verdict, so that is refused by name.
- */
 export function journeysBuildWorkspace({ manifestFile, appRoot, args = [] }) {
   if (!existsSync(manifestFile)) return appRoot;
   const doc = createRequire(import.meta.url)("smol-toml").parse(readFileSync(manifestFile, "utf8"));

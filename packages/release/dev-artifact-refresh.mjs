@@ -1,26 +1,3 @@
-// Declarative metadata refresh for right-release sign-dev-artifact (Orthic-Labs/rightkit#257).
-//
-// Signing changes bytes, so a JSON file that records a digest of signed bytes goes stale. The sign manifest declares, per value, which
-// JSON pointer of which file is recomputed from which artifact path:
-//
-//   { "schema": 1, "refreshRoot": "<dir inside the artifact>", "entries": [...],
-//     "refresh": [ { "file": "share/app/release.json", "pointer": "/runtime/sha256", "compute": "sha256-file", "of": "bin/app" } ] }
-//
-// `file` and `of` are relative to `refreshRoot` (default: the artifact root). Computes:
-//   sha256-file       hex sha256 of the bytes of `of`
-//   sha256-tree-v1    hex sha256 over the regular files below the directory `of`: sorted by relative POSIX path (UTF-8 bytes), each
-//                     contributing path bytes, 0x00, the length as 8 big-endian bytes, then the file bytes. Symlinks and
-//                     non-regular files are refused.
-//   verify-sha256-file  does not write: refuses unless the value at the pointer already equals the sha256 of `of` (a digest that must
-//                     survive signing unchanged)
-// Optional per operation: `format` (a template with one `{value}`, applied to the computed digest, for locator strings that embed it) and
-// `currentMatches` (a regular expression the CURRENT string value must match before it is overwritten, so a value of another kind, such as
-// a signed attestation locator, is refused instead of replaced).
-//
-// Ordering is enforced, never reordered: every operation runs after the manifest entries it reads (the entries equal to or below `of`)
-// are signed and before the first entry that contains a file the refresh writes, so the bundle holding refreshed files is signed last
-// over their final bytes. An operation may not read a file a later operation writes. JSON is rewritten in place keeping key order, and a
-// file the serializer cannot reproduce byte for byte (apart from the edited value) is refused rather than reformatted.
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -31,7 +8,6 @@ const OPERATION_KEYS = new Set(["file", "pointer", "compute", "of", "format", "c
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/** Digest of the regular files below `root` (see the header). Refuses symlinks and anything that is not a regular file or directory. */
 export function sha256TreeV1(root) {
   const files = [];
   const visit = (directory) => {
@@ -59,7 +35,6 @@ export function sha256TreeV1(root) {
 
 const decodePointer = (pointer) => pointer.slice(1).split("/").map((token) => token.replace(/~1/g, "/").replace(/~0/g, "~"));
 
-/** Parse and validate `refresh` and `refreshRoot` of a raw sign manifest. Returns { root, operations } with absolute paths. */
 export function readRefreshPlan(raw, artifact) {
   if (raw.refresh === undefined && raw.refreshRoot === undefined) return { root: artifact, operations: [] };
   if (!Array.isArray(raw.refresh) || raw.refresh.length === 0) fail("SIGN_DEV_ARTIFACT_REFRESH_INVALID", "sign manifest refresh must be a non-empty array of operations");
@@ -86,12 +61,6 @@ export function readRefreshPlan(raw, artifact) {
   return { root, operations };
 }
 
-/**
- * Split the manifest entries around the refresh and enforce the ordering rules. Returns `{ before, after }`: the entries to sign
- * before the refresh runs and the entries (the first one containing a refreshed file, and everything after it) to sign after it.
- * Also refuses a payload metadata file that sits inside a signed entry, since refreshing it after that entry is signed would break
- * the signature. `entries` carry absolute `file` paths.
- */
 export function planRefresh(entries, operations, metadataFile) {
   const insideSigned = entries.find((entry) => isWithin(entry.file, metadataFile));
   if (insideSigned) {
@@ -143,14 +112,9 @@ function locate(root, pointer, label) {
   return { container, key };
 }
 
-/**
- * Run the operations in order. Returns one record per operation: `{ file, pointer, compute, of, before, after, changed }`
- * (`verified: true` and no change for verify-sha256-file). Writes atomically, one operation at a time.
- */
 export function applyRefresh(operations, root) {
   return operations.map((operation) => {
     const label = `${operation.declared.file} ${operation.pointer}`;
-    // A link can appear after the plan was read: check every path again on disk right before it is read or written.
     assertInsideOnDisk(operation.artifact, operation.of, `${label} input`);
     assertInsideOnDisk(operation.artifact, operation.file, `${label} file`);
     const digest = operation.compute === "sha256-tree-v1" ? sha256TreeV1(operation.of) : sha256(readFileSync(operation.of));
@@ -168,7 +132,7 @@ export function applyRefresh(operations, root) {
     container[key] = after;
     const staging = `${operation.file}.refresh`;
     assertInsideOnDisk(operation.artifact, staging, `${label} staging file`);
-    rmSync(staging, { force: true }); // removes a stale file or a planted link itself, never what a link points at
+    rmSync(staging, { force: true });
     writeFileSync(staging, serialize(value), { flag: "wx" });
     renameSync(staging, operation.file);
     return { ...record, after, changed: after !== before };

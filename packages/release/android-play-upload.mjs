@@ -1,25 +1,3 @@
-// right-release Android upload: a sealed, upload-key-signed AAB to the Google Play INTERNAL track through the Play Developer
-// API (androidpublisher v3): edits.insert -> edits.bundles.upload -> edits.tracks.update (internal) -> edits.commit.
-// Build-free: it reads only the sealed release that `right-release build --platform android` wrote.
-//
-// Config (release config, top level; the explicit provider matches the other providers):
-//   distribution: {
-//     provider: "google-play",
-//     packageName: "com.orthiclabs.heardright",          // the production applicationId (a dev/qa/test/debug package is refused)
-//     track: "internal",                                  // the only track this command can write
-//     releaseStatus: "completed",                         // or "draft" (a draft release for a not-yet-published app)
-//     releaseName?: "HeardRight 1.2.3",
-//     serviceAccount: { credential: "play-service-account" },   // OS credential store, or { file: "~/keys/play.json" } outside the repo
-//   }
-//
-// Secrets: the service-account JSON (which holds a private key) comes from the same stores as the signing passwords
-// (android-release.mjs: Keychain `rightkit-android-<name>` on macOS, a protected token file elsewhere, or a 0600 file outside the
-// repository). It is parsed in memory only. The signed JWT and the OAuth access token live in memory, are never written to disk,
-// never put on argv, never logged, and never part of an error message. Any ambient environment variable that carries key
-// material is refused.
-//
-// Dry run is the default: everything local is verified and the exact API plan is printed; nothing is read from the secret store
-// and no network call is made. `--apply` performs the upload.
 import { createSign } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -50,7 +28,6 @@ export class PlayUploadError extends Error {
 }
 const refuse = (code, message) => { throw new PlayUploadError(code, message); };
 
-// ---- config ------------------------------------------------------------------------------------------------------
 export function validatePlayDistribution(distribution) {
   if (!distribution || typeof distribution !== "object" || Array.isArray(distribution)) refuse("PLAY_CONFIG_INVALID", "release config distribution is required");
   if (distribution.provider !== PLAY_PROVIDER) refuse("PLAY_CONFIG_INVALID", `release config distribution.provider must be ${PLAY_PROVIDER} for an Android upload`);
@@ -71,7 +48,6 @@ export function validatePlayDistribution(distribution) {
   return { packageName, track, releaseStatus, releaseName: distribution.releaseName, serviceAccount };
 }
 
-// The service-account JSON never arrives through the environment: refuse key material by value and the usual names, names only.
 export function playEnvSecretNames(env = process.env) {
   const names = [];
   for (const [name, value] of Object.entries(env)) {
@@ -87,7 +63,6 @@ export function refusePlayEnvSecrets(env = process.env) {
   if (name) refuse("PLAY_ENV_SECRET_REFUSED", `${name} is refused: the Play service account must never be passed in the environment; keep it in the OS credential store or a 0600 file named by distribution.serviceAccount`);
 }
 
-// ---- the plan (pure data, no secrets) -----------------------------------------------------------------------------
 export function playUploadPlan({ distribution, aab }) {
   const pkg = encodeURIComponent(distribution.packageName);
   const release = { ...(distribution.releaseName ? { name: distribution.releaseName } : {}), status: distribution.releaseStatus, versionCodes: ["<versionCode from bundles.upload>"] };
@@ -104,7 +79,6 @@ export function playUploadPlan({ distribution, aab }) {
   };
 }
 
-// ---- authentication (service account -> short-lived access token) -------------------------------------------------
 export function parseServiceAccount(text) {
   let value;
   try { value = JSON.parse(text); } catch { refuse("PLAY_SERVICE_ACCOUNT_INVALID", "the Play service account secret is not valid JSON"); }
@@ -112,7 +86,6 @@ export function parseServiceAccount(text) {
     || typeof value.private_key !== "string" || !/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(value.private_key)) {
     refuse("PLAY_SERVICE_ACCOUNT_INVALID", "the Play service account secret must be a service_account key file (client_email, private_key)");
   }
-  // A tampered secret must not redirect the signed assertion to another host.
   if (value.token_uri !== undefined && value.token_uri !== PLAY_TOKEN_URL) refuse("PLAY_SERVICE_ACCOUNT_INVALID", `the Play service account token_uri must be ${PLAY_TOKEN_URL}`);
   return { clientEmail: value.client_email, privateKey: value.private_key };
 }
@@ -125,13 +98,11 @@ export function signServiceAccountAssertion(account, { nowSeconds = Math.floor(D
   return `${data}.${base64url(sign(data, account.privateKey))}`;
 }
 
-// Credentials never survive into a message: bearer tokens, Google access tokens and anything JWT-shaped are masked.
 const redact = (text) => text.replace(/Bearer\s+\S+/gi, "Bearer [redacted]").replace(/ya29\.[\w.-]+/g, "[redacted]").replace(/[\w-]{16,}\.[\w-]{16,}\.[\w-]{8,}/g, "[redacted]");
 
-// The Google error message only: never a request body, header or token.
 async function failure(response, step) {
   let detail = "";
-  try { const body = await response.json(); detail = redact(String(body?.error?.message ?? body?.error_description ?? body?.error ?? "")).replace(/\s+/g, " ").slice(0, 300); } catch { /* no body */ }
+  try { const body = await response.json(); detail = redact(String(body?.error?.message ?? body?.error_description ?? body?.error ?? "")).replace(/\s+/g, " ").slice(0, 300); } catch {  }
   return new PlayUploadError("PLAY_API_FAILED", `${step} failed with HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
 }
 
@@ -149,8 +120,6 @@ export async function fetchAccessToken(account, { fetchImpl = fetch, nowSeconds,
   return body.access_token;
 }
 
-// ---- the edit transaction -----------------------------------------------------------------------------------------
-// An edit that fails after edits.insert is deleted so a half-built edit never lingers; the commit is the only publishing step.
 export async function uploadToPlay({ distribution, aabBytes, accessToken, fetchImpl = fetch, log = console.log }) {
   const pkg = encodeURIComponent(distribution.packageName);
   const auth = { authorization: `Bearer ${accessToken}` };
@@ -176,18 +145,13 @@ export async function uploadToPlay({ distribution, aabBytes, accessToken, fetchI
     log(`right-release: play edit ${editId} committed to the ${distribution.track} track`);
     return { editId, versionCode };
   } catch (error) {
-    try { await fetchImpl(`${PLAY_API}/${pkg}/edits/${editId}`, { method: "DELETE", headers: auth, signal: AbortSignal.timeout(30_000) }); } catch { /* best effort */ }
+    try { await fetchImpl(`${PLAY_API}/${pkg}/edits/${editId}`, { method: "DELETE", headers: auth, signal: AbortSignal.timeout(30_000) }); } catch {  }
     throw error;
   }
 }
 
-// ---- authorisation and the command --------------------------------------------------------------------------------
-
-// Local checks only; no network, no secret. The sealed release is the only input: build-free by construction.
 export async function authorizePlayUpload({ releaseId, cwd = process.cwd(), configName = defaultReleaseConfigFile(cwd), env = process.env }) {
   if (!RELEASE_ID.test(releaseId ?? "")) refuse("PLAY_RELEASE_REQUIRED", "--release <sealed-id> is required");
-  // Source identity (release-source-identity.mjs, item 7 row 7.04): the checkout's clean HEAD outside a door run, the selected commit and
-  // its verified snapshot inside one (HEAD, status and branch of the checkout are then never read).
   const release = resolveReleaseSource({ cwd, env });
   assertReleaseSource(release, { commandId: "right-release upload", env });
   const split = isSnapshotSource(release);
@@ -196,24 +160,20 @@ export async function authorizePlayUpload({ releaseId, cwd = process.cwd(), conf
   const configPath = path.resolve(cwd, configName);
   assertInsideSource(release, configPath, "the release config");
   if (!existsSync(configPath)) refuse("PLAY_CONFIG_INVALID", `release config is required: ${configName}`);
-  // A legacy config is a module that runs on import (a JSON config is data): loaded only after the tree is proven clean.
   const config = await importReleaseConfig(configPath, { query: `upload=${Date.now()}` });
   const distribution = validatePlayDistribution(targetDistribution(config, "android"));
   const sealedDir = path.join(repoRoot, ".right-release", "sealed", releaseId, "android");
-  // The sealed release and its signing receipts are where the build wrote them (the checkout's `.right-release`).
   const sealed = verifyPublicationRelease({ sealedDir, repoRoot, appRoot: split ? release.checkoutAppRoot : path.dirname(configPath), commit, app: config.app, version: config.version, platform: "android", configPath, releaseId },
     split ? { verifyOwnership: (expected, root, scanRoot, scope) => verifyOwnershipEvidence(expected, root, scanRoot, scope, release) } : {});
   if (split) assertBindsSource(release, sealed.manifest, "the sealed release");
   const entries = sealed.manifest.files.filter((entry) => entry.role === "aab");
   if (entries.length !== 1) refuse("PLAY_AAB_MISSING", "the sealed release must hold exactly one aab entry");
   const aab = sealed.artifacts.get(entries[0].name);
-  // A debug-signed or unpinned bundle is refused here again, from the sealed bytes, whatever the receipts say.
   const scan = scanAabBuffer(aab.bytes, { allowContentOnlyDevtools: sealedManifestAllowsContentDevtools(sealed.manifest), label: entries[0].name });
   assertUploadableScan(scan, sealed.manifest.signing?.uploadCertSha256);
   return { repoRoot, sealed, sealedDir, configPath, config, distribution, aab, entry: entries[0] };
 }
 
-// A scanned bundle may be uploaded only when it is clean, signed, not debug-signed, and signed by exactly the pinned upload certificate.
 export function assertUploadableScan(scan, pinnedCertSha256) {
   const problems = describeAabProblems(scan);
   if (problems.length) refuse("PLAY_AAB_REFUSED", `the sealed AAB is refused:\n${problems.join("\n")}`);
@@ -250,7 +210,6 @@ export async function runPlayUpload({
   return { applied: true, plan, ...result };
 }
 
-// Entry used by upload-release.mjs for --platform android. Exit code 0 on success, 1 on any refusal.
 export async function main({ releaseId, configName, apply, dryRun }) {
   if (apply && dryRun) { console.error("right-release upload: --apply and --dry-run are mutually exclusive"); return 2; }
   try {

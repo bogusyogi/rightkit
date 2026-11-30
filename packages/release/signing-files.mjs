@@ -1,10 +1,6 @@
-// The file listers the signing policy's artifact classification reads a product package's integration tests with (rightkit#1303): the policy itself stays
-// pure and is handed `listFiles(dir)`, which returns every file under an app-relative directory as an app-relative `/` path ([] when the directory
-// does not exist, null when it cannot be read, so the policy treats it as unclassifiable and refuses).
 import { readdirSync } from "node:fs";
 import path from "node:path";
 
-/** `listFiles` over a checkout or snapshot directory. */
 export function fsListRustFiles(root) {
   return (dir) => {
     const out = [];
@@ -23,7 +19,6 @@ export function fsListRustFiles(root) {
   };
 }
 
-/** `listFiles` over a commit's object database: `git(...args)` returns `{ status, stdout }`-shaped output as the gate's `git` helper does (via `list`). */
 export function gitListRustFiles(list, commit, appDir = ".") {
   return (dir) => {
     const rel = path.posix.normalize(appDir === "." ? String(dir) : `${appDir}/${dir}`);

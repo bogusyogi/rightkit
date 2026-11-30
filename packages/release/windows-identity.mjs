@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-// `node windows-identity.mjs --config <file> [--json] [--dry-run]`: builds the app's Windows package-identity (sparse) MSIX from its release
-// config's `windows.identity` (windows-identity-plan.mjs), the producer the app's own build-windows-identity.mjs used to be. Run by the gate
-// inside the door's snapshot before the compile, on Windows only; under any other host it does nothing.
-//
-// Order (the archived script's, kept): stamp the manifest version into a staged copy; stage the asset PNGs into the package AND the external
-// Assets dir (a sparse package resolves its logo pixels from the install location); render the scaled variants from the SVG; makepri builds
-// resources.pri; makeappx packs with /nv (the identity package ships no executable by design); unpack round-trip; the PRI must index the
-// manifest-backed assets; then the package is signed through sign-windows.mjs, the one provisioned Azure Artifact Signing path. This module
-// never reads a credential, never authenticates, writes no signing receipt, and removes its scratch so only the package and external-assets remain.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -21,16 +12,11 @@ import { webBuildDoorRefusal } from "./web-build.mjs";
 const SIGN_WINDOWS = path.join(path.dirname(fileURLToPath(import.meta.url)), "sign-windows.mjs");
 const fail = (message) => { throw Object.assign(new Error(message), { code: "RK_WINDOWS_IDENTITY" }); };
 
-/** The default SVG renderer: the app's own `@resvg/resvg-js` (resolved from the app root, never RightKit's). Returns a PNG Buffer. */
 export function appResvgRenderer(appRoot) {
   const { Resvg } = createRequire(path.join(appRoot, "package.json"))("@resvg/resvg-js");
   return (svg, size) => new Resvg(svg, { background: "rgba(0,0,0,0)", fitTo: { mode: "width", value: size } }).render().asPng();
 }
 
-/**
- * Build the package. `deps` are injectable: `platform`, `run(cmd, args)`, `findTool`, `env`, `render(svg, size)`, `sign(file)`, `log`.
- * Returns `{ skipped, steps, out, package, files }` (`files` app-relative posix). Skips (no writes) when the package already exists.
- */
 export function buildWindowsIdentity({ plan, appRoot }, deps = {}) {
   const { platform = process.platform, run = spawnSync, findTool = findWindowsSdkTool, env = process.env, render = null, log = (m) => console.error(`[windows-identity] ${m}`) } = deps;
   const at = (p) => path.resolve(appRoot, p);
@@ -90,11 +76,10 @@ export function buildWindowsIdentity({ plan, appRoot }, deps = {}) {
     const dumpXml = readFileSync(dump, "utf8");
     const unindexed = expectedPriUris(plan, stamped.name).filter((uri) => !dumpXml.includes(uri));
     if (unindexed.length) fail(`packaged resources.pri does not index: ${unindexed.join(", ")}`);
-    // The one provisioned signer; it verifies after signing and exits non-zero on failure. No receipt file: nothing is written but the package.
     (deps.sign ?? ((file) => checked(process.execPath, [SIGN_WINDOWS, file], "sign-windows")))(msix);
     log(`signed ${plan.package}`);
   } catch (error) {
-    rmSync(msix, { force: true }); // never leave an unchecked or unsigned package that a later run would take as present
+    rmSync(msix, { force: true });
     throw error;
   } finally { rmSync(work, { recursive: true, force: true }); }
   const files = [`${plan.out}/${plan.package}`, ...[...plan.files.map((f) => f.to), ...scaledNames(plan)].map((n) => `${plan.out}/external-assets/Assets/${n}`)];
@@ -116,7 +101,6 @@ export function parseArgs(argv) {
 export async function main(argv = process.argv.slice(2), { env = process.env, platform = process.platform, spawnSyncFn = spawnSync, loadConfig = loadAppConfig, requireDoor, deps = {}, out = (s) => console.log(s) } = {}) {
   const opts = parseArgs(argv);
   const appRoot = path.dirname(path.resolve(opts.config));
-  // The door first (a .mjs config is code), then the platform: a non-Windows host builds nothing and says so.
   const refusal = webBuildDoorRefusal({ appRoot, env, spawnSyncFn, ...(requireDoor ? { requireDoor } : {}) });
   if (refusal) fail(refusal.replace("right-release web-build", "windows-identity"));
   const result = (r) => { if (opts.json) out(JSON.stringify(r)); return 0; };

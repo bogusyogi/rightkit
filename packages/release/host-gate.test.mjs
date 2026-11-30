@@ -1,6 +1,3 @@
-// The host launcher (packages/build-control-policy/src/host-gate.mjs) had no test. It decides which installed gate every app build on a
-// Mac or Windows host runs. These tests build sealed installs on disk the way `rustright-install trusted-gate` leaves them: a folder
-// named by the sha256 of `<name>.manifest.txt`, each manifest line `./path<TAB>file<TAB>-<TAB>sha256`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -12,7 +9,6 @@ import { missingModules, newestInstalledGate, trustedGate } from "../build-contr
 const sha = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 const PKG = "node_modules/@rightkit/release";
 
-/** Writes one sealed install under `root` and returns its folder name. `files`: { "bin/rightkit-gate.mjs": text, ... } relative to the package. */
 function install(root, version, files, { salt = "" } = {}) {
   const all = { "package.json": JSON.stringify({ name: "@rightkit/release", version }), ...files };
   const lines = Object.entries(all).sort(([a], [b]) => (a < b ? -1 : 1)).map(([rel, text]) => `./${PKG}/${rel}\tfile\t-\t${sha(text)}`);
@@ -35,7 +31,7 @@ test("the newest sealed install is chosen; with none the answer is null", () => 
   assert.equal(pick(root), null);
   install(root, "0.6.56", COMPLETE);
   const newest = install(root, "0.6.58", COMPLETE);
-  install(root, "0.6.9", COMPLETE); // 0.6.9 is older than 0.6.56: versions compare by number, not by text
+  install(root, "0.6.9", COMPLETE);
   const got = pick(root);
   assert.equal(got.version, "0.6.58"); assert.equal(got.install, newest); assert.deepEqual(got.missing, []); assert.deepEqual(got.skipped, []);
 });
@@ -51,7 +47,6 @@ test("an install whose entry loads a module the package lacks still runs, and is
   const entry = trustedGate({ root, warn: (line) => lines.push(line) });
   assert.ok(entry.endsWith(path.join("bin", "rightkit-gate.mjs")));
   assert.equal(lines.length, 1); assert.match(lines[0], /installed gate 0\.6\.57 is INCOMPLETE: it loads gate\/compile\.mjs, which its package does not contain/);
-  // A complete newer install ends the warning.
   install(root, "0.6.58", COMPLETE);
   const after = []; trustedGate({ root, warn: (line) => after.push(line) });
   assert.deepEqual(after, []);

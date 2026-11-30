@@ -56,19 +56,11 @@ import { expandIosPackageTarget } from "./package-recipe-targets.mjs";
 import { assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveUpdaterTrust } from "./github-updater-release.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
 
-// The iOS lane's own packaging code, kept out of the win/mac fingerprint for the same reason as the Android one.
 const IOS_PIPELINE_FINGERPRINT = createHash("sha256")
   .update(["ios-package-recipe.mjs", "ios-host.mjs"].map((file) => `${file}:${createHash("sha256").update(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), file))).digest("hex")}`).join("\n"))
   .digest("hex")
   .slice(0, 16);
 
-// Fingerprint of the pipeline code that can change the bytes we ship or the way
-// they are signed — deliberately NOT the package version, which moves for docs
-// and test-only edits and would force a cold Rust rebuild of every app each time.
-// Cached target directories must not outlive changes to these signing helpers.
-
-// F2 (Amendment 1.3): platform-scoped packaging/signing pipeline fingerprints so an unrelated platform edit
-// or top-level CLI refactor never rejects sealed output reuse on another OS.
 const SHARED_PIPELINE_FINGERPRINT_SOURCES = ["signing-receipts.mjs", "tauri-bundle-marker.mjs", "media-sidecar.mjs", "media-sidecar-catalog.mjs"];
 const WIN_PIPELINE_FINGERPRINT_SOURCES = [...SHARED_PIPELINE_FINGERPRINT_SOURCES, "sign-windows.mjs", "signing-env.mjs", "signing-identity.mjs", "nsis-payload.mjs", "msix-build.mjs", "msix-plan.mjs"];
 const MAC_PIPELINE_FINGERPRINT_SOURCES = [...SHARED_PIPELINE_FINGERPRINT_SOURCES, "sign-macos.mjs", "macos-signing-session.mjs", "codesign-environment.mjs", "codesign-shim.mjs", "codesign-argv.mjs", "osascript-guard.mjs", "dmg-build.mjs", "dmg-layout.mjs", "dmg-spec.mjs", "swift-mac-dmg.mjs", "mac-bundle-signing.mjs", "mac-signing-matrix.mjs", "mac-sign-core.mjs", "macos-file-evidence.mjs", "swift-mac-app.mjs", "rightkit-signing-agent.mjs", "notarize-macos.mjs", "macos-notarization.mjs"];
@@ -80,11 +72,8 @@ const digestPipelineSources = (sources, extra = "") => {
 };
 const WIN_PIPELINE_FINGERPRINT = digestPipelineSources(WIN_PIPELINE_FINGERPRINT_SOURCES);
 const MAC_PIPELINE_FINGERPRINT = digestPipelineSources(MAC_PIPELINE_FINGERPRINT_SOURCES);
-// The Android lane's own signing/scan code. Kept out of win/mac pipeline fingerprints so a change here never cold-rebuilds win/mac,
-// but still part of the android signing identity so a changed scanner or receipt shape retires cached android output.
 const ANDROID_PIPELINE_FINGERPRINT = digestPipelineSources(["android-release.mjs", "android-aab-scan.mjs", "android-ndk.mjs", ...SHARED_PIPELINE_FINGERPRINT_SOURCES]);
 
-/** Assemble preflight inputs from the app's own files (mirrors release.mjs). */
 function buildPreflight({ config, configPath, appRoot, repoRoot, platform, nativeLayout, target, pinnedCargoLocks = [], releaseSource = null, sourceRoot = repoRoot, artifactPaths = null }) {
   let version;
   try {
@@ -92,8 +81,6 @@ function buildPreflight({ config, configPath, appRoot, repoRoot, platform, nativ
   } catch {
     version = undefined;
   }
-  // An iOS target is built from its Xcode project and local packages only; the ownership scan covers just those roots.
-  // In a split the scope is the snapshot's (the commit's layout); the preflight reads the checkout for git, the sealed vault and the evidence.
   const ownershipScope = preflightOwnershipScope({ repoRoot: sourceRoot, appRoot, platform, target, nativeAssembly: config?.nativeAssembly });
   return collectPreflight({
     platform,
@@ -104,13 +91,9 @@ function buildPreflight({ config, configPath, appRoot, repoRoot, platform, nativ
     splitTargets: artifactPaths,
     app: config.app,
     configPath,
-    // The version check is the doctor's job: by the time `build` runs, seal
-    // collision is already enforced downstream, and duplicating it here would
-    // reject a legitimate resume of an in-flight build.
     version: undefined,
     cargoLockPaths: [...(nativeLayout?.lockCandidates ?? []), ...pinnedCargoLocks],
     projectType: resolveProjectType({ appRoot, config, target }),
-    // A native iOS app has no broker target or bridge; it still gets the Rust budget and lock checks when it pins a Cargo.lock.
     rust: Boolean(nativeLayout) || pinnedCargoLocks.length > 0,
     bridge: Boolean(nativeLayout),
     msix: targetUsesMsix(target),
@@ -143,30 +126,19 @@ for (let i = 0; i < args.length; i += 1) {
 if (platform !== "win" && platform !== "mac" && platform !== "android" && platform !== "ios") fail("--platform must be win, mac, android or ios");
 if (resumeFrom && !["prepackage", "sign", "package", "post-sign", "harden"].includes(resumeFrom)) fail("--resume-from must be prepackage, sign, package, post-sign, or harden");
 
-// Native real paths: Git reports the long form of a Windows short name (RUNNER~1) and the target of a symlinked temp root
-// (macOS /var -> /private/var). The config path is resolved the same way the doctor resolves it (release.mjs), so every path
-// derived from it (app root, build inputs, scan roots) compares equal to what Git reports; a non-canonical app root made the
-// build-inputs qualification drop every input and the clean-source gate speak before the dirty-inputs row.
 const nativeReal = (file) => { try { return realpathSync.native(file); } catch { return file; } };
 const configPath = nativeReal(path.resolve(configName));
 const invocationRoot = path.dirname(configPath);
-// Source identity (release-source-identity.mjs, item 7 row 7.04, decision 2 Q2). Without RK_GATE_CHECKOUT the source is the checkout's HEAD,
-// proven exactly as before (primary worktree, branch-attached HEAD, clean status). Inside a door run it is the SELECTED COMMIT's objects
-// plus the gate's verified snapshot: the checkout may be dirty, ahead or detached, and no HEAD, status or branch of it is read.
-// A split that cannot be proven is refused (never a fallback to the checkout checks).
 let releaseSource;
 try { releaseSource = resolveReleaseSource({ cwd: process.env.RK_GATE_CHECKOUT ? process.cwd() : invocationRoot }); }
 catch (error) { fail(error.code === "RK_SOURCE_NO_REPOSITORY" ? `git rev-parse --show-toplevel failed: ${error.message}` : `${error.code ?? "RK_SOURCE_IDENTITY"}: ${error.message}`); }
 const splitSource = isSnapshotSource(releaseSource);
-// The checkout: every object read and every output (`.right-release`: vault, state, locks, sealed) belongs to it (GC:31, GC:65). The
-// source root is where the config, the build inputs and the QA plan are read: the snapshot in a split, else the checkout itself.
 const repoRoot = gitRootOf(releaseSource);
 const sourceRoot = sourceRootOf(releaseSource);
 try { assertReleaseSource(releaseSource, { commandId: "right-release build", skipCleanCheck: true }); } catch (error) { fail(error.message); }
 try { assertInsideSource(releaseSource, configPath, "the release config"); } catch (error) { fail(error.message); }
 const relativeConfig = path.relative(nativeReal(sourceRoot), nativeReal(configPath)).replaceAll("\\", "/");
 if (relativeConfig.startsWith("../")) fail(splitSource ? "release config must live inside the snapshot" : "release config must live inside the Git repository");
-// A split reads no dirty-checkout condition: the snapshot is the commit's bytes, proven by the door at the start and end of the stage.
 const sourceProblems = (inputs, commitId) => (splitSource ? [] : dirtyBuildInputs(repoRoot, inputs, commitId));
 const appRoot = path.dirname(configPath);
 const layout = resolveReleaseLayout({ repoRoot, configPath });
@@ -176,26 +148,15 @@ let child = null;
 let suiteSlot;
 let cacheLease;
 let heavySlot;
-// The run's slot decision (heavySlotDecision): on a broker host the run holds no slot and takes one only around its own local steps (runLocalStep).
 let heavyDecisionOfRun = null;
 let interrupted;
 let requestActiveRunStop = null;
 
-// Admission (admission.mjs): every refusal the committed files, this host or the registries can decide is raised here, before the
-// dry-run exit, the clean-source gate, the release lock, any state file, the install, a slot or the worker. `right-release doctor`
-// runs the same rows with the same text, so the two cannot disagree (rightkit#946); a refused build leaves nothing behind.
-// Declared before its first use below: both functions that read it are called from this top-level code (a const is not hoisted).
-/** The schema of the registry admission a door run takes before any compile and hands to its own package stage. */
 const DOOR_REGISTRY_ADMISSION_SCHEMA = "rightkit.door-registry-admission/1";
 
-// The door asks for the registry rows alone, before any compile (rightkit#1754): pin freshness needs no Cargo target, while the full
-// admission's recipe rows do. The verdict and its snapshot are written for the door run that asked; nothing else is read or started.
 if (registryAdmissionOut) await registryAdmissionOnly();
 const admitted = await admit();
 
-// A dry-run is an inspection contract, not a partial build. It prints the admission rows and exits with their verdict, so it can
-// never pass what the build refuses. It must finish before locks, cache directories, receipts, dependency installation, or any
-// child build/sign process can exist.
 if (dryRun) {
   console.log(`right-release build dry-run: ${admitted.config.app} ${admitted.config.version} ${platform}`);
   console.log(`config: ${configPath}`);
@@ -216,11 +177,6 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
 try {
   throwIfInterrupted();
   const commit = releaseSource.commit;
-  // A phase-resume never reads unrelated source. Its later build-input gate
-  // remains strict, but requiring a globally clean mono-workspace here would
-  // turn an already-built, signed installer into a needless full rebuild.
-  // The checkout route runs the clean-source gate here (R1, byte for byte as before); a split re-proves its door run instead and reads
-  // no status (R2: a split that is no longer proven refuses, it never falls back).
   try { assertReleaseSource(releaseSource, { commandId: "right-release build", skipPrimaryCheckout: true, skipCleanCheck: Boolean(resumeFrom) }); } catch (error) { fail(error.message); }
   mkdirSync(path.join(vaultRoot, "locks"), { recursive: true });
   lock = acquireLock(path.join(vaultRoot, "locks", `${platform}.lock.json`));
@@ -234,28 +190,21 @@ try {
   }
   const target = config.targets?.[platform];
   if (platform !== "android" && platform !== "ios" && !target?.package && !packageCommandOptional(target, resolveProjectType({ appRoot, config, target }))) fail(`${config.app} has no ${platform} package command`);
-  // iOS: the same strict validation release.mjs applies; yields the IPA path and the team and bundle id the seal pins.
   let iosSpec = null;
   if (platform === "ios") {
     try { iosSpec = expandIosPackageTarget(target, { appRoot }).recipe?.spec ?? null; } catch (error) { fail(`${config.app} ios ${error.message}`); }
     if (!iosSpec) fail(`${config.app} ios must declare targets.ios.iosPackage`);
   }
-  // Same validation release.mjs applies; yields the normalised upload-certificate pin and the AAB path.
   let androidTarget = null;
   if (platform === "android") {
     try { androidTarget = validateAndroidTarget(target, { root: appRoot }); } catch (error) { fail(`${config.app} android ${error.message}`); }
   }
   const isSwiftBuild = resolveProjectType({ appRoot, config, target }) === "swiftpm";
-  // A native iOS app (xcodegen project; no Rust library unless nativeAssembly.cargoManifest declares one) has no src-tauri and no
-  // declared nativeAssembly manifest: it owns no Cargo layout (null), and every Cargo-derived value below is skipped for it.
-  // The Xcode tools are asserted present, then probed, inside resolveIosBuildContext (a missing tool fails with the normal message).
   const iosContext = iosSpec !== null
     ? resolveIosBuildContext({ appRoot, config, target, iosSpec, exec: (cmd, runArgs) => commandOutputAt(cmd, runArgs, appRoot), assertExecutables })
     : null;
   const nativeIos = iosContext?.nativeIos ?? false;
   const nativeLayout = iosContext ? iosContext.nativeLayout : resolveNativeCargoLayout({ appRoot, config });
-  // Row 7.04c. In a door split the snapshot has no target directory: (R-T4) no step the app owns may name a target-relative path, refused here, before
-  // anything builds; (R-T1) each Cargo manifest's target is bound once, now, through the published resolver. Checkout mode does neither.
   let artifactPaths = null;
   if (splitSource) {
     try {
@@ -270,12 +219,10 @@ try {
     assertNsisInPlaceUpgradeContract(appRoot, target.nsisUpgradeContract);
   }
   const { requiredInputs, buildInputs, cargoLockPaths: pinnedCargoLocks } = resolveReleaseBuildInputs({ repoRoot: sourceRoot, appRoot, configPath, config, target });
-  // R5: in a split every input resolves inside the snapshot (`hashInputs` below hashes the snapshot's files); the dirty-input gate is the checkout route's.
   for (const file of requiredInputs) try { assertInsideSource(releaseSource, file, "a release build input"); } catch (error) { fail(error.message); }
   const dirtyInputs = sourceProblems(buildInputs, commit);
   if (dirtyInputs.length > 0) fail(`dirty files can change the packaged app; resolve them before release:\n${dirtyInputs.map((file) => `- ${file}`).join("\n")}`);
   const hasPackageJson = existsSync(path.join(appRoot, "package.json"));
-  // iOS records the Xcode toolchain (and xcodegen when a project.yml is named) beside the Node and Rust tools.
   const toolVersions = isSwiftBuild ? collectSwiftToolVersions({ packageManager: config.packageManager, exec: commandOutput })
     : iosContext ? iosContext.toolVersions
     : collectToolVersions(config.packageManager ?? "pnpm", appRoot);
@@ -285,68 +232,36 @@ try {
   const stateRoot = path.join(vaultRoot, "state", releaseId, platformDir);
   const signingIdentity = platform === "win" ? {
     contract: target.signingContract ?? "<missing>",
-    // Pipeline code participates in cache identity. Without it, a fix to the
-    // signing or packaging logic leaves the previous logic's target directory
-    // eligible for reuse — which is how outputs from a known-bad pipeline
-    // outlived the change that was supposed to retire them.
     pipeline: WIN_PIPELINE_FINGERPRINT,
     configSha256: hashFile(configPath),
-    // Resolve each phase receipt the same way signing does: the config's
-    // sign.receipt / sign.installerReceipt override wins, the default
-    // windows-<phase>.json name is only the fallback. Hardcoding the default
-    // here made the seal read a path the signer never wrote whenever a config
-    // (e.g. an architecture-qualified receipt) overrode it.
     receiptInputs: ["raw-exe", "installer", "embedding"].map((phase) => signingReceiptPath({ appRoot, target, platform, phase, stateRoot })),
   } : platform === "mac" ? {
     contract: target.signingContract ?? "<missing>",
     pipeline: MAC_PIPELINE_FINGERPRINT,
     configSha256: hashFile(configPath),
-    // Mac portable releases produce one Developer ID receipt before packaging
-    // and one Accepted notarization receipt after. Both must be part of cache
-    // identity and seal evidence, including configured receipt overrides.
     receiptInputs: ["signing", "notarization"].map((phase) => signingReceiptPath({ appRoot, target, platform, phase, stateRoot })),
   } : platform === "android" ? {
     contract: target.signingContract ?? "<missing>",
     pipeline: ANDROID_PIPELINE_FINGERPRINT,
     configSha256: hashFile(configPath),
-    // The pinned upload-certificate SHA-256 (64 lowercase hex). The seal refuses a receipt whose signer differs from it.
     uploadCertSha256: androidTarget.signing.expectedCertSha256,
-    // release.mjs writes the AAB receipt into RIGHT_RELEASE_STATE_ROOT (= stateRoot) as android-aab.json.
     receiptInputs: [path.resolve(stateRoot, ANDROID_RECEIPT_NAME)],
   } : platform === "ios" ? {
     contract: "ios-xcodebuild-archive-automatic-v1",
     pipeline: IOS_PIPELINE_FINGERPRINT,
     configSha256: hashFile(configPath),
-    // The team and bundle id the IPA receipt must carry; the upload re-checks both from the sealed manifest.
     teamId: iosSpec.teamId,
     bundleId: iosSpec.bundleId,
-    // release.mjs writes the IPA receipt into RIGHT_RELEASE_STATE_ROOT (= stateRoot) as ios-archive.json.
     receiptInputs: [path.resolve(stateRoot, IOS_RECEIPT_NAME)],
   } : null;
   if (signingIdentity) inputHashes[".right-release/signing-identity.json"] = hashFileText(JSON.stringify(signingIdentity));
   const cargoLock = nativeLayout?.lockPath;
   const cargoToml = nativeLayout?.manifestPath;
-  // A broker-managed host is not identified by RIGHTKIT_BUILD_BROKER_SOCKET alone:
-  // that variable is exported by login shells only, while the managed cargo shim is
-  // on PATH for every shell. Detecting on the variable alone made agent (non-login)
-  // shells take the Cache V2 branch, bridge resolved native target into release cache,
-  // and then lose CARGO_TARGET_DIR to the broker's unconditional override — so the
-  // app bundle landed in the broker workspace and packaging failed on an empty cache.
-  // swiftPlan is the "no Rust host" plan for SwiftPM and for a Cargo-less native iOS app alike: same shape, same skips.
   const swiftPlan = isSwiftBuild ? planSwiftBuild({ appRoot, vaultRoot, platform, target, toolVersions }) : nativeIos ? planIosNativeBuild({ appRoot, vaultRoot, platform, toolVersions }) : null;
-  // SwiftPM targets have no Cargo manifest: no broker cargo target, no Rust cache identity.
   const managedCargoTarget = swiftPlan ? swiftPlan.managedCargoTarget : brokerManagedHost(process.env) ? resolveTargetRoot(cargoToml) : null;
   const cacheIdentity = swiftPlan ? swiftPlan.identity : resolveSharedCacheIdentity({ cargoLockPath: cargoLock, cargoTomlPath: cargoToml, rustcVerbose: toolVersions.rustc, targetTriple: target.cargoTarget ?? target.targetTriple ?? target.rustTarget ?? toolVersions.rustHost, profile: target.profile ?? "release" });
   const cacheKey = hashFileText(JSON.stringify({ cache: cacheIdentity.fingerprint, signingIdentity })).slice(0, 16);
   const cacheModeRequested = swiftPlan ? swiftPlan.cacheMode : resolveReleaseCacheMode({ requested: process.env.RIGHT_RELEASE_CACHE_MODE, platform, env: process.env });
-  // On a broker-managed host, Cache V2's lease/slot/prune/floor/mark chain is not
-  // running against the directory that will actually hold build output — the
-  // broker owns CARGO_TARGET_DIR unconditionally (see managedCargoTarget above).
-  // Leaving cacheMode at "shared" there ran that whole chain against an
-  // essentially unrelated cache root: acquireSuiteBuildSlot/acquireCacheLease
-  // guarded a lock nothing else respects, and assertWriteVolumeFloors could
-  // fail() the build outright on a volume that isn't where the real ~18 GB of
-  // output lives. Force broker so none of that machinery runs.
   const cacheMode = managedCargoTarget ? "broker" : cacheModeRequested;
   if (managedCargoTarget && cacheModeRequested === "shared") {
     console.error("[right-release] broker-managed host: the build broker owns CARGO_TARGET_DIR; Cache V2 shared-cache lease/prune/floor checks skipped");
@@ -357,9 +272,6 @@ try {
     : undefined;
   if (cacheMode === "shared") assertSccacheVersion(toolVersions.sccache);
 
-  // Preflight BEFORE any compile. These preconditions used to be discovered one
-  // per build cycle, minutes deep, with errors that named a symptom instead of a
-  // cause. Blocking problems stop here, in seconds, naming the fix.
   const preflight = buildPreflight({ config, configPath, appRoot, repoRoot: layout.repoRoot, platform, nativeLayout, target, pinnedCargoLocks, releaseSource, sourceRoot, artifactPaths });
   const preflightBlockers = preflightFailures(preflight);
   if (preflightBlockers.length > 0) {
@@ -373,10 +285,6 @@ try {
   for (const check of preflight) {
     if (check.status !== "ok") console.error(`[right-release] preflight ${check.name}: ${check.detail}`);
   }
-  // A tool being INSTALLED is not the same as it being the one PATH picks. The
-  // vendored-OpenSSL build shells out to `perl`, and under Git Bash/MSYS that
-  // resolves to MSYS Perl, which cannot configure OpenSSL. Put the real Windows
-  // Perl first so the build behaves the same from any shell.
   const pathPrefix = buildPathPrefix({ platform });
   const baseEnv = macosCodesignEnvironment({
     ...heavyCommandEnvironment(process.env),
@@ -394,27 +302,16 @@ try {
       delete env[name];
     }
   }
-  // A split's Cargo environment is the one the gate bound and handed this process (row 7.09, R-T1): Cache V2's target, cargo home and compiler wrapper
-  // do not replace it, or the bound target the seal reads would not be the one Cargo wrote, and a prepare step that re-runs a build the compile stage
-  // already staged (stage-sidecar) would resolve crates from another cargo home (`--frozen` cannot fetch them) and rebuild the staged bytes
-  // (HeardRight Windows package, 2026-11-01: STAGE_SIDECAR_CATALOG_UNREADABLE, then "a staged entry is immutable for the door run").
   if (splitSource && !managedCargoTarget) {
     for (const name of ["CARGO_HOME", "RUSTC_WRAPPER", "SCCACHE_DIR", "SCCACHE_BASEDIRS", "SCCACHE_CACHE_SIZE", "SCCACHE_IGNORE_SERVER_IO_ERROR"]) {
       if (typeof process.env[name] === "string" && process.env[name] !== "") env[name] = process.env[name];
       else delete env[name];
     }
-    // The target only when the gate bound one process-wide: with several workspaces on a direct POSIX host the gate's per-call wrapper binds
-    // each and hands no CARGO_TARGET_DIR, and the target bridge below still needs Cache V2's.
     if (typeof process.env.CARGO_TARGET_DIR === "string" && path.isAbsolute(process.env.CARGO_TARGET_DIR)) env.CARGO_TARGET_DIR = process.env.CARGO_TARGET_DIR;
   }
   if (cacheMode !== "shared") delete env.RIGHT_RELEASE_CACHE_OWNER;
   if (cacheMode === "shared" && env.RIGHT_RELEASE_CACHE_OWNER !== "rightkit-v2") fail("shared cache ownership token was not configured");
   if (cacheMode !== "shared" && !commandExists("sccache")) delete env.RUSTC_WRAPPER;
-  // The host-wide heavy-work slot (rightkit#1367 step 2). A direct host takes it for the whole run. On a broker host every hook the build runs (cargo, SwiftPM, xcodebuild,
-  // pnpm, node, QA) goes through build-launch and becomes a broker job, which the broker's scheduler and resource budget admit: no slot and no memory/CPU wait for the run.
-  // What this process runs itself, outside build-launch, is local work the broker never sees: today its own `pnpm install` (prepare, below), which takes the slot around just
-  // that step (runLocalStep). A child of a skipped slot is not told it has one (no RIGHTSUITE_HEAVY_WORK_OWNER), so a heavy-command it starts takes its own. The worker's
-  // signing, notarization and disk-image steps (sign-macos, notarize-macos, dmg-build) are not builds and hold no slot on a broker host.
   const { decision: heavyDecision, slot: runSlot } = acquireRunHeavySlot({ env: process.env, brokerHost: brokerManagedHost(process.env) });
   heavyDecisionOfRun = heavyDecision;
   if (runSlot) heavySlot = runSlot;
@@ -422,14 +319,10 @@ try {
     delete env.RIGHTSUITE_HEAVY_WORK_OWNER;
     console.error(`[right-release] heavy-work slot not held for the run (${heavyDecision.skipReason})`);
   }
-  // The shared-cache suite slot (acquireSuiteBuildSlot, below) is one-at-a-time per cache layout, not a build count of the broker's. It runs only in cache mode "shared", which a
-  // broker host never has: a Cargo build there is forced to "broker" (managedCargoTarget above) and SwiftPM and native iOS plans are always "legacy" (swift-build-context,
-  // ios-build-context). So on a broker host it is skipped, with no exception; a direct host keeps it.
   if (cacheMode === "shared") {
     suiteSlot = acquireSuiteBuildSlot({ layout: sharedLayout, pid: process.pid, argv: process.argv, waitMs: Number(process.env.BUILD_GUARD_WAIT_SECS ?? 900) * 1000 });
     cacheLease = acquireCacheLease({ layout: sharedLayout, pid: process.pid, argv: process.argv });
   }
-  // Pre-broker wait attribution: every layer, ms, and blocker identity (Step 1 instrumentation).
   const preBrokerWaits = summarizePreBrokerWaits({ heavySlot, suiteSlot, heavyOwnerInherited: heavyDecision.inherited, heavySkipped: heavyDecision.skipReason });
   console.error(`[right-release] pre-broker waits: ${preBrokerWaits.summary}`);
   throwIfInterrupted();
@@ -440,13 +333,6 @@ try {
   env.RIGHT_RELEASE_ARTIFACT_DIR = managedArtifactDir;
   const buildRoot = managedCargoTarget ? null : path.join(vaultRoot, "build", config.app, config.version, shortCommit, platformDir);
   env.RIGHT_RELEASE_STATE_ROOT = stateRoot;
-  // Resolve the exact locked RightKit pins against the canonical registries ONCE, here (build admission), and keep
-  // the snapshot in this release's state root with an admission record naming the release (id, commit, platform) and
-  // the snapshot digest. The release worker, a --resume-from phase resume and the sealed manifest consume only that
-  // recorded snapshot; a missing one is refused, never re-resolved. These are trusted-local files: a resume proves the
-  // recorded admission is consistent with this release and the current locks, not that the registry still agrees nor
-  // that the controller wrote it (see rightkit-registry-resolver.mjs, TRUST SCOPE). Lock inputs come from the canonical build-input
-  // inventory (requiredInputs, pinnedCargoLocks), not a reconstructed list.
   mkdirSync(stateRoot, { recursive: true });
   const rightKitSnapshotFile = path.join(stateRoot, SNAPSHOT_FILE);
   const admissionIdentity = { releaseId, commit, platform };
@@ -469,7 +355,6 @@ try {
   let rightKitResolution = null;
   if (!legacySealed) {
     try {
-      // A fresh build already asked the registries in admission(); the snapshot is bound to this release's state root below.
       rightKitResolution = (!rightKitReuse && admitted.registry) || await prepareRightKitResolution({
         root: appRoot,
         extraLocks: rightKitLockInventory({ requiredInputs, cargoLockPaths: pinnedCargoLocks, nativeLayout, config, root: appRoot }),
@@ -479,8 +364,6 @@ try {
         snapshotFile: rightKitSnapshotFile,
         boundSnapshot,
         reuse: rightKitReuse,
-        // Build admission: a fresh build samples registry latest live and refuses EVERY pin behind it (a hold is a lane
-        // task, not an exception). The snapshot is then frozen through build, seal, resume and upload.
         admission: !rightKitReuse,
         write: true,
       });
@@ -511,9 +394,6 @@ try {
     createdAt: new Date().toISOString(),
   };
   const targetLink = nativeLayout?.targetLink;
-  // ownedRoot is the per-app cache parent holding every fingerprint dir, so a
-  // link left by an earlier fingerprint is recognised as ours and repointed
-  // instead of hard-stopping the build.
   const targetBridge = swiftPlan ? swiftPlan.targetBridge : createTargetBridge({
     link: targetLink,
     target: managedCargoTarget ?? env.CARGO_TARGET_DIR,
@@ -549,7 +429,6 @@ try {
         writeJson(path.join(stateRoot, "release-waits.json"), { schema: 1, recordedAt: new Date().toISOString(), ...preBrokerWaits });
         if (buildRoot) writeJson(path.join(buildRoot, "release-inputs.lock.json"), lockPayload);
         writeJson(path.join(stateRoot, "release-inputs.lock.json"), lockPayload);
-        // The controller's admission record: which snapshot was admitted for exactly this release and input identity.
         if (rightKitResolution) writeAdmissionRecord(stateRoot, { ...admissionIdentity, snapshot: rightKitResolution.snapshot });
         checkpoint(stateRoot, "preflight_complete");
       },
@@ -557,26 +436,15 @@ try {
         throwIfInterrupted();
         const cacheTarget = swiftPlan ? swiftPlan.buildDir : managedCargoTarget ?? env.CARGO_TARGET_DIR;
         mkdirSync(cacheTarget, { recursive: true });
-        // Broker-managed hosts route through the same target bridge as shared
-        // mode even though cacheMode is forced to "broker" above: the naive
-        // else-branch below fail()s outright when targetLink is a real
-        // directory, which is exactly the "corruption" misreading that nearly
-        // cost ~5.9 GB of warm broker intermediates. The bridge's brokerManaged
-        // flag already knows to leave a real directory untouched instead.
-        if (swiftPlan) { /* SwiftPM: no Rust target link */ }
-        // A split writes no link into the snapshot (a link is never a ledger entry, decision 2 Q1 rule 2): Cargo writes the cache target
-        // directly (CARGO_TARGET_DIR) and the seal resolves `src-tauri/target/...` paths against it (sealRelease managedCargoTarget).
-        else if (splitSource) { /* no target link in the snapshot */ }
+        if (swiftPlan) {  }
+        else if (splitSource) {  }
         else if (cacheMode === "shared" || managedCargoTarget) targetBridge.ensure();
         else {
           const linked = ensureLegacyTargetLink({ targetLink, cacheTarget, fs: { existsSync, realpathSync, renameSync, symlinkSync } });
           if (linked.action === "refused") fail(linked.reason);
           if (linked.action === "moved-aside") console.error(`[right-release] hosted CI: moved existing ${targetLink} aside to ${linked.aside}`);
         }
-        // A Cargo-less native iOS app installs Node dependencies only when it has a package.json.
         const needsNodeInstall = nativeIos ? hasPackageJson : resolveProjectType({ appRoot, config, target }) !== "swiftpm" || config.packageManager;
-        // rightkit#1443.3: in a gate split the snapshot's node_modules were already installed by the gate, offline, from the same lockfile; a
-        // second install here would run inside the snapshot around the broker (which refuses it). It is skipped; a snapshot without them is refused.
         if (needsNodeInstall && splitSource) {
           if (!existsSync(path.join(appRoot, "node_modules"))) fail(`the gate's snapshot at ${appRoot} has no node_modules: the gate installs them before the package stage; nothing is installed here (rightkit#1443)`);
           console.error(`[right-release] node_modules already installed by the gate in the snapshot; no second install (rightkit#1443)`);
@@ -595,17 +463,9 @@ try {
         );
         checkpoint(stateRoot, "build_complete");
         checkpoint(stateRoot, "signed");
-        // Truthful checkpoint: the worker (release.mjs) runs the hardening scan only when it has scan
-        // targets and fails the whole build when the scan fails, so reaching here with targets means
-        // the scan passed. With no targets the worker ran no scan — never claim "hardened".
         if (hardeningScanTargets(target).length > 0) checkpoint(stateRoot, "hardened");
       },
-      // Product-specific checks that must run after the signed/hardened bytes
-      // exist but before they become immutable. This is intentionally a small
-      // hook: Right Release still owns signing, hardening, and sealing; apps
-      // may only inspect their candidate and emit a pass/fail result.
       preSeal: async ({ sealedDir }) => {
-        // On macOS, release.mjs already runs target.preSeal after signing and before notarization.
         if (!target.preSeal || platform === "mac") return;
         await runConfiguredReleaseCheck(target.preSeal, {
           root: appRoot,
@@ -638,18 +498,11 @@ try {
   lock?.release();
 }
 
-// `right-release build --registry-admission-out <file>`: resolve this app's RightKit pins against the registries, refuse a pin behind the
-// settled latest exactly as the build admission does, and write the snapshot for the door run. No lock, state, cache or install.
-// The lock inventory is the build's when it can be read without a Cargo target, else the app's own; the package stage checks the
-// snapshot against its full inventory before it trusts it (prepareRightKitResolution with boundSnapshot), so a pin cannot be missed.
 async function registryAdmissionOnly() {
   const commit = releaseSource.commit;
   let config;
   try { config = await importReleaseConfig(configPath, { query: `commit=${commit}` }); }
   catch (error) { console.error(`right-release build: release config could not be loaded (${configPath}): ${error instanceof Error ? error.message : String(error)}`); process.exit(1); }
-  // 0.6.94: the host-secret-env row reads the environment and the declared target only, so it is judged here too, before any compile of the door run (Pulse 48127453
-  // on the Mac, 2026-11-29: a shell that exported APPLE_API_* was refused at the package stage, after the compile). The same row, the same words; the package stage
-  // judges it again. Where the target cannot be expanded yet the row is not judged here, and the package stage's admission is the one that refuses.
   let secretEnv = [];
   try {
     const early = await runAdmission({ root: appRoot, repoRoot: sourceRoot, releaseSource, configPath, config: config ?? {}, platform, commit, tiers: ["host"], rows: HOST_ROWS.filter((row) => row.id === "host-secret-env") });
@@ -685,7 +538,6 @@ async function registryAdmissionOnly() {
   process.exit(0);
 }
 
-/** The registry admission this door run took before its compile (RK_DOOR_REGISTRY_ADMISSION), when it is for this commit and platform; else null. */
 function doorRegistryAdmission(commit) {
   const file = process.env.RK_DOOR_REGISTRY_ADMISSION;
   if (!file) return null;
@@ -695,8 +547,6 @@ function doorRegistryAdmission(commit) {
   } catch { return null; }
 }
 
-// Read the config and run the admission rows (files, this host and, for a fresh build, the registries) with no side effect: no lock,
-// state directory, cache directory, install or snapshot file. A finding is printed with its row and the process exits 1, no stack.
 async function admit() {
   let commit;
   let config;
@@ -709,7 +559,6 @@ async function admit() {
     if (error?.reported) process.exit(1);
     throw error;
   }
-  // A fresh build asks the registries once, here; a resume or a re-run over a sealed release reuses its recorded snapshot instead.
   const platformName = platformDirOf(platform);
   const sealed = config?.app && config?.version
     && existsSync(path.join(repoRoot, ".right-release", "sealed", `${config.app}-${config.version}-${commit.slice(0, 8)}`, platformName, "release-manifest.json"));
@@ -719,7 +568,7 @@ async function admit() {
     tiers: reuse ? ["files", "host"] : ["files", "host", "network"],
     registry: async (ctx) => {
       const inputs = ctx.buildInputs();
-      if (!inputs.ok) return undefined; // the build-inputs row reports it
+      if (!inputs.ok) return undefined;
       const common = {
         root: appRoot,
         extraLocks: rightKitLockInventory({ requiredInputs: inputs.value.requiredInputs, cargoLockPaths: inputs.value.cargoLockPaths, nativeLayout: inputs.value.nativeLayout, config, root: appRoot }),
@@ -727,9 +576,6 @@ async function admit() {
         ownership: JSON.parse(readFileSync(path.join(TOOL_ROOT, "rightkit-ownership.json"), "utf8")),
         releaseVersion: RELEASE_TOOL_VERSION,
       };
-      // The door run already took the registry verdict before its compile (--registry-admission-out). It is reused only when it covers
-      // this build's full lock inventory; otherwise it is dropped and the registries are asked now, as before. So the clock cannot turn
-      // a pin stale between an app's compile and its package (the 24-hour settle rule; Pulse 2026-11-26, admitted 15:31Z, refused 15:56Z).
       const doorBound = doorRegistryAdmission(commit);
       if (doorBound) {
         try {
@@ -743,7 +589,6 @@ async function admit() {
       }
       return prepareRightKitResolution({
         ...common,
-        // Build admission: refuse every pin behind the registry's latest. A dry run asks, but keeps no cache on disk.
         admission: true,
         ...(dryRun ? { cacheDir: "" } : {}),
       });
@@ -762,7 +607,6 @@ function hashInputs(files) {
   const hashes = {};
   for (const file of files) {
     const key = path.relative(path.dirname(path.dirname(file)), file);
-    // Two inputs (an app file and a shared crate's file, say) must never share a key: one would silently replace the other.
     if (Object.hasOwn(hashes, key)) fail(`release inputs share the hash key ${key}; rename one so every input is sealed`);
     hashes[key] = hashFile(file);
   }
@@ -785,19 +629,9 @@ function sqlCipherFeatures(text) {
 }
 
 function sealRelease({ configRoot, managedCargoTarget, artifactPaths = null, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields, splitSealSource = null }) {
-  // Every app's release config names installer/updater artifacts
-  // relative to its resolved native target. On a broker-managed host that
-  // directory is never populated (the broker owns CARGO_TARGET_DIR and
-  // targetBridge.ensure() deliberately leaves a real local directory alone,
-  // see target-bridge.mjs) so those paths must resolve against the broker's
-  // own target root instead, or every managed build fails at seal after a
-  // full compile, sign, and notarize.
   const targetPrefix = "src-tauri/target/";
-  // A Cargo-less iOS app has no native layout and no managed cargo target: only the default prefix is ever compared.
   const effectiveTargetPrefix = nativeLayout?.targetPrefix ?? targetPrefix;
   const resolveArtifactPath = artifactPaths?.mode === "split" ? (file) => {
-    // Row 7.04c (R-T2): a split's declared artifact is read in place in the bound target (or the snapshot, or the managed artifact directory),
-    // through the one resolver; the prefix remap below is the checkout route's.
     try { return resolveSplitArtifactPath(file, artifactPaths); } catch (error) { if (error instanceof ArtifactPathError) fail(error.message); throw error; }
   } : (file) => {
     const normalized = file.replaceAll(path.win32.sep, "/");
@@ -820,7 +654,6 @@ function sealRelease({ configRoot, managedCargoTarget, artifactPaths = null, and
     current.add(role);
     sources.set(source, current);
   };
-  // Named refusals for a config the admission's seal-routes row already refused, so nothing here crashes on an undefined field.
   for (const artifact of [...(target.installer?.artifacts ?? []), ...(target.updater?.artifacts ?? [])]) {
     if (typeof artifact?.file !== "string" || !artifact.file) fail("installer and updater artifacts must each declare a file");
   }
@@ -833,9 +666,6 @@ function sealRelease({ configRoot, managedCargoTarget, artifactPaths = null, and
     addSource(resolveArtifactPath(artifact.file), "updater");
     if (target.updater?.kind !== "appinstaller") addSource(resolveArtifactPath(artifact.signature), "updater-signature");
   }
-  // Portable contracts ship bare archives (zip / tar.gz) with no installer or
-  // updater block: `target.artifacts` entries (paths or { file }) seal with the
-  // "portable" role. On android the declared AAB seals with the "aab" role instead.
   const aabSource = platform === "android" ? resolveArtifactPath(androidTarget.aab.file) : null;
   const ipaSource = platform === "ios" ? resolveArtifactPath(iosSpec.ipa) : null;
   for (const artifact of target.artifacts ?? []) {
@@ -846,8 +676,6 @@ function sealRelease({ configRoot, managedCargoTarget, artifactPaths = null, and
   }
   if (sources.size === 0) fail(`nothing to seal: declare installer.artifacts, updater.artifacts or artifacts for the ${platform} target`);
   for (const file of sources.keys()) if (!existsSync(file)) fail(`cannot seal missing artifact: ${file}`);
-  // Every minisign updater is checked against a trust root, by key id and over the full bytes, before any seal directory or
-  // artifact copy is created. A Right Suite app's root is the Right Suite contract's; any other app must declare its own key.
   const updaterPublicKey = config.distribution?.updaterPublicKey ?? config.distribution?.updaterPubkey ?? target?.updater?.pubkey ?? target?.updater?.publicKey;
   if ((target.updater?.artifacts?.length ?? 0) > 0 && target.updater?.kind !== "appinstaller") {
     if (!isSuiteUpdaterApp(config.app) && (typeof updaterPublicKey !== "string" || !updaterPublicKey.trim())) fail("updater public key is required to verify updater artifacts before sealing");
@@ -859,15 +687,12 @@ function sealRelease({ configRoot, managedCargoTarget, artifactPaths = null, and
       const signature = readFileSync(resolveArtifactPath(artifact.signature), "utf8").trim();
       if (!signature) fail(`updater signature is empty, refusing to seal: ${artifact.signature}`);
       const label = `signature of ${path.basename(artifact.file)}`;
-      // The id comes first: a signature by another key would otherwise fail verification without saying whose it is.
       try {
         assertUpdaterKeyId(signature, trust.keyId, label, { app: config.app });
         assertUpdaterSignature(readFileSync(source), signature, trust.publicKey, label);
       } catch (error) { fail(`updater signature rejected at seal: ${error.message}`); }
     }
   }
-  // Android: the build receipt must describe exactly the AAB being sealed (bytes re-hashed) and its signer must be the pinned
-  // upload certificate. Checked before anything is copied, so a mismatch leaves no partial seal.
   let androidReceipt = null;
   if (platform === "android") {
     if (!sources.has(aabSource)) fail("android seal requires targets.android.artifacts to list aab.file");
@@ -876,7 +701,6 @@ function sealRelease({ configRoot, managedCargoTarget, artifactPaths = null, and
     try { androidReceipt = verifyAndroidReceipt(receiptPath, aabSource); } catch (error) { fail(`android AAB receipt rejected: ${error.message}`); }
     if (androidReceipt.signer?.certSha256 !== signingIdentity.uploadCertSha256) fail("android AAB receipt signer certificate is not the pinned upload certificate");
   }
-  // iOS: the receipt must describe exactly the IPA being sealed (bytes re-hashed), for the pinned team and bundle id.
   let iosReceipt = null;
   if (platform === "ios") {
     if (!sources.has(ipaSource)) fail("ios seal requires targets.ios.artifacts to list iosPackage.ipa");
@@ -886,9 +710,6 @@ function sealRelease({ configRoot, managedCargoTarget, artifactPaths = null, and
     if (iosReceipt.teamId !== signingIdentity.teamId || iosReceipt.bundleId !== signingIdentity.bundleId) fail("ios IPA receipt team or bundle id is not the one pinned by the release config");
     if (iosReceipt.sourceCommit !== commit) fail(`ios IPA receipt was built from ${String(iosReceipt.sourceCommit)}, not the release commit ${commit}`);
   }
-  // rightkit-ffmpeg decode sidecar: release.mjs signed the binaries with the app and wrote media-sidecar.json. The seal
-  // refuses a release without it, re-checks its shape against the configuration, and (Windows) that every sidecar's
-  // signed digest is one the sealed raw-EXE signing receipt recorded. The hashes then live in the sealed manifest.
   let mediaSidecars = null;
   if (target.mediaSidecar !== undefined) {
     const receiptPath = path.resolve(stateRoot, MEDIA_SIDECAR_RECEIPT_NAME);
@@ -931,16 +752,12 @@ function sealRelease({ configRoot, managedCargoTarget, artifactPaths = null, and
   for (const artifact of target.updater?.artifacts ?? []) {
     const source = resolveArtifactPath(artifact.file);
     const signatureSource = target.updater?.kind === "appinstaller" ? null : resolveArtifactPath(artifact.signature);
-    // github-releases updater artifacts declare no R2 key: the asset name is the route key and nothing is replaced in place.
     const githubUpdater = config.distribution?.provider === "github-releases";
     const routeKey = artifact.key ?? (githubUpdater ? path.basename(artifact.file) : undefined);
     const patchKey = artifact.patchKey ?? routeKey.replace("/updates/", "/installers/");
     routes.patch.push({ role: "updater", name: sourceNames.get(source), signature: signatureSource ? sourceNames.get(signatureSource) : undefined, bucket: "public", key: patchKey, platform: artifact.platform });
     routes.update.push({ role: "updater", name: sourceNames.get(source), signature: signatureSource ? sourceNames.get(signatureSource) : undefined, bucket: "private", key: routeKey, platform: artifact.platform });
   }
-  // Derived from the worker's actual scan, never asserted unconditionally: release.mjs scans exactly
-  // `target.hardening ?? target.artifacts` and fails the build on scan failure, so a completed build with
-  // targets passed; with no targets no scan ran and the status is "skipped", not passed.
   const hardeningTargets = hardeningScanTargets(target);
   const hardeningScanned = hardeningTargets.length > 0;
   writeJson(path.join(temp, "hardening.json"), { schema: 1, status: hardeningScanned ? "passed" : "skipped", passed: hardeningScanned, checkedAt: new Date().toISOString(), targets: hardeningTargets.length, files: hardeningScanned ? files.map((file) => file.sha256) : [] });
@@ -950,26 +767,15 @@ function sealRelease({ configRoot, managedCargoTarget, artifactPaths = null, and
     app: config.app,
     version: config.version,
     commit,
-    // A split seal names the selected commit AND its tree and says its bytes came from the door's snapshot (decision 2 Q2 item 5).
     ...(splitSealSource ? { tree: splitSealSource.tree, source: "snapshot" } : {}),
-    // The Cargo targets this split bound (R-T1); the door cross-checks them against its own resolution (RK_SPLIT_TARGET_DRIFT).
     ...(artifactPaths?.mode === "split" ? { boundTargets: boundTargetsEvidence(artifactPaths) } : {}),
     ownershipEvidence,
-    // The exact registry resolution (identities, digests, registries, policy revision, observation time, observed latest)
-    // this release was built against. Upload and resume consume it; neither resolves again.
     ...rightkitRegistryFields,
-    // DevTools allowance (owner's fixed design): { mode: "denied" } for every app; content-only only for an allow-listed app.
     devtools: devtoolsEvidence(resolveDevtoolsAllowance({ config, root: configRoot })),
     platform,
-    // The app's distribution provider, sealed with the bytes (rightkit#1754): the door decides a desktop release's route from the verified sealed
-    // manifest (r2-rightapps may publish from a broker host; github-releases only from the trusted publisher), never by executing app code.
     ...(typeof config.distribution?.provider === "string" ? { distribution: { provider: config.distribution.provider } } : {}),
     ...(mediaSidecars ? { mediaSidecars } : {}),
     cacheKey,
-    // Portable contracts sign only raw executables — installer/embedding
-    // receipts legitimately never exist there. Seal every receipt that was
-    // produced, but never zero: a signed platform with no receipt at all is
-    // an unsound seal, not a portable release.
     signing: signingIdentity ? { ...signingIdentity, receipts: (() => {
       const present = signingIdentity.receiptInputs.filter((file) => existsSync(file));
       if (present.length === 0) fail(`no signing receipts found to seal; expected at least ${signingIdentity.receiptInputs[0]}`);
@@ -977,8 +783,6 @@ function sealRelease({ configRoot, managedCargoTarget, artifactPaths = null, and
         if (present.length !== signingIdentity.receiptInputs.length) fail("missing current-build macOS signing or notarization receipt");
         validateNotarizationReceipt({ receiptPath: signingIdentity.receiptInputs[1], archive: resolveArtifactPath(target.notarize.file) });
       }
-      // A split records each receipt relative to a base the checkout reproduces (its app root), never the snapshot's: the snapshot's bytes are
-      // replaced at the next sync. A receipt written INSIDE the snapshot cannot be re-read later, so it is refused (configure sign.receipt under the state root).
       const recorded = (file) => {
         if (!splitSealSource) return file;
         const rel = (base) => path.relative(base, file).replaceAll("\\", "/");
@@ -1000,11 +804,8 @@ function sealRelease({ configRoot, managedCargoTarget, artifactPaths = null, and
   renameSync(temp, sealedDir);
   for (const item of files) {
     const file = path.join(sealedDir, item.name);
-    try { chmodSync(file, 0o444); } catch { /* best effort; hashes are authoritative */ }
+    try { chmodSync(file, 0o444); } catch {  }
   }
-  // Keep candidate installer/updater bytes outside app repositories. Sealed
-  // copies remain immutable release authority; managed copies support local
-  // retention and recovery without reintroducing repo-root artifacts.
   materializeArtifacts({ app: config.app, version: config.version, managedRoot, files: artifactInputs });
   completeArtifactLease({ app: config.app, version: config.version, managedRoot });
   const retention = retainArtifacts({ app: config.app, managedRoot });
@@ -1012,16 +813,10 @@ function sealRelease({ configRoot, managedCargoTarget, artifactPaths = null, and
   else if (retention.removed.length) console.log(`[right-release] artifact retention removed ${retention.removed.join(", ")}`);
 }
 
-/** The exact scan-target expression the worker uses (release.mjs: `target.hardening ?? target.artifacts ?? []`).
- * Recipe expansion in the worker preserves both fields (`...rest`), so the raw config target gives the same list. */
 function hardeningScanTargets(target) {
   return target?.hardening ?? target?.artifacts ?? [];
 }
 
-// Probes run with cwd = the app root (bogusyogi/rightkit#783): on an agent host `cargo` is the
-// RustRight shim, which refuses any cwd outside a primary checkout, so a $TMPDIR probe dir failed
-// with RK_NOT_PRIMARY_CHECKOUT before the first build step. The app root also makes rustc report
-// the toolchain the app's rust-toolchain.toml selects, which is the one the build uses.
 function collectToolVersions(packageManager, probeDir = process.cwd()) {
   const rustcVerbose = commandOutputAt("rustc", ["-vV"], probeDir);
   return {
@@ -1034,7 +829,6 @@ function collectToolVersions(packageManager, probeDir = process.cwd()) {
   };
 }
 
-/** On a broker host: the heavy-work slot, held around just the local step `run` (the release's own `pnpm install`), never around broker jobs. Elsewhere `run` runs as it is (the run holds the slot or inherits it). */
 function runLocalStep(run) {
   const outer = heavySlot;
   return withLocalHeavySlot(heavyDecisionOfRun, run, { onSlot: (slot) => { heavySlot = slot ?? outer; } });
@@ -1064,8 +858,6 @@ async function runProgress(cmd, runArgs, cwd, env, watchDir, diagnosticPath = nu
       return;
     }
     const closeWatchers = watchProgress(watchDirs, () => { lastProgress = Date.now(); });
-    // A killed step used to leave no trace of what it was doing, so every stall
-    // cost a forensic dig. Keep a bounded tail to write out if we do kill it.
     let tail = "";
     for (const [stream, output] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
       stream.on("data", (chunk) => {
@@ -1119,7 +911,7 @@ async function runProgress(cmd, runArgs, cwd, env, watchDir, diagnosticPath = nu
             "",
           ].join("\n"));
           console.error(`right-release: stall diagnostic written to ${diagnosticPath}`);
-        } catch { /* diagnostics are best effort; never mask the stall itself */ }
+        } catch {  }
       }
       if (child?.pid) killTree(child.pid);
       child = null;
@@ -1157,7 +949,7 @@ function acquireLock(file) {
     const fd = openSync(file, "wx");
     writeFileSync(fd, `${JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), argv: process.argv })}\n`);
     closeSync(fd);
-    return { release: () => { try { unlinkSync(file); } catch { /* already released */ } } };
+    return { release: () => { try { unlinkSync(file); } catch {  } } };
   } catch (error) {
     if (error.code === "EEXIST") fail(`another ${platform} release is active: ${file}`);
     throw error;
@@ -1245,7 +1037,6 @@ function usage(code) {
 
 function fail(message) {
   console.error(`right-release build: ${message}`);
-  // `reported` marks an error whose text is already printed, so a caller that exits on it prints nothing twice.
   throw Object.assign(new Error(message), { reported: true });
 }
 

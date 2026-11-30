@@ -1,7 +1,3 @@
-// NN41 through the real runScans, the way the Dell runs it (astra62 review, 2026-11-18): Rust test rows compile with --no-run and run their executables
-// outside the compile (runOutside, GC-A08), and two of them form one batched group (classBBatching). A group whose COMPILE fails with compiler
-// diagnostics is stored under the group's failure key, so the same commit run again compiles nothing and both members report the cached failure.
-// A group that compiled and whose test failed is never stored: it runs again.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -33,7 +29,6 @@ function groupRig({ compiles, withHistory = false }) {
   const plan = { schema: "rightkit.deterministic-scans/1", roots: { contentRoot: root, liveRoot: root }, scans: [plain("a"), plain("b")], notes: [], deferred: [], qualifyOwed: [] };
   const store = new Map();
   const digest = (scan) => `d-${scan.id}`;
-  // Real-history variant: the same rig behind the Nov-18 admission (history forecast before lookup, record only on a mismatch-free decision).
   const historyOptions = withHistory ? { historyRoot: path.join(root, "history"), storeDir: path.join(root, "cache") } : null;
   if (historyOptions) openClassBHistory(historyOptions);
   const cache = historyOptions ? { ...fileScanCache(historyOptions.storeDir), digest } : { read: (k) => store.get(k) ?? null, write: (k, row) => { store.set(k, { key: k, at: new Date().toISOString(), row }); }, digest };
@@ -60,7 +55,6 @@ test("NN41: a batched test group whose compile failed is a cached failure on the
   const second = await run();
   for (const id of ["test:rust:a", "test:rust:b"]) { const r = byId(second, id); assert.equal(r.status, "fail"); assert.equal(r.cached, true, JSON.stringify(r)); }
   assert.equal(compileCalls().length, 0, "nothing compiles the second time");
-  // Another broker runtime: the stored failure is not reused (an environment fix must rerun it).
   calls.length = 0;
   const third = await run("broker-2");
   assert.equal(byId(third, "test:rust:a").cached, undefined); assert.equal(compileCalls().length, 1);
@@ -86,13 +80,11 @@ test("NN41 under Nov-18 admission: grouped compile failure is forecast hit/fail 
   assert.deepEqual(d2.dispatchedRows, []);
   assert.equal(compileCalls().length, 0, "nothing compiles the second time");
   for (const id of ["test:rust:a", "test:rust:b"]) {
-    // Solo member identities are never stored (no solo projection); the logical invocation rows carry the batch failure key history knows.
     assert.equal(d2.memberForecast.find((f) => f.id === id).expected, "run", `${id} solo member forecast`);
     const predicted = d2.forecast.find((f) => f.id === id);
     assert.equal(predicted.expected, "hit", `${id} logical forecast`); assert.equal(predicted.status, "fail", `${id} logical forecast status`); assert.equal(predicted.key, failureKeys[0], `${id} forecast key`);
     const r = byId(second, id); assert.equal(r.status, "fail"); assert.equal(r.cached, true, JSON.stringify(r));
   }
-  // Entry loss after a hit/fail forecast: admission names the divergence and dispatches nothing (Nov-18 stop).
   fs.unlinkSync(path.join(storeDir, `${failureKeys[0]}.json`));
   const third = await run();
   assert.equal(third.ok, false);

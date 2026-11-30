@@ -1,6 +1,3 @@
-// Positive and negative code samples for source fingerprints added to previously declaration-only
-// capabilities. Positives are hand-written reimplementations; negatives are normal RightKit usage or
-// unrelated code that must never match. Consumed by ownership-fingerprint-samples.test.mjs and ownership.test.mjs.
 export const FINGERPRINT_SAMPLES = {
   "fsindex.api.getattrlistbulk": {
     "positive": [

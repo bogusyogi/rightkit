@@ -9,15 +9,12 @@ import { pureQuestion } from "./probe-memo.mjs";
 
 test("only questions whose answer cannot change during a run are remembered", () => {
   const c = ["-c", "safe.directory=D:/x", "-c", "core.fsmonitor=false"]; const sha = "3a017e99e2f69ab3c8cae9ca03a285b8de8cb5bf";
-  // The real repeats of 2026-11-17 (Dell, S1 check ledger).
   for (const args of [[...c, "rev-parse", "--show-toplevel"], [...c, "rev-parse", "--absolute-git-dir"], [...c, "rev-parse", "--show-object-format"], ["rev-parse", "--path-format=absolute", "--git-common-dir"],
     [...c, "rev-parse", "--verify", "--quiet", `${sha}^{commit}`], [...c, "rev-parse", "--verify", "--quiet", `${sha}^{tree}`], ["config", "--get", "remote.origin.url"], ["ls-tree", "-r", "--name-only", "-z", sha]]) assert.equal(pureQuestion("git", args), true, args.join(" "));
   assert.equal(pureQuestion("C:\\Program Files\\Git\\cmd\\git.exe", ["rev-parse", "--show-toplevel"]), true);
   assert.equal(pureQuestion("C:\\WINDOWS\\system32\\where.exe", ["rustright"]), true); assert.equal(pureQuestion("/usr/bin/which", ["rustright"]), true);
-  // Anything that reads the working tree, a moving name, or changes something is asked every time.
   for (const args of [["status", "--porcelain"], ["rev-parse", "HEAD"], ["rev-parse", "--verify", "--quiet", "main^{commit}"], ["rev-parse", "--verify", "--quiet", "HEAD^{tree}"], ["ls-tree", "-r", "--name-only", "-z", "HEAD"],
     ["config", "--get", "user.name"], ["config", "remote.origin.url", "x"], ["diff", "--quiet"], ["add", "-A"], ["rev-parse", "--show-toplevel", "--show-prefix"], ["ls-files"]]) assert.equal(pureQuestion("git", args), false, args.join(" "));
-  // A blob of a commit named by its full id, and a broker job's status by id (kept only when final, tested below).
   assert.equal(pureQuestion("git", ["show", `${sha}:rk/Cargo.toml`]), true);
   assert.equal(pureQuestion("C:\\Program Files\\Git\\cmd\\git.exe", ["show", `${sha}:app/pnpm-lock.yaml`]), true);
   for (const args of [["show", "HEAD:rk/Cargo.toml"], ["show", sha], ["show", `${sha}:a`, "--stat"], ["show", `main:${sha}`]]) assert.equal(pureQuestion("git", args), false, args.join(" "));
@@ -56,12 +53,11 @@ test("in one process an identical pure question starts one child; other commands
   assert.match(got.second, /^sha(1|256)$/); assert.equal(got.outputIsArray, true);
   const rows = fs.readFileSync(ledger, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
   const count = (pred) => rows.filter((x) => pred(x.args.join(" "))).length;
-  // spawnSync and execFileSync return different things, but it is one question: 1 real start for 5 calls, each caller answered in its own form.
   assert.equal(count((a) => a === "rev-parse --show-toplevel"), 1);
   assert.equal(count((a) => a === "status --porcelain"), 2, "a command that reads the working tree runs every time");
   assert.equal(count((a) => a.startsWith("rev-parse --verify --quiet 0000")), 2, "a failed question is asked again");
   assert.equal(count((a) => a === "rev-parse --show-object-format"), 1);
-  assert.equal(got.stats.answered, 5); // 2 spawnSync repeats, both execFileSync calls, the second object-format call
+  assert.equal(got.stats.answered, 5);
 });
 
 test("NN22: a whole-tree listing of a full commit id is kept on disk and answers the next process without starting git", (t) => {
@@ -69,8 +65,6 @@ test("NN22: a whole-tree listing of a full commit id is kept on disk and answers
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
   const sha = "3a017e99e2f69ab3c8cae9ca03a285b8de8cb5bf";
   assert.equal(pureQuestion("git", ["-c", "core.attributesFile=D:/tmp/rk-sealed-git-x/empty", "ls-tree", "-r", "-z", "--full-tree", sha]), true, "the sealed listing");
-  // A moving name is asked every time. Any other listing of a full id is a fixed answer too and is kept in this process (NN07: the app rules
-  // list the same commit once per stage); only the two whole-tree forms above go to the on-disk store (treeListStore, tested below).
   assert.equal(pureQuestion("git", ["ls-tree", "-r", "-z", "--full-tree", "HEAD"]), false, "ls-tree of HEAD");
   for (const args of [["ls-tree", "-r", "-z", sha], ["ls-tree", "-z", "--full-tree", sha], ["ls-tree", "-r", "--name-only", sha], ["ls-tree", "-r", "-z", "-l", sha]]) assert.equal(pureQuestion("git", args), true, args.join(" "));
   assert.equal(pureQuestion("git", ["ls-tree", "-r", "--format=%(objectname)", sha]), false, "a flag this list does not know is asked every time");
@@ -109,7 +103,6 @@ test("a broker job's status is kept only once the receipt records the job's end;
   assert.equal(FINAL_ONLY("git", "anything"), true);
 });
 
-// NN09 (Dell 2026-11-19): the managed rustright.cmd was never remembered across runs, so each compile run sent `cargo --version` through the broker.
 {
   const { test: t } = await import("node:test");
   const a = (await import("node:assert/strict")).default;
@@ -125,7 +118,7 @@ test("a broker job's status is kept only once the receipt records the job's end;
     const shim = np.join(dir, "rustright.cmd"); nfs.writeFileSync(shim, `@echo off\r\n"${exe}" %*\r\n`);
     const rows = new Map(); const cache = { read: (id) => (rows.has(id) ? { row: rows.get(id) } : null), write: (id, row) => rows.set(id, row) };
     const outcome = { ok: true, command: shim, version: "cargo 1.99.1" };
-    if (process.platform !== "win32" && !/^[A-Za-z]:\\/.test(exe)) return; // the shim shape is a Windows path; the pure reader is covered above
+    if (process.platform !== "win32" && !/^[A-Za-z]:\\/.test(exe)) return;
     a.equal(storedProbe(cache, "rustright", shim, "k"), null);
     storeProbe(cache, "rustright", shim, "k", outcome);
     a.deepEqual(storedProbe(cache, "rustright", shim, "k"), outcome, "the next run starts no process");

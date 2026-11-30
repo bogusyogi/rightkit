@@ -1,5 +1,3 @@
-// The ledger records a Windows shell-shim start as the process it carries (spawn-ledger.mjs unwrapCmdShim), so acceptance
-// judges see rustright/cargo/pnpm starts instead of opaque cmd.exe strings (NN40 on Dell, run muse-fulldev-4).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { unwrapCmdShim } from "./spawn-ledger.mjs";

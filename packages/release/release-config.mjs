@@ -1,26 +1,3 @@
-// The release config contract (M24): `right-release.config.json`, a finite, versioned JSON schema read by dev, build, doctor, install
-// and upload alike. A `.json` config is data: it is never imported or evaluated. `loadReleaseConfigSync` judges the file NAME before
-// anything is opened (an executable name handed to it is refused with RELEASE_CONFIG_LEGACY_EXECUTABLE) and loads the file strictly.
-//
-// Legacy branch: an app that has not moved yet owns only a `right-release.config.mjs`. `defaultReleaseConfigFile` keeps naming it while
-// no `right-release.config.json` sits beside it, and `importReleaseConfig` still imports that module (executable, outside M24; the
-// pipeline scanner reports it as R0-legacy-config). The sunset of the legacy branch is tracked separately. As soon as the JSON file
-// exists it wins by default and an explicit `--config x.json` always takes the strict loader; the module is never read for it.
-//
-// Load order (build, dev, upload): resolve the primary checkout and the config path first, then `loadReleaseConfigSync` parses the JSON
-// strictly (no comments, no trailing commas, no duplicate keys), checks `schema: 1` and the finite top-level key set, expands the
-// typed templates below, and runs the M24 pipeline validation (`pipeline-config.mjs`) so a command that is not an admitted RightKit
-// invocation stops the run before the #340 preflight and before any recipe executes. A hash alone is never trusted: each effect
-// boundary (build, sign, upload) loads and validates again.
-//
-// Typed templates (the only computation a config may express):
-//   { "$fromJson": { "file": "src-tauri/tauri.conf.json", "pointer": "/version" } }   a string read from an app-relative JSON file
-//   { "$fromToml": { "file": "src-tauri/Cargo.toml", "path": "package.version" } }    a string read from an app-relative TOML file
-//   { "$json": <value> }                                                              JSON.stringify(<value>), for a JSON argument
-//   "{{app}}" "{{version}}" "{{home}}" "{{localAppData}}"                              replaced inside any string value, `$comment`
-//                                                                                     included (write no token in a comment). localAppData is
-//                                                                                     %LOCALAPPDATA% on Windows and <home>/AppData/Local elsewhere
-// Anything else with braces is left alone, and an unknown {{token}} is an error.
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import os from "node:os";
@@ -37,12 +14,6 @@ export const RELEASE_CONFIG_SCHEMA = 1;
 export const MAX_CONFIG_BYTES = 1024 * 1024;
 export const LEGACY_EXECUTABLE_EXTENSIONS = Object.freeze([".mjs", ".js", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx"]);
 
-/**
- * The complete set of top-level keys. A key outside it is refused: a new capability is a RightKit change, not an app extension.
- * `runtimeArtifacts` was removed from the set (rightkit#753): no code read it, so an app that declared it got a silent no-op. It is now
- * refused with RELEASE_CONFIG_KEY. Runtime artifacts are staged by `sidecars` (kind native-library, onnxruntime, remote, resource) and
- * delivered by the runtime-artifact manifests (runtime-artifact-manifest.mjs, docs/RUNTIME-ARTIFACT-DELIVERY.md).
- */
 export const TOP_LEVEL_KEYS = Object.freeze([
   "$schema", "$comment", "schema", "app", "version", "channel", "distribution", "packageManager", "workdir", "targets", "development",
   "deps", "checks", "buildInputs", "hostedWorkflows", "devtools", "releaseSwitches", "qa", "nativeAssembly", "legal", "security", "web", "tests",
@@ -61,10 +32,6 @@ export class ReleaseConfigError extends Error {
 const fail = (code, message, details) => { throw new ReleaseConfigError(code, message, details); };
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
-/**
- * Judge a config file NAME. Throws for an executable config and for anything that is not `.json`. It touches no file: call it before
- * opening, importing or even resolving a repository, so a legacy config is refused on every route (dry runs included).
- */
 export function assertReleaseConfigFileName(file) {
   if (typeof file !== "string" || !file.trim()) fail("RELEASE_CONFIG_NOT_JSON", "a release config path is required (right-release.config.json)");
   const extension = path.extname(path.basename(file)).toLowerCase();
@@ -75,7 +42,6 @@ export function assertReleaseConfigFileName(file) {
   return file;
 }
 
-/** A hint for a missing config: a legacy sibling is named (never opened). */
 function missingConfigMessage(file) {
   const legacy = path.join(path.dirname(file), LEGACY_RELEASE_CONFIG_FILE);
   return existsSync(legacy)
@@ -83,12 +49,10 @@ function missingConfigMessage(file) {
     : `release config not found: ${file}`;
 }
 
-// ---- strict JSON ----------------------------------------------------------------------------------------------------------------
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const NUMBER = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
 const pointerKey = (key) => key.replaceAll("~", "~0").replaceAll("/", "~1");
 
-/** Parse JSON strictly and remember where every value starts: `{ value, offsets }` (offsets: JSON pointer -> character offset). */
 export function parseStrictJson(text) {
   const offsets = new Map();
   let pos = 0;
@@ -164,7 +128,6 @@ export function parseStrictJson(text) {
   return { value: result, offsets };
 }
 
-/** 1-based line of a JSON pointer in `text` (the nearest recorded ancestor when the exact pointer is not a source position). */
 export function lineOfPointer(text, offsets, pointer) {
   let current = pointer;
   while (current !== "" && !offsets.has(current)) current = current.slice(0, current.lastIndexOf("/"));
@@ -174,7 +137,6 @@ export function lineOfPointer(text, offsets, pointer) {
   return line;
 }
 
-// ---- templates ------------------------------------------------------------------------------------------------------------------
 function readInside(appRoot, relative, label, { readBytes, lstat }) {
   if (typeof relative !== "string" || !relative.trim() || path.isAbsolute(relative) || path.win32.isAbsolute(relative) || /^[A-Za-z]:/.test(relative) || relative.replaceAll("\\", "/").split("/").includes("..")) {
     fail("RELEASE_CONFIG_TEMPLATE", `${label}: file must be a relative path inside the app: ${JSON.stringify(relative)}`);
@@ -206,7 +168,6 @@ function scalarString(value, label) {
   return fail("RELEASE_CONFIG_TEMPLATE", `${label}: the referenced value must be a string or a number`);
 }
 
-/** Replace the typed templates in `node`. `context` carries the template values, the app root and the injectable file access. */
 function expand(node, context, label) {
   if (typeof node === "string") {
     return node.replace(/\{\{([A-Za-z][A-Za-z0-9]*)\}\}/g, (_, token) => {
@@ -251,18 +212,15 @@ function expand(node, context, label) {
   return out;
 }
 
-// ---- shape ----------------------------------------------------------------------------------------------------------------------
 const SAFE_APP = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SAFE_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 
-/** Schema, finite key set and the identity fields. Throws RELEASE_CONFIG_SCHEMA / RELEASE_CONFIG_KEY. */
 export function validateReleaseConfigShape(config, { file = RELEASE_CONFIG_FILE, phase = "final" } = {}) {
   if (!isObject(config)) fail("RELEASE_CONFIG_SCHEMA", `${file} must be a JSON object`, { file });
   if (config.schema !== RELEASE_CONFIG_SCHEMA) fail("RELEASE_CONFIG_SCHEMA", `${file}: unsupported config schema ${JSON.stringify(config.schema ?? null)} (expected ${RELEASE_CONFIG_SCHEMA})`, { file });
   const unknown = Object.keys(config).filter((key) => !TOP_LEVEL_KEYS.includes(key));
   if (unknown.length) fail("RELEASE_CONFIG_KEY", `${file}: unknown top-level key(s): ${unknown.join(", ")}. The config schema is finite (allowed: ${TOP_LEVEL_KEYS.filter((key) => !key.startsWith("$")).join(", ")}); a new capability is a RightKit change.`, { file, unknown });
   if (typeof config.app !== "string" || !SAFE_APP.test(config.app)) fail("RELEASE_CONFIG_SCHEMA", `${file}: app must be a safe name (letters, digits, . _ -)`, { file });
-  // Before template expansion a version may still be a { $fromJson | $fromToml } node or carry a {{token}}; the final check is strict.
   const versionIsTemplate = phase === "raw" && (isObject(config.version) || (typeof config.version === "string" && config.version.includes("{{")));
   if (config.version !== undefined && !versionIsTemplate && (typeof config.version !== "string" || !SAFE_VERSION.test(config.version))) fail("RELEASE_CONFIG_SCHEMA", `${file}: version must be a safe version string`, { file });
   for (const key of ["targets", "development", "buildInputs", "distribution"]) {
@@ -273,26 +231,10 @@ export function validateReleaseConfigShape(config, { file = RELEASE_CONFIG_FILE,
   return config;
 }
 
-// The same rule as UPDATER_KEY_ID_RE in github-updater-release.mjs, kept here because that module's import graph loads the release state
-// machine, which this loader must not depend on.
 const UPDATER_KEY_ID = /^[0-9A-F]{16}$/;
-// A typed template ({ "$fromJson": ... }) is a string only after expansion, so the raw-phase check leaves it to the final one.
 const isTemplateNode = (value) => isObject(value) && Object.keys(value).some((key) => key.startsWith("$"));
 const isBlank = (value) => value === undefined || value === null || (typeof value === "string" && !value.trim());
 
-/**
- * Field-level refusals that need no other part of the config, so a caller (the loader, the doctor) can list them next to every other
- * finding: `[{ name, code, pointer, detail }]`.
- *
- * `targets.<t>.updater.keyFile`: updater minisign keys come from the OS credential provider (`protected-credentials.mjs`, secret
- * "updater-signing-key", namespace `rightsuite-updater-key`; `sign-updater.mjs` refuses `--key-file`), so a config that names a key
- * file could only fail mid-signing. It is refused up front instead, and never forwarded.
- *
- * `distribution.updaterKeyId` must be 16 upper-case hex digits and, for a Right Suite app, a key the Right Suite contract accepts; a
- * Right Suite app must not declare an updater public key of its own (`distribution.updaterPublicKey`, `updaterPubkey`,
- * `targets.<t>.updater.pubkey` or `publicKey`) unless it is exactly a contract key's text. Publish and seal refuse the same things
- * (`resolveUpdaterTrust`); here they are found before a build starts.
- */
 export function releaseConfigFieldProblems(config) {
   const problems = [];
   if (!isObject(config)) return problems;
@@ -345,12 +287,6 @@ function packageScripts(appRoot, readText) {
   } catch { return undefined; }
 }
 
-/**
- * Load, validate and expand a release config. Returns `{ config, configPath, appRoot, sha256, inputs, lineOf }`. Throws ReleaseConfigError
- * (RELEASE_CONFIG_LEGACY_EXECUTABLE | _NOT_JSON | _NOT_FOUND | _INVALID_JSON | _SCHEMA | _KEY | _UPDATER_KEY_FILE | _UPDATER_KEY_ID | _UPDATER_PUBLIC_KEY | _TEMPLATE | _M24). `validatePipeline: false`
- * skips only the M24 command admission (the pipeline scanner reports those findings itself); nothing else is optional.
- * File access, the generator registry, the environment and the home directory are injectable for tests.
- */
 export function loadReleaseConfigSync(file, {
   validatePipeline = true, registry, containment, env = process.env, homedir = () => os.homedir(),
   readText = (target) => readFileSync(target, "utf8"), readBytes = (target) => readFileSync(target), lstat = lstatSync,
@@ -371,8 +307,6 @@ export function loadReleaseConfigSync(file, {
   const raw = parsed.value;
   validateReleaseConfigShape(raw, { file: configPath, phase: "raw" });
   const inputs = new Map();
-  // {{localAppData}} is %LOCALAPPDATA% on Windows. Elsewhere it is the Windows profile default under the home directory (a path
-  // no other host uses), so one config that names a Windows install path loads on every host instead of failing on the Mac.
   const base = { appRoot, inputs, readBytes, lstat, values: { home: homedir(), localAppData: env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"), app: "", version: "" } };
   base.values.app = expand(raw.app, { ...base }, "/app");
   if (raw.version !== undefined) base.values.version = expand(raw.version, { ...base, values: { ...base.values, version: "" } }, "/version");
@@ -399,25 +333,16 @@ export function loadReleaseConfigSync(file, {
   };
 }
 
-/** The config object only (what `(await import(configPath)).default` used to be). */
 export async function loadReleaseConfig(file, options) {
   return loadReleaseConfigSync(file, options).config;
 }
 
-/** True for a `.json` config path: the only extension the strict loader accepts. */
 export const isJsonReleaseConfig = (file) => typeof file === "string" && path.extname(file).toLowerCase() === ".json";
 
-/** The config name a command defaults to: `right-release.config.json` when `dir` holds it, else the legacy module an unmoved app still owns. */
 export function defaultReleaseConfigFile(dir = process.cwd(), { exists = existsSync } = {}) {
   return exists(path.join(dir, RELEASE_CONFIG_FILE)) ? RELEASE_CONFIG_FILE : LEGACY_RELEASE_CONFIG_FILE;
 }
 
-/**
- * Load the config at `file` for a command. A `.json` path goes through the strict, M24-validated loader (throws ReleaseConfigError); any
- * other path is the legacy branch and is imported as before. Legacy-only options: `query` is the cache-busting query a site appends
- * (`upload=<ts>`, `commit=<sha>`) so a module re-evaluates per run, and `lenient` keeps the `default ?? config ?? module` fallback the
- * app-root commands accept; every other option goes to `loadReleaseConfigSync`.
- */
 export async function importReleaseConfig(file, { query, lenient = false, ...loadOptions } = {}) {
   const absolute = path.resolve(file);
   if (isJsonReleaseConfig(absolute)) return loadReleaseConfigSync(absolute, loadOptions).config;
@@ -425,7 +350,6 @@ export async function importReleaseConfig(file, { query, lenient = false, ...loa
   return lenient ? loaded.default ?? loaded.config ?? loaded : loaded.default;
 }
 
-/** `{ config, appRoot, configPath }` for the commands that need the app root beside the config. */
 export async function loadAppConfigFile(file = RELEASE_CONFIG_FILE, options) {
   const loaded = loadReleaseConfigSync(file, options);
   return { config: loaded.config, appRoot: loaded.appRoot, configPath: loaded.configPath };

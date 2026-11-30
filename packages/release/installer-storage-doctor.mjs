@@ -10,7 +10,6 @@ const REPO_DESTINATION = /(?:--package-root\s+|(?:^|\s))(?:["']?(?:\$\{?(?:REPO_
 const MANAGED_DESTINATION = /(?:RIGHT_RELEASE_ARTIFACT_DIR|RIGHTKIT_MANAGED_ROOT|\.rightkit-managed|managedRoot|artifact(?:s)?\/)/i;
 export const DEFAULT_STORAGE_THRESHOLD_BYTES = 5_000_000_000;
 
-/** Report-only check for product scripts that copy installers into a checkout. */
 export function findInstallerCopyScripts({ appRoot, workspaceRoot = "/Volumes/D/claude", knownPaths = ["scraperight/package.sh"], managedRoot = resolveManagedRoot() } = {}) {
   const findings = [];
   const seen = new Set();
@@ -42,7 +41,7 @@ export function findInstallerCopyScripts({ appRoot, workspaceRoot = "/Volumes/D/
           if (!isManagedDestination(segment, managedRoot) && isRepoInstallerCopy(segment)) add(packageFile, index + 1, segment, `script ${name} copies installer into repository output path`);
         }
       }
-    } catch { /* malformed package.json is reported by existing doctor checks */ }
+    } catch {  }
   }
   const root = path.resolve(appRoot);
   for (const entry of safeEntries(root)) {
@@ -71,7 +70,6 @@ function destinationFor(line) {
   return match?.[1] ?? null;
 }
 
-/** Find repository subdirectories above storage threshold outside managed root. */
 export function findLargeRepositorySubdirectories({ appRoot, managedRoot = resolveManagedRoot(), thresholdBytes = DEFAULT_STORAGE_THRESHOLD_BYTES, ignored = gitIgnored, declared = [] } = {}) {
   if (!Number.isFinite(thresholdBytes) || thresholdBytes < 1) throw new TypeError("thresholdBytes must be positive");
   const root = path.resolve(appRoot);
@@ -79,8 +77,6 @@ export function findLargeRepositorySubdirectories({ appRoot, managedRoot = resol
   const findings = [];
   const inside = (candidate, parent) => candidate === parent || candidate.startsWith(`${parent}${path.sep}`);
   const managedIgnored = ignoredRoot && inside(ignoredRoot, root) ? Boolean(ignored(ignoredRoot, root)) : false;
-  // App-declared durable stores (model stores, test fixture roots) are intentional and exempt.
-  // Each needs a reason: config `storage.declaredStores: [{ path, reason }]`, paths relative to the app root.
   const declaredRoots = (declared ?? []).map((item) => {
     if (!item?.path || !String(item.reason ?? "").trim()) throw new TypeError("storage.declaredStores entries need path and reason");
     const resolved = path.resolve(root, item.path);

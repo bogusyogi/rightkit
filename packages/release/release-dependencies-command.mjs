@@ -6,7 +6,6 @@ import { assertReleaseDependencies } from "./release-dependencies.mjs";
 import { nodeHostTriple } from "./stage-sidecar-command.mjs";
 import { expandPackageRecipeTarget } from "./package-recipe-targets.mjs";
 
-/** Standalone policy check: host target by default, all declared release targets on request. */
 export async function main(argv, { cwd = process.cwd(), platform = process.platform, arch = process.arch, run } = {}) {
   let configPath = defaultReleaseConfigFile(cwd), selected, allTargets = false;
   for (let i = 0; i < argv.length; i += 1) {

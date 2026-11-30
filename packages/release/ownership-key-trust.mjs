@@ -37,7 +37,6 @@ export function normalizeKeyAuthority(authority) {
   return { repositoryIdentity, checkoutPath };
 }
 
-/** Merge a fully verified key log into protected policy without changing policy fields. */
 export function prepareTrustUpdate(existing, { log, rootFingerprint, baseline, authority } = {}) {
   if (!HEX.test(rootFingerprint ?? "")) throw new Error("root fingerprint must be a lowercase SHA-256 SPKI fingerprint");
   const current = existing == null ? null : copyJson(existing);
@@ -128,7 +127,6 @@ function validateCommittedAuthority(authority, log, rootFingerprint, checkpoint,
   return committed.authority;
 }
 
-/** Read & verify authority-bound committed key state from its pinned local checkout. */
 export function readCommittedKeyAuthority(trust) {
   try {
     if (!trust?.keyAuthority || !HEX.test(trust.rootFingerprint ?? "") || !trust.keyCheckpoint) throw new Error("protected key authority, root pin, or checkpoint is unavailable");
@@ -286,31 +284,22 @@ function atomicProtectedWrite(file, trust) {
   }
 }
 
-/** Elevated child entrypoint. Writes only the fixed native trust path. */
 const versionParts = (value) => String(value).split(".").map(Number);
 function versionAtLeast(value, floor) {
   const a = versionParts(value), b = versionParts(floor);
   for (let i = 0; i < Math.max(a.length, b.length); i += 1) { const x = a[i] ?? 0, y = b[i] ?? 0; if (x !== y) return x > y; }
   return true;
 }
-/**
- * Floors follow the installed (digest-verified) RightKit release this elevated code runs from:
- * its own catalog digest/version and scanner version. Floors only ever rise; an older installed
- * release leaves the existing floors untouched. The request never supplies floors.
- */
 export function raiseFloorsToInstalledRelease(trust, { manifest = installedCatalog(), scannerVersion = SCANNER_VERSION, policy } = {}) {
   const catalogVersion = String(manifest?.version ?? "");
   if (!/^\d+(?:\.\d+)*$/.test(catalogVersion) || !/^\d+(?:\.\d+)*$/.test(scannerVersion)) return trust;
   if (!versionAtLeast(catalogVersion, trust.minimumCatalogVersion ?? "0") || !versionAtLeast(scannerVersion, trust.minimumScannerVersion ?? "0")) return trust;
   const raised = { ...trust, minimumCatalogVersion: catalogVersion, minimumScannerVersion: scannerVersion, minimumCatalogDigest: createHash("sha256").update(canonicalJson(manifest)).digest("hex") };
-  // Step 2/3: pin the policy bundle (catalog + registry + dependency allowlist + scanner version + scanner source
-  // digests) and copy the proposed allowlist into protected trust. A malformed allowlist leaves trust untouched.
   let pinned;
   try { pinned = pinInstalledPolicy(raised, { manifest, scannerVersion, policy }); } catch { return trust; }
   if (!pinned || !validateTrustRegistry(pinned).ok) return trust;
   return pinned;
 }
-/** Allowlist and registry bytes of the installed release; the request never supplies them. */
 export function installedPolicyInputs() {
   const dir = path.dirname(fileURLToPath(import.meta.url));
   return { allowlist: JSON.parse(readFileSync(path.join(dir, ALLOWLIST_FILE), "utf8")), registry: installedRepositoryRegistry() };
@@ -323,7 +312,6 @@ function pinInstalledPolicy(trust, { manifest, scannerVersion, policy }) {
 }
 function installedCatalog() { return JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "rightkit-ownership.json"), "utf8")); }
 
-/** Typed, non-blocking warnings from the registry merge. The trust update still applies everything else. */
 export const REPOSITORY_DRIFT_CODE = "RK_OWNERSHIP_REPOSITORY_DRIFT";
 export const REPOSITORY_REGISTRY_MALFORMED_CODE = "RK_OWNERSHIP_REPOSITORY_REGISTRY_MALFORMED";
 const warning = (code, message, repositoryIdentity) => ({ code, type: code, message, ...(repositoryIdentity ? { repositoryIdentity } : {}) });
@@ -337,7 +325,6 @@ function installedRepositoryRegistry() {
   try { return JSON.parse(readFileSync(file, "utf8")); }
   catch { throw new Error("ownership repository registry is malformed JSON"); }
 }
-/** Fail closed: every entry must be exact, canonical, unique, and pass validateTrustRegistry's repository rules. */
 function validatedRegistryEntries(registry) {
   if (!exactObject(registry, ["schema", "repositories"]) || registry.schema !== 1 || !Array.isArray(registry.repositories) || !registry.repositories.length) throw new Error("ownership repository registry schema is malformed");
   const identities = new Set();
@@ -350,19 +337,10 @@ function validatedRegistryEntries(registry) {
     if (identities.has(identity)) throw new Error(`ownership repository registry duplicates ${identity}`);
     identities.add(identity);
   }
-  // Floors are placeholders here: only the repository rules of validateTrustRegistry are being checked.
   const probe = validateTrustRegistry({ schema: 1, minimumScannerVersion: "0", minimumCatalogVersion: "0", revokedKeyIds: [], verifiedTrackingEvidence: [], repositories: registry.repositories, provenance: [] });
   if (!probe.ok) throw new Error(`ownership repository registry is invalid: ${probe.problems.join("; ")}`);
   return registry.repositories.map(copyJson);
 }
-/**
- * Additions only, from the committed sibling registry. The trust request never supplies registrations.
- * Returns { trust, warnings }; it never throws for registry problems, so revocations and floors always apply.
- * - An identity already registered with different roots or visibility keeps its protected entry unchanged,
- *   that registry entry is skipped, and a RK_OWNERSHIP_REPOSITORY_DRIFT warning is returned.
- * - A malformed registry file skips the whole registry merge with a RK_OWNERSHIP_REPOSITORY_REGISTRY_MALFORMED warning.
- * Provenance, exceptions, and every other field are untouched. firstInstall starts from no registrations.
- */
 export function mergeRepositoriesFromInstalledRelease(trust, { firstInstall = false, registry } = {}) {
   if (!Array.isArray(trust?.repositories)) throw new Error("protected repository registry missing");
   const existing = firstInstall ? [] : trust.repositories.map(copyJson);
@@ -394,15 +372,12 @@ export function performProtectedTrustUpdate({ log, rootFingerprint, baseline, au
   ensureNoLinks(file);
   const releaseLock = acquireUpdateLock(directory);
   try {
-    // Re-read under the protected lock so every accepted checkpoint follows latest disk state.
     let existing = null;
     try { lstatSync(file); auditProtected(file); existing = readExisting(file); } catch (error) { if (error.code !== "ENOENT") throw error; existing = null; }
     const prepared = prepareTrustUpdate(existing, { log, rootFingerprint, baseline, authority });
     const merged = mergeRepositoriesFromInstalledRelease(prepared, { firstInstall: existing == null });
     const trust = raiseFloorsToInstalledRelease(merged.trust);
     if (trust.keyAuthority) validateCommittedAuthority(trust.keyAuthority, log, trust.rootFingerprint, trust.keyCheckpoint);
-    // Windows: elevation is not a human gate (silent-elevation policy, already-elevated SSH sessions), so the
-    // updater itself demands an on-screen password verification by the signed-in user before any write.
     if (process.platform === "win32") (presence ?? requireWindowsPresence)({ summary: presenceSummary({ existing, next: trust }) });
     atomicProtectedWrite(file, trust);
     auditProtected(file);

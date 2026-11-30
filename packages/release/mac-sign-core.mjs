@@ -1,5 +1,3 @@
-// Signing loop for sign-macos.mjs, separated from the CLI so tests can drive it with a fake signer.
-// One entry = one codesign invocation, in the given order (the caller orders inside-out).
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileEvidence } from "./macos-file-evidence.mjs";
@@ -7,14 +5,12 @@ import { CODESIGN_OPTION_FLAGS } from "./mac-signing-matrix.mjs";
 
 export const SIGN_MANIFEST_SCHEMA = 1;
 
-/** `--options` value: hardened runtime first (unless disabled), then the extra names. */
 export function codesignOptionsValue({ hardenedRuntime = true, options = [] } = {}) {
   return [...(hardenedRuntime ? ["runtime"] : []), ...options.filter((item) => item !== "runtime")].join(",");
 }
 
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/;
 
-/** A codesign `--identifier` value: reverse-DNS characters (letters, digits, `.`, `-`), no spaces, no leading dash. Returns it, or throws. */
 export function validateCodesignIdentifier(identifier, label = "codesign identifier") {
   if (typeof identifier !== "string" || !IDENTIFIER_PATTERN.test(identifier)) {
     throw Object.assign(new Error(`${label} must be 1-255 characters of letters, digits, '.' and '-', starting with a letter or digit: ${JSON.stringify(identifier)}`), { code: "MAC_SIGN_IDENTIFIER_INVALID" });
@@ -22,10 +18,6 @@ export function validateCodesignIdentifier(identifier, label = "codesign identif
   return identifier;
 }
 
-/**
- * codesign argv for one entry. With no entitlements/options/identifier it is the historical `--force --options runtime --timestamp --sign <id> <file>`.
- * An optional `identifier` adds `--identifier <id>` between `--timestamp` and `--sign`.
- */
 export function macCodesignArgs({ file, identity, entitlements, hardenedRuntime, options, identifier }) {
   const flags = codesignOptionsValue({ hardenedRuntime, options });
   if (identifier !== undefined) validateCodesignIdentifier(identifier);
@@ -34,7 +26,6 @@ export function macCodesignArgs({ file, identity, entitlements, hardenedRuntime,
     ...(entitlements ? ["--entitlements", path.resolve(entitlements)] : []), file];
 }
 
-/** Parse the JSON manifest release.mjs writes for a signing step with per-file settings. */
 export function parseSignManifest(text) {
   let manifest;
   try { manifest = JSON.parse(text); } catch { throw new Error("signing manifest is not valid JSON"); }
@@ -52,14 +43,6 @@ export function parseSignManifest(text) {
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/**
- * Sign, verify and record evidence for each entry. Throws Error(message) on the first failure.
- * Injectable: signOne(args) -> spawn-style result, inspect(cmd, args) -> output string (throws on failure),
- * evidence(file), hashFile(file).
- * Optional per-file identifiers: `identifiers` is a map from bundle-relative path (resolved against `bundle`; the bundle itself is `.`) to a codesign
- * identifier, or a function (relativePath, entry) -> identifier | undefined. An entry's own `identifier` wins; with neither,
- * no `--identifier` is passed. Every identifier is validated before anything is signed.
- */
 export function signMacosEntries(entries, { identity, signOne, inspect, evidence = fileEvidence, hashFile = (file) => fileEvidence(file).sha256, identifiers, bundle }) {
   const planned = entries.map((entry) => {
     const relative = bundle ? path.relative(bundle, entry.file).split(path.sep).join("/") || "." : entry.file;

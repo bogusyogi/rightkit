@@ -1,24 +1,3 @@
-// right-release iOS upload (bogusyogi/rightkit#349): a sealed, signed IPA to TestFlight, then the exact build into beta groups.
-// Build-free: it reads only the sealed release that `right-release build --platform ios` wrote. Dry run is the default (as
-// for Android): everything local is verified and the exact plan is printed; no Keychain item is read and nothing leaves the
-// machine. `--apply` uploads.
-//
-// Config (release config, top level):
-//   distribution: {
-//     provider: "app-store-connect",
-//     appId: "6806854037",                 // optional: the App Store Connect app id; when absent it is looked up from bundleId at --apply
-//     bundleId: "app.heardright.ios.native",
-//     track: "testflight",                 // the only track; there is no App Store submission
-//     groups: "all" | ["Internal Dogfood"], // REQUIRED: no implicit policy
-//     submitExternalBetaReview: false,      // default false; true creates the TestFlight beta app review submission for external groups
-//     waitTimeoutSeconds: 1800, pollIntervalSeconds: 20,
-//     credentials: { keyService?, keyIdService?, issuerService?, account? },   // Keychain service NAMES only
-//   }
-//
-// Credentials (settled decision D4: no credential sits in a file): the .p8, key id and issuer id come from the macOS login
-// Keychain (ios-asc-credentials.mjs) and live only in memory. A key path, key id, issuer or key in the config or the environment is
-// refused. The IPA is uploaded in process through the App Store Connect build-upload resources (ios-build-upload.mjs), the
-// TestFlight steps use the same in-memory ES256 JWT. No file, temp or not, ever holds the key; no altool, no Transporter.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
@@ -53,7 +32,6 @@ export class IosUploadError extends Error {
 }
 const refuse = (code, message) => { throw new IosUploadError(code, message); };
 
-// ---- config ------------------------------------------------------------------------------------------------------
 export function validateIosDistribution(distribution) {
   if (!distribution || typeof distribution !== "object" || Array.isArray(distribution)) refuse("IOS_UPLOAD_CONFIG_INVALID", "release config distribution is required");
   if (distribution.provider !== IOS_PROVIDER) refuse("IOS_UPLOAD_CONFIG_INVALID", `release config distribution.provider must be ${IOS_PROVIDER} for an iOS upload`);
@@ -62,7 +40,6 @@ export function validateIosDistribution(distribution) {
     if (CREDENTIAL_LIKE.test(key)) refuse("IOS_ASC_CREDENTIAL_SOURCE_REFUSED", `distribution.${key} is refused: App Store Connect credentials are read only from the macOS login Keychain (distribution.credentials names the Keychain services), never from the config, a file or the environment`);
     refuse("IOS_UPLOAD_CONFIG_INVALID", `distribution has unsupported key ${key} (allowed: ${DISTRIBUTION_KEYS.join(", ")})`);
   }
-  // appId is optional: absent, --apply resolves it from bundleId through the App Store Connect API (resolveAscAppId).
   const appId = distribution.appId === undefined ? null : String(distribution.appId);
   if (appId !== null && !/^\d{5,20}$/.test(appId)) refuse("IOS_UPLOAD_CONFIG_INVALID", "distribution.appId must be the numeric App Store Connect app id (or omit it to resolve it from bundleId)");
   const bundleId = String(distribution.bundleId ?? "");
@@ -96,10 +73,6 @@ export function validateIosDistribution(distribution) {
 
 const APP_ID_PENDING = "{appId from bundleId}";
 
-/**
- * The App Store Connect app id for a bundle id: exactly one app whose bundleId equals it (the filter is not trusted to be exact).
- * Read with the same in-memory JWT as the upload, so the config needs only the bundle id.
- */
 export async function resolveAscAppId({ client, bundleId }) {
   const apps = await client.getAll(`/v1/apps?${new URLSearchParams({ "filter[bundleId]": bundleId, limit: "200" })}`);
   const exact = apps.filter((app) => String(app?.attributes?.bundleId ?? "") === bundleId);
@@ -109,7 +82,6 @@ export async function resolveAscAppId({ client, bundleId }) {
   return id;
 }
 
-/** The plan printed by a dry run: pure data, no secret, no Keychain read. */
 export function iosUploadPlan({ distribution, ipa, receipt }) {
   const appId = distribution.appId ?? APP_ID_PENDING;
   return {
@@ -128,13 +100,8 @@ export function iosUploadPlan({ distribution, ipa, receipt }) {
   };
 }
 
-// ---- authorisation -----------------------------------------------------------------------------------------------
-
-/** Local checks only; no network, no secret. The sealed release is the only input: build-free by construction. */
 export async function authorizeIosUpload({ releaseId, cwd = process.cwd(), configName = defaultReleaseConfigFile(cwd), env = process.env }) {
   if (!RELEASE_ID.test(releaseId ?? "")) refuse("IOS_UPLOAD_RELEASE_REQUIRED", "--release <sealed-id> is required");
-  // Source identity (release-source-identity.mjs, item 7 row 7.04). Outside a door run: the checkout's HEAD, primary worktree and a clean
-  // status, as always. Inside one: the selected commit and its verified snapshot, with HEAD, status and branch of the checkout unread.
   const release = resolveReleaseSource({ cwd, env });
   assertReleaseSource(release, { commandId: "right-release upload", env });
   const split = isSnapshotSource(release);
@@ -143,23 +110,18 @@ export async function authorizeIosUpload({ releaseId, cwd = process.cwd(), confi
   const configPath = path.resolve(cwd, configName);
   assertInsideSource(release, configPath, "the release config");
   if (!existsSync(configPath)) refuse("IOS_UPLOAD_CONFIG_INVALID", `release config is required: ${configName}`);
-  // A legacy config is a module that runs on import (a JSON config is data): loaded only after the tree is proven clean.
   const config = await importReleaseConfig(configPath, { query: `upload=${Date.now()}` });
   const distribution = validateIosDistribution(targetDistribution(config, "ios"));
   const sealedDir = path.join(repoRoot, ".right-release", "sealed", releaseId, "ios");
-  // The sealed release, its signing receipts and the state live where the build wrote them (the checkout's `.right-release`); the scope of
-  // the ownership scan is read from the snapshot's own config and project, which are the commit's.
   const appRoot = split ? release.checkoutAppRoot : path.dirname(configPath);
   const scopeRepoRoot = split ? release.snapshot : repoRoot;
   const scopeAppRoot = path.dirname(configPath);
-  // The IPA is verified by a streamed hash and never held in memory (streamRoles); the parts are read as byte ranges at upload time.
   const sealed = verifyPublicationRelease({ sealedDir, repoRoot, appRoot, commit, app: config.app, version: config.version, platform: "ios", configPath, releaseId, streamRoles: ["ipa"], ownershipScope: iosOwnershipScope({ repoRoot: scopeRepoRoot, appRoot: scopeAppRoot, target: config.targets?.ios, nativeAssembly: config.nativeAssembly }) },
     split ? { verifyOwnership: (expected, root, scanRoot, scope) => verifyOwnershipEvidence(expected, root, scanRoot, scope, release) } : {});
   if (split) assertBindsSource(release, sealed.manifest, "the sealed release");
   const entries = sealed.manifest.files.filter((entry) => entry.role === "ipa");
   if (entries.length !== 1) refuse("IOS_IPA_MISSING", "the sealed release must hold exactly one ipa entry");
   const ipa = sealed.artifacts.get(entries[0].name);
-  // The build receipt rides in the seal; it names the version, build number, team and bundle id of exactly this IPA.
   const receiptEntry = (sealed.manifest.signing?.receipts ?? []).map((item) => ({ item, value: tryParse(path.resolve(appRoot, item.file), item.sha256) })).find((candidate) => candidate.value?.contract === IOS_SIGNING_CONTRACT);
   if (!receiptEntry) refuse("IOS_RECEIPT_MISSING", "the sealed release has no iOS build receipt");
   const receipt = receiptEntry.value;
@@ -177,7 +139,6 @@ function tryParse(file, expectedSha256) {
   } catch { return undefined; }
 }
 
-// ---- the command -------------------------------------------------------------------------------------------------
 const writeJsonAtomic = (file, value) => {
   mkdirSync(path.dirname(file), { recursive: true });
   const temporary = `${file}.tmp-${process.pid}`;
@@ -185,11 +146,6 @@ const writeJsonAtomic = (file, value) => {
   renameSync(temporary, file);
 };
 
-/**
- * The journal of build uploads this vault created: {buildUploadId, buildUploadFileId, appId, version, build, ipaSha256}. It is written
- * (atomically) right after each create POST, and an App Store Connect record is adopted only if it is listed here for the same IPA.
- * A missing file is an empty journal; an unreadable or malformed one is an error, never an empty journal.
- */
 export function buildUploadJournal(dir, appId) {
   const file = path.join(dir, `ios-build-uploads.${appId}.json`);
   const read = () => {
@@ -210,7 +166,6 @@ export function buildUploadJournal(dir, appId) {
   return { file, read, record };
 }
 
-/** A marker may only be trusted for the very IPA, app and build number it was written for. */
 function readMarker(file, expected, label) {
   let marker;
   try { marker = JSON.parse(readFileSync(file, "utf8")); } catch { refuse("IOS_UPLOAD_MARKER_INVALID", `${label} marker ${file} is unreadable; inspect App Store Connect and remove it only if the build was not uploaded`); }
@@ -241,10 +196,8 @@ export async function runIosUpload({
     if (error instanceof IosHostError) refuse(error.code, error.message);
     throw error;
   }
-  // One apply per release at a time (the same pid lock the build lane uses).
   const lock = acquireLock(path.join(auth.repoRoot, ".right-release", "locks", `ios-upload-${releaseId}.lock.json`), `right-release upload --platform ios ${releaseId}`);
   try {
-    // The Keychain is read only in the GUI (Aqua) session; an SSH session is refused before any read. The key is read once, lazily.
     let ascClient;
     const client = () => {
       if (ascClient) return ascClient;
@@ -267,16 +220,12 @@ export async function runIosUpload({
       return { applied: false, alreadyDistributed: true, plan };
     }
 
-    // 1. The sealed bytes are uploaded once, in process (or an existing upload is resumed); a rerun after a later failure skips straight
-    //    to the TestFlight steps, but only on a marker written for this very IPA, app and build number.
     const waits = { ...(sleep ? { sleep } : {}), ...(monotonic ? { monotonic } : {}) };
     if (!existsSync(uploadedMarker)) {
-      const source = fileSource(auth.ipa.file, auth.entry); // streamed hash; refuses bytes that changed since the seal
+      const source = fileSource(auth.ipa.file, auth.entry);
       log(`right-release upload: uploading ${ipaEvidence.name} through the App Store Connect API (in process, no key file)`);
       const uploaded = await uploadIpaToAppStoreConnect({
         client: client(), appId: plan.appId, marketingVersion: plan.marketingVersion, buildNumber: plan.buildNumber, source, fileName: ipaEvidence.name, fetchImpl,
-        // Xcode's export registers an empty build upload during the build; only one created between the sealed export start (less 30 s of
-        // clock skew) and the receipt may be adopted. A receipt without exportStartedAt (sealed before it existed) adopts nothing.
         exportWindow: auth.receipt?.exportStartedAt && auth.receipt?.builtAt ? { notBefore: new Date(Date.parse(auth.receipt.exportStartedAt) - 30_000).toISOString(), notAfter: auth.receipt.builtAt } : undefined,
         journal: buildUploadJournal(journalDir ?? (env.RIGHT_RELEASE_VAULT_STATE_ROOT ? path.join(path.resolve(env.RIGHT_RELEASE_VAULT_STATE_ROOT), "ios-build-uploads") : path.join(auth.repoRoot, ".right-release", "state", "ios-build-uploads")), plan.appId),
         pollIntervalMs: auth.distribution.pollIntervalSeconds * 1000, timeoutMs: auth.distribution.waitTimeoutSeconds * 1000, ...waits,
@@ -289,7 +238,6 @@ export async function runIosUpload({
       log(`right-release upload: ${releaseId} was already uploaded; continuing with TestFlight`);
     }
 
-    // 2. TestFlight: the exact build into the beta groups.
     const distributed = await distributeToTestFlight({
       client: client(), appId: plan.appId, marketingVersion: plan.marketingVersion, buildNumber: plan.buildNumber, groups: auth.distribution.groups,
       submitExternalBetaReview: auth.distribution.submitExternalBetaReview,
@@ -305,7 +253,6 @@ export async function runIosUpload({
   } finally { lock.release(); }
 }
 
-/** Entry used by upload-release.mjs for --platform ios. Exit code 0 on success, 1 on any refusal. */
 export async function main({ releaseId, configName, apply, dryRun }) {
   if (apply && dryRun) { console.error("right-release upload: --apply and --dry-run are mutually exclusive"); return 2; }
   try {

@@ -46,7 +46,6 @@ export function parseCargoPublishArgs(argv, cwd = process.cwd()) {
 const OFFLINE_CACHE_MISS = /(?:attempting to make an HTTP request, but --offline was specified|as a reminder, you're using offline mode(?: \(--offline\))?)/i;
 const OFFLINE_READ_ONLY_COMMANDS = new Set(["metadata", "package"]);
 
-/** Retry only a Cargo offline cache miss for metadata/package inspection, once with normal network access. */
 export async function runCargoReadOnly(args, settings, execute, onOfflineFailure = () => {}) {
   const subcommand = args[0];
   if (!OFFLINE_READ_ONLY_COMMANDS.has(subcommand) || !args.includes("--offline")) {
@@ -72,9 +71,6 @@ export async function runCargoReadOnly(args, settings, execute, onOfflineFailure
   };
 }
 
-// A committed ci/runtime-budget-deferred.json names crates whose runtime-budget refusal is deferred by an
-// explicit decision (who, when, why). The refusal is still printed; a listed crate publishes with the
-// deferral logged. Returns the logged reason, or null when the crate is not listed.
 export function runtimeBudgetDeferral(crateDir, crate) {
   const file = path.join(crateDir, "..", "..", "ci", "runtime-budget-deferred.json");
   let data;
@@ -83,17 +79,8 @@ export function runtimeBudgetDeferral(crateDir, crate) {
   return `${data.reason} (${data.approvedBy}, ${data.approved}; ci/runtime-budget-deferred.json)`;
 }
 
-// Plan step label -> the `provenGateSteps` key whose proof lets that step be skipped.
 const PROVEN_STEP = Object.freeze({ "secret scan": "secretScan", format: "fmt", tests: "tests", clippy: "clippy" });
 
-/**
- * `proven` (from `provenGateSteps(evidence)`) removes a secret scan, format, tests or clippy step the evidence
- * already proves for this exact commit; the runtime budget, package contents, archive hash and registry steps
- * are never skippable. `verifyOnPublish` (real publish only) drops the separate registry dry-run and lets the
- * real `cargo publish` run Cargo's own verify build (no `--no-verify`), so the package compiles once, before
- * the upload, instead of in a dry-run and not at all in the publish. `packageVerified` is set only after
- * explicit evidence reuse proves a successful standalone package verification; hash checking stays mandatory.
- */
 export function buildCargoPublishPlan({ crate, crateDir, dryRun, allowDirty = false, proven = {}, verifyOnPublish = false, packageVerified = false, offlineReadOnly = false }) {
   const offline = offlineReadOnly ? ["--offline"] : [];
   const dryRunArgs = ["publish", "--dry-run", "-p", crate];
@@ -103,8 +90,6 @@ export function buildCargoPublishPlan({ crate, crateDir, dryRun, allowDirty = fa
   const verifyHere = verifyOnPublish && !dryRun;
   const plan = [
     { label: "secret scan", internal: "secret-scan", crateDir },
-    // Runtime-budget crates (runtime-budgets.mjs) must carry a measured runtime-budget.json for this
-    // version on every required host. Dry-run reports the check; a real publish refuses it.
     { label: "runtime budget", internal: "runtime-budget", crate, crateDir },
     { label: "format", command: "cargo", args: ["fmt", "-p", crate, "--check"] },
     { label: "tests", command: "cargo", args: ["test", "-p", crate, "--", "--test-threads=1"] },
@@ -113,11 +98,6 @@ export function buildCargoPublishPlan({ crate, crateDir, dryRun, allowDirty = fa
     ...((verifyHere || packageVerified) ? [] : [{ label: "registry dry-run", command: "cargo", args: dryRunArgs }]),
   ].filter((step) => !(PROVEN_STEP[step.label] && proven[PROVEN_STEP[step.label]] === true));
   if (!dryRun) plan.push(
-    // `publish --dry-run` leaves its archive under target/package/tmp-crate on current Cargo; package
-    // explicitly to bind target/package/<name>-<version>.crate to evidence before Cargo uploads. Always
-    // online and --locked, like qualification: offline packaging resolves the archive's Cargo.lock from
-    // only the .crate files already downloaded, so a sibling published since then silently resolves to an
-    // older version and the archive no longer matches its evidence hash.
     { label: "package archive", command: "cargo", args: ["package", "--locked", "--no-verify", "-p", crate, ...(allowDirty ? ["--allow-dirty"] : [])] },
     { label: "package location", command: "cargo", args: ["metadata", ...offline, "--format-version", "1", "--no-deps"], capture: true },
     { label: "archive hash check", internal: "verify-archive" },
@@ -127,18 +107,11 @@ export function buildCargoPublishPlan({ crate, crateDir, dryRun, allowDirty = fa
   return plan;
 }
 
-/**
- * Package, qualify and (unless `options.dryRun`) publish one crate. A real publish is refused (HOST_UPLOAD_REFUSED) before anything
- * runs unless `options.capability` is a publish capability (host-upload-refusal.mjs createPublishCapability) created from a
- * validated admission that names this crate, and again before the registry upload unless the verified archive is the admitted one.
- */
 export async function runCargoPublish(options, execute = (_command, args, settings) => runCargoSync(args, settings), deps = {}) {
   if (!options.dryRun) assertPublishCapability(options.capability, { what: "runCargoPublish", registry: "crates", name: options.crate });
   const crateDir = path.join(options.workspaceRoot, "crates", options.crate);
   const manifest = path.join(crateDir, "Cargo.toml");
   if (!fs.existsSync(manifest)) throw new Error(`crate manifest not found: ${manifest}`);
-  // Parsed, not pattern-matched: `version.workspace = true` resolves through the workspace root, and a
-  // manifest whose [package].name is not the requested crate is refused before anything else runs.
   const pkg = readCargoPackage(crateDir);
   if (pkg.name !== options.crate) throw new Error(`Cargo.toml [package].name ${JSON.stringify(pkg.name)} differs from --crate ${options.crate}`);
   const cargoVersion = pkg.version ?? undefined;
@@ -148,8 +121,6 @@ export async function runCargoPublish(options, execute = (_command, args, settin
   };
   const gate = (deps.enforceGate ?? enforcePublicationGate)(gateOptions, { dryRun: options.dryRun });
   const expectedSha256 = gate.evidence?.artifactSha256;
-  // Explicit evidence reuse enters through the same gate: current commit, version, clean source, host runs
-  // and artifact digest must match. Windows evidence keeps its actual win32 host policy on the Mac.
   const reuseEvidence = options.fromEvidence === true;
   if (reuseEvidence && (options.dryRun || options.allowDirty || !options.evidence)) throw new Error("--from-evidence requires a real publish, clean source and explicit evidence");
   let batchConfig;
@@ -169,12 +140,9 @@ export async function runCargoPublish(options, execute = (_command, args, settin
   if (reuseEvidence && (proven.tests !== true || proven.clippy !== true)) throw new Error("--from-evidence requires gate-proven tests and clippy for this crate and commit");
   if (reuseEvidence) {
     const status = (deps.workspaceStatus ?? ((workspaceRoot) => spawnSync("git", ["status", "--porcelain", "--", `crates/${options.crate}/Cargo.toml`, `crates/${options.crate}/Cargo.lock`, "ci/gate.config.json", "ci/asset-gated.json"], { cwd: workspaceRoot, encoding: "utf8", windowsHide: true })))(options.workspaceRoot);
-    // The gate config decides the steps replayed below, so an uncommitted edit would change what is demanded (0.4.1 review A3).
     if (status.error || status.status !== 0 || String(status.stdout ?? "").trim()) throw new Error("--from-evidence requires clean crate Cargo.toml, Cargo.lock and ci gate config (ci/gate.config.json, ci/asset-gated.json)");
     const proofHost = singleHostOfPolicy(gate.evidence) ?? "darwin";
     const runs = gate.evidence.runs.filter((run) => run?.host?.os === proofHost);
-    // Load the shared planner after module initialization: local-publish itself imports this publisher.
-    // Validate the complete current qualification matrix, not merely one passing test and lint command.
     const { cargoPackageArgs, localTestPlan } = await import("./local-publish.mjs");
     let config;
     try { config = JSON.parse(fs.readFileSync(path.join(options.workspaceRoot, "ci", "gate.config.json"), "utf8")); }
@@ -194,7 +162,6 @@ export async function runCargoPublish(options, execute = (_command, args, settin
           throw new Error(`--from-evidence missing configured qualification step: ${text}`);
         }
       }
-      // A batch run's clippy lives in its batch receipt, which `expected` leaves out: demand one row per feature set (0.4.1 review A2).
       if (run.batch) {
         const entry = config?.rust?.[options.crate] ?? {};
         const missing = batchClippyMissingForHost(run.batch, gate.evidence, entry, run.host.os, gate.workspace);
@@ -234,7 +201,6 @@ export async function runCargoPublish(options, execute = (_command, args, settin
       continue;
     }
     if (step.internal === "verify-archive") {
-      // Revalidate source/evidence after packaging; preserve that exact evidence object.
       const current = (deps.enforceGate ?? enforcePublicationGate)(gateOptions);
       if (current.evidence?.artifactSha256 !== expectedSha256) throw new Error("publication evidence changed during packaging");
       artifact = readVerifiedArtifact(path.join(targetDir, "package", `${options.crate}-${cargoVersion}.crate`),
@@ -249,10 +215,8 @@ export async function runCargoPublish(options, execute = (_command, args, settin
       assertArtifactUnchanged(artifact);
       assertPublishCapability(options.capability, { what: "runCargoPublish", registry: "crates", name: options.crate, version: cargoVersion, sha256: artifact.sha256 });
     }
-    // `execute` may be synchronous (the default) or async (the batch publisher overlaps uploads).
     const isReadOnlyInspection = ["package contents", "package location"].includes(step.label);
     const settings = {
-      // Every crate is its own Cargo workspace with its own Cargo.lock and target directory (#1285): cargo runs in the crate directory.
       cwd: crateDir,
       encoding: "utf8",
       windowsHide: true,
@@ -301,7 +265,6 @@ function valueAfter(argv, flag) {
 
 async function main() {
   const options = parseCargoPublishArgs(process.argv.slice(2));
-  // Every non---dry-run call (including --from-evidence) is an upload: refused on every host, with no environment override.
   if (!options.dryRun) refuseHostUpload("right-release publish cargo");
   const result = await runCargoPublish(options);
   process.stdout.write(`[right-release] ${options.dryRun ? "validated" : "published"} ${options.crate}\n`);

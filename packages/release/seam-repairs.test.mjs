@@ -1,10 +1,3 @@
-// Repairs of the gate's half of the seam found by the fresh reviews of f4c18bc (astra + its Oracle, 2026-11-09), each through its real caller:
-//   1. a stage child's seam call is filed PENDING before it is sent (a child killed mid-call leaves it unsettled; a pending row that cannot be written submits nothing),
-//      and the stage's lock-release count reads every ledger file and counts unreadable records as unknown ownership;
-//   2. a row is settled only by the terminal receipt of ITS job (id / provenance.payload.jobId equal to the client's request id, with terminalAt), or by a coded
-//      refusal before admission; a receipt that merely parses, or names another job, settles nothing;
-//   3. a Swift build through the seam is the broker's `rightkit-swift` adapter job: `--package-path .`, never a gate scratch path (GB-67, 833f62ae0);
-//   4. a seam adapter's receipt outputDir is filed with its Cargo workspace, so the stage's output readers (and the Tauri bundle lookup) find it.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -20,8 +13,6 @@ import { runScans } from "./deterministic-scans.mjs";
 
 const commit = "a".repeat(40); const tree = "b".repeat(40);
 const tmp = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rk-seam-repair-")));
-// A receipt as the broker's finish writes it for a job whose tree was reaped and whose survivor census was clean (the default), or with `proc` overriding
-// the process evidence: `reap`, `processOwnership`, `startedAt`, `descendants` (rustright finish_impl.rs, service.rs descendants_claim).
 const reapedProc = { reap: { status: "REAPED", reaped: true, escalated: false }, processOwnership: { pid: 1 }, startedAt: "2026-11-09T00:00:00.000Z", descendants: { status: "tree-contained" } };
 const receiptFor = (dir, { jobId = "q1", argv = ["run", "build"], workspace = "/snap/app", adapter = "rightkit-pnpm", gate = {}, terminalAt = "2026-11-09T00:00:00.000Z", id = jobId, proc = {} } = {}) => {
   const f = path.join(dir, `${Math.random().toString(16).slice(2)}.json`);
@@ -39,24 +30,18 @@ test("2. settled only by the terminal receipt of this request's job, or by a cod
   const dir = tmp();
   const expect = { argv: ["run", "build"], cwd: "/snap/app", adapter: "rightkit-pnpm" };
   const judge = (stderr, status = 0) => judgeSeamOutcome({ child: { status }, stderr, commit, tree, classA: "/v/class-a.json", expect });
-  // the job's own terminal receipt: settled, whether it passed or its postcondition failed
   assert.equal(seamSettled(judge(line({ receipt: receiptFor(dir) }))), true);
   const changed = judge(line({ receipt: receiptFor(dir, { gate: { snapshotUnchanged: false } }) }));
   assert.equal(changed.status, "fail"); assert.equal(seamSettled(changed), true, "a postcondition failure of the matching terminal job settles it");
-  // another job's receipt (the f4c18bc regression): parses, fails, and settles NOTHING, so the lock stays
   const other = judge(line({ receipt: receiptFor(dir, { jobId: "someone-else" }) }));
   assert.equal(other.status, "fail"); assert.equal(seamSettled(other), false);
-  // the right job id but no terminal time, or top-level id and signed jobId disagreeing: not proof
   assert.equal(seamSettled(judge(line({ receipt: receiptFor(dir, { terminalAt: null }) }))), false);
   assert.equal(seamSettled(judge(line({ receipt: receiptFor(dir, { id: "q2" }) }))), false);
-  // a receipt that is not JSON: not settled
   const junk = path.join(dir, "junk.json"); fs.writeFileSync(junk, "{");
   assert.equal(seamSettled(judge(line({ receipt: junk }))), false);
-  // refusal before admission with a code: settled; client failure after admission: not; exit 125 with no code: not
   assert.equal(seamSettled(judge(line({ requestId: null, exit: 125, receipt: null, receiptPersisted: false, code: "RK_CLASS_A_INVALID", message: "red" }), 125)), true);
   assert.equal(seamSettled(judge(line({ requestId: "q1", exit: 125, receipt: null, receiptPersisted: false, code: "RK_CLIENT_ERROR", message: "lost" }), 125)), false);
   assert.equal(seamSettled(judge(line({ requestId: null, exit: 125, receipt: null, receiptPersisted: false }), 125)), false);
-  // a terminal receipt is not proof the job's processes are gone (astra, 2026-11-09): only a complete reap with a contained tree, or a job that never spawned
   assert.equal(seamSettled(judge(line({ receipt: receiptFor(dir, { proc: { reap: { status: "REAP_PENDING", reaped: false, escalated: true, reason: "process-still-live" }, descendants: { status: "unverified", reason: "the job's process tree was not confirmed reaped" } } }) }))), false, "an unreaped FAILED receipt keeps the lock");
   assert.equal(seamSettled(judge(line({ receipt: receiptFor(dir, { proc: { reap: undefined, processOwnership: undefined, startedAt: undefined, descendants: undefined } }) }))), false, "a forced terminal receipt (no process evidence) keeps the lock");
   assert.equal(seamSettled(judge(line({ receipt: receiptFor(dir, { proc: { descendants: { status: "unverified", reason: "the survivor scan was incomplete" } } }) }))), false, "a reaped tree with an incomplete survivor scan keeps the lock");
@@ -64,19 +49,16 @@ test("2. settled only by the terminal receipt of this request's job, or by a cod
   const neverSpawned = judge(line({ exit: 125, receipt: receiptFor(dir, { proc: { reap: null, processOwnership: null, startedAt: null, descendants: undefined } }), code: undefined }), 125);
   assert.equal(seamSettled(neverSpawned), true, "a job that never spawned settles");
   assert.equal(seamSettled(judge(line({ receipt: receiptFor(dir, { gate: { snapshotUnchanged: false } }) }))), true, "a changed snapshot whose tree is proven gone settles (and fails)");
-  // exit 0 of a job the broker cancelled (its process had already exited 0): the receipt keeps the observed exit, the row is not a pass, and the stopped job is settled
   const cancelledZero = judge(line({ receipt: receiptFor(dir, { gate: {} }).replace(/$/, "") }));
   const cz = path.join(dir, "cancelled-zero.json"); { const r = JSON.parse(fs.readFileSync(receiptFor(dir), "utf8")); r.status = "CANCELLED"; fs.writeFileSync(cz, JSON.stringify(r)); }
   const czJudged = judge(line({ receipt: cz }));
   assert.equal(czJudged.status, "fail"); assert.equal(czJudged.code, "RECEIPT_NOT_SUCCEEDED"); assert.equal(seamSettled(czJudged), true);
   assert.equal(cancelledZero.status, "pass");
-  // the predicate itself
   assert.equal(receiptIsTerminalFor({ id: "j", terminalAt: "t" }, "j"), true);
   assert.equal(receiptIsTerminalFor({ id: "j", terminalAt: "t" }, null), false);
   assert.equal(receiptIsTerminalFor({ provenance: { payload: { jobId: "j", terminalAt: "t" } } }, "j"), true);
 });
 
-// A stage carrier as the door installs it: snapshot workspace <snap>/app/src-tauri, checkout workspace <checkout>/app/src-tauri.
 function stage() {
   const dir = tmp(); const snap = path.join(dir, "snap"); const checkout = path.join(dir, "checkout");
   for (const r of [snap, checkout]) { fs.mkdirSync(path.join(r, "app", "src-tauri"), { recursive: true }); fs.writeFileSync(path.join(r, "app", "src-tauri", "Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"); }
@@ -91,7 +73,7 @@ test("1. a seam adapter call is pending in the stage ledger BEFORE the broker se
   let seenPending = null;
   const spawn = () => {
     seenPending = readLedgerDir(map.ledgerDir).entries.filter((e) => e.mode === "seam" && e.status === "pending").length;
-    throw new Error("the stage child died during the call"); // the process never reaches its outcome record
+    throw new Error("the stage child died during the call");
   };
   assert.throws(() => runStageAdapter("rightkit-pnpm", ["run", "build"], { cwd: path.join(snap, "app"), env }, { map, spawn }), /died during the call/);
   assert.equal(seenPending, 1, "the pending row was on disk when the call was sent");
@@ -105,7 +87,6 @@ test("1. a seam cargo call is pending before it is sent, and a pending row that 
   const r = runStageCargo(["build"], { cwd: path.join(snap, "app", "src-tauri"), env }, { map, spawn: kill, err: () => {} });
   assert.notEqual(r.status, 0); assert.equal(calls, 1);
   assert.equal(installed.seamUnsettled(), 1, "a killed client is never settled");
-  // the ledger cannot be written: refused before any spawn
   calls = 0;
   const broken = { ...map, ledgerDir: "relative/ledger" };
   const refused = runStageCargo(["build"], { cwd: path.join(snap, "app", "src-tauri"), env }, { map: broken, spawn: kill, err: () => {} });
@@ -117,7 +98,6 @@ test("1. a seam cargo call is pending before it is sent, and a pending row that 
 test("1. the lock-release count reads every ledger file of the stage and counts unreadable records as unknown ownership", () => {
   const { installed, map } = stage();
   assert.equal(installed.seamUnsettled(), 0);
-  // a child that carried a scan token files under it: still the stage's call
   appendLedger(map.ledgerDir, "0123456789abcdef", { id: "c1", mode: "seam", status: "pending", settled: false, cwd: "/x", argv: ["build"] });
   assert.equal(installed.seamUnsettled(), 1);
   appendLedger(map.ledgerDir, "0123456789abcdef", { id: "c1", mode: "seam", status: "verified", settled: true });
@@ -132,7 +112,7 @@ test("4. a seam adapter's receipt outputDir is filed with its Cargo workspace: t
   const { installed, map, snap, checkout, env } = stage();
   const out = path.join(path.dirname(snap), "managed-target"); fs.mkdirSync(out);
   const rdir = path.dirname(snap);
-  const cwd = path.join(snap, "app"); // `tauri build` runs from the app root, above src-tauri
+  const cwd = path.join(snap, "app");
   const receipt = receiptFor(rdir, { argv: ["tauri", "build"], workspace: cwd, adapter: "rightkit-tauri", gate: { classA: "/v/class-a.json" } });
   const receiptBytes = JSON.parse(fs.readFileSync(receipt, "utf8"));
   receiptBytes.targetTriple = "aarch64-apple-darwin";
@@ -193,7 +173,6 @@ test("4. an app inside an outer Cargo workspace: the adapter's target maps to th
   assert.equal(carriedOutputDir(env, path.join(snap, "app", "src-tauri", "Cargo.toml"), { preferNested: true }), out);
 });
 
-// A data root as the door lays it out: <data>/snapshots/<repoKey>/... and <data>/class-a-verdicts/<root verdict of the scope>.
 function dataRoot() {
   const data = tmp(); const repoKey = "0123456789abcdef"; const snapshot = path.join(data, "snapshots", repoKey); const verdictDir = path.join(data, "class-a-verdicts");
   fs.mkdirSync(path.join(snapshot, "app", "src-tauri"), { recursive: true }); fs.writeFileSync(path.join(snapshot, "app", "src-tauri", "Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n");
@@ -209,14 +188,12 @@ test("D1. a stage child's seam call names the verdict of its own directory, deri
   const v = JSON.parse(fs.readFileSync(derived, "utf8"));
   assert.equal(v.workspace, "app/src-tauri"); assert.deepEqual(v.scope, ["app"]); assert.equal(v.commit, commit); assert.deepEqual(v.scans, [{ id: "a", status: "pass" }]);
   assert.equal(path.basename(derived), verdictFileName({ commit, scope: ["app"], workspace: "app/src-tauri" }));
-  // through the real caller: the client is spawned with the derived verdict, and the receipt is judged against it
   const ledgerDir = path.join(path.dirname(snapshot), "..", "ledger");
   const map = { ledgerDir: path.resolve(ledgerDir), workspaces: { [path.join(snapshot, "app", "src-tauri")]: "/checkout/app/src-tauri" }, broker: { client: "/opt/rustright" } };
   let sent = null;
   const spawn = (cmd, argv, opts) => { sent = opts.env.RUSTRIGHT_CLASS_A; const receipt = receiptFor(path.dirname(snapshot), { argv: argv.slice(1), workspace: opts.cwd, adapter: null, gate: { classA: sent } }); return { status: 0, signal: null, stdout: "", stderr: line({ receipt }) }; };
   const r = runStageCargo(["build"], { cwd: path.join(snapshot, "app", "src-tauri"), env }, { map, spawn, err: () => {} });
   assert.equal(r.status, 0, JSON.stringify(r.refusal ?? null)); assert.equal(sent, derived);
-  // an unreadable verdict is handed to the broker unchanged: the broker refuses it with its own code
   assert.equal(verdictForCwd({ ...env, RUSTRIGHT_CLASS_A: "/v/none.json" }, snapshot), "/v/none.json");
 });
 
@@ -239,13 +216,11 @@ test("D6. the runtime cargo wrapper sends a suite's compile through the seam on 
   assert.equal(pendingSeen, 1, "filed as an unsettled seam call before it was sent");
   const rows = readLedgerDir(ledgerDir).entries;
   assert.equal(rows.length, 1); assert.equal(rows[0].mode, "seam"); assert.equal(rows[0].status, "verified"); assert.equal(rows[0].settled, true);
-  // a call the wrapper refuses submits nothing and settles
   const refusedStatus = runShim(["--map", mapFile, "--", "build", "--target-dir", "/x"], { env, cwd: ws, spawn, err: () => {} });
   assert.notEqual(refusedStatus, 0); assert.equal(calls.length, 1);
   assert.ok(readLedgerDir(ledgerDir).entries.every((e) => e.settled === true));
 });
 
-// A seam cargo row through the real runScans: the client answers with a result line and a receipt built from what it was sent.
 function seamScanRig({ listing, receiptExtra = {}, exit = 0, diagnostics = "" }) {
   const { data, snapshot, verdictDir, repoKey } = dataRoot();
   writeClassAVerdict(verdictDir, classAVerdict({ commit, tree, repoKey, workspace: ".", scans: [{ id: "a", status: "pass" }], scope: "full" }));
@@ -276,7 +251,6 @@ test("D4/D5. a cached failure read on a seam run submitted nothing and is settle
   const row = { id: "check:a", class: "B", tool: "rustright", root: "cargoLive", args: ["cargo", "check", "-p", "a", "--locked"], command: "rustright cargo check -p a --locked" };
   const rig = seamScanRig({ listing: [] });
   const store = new Map(); const cache = { read: (k) => store.get(k) ?? null, write: (k, v) => { store.set(k, { key: k, at: "x", row: v }); }, digest: (s) => `d-${s.id}` };
-  // A deterministic compile failure stored by a direct (uncarried) run of the same inputs: the only way a failure enters the cache (NN41).
   const direct = async (cmd, args) => (args.includes("--version") ? { status: 0, stdout: "cargo 1.98.0 (test)\n", stderr: "" } : { status: 101, stdout: "", stderr: "error[E0425]: cannot find value `x` in this scope\nerror: could not compile `a` (lib) due to 1 previous error\n" });
   const stored = (await runScans(planOf(rig.snapshot, [row]), { classes: ["B"], classAEarlier: true, jobs: 1, classBJobs: 1, spawn: direct, cache, failureIdentity: "f1" })).scans[0];
   assert.equal(stored.status, "fail", JSON.stringify(stored));
@@ -299,12 +273,10 @@ test("NN41 on a broker host: a seam compile that failed with compiler diagnostic
   const submitted = rig.calls.filter((c) => !c.args.includes("--version")).length;
   const second = (await runScans(planOf(rig.snapshot, [row]), { ...rig.opts, cache, failureIdentity: "broker-1" })).scans[0];
   assert.equal(second.failureCached, true, JSON.stringify(second)); assert.equal(rig.calls.filter((c) => !c.args.includes("--version")).length, submitted, "nothing submitted");
-  // a job the broker stopped (TIMED_OUT) keeps cargo's own exit and text in its receipt, but the stop is not a deterministic source failure: never stored
   const stoppedRig = seamScanRig({ listing: [], exit: 101, receiptExtra: { status: "TIMED_OUT" }, diagnostics: "error[E0425]: x\nerror: could not compile `a`\n" });
   const store3 = new Map(); const cache3 = { read: (k) => store3.get(k) ?? null, write: (k, v) => { store3.set(k, { key: k, at: "x", row: v }); }, digest: (s) => `d-${s.id}` };
   const stopped = (await runScans(planOf(stoppedRig.snapshot, [row]), { ...stoppedRig.opts, cache: cache3, failureIdentity: "broker-1" })).scans[0];
   assert.equal(stopped.status, "fail"); assert.ok(![...store3.values()].some((v) => v.row.status === "fail"), "a timed-out job's failure is not cached");
-  // a refusal, or a failure with no durable receipt, is never stored
   const refusedRig = seamScanRig({ listing: [], exit: 101, receiptExtra: { gate: { commit, tree, snapshot: "/snap", classA: "/elsewhere.json", snapshotUnchanged: false } }, diagnostics: "error[E0425]: x\nerror: could not compile `a`\n" });
   const store2 = new Map(); const cache2 = { read: (k) => store2.get(k) ?? null, write: (k, v) => { store2.set(k, { key: k, at: "x", row: v }); }, digest: (s) => `d-${s.id}` };
   const changed = (await runScans(planOf(refusedRig.snapshot, [row]), { ...refusedRig.opts, cache: cache2, failureIdentity: "broker-1" })).scans[0];
@@ -312,8 +284,6 @@ test("NN41 on a broker host: a seam compile that failed with compiler diagnostic
 });
 
 test("a seam row names no target directory: the broker pins it, so CARGO_TARGET_DIR and CARGO_BUILD_TARGET_DIR never reach the rustright client (first HR run on the reset broker, 2026-11-09)", async () => {
-  // Case 1, the regression: a row with no target of its own used to get the multi-workspace sentinel (options.cargoSentinel) as CARGO_TARGET_DIR
-  // and CARGO_BUILD_TARGET_DIR, which the broker refuses ("conflicting CARGO_BUILD_TARGET_DIR"). Case 2: an explicit row target is stripped too.
   for (const rowEnv of [{}, { CARGO_TARGET_DIR: "/elsewhere/target", cargo_build_target_dir: "/elsewhere/target" }]) {
     const rig = seamScanRig({ listing: [] });
     const seen = [];

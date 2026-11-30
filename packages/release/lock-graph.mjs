@@ -1,12 +1,3 @@
-// Pure Cargo.lock graph functions shipped with @rightkit/release for rightkit-gate (the local gate).
-// KEEP IDENTICAL to parseLock, changedLockNames and reach in scripts/ci/select.mjs (RightKit CI, not shipped);
-// rightkit-gate.test.mjs compares the two sources and fails on any difference. No process, no filesystem.
-
-/**
- * Parse Cargo.lock into name -> { signatures: string[], deps: Set<name> }.
- * A package's signature covers version, source, checksum and its dependency list, so any change
- * to what gets compiled changes it. Dependency edges are by name: over-approximate, never under.
- */
 export function parseLock(text) {
   const packages = new Map();
   for (const block of String(text ?? "").split(/^\[\[package\]\]\s*$/m).slice(1)) {
@@ -24,7 +15,6 @@ export function parseLock(text) {
   return packages;
 }
 
-/** Names whose lock entry is new or different in `next`. */
 export function changedLockNames(previous, next) {
   const changed = new Set();
   for (const [name, entry] of next) {
@@ -34,7 +24,6 @@ export function changedLockNames(previous, next) {
   return changed;
 }
 
-/** Every package name reachable from `name` through the lock graph, `name` excluded. */
 export function reach(lock, name, memo = new Map()) {
   if (memo.has(name)) return memo.get(name);
   const seen = new Set();

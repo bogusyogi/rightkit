@@ -1,6 +1,3 @@
-// NN42 through the real scan runner with a stand-in cargo: which compile commands a stage sends for rows that differ only by --target.
-// Rows are shaped as the planner shapes them: the host's own row names its target before `-p` (oneOutput adds it when the row is planned),
-// a cross-target row names its target after the crate's flags.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -32,10 +29,6 @@ test("rows that differ only in their target share a key wherever each names it; 
   assert.equal(none.target, null); assert.equal(none.atKey, none.at); assert.deepEqual(none.keyRest, none.rest);
 });
 
-/**
- * Rows for `crates` on `targets`, one configuration. `features({ crates, targets })`: the features the stand-in cargo resolves the shared
- * dependency with for a `cargo tree` naming those crates and targets.
- */
 function rig({ features, sub = "clippy", crates = ["a", "b"], targets = TARGETS }) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-target-groups-"));
   fs.writeFileSync(path.join(root, "Cargo.toml"), "[workspace]\nmembers = []\n");
@@ -57,7 +50,6 @@ function rig({ features, sub = "clippy", crates = ["a", "b"], targets = TARGETS 
       : [sub, "--profile", "release", "--keep-going", "-p", crate, "--locked", "--no-deps", "--all-targets", "--target", target, "--message-format=json"];
     const parts = batchKeyParts(args);
     const key = crypto.createHash("sha256").update(JSON.stringify([parts.keyRest, parts.atKey])).digest("hex").slice(0, 16);
-    // A doc row carries its own RUSTDOCFLAGS, a cross row its own compiler: neither is anything `cargo tree` reads.
     const env = { CARGO_TARGET_DIR: path.join(root, "target"), ...(sub === "doc" ? { RUSTDOCFLAGS: "-D warnings" } : {}), ...(target === HOST ? {} : { [`CC_${target.replace(/-/g, "_")}`]: `cc-for-${target}` }) };
     return { class: "B", tool: "cargo", env, id: `${sub}:ws:${crate}@${target}`, args, command: `cargo ${args.join(" ")}`, batchable: { key, at: parts.at, crate, unit: `ws:${crate}`, target } };
   };
@@ -74,8 +66,6 @@ const notesOf = (result) => (result.notes ?? []).filter((n) => n.startsWith(TARG
 const allPass = (result, r) => assert.deepEqual(result.scans.map((s) => s.status), r.scans.map(() => "pass"), JSON.stringify(result.scans.filter((s) => s.status !== "pass")[0]));
 const noRepeatedTree = (r) => { const seen = r.trees().map((c) => c.args.join(" ")); assert.equal(new Set(seen).size, seen.length, `a cargo tree started twice:\n${seen.join("\n")}`); };
 
-// 2026-11-29 (GC-A18; Adrian: "Remove cross machine compilation"): a host plans only its own target, and the runner never names two targets in one command
-// nor asks Cargo how features resolve. The tests that judged which targets may share a command (NN42) went with that rule.
 test("rows naming different targets are one command per target, each naming every crate, and Cargo is asked to resolve nothing", async () => {
   const r = rig({ features: ({ targets }) => targets.map((t) => `only-${t.split("-")[2] ?? t}`).sort().join(",") });
   try {

@@ -1,24 +1,3 @@
-// `rightkit-gate --to render`: build an app's declared view-render target through the broker and run it headless, storing the images and hashes as
-// evidence (rightkit#1288; Pulse's notch long-text cases, bogusyogi/pulse#558). The app declares the target in the commit's own `ci/gate.config.json`:
-//
-//   "renderViews": {
-//     "<app dir relative to the repository root, \".\" for the root>": {
-//       "cargoDir": "src-tauri",              // the Cargo workspace directory that holds the package (repository-relative; default ".")
-//       "package": "pulse-app",               // cargo package that builds the render binary
-//       "bin": "pulse-app",                   // the binary (default: the package name)
-//       "features": ["render-views"],         // optional: features the render target needs
-//       "args": ["--render-views"],           // optional: fixed arguments placed before each case's
-//       "caseFlag": "--case", "outFlag": "--out",   // optional: the flags that name one case and the output directory (these defaults)
-//       "cases": ["send-message-long", "tooltip-send-long-text"],
-//       "timeoutMs": 300000                   // optional: the limit for each case (default 5 minutes)
-//     }
-//   }
-//
-// The binary is run once per case as `<exe> <args...> <caseFlag> <case> <outFlag> <dir>` and must write `<dir>/<case>.png`. The compile is a carried
-// build (the broker on Mac and Dell, the runtime cargo wrapper direct on Linux); the executable it reports must lie inside the output directory that
-// build's verified receipt names, and it runs OUTSIDE the broker, like a test executable (GATE-CONTRACT GC-A08). The receipt `render-receipt.json`
-// (schema rightkit.render-views/1) lists every case's PNG with its sha256, size and dimensions, the executable's sha256, the commit and tree, and
-// the host. Nothing is mocked: the target renders the app's real views.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -33,10 +12,6 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const sha256 = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 
-/**
- * The declared render target of the app at `appDir` in a parsed `ci/gate.config.json`, normalised, or `{ none: true }` when it declares none, or
- * `{ problems }` when the block is malformed (every problem at once; nothing is guessed).
- */
 export function renderViewsOf(gateConfig, appDir = ".") {
   const block = gateConfig?.renderViews;
   if (block === undefined) return { none: true };
@@ -67,10 +42,8 @@ export function renderViewsOf(gateConfig, appDir = ".") {
   return { appDir, cargoDir, package: spec.package, bin, features: [...features], args: [...args], caseFlag, outFlag, cases: [...cases], timeoutMs };
 }
 
-/** The cargo argv that builds the render binary (the carried seam adds `--locked`). */
 export const renderBuildArgs = (target) => ["build", "-p", target.package, "--bin", target.bin, "--message-format=json", ...(target.features.length ? ["--features", target.features.join(",")] : [])];
 
-/** The executable cargo's JSON build output reports for `bin` of `package`, or null. */
 export function builtExecutable(stdout, { package: pkg, bin }) {
   let found = null;
   for (const line of String(stdout ?? "").split("\n")) {
@@ -85,18 +58,11 @@ export function builtExecutable(stdout, { package: pkg, bin }) {
 
 const within = (dir, file) => { const r = path.relative(dir, file); return r !== "" && !r.startsWith("..") && !path.isAbsolute(r); };
 
-/** Width and height from a PNG's IHDR, or null when `bytes` is not a PNG. */
 export function pngSize(bytes) {
   if (bytes.length < 24 || !bytes.subarray(0, 8).equals(PNG_SIGNATURE) || bytes.subarray(12, 16).toString("latin1") !== "IHDR") return null;
   return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }
 
-/**
- * Build and run the declared render target, then write the evidence. `targetDir` is the checkout's pinned target directory of the workspace on a direct host
- * (a broker host's is the verified receipt's). Injected: `runCargo(args, { cwd, env })` (the carried seam: a spawnSync-shaped result
- * with `outputDir` and `requestId` when the call verified), `runExecutable(exe, args, { cwd, env, timeoutMs })` (a spawnSync-shaped result, started hidden)
- * and the file system. Returns `{ ok, problems, receiptFile?, receipt? }`; every failure is a problem, nothing is partial-passed.
- */
 export function renderViews({ target, snapshotRoot, commit, tree, outDir, env, platform, arch, targetDir = null, runCargo, runExecutable, fsOps = fs, now = () => new Date(), log = () => {} }) {
   const problems = [];
   const startedAt = now().toISOString();
@@ -105,11 +71,10 @@ export function renderViews({ target, snapshotRoot, commit, tree, outDir, env, p
   if (built.error || built.status !== 0) return { ok: false, problems: [`the render target's build failed (${built.error?.message ?? `exit ${built.status}`}): cargo ${renderBuildArgs(target).join(" ")}\n${String(built.stderr ?? "").trim().split("\n").slice(-40).join("\n")}`] };
   const exe = builtExecutable(built.stdout, target);
   if (!exe) return { ok: false, problems: [`the build reported no executable for ${target.package}'s binary ${target.bin}`] };
-  // The binary runs outside the broker, so it must be the one the verified build wrote: inside that receipt's output directory (a direct host: the pinned target directory).
   const outputDir = typeof built.outputDir === "string" ? built.outputDir : (typeof targetDir === "string" && targetDir ? targetDir : null);
   if (!outputDir) return { ok: false, problems: ["the build has no verified output directory to contain its executable (no carried receipt names one and the gate pinned no target directory); nothing was run"] };
   let real = exe; let realOut = outputDir;
-  try { real = fsOps.realpathSync(exe); realOut = fsOps.realpathSync(outputDir); } catch { /* judged as given below */ }
+  try { real = fsOps.realpathSync(exe); realOut = fsOps.realpathSync(outputDir); } catch {  }
   if (!within(realOut, real) && !within(outputDir, exe)) return { ok: false, problems: [`the executable ${exe} is outside the build's output directory ${outputDir}; nothing was run`] };
   let exeBytes;
   try { exeBytes = fsOps.readFileSync(real); } catch (error) { return { ok: false, problems: [`cannot read the built executable ${exe} (${error.message})`] }; }

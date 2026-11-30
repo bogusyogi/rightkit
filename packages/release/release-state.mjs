@@ -78,7 +78,7 @@ function watchDirectoryTree(root, onProgress, watchers, fallback, { watchFactory
     if (visited.has(directory)) continue;
     visited.add(directory);
     if (fallback.remaining <= 0) return;
-    try { watchers.push(watchFactory(directory, onProgress)); fallback.remaining -= 1; } catch { /* output still counts as progress */ }
+    try { watchers.push(watchFactory(directory, onProgress)); fallback.remaining -= 1; } catch {  }
     let entries;
     try { entries = readDirectory(directory, { withFileTypes: true }); } catch { continue; }
     for (const entry of entries) {
@@ -101,10 +101,6 @@ export function releaseEnvironment({ root, cacheRoot, platform, architecture, ap
       SCCACHE_CACHE_SIZE: `${policy.sccacheMaxBytes / 1024 ** 3}G`,
       SCCACHE_BASEDIRS: [path.resolve(root), path.resolve(appRoot)].join(path.delimiter),
       RUSTC_WRAPPER: "sccache",
-      // Doc-mandated (architecture section 5): a dropped sccache connection must
-      // fall through to plain rustc, not fail the build. Without this, a single
-      // transient server disconnect (seen on Windows as error 10054) kills a
-      // build that would otherwise have compiled fine uncached.
       SCCACHE_IGNORE_SERVER_IO_ERROR: "1",
       RIGHT_RELEASE_CACHE_OWNER: "rightkit-v2",
     };
@@ -135,11 +131,6 @@ export function verifySealedRelease(sealedDir, options = {}) {
     const actualHash = createHash("sha256").update(bytes).digest("hex");
     if (actualHash !== item.sha256) throw new Error(`sealed file hash mismatch: ${item.name}`);
     if (bytes.length !== item.sizeBytes) throw new Error(`sealed file size mismatch: ${item.name}`);
-    // Every seal and upload path verifies through here. A compressed installer hides the bytes, so
-    // release.mjs also scans the raw binaries before packaging; this catches a payload that is not compressed.
-    // Covers the QA control server marker, the wdio WebDriver plugin, remote-debugging and devtools strings, and
-    // reads inside ZIP containers (MSIX/APPX). Compressed NSIS/DMG installers stay opaque here by nature.
-    // An allow-listed app (devtools-policy.json) that recorded its content-only DevTools allowance may carry Tauri's devtools code.
     const surfaces = bufferQaFindings(bytes, { allowContentOnlyDevtools: sealedManifestAllowsContentDevtools(manifest) });
     if (surfaces.length) throw new Error(`sealed file contains a test-automation or debugging surface that must never ship (the QA control server and the like): ${item.name}: ${surfaces.map((f) => f.reason).join("; ")}`);
   }

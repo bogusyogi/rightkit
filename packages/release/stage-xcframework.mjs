@@ -1,15 +1,4 @@
 #!/usr/bin/env node
-// `right-release stage-xcframework --crate <dir> --targets <triple>[,<triple>...] --headers <dir> --out <Name.xcframework>` (rightkit#1234).
-//
-// A RightKit-owned way to turn a Rust staticlib crate into an iOS xcframework (Pulse: swift/MeshLink/RightKitMeshFFI.xcframework from
-// rightkit-mesh-ffi), usable as a `development.targets.ios.prepare` step and as an `iosPackage.prepare` step. It replaces a hand-made, git-ignored product:
-//   1. every target is compiled through RustRight's managed Cargo seam (`rustright cargo build --locked`, the same call stage-sidecar makes: through the
-//      broker on Mac and Dell, one output directory, the release profile - GC-A15, there is no dev or debug output), and the `.a` is read from Cargo's own
-//      JSON artifact stream (never a hard-coded broker path);
-//   2. `xcodebuild -create-xcframework` assembles one slice per target with the headers directory;
-//   3. a receipt `<out>.receipt.json` beside the product records the crate, each target's library path and sha256, the headers digest and the xcframework's
-//      Info.plist sha256, so the product is never a stale copy nobody can date.
-// Output `--out` is replaced whole (a stale xcframework is removed first); the crate, headers and output paths must lie inside the working directory's repository.
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -46,7 +35,6 @@ export function parseStageXcframeworkArgs(argv) {
   return opts;
 }
 
-/** The staticlib Cargo reports in its JSON stream for the crate at `manifest` (the last matching compiler-artifact), or undefined. */
 export function staticlibFromStream(stdout, manifest, packageName) {
   let found;
   for (const line of String(stdout ?? "").split("\n")) {
@@ -74,7 +62,6 @@ function digestTree(dir, prefix = "") {
   return hash.digest("hex");
 }
 
-/** Build every slice and assemble the xcframework. Injectable: run (rustright), xcodebuild (spawnSync-shaped), fs pieces, log, cwd, platform. */
 export function stageXcframework(opts, { run = defaultRun, xcodebuild = spawnSync, log = (line) => console.log(line), cwd = process.cwd(), platform = process.platform, env = process.env } = {}) {
   if (platform !== "darwin") fail("stage-xcframework runs on macOS (xcodebuild assembles the xcframework)");
   const crate = path.resolve(cwd, opts.crate);

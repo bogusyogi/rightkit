@@ -1,17 +1,3 @@
-// right-release dev --platform android: a DEBUG build installed on an emulator or a device through adb. Never a release lane:
-// no keystore, no password, no upload key and no AAB. The release lane (android-release.mjs) and the upload (android-play-upload.mjs)
-// refuse everything this file accepts.
-//
-// Config (development.targets.android):
-//   {
-//     ndk?: { abis?: ["arm64-v8a", "x86_64"], jniLibs: "android/app/src/main/jniLibs", manifestPath?, package?, features?, apiLevel? },
-//     build: [{ cmd: "./gradlew", args: [":app:assembleDebug"], cwd: "android" }],     // debug tasks only (no bundle/assemble Release)
-//     install: { kind: "adb", apk: "android/app/build/outputs/apk/debug/app-debug.apk", package: "com.orthiclabs.heardright.dev",
-//                activity?: ".MainActivity", serial?: "emulator-5554" },
-//   }
-// The device is chosen by serial only, never "the only device": `serial` here, `--serial` on the command line, or
-// RIGHTKIT_ANDROID_SERIAL. The package's last segment must be dev, qa, test or debug, so a dev install can coexist with the
-// production app and can never replace it (rightkit-qa requirement, docs/design/android-minimum.md section 5).
 import { existsSync, statSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
@@ -36,7 +22,6 @@ export function androidDevelopmentSerial({ descriptor, serial, env = process.env
   return chosen;
 }
 
-// Validates development.targets.android in place of the generic build/install rules. Returns { ndk } (normalised or null).
 export function validateAndroidDevelopment(target, { root }) {
   for (const [index, command] of target.build.entries()) {
     const tokens = [command.cmd, ...(command.args ?? [])].map(String);
@@ -60,7 +45,6 @@ export function validateAndroidDevelopment(target, { root }) {
   return { ndk };
 }
 
-// GATE-CONTRACT GC-A07: the dev copy's Rust is the release profile (one unit set and cache with the release build).
 export function androidDevelopmentNdkCommand(ndk) {
   return androidNdkCommand(ndk, { profile: "release" });
 }
@@ -75,7 +59,6 @@ export function resolveAdb(env = process.env, { exists = existsSync, platform = 
   return "adb";
 }
 
-// Pure: the adb argument lists, in order. No secret is ever part of them.
 export function androidInstallPlan(descriptor, { root, serial }) {
   const apk = path.resolve(root, descriptor.apk);
   const base = ["-s", serial];
@@ -91,12 +74,11 @@ export function androidInstallPlan(descriptor, { root, serial }) {
   };
 }
 
-// `run` is spawnSync-shaped (tests inject a fake). Every step is bounded; the first failure stops and throws.
 export function installAndroidDevelopment(descriptor, { root, env = process.env, run = spawnSync, serial, adb = resolveAdb(env), log = console.log, stat = statSync } = {}) {
   const chosen = androidDevelopmentSerial({ descriptor, serial, env });
   const plan = androidInstallPlan(descriptor, { root, serial: chosen });
   let size = 0;
-  try { size = stat(plan.apk).size; } catch { /* reported below */ }
+  try { size = stat(plan.apk).size; } catch {  }
   if (!size) refuse("DEV_ANDROID_APK_MISSING", `the debug APK was not produced: ${descriptor.apk}`);
   const timeouts = { state: 30_000, install: 5 * 60_000, verify: 30_000, launch: 30_000 };
   for (const step of plan.steps) {

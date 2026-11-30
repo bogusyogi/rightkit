@@ -1,7 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { PublicationError } from "./publication-artifacts.mjs";
 
-// https://doc.rust-lang.org/cargo/reference/registry-index.html#index-files
 export function cargoIndexUrl(name) {
   if (!/^[a-z0-9_-]+$/i.test(name)) throw new Error(`invalid crate name: ${name}`);
   const lower = name.toLowerCase();
@@ -30,7 +29,6 @@ export async function verifyCargoRegistry({ name, version, sha256 }, deps = {}) 
           .map((line) => JSON.parse(line)).find((record) => record.name === name && record.vers === version);
       }
     } catch {
-      // Index propagation, HTTP errors & transient transport failures share this bounded retry.
     }
     if (entry) {
       if (entry.cksum !== sha256) {

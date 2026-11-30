@@ -1,16 +1,3 @@
-// Stage, sign and receipt any number of Tauri externalBin sidecars (Orthic-Labs/rightkit#270).
-//
-//   targets.mac.externalBin = {
-//     names: ["mailright-engine", "mailright-core"],  // bare names, as in tauri.conf externalBin "binaries/<name>"
-//     arch: "aarch64",                                // default: build host; one arch per build
-//     stageDir: "src-tauri/binaries",                 // default; files are <name>-<target triple>[.exe]
-//     bundleDir: "Contents/MacOS",                    // mac only (or "Contents/Resources")
-//     stage: { cmd: "node", args: ["scripts/build-engine.mjs"] },   // optional: the app's own build of the files
-//   }
-//
-// This is the generic form of the ffmpeg sidecar from #246 and reuses its naming, hashing, staged-file checks and signing
-// evidence checks (media-sidecar.mjs); it adds no catalog, notices or release-manifest seal. It never signs: release.mjs
-// signs the staged files with the app (Windows raw-EXE step, macOS nested code) and writes external-bin.json.
 import path from "node:path";
 import {
   bundledFileName, hostCatalogArch, sidecarTargetTriple, stagedFileName, verifyStagedSidecars,
@@ -28,7 +15,6 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const invalid = (code, message) => Object.assign(new Error(message), { code });
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** Validate and normalise `targets.<platform>.externalBin`. Every problem is reported at once. */
 export function validateExternalBinConfig(raw, { platform, hostArch = hostCatalogArch(), reservedNames = [] } = {}) {
   const errors = [];
   const os = PLATFORM_OS[platform];
@@ -69,7 +55,6 @@ export function validateExternalBinConfig(raw, { platform, hostArch = hostCatalo
   return { os, arch, names: [...names], stageDir, ...(bundleDir ? { bundleDir } : {}), ...(stage ? { stage } : {}) };
 }
 
-/** The staged file (and, on macOS, bundle path) for every configured sidecar. Same shape `verifyStagedSidecars` reads. */
 export function planExternalBin({ config, root }) {
   return {
     config,
@@ -82,18 +67,15 @@ export function planExternalBin({ config, root }) {
   };
 }
 
-/** `sign.nestedCode` entries for the macOS bundle: the sidecar executables, hardened runtime, no entitlements. */
 export function externalBinNestedCode(config) {
   if (config.os !== "macos") return {};
   return Object.fromEntries(config.names.map((name) => [`${config.bundleDir}/${bundledFileName(name, "macos")}`, { hardenedRuntime: true }]));
 }
 
-/** Before signing: every staged file exists, is non-empty, and its hash is recorded (reuses the ffmpeg check). */
 export function verifyStagedExternalBins(plan, deps) {
   return verifyStagedSidecars(plan, deps).map((file) => ({ ...file }));
 }
 
-/** After signing: `signed` maps name to { sha256, sizeBytes }. */
 export function buildExternalBinReceipt(plan, preSign, signed) {
   const { config } = plan;
   return {

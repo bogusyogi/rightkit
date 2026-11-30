@@ -3,9 +3,6 @@ import { resolveCloudflareApiToken } from "./protected-credentials.mjs";
 const ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID || "03ae77ccd7a07bcbb2dcfde47fa7ba3a";
 const BUCKETS = { public: "rightapps-downloads", private: "rightapps-updates" };
 
-// Versioned install sources (`<app>/installers/<platform>/versions/<version>/<file>`) back MSIX App Installer
-// repair: Windows re-adds a package from the URI it was installed from, so the newest `previous` versions
-// beyond the explicitly kept keys survive pruning.
 const VERSIONED = (app, platform) => new RegExp(`^${app.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/installers/${platform}/versions/([^/]+)/`);
 const versionParts = (v) => v.split(/[.+-]/).map((x) => (/^\d+$/.test(x) ? Number(x) : -1));
 export function compareVersions(a, b) {

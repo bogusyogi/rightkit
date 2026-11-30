@@ -1,5 +1,3 @@
-// Code-only patterns may consume string arguments, but must start outside
-// literals/comments. Keep offsets/newlines intact for multiline call reporting.
 export function sourceNonCode(text, rust) {
   const nonCode = new Uint8Array(text.length);
   for (let i = 0; i < text.length;) {

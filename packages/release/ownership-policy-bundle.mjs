@@ -1,6 +1,3 @@
-// Protected policy bundle: one digest over everything that decides ownership enforcement, so editing the
-// scanner/verifier code (or the allowlist/registry) while keeping the catalog cannot weaken enforcement.
-// Trust-sync pins the bundle into protected trust; release/admission gates refuse when the running bundle differs.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -15,20 +12,15 @@ const HEX = /^[a-f0-9]{64}$/;
 export const POLICY_BUNDLE_SCHEMA = 1;
 const CATALOG_FILE = "rightkit-ownership.json";
 const REGISTRY_FILE = "ownership-repositories.json";
-// Step 4: the release QA requirement floor is protected like the catalog. Dropping a required check changes the digest.
 export const QA_FLOOR_FILE = "release-qa-floor.json";
-// Modules that make or carry enforcement decisions. Their import closure is pinned. ownership-hooks.mjs left the list with the
-// advisory pre-commit hook it used to write (GATE-CONTRACT: commit runs no local hook check): it retires that hook and decides nothing.
 export const POLICY_BUNDLE_ENTRYPOINTS = Object.freeze([
   "ownership-scan-worker.mjs", "ownership-evidence.mjs", "ownership-verdict.mjs", "ownership-admission.mjs",
   "ownership-staged.mjs", "ownership-key-trust.mjs", "release-qa-receipt.mjs",
 ]);
-// Data files are pinned through their own digests, not as source files.
 const DATA_FILES = new Set([CATALOG_FILE, REGISTRY_FILE, ALLOWLIST_FILE, QA_FLOOR_FILE]);
 
 const sha256Hex = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const canonicalDigest = (value) => sha256Hex(canonicalJson(value));
-// Normalize CRLF so a checkout's line-ending policy does not change the digest.
 const textDigest = (bytes) => sha256Hex(Buffer.from(bytes.toString("utf8").replace(/\r\n/g, "\n")));
 
 function sourceName(file, dir) {
@@ -39,7 +31,6 @@ function sourceName(file, dir) {
 }
 
 const closureCache = new Map();
-/** Import closure of the enforcement entrypoints as [{ path, sha256 }] sorted by path. */
 export function scannerSourceFiles({ dir = here, entrypoints = POLICY_BUNDLE_ENTRYPOINTS } = {}) {
   const key = `${dir}\0${entrypoints.join("\0")}`;
   if (closureCache.has(key)) return closureCache.get(key);
@@ -91,7 +82,6 @@ export function computePolicyBundle({ dir = here, manifest, registry, allowlist,
   return { ...parts, digest: canonicalDigest(parts) };
 }
 
-/** Running bundle for the code that is executing now. */
 export function runningPolicyBundle({ scannerVersion, manifest, dir = here, ...rest } = {}) {
   return computePolicyBundle({ dir, scannerVersion, manifest, ...rest });
 }
@@ -104,7 +94,6 @@ export function validatePolicyBundle(bundle) {
   if (!/^\d+(?:\.\d+)*$/.test(bundle.scannerVersion ?? "")) problems.push("policy bundle scanner version is malformed");
   for (const key of ["catalogDigest"]) if (!HEX.test(bundle[key] ?? "")) problems.push(`policy bundle ${key} is malformed`);
   for (const key of ["registryDigest", "allowlistDigest"]) if (bundle[key] !== null && !HEX.test(bundle[key] ?? "")) problems.push(`policy bundle ${key} is malformed`);
-  // Bundles pinned before step 4 carry no qaFloorDigest; they stay well-formed but can never match a running bundle.
   if (bundle.qaFloorDigest !== undefined && bundle.qaFloorDigest !== null && !HEX.test(bundle.qaFloorDigest)) problems.push("policy bundle qaFloorDigest is malformed");
   if (!Array.isArray(bundle.files) || bundle.files.some((file) => !file || typeof file.path !== "string" || !HEX.test(file.sha256 ?? ""))) problems.push("policy bundle file list is malformed");
   else {
@@ -114,7 +103,6 @@ export function validatePolicyBundle(bundle) {
   return { ok: problems.length === 0, problems };
 }
 
-/** Semantic diff of two bundles (the previous one may be null/absent). */
 export function diffPolicyBundles(before, after) {
   const prior = new Map((before?.files ?? []).map((file) => [file.path, file.sha256]));
   const current = new Map((after?.files ?? []).map((file) => [file.path, file.sha256]));
@@ -130,11 +118,6 @@ export function diffPolicyBundles(before, after) {
   };
 }
 
-/**
- * Host-independent fingerprint of protected trust for cross-host comparison (`ownership trust-compare`).
- * Excludes only the per-host key-authority checkout path; every other field, including the pinned policy
- * bundle and dependency allowlist, must be identical on two hosts that synced the same release.
- */
 export function trustComparison(trust) {
   if (!trust || typeof trust !== "object") throw new Error("no protected trust to compare");
   const { keyAuthority, ...rest } = trust;

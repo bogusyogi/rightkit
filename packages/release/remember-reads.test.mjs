@@ -1,5 +1,3 @@
-// GC-A27 NN08: nothing is started twice in one run. Three read-only commands the gate asked two to four times a run (acceptance cases on 0.6.63,
-// 2026-11-24; rightkit#1514) are answered from memory the second time: same command, arguments, folder and environment.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { isRememberedRead, rememberReads } from "./deterministic-scans.mjs";
@@ -9,13 +7,11 @@ test("only reads whose answer cannot change in a run are remembered", () => {
   assert.equal(isRememberedRead("git", ["show", `${SHA}:package.json`]), true);
   assert.equal(isRememberedRead("C:\\Program Files\\Git\\cmd\\git.exe", ["-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel"]), true);
   assert.equal(isRememberedRead("pnpm.cmd", ["--version"]), true);
-  // a moving name, a write, or anything else is always asked again
   assert.equal(isRememberedRead("git", ["show", "HEAD:package.json"]), false);
   assert.equal(isRememberedRead("git", ["rev-parse", "HEAD"]), false);
   assert.equal(isRememberedRead("git", ["status", "--porcelain"]), false);
   assert.equal(isRememberedRead("pnpm", ["install"]), false);
   assert.equal(isRememberedRead("cargo", ["build"]), false);
-  // a tool's own version and pnpm's resolved configuration are remembered too (keyed by folder and environment)
   for (const [c, a] of [["cargo", ["--version"]], ["actionlint", ["-version"]], ["shellcheck", ["--version"]], ["rustc", ["-V"]], ["pnpm", ["config", "list", "--json"]], ["pnpm", ["config", "get", "userconfig"]], ["cargo-audit", ["audit", "--version"]]]) assert.equal(isRememberedRead(c, a), true, `${c} ${a.join(" ")}`);
   assert.equal(isRememberedRead("pnpm", ["config", "set", "x", "y"]), false, "a write is never remembered");
 });
@@ -95,12 +91,9 @@ test("NN08: pnpm --version keys on pnpm's own variables, not per-run ones", asyn
 test("NN08: the probe shares the Class A digest's pnpm version where no pin exists (one start), and not where one does (two)", async () => {
   const { pnpmVersionAnswer, pnpmVersionAnswerAsync, pnpmConfigDependencies } = await import("./snapshot-dependency-reuse.mjs");
   const os = await import("node:os"); const fs = await import("node:fs"); const path = await import("node:path");
-  // The key needs pnpm's program as the gate identifies it; a pnpm file on PATH is not enough (GitHub's Windows runner has one the
-  // Windows identity does not recognise, 0.6.80 publish.yml). Without it nothing is remembered and the rule cannot be shown here.
   if (!pnpmConfigDependencies({ dir: os.tmpdir(), env: process.env }).program) return;
   const probeOnly = { npm_config_ignore_pnpmfile: "true", npm_config_ignore_scripts: "true", COREPACK_ENABLE_AUTO_PIN: "0", RIGHTKIT_CARGO_SCAN: "probe" };
   const env = { ...process.env, RK_TEST_SALT: String(Math.random()) };
-  // The gate's answer server, stood in by a map (resident-answers.mjs: answer-get / answer-put).
   const kept = new Map(); const ask = (req) => (req.op === "answer-get" ? (kept.has(req.key) ? { value: kept.get(req.key) } : null) : (kept.set(req.key, req.value), { ok: true }));
   const run = (dirA, dirB) => { kept.clear(); let starts = 0; const v = `9.${Math.floor(Math.random() * 1e6)}.0`;
     pnpmVersionAnswer({ cwd: dirA, env, remember: true, ask, run: () => { starts += 1; return v; } });

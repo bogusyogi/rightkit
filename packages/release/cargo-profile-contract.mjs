@@ -1,20 +1,3 @@
-// RightKit standard Cargo profile contract (Adrian, 2026-10-16; Astra-reviewed option C).
-//
-// One build output and one warm cache per app per host (GATE-CONTRACT GC-A01, GC-A07). Every gate compile (check, clippy,
-// rustdoc, the test compile and both installers) builds with [profile.release] for the host's own target, whatever the caller
-// passed (cross-targets.mjs oneOutput); the dev installer is the release profile plus the `qa-native` feature. So no gate build
-// has debug_assertions, and the release tool's scans (not debug assertions) keep the QA control server out of a release.
-// Every app workspace-root Cargo.toml therefore carries:
-//   - [profile.release] with panic = "unwind" (templates/cargo-profiles.toml),
-//   - no other profile table: no [profile.dev], [profile.test] or custom profile (each would be a second output directory),
-//   - no [profile.release-iterate] (retired; nor anything that inherits it).
-// The same scan also flags a source pattern that behaves differently between the profiles:
-//   - an environment-variable override gated by cfg(debug_assertions): no gate build compiles it (tests and installers
-//     are all release), so only a developer's own cargo run reaches it. Gate it on an explicit feature instead. Heuristic: a
-//     cfg(debug_assertions) attribute or cfg! within 12 lines before an env read.
-//     Suppress a reviewed site with a `rightkit-allow: debug-assertions-env` comment on the cfg line or
-//     the line above it.
-// The template file is the single source: this module reads it, it never copies the values.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,7 +9,6 @@ export const CARGO_PROFILE_TEMPLATE = fileURLToPath(new URL("./templates/cargo-p
 export const RETIRED_PROFILE = "release-iterate";
 const ENV_ALLOW_MARKER = "rightkit-allow: debug-assertions-env";
 const ENV_WINDOW_LINES = 12;
-// Never part of an app's shipped source: tests, examples, benches and vendored reference copies.
 const SOURCE_SKIP = new Set(["tests", "examples", "benches", "reference"]);
 const ENV_READ = /env::var|var_os|env::set_var|env::remove_var|\benv!\s*\(|option_env!|_env\(|env_var|env_nonempty/;
 
@@ -38,7 +20,6 @@ export function loadCargoProfileTemplate(file = CARGO_PROFILE_TEMPLATE) {
 const isTable = (value) => value && typeof value === "object" && !Array.isArray(value);
 const show = (value) => JSON.stringify(value);
 
-// Compare one table with the template: every template key must match, and no other key may exist.
 function compareTable(actual, expected, tableName, finding) {
   if (!isTable(actual)) { finding("profile-missing", `${tableName} is missing`); return; }
   for (const [key, value] of Object.entries(expected)) {
@@ -48,12 +29,10 @@ function compareTable(actual, expected, tableName, finding) {
   for (const key of Object.keys(actual)) if (!(key in expected)) finding("profile-extra", `${tableName} has ${key}, which is not in the template`);
 }
 
-// Findings for one workspace-root manifest (already parsed).
 export function checkManifestProfiles(manifest, template, file) {
   const findings = [];
   const finding = (rule, message) => findings.push({ rule, file, message });
   const profiles = isTable(manifest.profile) ? manifest.profile : {};
-  // One build output (GC-A01, GC-A07): no gate build uses any profile but release, so an app carries no other profile table.
   for (const name of Object.keys(profiles)) {
     if (name !== "release" && name !== RETIRED_PROFILE) finding("profile-extra", `[profile.${name}] is not allowed: every gate build uses [profile.release] for the host target (one output directory, GATE-CONTRACT GC-A07); delete the table`);
   }
@@ -65,16 +44,10 @@ export function checkManifestProfiles(manifest, template, file) {
   return findings;
 }
 
-// Non-shipping workspaces: fixed prefixes plus the app's declared `cargoProfileExempt` directories.
 const NON_SHIPPING_PREFIXES = ["qa", "benchmarks"];
 const CARGO_PROFILE_EXEMPT_KEY = "cargoProfileExempt";
 const STRING_LITERAL = /"([^"\\\n]*)"|'([^'\\\n]*)'/g;
 
-// This scanner is synchronous and has only the app root, so it reads `cargoProfileExempt` from the release config file itself and
-// never imports it. A JSON config (the one `defaultReleaseConfigFile` picks when it exists) is parsed as data: the array must hold
-// plain strings. A legacy `.mjs` config, which release.mjs still imports as an ES module, is read as text: the literal array must
-// hold plain string literals. Either way every entry names a directory inside the app, and anything else is a finding, never
-// silently ignored. M24 command admission is not run here: this is a pure file reader.
 export function readCargoProfileExempt(root) {
   const configFile = defaultReleaseConfigFile(root);
   const file = path.join(root, configFile);
@@ -110,10 +83,6 @@ export function readCargoProfileExempt(root) {
 const dirOf = (file) => path.posix.dirname(file);
 const isWithinDir = (dir, ancestor) => ancestor === "." || dir === ancestor || dir.startsWith(`${ancestor}/`);
 
-// The app's profile roots. Cargo reads profiles only from a workspace root, and a shipping app can ship binaries
-// from several independent workspaces, so every manifest with a top-level [workspace] table is a root, and so is
-// every standalone package manifest that no workspace contains. Only declared non-shipping directories are exempt:
-// the fixed qa/ and benchmarks/ prefixes plus `cargoProfileExempt`. Exempt workspaces still count as containers.
 export function findProfileRoots(root, manifests = findCargoManifests(root), declared = readCargoProfileExempt(root)) {
   const parsed = [];
   const findings = [...declared.findings];
@@ -129,8 +98,6 @@ export function findProfileRoots(root, manifests = findCargoManifests(root), dec
     if (isWorkspace(entry)) return true;
     return !parsed.some((other) => other !== entry && isWorkspace(other) && isWithinDir(dirOf(entry.file), dirOf(other.file)));
   });
-  // Every other parsed manifest (workspace members), less the exempt prefixes. GC-A15 judges all of an app's manifests for
-  // profile tables ("An app carries no Cargo profile table but [profile.release]"), not only the roots Cargo reads.
   const members = parsed.filter((entry) => !roots.includes(entry) && !exemptPrefixes.some((prefix) => entry.file.startsWith(`${prefix}/`)));
   return { roots, members, findings };
 }
@@ -145,7 +112,6 @@ function* rustFiles(dir) {
   }
 }
 
-// Source patterns that behave differently between the profiles (see the header). Returns findings with a line number.
 export function scanDebugAssertionSources(root) {
   const findings = [];
   for (const file of rustFiles(root)) {
@@ -171,7 +137,6 @@ export function scanCargoProfileContract(root, { template = loadCargoProfileTemp
   const scanRoot = path.resolve(root);
   const { roots, members, findings } = findProfileRoots(scanRoot);
   for (const { toml, file } of roots) findings.push(...checkManifestProfiles(toml, template, file));
-  // GC-A15 forbids every profile table but [profile.release] in an app, including in member manifests Cargo itself ignores.
   for (const { toml, file } of members) findings.push(...checkManifestProfiles(toml, template, file).filter((f) => f.rule === "profile-extra" || f.rule === "retired-profile"));
   if (sources && existsSync(scanRoot)) findings.push(...scanDebugAssertionSources(scanRoot));
   return findings;
@@ -181,7 +146,6 @@ export function formatCargoProfileFindings(findings, label) {
   return findings.map(({ rule, file, line, message }) => `${label} ${file}${line ? `:${line}` : ""} [${rule}] ${message}`);
 }
 
-// Throws one error listing every finding for the app; returns 0 when the app conforms.
 export function assertCargoProfileContract(root, label = path.basename(path.resolve(root)), options) {
   const findings = scanCargoProfileContract(root, options);
   if (findings.length) {

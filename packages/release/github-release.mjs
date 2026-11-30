@@ -60,12 +60,6 @@ export function prepareGitHubRelease({ repoRoot, releaseId, platform, repo, stat
   };
 }
 
-/**
- * Build one shared GitHub payload for direct/no-installer releases. The signed
- * release manifest is authoritative; checksums, provenance, SBOM, and archives
- * are attached convenience/evidence payloads and are never uploaded by a
- * product-local publisher.
- */
 export function prepareGitHubDirectRelease({
   repoRoot,
   repo,
@@ -151,11 +145,6 @@ export function prepareGitHubDirectRelease({
 export const prepareGitHubPortableRelease = prepareGitHubDirectRelease;
 export const prepareGitHubManifestRelease = prepareGitHubDirectRelease;
 
-/**
- * Recheck every direct-release payload immediately before publication. The
- * signed manifest remains authority; checksums.json is only a digest-bound
- * convenience index for archives and attached provenance/SBOM evidence.
- */
 export function validateGitHubDirectReleasePlan(plan, { commandRunner = plan?.signatureCommandRunner ?? plan?.cmsCommandRunner ?? spawnSync, platform = plan?.signaturePlatform ?? plan?.cmsPlatform ?? process.platform } = {}) {
   if (!plan || plan.kind !== "direct-release") throw new Error("invalid direct GitHub release plan");
   if (!plan.manifestPath || !plan.signaturePath || !plan.checksumsPath || !Array.isArray(plan.assets)) throw new Error("direct GitHub release plan is incomplete");
@@ -174,7 +163,6 @@ export function validateGitHubDirectReleasePlan(plan, { commandRunner = plan?.si
   }
   if (plan.tag !== manifest.tag) throw new Error("direct GitHub release tag does not match manifest");
   if (manifest.signingKeyId !== RIGHTRELEASE_MANIFEST_SIGNER.id || manifest.signatureAlgorithm !== RIGHTRELEASE_MANIFEST_SIGNER.algorithm || manifest.signatureProvider !== RIGHTRELEASE_MANIFEST_SIGNER.provider || manifest.signatureProviderVersion !== RIGHTRELEASE_MANIFEST_SIGNER.providerVersion) throw new Error("direct release manifest signer contract is invalid");
-  // Catalog verification operates on snapshots of the exact captured authority bytes.
   const snapshot = mkdtempSync(path.join(os.tmpdir(), "rightkit-direct-authority-"));
   try {
     const manifestSnapshot = path.join(snapshot, path.basename(manifestFile));
@@ -281,8 +269,6 @@ export function publishGitHubRelease(plan, { repo, dryRun = false, run = runComm
     throw new Error(`GitHub releases require a public or private repository: ${repo}`);
   }
   if (!dryRun && plan.kind === "direct-release") {
-    // Direct payloads are already sealed by the signed manifest contract. Do
-    // not route them through desktop-installer trust checks.
   } else if (!dryRun) {
     if (plan.kind === "addon") verifyAddonTrust(plan, trustCommandRunner);
     else verifyPlatformTrust(plan, trustCommandRunner);
@@ -406,9 +392,6 @@ if (process.argv[1] && realOrSelf(process.argv[1]) === realOrSelf(fileURLToPath(
     if (config.distribution?.provider !== "github-releases") throw new Error("add-on config must select github-releases distribution");
     plan = prepareGitHubAddonRelease({ repoRoot, config, configRoot: path.dirname(configPath), ...options });
   } else {
-    // A sealed installer release has one authorization, shared with `right-release upload`: an explicit tier, the
-    // primary checkout, a clean tree, a sealed commit equal to HEAD, ownership evidence, and the configured
-    // github-releases provider and repository. It finishes before any plan is built or any gh call is made.
     const { authorizeGitHubUpload } = await import("./github-upload-gate.mjs");
     let authority;
     try {
@@ -418,7 +401,6 @@ if (process.argv[1] && realOrSelf(process.argv[1]) === realOrSelf(fileURLToPath(
       process.exit(1);
     }
     options.repo = authority.repo;
-    // Hardening step 4: the direct GitHub lane is a publication path too; installed QA is recorded like `upload` does, never enforced.
     if (!options.dryRun) {
       admitInstalledQa({ repoRoot: authority.repoRoot, manifest: authority.sealed.manifest, platform: options.platform, configName: path.relative(process.cwd(), authority.configPath) || configName, releaseConfigSha256: sha256(authority.configPath) }, { provider: "github-releases" });
     }

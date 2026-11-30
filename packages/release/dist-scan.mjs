@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-// Fails when a built web bundle (vite `dist/`) carries dev, mock or fixture code (replaces per-app
-// checkReleaseBundle.mjs copies). Scans text files for forbidden marker strings and flags chunk file
-// names that match a forbidden name pattern. Read-only: it never writes, builds or follows a symlink.
-// Usage: right-release dist-scan --dist <dir> --forbid <string>... [--forbid-file <path>]
-//          [--forbid-name <regex>]... [--ext js,mjs,css,html,json,map]
-// A --forbid-file is JSON (`["a","b"]` or `{ "forbid": [...], "forbidNames": [...] }`) or plain text with
-// one marker per line (blank lines and `#` comments ignored).
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,7 +19,6 @@ export function parseForbidFile(text, name = "forbid file") {
   return { forbid: trimmed.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#")), forbidNames: [] };
 }
 
-/** Scan `dist`. Returns { dist, files, scanned, markers, offenders: [{file, reason}] }. */
 export function scanDist(dist, { forbid = [], forbidNames = [], extensions = DEFAULT_EXTENSIONS } = {}) {
   const root = resolve(dist);
   if (!existsSync(root) || !statSync(root).isDirectory()) throw new Error(`No ${root}: build first.`);

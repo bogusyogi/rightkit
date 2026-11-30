@@ -1,5 +1,3 @@
-// Admission of a gate release judged by the real-app acceptance verdict (HeardRight, CodeRight and Pulse built through the gate; rightkit#1514).
-// Real ES256 signatures, real hashes, no broker and no network. The twelve-line fixture result that was admitted here until 30 Nov 2026 is refused by name.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -29,7 +27,6 @@ const sourceBytes = sourceOf(); const manifestBytes = manifestOf(sourceBytes); c
 const pipeline = { attestation: { win32: key.pin } };
 const contractText = fs.readFileSync(CONTRACT_FILE, "utf8");
 
-/** One broker job as handed over: { id, publication }, signed by `signer`, with the commit and tree the broker signed. */
 function claim(n, { signer = key, commit = COMMIT, tree = TREE, command = "clippy", extra = {} } = {}) {
   const jobId = `job-${n}`;
   const payload = { schema: PUBLICATION_CLAIM_SCHEMA, keyId: signer.pin.keyId, host: signer.pin.host, broker: { brokerDigest: signer.pin.brokerDigest, version: "rustright-x" }, jobId, nonce: String(n).repeat(64).slice(0, 64), gate: { commit, tree }, result: { status: "SUCCEEDED", exitCode: 0 }, command, payloadSha256: "5".repeat(64), ...extra };
@@ -46,19 +43,15 @@ test("contract-nn.json names the real-app judge's files and the contract's hash,
   assert.equal(listed.contractSha256, sha(fs.readFileSync(CONTRACT_FILE)), "docs/GATE-CONTRACT.md changed: write its sha256 into packages/release/contract-nn.json (contractSha256)");
   assert.deepEqual(listed.runnerFiles, [...APP_JUDGE_FILES].sort(), "the sealed list names the files that judge the real-app acceptance");
   for (const name of listed.runnerFiles) assert.ok(fs.existsSync(new URL(`./${name}`, import.meta.url)), `${name} is in the package`);
-  // The broker installer reads this list before it lets a gate become trusted (rustright trusted_gate.rs contract_inputs): it refuses a package whose list names
-  // no NN id or whose files do not include acceptance-lines.mjs. The ids name no test here any more: the twelve-line fixture acceptance is removed.
   assert.ok(listed.runnerFiles.includes("acceptance-lines.mjs"));
   assert.ok(listed.ids.length > 0 && listed.ids.every((id) => /^NN\d\d$/.test(id)));
   const files = JSON.parse(fs.readFileSync(new URL("./package.json", import.meta.url), "utf8")).files;
   assert.ok(files.includes("*.json") && files.includes("*.mjs"), "the package carries contract-nn.json and the judge");
-  // Nothing of the twelve-line fixture acceptance is left to run.
   for (const gone of ["./acceptance-cases.json", "./acceptance-run.mjs", "./acceptance-result.mjs", "./acceptance-lines.test.mjs", "./acceptance-cases.test.mjs"]) assert.equal(fs.existsSync(new URL(gone, import.meta.url)), false, `${gone} was deleted`);
   assert.equal(fs.existsSync(new URL("./acceptance-callers.mjs", import.meta.url)), true, "acceptance-callers.mjs is restored for AA20");
   const reader = await import("./acceptance-lines.mjs"); const facts = await import("./acceptance-cases.mjs");
   for (const judge of ["judgeRun", "readAcceptanceLines", "parseAcceptanceLines", "CHECK_IDS"]) assert.equal(judge in reader, false, `acceptance-lines.mjs still exports ${judge}`);
   for (const judge of ["decideAll", "decideCase", "decideRealBuild", "LINE_IDS"]) assert.equal(judge in facts, false, `acceptance-cases.mjs still exports ${judge}`);
-  // The retired runner: what an old receipt is judged against, and nothing that runs.
   const retired = listed.retiredRunner;
   assert.equal(retired.retiredIn, "rightkit#1514 step 9");
   for (const field of ["contractSha256", "budgetsSha256", "runnerSha256"]) assert.match(retired[field], /^[0-9a-f]{64}$/, field);
@@ -81,7 +74,6 @@ test("9.6 an old contract-test receipt is still read, against the retired runner
     refused(result, /./);
     const text = result.problems.join(" | ");
     assert.doesNotMatch(text, /cannot be read/, "nothing it reads is missing from the tree");
-    // Each of these is compared with what contract-nn.json recorded of the retired runner.
     for (const re of [/the contract changed after the dell receipt was written/, /the runner changed after the dell receipt was written/, /judged against other budgets/, /runner files are not this runner's; not listed: background-process\.mjs/, /launch S12:crate cannot be served from a cache/]) assert.match(text, re);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -125,7 +117,6 @@ test("real-app acceptance verdict admission accepts valid full and baseline runs
   refused(admitApp(appFixture({ host: "other" })), /not a host/);
   { const f = appFixture(); f.bundle.delete("job-10"); refused(admitApp(f), /job-10.*not in the bundle/); }
   refused(admitApp(appFixture({}, [cBase, claim(12, { commit: "f".repeat(40), tree: APP_NEXT_TREE })])), /job-12.*app commits/);
-  // Also exercise admitFromFiles round-trip with APP_ACCEPTANCE_VERDICT_SCHEMA
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-app-adm-"));
   try {
     const f = appFixture();
@@ -154,7 +145,6 @@ test("a twelve-line fixture result is refused by name, and a refused real-app ve
     let publishes = 0;
     const enter = () => { gateReleaseGuard({ name: GATE_PACKAGE, archiveFile, commit: COMMIT, env: { RK_GATE_CONTRACT_RECEIPT: receiptFile }, pipelineFile, admit: (a) => admitFromFiles({ ...a, treeOf: () => TREE }) }); publishes += 1; };
     assert.throws(enter, /is not published: its contract-test receipt does not admit this archive/); assert.equal(publishes, 0, "no publish after the twelve-line result");
-    // A real-app verdict with one line failed: refused the same way, before any publish.
     const lines = Object.fromEntries(APP_LINES.map((l) => [l.id, { line: l.line, words: l.words, status: l.id === "AA06" ? "fail" : "pass", detail: "x" }]));
     fs.writeFileSync(receiptFile, JSON.stringify({ schema: APP_ACCEPTANCE_VERDICT_SCHEMA, host: "dell", commit: COMMIT, tree: TREE, gate: { path: "x", sealedSha256: SEALED }, judgeFiles: appJudgeFileHashes(), pass: false, jobClaims: "job-claims", gateSeal: "gate-seal", apps: [], lines, jobs: [] }));
     assert.throws(enter, /AA06 is "fail"/); assert.equal(publishes, 0, "no publish after a failed line");

@@ -1,40 +1,3 @@
-// QA admission policy (ADR-0001 item 10): the per-app, per-stage warn -> refuse switch and the approved rightkit-qa
-// runners, recorded in `qa-admission-policy.json` next to this module.
-//
-//   { "schema": 1,
-//     "apps": { "<app>": { "mode": "warn" | "refuse", "since": "YYYY-MM-DD", "set_by": "<name>",
-//                          "stages": { "installed": { "mode": .., "since": .., "set_by": .. } } } },
-//     "approvedRunners": [ { "sha256": "<64 hex>", "version": "<rightkit-qa version>", "platform": "mac" | "win",
-//                            "set_by": "<name>", "since": "YYYY-MM-DD", "note": "..." } ] }
-//
-// An app with no entry is in `warn` mode (default). In `refuse` mode `admit()` throws instead of warning.
-//
-// Stages: the publication (`installed`) admission is the only one (GATE-CONTRACT GC-A07 removed source QA). An app entry is the
-// app-level { mode, since, set_by }, a `stages` object, or both; a stage entry overrides the
-// app-level mode for that stage. An app entry needs a mode or a non-empty `stages`. Only `installed` is a
-// stage key.
-//
-// Approved runners: `sha256` is required (lowercase hex). `platform` ("mac" | "win") binds the approval to the
-// platform the receipt is sealed or published for; an entry without it approves the digest on every platform (legacy
-// entries). `version`, `set_by`, `since` and `note` record who approved which rightkit-qa build and when. Add an entry
-// with `approve-runner`, which checks the file's `--version` output against the published rightkit-qa version.
-//
-// Only the owner (`adrian`) may loosen admission. What is checkable here, and enforced:
-//   - every write goes through `checkPolicyTransition`, which refuses (a) a downgrade of any app and stage from refuse
-//     to anything else (a warn entry, a removed stage entry or a removed app) whose deciding entry is not
-//     `set_by: "adrian"`, and (b) a new approved runner (a sha256 + platform pair not in the previous policy) that is
-//     not `set_by: "adrian"`; removing a runner tightens admission and is always allowed;
-//   - every load compares the working file with the copy committed at `baselineRef` (default HEAD) and refuses a
-//     hand-edited loosening the same way, so an uncommitted edit cannot quietly switch an app off refuse or approve a
-//     runner. A baseline ref that was asked for explicitly (the argument or RIGHT_RELEASE_QA_POLICY_BASELINE_REF) and
-//     cannot be read is a hard error; only the default (HEAD, nothing requested) falls back to no baseline, for a
-//     tree that is not a git checkout (an app's node_modules);
-//   - an unreadable or malformed policy file is a hard error, never a silent fall back to warn.
-// What is NOT checkable from this file: `set_by` is a recorded claim, not an authenticated identity, and a
-// loosening that was already committed is the new baseline. The file must therefore be owner-protected in the
-// repository (CODEOWNERS on this path plus branch protection, and the file belongs in the protected policy bundle,
-// see ownership-policy-bundle.mjs). CI should set RIGHT_RELEASE_QA_POLICY_BASELINE_REF=origin/main so the baseline
-// is the protected branch rather than the local HEAD.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -49,11 +12,8 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const QA_ADMISSION_POLICY_FILE = "qa-admission-policy.json";
 export const QA_POLICY_BASELINE_REF_ENV = "RIGHT_RELEASE_QA_POLICY_BASELINE_REF";
 export const ADMISSION_MODES = Object.freeze(["warn", "refuse"]);
-/** The admissions an app's mode can be set for: the publication (installed); there is no source stage (GATE-CONTRACT GC-A07). */
 export const ADMISSION_STAGES = Object.freeze(["installed"]);
-/** The platforms an approved runner can be bound to. */
 export const RUNNER_PLATFORMS = Object.freeze(["mac", "win"]);
-/** The only `set_by` that may move an app back from refuse, or approve a runner. */
 export const POLICY_OWNER = "adrian";
 
 export class QaPolicyError extends Error {
@@ -103,7 +63,6 @@ export function validateAdmissionPolicy(policy) {
           }
         }
       }
-      // The app-level fields are required unless the app is governed by its stages alone.
       if (entry.mode !== undefined || entry.stages === undefined) validateModeEntry(entry, label, problems);
     }
   }
@@ -117,7 +76,6 @@ export function validateAdmissionPolicy(policy) {
   return problems;
 }
 
-/** The entry that decides `stage` for `app`: its stage entry, else its app-level entry when that has a mode, else none. */
 function decidingEntry(policy, app, stage) {
   const entry = policy?.apps?.[app];
   return entry?.stages?.[stage] ?? (entry?.mode ? entry : undefined);
@@ -125,10 +83,6 @@ function decidingEntry(policy, app, stage) {
 
 const runnerKey = (runner) => `${runner?.sha256}|${runner?.platform ?? ""}`;
 
-/**
- * Problems when `next` loosens `previous`: for every app and stage, a refuse that is gone or now warn without the
- * deciding entry being `set_by: "adrian"`; and every approved runner that is new without `set_by: "adrian"`.
- */
 export function checkPolicyTransition(previous, next) {
   const grouped = new Map();
   const note = (app, stage, body) => {
@@ -165,7 +119,6 @@ function parsePolicyText(text, label) {
   return policy;
 }
 
-/** { text } when git shows the policy file at `ref`; { text: null, detail } when it cannot. */
 function gitBaselineText({ dir, ref, runner = spawnSync }) {
   try {
     const result = runner("git", ["-C", dir, "show", `${ref}:./${QA_ADMISSION_POLICY_FILE}`], { encoding: "utf8", windowsHide: true });
@@ -174,13 +127,6 @@ function gitBaselineText({ dir, ref, runner = spawnSync }) {
   } catch (error) { return { text: null, detail: error.message }; }
 }
 
-/**
- * Load the policy. `baseline` (policy text) overrides the git lookup; `baseline: false` disables the comparison.
- * A baseline ref requested explicitly (`baselineRef` or the env var) that cannot be read is an error: the comparison
- * the caller asked for must not silently become no comparison. With no ref requested the baseline is HEAD, and a tree
- * that is not a git checkout has none.
- * Returns { policy, digest, baseline: "supplied" | "git" | "none" }.
- */
 export function loadAdmissionPolicy({ dir = here, baseline, baselineRef, env = process.env, gitRunner } = {}) {
   const file = path.join(dir, QA_ADMISSION_POLICY_FILE);
   if (!existsSync(file)) throw new QaPolicyError(`QA admission policy is missing (${QA_ADMISSION_POLICY_FILE}); it ships with @rightkit/release and is never optional`);
@@ -203,10 +149,6 @@ export function loadAdmissionPolicy({ dir = here, baseline, baselineRef, env = p
   return { policy, digest: digestOf(policy), baseline: source };
 }
 
-/**
- * The mode for an app at `stage` ("installed"): the stage entry, else the app-level entry, else `warn`.
- * Without a stage it is the app-level result.
- */
 export function admissionModeFor(policy, app, stage) {
   const entry = stage ? decidingEntry(policy, app, stage) : policy?.apps?.[app];
   return entry?.mode === "refuse" ? { mode: "refuse", since: entry.since, set_by: entry.set_by } : { mode: "warn", since: entry?.since ?? null, set_by: entry?.set_by ?? null };
@@ -214,14 +156,9 @@ export function admissionModeFor(policy, app, stage) {
 
 export const approvedRunnerDigests = (policy) => (policy?.approvedRunners ?? []).map((runner) => runner.sha256);
 
-/**
- * A policy write targets a RightKit checkout, never a package that is installed or pinned: a write inside `node_modules` would mutate an
- * install, and one inside a trusted-gates root (the managed `.rightkit-managed/trusted-gates/...` pin) would modify the pinned gate's own
- * files (#1235). The path is resolved through symlinks first, so a link cannot hide the location.
- */
 export function assertWritablePolicyDir(dir) {
   let resolved = path.resolve(dir);
-  try { resolved = realpathSync(resolved); } catch { /* a missing directory is refused when the policy file is read */ }
+  try { resolved = realpathSync(resolved); } catch {  }
   const segments = resolved.split(/[\\/]+/).map((segment) => segment.toLowerCase());
   const refuse = (where) => { throw new QaPolicyError(`QA admission policy writes target a RightKit checkout, not ${where}: ${resolved}; pass --repo <rightkit checkout> or --dir <checkout>/packages/release`); };
   if (segments.includes("node_modules")) refuse("an installed package (node_modules)");
@@ -229,7 +166,6 @@ export function assertWritablePolicyDir(dir) {
   return resolved;
 }
 
-/** Write the policy atomically, apps and runners in a deterministic order. */
 function writePolicy(file, policy) {
   const sorted = {
     ...policy,
@@ -242,19 +178,11 @@ function writePolicy(file, policy) {
   renameSync(temp, file);
 }
 
-/** Refuse a result that loosens `current` or is not a valid policy; the file is left untouched. */
 function assertAllowed(current, next) {
   const problems = [...checkPolicyTransition(current, next), ...validateAdmissionPolicy(next)];
   if (problems.length) throw new QaPolicyError(`QA admission policy change refused: ${problems.join("; ")}`);
 }
 
-/**
- * Record an app's mode. With a `stage` only that stage's entry is written (the app-level mode and the other stage are
- * kept); without one the app-level entry is written and any `stages` are removed, so one mode governs both stages.
- * A refuse -> warn move at any stage is refused unless `setBy` is the owner. Writes atomically.
- * The file is read without the git baseline here (the transition rule is applied directly to what is on disk).
- * Returns the entry written.
- */
 export function setAdmissionMode({ app, mode, setBy, stage, dir = here, now = () => new Date() }) {
   if (!app || !String(app).trim()) throw new QaPolicyError("app is required");
   if (!ADMISSION_MODES.includes(mode)) throw new QaPolicyError("mode must be warn or refuse");
@@ -279,12 +207,6 @@ function readRunnerBytes(file) {
   try { return readFileSync(file); } catch (error) { throw new QaPolicyError(`runner file is unreadable (${file}): ${error.message}`); }
 }
 
-/**
- * Approve a rightkit-qa runner build for a platform: only the owner may (it loosens admission), the file must report
- * `rightkit-qa <version>` from `--version`, and that version must be the published rightkit-qa version in
- * rightkit-versions.json (`registry.cargo`). Records { sha256, version, platform, set_by, since, note? } and returns it;
- * an entry with the same sha256 and platform that is already present is returned unchanged. Writes atomically.
- */
 export function approveRunner({
   runner, version, platform, setBy, note, dir = here, now = () => new Date(), spawn = spawnSync, versionsFile = path.join(here, "rightkit-versions.json"),
 }) {
@@ -293,13 +215,10 @@ export function approveRunner({
   if (!runner || !String(runner).trim()) throw new QaPolicyError("runner is required");
   if (!nonEmpty(version)) throw new QaPolicyError("version is required");
   if (note !== undefined && typeof note !== "string") throw new QaPolicyError("note must be a string");
-  // A runner is the published version or the one RightKit has staged for its next publication (`stagedCargo`): an app's `qa.version` may name the staged one
-  // while the gate-built binary is what runs (qa-runner.mjs); admission is still by this sha256, never by the version string.
   let published; let staged;
   try { const feed = JSON.parse(readFileSync(versionsFile, "utf8")); published = feed.registry?.cargo?.["rightkit-qa"]; staged = feed.stagedCargo?.["rightkit-qa"]; }
   catch (error) { throw new QaPolicyError(`the published rightkit-qa version cannot be read (${versionsFile}): ${error.message}`); }
   if (published !== version && staged !== version) throw new QaPolicyError(`rightkit-qa ${version} is not the published version (rightkit-versions.json registry.cargo has ${published ?? "no rightkit-qa"}); only the published runner can be approved`);
-  // The file that is digested is the file that is run: an absolute path, never a PATH lookup, and re-digested after.
   const file = path.resolve(String(runner));
   const sha256 = sha256Of(readRunnerBytes(file));
   const run = spawn(file, ["--version"], { encoding: "utf8", windowsHide: true });
@@ -320,17 +239,11 @@ export function approveRunner({
   return entry;
 }
 
-/**
- * `node release-qa-policy.mjs show | set ... | approve-runner ...` (also `right-release qa policy ...`). The options
- * are test seams: `dir` (the policy directory), `env`, `now`, `spawn`, `versionsFile`, and `program` (the usage name).
- */
 export function main(args, {
   stdout = (text) => console.log(text), stderr = (text) => console.error(text), dir: injectedDir, env, now, spawn, versionsFile: injectedVersionsFile, program = "release-qa-policy.mjs",
 } = {}) {
   const value = (flag) => { const index = args.indexOf(flag); return index >= 0 ? args[index + 1] : undefined; };
   try {
-    // The policy directory: --dir <dir holding qa-admission-policy.json>, or --repo <RightKit checkout> (its packages/release). `show` may read the
-    // package's own copy; `set` and `approve-runner` write, so they name their checkout explicitly (#1235).
     if (args.includes("--dir") && args.includes("--repo")) throw new QaPolicyError("give --dir or --repo, not both");
     for (const flag of ["--dir", "--repo"]) if (args.includes(flag) && !nonEmpty(value(flag))) throw new QaPolicyError(`${flag} needs a value`);
     const named = args.includes("--dir") ? path.resolve(value("--dir")) : args.includes("--repo") ? path.join(path.resolve(value("--repo")), "packages", "release") : undefined;
@@ -341,7 +254,6 @@ export function main(args, {
     const versionsFile = injectedVersionsFile ?? (named ? path.join(named, "rightkit-versions.json") : undefined);
     if (args[0] === "show") { stdout(JSON.stringify(loadAdmissionPolicy({ dir, env }).policy, null, 2)); return 0; }
     if (args[0] === "set") {
-      // A `--stage` with no value must not fall through to the app-level write, which removes the stages.
       const stage = args.includes("--stage") ? value("--stage") ?? "" : undefined;
       const entry = setAdmissionMode({ app: value("--app"), mode: value("--mode"), setBy: value("--set-by"), stage, dir, now });
       stdout(`qa admission: ${value("--app")}${stage ? ` (${stage} stage)` : ""} -> ${entry.mode} (since ${entry.since}, set_by ${entry.set_by})`);

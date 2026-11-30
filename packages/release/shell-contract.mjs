@@ -1,48 +1,16 @@
-// Shell contract: the files-only check of how an app wires rightkit-tauri-shell (rules SC-R1..SC-R9; scan gaps C1-01, C1-02, C1-03,
-// C1-04 and C1-10). It reads tracked files and nothing else: no cargo, no pnpm, no network, no compile. It imports node builtins
-// only, because preflight runs with no node_modules; the one piece of devtools-policy.mjs it needs, the content-devtools Cargo
-// test, is a copy below (importing that module pulls in the build and managed-target code through qa-build-features.mjs).
-//
-// Each rule is { id, gap, run({ root, files }) } and returns findings [{ file, subject, problem, fix }] the way the G13-G21 app
-// rules of scripts/preflight.mjs do: `root` is the directory that holds the exported tree and `files` the posix path of every
-// tracked file in it. `problem` starts with "<file>:<line> ..." and `fix` says the exact change. The identity of a finding is
-// rule|file|subject, so `subject` never carries a line number. A rule never throws on repository content: JSON that does not
-// parse, Rust that is odd and files that are missing become a finding or a skip.
-//
-//   shell-window-hidden        SC-R1  a window created at startup that is not visible:false on some target
-//   shell-plugin-order         SC-R2  the shell plugin is installed late or from setup
-//   shell-handler              SC-R3  a rk_shell_* command the renderer calls that the Rust side does not register
-//   shell-csp                  SC-R4  a CSP below the baseline
-//   shell-grants               SC-R5  core:window:allow-* granted while the shell's window command is registered
-//   qa-window-label            SC-R6  QA Control binds a window label the shell does not use
-//   devtools-declaration       SC-R7  the five sites of the content-only DevTools declaration disagree
-//   shell-lifecycle-external   SC-R8  lifecycle_only next to an external-URL window (no hardening, no navigation policy)
-//   legal-receipt-native       SC-R9  legal acceptance stamped with the webview clock instead of the native receipt service
-//   autostart-owner            SC-R10 an app registering login launch itself (the Run key, auto-launch, tauri-plugin-autostart) instead of through the shell's autostart service
-//
-// An app is every tracked tauri.conf.json outside node_modules/, vendor/ and target/. Targets are `base` plus each tauri.<platform>.conf.json:
-// Tauri merges a platform file into the base by JSON Merge Patch (RFC 7396: objects merge, arrays replace, null deletes), and a platform
-// target is reported only when its own patch restates the key the rule checks (otherwise it inherits the base result).
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SKIPPED_TREE = /(^|\/)(node_modules|vendor|target|tests\/fixtures)\//;
 const PLATFORMS = ["macos", "windows", "linux", "ios", "android"];
-// The shell is a desktop plugin: a mobile window is created by the OS and shown by it, so R1 judges desktop targets only.
 const DESKTOP = new Set(["base", "macos", "windows", "linux"]);
 const SHELL_CRATES = ["rightkit-tauri-shell", "rightkit-shell"];
 const ALLOW_LIST_FILE = "packages/release/devtools-policy.json";
-// The npm bridge's command map (R3 maps what an app imports from @rightkit/tauri-shell to rk_shell_* commands). It ships inside this
-// package as shell-contract-bridge.json, generated from packages/tauri-shell/src/index.ts by scripts/generate-shell-contract-bridge.mjs
-// and held to it by a test, because an installed copy of this package has no tauri-shell source beside it.
 const BRIDGE_FILE = fileURLToPath(new URL("./shell-contract-bridge.json", import.meta.url));
-// The source in this checkout, only as a fallback when the JSON is absent (a damaged copy); an installed package has neither and
-// maps nothing, so every @rightkit/tauri-shell import then needs at least one registered command.
 const TAURI_SHELL_INDEX = fileURLToPath(new URL("../tauri-shell/src/index.ts", import.meta.url));
 const POLICY_FILE = fileURLToPath(new URL("./devtools-policy.json", import.meta.url));
 
-// ---- small helpers ---------------------------------------------------------------------------------------------------------
 const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), "utf8").replace(/^\uFEFF/, ""); } catch { return null; } };
 const parseJson = (text) => { try { return { json: JSON.parse(text) }; } catch (error) { return { error: String(error?.message ?? error) }; } };
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -56,7 +24,6 @@ const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const uniqueBy = (items, key) => { const seen = new Set(); return items.filter((item) => { const k = key(item); if (seen.has(k)) return false; seen.add(k); return true; }); };
 const dedupe = (findings) => uniqueBy(findings, (f) => `${f.file}|${f.subject}`);
 
-/** RFC 7396 JSON Merge Patch: objects merge recursively, any other patch value replaces, null deletes the key. */
 export function mergePatch(target, patch) {
   if (!isObject(patch)) return patch;
   const out = isObject(target) ? { ...target } : {};
@@ -71,12 +38,8 @@ export function mergePatch(target, patch) {
 const hasPath = (value, keys) => keys.every((key) => { if (!isObject(value) || !Object.hasOwn(value, key)) return false; value = value[key]; return true; });
 const getPath = (value, keys) => keys.reduce((v, key) => (isObject(v) ? v[key] : undefined), value);
 
-// ---- Rust, read without a parser --------------------------------------------------------------------------------------------
-// scanRust returns the text twice with every comment blanked (offsets and line numbers kept): `code` keeps string and char literals,
-// `skel` blanks their contents too, so brackets and keywords found in `skel` are real code. `#[cfg(test)]` items are blanked in both.
 const isIdentChar = (ch) => ch !== undefined && /[A-Za-z0-9_]/.test(ch);
 
-/** The index of the bracket that closes the one at `open` in `skel`, or -1. */
 export function matchClose(skel, open) {
   const o = skel[open];
   const c = o === "(" ? ")" : o === "[" ? "]" : o === "{" ? "}" : null;
@@ -90,7 +53,6 @@ export function matchClose(skel, open) {
   return -1;
 }
 
-/** The top-level arguments of the bracket group opened at `open`, as trimmed [start, end) ranges (a trailing comma adds none). */
 export function callArgs(skel, open) {
   const close = matchClose(skel, open);
   if (close < 0) return [];
@@ -158,7 +120,6 @@ export function scanRust(text) {
   flush(n);
   let c = code.join("");
   let s = skel.join("");
-  // `#![cfg(test)]` makes the whole file test code; `#[cfg(test)] item` is blanked item by item.
   const cfgTest = /#\s*(!?)\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]/g;
   const ranges = [];
   for (let m = cfgTest.exec(s); m; m = cfgTest.exec(s)) {
@@ -168,7 +129,6 @@ export function scanRust(text) {
       while (/\s/.test(s[j] ?? "")) j += 1;
       if (s[j] === "#" && /^#\s*\[/.test(s.slice(j, j + 8))) { const open = s.indexOf("[", j); const close = matchClose(s, open); if (close < 0) break; j = close + 1; } else break;
     }
-    // Only an item is blanked; a test-only match arm, field or statement stays (it holds no registration worth reading).
     if (!/^(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe|const|extern(?:\s+"[^"]*")?)\s+)*(?:mod|fn|use|impl|struct|enum|trait|type|static|const|macro_rules\s*!)\b/.test(s.slice(j, j + 120))) continue;
     let depth = 0; let end = s.length;
     for (let k = j; k < s.length; k++) {
@@ -192,7 +152,6 @@ const parsedRust = (text) => {
   return parsed;
 };
 
-/** Every `fn name(..) .. { body }` of the skeleton: { name, start, bodyStart, bodyEnd } (declarations without a body are skipped). */
 export function rustFns(skel) {
   const fns = [];
   const FN = /\bfn\s+([A-Za-z_]\w*)/g;
@@ -225,13 +184,11 @@ const innermostFn = (fns, offset) => fns.filter((f) => f.bodyStart <= offset && 
 
 const SHELL_CONSTRUCT = /\b(?:Shell|ShellPlugin)\s*::\s*builder\s*\(/;
 const squash = (s) => s.replace(/\s+/g, " ").trim();
-/** `const NAME: &str = "value";` (or static) literals of a Rust text: Map name -> value. */
 function stringConsts(parsedFiles) {
   const consts = new Map();
   for (const { code } of parsedFiles) for (const m of code.matchAll(/\b(?:const|static)\s+([A-Z][A-Z0-9_]*)\s*:\s*&(?:'static\s+)?str\s*=\s*"([^"\\]*)"\s*;/g)) consts.set(m[1], m[2]);
   return consts;
 }
-/** The label a Rust argument names: a "literal", or an identifier that is a string const; undefined when it is neither. */
 function labelOf(argCode, consts) {
   const lit = /^&?\s*"([^"\\]*)"$/.exec(argCode);
   if (lit) return lit[1];
@@ -239,15 +196,12 @@ function labelOf(argCode, consts) {
   return name ? consts.get(name[1]) : undefined;
 }
 
-// ---- JavaScript and JSX, read without a parser -------------------------------------------------------------------------------
 function skipQuoted(text, i, quote) {
   let j = i + 1;
   while (j < text.length && text[j] !== quote && text[j] !== "\n") j += text[j] === "\\" ? 2 : 1;
   return Math.min(j + 1, text.length);
 }
-// A `/` starts a regular expression, not a division, after one of these tokens (`<` is left out: `</div>` is JSX).
 const REGEX_AFTER = /[(,=:[!&|?{;+\-*%~^]$|\b(?:return|typeof|case|in|of|delete|void|throw|new|else|do)$/;
-// A quote starts a string in expression position; after JSX text (`Don't`) it is only an apostrophe.
 const QUOTE_AFTER = /[(,=:[!&|?{};+\-*%<>~^]$|\b(?:return|typeof|case|in|of|delete|void|throw|new|else|do|from|import|export|default|extends|yield|await|as)$/;
 const quoteAllowed = (text, i) => { const before = text.slice(Math.max(0, i - 12), i).trimEnd(); return before === "" || QUOTE_AFTER.test(before); };
 const regexAllowed = (text, i) => { const before = text.slice(Math.max(0, i - 12), i).trimEnd(); return before === "" || REGEX_AFTER.test(before); };
@@ -278,7 +232,6 @@ function skipTemplate(text, i) {
   return Math.min(j + 1, text.length);
 }
 
-/** `code`: comments blanked. `skel`: comments blanked and string and template contents blanked too (delimiters kept). */
 export function scanJs(text) {
   const code = []; const skel = [];
   let run = 0;
@@ -311,7 +264,6 @@ const parsedJs = (text) => {
   return parsed;
 };
 
-/** The attributes of the JSX element that opens at `lt` (a `<` in `skel`): { attrs: Map name -> { kind, text, offset }, spread, end } or null. */
 export function readJsxTag(skel, code, lt) {
   let i = lt + 1;
   while (/[\w.$]/.test(skel[i] ?? "")) i += 1;
@@ -338,17 +290,11 @@ export function readJsxTag(skel, code, lt) {
   }
 }
 
-// ---- apps -------------------------------------------------------------------------------------------------------------------
 const RUST_SKIP = /(^|\/)(target|gen|tests|benches)\//;
 const RUST_TEST_FILE = /(^|\/)(tests?|[^/]*_tests?)\.rs$/;
 const RENDERER_SKIP = /(^|\/)(node_modules|dist|build|src-tauri|target|__tests__|tests|e2e|scripts)\/|\.(test|spec)\.[^/]*$|\.d\.ts$/;
 const RENDERER_FILE = /\.(ts|tsx|js|jsx|mjs)$/;
 
-/**
- * Every app under `files`: one per tracked tauri.conf.json outside node_modules/, vendor/ and target/.
- * { confDir, appRoot, conf, platforms, targets(keyPath), capabilityFiles, rustFiles, rendererFiles, releaseConfig, cargoToml, buildRs }
- * (directories are posix paths relative to the tree, "" for the root; a file that does not parse carries `error`).
- */
 export function discoverApps({ root, files }) {
   const tracked = new Set(files);
   const confFiles = files.filter((f) => (f === "tauri.conf.json" || f.endsWith("/tauri.conf.json")) && !SKIPPED_TREE.test(f)).sort();
@@ -362,7 +308,6 @@ export function discoverApps({ root, files }) {
     const read = (file, target) => { const text = readText(root, file); return { file, target, text, ...(text === null ? { error: "cannot be read" } : parseJson(text)) }; };
     const conf = read(confFile, "base");
     const platforms = PLATFORMS.map((p) => join(confDir, `tauri.${p}.conf.json`)).filter((f) => tracked.has(f)).map((f) => read(f, path.posix.basename(f).split(".")[1]));
-    // Files of a nested app belong to that app: a file under a deeper app's directory is not this app's.
     const owned = (dir, file, dirs) => !dirs.some((other) => other.length > dir.length && under(other, file) && under(dir, other));
     const rustFiles = files.filter((f) => f.endsWith(".rs") && under(confDir, f) && !SKIPPED_TREE.test(f) && !RUST_SKIP.test(relTo(confDir, f)) && !RUST_TEST_FILE.test(f) && owned(confDir, f, confDirs));
     const rendererFiles = files.filter((f) => RENDERER_FILE.test(f) && under(appRoot, f) && !SKIPPED_TREE.test(f) && !RENDERER_SKIP.test(relTo(appRoot, f)) && owned(appRoot, f, appRoots));
@@ -376,7 +321,6 @@ export function discoverApps({ root, files }) {
       confDir, appRoot, conf, platforms, rustFiles, rendererFiles, capabilityFiles, releaseConfig,
       cargoToml: tracked.has(join(confDir, "Cargo.toml")) ? join(confDir, "Cargo.toml") : null,
       buildRs: tracked.has(join(confDir, "build.rs")) ? join(confDir, "build.rs") : null,
-      /** The merged config of `base` and of each platform whose own patch restates `keyPath` (all of them when keyPath is empty). */
       targets(keyPath = []) {
         if (conf.error || !isObject(conf.json)) return [];
         const out = [{ name: "base", file: confFile, merged: conf.json }];
@@ -391,8 +335,6 @@ export function discoverApps({ root, files }) {
 const readRust = (root, app, needle) => app.rustFiles.map((file) => ({ file, text: readText(root, file) })).filter((f) => f.text !== null && (needle === undefined || needle.test(f.text))).map((f) => ({ ...f, ...parsedRust(f.text) }));
 const readRenderer = (root, app, needle) => app.rendererFiles.map((file) => ({ file, text: readText(root, file) })).filter((f) => f.text !== null && (needle === undefined || needle.test(f.text))).map((f) => ({ ...f, ...parsedJs(f.text) }));
 
-// Every rule judges one app at a time; a rule that fails on one app reports that as a finding with an identity (never a throw, which
-// preflight can only show as an unkeyed FAIL that no baseline can list) and still judges the rest.
 const ruleError = (app, error) => ({ file: app.conf.file,
   subject: "rule-error",
   problem: `${app.conf.file}:1 the shell-contract rule failed on this app (${String(error?.message ?? error).slice(0, 120)})`,
@@ -404,7 +346,6 @@ const perApp = (check) => (input) => {
   return dedupe(out);
 };
 
-// ---- R1 shell-window-hidden --------------------------------------------------------------------------------------------------
 function conflictFindings(app) {
   return [app.conf, ...app.platforms].filter((c) => c.error).map((c) => ({ file: c.file, subject: `${c.target}:unparseable`, problem: `${c.file}:1 is not valid JSON (${c.error}), so no shell-contract rule can read this ${c.target} config`, fix: "fix the JSON syntax; Tauri refuses the file too" }));
 }
@@ -432,8 +373,6 @@ const shellWindowHidden = perApp(({ app, root }) => {
   return out;
 });
 
-// ---- R4 shell-csp ------------------------------------------------------------------------------------------------------------
-/** The directives of a Tauri `app.security.csp` (a string or a directive object): Map name -> [source...], or null when it has none. */
 export function parseCsp(csp) {
   const directives = new Map();
   if (typeof csp === "string") {
@@ -464,8 +403,6 @@ const shellCsp = perApp(({ app, root }) => {
   return out;
 });
 
-// ---- shell registration in Rust (R2, R3, R5, R6, R8) --------------------------------------------------------------------------
-/** The shell handler of an app's Rust: whether handler![..] is used, each hand-listed rk_shell_* command, and where generate_handler! sits. */
 function handlerInfo(parsedFiles) {
   const info = { macro: null, listed: new Map(), sites: [] };
   for (const { file, text, code, skel } of parsedFiles) {
@@ -484,13 +421,11 @@ function handlerInfo(parsedFiles) {
 }
 const registers = (info, command) => info.macro !== null || info.listed.has(command);
 
-// ---- R2 shell-plugin-order ---------------------------------------------------------------------------------------------------
 const QA_PLUGIN = /rightkit_qa|control|(^|[^a-z])qa([^a-z]|$)|webdriver|wdio/i;
 
 const shellPluginOrder = perApp(({ app, root }) => {
   const out = [];
   const parsed = readRust(root, app, /\.\s*plugin\s*\(|\b(?:Shell|ShellPlugin)\s*::\s*builder/).map((f) => ({ ...f, fns: rustFns(f.skel) }));
-  // Functions that build a shell: directly, or by calling one that does.
   const shellFns = [];
   for (const f of parsed) for (const fn of f.fns) if (SHELL_CONSTRUCT.test(f.skel.slice(fn.bodyStart, fn.bodyEnd))) shellFns.push({ ...fn, file: f.file });
   for (let round = 0; round < 2; round++) {
@@ -531,7 +466,6 @@ const shellPluginOrder = perApp(({ app, root }) => {
           if (SHELL_CONSTRUCT.test(scope.slice(b.index, end < 0 ? scope.length : end))) shell = true;
         }
       }
-      // An identifier argument is QA when what it was bound from is (`if let Some(plugin) = control.build_if_enabled()`).
       let qa = QA_PLUGIN.test(argCode);
       if (!qa && /^[A-Za-z_]\w*$/.test(argCode)) {
         for (const b of scopeCode.matchAll(new RegExp(`(?:\\blet\\s+(?:mut\\s+)?${argCode}\\b[^;=]*|Some\\(\\s*${argCode}\\s*\\))\\s*=\\s*([^;{]*)`, "g"))) if (QA_PLUGIN.test(b[1])) qa = true;
@@ -548,8 +482,6 @@ const shellPluginOrder = perApp(({ app, root }) => {
         });
         continue;
       }
-      // A shell built with single_instance(false) leaves arbitration to another plugin, which has to come first (CodeRight's
-      // desktop_shell::plugin); the order then guards nothing the shell does, so only the setup-time install is a finding.
       if (parsed.some((p) => (p.file === f.file || shellFns.some((fn) => fn.file === p.file)) && /\.\s*single_instance\s*\(\s*false\s*\)/.test(p.skel))) continue;
       for (const r of regs.filter((x) => !x.shell && !x.inSetup && x.at < s.at && x.fn === s.fn && !x.qa && !x.single)) {
         const head = squash(/^[^(]*/.exec(r.argCode)[0]) || r.argCode.slice(0, 40);
@@ -565,12 +497,7 @@ const shellPluginOrder = perApp(({ app, root }) => {
   return out;
 });
 
-// ---- R3 shell-handler --------------------------------------------------------------------------------------------------------
-// A command-by-command map of the npm bridge: exported name -> the rk_shell_* literals in its body. createShell wraps every command, so
-// its commands are the members an app reaches (shellMembers, shellUsage); any other export that maps to more than this many, or that the
-// map does not know, counts as "needs at least one".
 const FACADE_COMMANDS = 8;
-/** The end of the statement that starts at `from` in a JS skeleton: the `;` (or, with no semicolon, the line break) that is not inside a bracket. */
 function statementEnd(skel, from) {
   let depth = 0;
   for (let k = from; k < skel.length; k++) {
@@ -583,7 +510,6 @@ function statementEnd(skel, from) {
   return skel.length;
 }
 
-/** Exported function and const names of @rightkit/tauri-shell's index.ts with the rk_shell_* literals in each body. */
 export function shellExports(indexText) {
   const map = new Map();
   if (typeof indexText !== "string") return map;
@@ -601,10 +527,6 @@ export function shellExports(indexText) {
   }
   return map;
 }
-/**
- * createShell's API as member paths with the rk_shell_* literals in each member: "window.minimize" -> ["rk_shell_window"], "quit" ->
- * ["rk_shell_quit"], "engine.status" -> ["rk_shell_engine_status"]. Read from the `const api = { .. }` of createShell in index.ts.
- */
 export function shellMembers(indexText) {
   const members = new Map();
   if (typeof indexText !== "string") return members;
@@ -615,7 +537,6 @@ export function shellMembers(indexText) {
   const end = open < 0 ? -1 : matchClose(skel, open);
   const api = end < 0 ? null : /\bconst\s+api\s*=\s*\{/.exec(skel.slice(open, end));
   if (!api) return members;
-  // `invoke(SURFACE_COMMAND, ..)`: a command named through an exported string constant.
   const consts = new Map([...code.matchAll(/\bexport\s+const\s+([A-Z][A-Z0-9_]*)\s*=\s*(['"`])(rk_shell_[a-z0-9_]+)\2/g)].map((m) => [m[1], m[3]]));
   const commandsIn = (text) => [...new Set([...[...text.matchAll(/['"`](rk_shell_[a-z0-9_]+)['"`]/g)].map((x) => x[1]), ...(text.match(/\b[A-Z][A-Z0-9_]*\b/g) ?? []).filter((id) => consts.has(id)).map((id) => consts.get(id))])];
   const walk = (objectOpen, prefix) => {
@@ -630,7 +551,6 @@ export function shellMembers(indexText) {
     }
   };
   walk(open + api.index + api[0].length - 1, "");
-  // shell.bridge() hands the host the commands its window, link and theme members reach, some of them through api.<member>.
   const bridge = /\bconst\s+bridge\s*=/.exec(skel.slice(open, end));
   if (bridge) {
     const from = open + bridge.index;
@@ -642,7 +562,6 @@ export function shellMembers(indexText) {
   return members;
 }
 
-/** The bridge map as the plain object the package ships: { schema, exports: { name: [command] }, members: { "window.close": [command] } }. */
 export function bridgeMap(indexText) {
   return { schema: 1, exports: Object.fromEntries(shellExports(indexText)), members: Object.fromEntries(shellMembers(indexText)) };
 }
@@ -654,15 +573,11 @@ const defaultShellBridge = () => {
   try {
     const shipped = JSON.parse(fs.readFileSync(BRIDGE_FILE, "utf8"));
     if (isObject(shipped) && shipped.schema === 1) return (shellBridgeCache = { exports: mapOf(shipped.exports), members: mapOf(shipped.members) });
-  } catch { /* fall through to the source */ }
+  } catch {  }
   const index = readIndex();
   return (shellBridgeCache = { exports: shellExports(index), members: shellMembers(index) });
 };
 
-/**
- * What an app's renderer calls on the shells it makes with createShell(): the commands of each member it reaches (`shell.window.close()`),
- * and where it uses a shell in a way that cannot be followed (passed on, returned, or a member the bridge map does not know).
- */
 function shellUsage(root, app, members) {
   const out = { commands: new Map(), unresolved: null, bound: false };
   const names = new Set();
@@ -689,7 +604,6 @@ function shellUsage(root, app, members) {
   for (const name of names) {
     const word = new RegExp(`(?<![.\\w$])${escapeRegExp(name)}(?![\\w$])`, "g");
     for (const f of readRenderer(root, app, new RegExp(word.source))) {
-      // Import and re-export lists name a shell without using it.
       const skipped = [...f.code.matchAll(/\bimport\b[^;'"`]*?\bfrom\s*(['"])[^'"\n]*\1|\bexport\s*\{[^}]*\}/g)].map((x) => [x.index, x.index + x[0].length]);
       for (const m of f.skel.matchAll(word)) {
         if (skipped.some(([s, e]) => m.index >= s && m.index < e)) continue;
@@ -715,12 +629,10 @@ const shellHandler = perApp(({ app, root, shellIndex }) => {
       if (m[1]) continue;
       const where = { file: f.file, line: lineOf(f.text, m.index) };
       const names = /\{([^}]*)\}/.exec(m[2])?.[1].split(",").map((part) => part.trim()).filter((part) => part && !/^type\s/.test(part)).map((part) => part.split(/\s+as\s+/)[0].trim()) ?? [];
-      // A default or namespace import (`import shell from`, `import * as shell from`) reaches every command.
       if (m[2].replace(/\{[^}]*\}/, "").replace(/,/g, "").trim()) needsAny ??= where;
       for (const name of names) {
         const commands = bridge.exports.get(name);
         if (name === "createShell" && bridge.members.size > 0) {
-          // The shell client wraps every command; the commands this app needs are the members it reaches.
           const usage = shellUsage(root, app, bridge.members);
           for (const [c, at] of usage.commands) if (!needed.has(c)) needed.set(c, at);
           if (usage.unresolved || (!usage.bound && usage.commands.size === 0)) needsAny ??= usage.unresolved ?? where;
@@ -753,7 +665,6 @@ const shellHandler = perApp(({ app, root, shellIndex }) => {
   return out;
 });
 
-// ---- R5 shell-grants ---------------------------------------------------------------------------------------------------------
 const shellGrants = perApp(({ app, root }) => {
   const out = [];
   const handler = handlerInfo(readRust(root, app, /handler\s*!|rk_shell_window/));
@@ -768,9 +679,6 @@ const shellGrants = perApp(({ app, root }) => {
   for (const source of inline) for (const cap of Array.isArray(source.json.capabilities) ? source.json.capabilities : []) for (const id of permissionIds(cap)) out.push(grantFinding(source, id));
   return out;
 });
-// The window grants rk_shell_window mirrors (crates/rightkit-tauri-shell/src/commands.rs: minimize, maximize, unmaximize, toggle-maximize,
-// fullscreen, hide, show, close). A grant with no shell verb (set-size, center, set-focus, ...) has no sanctioned replacement, and
-// allow-start-dragging stays: Tauri's own `data-tauri-drag-region` handler (the shell title bar) calls plugin:window|start_dragging.
 const SHELL_WINDOW_GRANTS = new Set(["minimize", "maximize", "unmaximize", "toggle-maximize", "set-fullscreen", "close", "hide", "show"].map((verb) => `core:window:allow-${verb}`));
 const permissionIds = (cap) => (isObject(cap) && Array.isArray(cap.permissions) ? cap.permissions : []).map((p) => (typeof p === "string" ? p : isObject(p) ? p.identifier : undefined)).filter((id) => typeof id === "string" && SHELL_WINDOW_GRANTS.has(id));
 const grantFinding = (source, id) => ({ file: source.file,
@@ -779,10 +687,6 @@ const grantFinding = (source, id) => ({ file: source.file,
   fix: `remove "${id}" from this capability and call the shell's window command instead (shell.window.* of @rightkit/tauri-shell)`,
 });
 
-// ---- R6 qa-window-label ------------------------------------------------------------------------------------------------------
-/** Windows an app builds through the shell's own hub_window builder: each `WindowBuild { label: X, .. }` (handed to
- * `hub_window::build_window` / `build_window_with_native_options`) creates the label X at run time. Returns the labels, plus whether
- * one could not be read (then nothing about the main label is concluded). */
 export function hubWindowLabels(parsedFiles, consts = stringConsts(parsedFiles)) {
   const labels = new Set();
   let unknown = false;
@@ -790,7 +694,6 @@ export function hubWindowLabels(parsedFiles, consts = stringConsts(parsedFiles))
     const open = m.index + m[0].length - 1;
     const close = matchClose(f.skel, open);
     if (close < 0) { unknown = true; continue; }
-    // The `label:` field at the struct's own depth.
     let depth = 0; let found = null;
     for (let k = open + 1; k < close && found === null; k++) {
       const c = f.skel[k];
@@ -818,7 +721,6 @@ const qaWindowLabel = perApp(({ app, root }) => {
   const shellSites = parsed.filter((f) => SHELL_CONSTRUCT.test(f.skel));
   if (shellSites.length === 0) return out;
   const consts = stringConsts(parsed);
-  // S: the shell's main window label.
   const labels = [];
   let mainSite = null;
   for (const f of parsed) for (const m of f.skel.matchAll(/\.\s*main_label\s*\(/g)) {
@@ -827,16 +729,13 @@ const qaWindowLabel = perApp(({ app, root }) => {
     labels.push(label);
     mainSite ??= { file: f.file, line: lineOf(f.text, m.index), label };
   }
-  // A label that is not a literal or a string const, or two different ones, cannot be compared: nothing is guessed.
   if (labels.some((l) => l === undefined) || new Set(labels).size > 1) return out;
   const shellLabel = labels[0] ?? "main";
   const shellAt = mainSite ?? { file: shellSites[0].file, line: lineOf(shellSites[0].text, SHELL_CONSTRUCT.exec(shellSites[0].skel).index) };
-  // Control registrations and the label each binds.
   for (const f of parsed.filter((p) => /\brightkit_qa\b/.test(p.skel))) {
     const fns = rustFns(f.skel);
     for (const m of f.skel.matchAll(/\bControl\s*(?:::\s*<[^>]*>\s*)?::\s*(?:new|default)\s*\(\s*\)/g)) {
       const fn = innermostFn(fns, m.index);
-      // The statement around the registration: back to the previous `;` or block start, forward to its `;` or block.
       let start = m.index;
       for (let depth = 0; start > 0; start--) {
         const c = f.skel[start - 1];
@@ -852,8 +751,6 @@ const qaWindowLabel = perApp(({ app, root }) => {
         else if (c === ")" || c === "]") depth = Math.max(0, depth - 1);
         else if (depth === 0 && (c === ";" || c === "{")) { end = k; break; }
       }
-      // Read this constructor's own balanced receiver chain. A previous cfg
-      // block can make the surrounding statement end before the constructor.
       let label;
       let chainedWindow = false;
       let cursor = m.index + m[0].length;
@@ -871,8 +768,6 @@ const qaWindowLabel = perApp(({ app, root }) => {
         }
         cursor = close + 1;
       }
-      // Retain existing named-binding lookup while its full Rust scope analysis
-      // remains outside this direct receiver repair.
       const statement = f.code.slice(start, end);
       const bound = /^\s*let\s+(?:mut\s+)?([A-Za-z_]\w*)\b/.exec(statement)?.[1];
       if (!chainedWindow && bound) label = /\.\s*window\s*\(\s*"([^"]*)"\s*\)/.exec(f.code.slice(m.index, end))?.[1];
@@ -888,7 +783,6 @@ const qaWindowLabel = perApp(({ app, root }) => {
       });
     }
   }
-  // The main label must name a window the app creates.
   const created = new Set();
   let unknownBuilder = false;
   for (const target of app.targets()) for (const w of Array.isArray(getPath(target.merged, ["app", "windows"])) ? getPath(target.merged, ["app", "windows"]) : []) if (isObject(w) && w.create !== false) created.add(typeof w.label === "string" ? w.label : "main");
@@ -897,7 +791,6 @@ const qaWindowLabel = perApp(({ app, root }) => {
     const label = arg ? labelOf(f.code.slice(arg[0], arg[1]), consts) : undefined;
     if (label === undefined) unknownBuilder = true; else created.add(label);
   }
-  // The shell's hub_window builder creates its WindowBuild's label at run time (Pulse's "main", created by create_hub_window).
   const hub = hubWindowLabels(parsed, consts);
   for (const label of hub.labels) created.add(label);
   if (hub.unknown) unknownBuilder = true;
@@ -912,15 +805,10 @@ const qaWindowLabel = perApp(({ app, root }) => {
   return out;
 });
 
-// ---- R7 devtools-declaration -------------------------------------------------------------------------------------------------
 const stripTomlComments = (text) => text.replace(/^\s*#.*$/gm, "").replace(/(\s)#[^"'\n]*$/gm, "$1");
 const quotedStrings = (text) => [...text.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2]);
 function bracketText(text, open, o, c) { let depth = 0; for (let i = open; i < text.length; i++) { if (text[i] === o) depth += 1; else if (text[i] === c && --depth === 0) return text.slice(open + 1, i); } return text.slice(open + 1); }
 
-/**
- * The shell crate whose `content-devtools` feature a Cargo manifest selects, directly in the dependency or through an app feature
- * (`content-devtools = ["rightkit-tauri-shell/content-devtools"]`), or null. The same test as selectedContentDevtoolsCrate in devtools-policy.mjs.
- */
 export function contentDevtoolsCrate(manifestText) {
   const text = stripTomlComments(String(manifestText ?? ""));
   const sections = [];
@@ -992,7 +880,6 @@ const devtoolsDeclaration = perApp(({ app, root, contentOnlyApps }) => {
   return out;
 });
 
-// ---- R8 shell-lifecycle-external ---------------------------------------------------------------------------------------------
 const shellLifecycleExternal = perApp(({ app, root }) => {
   const out = [];
   const parsed = readRust(root, app, /lifecycle_only|lifecycle_plugin|WebviewUrl/);
@@ -1012,11 +899,9 @@ const shellLifecycleExternal = perApp(({ app, root }) => {
   return out;
 });
 
-// ---- R9 legal-receipt-native -------------------------------------------------------------------------------------------------
 const NATIVE_PORT = /\bcreateNativeLegalReceiptPort\s*\(/;
 const JS_KEYWORDS = new Set(["const", "let", "var", "function", "return", "async", "await", "new", "typeof", "void", "null", "undefined", "true", "false", "this", "if", "else", "import", "export", "from", "as", "type", "interface", "default"]);
 
-/** The local name `name` is imported under from `pkg` in `code` (a type-only import does not count), or null. */
 function importedAs(code, pkg, name) {
   for (const m of code.matchAll(new RegExp(`\\bimport\\s*\\{([^}]*)\\}\\s*from\\s*(['"])${escapeRegExp(pkg)}\\2`, "g"))) {
     for (const part of m[1].split(",").map((x) => x.trim())) {
@@ -1027,7 +912,6 @@ function importedAs(code, pkg, name) {
   return null;
 }
 
-/** Bindings of the renderer: Map name -> [{ file, line, text }] (a const/let/var initialiser, or a function with its body). */
 function definitionIndex(renderer) {
   const index = new Map();
   const add = (name, f, at, text) => { if (!index.has(name)) index.set(name, []); index.get(name).push({ file: f.file, line: lineOf(f.text, at), text }); };
@@ -1043,7 +927,6 @@ function definitionIndex(renderer) {
   return index;
 }
 
-/** Whether `text` is createNativeLegalReceiptPort(..) or built from a binding that is; `walked` collects the bindings it followed. */
 function nativeExpression(text, index, walked = [], seen = new Set(), depth = 0) {
   if (NATIVE_PORT.test(text)) return true;
   if (depth >= 4) return false;
@@ -1065,7 +948,6 @@ const legalReceiptNative = perApp(({ app, root }) => {
     for (const m of onboarding ? f.skel.matchAll(new RegExp(`<${escapeRegExp(onboarding)}(?=[\\s/>])`, "g")) : []) {
       const tag = readJsxTag(f.skel, f.code, m.index);
       if (!tag || tag.spread) continue;
-      // legalMode="none" and "notice" have no acceptance to receipt; any other computed value cannot be judged from the file.
       const mode = tag.attrs.get("legalMode");
       if (mode) {
         const value = mode.text.replace(/^(["'`])(.*)\1$/, "$2");
@@ -1085,7 +967,7 @@ const legalReceiptNative = perApp(({ app, root }) => {
       index ??= definitionIndex(readRenderer(root, app));
       const walked = [];
       if (nativeExpression(receipt.text, index, walked)) continue;
-      if (/^[A-Za-z_$][\w$.]*$/.test(receipt.text) && !index.has(receipt.text.split(".")[0])) continue; // a name this app does not define: not judgeable
+      if (/^[A-Za-z_$][\w$.]*$/.test(receipt.text) && !index.has(receipt.text.split(".")[0])) continue;
       const port = walked.find((d) => /\bread\b/.test(d.text) && /\b(?:write|create)\b/.test(d.text)) ?? walked[0];
       const where = port ? `${port.file}:${port.line}` : `${f.file}:${lineOf(f.text, receipt.offset)}`;
       out.push({
@@ -1099,7 +981,6 @@ const legalReceiptNative = perApp(({ app, root }) => {
     for (const m of gate ? f.skel.matchAll(new RegExp(`<${escapeRegExp(gate)}(?=[\\s/>])`, "g")) : []) {
       const agree = readJsxTag(f.skel, f.code, m.index)?.attrs.get("onAgree");
       if (!agree) continue;
-      // The handler's text: inline, or the function it names in this file.
       const name = /^[A-Za-z_$][\w$]*$/.test(agree.text) ? escapeRegExp(agree.text) : null;
       const named = name ? new RegExp(`\\b(?:function\\s+${name}\\b|(?:const|let)\\s+${name}\\b)[\\s\\S]{0,1500}`).exec(f.code)?.[0] ?? "" : "";
       if (!/\bnew\s+Date\s*\(|\bDate\s*\.\s*now\s*\(|toISOString|accepted_?at|acceptedAt/i.test(`${agree.text}\n${named}`)) continue;
@@ -1114,11 +995,6 @@ const legalReceiptNative = perApp(({ app, root }) => {
   return out;
 });
 
-// ---- R10 autostart-owner -----------------------------------------------------------------------------------------------------
-// Login launch has ONE owner, rightkit-tauri-shell's autostart service (rightkit#1227): it registers the declared install path only and refuses a
-// current_exe under a build target directory, the managed root or any other non-install location. An app that writes the Windows Run key itself,
-// or drives the auto-launch / tauri-plugin-autostart crates directly, registers whatever path it happens to run from, so a dev or test run from the
-// broker's target directory leaves a login entry that the next build or clean deletes or replaces. Detected from the app's committed Rust only.
 const AUTOSTART_PATTERNS = [
   { subject: "run-key-write", pattern: /CurrentVersion(?:\\\\|\\|\/)Run(?:Once)?\b/, what: "writes the HKCU ...\\CurrentVersion\\Run key itself" },
   { subject: "auto-launch-crate", pattern: /\bauto_launch\s*::|\bAutoLaunch(?:Builder)?\b/, what: "drives the auto-launch crate directly" },

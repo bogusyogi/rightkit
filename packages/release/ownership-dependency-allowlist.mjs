@@ -1,13 +1,3 @@
-// Default-deny direct-dependency allowlist: pure, dependency-free logic shared by the release scanner
-// (ownership.mjs), the trust updater and the agent write hook. This file is byte-copied into
-// packages/build-control-policy/src by rightkit-sync, so it must import nothing.
-//
-// Data file: ownership-dependency-allowlist.json
-//   { schema: 1, global: ["npm:typescript", ...], repositories: [{ repositoryIdentity, dependencies: ["cargo:serde", "cargo:x#git"] }] }
-// Entry grammar: "<ecosystem>:<name>[#<kind>]"; kind is registry (default), git or path.
-// Local path/workspace dependencies are first-party code inside the guarded repository and are never
-// gated here (source scanning and local-path coverage already cover them).
-
 export const ALLOWLIST_FILE = "ownership-dependency-allowlist.json";
 export const ALLOWLIST_FINDING_ID = "dependency-not-allowlisted";
 const ECOSYSTEMS = ["cargo", "npm", "swiftpm"];
@@ -16,7 +6,6 @@ const MAX_ENTRIES = 20000;
 
 export const entryKey = (ecosystem, name, kind = "registry") => `${ecosystem}:${name}${kind === "registry" ? "" : `#${kind}`}`;
 
-/** Parse "<ecosystem>:<name>[#<kind>]"; returns null when malformed. */
 export function parseEntry(value) {
   if (typeof value !== "string") return null;
   const colon = value.indexOf(":");
@@ -29,7 +18,6 @@ export function parseEntry(value) {
   return { ecosystem, name, kind };
 }
 
-/** Source string from the scanner ("registry", "path:..", "git+..") to its kind. */
 export function sourceKind(source) {
   if (typeof source !== "string" || source === "registry" || source === "") return "registry";
   if (source.startsWith("path:")) return "path";
@@ -75,14 +63,12 @@ function index(allowlist) {
   if (built) return built;
   const global = new Set(allowlist.global ?? []);
   const repositories = new Map((allowlist.repositories ?? []).map((entry) => [entry.repositoryIdentity, new Set(entry.dependencies ?? [])]));
-  // Name-only view for inherited (workspace = true) cargo dependencies whose source kind the hook cannot see.
   const names = (set) => new Set([...set].map((item) => { const p = parseEntry(item); return p ? `${p.ecosystem}:${p.name}` : item; }));
   built = { global, repositories, globalNames: names(global), repositoryNames: new Map([...repositories].map(([id, set]) => [id, names(set)])) };
   indexCache.set(allowlist, built);
   return built;
 }
 
-/** RightKit-owned packages are always allowed: catalog owners, internal owners and the rightkit naming scheme. */
 export function isRightKitPackage(name, owners = []) {
   return owners.includes(name) || /^(?:@rightkit\/|rightkit[-_])/i.test(name) || name === "RightKitSwift" || /^rightkit(?:swift)?$/i.test(name);
 }
@@ -109,7 +95,6 @@ export function evaluateDependency(allowlist, repositoryIdentity, { ecosystem, n
   return { allowed: false, reason: "not in repository baseline or global list" };
 }
 
-/** Semantic diff between two allowlists (either may be null). */
 export function diffAllowlists(before, after) {
   const setDiff = (a, b) => ({ added: [...b].filter((x) => !a.has(x)).sort(), removed: [...a].filter((x) => !b.has(x)).sort() });
   const global = setDiff(new Set(before?.global ?? []), new Set(after?.global ?? []));

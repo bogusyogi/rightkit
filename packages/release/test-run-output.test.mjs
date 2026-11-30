@@ -1,4 +1,3 @@
-// rightkit#1512: a run-outside Rust test row keeps each test executable's own stdout/stderr for its failure log.
 import test from "node:test";
 import assert from "node:assert";
 import { runTestBinaries } from "./deterministic-scans.mjs";

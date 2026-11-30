@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-// `right-release nsis-pack --script <installer.nsi> --payload <dir> --output <Setup.exe> [--define NAME=VALUE]...` (rightkit#428, #871).
-//
-// The packing step of the Windows payload contract (`signingContract: "windows-payload-authenticode-before-nsis-v1"`): an app that is NOT a
-// Tauri bundle (Pulse: eight native executables and its own `.nsi`) signs every payload file, then calls this to compile the installer from the
-// signed bytes. It runs `makensis` with no shell and no network, passes the payload directory and the output file as `PAYLOAD_DIR` and `OUTFILE`
-// defines (the script reads `${PAYLOAD_DIR}` and writes `OutFile "${OUTFILE}"`), adds each `--define`, and then refuses unless the installer
-// exists at `--output` and is newer than the script. Signing and the embedded-bytes proof stay in release.mjs: this step never signs.
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -26,7 +19,6 @@ const MAKENSIS_CANDIDATES = [
   "/usr/bin/makensis",
 ];
 
-/** `RIGHT_RELEASE_MAKENSIS` (must exist), else the first known install path, else `makensis` on PATH. */
 export function resolveMakensis({ env = process.env, exists = existsSync } = {}) {
   const explicit = env.RIGHT_RELEASE_MAKENSIS;
   if (explicit) {
@@ -58,7 +50,6 @@ export function parseNsisPackArgs(argv) {
   return opts;
 }
 
-/** Compile the installer. Injectable effects: `run`, `exists`, `stat`, `remove`, `makeDir`, `log`, `env`. */
 export function packNsisPayload(opts, { run = spawnSync, exists = existsSync, stat = statSync, remove = rmSync, makeDir = mkdirSync, log = (line) => console.log(line), env = process.env, cwd = process.cwd() } = {}) {
   const script = path.resolve(cwd, opts.script);
   const payload = path.resolve(cwd, opts.payload);
@@ -69,7 +60,7 @@ export function packNsisPayload(opts, { run = spawnSync, exists = existsSync, st
   const inside = path.relative(payload, output);
   if (inside === "" || (!inside.startsWith("..") && !path.isAbsolute(inside))) fail("output must not be inside the payload directory (the installer would wrap itself)");
   makeDir(path.dirname(output), { recursive: true });
-  remove(output, { force: true }); // a stale installer is never an acceptable result
+  remove(output, { force: true });
   const args = ["/V2", `/DPAYLOAD_DIR=${payload}`, `/DOUTFILE=${output}`, ...opts.defines.map(([name, value]) => `/D${name}=${value}`), script];
   const makensis = resolveMakensis({ env, exists });
   log(`right-release nsis-pack: ${path.basename(makensis)} ${path.basename(script)} -> ${output}`);

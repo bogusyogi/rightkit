@@ -1,17 +1,3 @@
-// Publish RightKitSwift by the ONE Swift distribution contract: a plain semver git tag on this
-// repository (the checkout's own origin, github.com/bogusyogi/rightkit), resolved by apps through the root Package.swift
-// (docs/RIGHTKIT-SHARED-PACKAGES.md, Swift section). There is no mirror and no second repository.
-//
-// `right-release publish swift [--dry-run] [--evidence <file>] [--workspace <dir>]` verifies, in order:
-//   1. VERSION (swift/RightKitSwift/VERSION) is plain semver (X.Y.Z, no "v", no prerelease);
-//   2. the checkout is on main, has a clean tree, and HEAD is reachable from origin/main;
-//   3. the root Package.swift and the nested manifest agree (scripts/swift-root-manifest.test.mjs);
-//   4. the tag <VERSION> exists neither locally nor on origin;
-//   5. the publication gate evidence is bound to HEAD and to the package tree at HEAD;
-// then creates the tag on HEAD and pushes it:
-//   git tag <VERSION> <HEAD sha>
-//   git push origin refs/tags/<VERSION>:refs/tags/<VERSION>
-// A dry-run performs every check and prints those commands without running them.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,8 +5,6 @@ import { spawnSync } from "./background-process.mjs";
 import { digestBytes } from "./publication-artifacts.mjs";
 import { enforcePublicationGate, defaultEvidencePath } from "./publication-gate.mjs";
 
-// The distribution URL is whatever repository this checkout's origin names (GITHUB_REPOSITORY when origin does not
-// parse); it is never a constant, so a repository move cannot leave a stale name in the success message.
 export function swiftDistributionUrl(origin, environment = process.env) {
   const fromOrigin = /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(String(origin ?? "").trim())?.[1];
   const fromEnvironment = /^[\w.-]+\/[\w.-]+$/.test(environment?.GITHUB_REPOSITORY ?? "") ? environment.GITHUB_REPOSITORY : null;
@@ -46,7 +30,6 @@ export function parseSwiftPublishArgs(argv) {
   return { dryRun, evidence, workspace };
 }
 
-// VERSION is the single source of truth; the tag is exactly its text.
 export function readPackageIdentity(packageDir) {
   const manifest = path.join(packageDir, "Package.swift");
   if (!fs.existsSync(manifest)) throw new Error(`Package.swift not found: ${manifest}`);
@@ -59,7 +42,6 @@ export function readPackageIdentity(packageDir) {
   return { name: nameMatch[1], version };
 }
 
-// The exact commands a real publish runs after every check passes.
 export function swiftTagCommands(version, sha) {
   return [
     ["git", ["tag", version, sha]],
@@ -74,7 +56,6 @@ function git(args, cwd, execute) {
   return (result.stdout ?? "").trim();
 }
 
-// Evidence binds this exact git-archive of the package tree at HEAD.
 export function verifySwiftSourceArchive(bytes, evidence) {
   if (!/^[a-f0-9]{64}$/.test(evidence?.artifactSha256 ?? "")) throw new Error("Swift source archive hash evidence is required");
   if (digestBytes(bytes) !== evidence.artifactSha256) throw new Error("Swift source archive sha256 does not match evidence artifactSha256");
@@ -115,7 +96,6 @@ export function runSwiftPublish(options, execute = spawnSync) {
     if (gate.evidence?.commit !== sha) throw new Error(`publication evidence commit ${gate.evidence?.commit} is not HEAD ${sha}`);
     const prefix = git(["rev-parse", "--show-prefix"], packageDir, execute).replace(/\/$/, "");
     const tree = git(["rev-parse", prefix ? `${sha}:${prefix}` : `${sha}^{tree}`], packageDir, execute);
-    // `git archive` filters by the current subdirectory, so archive the tree id from the toplevel.
     const archive = execute("git", ["archive", "--format=tar", "--mtime=1970-01-01T00:00:00Z", tree], { cwd: toplevel, windowsHide: true, maxBuffer: 128 * 1024 * 1024 });
     if (archive.error || archive.status !== 0 || !archive.stdout?.length) throw new Error("Swift package tree archive creation failed");
     verifySwiftSourceArchive(Buffer.from(archive.stdout), gate.evidence);
@@ -133,7 +113,7 @@ export function runSwiftPublish(options, execute = spawnSync) {
   const remote = git(["ls-remote", "--tags", "origin", `refs/tags/${version}`], toplevel, execute);
   if (!remote.startsWith(sha)) throw new Error(`origin does not show tag ${version} at ${sha}`);
   let origin = "";
-  try { origin = git(["config", "--get", "remote.origin.url"], toplevel, execute); } catch { /* the tag is already verified on origin; the name is cosmetic */ }
+  try { origin = git(["config", "--get", "remote.origin.url"], toplevel, execute); } catch {  }
   out(`tagged ${version} at ${sha} on ${swiftDistributionUrl(origin, options.environment)}`);
   return { name, version, commit: sha, published: true };
 }

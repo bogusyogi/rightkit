@@ -1,24 +1,4 @@
 #!/usr/bin/env node
-// One-command install channels, generated (rightkit#1191, docs/design/ADR-0004-one-command-install.md).
-//
-// `right-release install-channels --facts <facts.json> --out <dir> [--check]` renders, from the facts a release already verified and uploaded, every
-// channel an app ships and writes them under `<dir>`:
-//   install.sh              macOS and Linux     curl -fsSL https://<host>/<app>/install.sh | sh        (--uninstall removes)
-//   install.ps1             Windows             irm https://<host>/<app>/install.ps1 | iex            (-Uninstall removes)
-//   Casks/<app>.rb          Homebrew            brew install <tap>/<app>
-//   winget/<Publisher>.<App>.{yaml,installer.yaml,locale.en-US.yaml}   a manifest set (submitted only on request, public apps only)
-//   install-channels.json   the sha256 of every file above, so a publish step can read each back from the host and compare byte for byte (ADR I2)
-// Nothing is hand-written per app, and nothing is uploaded here: this module only renders and writes files.
-//
-// Invariants (ADR-0004): every script pins the exact version, URL and sha256 of the immutable `versions/<ver>/` object (never `current/`) and refuses to
-// run an installer before the sha256 matches (I1); macOS and Windows additionally check the platform signature and the expected signer (Team ID, Authenticode
-// subject); the install lands at the same path and identity right-release's dev install uses (I4). Every fact is validated against a strict alphabet before
-// it reaches a script, so no fact can break out of its quoted literal.
-//
-// Facts: { app, productName, version, publisher, publisherId?, description, homepage, license?, host (https origin the scripts live on), tap? (Homebrew tap, "owner/name"),
-//          mac?:     { url, sha256, size, teamId, bundleId, appName, destination? ("/Applications") },
-//          windows?: { url, sha256, size, signerSubject, installDirectory ("%LOCALAPPDATA%\\Programs\\<Product>"), exe },
-//          linux?:   { x86_64?: { url, sha256, size }, aarch64?: { url, sha256, size }, binary, glibc? } }
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -58,7 +38,6 @@ function artifact(value, label) {
   return value;
 }
 
-/** Validate the facts and return them (frozen). Throws InstallChannelsError naming the first bad fact. */
 export function validateChannelFacts(facts) {
   if (!isObject(facts)) fail("facts must be an object");
   checked(facts.app, SLUG, "app");
@@ -243,7 +222,6 @@ export function renderWingetManifests(facts) {
   };
 }
 
-/** Render every channel the facts allow: { files: { "<relative path>": text } }. Pure: nothing is written. */
 export function renderInstallChannels(rawFacts) {
   const facts = validateChannelFacts(rawFacts);
   const files = { "install.sh": renderInstallSh(facts) };
@@ -258,7 +236,6 @@ export function renderInstallChannels(rawFacts) {
   return { files };
 }
 
-/** Write the rendered files under `out`; with `check`, write nothing and report the files whose bytes on disk differ. */
 export function writeInstallChannels(rawFacts, out, { check = false, fs = { mkdirSync, readFileSync, renameSync, writeFileSync } } = {}) {
   const { files } = renderInstallChannels(rawFacts);
   const root = path.resolve(out);

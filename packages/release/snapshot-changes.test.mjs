@@ -31,7 +31,7 @@ test("a rename of the snapshot directory itself, and too many prefixes, leave no
   const b = createChangeLedger({ maxPaths: 3, maxPrefixes: 2 });
   for (const p of ["a/1/x", "a/1/y", "a/2/x"]) b.touch("change", p);
   assert.deepEqual(b.list(), { changed: ["a/1/x", "a/1/y", "a/2/x"], renamed: [] });
-  b.touch("change", "a/2/y"); // past maxPaths: collapsed to two components, kept as renamed (everything under them is checked)
+  b.touch("change", "a/2/y");
   assert.deepEqual(b.list(), { changed: [], renamed: ["a/1", "a/2"] });
   b.touch("change", "a/1/z/deep"); assert.deepEqual(b.list(), { changed: [], renamed: ["a/1", "a/2"] });
   b.touch("rename", "b/1/q"); assert.equal(b.list(), null);
@@ -72,10 +72,10 @@ test("a touched commit file is compared with the commit's blob: same bytes stand
   const s = snapshotOf({ "src/a.rs": "a", "src/b.rs": "b", "Cargo.toml": "c" });
   try {
     const run = (changes) => treeStandsAfterChanges({ dir: s.dir, entries: s.entries, changes });
-    assert.deepEqual(run({ changed: ["src/a.rs"], renamed: [] }), { ok: true, checked: 1 }); // rewritten with the same bytes
+    assert.deepEqual(run({ changed: ["src/a.rs"], renamed: [] }), { ok: true, checked: 1 });
     fs.writeFileSync(path.join(s.dir, "src", "a.rs"), "edited");
     assert.deepEqual(run({ changed: ["src/a.rs"], renamed: [] }), { ok: false, why: "src/a.rs is not the commit's bytes" });
-    assert.deepEqual(run({ changed: ["src/b.rs"], renamed: [] }), { ok: true, checked: 1 }); // the edit is elsewhere: this proof is only as good as the change record
+    assert.deepEqual(run({ changed: ["src/b.rs"], renamed: [] }), { ok: true, checked: 1 });
     fs.rmSync(path.join(s.dir, "src", "b.rs"));
     assert.deepEqual(run({ changed: [], renamed: ["src/b.rs"] }), { ok: false, why: "src/b.rs: ENOENT" });
     fs.mkdirSync(path.join(s.dir, "src", "b.rs"));
@@ -99,7 +99,7 @@ test("a commit file with a second name is compared whatever the change record sa
   try {
     const other = path.join(s.dir, "node_modules", "pkg"); fs.mkdirSync(other, { recursive: true });
     fs.linkSync(path.join(s.dir, "pkg", "lib.js"), path.join(other, "lib.js"));
-    const changes = { changed: ["node_modules/pkg/lib.js"], renamed: ["node_modules"] }; // the watcher names the path that was written through
+    const changes = { changed: ["node_modules/pkg/lib.js"], renamed: ["node_modules"] };
     assert.deepEqual(treeStandsAfterChanges({ dir: s.dir, entries: s.entries, changes }), { ok: true, checked: 1 });
     fs.writeFileSync(path.join(other, "lib.js"), "changed through the link");
     assert.deepEqual(treeStandsAfterChanges({ dir: s.dir, entries: s.entries, changes }), { ok: false, why: "pkg/lib.js is not the commit's bytes" });

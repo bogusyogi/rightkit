@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// right-release swift-package <windows-stage|msix|mac-app> --config <swift-package.json> [options]
-//
-// One product config (schema 1) drives all three steps; paths resolve against the config file.
-// Build-only: nothing here uploads or publishes.
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

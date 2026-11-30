@@ -1,7 +1,5 @@
 import path from "node:path";
 
-// Closed grammar shared by shim & agent. Never accept executable names, an
-// environment, keychains, detached signatures, or file-producing display flags.
 export function parseCodesignArgv(argv, cwd) {
   const deny = () => { const error = new Error("Unsupported codesign argv"); error.code = "MAC_SIGNING_AGENT_ARGV_DENIED"; throw error; };
   if (!Array.isArray(argv) || !argv.length || argv.length > 8192

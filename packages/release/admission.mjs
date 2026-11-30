@@ -1,13 +1,3 @@
-// Admission: the build's deterministic refusals as rows, run by the doctor and by the start of `right-release build` alike.
-// A row is data, { id, tier, run(ctx) }:
-//   files    reads the release config and the committed files only (no tool, no network, no credential)
-//   host     asks this machine (tools, environment, signing prerequisites); injectable env and spawn
-//   network  asks a registry
-// `run` returns nothing (pass), an array of finding texts, or { notRun } (the probe cannot run on this host: never a pass),
-// { na } (the row does not apply to this target) or { skipped } (another step runs it). { findings, notRun } is both at once: the
-// row fails, and part of it also could not run. A throw is a finding, never a crash.
-// The doctor and the build call the same rows with the same text, so a refusal found in one is found in the other; the build
-// calls them before it takes a lock, writes a state directory, installs or starts a worker. See docs/PIPELINE-ARCHITECTURE.md.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
@@ -20,16 +10,12 @@ import { HOST_ROWS } from "./admission-host.mjs";
 
 export const TIERS = Object.freeze(["files", "host", "network"]);
 
-/** The registry finding, worded for the doctor and the build alike. */
 export function describeRegistryError(error, app) {
   return error instanceof RightKitRegistryError
     ? `${app} ${error.recoverable ? "RECOVERABLE " : ""}${error.message}`
     : `RightKit registry resolution threw: ${error instanceof Error ? error.message : String(error)}`;
 }
 
-// The RightKit pins against the registries (rightkit-registry-resolver.mjs). `ctx.registry()` is the caller's resolver: the build
-// hands it the same call it used to make after the lock, so a fresh build resolves once, before any side effect. The doctor
-// resolves in its own top-level step (its package rules read the result), so it skips this row.
 const NETWORK_ROWS = Object.freeze([{
   id: "rightkit-registry",
   tier: "network",
@@ -51,12 +37,6 @@ function gitHead(repoRoot, spawn) {
   return String(result.stdout).trim();
 }
 
-/**
- * Run the rows of `tiers` over one app and platform. `target` is the expanded target the worker validates; without it the
- * target is expanded here and a failure is the `target` finding the doctor reports, with the rows that read it BLOCKED.
- * Returns { findings: [{ row, detail }], rows: [{ id, tier, status, detail }], notRun: [{ id, reason }], out }.
- * `mode` is "doctor" or "build": declared-checks-run executes only in the doctor (the build runs the checks after install).
- */
 export async function runAdmission({
   root, repoRoot = root, configPath, config, platform, target, tiers = TIERS, env = process.env, spawn = spawnSync, registry,
   log = () => {}, hostPlatform = process.platform, mode = "build", skipChecks = false, skipDoctorOwned = false, commit,
@@ -79,13 +59,11 @@ export async function runAdmission({
   const projectType = memo(() => resolveProjectType({ appRoot: root, config, target }));
   const ctx = {
     root, repoRoot, releaseSource, configPath, config, platform, target, env, spawn, registry, log, hostPlatform, mode, skipChecks, fs, exists, feed, out,
-    // The target as the config declares it: the build controller judges a few rules on it, the worker on the expanded one.
     rawTarget: config?.targets?.[platform],
     projectType,
     nativeIos: memo(() => platform === "ios" && isNativeIosTarget({ appRoot: root, target })),
     commit: memo(() => commit ?? gitHead(repoRoot, spawn)),
   };
-  // The canonical build-input inventory, resolved once: { ok, value } or { ok: false, error }.
   ctx.buildInputs = memo(() => resolveInputs(ctx));
   const failed = new Set();
   if (targetProblem && tiers.some((tier) => tier !== "network")) {
@@ -128,7 +106,6 @@ function resolveBuildInputs(ctx) {
 
 const SYMBOL = { ok: "ok    ", fail: "FAIL  ", "not-run": "NOT RUN", "n/a": "n/a   ", skipped: "skipped", blocked: "BLOCKED" };
 
-/** The rows as lines for a dry run or a verbose doctor: one per row, the finding text under a failed one. */
 export function formatAdmission(result) {
   const counts = (status) => result.rows.filter((row) => row.status === status).length;
   const lines = [`admission: ${result.rows.length} rows, ${counts("fail")} failed, ${result.notRun.length} NOT RUN`];
@@ -140,7 +117,6 @@ export function formatAdmission(result) {
   return lines;
 }
 
-/** Lines naming the rows that could not run on this host. They are not passes. */
 export function formatNotRun(result) {
   return result.notRun.map((row) => `NOT RUN ${row.id}: ${row.reason}`);
 }

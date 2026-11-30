@@ -3,22 +3,17 @@ import os from "node:os";
 import path from "node:path";
 import { pathSize, platformKey, scratchOwner, scratchRoots } from "./disk-policy.mjs";
 
-// The daily `disk.report` line of disk-hygiene.jsonl. Pulse's Storage card reads it: the field names below are a contract
-// (frozen in disk-report.test.mjs). Pure apart from `measureScratchUnits`.
-
 const UNIT_LIMIT = 50;
 const GROWER_LIMIT = 10;
 
 export { scratchOwner };
 
-/** True when the last report is from another UTC day than `now` (or there is none). */
 export function reportDue({ lastReportTs, now }) {
   const last = Date.parse(lastReportTs ?? "");
   if (!Number.isFinite(last)) return true;
   return new Date(last).toISOString().slice(0, 10) !== new Date(now).toISOString().slice(0, 10);
 }
 
-/** One du per child of every scratch root (daily only: the hourly pass never sizes anything). */
 export function measureScratchUnits({ policy, platform = process.platform, env = process.env, home = os.homedir(), size = (p) => pathSize(p, { platform }) } = {}) {
   const units = [];
   for (const root of scratchRoots(policy, { platform, env, home })) {
@@ -35,11 +30,6 @@ export function measureScratchUnits({ policy, platform = process.platform, env =
 
 const round = (n, places = 2) => Math.round(n * 10 ** places) / 10 ** places;
 
-// bytes per category: the outermost writers on the agent volume (a writer nested in another counts once) plus what no writer
-// holds. The identity is  sum(categories) - overlapBytes = usedBytes: du sums allocated bytes per writer, so APFS clones and hard links
-// can make the writers add up to MORE than the volume's used bytes. Then `overlapBytes` = writers - used (the double-counted bytes),
-// `unmanaged` is 0 and no category is scaled; otherwise `overlapBytes` is 0 and `unmanaged` = used - writers. The change in used
-// bytes between two reports is therefore  sum(delta.categories) - delta.overlapBytes.
 function categoriesOf(check, agentUnmanaged, usedBytes) {
   const categories = {};
   const add = (name, bytes) => { categories[name] = (categories[name] ?? 0) + bytes; };
@@ -55,13 +45,8 @@ const sumDelta = (now, before) => {
   return out;
 };
 
-/** The report line for a finished full pass. `check` is the `checkDisk` result after the pass, `previous` the last
- * `disk.report` event (or null), `scratchUnits` the result of `measureScratchUnits`. */
 export function buildDiskReport({ check, previous = null, now, policy, scratchUnits = [], moved = 0, purged = 0, host = os.hostname() }) {
   const floors = check.floors ?? [check.floor];
-  // The report describes the agent volume. When one is flagged and cannot be read there is no lead: never another volume's numbers
-  // under its name (a day of internal-drive bytes next to a day of D: bytes makes a delta of terabytes). Policies that flag no
-  // agent volume at all report their first readable floor.
   const lead = floors.some((f) => f.agentVolume) ? floors.find((f) => f.agentVolume && !f.absent) ?? null : floors.find((f) => !f.absent) ?? null;
   const agentUnmanaged = lead ? (check.unmanaged ?? []).find((u) => u.floor === (lead.id ?? lead.label)) ?? (check.unmanaged ?? [])[0] ?? null : null;
   const usedBytes = lead ? lead.totalBytes - lead.freeBytes : null;
@@ -82,7 +67,6 @@ export function buildDiskReport({ check, previous = null, now, policy, scratchUn
   let delta = null;
   let growers = [];
   const hours = previous ? Math.max(0, (now - Date.parse(previous.ts)) / 3600_000) : 0;
-  // No delta unless both reports describe the agent volume: a report without one (null sizes) is no baseline, and neither is this one.
   const comparable = lead && previous && Number.isFinite(previous.usedBytes) && previous.categories && typeof previous.categories === "object";
   if (comparable && Number.isFinite(hours)) {
     delta = { hours: round(hours), usedBytes: usedBytes - previous.usedBytes, categories: sumDelta(categories, previous.categories), overlapBytes: overlapBytes - (previous.overlapBytes ?? 0) };
@@ -98,8 +82,6 @@ export function buildDiskReport({ check, previous = null, now, policy, scratchUn
     if ((scratchByOwner[prefix] ?? 0) > capBytes) budgetsOver.push({ id: `scratch:${prefix}`, bytes: scratchByOwner[prefix], capBytes });
   }
 
-  // What the data in flight occupies at steady state: a day's growth lives as scratch, then in holding, then the daily pass
-  // that finally purges it.
   const growthBytesPerDay = delta ? Math.round((Math.max(0, delta.usedBytes) / Math.max(delta.hours, 1)) * 24) : 0;
   const daysParked = (policy.scratchStaleDays ?? policy.unknownStaleDays ?? 3) + (policy.holdingDays ?? 3) + 1;
 

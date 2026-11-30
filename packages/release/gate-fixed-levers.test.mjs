@@ -1,5 +1,3 @@
-// The gate's cache has one fixed place per repository, compiles are always combined, and the resident process cannot be switched off:
-// no caller's environment changes any of the three (Adrian, 2026-11-24, rightkit#1514; GC-A27 NN06, NN09 and "no waste").
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,7 +8,6 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const sources = ["bin/rightkit-gate.mjs", "deterministic-scans.mjs", "class-a-cache-history.mjs", "gate-serve.mjs", "snapshot.mjs", "gate/compile.mjs", "gate/calls.mjs"]
   .filter((f) => fs.existsSync(path.join(here, f)));
 
-// Step F (2026-11-24): the lane counts and the gate's temp folder are not a caller's choice either.
 for (const name of ["RK_GATE_CACHE_DIR", "RK_GATE_LEGACY_ROWS", "RK_GATE_SERVE", "RK_GATE_JOBS", "RK_GATE_CLASS_B_JOBS", "RK_GATE_TMPDIR"]) {
   test(`the gate reads no ${name} from its caller`, () => {
     const read = new RegExp(`env\\??\\.${name}\\b|env\\[["']${name}["']\\]`);

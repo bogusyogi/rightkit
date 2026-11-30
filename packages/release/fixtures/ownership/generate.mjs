@@ -1,10 +1,4 @@
 #!/usr/bin/env node
-// Generates cases/<name>/{input.json,expected.json} by running the CURRENT Node ownership
-// implementation. `--check` recomputes everything and fails (exit 1) if any file drifted.
-//   node fixtures/ownership/generate.mjs           write fixtures
-//   node fixtures/ownership/generate.mjs --check   fail on drift, write nothing
-// Volatile values are pinned: the clock is faked, `host` is replaced, temp paths become <ROOT>,
-// the scanner policy digest is a constant, git commits use a fixed identity and dates.
 import { execFileSync } from "../../background-process.mjs";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -23,7 +17,6 @@ const json = (value) => JSON.stringify(value, null, 2) + "\n";
 const plain = (value) => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 const FIXED_HOST = "fixture-host/fixture-os";
 
-// ------------------------------------------------------------------ fake clock
 function withClock(iso, fn) {
   const RealDate = Date, fixed = RealDate.parse(iso);
   globalThis.Date = class extends RealDate {
@@ -33,7 +26,6 @@ function withClock(iso, fn) {
   try { return fn(); } finally { globalThis.Date = RealDate; }
 }
 
-// ------------------------------------------------------------------ scan harness
 const gitEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : os.devNull, GIT_AUTHOR_NAME: "Fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid", GIT_COMMITTER_NAME: "Fixture", GIT_COMMITTER_EMAIL: "fixture@example.invalid", GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z" };
 const git = (root, ...args) => execFileSync("git", ["-C", root, "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false", ...args], { env: gitEnv, stdio: ["ignore", "pipe", "pipe"], windowsHide: true }).toString();
 function put(root, rel, text) { const file = path.join(root, ...rel.split("/")); mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); }
@@ -49,7 +41,6 @@ function materialize(def, base) {
   return root;
 }
 
-// Windows resolves the virtual /fixture roots onto a drive and joins with backslashes; expected files stay POSIX.
 function posixFixturePaths(s) {
   return s.replace(/(?:[A-Za-z]:)?\\fixture((?:\\[^\\"\s]+)*)/g, (_, rest) => `/fixture${rest.replaceAll("\\", "/")}`)
     .replace(/<SCANNER>((?:\\[^\\"\s]+)+)/g, (_, rest) => `<SCANNER>${rest.replaceAll("\\", "/")}`);
@@ -65,7 +56,6 @@ function scrub(value, replacements) {
   return value;
 }
 
-// Mirrors the CLI wrapper in ownership-scan-worker.mjs:97-99 (the CLI cannot run here: its trust file path is fixed).
 const cliShape = (error) => ({ error: error.message, code: error.code?.startsWith("RK_OWNERSHIP_") ? error.code : "RK_OWNERSHIP_UNVERIFIED" });
 
 function runScan(def) {
@@ -90,7 +80,6 @@ function runScan(def) {
   } finally { rmSync(base, { recursive: true, force: true }); }
 }
 
-// ------------------------------------------------------------------ other kinds
 function runVerdict(def) { return { verdict: ownershipVerdict(structuredClone(def.report), structuredClone(def.trust)) }; }
 function runCacheKey(def) {
   try { return { key: ownershipCacheKey(structuredClone(def.inputs)) }; }
@@ -130,7 +119,6 @@ async function runTransport(def) {
     writeFileSync(path.join(base, "ownership-scan-worker.mjs"), def.workerSource);
     const result = await runScanWorker({ scannerRoot: base, scanRoot: "/fixture/repo", timeoutMs: def.timeoutMs, inputsOnly: def.inputsOnly, execPath: def.execPath === "node" ? process.execPath : def.execPath });
     const out = scrub(plain(result), [[base, "<SCANNER>"]]);
-    // The JSON parser message is engine specific (not contractual): keep only the stable prefix.
     if (typeof out.error === "string" && out.error.startsWith("scanner returned invalid JSON: ")) out.error = "scanner returned invalid JSON: <parser message>";
     return { result: out };
   } finally { rmSync(base, { recursive: true, force: true }); }
@@ -145,7 +133,6 @@ function actualCode(def, out) {
   }
 }
 
-// ------------------------------------------------------------------ driver
 async function buildAll() {
   const defs = [...verdictCases(), ...cacheKeyCases(), ...identityCases(), ...admissionCases(), ...transportCases(), ...scanCases()];
   const names = new Set(), files = new Map(), problems = [];
@@ -177,7 +164,6 @@ export async function main(argv) {
     for (const [rel, content] of files) {
       const file = path.join(casesDir, rel);
       if (!existsSync(file)) drift.push(`missing ${rel}`);
-      // Compared with line endings normalised: a checkout may hold CRLF (core.autocrlf) for the same LF blob.
       else if (readFileSync(file, "utf8").replace(/\r\n/g, "\n") !== content.replace(/\r\n/g, "\n")) drift.push(`changed ${rel}`);
     }
     for (const rel of listDisk(casesDir)) if (!files.has(rel)) drift.push(`stale ${rel}`);

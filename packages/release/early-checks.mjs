@@ -1,23 +1,7 @@
-// Early checks (Adrian, 30 Nov 2026: "Class A always runs first and fully, before any compile"; "you will not waste time with building to find issues").
-// Four refusals the build used to find only after a compile, now found from the committed files before one:
-//
-//   version-already-sealed  (release tier) the app's version already has a sealed set from a different commit (release-state.mjs refused it only in the package stage).
-//   sign-receipt-in-snapshot (release tier) a sign / notarize receipt path that lands inside the snapshot (build-release.mjs refused it only while sealing).
-//   qa-runner-pin-mismatch  (compile tier) the release config's qa.version names a managed runner, and a Cargo requirement on rightkit-qa does not admit it.
-//   lint-table-not-adopted  (compile tier) the app has Rust but did not adopt the @rightkit/lint rule set, or does not match it.
-//
-// Every rule is a pure function of the files it is given (the exported commit or snapshot, plus, for the sealed sets and the installed lint package, the
-// checked repository's own folders). None runs a compiler, cargo, git or the network, and none writes. This module imports nothing from app-check.mjs
-// (app-check registers these rules, so the import would be a cycle) and nothing from qa-contract.mjs (its import graph reaches modules that import app-check).
-//
-// What an app without the relevant configuration does is stated on each rule: it is skipped, never failed.
-
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 
-// smol-toml loads on first parse, not at import (as crate-graph.mjs does): app-check.mjs imports this module, and a copy of this
-// package without node_modules (a gate snapshot of RightKit's own tree, an installed copy) must still load app-check.
 let smolTomlParse;
 const parseToml = (text) => (smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
 
@@ -26,7 +10,6 @@ const FIXTURE_TREE = /(^|\/)tests\/fixtures\//;
 const scanned = (file) => !SKIPPED_TREE.test(file) && !FIXTURE_TREE.test(file);
 const configFiles = (files) => files.filter((f) => /(^|\/)right-release\.config\.(?:mjs|json)$/.test(f) && scanned(f));
 const dirOf = (file) => (file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "");
-/** `dir/name` as a normalised repository-relative path; "" is the repository root (a trailing slash or a lone "." becomes it). */
 const joinRel = (dir, name) => {
   const joined = path.posix.normalize(dir ? `${dir}/${name}` : name || ".").replace(/\/+$/, "");
   return joined === "." ? "" : joined;
@@ -34,12 +17,6 @@ const joinRel = (dir, name) => {
 const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), "utf8"); } catch { return null; } };
 const SEMVER = /^\d+\.\d+\.\d+$/;
 
-// ---- the release config, read as text ----------------------------------------------------------------------------------------------------
-// The config is a module (right-release.config.mjs) or data (right-release.config.json). A module is never run here: the same text reading
-// app-check.mjs's release-config rule uses, limited to string literals. A value that is an expression (a variable, path.join, a template) is
-// "unresolved", and a rule that needs it skips that config rather than guess.
-
-/** The text of the `{...}` block that opens at `open` (braces inside strings are not special-cased), or "" when unbalanced. */
 function braceBlock(text, open) {
   let depth = 0;
   for (let i = open; i < text.length; i++) {
@@ -49,7 +26,6 @@ function braceBlock(text, open) {
   return "";
 }
 
-/** `block` with every nested {...} blanked, so a regular expression over it sees the block's own keys only (offsets are kept). */
 function ownKeys(block) {
   let depth = 0;
   let out = "";
@@ -63,13 +39,9 @@ function ownKeys(block) {
 
 const blankLineComments = (text) => text.replace(/^[ \t]*\/\/.*$/gm, (m) => " ".repeat(m.length));
 const KEY = (name) => `(?<![\\w$.])${name}\\s*:\\s*`;
-const LITERAL = "([\"'`])([^\"'`\\n$]*)\\1"; // a string literal with no template substitution
+const LITERAL = "([\"'`])([^\"'`\\n$]*)\\1";
 const literalOf = (text, name) => new RegExp(KEY(name) + LITERAL).exec(text)?.[2];
 
-/**
- * What the early checks read from one release config: { app, version, qaVersion, receipts } with undefined for what is not a string literal,
- * receipts as [{ block: "sign"|"notarize", key, value }] (string literals only); or null when the file cannot be read as a config at all.
- */
 export function releaseConfigFacts(file, raw) {
   const text = raw.replace(/^﻿/, "");
   if (file.endsWith(".json")) {
@@ -98,15 +70,13 @@ export function releaseConfigFacts(file, raw) {
   const start = source.search(/export\s+default\s*\{/);
   if (start < 0) return null;
   const blockStart = source.indexOf("{", start);
-  const own = ownKeys(braceBlock(source, blockStart)); // offsets are relative to blockStart, and a nested block's braces are blanked
+  const own = ownKeys(braceBlock(source, blockStart));
   const app = literalOf(own, "app");
-  // `version: "1.2.3"`, `version: version` or the shorthand `version,` resolved through a top-level `const version = "1.2.3"`.
   let version = new RegExp(KEY("version") + "([\"'])([^\"'\\n]+)\\1").exec(own)?.[2];
   if (version === undefined && (new RegExp(KEY("version") + "version\\b").test(own) || /(?<![\w$.:])version\s*[,}]/.test(own))) {
     version = /\bconst\s+version\s*=\s*(["'])([^"'\n]+)\1/.exec(source)?.[2];
   }
   let qaVersion;
-  // `own` has the nested block blanked, so only the key is matched there; the block itself is read from `source` at the same offset.
   const qa = /(?<![\w$.])qa\s*:/.exec(own);
   let qaOpen = qa ? blockStart + qa.index + qa[0].length : -1;
   while (qaOpen >= 0 && /\s/.test(source[qaOpen] ?? "")) qaOpen += 1;
@@ -130,12 +100,6 @@ export function releaseConfigFacts(file, raw) {
   return { app, version, qaVersion, receipts, preSeals };
 }
 
-// ---- 1. version-already-sealed -----------------------------------------------------------------------------------------------------------
-
-/**
- * Every sealed set under `<repo>/.right-release/sealed/<release id>/<platform>/release-manifest.json` that is readable, as
- * [{ releaseId, app, version, commit }]. A missing folder or an unreadable manifest is skipped (the package stage still verifies the one it uses).
- */
 export function sealedSets(repo) {
   const sealedRoot = path.join(repo, ".right-release", "sealed");
   const out = [];
@@ -150,17 +114,12 @@ export function sealedSets(repo) {
       try {
         const manifest = JSON.parse(fs.readFileSync(path.join(sealedRoot, release.name, platform.name, "release-manifest.json"), "utf8"));
         if (manifest && typeof manifest.app === "string" && typeof manifest.version === "string" && typeof manifest.commit === "string") out.push({ releaseId: String(manifest.releaseId ?? release.name), app: manifest.app, version: manifest.version, commit: manifest.commit });
-      } catch { /* no manifest, or not JSON */ }
+      } catch {  }
     }
   }
   return out;
 }
 
-/**
- * release-state.mjs (runBuildStateMachine): `${app} version ${version} is already sealed from commit ${other}; bump the version`. The same predicate,
- * asked before the compile: a sealed set of this app and version whose commit is not the checked commit. A set from the same commit is reused, not refused.
- * Skipped: no release config, a config whose app or version is not a string literal, no `.right-release/sealed` folder in the checked repository.
- */
 export function versionAlreadySealed({ root, repo, files, commit }) {
   const configs = configFiles(files);
   if (configs.length === 0) return [];
@@ -186,14 +145,6 @@ export function versionAlreadySealed({ root, repo, files, commit }) {
   return out;
 }
 
-// ---- 2. sign-receipt-in-snapshot ---------------------------------------------------------------------------------------------------------
-
-/**
- * build-release.mjs (sealRelease, `recorded`): a receipt resolved as path.resolve(appRoot, configured) that is not outside the snapshot's app root
- * ("../" first) is "inside the snapshot, which the next sync replaces". From the config alone: a relative string literal that stays under the app root.
- * An absolute path is outside it (it cannot name the snapshot's own temporary folder). Evaluated for sign.receipt, sign.installerReceipt and
- * notarize.receipt, the three keys signing-receipts.mjs reads; qa.journeys.receipt and every other `receipt` key are not signing receipts.
- */
 export const receiptInsideSnapshot = (configured) => {
   if (typeof configured !== "string" || configured === "") return false;
   if (path.posix.isAbsolute(configured) || path.win32.isAbsolute(configured)) return false;
@@ -201,7 +152,6 @@ export const receiptInsideSnapshot = (configured) => {
   return rel !== ".." && !rel.startsWith("../");
 };
 
-/** Skipped: no release config, no sign or notarize receipt, a receipt that is an expression (a variable, path.join, a template). */
 export function signReceiptInSnapshot({ root, files }) {
   const out = [];
   for (const file of configFiles(files)) {
@@ -220,18 +170,11 @@ export function signReceiptInSnapshot({ root, files }) {
   return out;
 }
 
-// ---- 3. qa-runner-pin-mismatch -----------------------------------------------------------------------------------------------------------
-
-/** True when `qa.version` names a managed rightkit-qa release (0.10.17), not the legacy QA plan version ("1"): qa-runner.mjs isRunnerVersion. */
 export const isRunnerVersion = (version) => SEMVER.test(String(version ?? ""));
 
 const COMPARATOR = /^(\^|~|=|<=|>=|<|>)?\s*(\d+)(?:\.(\d+|\*|x|X))?(?:\.(\d+|\*|x|X))?(?:-[0-9A-Za-z.-]+)?$/;
 const cmp = (a, b) => { for (let i = 0; i < 3; i += 1) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; return 0; };
 
-/**
- * Whether a Cargo version requirement ("=0.10.17", "0.10.17", "^0.10", "~0.10.1", ">=0.10, <0.11", "0.10.*", "*") admits `version` (major.minor.patch).
- * Cargo's own rules for the comparators; a requirement this cannot read admits nothing (so it is reported, not trusted).
- */
 export function requirementAdmits(requirement, version) {
   const v = String(version).split(".").map(Number);
   const parts = String(requirement).split(",").map((s) => s.trim()).filter(Boolean);
@@ -259,12 +202,6 @@ export function requirementAdmits(requirement, version) {
 }
 
 const DEPENDENCY_TABLES = ["dependencies", "dev-dependencies", "build-dependencies"];
-/**
- * The version requirements a parsed Cargo.toml puts on `crate`: [{ requirement }]. Read like qa-contract.mjs cargoQaPins reads them (dependency tables,
- * target-specific tables, [workspace.dependencies]; a path, git or `workspace = true` declaration carries none), from the parsed document
- * instead of line by line, and keeping the operator, which cargoQaPins drops. (cargoQaPins is exported and pure, but qa-contract.mjs is not imported
- * here: its import graph reaches modules that import app-check.mjs.)
- */
 export function crateRequirements(doc, crate = "rightkit-qa") {
   const found = [];
   const take = (deps) => {
@@ -279,12 +216,6 @@ export function crateRequirements(doc, crate = "rightkit-qa") {
   return found;
 }
 
-/**
- * Release config `qa.version` (a managed runner, qa-runner.mjs) against every Cargo requirement on rightkit-qa in the manifests under that config's folder
- * (the folder itself when the config is at the repository root): each must admit qa.version. CodeRight had 0.10.15 in the config and =0.10.17 in two crates.
- * Skipped: no release config, no qa block, a qa.version that is the legacy plan value ("1") or not a literal, no rightkit-qa requirement in the manifests,
- * a manifest that does not parse (the cargo-contract rules report those), a dependency by path, git or workspace inheritance.
- */
 export function qaRunnerPinMismatch({ root, files }) {
   const out = [];
   const manifests = files.filter((f) => /(^|\/)Cargo\.toml$/.test(f) && scanned(f));
@@ -297,7 +228,7 @@ export function qaRunnerPinMismatch({ root, files }) {
       if (base && !manifest.startsWith(`${base}/`)) continue;
       const text = readText(root, manifest);
       let doc;
-      try { doc = text === null ? null : parseToml(text); } catch { continue; }
+      try { doc = text === null ? null : parseToml(text); } catch (e) { out.push({ file: manifest, subject: "toml-load", problem: `${manifest}: TOML failed to load (${String(e?.message ?? e).split("\n")[0]}); not swallowed`, fix: `fix the TOML in ${manifest}` }); continue; }
       for (const { requirement } of crateRequirements(doc)) {
         if (requirementAdmits(requirement, facts.qaVersion)) continue;
         out.push({
@@ -312,24 +243,11 @@ export function qaRunnerPinMismatch({ root, files }) {
   return out;
 }
 
-// ---- 4. lint-table-not-adopted -----------------------------------------------------------------------------------------------------------
-//
-// "Adopted and matches", from what @rightkit/lint 0.1.0 ships (packages/lint) and what HeardRight (9487dc8a) and Pulse (cef95ce75) did:
-//   1. the app declares @rightkit/lint (dependencies or devDependencies of a package.json it commits) and the package is installed where the gate runs;
-//   2. every Cargo workspace (and standalone crate) in the commit carries every entry of the installed package's rules/rust.toml at least as strict:
-//      [workspace.lints.<group>] for a workspace, [lints.<group>] for a standalone crate;
-//   3. every member crate has `[lints] workspace = true`, or is an owner or FFI crate declared in rightkit-lint.json (or package.json "rightkitLint")
-//      with its own complete table (owners drop only the entries listed for them; an FFI crate swaps unsafe_code for the [ffi] entries);
-//   4. every clippy.toml clippy reads for a member (the nearest one up to the workspace root) carries every key and banned method of the rule set.
-// That is the data half of `rightkit-lint check` (rust.mjs check), judged on the committed files with the table read from the installed package
-// instead of run through it. The no-waiver half stays with lint-waiver-added, which judges only what a commit adds.
-
 const STRICTNESS = { allow: 0, warn: 1, deny: 2, forbid: 3 };
 const LINT_SKIP_DIRS = new Set([".git", "node_modules", "target", "dist", "build", "vendor", ".pnpm-store", "fixtures"]);
 const lintScanned = (file) => !file.split("/").some((part) => LINT_SKIP_DIRS.has(part));
 const normalizeDir = (dir) => path.posix.normalize(String(dir).replace(/\\/g, "/").replace(/\/+$/, "") || ".").replace(/^\.$/, "");
 
-/** The rule set from an installed rules/rust.toml's text (rust.mjs loadRules); throws on a version other than 1. */
 export function parseShippedRules(text) {
   const raw = parseToml(text);
   if (raw.version !== 1) throw new Error(`unsupported rule set version ${raw.version}`);
@@ -341,7 +259,6 @@ export function parseShippedRules(text) {
   };
 }
 
-/** The app's declarations from rightkit-lint.json or package.json "rightkitLint" at the repository root (rust.mjs loadConfig / normalizeConfig). */
 export function lintConfigOf(root, read = (rel) => readText(root, rel)) {
   const own = read("rightkit-lint.json");
   let value = null;
@@ -385,10 +302,6 @@ function requiredFor(rules, crateRel, config) {
   return { lints, exempt };
 }
 
-/**
- * The refusals `rightkit-lint check` would report for these files, minus waivers: [{ kind, file, entry, text }]. `files` are the commit's paths,
- * `read(rel)` the text of one (null when absent). Pure: nothing outside `files` and `read` is consulted.
- */
 export function lintTableFindings({ files, read, rules, config }) {
   const out = [];
   const fileSet = new Set(files);
@@ -472,7 +385,7 @@ export function lintTableFindings({ files, read, rules, config }) {
       for (const member of ws.members) {
         const manifest = manifestOf(member);
         const value = member === ws.dir ? ws.doc : doc(manifest);
-        if (value === null) continue; // not valid TOML: already reported as "unreadable"
+        if (value === null) continue;
         const lints = value.lints;
         const declared = config.owners.has(member) || config.ffi.has(member);
         if (lints?.workspace === true) {
@@ -507,7 +420,6 @@ export function lintTableFindings({ files, read, rules, config }) {
 }
 
 const DEP_KEYS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
-/** The package.json files in the commit that declare @rightkit/lint: [dir]. */
 export function lintDeclarers(files, read) {
   const dirs = [];
   for (const file of files) {
@@ -519,16 +431,15 @@ export function lintDeclarers(files, read) {
   return dirs;
 }
 
-/** The installed package's rules/rust.toml, found like Node resolves a dependency: node_modules from each declaring folder up to the repository root. */
 export function installedLintRules(repo, dirs) {
   for (const dir of dirs) {
     for (let at = dir; ; at = dirOf(at)) {
       const file = path.join(repo, at, "node_modules", "@rightkit", "lint", "rules", "rust.toml");
       let text;
-      try { text = fs.readFileSync(file, "utf8"); } catch { text = null; /* not installed here */ }
+      try { text = fs.readFileSync(file, "utf8"); } catch { text = null;  }
       if (text === null) { if (at === "") break; continue; }
       let version = "unknown";
-      try { version = JSON.parse(fs.readFileSync(path.join(path.dirname(path.dirname(file)), "package.json"), "utf8")).version ?? version; } catch { /* keep unknown */ }
+      try { version = JSON.parse(fs.readFileSync(path.join(path.dirname(path.dirname(file)), "package.json"), "utf8")).version ?? version; } catch {  }
       return { file, text, version };
     }
   }
@@ -536,13 +447,6 @@ export function installedLintRules(repo, dirs) {
 }
 
 const LINT_FIX = "run `pnpm exec rightkit-lint apply`, then `pnpm exec rightkit-lint check`, and commit the result";
-/**
- * Skipped: no release config (not an app), no Cargo.toml outside the skipped trees (no Rust). Refused: Rust and no package.json that declares
- * @rightkit/lint ("not adopted"); declared but not installed in the checked repository (the shipped table cannot be read: "not adopted"); an installed
- * rules/rust.toml that cannot be read; and every place the commit's Cargo and clippy files fall short of the table (lintTableFindings).
- * `tier` is "compile" for the compile tier, where an entry the app lists under `adopting` is tolerated exactly as `rightkit-lint check --tier compile`
- * tolerates it; any other value (release, or no tier given) refuses it too, as `--tier release` does.
- */
 export function lintTableNotAdopted({ root, repo, files, tier = null }) {
   if (files.some((f) => String(f).replaceAll("\\", "/") === "packages/release/rightkit-versions.json")) return [];
   if (configFiles(files).length === 0) return [];
@@ -572,10 +476,7 @@ export function lintTableNotAdopted({ root, repo, files, tier = null }) {
   }));
 }
 
-// ---- 5. rightkit-pin-behind-feed & 6. preseal-script-missing ----------------------------------------------------------------------------
-
 const semverParts = (v) => (SEMVER.test(String(v ?? "")) ? String(v).split(".").map(Number) : null);
-/** True when semver `a` is strictly older than `b`. */
 export const semverLt = (a, b) => {
   const pa = semverParts(a);
   const pb = semverParts(b);
@@ -592,11 +493,6 @@ function loadDefaultFeed() {
 const SKIP_NPM_SPEC = /^(workspace:|file:|link:|git\+|github:|https?:)/i;
 const SIMPLE_PIN = /^\s*(?:\^|~|=)?\s*(\d+\.\d+\.\d+)(?:-[0-9A-Za-z.-]+)?\s*$/;
 
-/**
- * EC-05: Direct `@rightkit/*` pins in `package.json` and `rightkit-*` pins in `Cargo.toml` must not sit behind the bundled RightKit
- * release feed (`rightkit-versions.json` `registry.npm` & `registry.cargo`). Skips RightKit itself (`packages/release/rightkit-versions.json`),
- * fixture trees, workspace/path/git/file/link specs, and unparseable manifests.
- */
 export function rightkitPinBehindFeed({ root, files, feed = null }) {
   const normFiles = files.map((f) => String(f).replaceAll("\\", "/"));
   if (normFiles.includes("packages/release/rightkit-versions.json")) return [];
@@ -637,11 +533,10 @@ export function rightkitPinBehindFeed({ root, files, feed = null }) {
     const raw = readText(root, file);
     if (raw === null) continue;
     let doc;
-    try { doc = parseToml(raw.replace(/^\uFEFF/, "")); } catch { continue; }
+    try { doc = parseToml(raw.replace(/^\uFEFF/, "")); } catch (e) { out.push({ file, subject: "toml-load", problem: `${file}: TOML failed to load (${String(e?.message ?? e).split("\n")[0]}); not swallowed`, fix: `fix the TOML in ${file}` }); continue; }
     const checkTable = (section, deps) => {
       if (!deps || typeof deps !== "object") return;
       for (const [key, value] of Object.entries(deps)) {
-        // A renamed dependency (`alias = { package = "rightkit-x", ... }`) is judged as the crate it names, never as its alias.
         const crate = value && typeof value === "object" && typeof value.package === "string" ? value.package : key;
         if (!crate.startsWith("rightkit-")) continue;
         const latest = registryCargo[crate];
@@ -697,9 +592,6 @@ const extractPreSealScriptRefs = ({ cmd, args }) => {
   return [...new Set(refs)];
 };
 
-/**
- * EC-06: Every literal relative script path referenced by `preSeal` in `right-release.config.{mjs,json}` must exist in the checked files.
- */
 export function preSealScriptMissing({ root, files }) {
   const normFiles = files.map((f) => String(f).replaceAll("\\", "/"));
   const fileSet = new Set(normFiles);
@@ -727,7 +619,6 @@ export function preSealScriptMissing({ root, files }) {
   return out;
 }
 
-/** The early-check rules, in the shape app-check.mjs registers ({ id, gap, run }). Tiers are decided in app-check.mjs COMPILE_TIER_IDS. */
 export const EARLY_CHECK_RULES = Object.freeze([
   { id: "version-already-sealed", gap: "EC-01", run: versionAlreadySealed },
   { id: "sign-receipt-in-snapshot", gap: "EC-02", run: signReceiptInSnapshot },

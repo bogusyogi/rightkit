@@ -1,37 +1,3 @@
-// Declarative engine and sidecar staging for Tauri externalBin (bogusyogi/rightkit#345).
-//
-// Eight apps hand-rolled the same script: build an engine through `rustright cargo`, find the executable, copy it to
-// src-tauri/binaries/<name>-<target-triple>[.exe], stage ffmpeg, stage onnxruntime, copy model resources. This module is
-// that script, driven by a `sidecars` list in right-release.config.mjs:
-//
-//   sidecars: [
-//     { kind: "cargo-bin", package: "mailright-engine", bin?, name?, profile?: "release" | { dev, release }, features?, manifestPath? (app-relative, or ../.. to a Cargo.toml inside the same repository), sha256?, dest?, clean?, platforms? },
-//     { kind: "ffmpeg", variant?, variants?, tools?, notices: { dir, sourceOfferContact }, catalog, stage?, bundleDir?, resourceDir?, sources?, probe?: boolean | { filters?, encoders?, forbidConfigureFlags? } },
-//     { kind: "onnxruntime", version, catalog, resourceDir?: "src-tauri/resources/runtime", as?, licenseDir?, cacheDir?, companions? },   // the alias of native-library { library: "onnxruntime" }
-//     { kind: "native-library", library: "onnxruntime" | "directml" | "pdfium" | "whisper-cpp" | "ggml" | "sherpa-onnx", version, catalog, resourceDir?, licenseDir?, cacheDir?, as?, files?, companions?, source?: { dir }, platforms? },
-//     { kind: "resource", from, to, sha256?, machO?, clean?, platforms? },   // `from` may be a directory (copied recursively, every file hashed)
-//     { kind: "command", name, cmd, args?, cwd?, output (a file, or a directory with dest), externalBin: true | (false with dest), dest?, sha256? (pins a file output), clean?, platforms? },
-//     { kind: "remote", name, url (https), sha256 | latest: { checksums (https), file? } (dev builds only), dest | to, size?, extract? | extractTree? (a whole archive tree into dest: Chrome for Testing), memberSha256?, executable?, clean?, platforms? },
-//     { kind: "cmake", name, repo (https), commit (40 hex), target?, output?, cmakeArgs?, platformArgs?, generator?, platformGenerators?, architecture?, cmakeBin?, smoke?, sha256?, dest?, clean?, platforms? },
-//     { kind: "prebuilt", name, from? (a path, or { aarch64, x86_64 } for universal-apple-darwin), manifest: { file, entry, sha256?, approvalSha256?, approvalAlgorithm? }, dest?, platforms? },
-//   ]
-//
-// `dest` (cargo-bin, command, remote) is a contained app-relative path (never the app root, the stage dir, the receipt, the cache, .git, src, src-tauri, node_modules or package.json; outputs may not overlap) used instead of <stageDir>/<name>-<triple>; the file is
-// then not an externalBin. `clean: true` removes a stale file at the destination before staging. The wrapper key
-// `wipeStageDir: true` removes stale files named exactly `<name>-<current triple>[.exe]` for a declared name this run no longer produces.
-//
-// `catalog` is a relative path, an absolute path, { crate: "rightkit-ffmpeg", file? } (resolved through `rustright cargo
-// metadata`) or { npm: "<pkg>/<file>" }. The wrapper form { sidecars, profiles: { dev, release } } sets the default cargo
-// profile pair; RIGHTKIT_BUILD_MODE (dev|release, default release) selects. The target `universal-apple-darwin` builds
-// both slices of a cargo-bin and lipo-creates `<name>-universal-apple-darwin`. `ffmpeg`, `onnxruntime` and `native-library` do the same from their
-// per-arch catalog rows (each slice staged under .right-release/slices/<triple>, then lipo-merged; a `universal` macOS row is staged once, lipo -archs checked, no merge), a `cmake` entry builds with
-// CMAKE_OSX_ARCHITECTURES="arm64;x86_64". A `prebuilt` entry does it from per-arch host-built inputs (`from: { aarch64, x86_64 }`, or the
-// staged `<name>-<slice triple>` files), each verified against its own manifest entry and then lipo-merged. An `ffmpeg` source may be a
-// local path (`sources.ffmpeg: { path: "../vendor/ffmpeg-lgpl" }`) instead of a pinned https archive. An `ffmpeg` entry with `resourceDir`
-// stages `<resourceDir>/<tool>[.exe]` (no target triple, not an externalBin) from the same rows, with the same lipo merge, notices, digest
-// check, sources, probe and receipt; `bundleDir` belongs to the externalBin layout, so the two keys are refused together.
-//
-// It never signs (release.mjs signs staged files) and never calls bare cargo. Every effect goes through `deps`.
 import { createHash } from "node:crypto";
 import { checkRuntimeBundleOutput, checkRuntimeBundlePath, planRuntimeBundle, runtimeBundleRelative } from "./runtime-bundle-stage.mjs";
 import nodeFs from "node:fs";
@@ -45,10 +11,6 @@ import { directCargoPath, directHost, managedHost, nonCompilingCargoEnv, runCarg
 import { snapshotCargoMetadata } from "./gate-serve.mjs";
 import { snapshotRoot } from "./snapshot.mjs";
 
-/**
- * `cargo metadata` for the sidecar (GC-A11: non-compiling, never through the broker). Inside a gate snapshot the resident gate answers it, cached
- * while the snapshot is unchanged; elsewhere, or when the resident gate is unavailable, the real cargo runs directly.
- */
 function sidecarCargoMetadata(cwd, args, env) {
   const cargoEnv = nonCompilingCargoEnv(env);
   const pathKey = process.platform === "win32" ? (Object.keys(cargoEnv).find((k) => k.toUpperCase() === "PATH") ?? "Path") : "PATH";
@@ -85,9 +47,7 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const KINDS = new Set(["cargo-bin", "ffmpeg", "onnxruntime", "native-library", "resource", "command", "remote", "cmake", "prebuilt", "runtime-manifest"]);
 export const NESTED_BROKER_CODE = "STAGE_SIDECAR_NESTED_BROKER";
 export const REMOTE_CACHE_DIR = ".right-release/cache/remote";
-/** Per-arch staging for a universal ffmpeg or onnxruntime entry: `<SLICE_ROOT>/<triple>/...`, merged with lipo afterwards. */
 export const SLICE_ROOT = ".right-release/slices";
-/** Pinned-commit source checkouts and build trees of `cmake` entries: `<CMAKE_ROOT>/<name>/{src,build}` (fixed paths, in place). */
 export const CMAKE_ROOT = ".right-release/cmake";
 const UNIVERSAL = "universal-apple-darwin";
 const SLICES = Object.freeze(["aarch64-apple-darwin", "x86_64-apple-darwin"]);
@@ -95,15 +55,8 @@ const MODES = new Set(["dev", "release"]);
 const PROFILE = /^[a-z][a-z0-9_-]*$/;
 const PLATFORMS = new Set(["mac", "win", "linux"]);
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
-/** One path segment of an archive member path: no glob metacharacters, no separators, no drive colon. */
 const MEMBER_SEGMENT = /^[A-Za-z0-9_.+@~-]+$/;
 
-/**
- * Normalize and guard a requested archive member. A bare file name (no `/`) selects the one member with that base name; a path
- * (contains `/`) selects the one member with exactly that archive path. A leading `./` is stripped. Absolute paths, drive
- * prefixes, backslashes, empty, `.` and `..` segments and glob metacharacters are refused. Returns { value, byPath } or
- * { error }. The member never influences where the extracted file is written.
- */
 export function normalizeArchiveMember(member) {
   if (typeof member !== "string" || !member) return { error: "must be a non-empty string" };
   if (member.includes("\\")) return { error: "must not contain a backslash" };
@@ -113,15 +66,12 @@ export function normalizeArchiveMember(member) {
   const segments = value.split("/");
   if (segments.some((segment) => segment === "")) return { error: "must not contain an empty segment" };
   if (segments.some((segment) => segment === "." || segment === "..")) return { error: "must not contain a '.' or '..' segment" };
-  // A bare file name keeps today's matching (any characters but the refused ones above); a path is held to a strict segment alphabet so it can never act as a tar glob.
   if (segments.length > 1 && !segments.every((segment) => MEMBER_SEGMENT.test(segment))) return { error: "has a segment with characters outside A-Z a-z 0-9 _ . + @ ~ -" };
   return { value, byPath: segments.length > 1 };
 }
-/** Native-catalog libraries a `native-library` entry stages from rows (dynamic libraries); the others are served by another route. */
 const NATIVE_LIBRARIES = Object.freeze(["onnxruntime", "directml", "pdfium", "whisper-cpp", "ggml", "sherpa-onnx"]);
 const STATIC_CRATE_ROUTE = "is a static crate: depend on it through Cargo (its catalog row pins the crate checksum); there is no file to stage";
 const NATIVE_OTHER_ROUTE = Object.freeze({ ffmpeg: "has its own kind: use { kind: \"ffmpeg\", ... }", "sqlite-vec": STATIC_CRATE_ROUTE, libgit2: STATIC_CRATE_ROUTE });
-/** A catalog version token (1.24.4, chromium/8021): only compared with the rows, never used as a path. */
 const NATIVE_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+/-]{0,63}$/;
 const KEYS = Object.freeze({
   "runtime-manifest": ["kind", "dir", "onnxruntime", "platforms"],
@@ -144,7 +94,6 @@ const TRIPLES = Object.freeze({
   "aarch64-unknown-linux-gnu": { platform: "linux", os: "linux", arch: "aarch64" },
 });
 
-/** Parse a Rust target triple into { triple, platform, os, arch }. universal-apple-darwin has arch "universal" (cargo-bin lipos both slices). */
 export function parseTargetTriple(target) {
   if (target === UNIVERSAL) return { triple: UNIVERSAL, platform: "mac", os: "macos", arch: "universal" };
   const row = typeof target === "string" ? TRIPLES[target] : undefined;
@@ -152,7 +101,6 @@ export function parseTargetTriple(target) {
   return { triple: target, ...row };
 }
 
-/** `--target`, then TAURI_ENV_TARGET_TRIPLE, then the host triple from `rustright rustc -vV`. */
 export function resolveTargetTriple({ target, env = process.env, run = defaultRun, cwd = process.cwd() } = {}) {
   if (target) return target;
   if (env.TAURI_ENV_TARGET_TRIPLE) return env.TAURI_ENV_TARGET_TRIPLE;
@@ -166,7 +114,6 @@ function relativePath(value, label, errors, { allowRoot = false } = {}) {
   if (typeof value !== "string" || !value.trim()) { errors.push(`${label} must be a non-empty relative path`); return undefined; }
   const normalized = value.replaceAll("\\", "/");
   if (path.isAbsolute(value) || /^[A-Za-z]:/.test(value) || normalized.split("/").includes("..")) { errors.push(`${label} must be relative and stay inside the app: ${value}`); return undefined; }
-  // "." and "./" name the app root itself: only a working directory may do that, never a destination or a directory to clean.
   if (!normalized.split("/").some((segment) => segment !== "" && segment !== ".")) {
     if (allowRoot) return ".";
     errors.push(`${label} must name a path inside the app (at least one normal segment), not the app root: ${value}`);
@@ -175,11 +122,6 @@ function relativePath(value, label, errors, { allowRoot = false } = {}) {
   return normalized.replace(/\/+$/, "");
 }
 
-/**
- * A cargo-bin `manifestPath`: app-relative like every path here, or (rightkit#1247) a path that climbs out of the app with `..` to the Cargo.toml of
- * a workspace elsewhere in the SAME repository (CodeRight's engine at ../../engine). The latter must name a `Cargo.toml`; whether the climb stays
- * inside the repository is judged against the repository root at stage time (`manifestFileOf`), so a manifest outside it is still refused.
- */
 function manifestPathOf(value, label, errors) {
   if (typeof value === "string" && !path.isAbsolute(value) && !/^[A-Za-z]:/.test(value) && value.replaceAll("\\", "/").split("/").includes("..")) {
     const normalized = path.posix.normalize(value.replaceAll("\\", "/"));
@@ -189,7 +131,6 @@ function manifestPathOf(value, label, errors) {
   return relativePath(value, label, errors);
 }
 
-/** The repository root above the app: the nearest ancestor of `start` holding a `.git` entry (a directory, or a file for a linked checkout). Undefined when there is none. */
 function repositoryRootOf(fs, start) {
   for (let current = path.resolve(start); ; current = path.dirname(current)) {
     if (fs.existsSync(path.join(current, ".git"))) return current;
@@ -197,10 +138,6 @@ function repositoryRootOf(fs, start) {
   }
 }
 
-/**
- * The absolute manifest of a cargo-bin entry. A path with `..` must resolve inside the repository (the real path, so a link cannot reach outside) and name
- * a file that exists; with no repository root above the app (no `.git`) it is refused rather than guessed.
- */
 function manifestFileOf(ctx, entry) {
   if (!entry.manifestPath) return undefined;
   const file = path.resolve(ctx.appRoot, entry.manifestPath);
@@ -215,30 +152,19 @@ function manifestFileOf(ctx, entry) {
   return file;
 }
 
-/** A relative output path in comparison form: no "." or empty segments, lower case (Windows and macOS are case-insensitive). */
 const canonicalOutput = (value) => String(value).replaceAll("\\", "/").split("/").filter((segment) => segment !== "" && segment !== ".").join("/").toLowerCase();
-/** The claim in `claimed` that `key` equals, contains or sits inside (outputs may not be nested inside each other). */
 const findClaimClash = (claimed, key) => claimed.find((other) => other.key === key || other.key.startsWith(`${key}/`) || key.startsWith(`${other.key}/`));
-/** `output` equals `protectedPath` or is an ancestor of it (so writing or cleaning `output` would reach it). */
 const reaches = (output, protectedPath) => output === protectedPath || protectedPath.startsWith(`${output}/`);
 
-/**
- * Paths stage-sidecar never writes to or cleans, app-relative: the stage directory, the receipt, the remote cache and the
- * `.right-release` state, onnxruntime and native-library cache directories, and the app's source and dependency roots. A destination that equals
- * or contains one of these is refused (validation, and again just before any delete).
- */
 function protectedOutputPaths({ stageDir, receiptPath, entries = [] }) {
   const cacheDirs = entries.filter((entry) => (entry.kind === "onnxruntime" || entry.kind === "native-library") && entry.cacheDir).map((entry) => entry.cacheDir);
   return [stageDir, receiptPath, ".right-release", REMOTE_CACHE_DIR, ".git", "src", "src-tauri", "node_modules", "package.json", ...cacheDirs].filter(Boolean).map(canonicalOutput);
 }
 
-/** `<name>-<triple>[.exe]`, with `<name>-universal-apple-darwin` for the universal target. */
 const stagedName = (name, t) => (t.arch === "universal" ? `${name}-${UNIVERSAL}` : stagedFileName(name, t.os, t.arch));
 
-/** An ffmpeg tool's app-relative output: `<resourceDir>/<tool>[.exe]` for a resourceDir entry (no triple, not an externalBin), else `<stageDir>/<tool>-<triple>[.exe]`. */
 const ffmpegOutput = (entry, stageDir, tool, t) => (entry.resourceDir ? `${entry.resourceDir}/${bundledFileName(tool, t.os)}` : `${stageDir}/${stagedName(tool, t)}`);
 
-/** RIGHTKIT_BUILD_MODE: dev | release (default release). Anything else is refused. */
 export function resolveBuildMode(env = process.env) {
   const value = env?.RIGHTKIT_BUILD_MODE;
   if (value === undefined || value === "") return "release";
@@ -246,9 +172,7 @@ export function resolveBuildMode(env = process.env) {
   return value;
 }
 
-/** A profile is a Cargo profile name or exactly { dev, release } of names. Returns the pair or the single name. */
 function parseProfile(value, label, errors) {
-  // One build output (GATE-CONTRACT GC-A15): a sidecar builds only the release profile; any other profile, or a { dev, release } pair, is refused.
   if (value !== "release") { errors.push(`${label} must be "release" (no other Cargo profile is allowed, GC-A15); omit it, release is the default`); return "release"; }
   if (typeof value === "string") {
     if (!PROFILE.test(value)) errors.push(`${label} must be a Cargo profile name`);
@@ -262,10 +186,6 @@ function parseProfile(value, label, errors) {
 
 const CATALOG_DEFAULT_FILE = Object.freeze({ ffmpeg: "catalog/artifacts.json", onnxruntime: "catalog/native-libraries.json", "native-library": "catalog/native-libraries.json" });
 
-/**
- * A catalog reference: a relative path (inside the app), an absolute path, { crate, file? } or { npm: "<pkg>/<file>" }.
- * Problems are pushed to `errors` against this entry only.
- */
 function parseCatalogSpec(value, label, errors, kind) {
   if (value === undefined) return undefined;
   if (typeof value === "string") {
@@ -297,7 +217,6 @@ const CMAKE_ARCHITECTURE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
 const CMAKE_DEFINE = /^-D[A-Za-z0-9_]+(?::[A-Z]+)?=[^\s]*$/;
 const SOURCE_ARCHES = ["aarch64", "x86_64"];
 
-/** One pinned https archive: { url, sha256, member, size? }. Problems are pushed to `errors`. */
 function parseArchiveSource(value, label, errors) {
   if (!isObject(value)) { errors.push(`${label} must be { url, sha256, member, size? }`); return undefined; }
   for (const key of Object.keys(value)) if (!["url", "sha256", "member", "size"].includes(key)) errors.push(`${label}: unknown key ${JSON.stringify(key)}`);
@@ -308,11 +227,6 @@ function parseArchiveSource(value, label, errors) {
   return { url: value.url, sha256: value.sha256, member: value.member, ...(value.size ? { size: value.size } : {}) };
 }
 
-/**
- * A local ffmpeg source: `{ path, member? }`. `path` is relative to the app root and MAY step out of it (a vendored build such as
- * ../vendor/ffmpeg-lgpl); it names the binary itself, or a directory holding `<member>` (or `bin/<member>`). Nothing is downloaded and no
- * archive digest exists: the file's digest must still equal the APPROVED catalog row, exactly like a fetched member.
- */
 function parseLocalSource(value, label, errors) {
   for (const key of Object.keys(value)) if (!["path", "member"].includes(key)) errors.push(`${label}: unknown key ${JSON.stringify(key)} for a local { path, member? } source`);
   const raw = value.path;
@@ -323,10 +237,6 @@ function parseLocalSource(value, label, errors) {
   return { path: normalized.replace(/\/+$/, ""), ...(typeof value.member === "string" ? { member: value.member } : {}) };
 }
 
-/**
- * A `native-library` `source.dir`: the directory holding the shipped file under its catalog artifactFileName (rows with no archive,
- * measured from a retained build). Relative to the app root and MAY step out of it, or absolute. Nothing is downloaded from it.
- */
 function parseSourceDir(raw, label, errors) {
   const normalized = typeof raw === "string" ? raw.replaceAll("\\", "/") : "";
   if (typeof raw !== "string" || !raw.trim()) { errors.push(`${label} must be a non-empty directory path (relative to the app root, or absolute)`); return undefined; }
@@ -338,10 +248,6 @@ function parseSourceDir(raw, label, errors) {
 
 const parseFfmpegSource = (value, label, errors) => (isObject(value) && "path" in value ? parseLocalSource(value, label, errors) : parseArchiveSource(value, label, errors));
 
-/**
- * `ffmpeg.sources`: where the bytes of a catalog row come from (the catalog pins digests, not locations). A tool maps to one
- * source (a pinned https archive, or a local path), or to `{ aarch64: source, x86_64: source }`; a universal target needs the per-arch form for every tool.
- */
 function parseFfmpegSources(raw, where, errors, { universal }) {
   if (raw === undefined) return undefined;
   if (!isObject(raw) || !Object.keys(raw).length) { errors.push(`${where}: sources must be an object mapping ffmpeg or ffprobe to an archive source`); return undefined; }
@@ -359,11 +265,6 @@ function parseFfmpegSources(raw, where, errors, { universal }) {
   return out;
 }
 
-/**
- * `prebuilt.manifest`: { file, entry, sha256?, approvalSha256?, approvalAlgorithm? }. `file` is a JSON file inside the app, `entry`
- * a dot path to the object for this target (`{platform}` becomes macos-aarch64, windows-x86_64 and so on), and the three keys name
- * the fields inside it (defaults: sha256 -> "sha256"; approval fields only when named).
- */
 function parsePrebuiltManifest(raw, where, errors) {
   if (!isObject(raw)) { errors.push(`${where}: manifest must be { file, entry, sha256?, approvalSha256?, approvalAlgorithm? }`); return undefined; }
   for (const key of Object.keys(raw)) if (!["file", "entry", "sha256", "approvalSha256", "approvalAlgorithm"].includes(key)) errors.push(`${where}: manifest: unknown key ${JSON.stringify(key)}`);
@@ -375,12 +276,6 @@ function parsePrebuiltManifest(raw, where, errors) {
   return { file, entry: raw.entry, sha256: raw.sha256 ?? "sha256", ...(raw.approvalSha256 ? { approvalSha256: raw.approvalSha256 } : {}), ...(raw.approvalAlgorithm ? { approvalAlgorithm: raw.approvalAlgorithm } : {}) };
 }
 
-/**
- * Validate and normalise the manifest. `raw` is the `sidecars` array, or { sidecars, stageDir?, receiptPath?, profiles? }.
- * `mode` (dev | release, default release) selects the profile of a { dev, release } pair.
- * Every problem is reported at once as STAGE_SIDECAR_CONFIG_INVALID. Entries whose `platforms` excludes the target are
- * kept (shape-checked) with skipped: true.
- */
 export function validateSidecarManifest(raw, { target, mode = "release" } = {}) {
   const t = parseTargetTriple(target);
   const errors = [];
@@ -389,7 +284,6 @@ export function validateSidecarManifest(raw, { target, mode = "release" } = {}) 
   if (!isObject(wrapper)) fail("STAGE_SIDECAR_CONFIG_INVALID", "sidecars must be an array (or { sidecars, stageDir?, receiptPath?, profiles? })");
   for (const key of Object.keys(wrapper)) if (!["sidecars", "stageDir", "receiptPath", "profiles", "wipeStageDir"].includes(key)) errors.push(`unknown key ${JSON.stringify(key)}`);
   if (wrapper.wipeStageDir !== undefined && typeof wrapper.wipeStageDir !== "boolean") errors.push("wipeStageDir must be a boolean");
-  // The { dev, release } profile pair is retired (GC-A15): every sidecar builds release; a `profiles` key is refused.
   if (wrapper.profiles !== undefined) errors.push("profiles is not allowed: every sidecar builds the release profile (GC-A15); remove the key");
   const defaultProfile = undefined;
   if (!Array.isArray(wrapper.sidecars) || !wrapper.sidecars.length) errors.push("sidecars must be a non-empty array");
@@ -442,8 +336,6 @@ export function validateSidecarManifest(raw, { target, mode = "release" } = {}) 
       if (typeof name !== "string" || !NAME.test(name) || /\.exe$/i.test(name) || name !== path.basename(name)) errors.push(`${where}: name must be a bare sidecar name (no path, no .exe, no target triple)`);
       const declared = item.profile !== undefined ? parseProfile(item.profile, `${where}: profile`, errors) : (defaultProfile ?? "release");
       const profile = isObject(declared) ? declared[mode] : declared;
-      // `devFeatures` are added only for the dev build (RIGHTKIT_BUILD_MODE=dev, set by the dev lane): the app's QA feature, e.g. qa-native.
-      // The Cargo profile is release either way (GC-A15); the release tool refuses those features in a release (release-switch-registry.json).
       const devFeatures = item.devFeatures ?? [];
       const badList = (list) => !Array.isArray(list) || list.some((f) => typeof f !== "string" || !/^[A-Za-z0-9_/-]+$/.test(f));
       if (badList(item.features ?? [])) errors.push(`${where}: features must be a list of feature names (package/feature allowed)`);
@@ -476,17 +368,14 @@ export function validateSidecarManifest(raw, { target, mode = "release" } = {}) 
         if (["filters", "encoders", "forbidConfigureFlags"].some((key) => policy[key]?.length) && Array.isArray(item.tools) && !item.tools.includes("ffmpeg")) errors.push(`${where}: probe capability and forbidden-flag checks require ffmpeg in tools`);
         entry.probe = policy;
       }
-      // A row the platform filter skips (a Windows ffmpeg in a Mac universal staging) is not judged for universal slices, as the prebuilt rows are not (HeardRight Mac package, 2026-11-02).
       const sources = parseFfmpegSources(rawSources, where, errors, { universal: !skipped && t.arch === "universal" });
       if (sources) entry.sources = sources;
-      // `resourceDir` stages flat files (<resourceDir>/ffmpeg[.exe]); `bundleDir` is the key of the externalBin layout, so the two never combine.
       const resourceDir = rawResourceDir === undefined ? undefined : relativePath(rawResourceDir, `${where}: resourceDir`, errors);
       if (rawResourceDir !== undefined && item.bundleDir !== undefined) errors.push(`${where}: bundleDir and resourceDir cannot be combined: bundleDir places an externalBin in the app bundle, resourceDir stages flat files (drop bundleDir)`);
       if (resourceDir) entry.resourceDir = resourceDir;
       if (!skipped) {
         const mediaErrors = (error) => errors.push(...String(error.message).split("\n").filter((line) => line.startsWith("- ")).map((line) => `${where}: ${line.slice(2)}`).concat(error.message.startsWith("invalid") ? [] : [`${where}: ${error.message}`]));
         if (t.arch === "universal") {
-          // One staging pass per arch slice (under SLICE_ROOT), then a lipo merge into <stageDir>/<tool>-universal-apple-darwin.
           try {
             entry.slices = SLICES.map((triple) => {
               const slice = parseTargetTriple(triple);
@@ -504,7 +393,6 @@ export function validateSidecarManifest(raw, { target, mode = "release" } = {}) 
         }
       }
     } else if (item.kind === "onnxruntime" || item.kind === "native-library") {
-      // `onnxruntime` is the alias of `native-library` with library onnxruntime: one code path, the alias keeps its own keys and receipt kind.
       const native = item.kind === "native-library";
       const library = native ? item.library : "onnxruntime";
       if (native) {
@@ -536,7 +424,6 @@ export function validateSidecarManifest(raw, { target, mode = "release" } = {}) 
             if (source) source = { dir: source };
           }
         }
-        // Only the names known now are claimed; a catalog-driven entry (no files, no as) writes whatever its rows name.
         if (!skipped && resourceDir) for (const name of typeof item.as === "string" ? [item.as] : (files ?? [])) claim(`${resourceDir}/${name}`, where);
       }
       Object.assign(entry, { library, version: item.version, resourceDir, licenseDir, cacheDir, companions: item.companions !== false, ...(catalogSpec ? { catalogSpec } : {}), ...(item.as ? { as: item.as } : {}), ...(files ? { files } : {}), ...(source ? { source } : {}) });
@@ -559,9 +446,6 @@ export function validateSidecarManifest(raw, { target, mode = "release" } = {}) 
       const name = item.name;
       if (typeof name !== "string" || !NAME.test(name)) errors.push(`${where}: name must be a bare label`);
       if (typeof item.url !== "string" || !/^https:\/\/[^\s/]+\/\S*$/.test(item.url)) errors.push(`${where}: url must be an https:// URL (no other scheme is fetched)`);
-      // `latest` (rightkit#753): for a tool that updates itself (yt-dlp), a DEV stage may follow the publisher's latest release. The digest is not
-      // dropped: it is read from the publisher's checksum list (an https file of `<sha256>  <name>` lines), compared with the download, and recorded
-      // in the receipt, so a release can pin it. A release never stages an unpinned download.
       let latest;
       if (item.latest !== undefined) {
         if (item.sha256 !== undefined) errors.push(`${where}: give sha256 or latest, not both`);
@@ -582,7 +466,6 @@ export function validateSidecarManifest(raw, { target, mode = "release" } = {}) 
       if (item.extract !== undefined) { const member = normalizeArchiveMember(item.extract); if (member.error || (!member.byPath && !NAME.test(member.value))) errors.push(`${where}: extract must be the bare file name of one archive member or its archive path (posix, no leading /, no .. segment): ${member.error ?? "invalid file name"}`); }
       let extractTree;
       if (item.extractTree !== undefined) {
-        // A whole archive tree (Chrome for Testing, a browser or runtime bundle): the archive digest is the pin, every extracted file is hashed into the receipt.
         if (item.extract !== undefined || item.extractKind !== undefined || item.memberSha256 !== undefined || item.executable !== undefined) errors.push(`${where}: extractTree cannot be combined with extract, extractKind, memberSha256 or executable`);
         if (item.latest !== undefined) errors.push(`${where}: extractTree needs a pinned sha256, not latest`);
         if (item.extractTree === true || item.extractTree === ".") extractTree = ".";
@@ -649,7 +532,6 @@ export function validateSidecarManifest(raw, { target, mode = "release" } = {}) 
       if (typeof name !== "string" || !NAME.test(name) || /\.exe$/i.test(name) || name !== path.basename(name)) errors.push(`${where}: name must be a bare sidecar name (no path, no .exe, no target triple)`);
       let from;
       if (isObject(item.from)) {
-        // Per-arch inputs: each slice is verified against its own manifest entry; universal-apple-darwin lipo-merges them.
         from = {};
         for (const [arch, value] of Object.entries(item.from)) {
           if (!SOURCE_ARCHES.includes(arch)) errors.push(`${where}: from.${arch}: arches are ${SOURCE_ARCHES.join(", ")}`);
@@ -691,13 +573,6 @@ export function validateSidecarManifest(raw, { target, mode = "release" } = {}) 
 }
 
 const sha256Of = (bytes) => createHash("sha256").update(bytes).digest("hex");
-/**
- * Signature-independent catalog digest of `bytes` for `arch` (content-digest.mjs, port of
- * rightkit-ffmpeg content_digest.rs). Catalog `contentSha256` rows pin THIS digest, never a
- * whole-file SHA-256: signed & unsigned copies of one build agree. A malformed recognized
- * format throws ContentDigestError (never a plain-hash fallback). Whole-file hashes elsewhere
- * (archive/download pins, verifyStagedSidecars preSignSha256 signing evidence) stay separate.
- */
 function catalogContentDigest(bytes, arch) {
   const identity = contentIdentity(bytes);
   return digestFor(identity, arch) ?? (identity.slices.length === 1 ? identity.slices[0].sha256 : null);
@@ -705,11 +580,8 @@ function catalogContentDigest(bytes, arch) {
 const profileDirectory = (profile) => (profile === "dev" || profile === "test" ? "debug" : profile === "bench" ? "release" : profile);
 const tail = (text, lines = 12) => String(text ?? "").trim().split("\n").slice(-lines).join("\n");
 
-/** Default process runner: `rustright` resolves through the installed runtime client (its Windows shim is rustright.cmd). */
 export function defaultRun(command, args, { cwd, env = process.env } = {}) {
   if (command === "rightkit") throw new Error("`rightkit` is the retired name of the RustRight client (rustright#91); use rustright (stage: { cmd: \"rustright\" })");
-  // Every `rustright cargo` of this module is a right-release Cargo call: the one carried seam (managed-cargo.mjs runCargoSync) takes it,
-  // so a snapshot stage's call is carried and verified, and any other host runs it as before.
   if (command === "rustright" && args[0] === "cargo") return runCargoSync(args.slice(1), { cwd, env, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, shell: false, windowsHide: true, stdio: ["inherit", "pipe", "inherit"] });
   const launch = command === "rustright" ? resolveCommand(command, args, { root: cwd, env }) : { command, args };
   return nodeSpawnSync(launch.command, launch.args, {
@@ -717,19 +589,8 @@ export function defaultRun(command, args, { cwd, env = process.env } = {}) {
   });
 }
 
-/**
- * Default archive member extraction (bsdtar reads tgz and zip/nupkg). A bare `fileName` selects the one member whose basename it is;
- * a `fileName` containing `/` selects the one member whose full archive path equals it (case-sensitive, leading `./` ignored on both
- * sides), so archives with the same base name in several directories (ORT DirectML nupkgs) can be addressed. The returned file is
- * always under `destDir`; callers copy it to their own declared output name, so the member path never decides where anything is written.
- * A bare name ignores members inside a `.dSYM` bundle: Apple archives (ORT osx tgz) ship the DWARF copy under the same base name.
- */
 const isDebugSymbolMember = (member) => member.split("/").some((part) => part.toLowerCase().endsWith(".dsym"));
 
-/**
- * The tar that lists and unpacks archives. On Windows it is the System32 bsdtar, named explicitly: PATH often finds Git for Windows'
- * GNU tar first, which reads the colon in `D:\...` as a remote host and cannot list the cached archive (as direct-bootstrap.mjs).
- */
 export function archiveTar({ platform = process.platform, env = process.env } = {}) {
   return platform === "win32" ? path.win32.join(env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
 }
@@ -752,10 +613,6 @@ export function defaultExtractMember({ archive, fileName, destDir, run = default
   return out;
 }
 
-/**
- * Extract a whole archive (zip, tgz) into `destDir` and return the directory to stage: `<destDir>/<root>` for an `extractTree` of a sub directory, else `destDir`.
- * The member list is read first and refused when any member is absolute, has a `..` segment or a drive prefix, so nothing can land outside `destDir`.
- */
 export function defaultExtractTree({ archive, root = ".", destDir, run = defaultRun, tar = archiveTar() }) {
   const listing = run(tar, ["-tf", archive], { cwd: path.dirname(archive) });
   if (listing.status !== 0) fail("STAGE_SIDECAR_EXTRACT_FAILED", `cannot list ${archive}`);
@@ -773,7 +630,6 @@ export function defaultExtractTree({ archive, root = ".", destDir, run = default
   return out;
 }
 
-/** 7-Zip candidates: an explicit path (deps.sevenZip or RIGHTKIT_SEVEN_ZIP), then `7z` on PATH, then 7z.exe under Program Files on win32. */
 export function sevenZipCandidates({ explicit, env = process.env, platform = process.platform } = {}) {
   const list = [];
   if (explicit) list.push(explicit);
@@ -783,11 +639,6 @@ export function sevenZipCandidates({ explicit, env = process.env, platform = pro
   return [...new Set(list)];
 }
 
-/**
- * Extract one member of an NSIS installer with 7-Zip (`x -y -o<dir> <installer> <member>`; nothing in the installer is run), then
- * require its SHA-256 to equal the pinned one. Fails closed, naming the installer digest, member, expected and actual digests, on a
- * missing tool, a failed extraction, a missing member or any mismatch. Returns the extracted file path under destDir.
- */
 export function defaultExtractNsisMember({ archive, fileName, destDir, expectedSha256, installerSha256, run = defaultRun, sevenZip, env = process.env, platform = process.platform, readFile = nodeFs.readFileSync, exists = nodeFs.existsSync }) {
   const wanted = normalizeArchiveMember(fileName);
   const who = `NSIS installer ${installerSha256 ?? archive} member ${JSON.stringify(fileName)}`;
@@ -819,17 +670,14 @@ async function defaultFetchBytes(url) {
   return Buffer.from(await response.arrayBuffer());
 }
 
-/** Absolute catalog file for a validated spec. Crate resolution reads the rightkit metadata listing; npm walks up node_modules. */
 function resolveCatalogFile(spec, ctx, kind) {
   const label = kind === "ffmpeg" ? "rightkit-ffmpeg" : "native-libraries";
   if (spec.via === "absolute") return requireSnapshotSource(ctx, spec.file, `the ${label} catalog`);
   if (spec.via === "path") return requireSnapshotSource(ctx, path.resolve(ctx.appRoot, spec.file), `the ${label} catalog`);
   if (spec.via === "crate") {
-    // Non-compiling cargo runs directly, never through the broker (GC-A11): from inside a gate snapshot the broker refuses a root request
-    // ("a root request cannot run inside a managed snapshot"), which made every crate-located catalog unreadable in a gate compile.
     const meta = sidecarCargoMetadata(ctx.appRoot, ["metadata", "--frozen", "--format-version", "1"], ctx.env ?? process.env);
     let packages;
-    try { packages = JSON.parse(meta.stdout).packages; } catch { /* refused below */ }
+    try { packages = JSON.parse(meta.stdout).packages; } catch {  }
     if (meta?.status !== 0 || !Array.isArray(packages)) fail("STAGE_SIDECAR_CATALOG_UNREADABLE", `the ${label} catalog crate ${spec.crate} cannot be located: the workspace metadata query failed`, { crate: spec.crate });
     const found = packages.filter((pkg) => pkg.name === spec.crate && typeof pkg.manifest_path === "string");
     if (found.length !== 1) fail("STAGE_SIDECAR_CATALOG_UNREADABLE", `the ${label} catalog crate ${spec.crate} matches ${found.length} packages in this workspace's dependency graph, expected exactly one`, { crate: spec.crate });
@@ -858,12 +706,11 @@ function artifactFromStream(stdout, bin) {
     try {
       const message = JSON.parse(line);
       if (message.reason === "compiler-artifact" && message.executable && message.target?.name === bin && (message.target.kind ?? ["bin"]).includes("bin")) found = message.executable;
-    } catch { /* not a cargo message */ }
+    } catch {  }
   }
   return found;
 }
 
-/** Candidate output paths, in lookup order: the explicit-target layout (broker) first, then the plain layout. */
 export function builtBinaryCandidates({ targetDir, targetDirs, triple, profile, bin, windows }) {
   const file = windows ? `${bin}.exe` : bin;
   const dir = profileDirectory(profile);
@@ -871,13 +718,6 @@ export function builtBinaryCandidates({ targetDir, targetDirs, triple, profile, 
   return roots.flatMap((root) => [path.join(root, triple, dir, file), path.join(root, dir, file)]);
 }
 
-/**
- * `clean: true` removes a stale file at the destination before staging. A directory is removed recursively only when the
- * entry is a directory resource (`directory: true`); any other destination is removed non-recursively. Refused (typed,
- * nothing deleted): the app root or anything outside it, a path equal to or containing a protected path (the stage
- * directory, receipt, cache, .right-release, .git, src, src-tauri, node_modules, package.json), and a destination whose
- * parent resolves (through a symlink) outside the app root or onto a protected path.
- */
 function cleanDest(ctx, entry, dest, { directory = false } = {}) {
   if (!entry.clean) return;
   const refuse = (reason) => fail("STAGE_SIDECAR_CLEAN_REFUSED", `refusing to clean ${dest}: ${reason}`, { dest });
@@ -910,25 +750,16 @@ function cleanDest(ctx, entry, dest, { directory = false } = {}) {
   try { ctx.fs.rmSync(dest, { recursive: directory, force: true }); } catch (error) { fail("STAGE_SIDECAR_CLEAN_REFUSED", `cannot clean ${dest} (${error.message}); a directory is only removed for a directory resource`, { dest, cause: error }); }
 }
 
-/**
- * Warm-cache rule (GATE-CONTRACT "rebuild only what changed"): a staged file carries the mtime of the cache file it was copied from, a
- * lipo or merge output the newest mtime of its inputs, so a re-stage after the snapshot sync (which removes every ledger entry) does not
- * bump the mtime and re-trigger the app crate (tauri-build emits rerun-if-changed for the staged sidecar). Bytes are bound by the
- * ledger, never by mtime. A file system without `utimesSync` or `statSync().mtime` (a test double) is left as written.
- */
 function carryMtime(ctx, dest, sources) {
   const { fs } = ctx;
   if (typeof fs.utimesSync !== "function") return;
-  // Millisecond precision (a Date), FLOORED: Node's `stat().mtime` rounds the file's sub-millisecond part to the nearest millisecond, so a source whose mtime is x.6 ms would be carried
-  // as x+1 ms, newer than the source it was copied from; floored, the carried mtime is never newer than the source and less than a millisecond older. `mtimeMs` carries the
-  // fraction; a file system double that gives only a `mtime` Date is carried as that Date.
   let newest = null;
   for (const source of sources) {
     let st; try { st = fs.statSync(source); } catch { continue; }
     const ms = Number.isFinite(st?.mtimeMs) ? Math.floor(st.mtimeMs) : st?.mtime instanceof Date ? st.mtime.getTime() : null;
     if (ms !== null && (newest === null || ms > newest)) newest = ms;
   }
-  if (newest !== null) { const carried = new Date(newest); try { fs.utimesSync(dest, carried, carried); } catch { /* the mtime is a cache hint, never a binding */ } }
+  if (newest !== null) { const carried = new Date(newest); try { fs.utimesSync(dest, carried, carried); } catch {  } }
 }
 
 function copyInto(ctx, source, dest, { executable }) {
@@ -951,29 +782,16 @@ function copyInto(ctx, source, dest, { executable }) {
 
 const rel = (ctx, file) => path.relative(ctx.appRoot, file).replaceAll("\\", "/");
 
-/**
- * The boundary of a split run (row 7.05a): the only checkout bytes it may read are cache entries whose digest the commit pins or
- * tool-invalidated build caches, both under `ctx.cacheRoot`. A SOURCE the config names (a local `source.dir`, an ffmpeg `path`) must
- * resolve inside the snapshot's app root, never into the checkout or anywhere else.
- */
 function requireSnapshotSource(ctx, file, label) {
   if (!ctx.split) return file;
   const relative = path.relative(ctx.appRoot, path.resolve(file));
   if (relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) fail("STAGE_SIDECAR_SOURCE_OUTSIDE_SNAPSHOT", `${label} resolves to ${file}, outside the snapshot's app root ${ctx.appRoot}; a split run reads sources only from the snapshot (checkout bytes enter only as digest-pinned cache entries)`, { file });
   return file;
 }
-/**
- * The Cargo output directory of the workspace a split run builds in, as the checkout's absolute path, or `{ error }`. Resolved from the SNAPSHOT: `cargo
- * metadata --offline --no-deps` runs in the snapshot's app root (with `--manifest-path` the snapshot's manifest when the entry names one), so the
- * committed manifests and Cargo configuration decide, and a path it reports under the snapshot is mapped lexically to the same relative path under the
- * checkout (the output directory is the checkout's, GATE-CONTRACT "Output directory & cache"; cargoOutputPin does the same for the stage's own calls). The
- * checkout is never asked: a newer HEAD that deleted the crate's directory, a dirty manifest or another build.target-dir there changes nothing (audit GB-16).
- * A path outside the snapshot (an absolute CARGO_TARGET_DIR, a target-dir set in the user's Cargo home) stands as reported.
- */
 function snapshotTargetDirectory(ctx, env, manifest) {
   const resolved = sidecarCargoMetadata(ctx.appRoot, ["metadata", "--offline", "--format-version", "1", "--no-deps", ...(manifest ? ["--manifest-path", manifest] : [])], env);
   let dir;
-  try { dir = JSON.parse(resolved?.stdout).target_directory; } catch { /* reported below */ }
+  try { dir = JSON.parse(resolved?.stdout).target_directory; } catch {  }
   if (resolved?.error || resolved?.status !== 0 || typeof dir !== "string" || !path.isAbsolute(dir)) return { error: resolved?.error?.message ?? `exit ${resolved?.status}` };
   const roots = splitRoots(ctx);
   for (const snapshot of roots.snapshots) {
@@ -983,41 +801,26 @@ function snapshotTargetDirectory(ctx, env, manifest) {
   return { dir: path.resolve(dir) };
 }
 
-/** The snapshot's and the checkout's roots of a split run: `appRoot` and `cacheRoot` are the same app directory in each, so what their paths do not share is the root. */
 function splitRoots(ctx) {
   const a = path.resolve(ctx.appRoot).split(path.sep); const c = path.resolve(ctx.cacheRoot).split(path.sep);
   let n = 0;
   while (n < a.length - 1 && n < c.length - 1 && a[a.length - 1 - n] === c[c.length - 1 - n]) n += 1;
   const snapshot = a.slice(0, a.length - n).join(path.sep) || path.sep;
   const snapshots = [snapshot];
-  try { snapshots.push(nodeFs.realpathSync.native(snapshot)); } catch { /* the path as given */ }
+  try { snapshots.push(nodeFs.realpathSync.native(snapshot)); } catch {  }
   return { snapshots, checkout: c.slice(0, c.length - n).join(path.sep) || path.sep };
 }
 
-/**
- * The environment a split run hands to the commands it starts (a `command` entry, an ffmpeg `stage` command): Cargo's output directory is
- * the checkout's, resolved there once and passed absolute, so a command that reaches Cargo (`rustright cargo run -p ...`) never writes
- * `target/` into the snapshot. Without a split, or when the checkout holds no Cargo workspace, the environment is returned as it is.
- */
 function splitCommandEnv(ctx) {
   if (!ctx.split) return ctx.env;
-  // A carried stage (stage-seam.mjs): the broker pins every Cargo output, so nothing is pinned here and the commands inherit the carrier.
   if (carriedCargoMapOf(ctx.env)?.map) return ctx.env;
   if (ctx.splitEnv === undefined) {
-    const pinned = snapshotTargetDirectory(ctx, ctx.env, null); // no Cargo workspace in the snapshot: nothing to pin
+    const pinned = snapshotTargetDirectory(ctx, ctx.env, null);
     ctx.splitEnv = pinned.dir ? { ...ctx.env, CARGO_TARGET_DIR: pinned.dir } : ctx.env;
   }
   return ctx.splitEnv;
 }
 
-/**
- * One step command of a config (`stage.cmd`, a `command` entry's `cmd`, the cmake tool). In a snapshot stage with a carrier (the gate's
- * carrier map in the environment) every compile is carried or nested under a carried adapter job, so such a step goes through the door
- * (build-launch.mjs): `pnpm`, `node` and `swift` become carried adapter jobs, `rightkit-qa` runs direct (it compiles nothing), `rustright cargo` keeps the carried seam
- * (defaultRun), this package's own `right-release` runs as it is, and anything else (`cmake`, a bare tool, `rustright <not cargo>`) is
- * refused with STAGE_SIDECAR_STEP_REFUSED, naming the step: it would otherwise run uncarried around the broker. Without a carrier the
- * step runs exactly as before. Utility commands that compile nothing (`tar`, `codesign`) never come through here.
- */
 export function runStep(ctx, command, args, options = {}) {
   const env = options.env ?? ctx.env;
   const carried = carriedCargoMapOf(env);
@@ -1035,28 +838,20 @@ export function runStep(ctx, command, args, options = {}) {
   return ctx.run(launch.command, launch.args, { ...options, env: launch.env ? { ...env, ...launch.env } : env });
 }
 
-/** A cache directory the config names (`cacheDir`): the checkout's `.right-release` under a split, the app root otherwise. */
 const cacheDirFor = (ctx, dir) => (ctx.split ? path.resolve(ctx.cacheRoot, ".right-release", dir) : path.resolve(ctx.appRoot, dir));
-/** The per-arch slice directory of a universal staging: absolute under the checkout's cache root on a split, app-relative otherwise. */
 const sliceDirFor = (ctx, triple) => (ctx.split ? path.resolve(ctx.cacheRoot, SLICE_ROOT, triple) : `${SLICE_ROOT}/${triple}`);
 
-/** `lipo -archs <file>` as a list; a failing lipo is a typed error. */
 function lipoArchs(ctx, file) {
   const result = ctx.run("lipo", ["-archs", file], { cwd: ctx.appRoot, env: ctx.env });
   if (result?.error || result?.status !== 0) fail("STAGE_SIDECAR_NOT_UNIVERSAL", `lipo -archs ${file} failed (${result?.error?.message ?? `exit ${result?.status}`})`, { file });
   return String(result.stdout ?? "").trim().split(/\s+/).filter(Boolean);
 }
 
-/** A universal file must carry both slices; anything thinner is refused. */
 function requireUniversalFile(ctx, file, label) {
   const archs = lipoArchs(ctx, file);
   if (!(archs.includes("arm64") && archs.includes("x86_64"))) fail("STAGE_SIDECAR_NOT_UNIVERSAL", `${label} must contain arm64 and x86_64 for universal-apple-darwin, lipo -archs reports ${JSON.stringify(archs.join(" "))}`, { file, archs });
 }
 
-/**
- * lipo-create `slices` into `dest` (a universal Mach-O): temp file, both archs required, written only when the bytes
- * changed (an identical file is not rewritten, so Tauri's rerun-if-changed is not triggered needlessly).
- */
 function lipoMergeInto(ctx, slices, dest, label, { executable = false } = {}) {
   const { fs, run, appRoot, env } = ctx;
   fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -1078,7 +873,6 @@ function lipoMergeInto(ctx, slices, dest, label, { executable = false } = {}) {
   return { sha256, sizeBytes: fs.statSync(dest).size, changed };
 }
 
-/** Can a binary built for `t` run on this host (so a probe or smoke run is meaningful)? Cross-target builds are not run. */
 function canRunTarget(ctx, t) {
   const host = ctx.host;
   if (t.arch === "universal") return host.os === "macos";
@@ -1106,8 +900,6 @@ function stageCargoBin(entry, ctx) {
   fs.chmodSync(temporary, 0o755);
   fs.renameSync(temporary, dest);
   carryMtime(ctx, dest, slices.map((slice) => slice.source));
-  // rightkit#1443.2: Tauri's universal build compiles each arch and resolves an externalBin per THIN triple, so each slice is also staged as
-  // `<name>-<thin triple>` beside the universal file (the pre-gate R2 build staged all three). Only for an externalBin (no `dest`).
   const thin = entry.dest ? [] : slices.map((slice) => {
     const thinDest = path.resolve(ctx.appRoot, ctx.stageDir, stagedName(entry.name, parseTargetTriple(slice.triple)));
     const copied = copyInto(ctx, slice.source, thinDest, { executable: true });
@@ -1123,21 +915,14 @@ function stageCargoSlice(entry, ctx, triple, { dest }) {
   return [{ kind: "cargo-bin", name: entry.name, path: rel(ctx, dest), ...copied, sourceSha256, package: entry.package, bin: entry.bin, profile: entry.profile, features: entry.features, externalBin: !entry.dest }];
 }
 
-/** Build one slice through `rustright cargo` and locate the executable. Returns { source, sourceSha256 }. */
 function stageCargoBuild(entry, ctx, triple) {
   const { run, appRoot, env, fs } = ctx;
-  // One output directory (oneOutput, cross-targets.mjs): a sidecar always builds with the release profile, whatever profile its entry names.
   const manifestFile = manifestFileOf(ctx, entry);
   const args = oneOutput(["cargo", "build", "--locked", ...(manifestFile ? ["--manifest-path", manifestFile] : []),
     "-p", entry.package, "--bin", entry.bin, "--target", triple,
     ...(entry.features.length ? ["--features", entry.features.join(",")] : []), "--message-format=json-render-diagnostics"]);
   ctx.log(`stage-sidecar: rightkit ${args.join(" ")}`);
-  // From a snapshot, Cargo would resolve `target/` (or a relative build.target-dir) against the snapshot: its output directory is
-  // resolved in the checkout instead and passed as an absolute CARGO_TARGET_DIR, so the warm outputs stay the checkout's and the
-  // snapshot holds no target/ (docs/GATE-CONTRACT.md "Output directory & cache").
   let buildEnv = env;
-  // A carried stage (stage-seam.mjs, a broker host): the broker pins the output directory and the call passes no CARGO_TARGET_DIR;
-  // the directory the binary is read from is the signed receipt's `outputDir`, never a carrier-less `cargo metadata`.
   const carried = Boolean(carriedCargoMapOf(env)?.map);
   if (ctx.split && !carried) {
     const pinned = snapshotTargetDirectory(ctx, env, manifestFile ?? null);
@@ -1156,10 +941,8 @@ function stageCargoBuild(entry, ctx, triple) {
   } else if (!source || !fs.existsSync(source)) {
     const meta = sidecarCargoMetadata(appRoot, ["metadata", "--format-version", "1", "--no-deps", ...(manifestFile ? ["--manifest-path", manifestFile] : [])], buildEnv);
     let targetDir;
-    try { targetDir = JSON.parse(meta.stdout).target_directory; } catch { /* refused below */ }
+    try { targetDir = JSON.parse(meta.stdout).target_directory; } catch {  }
     if (meta?.status !== 0 || typeof targetDir !== "string" || !path.isAbsolute(targetDir)) targetDir = undefined;
-    // A managed target root: the broker/cargo metadata target_directory (which cargo derives from CARGO_TARGET_DIR) is
-    // authoritative; an explicit CARGO_TARGET_DIR in this environment is tried too, resolved against the app root.
     const envDir = typeof buildEnv.CARGO_TARGET_DIR === "string" && buildEnv.CARGO_TARGET_DIR.trim() ? path.resolve(appRoot, buildEnv.CARGO_TARGET_DIR) : undefined;
     if (!targetDir && !envDir) fail("STAGE_SIDECAR_BINARY_NOT_FOUND", `cargo reported no ${entry.bin} executable and its target directory cannot be read`, { bin: entry.bin });
     const candidates = builtBinaryCandidates({ targetDir, targetDirs: envDir ? [envDir] : [], triple, profile: "release", bin: entry.bin, windows: ctx.windows });
@@ -1170,10 +953,8 @@ function stageCargoBuild(entry, ctx, triple) {
   return { source, sourceSha256 };
 }
 
-/** The archive source for one tool at one arch: a single source, or the per-arch form. */
 const ffmpegSourceFor = (sources, tool, arch) => { const spec = sources?.[tool]; return spec?.url || spec?.path ? spec : spec?.[arch]; };
 
-/** The binary a local ffmpeg source names: the file itself, or `<dir>/<member>` / `<dir>/bin/<member>` (`.exe` added for a Windows target). */
 function resolveLocalFfmpegSource(ctx, spec, tool) {
   const { fs } = ctx;
   const base = requireSnapshotSource(ctx, path.resolve(ctx.appRoot, spec.path), `the ffmpeg ${tool} source path`);
@@ -1185,13 +966,7 @@ function resolveLocalFfmpegSource(ctx, spec, tool) {
   return found;
 }
 
-/**
- * Fetch the bytes of the catalog rows that `ffmpeg.sources` names, or the rows' own pinned archives when it names none (a local `path` is copied, never downloaded): an archive pinned by digest, one member unpacked, the
- * member's digest checked against the APPROVED catalog row (so a swapped archive can never stage). A staged file that already
- * matches its row is left alone.
- */
 async function fetchFfmpegSources(entry, ctx, plan, arch) {
-  // No `sources` and no `stage` command: the catalog row's own pinned archive is the source (as the native-library kind does).
   if (!entry.sources && entry.stage) return;
   const { fs } = ctx;
   for (const [index, file] of plan.files.entries()) {
@@ -1223,12 +998,6 @@ async function fetchFfmpegSources(entry, ctx, plan, arch) {
   }
 }
 
-/**
- * Optional (`probe: true`) LGPL and encoder probes of a staged ffmpeg or ffprobe, restored from the apps' own stage scripts: the
- * `configuration:` line of `-version` must say --disable-gpl and --disable-nonfree and must not enable GPL, nonfree or the GPL
- * encoders; ffmpeg's `-encoders` list must not carry libx264, libx265, libxvid or libfdk_aac. A binary built for another
- * architecture or OS than this host is not run: the row says `skipped-cross-target`. Returns "passed" or "skipped-cross-target".
- */
 function probeFfmpegBinary(ctx, { file, tool, target, policy, row }) {
   if (!canRunTarget(ctx, target)) return "skipped-cross-target";
   const text = (result, what) => {
@@ -1265,22 +1034,14 @@ function probeFfmpegBinary(ctx, { file, tool, target, policy, row }) {
   return "passed";
 }
 
-/**
- * Stage one architecture of an ffmpeg entry: plan the catalog rows, fetch declared sources, run the optional stage command,
- * write the notices (unless a universal merge writes them once for every slice), verify each staged file against its row.
- * `flat` (a thin target of a `resourceDir` entry) moves each file to `<resourceDir>/<tool>[.exe]`; a universal slice stays
- * `<SLICE_ROOT>/<triple>/<tool>-<triple>[.exe]` and only its merge result is flat. Returns { plan, rows }; each row is a receipt row.
- */
 async function stageFfmpegSlice(entry, ctx, resolved, { config, t, writeNotices, flat = false }) {
   const { appRoot, run, env, fs } = ctx;
-  // A universal slice is staged under SLICE_ROOT, which a split keeps in the checkout's cache root, never in the snapshot.
   const sliceRoot = ctx.split && String(config.stageDir ?? "").startsWith(SLICE_ROOT) ? ctx.cacheRoot : appRoot;
   const planned = planMediaSidecar({ config, catalog: resolved.catalog, crateDir: resolved.crateDir, crateVersion: resolved.crateVersion, catalogBytes: resolved.catalogBytes, root: sliceRoot });
   const plan = flat ? { ...planned, files: planned.files.map((file) => ({ ...file, stagedPath: path.resolve(appRoot, entry.resourceDir, file.bundledName) })) } : planned;
   await fetchFfmpegSources(entry, ctx, plan, t.arch);
   if (config.stage) {
     const universal = ctx.target.arch === "universal";
-    // A universal entry stages once per slice: `{arch}`, `{triple}` and `{stageDir}` in the stage command's arguments name the slice.
     const args = (config.stage.args ?? []).map((arg) => (universal ? String(arg).replaceAll("{arch}", t.arch).replaceAll("{triple}", t.triple).replaceAll("{stageDir}", sliceRoot === appRoot ? config.stageDir : path.resolve(sliceRoot, config.stageDir)) : arg));
     ctx.log(`stage-sidecar: ${config.stage.cmd} ${args.join(" ")}`);
     const staged = runStep(ctx, config.stage.cmd, args, { cwd: appRoot, env: splitCommandEnv(ctx) });
@@ -1290,7 +1051,6 @@ async function stageFfmpegSlice(entry, ctx, resolved, { config, t, writeNotices,
   const verified = verifyStagedSidecars(plan, { exists: fs.existsSync, stat: (file) => fs.statSync(file), hashFile: (file) => sha256Of(fs.readFileSync(file)) });
   const notices = noticeFiles.map((file) => ({ name: path.basename(file), path: rel(ctx, file), sha256: sha256Of(fs.readFileSync(file)) }));
   const rows = verified.map((file) => {
-    // Catalog rows pin the signature-independent content digest; preSignSha256 stays whole-file signing evidence.
     const contentDigest = catalogContentDigest(fs.readFileSync(file.stagedPath), t.arch);
     if (contentDigest !== file.contentSha256) fail("STAGE_SIDECAR_HASH_MISMATCH", `${file.tool} staged with content digest ${contentDigest}, the approved catalog row ${file.artifactId} says ${file.contentSha256}`, { expected: file.contentSha256, actual: contentDigest });
     const probe = entry.probe ? probeFfmpegBinary(ctx, { file: file.stagedPath, tool: file.tool, target: t, policy: entry.probe, row: plan.rows.find((row) => row.tool === file.tool) }) : undefined;
@@ -1299,16 +1059,12 @@ async function stageFfmpegSlice(entry, ctx, resolved, { config, t, writeNotices,
   return { plan, rows };
 }
 
-/** universal-apple-darwin: stage each arch slice under SLICE_ROOT, then lipo-merge every tool into <stageDir>/<tool>-universal-apple-darwin (<resourceDir>/<tool> for a resourceDir entry). */
 async function stageFfmpegUniversal(entry, ctx, resolved) {
   const { appRoot, fs } = ctx;
   const results = [];
   for (const slice of entry.slices) {
     results.push({ slice, ...(await stageFfmpegSlice(entry, ctx, resolved, { config: slice.media, t: parseTargetTriple(slice.triple), writeNotices: false })) });
   }
-  // One notice set and one source offer that names the rows of every slice (a per-slice offer would overwrite the other).
-  // A split plans each slice under the checkout's cache root (SLICE_ROOT), so the slice plans name their notices there too. The notices are FINAL
-  // outputs and belong in the snapshot beside the merged file: they are rebased onto the app root before anything is written, never into the checkout.
   const toApp = (file) => {
     if (!ctx.split) return file;
     const relative = path.relative(ctx.cacheRoot, file);
@@ -1351,8 +1107,6 @@ async function loadMediaCatalogOf(entry, ctx) {
   return loaded;
 }
 
-// Before a mixed runtime writes anything, claim catalog-generated notices too.
-// Shared notices are allowed only when their source bytes agree.
 async function claimRuntimeNotices(plan, ctx) {
   const runtimeDirs = plan.entries.filter((entry) => !entry.skipped && entry.kind === "runtime-manifest").map((entry) => canonicalOutput(entry.dir));
   const notices = new Map();
@@ -1435,20 +1189,11 @@ async function stageFfmpeg(entry, ctx) {
   }
 }
 
-/** Catalog statuses that may serve a staged library; `stale-unverified` and `planned` rows never do. */
 const SERVING_STATUS = new Set(["approved", "pinned"]);
 
-/** An aarch64 or x86_64 macOS target: a `universal` row serves it when no exact row does. */
 const appleThin = (t) => t.os === "macos" && (t.arch === "aarch64" || t.arch === "x86_64");
-/** Does `row` serve target `t`: the exact (os, arch), or a macOS `universal` row for an Apple thin target. */
 const rowServes = (row, t) => row.os === t.os && (row.arch === t.arch || (appleThin(t) && row.arch === "universal"));
 
-/**
- * The catalog rows of the entry's library and version that serve target `t` (mirrors rightkit-onnx provision.rs select()): the approved or
- * pinned exact-(os, arch) rows win; only when none exists do the macOS `universal` rows (both Apple slices) serve an aarch64 or x86_64
- * target. A stale-unverified or planned row is never selected. With nothing serving, the typed error names the exact-arch row's status
- * when there is one, else the missing row. The onnxruntime alias stages one file, so it takes exactly one row.
- */
 function selectNativeRows(loaded, entry, t, where) {
   const candidates = (loaded.catalog?.libraries ?? []).filter((row) => row.library === entry.library && row.version === entry.version && row.os === t.os);
   const serving = candidates.filter((row) => SERVING_STATUS.has(row.status));
@@ -1462,7 +1207,6 @@ function selectNativeRows(loaded, entry, t, where) {
   return fail("STAGE_SIDECAR_NOT_APPROVED", `the ${where} rows ${unserved.map((row) => `${row.id} (${row.status})`).join(", ")} are not approved or pinned`);
 }
 
-/** The rows a row's `companions` name (staged beside it): each must exist, serve the same os and arch, and be approved or pinned. */
 function nativeCompanionRows(loaded, parent, t) {
   if (parent.companions === undefined) return [];
   if (!Array.isArray(parent.companions) || parent.companions.some((id) => typeof id !== "string" || !id)) return fail("STAGE_SIDECAR_NOT_APPROVED", `the row ${parent.id} lists companions that are not catalog row ids`);
@@ -1477,11 +1221,6 @@ function nativeCompanionRows(loaded, parent, t) {
   });
 }
 
-/**
- * A catalog row that cannot be staged is refused before anything is downloaded or written. The onnxruntime alias checks the whole-file
- * sha256 only (its rows must carry one); a `native-library` row may pin sha256, contentSha256 or contentSha256ByArch (universal rows) and
- * needs at least one, so a row with no digest never serves. hostProof is only "never-run", and never on an approved row.
- */
 function checkNativeRow(entry, row, where) {
   const bad = (message) => fail("STAGE_SIDECAR_NOT_APPROVED", `the ${where} row ${row.id} ${message}`);
   const native = entry.kind === "native-library";
@@ -1501,7 +1240,6 @@ function checkNativeRow(entry, row, where) {
     if (row.arch !== "universal" && row.contentSha256ByArch !== undefined) bad("pins contentSha256ByArch, which only a universal row carries");
     if (row.sha256 === undefined && row.contentSha256 === undefined && row.contentSha256ByArch === undefined) bad("pins no digest (sha256, contentSha256 or contentSha256ByArch), so it never serves");
   }
-  // A native-library entry may stage from source.dir, so an archive is optional there (and checked when present); the alias always downloads.
   if (row.archive !== undefined || !native) {
     const { archive } = row;
     if (!isObject(archive) || typeof archive.url !== "string" || !/^https:\/\/[^\s/]+\/\S*$/.test(archive.url) || typeof archive.sha256 !== "string" || !SHA256.test(archive.sha256)) bad("has no valid archive (an https url and a sha256 digest)");
@@ -1509,15 +1247,10 @@ function checkNativeRow(entry, row, where) {
   }
 }
 
-/** The cached archive's file name: the last segment of the URL path ("" when it has none). */
 function archiveFileName(url) {
   try { return path.posix.basename(new URL(url).pathname); } catch { return ""; }
 }
 
-/**
- * The archive member of a catalog row: archive.member when present; else, for a macOS `.zip` archive, `<archive name without
- * .zip>/lib/<artifactFileName>` (as provision.rs derives it); else the bare artifactFileName.
- */
 function nativeArchiveMember(row) {
   if (row.archive.member !== undefined) return row.archive.member;
   const archiveName = archiveFileName(row.archive.url);
@@ -1525,17 +1258,11 @@ function nativeArchiveMember(row) {
   return row.artifactFileName;
 }
 
-/**
- * Plan one target's files without any effect: the rows to stage (every serving row of the library, or the `files` named, each exactly
- * once), then the companion rows of each. Returns [{ row, outName, where, companionOf? }]; every row has passed checkNativeRow.
- * `as` renames the one file the library stages (a companion keeps its catalog name: it is loaded by that name).
- */
 function planNativeSet(entry, ctx, loaded, t) {
   const where = `${entry.library} ${entry.version} ${t.os}/${t.arch}`;
   const hits = selectNativeRows(loaded, entry, t, where);
   let primary = hits;
   if (!entry.files) {
-    // Every serving row is staged; a row of the same library and arch that does not serve is left out, and said so (an incomplete set is not silent).
     for (const row of loaded.catalog?.libraries ?? []) {
       if (row.library === entry.library && row.version === entry.version && row.os === t.os && row.arch === t.arch && !SERVING_STATUS.has(row.status)) ctx.warn(`stage-sidecar: not staging ${row.id} (${row.status}); only approved or pinned rows are staged`);
     }
@@ -1569,12 +1296,6 @@ function planNativeSet(entry, ctx, loaded, t) {
   return items;
 }
 
-/**
- * The digest `bytes` must match for `row`, or the first disagreement { what, expected, actual }. `fromSource` is a copy read from
- * source.dir (not byte-identical to the pinned archive by construction, and possibly re-signed): it is held to the content digest when
- * the row pins one, else to the whole-file sha256. A file extracted from the pinned archive must equal the whole-file sha256 the row
- * has AND its content digest. The onnxruntime alias keeps the whole-file check only. A malformed recognized format is a mismatch.
- */
 function nativeDigestMismatch(entry, row, bytes, { fromSource }) {
   const checkContent = entry.kind === "native-library" && (row.contentSha256 !== undefined || row.contentSha256ByArch !== undefined);
   if (row.sha256 !== undefined && !(fromSource && checkContent)) {
@@ -1591,7 +1312,6 @@ function nativeDigestMismatch(entry, row, bytes, { fromSource }) {
       }
       return undefined;
     }
-    // A thin row pins one slice of one thin file: a universal Mach-O (a good slice beside a foreign one) is not that file.
     const identity = contentIdentity(bytes);
     if (identity.format === "macho-universal" || identity.slices.length !== 1) {
       return { what: "file identity", expected: `a thin ${row.arch} file with content digest ${row.contentSha256}`, actual: `a ${identity.format === "macho-universal" ? "universal Mach-O" : "file"} with ${identity.slices.length} slices (${identity.slices.map((slice) => slice.arch ?? "none").join(", ")}); a thin row accepts exactly one slice` };
@@ -1607,12 +1327,6 @@ function nativeDigestMismatch(entry, row, bytes, { fromSource }) {
 const failNativeMismatch = (row, label, mismatch) => fail("STAGE_SIDECAR_HASH_MISMATCH",
   `${label} has ${mismatch.what} ${mismatch.actual ?? `unreadable (${mismatch.reason ?? "no matching slice"})`}, the catalog row ${row.id} pins ${mismatch.expected}; nothing staged`, { expected: mismatch.expected, actual: mismatch.actual ?? null });
 
-/**
- * Verify one planned file and find its bytes; nothing is written except the verified archive cache. A file already staged is kept only
- * when it passes the same digest check as a fresh one (never trusted because it exists). Otherwise the bytes come from `source.dir`
- * (read and checked against the row before anything is copied), or from the row's pinned archive (digest checked before use, one member
- * unpacked into a scratch directory the caller removes). Returns the item with its notice copies, destination and `from` (undefined when already staged).
- */
 async function prepareNativeFile(entry, ctx, loaded, item, { destDir, scratchDirs }) {
   const { appRoot, fs } = ctx;
   const { row, outName, where } = item;
@@ -1624,7 +1338,6 @@ async function prepareNativeFile(entry, ctx, loaded, item, { destDir, scratchDir
   });
   for (const { source } of notices) if (!fs.existsSync(source)) fail("STAGE_SIDECAR_NOTICE_MISSING", `notice file not found: ${source}`);
 
-  // The archive member is the catalog's archive.member (an archive path) when present, else the library file name; the output name never comes from it.
   let member;
   if (!entry.source && row.archive) {
     member = nativeArchiveMember(row);
@@ -1659,13 +1372,11 @@ async function prepareNativeFile(entry, ctx, loaded, item, { destDir, scratchDir
   return { ...prepared, from: library };
 }
 
-/** Write one verified file (unless it is already staged) and its notices; the staged bytes are re-verified against the row and re-read for the receipt. */
 function commitNativeFile(entry, ctx, prepared) {
   const { fs } = ctx;
   const { row, dest, from } = prepared;
   if (from) {
     copyInto(ctx, from, dest, { executable: false });
-    // The source was read again for the copy: hold the staged bytes to the row too, so a file that changed after it was verified is never left staged.
     const mismatch = nativeDigestMismatch(entry, row, fs.readFileSync(dest), { fromSource: Boolean(entry.source) });
     if (mismatch) {
       fs.rmSync(dest, { force: true });
@@ -1682,10 +1393,6 @@ function commitNativeFile(entry, ctx, prepared) {
   return { ...prepared, sha256: sha256Of(staged), sizeBytes: staged.length, notices };
 }
 
-/**
- * Stage one planned set (one target or one universal slice) in two phases: every file is verified first (`beforeWrite` may veto a
- * verified file), then everything is written, so a bad file leaves nothing of the set behind. Scratch directories are always removed.
- */
 async function stageNativeSet(entry, ctx, loaded, items, { destDir, beforeWrite } = {}) {
   const scratchDirs = [];
   try {
@@ -1698,13 +1405,10 @@ async function stageNativeSet(entry, ctx, loaded, items, { destDir, beforeWrite 
   }
 }
 
-/** Is this file's receipt row evidence from the pinned archive (not source.dir)? */
 const fromArchive = (entry, row) => !entry.source && row.archive !== undefined;
 
-/** The digests a `native-library` row pins, for its receipt row. */
 const pinnedContent = (row) => ({ ...(row.contentSha256 ? { contentSha256: row.contentSha256 } : {}), ...(row.contentSha256ByArch ? { contentSha256ByArch: { ...row.contentSha256ByArch } } : {}) });
 
-/** The receipt row of one staged file (a thin target, or a universal row staged once). The alias keeps its original row shape. */
 function nativeReceiptRow(entry, ctx, file, extra = {}) {
   const { row } = file;
   const alias = entry.kind === "onnxruntime";
@@ -1716,7 +1420,6 @@ function nativeReceiptRow(entry, ctx, file, extra = {}) {
   };
 }
 
-/** The native catalog of an entry, loaded once per run (the claim pre-pass and the staging share it). */
 async function loadNativeCatalogOf(entry, ctx) {
   if (ctx.nativeCatalogs.has(entry)) return ctx.nativeCatalogs.get(entry);
   const { appRoot, fs } = ctx;
@@ -1726,12 +1429,6 @@ async function loadNativeCatalogOf(entry, ctx) {
   return loaded;
 }
 
-/**
- * Validation claims only the file names a config states, but a native-library or onnxruntime entry writes what its catalog rows name (and
- * the alias stages the DirectML companion beside the library by default), so another entry can write the same file. Before anything is
- * written, plan each such entry without effects (a catalog or row problem is skipped here and raised in order by the staging itself), claim
- * the planned file names beside the validation claims, and refuse a file two entries write, naming both and the remedy.
- */
 async function claimNativeOutputs(plan, ctx) {
   const natives = plan.entries.filter((entry) => !entry.skipped && (entry.kind === "onnxruntime" || entry.kind === "native-library"));
   if (!natives.length) return;
@@ -1751,7 +1448,6 @@ async function claimNativeOutputs(plan, ctx) {
       const clash = findClaimClash(claimed, key);
       if (!clash) { claimed.push({ key, output, label, ...(item.companionOf ? { companion: true } : {}) }); continue; }
       if (clash.label === label) continue;
-      // The alias and native-library stage companions by default: whichever side is one is told how to stand down.
       const companionLabel = item.companionOf ? label : clash.companion ? clash.label : undefined;
       const remedy = companionLabel ? `; drop the other entry's copy, or set companions: false on ${companionLabel} to stage the library alone` : "";
       const what = item.companionOf ? `the ${item.row.library} companion ${item.outName} of ${item.companionOf}` : `${item.outName} (catalog row ${item.row.id})`;
@@ -1771,7 +1467,6 @@ async function stageNativeLibrary(entry, ctx) {
   }
   const plans = SLICES.map((triple) => ({ triple, items: planNativeSet(entry, ctx, loaded, parseTargetTriple(triple)) }));
   const rows = plans.flatMap((plan) => plan.items.map((item) => item.row));
-  // universal-apple-darwin: `universal` rows serving both slices are staged once, in place, with no lipo merge (nothing mixes with exact-arch rows).
   if (rows.some((row) => row.arch === "universal")) {
     if (!rows.every((row) => row.arch === "universal") || plans[0].items.map((item) => item.row.id).join() !== plans[1].items.map((item) => item.row.id).join()) {
       fail("STAGE_SIDECAR_NOT_APPROVED", `the native catalog mixes a universal row with exact-arch rows (${[...new Set(rows.map((row) => row.id))].join(", ")}); universal-apple-darwin takes either one universal row or one row per arch`);
@@ -1783,7 +1478,6 @@ async function stageNativeLibrary(entry, ctx) {
       slices: SLICES.map((triple, index) => ({ triple, sha256: file.sha256, catalogRow: file.row.id, ...(fromArchive(entry, file.row) ? { archiveSha256: file.row.archive.sha256 } : {}), ...(entry.kind === "native-library" && file.row.contentSha256ByArch ? { contentSha256: file.row.contentSha256ByArch[SOURCE_ARCHES[index]] } : {}) })),
     }));
   }
-  // Otherwise each arch's files are staged thin under SLICE_ROOT, then merged file by file into the entry's resource directory.
   const slices = [];
   for (const plan of plans) slices.push({ triple: plan.triple, files: await stageNativeSet(entry, ctx, loaded, plan.items, { destDir: sliceDirFor(ctx, plan.triple) }) });
   const [first, second] = slices.map((slice) => slice.files.map((file) => file.outName));
@@ -1803,7 +1497,6 @@ async function stageNativeLibrary(entry, ctx) {
   });
 }
 
-/** Every file under `dir`, sorted, as paths relative to it (forward slashes). */
 function listFilesRecursive(fs, dir, prefix = "") {
   const out = [];
   for (const name of [...fs.readdirSync(path.join(dir, prefix))].sort()) {
@@ -1815,7 +1508,6 @@ function listFilesRecursive(fs, dir, prefix = "") {
   return out;
 }
 
-/** A directory resource: copy recursively, hash and verify every file, one receipt row per file. */
 function stageResourceDirectory(entry, ctx, source) {
   const { appRoot, fs } = ctx;
   if (entry.sha256) fail("STAGE_SIDECAR_CONFIG_INVALID", `resource ${entry.from} is a directory; sha256 pins one file, so drop it (every file is hashed into the receipt)`, { from: entry.from });
@@ -1847,7 +1539,6 @@ function stageResource(entry, ctx) {
   return [{ kind: "resource", name: path.basename(dest), path: rel(ctx, dest), ...copied, sourceSha256: actual, from: entry.from, externalBin: false }];
 }
 
-/** A `command` entry whose output is a directory: needs `dest`, takes no sha256 pin, and stages every file under it (one receipt row each). */
 function stageCommandDirectory(entry, ctx, source) {
   const { appRoot, fs } = ctx;
   if (!entry.dest) fail("STAGE_SIDECAR_CONFIG_INVALID", `command ${entry.name} produced a directory (${entry.output}); a directory output needs dest (it cannot be staged as <name>-<triple>)`, { name: entry.name });
@@ -1866,7 +1557,6 @@ function stageCommandDirectory(entry, ctx, source) {
   });
 }
 
-/** Run the entry's command (argv, no shell), then stage its output as <name>-<triple>. */
 function stageCommand(entry, ctx) {
   const { appRoot, fs, run, env } = ctx;
   const cwd = entry.cwd ? path.resolve(appRoot, entry.cwd) : appRoot;
@@ -1875,19 +1565,16 @@ function stageCommand(entry, ctx) {
   const built = runStep(ctx, entry.cmd, entry.args, { cwd, env: splitCommandEnv(ctx) });
   if (built?.error || built?.status !== 0) fail("STAGE_SIDECAR_BUILD_FAILED", `command ${entry.name} (${entry.cmd}) failed (${built?.error?.message ?? `exit ${built?.status}`})`, { name: entry.name, stderr: tail(built?.stderr) });
   const source = path.resolve(appRoot, entry.output);
-  // A directory output (a runtime tree, a browser build) is copied to `dest` file by file, every file hashed into the receipt (rightkit#753).
   if (fs.existsSync(source) && fs.statSync(source).isDirectory()) return stageCommandDirectory(entry, ctx, source);
   if (!fs.existsSync(source) || !fs.statSync(source).isFile()) fail("STAGE_SIDECAR_BINARY_NOT_FOUND", `command ${entry.name} did not produce ${entry.output}`, { name: entry.name, output: entry.output });
   if (ctx.target.arch === "universal") requireUniversalFile(ctx, source, `command ${entry.name} output ${entry.output}`);
   const sourceSha256 = sha256Of(fs.readFileSync(source));
-  // A pinned output (sha256 declared) is the bytes the command must produce: any other result stages nothing (rightkit#753).
   if (entry.sha256 && entry.sha256 !== sourceSha256) fail("STAGE_SIDECAR_HASH_MISMATCH", `command ${entry.name} produced ${entry.output} as ${sourceSha256}, expected ${entry.sha256}; nothing staged`, { name: entry.name, expected: entry.sha256, actual: sourceSha256 });
   const dest = destFor(entry, ctx);
   const copied = copyInto(ctx, source, dest, { executable: true });
   return [{ kind: "command", name: entry.name, path: rel(ctx, dest), ...copied, sourceSha256, output: entry.output, externalBin: !entry.dest }];
 }
 
-/** The shared, host-wide download cache directory (`RIGHT_RELEASE_DOWNLOAD_CACHE`, absolute), or null when none is set. */
 export function sharedDownloadCache(ctx) {
   const dir = ctx.env?.RIGHT_RELEASE_DOWNLOAD_CACHE;
   if (dir === undefined || dir === "") return null;
@@ -1895,16 +1582,8 @@ export function sharedDownloadCache(ctx) {
   return path.resolve(dir, "remote");
 }
 
-/**
- * Download `{ url, sha256, size? }` into the content-addressed cache (`.right-release/cache/remote/<sha256>`). The bytes are
- * hashed before anything is written: the cache entry exists only from verified bytes. A mismatch (or a non-https redirect)
- * fails closed with nothing staged. Returns { cached, fromCache }.
- */
 async function ensureCachedDownload(ctx, { url, sha256, size }) {
   const { fs } = ctx;
-  // One download cache for every checkout of every app on this host (rightkit#753): RIGHT_RELEASE_DOWNLOAD_CACHE (an absolute directory) is looked up
-  // first and is where a new download lands. The cache is content addressed and every read is re-hashed, so sharing it cannot serve a wrong byte; the
-  // per-checkout `.right-release/cache/remote` stays the fallback and the home of a host with no shared cache set.
   const shared = sharedDownloadCache(ctx);
   const local = path.resolve(ctx.cacheRoot, REMOTE_CACHE_DIR, sha256);
   const cached = shared ? path.join(shared, sha256) : local;
@@ -1927,7 +1606,6 @@ async function ensureCachedDownload(ctx, { url, sha256, size }) {
   return { cached, fromCache: false };
 }
 
-/** A pinned archive staged as a directory tree: extract to a scratch directory, require `extractTree` to exist, copy every file into `dest`, one receipt row per file. */
 async function stageRemoteTree(entry, ctx, { cached, fromCache, dest }) {
   const { fs } = ctx;
   const scratch = ctx.makeTempDir();
@@ -1936,7 +1614,6 @@ async function stageRemoteTree(entry, ctx, { cached, fromCache, dest }) {
     if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) fail("STAGE_SIDECAR_EXTRACT_FAILED", `${entry.url} has no directory ${entry.extractTree}; nothing staged`, { name: entry.name });
     const members = listFilesRecursive(fs, root);
     if (!members.length) fail("STAGE_SIDECAR_EXTRACT_FAILED", `${entry.url} directory ${entry.extractTree} contains no files; nothing staged`, { name: entry.name });
-    // Everything is verified before the destination is touched: a failed extraction never leaves a cleaned or half-staged directory.
     cleanDest(ctx, entry, dest, { directory: true });
     return members.map((member) => {
       const from = path.join(root, ...member.split("/"));
@@ -1948,7 +1625,6 @@ async function stageRemoteTree(entry, ctx, { cached, fromCache, dest }) {
   } finally { ctx.removeDir(scratch); }
 }
 
-/** The publisher's SHA-256 for a `latest` remote: read from its https checksum list (`<sha256>  <name>` or `<sha256> *<name>` lines). Nothing is guessed. */
 async function resolveLatestDigest(ctx, entry) {
   const name = entry.latest.file ?? decodeURIComponent(new URL(entry.url).pathname.split("/").filter(Boolean).pop() ?? "");
   ctx.log(`stage-sidecar: GET ${entry.latest.checksums} (latest digest of ${name})`);
@@ -1962,11 +1638,6 @@ async function resolveLatestDigest(ctx, entry) {
   return hits[0].sha256;
 }
 
-/**
- * A pinned https download. `dest` is copied only from the verified cache entry. With `extract` the download is an archive
- * (zip, tgz): the one member whose base name is `extract` (or, when `extract` contains `/`, whose archive path equals it) is unpacked (digest-checked against `memberSha256` when given) and
- * only that member is staged, so no `command` entry or shell is needed to unpack it.
- */
 async function stageRemote(declared, ctx) {
   const { appRoot, fs } = ctx;
   const entry = declared.latest ? { ...declared, sha256: await resolveLatestDigest(ctx, declared) } : declared;
@@ -1985,7 +1656,6 @@ async function stageRemote(declared, ctx) {
       memberSha256 = sha256Of(fs.readFileSync(source));
       if (entry.memberSha256 && memberSha256 !== entry.memberSha256) fail("STAGE_SIDECAR_HASH_MISMATCH", `${entry.extract} from ${entry.url} is ${memberSha256}, expected ${entry.memberSha256}; nothing staged`, { expected: entry.memberSha256, actual: memberSha256 });
     }
-    // Download and verify first: a failed fetch or a hash mismatch must never leave a cleaned destination behind.
     cleanDest(ctx, entry, dest);
     const copied = copyInto(ctx, source, dest, { executable: entry.executable === true });
     const expected = entry.extract ? entry.memberSha256 : entry.sha256;
@@ -1996,11 +1666,6 @@ async function stageRemote(declared, ctx) {
   }
 }
 
-/**
- * Bring the fixed source checkout `srcDir` to the pinned commit: `git init` once, then fetch exactly that commit (git verifies the
- * object hash, so the tree is pinned with no repackable tarball) and detach onto it. A checkout already at the commit is reused;
- * one with local edits is refused rather than built.
- */
 function checkoutPinnedSource(ctx, entry, srcDir) {
   const { fs, run, env } = ctx;
   const git = (args) => {
@@ -2014,8 +1679,6 @@ function checkoutPinnedSource(ctx, entry, srcDir) {
     git(["init", "-q"]);
     git(["remote", "add", "origin", entry.repo]);
   } else git(["remote", "set-url", "origin", entry.repo]);
-  // Cleanliness is judged BEFORE any destructive source operation: tracked edits, untracked files and ignored files are all
-  // build inputs (CMake globbing), so any of them refuses the build and nothing is checked out over them.
   const assertClean = (when) => {
     const dirty = run("git", ["status", "--porcelain", "--ignored"], { cwd: srcDir, env });
     if (dirty?.status !== 0 || String(dirty.stdout ?? "").trim()) fail("STAGE_SIDECAR_SOURCE_MISMATCH", `${entry.name} source checkout ${srcDir} has local, untracked or ignored files ${when}; refusing to build a tree that is not the pinned commit`, { name: entry.name, status: tail(dirty?.stdout) });
@@ -2030,8 +1693,6 @@ function checkoutPinnedSource(ctx, entry, srcDir) {
   }
   assertClean("after checkout");
   if (fs.existsSync(path.join(srcDir, ".gitmodules"))) {
-    // Submodule commits are pinned by the superproject tree: bring them to exactly those commits, then require every one to match
-    // (no `+` moved, `-` missing or `U` conflicted prefix) and be clean, so no unpinned submodule source reaches the build.
     git(["submodule", "update", "--init", "--recursive", "--checkout"]);
     const modules = git(["submodule", "status", "--recursive"]);
     const bad = String(modules.stdout ?? "").split("\n").filter((line) => /^[-+U]/.test(line));
@@ -2042,16 +1703,9 @@ function checkoutPinnedSource(ctx, entry, srcDir) {
   }
 }
 
-/** Fixed Visual Studio Installer (vswhere) location under %ProgramFiles(x86)%, and the cmake Visual Studio bundles under an installationPath. */
 const VSWHERE_PARTS = ["Microsoft Visual Studio", "Installer", "vswhere.exe"];
 const VS_CMAKE_PARTS = ["Common7", "IDE", "CommonExtensions", "Microsoft", "CMake", "CMake", "bin", "cmake.exe"];
 
-/**
- * Which cmake to run. Order: the entry's `cmakeBin` (a bare name is looked up on PATH; a path with separators is resolved against the
- * app root); off a Windows host plain `cmake`; on a Windows host `cmake` when `where cmake` finds one, else the Visual Studio-bundled
- * cmake that vswhere locates (installationPath\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe), else plain `cmake`
- * (which then fails with the usual spawn error naming it).
- */
 function resolveCmakeBinary(ctx, entry) {
   if (entry.cmakeBin) return /[\\/]/.test(entry.cmakeBin) ? path.resolve(ctx.appRoot, entry.cmakeBin) : entry.cmakeBin;
   if (ctx.host.os !== "windows") return "cmake";
@@ -2068,12 +1722,6 @@ function resolveCmakeBinary(ctx, entry) {
   return ctx.fs.existsSync(bundled) ? bundled : "cmake";
 }
 
-/**
- * Build a pinned git commit with the build tool (no shell) and stage the result as <name>-<triple>[.exe]: fetch the commit, configure,
- * build `target`, locate the executable, check it carries both archs for universal-apple-darwin, optionally pin its digest and
- * smoke-run it. Per-platform flags (for example Metal on macOS) come from `platformArgs`; the source and build trees live at the
- * fixed `.right-release/cmake/<name>/{src,build}`.
- */
 function stageCmake(entry, ctx) {
   const { appRoot, fs, run, env, target } = ctx;
   const cmake = resolveCmakeBinary(ctx, entry);
@@ -2113,15 +1761,8 @@ function stageCmake(entry, ctx) {
   return [{ kind: "cmake", name: entry.name, path: rel(ctx, dest), ...copied, sourceSha256, repo: entry.repo, commit: entry.commit, cmakeTarget: entry.target, ...(cmake !== "cmake" ? { cmakeBin: cmake } : {}), ...(generator ? { generator } : {}), flags: configure.filter((arg) => arg.startsWith("-D")), externalBin: !entry.dest }];
 }
 
-/** `{platform}` in a prebuilt manifest entry: macos-aarch64, macos-x86_64, windows-x86_64, linux-x86_64, ... */
 const prebuiltPlatformKey = (t) => `${t.os}-${t.arch}`;
 
-/**
- * Verify one host-built binary `source` for `slice` (a parsed target: its os and arch name the manifest entry) against the digest in
- * an app manifest file: its raw sha256, and when the manifest names an approval hash, the signing-independent approval digest
- * (`macho-codesign-strip-linkedit-v1` on macOS, `raw-sha256` elsewhere). Nothing is built or downloaded: a missing file or
- * a mismatch fails closed. Returns { platformKey, actual, approval? }.
- */
 async function verifyPrebuilt(entry, ctx, source, slice) {
   const { appRoot, fs } = ctx;
   const platformKey = prebuiltPlatformKey(slice);
@@ -2150,12 +1791,6 @@ async function verifyPrebuilt(entry, ctx, source, slice) {
   return { platformKey, actual, ...(approval ? { approval } : {}) };
 }
 
-/**
- * Verify a host-built binary (already staged at <stageDir>/<name>-<triple>, or copied from `from`) against the app manifest and stage it.
- * `from` is a path, or `{ aarch64, x86_64 }` (the entry for this arch is used). `universal-apple-darwin`: each slice (its `from.<arch>`, else the
- * staged `<stageDir>/<name>-<slice triple>`) is verified against its own manifest entry (macos-aarch64, macos-x86_64), then the two are
- * lipo-merged by the same helper the ffmpeg, onnxruntime and cmake kinds use into `<name>-universal-apple-darwin`; a thin merge result is refused.
- */
 async function stagePrebuilt(entry, ctx) {
   const { fs, target, appRoot } = ctx;
   const dest = destFor(entry, ctx);
@@ -2182,12 +1817,6 @@ async function stagePrebuilt(entry, ctx) {
   return [{ kind: "prebuilt", name: entry.name, path: rel(ctx, dest), ...copied, sourceSha256: actual, manifest: entry.manifest.file, platform: platformKey, ...(approval ? { approvalAlgorithm: approval.algorithm, approvalSha256: approval.sha256 } : {}), externalBin: !entry.dest }];
 }
 
-/**
- * `wipeStageDir`: remove top-level files in stageDir named exactly `<name>-<current triple>[.exe]` for a name this manifest
- * declares (a cargo-bin, command or ffmpeg tool) that this run did not produce, such as an entry now skipped on this platform
- * or now placed at `dest` or an ffmpeg `resourceDir`. Never recursive; other triples, notices, directories, temporaries and unrelated files
- * are left alone, and it only ever lists stageDir, so a `resourceDir` file is never a candidate.
- */
 function wipeStaleStageDir(ctx, plan, produced) {
   const dir = path.resolve(ctx.appRoot, ctx.stageDir);
   let listing;
@@ -2209,22 +1838,13 @@ function wipeStaleStageDir(ctx, plan, produced) {
   return removed;
 }
 
-/**
- * Nested broker context: Tauri exports TAURI_ENV_* to beforeBuildCommand/beforeDevCommand, and on a managed host that
- * command runs inside the outer broker build. A broker call from there exits 125. There is no lease or run-id a nested
- * call can reuse (acquireManagedRunLease records a per-process lease file; no RK_* variable carries it to a child), so
- * the only safe behaviour is to refuse early. RIGHTKIT_STAGE_SIDECAR_ALLOW_NESTED=1 opts out.
- */
 export function isNestedBrokerContext(env = process.env, platform = process.platform) {
-  // A direct (Linux) host has no broker, so no outer broker build to nest in, whatever flag or socket the env carries (heavy-command sets
-  // RIGHTSUITE_HEAVY_WORK_OWNER on every platform). A Linux host that declared the broker route (managed-cargo linuxBrokerDeclared) is a broker host.
   if (directHost(platform, env ?? {})) return false;
   if (env?.RIGHTKIT_STAGE_SIDECAR_ALLOW_NESTED === "1") return false;
   const insideTauri = Boolean(env?.TAURI_ENV_PLATFORM || env?.TAURI_ENV_TARGET_TRIPLE);
   return insideTauri && (managedHost(env ?? {}, platform) || env?.RIGHTSUITE_HEAVY_WORK_OWNER === "1");
 }
 
-/** True when staging would call `rustright cargo` for a non-skipped entry. */
 const needsBroker = (plan) => plan.entries.some((entry) => !entry.skipped && (entry.kind === "cargo-bin" || entry.catalogSpec?.via === "crate"));
 
 function assertNotNested(plan, env) {
@@ -2233,9 +1853,6 @@ function assertNotNested(plan, env) {
   }
 }
 
-/**
- * Dry plan for `stage-sidecar --check`: validates the manifest and describes what staging would write. No effects.
- */
 export function planSidecarStaging({ manifest, target, env = process.env } = {}) {
   const plan = validateSidecarManifest(manifest, { target, mode: resolveBuildMode(env) });
   const t = plan.target;
@@ -2244,7 +1861,6 @@ export function planSidecarStaging({ manifest, target, env = process.env } = {})
     if (["cargo-bin", "command", "cmake", "prebuilt"].includes(entry.kind)) return [entry.dest ?? `${plan.stageDir}/${stagedName(entry.name, t)}`];
     if (entry.kind === "remote") return [entry.dest];
     if (entry.kind === "resource") return [entry.to];
-    // Without a catalog at check time: the files named, else the one name `as` gives, else what the catalog row will say.
     if (entry.kind === "onnxruntime" || entry.kind === "native-library") return (entry.files && !entry.as ? entry.files : [entry.as ?? "<catalog artifactFileName>"]).map((name) => `${entry.resourceDir}/${name}`);
     return (entry.media?.tools ?? []).map((tool) => ffmpegOutput(entry, plan.stageDir, tool, t));
   };
@@ -2260,22 +1876,11 @@ export function planSidecarStaging({ manifest, target, env = process.env } = {})
   return { target: t.triple, platform: t.platform, mode: resolveBuildMode(env), stageDir: plan.stageDir, receiptPath: plan.receiptPath, wipeStageDir: plan.wipeStageDir, nestedBrokerRisk: needsBroker(plan) && isNestedBrokerContext(env), entries };
 }
 
-/**
- * Stage every configured sidecar for `target` (a Rust triple) and write the staging receipt.
- * Returns { receipt, receiptPath, files, externalBinNames }. `deps` (all optional) injects every effect:
- * fs (existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync, renameSync, chmodSync, statSync, readdirSync, rmSync), run, fetch (https downloads of `remote`), fetchBytes, extractMember, loadMediaCatalog, loadNativeCatalog, makeTempDir, removeDir, now, pid, log (progress), warn (warnings; defaults to log), env.
- * The API is quiet by default; the `right-release stage-sidecar` command passes `warn` so the CLI prints warnings on stderr.
- */
 export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifStale = false, deps = {} } = {}) {
   if (typeof appRoot !== "string" || !path.isAbsolute(appRoot)) fail("STAGE_SIDECAR_CONFIG_INVALID", "appRoot must be an absolute path");
   if (cacheRoot !== undefined && (typeof cacheRoot !== "string" || !path.isAbsolute(cacheRoot))) fail("STAGE_SIDECAR_CONFIG_INVALID", "cacheRoot must be an absolute path");
   const env = deps.env ?? process.env;
   const plan = validateSidecarManifest(manifest, { target, mode: resolveBuildMode(env) });
-  // A source split (source-split.mjs; rightkit-gate's snapshot route): `appRoot` is the snapshot of the commit, where the declared
-  // sources are read and where the staged files and the receipt go (the Tauri build script reads them there). `cacheRoot` is the
-  // checkout's app directory, which keeps every cache, archive, slice and build tree right-release owns (`.right-release/...`) and
-  // where Cargo's target directory is resolved: only final outputs and the receipt are written under the snapshot (row 7.05a). Checkout
-  // bytes enter a split run only as cache entries whose digest the commit pins, or as tool-invalidated build caches.
   const split = cacheRoot !== undefined && path.resolve(cacheRoot) !== path.resolve(appRoot);
   const fs = deps.fs ?? nodeFs;
   const run = deps.run ?? defaultRun;
@@ -2286,7 +1891,6 @@ export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifSt
     host: deps.host ?? { os: { darwin: "macos", win32: "windows", linux: "linux" }[process.platform] ?? process.platform, arch: { arm64: "aarch64", x64: "x86_64" }[process.arch] ?? process.arch },
     approvalDigest: deps.approvalDigest ?? ((file, algorithm) => approvalDigest(file, algorithm)),
     log: deps.log ?? (() => {}),
-    // Warnings (a never-run row, a row left out) go to deps.warn; without one they join the progress log, so a caller that sets only `log` still sees them.
     warn: deps.warn ?? deps.log ?? (() => {}),
     nativeCatalogs: new Map(),
     mediaCatalogs: new Map(),
@@ -2300,11 +1904,6 @@ export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifSt
     makeTempDir: deps.makeTempDir ?? (() => nodeFs.mkdtempSync(path.join(os.tmpdir(), "rightkit-stage-"))),
     removeDir: deps.removeDir ?? ((dir) => nodeFs.rmSync(dir, { recursive: true, force: true })),
   };
-  // Already staged: when the receipt at the plan's receipt path is for this manifest and target and every file it names is on disk with its recorded sha256, nothing is built,
-  // downloaded, copied or written (the gate staged the package triple first, rightkit-gate stageSidecarsOnce, so a recipe's own prepare step changes nothing). Judged before the
-  // nested-broker refusal, which guards only a step that would build.
-  // Opt-in (`ifStale`, `stage-sidecar --if-stale`): only a Mac package recipe's own prepare step asks for it. The check is structural (no source hash), so every
-  // other caller, the gate's staging step included, builds as before.
   ctx.strictProbeDigests = new Map();
   for (const entry of plan.entries.filter((item) => !item.skipped && item.kind === "ffmpeg" && isObject(item.probe))) {
     const loaded = await loadMediaCatalogOf(entry, ctx);
@@ -2361,7 +1960,7 @@ export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifSt
     target: plan.target.triple,
     os: plan.target.os,
     arch: plan.target.arch,
-    mode: plan.mode, // the build mode the files were staged in (dev | release): readVerifiedStageReceipt and the release guard read it back (rightkit#1039)
+    mode: plan.mode,
     stagedAt: (deps.now ?? (() => new Date().toISOString()))(),
     files,
     skipped,
@@ -2369,10 +1968,6 @@ export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifSt
   };
   validateStageSidecarReceipt(receipt, { target: plan.target.triple });
   const receiptFile = path.resolve(appRoot, plan.receiptPath);
-  // A receipt that would differ only in what a run observes about itself is kept as it is: staging the same target again with the same results (the gate staged it
-  // first in a split, rightkit-gate stageSidecarsOnce) leaves every byte unchanged, so the gate's stage ledger sees no change to its staged outputs. The observations are
-  // `stagedAt`, each file's `changed` (written this run) and `cached` (download already cached), and `wiped` (stale files this run removed): the first run sees changed true,
-  // cached false and a wiped list, the repeat sees changed false, cached true and none, for the same staged bytes (Pulse Mac dev install, 2026-11-06).
   const stable = (r) => { const { stagedAt: _t, wiped: _w, files, ...rest } = r; return JSON.stringify({ ...rest, files: (files ?? []).map(({ changed: _c, cached: _k, ...file }) => file) }); };
   const sameAs = (old) => stable(old) === stable(receipt);
   let previous = null;
@@ -2385,10 +1980,8 @@ export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifSt
   return { receipt, receiptPath: receiptFile, files, externalBinNames: files.filter((file) => file.externalBin).map((file) => file.name) };
 }
 
-/** Configuration binding for runtime-manifest reuse; the selected catalog row is checked separately. */
 const runtimePlanDigest = (plan, ctx) => sha256Of(Buffer.from(JSON.stringify({ target: plan.target.triple, mode: plan.mode, entries: plan.entries, catalogDigest: ctx.runtimeCatalogDigest, noticeDigest: ctx.runtimeNoticeDigest })));
 
-/** The notices actually recorded must equal the preclaimed source bytes. */
 function validateRuntimeNotices(entry, ctx, rows) {
   const prefix = `${canonicalOutput(entry.dir)}/`;
   const expected = new Map([...ctx.runtimeNotices].filter(([key]) => key.startsWith(prefix)));
@@ -2403,7 +1996,6 @@ function validateRuntimeNotices(entry, ctx, rows) {
   if (expected.size !== actual.size || [...expected].some(([key, value]) => actual.get(key)?.output !== value.output || actual.get(key)?.digest !== value.digest)) fail("STAGE_SIDECAR_HASH_MISMATCH", `runtime notices changed after planning: ${entry.dir}`);
 }
 
-/** Construct only from this run's staged receipt rows, then atomically install the manifest. */
 function stageRuntimeManifest(entry, ctx, plan, files, catalogRow) {
   validateRuntimeNotices(entry, ctx, files);
   const manifest = planRuntimeBundle({ root: ctx.appRoot, dir: entry.dir, target: plan.target, identity: entry.onnxruntime, catalogRow, rows: files, io: ctx.fs });
@@ -2421,19 +2013,14 @@ function stageRuntimeManifest(entry, ctx, plan, files, catalogRow) {
   return [{ kind: "runtime-manifest", name: "manifest.json", path: `${entry.dir}/manifest.json`, sha256: sha256Of(bytes), sizeBytes: bytes.length, planSha256: runtimePlanDigest(plan, ctx), externalBin: false }];
 }
 
-/**
- * The receipt at the plan's receipt path when staging is already current, else null: a valid receipt of this target whose skipped rows are the plan's, that has a file of the
- * same kind and name for every named row the plan stages, and whose every file is on disk, a regular file, with its recorded sha256 (and, for a plan that wipes its stage
- * directory, nothing else in that directory). A receipt that cannot be read or does not match is not current; nothing is ever written.
- */
 function currentStageReceipt(plan, ctx, runtimeRows = new Map()) {
   const { fs, appRoot } = ctx;
   try {
     const receiptFile = path.resolve(appRoot, plan.receiptPath);
     const receipt = validateStageSidecarReceipt(JSON.parse(fs.readFileSync(receiptFile, "utf8")), { target: plan.target.triple });
     const planned = plan.entries.filter((entry) => !entry.skipped);
-    if (receipt.mode !== undefined && receipt.mode !== plan.mode) return null; // staged in another build mode: never reused
-    if (planned.some((entry) => entry.latest)) return null; // a `latest` entry follows the publisher: it is re-resolved every run, never reused
+    if (receipt.mode !== undefined && receipt.mode !== plan.mode) return null;
+    if (planned.some((entry) => entry.latest)) return null;
     const skipped = plan.entries.filter((entry) => entry.skipped).map((entry) => ({ kind: entry.kind, index: entry.index, platforms: entry.platforms }));
     if (JSON.stringify(skipped) !== JSON.stringify(receipt.skipped ?? [])) return null;
     if (receipt.files.length < planned.length) return null;
@@ -2472,7 +2059,6 @@ function currentStageReceipt(plan, ctx, runtimeRows = new Map()) {
   } catch { return null; }
 }
 
-/** Structural check of a staging receipt; `expected` may pin target and names. */
 export function validateStageSidecarReceipt(receipt, expected = {}) {
   const bad = (message) => fail("STAGE_SIDECAR_RECEIPT_INVALID", `stage sidecar receipt: ${message}`);
   if (!isObject(receipt) || receipt.schema !== 1 || receipt.contract !== STAGE_SIDECAR_CONTRACT) bad("unrecognized contract");

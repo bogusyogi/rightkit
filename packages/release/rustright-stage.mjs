@@ -1,19 +1,4 @@
 #!/usr/bin/env node
-// `right-release rustright-stage [--repo <rustright checkout>] [--scratch <dir>] [--cutover] [--apply]` (rightkit#1465, rustright#125).
-//
-// RustRight's two stage scripts (tools/install/mac-local-stage.sh, tools/install/xps-stage.ps1) folded into right-release: one tool takes the broker, client and
-// installer binaries from the gate's compile output for HEAD, signs them with RightKit's own signing, stages and approves them, writes the cutover script, and
-// calls `rustright-install cutover` ONLY for the swap. It never runs Cargo and never compiles: the bytes it signs are the bytes `rightkit-gate --to compile`
-// built for the commit at HEAD, proved by RustRight's own `tools/install/gate-output.mjs` (read here, never edited) against the gate's receipt.
-//
-// Order (both hosts): HEAD commit (the checkout must be clean on macOS) -> gate-output proves and copies the three binaries -> their digests are compared with the
-// gate's -> macOS: `rustright-install expected-identity`, `rustright-install bundle`, helpers copied in, digests compared again, Developer ID codesign through
-// RightKit's signing session, designated-requirement and identifier/team checks; Windows: Authenticode through sign-windows.mjs and a Valid / Damned Ventures
-// LLC check -> `rustright-install stage` -> `rustright-install approve` -> the cutover script is written -> with `--cutover`, `rustright-install cutover` runs
-// (a dry run that prints the `drain:` line unless `--apply`).
-//
-// Not done here, and why: the root-owned adapter install and Legion enrollment on the Mac need elevation, which is Adrian's host step (rustright#119); this tool
-// runs unelevated. Typed PIPELINE admission stays under rightkit#824.
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, copyFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -32,7 +17,6 @@ const NAMES = ["rustright-broker", "rustright", "rustright-install"];
 const sha256File = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 const text = (result) => String(result?.stdout ?? "");
 
-/** `key=value` lines (gate-output, expected-identity) as a Map. */
 export function parseKeyValueLines(output) {
   const map = new Map();
   for (const line of String(output).split(/\r?\n/)) { const at = line.indexOf("="); if (at > 0) map.set(line.slice(0, at), line.slice(at + 1)); }
@@ -57,10 +41,6 @@ export function parseRustrightStageArgs(argv, { platform = process.platform } = 
   return opts;
 }
 
-/**
- * Stage HEAD of `repo`. `deps` injects: run (spawnSync-shaped), platform, env, sign (macOS: (bundle, identity) => void; Windows: (files) => void), fs pieces, log.
- * Returns { commit, version, staged, cutoverScript, cutoverStatus }.
- */
 export function stageRustright(opts, deps = {}) {
   const { run = spawnSync, platform = process.platform, env = process.env, log = (line) => console.log(line), home = os.userInfo().homedir, now = () => new Date() } = deps;
   const checked = (command, args, what, options = {}) => {
@@ -80,7 +60,6 @@ export function stageRustright(opts, deps = {}) {
   mkdirSync(scratch, { recursive: true });
   const exe = (name) => (platform === "win32" ? `${name}.exe` : name);
 
-  // 1. The gate's compile output for HEAD, proved against the gate's receipt and copied out so later writes to the output cannot change what is staged.
   const bins = path.join(scratch, `gate-bin-${short}`);
   rmSync(bins, { recursive: true, force: true });
   let gate;
@@ -95,7 +74,6 @@ export function stageRustright(opts, deps = {}) {
   let brokerBinary; let clientBinary; let installer; let staged; let cutoverArgs; let cutoverScript; let bundle = null;
   const control = deps.controlRoot ?? opts.controlRoot ?? (platform === "win32" ? "D:\\.rightkit-managed" : path.join(home, "Library", "Application Support", "RightKit", "build-control"));
   if (platform === "darwin") {
-    // 2. Bundle, helpers, digest re-check, Developer ID signature.
     const dir = path.join(scratch, `local-${short}`);
     bundle = path.join(dir, "RustRight Broker.app");
     const riBin = path.join(bins, "rustright-install");
@@ -127,7 +105,6 @@ export function stageRustright(opts, deps = {}) {
     installer = path.join(bundle, "Contents", "Helpers", "rustright-install");
     const bs = sha256File(brokerBinary);
     const cs = sha256File(clientBinary);
-    // 3. Stage and approve.
     const out = text(checked(installer, ["stage", "--control-root", control, "--source-checkout", repo, "--commit", commit, "--version", version, "--broker-bundle", bundle, "--broker-sha256", bs, "--client-binary", clientBinary, "--client-sha256", cs, "--apply"], "rustright-install stage"));
     staged = out.split(/\r?\n/).map((line) => /^staged (.*) \((?:reused|version) .*/.exec(line)?.[1]).find(Boolean);
     if (!staged) fail("rustright-install stage printed no staged path");
@@ -139,7 +116,6 @@ export function stageRustright(opts, deps = {}) {
     writeFileSync(cutoverScript, `#!/bin/bash\n# Written by right-release rustright-stage for ${version} (commit ${commit}). Extra arguments pass through: --apply, and --config-next <absolute candidate config file>.\n${quote(installer)} ${cutoverArgs.map(quote).join(" ")} "$@"\n`);
     chmodSync(cutoverScript, 0o755);
   } else if (platform === "win32") {
-    // 2. Authenticode through RightKit's own signer, then require Valid and the product signer on each.
     const dir = path.join(scratch, `activate-${short}`);
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(dir, { recursive: true });
@@ -156,7 +132,6 @@ export function stageRustright(opts, deps = {}) {
     }
     const bs = sha256File(brokerBinary);
     const cs = sha256File(clientBinary);
-    // The cutover's source checkout is a clone of exactly HEAD, so the primary checkout moving on does not move what the cutover reads.
     const src = path.join(scratch, `src-${short}`);
     rmSync(src, { recursive: true, force: true });
     checked("git", ["clone", "-q", "--no-checkout", "-c", "core.autocrlf=false", repo, src], "git clone of HEAD");
@@ -176,7 +151,6 @@ export function stageRustright(opts, deps = {}) {
 
   log(`staged=${staged}`);
   log(`cutover=${cutoverScript}`);
-  // 4. The swap is rustright-install's: this tool calls it only when asked, a dry run unless --apply.
   let cutoverStatus = null;
   if (opts.cutover) {
     const args = [...cutoverArgs, ...(opts.configNext ? ["--config-next", opts.configNext] : []), ...(opts.apply ? ["--apply"] : [])];

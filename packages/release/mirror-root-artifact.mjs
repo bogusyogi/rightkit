@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-// Two forms:
-//   right-release mirror-root-artifact --file <artifact> --package-root <dir> [--name <filename>]
-//   right-release mirror-root-artifact --config <right-release.config.json> --platform mac|win [--package-root <dir>]
-// The config form mirrors every entry of `targets.<platform>.mirror`, a list of `"<app-relative file>"` or
-// `{ file, name?, pruneSuffix? }`. `pruneSuffix` (for example "-setup.exe") then removes the other files with that suffix
-// from the managed directory, so it holds exactly the current artifact. Run it as `targets.<platform>.postSign`.
-// Output goes only to RIGHT_RELEASE_ARTIFACT_DIR (outside the repository); it never writes into the repository root.
 import { configuredManagedRootSpellings } from "./artifact-storage.mjs";
 import { copyFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { execFileSync } from "./background-process.mjs";
@@ -53,8 +46,6 @@ if (args.config) {
 
 const packageRoot = realpathSync(path.resolve(rootArg));
 const managedOutput = path.resolve(process.env.RIGHT_RELEASE_ARTIFACT_DIR);
-// A door split (row 7.04c): the package root is the snapshot, which has no git directory; the repositories the output must stay out of are the
-// checkout and the snapshot, and a target-prefixed source is the bound Cargo target's (read in place, never the checkout's).
 const splitMirror = isSplitArtifactEnv(process.env);
 const artifactPaths = await loadSplitArtifactContext({ cwd: packageRoot });
 const repoRoots = splitMirror ? [path.resolve(process.env.RK_GATE_CHECKOUT), packageRoot] : [path.resolve(git(packageRoot, "rev-parse", "--show-toplevel"))];
@@ -126,7 +117,6 @@ function atomicCopy(from, to) {
 function assertSafePath(target) {
   const absolute = path.resolve(target);
   const root = path.parse(absolute).root;
-  // Only the configured managed root itself may be a symlink (same rule as artifact-storage assertSafeMutation).
   const managedRoots = configuredManagedRootSpellings();
   const configured = (candidate) => managedRoots.has(process.platform === "win32" ? path.resolve(candidate).toLowerCase() : path.resolve(candidate));
   let cursor = root;

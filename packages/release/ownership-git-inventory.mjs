@@ -1,4 +1,3 @@
-// Working-tree inventory constrained to Git's tracked & non-ignored path set.
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,9 +11,7 @@ const DEFAULT_MAX_FILE_BYTES = 2 * 1024 * 1024;
 const CACHE_LIMIT = 128 * 1024 * 1024;
 const blobCache = new Map();
 let cacheBytes = 0;
-// Dirty inputs kept for reuse. Reused only while size & mtime are unchanged; bounded like the Rust scanner.
 const HASH_CACHE_BYTES = 64 * 1024 * 1024;
-// A file modified more recently than this is never kept: a same-size rewrite inside one timestamp tick is indistinguishable.
 const RACY_WINDOW_MS = 2000;
 const hashCache = new Map();
 let hashCacheBytes = 0;
@@ -26,8 +23,6 @@ function signatureOf(abs) {
   } catch { return undefined; }
 }
 
-// Read & hash one dirty input. A kept copy is reused only when size & mtime are unchanged; a file whose size or
-// mtime moved while it was read is returned but never kept. This scanner is single-threaded, so one worker at a time.
 function readHashed(abs) {
   const before = signatureOf(abs);
   if (before) {
@@ -86,7 +81,6 @@ function gitBlobSizes(root, repositoryRoot, oids) {
   });
 }
 
-// Chunk by blob size so a whole-repository read never exceeds one spawn's output buffer.
 function readGitBlobs(root, repositoryRoot, oids) {
   if (!oids.length) return new Map();
   const sizes = gitBlobSizes(root, repositoryRoot, oids), result = new Map();
@@ -127,8 +121,6 @@ export function gitListedInventory(appRoot, { relevant = () => true, protectedPa
   catch (error) { return { files: [], coverage: [{ path: ".", status: "unscanned", reason: `repository-root-unavailable:${error.code ?? "error"}` }] }; }
   let listing, dirtyBytes;
   try {
-    // Listing walks the whole worktree (--others), which takes seconds on a CI checkout; the short
-    // default stays for the per-object calls.
     listing = runGit(root, safeRoot, ["ls-files", "--stage", "--cached", "--others", "--exclude-standard", "-z"], { timeout: 60_000 });
     dirtyBytes = runGit(root, safeRoot, ["diff-files", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--relative"]);
   } catch (error) { return { files: [], coverage: [{ path: ".", status: "unscanned", reason: `git-inventory-failed:${error.message}` }] }; }
@@ -229,7 +221,6 @@ export function gitListedInventory(appRoot, { relevant = () => true, protectedPa
     const inNodeModules = rel.split("/").includes("node_modules");
     let bytes, oid = indexed?.oid, digest, cacheKey, prehashed;
     if (isRelevant && entry.overLimit) {
-      // Size-limit coverage was already recorded before any blob or file read.
     } else if (isRelevant) {
       try {
         if (!isDirty && oid && blobCache.has(`gitblob:${oid}`)) bytes = blobCache.get(`gitblob:${oid}`);

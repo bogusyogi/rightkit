@@ -1,21 +1,3 @@
-// The gate's own read-only Cargo calls inside a managed snapshot on a broker host (rightkit#1311).
-//
-// RustRight refuses a ROOT request whose workspace is inside a managed snapshot ("a root request cannot run inside a managed snapshot",
-// rustright job_service/service.rs). The gate reads the snapshot's Cargo metadata to discover units, and every Class A Cargo scan of a
-// snapshot (metadata, fetch, cargo-deny, cargo-audit) reads the snapshot too, never the primary checkout (docs/GATE-CONTRACT.md: no
-// dirty-tree condition; class A for a build reads the snapshot). So on a broker host each such call runs DIRECTLY with the host's toolchain cargo
-// (GATE-CONTRACT GC-A11, directReadSpawn below), never as a broker request; the exact read-only shapes below (the broker's snapshot_read_only
-// shapes, rustright_policy::command_policy) are the only ones, and every other call inside the snapshot is refused with RK_SNAPSHOT_CARRIED_REFUSED,
-// never run as a root request.
-//
-//   cargo metadata [--no-deps] [--locked] [--frozen] [--offline] [--format-version 1]   (with dependencies: --locked or --frozen)
-//   cargo fetch --locked
-//   cargo deny [--frozen] [--metadata-path <file>] [--config <file>] check              (each flag at most once, spaced form, nothing after `check`)
-//   cargo audit --db <dir> --no-fetch
-//   cargo fmt -p <unit> --check | cargo fmt --all --check                                 (command_policy.rs fmt_check_shape; check only, nothing after)
-//
-// Cargo's own `--config` and `-Z`, a `+toolchain`, `--manifest-path`, a `--` and every other word never ride along. The files deny reads and
-// the database directory audit reads are absolute, exist (a file; a directory) and lie outside the live checkout.
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -28,7 +10,6 @@ export const CARRIED_METADATA_REFUSED = "RK_SNAPSHOT_CARRIED_REFUSED";
 const real = (p) => { try { return fs.realpathSync.native(p); } catch { return path.resolve(p); } };
 const within = (child, parent) => { const rel = path.relative(parent, child); return rel === "" || !(rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)); };
 
-/** Project Cargo's discovery answer onto snapshot-relative paths so another verified snapshot can use it. */
 export function cargoWorkspaceFacts({ root, stdout, realpath = fs.realpathSync }) {
   const metadata = JSON.parse(stdout);
   if (typeof metadata?.workspace_root !== "string" || !Array.isArray(metadata.packages)) throw new Error("cargo metadata lacks workspace_root or packages");
@@ -56,10 +37,6 @@ export function cargoWorkspaceFacts({ root, stdout, realpath = fs.realpathSync }
 
 const load = createRequire(import.meta.url);
 
-/**
- * Bind discovery to what Cargo can read under the snapshot. An exact local member or dependency has a finite
- * read set. A member glob or path escaping the snapshot needs Cargo to discover its inputs, so leave it unproven.
- */
 export function cargoWorkspaceTopology({ root, dir, cargoHome, fsApi = fs, parse = (source) => load("smol-toml").parse(source) }) {
   try {
     const base = fsApi.realpathSync(root);
@@ -168,7 +145,6 @@ export function cargoWorkspaceTopology({ root, dir, cargoHome, fsApi = fs, parse
   }
 }
 
-/** The flags of `rest` as a Map (flag to value, or true); null when one repeats, is unknown (`--flag=value` included) or lacks its value. */
 function flagsOf(rest, spec) {
   const found = new Map();
   for (let i = 0; i < rest.length; i += 1) {
@@ -183,11 +159,6 @@ function flagsOf(rest, spec) {
   return found;
 }
 
-/**
- * Why the broker would not admit `words` (cargo's argv without `cargo`) as a carried read-only request, or null when it does. Without
- * `checkout` only the shape (and that the named paths are absolute) is judged; with it (the live primary checkout) the files the call
- * names must also exist, be of the right kind, and lie outside that checkout.
- */
 export function carriedScanRefusal(words, { checkout = null } = {}) {
   if (!Array.isArray(words) || !words.every((w) => typeof w === "string")) return "the argv is not a list of words";
   const [sub, ...rest] = words;
@@ -213,7 +184,6 @@ export function carriedScanRefusal(words, { checkout = null } = {}) {
     for (const flag of ["--metadata-path", "--config"]) if (f.has(flag)) { const problem = pathProblem(flag, f.get(flag), "file"); if (problem) return problem; }
     return null;
   }
-  // rustright command_policy.rs fmt_check_shape: exactly `-p <unit> --check` or `--all --check`; no `--`, so no rustfmt argument reaches it.
   if (sub === "fmt") {
     const shapeOk = (rest.length === 3 && rest[0] === "-p" && rest[1] !== "" && !rest[1].startsWith("-") && rest[2] === "--check") || (rest.length === 2 && rest[0] === "--all" && rest[1] === "--check");
     return shapeOk ? null : "`fmt` is admitted as `fmt -p <unit> --check` or `fmt --all --check` only";
@@ -223,10 +193,8 @@ export function carriedScanRefusal(words, { checkout = null } = {}) {
     if (f === null || f.size !== 2 || !f.has("--db") || !f.has("--no-fetch")) return "`audit` is admitted as `audit --db <dir> --no-fetch` only";
     return pathProblem("--db", f.get("--db"), "directory");
   }
-  // rustright command_policy.rs:407-409: class_a_scan "package" -> observation_only_cargo. Exactly: -p <unit> --list --locked [--allow-dirty].
   if (sub === "package") {
     const unit = rest[1];
-    // `-p <unit>` first, then --list and --locked and optionally --allow-dirty, each once in either order (the gate plans `--allow-dirty --locked`).
     const tail = rest.slice(2);
     const shapeOk = rest[0] === "-p" && typeof unit === "string" && unit !== "" && !unit.startsWith("-") && new Set(tail).size === tail.length && tail.every((w) => ["--list", "--locked", "--allow-dirty"].includes(w)) && tail.includes("--list") && tail.includes("--locked");
     return shapeOk ? null : "`package` is admitted as `package -p <unit> --list --locked [--allow-dirty]` only";
@@ -234,40 +202,14 @@ export function carriedScanRefusal(words, { checkout = null } = {}) {
   return `\`cargo ${words.join(" ")}\` is not one of the carried read-only shapes (metadata, fetch --locked, deny, audit --db --no-fetch, fmt --check, package -p <unit> --list --locked)`;
 }
 
-/** Whether the broker admits `words` as a carried read-only request (see carriedScanRefusal). */
 export const carriedReadOnlyScan = (words, options) => carriedScanRefusal(words, options) === null;
 
-/**
- * GATE-CONTRACT GC-A11 (Adrian, 2026-11-02: "Class a never in the broker. Any cargo things that are cheap and non compiling are in class a,
- * can run outside the broker."): the same read-only shapes as above, run DIRECTLY with the host's real toolchain cargo, never carried to the
- * broker. `directPath` is the PATH with RustRight shims and outer gate wrappers taken off (managed-cargo.mjs directCargoPath), so `cargo`
- * resolves to the pinned toolchain, not the broker's shim. Each call writes only to its own scratch target under `tmpRoot` (cargo would
- * otherwise write target/.rustc_info.json beside the manifest and the snapshot would no longer be the commit's tree); the scratch is removed
- * when the call returns. Every other cargo call inside the snapshot is refused (a compile belongs to the broker); calls outside the snapshot
- * and every non-cargo command pass through to `spawn` unchanged. `spawn` may be synchronous or return a promise.
- *
- * `memo` (a Map the caller shares between the synchronous and the asynchronous spawn of one run; `isAsync` says which this one is) answers a
- * repeated metadata call from the first one's result (rightkit#1460): the gate reads each workspace's `metadata --no-deps --locked` once to
- * discover units and again as the Class A `cargo-metadata` scan, in the same verified snapshot, with the same toolchain and registry state, so the
- * second run can only repeat the first. Only a successful call that streams to no file is kept (a failure is never replayed), keyed on the snapshot
- * directory it ran in and its exact words; every other call (fetch, deny, audit, package, fmt) always runs.
- */
-/**
- * `served({ cwd, args })`: optional; asks the resident gate for a `cargo metadata` answer it holds for this snapshot while the snapshot is unchanged
- * (gate-serve.mjs snapshotCargoMetadata). Returns `{ status, stdout, stderr }` when the resident gate answered, else null, and the call runs here as
- * before. NN10: each warm run asked Cargo for every workspace's metadata again (6 `cargo metadata` starts per warm run of the witness fixture,
- * 2026-11-17) although the resident gate keeps those answers.
- */
 export function directReadSpawn({ spawn, cargoCommand, snapshotRoot, directPath, pathKey = "PATH", tmpRoot, env, err = () => {}, memo = null, isAsync = false, served = null }) {
   const prefix = cargoCommand.slice(1);
   const refused = (code, message) => { err(`rightkit-gate: ${code}: ${message}`); return { status: CARGO_REFUSAL_STATUS, signal: null, error: null, stdout: "", stderr: `rightkit-gate: ${code}: ${message}\n` }; };
-  // Anything but cargo in the snapshot goes to `spawn` untouched; `underlying` names it, so a caller can tell this wrapper still starts real programs
-  // (NN08: the scan's pnpm version probe kept no answer behind this wrapper, 0.6.74 case 1).
   const wrapped = (cmd, args, opts = {}) => {
     const cargo = cmd === cargoCommand[0] && prefix.every((w, i) => args[i] === w);
     if (!cargo || typeof opts.cwd !== "string" || !within(real(opts.cwd), real(snapshotRoot))) return spawn(cmd, args, opts);
-    // A seam request (reset plan section 3: RUSTRIGHT_GATE_COMMIT set) is a class B compile the broker admits; it runs in the snapshot by design and is never a
-    // class A direct read, so it goes to the declared client untouched (rightkit#1542: this wrapper refused every seam compile as "not a read-only shape").
     if (opts.env && typeof opts.env[GATE_COMMIT_ENV] === "string" && opts.env[GATE_COMMIT_ENV]) return spawn(cmd, args, opts);
     const words = args.slice(prefix.length);
     const shape = words.length === 1 && words[0] === "--version" ? null : carriedScanRefusal(words);
@@ -283,7 +225,7 @@ export function directReadSpawn({ spawn, cargoCommand, snapshotRoot, directPath,
     try { fs.mkdirSync(tmpRoot, { recursive: true }); scratch = fs.mkdtempSync(path.join(tmpRoot, "rk-class-a-cargo-")); }
     catch (e) { return refused("RK_CLASS_A_SCRATCH", `cannot create a scratch target under ${tmpRoot}: ${e.message}`); }
     const childEnv = { ...env, ...(opts.env ?? {}), [pathKey]: directPath, CARGO_TARGET_DIR: scratch };
-    const cleanup = () => { try { fs.rmSync(scratch, { recursive: true, force: true }); } catch { /* best effort: a scratch dir under the gate's tmp root */ } };
+    const cleanup = () => { try { fs.rmSync(scratch, { recursive: true, force: true }); } catch {  } };
     let r;
     try { r = spawn("cargo", words, { ...opts, env: childEnv }); }
     catch (e) { cleanup(); throw e; }

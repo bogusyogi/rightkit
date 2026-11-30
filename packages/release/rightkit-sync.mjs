@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// Release feed: set rightkit-versions.json staged maps from what crates.io and npm actually serve.
-// Every publishable crate under crates/ and package under packages/ is looked up; a newer
-// published version becomes the staged (latest) version and the one it replaces stays allowed
-// in legacyCargo / legacyNpm, so apps pinned to it keep validating until they adopt.
 import { existsSync, readFileSync, readdirSync, writeFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,7 +10,6 @@ const USER_AGENT = "rightkit-sync/1 (https://github.com/bogusyogi/rightkit)";
 
 const field = (toml, key) => toml.match(new RegExp(`^${key}\\s*=\\s*"([^"]*)"`, "m"))?.[1] ?? null;
 
-/** Publishable RightKit crates and npm packages, from the source tree. */
 export function rightkitPublishables(root = rightkitRoot) {
   const crates = []; const packages = [];
   for (const dir of readdirSync(path.join(root, "crates")).sort()) {
@@ -62,7 +57,6 @@ const versionKeys = (registry) => {
   return registry === "npm" ? ["stagedNpm", "legacyNpm"] : ["stagedCargo", "legacyCargo"];
 };
 
-// Use publication evidence captured before replacing registry[name], never staging alone.
 function retainPublished(versions, { registry, name, version }, candidates, latest) {
   const [, legacyKey] = versionKeys(registry);
   const recorded = versions.registry?.[registry]?.[name];
@@ -73,7 +67,6 @@ function retainPublished(versions, { registry, name, version }, candidates, late
   versions[legacyKey][name] = [...new Set([...(versions[legacyKey][name] ?? []), ...eligible])].sort(compareVersions);
 }
 
-/** Stage a rollout while preserving published pins, then refresh consumer copies. */
 export async function stageVersion({ registry, name, version }, { file = VERSIONS_FILE, root = rightkitRoot, log = (line) => process.stdout.write(`${line}\n`), fetchImpl = fetch } = {}) {
   const [stagedKey] = versionKeys(registry);
   if (typeof name !== "string" || !name.trim()) throw new Error("stage requires a package or crate name");
@@ -107,7 +100,6 @@ async function fetchJson(fetchImpl, url) {
   return response.json();
 }
 
-/** Latest stable published version per registry, or null when never published. */
 export async function registryLatest({ crates, packages }, { fetchImpl = fetch, concurrency = 6 } = {}) {
   const jobs = [
     ...crates.map((name) => ({ registry: "cargo", name, url: `https://crates.io/api/v1/crates/${name}`, pick: (body) => body?.crate?.max_stable_version ?? null })),
@@ -124,7 +116,6 @@ export async function registryLatest({ crates, packages }, { fetchImpl = fetch, 
   return results.sort((a, b) => `${a.registry}:${a.name}`.localeCompare(`${b.registry}:${b.name}`));
 }
 
-/** Pure update: returns the new versions document and the list of changes. */
 export function applyRegistryLatest(versions, latest) {
   const next = structuredClone(versions); const changes = []; let verified = 0;
   for (const { registry, name, version } of latest) {
@@ -133,11 +124,9 @@ export function applyRegistryLatest(versions, latest) {
     const current = next[stagedKey]?.[name] ?? next[registry]?.[name] ?? null;
     const recorded = next.registry?.[registry]?.[name];
     retainPublished(next, { registry, name, version }, [current, recorded], version);
-    // A registry can lag an unpublished staged rollout: its published pin still stays allowed.
     if (current && compareVersions(version, current) < 0) {
       retainPublished(next, { registry, name, version: current }, [recorded, version], version);
     }
-    // What the registry serves: the only versions adoption recommends (staged may still be unpublished).
     next.registry ??= { cargo: {}, npm: {} }; next.registry[registry] ??= {};
     if (next.registry[registry][name] !== version) { next.registry[registry][name] = version; verified += 1; }
     if (current && compareVersions(version, current) <= 0) continue;
@@ -166,10 +155,6 @@ export async function syncRightkitVersions({ check = false, fetchImpl = fetch, f
   return { changes, unpublished, copies, written };
 }
 
-/** Stage source versions into the feed BEFORE packing, so the rightkit-versions.json a tarball ships lists
- * the very version it ships with (the feed is otherwise written after publish and lags by one release).
- * Synchronous and offline: a unit below its staged version is skipped (never lowered); published pins stay
- * allowed through the same retainPublished rule as stageVersion. Refreshes the consumer copies. */
 export function stageSourceVersions(entries, { file = VERSIONS_FILE, root = rightkitRoot, log = (line) => process.stdout.write(`${line}\n`) } = {}) {
   const versions = JSON.parse(readFileSync(file, "utf8"));
   const next = structuredClone(versions); const changes = [];
@@ -192,16 +177,11 @@ export function stageSourceVersions(entries, { file = VERSIONS_FILE, root = righ
   return { changes, copies, written };
 }
 
-/** Feed file and consumer-copy root of one requested workspace. recordPublished/stageSourceVersions default to the
- * location of THIS module, which is inside the package store when right-release runs from an installed
- * @rightkit/release; every caller that knows its workspace passes these explicitly. */
 export function workspaceFeedOptions(workspaceRoot) {
   const root = path.resolve(workspaceRoot);
   return { root, file: path.join(root, "packages", "release", "rightkit-versions.json") };
 }
 
-/** Record one just-published version (the registry index can lag the upload) and refresh the copies.
- * Called by right-release after a verified cargo or npm publish; never fails the publish itself unless `strict` is set. */
 export function recordPublished({ registry, name, version }, { file = VERSIONS_FILE, root = rightkitRoot, log = (line) => process.stdout.write(`${line}\n`), strict = false } = {}) {
   try {
     const versions = JSON.parse(readFileSync(file, "utf8"));
@@ -210,13 +190,11 @@ export function recordPublished({ registry, name, version }, { file = VERSIONS_F
     const copies = syncConsumerCopies(root);
     log(`[right-release] release feed: ${name} ${version} ${changes.length ? "staged" : "already current"}${copies.length ? `; refreshed ${copies.length} copies` : ""}; commit rightkit-versions.json and its copies`);
   } catch (error) {
-    // `strict` (publish.mjs ledger) propagates: a recording that did not complete must fail its caller. Every other caller keeps the log-and-continue behaviour.
     if (strict) throw new Error(`release feed not updated for ${name} ${version}: ${error.message}`);
     log(`[right-release] release feed not updated (${error.message}); run node rightkit-sync.mjs`);
   }
 }
 
-/** The session hook carries byte copies of the catalog and versions; keep them exact. */
 export function syncConsumerCopies(root = rightkitRoot) {
   const release = path.join(root, "packages", "release");
   const targets = [

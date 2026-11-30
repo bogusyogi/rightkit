@@ -1,20 +1,4 @@
 #!/usr/bin/env node
-// `right-release license-notices cargo [--config <file>] [--output <file>] [--check]`: writes the third-party Cargo license appendix
-// (one file) for an app's Rust dependency closure with `cargo about`, run through the managed cargo client (`runCargoSync`: the
-// RightKit broker on a managed host, never a bare-cargo fallback on a managed Mac).
-//
-//   legal: { cargoNotices: { output: "legal/THIRD_PARTY_CARGO_LICENSES.html", template: "legal/about.hbs",
-//                            config?: "legal/about.toml", manifestPath?: "src-tauri/Cargo.toml", features?: ["a"], allFeatures?: true } }
-//
-// `output` and `template` are app-relative and may not leave the app. `manifestPath` and `config` (also per entry) are app-relative but may
-// climb out of the app (`../../engine/Cargo.toml`) while they stay inside the repository root. Several workspaces merge into one appendix with
-// `manifests: [{ label, manifestPath, config? }]` (instead of `manifestPath`): one `cargo about generate` per entry, each body in a section
-// named by its label. After a successful run a `Build provenance: <product> <version>; inputs: <Cargo.lock path> sha256=<hex>; generated-by=right-release
-// license-notices cargo` line is written before `</body>`; `productName` and `version` default to the config app name and package.json version. The run is `cargo about generate --frozen
-// --fail [--config <config>] [--manifest-path <path>] [--all-features | --features a,b] <template>`; cargo-about writes the rendered
-// appendix to stdout, which is normalised to LF and one trailing newline so the same lockfile always produces the same bytes. `--fail`
-// makes an unaccepted license or an unresolved clarification an error instead of a warning. `--check` writes nothing and exits 1 when
-// the file on disk differs.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -28,7 +12,6 @@ const fail = (message) => { throw new CommandSpecError(message); };
 const KEYS = ["output", "template", "config", "manifestPath", "manifests", "features", "allFeatures", "productName", "version"];
 const ENTRY_KEYS = ["label", "manifestPath", "config"];
 
-/** The repository root above `start`: the nearest directory holding `.git`, else `start` itself. */
 export function findRepositoryRoot(start, exists = existsSync) {
   const original = path.resolve(start);
   let current = original;
@@ -40,10 +23,6 @@ export function findRepositoryRoot(start, exists = existsSync) {
   }
 }
 
-/**
- * A manifest or about-config path: app-relative, but it may climb out of the app (`../../engine/Cargo.toml`) as long as it stays inside the
- * repository root (#1135). Returns the forward-slash path to hand to cargo, which runs in the app root.
- */
 function repoBoundPath(value, label, appRoot, repoRoot) {
   if (typeof value !== "string" || !value.trim()) fail(`${label} must be a non-empty relative path`);
   if (path.isAbsolute(value) || /^[A-Za-z]:/.test(value)) fail(`${label} must be relative to the app root and stay inside the repository: ${value}`);
@@ -52,7 +31,6 @@ function repoBoundPath(value, label, appRoot, repoRoot) {
   return value.replaceAll("\\", "/");
 }
 
-/** Resolve and validate `legal.cargoNotices` plus flags. `appRoot` and `repoRoot` bound manifest and about-config paths (default: the app root for both). */
 export function resolveCargoNoticeOptions(config, flags = {}, { appRoot = ".", repoRoot = appRoot } = {}) {
   const declared = config?.legal?.cargoNotices ?? {};
   if (typeof declared !== "object" || declared === null || Array.isArray(declared)) fail("legal.cargoNotices must be an object");
@@ -93,7 +71,6 @@ export function resolveCargoNoticeOptions(config, flags = {}, { appRoot = ".", r
   return { output, template: declared.template, config: declared.config, manifestPath: declared.manifestPath, manifests, features, allFeatures: declared.allFeatures === true, productName: declared.productName, version: declared.version };
 }
 
-/** The `cargo about` argument list (after the managed client adds `cargo`) for one manifest entry. */
 export function cargoAboutArgs(options, entry = options.manifests?.[0] ?? { config: options.config, manifestPath: options.manifestPath }) {
   return [
     "about", "generate", "--frozen", "--fail",
@@ -108,7 +85,6 @@ const normalise = (text) => `${String(text).replace(/\r\n/g, "\n").replace(/\s+$
 
 const BODY = /^([\s\S]*?<body\b[^>]*>)([\s\S]*?)(<\/body>[\s\S]*)$/i;
 
-/** One output, or several merged under their labels: the first output's head and tail, each body in a labelled section. */
 export function mergeCargoAboutOutputs(outputs) {
   if (outputs.length === 1 && outputs[0].label === undefined) return outputs[0].text;
   const parts = outputs.map(({ label, text }) => {
@@ -119,7 +95,6 @@ export function mergeCargoAboutOutputs(outputs) {
   return `${parts[0].head}\n${sections.join("\n")}\n${parts[0].tail}`;
 }
 
-/** The lock a manifest resolves against: the nearest Cargo.lock at or above the manifest's directory, within the repository. */
 function lockFor({ appRoot, repoRoot, manifestPath, exists }) {
   let current = path.dirname(path.resolve(appRoot, manifestPath ?? "Cargo.toml"));
   while (true) {
@@ -130,7 +105,6 @@ function lockFor({ appRoot, repoRoot, manifestPath, exists }) {
   }
 }
 
-/** Insert the Build provenance line before `</body>` (the end when there is none): the lock(s) the appendix was generated from, as CA-14 reads them. */
 export function withCargoProvenance(html, { productName, version, locks }) {
   const inputs = locks.map(({ ref, sha256 }) => `${ref} sha256=${sha256}`).join(", ");
   const line = `<p>Build provenance: ${escapeHtml(productName)} ${escapeHtml(version)}; inputs: ${escapeHtml(inputs)}; generated-by=right-release license-notices cargo</p>\n`;
@@ -138,7 +112,6 @@ export function withCargoProvenance(html, { productName, version, locks }) {
   return normalise(close === -1 ? `${html.replace(/\s+$/, "")}\n${line}` : `${html.slice(0, close)}${line}${html.slice(close)}`);
 }
 
-/** Generate (or check) the Cargo appendix for the app at `appRoot`. `run` is the managed cargo runner (injectable). */
 export function generateCargoNotices({ appRoot, config, flags = {}, check = false, run = runCargoSync, env = process.env, exists = existsSync, readText = (file) => readFileSync(file, "utf8"), readBytes = (file) => readFileSync(file), writeText = (file, text) => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); } }) {
   const repoRoot = findRepositoryRoot(appRoot, exists);
   const options = resolveCargoNoticeOptions(config, flags, { appRoot: path.resolve(appRoot), repoRoot });
@@ -149,8 +122,6 @@ export function generateCargoNotices({ appRoot, config, flags = {}, check = fals
     if (entry.manifestPath !== undefined && !exists(path.resolve(appRoot, entry.manifestPath))) fail(`legal.cargoNotices.manifestPath ${entry.manifestPath}${where} does not exist`);
   }
   const outputs = options.manifests.map((entry) => {
-    // Absolute paths: the managed runner hands the command to the broker, which runs it with no working directory of the app's (rightkit#1718),
-    // so an app-relative --config or template would be read from wherever cargo happens to start.
     const absolute = { ...options, template: path.resolve(appRoot, options.template) };
     const absoluteEntry = { ...entry, ...(entry.config !== undefined ? { config: path.resolve(appRoot, entry.config) } : {}), ...(entry.manifestPath !== undefined ? { manifestPath: path.resolve(appRoot, entry.manifestPath) } : {}) };
     const result = run(cargoAboutArgs(absolute, absoluteEntry), { cwd: appRoot, env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
@@ -161,7 +132,6 @@ export function generateCargoNotices({ appRoot, config, flags = {}, check = fals
     if (text.trim() === "") fail(`cargo about produced no output${where}`);
     return { label: entry.label, text };
   });
-  // The lock each manifest resolves against, hashed as bytes, recorded repository-root-relative: a stale appendix no longer matches its lock (CA-14, #1445).
   const locks = [];
   for (const entry of options.manifests) {
     const lockFile = lockFor({ appRoot, repoRoot, manifestPath: entry.manifestPath, exists });

@@ -1,11 +1,3 @@
-/**
- * Run only app-configured pre-build checks; release safeguards never route here.
- *
- * A `checks` entry is a package script name (it passes when the script exits 0) or an object
- * `{ script, expectOutput?, forbidOutput? }` (rightkit#753): the script must exit 0 AND its standard output must contain every
- * `expectOutput` string and none of the `forbidOutput` strings (plain, case-sensitive substrings; a string or a list of strings).
- * The output is captured, echoed, and judged here; a dry run captures nothing, so it asserts nothing.
- */
 export class ReleaseCheckError extends Error {
   constructor(message) { super(message); this.name = "ReleaseCheckError"; this.code = "RK_RELEASE_CHECK"; }
 }
@@ -20,10 +12,9 @@ const stringList = (value, label) => {
   return list;
 };
 
-/** Validate one `checks` entry and return `{ script, expect, forbid }`. */
 export function releaseCheckEntry(entry, index = 0) {
   const label = `checks[${index}]`;
-  if (typeof entry === "string" || entry === false) return { script: entry, expect: [], forbid: [] }; // exit status only, exactly as before (false is a no-op)
+  if (typeof entry === "string" || entry === false) return { script: entry, expect: [], forbid: [] };
   if (entry === null || typeof entry !== "object" || Array.isArray(entry)) throw new ReleaseCheckError(`${label} must be a script name or { script, expectOutput?, forbidOutput? }`);
   const unknown = Object.keys(entry).filter((key) => !ENTRY_KEYS.has(key));
   if (unknown.length) throw new ReleaseCheckError(`${label} has unknown key(s): ${unknown.join(", ")} (allowed: ${[...ENTRY_KEYS].join(", ")})`);
@@ -34,7 +25,6 @@ export function releaseCheckEntry(entry, index = 0) {
   return { script: entry.script, expect, forbid };
 }
 
-/** The assertion problems of a captured output (empty when it passes). `null` output (a dry run) asserts nothing. */
 export function releaseCheckOutputProblems({ script, expect, forbid }, output) {
   if (output === null || output === undefined) return [];
   const text = String(output);

@@ -1,6 +1,3 @@
-// The snapshot lock, the one exclusion of every route that syncs or reads a snapshot (reset plan sections 3 and 4; it replaces the per-repository
-// build ownership): taken before the sync, held through the batch, joined by a nested gate, reclaimed only on the stale-owner rule.
-// Real git, real files, no broker: the seam body's broker proof is a `judge` function, the rest is the production code.
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -14,7 +11,6 @@ import { spawn as spawnAsync } from "node:child_process";
 
 const GIT_ENV = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 
-/** One committed file in a throwaway repository, and a snapshot root beside it (managed root: none, so no volume rule applies). */
 function fixture() {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "rk-snaplock-"));
   const repo = path.join(base, "repo");
@@ -36,14 +32,11 @@ function fixture() {
 const take = (f, lock = {}) => takeSnapshotLock({ checkout: f.repo, root: f.root, managedRoot: null, lock });
 const sync = (f, lock = {}) => syncSnapshot({ checkout: f.repo, rev: f.commit, root: f.root, managedRoot: null, lock });
 
-/** A pid no process has: kill(pid, 0) answers ESRCH. */
 function deadPid() {
   let pid = 2 ** 22 + 7;
   for (;;) { try { process.kill(pid, 0); pid += 1; } catch (e) { if (e.code === "ESRCH") return pid; pid += 1; } }
 }
 const seamIdentity = (pid, start = "x") => `${process.platform === "win32" ? "win32" : process.platform}:${pid}:${start}`;
-// A seam body's token for a lock this process takes. On Windows the token names the holder's job object (`Local\RightKitSnapshotLock-<token>`, one per
-// logon session), which lives as long as this process does: as the door mints one per run (gate-seam.mjs snapshotLockBody), every take gets its own.
 const freshToken = (label) => `${label}-${crypto.randomUUID()}`;
 const writeLock = (f, body) => { fs.mkdirSync(f.root, { recursive: true, mode: 0o700 }); fs.writeFileSync(f.lockFile, JSON.stringify(body)); };
 const busy = (fn, pattern) => assert.throws(fn, (e) => e instanceof SnapshotError && e.code === "busy" && pattern.test(e.message), `expected a busy refusal matching ${pattern}`);
@@ -59,7 +52,7 @@ test("the legacy lock (no broker on the host) is the one lock file, with its tok
   release();
   assert.equal(fs.existsSync(f.lockFile), false);
   assert.equal(release.held(), false);
-  release(); // a second release removes nothing and does not throw
+  release();
   const again = take(f); assert.notEqual(again.token, release.token); again();
 });
 
@@ -180,19 +173,16 @@ test("`snapshot` syncs under the lock its host route names, refuses when the rou
   assert.equal(asked.commit, f.commit); assert.equal(asked.root, f.root); assert.equal(path.resolve(asked.checkout), path.resolve(f.repo));
   assert.match(lines.join("\n"), /snapshot .* commit=[0-9a-f]{40} tree=[0-9a-f]{40} written=\d+/);
   assert.equal(fs.existsSync(f.lockFile), false, "the lock covers the sync alone");
-  // The route refuses: nothing is synced.
   const refusing = []; fs.rmSync(path.join(f.root, repositoryOf(f.repo).key), { recursive: true, force: true });
   assert.equal(snapshotCommand({ ...o, err: (l) => refusing.push(l) }, [], { lockFor: () => ({ refusal: "rightkit-gate: BLOCKED: RK_SEAM_IDENTITY: no identity; nothing ran" }) }), 1);
   assert.deepEqual(refusing, ["rightkit-gate: BLOCKED: RK_SEAM_IDENTITY: no identity; nothing ran"]);
   assert.equal(fs.existsSync(path.join(f.root, repositoryOf(f.repo).key)), false);
-  // Another process holds the snapshot: busy, exit 1, and the holder's lock is untouched.
   const holder = take(f);
   const blocked = []; const before = fs.readFileSync(f.lockFile, "utf8");
   assert.equal(snapshotCommand({ ...o, err: (l) => blocked.push(l) }, ["--commit", f.commit]), 1);
   assert.match(blocked.join("\n"), /snapshot busy: .*held by pid/);
   assert.equal(fs.readFileSync(f.lockFile, "utf8"), before);
   holder();
-  // A verify takes no lock at all.
   assert.equal(snapshotCommand(o, ["--commit", f.commit]), 0);
   const verified = []; const hold2 = take(f);
   assert.equal(snapshotCommand({ ...o, out: (l) => verified.push(l) }, ["--commit", f.commit, "--verify"], { lockFor: () => assert.fail("a verify takes no lock") }), 0);
@@ -202,7 +192,6 @@ test("`snapshot` syncs under the lock its host route names, refuses when the rou
 test("a dead holder's lock is not reclaimed while a process group it recorded still runs; it is once the group ends (gate-owned containment outside the broker)", { skip: process.platform === "win32" }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-lock-children-"));
   const lockFile = path.join(dir, "repo.lock");
-  // A holder that is gone: a pid that does not exist on this host, legacy body.
   let dead = 4_000_000; while (dead > 3_000_000) { try { process.kill(dead, 0); dead -= 1; } catch (e) { if (e.code === "ESRCH") break; dead -= 1; } }
   fs.writeFileSync(lockFile, JSON.stringify({ pid: dead, host: os.hostname(), startedAt: new Date().toISOString(), token: "old" }));
   const child = spawnAsync("sleep", ["30"], { detached: true, stdio: "ignore" });
@@ -211,7 +200,7 @@ test("a dead holder's lock is not reclaimed while a process group it recorded st
     assert.deepEqual(liveLockChildren(lockFile), [child.pid]);
     assert.throws(() => acquireSnapshotLock(lockFile), (e) => e instanceof SnapshotError && /process group\(s\) it started still run/.test(e.message));
     assert.ok(fs.existsSync(lockFile), "the lock stays");
-  } finally { try { process.kill(-child.pid, "SIGKILL"); } catch { /* gone */ } }
+  } finally { try { process.kill(-child.pid, "SIGKILL"); } catch {  } }
   await new Promise((r) => child.once("exit", r));
   for (let i = 0; i < 50 && liveLockChildren(lockFile).length; i += 1) await new Promise((r) => setTimeout(r, 20));
   const mine = acquireSnapshotLock(lockFile);
@@ -223,7 +212,6 @@ test("a recorded launcher that exits while a descendant survives in its group ke
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-lock-launcher-"));
   const lockFile = path.join(dir, "repo.lock");
   const release = acquireSnapshotLock(lockFile);
-  // The launcher backgrounds a sleep with its own stdio and exits at once; the sleep stays in the launcher's process group.
   const launcher = recordLockChild(spawnAsync("/bin/sh", ["-c", "sleep 30 </dev/null >/dev/null 2>&1 & exit 0"], { detached: true, stdio: "ignore" }));
   const record = path.join(`${lockFile}.children`, `group-${launcher.pid}.json`);
   try {
@@ -233,7 +221,7 @@ test("a recorded launcher that exits while a descendant survives in its group ke
     assert.deepEqual(liveLockChildren(lockFile), [launcher.pid]);
     release();
     assert.ok(fs.existsSync(lockFile), "release keeps the lock while the survivor runs");
-  } finally { try { process.kill(-launcher.pid, "SIGKILL"); } catch { /* gone */ } }
+  } finally { try { process.kill(-launcher.pid, "SIGKILL"); } catch {  } }
   for (let i = 0; i < 100 && liveLockChildren(lockFile).length; i += 1) await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(liveLockChildren(lockFile), [], "the group is gone");
   release();
@@ -257,12 +245,8 @@ test("an unreadable child-record directory counts as a live group: a dead holder
   } finally { fs.chmodSync(records, 0o700); }
 });
 
-// Windows: the holder's tree in a named job (the Windows behaviour itself runs only on the Dell; these pin the logic around it with the OS calls faked).
-// The job the holder script was written for (`$name = '<job>'`), as the real holder names it in every report.
 const jobOfScript = (script) => /\$name = '([^']+)'/.exec(fs.readFileSync(script, "utf8"))[1];
 const recordOf = (lockFile) => JSON.parse(fs.readFileSync(path.join(`${lockFile}.children`, "job.json"), "utf8"));
-// The fake holder ends as the real one does once its job is empty: `drained`, naming its own job, in its own file. A release on a real Windows host
-// (liveLockChildren with the host's platform) then finds the job empty instead of querying a holder that never runs.
 const drainFake = (lockFile) => { const rec = recordOf(lockFile); fs.writeFileSync(path.join(`${lockFile}.children`, rec.holder), JSON.stringify({ schema: WINDOWS_JOB_SCHEMA, job: rec.job, state: "drained" })); };
 const fakeWindowsOps = ({ state = "holding", why = "", check = "IN" } = {}) => ({
   startHolder(script) { const file = script.slice(0, -".ps1".length); assert.ok(fs.existsSync(script), "the holder script is written before the launch"); fs.writeFileSync(file, JSON.stringify({ schema: WINDOWS_JOB_SCHEMA, state, why, job: jobOfScript(script) })); },
@@ -296,7 +280,6 @@ test("Windows: what still runs in a lock's job: a fresh count from the holder; d
   assert.deepEqual(windowsJobLive(lockFile, { self: 1, ...at(1) }), [], "at its own release the holder is the one process");
   assert.equal(windowsJobLive(lockFile, { self: 1, ...at(2) }).length, 1, "a child still running keeps the lock at release");
   assert.match(windowsJobLive(lockFile, { query: () => { throw new Error("no answer"); }, probe: () => { throw new Error("no word from Windows"); } })[0], /unknown \(no answer; no word from Windows\)/);
-  // GC-A27 NN12: a holder killed with its gate cannot answer, so Windows itself is asked about the job. No job of that name, or one with no process, is proof.
   const mute = () => { throw new Error("no answer"); };
   assert.deepEqual(windowsJobLive(lockFile, { query: mute, probe: () => ({ exists: false }) }), [], "Windows has no such job: every process of it has ended");
   assert.deepEqual(windowsJobLive(lockFile, { query: mute, probe: () => ({ exists: true, active: 0 }) }), [], "the job exists with no process in it");
@@ -318,7 +301,6 @@ test("Windows: a fresh count is the holder's answer to this query's own nonce; a
   const job = "Local\\RightKitSnapshotLock-current";
   fs.writeFileSync(file, JSON.stringify({ schema: WINDOWS_JOB_SCHEMA, job, state: "holding" }));
   fs.writeFileSync(`${file}.ack`, JSON.stringify({ schema: WINDOWS_JOB_SCHEMA, job, nonce: "f".repeat(32), active: 0 }));
-  // The fake holder answers from inside the waiter's sleep, as the real one does from its own loop.
   const answer = (active, as = job) => () => { const q = JSON.parse(fs.readFileSync(`${file}.query`, "utf8")); fs.writeFileSync(`${file}.ack`, JSON.stringify({ schema: WINDOWS_JOB_SCHEMA, job: as, nonce: q.nonce, active })); };
   assert.deepEqual(queryJobHolder(file, { job, sleep: answer(3) }), { active: 3 });
   assert.throws(() => queryJobHolder(file, { job, timeoutMs: 30, sleep: () => {} }), /did not answer a fresh count/);
@@ -337,10 +319,8 @@ test("Windows: two successive locks of one name: the earlier generation's holder
   const second = acquireSnapshotLock(lockFile, {}, { platform: "win32", windowsOps: fakeWindowsOps() });
   const now = recordOf(lockFile);
   assert.notEqual(now.job, old.job); assert.notEqual(now.holder, old.holder, "each generation's holder files are its own");
-  // The delayed old holder writes into the current record directory: under its own file name, and naming its own job.
   const children = `${lockFile}.children`;
   fs.writeFileSync(path.join(children, old.holder), JSON.stringify({ schema: WINDOWS_JOB_SCHEMA, job: old.job, state: "drained" }));
-  // Even a forged drained under the current file name, naming the old job, is not the current job's.
   fs.writeFileSync(path.join(children, now.holder), JSON.stringify({ schema: WINDOWS_JOB_SCHEMA, job: old.job, state: "drained" }));
   const asked = [];
   const live = windowsJobLive(lockFile, { query: (file, { job }) => { asked.push([path.basename(file), job]); return { active: 2 }; } });
@@ -377,7 +357,6 @@ test("NN22: a sync that removes anything names what it removed (a build output l
   fs.rmSync(f.base, { recursive: true, force: true });
 });
 
-// GC-A29 (no wait loops; same-kind or different-commit refuses immediately; different-kind same-commit co-holds immediately).
 test("GC-A29: takeSnapshotLockForRun and lock wait loops are absent from snapshot.mjs and bin/rightkit-gate.mjs", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const snapSrc = fs.readFileSync(path.join(here, "snapshot.mjs"), "utf8");
@@ -397,7 +376,6 @@ test("GC-A29: same-kind and different-commit overlaps refuse immediately naming 
   const holder = lockHolderRun(f.lockFile);
   assert.deepEqual({ kind: holder.kind, commit: holder.commit, token: holder.token, pid: holder.pid }, { kind: "compile", commit: f.commit, token: first.token, pid: process.pid });
 
-  // Same-kind overlap: refuses immediately with RK_RUN_LOCK_BUSY & sameKind=true, naming PID, commit, and kind.
   assert.throws(
     () => acquireSnapshotLock(f.lockFile, {}, { run: { kind: "compile", commit: f.commit }, ...winFake }),
     (e) => e instanceof SnapshotError
@@ -410,7 +388,6 @@ test("GC-A29: same-kind and different-commit overlaps refuse immediately naming 
   );
   assert.equal(first.held(), true, "refused same-kind run left primary lock untouched");
 
-  // Different-commit overlap (even different kind): refuses immediately with RK_RUN_LOCK_BUSY & sameKind=false.
   const otherCommit = "b".repeat(40);
   assert.throws(
     () => acquireSnapshotLock(f.lockFile, {}, { run: { kind: "clippy", commit: otherCommit }, ...winFake }),
@@ -423,7 +400,6 @@ test("GC-A29: same-kind and different-commit overlaps refuse immediately naming 
       && e.message.includes("compile"),
   );
 
-  // Different-kind same-commit: acquires co-holder lock <repo-key>.<token>.lock immediately without waiting!
   const second = acquireSnapshotLock(f.lockFile, {}, { run: { kind: "clippy", commit: f.commit }, ...winFake });
   assert.equal(second.coHeld, true);
   assert.notEqual(second.lockFile, f.lockFile);
@@ -431,7 +407,6 @@ test("GC-A29: same-kind and different-commit overlaps refuse immediately naming 
   assert.equal(second.held(), true);
   assert.equal(first.held(), true);
 
-  // Sync with the primary lock first, then verify co-held sync without mutating or pruning.
   const seeded = sync(f, { held: lockView(first) });
   assert.equal(seeded.commit, f.commit);
   const coSync = syncSnapshot({ checkout: f.repo, rev: f.commit, root: f.root, managedRoot: null, lock: { held: lockView(second) } });
@@ -439,7 +414,6 @@ test("GC-A29: same-kind and different-commit overlaps refuse immediately naming 
   assert.equal(coSync.written, 0);
   assert.equal(coSync.removed, 0);
 
-  // A third run with the SAME kind as the co-holder refuses immediately even after primary releases!
   drainFake(f.lockFile);
   first();
   assert.equal(fs.existsSync(f.lockFile), false);
@@ -509,7 +483,6 @@ test("same-commit sync preserves ignored staged output directories across repeat
   }
   assert.equal(second.preservedEntries.length, 5);
 
-  // A different commit still prunes stale staged outputs.
   fs.writeFileSync(path.join(repo, "a.txt"), "b\n");
   git("add", "a.txt");
   git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "two");

@@ -1,18 +1,4 @@
 #!/usr/bin/env node
-// `right-release license-notices binaries [--config <file>] [--output <file>] [--product-name <name>] [--receipt <path>] [--check]`:
-// writes the notice appendix (one HTML file) for the binaries an app ships that no RightKit catalog row covers (a downloaded yt-dlp, a
-// vendored tool, a command-built helper). Catalog-backed sidecars (ffmpeg, onnxruntime, pdfium, whisper) write their own notices when
-// they are staged; everything else must be declared here, with its licence text, or the build has no right to ship it.
-//
-//   legal: { binaryNotices: { output: "legal/THIRD_PARTY_BINARIES.html", productName: "ScrapeRight", receipt: "src-tauri/binaries/stage-sidecar.json",
-//            binaries: [{ name: "yt-dlp", version: "2026.03.17" | "self-updating", license: "Unlicense", sourceUrl: "https://github.com/yt-dlp/yt-dlp",
-//                         files: ["legal/texts/yt-dlp-UNLICENSE.txt"], covers?: ["yt-dlp-helper"] }] } }
-//
-// Every `files` entry is an app-relative text file that must exist; no licence text is ever invented. With a `receipt` (the
-// stage-sidecar receipt, also settable with `--receipt`) every staged file of kind remote, command, cmake or prebuilt must belong to a
-// declared binary - by its entry name, or a name listed in `covers` - or the run fails naming the uncovered ones. The page records the
-// receipt-independent inputs only (declared fields and the sha256 of each text), so the same declaration always produces the same bytes.
-// `--check` writes nothing and exits 1 when the file on disk differs.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -25,10 +11,8 @@ const fail = (message) => { throw new CommandSpecError(message); };
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const KEYS = ["output", "productName", "receipt", "binaries"];
 const BINARY_KEYS = ["name", "version", "license", "sourceUrl", "files", "covers"];
-/** Receipt kinds with no catalog row behind them. */
 export const NON_CATALOG_KINDS = Object.freeze(["remote", "command", "cmake", "prebuilt"]);
 
-/** Resolve and validate `legal.binaryNotices` plus flags. */
 export function resolveBinaryNoticeOptions(config, flags = {}) {
   const declared = config?.legal?.binaryNotices;
   if (!isObject(declared)) fail("legal.binaryNotices must be an object");
@@ -63,7 +47,6 @@ export function resolveBinaryNoticeOptions(config, flags = {}) {
   return { output, productName, receipt, binaries };
 }
 
-/** The names of staged non-catalog entries that no declared binary covers. */
 export function uncoveredBinaries(receipt, binaries) {
   const covered = new Set(binaries.flatMap((binary) => [binary.name, ...(binary.covers ?? [])]));
   const missing = new Set();
@@ -75,7 +58,6 @@ export function uncoveredBinaries(receipt, binaries) {
   return [...missing].sort();
 }
 
-/** Render the appendix. `texts` maps an app-relative file to its text. Returns the HTML. */
 export function renderBinaryNotices({ productName, binaries, texts }) {
   const sections = binaries.map((binary) => {
     const bodies = binary.files.map((file) => `<h3>${escapeHtml(path.posix.basename(file))}</h3><pre>${escapeHtml(texts.get(file))}</pre>`).join("\n");
@@ -91,7 +73,6 @@ ${sections.join("\n")}
 `;
 }
 
-/** Generate (or check) the appendix for the app at `appRoot`. File access is injectable. */
 export function generateBinaryNotices({ appRoot, config, flags = {}, check = false, exists = existsSync, readText = (file) => readFileSync(file, "utf8"), writeText = (file, text) => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, text); } }) {
   const { output, productName, receipt, binaries } = resolveBinaryNoticeOptions(config, flags);
   const texts = new Map();

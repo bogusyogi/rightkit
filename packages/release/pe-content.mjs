@@ -1,10 +1,4 @@
 #!/usr/bin/env node
-// Signature-independent PE content digest and import-closure check (bogusyogi/rightkit#445).
-//   right-release pe digest <file> [--algorithm sha256|sha384|sha512] [--json]
-//   right-release pe imports <file> [--allow <dll[,dll...]>]... [--allow-file <path>] [--json]
-// Pure Buffer parsing, so both run on any host. The digest follows the Authenticode image hash: the CheckSum field,
-// the Certificate Table directory entry and the certificate data itself are excluded, so re-signing or timestamping
-// a binary never changes it.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readPeImports } from "./pe-imports.mjs";
@@ -38,12 +32,10 @@ function layout(buf) {
     if (rawSize > 0 && rawPtr + rawSize > buf.length) fail("PE section extends past the end of the file");
     sections.push({ rawSize, rawPtr });
   }
-  // The certificate table directory holds a FILE OFFSET (not an RVA).
   const cert = hasCert ? { offset: buf.readUInt32LE(certEntryAt), size: buf.readUInt32LE(certEntryAt + 4) } : { offset: 0, size: 0 };
   if (cert.size === 0 && cert.offset !== 0) fail("PE certificate table has an offset but no size");
   if (cert.size > 0) {
     if (cert.offset + cert.size > buf.length) fail("PE certificate table extends past the end of the file");
-    // The certificate table must be the terminal region: bytes after it would otherwise escape the digest.
     if (cert.offset + cert.size !== buf.length) fail("PE certificate table is not the terminal region of the file (bytes follow it)");
     if (cert.offset < sizeOfHeaders) fail("PE certificate table overlaps the headers");
     for (const s of sections) if (s.rawSize > 0 && s.rawPtr + s.rawSize > cert.offset) fail("PE certificate table overlaps a section");
@@ -51,7 +43,6 @@ function layout(buf) {
   return { checksumAt, sizeOfHeaders, certEntryAt, hasCert, sections, cert };
 }
 
-/** Authenticode-style SHA-2 digest of a PE image, independent of its signature, timestamp and CheckSum. */
 export function peContentDigest(bytes, { algorithm = "sha256" } = {}) {
   if (!ALGORITHMS.has(algorithm)) fail(`unsupported digest algorithm: ${algorithm}`, "PE_USAGE");
   const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
@@ -64,7 +55,6 @@ export function peContentDigest(bytes, { algorithm = "sha256" } = {}) {
   } else {
     hash.update(buf.subarray(l.checksumAt + 4, l.sizeOfHeaders));
   }
-  // Every byte after the headers up to the certificate table (or end of file) is hashed: sections, inter-section gaps and overlay.
   const trailEnd = l.cert.size > 0 ? l.cert.offset : buf.length;
   if (trailEnd > l.sizeOfHeaders) hash.update(buf.subarray(l.sizeOfHeaders, trailEnd));
   return hash.digest("hex");

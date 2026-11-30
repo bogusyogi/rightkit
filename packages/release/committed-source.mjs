@@ -126,9 +126,6 @@ function acquire(root, { expectedCommit, expectedTree, commit: selectedCommit, r
   const objectFormat = text(["rev-parse", "--show-object-format"]);
   if (objectFormat !== "sha1" && objectFormat !== "sha256") throw new Error("committed ownership: unsupported Git object format");
   const digestLength = objectFormat === "sha256" ? 64 : 40;
-  // A door source split (release-source-identity.mjs, item 7 row 7.04) names the commit it builds: that commit's immutable objects are the
-  // source, never the checkout's HEAD. Only a full object id is accepted (never a ref, a revision expression or an option), and the
-  // object database must answer with that same commit. Without `commit` the source is HEAD, exactly as before.
   let commit;
   if (selectedCommit !== undefined) {
     if (!new RegExp(`^[0-9a-f]{${digestLength}}$`).test(String(selectedCommit))) throw new Error("committed ownership: the selected commit is not a full object id");
@@ -172,10 +169,6 @@ function acquire(root, { expectedCommit, expectedTree, commit: selectedCommit, r
   return Object.freeze({ repositoryRoot, pathPrefix, origin, commit, tree, objectFormat, entries, blobs, coverage });
 }
 
-/**
- * The committed source of `root`'s repository. `options.commit` selects the commit by full object id (a door source split reads the
- * selected commit's objects, never the checkout's HEAD); without it the source is HEAD. Blob-hash verification is the same either way.
- */
 export function acquireCommittedSource(root, options = {}) {
   const { expectedCommit, expectedTree, requiredPaths = [], commit } = options;
   try { return createSourceHandle(acquire(path.resolve(root), { expectedCommit, expectedTree, requiredPaths, ...(commit !== undefined ? { commit } : {}) })); }
@@ -200,10 +193,6 @@ export function committedSourceDataForInternalUse(handle) {
   return acquiredSources.get(handle) ?? null;
 }
 
-/**
- * `{ commit, tree }` of `commit` read from `root`'s object database: the full object id must name a commit, and the tree is that
- * commit's own. It reads no HEAD, no index and no status, so a dirty or moved checkout cannot change the answer. Throws on any failure.
- */
 export function resolveSelectedCommit(root, commit, { runner = spawnSync } = {}) {
   const resolvedRoot = path.resolve(root);
   const text = (args) => runGit(resolvedRoot, args, { encoding: "utf8", timeout: COMMAND_TIMEOUT_MS, runner, env: gitEnv() }).trim();
@@ -231,14 +220,12 @@ export function assertCommittedCheckoutClean(root, { expectedCommit, expectedTre
   const dirty = stripOwnLockRecords(Buffer.from(output).toString("utf8"));
   if (dirty.length) {
     const error = new CommittedSourceIncompleteError("committed ownership: protected release checkout has tracked or untracked changes");
-    // The check name and every offending path travel with the error so the CLI can name them.
     error.blocked = { check: "clean-checkout", paths: statusPaths(dirty) };
     throw error;
   }
   return true;
 }
 
-// Paths from NUL-terminated porcelain v1 records. A rename or copy record is followed by its source path as its own record.
 function statusPaths(status) {
   const records = status.split("\0").filter(Boolean);
   const paths = [];

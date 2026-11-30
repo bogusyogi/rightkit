@@ -1,11 +1,3 @@
-// The acceptance test's own row enumerator (rightkit#1514 step 3; chat gate, 2026-11-21): which rows exist for a git tree, and the files each reads, worked
-// out from the tree alone (file list with blob ids, and the manifests in it), never from the gate's planner or anything the gate writes. It covers only the
-// row kinds whose rules a tree states: the Rust formatting row per edition and the per-crate compile rows of every Cargo workspace in the tree. Every
-// other kind the gate plans (docs/audits/... the list in D:\scratch\loop-review\twelve-line-step3\row-rules-only-in-gate-code.md) is decided by a rule that
-// exists only inside gate code, so it is returned in `uncovered` and the lines say the rows it decides are not measured.
-//
-//   enumerateRows({ files: Map<path, blob>, read: (path) => text }) -> { rows: Map<id, { stage, files }>, uncovered: [kind] }
-
 const UNCOVERED = Object.freeze([
   "rustfmt buckets (rustfmt:<edition>:<n>) and the vendor, generated and fixture exemptions", "node-check", "json-parse / toml-parse / yaml-parse", "ownership-catalog", "actionlint", "shellcheck",
   "cargo-metadata", "cargo-deny / cargo-audit", "ghsa-audit / advisory-exceptions", "cargo-package-list", "changelog-version / license / secret-scan", "pnpm-lockfile / pnpm-audit",

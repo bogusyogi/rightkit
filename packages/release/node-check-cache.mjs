@@ -1,6 +1,3 @@
-// Narrow reuse identity for plain Node syntax checks. Admission still binds the
-// complete raw Class A environment; the host's runtime libraries remain under
-// the same trusted-host assumption as other locally executed tools.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -8,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 
 const hash = (data) => crypto.createHash('sha256').update(data).digest('hex');
 
-// Pure data transformation: no values are persisted, only the resulting hash.
 export function nodeCheckFingerprint(input) {
   return hash(JSON.stringify(input));
 }
@@ -59,15 +55,9 @@ export function createNodeCheckCacheDigest({ snapshot, tree, files, gateIdentity
         if (fs.realpathSync(cwd) !== root || fs.realpathSync(command) !== executable) return reject('runtime-path', scan.id);
         const target = path.resolve(root, file);
         if (!target.startsWith(root + path.sep) || fs.realpathSync(target) !== target || !fs.lstatSync(target).isFile()) return reject('source-path', scan.id);
-        // These two handles identify the surrounding run, not a Node syntax
-        // check; options and preloads remain forbidden below.
         const rows = Object.entries(childEnv).filter(([k, v]) => v !== undefined && v !== null && k !== 'RIGHTKIT_BUILD_OWNERSHIP' && k !== 'CODEX_TOOL_CALL_ID').sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-        // Options, preloads, and dynamic-loader overrides can read unbounded
-        // external files, so no cache key is issued when any are present.
         const active = (pattern) => rows.some(([k, v]) => pattern.test(k) && String(v) !== '');
         if (active(/^NODE_OPTIONS$/i)) return reject('node-options', scan.id);
-        // This host integration variable configures the computer-use REPL,
-        // not Node's CLI. Its value still participates in the fingerprint.
         if (rows.some(([k, v]) => /^NODE_/i.test(k) && k !== 'NODE_REPL_TRUSTED_BROWSER_CLIENT_SHA256S' && String(v) !== '')) return reject('node-environment', scan.id);
         if (active(/^(LD_|DYLD_)/i)) return reject('loader-environment', scan.id);
         if (active(/^(OPENSSL_CONF(?:_INCLUDE)?|OPENSSL_MODULES|SSL_CERT_(?:FILE|DIR)|ICU_DATA)$/i)) return reject('runtime-config-environment', scan.id);

@@ -1,23 +1,3 @@
-// Release preflight — verify THIS MACHINE can actually complete a build, before
-// the expensive work starts.
-//
-// Why this file exists: every one of these preconditions used to be discovered
-// by failing at it, one per build cycle, deep inside a multi-minute compile,
-// usually with an error that names a symptom rather than the cause. The
-// knowledge then lived in a commit message, a doc, or an agent's memory — which
-// only helps whoever happens to read it. An executable check helps everyone,
-// deterministically, in about a second.
-//
-// Rules for anything added here:
-//  - It must be a precondition that can FAIL A BUILD, and it must be checkable
-//    cheaply. No network calls, no compiles.
-//  - It must name the actual cause and the actual fix, not the symptom.
-//  - It must not cry wolf. A check that warns on healthy machines gets ignored,
-//    and then so does every other check. (Concrete example of what NOT to add:
-//    signing-certificate expiry. Azure Trusted Signing mints short-lived ~3-day
-//    certs on purpose and timestamps the signature, so "expires in 2 days" is
-//    the healthy state, not a problem.)
-
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
@@ -41,11 +21,6 @@ function fail(name, detail, fix) {
   return { name, status: PREFLIGHT_FAIL, detail, fix };
 }
 
-/**
- * Windows SDK tools are versioned directories; pinning one version is why builds
- * broke on machines that had a different SDK installed. Find the newest by
- * NUMERIC segment order — string sort puts 10.0.9 above 10.0.26100.
- */
 export function findWindowsSdkTool(
   tool,
   { sdkRoot = "C:\\Program Files (x86)\\Windows Kits\\10\\bin", arch = "x64", readdir = readdirSync, exists = existsSync } = {},
@@ -77,13 +52,6 @@ export function findWindowsSdkTool(
   return candidates[0];
 }
 
-/**
- * OpenSSL's ./Configure is a Perl script that needs a real Windows Perl. When a
- * build is launched from Git Bash/MSYS, PATH resolves `perl` to MSYS Perl first,
- * which lacks Locale::Maketext::Simple and dies with an error that reads like an
- * OpenSSL problem. Strawberry Perl is usually installed and simply shadowed —
- * nothing is missing, it just is not the one that wins.
- */
 export function resolveWindowsPerl({
   env = process.env,
   exists = existsSync,
@@ -96,7 +64,6 @@ export function resolveWindowsPerl({
   return null;
 }
 
-/** True when the dependency graph vendors OpenSSL, i.e. a Perl build is required. */
 export function graphVendorsOpenssl(lockPath, { read = readFileSync, exists = existsSync } = {}) {
   if (!exists(lockPath)) return false;
   try {
@@ -106,11 +73,6 @@ export function graphVendorsOpenssl(lockPath, { read = readFileSync, exists = ex
   }
 }
 
-/**
- * right-release refuses to rebuild an already-sealed version, so a stale sealed
- * record turns into a hard stop at build start. Report the next free version
- * instead of just saying "sealed".
- */
 export function nextFreeVersion(sealedDir, app, currentVersion, { readdir = readdirSync, exists = existsSync } = {}) {
   if (!exists(sealedDir)) return { taken: [], collision: false, suggestion: currentVersion };
   let entries = [];
@@ -139,7 +101,6 @@ export function nextFreeVersion(sealedDir, app, currentVersion, { readdir = read
   return { taken: [...taken], collision: true, suggestion };
 }
 
-/** The path itself, or its nearest existing ancestor (df cannot measure a directory that does not exist yet). */
 export function nearestExisting(target) {
   let current = path.resolve(target);
   for (;;) {
@@ -173,10 +134,6 @@ function commandVersion(command, args = ["--version"]) {
   return String(result.stdout ?? result.stderr ?? "").trim().split("\n")[0] || null;
 }
 
-/**
- * Run every precondition check. Pure-ish: all filesystem/process access is via
- * the injected helpers so this is testable without a real toolchain.
- */
 export function collectPreflight({
   platform,
   appRoot,
@@ -198,17 +155,11 @@ export function collectPreflight({
   runtimeBudgetAdoption = appRuntimeBudgetAdoptionCheck,
   freeDisk = freeDiskGb,
   projectType,
-  // false for a native iOS app with no Cargo host: no target bridge, Rust compiler cache or Rust budget adoption applies.
   rust = true,
-  // false skips only the target bridge and the sccache check (a native iOS app that pins a Cargo.lock has no broker target).
   bridge = true,
   msix = false,
   findSdkTool = findWindowsSdkTool,
-  // A door source split (release-source-identity.mjs `resolveReleaseSource`, row 7.04). Only the ownership check reads it: the evidence is
-  // then the selected commit's, read from the checkout's object database, whatever `repoRoot` the caller names.
   releaseSource = null,
-  // The artifact-path context of a door split (release-artifact-path.mjs, row 7.04c). When it is a split, the target-bridge check is replaced by
-  // the R-T1 check: every manifest has a bound target outside the snapshot, and nothing sits where a snapshot-relative target/ would.
   splitTargets = null,
 } = {}) {
   const checks = [];
@@ -245,11 +196,6 @@ export function collectPreflight({
     checks.push(
       !entry || entry.isSymbolicLink()
         ? ok("target-bridge", entry ? `${targetLabel} is a symbolic link` : `${targetLabel} is ready for the shared cache bridge`)
-        // A real directory here is not corruption on a broker-managed host: the
-        // build broker owns CARGO_TARGET_DIR and this is its own output (or a
-        // leftover from before it took ownership), not Cache V2's bridge target.
-        // Recommending `cache migrate` here is how an agent nearly renamed ~5.9 GB
-        // of warm broker intermediates out from under it.
         : brokerManagedHost(env)
           ? ok("target-bridge", `${target} is a real directory; broker-managed host, left untouched`)
           : fail(
@@ -275,7 +221,6 @@ export function collectPreflight({
   }
 
   if (windows) {
-    // makeappx/signtool are MSIX requirements; NSIS/portable targets sign through sign-windows.
     if (msix) {
       const makeappx = process.env.MAKEAPPX_PATH ? { version: "MAKEAPPX_PATH" } : findSdkTool("makeappx.exe");
       checks.push(
@@ -311,7 +256,6 @@ export function collectPreflight({
   }
 
   if (noBridge) {
-    // No Rust compiler cache applies to SwiftPM targets or to a native iOS app without a Cargo host.
   } else if (isBrokerManagedHost(env)) {
     checks.push(ok("compiler-cache", "broker-managed; compiler-cache selection and status are recorded in build receipts"));
   } else {
@@ -324,8 +268,6 @@ export function collectPreflight({
   }
 
   if (appRoot) {
-    // The floor protects the volume builds write to: the cargo target directory when the layout names one
-    // (builds go there, often on a different drive from the app), else the app root.
     const free = freeDisk(nearestExisting(nativeLayout?.targetDir ?? appRoot) ?? appRoot);
     if (free === null) {
       checks.push(warn("disk", "could not determine free disk space", null));
@@ -342,18 +284,14 @@ export function collectPreflight({
     }
   }
 
-  // Held-resource crates are proven at adoption: an app that links one needs its own installed measurement.
   if (appRoot && !noRust) {
     const adoption = runtimeBudgetAdoption({ appRoot, app, version, cargoLockPaths });
     if (adoption) checks.push(adoption);
   }
 
   if (repoRoot && ownership && ownershipScopeError) {
-    // The target's scan scope could not be determined (the build refuses the same config): fail closed, never scan wider.
     checks.push(fail("ownership", `ownership scope refused: ${ownershipScopeError}`, "fix the target's ownership scope configuration; the build refuses it too"));
   } else if (repoRoot && ownership) {
-    // An app living inside the RightKit workspace repository is scoped to its own directory.
-    // In a split the layout is the snapshot's (the commit's), the git root is the checkout, and the source is the one the identity module resolved.
     if (releaseSource !== null && !isReleaseSource(releaseSource)) throw new Error("preflight: the release source was not resolved by resolveReleaseSource");
     const split = releaseSource?.mode === "snapshot" ? releaseSource : null;
     const gitRoot = split ? split.checkout : repoRoot;
@@ -364,26 +302,22 @@ export function collectPreflight({
   return checks;
 }
 
-/** Release-blocking: the app keeps no unexcepted copy of a RightKit-owned capability. */
 export function ownershipCheck(repoRoot, options = {}) {
   let checked;
   const split = options.releaseSource?.mode === "snapshot" ? options.releaseSource : null;
   try { checked = (options.evidenceFactory ?? createOwnershipEvidence)(repoRoot, options.scanRoot ?? repoRoot, options.scope ?? null, ...(split ? [split] : [])); }
   catch (error) {
-    // A dirty release checkout is the app's own tree, not a RightKit trust problem (#974): name the files and the real fix.
     const dirtyPaths = error?.blocked?.check === "clean-checkout" && Array.isArray(error.blocked.paths) ? error.blocked.paths : null;
     if (dirtyPaths) return fail("ownership", `ownership evidence failed: ${error.message}: ${dirtyPaths.join(", ")}`, "commit or park these files; a release builds only from a clean committed tree");
     return fail("ownership", `ownership evidence failed: ${error.message}`, "restore protected RightKit ownership trust and catalog");
   }
   const { result, evidence, floor } = checked;
-  // R4: evidence for another commit or tree than the selected one is refused whatever produced it (a factory that read HEAD, a stale one).
   if (split && (evidence?.commit !== split.commit || (evidence?.tree !== undefined && evidence.tree !== split.tree))) {
     return fail("ownership", `ownership evidence is for commit ${String(evidence?.commit ?? "(none)").slice(0, 12)}, not the selected commit ${split.commit.slice(0, 12)}`, "the door run builds the selected commit's snapshot; re-run the door for that commit");
   }
   if (checked.ok) {
     const excepted = result.covered.length;
     const detail = excepted ? `no unapproved copies (${excepted} excepted findings)` : "no copies of RightKit-owned capabilities";
-    // Pending approval enrollment is a warning only (#262); real findings still fail below.
     return checked.enrollmentPending ? { ...warn("ownership", `${detail}; ${checked.warning}`, null), evidence, result, floor } : { ...ok("ownership", detail), evidence };
   }
   const first = result.violations[0];
@@ -408,11 +342,6 @@ export function preflightFailures(checks) {
   return checks.filter((check) => check.status === PREFLIGHT_FAIL);
 }
 
-/**
- * PATH additions the build must inherit. Today this is only Windows Perl, but it
- * is the right home for any "the tool is installed and simply not the one that
- * wins" fix — those are invisible to a plain existence check.
- */
 export function buildPathPrefix({ platform, env = process.env } = {}) {
   if (platform !== "win" && platform !== "win32") return null;
   const perl = resolveWindowsPerl({ env });

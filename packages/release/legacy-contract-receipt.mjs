@@ -1,7 +1,3 @@
-// The reading of the old contract-test receipt (rightkit.contract-test-receipt/1), kept so results sealed before the twelve-line test stay readable
-// (docs/GATE-CONTRACT.md GC-A27, rightkit#1514 step 9). Copied from the retired runner gate-acceptance.mjs (last at 1e478405c): the declarations
-// gate-release-admission.mjs needs, and the ones they use, without the three that named the runner's own files (BUDGETS_FILE, RUNNER_FILE,
-// runnerFileHashes): their hashes are `retiredRunner` in contract-nn.json. Nothing here runs a contract test.
 import { createHash, randomBytes } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -29,7 +25,6 @@ const NEEDS_FIXTURE = "needs fixture rows (criteria.md section 2, F1-F14) that d
 
 const NEEDS_INSTALL_APPROVAL = "needs install approval";
 
-/** Unknown or missing keys of `obj` against `{ required, optional }`; fail closed on both. */
 function strictKeys(obj, { required = [], optional = [] }, where) {
   if (!isObject(obj)) return [`${where}: not an object`];
   const problems = [];
@@ -39,7 +34,6 @@ function strictKeys(obj, { required = [], optional = [] }, where) {
   return problems;
 }
 
-/** GC-A21: every non-JSON log line carries a UTC stamp; JSON and the one `verdict deterministic` marker line are exempt. */
 const UTC_STAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z /;
 
 function checkUtcStamps(text) {
@@ -49,7 +43,7 @@ function checkUtcStamps(text) {
   for (const [i, line] of lines.entries()) {
     if (!line.trim()) continue;
     if (/^rightkit-gate: verdict deterministic/.test(line)) continue;
-    if (/^\s*[{}\[\]"]/.test(line)) continue; // pretty-printed JSON body
+    if (/^\s*[{}\[\]"]/.test(line)) continue;
     checked += 1;
     if (!UTC_STAMP.test(line)) problems.push(`log line ${i + 1} has no UTC stamp: ${line.slice(0, 120)}`);
   }
@@ -57,22 +51,16 @@ function checkUtcStamps(text) {
   return { ok: problems.length === 0, problems, checked };
 }
 
-/** `[stage] passed in N.Ns` and `failed in` lines of a log: [{ stage, ok, seconds }]. */
 function stageTimings(text) {
   const out = [];
   for (const m of String(text).matchAll(/\[([a-z:]+)\] (passed|failed) in (\d+(?:\.\d+)?)s/g)) out.push({ stage: m[1], ok: m[2] === "passed", seconds: Number(m[3]) });
   return out;
 }
 
-// `limitedEvidence`: the compile stage's list of type-check-only cross rows, which NN38 requires; the schema refused it until 2026-11-18, so NN38 could never pass.
 const STAGE_FIELDS = ["ok", "at", "ruleTier", "direct", "qualifyOwed", "limitedEvidence", "outputs", "snapshot", "snapshotLock", "platform", "sealed", "manifestSha256", "voided", "track", "qaReceiptDigest", "tier"];
 
 const BINDING_FIELDS = ["tree", "locks", "gate", "toolchain", "executor"];
 
-/**
- * GC-A04, GC-I05 (door half), GC-A05: the door receipt `--receipt-out` writes. `expectedTree` is `git rev-parse <commit>^{tree}`. Fail closed on unknown
- * fields; `verdict` and `refreshed` must be absent (the broker never writes them into a gate receipt).
- */
 function validateDoorReceipt(receipt, { commit, expectedTree, stages = [] }) {
   const problems = strictKeys(receipt, { required: ["schema", "commit", "app", "binding", "stages"], optional: ["brokerException"] }, "receipt");
   if (!isObject(receipt)) return { ok: false, problems };
@@ -104,22 +92,11 @@ function validateDoorReceipt(receipt, { commit, expectedTree, stages = [] }) {
   return { ok: problems.length === 0, problems };
 }
 
-/**
- * Whether the compile of a run really ran in that run. A recorded compile that "stands" is reused (`[compile] already passed ...`; the contract's E7
- * says no redundant compile is required, and the receipt keeps the OLD stage `at`), so only a run whose log has `[compile] passed in` and no
- * `already passed` line for the compile proves anything about ordering or about what a compile reads.
- */
 function compileRanFresh(log) {
   const t = String(log ?? "");
   return /\[compile\] passed in/.test(t) && !/\[compile\] already passed/.test(t);
 }
 
-/**
- * GC-T05: Class A (stage check) is finished before the compile stage starts. With `log` (the run's own log) the proof is: the compile really ran in
- * this run, the `[check] passed in` line's UTC stamp is not later than the receipt's compile `at` (the moment the compile stage began), and the check
- * stage is ok. A reused compile is returned as `{ ok: false, skipped: true }`: nothing about ordering can be read from another run's `at`.
- * Without `log` only the receipt timestamps are compared (kept for callers that hold no log).
- */
 function classABeforeCompile(receipt, log = null) {
   const check = Date.parse(receipt?.stages?.check?.at);
   const compile = Date.parse(receipt?.stages?.compile?.at);
@@ -133,7 +110,6 @@ function classABeforeCompile(receipt, log = null) {
   return checkEnd <= compile ? { ok: true, problems: [] } : { ok: false, problems: [`Class A ended at ${m[1]}, after the compile stage began at ${receipt.stages.compile.at}`] };
 }
 
-/** GC-A15, GC-A07: the output dirs a receipt records (stage outputs.dirs) are one set across stages, and none is a debug dir. */
 function outputDirsProblems(receipt) {
   const problems = [];
   const sets = [];
@@ -150,13 +126,8 @@ function outputDirsProblems(receipt) {
   return { ok: problems.length === 0, problems };
 }
 
-/**
- * The key GC-I01 names: sha256 of the canonical repository path, first 16 hex digits, over the path as the gate keys it. On Windows that is the
- * verbatim `\\?\` spelling, so this imports the gate's own `keyPath` and `repoKey` (snapshot.mjs) instead of hashing the bare path.
- */
 const repositoryKey = (canonicalPath, platform = process.platform) => repoKey(keyPath(canonicalPath, platform));
 
-/** GC-A23: the snapshot's `.rightkit-source-identity.json`. `trees` is `{ dir: tree id }` recomputed from git by the caller. */
 function validateSourceIdentity(identity, { commit, trees }) {
   const problems = strictKeys(identity, { required: ["schema", "commit", "trees"] }, "source-identity");
   if (!isObject(identity)) return { ok: false, problems };
@@ -169,7 +140,6 @@ function validateSourceIdentity(identity, { commit, trees }) {
   return { ok: problems.length === 0, problems };
 }
 
-/** GC-A22 render: the receipt a `--to render` run stores. `png(name)` returns the PNG bytes of a case (or null). */
 function validateRenderReceipt(receipt, { commit, png }) {
   const problems = strictKeys(receipt, { required: ["schema", "commit", "tree", "appDir", "package", "bin", "features", "executable", "buildOutputDir", "host", "startedAt", "endedAt", "cases"], optional: ["buildRequestId"] }, "render-receipt");
   if (!isObject(receipt)) return { ok: false, problems };
@@ -190,7 +160,6 @@ function validateRenderReceipt(receipt, { commit, png }) {
   return { ok: problems.length === 0, problems };
 }
 
-/** GC-I22: vendored vector files equal the sha256 their vectors-source.json pins and RustRight's own bytes; a missing upstream directory fails, it is not skipped. */
 function vectorsProblems({ source, files, upstream = null, upstreamDir = null }) {
   const problems = strictKeys(source, { required: ["schema", "note", "source", "files"] }, "vectors-source");
   if (!isObject(source?.files)) return { ok: false, problems: [...problems, "vectors-source.files missing"] };
@@ -207,7 +176,6 @@ function vectorsProblems({ source, files, upstream = null, upstreamDir = null })
   return { ok: problems.length === 0, problems };
 }
 
-/** GC-I18 (static half): the digest the gate pins is the installed runtime's. */
 function brokerDigestProblems({ manifest, pins }) {
   const problems = [];
   if (!isObject(manifest) || !isSha(manifest.brokerDigest)) problems.push("runtime manifest has no brokerDigest sha256");
@@ -216,12 +184,6 @@ function brokerDigestProblems({ manifest, pins }) {
   return { ok: problems.length === 0, problems };
 }
 
-/**
- * S2 (GC-A24, GC-A19, NN01): a warm rerun of the same commit. Against the first run `prev` (id -> row) and the rerun `next`:
- *  - every Class A scan of the rerun answered `hit` (a `ran` there is a failure, a skipped row is a failure). There is no uncached family any more:
- *    pnpm-lockfile and advisory-exceptions took GC-A19/GC-A24 keys (commit af0704a05, 2026-11-05), so NN01 ("any Class A row is ran") covers them too;
- *  - the key of every row equals the first run's key byte for byte.
- */
 function assertWarmRerun(prev, next) {
   const problems = [];
   let hits = 0;
@@ -238,17 +200,12 @@ function assertWarmRerun(prev, next) {
   return { ok: problems.length === 0, problems, hits };
 }
 
-/**
- * S3 (GC-A24): one `.rs` edit. Exactly one `rustfmt` row `ran` (that file's), plus any per-file rows that read it (secret-scan, licence); every other
- * Class A key equals the previous run. `perFile` is a RegExp of the row ids allowed to run besides rustfmt.
- */
 function assertOneFileEdit(prev, next, { perFile = /^(secret-scan|licen[cs]e)/ } = {}) {
   const problems = [];
   const ranA = [...next.values()].filter((r) => r.class === "A" && r.coverage === "ran");
   const rustfmt = ranA.filter((r) => r.id.startsWith("rustfmt"));
   if (rustfmt.length !== 1) problems.push(`${rustfmt.length} rustfmt rows ran, expected exactly 1 (${rustfmt.map((r) => r.id).join(", ")})`);
   for (const r of ranA) if (!r.id.startsWith("rustfmt") && !perFile.test(r.id)) problems.push(`${r.id}: ran but does not read the edited file`);
-  // A row that ran because its input changed has a new key; a ran row that kept its key is an unexplained miss (and a row without a key cannot show a change).
   for (const r of ranA) {
     const before = prev.get(r.id);
     if (!before) problems.push(`${r.id}: ran but is absent from the previous run, so no changed key can be shown`);
@@ -267,12 +224,6 @@ const metadataLabel = (id) => (id === "cargo-metadata" ? "." : id.startsWith("ca
 
 const packageListUnit = (id) => (id.startsWith("cargo-package-list:") ? id.slice("cargo-package-list:".length) : id === "cargo-package-list" ? "" : null);
 
-/**
- * S4 (GC-A19): a manifest edit reruns `cargo-metadata` and `cargo-package-list` for the edited manifest's workspace ONLY. `workspace` is that
- * workspace's directory ("." for the root), `workspaces` every workspace directory of the commit and `crates` `{ workspaceDir: [crate names] }`.
- * The workspace's own `cargo-metadata` row must have run with a new key; any `cargo-metadata` or `cargo-package-list` row of another workspace that
- * ran, and any such row that cannot be attributed to a workspace, fails.
- */
 function assertManifestEdit(prev, next, { workspace, workspaces = [], crates = {} } = {}) {
   const problems = [];
   if (typeof workspace !== "string") return { ok: false, problems: ["the edited manifest's workspace is not known"], ran: [] };
@@ -314,15 +265,12 @@ function assertManifestEdit(prev, next, { workspace, workspaces = [], crates = {
   return { ok: problems.length === 0, problems, ran };
 }
 
-/** S9: two git listings taken at different times must be byte equal. */
 function sameListing(name, a, b) {
   return a === b ? { ok: true, problems: [] } : { ok: false, problems: [`${name} changed: ${JSON.stringify(a).slice(0, 160)} -> ${JSON.stringify(b).slice(0, 160)}`] };
 }
 
-/** S9 and GC-A01: the one-worktree rule (`git worktree list --porcelain` has one `worktree ` row). */
 const worktreeCount = (porcelain) => String(porcelain).split(/\r?\n/).filter((l) => l.startsWith("worktree ")).length;
 
-/** GC-T20: no hook of the fixture's hooks directory (`.sample` files excepted) mentions the gate. `files` is `{ name: text }`. */
 function hookProblems({ files, hooksPath = null }) {
   const problems = [];
   for (const [name, text] of Object.entries(files)) {
@@ -332,12 +280,8 @@ function hookProblems({ files, hooksPath = null }) {
   return { ok: problems.length === 0, problems };
 }
 
-/**
- * How to start a gate launcher. A `.cmd`/`.bat` launcher cannot be spawned directly on Windows (Node refuses it): it goes through `cmd.exe /d /s /c`
- * with verbatim arguments. Every argument and the launcher path must be free of cmd metacharacters (`" % ^ & | < > CR LF`); one that is not throws.
- */
 function launchSpec(gate, args, { platform = process.platform, comspec = process.env.ComSpec || "cmd.exe" } = {}) {
-  if (/\.mjs$/i.test(gate)) return { command: process.execPath, args: [gate, ...args], options: {} }; // as the host launcher starts a sealed gate: node <entry> <args>
+  if (/\.mjs$/i.test(gate)) return { command: process.execPath, args: [gate, ...args], options: {} };
   if (platform !== "win32" || !/\.(cmd|bat)$/i.test(gate)) return { command: gate, args, options: {} };
   const unsafe = /["%^&|<>\r\n]/;
   for (const a of [gate, ...args]) if (unsafe.test(a)) throw new Error(`argument ${JSON.stringify(a)} is not safe to pass through cmd.exe`);
@@ -345,15 +289,6 @@ function launchSpec(gate, args, { platform = process.platform, comspec = process
   return { command: comspec, args: ["/d", "/s", "/c", `"${[gate, ...args].map(quote).join(" ")}"`], options: { windowsVerbatimArguments: true } };
 }
 
-// ---------------------------------------------------------------------------------------------------------------------------------------------
-// The run sequence (criteria.md section 3) and the clauses each step asserts.
-// ---------------------------------------------------------------------------------------------------------------------------------------------
-// ---------------------------------------------------------------------------------------------------------------------------------------------
-// Non-negotiables NN01-NN19 (GATE-CONTRACT [GC-A27]). Adrian, 2026-11-05: "each implement like cache etc should be written into part of an e2e test i.e.
-// final state. so anything that breaks it next time fails"; "no reruns, no repeat calls. no going over things that haven't changed. fully optimizations".
-// `steps` are the S-steps that produce each one's evidence. A non-negotiable is never "unchecked" on a host that can run it: when its step ran, missing
-// evidence is a failure with the reason; when its step was not selected (a `--steps` subset) it is "not-evaluated" and the verdict says the run is partial.
-// ---------------------------------------------------------------------------------------------------------------------------------------------
 const NN = Object.freeze([
   { id: "NN01", steps: ["S2"], title: "An unchanged commit runs no Class A row", evidence: "warm --to check and --to compile coverage, twice" },
   { id: "NN02", steps: ["S2"], title: "An unchanged commit runs no Class B row", evidence: "warm --to compile coverage, twice" },
@@ -376,7 +311,6 @@ const NN = Object.freeze([
   { id: "NN19", steps: ["S0"], always: true, title: "The gate under test is the installed sealed gate", evidence: "--version, launcher" },
 ]);
 
-/** NN20-NN43 (GC-A27 as extended 2026-11-05). `post` ones are judged from the finished result (NN34, NN35). */
 const NN_EXT = Object.freeze([
   { id: "NN20", steps: ["S12"], title: "One edited crate recompiles only that crate and its dependents", evidence: "S12 crate-edit compile coverage" },
   { id: "NN21", steps: ["S12"], title: "One edited lockfile reruns only the rows that read it", evidence: "S12 lock-edit coverage" },
@@ -412,30 +346,18 @@ const LADDER = Object.freeze(["check", "compile", "test", "render", "dev", "pack
 
 const RECEIPT_STAGES = new Set(["check", "compile", "package", "qualify"]);
 
-// ---------------------------------------------------------------------------------------------------------------------------------------------
-// Clause assertions. Each CHECKS entry is `(ctx) => { status: "pass"|"fail"|"unchecked", evidence: [..], problems: [..] }` or a list of them. `ctx.runs`
-// holds the runs of the sequence by label; a clause needing a run that is absent is "unchecked". The summary of a clause across checks is: any fail
-// -> fail; else all real checks pass and no blocking "missing" part -> pass; else unchecked.
-// ---------------------------------------------------------------------------------------------------------------------------------------------
 const verdict = (res, evidence) => ({ status: res.ok ? "pass" : "fail", evidence, problems: res.problems });
 
 const unchecked = (why) => ({ status: "unchecked", evidence: [], problems: [why] });
 
-/** An unchecked part that keeps the clause from passing although other parts passed. */
 const missing = (why) => ({ status: "unchecked", blocksPass: true, evidence: [], problems: [why] });
 
 const needRun = (ctx, label) => ctx.runs[label] ?? null;
 
-/** A run whose nonzero exit is the demanded outcome (a negative, a judged refusal, or an S17 cached-failure leg): clause checks judge its evidence, never its exit. */
 const expectedFailure = (r) => Boolean(r.negative) || r.refusal !== undefined || r.expectedFailure === true;
 
 const firstRows = (ctx, ...labels) => { for (const l of labels) if (ctx.runs[l]?.rows) return ctx.runs[l]; return null; };
 
-/**
- * The running broker's `{ pid, startedMs }` for GC-I15 (S0 and S9 compare it), or null when it cannot be established (fail safe). Mac: exactly one of the two launchd
- * entries the broker alternates between at a cutover (`dev.rustright.broker`, `dev.rustright.broker.b`) is running. Windows: exactly one `rustright-broker` process.
- * Linux has no broker. `run` and `uid` are test seams.
- */
 function runningBrokerProcess({ platform = process.platform, run = spawnSync, uid = process.getuid?.() } = {}) {
   if (platform === "win32") {
     try {
@@ -460,13 +382,11 @@ function runningBrokerProcess({ platform = process.platform, run = spawnSync, ui
   } catch { return null; }
 }
 
-/** GC-I15: the broker process (pid and start) is the same at S0 and S9; the gate launched none. */
 function brokerUnchanged(a, b) {
   if (!a || !b) return { ok: false, problems: ["the broker process was not established at S0 or at S9"] };
   return a.pid === b.pid && a.startedMs === b.startedMs ? { ok: true, problems: [] } : { ok: false, problems: [`broker pid/start changed: ${JSON.stringify(a)} -> ${JSON.stringify(b)}`] };
 }
 
-/** GC-T19: the check stage's recorded rule tier is the tier the stage owes (compile below qualify, release at qualify). */
 function ruleTierProblems(receipt, stage) {
   const tier = receipt?.stages?.check?.ruleTier;
   const want = stage === "qualify" || stage === "release" ? "release" : "compile";
@@ -475,19 +395,10 @@ function ruleTierProblems(receipt, stage) {
 
 const CONTRACT_FILE = path.resolve(here, "..", "..", "docs", "GATE-CONTRACT.md");
 
-// ---- NN19 / NN30 / NN31: the receipt ---------------------------------------------------------------------------------------------------------------
 const CONTRACT_RECEIPT_SCHEMA = "rightkit.contract-test-receipt/1";
 
 const validWaiver = (w) => isObject(w) && typeof w.clause === "string" && /^GC-/.test(w.clause) && w.by === "Adrian" && typeof w.words === "string" && w.words.trim().length > 0;
 
-/** `--verify-release`: the receipt of the host that releases or installs passes, for the gate commit and sealed gate, with the contract and runner it was
- * judged by. Per host (Adrian 2026-11-07: "why would both machines be tied to each other in such a way for anything?"): one host's receipt never
- * stands for or blocks the other. `b` is optional; when given, each receipt is judged on its own. */
-// The same bindings the installer's promotion makes (rustright-install trusted-gate promote, GB-98), so the two checks cannot disagree about a receipt:
-// `budgetsSha256` the budgets it was judged against, `runnerFiles` every file of the runner ([{ name, sha256 }], exact set), `brokerRuntimeDigest` the
-// broker installed on this host. Each is compared when given; the command line always gives all of them.
-// `archive`: { sha256, integrity } of a package archive (archiveIdentity). When given, the receipt must be a candidate's and must name exactly that
-// archive: this is the comparison a publication makes between the bytes it is about to publish and the bytes that were tested.
 function verifyReleaseReceipts(a, b = null, { commit = null, contractSha256 = null, runnerSha256 = null, waivers = [], host = null, sealedSha256 = null, budgetsSha256 = null, runnerFiles = null, brokerRuntimeDigest = null, archive = null } = {}) {
   const problems = [];
   if (host && a?.host !== host) problems.push(`the receipt is from ${a?.host ?? "no host"}, this host is ${host}`);
@@ -496,15 +407,11 @@ function verifyReleaseReceipts(a, b = null, { commit = null, contractSha256 = nu
     if (!isObject(r) || r.schema !== CONTRACT_RECEIPT_SCHEMA) { problems.push(`${w}: not a ${CONTRACT_RECEIPT_SCHEMA}`); continue; }
     if (r.ok !== true || !/^PASS /.test(String(r.verdict))) problems.push(`${w}: verdict ${JSON.stringify(r.verdict)} is not a PASS`);
     if (!isCommit(r.commit)) problems.push(`${w}: commit is not a 40-hex sha`);
-    // A candidate's receipt is what promotion keeps (NN31: tested as a candidate, then promoted), so both kinds are a sealed gate's receipt.
     if (!["installed", "candidate"].includes(r.gate?.kind) || !isSha(r.gate?.sealedSha256)) problems.push(`${w}: not a sealed gate's receipt (kind ${JSON.stringify(r.gate?.kind)})`);
-    // The receipt must be for the very gate being released or installed, not for some other gate of the same commit.
     else if (sealedSha256 !== null && r.gate.sealedSha256 !== sealedSha256) problems.push(`${w}: it is for the sealed gate ${r.gate.sealedSha256}, the gate in question is ${sealedSha256}`);
     for (const id of Object.keys(r.nn ?? {})) if (r.nn[id] !== "pass") problems.push(`${w}: ${id} is ${r.nn[id]}`);
-    // The exact set, by name: a count let a receipt with other or fewer rules through (the list had grown to 42 while this line still said 38).
     const have = Object.keys(isObject(r.nn) ? r.nn : {}); const missing = NN_ALL_IDS.filter((id) => !have.includes(id)); const unknown = have.filter((id) => !NN_ALL_IDS.includes(id));
     if (missing.length || unknown.length) problems.push(`${w}: its non-negotiables are not the contract's ${NN_ALL_IDS.length}${missing.length ? `; missing ${missing.join(", ")}` : ""}${unknown.length ? `; unknown ${unknown.join(", ")}` : ""}`);
-    // The list must be there, as the installer's promotion requires: a receipt that leaves it out is not read as "nothing unchecked".
     if (!Array.isArray(r.uncheckedClauses)) problems.push(`${w}: it does not state which operative clauses were left unchecked (uncheckedClauses is missing)`);
     const open = (Array.isArray(r.uncheckedClauses) ? r.uncheckedClauses : []).filter((id) => !waivers.some((x) => validWaiver(x) && x.clause === id));
     if (open.length) problems.push(`${w}: ${open.length} operative clause(s) unchecked and not waived by Adrian by name (${open.slice(0, 8).join(", ")}${open.length > 8 ? ", ..." : ""})`);
@@ -528,26 +435,11 @@ function verifyReleaseReceipts(a, b = null, { commit = null, contractSha256 = nu
   return { ok: problems.length === 0, problems };
 }
 
-/**
- * The launches that cannot be served from a cache, so a run that really happened shows broker jobs in them: the two S12 compiles of commits
- * the runner has just made. S11, the run with the cache moved aside, is NOT one: by design it stops for approval before anything runs and
- * sends no broker job. Sealed with the gate, with what the broker's signed claim for each must say (contract-nn.json `signedLaunches`). `label` is the launch's
- * step label as the nonce carries it; `commands`: the stage words of which at least one job must have run in it; `exitCode`: the expected
- * result of every job of the launch; `commit`: "any" means the runner made the commit for that launch (an edit): every job of the launch must
- * name one same 40-hex commit, and it must not be the fixture commit the receipt states.
- */
 const CONTRACT_SIGNED_LAUNCHES = Object.freeze([
   Object.freeze({ label: "S12:crate", commands: Object.freeze(["clippy", "test", "build", "check", "doc"]), exitCode: 0, commit: "any" }),
   Object.freeze({ label: "S12:manifest", commands: Object.freeze(["clippy", "test", "build", "check", "doc"]), exitCode: 0, commit: "any" }),
 ]);
 
-/**
- * Which package archive a sealed gate folder was installed from, worked out from the seal itself and not from anyone's statement.
- * The seal is the sha256 of the folder's manifest (one line per file: path, a tab, kind, a tab, "-", a tab, sha256). The installer writes
- * `trusted-gate-source.json` at the folder's root before sealing, so the manifest has a line for it. So: the manifest must hash to `sealedSha256`;
- * it must list that file exactly once; `sourceBytes` must hash to the listed value; and the record must be for @rightkit/release.
- * Returns { ok, problems, archive: { sha256, integrity, version } | null }.
- */
 function archiveOfSeal({ sealedSha256, manifestBytes, sourceBytes }) {
   const problems = [];
   if (!isSha(sealedSha256)) problems.push("no seal to check the manifest against");
@@ -562,7 +454,6 @@ function archiveOfSeal({ sealedSha256, manifestBytes, sourceBytes }) {
   return { ok: problems.length === 0, problems, archive: problems.length === 0 ? { sha256: src.sha256, integrity: src.integrity, version: src.version } : null };
 }
 
-/** The identity of a package archive as a receipt states it: sha256 of its bytes (hex) and the npm integrity (sha512, base64). */
 function archiveIdentity(bytes) {
   return { sha256: createHash("sha256").update(bytes).digest("hex"), integrity: `sha512-${createHash("sha512").update(bytes).digest("base64")}` };
 }
@@ -579,7 +470,6 @@ const CHECKS = {
       const stamps = checkUtcStamps(run.log);
       out.push({ label, ...verdict(stamps, [`${run.logPath} (every line)`]) });
       if (run.exit === 0 && ["check", "compile", "package", "qualify"].includes(run.stage)) {
-        // A reused stage prints `[stage] already passed ...` instead of a timing line; only a stage that ran owes `passed in`.
         const reused = new RegExp(`\\[${run.stage}\\] already passed`).test(run.log);
         const timings = stageTimings(run.log).filter((t) => t.stage === run.stage);
         if (!reused || timings.length) out.push({ label, ...verdict({ ok: timings.length > 0 && timings.every((t) => t.ok), problems: timings.length ? [] : [`no "[${run.stage}] passed in" line`] }, [`${run.logPath} ([${run.stage}] passed in)`]) });
@@ -622,7 +512,6 @@ const CHECKS = {
     return out.length ? out : unchecked("no receipt records stage outputs");
   },
   "GC-A23": (ctx) => {
-    // Read right after each run (the snapshot is re-synced by every later step), never at the end.
     const out = [];
     for (const [label, run] of Object.entries(ctx.runs)) {
       if (!run.sourceIdentity) continue;
@@ -649,8 +538,7 @@ const CHECKS = {
     try { source = JSON.parse(fs.readFileSync(path.join(dir, "vectors-source.json"), "utf8")); for (const n of fs.readdirSync(dir)) if (n.endsWith(".json")) files[n] = fs.readFileSync(path.join(dir, n)); } catch (e) { return { status: "fail", evidence: [dir], problems: [e.message] }; }
     const up = ctx.rustrightContracts;
     let upstream = null;
-    // GC-I22 pins copies of RustRight's COMMITTED blobs; the working tree's bytes are the checkout's (CRLF on Windows), never the pin's.
-    if (up && fs.existsSync(up)) { upstream = {}; const repoRoot = path.resolve(up, "..", ".."); for (const n of Object.keys(source.files ?? {})) { const pin = source.files[n]?.commit ?? source.source?.commit; try { if (pin) upstream[n] = git(repoRoot, ["cat-file", "blob", `${pin}:docs/contracts/${n}`], { buffer: true }); } catch { /* reported as "no copy" by vectorsProblems */ } } }
+    if (up && fs.existsSync(up)) { upstream = {}; const repoRoot = path.resolve(up, "..", ".."); for (const n of Object.keys(source.files ?? {})) { const pin = source.files[n]?.commit ?? source.source?.commit; try { if (pin) upstream[n] = git(repoRoot, ["cat-file", "blob", `${pin}:docs/contracts/${n}`], { buffer: true }); } catch {  } } }
     return verdict(vectorsProblems({ source, files: { ...files }, upstream, upstreamDir: up }), [path.join(dir, "vectors-source.json"), up ?? "RustRight docs/contracts"]);
   },
   "GC-I18": (ctx) => {

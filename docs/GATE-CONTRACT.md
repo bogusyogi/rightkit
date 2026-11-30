@@ -1,5 +1,55 @@
 # RightKit gate contract
 
+## Non-Negotiables (NN-1 - NN-32)
+### Step 1C amendments (0.6.96, supersede where they conflict)
+
+- GC-A07 updated: gate ends at package. No dev/qualify/test stage, no qa-native build, no DEV_TIER_FEATURES, no development.mjs gate route. QA runs outside gate against installed package (Step 2/3).
+- GC-A09 kept: tests isolated by injection; no test-mode feature; EN1-EN7 ban fake/mock/seed data & unapproved unit tests.
+- GC-A10 updated: QA journeys run outside gate on exact sealed package with snapshot/restore; valid QA receipt (package SHA-256 + journey-list SHA-256 + session record) required for app release/upload/publish (L18).
+- GC-A17 kept with L16: main-only on Adrian machines; carve-outs GHA detached HEAD (GITHUB_ACTIONS=true, refs/heads/main) & --commit <base> from main checkout. Cloud branches per GC-A17.
+- GC-I10 updated: journey crates compiled in compile stage without running them; receipt records binary path + SHA-256.
+- GC-A30 (new): Class A first & capped: early checks (G28 citations, version-sealed, notice digests, registry pins incl. compile-only, version feed, signing readiness) run in Class A before compile; gate & test-runner concurrency capped so 3 apps <=80% CPU (AA15); hidden spawns; no swallowed TOML errors.
+- GC-A31 (new): workspace grouping & cache integrity: one request per workspace/stage/feature-set, 2-phase pre-sidecar/web lint, no clippySeparate/--features solos, proc-macro/missing-generated failures never cached, compile rows keyed on broker protocol version.
+- GC-A32: build failure after Class A = 6-field breakdown (what, why, avoidable, whose fault, why Class A missed it, prevention), STOP, wait for Adrian go.
+- GC-A16 & GC-A28 superseded (above). GC-A18 & AA03 aligned: 2-phase pre-sidecar/web lint with frontendDist binding.
+
+
+| ID | Rule |
+|---|---|
+| NN-1 | One gate (rightkit-gate), one broker, one release binary, QA outside gate |
+| NN-2 | Work on main in primary checkout; no branches/worktrees for Adrian machines |
+| NN-3 | Do not touch crates/rightkit-control, crates/rightkit-qa, rustright, app repos in Step 1 |
+| NN-4 | Code everything in a step, then build once |
+| NN-5 | Gate ends at package; no --to dev/qualify/test, no qa-native build |
+| NN-6 | Class A first, before any compile/broker job (AA01) |
+| NN-7 | 2-phase pre-sidecar/web lint kept (2026-11-30 ruling, GC-A18/AA03) |
+| NN-8 | One broker request per workspace/stage/feature-set (AA03) |
+| NN-9 | Host target only; no cross-target jobs (L12) |
+| NN-10 | 3 concurrent apps <=80% CPU/RAM (AA15) |
+| NN-11 | No visible windows (AA12) |
+| NN-12 | Schema-3 history in new filename; 0.6.94 coexists (L3) |
+| NN-13 | Never cache proc-macro panics or missing generated inputs |
+| NN-14 | Key compile rows on broker client protocol version, not binary hash |
+| NN-15 | Launcher reads pointer file written only by promote/demote; pinned Node |
+| NN-16 | secret-scan.mjs ships in @rightkit/release tarball |
+| NN-17 | Snapshot staging records own staged outputs; no preserved-dir crash |
+| NN-18 | Valid QA receipt required for app release/upload/publish (L18) |
+| NN-19 | Journey crates compiled in compile, not run; path+SHA-256 in receipt (GC-I10) |
+| NN-20 | Unit stage kept only for RightKit/RustRight/Adrian-approved app tests |
+| NN-21 | EN1-EN7 enforcement (not E1-E7); planted cases prove scanner in Step 1 |
+| NN-22 | Per-app EN blocking activates at Step 3, not Step 1 |
+| NN-23 | Evidence sheet Why-it-will-pass (file:line) filled before any run |
+| NN-24 | Pulse clean origin/main 3-build pass before Pulse local commits |
+| NN-25 | app-acceptance across HeardRight+CodeRight+Pulse together (AA01-AA21) |
+| NN-26 | L16 main-only with GHA detached-HEAD & --commit carve-outs |
+| NN-27 | Expected stage times printed; overruns reported immediately (L17) |
+| NN-28 | Snapshot staging serialized under L5 co-holding |
+| NN-29 | Early checks in Class A: G28, sealed versions, notices, pins, feed, signing |
+| NN-30 | No swallowed smol-toml load errors |
+| NN-31 | Hidden spawns in license-appendix & comment-only-diff tools |
+| NN-32 | Build failure after Class A: 6-field breakdown, STOP, wait for Adrian go |
+
+
 **Status:** **LOCKED** on 2026-10-28, **reopened** by Adrian on 2026-10-31 for the section "Build entry, broker and exceptions" (§1A) and the Linux broker wording it reconciles; see the dated line of 2026-10-31 at the top. Otherwise LOCKED with Adrian's blessing (Adrian, RK chat: "both commit the docs, mark it as locked with my blessing"); the commit that carries this line is the locked revision, and it changes only on Adrian's explicit reopen. Three interface gaps relayed by Adrian on 2026-10-28 (Linux output-directory pinning, snapshot-aware Class A, live-scan refresh before verdict reuse) are closed in §1 "Broker interface" and rows E16 to E18 before the lock. Target-state contract signed off by Fable on 2026-10-28, as relayed by Adrian in this chat. Review is **COMPLETE** for the 16:44 revision, re-stated after the boundary with [rustright/docs/BROKER-CONTRACT.md](../../rustright/docs/BROKER-CONTRACT.md) was agreed with the RR chat (Fable, rustright session fdd027b9) and written into §1 of both files on 2026-10-28. Bullets added after that signoff (Class A input binding, qualification policy, push/build separation, retry coordination, six publication subrows) were reviewed by Fable at 16:55: accepted; the push/build separation bullet is confirmed by Adrian (2026-10-28); the input-binding blocker clause is replaced by the commit-only snapshot build model Adrian chose (2026-10-28). Earlier HEAD `e098fc4c` alone is not this contract. Adrian's original review condition was: “we will get to execution once fable signs off on the contract.” Fable's target-state signoff satisfies that review condition; Adrian's separate instruction to keep execution on hold remains in force. Open design items belong to Phase 0, not further contract review. Signoff does not certify implementation or authorize reserved trust-policy, production, or publication changes. All runtime, simulated-host, installed-host, qualification, & publication results remain **NOT RUN**. Issue: [rightkit#1254](https://github.com/bogusyogi/rightkit/issues/1254).
 
 2026-11-07: **Broker cutover scope reopened by Adrian:** seamless handover is retired in favor of explicit queue cancellation, process termination & restart. The boundary below records gate obligations; [BROKER-CONTRACT interface item 22](../../rustright/docs/BROKER-CONTRACT.md) owns the sequence. Source implementation & installed-host acceptance remain pending ([rustright#233](https://github.com/bogusyogi/rustright/issues/233)).
@@ -120,7 +170,7 @@ Adrian, 2026-11-02 (relayed by the cloud agent): "anything run through the Mac o
 
 Adrian, 2026-11-03: "i wnat all dev completely gone. all debug too. completely gone, all apps. not allowed through the gate, or the broker. single build dir per app/ cargo.toml or whatever. never another, hard block."
 
-[GC-A16] 2026-11-03: **Dev builds are signed but not notarized.** Notarization does not affect macOS permissions, which follow the signature and the app identity (GC-T12). Adrian, 2026-11-03: "dev builds can skip notarization if it doens't affect permissions etc."
+[GC-A16] 2026-11-03: **Superseded by Step 1 (gate ends at package; no dev build).** Formerly: Dev builds are signed but not notarized. Notarization does not affect macOS permissions, which follow the signature and the app identity (GC-T12). Adrian, 2026-11-03: "dev builds can skip notarization if it doens't affect permissions etc."
 
 [GC-A17] 2026-11-03: **Cloud agents work on branches.** The no-branch, no-worktree rules (GC-A01) apply to Adrian's machines. Cloud agents commit on `claude/*` branches, and the cloud owner merges them to `main`. Adrian, 2026-11-03: "cloud agents work on branches. the rule is for my machines".
 
@@ -218,7 +268,7 @@ Adrian, 2026-11-03: "i wnat all dev completely gone. all debug too. completely g
 - **Evidence.** Every gate line that reports held ownership names a reclaim and its proofs: `build ownership held <handle> (reclaimed from <old>: <proofs>)`.
 - Status: implemented on the Mac and the Dell; proven live on the Mac 2026-11-05 twice (an interrupted 140-crate batch was reclaimed by the next run each time). Independent of [GC-A25], which stays proposed.
 
-[GC-A28] 2026-11-06: **`right-release dev` and `test` on the snapshot route get their build number from the gate, keep their outputs out of the snapshot, and an ignored empty directory is admitted like an ignored file** (Pulse Mac dev install, 2026-11-06: `ASSEMBLY_VERSION_UNAVAILABLE`, then a `.right-release` path, two empty tool directories and a changed staged sidecar in the snapshot verify). Adrian, 2026-11-06: "build, install. let pulse build, any issues, fix and build and install again".
+[GC-A28] **Superseded by Step 1 (gate ends at package).** 2026-11-06: **`right-release dev` and `test` on the snapshot route get their build number from the gate, keep their outputs out of the snapshot, and an ignored empty directory is admitted like an ignored file** (Pulse Mac dev install, 2026-11-06: `ASSEMBLY_VERSION_UNAVAILABLE`, then a `.right-release` path, two empty tool directories and a changed staged sidecar in the snapshot verify). Adrian, 2026-11-06: "build, install. let pulse build, any issues, fix and build and install again".
 - **Build number.** The snapshot's `.git` is a config-only stub, so `git` cannot count commits inside it. On the snapshot route `--to dev` and `--to test` count the commit in the primary checkout (`git rev-list --count <commit>`, once `git rev-parse --is-shallow-repository` is not `true`) and hand it to the right-release child as `RIGHT_BUILD_NUMBER`. `commitCount` (`assembled-app.mjs`) returns that value when it is a positive integer and otherwise runs git as before, so its shallow-history refusal is unchanged. A shallow checkout hands down nothing and the gate says so; an app that stamps `CFBundleVersion` then refuses with `ASSEMBLY_VERSION_UNAVAILABLE`.
 - **Xcode folder.** The assembled-app fallback Xcode output folder (`.right-release/assembled-app`, used when no `RIGHTKIT_RUN_ROOT` is set) resolves in the checkout's same app-relative directory inside a source split, like the release lock and the Linux artifacts, because `.right-release` is a reserved path of the stage-output ledger.
 - **Sidecar mode.** The door's one staging of the app's sidecars in a `--to dev` run (`stageSidecarsOnce`) runs in dev mode (`RIGHTKIT_BUILD_MODE=dev`), the mode `right-release dev` gives every step it runs, so the app's own `stage-sidecar` step in its dev build finds the same mode, features and bytes and changes nothing (its receipt is kept byte for byte when it differs only in what a run observes about itself: `stagedAt`, each file's `changed` and `cached`, and `wiped`); staged in release mode first, that step re-staged dev-mode bytes and a new receipt, which the ledger refuses as a changed staged entry. Every other stage stages as before.

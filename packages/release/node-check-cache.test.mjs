@@ -16,7 +16,6 @@ function fixture(t) {
   fs.writeFileSync(path.join(gatePackage, 'gate.mjs'), 'export {};\n');
   const nodePath = path.join(base, 'node-copy');
   fs.copyFileSync(process.execPath, nodePath);
-  // planScans adds this field to every row when snapshot targets are bound.
   const scan = { id: 'node-check:entry.js', class: 'A', tool: 'node', root: 'content', args: ['--check', 'entry.js'], env: { RK_SNAPSHOT_TARGETS: '{}' } };
   const context = { cwd: snapshot, command: nodePath, childEnv: { PATH: '/fixed', RIGHTKIT_BUILD_OWNERSHIP: 'first', CODEX_TOOL_CALL_ID: 'first', CODEX_OTHER: 'fixed', NODE_REPL_TRUSTED_BROWSER_CLIENT_SHA256S: 'host-hash', ...scan.env } };
   const make = (tree = 'tree') => createNodeCheckCacheDigest({ snapshot, tree, files: ['entry.js'], gateIdentity: 'gate', gatePackage, nodePath });

@@ -1,33 +1,22 @@
-// The direct (Linux) host's evidence for a snapshot compile (item 7 rows 7.09, 7.12, 7.18; GATE-CONTRACT "Broker interface"):
-//   - the output directory, resolved in the PRIMARY CHECKOUT with the stage's environment before the source location changes, with
-//     its inputs recorded (7.09);
-//   - the receipt the gate writes itself, "the same field names minus the broker-only ones (admission, queue, reusedFrom)" (7.18),
-//     and the consumer-side matrix that refuses a receipt that lacks one, carries a broker-only one, (7.22 Linux half).
-// Pure functions with injected spawn and file system: the gate (bin/rightkit-gate.mjs) wires them to the host.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 export const DIRECT_RECEIPT_SCHEMA = "rightkit.gate-direct-receipt/1";
 export const DIAGNOSTICS_SCHEMA = "rightkit.gate-direct-diagnostics/1";
-/** The names GATE-CONTRACT lists as broker-only: a direct receipt never carries them. */
 export const BROKER_ONLY_FIELDS = Object.freeze(["admission", "queue", "reusedFrom"]);
-/** The contract's returned-evidence names a direct receipt carries (7.18). `snapshot.path|treeAtStart|treeAtExit` are checked inside `snapshot`. */
 export const DIRECT_RECEIPT_REQUIRED = Object.freeze(["requestId", "brokerVersion", "executor", "commit", "snapshot", "declaredInputDigests", "verdict", "timingsMs", "exit", "diagnosticsPath", "outputDir", "refreshed"]);
 export const TIMING_FIELDS = Object.freeze(["bind", "cargo", "afterExitBind", "diagnostics"]);
-/** The environment a `cargo metadata` target resolution reads: recorded by value (the rest of the environment by digest only). */
 export const TARGET_ENV_NAMES = Object.freeze(["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]);
 
 const failed = (r) => !r || Boolean(r.error) || r.status !== 0;
 const why = (r) => String(r?.error?.message ?? r?.stderr ?? "").trim().split(/\r?\n/).slice(-3).join(" | ");
 
-/** True when `child` is `parent` or below it (lexically, after resolving both). */
 export function isWithin(parent, child) {
   const rel = path.relative(path.resolve(parent), path.resolve(child));
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
-/** The stage environment a resolution ran with: the target-relevant names by value, the whole environment by digest. */
 export function envInputs(env) {
   const record = {};
   for (const name of TARGET_ENV_NAMES) record[name] = typeof env?.[name] === "string" ? env[name] : null;
@@ -35,14 +24,6 @@ export function envInputs(env) {
   return { ...record, digest: createHash("sha256").update(all).digest("hex") };
 }
 
-/**
- * The absolute output directory Cargo would use for one workspace, resolved where the contract says: `cargo metadata --format-version 1
- * --no-deps` run with its working directory in the PRIMARY CHECKOUT (never the snapshot) and with the stage's environment, so
- * `CARGO_TARGET_DIR`, `.cargo/config.toml` `build.target-dir` (relative to the checkout's config, or absolute) and the default `target/`
- * all resolve as they do for a developer's own build. Returns `{ dir, inputs }` (the inputs are recorded in the receipt) or throws an
- * `RK_TARGET_RESOLUTION` error whose message names why: a resolution made in the snapshot, no absolute directory, or a directory that
- * lies inside the snapshot (a second output directory).
- */
 export function resolveTargetDirectory({ spawn, cargoCommand, manifest, env, checkoutRoot, snapshotRoot = null, workspace = "." }) {
   const fail = (message) => Object.assign(new Error(message), { code: "RK_TARGET_RESOLUTION" });
   const cwd = path.dirname(manifest);
@@ -58,13 +39,11 @@ export function resolveTargetDirectory({ spawn, cargoCommand, manifest, env, che
   return { dir: resolved, inputs: { cwd, manifest, command: [cargoCommand[0], ...args], env: envInputs(env), targetDirectory: resolved } };
 }
 
-/** The Class A and B result the receipt's `verdict` carries (a direct compile reuses nothing, so no `reusedFrom`). */
 export function directVerdict({ scans = [], failures = [], deferrals = [] } = {}) {
   const byClass = (c) => { const rows = scans.filter((s) => s.class === c); return { scans: rows.length, failed: rows.filter((s) => s.status === "fail").length }; };
   return { result: failures.length ? "FAILED" : "PASSED", classA: byClass("A"), classB: byClass("B"), deferred: deferrals.length };
 }
 
-/** Writes the structured diagnostics of one direct compile and returns the file's absolute path (the receipt's `diagnosticsPath`). */
 export function writeDirectDiagnostics({ dir, requestId, commit, exit, scans = [], failures = [], deferrals = [], notes = [], freshness = null, writeFile = fs.writeFileSync, mkdir = fs.mkdirSync }) {
   mkdir(dir, { recursive: true });
   const file = path.resolve(dir, `direct-diagnostics-${requestId}.json`);
@@ -73,7 +52,6 @@ export function writeDirectDiagnostics({ dir, requestId, commit, exit, scans = [
   return file;
 }
 
-/** The receipt of one direct compile: the contract's returned-evidence names, no broker-only one. Throws nothing; `verifyDirectReceipt` judges it. */
 export function buildDirectReceipt({ requestId, issuedAt, commit, snapshotPath, treeAtStart, treeAtExit, ownershipHandle = null, declaredInputDigests = [], verdict, freshness, timingsMs, exit, diagnosticsPath, outputDirs = {}, outputResolution = {}, cargoWrapper = null }) {
   const dirs = [...new Set(Object.values(outputDirs))];
   return {
@@ -87,11 +65,6 @@ export function buildDirectReceipt({ requestId, issuedAt, commit, snapshotPath, 
   };
 }
 
-/**
- * The consumer's matrix over a direct receipt (the Linux half of row 7.22): every contract name present with the right type, the
- * snapshot bound to the commit's tree at start and exit, and none of the broker-only names (no freshness census: the gate does not judge rebuild causes, reset plan section 4).
- * Returns the list of problems; an empty list means the receipt verifies.
- */
 export function verifyDirectReceipt(receipt) {
   const problems = [];
   if (!receipt || typeof receipt !== "object" || Array.isArray(receipt)) return ["the receipt is not an object"];

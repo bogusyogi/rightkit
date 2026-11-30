@@ -3,12 +3,10 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-/** Protected ownership evidence: bounded worker scans & digest-bound verdict reuse. */
 export const OWNERSHIP_MODES = Object.freeze(['off', 'report', 'enforce']);
 const MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 const here = dirname(fileURLToPath(import.meta.url));
 
-/** The scanner lives beside this module (reference implementation for the RustRight admission contract). */
 export function defaultScannerRoot() {
   for (const candidate of [here]) {
     if (existsSync(join(candidate, 'ownership-scan-worker.mjs')) && existsSync(join(candidate, 'rightkit-ownership.json'))) return candidate;
@@ -20,7 +18,6 @@ const { ownershipVerdict, ownershipCacheKey } = shared
   ? await import(pathToFileURL(join(shared, 'ownership-verdict.mjs')).href)
   : { ownershipVerdict: () => ({ admit: false, code: 'RK_OWNERSHIP_UNVERIFIED', problems: ['shared ownership verdict is unavailable'] }), ownershipCacheKey: () => { throw new Error('shared ownership verdict is unavailable'); } };
 
-/** Always scan repository coverage; owner authority comes from protected registry. */
 export function ownershipScanRoot({ repositoryRoot, workspaceRoot }) {
   const repository = repositoryRoot ?? workspaceRoot;
   return typeof repository === 'string' && repository.length ? { root: resolve(repository) } : { error: 'repository root is missing or malformed' };
@@ -57,7 +54,6 @@ const outcomes = Object.freeze({
   RK_OWNERSHIP_INVALID_REGISTRATION: 'invalid-registration', RK_OWNERSHIP_POLICY_DOWNGRADE: 'policy-downgrade',
   RK_OWNERSHIP_REPORT_FAILED: 'report-failed', RK_OWNERSHIP_UNVERIFIED: 'problems',
 });
-/** Classification delegates every acceptance decision to shared verdict contract. */
 export function classifyOwnershipReport(report, trust) {
   const verdict = ownershipVerdict(report, trust);
   const violations = Array.isArray(report?.violations) ? report.violations.filter((v) => v && typeof v === 'object').map((v) => ({ capability: v.capability ?? null, owner: v.package ?? null, fingerprint: v.fingerprint ?? null, file: v.file ?? null, line: v.line ?? null })) : [];
@@ -78,7 +74,6 @@ export class OwnershipAdmission {
     return Object.freeze({ mode: this.#mode, admit: false, code, outcome: code === 'RK_OWNERSHIP_UNVERIFIED' ? 'unscanned' : outcomes[code] ?? 'unscanned', scanRoot: root, error, problems: [error], violations: [], scanMs: 0, cached: false });
   }
 
-  /** Re-authenticate & hash inputs on every admission, including cache hits. */
   async evaluate({ repositoryRoot, workspaceRoot } = {}) {
     if (this.#mode === 'off') return Object.freeze({ mode: 'off', outcome: 'off' });
     const target = ownershipScanRoot({ repositoryRoot, workspaceRoot });
@@ -92,7 +87,6 @@ export class OwnershipAdmission {
       if (observed.complete === false) return this.#failure(target.root, 'source content inventory has incomplete coverage', 'RK_OWNERSHIP_INCOMPLETE_COVERAGE');
       const cached = this.#cache.get(key);
       if (cached?.scanRoot === target.root) return Object.freeze({ ...cached, cached: true });
-      // Root keeps distinct repository provenance separate; digests determine freshness.
       const flight = target.root + ':' + key;
       let pending = this.#inflight.get(flight);
       if (!pending) {
@@ -103,7 +97,6 @@ export class OwnershipAdmission {
     } catch (error) { return this.#failure(target.root, error.message, error.code?.startsWith('RK_OWNERSHIP_') ? error.code : 'RK_OWNERSHIP_UNVERIFIED'); }
   }
 
-  /** Enforce refuses every non-admitted result; report records identical verdicts. */
   assertAdmitted(result) {
     if (this.#mode !== 'enforce') return;
     if (result?.admit === true && result.code === 'RK_OWNERSHIP_CLEAN') return;

@@ -1,6 +1,3 @@
-// Pure planning/verification helpers for MSIX packaging: signing order, runtime
-// dependency inventory, publisher/signer match. No signing, no process spawns.
-
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { readPeImports } from "./pe-imports.mjs";
@@ -10,10 +7,6 @@ const fail = (code, message) => Object.assign(new Error(message), { code });
 const lower = (v) => String(v).toLowerCase();
 const isApiSet = (name) => /^(api|ext)-ms-win-[a-z0-9-]+-l\d+-\d+-\d+\.dll$/.test(name);
 
-/**
- * Immutable ordering (docs/rules/release-signing.md): inner PE files (DLLs, then EXEs) are signed
- * before packing, the package is signed after, verification follows, then seal. Returns step list.
- */
 export function planMsixSigning({ files, sign = true, appInstaller = false }) {
   const pe = files.filter((f) => /\.(dll|exe)$/i.test(f));
   const rank = (f) => (/\.dll$/i.test(f) ? 0 : 1);
@@ -29,11 +22,6 @@ export function planMsixSigning({ files, sign = true, appInstaller = false }) {
   ];
 }
 
-/**
- * Fail closed unless (a) every DLL in the declared inventory is in the payload and (b) every PE in the
- * payload imports only payload files, Windows system DLLs/API sets, or DLLs provided by a declared
- * package dependency. Equivalent to `dumpbin /dependents` closure, but host independent.
- */
 export function verifyPayloadInventory({ root, inventory = {}, architecture }) {
   const names = readdirSync(root);
   const present = new Set(names.map(lower));
@@ -51,7 +39,6 @@ export function verifyPayloadInventory({ root, inventory = {}, architecture }) {
       if (!present.has(key) && !system.has(key) && !isApiSet(key) && !provided.has(key)) problems.push(`${name} imports ${dep}, which is neither in the payload, a system DLL, nor provided by a declared dependency`);
     }
   }
-  // Declared-but-never-imported DLLs are reported (not fatal): they may be loaded dynamically.
   const unreferenced = (inventory.dlls ?? []).filter((d) => !observed.has(lower(d)));
   if (problems.length) throw fail("MSIX_INVENTORY_INCOMPLETE", problems.join("; "));
   return { dlls: [...(inventory.dlls ?? [])], unreferenced };
@@ -59,7 +46,6 @@ export function verifyPayloadInventory({ root, inventory = {}, architecture }) {
 
 const normalizeDn = (dn) => String(dn).split(/,(?=\s*[A-Za-z]+=)/).map((p) => p.trim().replace(/\s*=\s*/, "=")).sort().join(",");
 
-/** The package signer's certificate subject must equal Identity/@Publisher or Windows refuses to install. */
 export function assertPublisherMatchesSigner(publisher, signerSubject) {
   if (!signerSubject) throw fail("MSIX_PUBLISHER_MISMATCH", "could not read the signer certificate subject from the signed package");
   if (normalizeDn(publisher) !== normalizeDn(signerSubject)) {

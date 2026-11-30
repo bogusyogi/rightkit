@@ -1,15 +1,3 @@
-// `install.kind: "tauri-devid"`: install a freshly built Tauri .app at ONE fixed path, signed with the stable
-// Developer ID, so macOS privacy grants (TCC) and Keychain code requirements survive every rebuild.
-//
-// Pipeline (installTauriDevId): copy the built .app to a private staging copy -> sign nested code, then the app,
-// with the stable Developer ID (signMacosDevelopmentBundle) -> assert the designated requirement equals the
-// installed copy's (assertStableDesignatedRequirement) -> install at the fixed path with NO backup of the old copy
-// (installApp, dev mode; Orthic-Labs/rightkit#348) -> verify the installed copy; any verify failure removes the new
-// copy and leaves the path absent (reinstall from an older DMG). Nothing ever creates `<dest>.previous`.
-// resetTauriDevId removes the install, only when asked (mode "remove").
-//
-// Every external call (copy, sign, run, install, file system) is injectable through `deps`; the defaults are the
-// real RightKit pieces. macOS paths are POSIX, so this module uses path.posix throughout.
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -17,7 +5,7 @@ import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { assertSignedIdentities, assertStableDesignatedRequirement, readDevSigningSettings, signMacosDevelopmentBundle } from "./development-signing.mjs";
 import { installApp } from "./install-app.mjs";
-import { previousPathOf } from "./in-place-install.mjs"; // only to clear a stale `.previous` an older RightKit left; never to create one
+import { previousPathOf } from "./in-place-install.mjs";
 
 export const TAURI_DEVID_KIND = "tauri-devid";
 
@@ -34,7 +22,6 @@ const P = path.posix;
 const absolute = (appRoot, value) => (P.isAbsolute(value) ? P.normalize(value) : P.join(appRoot, value));
 const text = (result) => `${result?.stdout ?? ""}\n${result?.stderr ?? ""}`.trim();
 
-/** Real implementations of every external call. Tests replace any of them. */
 export function defaultDeps() {
   return {
     run: spawnSync,
@@ -55,13 +42,11 @@ export function defaultDeps() {
 const invalid = (message) => new TauriDevIdError("TAURI_DEVID_CONFIG_INVALID", message);
 const SAME_IDENTITY_RULE = "dev builds use the SAME install path and bundle id as production (else permission issues), replaced in place with no backup copy; no separate .dev identity";
 
-/** The tauri config file for a descriptor: `install.tauriConfig` (contained, relative to the app root) or `tauri.conf.json` beside the manifest. */
 function tauriConfigPath(descriptor, appRoot) {
   if (descriptor.tauriConfig !== undefined) return absolute(appRoot, descriptor.tauriConfig);
   return absolute(appRoot, P.join(P.dirname(descriptor.manifestPath ?? "src-tauri/Cargo.toml"), "tauri.conf.json"));
 }
 
-/** `{ productName?, identifier? }` from the tauri config, or null when it cannot be read or parsed. */
 function readTauriConfig(descriptor, appRoot, readFile) {
   try {
     const parsed = JSON.parse(String(readFile(tauriConfigPath(descriptor, appRoot))));
@@ -70,15 +55,6 @@ function readTauriConfig(descriptor, appRoot, readFile) {
   } catch { return null; }
 }
 
-/**
- * The `tauri-devid` descriptor, validated. Accepts the config root or the descriptor itself.
- * Fail-closed on identity: the destination must be exactly `/Applications/<productName>.app`, where productName is the
- * tauri.conf.json productName (install.productName must equal it) and, when the release config declares
- * `targets.mac.notarize.app`, the basename of that app must agree. There is no other destination.
- * With `readFile` (the install and reset paths) the tauri config must be readable (`tauri.conf.json` beside the manifest, or
- * `install.tauriConfig`) or `install.bundleId` must be set explicitly; without it only the descriptor's shape is checked.
- * `releaseConfig` is the release config root when `config` is the bare descriptor.
- */
 export function resolveTauriDevIdDescriptor(config, { appRoot = "", readFile, releaseConfig } = {}) {
   const descriptor = config?.development?.targets?.mac?.install ?? config;
   if (!descriptor || descriptor.kind !== TAURI_DEVID_KIND) throw new TauriDevIdError("TAURI_DEVID_CONFIG_INVALID", `development.targets.mac.install.kind must be "${TAURI_DEVID_KIND}"`);
@@ -111,13 +87,11 @@ export function resolveTauriDevIdDescriptor(config, { appRoot = "", readFile, re
   if (!Array.isArray(binaries) || binaries.some((item) => typeof item !== "string" || !item || P.isAbsolute(item) || item.split("/").includes(".."))) {
     throw new TauriDevIdError("TAURI_DEVID_CONFIG_INVALID", "install.verifyBinaries must be relative paths inside the app, for example Contents/MacOS/<name>");
   }
-  // Shape of the per-binary signing keys (identifiers, identifierTemplate, entitlements, timestamp, assert, assertTeamSignedNested).
   try { readDevSigningSettings(descriptor, config?.development ? config : {}); }
   catch (error) { throw new TauriDevIdError("TAURI_DEVID_CONFIG_INVALID", error.message); }
   return { ...descriptor, destination, verifyBinaries: binaries, appRoot };
 }
 
-/** The built .app's CFBundleIdentifier must equal the production identifier (tauri.conf.json, and install.bundleId when set). Fail-closed. */
 function assertBuiltIdentity({ source, descriptor, appRoot, env, deps }) {
   const production = readTauriConfig(descriptor, appRoot, deps.readFile)?.identifier ?? null;
   if (descriptor.bundleId && production && descriptor.bundleId !== production) {
@@ -148,7 +122,6 @@ function verifyInstalled({ appRoot, destination, staged, expectedRequirement, bi
   if (display.status !== 0 || actual !== expectedRequirement) {
     throw new TauriDevIdError("TAURI_DEVID_VERIFY_FAILED", `installed ${destination} designated requirement ${JSON.stringify(actual)} is not the signed ${JSON.stringify(expectedRequirement)}`, { installedRequirement: actual, designatedRequirement: expectedRequirement });
   }
-  // Declared identity assertions (install.assert, install.assertTeamSignedNested) against the installed copy; a failure rolls back.
   const settings = readDevSigningSettings(descriptor, config?.development ? config : {});
   if (settings.assertions.length || settings.assertTeamSignedNested) {
     try {
@@ -175,24 +148,17 @@ export async function installTauriDevId({ appRoot, config, built, deps = {}, env
   const destination = descriptor.destination;
   const source = builtPathOf(built, appRoot);
   if (!d.exists(source)) throw new TauriDevIdError("TAURI_DEVID_BUILT_INVALID", `built app not found: ${source}`);
-  // Same identity as production: the built bundle id must be the production identifier, or nothing is copied or signed.
   assertBuiltIdentity({ source, descriptor, appRoot, env, deps: d });
   const name = P.basename(destination);
   const tempRoot = d.makeTemp();
-  // The staging copy carries the final bundle name so installApp installs <dest dir>/<name> without renaming.
   const staged = P.join(tempRoot, name);
   try {
     d.copyApp(source, staged);
-    // 1. Sign: nested code first, then the app, with the stable Developer ID (development-signing orders it deepest first).
     const signing = await d.sign({ root: appRoot, bundle: staged, descriptor, config, env, ...(d.listFiles ? { listFiles: d.listFiles } : {}), ...(d.isMachO ? { isMachO: d.isMachO } : {}) });
     if (signing.adhoc || !signing.designatedRequirement) throw new TauriDevIdError("TAURI_DEVID_SIGNING_UNSTABLE", `signing produced no stable Developer ID designated requirement for ${staged}; refusing to install`);
-    // 2. Same identity as the installed copy, or fail: a changed designated requirement resets every privacy grant.
     if (d.exists(destination)) await d.assertRequirement({ root: appRoot, installed: destination, expected: signing.designatedRequirement, env, run: d.run });
-    // 3. Install at the fixed path. The replaced copy is NOT kept anywhere (no <dest>.previous, no backup of any kind).
     await d.installApp({ app: staged, dev: true, dest: P.dirname(destination), appName: name, bundleId: descriptor.bundleId ?? null, relaunch: null }, { env });
-    // A stale <dest>.previous from an older RightKit must not survive a dev install either.
     d.remove(previousPathOf(destination));
-    // 4. Verify the installed copy; a failure removes the bad copy and leaves the path absent: reinstall from an older DMG.
     try {
       verifyInstalled({ appRoot, destination, staged, expectedRequirement: signing.designatedRequirement, binaries: descriptor.verifyBinaries, env, deps: d, descriptor, config, signing });
     } catch (error) {
@@ -206,12 +172,6 @@ export async function installTauriDevId({ appRoot, config, built, deps = {}, env
   } finally { d.remove(tempRoot); }
 }
 
-/**
- * Deliberate reset of a fixed install: mode "remove" (required, there is no default) deletes the install and any stale
- * `.previous` (and, with `resetPrivacy`, runs `tccutil reset All <bundleId>`). There is no restore mode: dev installs keep
- * no old copy (Orthic-Labs/rightkit#348), reinstall from an older DMG instead.
- * Quit the app first; nothing here kills processes.
- */
 export async function resetTauriDevId({ appRoot, config, mode, resetPrivacy = false, deps = {}, env = {}, releaseConfig }) {
   const d = { ...defaultDeps(), ...deps };
   const descriptor = resolveTauriDevIdDescriptor(config, { appRoot, readFile: d.readFile, releaseConfig });

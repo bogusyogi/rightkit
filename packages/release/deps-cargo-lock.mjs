@@ -1,16 +1,3 @@
-// `right-release deps --cargo-lock --manifest <Cargo.toml> --pin <crate>=<version> [--pin …]` (rightkit#1305): the sanctioned, non-compiling
-// Cargo.lock update door. An app adopting a newly published RightKit crate refreshes its lock here, never by hand and never by a build.
-//
-// - On Mac and Dell (the broker) each pin is one uncarried root request, `cargo update --manifest-path <m> -p <crate> --precise <v>`,
-//   sent through the managed client (runCargoSync) in the PRIMARY checkout of the manifest's workspace. Cargo takes one `--precise` per
-//   `-p`, so several pins are several requests in sequence inside this one door run. No `--config`, `--target-dir` or `+toolchain` is ever
-//   passed: the broker refuses those as redirects.
-// - On Linux (direct) the same argv runs as plain `cargo update` (runCargoSync routes it).
-// - The door writes only the workspace's Cargo.lock. Before the first request it records `git status --porcelain` and the sha256 of every
-//   tracked file under the workspace; after each request it refuses (RK_LOCK_UPDATE_OUTSIDE_LOCK) if anything else changed, and restores
-//   the lock to its prior bytes. The broker does not restrict writes to Cargo.lock, so this check is the enforcement.
-// - A gate stage's process (RK_GATE_CHECKOUT or the carried cargo map in its environment) never updates a lock: refused as a snapshot.
-// - It is never a build: nothing compiles, and a failed request restores the lock too.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -35,10 +22,8 @@ export class CargoLockUpdateError extends Error {
 
 const USAGE = "usage: right-release deps --cargo-lock --manifest <Cargo.toml> --pin <crate>=<version> [--pin <crate>=<version>]...";
 const CRATE = /^[A-Za-z][A-Za-z0-9_-]*$/;
-// A semantic version (SemVer 2.0.0), the form `cargo update --precise` takes.
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
-/** `[{ crate, version }]` from `--pin <crate>=<version>` values. Throws RK_LOCK_UPDATE_PIN on a malformed or unparsable pin. */
 export function parsePins(values) {
   if (!Array.isArray(values) || values.length === 0) throw new CargoLockUpdateError(LOCK_UPDATE_CODES.ARGS, "at least one --pin <crate>=<version> is required");
   const seen = new Set();
@@ -55,13 +40,11 @@ export function parsePins(values) {
   });
 }
 
-/** The argv of one pin's request. Never carries --config, --target-dir or a +toolchain. */
 export function cargoUpdateArgv({ manifest, crate, version }) {
   return ["update", "--manifest-path", manifest, "-p", crate, "--precise", version];
 }
 
 const real = (p) => { try { return realpathSync.native(p); } catch { return path.resolve(p); } };
-/** A path with its directory resolved, so a path that no longer exists still compares equal to its live spelling. */
 const canonical = (p) => path.join(real(path.dirname(p)), path.basename(p));
 
 function snapshotRefusal(env) {
@@ -89,7 +72,6 @@ const digest = (file) => {
   try { return createHash("sha256").update(readFileSync(file)).digest("hex"); } catch (error) { return error?.code === "ENOENT" ? "<missing>" : "<unreadable>"; }
 };
 
-/** `git status --porcelain -z` entries as `{ key, paths }`; a rename or copy carries its source path as the next token. */
 function statusEntries(text) {
   const tokens = text.split("\0");
   const entries = [];
@@ -103,7 +85,6 @@ function statusEntries(text) {
   return entries;
 }
 
-/** The state the outside-lock check compares: tracked-file digests under the workspace and the porcelain status. */
 function workspaceState(ws, top, git) {
   const tracked = git(["ls-files", "-z", "--", "."], ws);
   if (tracked.status !== 0) throw new CargoLockUpdateError(LOCK_UPDATE_CODES.CHECKOUT, `git ls-files failed under ${ws}`);
@@ -114,7 +95,6 @@ function workspaceState(ws, top, git) {
   return { top, hashes, entries: statusEntries(status.stdout) };
 }
 
-/** Canonical paths that changed between the baseline and now, other than the lock. */
 function outsideChanges(before, after, ws, lockPath) {
   const changed = new Set();
   for (const rel of new Set([...before.hashes.keys(), ...after.hashes.keys()])) {
@@ -134,11 +114,6 @@ function restoreLock(lock, bytes) {
   else writeFileSync(lock, bytes);
 }
 
-/**
- * Refresh the Cargo.lock of the workspace that holds `manifest`, one request per pin. Returns `{ workspace, lock, pins }`; throws
- * CargoLockUpdateError with a LOCK_UPDATE_CODES code (the lock is restored first on every failure after the requests start).
- * `run` is the managed cargo runner (injectable), `git` the git runner (injectable), `env` the environment of the requests.
- */
 export function updateCargoLock({ manifest, pins, cwd = process.cwd(), env = process.env, run = runCargoSync, git = gitRun, log = () => {} } = {}) {
   const refusal = snapshotRefusal(env);
   if (refusal) throw new CargoLockUpdateError(LOCK_UPDATE_CODES.SNAPSHOT, `refused: ${refusal}`);
@@ -173,10 +148,6 @@ export function updateCargoLock({ manifest, pins, cwd = process.cwd(), env = pro
   return { workspace: ws, lock, pins: parsed };
 }
 
-/**
- * The `deps --cargo-lock` command line (argv without the `--cargo-lock` word). Returns the exit code: 0 updated, 1 refused or failed,
- * 2 usage. Prints the typed refusal code on stderr.
- */
 export function runCargoLockCommand(argv, { cwd = process.cwd(), env = process.env, run, git, log = (line) => console.log(line), fail = (line) => console.error(line) } = {}) {
   let manifest;
   const pins = [];

@@ -7,12 +7,9 @@ import { localDevelopmentPolicy, localDevelopmentCargoAllowed } from './local-de
 const tools = new Set(['cargo', 'rustc', 'rustdoc']);
 const githubActionsOnly = 'github-actions-only';
 const dynamicOperation = /(?:^|[:_-])(?:compile|test|build|package|pack|sign|qualif(?:y|ication)|smoke|release|candidate|finalize)(?:$|[:_-])/i;
-// `rustright` is the build CLI and broker. `rightkit`, its retired name (rustright#91), is refused by name (RETIRED_CLI),
-// never passed through as an ordinary program.
 const managedCli = new Set(['rustright']);
 const RETIRED_CLI = 'rightkit';
 const basename = (value) => value.replace(/\\/g, '/').split('/').pop().replace(/\.(?:exe|cmd)$/i, '').toLowerCase();
-// The bare entrypoint name, or the same binary inside the trusted agent-bin directory.
 const entrypointName = /^rustright(?:\.(?:cmd|exe))?$/i;
 const managedEntrypoint = (word) => entrypointName.test(word) || entrypointName.test(word.replace(/^.*[\\/]/, '')) && trustedAgentPath(word);
 const trustedAgentPath = (value) => /(?:\.rightkit-managed|rightkitmanagedagent)[\\/]agent-bin/i.test(value);
@@ -48,9 +45,6 @@ function heredocOpeners(line) {
   return openers;
 }
 
-// Shell heredoc bodies are stdin data, not executable shell text. Keep each
-// command line (including the redirect itself) so a real `cargo <<EOF` still
-// blocks, but remove body/delimiter lines before scanning tool tokens.
 function withoutHeredocBodies(command) {
   const pending = []; const retained = [];
   for (const line of command.split('\n')) {
@@ -65,9 +59,6 @@ function withoutHeredocBodies(command) {
   return retained.join('\n');
 }
 
-// Lex shell words without executing or expanding them. Only unquoted operators
-// split commands. Substitutions are separate commands; quoted arguments stay
-// intact, including shell -c scripts which are parsed only for shell executables.
 function shellCommands(command) {
   const text = withoutHeredocBodies(command); const commands = [];
   let index = 0;
@@ -85,7 +76,6 @@ function shellCommands(command) {
         if (character === '(') { const nested = []; sequence(')', nested); segments.push({ commands: nested }); }
         continue;
       }
-      // Redirect targets & file-descriptor numbers are arguments, never programs.
       const operator = /^(?:\d+)?(?:&>|[<>])(?:[<>&|-])?/.exec(text.slice(index));
       if (operator && !/^[<>]\(/.test(text.slice(index))) {
         index += operator[0].length; redirect = true; continue;
@@ -125,8 +115,6 @@ const assignment = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const shellNames = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'cmd', 'powershell', 'pwsh']);
 const toolName = (word = '') => tools.has(basename(word)) || /^cargo-.+/.test(basename(word)) ? basename(word) : null;
 const rustupTool = (argv) => argv[1] === 'run' ? toolName(skipOptions(argv.slice(2), new Set())[1]) : null;
-// Commands that run their trailing arguments on another host. RustRight only manages the Mac and
-// Dell, so a remote cargo or rustup is not a local invocation.
 const remoteShellNames = new Set(['ssh', 'plink']);
 const remoteOptions = {
   ssh: new Set(['-b', '-c', '-D', '-E', '-e', '-F', '-I', '-i', '-J', '-L', '-l', '-m', '-O', '-o', '-p', '-Q', '-R', '-S', '-W', '-w']),
@@ -168,7 +156,6 @@ function skipOptions(argv, valued) {
   return argv.slice(index);
 }
 
-// Resolve only known launchers. Never scan arbitrary arguments for tool words.
 function* executableInvocations(command, inheritedPathRedirect = false) {
   yield* resolvedInvocations(shellCommands(command), inheritedPathRedirect);
 }
@@ -189,7 +176,6 @@ function* resolvedInvocations(commands, inheritedPathRedirect) {
     if (argv[0] === 'export') {
       argv.shift(); assignments(); persistentPathRedirect = pathRedirect; continue;
     }
-    // Shell control words introduce executable positions, not argument positions.
     while (['!', '{', 'if', 'then', 'elif', 'else', 'do'].includes(argv[0])) argv.shift();
     for (;;) {
       const name = basename(argv[0] ?? '');
@@ -211,9 +197,6 @@ function* resolvedInvocations(commands, inheritedPathRedirect) {
         argv = skipOptions(argv.slice(2), new Set()).slice(1); continue;
       }
       if (remoteShellNames.has(name)) {
-        // Everything after the host is a command line for the REMOTE machine, so it is never
-        // an invocation here. Local-only parts (an ssh ProxyCommand or LocalCommand option)
-        // are still inspected; local substitutions were already split out by the lexer.
         const { local } = remoteSplit(argv, name);
         for (const script of local) yield* executableInvocations(script, pathRedirect);
         yield { argv: [argv[0]], pathRedirect };
@@ -284,8 +267,6 @@ function dynamicInvocation(argv) {
     if (scriptName === 'right-release') return dynamicInvocation([scriptName, ...argv.slice(index + 1)]);
     return dynamicOperation.test(scriptName) ? basename(script) : null;
   }
-  // These CLIs take build/test operations as subcommands. Inspect that slot,
-  // never filenames or arbitrary arguments belonging to read-only programs.
   if (['vite', 'tauri', 'next', 'webpack', 'rollup', 'playwright', 'cypress'].includes(name)
     && dynamicOperation.test(argv[1] ?? '')) return argv[1];
   if (dynamicOperation.test(name.replace(/\.(?:mjs|cjs|js|ts|sh|ps1|cmd|bat|exe)$/i, ''))) return name;
@@ -322,8 +303,6 @@ function repositoryCompilePolicy(cwd) {
           gitDir = resolve(cursor, pointer[1].trim());
         }
         if (existsSync(join(gitDir, 'commondir'))) gitDir = resolve(gitDir, readFileSync(join(gitDir, 'commondir'), 'utf8').trim());
-        // Ask Git for exactly this repository's origin; filenames, other
-        // remotes, ancestor repositories & global config cannot make it public.
         const origin = execFileSync('git', ['config', '--file', join(gitDir, 'config'), '--includes', '--get', 'remote.origin.url'], {
           cwd: cursor, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2_000,
         }).trim();
@@ -348,10 +327,6 @@ function repositoryCompilePolicy(cwd) {
 
 export const LOCAL_BUILD_FILE = '.rightkit-local-build.json';
 
-// Adrian's local-build opt-in for a public Orthic-Labs repository (2026-10-14): a committed
-// `.rightkit-local-build.json` naming this exact repository lets agents compile, test and publish
-// locally. The file must name the repository the checkout's origin points at, so a copied file grants
-// nothing elsewhere. CI rendering is unaffected: `.rightgit.json` still says github-actions-only.
 function localBuildAllowed(root) {
   if (!root) return false;
   try {
@@ -404,8 +379,6 @@ export function managedBuildViolation(command) {
       if (tool && (pathRedirect || !managedEntrypoint(argv[0]) || remote && !['windows', 'mac', 'macos'].includes(argv[2]))) return tool;
       if (tool) continue;
     }
-    // Package-manager Cargo children inherit managed shims. Only an actual
-    // build invocation with a shadowed PATH is denied, never PATH text in data.
     if (pathRedirect && dynamicInvocation(argv)) return 'path-redirect';
     if (name === 'npx') {
       const child = skipOptions(argv.slice(1), new Set(['--package', '-p']));
@@ -430,19 +403,18 @@ function repoHasDoor(cwd) {
     const dir = join(cursor, name);
     if (!existsSync(dir)) continue;
     candidates.push(dir);
-    try { for (const entry of readdirSync(dir, { withFileTypes: true })) if (entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules') candidates.push(join(dir, entry.name)); } catch { /* unavailable directory */ }
+    try { for (const entry of readdirSync(dir, { withFileTypes: true })) if (entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules') candidates.push(join(dir, entry.name)); } catch {  }
   }
   return candidates.some(hasConfig);
 }
 
-// Agent guard only: unknown scripts, aliases, unhooked processes, repositories without a door and removable hooks remain paths.
 export function agentDoorViolation(command, { platform = process.platform, home = process.env.HOME ?? '', cwd = process.cwd(), read = readFileSync, realpath = realpathSync, hasDoor = repoHasDoor } = {}) {
   if (typeof command !== 'string') throw new TypeError('command must be a string');
   if (!['darwin', 'win32'].includes(platform) || !hasDoor(cwd)) return null;
   const config = platform === 'darwin' ? join(home, 'Library', 'Application Support', 'RightKit', 'build-control', 'config.json')
     : platform === 'win32' ? 'D:\\.rightkit-managed\\config.json' : null;
   let pin = null;
-  try { pin = realpath(JSON.parse(read(config, 'utf8')).buildRules.checkAdmission.trustedGate.path); } catch { /* no configured trusted gate */ }
+  try { pin = realpath(JSON.parse(read(config, 'utf8')).buildRules.checkAdmission.trustedGate.path); } catch {  }
   if (!pin) return null;
   for (const { argv } of executableInvocations(command)) {
     const name = basename(argv[0] ?? '');
@@ -454,7 +426,7 @@ export function agentDoorViolation(command, { platform = process.platform, home 
     const gateScript = name === 'rightkit-gate' || name === 'rightkit-gate.mjs' ? argv[0]
       : ['node', 'nodejs'].includes(name) ? argv.find((arg) => /(?:^|[\\/])rightkit-gate\.mjs$/i.test(arg)) : null;
     if (gateScript) {
-      try { if (pin && realpath(gateScript) === pin) continue; } catch { /* not the pin */ }
+      try { if (pin && realpath(gateScript) === pin) continue; } catch {  }
       return 'untrusted-gate';
     }
     const operation = dynamicInvocation(argv);
@@ -463,9 +435,6 @@ export function agentDoorViolation(command, { platform = process.platform, home 
   return null;
 }
 
-// RustRight manages cargo and rustup on Adrian's Mac and Dell only. Every other host (Linux
-// servers, cloud sessions, CI) runs plain cargo. Same platform test as managedControlCandidates
-// in packages/release/managed-roots.mjs, which treats win32 and darwin as the managed hosts.
 export function rustRightManagedHost({ platform = process.platform } = {}) {
   return platform === 'win32' || platform === 'darwin';
 }
@@ -484,9 +453,6 @@ function denialMessage(blocked) {
 }
 
 export function claudeHookDecision(input) {
-  // Codex exec_command uses `cmd`; functions.exec carries JavaScript which can
-  // compose an exec_command call. Inspect its shell payload, not JavaScript
-  // source or similarly shaped text passed as an ordinary shell argument.
   const command = input?.tool_input?.command ?? input?.tool_input?.cmd ?? input?.tool_input?.code ?? input?.tool_input?.input ?? input?.command ?? input?.cmd ?? input?.code ?? input?.input?.command ?? input?.input?.cmd;
   const composed = /(?:^|\.)functions[._]exec$/.test(input?.tool_name ?? '') || input?.tool_input?.code !== undefined || input?.code !== undefined;
   const composedCommands = composed && typeof command === 'string'

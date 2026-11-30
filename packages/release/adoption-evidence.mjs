@@ -1,35 +1,4 @@
 #!/usr/bin/env node
-// right-release adoption-evidence: PK17-6 adoption-evidence validation (RV11, Q8).
-//
-// Two checks, both fail-closed, neither ever satisfied by prose (CHANGELOG, deletion lists, summaries):
-//
-//   1. The delivery manifest (`published-release-manifest.json`, packet 01 section 6): schema, derived fields recomputed from
-//      their sources (capability status from packages and qualification rows, contract rollups, task `ready`, `readyForAdoption`),
-//      and the AP id set equal to the ids extracted from the frozen app packets (an omission, an extra id or a duplicate fails).
-//   2. An app's adoption record (`<app>/rightkit-adoption.json`): for every adopted capability, the manifest package must be
-//      pinned by the app's lockfile at the exact version and integrity, the active target and feature closure (a saved
-//      `cargo tree -e features` text, hashed) must be one the manifest qualified, and a machine-readable exercised-entrypoint
-//      receipt (kind `test` or `run`, exit code 0, bound to the pinned versions, target, entrypoint and lockfile hashes) must exist.
-//      A task that is not `ready` in the manifest, or is N/A, is never adopted.
-//
-//   right-release adoption-evidence --manifest <published-release-manifest.json> [--packets <dir>] [--json]
-//                                   [--app <dir> [--adoption <file>] [--target <win32-x64|darwin-arm64|...>]]
-//
-//   Without --app only the manifest is validated. --packets defaults to the directory above the manifest's directory (the layout
-//   docs/plans/<set>/handoff/published-release-manifest.json beside 02-*.md .. 07-*.md); no packets found is a finding, never a skip.
-//   Exit codes: 0 no findings, 1 findings, 2 usage error.
-//
-// Adoption record (schema 1):
-//   { "schema": 1, "app": "heardright", "manifestSha256": "<sha256 of the manifest file>", "target": "win32-x64",
-//     "locks": { "cargo": "src-tauri/Cargo.lock", "pnpm": "pnpm-lock.yaml", "swift": "Package.resolved" },   // optional; defaults below
-//     "cargoTree": { "file": "evidence/cargo-tree-win32-x64.txt", "sha256": "<hex>" },                        // required with any cargo package
-//     "tasks": { "AP-HR-03": { "adopted": [ {
-//        "capability": "PK03.helper-trust",
-//        "packages": [ { "id": "cargo:rightkit-credentials", "features": ["helper-trust"] } ],   // or a bare id; features are the ones the app requests
-//        "entrypoints": ["src-tauri/src/vault.rs#open_vault"],
-//        "receipt": { "file": "evidence/AP-HR-03-helper-trust.json", "sha256": "<hex>" } } ] } } }
-// Receipt (schema 1, JSON only): { "schema": 1, "kind": "test|run", "app", "capability", "entrypoint", "packages": ["<id>@<version>"],
-//   "target", "command": ["..."], "exitCode": 0, "finishedAt": "<iso>", "lockfileSha256": { "cargo": "<hex>" } }
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
@@ -46,7 +15,6 @@ const isHex = (value, length) => typeof value === "string" && new RegExp(`^[0-9a
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const finding = (rule, reason, extra = {}) => ({ rule, reason, ...extra });
 
-// ---- strict JSON (duplicate keys are an error, not last-wins) ---------------------------------------------------------------
 export function parseJsonStrict(text, label = "JSON") {
   const source = String(text).replace(/^﻿/, "");
   let i = 0;
@@ -116,10 +84,8 @@ export function loadManifest(file) {
   return { manifest: parseJsonStrict(bytes.toString("utf8"), path.basename(file)), sha256: sha256Of(bytes), bytes };
 }
 
-// ---- frozen packet task ids ---------------------------------------------------------------------------------------------
 const TASK_DEFINITION = /^- \[[ xX]\] \*{0,2}(AP-[A-Z]{2}-\d{2})\b/;
 
-/** Task ids defined by the frozen app packets 02..07 (`- [ ] AP-XX-nn` lines): { ids, duplicates, files }. */
 export function extractPacketTaskIds(packetDir) {
   const files = readdirSync(packetDir).filter((name) => /^0[2-7]-.+\.md$/.test(name)).sort();
   const counts = new Map();
@@ -132,7 +98,6 @@ export function extractPacketTaskIds(packetDir) {
   return { ids: [...counts.keys()].sort(), duplicates: [...counts].filter(([, n]) => n > 1).map(([id]) => id).sort(), files };
 }
 
-// ---- manifest validation --------------------------------------------------------------------------------------------------
 const INTEGRITY = { cargo: (v) => isHex(v, 64), npm: (v) => typeof v === "string" && /^sha512-[A-Za-z0-9+/]+={0,2}$/.test(v), swift: (v) => isHex(v, 40) };
 const nonEmptyString = (v) => typeof v === "string" && v.trim().length > 0;
 const packageKey = (p) => `${p.id}@${p.version}`;
@@ -177,7 +142,6 @@ function validatePackage(p, at, out) {
   } else bad("package-invalid", `event must be publish or qualify-existing, got ${JSON.stringify(p.event)}`);
 }
 
-/** Capability status that follows from its packages: [] when satisfiable, else the reasons it is not. */
 function satisfactionProblems(capability, packagesByKey, packagesById) {
   const problems = [];
   if (!Array.isArray(capability.evidence) || !capability.evidence.length || capability.evidence.some((e) => !nonEmptyString(e))) problems.push("no evidence paths");
@@ -199,7 +163,6 @@ function contractStatus(slices, caps) {
   return satisfied.length ? "partial" : "pending";
 }
 
-/** Readiness derived from capability statuses alone: { <AP-id>: { app, ready, reasons } }. Never reads the stored `ready`. */
 export function deriveReadiness(manifest) {
   const caps = isObject(manifest?.capabilities) ? manifest.capabilities : {};
   const result = {};
@@ -216,10 +179,6 @@ export function deriveReadiness(manifest) {
   return result;
 }
 
-/**
- * Validate a parsed manifest. `packetIds` ({ ids, duplicates }) is the frozen packet task set; without it the AP-set check is a
- * finding. `baseDir` (the manifest's directory) enables the selected-snapshot hash and the evidence file checks.
- */
 export function validateManifest(manifest, { packetIds, baseDir } = {}) {
   const out = [];
   const add = (rule, reason) => out.push(finding(rule, reason));
@@ -234,7 +193,6 @@ export function validateManifest(manifest, { packetIds, baseDir } = {}) {
     else if (sha256Of(read.bytes) !== selected.sha256) add("snapshot-hash-mismatch", `selectedSnapshot ${selected.path} has sha256 ${sha256Of(read.bytes)}, the manifest says ${selected.sha256}`);
   }
 
-  // packages
   const packagesByKey = new Map(); const packagesById = new Map();
   if (!Array.isArray(manifest.packages)) add("manifest-invalid", "packages must be an array");
   else {
@@ -248,7 +206,6 @@ export function validateManifest(manifest, { packetIds, baseDir } = {}) {
     });
   }
 
-  // contracts and capabilities
   const caps = isObject(manifest.capabilities) ? manifest.capabilities : null;
   const contracts = isObject(manifest.contracts) ? manifest.contracts : null;
   if (!caps) add("manifest-invalid", "capabilities must be an object");
@@ -293,7 +250,6 @@ export function validateManifest(manifest, { packetIds, baseDir } = {}) {
     }
   }
 
-  // apps
   const derived = deriveReadiness(manifest);
   const apps = isObject(manifest.apps) ? manifest.apps : null;
   if (!apps) add("manifest-invalid", "apps must be an object");
@@ -323,7 +279,6 @@ export function validateManifest(manifest, { packetIds, baseDir } = {}) {
       if (new Set(entry.readyForAdoption).size !== entry.readyForAdoption.length) add("ready-list-duplicate", `${app}: readyForAdoption lists an id twice`);
       if (JSON.stringify(stored) !== JSON.stringify(expectedReady)) add("ready-list-not-derived", `${app}: readyForAdoption is [${stored.join(", ")}] but the derived ready list is [${expectedReady.join(", ")}]`);
     }
-    // The AP id set must equal the frozen packet task set exactly.
     if (!packetIds) add("packets-missing", "no frozen packet task ids were supplied: the AP id set cannot be verified");
     else {
       for (const id of packetIds.duplicates ?? []) add("packet-duplicate-task", `the frozen packets define ${id} more than once`);
@@ -338,8 +293,6 @@ export function validateManifest(manifest, { packetIds, baseDir } = {}) {
   return out;
 }
 
-// ---- files inside an app / manifest directory ---------------------------------------------------------------------------
-/** Read a relative path that must stay inside `root` (no absolute, drive, `..`, or symlink escape): { bytes } or { error }. */
 export function readInside(root, relative) {
   if (typeof relative !== "string" || !relative.trim()) return { error: "path is empty" };
   const normalized = relative.replace(/\\/g, "/");
@@ -353,16 +306,13 @@ export function readInside(root, relative) {
   return { bytes: readFileSync(real), file };
 }
 
-// ---- lockfiles -------------------------------------------------------------------------------------------------------------
 const CARGO_REGISTRY_SOURCES = ["registry+https://github.com/rust-lang/crates.io-index", "sparse+https://index.crates.io/"];
 
-/** Cargo.lock packages: [{ name, version, source, checksum }]. */
 export function parseCargoLock(text) {
   const doc = parseToml(text);
   return (Array.isArray(doc.package) ? doc.package : []).map((p) => ({ name: p.name, version: p.version, source: p.source ?? null, checksum: p.checksum ?? null }));
 }
 
-/** pnpm-lock.yaml (lockfileVersion 9) `packages:` entries: [{ name, version, integrity, registry }]. Throws on any other lockfile version. */
 export function parsePnpmLock(text) {
   const lines = String(text).split(/\r?\n/);
   const version = /^lockfileVersion:\s*['"]?([^'"\s]+)['"]?\s*$/m.exec(text)?.[1];
@@ -389,18 +339,15 @@ export function parsePnpmLock(text) {
   return entries;
 }
 
-/** Package.resolved pins (v1 `object.pins`, v2/v3 `pins`): [{ identity, version, revision }]. */
 export function parsePackageResolved(text) {
   const doc = parseJsonStrict(text, "Package.resolved");
   const pins = Array.isArray(doc?.pins) ? doc.pins : Array.isArray(doc?.object?.pins) ? doc.object.pins : [];
   return pins.map((pin) => ({ identity: String(pin.identity ?? pin.package ?? "").toLowerCase(), version: pin.state?.version ?? null, revision: pin.state?.revision ?? null }));
 }
 
-// ---- cargo tree closure ----------------------------------------------------------------------------------------------------
 const TREE_FEATURE = /^[\s│├└─|`+\\-]*([A-Za-z0-9_][A-Za-z0-9_-]*)(?: v(\S+))? feature "([^"]+)"/;
 const TREE_NODE = /^[\s│├└─|`+\\-]*([A-Za-z0-9_][A-Za-z0-9_-]*) v(\d+\.\d+\.\d+\S*)/;
 
-/** Crate versions and enabled features in a saved `cargo tree -e features` text. */
 export function cargoTreeFacts(text) {
   const versions = new Map(); const features = new Map();
   const note = (map, name, value) => map.set(name, new Set([...(map.get(name) ?? []), value]));
@@ -417,7 +364,6 @@ const normalizeFeatures = (list) => [...new Set(list.map((f) => String(f).trim()
 const featureRowSet = (text) => normalizeFeatures(String(text).split(/[,\s]+/));
 const hostForTarget = (target) => HOST_FOR_TARGET.find(([pattern]) => pattern.test(target))?.[1] ?? null;
 
-// ---- adoption --------------------------------------------------------------------------------------------------------------
 const entrypointParts = (entry) => { const [file, ...symbol] = entry.split(/#|::/); return { file, symbol: symbol.join("::") }; };
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -459,9 +405,6 @@ function checkLockPin(lock, p, at, out) {
   }
 }
 
-// `declared` is the feature list the adoption record says the app requests for this crate. The cargo tree evidence must show every
-// declared feature active, the declared set must equal a passing qualification row for the host (a tree lists implied features
-// too, so it cannot be compared to a row directly), and no active feature may be outside the published feature list.
 function checkClosure(p, capability, declared, adoption, tree, at, out) {
   const host = hostForTarget(adoption.target);
   if (!p.targets.includes(adoption.target)) out.push(finding("target-not-published", `${at}: ${p.id}@${p.version} does not list the active target ${adoption.target} (published: ${p.targets.join(", ")})`));
@@ -518,10 +461,6 @@ function checkEntrypoints(root, entrypoints, at, out) {
   }
 }
 
-/**
- * Check one app's adoption record against a manifest that already validated. Returns { findings, tasks } where each task lists
- * its adopted capabilities and findings. Never mutates anything; reads only files inside `appRoot`.
- */
 export function checkAdoption({ manifest, manifestSha256, appRoot, adoption, target }) {
   const findings = [];
   const tasks = {};
@@ -578,7 +517,6 @@ export function checkAdoption({ manifest, manifestSha256, appRoot, adoption, tar
       const resolved = [];
       const lockUse = new Map();
       for (const raw of refs) {
-        // A package is named by id (`cargo:rightkit-credentials`) or by { id, features: [...] } for the features the app requests.
         const ref = isObject(raw) ? raw.id : raw;
         const declared = isObject(raw) && Array.isArray(raw.features) ? raw.features.filter((f) => typeof f === "string") : [];
         const candidates = (capability.packageIds ?? []).map((id) => packagesByKey.get(id) ?? (packagesById.get(id)?.length === 1 ? packagesById.get(id)[0] : null)).filter(Boolean);
@@ -599,7 +537,6 @@ export function checkAdoption({ manifest, manifestSha256, appRoot, adoption, tar
   return { findings, tasks };
 }
 
-// ---- command ---------------------------------------------------------------------------------------------------------------
 const flag = (args, name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
 
 export function renderText(report) {
@@ -631,7 +568,6 @@ export async function main(args, io = {}) {
     let adoption;
     try { adoption = parseJsonStrict(readFileSync(adoptionPath, "utf8"), path.basename(adoptionPath)); } catch (error) { return usage(`cannot read the adoption record: ${error.message}`); }
     report.app = adoption?.app ?? null;
-    // A manifest that fails its own checks is not a basis for adoption: report its findings and stop.
     if (!findings.length) {
       const checked = checkAdoption({ manifest: loaded.manifest, manifestSha256: loaded.sha256, appRoot, adoption, target: flag(args, "--target") });
       report.tasks = checked.tasks;

@@ -7,8 +7,6 @@ import { cargoAuditWorkdirs, runCargoAudits } from "./deps-cargo.mjs";
 import { runCargoLockCommand } from "./deps-cargo-lock.mjs";
 
 const args = process.argv.slice(2);
-// `deps --cargo-lock --manifest <Cargo.toml> --pin <crate>=<version>`: the Cargo.lock update door (rightkit#1305). It needs no release
-// config and compiles nothing, so it answers before the config is read.
 if (args.includes("--cargo-lock")) process.exit(runCargoLockCommand(args.filter((arg) => arg !== "--cargo-lock")));
 const opts = {
   config: defaultReleaseConfigFile(),
@@ -62,7 +60,6 @@ for (const { rel, cwd } of resolvedWorkdirs) {
   }
 }
 if (opts.mode === "audit") {
-  // Rust advisories (#674): every deps.cargoWorkdirs folder, through the managed cargo client; declared only.
   let cargoWorkdirs;
   try { cargoWorkdirs = cargoAuditWorkdirs(config, root); } catch (error) { fail(error.message); }
   failures.push(...runCargoAudits(cargoWorkdirs).failures);

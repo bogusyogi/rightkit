@@ -20,11 +20,6 @@ const PEM_MARKER = "-----BEGIN";
 const trimmed = (value) => String(value ?? "").trim();
 const expandHome = (value) => value === "~" ? os.homedir() : value.startsWith("~/") ? path.join(os.homedir(), value.slice(2)) : value;
 
-// Key ID and issuer are identifiers: the release config is read first, then the
-// APPLE_API_KEY / APPLE_API_ISSUER environment on every host. The .p8 is a file:
-// the config path is read first, then APPLE_API_KEY_PATH. No Keychain entry is
-// needed. Managed hosts refuse any Apple environment value that carries inline
-// PEM key material, because key material must never ride in the environment.
 export function appleProfileAuth(env = process.env, { config = {}, root = process.cwd() } = {}) {
   for (const name of ["APPLE_API_KEY_PATH", "APPLE_API_KEY", "APPLE_API_ISSUER"]) {
     if (isManagedHost(env) && trimmed(env[name]).includes(PEM_MARKER)) refuseManagedEnvSecret(name);
@@ -41,16 +36,12 @@ export function appleProfileAuth(env = process.env, { config = {}, root = proces
   return { keyPath, keyId, issuer };
 }
 
-// Only this in-process signer reads key material. Never send it to a subprocess,
-// include it in diagnostics, or expose it in returned renewal plans.
 export function signAppleApiJwt({ keyPath, keyId, issuer }, now = new Date()) {
   let key;
   try { key = createPrivateKey(readFileSync(keyPath)); } catch { fail("APPLE_PROFILE_KEY_INVALID", "Unable to sign API JWT with configured .p8 key."); }
   return signAppleApiJwtWithKey(key, { keyId, issuer }, now);
 }
 
-// The same ES256 App Store Connect JWT from a key that is already in memory (a KeyObject, for example one read from the
-// macOS Keychain by ios-asc-credentials.mjs). No file is read. lifetimeSeconds is at most Apple's 1200 second limit.
 export function signAppleApiJwtWithKey(key, { keyId, issuer }, now = new Date(), { lifetimeSeconds = 600 } = {}) {
   try {
     if (!Number.isInteger(lifetimeSeconds) || lifetimeSeconds < 1 || lifetimeSeconds > 1200) throw new Error();
@@ -70,7 +61,6 @@ function checked(run, command, args, options = {}) {
 
 export function decodeAppleProfile(file, { run = spawnSync } = {}) {
   const cms = checked(run, "security", ["cms", "-D", "-i", file]);
-  // plutil JSON does not support provisioning profiles' native date/data values.
   const parser = "import base64,datetime,json,plistlib,sys\ndef encode(v):\n if isinstance(v,bytes): return base64.b64encode(v).decode('ascii')\n if isinstance(v,(datetime.date,datetime.datetime)): return v.isoformat()\n raise TypeError(type(v).__name__)\nprint(json.dumps(plistlib.loads(sys.stdin.buffer.read()),default=encode))";
   try { return JSON.parse(checked(run, "python3", ["-c", parser], { input: cms })); }
   catch (error) {

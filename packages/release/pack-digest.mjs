@@ -1,12 +1,3 @@
-// The content digest of an npm archive: sha256 over the sorted list of (path, type, exec bit, sha256 of the content) of its entries.
-// The archive's own bytes depend on gzip, entry order and mtimes; this digest depends only on what the package ships, so two packs of
-// one commit compare equal whatever produced them. It is read with node:zlib and a strict ustar/pax reader (no system tar: the listing
-// `tar -tzf` carries no mode or type, and the hosted runner and the local host must agree on one reading).
-//
-// Exclusions are code constants, never input (rightkit#1301 B2): the one binary whose bytes differ between a local pack and the hosted
-// one is @rightkit/release's Developer-ID-signed `bin/darwin/rightkit-swap`, which is re-signed with a timestamp on every signing, and
-// its `.sign.json` receipt. `exclusionsFor` returns them for that one package; every other unit has an empty set. The hosted side binds
-// the excluded helper separately (publish-admission.mjs bindPackedToQualification: its sha256 equals the sign-swap job's).
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import zlib from "node:zlib";
@@ -14,12 +5,10 @@ import { canonicalJson } from "./receipt-signature.mjs";
 import { SWAP_HELPER_BIN, SWAP_HELPER_PACKAGE, SWAP_HELPER_RECEIPT } from "./swap-helper-bundle.mjs";
 
 export const CONTENT_DIGEST_DOMAIN = "rightkit-npm-content-v1";
-/** An npm tarball's entries all live under `package/`. */
 const ROOT = "package";
 export const SWAP_HELPER_ARCHIVE_BIN = `${ROOT}/${SWAP_HELPER_BIN.join("/")}`;
 export const SWAP_HELPER_ARCHIVE_RECEIPT = `${ROOT}/${SWAP_HELPER_RECEIPT.join("/")}`;
 
-/** The archive paths left out of a unit's content digest: the swap helper and its receipt for @rightkit/release, nothing for any other unit. */
 export function exclusionsFor(unitName) {
   return unitName === SWAP_HELPER_PACKAGE ? [SWAP_HELPER_ARCHIVE_BIN, SWAP_HELPER_ARCHIVE_RECEIPT] : [];
 }
@@ -30,7 +19,6 @@ const TYPES = { 0: "file", "\0": "file", 1: "hardlink", 2: "symlink", 5: "direct
 
 const field = (block, start, length) => { const end = block.indexOf(0, start); return block.toString("utf8", start, end === -1 || end > start + length ? start + length : end); };
 const octal = (block, start, length, what) => {
-  // A size or mode field is octal ASCII, or base-256 (high bit of the first byte) for a size beyond 8 GiB.
   if (block[start] & 0x80) { let n = 0n; for (let i = 1; i < length; i += 1) n = (n << 8n) | BigInt(block[start + i]); return Number(n); }
   const text = block.toString("ascii", start, start + length).replace(/[\0 ]+$/g, "").trim();
   if (text === "") return 0;
@@ -53,11 +41,10 @@ function paxRecords(data) {
   return out;
 }
 
-/** The entries of a gunzipped tar: `[{ path, type, mode, data }]`, in archive order. Refuses what it cannot read exactly. */
 export function parseTar(tar) {
   const entries = [];
   let at = 0;
-  let pending = {}; // pax/GNU overrides for the next entry
+  let pending = {};
   let ended = false;
   while (at + 512 <= tar.length) {
     const header = tar.subarray(at, at + 512);
@@ -96,11 +83,6 @@ export function parseTar(tar) {
   return entries;
 }
 
-/**
- * `{ contentSha256, entries, excluded }` of an npm archive. `exclude` lists archive paths (`package/...`) left out of the digest; each one
- * present is reported in `excluded` as `{ type, exec, sha256 }`, so a caller binds it by another route. Two entries of one path, an
- * unreadable header or an unsupported entry type refuse (an archive that reads two ways has no one digest).
- */
 export function npmContentDigest(tgz, { exclude = [] } = {}) {
   let tar;
   try { tar = zlib.gunzipSync(Buffer.isBuffer(tgz) ? tgz : fs.readFileSync(tgz), { maxOutputLength: MAX_ARCHIVE_BYTES }); }

@@ -21,13 +21,6 @@ export const DEFAULT_MANAGED_ROOT = resolveManagedRoots().gateRoot;
 
 const SAFE_COMPONENT = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$/;
 
-/**
- * The configured root, canonicalised once: an owner may move the managed root to another volume and leave a symlink at the
- * configured path (2026-10-18: /Volumes/D/.rightkit-managed -> /Volumes/E/.rightkit-managed). Every path below it is still checked
- * for symlinks by its consumer (ensurePrivateDirectory refuses symlink ancestors); only the root itself is resolved here.
- * Used only where a strict ancestor walk needs it (codesign-environment.mjs): resolveManagedRoot stays lexical, because the
- * Mac signing agent's allowed roots are recorded in that lexical spelling.
- */
 export function canonicalManagedRoot(root, { realpath = realpathSync.native } = {}) {
   const resolved = path.resolve(root);
   try { return realpath(resolved); } catch (error) {
@@ -38,7 +31,6 @@ export function canonicalManagedRoot(root, { realpath = realpathSync.native } = 
 
 export function resolveManagedRoot({ env = process.env, exists = existsSync } = {}) {
   if (env.RIGHTKIT_DATA_ROOT || env.RIGHTKIT_MANAGED_ROOT || env.RIGHTKIT_EXTERNAL_ROOT) return path.resolve(resolveManagedRoots({ env }).gateRoot);
-  // Workstation default only when its drive exists; hosted CI runners fall back to RUNNER_TEMP, then the system temp dir.
   const volume = process.platform === "win32" ? "D:\\" : "/Volumes/D";
   if (exists(volume)) return path.resolve(DEFAULT_MANAGED_ROOT);
   return path.join(env.RUNNER_TEMP && exists(env.RUNNER_TEMP) ? env.RUNNER_TEMP : os.tmpdir(), "rightkit-managed");
@@ -55,7 +47,6 @@ export function resolveArtifactDir({ app, version, managedRoot } = {}) {
   return path.join(resolveArtifactRoot({ app, managedRoot }), version);
 }
 
-/** Resolve one declared installer/updater path, allowing managed output. */
 export function resolveArtifactInput({ root, app, version, declared, managedRoot } = {}) {
   const local = path.resolve(root, declared);
   if (existsSync(local)) return local;
@@ -71,10 +62,6 @@ export function publishedPointerPath({ app, managedRoot } = {}) {
   return path.join(resolveArtifactRoot({ app, managedRoot }), "published.json");
 }
 
-/**
- * Create or refresh the lease marker before a build writes managed artifacts.
- * Marker fields intentionally remain the small cross-process contract.
- */
 export function beginArtifactLease({ app, version, managedRoot, now = Date.now(), ownerPid = process.pid,
   ownerHost = os.hostname(), processIdentity = artifactProcessIdentity,
   log = (event) => console.error(JSON.stringify(event)), leaseMs = 2 * 60 * 60 * 1000 } = {}) {
@@ -146,10 +133,6 @@ export function readArtifactMarker(file) {
   return marker;
 }
 
-/**
- * Read publication state. Missing or malformed state is unknown and must keep
- * every artifact. An explicit empty versions array means known never-published.
- */
 export function readPublishedVersions({ app, managedRoot } = {}) {
   const file = publishedPointerPath({ app, managedRoot });
   if (!existsSync(file)) return { state: "unknown", versions: [], path: file };
@@ -172,7 +155,6 @@ export function readPublishedVersions({ app, managedRoot } = {}) {
   }
 }
 
-/** Record only a publication that completed remote verification. */
 export function recordPublishedVersion({ app, version, platform = "default", managedRoot, now = Date.now() } = {}) {
   assertComponent(version, "version");
   const root = resolveArtifactRoot({ app, managedRoot });
@@ -185,8 +167,6 @@ export function recordPublishedVersion({ app, version, platform = "default", man
     if (!SAFE_COMPONENT.test(String(platform))) throw new Error("platform must be a safe release component");
     const platforms = { ...current.platforms, [platform]: version };
     const versions = [...new Set(Object.values(platforms))];
-    // Pointer contract is deliberately tiny; publication time is already
-    // evidenced by upload receipt and marker files.
     writeJson(current.path, { versions, platforms });
     return { state: "known", versions, platforms, path: current.path };
   } finally {
@@ -194,11 +174,6 @@ export function recordPublishedVersion({ app, version, platform = "default", man
   }
 }
 
-/**
- * Keep three newest completed artifact versions plus every published version.
- * Unknown publication state never deletes data. Invalid/incomplete markers are
- * also retained because they may belong to an interrupted build.
- */
 export function retainArtifacts({ app, managedRoot, now = Date.now(), keep = 3, remove = true } = {}) {
   if (!Number.isInteger(keep) || keep < 0) throw new TypeError("keep must be a non-negative integer");
   const root = resolveArtifactRoot({ app, managedRoot });
@@ -222,7 +197,6 @@ export function retainArtifacts({ app, managedRoot, now = Date.now(), keep = 3, 
         if (isActiveLease(marker, now)) continue;
         candidates.push({ version: entry.name, directory, markerFile, completedAt: marker.completedAt });
       } catch {
-        // Preserve malformed state. A future doctor can repair it explicitly.
       }
     }
     candidates.sort((left, right) => right.completedAt - left.completedAt || right.version.localeCompare(left.version));
@@ -233,8 +207,6 @@ export function retainArtifacts({ app, managedRoot, now = Date.now(), keep = 3, 
     const removed = [];
     for (const candidate of candidates) {
       if (retainedVersions.has(candidate.version)) continue;
-      // Re-read under the retention lock immediately before deletion. A build
-      // may have renewed this lease after the first directory scan.
       if (!existsSync(candidate.markerFile)) continue;
       const current = readArtifactMarker(candidate.markerFile);
       if (isActiveLease(current, now) || current.completedAt == null) continue;
@@ -248,7 +220,6 @@ export function retainArtifacts({ app, managedRoot, now = Date.now(), keep = 3, 
   }
 }
 
-/** Atomically copy sealed/source files into their managed version directory. */
 export function materializeArtifacts({ app, version, files, managedRoot, now = Date.now(), leaseMs } = {}) {
   if (!Array.isArray(files) || files.length === 0) throw new TypeError("artifact files are required");
   const root = resolveArtifactRoot({ app, managedRoot });
@@ -326,11 +297,6 @@ function ensureDirectory(directory) {
   mkdirSync(directory, { recursive: true });
 }
 
-/**
- * The managed roots an owner configures (env overrides and the workstation default), as spelled. Only these exact paths may
- * themselves be symlinks (2026-10-18: /Volumes/D/.rightkit-managed -> /Volumes/E/.rightkit-managed); every path below them,
- * and every other ancestor, is still refused when it is a symlink.
- */
 export function configuredManagedRootSpellings({ env = process.env } = {}) {
   const spellings = [DEFAULT_MANAGED_ROOT, env.RIGHTKIT_DATA_ROOT, env.RIGHTKIT_MANAGED_ROOT, env.RIGHTKIT_EXTERNAL_ROOT]
     .filter((value) => typeof value === "string" && value.length > 0)
@@ -379,7 +345,6 @@ function isActiveLease(marker, now, options) {
   return Number(marker.leaseUntil) > Number(now);
 }
 
-/** Start identity is queried on the owning host; denied inspection stays conservative. */
 export function artifactProcessIdentity(pid, { platform = process.platform, run = spawnSync, alive = processAlive } = {}) {
   if (!alive(pid)) return { alive: false, startTime: null };
   const result = platform === "win32"

@@ -1,13 +1,3 @@
-// Release QA receipts (hardening step 4): no signed release on any channel without a passing, artifact-bound
-// QA receipt for the exact commit.
-//
-//   installed stage admits upload/publication: QA ran on the built, sealed artifacts (exact sha256).
-//   There is no source stage (GATE-CONTRACT GC-A07): QA journeys run after the build against the installed dev copy.
-//
-// A receipt is written only by `right-release qa`, which runs RightKit's own runner (`rightkit-qa`), digests the
-// runner binary and the evidence bundle it produced, evaluates the protected QA floor, and MACs the result with a
-// key held in the protected credential store (Keychain / protected file / CI secret) — not app-writable JSON.
-// The floor, this verifier, and the receipt schema are pinned in the protected policy bundle.
 import { writeFileAtomic } from "./atomic-write.mjs";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -41,7 +31,6 @@ const sha256Hex = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const digestOf = (value) => sha256Hex(canonicalJson(value));
 const platformDirOf = (platform) => (platform === "win" ? "windows" : platform);
 
-/** Exact command an agent must run to obtain the missing/invalid receipt. */
 export function qaCommandFor({ stage, platform, releaseId, configName = "right-release.config.mjs" }) {
   return `right-release qa --stage ${stage} --platform ${platform}${stage === "installed" ? ` --release ${releaseId}` : ""} --config ${configName}`;
 }
@@ -69,8 +58,6 @@ export function validateQaFloor(floor) {
     const required = floor.stages?.[stage]?.required;
     if (!Array.isArray(required) || required.length === 0 || required.some((id) => typeof id !== "string" || !id)) problems.push(`floor stage ${stage} must list required check ids`);
   }
-  // `journeys` maps one floor id to "every release-critical journey required on the platform passed", proven by a
-  // rightkit.journeys.receipt/1 validated through rightkit-qa (release-qa-hardening.mjs).
   const journeys = floor.journeys;
   if (journeys !== undefined) {
     if (!journeys || typeof journeys !== "object" || Array.isArray(journeys)) problems.push("floor journeys must be an object");
@@ -83,14 +70,12 @@ export function validateQaFloor(floor) {
   return problems;
 }
 
-/** The app's release config declares how floor ids map to evidence check names (exact, or `prefix*`). */
 export function validateAppQaConfig(qa, floor, stage) {
   const problems = [];
   if (!qa || typeof qa !== "object") return [`release config must declare qa { version, config, checks } (floor requires ${floor.stages[stage].required.join(", ")})`];
   if (typeof qa.version !== "string" && typeof qa.version !== "number") problems.push("qa.version is required");
   if (typeof qa.config !== "string" || !qa.config) problems.push("qa.config (rightkit-qa.toml path) is required");
   for (const id of floor.stages[stage].required) {
-    // The journeys receipt proves this id; no evidence-check mapping is needed (or used) for it.
     if (floor.journeys?.floorId === id && qa.journeys) {
       if (typeof qa.journeys !== "object" || Array.isArray(qa.journeys)) problems.push("qa.journeys must be an object { manifest?, receipt?, args? }");
       continue;
@@ -103,7 +88,6 @@ export function validateAppQaConfig(qa, floor, stage) {
 
 const matches = (pattern, name) => (pattern.endsWith("*") ? name.startsWith(pattern.slice(0, -1)) : name === pattern);
 
-/** Per required id: passed only when at least one mapped evidence check exists and every match passed. */
 export function evaluateRequiredChecks({ floor, stage, qa, evidence }) {
   const evidenceChecks = Array.isArray(evidence?.checks) ? evidence.checks : [];
   return floor.stages[stage].required.map((id) => {
@@ -121,7 +105,6 @@ function git(repoRoot, args, { runner = spawnSync, binary = false } = {}) {
   return binary ? result.stdout : String(result.stdout).trim();
 }
 
-/** Dependency closure: sha256 of every committed lockfile at the exact commit. */
 export function dependencyClosure(repoRoot, commit, runner) {
   const names = git(repoRoot, ["ls-tree", "-r", "--name-only", commit], { runner }).split("\n").filter(Boolean);
   const lockfiles = names.filter((name) => OWNERSHIP_LOCKFILES.includes(path.posix.basename(name))).sort()
@@ -142,7 +125,6 @@ export function currentPolicyBundleDigest(dir = here) {
   return runningPolicyBundle({ scannerVersion: SCANNER_VERSION, dir }).digest;
 }
 
-/** MAC key from the protected store (Keychain / protected file). Hosted CI may supply it as a per-run secret. */
 export function resolveQaReceiptKey({ env = process.env, credentialStore } = {}) {
   const store = credentialStore ?? createCredentialStore({ env });
   try { return store.read("qa-receipt-key"); }
@@ -154,7 +136,6 @@ export function resolveQaReceiptKey({ env = process.env, credentialStore } = {})
   }
 }
 
-/** First `right-release qa` on a host creates the key. macOS Keychain / Windows protected file. */
 export function ensureQaReceiptKey({ env = process.env, credentialStore, platform = process.platform, provision } = {}) {
   try { return resolveQaReceiptKey({ env, credentialStore }); }
   catch (error) {
@@ -166,7 +147,6 @@ export function ensureQaReceiptKey({ env = process.env, credentialStore, platfor
 
 const mac = (key, digest) => createHmac("sha256", key).update(`${MAC_DOMAIN}${digest}`).digest("hex");
 
-/** Seal a receipt body: digest over the canonical body, MAC over the digest. */
 export function sealQaReceipt(body, key) {
   const digest = digestOf(body);
   return { ...body, digest, mac: mac(key, digest) };
@@ -200,10 +180,6 @@ export function buildQaReceipt({
   };
 }
 
-/**
- * Verify a receipt against the exact current state. Returns { ok, reason, receipt }.
- * `expected.artifacts` ([{name, sha256}]) must equal the receipt's artifacts exactly (installed stage).
- */
 export function verifyQaReceipt(receipt, { key, stage, repoRoot, releaseConfigSha256, floorDir = here, artifacts, gitRunner, policyBundleDigest, source, closure }) {
   const refuse = (reason) => ({ ok: false, reason });
   if (!receipt || receipt.schema !== QA_RECEIPT_SCHEMA) return refuse("receipt is missing or has an unsupported schema");
@@ -220,7 +196,6 @@ export function verifyQaReceipt(receipt, { key, stage, repoRoot, releaseConfigSh
   try { bundle = policyBundleDigest ?? currentPolicyBundleDigest(floorDir); } catch (error) { return refuse(`policy bundle could not be computed: ${error.message}`); }
   if (receipt.policyBundleDigest !== bundle) return refuse("protected policy bundle changed since the receipt was written");
   if (receipt.evidence?.status !== "passed") return refuse("evidence bundle did not pass");
-  // Every floor-required check must be recorded and passed — skipped, failed, or missing refuses.
   for (const id of floor.floor.stages[stage].required) {
     const item = (receipt.required ?? []).find((entry) => entry.id === id);
     if (!item) return refuse(`required check ${id} is not recorded in the receipt`);
@@ -249,7 +224,6 @@ export function readQaReceipt(file) {
 }
 
 export function writeQaReceipt(file, receipt) {
-  // GB-26: the authoritative QA receipt is replaced atomically (temp, fsync, rename), never overwritten in place.
   writeFileAtomic(file, `${JSON.stringify(receipt, null, 2)}\n`);
 }
 
@@ -258,11 +232,6 @@ function loadKeyOrRefuse(opts, command) {
   catch (error) { throw new QaAdmissionError(`QA receipt key is unavailable (${error.message})`, { command }); }
 }
 
-/**
- * Upload/publication gate for every provider (R2 + RightApps, GitHub Releases, updater channels): an installed-QA
- * receipt for the exact sealed artifact hashes and commit must exist and pass. Dev builds never reach this gate —
- * install-app --dev and the devArtifact lane never upload — and there is deliberately no manifest flag that skips it.
- */
 export function assertInstalledQaAdmission({ repoRoot, manifest, platform, configName, releaseConfigSha256, ...opts }) {
   const releaseId = manifest.releaseId;
   const command = qaCommandFor({ stage: "installed", platform, releaseId, configName });

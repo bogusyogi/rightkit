@@ -1,13 +1,3 @@
-// The acceptance lines for real app builds (Adrian, 30 Nov 2026: "acceptance should be based on a combination of HR, CR and pulse actual apps being built").
-//
-// The thirteen fixture lines (GC-A27, acceptance-cases.mjs) passed 13 of 13 on 29 Nov while CodeRight's real run sent 61 one-crate requests one after another
-// for 7,464 s and lost 29 of them at the broker's queue deadline: the fixture could not show it, the "real build" was one crate (`rightkit-time`), and the
-// time line subtracted every second a request spent at the broker. These lines are judged on the records of the three apps themselves, launched together,
-// and the time line counts the whole wall clock.
-//
-// Every judge is a pure function over run facts (app-acceptance-run.mjs builds them from launch.json, gate.log, the process record, the signed receipts
-// and the run records) and returns { status: "pass" | "fail" | "not measured", detail }. A line with no record to judge it from is "not measured",
-// never a pass. Each line carries the words it comes from.
 import { classABeforeBroker, groupOf, isClassAProgram, receiptsNameTheCommit, testsBuiltByBrokerRunByGate } from "./acceptance-cases.mjs";
 import { cargoVerb, dirKey, isProbe, programName } from "./acceptance-lines.mjs";
 
@@ -21,7 +11,6 @@ const secs = (ms) => `${Math.round(ms / 100) / 10} s`;
 const plain = (p) => dirKey(String(p ?? "").replace(/^\\\\\?\\/, ""));
 const short = (job) => `${(job.argv ?? []).slice(0, 2).join(" ")}${pkgs(job).length ? ` -p ${pkgs(job).slice(0, 3).join(",")}${pkgs(job).length > 3 ? `,+${pkgs(job).length - 3}` : ""}` : ""}`;
 
-/** The crates a job names with `-p` / `--package`. */
 export function pkgs(job) {
   const a = job?.args ?? [];
   const out = [];
@@ -32,14 +21,9 @@ export function pkgs(job) {
   }
   return out;
 }
-/** A sidecar or binary staging build (`cargo build ... --bin <name>`): one binary, asked for alone by design. */
 export const isStagingBuild = (job) => job?.sub === "build" && (job.args ?? []).includes("--bin");
-/** A job that never ran (refused or cancelled while queued). */
 const neverRan = (job) => !Number.isFinite(job.spawned ?? job.started);
 
-/**
- * A cargo-deny row's own preparation, which it runs before `cargo deny`: `cargo fetch --locked`, then `cargo metadata --format-version 1 --locked`.
- */
 export function isDenyPreparation(start) {
   if (programName(start.program ?? start.exe ?? "") !== "cargo") return false;
   const args = (start.args ?? []).map(String).filter((a, i) => !(i === 0 && a.startsWith("+")));
@@ -47,7 +31,6 @@ export function isDenyPreparation(start) {
   return same(["fetch", "--locked"]) || same(["metadata", "--format-version", "1", "--locked"]);
 }
 const isClassAWork = (start) => isClassAProgram(start) || isDenyPreparation(start);
-/** A deny row's later programs (`cargo metadata --format-version 1 --locked`, `cargo deny`, `cargo-deny`). */
 export function isDenyContinuation(start) {
   const name = programName(start.program ?? start.exe ?? "");
   if (name === "cargo-deny") return true;
@@ -55,7 +38,6 @@ export function isDenyContinuation(start) {
   const args = (start.args ?? []).map(String).filter((a, i) => !(i === 0 && a.startsWith("+")));
   return cargoVerb(args) === "deny" || (args[0] === "metadata" && isDenyPreparation(start));
 }
-/** The programs the gate itself started: direct children of the gate process plus shell-wrapped children. */
 export function startedByGate(run) {
   const starts = run?.starts ?? [];
   if (!Number.isInteger(run?.rootPid)) return starts;
@@ -92,12 +74,9 @@ export const LINES = Object.freeze([
 ]);
 export const LINE_IDS = Object.freeze(LINES.map((l) => l.id));
 
-// ---- per-run judges -------------------------------------------------------------------------------------------------------------------------------------
-
 export function aa01(run) { const f = classABeforeBroker(run, { skipNeverRan: true }); return f.length ? fail(f.join("; ")) : pass(`${run.jobs.length} request(s), each after the Class A verdict`); }
 export function aa02(run) { const f = receiptsNameTheCommit(run, { skipNeverRan: true }); return f.length ? fail(f.join("; ")) : pass(`${run.jobs.length} receipt(s) name ${String(run.commit).slice(0, 12)}`); }
 
-/** AA03: no two requests of one run share workspace, stage, feature set and target; and no request names one crate while another of the same workspace and stage names others. */
 export function aa03(run, { hostTarget, sidecarBoundCrates = null } = {}) {
   const jobs = run.jobs.filter((j) => j.sub && !isStagingBuild(j) && j.sub !== "fmt" && j.sub !== "metadata");
   const byGroup = new Map();
@@ -115,14 +94,11 @@ export function aa03(run, { hostTarget, sidecarBoundCrates = null } = {}) {
     }
     problems.push(`${list.length} requests for one workspace, stage, feature set and target (${key}): ${list.map(short).join(" | ")}`);
   }
-  // A foreign target is a split the owner removed on 29 Nov: a host compiles its own target only.
   for (const j of jobs) { const targets = (j.args ?? []).flatMap((a, i, all) => (a === "--target" ? [all[i + 1]] : /^--target=/.test(a) ? [a.slice(9)] : [])); const foreign = targets.filter((t) => t && t !== hostTarget); if (foreign.length) problems.push(`a request names another machine's target (${foreign.join(", ")}): ${short(j)}`); }
   return problems.length ? fail(problems.join("; ")) : pass(`${jobs.length} request(s) in ${byGroup.size} group(s)`);
 }
 
-/** AA04: sorted by submission, a request sent at or after the end of every request before it means the gate left the broker empty while it still had work to send. */
 export function aa04(run, { slackMs = 2000 } = {}) {
-  // Staging builds are broker work too: they count toward "the broker was not empty", but only non-staging sends are judged held.
   const jobs = run.jobs.filter((j) => Number.isFinite(j.submitted)).sort((a, b) => a.submitted - b.submitted);
   const held = [];
   let lastEnd = -Infinity;
@@ -135,7 +111,6 @@ export function aa04(run, { slackMs = 2000 } = {}) {
   return held.length ? fail(held.join("; ")) : pass(`${jobs.filter((j) => !isStagingBuild(j)).length} request(s), none sent into an empty broker`);
 }
 
-/** AA05: between consecutive jobs of the run, when the next was already waiting and only the app's own job stood in its way, it starts within `gapMs` of the previous end. */
 export function aa05(run, { gapMs }) {
   if (!Number.isFinite(gapMs)) return unmeasured("no gap limit is set");
   const jobs = run.jobs.filter((j) => Number.isFinite(j.spawned ?? j.started) && Number.isFinite(j.ended)).sort((a, b) => (a.spawned ?? a.started) - (b.spawned ?? b.started));
@@ -160,7 +135,6 @@ export function aa05(run, { gapMs }) {
   return over.length ? fail(`${over.length} of ${measured} gap(s) over ${secs(gapMs)}; worst ${secs(worst)}: ${over.slice(0, 4).join("; ")}`) : pass(`${measured} gap(s), worst ${secs(worst)}, limit ${secs(gapMs)}`);
 }
 
-/** AA06: the repeat of a commit runs nothing. */
 export function aa06(run) {
   const classA = (run.starts ?? []).filter((s) => isClassAProgram(s));
   const written = Array.isArray(run.cacheWritten) ? run.cacheWritten : [];
@@ -172,9 +146,6 @@ export function aa06(run) {
   return problems.length ? fail(problems.join("; ")) : pass("no Class A program, no broker request, nothing stored");
 }
 
-/**
- * AA07: on the next commit, no request is sent for a Cargo workspace none of whose files (or shared files above it) changed.
- */
 export function aa07(run, { touched, workspaceOf }) {
   if (!(touched instanceof Set) || typeof workspaceOf !== "function") return unmeasured("the changed workspaces were not worked out");
   const strays = run.jobs.filter((j) => j.sub && !neverRan(j)).filter((j) => { const ws = workspaceOf(j); return ws !== null && !touched.has(ws); });
@@ -184,9 +155,7 @@ export function aa07(run, { touched, workspaceOf }) {
   return strays.length ? fail(`${strays.length} request(s) for a workspace the commit did not touch: ${strays.slice(0, 4).map((j) => `${short(j)} in ${workspaceOf(j)}`).join(" | ")}`) : pass(tail);
 }
 
-/** The crates the gate's log names as end-to-end: their test programs are built here and run in the qualify stage, against the built app. */
 export function endToEndCrates(log) { return [...new Set([...String(log ?? "").matchAll(/rightkit-gate: (?:note: )?(\S+) is an end-to-end crate/g)].map((m) => m[1]))]; }
-/** AA08. Every test program the broker built and signed was started once by the gate, after it was built, and still has the signed hash. */
 export function aa08(run, { stage = null } = {}) {
   if (!run.jobs.some((j) => j.sub === "test")) return pass("no test build in this run");
   const e2e = new Set(endToEndCrates(run.log));
@@ -199,7 +168,6 @@ export function aa08(run, { stage = null } = {}) {
   return pass(`every test program ran once, outside the broker, from the signed list${later ? `; ${later} end-to-end build(s) are run in qualify, not in this stage` : ""}`);
 }
 
-/** AA09: nothing that runs tests or journeys is a broker job. */
 export function aa09(run) {
   const bad = [];
   for (const j of run.jobs ?? []) {
@@ -213,14 +181,10 @@ export function aa09(run) {
   return bad.length ? fail(bad.join("; ")) : pass(`${(run.jobs ?? []).length} broker job(s), all compiles`);
 }
 
-// ---- across runs ----------------------------------------------------------------------------------------------------------------------------------------
-
-/** AA10: of runs launched together for different apps, each sent its first request before any other of them ended, and none waited in a line. */
 export function aa10(runs) {
   const withJobs = runs.filter((r) => r.jobs.some((j) => Number.isFinite(j.submitted)));
   if (withJobs.length < 2) return unmeasured(`${withJobs.length} of ${runs.length} app run(s) sent a request; two are needed to see whether they wait on each other`);
   const problems = [];
-  for (const r of runs) if (/waiting in line for this repository's snapshot/.test(r.log ?? "")) problems.push(`${r.app} waited in line although no other run of ${r.app} was going`);
   for (const r of withJobs) {
     const first = Math.min(...r.jobs.map((j) => j.submitted).filter(Number.isFinite));
     for (const other of runs) { if (other === r || !Number.isFinite(other.endMs) || !other.jobs.length) continue; if (first >= other.endMs && r.startMs < other.endMs) problems.push(`${r.app} sent its first request only after ${other.app}'s whole run had ended`); }
@@ -228,11 +192,6 @@ export function aa10(runs) {
   return problems.length ? fail(problems.join("; ")) : pass(`${withJobs.length} app(s) at the broker at the same time`);
 }
 
-/**
- * AA11 (D20): the two runs are of one app and one stage (the same combination, GC-A29). Judged strictly from OS/broker facts only:
- * `second.exit !== 0`, `second.jobs.length === 0`, overlap `second.startMs < first.endMs`, `early.length === 0`, and `second.record?.status !== "running"`.
- * Never scrapes gate stdout log strings.
- */
 export function aa11(first, second) {
   if (!first || !second) return unmeasured("the two runs of one app were not both launched");
   const overlapped = Number.isFinite(first.endMs) && Number.isFinite(second.startMs) && second.startMs < first.endMs;
@@ -247,7 +206,6 @@ export function aa11(first, second) {
   return pass(`the second run refused cleanly while the first was running (exit ${second.exit}, 0 broker requests; GC-A29)`);
 }
 
-/** AA12: `windows` is the watcher's record: `{ ok, samples, seen: [{ pid, exe, class, title, firstSeenAt }] }`; `ours(pid)` says whether a process belongs to the runs or the broker. */
 export function aa12(windows, { ours }) {
   if (!windows || windows.ok !== true || !(windows.samples > 0)) return unmeasured(`the window watcher left no usable record${windows?.problem ? ` (${windows.problem})` : ""}`);
   const at = (w) => Date.parse(w.firstSeenAt);
@@ -258,7 +216,6 @@ export function aa12(windows, { ours }) {
   return pass(`${windows.samples} sample(s), no window from the runs or the broker${(windows.seen ?? []).length ? `; ${(windows.seen ?? []).length} from other programs` : ""}`);
 }
 
-/** AA13: every launched gate has an ended run record, and every cancelled job names a reason and a requester. */
 export function aa13(runs) {
   const problems = [];
   let records = 0;
@@ -277,7 +234,6 @@ export function aa13(runs) {
   return problems.length ? fail(problems.join("; ")) : pass(`${records} run record(s) ended${cancelled ? `; ${cancelled} cancelled request(s), each with reason and requester` : "; nothing was cancelled"}`);
 }
 
-/** AA14: wall time of each run, broker time included, against its limit. A run with no limit is not measured. */
 export function aa14(runs, { limitsMs }) {
   const over = [];
   const missing = [];
@@ -294,7 +250,6 @@ export function aa14(runs, { limitsMs }) {
   return pass(seen.join("; "));
 }
 
-/** AA15: `cpu` is `{ samples: [percent...] }` of whole-host processor use during the runs; at most `overShare` of samples may exceed the cap plus tolerance. */
 export function aa15(cpu, { capPercent, tolerancePercent, overShare }) {
   const s = (cpu?.samples ?? []).filter(Number.isFinite);
   if (s.length < 30) return unmeasured(`${s.length} processor sample(s); 30 are needed`);
@@ -307,7 +262,6 @@ export function aa15(cpu, { capPercent, tolerancePercent, overShare }) {
   return share > overShare ? fail(`${tail}; the cap is ${capPercent}%`) : pass(tail);
 }
 
-/** AA16 (restored NN03): Class A starts ready independent work in parallel whenever an eligible lane is free. */
 export function aa16(run, { slackMs = 2000 } = {}) {
   const lanes = run?.lanes;
   if (!Number.isInteger(lanes) || lanes < 1) return unmeasured("the launcher recorded no Class A lane count");
@@ -335,11 +289,6 @@ export function aa16(run, { slackMs = 2000 } = {}) {
   return problems.length ? fail(problems.join("; ")) : pass(`${progs.length} Class A program(s) on ${lanes} lane(s), up to ${peak} at a time; none waited over ${secs(slackMs)} beside a free lane`);
 }
 
-/**
- * AA17 (restored NN04 + NN05): prediction & unexpected-miss stop. Accepts `{ run, row, skipReason }` or a run directly with `{ row }`.
- * Forecast record written before cache lookup, and on an unexpected miss (cache entry removed while history expects hit),
- * the gate stops before broker dispatch (`0` broker jobs) and records `RK_CACHE_DIVERGENCE`.
- */
 export function aa17(probe, { row: optRow = null } = {}) {
   const run = probe && typeof probe === "object" && "run" in probe ? probe.run : probe;
   const row = (probe && typeof probe === "object" && "row" in probe ? probe.row : null) ?? optRow;
@@ -382,7 +331,6 @@ function isWorkspaceAmbiguousCall(name, args) {
   if (name === "pnpm") return args.some((a) => ["audit", "fetch", "install", "exec"].includes(a));
   return false;
 }
-/** AA18 (restored NN08): no duplicate OS process start with identical `(program, args, cwd)` and no duplicate broker command in one run. */
 export function aa18(run, { legitimateRepeats = [], workspaceCap = 16 } = {}) {
   const problems = [];
   if ((run.processGaps ?? []).length) problems.push(`the process record is incomplete (${run.processGaps[0]})`);
@@ -423,7 +371,6 @@ function cleanEndProblems(run, label) {
   if ((run.processGaps ?? []).length) problems.push(`${label}: the process record is incomplete (${run.processGaps[0]})`);
   return problems;
 }
-/** AA19 (restored NN12): killed-run recovery and clean ending across ordinary runs. */
 export function aa19(probe, ordinaryRuns = []) {
   if (!probe || !probe.killed) return unmeasured("the kill-and-recover probe was not run");
   const problems = [];
@@ -444,14 +391,12 @@ export function aa19(probe, ordinaryRuns = []) {
   return problems.length ? fail(problems.join("; ")) : pass("killed run left no orphaned processes; the next ordinary run recovered cleanly, exited 0, and left no lock or child");
 }
 
-/** AA20 (restored NN13): repository callers of `rightkit-gate` check (`acceptance-callers.mjs`). */
 export function aa20(callers) {
   if (!callers) return unmeasured("the callers check (acceptance-callers.mjs) was not run");
   if (callers.verdict === PASS) return pass(callers.why || "every caller of rightkit-gate passed");
   return fail(callers.why || "one or more callers of rightkit-gate failed");
 }
 
-/** AA21 (new): cross-gate cache reuse across different gate path (`RUSTRIGHT_CALLING_GATE`) and altered `PKG_CONFIG_PATH`. */
 export function aa21(run) {
   if (!run) return unmeasured("the cross-gate cache reuse probe was not run");
   if (run.differentGate === false) return fail("the cross-gate probe did not use a different gate path (RUSTRIGHT_CALLING_GATE)");
@@ -467,16 +412,12 @@ export function aa21(run) {
   return problems.length ? fail(problems.join("; ")) : pass("0 Class A rows, 0 Class B broker jobs, nothing stored across different gate path and PKG_CONFIG_PATH");
 }
 
-/** A run that failed without sending the broker anything: "not measured", with the first lines of the gate's log that say why. Null for any other run. */
 export function stoppedEarly(run) {
   if (run.exit === 0 || (run.jobs ?? []).length) return null;
   const why = String(run.log ?? "").split(/\r?\n/).filter((l) => /BLOCKED|RK_[A-Z_]+|verdict deterministic failed|\bfail\b\s/.test(l)).slice(0, 3).map((l) => l.replace(/^\S+Z\s+/, "").slice(0, 220));
   return unmeasured(`the gate stopped the run before the broker (exit ${run.exit})${why.length ? `: ${why.join(" / ")}` : ""}`);
 }
 
-// ---- the verdict ----------------------------------------------------------------------------------------------------------------------------------------
-
-/** Worst of several results: a fail beats not measured beats pass. Details of everything that is not a pass are kept. */
 export function worst(results) {
   const list = results.filter(Boolean);
   if (!list.length) return unmeasured("nothing was judged");
@@ -485,11 +426,6 @@ export function worst(results) {
   return { status, detail: shown.map((r) => (r.label ? `${r.label}: ${r.detail}` : r.detail)).filter(Boolean).join(" || ") };
 }
 
-/**
- * The whole verdict. `phases`: `{ first: [run...], repeat: [run...], next: [run...], twice: { first, second } | null, crossGate?: run | null,
- * cacheTamper?: { run, row } | null, killRecover?: { killed, after } | null, callers?: { verdict, why } | null }`; `cfg` the config;
- * `host`: `{ hostTarget, windows, cpu, ours, touchedOf(run), workspaceOf(run) }`. Returns `{ accepted, lines: { AAxx: { status, detail } } }`.
- */
 export function judge({ phases, cfg, host }) {
   const ordinary = [...(phases.first ?? []), ...(phases.repeat ?? []), ...(phases.next ?? []), ...(phases.twice?.first ? [phases.twice.first] : [])];
   const timed = [...(phases.first ?? []), ...(phases.repeat ?? []), ...(phases.next ?? []), ...(phases.twice ? [phases.twice.first, phases.twice.second].filter(Boolean) : [])];

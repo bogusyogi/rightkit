@@ -14,7 +14,6 @@ const warm = (decision, rows = decision.fingerprints) => rows.map(({ id, key, fa
   return prior ? { ...prior, expected: "hit" } : { id, expected: "run" };
 });
 
-// Node subprocesses exercise real producer/cache admission without a compiler or broker.
 function fixture(t, { grouped = false, mixed = false, withHistory = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-class-b-admission-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -106,8 +105,6 @@ test("B forecasts actual grouped invocation keys & reuses stored group outcomes"
   assert.equal(second.scans.every(({ cached }) => cached === true), true);
 });
 
-// These regressions use distinct packages. Feature partitioning reads a real,
-// dependency-free Cargo workspace; executable work remains Node subprocesses.
 async function independentGroupFixture(t) {
   const f = fixture(t, { grouped: true, withHistory: true });
   const names = ["core", "edited"];
@@ -136,8 +133,6 @@ async function independentGroupFixture(t) {
   f.cache.digest = (scan) => scan.batch
     ? JSON.stringify({ members: digest(scan), features: scan.batch.units.map((u) => [u, crateFeatureContextDigest(f.root, u)]) })
     : JSON.stringify({ member: digest(scan), features: scan.batchable?.crate ? crateFeatureContextDigest(f.root, scan.batchable.crate) : workspaceManifestDigest(f.root) });
-  // Native Cargo asks `rustc` on PATH for target information; inside a gate run that is the managed shim, which refuses this temporary
-  // workspace outside the repository and managed roots (macOS, 0.6.80). The toolchain's own rustc beside native Cargo answers instead.
   const nativeRustc = path.join(path.dirname(nativeCargo), `rustc${process.platform === "win32" ? ".exe" : ""}`);
   assert.ok(fs.existsSync(nativeRustc), "native rustc sits beside native Cargo");
   const resolutions = [];
@@ -203,7 +198,6 @@ test("editing one grouped member reuses original invocation evidence without dis
   assert.deepEqual(warmedAgain.classBCacheDecision.dispatchedRows, []);
   assert.equal(f.argv().length, 3);
   fs.unlinkSync(path.join(f.root, "cache", `${original.key}.json`));
-  // Changed work is ready, but missing retained core evidence blocks all dispatch.
   f.edit(4);
   const missing = await f.run();
   assert.equal(missing.ok, false);
@@ -245,7 +239,6 @@ test("F1 narrowed closure: editing unrelated sibling Cargo.toml keeps core cache
   const result = await f.run();
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(fs.readFileSync(path.join(f.root, "core/src/lib.rs"), "utf8"), unchanged);
-  // With zero shared deps in Cargo.lock, edited/Cargo.toml only invalidates edited (not unrelated core).
   assert.deepEqual(result.classBCacheDecision.dispatchedRows, ["check:edited"]);
   assert.deepEqual(f.argv()[1], ["-p", "edited", "--message-format=short"]);
   assert.equal(f.resolutions.length, 0, "F1 + GC-A18 ask Cargo to resolve nothing");
@@ -303,25 +296,21 @@ test("Negative control #2 (F1 unification guard): sibling changing shared-dep fe
     return res;
   };
 
-  // Run 1: cold grouped batch of all three.
   const coldRun = await run();
   assert.equal(coldRun.ok, true, JSON.stringify(coldRun));
   assert.deepEqual(coldRun.classBCacheDecision.dispatchedRows, ["check:core", "check:sibling", "check:unrelated"]);
 
-  // Sibling changes features on shared dep -> feature unification forces core AND sibling to rerun; unrelated hits!
   const sibManifest = path.join(f.root, "sibling/Cargo.toml");
   fs.writeFileSync(sibManifest, fs.readFileSync(sibManifest, "utf8").replace('shared = { path = "../shared" }', 'shared = { path = "../shared", features = ["extra"] }'));
   const unifyRun = await run();
   assert.equal(unifyRun.ok, true, JSON.stringify(unifyRun));
   assert.deepEqual(unifyRun.classBCacheDecision.dispatchedRows, ["check:core", "check:sibling"]);
 
-  // Lock change on shared dep -> reachers (core + sibling) rerun; unrelated stays cached!
   fs.writeFileSync(path.join(f.root, "Cargo.lock"), fs.readFileSync(path.join(f.root, "Cargo.lock"), "utf8").replace('checksum = "aaa"', 'checksum = "bbb"'));
   const lockRun = await run();
   assert.equal(lockRun.ok, true, JSON.stringify(lockRun));
   assert.deepEqual(lockRun.classBCacheDecision.dispatchedRows, ["check:core", "check:sibling"]);
 
-  // Workspace toolchain config change -> every crate in the workspace reruns!
   fs.writeFileSync(path.join(f.root, "rust-toolchain.toml"), '[toolchain]\nchannel = "1.91.0"\n');
   const tcRun = await run();
   assert.equal(tcRun.ok, true, JSON.stringify(tcRun));
@@ -340,7 +329,6 @@ test("mixed A+B mode completes A then blocks whole B set on forecast divergence"
 
 test("a removed solo hit cannot hide behind a changed group with equal aggregate totals", async (t) => {
   const f = fixture(t, { grouped: true });
-  // Seed alpha alone, then select both rows. Independent prediction keeps alpha solo-hit.
   const beta = f.plan.scans.pop();
   const seed = await f.run(cold);
   f.plan.scans.push(beta);

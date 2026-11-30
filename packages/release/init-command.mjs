@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// `right-release init --name <App Name> --id <reverse.dns.bundle.id> [--slug <lowercase>] [--dir <root>] [--dry-run]`
-// (bogusyogi/rightkit#385): renames the desktop app template into a real app, in place. Ports PostRight's
-// crates/tools/src/init.rs. The template identity (`RightApp`, `rightapp`, `RIGHTAPP`, `app.rightsuite.rightapp`)
-// is rewritten in text files; nothing else is touched and no gate or build is run.
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -11,7 +7,6 @@ import { isJudgedNotice } from "./consumer-contracts.mjs";
 
 export const SKIP_DIRS = new Set(["node_modules", "target", ".git", "dist", "gen"]);
 export const TEXT_EXT = new Set(["json", "toml", "mjs", "ts", "tsx", "rs", "md", "html", "css", "yaml", "yml", "sh"]);
-// Assembled so this file is not rewritten into the new identity when the template is renamed.
 const TITLE = ["Right", "App"].join("");
 const LOWER = ["right", "app"].join("");
 const UPPER = ["RIGHT", "APP"].join("");
@@ -36,7 +31,6 @@ export function parseInitArgs(argv) {
   return opts;
 }
 
-/** Validate and derive the identity. `slug` defaults to the lowercased name without spaces. */
 export function resolveIdentity({ name, id, slug }) {
   const resolvedSlug = slug ?? name.replaceAll(" ", "").toLowerCase();
   if (!/^[A-Za-z][A-Za-z0-9 ]*$/.test(name)) throw new Error(`name must be letters, digits and spaces starting with a letter: ${name}\n${INIT_USAGE}`);
@@ -52,9 +46,6 @@ export function resolveIdentity({ name, id, slug }) {
   return { name, id, slug: resolvedSlug, warnings };
 }
 
-// Cargo writes Cargo.lock with its [[package]] tables sorted by name (then version) and each `dependencies` list sorted by name, and
-// `cargo --locked` refuses a lock that differs from what it would write. Renaming the template's own crates moves them in that order,
-// so the lock is re-sorted after the text rename; without it every `--locked` script fails on the first build of the new app.
 const LOCK_FILE = "Cargo.lock";
 const byteOrder = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const semverParts = (version) => {
@@ -71,13 +62,11 @@ function compareSemver(a, b) {
   return byteOrder(x.pre, y.pre);
 }
 const lockField = (block, key) => new RegExp(`^${key} = "([^"]*)"$`, "m").exec(block)?.[1] ?? "";
-/** `"name"`, `"name version"` or `"name version (source)"`: the name and version of one `dependencies` entry. */
 const lockDependency = (line) => {
   const [name = "", version = ""] = line.trim().replace(/^"|",?$/g, "").split(" ");
   return { name, version };
 };
 
-/** Sort one lock's [[package]] tables and their `dependencies` lists the way cargo writes them; everything else is kept byte for byte. */
 export function sortCargoLock(text) {
   const crlf = text.includes("\r\n");
   const lf = crlf ? text.replace(/\r\n/g, "\n") : text;
@@ -101,7 +90,6 @@ export function sortCargoLock(text) {
   return crlf ? out.replace(/\n/g, "\r\n") : out;
 }
 
-/** Rename the template identity in a Cargo.lock and restore cargo's order, so `cargo --locked` accepts the renamed lock. */
 export function reidentifyCargoLock(text, identity) {
   return sortCargoLock(renameText(text, identity));
 }
@@ -124,15 +112,11 @@ export function walkTextFiles(dir, out = []) {
   return out;
 }
 
-// `rightapps` is not the template identity: it is the RightApps distribution service (the `r2-rightapps` provider), which every app
-// keeps. A spelling followed by a whole-word `s` is therefore left alone; `rightapp-engine`, `rightapp_protocol`, `RIGHTAPP_HOME` and
-// the rest of the identity still rename.
 const spelling = (word) => new RegExp(`${word}(?![sS](?![A-Za-z0-9]))`, "g");
 const UPPER_WORD = spelling(UPPER);
 const TITLE_WORD = spelling(TITLE);
 const LOWER_WORD = spelling(LOWER);
 
-/** Rewrite the template identity in one string; the bundle id first, then the three spellings. */
 export function renameText(text, { name, id, slug }) {
   return text
     .replaceAll(TEMPLATE_ID, id)
@@ -144,13 +128,6 @@ export function renameText(text, { name, id, slug }) {
 export const LEGAL_MANIFEST = "legal/legal-manifest.json";
 const sha256Hex = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-/**
- * Recompute the `sha256` of every document and appendix of a legal manifest from the bytes `read(relativePath)` returns (paths are
- * relative to the manifest's directory; `read` returns Buffer, string or null for a missing file). Returns `{ text, changed, stale,
- * material }`: the manifest text with the new digests (2-space JSON, as `legal-snapshot` writes it), the entries whose digest moved,
- * and which of those are material agreements. Material documents feed the acceptance digest in src/generated/legal-contract.json, which
- * only `legal-snapshot` can recompute, so the caller warns about them.
- */
 export function rehashLegalManifest(text, read) {
   const manifest = JSON.parse(text);
   const changed = [];
@@ -167,12 +144,6 @@ export function rehashLegalManifest(text, read) {
   return { text: changed.length ? `${JSON.stringify(manifest, null, 2)}\n` : text, changed, material };
 }
 
-/**
- * Rename the template under `root`. Returns the identity, the changed file paths (relative, sorted) and `warnings`.
- * The rename changes the bytes of text the legal manifest hashes (the privacy notice and the npm appendix carry the product name), so the
- * manifest's digests are recomputed from the renamed bytes in the same pass.
- */
-/** The lock a notice field names (`prefix` holds the name or path), resolved from `dir` upward to `root` as CA-14 resolves it. */
 function resolveLockUpward(root, dir, prefix) {
   const ref = /^`?([^`\s(]+)/.exec(prefix)[1];
   for (let at = path.resolve(dir); ; at = path.dirname(at)) {
@@ -203,12 +174,6 @@ export function initTemplate(root, options) {
     if (!options.dryRun) writeFileSync(file, after);
     changed.push(path.relative(root, file).split(path.sep).join("/"));
   }
-  // The rename changes Cargo.lock's bytes (the app's own crates), so every notice that records the lock's digest
-  // (`Cargo.lock sha256 <hex>` / `sha256=<hex>`, checked by notice-lock-digest CA-14) would go stale: carry the new digest.
-  // Only the provenance field moves: `<lock> sha256 <hex>` or `<lock> sha256=<hex>` (optionally backticked, optionally with a
-  // parenthesised label) in a notice CA-14 judges (isJudgedNotice), where <lock> resolves from the notice's directory upward to
-  // this lock, as CA-14 resolves it, and <hex> is its old digest. The same digest, or the same formatted text, anywhere else
-  // (another input's field, archived reports and evidence, a source literal, a notice in a history tree) is left alone.
   const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const pairs = [...lockDigestsBefore].map(([file, old]) => {
     const names = [...new Set([path.basename(file), path.relative(root, file).split(path.sep).join("/")])].map(escapeRe).join("|");
@@ -251,7 +216,6 @@ export function initTemplate(root, options) {
   return { ...identity, changed: changed.sort(), warnings };
 }
 
-/** What a person does after init: the steps no command can do for them, in order. */
 export const NEXT_STEPS = Object.freeze([
   "pnpm install                      (installs the pinned packages and, through `prepare`, the agent hook; no git hook)",
   "right-release doctor              (the build's own checks for this app, as rows)",

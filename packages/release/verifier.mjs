@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-/**
- * Deterministic release verifier (Gate 6).
- *
- * Three capability grants exist so that no single stage can authorize the next
- * one for itself: BUILD_AUTHORIZED admits compilation, SIGNING_AUTHORIZED
- * admits production signing of exact package digests, and RELEASE_AUTHORIZED
- * admits public promotion of exact qualified bytes.
- *
- * The verifier is a pure function of receipts. It never reads a `decision`
- * field supplied by its caller: an input that already claims AUTHORIZED is
- * rejected outright, because the whole point of the gate is that neither a
- * human nor a model can hand-edit its way to a grant.
- */
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import path from "node:path";
@@ -22,7 +9,6 @@ export const GRANTS = Object.freeze(["BUILD_AUTHORIZED", "SIGNING_AUTHORIZED", "
 const SHA1_40 = /^[a-f0-9]{40}$/;
 const SHA256_64 = /^[a-f0-9]{64}$/;
 
-/** Receipts each grant requires, in the order the pipeline produces them. */
 export const REQUIRED_RECEIPTS = Object.freeze({
   BUILD_AUTHORIZED: Object.freeze([
     "source_sha",
@@ -50,7 +36,6 @@ export const REQUIRED_RECEIPTS = Object.freeze({
   ]),
 });
 
-/** Fields that must look like a 64-character lowercase SHA-256. */
 const DIGEST_FIELDS = new Set([
   "obligation_schema_digest",
   "build_input_digest",
@@ -60,7 +45,6 @@ const DIGEST_FIELDS = new Set([
   "macos_notarized_sha256",
 ]);
 
-/** A grant only carries the receipts it and its predecessors require. */
 export function receiptsFor(grant) {
   const order = GRANTS.slice(0, GRANTS.indexOf(grant) + 1);
   return order.flatMap((each) => REQUIRED_RECEIPTS[each]);
@@ -85,16 +69,10 @@ function receiptIssues(receipts, names) {
   return issues;
 }
 
-/**
- * Computes one grant. Returns a decision object; never throws for an ordinary
- * refusal, because a refusal is a normal, expected outcome that must be
- * reportable rather than exceptional.
- */
 export function computeGrant(grant, input = {}, { now = Date.now(), maxAgeSeconds = 3600 } = {}) {
   if (!GRANTS.includes(grant)) throw new Error(`unknown grant: ${grant}`);
 
   const issues = [];
-  // A caller-supplied decision is an attempt to skip the gate.
   if (Object.hasOwn(input, "decision")) issues.push("input must not supply a decision; the verifier computes it");
   if (Object.hasOwn(input, "grant")) issues.push("input must not supply a grant; the verifier computes it");
 
@@ -104,8 +82,6 @@ export function computeGrant(grant, input = {}, { now = Date.now(), maxAgeSecond
   }
   issues.push(...receiptIssues(receipts, receiptsFor(grant)));
 
-  // Short-lived: a stale authorization must not be replayable against bytes
-  // that were rebuilt or re-signed after it was issued.
   const issuedAt = input.issuedAt;
   if (typeof issuedAt !== "string" || Number.isNaN(Date.parse(issuedAt))) {
     issues.push("issuedAt must be an ISO-8601 timestamp");
@@ -131,8 +107,6 @@ function decision(grant, granted, issues, input) {
     boundReceipts: bound,
     issuedAt: typeof input.issuedAt === "string" ? input.issuedAt : null,
   };
-  // The digest covers the bound receipts, so an authorization cannot be moved
-  // onto a different source revision or different artifact bytes.
   body.authorizationDigest = createHash("sha256")
     .update(JSON.stringify({ grant: body.grant, decision: body.decision, boundReceipts: bound, issuedAt: body.issuedAt }))
     .digest("hex");

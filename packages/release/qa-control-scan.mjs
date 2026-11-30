@@ -1,43 +1,17 @@
-// Release-blocking scan: a shipped binary must not contain any test-automation or debugging surface.
-//
-// Owner requirement: NO test-automation surface of any kind ships; dev builds may contain them. This module is
-// the binary layer of that rule. It scans Mach-O, PE and ELF files (and the native files inside ZIP-based
-// containers such as MSIX/APPX) for four independent rules, and is called for release and update builds
-// (signing set, staged payloads, hardening targets, sealed files). The development lane (`development.mjs`)
-// never calls it: dev builds are the QA builds. The source-level layer is `qa-build-features.mjs`.
-//
-//   qa-control-server  `rightkit-qa` feature `control` (and the `rightkit-qa-driver` shim feature `qa-control`): every binary with the embedded server carries
-//                      QA_CONTROL_MARKER (a `#[used]` static in `embedded/mod.rs`, also read by `Control::build`).
-//   wdio-webdriver     `tauri-plugin-wdio-webdriver` (HeardRight/MailRight/ViewRight `qa-native`): needs 2 of 3
-//                      independent signatures. WEAKER than the marker: the plugin source was not on disk when
-//                      the signatures were chosen, they come from Rust path/module/permission naming rules.
-//   shell-dev-inspect  `rightkit-tauri-shell` feature `dev-inspect` (developer inspection of an app's own webviews): every
-//                      binary built with it carries DEV_INSPECT_MARKER. Refused in every tier this module scans.
-//   remote-debugging   `--remote-debugging-port` / `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` baked into a binary.
-//   tauri-devtools     Tauri's `devtools` feature (or a debug build): the toggle-devtools init script. Accepted only for an
-//                      allow-listed app (devtools-policy.json) whose binary carries CONTENT_ONLY_MARKER.
 import { closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { inflateRawSync } from "node:zlib";
 
-// The web QA switch (rightkit#1480): one Vite define `__RIGHTKIT_QA__`, true only when RIGHTKIT_BUILD_MODE=dev (`rightkitQaDefine()` in
-// @rightkit/config), and one fixed string the web QA code carries, `RIGHTKIT-QA-WEB-COMPILED`. Both, and the four retired per-app flags, live
-// in release-switch-registry.json (`webQa`) so the release-switch scan and this scan read one list.
 const WEB_QA = JSON.parse(readFileSync(new URL("./release-switch-registry.json", import.meta.url), "utf8")).webQa;
 export const WEB_QA_MARKER = WEB_QA.marker;
 export const WEB_QA_DEFINE = WEB_QA.define;
 export const WEB_QA_RETIRED = Object.freeze([...WEB_QA.retired]);
 
-// Keep identical to `QA_CONTROL_MARKER` in crates/rightkit-qa/src/embedded/mod.rs.
 export const QA_CONTROL_MARKER = "RIGHTKIT-QA-CONTROL-SERVER-PRESENT";
-// Keep identical to `DEV_INSPECT_MARKER` in crates/rightkit-tauri-shell/src/devtools.rs (a `#[used]` static compiled only
-// with rightkit-tauri-shell's `dev-inspect` feature and read by the process guard). No allow-list lifts this rule.
 export const DEV_INSPECT_MARKER = "RIGHTKIT-SHELL-DEV-INSPECT-COMPILED";
 const MARKER = Buffer.from(QA_CONTROL_MARKER, "latin1");
 const CHUNK = 4 * 1024 * 1024;
 
-// Each signature is matched as Latin-1/UTF-8 bytes and as UTF-16LE (Windows wide strings). `min` signatures of a
-// rule must be present for it to fire; a signature counts once however often or in whichever encoding it occurs.
 export const QA_RULES = Object.freeze([
   { id: "qa-control-server", min: 1, label: "RightKit QA control server (rightkit-qa control, or rightkit-qa-driver qa-control)",
     signatures: [{ id: "marker", text: QA_CONTROL_MARKER }] },
@@ -61,9 +35,6 @@ export const QA_RULES = Object.freeze([
     ] },
 ]);
 
-// Keep identical to `CONTENT_ONLY_MARKER` in crates/rightkit-tauri-shell/src/devtools.rs. A binary carries it when it was
-// built with rightkit-tauri-shell's `content-devtools` feature. It is not a finding; it is the evidence that lets an
-// allow-listed app (devtools-policy.json) ship Tauri's devtools code for ViewRight-style content inspection.
 export const CONTENT_ONLY_MARKER = "RIGHTKIT-SHELL-DEVTOOLS-CONTENT-ONLY-COMPILED";
 const CONTENT_ONLY_KEY = "content-only-marker/marker";
 
@@ -76,7 +47,6 @@ const NEEDLES = [...QA_RULES.flatMap((rule) => rule.signatures.map((signature) =
 }];
 const MAX_NEEDLE = Math.max(...NEEDLES.flatMap((n) => n.buffers.map((b) => b.length)));
 
-// Incremental matcher: feed chunks in order; keeps an overlap so a signature split across chunks is found.
 export class RuleScanner {
   constructor() { this.tail = Buffer.alloc(0); this.hits = new Map(); }
   push(chunk) {
@@ -88,9 +58,6 @@ export class RuleScanner {
     }
     this.tail = Buffer.from(window.subarray(Math.max(0, window.length - (MAX_NEEDLE - 1))));
   }
-  // `allowContentOnlyDevtools`: the app is allow-listed for rightkit-tauri-shell's ContentOnly DevTools policy. Then Tauri's
-  // devtools signatures are accepted only in a binary that also carries CONTENT_ONLY_MARKER; one without it is still
-  // a finding (devtools compiled in by some other route).
   findings({ allowContentOnlyDevtools = false } = {}) {
     const out = [];
     for (const rule of QA_RULES) {
@@ -105,7 +72,6 @@ export class RuleScanner {
   }
 }
 
-// Mach-O thin (both endians, 32/64-bit), fat/universal (0xCAFEBABE, 0xCAFEBABF), PE ("MZ"), ELF.
 const MAGICS = [
   [0xfe, 0xed, 0xfa, 0xce], [0xfe, 0xed, 0xfa, 0xcf], [0xce, 0xfa, 0xed, 0xfe], [0xcf, 0xfa, 0xed, 0xfe],
   [0xca, 0xfe, 0xba, 0xbe], [0xca, 0xfe, 0xba, 0xbf], [0x7f, 0x45, 0x4c, 0x46],
@@ -127,7 +93,6 @@ export function bufferHasQaControlMarker(buffer) {
   return Buffer.from(buffer).includes(MARKER);
 }
 
-// All rules over one in-memory buffer (a sealed file). Looks inside ZIP containers too.
 export function bufferQaFindings(buffer, options = {}) {
   const bytes = Buffer.from(buffer);
   if (isZipHeader(bytes.subarray(0, 4))) {
@@ -140,7 +105,6 @@ export function bufferQaFindings(buffer, options = {}) {
   return scanner.findings({ allowContentOnlyDevtools: options.allowContentOnlyDevtools === true });
 }
 
-// Streams the file in chunks with an overlap, so a marker split across chunks is found. Marker rule only.
 export function fileHasQaControlMarker(file) {
   const fd = openSync(file, "r");
   try {
@@ -169,12 +133,11 @@ function readHead(file) {
   }
 }
 
-// ---- byte sources and the ZIP reader ------------------------------------------------------------------------
 const DEFAULT_LIMITS = Object.freeze({
   maxEntries: 100_000,
   maxCentralDirectory: 256 * 1024 * 1024,
-  maxEntryBytes: 1024 * 1024 * 1024, // largest single entry we will inflate in memory
-  totalInflated: 8 * 1024 * 1024 * 1024, // zip-bomb budget per scanned container
+  maxEntryBytes: 1024 * 1024 * 1024,
+  totalInflated: 8 * 1024 * 1024 * 1024,
   maxDepth: 3,
 });
 const limitsOf = (options) => ({ ...DEFAULT_LIMITS, ...(options.limits ?? {}) });
@@ -280,7 +243,7 @@ function scanZip(source, label, ctx, depth) {
       try {
         if (entry.flags & 1) { bad(file, "encrypted entry"); continue; }
         const start = entryDataStart(source, entry);
-        let body; // a byte source for the entry's content
+        let body;
         if (entry.method === 0) {
           body = sliceSource(source, start, entry.compressed);
         } else if (entry.method === 8) {
@@ -297,7 +260,6 @@ function scanZip(source, label, ctx, depth) {
   } catch (error) { bad(label, `invalid ZIP container (${error.message})`); }
 }
 
-// A byte source holding one file's content: ZIP -> recurse; native binary -> run the rules; anything else ignored.
 function scanBody(body, file, ctx, depth) {
   const head = body.read(0, 4);
   if (isZipHeader(head)) { scanZip(body, file, ctx, depth + 1); return; }
@@ -308,10 +270,6 @@ function scanBody(body, file, ctx, depth) {
   for (const finding of scanner.findings({ allowContentOnlyDevtools: ctx.allowContentOnlyDevtools === true })) ctx.findings.push({ file, ...finding });
 }
 
-// ---- directory / file / container entry point ---------------------------------------------------------------
-// Returns { findings, stats }. Fails closed: a path that cannot be read is a finding, not a pass. Directories (a
-// `.app`, a staging dir) are walked. Symlinks are not followed (they would escape the bundle). A file with a ZIP
-// header (MSIX, APPX, zip) is read through its central directory and each entry is scanned (stored or deflate).
 export function scanWithStats(paths, options = {}) {
   const limits = limitsOf(options);
   const findings = [];
@@ -353,8 +311,6 @@ export function scanWithStats(paths, options = {}) {
   return { findings, stats };
 }
 
-// NSIS installers carry the "NullsoftInst" signature in their first-stage header; the payload behind it is
-// LZMA/zlib compressed, so the rules cannot see inside it.
 const NSIS_SIGNATURE = Buffer.from("NullsoftInst", "latin1");
 function looksLikeNsis(source, size) {
   const window = Math.min(size, 4 * 1024 * 1024);
@@ -365,8 +321,6 @@ export function scanForQaControl(paths, options = {}) {
   return scanWithStats(paths, options).findings;
 }
 
-// `requireBinary`: fail when the scanned inputs contain no native binary at all (a missing or empty staging
-// directory must not read as "clean"). Returns the scan stats so a caller can report what stayed unscannable.
 export function assertNoQaControl(paths, label = "release", { requireBinary = false, limits, allowContentOnlyDevtools = false } = {}) {
   const { findings, stats } = scanWithStats(paths, { limits, allowContentOnlyDevtools });
   if (requireBinary && stats.binaries === 0 && findings.length === 0) {
@@ -380,12 +334,6 @@ export function assertNoQaControl(paths, label = "release", { requireBinary = fa
   );
 }
 
-// ---- web-bundle mock scan (M20 owner gap) ----------------------------------------------------------------------
-// The binary scan above is blind to the frontend bundle (a Vite `dist/`, a Tauri `frontendDist`, an installer
-// payload folder). An app's in-page QA mock (HeardRight tauriQaMock, GenRight browser-mock-api, ScrapeRight and
-// MailRight qaMock, PostRight MockDataSource) must never be reachable from a release bundle. Each marker is a
-// string that survives minification (an identifier that is also a string literal, a file/chunk name, a protocol or
-// a build-flag name). Source maps are scanned too: a map that names qaMock.ts proves the module was bundled.
 export const WEB_MOCK_MARKERS = Object.freeze([
   { id: "platform-qa-selector", pattern: /__RIGHTKIT_QA_PLATFORM__/ },
   { id: "platform-qa-environment", pattern: /\bRIGHTKIT_QA_PLATFORM\b/ },
@@ -400,13 +348,10 @@ export const WEB_MOCK_MARKERS = Object.freeze([
   { id: "MockDataSource", pattern: /MockDataSource/ },
   { id: "qa-build-flag", pattern: /\bVITE_[A-Z0-9_]*_QA\b/ },
 
-  // The one web QA switch (#1480): the marker the QA code carries, the define itself (a release build folds it to `false`, so the name
-  // must be gone) and the retired per-app spellings.
   { id: "web-qa-marker", pattern: new RegExp(WEB_QA_MARKER) },
   { id: "web-qa-define", pattern: new RegExp(`\\b${WEB_QA_DEFINE}\\b`) },
   ...WEB_QA_RETIRED.map((name) => ({ id: `web-qa-retired ${name}`, pattern: new RegExp(`\\b${name}\\b`) })),
 
-  // @rightkit/license/testing (M12): its sentinel value, and the subpath a bundle that kept the import still names.
   { id: "license-testing-sentinel", pattern: /\bRIGHTKIT_LICENSE_TESTING_DO_NOT_SHIP\b/ },
   { id: "license-testing-entry", pattern: /@rightkit\/license\/testing/ },
 ]);
@@ -421,8 +366,6 @@ export function webBundleMockFindings(text) {
   return out;
 }
 
-// Walks files and directories (symlinks not followed, as in the binary scan). Fails closed on an unreadable path
-// and, with `requireFiles`, on an input that holds no scannable web file at all.
 export function scanWebBundle(paths, { requireFiles = false } = {}) {
   const findings = []; let files = 0;
   const visit = (target) => {

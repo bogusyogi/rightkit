@@ -1,18 +1,3 @@
-// Read the stage receipt back and prove it (rightkit#1039, #428).
-//
-// `stage-sidecar` writes `stage-sidecar.json` (receipt) with one row per staged file: name, path, sha256, and for a cargo-bin row the Cargo profile.
-// An app that assembles a payload by hand (copies those files into an .app or a payload folder) must not trust the receipt's word: this module
-// reads it back and compares it with the bytes on disk.
-//
-//   readVerifiedStageReceipt({ root, receiptPath?, target, profile?, mode?, names, kind? }) -> { [name]: { path (absolute), sha256 } }
-//     throws StageReceiptError when the receipt is not a valid receipt for `target`, a name has no row (or more than one), a row was staged with another
-//     Cargo `profile`, the receipt was written by another build `mode` (a release asks for mode "release"; a receipt that records none is refused),
-//     or the file on disk is missing, is not a regular file, or has other bytes than the row.
-//
-//   assertStageReceiptGuard({ root, config, mode })  the release-time guard, enabled by `targets.<platform>.sign.stageReceipt`:
-//     { receipt: "<app-relative receipt>", bind?: { "<app-relative payload file>": "<row name>" } }
-//     Immediately before signing: the receipt must be a release receipt (every profiled row `release`), every row's staged file must still have
-//     its recorded sha256, and every bound payload file must be byte-identical to its row (a hand-assembled copy that drifted refuses).
 import { createHash } from "node:crypto";
 import nodeFs from "node:fs";
 import path from "node:path";
@@ -39,7 +24,6 @@ function loadReceipt({ root, receiptPath, target, fs }) {
   return { receipt: raw, file };
 }
 
-/** Rows that are staged files themselves (not the per-arch thin slices of a universal row). */
 const mainRows = (receipt) => receipt.files.filter((row) => row.sliceOf === undefined);
 
 function verifyRow(root, row, fs) {
@@ -71,7 +55,6 @@ export function readVerifiedStageReceipt({ root, receiptPath = DEFAULT_STAGE_REC
   return out;
 }
 
-/** Validate `sign.stageReceipt`; returns { receipt, bind } (bind: array of [file, rowName]). */
 export function validateStageReceiptConfig(value, label = "sign.stageReceipt") {
   if (value === null || typeof value !== "object" || Array.isArray(value)) fail(`${label} must be { receipt, bind? }`);
   const unknown = Object.keys(value).filter((key) => !["receipt", "bind"].includes(key));
@@ -88,7 +71,6 @@ export function validateStageReceiptConfig(value, label = "sign.stageReceipt") {
   return { receipt, bind: pairs };
 }
 
-/** The release-time guard. Throws StageReceiptError naming every problem; returns { rows, bound } when it passes. */
 export function assertStageReceiptGuard({ root, config, mode = "release", target, fs = nodeFs } = {}) {
   const { receipt: receiptPath, bind } = validateStageReceiptConfig(config);
   const { receipt } = loadReceipt({ root, receiptPath, target, fs });

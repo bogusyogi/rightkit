@@ -1,29 +1,4 @@
 #!/usr/bin/env node
-// `right-release qualify cargo --crates a,b [--hosts win,mac]`: qualify crates LOCALLY, on both native hosts, through the
-// RustRight broker, and turn the result into a committed-by-hash candidate (Adrian 2026-10-21/22). Nothing here publishes.
-//   1. The checkout must be clean and HEAD must be pushed to origin/main; the other host's checkout must be at the same HEAD.
-//   2. Each host (Dell for Windows, Mac for macOS, the Mac reached with `ssh mac "<cmd>"`, the Dell with `win "<cmd>"`) runs
-//      `local-qualify.mjs host`: the deterministic scans (class A and B) over the units' scope, then for every crate
-//      `right-release publish cargo --crate X --local --qualify-only --bundle <dir>` (tests, clippy, fmt, secret scan, package
-//      verify, publication gate) and the archive secret scan of the packed .crate. Both hosts run at once.
-//   3. The bundles come back over the same channel (`export` prints one hash-checked JSON document), the hosts' archive hashes
-//      must agree, and this driver seals one packed asset (manifest + .crate + upload metadata) and one `local-verify`
-//      receipt per host.
-//   4. A prerelease `candidate-<id>` gets the three assets; the driver prints the candidate JSON and the approval entry for
-//      ci/approved-artifacts.json. It never writes the approval: a reviewer commits that, and publish-reviewed.yml then
-//      uploads exactly the pinned bytes (docs/CI.md "Local qualification").
-// CI qualification enters through RustRight's rightkit-dispatch publish workflow. Run local qualification separately;
-// legacy --with-ci refuses before effects. A runtime owner without trusted runtime coverage still refuses locally.
-//
-// Any repository that publishes crates this way, not only RightKit: the repository (owner/name) is read from `git remote get-url
-// origin`, and the host checkout roots, the approvals file and the promotion workflow come from a committed `.rightkit-gate.json`
-//   { "hosts": { "win": { "root": "D:/..." }, "mac": { "root": "/Volumes/D/..." } },
-//     "approvedArtifacts": "ci/approved-artifacts.json", "promotionWorkflow": "publish-reviewed.yml" }
-// RightKit's own values are the defaults only when the origin is bogusyogi/rightkit; any other repository must declare every value it
-// uses, and a missing one refuses by name (loadQualifyConfig). The repository must also ship the CI scripts qualification loads from
-// its own checkout (scripts/ci: scan-receipt, reviewed-candidate, upload, publish, archive-secret-scan) and keep crates under crates/.
-// This is crate qualification for a registry upload. It is NOT an app's "release qualified locally on both hosts": for a product
-// repository that evidence is the app's own `right-release` release QA on both hosts (docs/CI.md "Release evidence for an app").
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -45,18 +20,15 @@ export class QualifyError extends Error {
 const refuse = (message) => { throw new QualifyError(message); };
 const CI_DISPATCH_REFUSAL = "--with-ci raw GitHub dispatch is retired; use RustRight broker rightkit-dispatch publish workflow with request_id & expected_sha; run local qualification separately without --with-ci";
 
-// Host table. `reach` is how the OTHER host reaches this one: the Dell runs `ssh mac "<cmd>"`, the Mac runs `win "<cmd>"`. The `root`
-// values are RightKit's own checkout locations, the defaults of the config below only when the origin is bogusyogi/rightkit.
 export const HOSTS = Object.freeze({
   win: Object.freeze({ key: "win", name: "windows", os: "win32", root: "D:/Claude/rightkit", scratch: "D:/scratch/rk-localq", reach: ["win"] }),
   mac: Object.freeze({ key: "mac", name: "macos", os: "darwin", root: "/Volumes/D/claude/rightkit", scratch: "/Volumes/D/scratch/rk-localq", reach: ["ssh", "mac"] }),
 });
-const CANONICAL_HOST = "mac"; // CI packs crates on the macOS runner; the same host's bytes are the sealed bytes
+const CANONICAL_HOST = "mac";
 const CRATE_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ID = /^[a-z0-9][a-z0-9-]{0,79}$/;
 const SHA40 = /^[0-9a-f]{40}$/;
 const SHA64 = /^[0-9a-f]{64}$/;
-// Arguments reach a remote shell unquoted, so only plain path/list tokens are allowed; anything else refuses.
 const SAFE_TOKEN = /^[A-Za-z0-9._:/\\,=@+-]+$/;
 const HOST_TIMEOUT_MS = 4 * 60 * 60 * 1000;
 const sha256 = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
@@ -68,7 +40,6 @@ const list = (text, what) => {
 };
 
 export const GATE_CONFIG_FILE = ".rightkit-gate.json";
-/** RightKit's own values: used for missing config only when the origin is bogusyogi/rightkit. */
 export const DEFAULT_QUALIFY_CONFIG = Object.freeze({
   repository: REPOSITORY,
   hosts: Object.freeze({ win: Object.freeze({ root: HOSTS.win.root }), mac: Object.freeze({ root: HOSTS.mac.root }) }),
@@ -80,7 +51,6 @@ const REPOSITORY_SLUG = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const APPROVALS_PATH = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.json$/;
 const WORKFLOW_FILE = /^[A-Za-z0-9._-]+\.ya?ml$/;
 
-/** owner/name from a GitHub remote URL (https, ssh://, scp-style, with or without .git or a ssh host alias), else null. */
 export function repositoryFromOrigin(url) {
   const m = ORIGIN_URL.exec(String(url ?? "").trim());
   if (!m || m[1] === "." || m[1] === ".." || m[2] === "." || m[2] === "..") return null;
@@ -88,13 +58,6 @@ export function repositoryFromOrigin(url) {
   return slug.toLowerCase() === REPOSITORY.toLowerCase() ? REPOSITORY : slug;
 }
 
-/**
- * The repository this qualification belongs to and where its pieces live: { repository, hosts: { win?: { root }, mac?: { root } },
- * approvedArtifacts, promotionWorkflow }. The repository is the `origin` remote; the rest is the committed `.rightkit-gate.json`
- * (unknown keys refuse). A value the file omits takes RightKit's default only when the repository is bogusyogi/rightkit; for any
- * other repository a missing value refuses by name, and an absent file refuses with the file to write. A host root is only
- * required later, for a host that is actually asked to run (hostRoot).
- */
 export function loadQualifyConfig({ root, git, readText = (file) => fs.readFileSync(file, "utf8"), exists = fs.existsSync }) {
   const origin = git(["remote", "get-url", "origin"], root);
   const repository = repositoryFromOrigin(origin);
@@ -127,14 +90,12 @@ export function loadQualifyConfig({ root, git, readText = (file) => fs.readFileS
   return { repository, hosts, approvedArtifacts, promotionWorkflow };
 }
 
-/** The checkout root of `key` on that host: the --win-root / --mac-root flag, else the config; refuses by name when neither has it. */
 export function hostRoot({ key, flags = {}, config }) {
   const root = flags[key] ?? config.hosts[key]?.root;
   if (typeof root !== "string" || !SAFE_TOKEN.test(root)) refuse(`no checkout root for the ${HOSTS[key].name} host: set hosts.${key}.root in ${GATE_CONFIG_FILE} or pass --${key}-root (needed because --hosts includes ${key})`);
   return root;
 }
 
-/** Where the OTHER host finds this script in its checkout: the source layout, or the installed package (node_modules/@rightkit/release). */
 export function remoteScriptPath(root, file = fileURLToPath(import.meta.url)) {
   const rel = path.relative(root, file).split(path.sep).join("/");
   if (rel && !rel.startsWith("..") && !path.isAbsolute(rel)) return rel.includes("node_modules/") ? "node_modules/@rightkit/release/local-qualify.mjs" : rel;
@@ -144,15 +105,11 @@ export function remoteScriptPath(root, file = fileURLToPath(import.meta.url)) {
 export const localHostKey = (platform = process.platform) => (platform === "win32" ? "win" : platform === "darwin" ? "mac" : refuse(`local qualification runs on the Dell (win32) or the Mac (darwin), not ${platform}`));
 export const otherHostKey = (key) => (key === "win" ? "mac" : "win");
 
-// ---- arguments --------------------------------------------------------------------------------
-
-/** `qualify cargo --crates a,b [--hosts win,mac] [--id <id>] [--allow-ignored-units a] [--jobs n] [--concurrency n] [--out <dir>] [--win-root <dir>] [--mac-root <dir>] [--no-release]` */
 export function parseQualifyArgs(argv, platform = process.platform) {
   if (argv.includes("--with-ci")) refuse(CI_DISPATCH_REFUSAL);
   const [kind, ...rest] = argv;
   if (kind === "npm") refuse("npm has no local qualification: publish cargo --local --qualify-only is cargo only; qualify npm packages with publish.yml");
   if (kind !== "cargo") refuse("usage: right-release qualify cargo --crates <a,b> [--hosts win,mac] [--id <id>] [--allow-ignored-units <a,b>] [--jobs <n>] [--concurrency <n>] [--out <dir>] [--no-release]");
-  // `roots` holds only the checkout roots given on the command line; runQualify fills the rest from .rightkit-gate.json (hostRoot).
   const out = { kind, crates: [], hosts: ["win", "mac"], id: undefined, allowIgnoredUnits: [], jobs: undefined, concurrency: 2, runtimeRepeats: 3, waitIdleMin: 30, outRoot: undefined, roots: {}, release: true, withCi: false };
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i];
@@ -181,7 +138,6 @@ export function parseQualifyArgs(argv, platform = process.platform) {
   return out;
 }
 
-/** `local-qualify.mjs host ...`: what one host is asked to do. Produced by hostArgs, parsed here. */
 export function parseHostArgs(argv) {
   const out = { root: undefined, id: undefined, commit: undefined, crates: [], out: undefined, exclude: [], allowIgnoredUnits: [], jobs: undefined, concurrency: 2, runtimeRepeats: 3, waitIdleMin: 30, canonical: false };
   for (let i = 0; i < argv.length; i += 1) {
@@ -219,20 +175,16 @@ export function hostArgs({ root, id, commit, crates, out, exclude = [], allowIgn
   return args;
 }
 
-/** The one string the other host's `ssh mac` / `win` runs. Every token is checked: nothing is quoted or interpolated. */
 export function remoteCommand({ root, args, node = "node", script = "packages/release/local-qualify.mjs" }) {
   const tokens = [node, `${root}/${script}`, ...args];
   for (const token of tokens) if (!SAFE_TOKEN.test(token)) refuse(`refusing to send ${JSON.stringify(token)} to a remote shell`);
   return tokens.join(" ");
 }
 
-/** Spawn arguments that reach `hostKey` from the host running this process. */
 export function reachArgs(fromKey, command) {
   const [bin, ...prefix] = HOSTS[otherHostKey(fromKey)].reach;
   return { command: bin, args: [...prefix, command] };
 }
-
-// ---- plan -------------------------------------------------------------------------------------
 
 const defaultGit = (args, cwd) => {
   const result = spawnSync("git", args, { cwd, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
@@ -241,7 +193,6 @@ const defaultGit = (args, cwd) => {
 };
 const defaultReadJson = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
 
-/** The checkout this candidate is cut from: clean, HEAD on origin/main. Returns { head, tree }. */
 export function checkoutState({ git, root }) {
   const head = git(["rev-parse", "HEAD"], root);
   if (!SHA40.test(head ?? "")) refuse("cannot resolve HEAD");
@@ -256,12 +207,6 @@ export function checkoutState({ git, root }) {
   return { head, tree };
 }
 
-/**
- * Units, dependency-first, with the allowsets this request implies. A unit gate.config.json restricts away from Windows is a
- * host exclusion; one restricted away from macOS cannot be qualified locally and refuses. A unit that needs a Linux row has proof
- * only a broker-dispatched GitHub run can give. The legacy pure planner's `withCi` option still describes that requirement in
- * `ciRequired`; the local driver no longer dispatches CI. A runtime owner with no trusted runtime coverage refuses either way.
- */
 export function planUnits({ root, crates, readJson = defaultReadJson, readPackage = readCargoPackage, dependsOn, runtimeCoverage = [], withCi = false }) {
   const gateConfig = readJson(path.join(root, "ci", "gate.config.json")) ?? {};
   const assetGated = (readJson(path.join(root, "ci", "asset-gated.json")) ?? {}).crates ?? {};
@@ -280,8 +225,6 @@ export function planUnits({ root, crates, readJson = defaultReadJson, readPackag
       if (!withCi) refuse(`${name} requires a Linux receipt, which local qualification cannot produce; qualify it through RustRight broker rightkit-dispatch publish workflow (--with-ci is retired)`);
       ciOnly.add(name);
     }
-    // A continuous runtime owner is qualified locally with a runtime proof on each host (local-runtime.mjs). That needs trusted
-    // workloads to run: a listed owner without pinned coverage has none, so no host can prove it (CI cannot either).
     if (RUNTIME_BUDGET_CRATES.includes(name) && !runtimeCoverage.includes(name)) refuse(`${name} is a continuous runtime owner with no trusted runtime coverage (scripts/ci/runtime-qualify.mjs TRUSTED_COVERAGE), so there is no workload for any host to run (--with-ci does not help: publish.yml has no runtime workload either); pin its coverage first`);
     const hosts = gateConfig.rust?.[name]?.os;
     if (RUNTIME_BUDGET_CRATES.includes(name) && hosts && !(hosts.includes("windows") && hosts.includes("macos"))) refuse(`${name}: a runtime owner needs its runtime proof on both native hosts, but ci/gate.config.json restricts it to ${hosts.join(", ")}`);
@@ -303,13 +246,10 @@ export function candidateIdFor({ crates, version, head }) {
   return id;
 }
 
-// ---- bundles ----------------------------------------------------------------------------------
-
 const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
 const BUNDLE_MANIFEST = "bundle.manifest.json";
 const SAFE_RELATIVE = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
 
-/** Hash every file of a host output directory into bundle.manifest.json (written last). */
 export function writeBundleManifest(dir) {
   const files = walk(dir).map((file) => path.relative(dir, file).split(path.sep).join("/")).filter((rel) => rel !== BUNDLE_MANIFEST).sort()
     .map((rel) => ({ path: rel, sha256: sha256(fs.readFileSync(path.join(dir, rel))) }));
@@ -317,7 +257,6 @@ export function writeBundleManifest(dir) {
   return files;
 }
 
-/** Re-hash a bundle against its manifest and refuse extra, missing or altered files. Returns the manifest. */
 export function verifyBundle(dir) {
   let manifest;
   try { manifest = JSON.parse(fs.readFileSync(path.join(dir, BUNDLE_MANIFEST), "utf8")); } catch { refuse(`${dir} has no readable ${BUNDLE_MANIFEST}`); }
@@ -337,13 +276,11 @@ export function verifyBundle(dir) {
   return manifest;
 }
 
-/** `export --dir <d>`: one JSON document holding a verified bundle, so any exec channel can carry it. */
 export function exportBundle(dir) {
   const manifest = verifyBundle(dir);
   return JSON.stringify({ schema: 1, files: [...manifest.files.map((row) => ({ path: row.path, sha256: row.sha256, b64: fs.readFileSync(path.join(dir, ...row.path.split("/"))).toString("base64") })), { path: BUNDLE_MANIFEST, sha256: sha256(fs.readFileSync(path.join(dir, BUNDLE_MANIFEST))), b64: fs.readFileSync(path.join(dir, BUNDLE_MANIFEST)).toString("base64") }] });
 }
 
-/** Write an exported bundle into a NEW directory, checking every path and hash, then re-verify it as a bundle. */
 export function importBundle(text, dest) {
   let doc;
   try { doc = JSON.parse(text); } catch { refuse("the remote export is not JSON"); }
@@ -363,15 +300,12 @@ export function importBundle(text, dest) {
   return dest;
 }
 
-// ---- one host ---------------------------------------------------------------------------------
-
 function brokerIdentity(deps) {
   const client = (deps.managedRuntimeClient ?? managedRuntimeClient)();
   if (!client) refuse("the RustRight client is not installed on this host; qualification runs only through the broker, never plain cargo");
   return { name: "rustright", client: String(client).replaceAll("\\", "/"), sha256: sha256((deps.readFile ?? fs.readFileSync)(client)) };
 }
 
-// Cargo only through the broker: `rustright cargo`, or a `cargo` on PATH that is the managed shim.
 function detectCargoCommand(deps) {
   const which = (command) => {
     const result = (deps.run ?? spawnSync)((deps.platform ?? process.platform) === "win32" ? "where" : "which", [command], { encoding: "utf8", windowsHide: true });
@@ -379,7 +313,7 @@ function detectCargoCommand(deps) {
   };
   if (which("rustright").length) return ["rustright", "cargo"];
   const first = which("cargo")[0];
-  if (first) { try { if (fs.readFileSync(first, "utf8").includes("cargo-guard.mjs")) return ["cargo"]; } catch { /* not the managed shim */ } }
+  if (first) { try { if (fs.readFileSync(first, "utf8").includes("cargo-guard.mjs")) return ["cargo"]; } catch {  } }
   return refuse("neither `rustright` nor the managed cargo shim (cargo-guard.mjs) is first on PATH; plain cargo is never used");
 }
 
@@ -388,13 +322,11 @@ const loadFromRoot = (root, file) => {
   if (!fs.existsSync(target)) refuse(`${root} has no scripts/ci/${file}; local qualification runs the repository's own CI scripts (the ones its promotion workflow runs), so a repository without them cannot qualify crates this way`);
   return import(pathToFileURL(target).href);
 };
-/** The qualifying checkout's own right-release CLI: the source layout, else the installed package; the source path when neither exists (the run then reports it). */
 const cliOf = (root) => {
   for (const rel of [["packages", "release", "cli", "right-release.mjs"], ["node_modules", "@rightkit", "release", "cli", "right-release.mjs"]]) if (fs.existsSync(path.join(root, ...rel))) return path.join(root, ...rel);
   return path.join(root, "packages", "release", "cli", "right-release.mjs");
 };
 
-/** The deterministic scans over the units' scope (class A then class B), recorded the way scan-receipt.mjs verifies them. */
 async function localScanRecord({ root, commit, crates, jobs, scratch, deps, log }) {
   const modules = await (deps.loadScanModules ?? ((workspace) => loadFromRoot(workspace, "scan-receipt.mjs")))(root);
   const run = deps.run ?? spawnSync;
@@ -407,30 +339,20 @@ async function localScanRecord({ root, commit, crates, jobs, scratch, deps, log 
     const repo = path.join(exportRoot, "rightkit");
     const tracked = String((deps.git ?? defaultGit)(["ls-files", "-z"], root) ?? "").split("\0").filter(Boolean);
     const unitDirs = crates.map((name) => `crates/${name}/`);
-    // Repository-level scans (workflows, YAML) plus every scan of the units, each in its own crate workspace (lock, deny, audit); other crates and npm packages stay out of scope.
     const files = tracked.filter((file) => (!file.startsWith("crates/") && !file.startsWith("packages/")) || unitDirs.some((dir) => file.startsWith(dir)));
     const crateFeatures = (deps.readJson ?? defaultReadJson)(path.join(repo, "ci", "gate.config.json"))?.rust ?? {};
     const hostCommand = detectCargoCommand(deps);
     const plan = (deps.planScans ?? planScans)({ changed: files, contentRoot: repo, liveRoot: root, includeTests: false, localCompile: true, cargoCommand: hostCommand, crateFeatures, readBytes: (file) => fs.readFileSync(file) });
     const observedTools = modules.observeToolVersions();
     log(`[local-qualify] scans: ${plan.scans.length} planned over ${files.length} files (class A, then class B through the broker)`);
-    // detectCargoCommand above accepts only `rustright` or the managed shim on PATH, so this is always a broker host: the broker orders the carried class B scans (rightkit#1367 step 2).
-    // The client the live reader asks through: the managed runtime client, else the `rustright` the scans themselves run through.
     const client = managedRuntimeClient(deps.env ?? process.env, deps.platform ?? process.platform) ?? (hostCommand[0] === "rustright" ? "rustright" : null);
     const brokerLive = client ? createBrokerLive({ client, env: deps.env ?? process.env, spawn: defaultSpawnAsync, platform: deps.platform ?? process.platform }) : null;
     const result = await (deps.runScans ?? runScans)(plan, { classes: ["A", "B"], jobs: Math.max(1, Number(jobs ?? 4) || 4), brokerHost: true, ...(brokerLive ? { brokerLive } : {}), onResult: (row, progress) => log(`[local-qualify] scan [${progress.done}/${progress.total}] ${row.status.padEnd(7)} ${row.id}`) });
-    // Every unit is bound to its own crate workspace lock (#1285): crates/<x>/Cargo.lock, no root lock.
     const cargoLocks = Object.fromEntries([...crates].sort().map((name) => [name, { path: `crates/${name}/Cargo.lock`, sha256: sha256(fs.readFileSync(path.join(root, "crates", name, "Cargo.lock"))) }]));
     return modules.buildLocalScanRecord({ result, planned: plan.scans, sourceCommit: commit, headCommit: commit, cargoLocks, observedTools, units: crates, files: files.length });
   } finally { fs.rmSync(exportRoot, { recursive: true, force: true }); }
 }
 
-/**
- * Qualify every unit on THIS host and write a verified bundle into `out`: host-result.json, one directory per unit with the
- * packed .crate and the gate evidence (from `publish cargo --local --qualify-only`), and on the canonical host the upload
- * metadata. Any failure refuses the whole host: a partial bundle is never a candidate.
- */
-/** The repository a host measures runtime proof for: the driver passes it (--repository) for any repository but RightKit; otherwise it is the host's own origin remote. */
 function repositoryOf({ git, root }) {
   const repository = repositoryFromOrigin(git(["remote", "get-url", "origin"], root));
   return repository ?? refuse("cannot derive owner/name from the origin remote; pass --repository owner/name");
@@ -456,7 +378,6 @@ export async function qualifyHost(options, deps = {}) {
   const archiveScan = await (deps.loadArchiveScan ?? ((workspace) => loadFromRoot(workspace, "archive-secret-scan.mjs")))(root);
   const scans = await localScanRecord({ root, commit, crates, jobs, scratch: out, deps: { ...deps, git, readJson }, log });
   if (scans.passed !== true) refuse(`${hostKey}: deterministic scans did not pass:\n  - ${scans.problems.join("\n  - ")}`);
-  // Async so a long unit never stops this process draining the other host's output.
   const run = deps.runAsync ?? ((command, args, options) => spawnCollect(command, args, options));
   const cli = cliOf(root);
   const rows = new Array(unitInfo.length);
@@ -491,8 +412,6 @@ export async function qualifyHost(options, deps = {}) {
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, unitInfo.length) }, worker));
   if (failures.length) refuse(`${hostKey}: qualification failed:\n  - ${failures.join("\n  - ")}`);
-  // Runtime owners: measured AFTER every other unit finished, one at a time, because a quiet host is the precondition. The host
-  // proves each on its own broker; nothing here can be satisfied by the other host (admission needs both).
   let runtime;
   const runtimeRows = rows.filter((row) => RUNTIME_BUDGET_CRATES.includes(row.name));
   if (runtimeRows.length) {
@@ -512,7 +431,6 @@ export async function qualifyHost(options, deps = {}) {
   return { out, result };
 }
 
-/** The crates.io upload metadata of a packed crate: cargo metadata of its unpacked Cargo.toml, exactly as publish.mjs packs it. */
 async function uploadMetadataFor({ root, run, crateFile, name, version, deps }) {
   const scratch = fs.mkdtempSync(path.join(path.dirname(path.dirname(crateFile)), "meta-"));
   try {
@@ -533,9 +451,6 @@ async function uploadMetadataFor({ root, run, crateFile, name, version, deps }) 
   } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
 }
 
-// ---- seal -------------------------------------------------------------------------------------
-
-/** A stored (uncompressed) ZIP with fixed timestamps and flat names, so the same inputs give the same bytes. */
 export function writeStoredZip(entries) {
   const locals = []; const central = []; let offset = 0;
   for (const { name, data } of entries) {
@@ -556,7 +471,6 @@ export function writeStoredZip(entries) {
   return Buffer.concat([...locals, directory, end]);
 }
 
-/** The sealed manifest (loadSealed shape) over the canonical host's archives and upload metadata, in dependency order. */
 export function buildManifest({ id, commit, units, repository = REPOSITORY }) {
   return {
     schema: 1, registry: "crates", commit, repository, source: "local", candidateId: id,
@@ -564,7 +478,6 @@ export function buildManifest({ id, commit, units, repository = REPOSITORY }) {
   };
 }
 
-/** Map one host's raw result into the `local-verify` receipt checkLocalReceipts reads. */
 export function buildReceipt({ result, candidateId, manifestSha256, allow }) {
   return {
     schema: 1, kind: "local-verify", host: result.host, hostOs: result.hostOs, arch: result.arch, registry: "crates", candidateId,
@@ -576,11 +489,6 @@ export function buildReceipt({ result, candidateId, manifestSha256, allow }) {
   };
 }
 
-/**
- * Seal the candidate from the pulled bundles. `bundles` maps host key to a verified directory. Refuses when a host's commit,
- * tree or archive bytes differ from the canonical host's: every host must have qualified the bytes that will be uploaded.
- * Returns the files to write and the candidate JSON, and runs the same loadSealed/checkLocalReceipts the promotion runs.
- */
 export function sealCandidate({ id, commit, tree, plan, bundles, readFile = fs.readFileSync, stage, repository = REPOSITORY }) {
   const results = {};
   for (const [key, dir] of Object.entries(bundles)) {
@@ -607,31 +515,20 @@ export function sealCandidate({ id, commit, tree, plan, bundles, readFile = fs.r
   const manifestSha256 = sha256(manifestBytes);
   const files = [{ name: "manifest.json", data: manifestBytes }, ...units.flatMap((unit) => [{ name: `${unit.name}-${unit.version}.crate`, data: unit.crate }, { name: `${unit.name}-${unit.version}.upload.json`, data: unit.metadata }])];
   const receipts = Object.fromEntries(Object.keys(results).map((key) => [HOSTS[key].name, Buffer.from(`${JSON.stringify(buildReceipt({ result: results[key], candidateId: id, manifestSha256, allow }), null, 2)}\n`)]));
-  // Same checks the promotion repeats, before anything is uploaded.
   stage({ files, receipts, allow });
   return { manifest, manifestSha256, files, receipts, allow, units, zip: writeStoredZip(files) };
 }
 
-/** Candidate JSON and the approval skeleton. reviewer/reviewRef are null on purpose: null fails the approval loader until a reviewer fills it. */
 export function candidateDocument({ id, commit, units, allow, names, hashes, ci }) {
   const candidate = { id, source: "local", sourceSha: commit, registry: "crates", units: units.map((unit) => unit.name), allow, release: { tag: `candidate-${id}` }, assets: Object.fromEntries(Object.entries(names).map(([kind, name]) => [kind, { name, sha256: hashes[kind] }])), ...(ci ? { ci } : {}) };
   const artifacts = units.map((unit) => ({ registry: "crates", name: unit.name, version: unit.version, sha256: sha256(unit.crate), reviewer: null, reviewRef: null }));
   return { candidate, approval: { candidates: [candidate], artifacts } };
 }
 
-// ---- retired raw GitHub dispatch --------------------------------------------------------------
-
 export const CI_WORKFLOW = "publish.yml";
-/** Compatibility exports refuse rather than bypass RustRight's CI entry. */
 export function ciDispatchArgs() { refuse(CI_DISPATCH_REFUSAL); }
 export async function dispatchCi() { refuse(CI_DISPATCH_REFUSAL); }
 
-// ---- driver -----------------------------------------------------------------------------------
-
-/**
- * `right-release qualify cargo ...`. `deps` injects every effect (git, spawn, ssh, gh, file reads, the host run) so a test can
- * observe the plan: which commands run on which host, that both hosts start before either finishes, what the release gets.
- */
 export async function runQualify(argv, deps = {}) {
   if (argv.includes("--with-ci")) refuse(CI_DISPATCH_REFUSAL);
   const log = deps.log ?? ((line) => process.stdout.write(`${line}\n`));
@@ -669,7 +566,6 @@ export async function runQualify(argv, deps = {}) {
     if (exported.error || exported.status !== 0) refuse(`${key}: cannot pull the bundle (${exported.error?.message ?? `exit ${exported.status}`})\n${tail(exported.stderr)}`);
     return importBundle(exported.stdout, path.join(outDir, key));
   };
-  // Both hosts run at once; one failing does not hide the other's result.
   const hostRuns = parsed.hosts.map(runHost);
   const labels = parsed.hosts;
   const settled = await Promise.allSettled(hostRuns);
@@ -688,14 +584,12 @@ export async function runQualify(argv, deps = {}) {
   }
   const upload = await (deps.loadUpload ?? ((workspace) => loadFromRoot(workspace, "upload.mjs")))(root);
   const assetsDir = path.join(outDir, "assets"); const stageDir = path.join(outDir, "stage");
-  // The staged layout is the one promotion rebuilds from the release assets; the same loaders judge it before anything is uploaded.
   const stage = ({ files, receipts, allow }) => {
     fs.mkdirSync(path.join(stageDir, "packed"), { recursive: true });
     for (const { name, data } of files) fs.writeFileSync(path.join(stageDir, "packed", name), data, { flag: "wx" });
     for (const [host, data] of Object.entries(receipts)) { fs.mkdirSync(path.join(stageDir, "receipts", host), { recursive: true }); fs.writeFileSync(path.join(stageDir, "receipts", host, `receipt-${host}.json`), data, { flag: "wx" }); }
     const staged = upload.loadSealed({ packDir: path.join(stageDir, "packed"), registry: "crates", unitsText: plan.units.map((unit) => unit.name).join(" ") });
     const problems = [...staged.problems];
-    // A Linux-required unit has no Linux receipt here: the pinned CI run is its Linux proof (promotion requires that run to succeed).
     if (staged.manifest) problems.push(...upload.checkLocalReceipts({ manifest: staged.manifest, manifestSha256: staged.manifestSha256, receiptsDir: path.join(stageDir, "receipts"), allow, candidate: { id }, ...(ci ? { linuxRequired: [] } : {}) }));
     if (problems.length) refuse(`the sealed candidate would be refused at promotion:\n  - ${problems.join("\n  - ")}`);
   };

@@ -1,7 +1,4 @@
-// Stage 1: resolved lock graphs, without feature or production-only pruning.
 import { createRequire } from "node:module";
-// smol-toml loads on first parse, not at import: CI jobs whose closure reaches this module without installing
-// @rightkit/release dependencies (publish.yml crates pack, bind) never parse TOML here (rightkit#1341).
 let smolTomlParse;
 const parseToml = (text) => (smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
@@ -16,8 +13,6 @@ class LockError extends Error {
 const fail = (message) => { throw new LockError("lockfile-parse-failed", message); };
 const object = (value) => value && typeof value === "object" && !Array.isArray(value);
 
-// pnpm emits a small YAML subset. Reject unsupported syntax rather than guess.
-// Split only outside quotes/flow collections (URLs, scoped names & peer suffixes are scalars).
 function splitFlow(text, delimiter) {
   const parts = []; let quote = null, depth = 0, start = 0;
   for (let i = 0; i < text.length; i++) {
@@ -72,7 +67,6 @@ export function parsePnpmYaml(text) {
     while (stack.length > 1 && indent <= stack.at(-1).indent) stack.pop();
     const parent = stack.at(-1);
     if (indent !== parent.indent + 2 && parent.indent !== -1 || parent.indent === -1 && indent !== 0) fail("invalid YAML indentation");
-    // Block sequences occur in package metadata (os/cpu/bundledDependencies), never graph maps.
     const content = line.slice(indent);
     if (content.startsWith("- ")) {
       if (!parent.sequence) {
@@ -93,10 +87,6 @@ export function parsePnpmYaml(text) {
   return root;
 }
 
-// Workspace membership: a manifest is a root of a lock only when the lock's workspace owns it.
-// Membership is decided only from a definition we fully understand; anything else (no
-// definition, unsupported glob syntax, unparsable file) returns null = "every manifest is a
-// member", which keeps the unresolved-root gap rather than hiding it.
 const UNSUPPORTED_GLOB = /[\[\]{}\\]/;
 const globPath = (value) => path.posix.normalize(String(value).trim().replace(/^(?:\.\/)+/, "").replace(/\/+$/, "") || ".").replace(/^\.$/, "");
 function matchSegments(pattern, parts) {
@@ -111,7 +101,6 @@ function globMatches(glob, rel) {
   const pattern = globPath(glob), segments = pattern ? pattern.split("/") : [];
   return matchSegments(segments, rel ? rel.split("/") : []);
 }
-/** A directory or any of its ancestors matches the glob. */
 const underGlob = (glob, rel) => { const parts = rel ? rel.split("/") : []; for (let n = parts.length; n >= 1; n--) if (globMatches(glob, parts.slice(0, n).join("/"))) return true; return false; };
 const stringList = (value) => { if (value === undefined) return []; if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) throw new Error("not a string list"); return value; };
 const dependencyTables = ["dependencies", "dev-dependencies", "build-dependencies"];
@@ -122,18 +111,16 @@ function cargoPathDependencies(doc) {
   if (object(doc.target)) for (const target of Object.values(doc.target)) if (object(target)) for (const name of dependencyTables) take(target[name]);
   return out;
 }
-/** Predicate over a manifest directory relative to the lock directory ("" is the root), or null when undecidable. */
 function cargoMembership(manifests, lockDir) {
   try {
     const rootRel = path.posix.join(lockDir, "Cargo.toml"), docs = new Map();
-    for (const { rel, bytes } of manifests) { try { docs.set(path.posix.relative(lockDir, path.posix.dirname(rel)), parseToml(bytes.toString("utf8"))); } catch { /* a bad manifest fails its own parse later */ } }
+    for (const { rel, bytes } of manifests) { try { docs.set(path.posix.relative(lockDir, path.posix.dirname(rel)), parseToml(bytes.toString("utf8"))); } catch {  } }
     const root = docs.get("");
     if (!manifests.some((m) => m.rel === rootRel) || !root || !object(root.workspace)) return null;
     const patterns = [...stringList(root.workspace.members), ...stringList(root.workspace["default-members"])], excludes = stringList(root.workspace.exclude);
     const excluded = (rel) => excludes.some((glob) => underGlob(glob, rel));
     const members = new Set([""]), queue = [""];
     for (const rel of docs.keys()) if (rel && !excluded(rel) && patterns.some((glob) => globMatches(glob, rel))) { members.add(rel); queue.push(rel); }
-    // Cargo adds path dependencies that live inside the workspace directory as members too.
     for (let at = 0; at < queue.length; at++) for (const dep of cargoPathDependencies(docs.get(queue[at]) ?? {})) {
       const target = path.posix.normalize(path.posix.join(queue[at] || ".", dep)).replace(/^\.$/, "");
       if (target.startsWith("..") || path.posix.isAbsolute(target) || members.has(target) || excluded(target)) continue;
@@ -142,7 +129,6 @@ function cargoMembership(manifests, lockDir) {
     return (rel) => members.has(rel);
   } catch { return null; }
 }
-/** pnpm-workspace.yaml `packages:` globs; the root importer is always a member. */
 function pnpmMembership(bytes) {
   if (!bytes) return null;
   try {
@@ -158,7 +144,7 @@ function pnpmMembership(bytes) {
     }
     if (!globs.length || globs.some((glob) => typeof glob !== "string" || !glob.replace(/^!/, ""))) return null;
     const positive = globs.filter((glob) => !glob.startsWith("!")), negative = globs.filter((glob) => glob.startsWith("!")).map((glob) => glob.slice(1));
-    for (const glob of globs) globMatches(glob.replace(/^!/, ""), ""); // throws on unsupported syntax
+    for (const glob of globs) globMatches(glob.replace(/^!/, ""), "");
     return (rel) => !rel || positive.some((glob) => globMatches(glob, rel)) && !negative.some((glob) => underGlob(glob, rel));
   } catch { return null; }
 }
@@ -172,7 +158,7 @@ function graph() {
 }
 function connect(node, target, reference, optional = false) {
   if (!target) {
-    if (optional) return; // Optional platform packages can be absent from a resolved install.
+    if (optional) return;
     (node.unresolved ??= []).push(`${node.name}: ${reference}`); return;
   }
   node.edges.push(target.id);
@@ -198,10 +184,9 @@ function cargoGraph(text, manifests, lockDir) {
   const membership = cargoMembership(manifests, lockDir);
   for (const { rel, bytes } of manifests) {
     const pkg = parseToml(bytes.toString("utf8")).package;
-    if (!pkg) continue; // Virtual workspace: member manifests supply roots.
+    if (!pkg) continue;
     const candidates = [...g.nodes.values()].filter((n) => n.name === pkg.name && n.local && (typeof pkg.version !== "string" || n.version === pkg.version));
     if (candidates.length !== 1) {
-      // Only a manifest the workspace does not own is informational; a member that fails to resolve is a gap.
       const outside = membership && !membership(path.posix.relative(lockDir, path.posix.dirname(rel)));
       (outside ? g.info : g.diagnostics).push({ reason: outside ? "manifest-outside-workspace" : "lockfile-root-unresolved", detail: rel }); continue;
     }
@@ -240,7 +225,6 @@ function packageLockGraph(text, manifests, lockDir) {
     const id = path.posix.relative(lockDir, path.posix.dirname(rel));
     const node = g.nodes.get(id);
     if (!node) { g.diagnostics.push({ reason: "lockfile-root-unresolved", detail: rel }); continue; }
-    // Root display names come from app manifests, not declarations in ownership files.
     const pkg = JSON.parse(bytes.toString("utf8"));
     node.name = pkg.name ?? node.name;
     for (const section of [...sections, "peerDependencies"]) for (const name of Object.keys(pkg[section] ?? {})) connect(node, resolve(id, name), name, section === "optionalDependencies" || section === "peerDependencies" && pkg.peerDependenciesMeta?.[name]?.optional === true);
@@ -248,11 +232,6 @@ function packageLockGraph(text, manifests, lockDir) {
   }
   return g;
 }
-/**
- * pnpm 12 writes the lockfile as several YAML documents: leading ones carry the tooling pnpm installs for itself
- * (configDependencies, packageManagerDependencies), and the last one is the project lock. Only the project's document is the
- * dependency graph; pnpm 6/9/11 write a single document, which is returned unchanged.
- */
 export function pnpmProjectDocument(text) {
   const docs = text.split(/^---[ \t]*\r?$/m).filter((doc) => doc.trim());
   if (docs.length <= 1) return text;
@@ -288,8 +267,6 @@ function pnpmGraph(text, manifests, lockDir, workspaceBytes) {
       const importer = node.id.replace(/^importer:/, ""), target = path.posix.normalize(path.posix.join(importer, ref.slice(5)));
       const found = g.nodes.get(`importer:${target}`);
       if (found) return found;
-      // A link to a directory of the scanned repository outside this lock's importers (RightKit's own sample apps link
-      // packages/*) is that repository's own source: a local node, never a gap. A link leaving the repository stays unresolved.
       const repoRel = path.posix.normalize(path.posix.join(lockDir, target));
       if (repoRel === ".." || repoRel.startsWith("../") || path.posix.isAbsolute(repoRel)) return undefined;
       return g.nodes.get(`linked:${repoRel}`) ?? g.add(`linked:${repoRel}`, name, "0.0.0", `path:${repoRel}`, true);
@@ -297,12 +274,11 @@ function pnpmGraph(text, manifests, lockDir, workspaceBytes) {
     const candidates = [ref, `${name}@${ref}`, `/${name}@${ref}`];
     const exact = candidates.map((id) => g.nodes.get(id)).find(Boolean);
     if (exact) return exact;
-    // Aliases encode the actual package name in the version reference.
     const normalized = ref.replace(/^npm:/, "");
     return g.nodes.get(normalized) ?? g.nodes.get(`/${normalized}`);
   };
   for (const node of g.nodes.values()) {
-    if (node.id.startsWith("linked:")) continue; // its own dependencies belong to its own manifest and lock
+    if (node.id.startsWith("linked:")) continue;
     const isImporter = node.id.startsWith("importer:"), pkg = isImporter ? lock.importers[node.id.slice(9)] : snapshots[node.id];
     for (const section of isImporter ? sections : ["dependencies", "optionalDependencies"]) {
       if (pkg[section] !== undefined && !object(pkg[section])) fail("invalid pnpm dependency map");
@@ -324,7 +300,6 @@ function pnpmGraph(text, manifests, lockDir, workspaceBytes) {
   return g;
 }
 
-/** Lock bytes stay bound to the scan inventory or committed snapshot; no installed graph reads. */
 export function transitiveDependencies(appRoot, inventory, manifests, catalogOwners, coverage, contentDigests, targets) {
   const result = [], info = [], cache = new Map(), groups = new Map(), files = new Map(inventory.files.map((file) => [file.rel, file])), targetNames = new Set(targets);
   const diagnostic = (rel, reason, detail) => coverage.push({ path: rel, status: "unscanned", reason, ...(detail ? { detail } : {}) });
@@ -345,8 +320,6 @@ export function transitiveDependencies(appRoot, inventory, manifests, catalogOwn
     if (bytes && !contentDigests.some((item) => item.path === rel)) contentDigests.push({ path: rel, digest: sha256(bytes) });
     return bytes;
   };
-  // Directories the repository declares as gate fixtures (ci/gate.config.json `fixtures`: consumer recipes, vendored crates,
-  // spikes) are samples and harnesses, never the app's code: the gate builds none of them as units, and neither are they scanned here.
   let fixtures = [];
   try {
     const rel = "ci/gate.config.json";
@@ -359,7 +332,6 @@ export function transitiveDependencies(appRoot, inventory, manifests, catalogOwn
     const base = path.posix.basename(manifest.rel), ecosystem = base === "Cargo.toml" ? "cargo" : base === "package.json" ? "npm" : null;
     if (!ecosystem || !manifest.bytes) continue;
     if (underFixture(manifest.rel)) continue;
-    // A Cargo manifest with its own [workspace] table is a workspace root: its lock sits beside it and Cargo never looks higher.
     const workspaceRoot = ecosystem === "cargo" && /^\s*\[workspace\]\s*$/m.test(manifest.bytes.toString("utf8"));
     const names = ecosystem === "cargo" ? ["Cargo.lock"] : OWNERSHIP_LOCKFILES.slice(1);
     let dir = path.posix.dirname(manifest.rel), found = false;
@@ -385,11 +357,8 @@ export function transitiveDependencies(appRoot, inventory, manifests, catalogOwn
       if (base === "yarn.lock") throw new LockError("lockfile-unsupported-format", "yarn transitive graph");
       const g = group.ecosystem === "cargo" ? cargoGraph(text, group.manifests, dir) : base === "pnpm-lock.yaml" ? pnpmGraph(text, group.manifests, dir, read(path.posix.join(dir, "pnpm-workspace.yaml"))) : packageLockGraph(text, group.manifests, dir);
       for (const entry of g.diagnostics) diagnostic(rel, entry.reason, entry.detail);
-      // Non-blocking: manifests outside the lock's workspace are reported, never counted as coverage gaps.
       for (const entry of g.info) info.push({ path: rel, status: "info", reason: entry.reason, detail: entry.detail });
       for (const node of g.nodes.values()) for (const detail of node.unresolved ?? []) diagnostic(rel, "lockfile-unresolved-dependency", detail);
-      // Retain only nodes leading to block fingerprints. Unrelated lock inventory cannot
-      // multiply traversal work; owner boundaries cannot authorize app/workspace nodes.
       const reverse = new Map(), viable = new Set();
       for (const node of g.nodes.values()) {
         if (!node.local && catalogOwners.has(node.name)) continue;
@@ -407,7 +376,6 @@ export function transitiveDependencies(appRoot, inventory, manifests, catalogOwn
         for (let at = 0; at < queue.length; at++) {
           if (++steps > 20000) throw new LockError("lockfile-traversal-limit", "more than 20000 dependency paths");
           const ids = queue[at], node = g.nodes.get(ids.at(-1));
-          // App/workspace names & app ownership declarations never grant an owner boundary.
           if (ids.length > 1 && !node.local && catalogOwners.has(node.name)) continue;
           const dependencyPath = ids.map((id) => g.nodes.get(id).name);
           if (ids.length > 2 && targetNames.has(`${group.ecosystem}:${node.name}`)) {

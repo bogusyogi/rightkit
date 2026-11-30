@@ -1,4 +1,3 @@
-// Two more questions a gate process may remember (probe-memo.mjs), and the one it need not ask at all from a sealed install (broker-pins.mjs).
 import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
@@ -13,13 +12,13 @@ test("a grep of one full commit id is fixed by its arguments; a grep of a name, 
   assert.equal(pureGrep("C:\\Program Files\\Git\\cmd\\git.exe", [...C, "grep", "-z", "-l", "-I", "-e", "needle", SHA, "--"]), true);
   assert.equal(pureGrep("git", ["grep", "-e", "needle", SHA, "--"]), true);
   for (const args of [
-    ["grep", "-z", "-l", "-I", "-e", "needle", "HEAD", "--"], // a name moves
-    ["grep", "-z", "-l", "-I", "-e", "needle", "--"], // the working tree
-    ["grep", "-z", "-l", "-I", "-e", "needle", SHA], // no end of options
-    ["grep", "-z", "-l", "-I", "-e", "needle", SHA, "--", "src"], // a path limit after it
-    ["grep", "--untracked", "-e", "needle", SHA, "--"], // a long option
-    ["grep", "-e", "needle", "-l", SHA, "--"], // the pattern is not last
-    ["grep", "-l", SHA, "--"], // no pattern
+    ["grep", "-z", "-l", "-I", "-e", "needle", "HEAD", "--"],
+    ["grep", "-z", "-l", "-I", "-e", "needle", "--"],
+    ["grep", "-z", "-l", "-I", "-e", "needle", SHA],
+    ["grep", "-z", "-l", "-I", "-e", "needle", SHA, "--", "src"],
+    ["grep", "--untracked", "-e", "needle", SHA, "--"],
+    ["grep", "-e", "needle", "-l", SHA, "--"],
+    ["grep", "-l", SHA, "--"],
     ["log", "-e", "needle", SHA, "--"],
   ]) assert.equal(pureGrep("git", args), false, args.join(" "));
   assert.equal(pureGrep("rg", ["grep", "-e", "needle", SHA, "--"]), false);
@@ -33,10 +32,10 @@ test("cat-file --batch is keyed by its input only when every line of it is a ful
   assert.equal(batchInputKey("git.exe", [...C, "cat-file", "--batch"], { input: Buffer.from(input) }), key, "the same objects asked the same way are one question");
   assert.notEqual(batchInputKey("git", ["cat-file", "--batch"], { input: `${"a".repeat(40)}\n${SHA}\n` }), key, "another order is another output");
   for (const [args, options] of [
-    [["cat-file", "--batch"], { input: "HEAD\n" }], // a name moves
+    [["cat-file", "--batch"], { input: "HEAD\n" }],
     [["cat-file", "--batch"], { input: `${SHA}:path\n` }],
     [["cat-file", "--batch"], { input: "" }],
-    [["cat-file", "--batch"], {}], // no input: nothing to key
+    [["cat-file", "--batch"], {}],
     [["cat-file", "--batch-check"], { input }],
     [["cat-file", "--batch", "--follow-symlinks"], { input }],
     [["cat-file", "-p", SHA], { input }],
@@ -48,14 +47,11 @@ test("a gate installed outside any repository starts no git to learn its own rev
   const sealed = path.join(path.sep, "managed", "trusted-gates", "abc", "node_modules", "@rightkit", "release", "bin", "rightkit-gate.mjs");
   const started = [];
   const spawn = (cmd, args) => { started.push([cmd, ...args].join(" ")); return { status: 128, stdout: "", stderr: "not a repository" }; };
-  // No `.git` from the gate's folder up to the root, spelled or real.
   assert.equal(readGateRevisionPipeline({ gateFile: sealed, checkout: path.join(path.sep, "work"), spawn, exists: () => false, realpath: (p) => p, env: {} }), null);
   assert.deepEqual(started, []);
-  // Reached through a link: the real folder is inside a checkout, so git is asked.
   const real = path.join(path.sep, "src", "rightkit", "packages", "release", "bin");
   readGateRevisionPipeline({ gateFile: sealed, checkout: path.join(path.sep, "work"), spawn, exists: (p) => p === path.join(path.sep, "src", "rightkit", ".git"), realpath: (p) => (p === path.dirname(sealed) ? real : p), env: {} });
   assert.equal(started.length, 1); assert.match(started[0], /rev-parse --show-toplevel$/);
-  // A GIT_DIR in the environment can make any folder a repository: git is asked.
   started.length = 0;
   readGateRevisionPipeline({ gateFile: sealed, checkout: path.join(path.sep, "work"), spawn, exists: () => false, realpath: (p) => p, env: { GIT_DIR: "/somewhere" } });
   assert.equal(started.length, 1);

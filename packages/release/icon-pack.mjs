@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-// App icon packers (bogusyogi/rightkit#675): assemble a Windows ICO or a macOS ICNS from per-size PNG frames, so
-// hand-tuned small frames (16/24/32/48) are kept exactly as drawn instead of being down-scaled from one master.
-//   right-release icons ico  --out <file.ico>  --frame <PNG>... [--dir <folder of <size>.png>]
-//   right-release icons icns --out <file.icns> --frame <PNG>... [--dir <folder of <size>.png>]
-// Every frame must be a square PNG; its size comes from its IHDR, never from the file name. ICO frames are stored
-// as PNG (Vista+), sizes 1..256. ICNS accepts 16, 32, 64, 128, 256, 512 and 1024. Pure Buffer work, any host.
-// Rendering a master image to PNG frames and DMG background art stay with the app's design source
-// (dmg background: generate-dmg-background.py).
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
@@ -14,13 +6,11 @@ const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 export const ICNS_TYPES = Object.freeze({ 16: "icp4", 32: "icp5", 64: "icp6", 128: "ic07", 256: "ic08", 512: "ic09", 1024: "ic10" });
 function fail(message, code = "ICON_INVALID") { throw Object.assign(new Error(message), { code }); }
 
-/** Read the pixel size of a square PNG from its IHDR. */
 export function pngSize(bytes, label = "frame") {
   const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
   if (buf.length < 33 || !buf.subarray(0, 8).equals(PNG_MAGIC) || buf.toString("latin1", 12, 16) !== "IHDR") fail(`${label} is not a PNG`);
   const width = buf.readUInt32BE(16), height = buf.readUInt32BE(20);
   if (width !== height) fail(`${label} must be square, got ${width}x${height}`);
-  // Walk the chunk list: IHDR first (13 bytes), at least one IDAT, IEND last with nothing after it.
   if (buf.readUInt32BE(8) !== 13) fail(`${label} has a malformed IHDR chunk`);
   let at = 8, idat = false, iend = false, first = true;
   while (at < buf.length) {

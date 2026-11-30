@@ -9,8 +9,6 @@ const hash = (value) => createHash("sha256").update(value).digest("hex");
 const digest = /^[0-9a-f]{64}$/;
 const HISTORY_SCHEMA = 3;
 
-// Separate from the mutable scan cache. Removing a scan result must leave its
-// prior outcome available, including a cached failure or a previously seen key.
 export function openClassAHistory(options) {
   return openHistory(options, "A");
 }
@@ -19,9 +17,6 @@ export function openClassBHistory(options) {
   return openHistory(options, "B");
 }
 
-// A store this gate cannot use (one with no history, or with a history from before Class B was recorded) is set aside under a dated name
-// beside it, and an empty store and history are started in the same fixed place. The gate does this itself and reports it once through
-// `onRestart`; no caller chooses another folder (Adrian, 2026-11-24, rightkit#1514). The Cargo build output is elsewhere and is not touched.
 const stamp = () => new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
 function setAside(target) {
   let to = target + ".set-aside-" + stamp();
@@ -36,7 +31,7 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
   const relative = path.relative(store, path.resolve(historyRoot));
   if (relative === "" || (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep))) throw new Error(label + " cache history must be outside " + store);
   const namespace = hash(process.platform === "win32" ? store.toLowerCase() : store);
-  const file = path.join(historyRoot, namespace + ".json");
+  const file = path.join(historyRoot, namespace + ".schema3.json");
   const save = (document) => {
     const body = JSON.stringify(document);
     writeFileAtomic(file, JSON.stringify({ sha256: hash(body), body }), { mode: 0o600 });
@@ -55,7 +50,6 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
     return new Map(document.schema === 1 ? document.rows : document.stages[stage]);
   };
   const restart = (reason) => {
-    // The old store goes first: if it cannot be moved (a file in it is held open), nothing has changed and the run stops with the reason.
     let storeAside = null; let historyAside = null;
     try {
       if (fs.existsSync(store)) storeAside = setAside(store);
@@ -88,8 +82,6 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
       if (fs.existsSync(file)) baseline = rowsFor(read());
       else {
         fs.mkdirSync(path.dirname(store), { recursive: true });
-        // Exclusive creation establishes a first-use store. An already existing
-        // cache without independent evidence must never silently forecast all misses.
         let existing = false;
         try { fs.mkdirSync(store); } catch (cause) {
           if (cause.code !== "EEXIST") throw cause;
@@ -98,8 +90,6 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
         if (existing) baseline = restart("it has no history");
         else {
           baseline = new Map();
-          // Both classes acquire their independent first-use evidence in one
-          // atomic write, before either class may populate the physical store.
           save({ schema: HISTORY_SCHEMA, namespace, stages: { A: [], B: [] } });
         }
       }
@@ -112,9 +102,6 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
       if (problem) throw new Error(id + ": " + problem);
       if (!key && uncacheableReason) return { id, expected: "uncacheable", reason: uncacheableReason };
       if (!digest.test(key)) throw new Error(id + ": invalid result key");
-      // This is evidence of the original invocation, never a pass stored under
-      // the member's solo key. Only an identical complete member identity may
-      // retain that invocation's result after another member changes.
       const knownSource = stage === "B" && invocationId === id ? prior?.sources?.find((entry) => entry.memberKey === key) : null;
       const source = knownSource && retainedSourceEligible !== false && featureContext && JSON.stringify(knownSource.featureContext) === JSON.stringify(featureContext) ? knownSource : null;
       const pass = prior?.passes.includes(key);
@@ -135,8 +122,6 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
       if (changes.inputs.length > 0 || commandChanged || changes.invocation || changes.invocationContext) {
         return { id, key, priorKey: prior.last.key, expected: "run", changes, reason: "no prior result for this input, tool & environment identity" };
       }
-      // D15 / Nov 19 rule: source inputs & command stayed identical, so only non-input key parts (inheritedEnv, toolVersion, environment) drifted.
-      // Predict "hit" so classACacheMismatch sees expected "hit" vs actual "run" and stops before dispatch with RK_CACHE_DIVERGENCE.
       return { id, key, priorKey: prior.last.key, expected: "hit", unexpectedDrift: changes, reason: "source inputs unchanged; unexpected non-input key drift" };
     });
   }
@@ -163,8 +148,6 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
         const entry = merged.get(id) ?? { passes: [], failures: [] };
         const keys = status === "pass" ? entry.passes : entry.failures;
         if (!keys.includes(key)) keys.push(key);
-        // A subsequent standalone observation owns this identity. In particular
-        // a failure must never leave an older group pass eligible for reuse.
         if (!source && row.memberFingerprint?.key) entry.sources = (entry.sources ?? []).filter((item) => item.memberKey !== row.memberFingerprint.key);
         if (source) {
           entry.sources ??= [];

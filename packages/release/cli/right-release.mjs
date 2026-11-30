@@ -64,22 +64,10 @@ const commands = new Map([
   ["ios-credentials", "ios-credentials-command.mjs"],
 ]);
 
-installSpawnLedger(); // GC-A27: record children when RK_GATE_SPAWN_LEDGER is set
+installSpawnLedger();
 const args = process.argv.slice(2);
 const first = args[0];
-// The commands that compile, package, sign, ship or inspect a release run the app check (../app-check.mjs, CHECKED_COMMANDS) in this
-// process before they start a child. A red check prints its findings and exits 1; there is no flag that skips it.
 const WORKTREE_COMPILES = new Set(["stage-sidecar", "stage-xcframework"]);
-// The commands that run inside a source split (source-split.mjs): the door's snapshot of a commit, with the checkout kept for the git
-// context and every output. build, package, release and qa take their identity from release-source-identity.mjs (row 7.04): the selected
-// commit's objects plus the door's verified snapshot, never the checkout's HEAD, status or branch (each re-proves it through
-// assertReleaseSource). `upload` does so for the mobile platforms (the host's store upload); a desktop upload, publish and the signing
-// commands still read the checkout's HEAD and refuse under a split rather than run on the wrong bytes.
-// assemble-app and create-mac-updater are steps an app's release config runs INSIDE a split build (targets.<p>.prePackage, package, postSign). They
-// read no HEAD, status or branch: assemble-app works on the snapshot's files, the stage-sidecar receipt and the build number the gate hands down
-// (assembled-app.mjs commitCount, GC-A28), and create-mac-updater resolves its paths through the split artifact context (loadSplitArtifactContext).
-// They were missing here, so every app that assembles its payload with assemble-app was refused at its first package step on a snapshot
-// (Pulse, 2026-11-26: RK_SOURCE_SPLIT_UNSUPPORTED), and a mac target's create-mac-updater post-sign step would have been refused the same way.
 const SPLIT_COMMANDS = new Set(["dev", "test", "stage-sidecar", "stage-xcframework", "web-build", "build", "package", "release", "qa", "assemble-app", "create-mac-updater"]);
 const MOBILE_UPLOAD = (argv) => argv.some((a, i) => (a === "--platform" && ["ios", "android"].includes(argv[i + 1])) || a === "--platform=ios" || a === "--platform=android");
 async function requireGreenCheck() {
@@ -88,21 +76,16 @@ async function requireGreenCheck() {
   let split = null;
   try { split = readSourceSplit(); } catch (error) { console.error(`right-release: ${error.code ?? "RK_SOURCE_SPLIT"}: ${error.message}; nothing was started`); process.exit(2); }
   if (split) {
-    // A flag-first call (`right-release --platform mac`) is a build with no command word.
     const key = checkedCommandOf(args) ?? (args[0]?.startsWith("-") ? "build" : null);
     if (checkModeFor(args) && !SPLIT_COMMANDS.has(key) && !(key === "upload" && MOBILE_UPLOAD(args))) {
       console.error(`right-release: ${SOURCE_SPLIT_UNSUPPORTED}: right-release ${key ?? args.join(" ")} cannot run from the snapshot of ${split.commit.slice(0, 12)} yet: it reads the checkout's clean HEAD (ownership evidence, source QA identity, the clean-source and dirty-input gates), and a dirty checkout or another commit must never reach it; nothing was started`);
       process.exit(2);
     }
-    // The door run itself was proven by readSourceSplit (live, this checkout, this commit); the app rules read the commit from the checkout.
-    // They read the gate's snapshot of that commit in place, and a pass is kept per commit tree and tier (guard-verdict.mjs): a gate run starts several of
-    // these commands, and each one used to export the whole commit and run every rule again.
     const refusedSplit = guardCommand({ args, source: { repo: split.checkout, commit: split.commit, snapshot: split.snapshot, tree: split.tree, commonDir: split.commonDir } });
     if (!refusedSplit) return;
     for (const line of refusedSplit.lines) console.error(line);
     process.exit(refusedSplit.exitCode);
   }
-  // Standalone right-release commands (qa, install-app, build, package, upload, publish, etc.) run outside the gate without requiring RK_GATE_RUN.
   void WORKTREE_COMPILES;
   const refused = guardCommand({ args });
   if (!refused) return;
@@ -153,14 +136,10 @@ if (first === "doctor") {
     run("release.mjs", ["--doctor", ...args.slice(1)]);
   }
 } else if (first === "check") {
-  // Exactly `rightkit-gate check` (one door): the app check, then every class A scan over the whole commit. The repository is the git
-  // top-level of --config's folder, else the cwd.
   const { appDirectory } = await import("../app-check.mjs");
   const { main } = await import("../bin/rightkit-gate.mjs");
   process.exit(await main(["check", ...args.slice(1)], { cwd: appDirectory(args, process.cwd()) }));
 } else if (first === "hooks" && args[1] === "install") {
-  // One installer: `hooks install` is `rightkit-gate install-hook` run in the app. It writes no git hook: it retires the pre-push gate, the
-  // forwarders and the ownership pre-commit hook an earlier release wrote (docs/GATE-CONTRACT.md: commit and push run no gate).
   const app = args.indexOf("--app");
   if (app >= 0 && (!args[app + 1] || args[app + 1].startsWith("-"))) {
     console.error("right-release hooks install: --app needs a directory");
@@ -185,23 +164,16 @@ if (first === "doctor") {
 } else if (first === "apple") {
   run("apple-profile-renew.mjs", args.slice(1));
 } else if (first === "qualify") {
-  // Local qualification (default): both native hosts qualify the crates through the RustRight broker and a candidate is cut.
-  // It uploads nothing; the approval commit and publish-reviewed.yml publish the pinned bytes (docs/CI.md "Local qualification").
   run("local-qualify.mjs", args.slice(1));
 } else if (first === "publish-local") {
-  // The local route (rightkit#1471): Class A on the exact pushed commit, then the Keychain token publishes that commit's bytes.
   if (args[1] === "cargo") run("publish-local-cargo.mjs", args.slice(2));
   else run("publish-local-npm.mjs", args.slice(1));
 } else if (first === "publish") {
   const rest = args.slice(1);
-  // RightKit crates and @rightkit packages reach a registry from CI only: publish.yml qualification, the approval
-  // commit in ci/approved-artifacts.json, then publish-reviewed.yml uploads exactly the approved bytes (docs/CI.md).
-  // Every host-side upload path is refused on every host; preflight, --dry-run and --qualify-only still run.
   if (rest[0] === "cargo" || rest[0] === "npm") {
     const uploads = rest[0] === "npm"
       ? rest.includes("--publish") || rest.includes("--local")
       : !rest.includes("--dry-run") && !rest.includes("--qualify-only");
-    // Unconditional: a caller-set GITHUB_ACTIONS=true never lifts it (CI uploads use scripts/ci/publish.mjs and reviewed-candidate.mjs).
     if (uploads) {
       console.error(hostUploadRefusalMessage(`right-release publish ${rest[0]}`));
       process.exit(2);
@@ -242,7 +214,6 @@ if (first === "doctor") {
 } else if (first === "build" && args.includes("--web")) {
   run("web-build.mjs", args.slice(1).filter((arg) => arg !== "--web"));
 } else if (first === "license-notices" && (args[1] === "cargo" || args[1] === "binaries")) {
-  // `license-notices npm` stays on the commands map; the Rust and native-binary appendices have their own modules.
   run(args[1] === "cargo" ? "cargo-license-notices.mjs" : "binary-license-notices.mjs", args.slice(2));
 } else if (commands.has(first)) {
   run(commands.get(first), args.slice(1));

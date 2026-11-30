@@ -1,16 +1,7 @@
-// File-only Python lock check (class A scan `python-lock`). Reads committed files in one directory and executes nothing (no pip, uv or poetry).
-//  * `*pins.txt` (and `requirements*.txt` compiled from a sibling `<stem>.in`): every entry must be an exact `name==version` pin; when the
-//    `<stem>.in` (or `<stem>.txt`) it was pinned from exists, each of its requirements must be satisfied by the pin of that package.
-//  * `requirements*.txt` or `pyproject.toml` beside a `uv.lock` / `poetry.lock`: each direct requirement must be satisfied by the locked
-//    version of that package, and a requirements file's unpinned entries are fine only where no lock exists (they are then the declaration).
-// A requirement line the checker cannot read literally (URL, VCS, editable, unknown specifier) is a finding, never a silent pass. An entry with
-// an environment marker is checked when its package is pinned and not required to be pinned (a lock may be for another platform).
-
 export const PYTHON_LOCK_FILE = /(^|\/)(requirements[^/]*\.(txt|in)|[^/]*pins?\.txt|pyproject\.toml|uv\.lock|poetry\.lock)$/;
 const join = (dir, f) => (dir === "" || dir === "." ? f : `${dir}/${f}`);
 export const normalizeName = (n) => String(n).toLowerCase().replace(/[-_.]+/g, "-");
 
-// ---- versions (PEP 440 subset) --------------------------------------------------------------------------------------------
 const PEP440 = /^v?(\d+(?:\.\d+)*)(?:[-_.]?(a|b|rc|alpha|beta|c|pre|preview)[-_.]?(\d*))?(?:[-_.]?(?:post|rev|r)[-_.]?(\d*))?(?:[-_.]?dev[-_.]?(\d*))?(?:\+[A-Za-z0-9.]+)?$/i;
 export function parsePyVersion(text) {
   const m = PEP440.exec(String(text).trim());
@@ -26,7 +17,6 @@ export function comparePyVersions(a, b) {
   return 0;
 }
 
-/** Clauses of a specifier string ("" for any): [{ op, version, wildcard }] or null when not readable. */
 export function parseSpecifier(spec) {
   const text = String(spec).trim().replace(/^\(|\)$/g, "");
   if (text === "") return [];
@@ -41,7 +31,6 @@ export function parseSpecifier(spec) {
   }
   return out;
 }
-/** true when `version` (parsed) satisfies every clause. */
 export function satisfies(version, clauses) {
   return clauses.every(({ op, version: v, wildcard }) => {
     const c = comparePyVersions(version, v);
@@ -58,8 +47,6 @@ export function satisfies(version, clauses) {
   });
 }
 
-// ---- requirement lines ----------------------------------------------------------------------------------------------------
-/** { reqs: [{ line, name, spec, clauses, marker, pinned }], problems: [{ line, text }] } from requirements-file text. */
 export function parseRequirements(text) {
   const reqs = []; const problems = [];
   const lines = String(text).split(/\r?\n/);
@@ -84,8 +71,6 @@ export function parseRequirements(text) {
   return { reqs, problems };
 }
 
-// ---- locks ----------------------------------------------------------------------------------------------------------------
-/** Map name -> [versions] from a uv.lock / poetry.lock parsed as TOML (`[[package]]` name + version). */
 export function lockVersions(doc) {
   const map = new Map();
   for (const p of Array.isArray(doc?.package) ? doc.package : []) {
@@ -96,7 +81,6 @@ export function lockVersions(doc) {
   return map;
 }
 
-/** PEP 508 strings or poetry specs from a parsed pyproject.toml -> [{ name, spec, marker, where }], plus problems. */
 export function pyprojectRequirements(doc) {
   const out = []; const problems = [];
   const pep = (list, where) => { for (const s of Array.isArray(list) ? list : []) { if (typeof s !== "string") continue; const r = parseRequirements(s); r.reqs.forEach((q) => out.push({ name: q.name, display: q.display, clauses: q.clauses, spec: q.spec, marker: q.marker, where })); r.problems.forEach((p) => problems.push(`${where}: ${p.text}`)); } };
@@ -119,7 +103,6 @@ export function pyprojectRequirements(doc) {
   for (const [g, v] of Object.entries(doc?.tool?.poetry?.group ?? {})) poetry(v?.dependencies, `[tool.poetry.group.${g}.dependencies]`);
   return { reqs: out, problems };
 }
-/** Poetry version constraint -> clauses (caret and tilde expanded, bare version exact, `*` any); null when not readable. */
 export function poetrySpec(spec) {
   const t = String(spec).trim();
   if (t === "*" || t === "") return [];
@@ -140,7 +123,6 @@ export function poetrySpec(spec) {
   return clauses.every((c) => c.version) ? clauses : null;
 }
 
-// ---- the check ------------------------------------------------------------------------------------------------------------
 const describe = (r) => `${r.display ?? r.name}${r.spec ? ` ${r.spec}` : ""}`;
 function against(reqs, versionsOf, { file, source, kind }) {
   const out = [];
@@ -155,9 +137,6 @@ function against(reqs, versionsOf, { file, source, kind }) {
   return out;
 }
 
-/**
- * Findings for one directory. `names` = the directory's file names; `read(file)` takes repo-relative paths; `parseToml(text)` parses TOML.
- */
 export function pythonLockProblems({ dir, names, read, parseToml }) {
   const out = []; const has = (n) => names.includes(n);
   const f = (n) => join(dir, n);
@@ -171,7 +150,6 @@ export function pythonLockProblems({ dir, names, read, parseToml }) {
   const pinMap = (r) => { const m = new Map(); for (const q of r.reqs) if (q.pinned) m.set(q.name, [...(m.get(q.name) ?? []), q.clauses[0].version.text]); return m; };
   const problems = (n, r) => r.problems.forEach((p) => out.push(`${f(n)}:${p.line}: ${p.text}`));
 
-  // pins files
   for (const n of pinsFiles) {
     const pins = reqsOf(n); problems(n, pins); needPins(n, pins);
     const stem = n.replace(/[._-]?pins?\.txt$/, "");
@@ -182,7 +160,6 @@ export function pythonLockProblems({ dir, names, read, parseToml }) {
       break;
     }
   }
-  // requirements*.txt
   const locks = [["uv.lock"], ["poetry.lock"]].map(([n]) => n).filter(has);
   const lockMaps = locks.map((n) => { const doc = toml(f(n)); return doc ? { n, map: lockVersions(doc) } : null; }).filter(Boolean);
   for (const n of reqFiles) {
@@ -194,9 +171,8 @@ export function pythonLockProblems({ dir, names, read, parseToml }) {
     } else if (lockMaps.length) {
       problems(n, r);
       for (const l of lockMaps) out.push(...against(r.reqs, l.map, { file: f(n), source: f(l.n), kind: "locked version" }));
-    } else if (pinsFiles.some((p) => p.replace(/[._-]?pins?\.txt$/, "") === stem)) { /* its pins file is the lock (checked above) */ }
+    } else if (pinsFiles.some((p) => p.replace(/[._-]?pins?\.txt$/, "") === stem)) {  }
   }
-  // pyproject.toml
   if (has("pyproject.toml") && lockMaps.length) {
     const doc = toml(f("pyproject.toml"));
     if (doc) {

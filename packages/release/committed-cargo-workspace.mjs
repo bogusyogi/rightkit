@@ -1,5 +1,3 @@
-// Resolve only manifest-explicit Cargo membership from authenticated commit bytes.
-// Unsupported implicit/path-dependency membership fails closed.
 import path from "node:path";
 import { createRequire } from "node:module";
 const parse = (text) => createRequire(import.meta.url)("smol-toml").parse(text);
@@ -42,7 +40,6 @@ export function committedCargoWorkspace({ unitDir, read }) {
 }
 
 const sourceReads = new WeakMap();
-// Candidate source reader authenticates blobs and signals absence with this precise error.
 export function candidateWorkspace(source, unitDir) {
   if (typeof source?.readData !== "function") throw new Error("authenticated source reader missing");
   let cache = sourceReads.get(source);

@@ -3,16 +3,12 @@ import path from "node:path";
 import { refuseManagedEnvSecrets } from "./managed-host-secrets.mjs";
 
 export function notarytoolAuthArgs({ profile, env = process.env } = {}) {
-  // A configured profile explicitly selects Keychain authentication. Inherited
-  // API settings belong to automatic selection only.
   if (profile !== undefined) {
     if (typeof profile !== "string" || !profile.trim()) {
       throw new Error("Notarization keychain profile must be a non-empty string");
     }
     return ["--keychain-profile", profile.trim()];
   }
-  // Env-selected App Store Connect API auth is refused on managed hosts; the
-  // provisioned Keychain profile is the only automatic source there.
   refuseManagedEnvSecrets(env, ["APPLE_API_KEY_PATH", "APPLE_API_KEY", "APPLE_API_ISSUER"]);
   const keyPath = env.APPLE_API_KEY_PATH?.trim();
   const keyId = env.APPLE_API_KEY?.trim();

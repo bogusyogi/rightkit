@@ -1,12 +1,4 @@
 #!/usr/bin/env node
-// right-release sign-candidate: sign the EXACT bytes of an unsigned release candidate instead of rebuilding from source
-// (Orthic-Labs/rightkit#320, SwiftRight SR0 7a). The candidate job's artifact (MSIX / .exe on Windows, .app or loose executables on
-// macOS) is the signing input. Steps: verify every file's sha256 against the candidate receipt (refuse on any mismatch, missing or
-// unrecorded file), sign in place (Windows: Azure Artifact Signing through sign-windows.mjs; macOS: Developer ID through
-// sign-dev-artifact), confirm each signed file changed, and write a receipt binding candidate sha -> signed sha. It never builds,
-// notarizes or publishes, and a signing job calls it instead of `right-release build`.
-//
-// Candidate receipt (same shape as the dev artifact payload metadata): { schema: 1, files: [{ path, sha256 }] }, paths relative to --artifact.
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -40,10 +32,6 @@ const defaultSignWindows = ({ files, env, run }) => {
   } finally { rmSync(tempDir, { recursive: true, force: true }); }
 };
 
-/**
- * Sign an existing candidate. Injectable for tests: `signWindows({ files })`, `signMac(options)` (defaults to signDevArtifact),
- * `evidenceOf`, `readSigner`. Returns the binding receipt (also written to `outPath`). With `dryRun` only the hash check runs.
- */
 export function signCandidate({
   platform, artifact, receiptPath, outPath, manifestPath, publisher, dryRun = false,
   env = process.env, run = spawnSync, hostPlatform = process.platform,
@@ -59,7 +47,6 @@ export function signCandidate({
   const receiptFile = path.resolve(receiptPath);
   if (!existsSync(receiptFile)) fail("SIGN_CANDIDATE_MISSING", `candidate receipt does not exist: ${receiptFile}`);
 
-  // Bytes must be the qualified candidate: every recorded hash is checked before anything is signed.
   let candidate;
   try { candidate = verifyDevArtifactPayload(root, receiptFile); } catch (error) {
     fail(`SIGN_CANDIDATE_${String(error.code ?? "RECEIPT_INVALID").replace(/^SIGN_DEV_ARTIFACT_/, "")}`, error.message);
@@ -87,7 +74,6 @@ export function signCandidate({
     });
     signing = "azure-artifact-signing";
   } else {
-    // The candidate receipt doubles as the payload metadata, so work on a copy and keep the candidate receipt as submitted.
     const workDir = mkdtempSync(path.join(os.tmpdir(), "sign-candidate-"));
     try {
       const metadata = path.join(workDir, "payload.json");
@@ -120,7 +106,6 @@ export function signCandidate({
   return binding;
 }
 
-/** Validate a binding receipt: contract, no rebuild, every file bound candidate sha -> signed sha. Throws SIGN_CANDIDATE_BINDING_INVALID. */
 export function validateCandidateBinding(binding, expected = {}) {
   const bad = (message) => fail("SIGN_CANDIDATE_BINDING_INVALID", `candidate binding receipt: ${message}`);
   if (!binding || binding.schema !== SIGN_CANDIDATE_SCHEMA || binding.contract !== SIGN_CANDIDATE_CONTRACT) bad("unrecognized contract");

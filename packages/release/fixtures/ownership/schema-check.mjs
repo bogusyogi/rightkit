@@ -1,6 +1,3 @@
-// Minimal JSON Schema subset validator (no external dependency) for the ownership fixtures.
-// Supports: $ref (local and sibling-file), type, enum, const, properties, required, additionalProperties:false,
-// items, minItems, minLength, minimum, maximum, pattern, oneOf, anyOf, allOf, if/then. Unknown keywords are ignored.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,6 +53,5 @@ export function validate(schema, value, current = "report.schema.json", at = "$"
   return errors;
 }
 
-/** Validate against a named definition, e.g. validateDef("report.schema.json", "workerOutput", value). */
 export function validateDef(file, def, value) { return validate({ $ref: `${file}#/$defs/${def}` }, value, file); }
 export function validateTop(file, value) { const doc = load(file); return validate(doc, value, file); }

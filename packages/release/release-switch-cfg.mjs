@@ -1,20 +1,6 @@
-// Source-structure helpers for the release-switch scan (rightkit#937, #939, #1045, #1169). Pure text functions, no I/O except
-// `buildScriptRefs`, which reads the build scripts it is given. They answer three questions the line-oriented source walk cannot:
-//
-//   - Is this position inside an item the Rust compiler drops from a release build? (`rustCfgGatedRanges`, `rustFileGates`)
-//     Only an attribute `#[cfg(...)]` / `#![cfg(...)]` counts. `cfg!(...)` is a runtime boolean over a live branch: the code
-//     inside it is compiled into the release binary, so it is never an enclosure.
-//   - Is this position inside a Swift `#if <CONDITION>` branch that requires the declared condition? (`swiftConditionEnclosed`)
-//   - Which paths does a build script compile or watch? (`buildScriptRefs`: include!/include_str!/include_bytes!, cc::Build
-//     file/files/include, `cargo:rerun-if-changed`, plus the manifest's `build = "..."`.)
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Rust.
-
-// Same length as `text`: comments, string literals and char literals become spaces (newlines kept), so brace and paren counting
-// never trips on `"}"`, `'{'` or `// {`, and every index still points at the same character of the original text.
 export function maskRust(text) {
   return String(text).replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|b?r(#*)"[\s\S]*?"\1|b?"(?:\\[\s\S]|[^"\\])*"|b?'(?:\\[^']*|[^\\'\n])'/g, (m) => m.replace(/[^\n]/g, " "));
 }
@@ -22,7 +8,6 @@ export function maskRust(text) {
 const OPEN = { "(": ")", "[": "]", "{": "}" };
 const CLOSE = new Set([")", "]", "}"]);
 
-// Index of the bracket that closes the one at `open` (masked text), or -1.
 function matchingClose(masked, open) {
   let depth = 0;
   for (let i = open; i < masked.length; i += 1) {
@@ -47,8 +32,6 @@ function splitTopLevel(text, separator) {
 
 const squash = (s) => String(s).replace(/\s+/g, "");
 
-// Does the cfg predicate `expr` hold only when `predicate` holds? `predicate` is one of `feature = "x"`, `test`, `debug_assertions`.
-// `all(..)` needs one argument that implies it, `any(..)` needs every argument to, `not(..)` never does.
 export function cfgImplies(expr, predicate) {
   const e = String(expr).trim();
   const call = /^(all|any|not)\s*\(([\s\S]*)\)$/.exec(e);
@@ -61,7 +44,6 @@ export function cfgImplies(expr, predicate) {
   return squash(e) === squash(predicate);
 }
 
-/** The cfg predicate a switches.json `compiledOut` value (`feature:<n>`, `cfg:test`, `cfg:debug_assertions`) stands for, or null. */
 export function cfgPredicateOf(compiledOut) {
   const feature = /^feature:([A-Za-z0-9_-]+)$/.exec(compiledOut ?? "");
   if (feature) return `feature = "${feature[1]}"`;
@@ -70,7 +52,6 @@ export function cfgPredicateOf(compiledOut) {
   return null;
 }
 
-// Start of the unmatched `{` that encloses `index` (masked text), and its closing brace; null at file level.
 function enclosingBlock(masked, index) {
   let depth = 0;
   for (let i = index - 1; i >= 0; i -= 1) {
@@ -83,8 +64,6 @@ function enclosingBlock(masked, index) {
   return null;
 }
 
-// The end (exclusive) of the item or statement that starts at `from`: the first `;` outside every bracket, or the `}` that closes
-// the first top-level `{ }` group (`fn`, `impl`, `mod {}`, a block).
 function itemEnd(masked, from) {
   let depth = 0; let sawBlock = false;
   for (let i = from; i < masked.length; i += 1) {
@@ -96,7 +75,6 @@ function itemEnd(masked, from) {
   return masked.length;
 }
 
-// Every `#[cfg(...)]` / `#![cfg(...)]` in a Rust file: { start, end, inner (the cfg predicate text), inside (true for `#!`) }.
 function cfgAttributes(text, masked) {
   const out = [];
   for (const m of masked.matchAll(/#(!?)\s*\[\s*cfg\s*\(/g)) {
@@ -110,10 +88,6 @@ function cfgAttributes(text, masked) {
   return out;
 }
 
-/**
- * The [start, end) ranges of `text` that exist only when `predicate` holds: the item or statement after each outer
- * `#[cfg(P)]` (further attributes skipped), the block around an inner `#![cfg(P)]` (the whole file when it opens the file).
- */
 export function rustCfgGatedRanges(text, predicate) {
   const masked = maskRust(text);
   const ranges = [];
@@ -135,7 +109,6 @@ export function rustCfgGatedRanges(text, predicate) {
   return ranges;
 }
 
-// `mod name;` declarations of a file with the cfg predicate texts written on them (innermost first is not needed: all are ANDed).
 function moduleDeclarations(text) {
   const masked = maskRust(text);
   const out = [];
@@ -151,18 +124,12 @@ function moduleDeclarations(text) {
   return out;
 }
 
-// The files a `mod name;` in `file` names: `<base>/name.rs` or `<base>/name/mod.rs`, with `<base>` the directory of
-// lib.rs/main.rs/mod.rs, else the directory named after the file.
 function moduleFiles(file, name, exists) {
   const dir = path.dirname(file); const stem = path.basename(file, ".rs");
   const base = ["lib", "main", "mod"].includes(stem) ? dir : path.join(dir, stem);
   return [path.join(base, `${name}.rs`), path.join(base, name, "mod.rs")].filter((candidate) => exists(candidate));
 }
 
-/**
- * Per Rust file, the cfg predicate texts that gate the whole file because a parent declares it `#[cfg(..)] mod name;`
- * (followed through nested `mod` declarations). `files` is { file: absolute path, text }[]. Returns Map<file, string[]>.
- */
 export function rustFileGates(files) {
   const texts = new Map(files.map(({ file, text }) => [file, text]));
   const exists = (candidate) => texts.has(candidate);
@@ -186,9 +153,6 @@ export function rustFileGates(files) {
   return gates;
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Swift.
-
 function outerParenthesised(e) {
   if (!e.startsWith("(") || !e.endsWith(")")) return false;
   let depth = 0;
@@ -199,8 +163,6 @@ function outerParenthesised(e) {
   return true;
 }
 
-// Does the Swift compilation-condition expression hold only when `condition` is defined? `A && COND` and `COND` do; `COND || A`,
-// `!COND` and `os(macOS)` do not.
 export function swiftExprRequires(expr, condition) {
   const e = String(expr).trim();
   const ors = splitTopLevel(e, "||");
@@ -211,7 +173,6 @@ export function swiftExprRequires(expr, condition) {
   return e === condition;
 }
 
-/** Does `text`'s position `index` sit in a Swift `#if` / `#elseif` branch that requires `condition`? (`#else` never does.) */
 export function swiftConditionEnclosed(text, index, condition) {
   const stack = [];
   const directive = /^[ \t]*#(if|elseif|else|endif)\b([^\n]*)/gm;
@@ -225,18 +186,8 @@ export function swiftConditionEnclosed(text, index, condition) {
   return stack.some(Boolean);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Build scripts.
-
 const quoted = (text) => [...String(text).matchAll(/"((?:\\.|[^"\\])*)"/g)].map((m) => m[1]);
 
-/**
- * Existing paths a crate's build script compiles or watches: string literals given to `include!`/`include_str!`/`include_bytes!`
- * (relative to the build script's directory), `cc::Build` `file`/`files`/`include`/`flag("-I..")`, and `cargo:rerun-if-changed=` /
- * `cargo::rerun-if-changed=` (relative to the crate directory, which is the script's working directory), plus the script file
- * itself. `dirs` are crate directories; each one's `build.rs` and a `build = "<path>"` of its Cargo.toml are read.
- * Not followed: a path assembled at run time (`format!`, `join` of a variable) and anything a script imports by `mod`.
- */
 export function buildScriptRefs(dirs) {
   const refs = new Set();
   for (const dir of new Set(dirs)) {
@@ -245,7 +196,7 @@ export function buildScriptRefs(dirs) {
     try {
       const declared = /^\s*build\s*=\s*"([^"]+)"/m.exec(readFileSync(path.join(dir, "Cargo.toml"), "utf8"));
       if (declared && existsSync(path.resolve(dir, declared[1]))) scripts.add(path.resolve(dir, declared[1]));
-    } catch { /* no readable Cargo.toml */ }
+    } catch {  }
     for (const script of scripts) {
       refs.add(script);
       let text;

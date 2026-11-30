@@ -23,7 +23,6 @@ const EXCLUDE_CREDENTIALS = [
 ];
 const CERTIFICATE_SHA256 = /^[a-f0-9]{64}$/i;
 
-/** Verify Azure-signed catalog binding exact release-manifest bytes. */
 export function verifyManifestCatalogSignature({
   manifestPath,
   signaturePath,

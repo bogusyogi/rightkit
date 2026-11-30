@@ -500,7 +500,7 @@ export function generateNpmLicenseAppendix(options: NpmLicenseAppendixOptions = 
   if (!groups) {
     const run = (args: string[]): unknown => {
       const result = spawnSync("pnpm", args, {
-        cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, shell: process.platform === "win32",
+        cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, shell: process.platform === "win32", windowsHide: true,
       });
       if (result.error) throw result.error;
       if (result.status !== 0) throw new Error(result.stderr || `pnpm ${args.join(" ")} failed`);

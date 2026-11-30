@@ -1,7 +1,3 @@
-// NN28: the open gate process takes its change events from the native helper's line protocol (crates/rightkit-gate-watch). The helper here
-// is a stand-in that speaks the same protocol from Node's watcher, so this proves the process's side of the protocol, not the helper itself:
-// what it reports as its change source, that a proof is kept only for a snapshot the helper has listed, that such a proof survives an
-// overflow (the helper re-lists and reports the differences), and that every proof goes when the helper ends.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -66,14 +62,11 @@ test("with the helper: the process reports its source, keeps proofs only for lis
     const clean = ask({ op: "check", dir, tree: "t1" });
     assert.equal(clean.clean, true); assert.equal(clean.source, "fsindex,file-watch");
 
-    // A second snapshot this process has seen no event for: a proof of it is begun now and recorded only after the events were dropped.
     const begunB = ask({ op: "begin", dir: dirB });
     assert.ok(Number.isInteger(begunB?.generation));
 
-    // Events were dropped. The helper lists the snapshot again and reports what differs; the proof's base survives and names it.
     fs.writeFileSync(path.join(root, "trigger-overflow"), "x");
     await sleep(500);
-    // Review 2026-11-19: the untouched snapshot's count stayed at 0 through the overflow, so this record was accepted.
     assert.equal(ask({ op: "record", dir: dirB, tree: "t9", generation: begunB.generation }), null, "a proof begun before events were dropped is not recorded after");
     assert.equal(ask({ op: "check", dir: dirB, tree: "t9" }).clean, false);
     const after = ask({ op: "check", dir, tree: "t1" });
@@ -81,7 +74,6 @@ test("with the helper: the process reports its source, keeps proofs only for lis
     assert.ok(after.base, "the tree's base proof survived the overflow");
     assert.deepEqual(after.base.changed, ["src/a.txt"]);
 
-    // The helper ends: nothing is known any more, every proof goes, and it is started again.
     assert.equal(ask({ op: "record", dir, tree: "t1", generation: after.generation })?.ok, true);
     assert.equal(ask({ op: "check", dir, tree: "t1" }).clean, true);
     const begunAgainB = ask({ op: "begin", dir: dirB });

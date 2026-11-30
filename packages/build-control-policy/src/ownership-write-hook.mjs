@@ -6,8 +6,6 @@ import { sourceNonCode } from './ownership-source.mjs';
 import { evaluateDependency, validateAllowlist } from './ownership-dependency-allowlist.mjs';
 import { heavyWriteHookDecision } from './agent-heavy-write-guard.mjs';
 
-// Packaged snapshot keeps installed adapters self-contained. Focused test
-// asserts this snapshot matches release catalog before any catalog changes ship.
 const catalogPath = fileURLToPath(new URL('./ownership-fingerprints.json', import.meta.url));
 let catalog; let catalogError;
 try { catalog = JSON.parse(readFileSync(catalogPath, 'utf8')); } catch (error) { catalogError = error; catalog = { capabilities: [] }; }
@@ -24,14 +22,10 @@ function normalizedPath(value, cwd = process.cwd()) {
   return absolute.toLowerCase().replace(/\\/g, '/');
 }
 
-// Product-repository scope: screening applies only to repositories registered in the ownership
-// repository registry (ownership-repositories.json, byte copy of release/ownership-repositories.json).
-// Everything else is allowed untouched; protected-record denials stay global.
 const registryUrl = fileURLToPath(new URL('./ownership-repositories.json', import.meta.url));
 let registry; let registryError;
 try { registry = new Set(JSON.parse(readFileSync(registryUrl, 'utf8')).repositories.map((entry) => entry.repositoryIdentity)); } catch (error) { registryError = error; registry = new Set(); }
 
-// Mirrors canonicalRepositoryIdentity in packages/release/ownership-approval.mjs exactly.
 export function canonicalRepositoryIdentity(value) {
   if (typeof value !== 'string' || !value.trim()) throw new Error('repository identity is required');
   let raw = value.trim();
@@ -47,9 +41,6 @@ export function canonicalRepositoryIdentity(value) {
   return `https://${hostname}${url.port ? `:${url.port}` : ''}/${repoPath}`;
 }
 
-// Default-deny dependency allowlist, loaded the same way as the registry. After trust-sync the protected trust
-// carries the activated copy (and its repository registry): new dependencies outside it are denied. Before
-// trust-sync the shipped byte copy is used in advisory mode only.
 const allowlistUrl = fileURLToPath(new URL('./ownership-dependency-allowlist.json', import.meta.url));
 let shippedAllowlist = null;
 try { const parsed = JSON.parse(readFileSync(allowlistUrl, 'utf8')); if (validateAllowlist(parsed).ok) shippedAllowlist = parsed; } catch { shippedAllowlist = null; }
@@ -57,7 +48,6 @@ const protectedTrustPath = () => process.platform === 'win32' ? 'C:\\ProgramData
   : process.platform === 'darwin' ? '/Library/Application Support/Orthic Labs/RightKit/ownership/trust.json' : null;
 const defaultReadTrust = () => { const file = protectedTrustPath(); return file && existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null; };
 let allowlistSources = { readTrust: defaultReadTrust, shipped: shippedAllowlist };
-/** Test seam: inject the protected trust reader and the shipped allowlist. */
 export function setAllowlistSources(sources = {}) { allowlistSources = { readTrust: sources.readTrust ?? defaultReadTrust, shipped: sources.shipped === undefined ? shippedAllowlist : sources.shipped }; }
 function activeAllowlist() {
   try {
@@ -65,7 +55,7 @@ function activeAllowlist() {
     if (trust?.dependencyAllowlist && validateAllowlist(trust.dependencyAllowlist).ok && Array.isArray(trust.repositories)) {
       return { allowlist: trust.dependencyAllowlist, trusted: true, guarded: (identity) => trust.repositories.some((entry) => entry.repositoryIdentity === identity) };
     }
-  } catch { /* unreadable or malformed trust: fall back to the advisory shipped copy */ }
+  } catch {  }
   const shipped = allowlistSources.shipped;
   return shipped ? { allowlist: shipped, trusted: false, guarded: (identity) => shipped.repositories.some((entry) => entry.repositoryIdentity === identity) } : null;
 }
@@ -74,19 +64,16 @@ function defaultGit(args) {
   const result = spawnSync('git', args, { encoding: 'utf8', windowsHide: true, timeout: 5_000 });
   return result.status === 0 ? String(result.stdout ?? '').trim() : null;
 }
-// Workspace roots are always in scope by path. Override with RIGHTKIT_WORKSPACE_ROOTS (path-delimited).
 const defaultRoots = () => process.env.RIGHTKIT_WORKSPACE_ROOTS ? process.env.RIGHTKIT_WORKSPACE_ROOTS.split(process.platform === 'win32' ? ';' : ':').filter(Boolean)
   : process.platform === 'win32' ? ['D:\\Claude'] : ['/Volumes/D/claude'];
 const defaultRealpath = (value) => { try { return realpathSync(value); } catch { return value; } };
 let scopeDeps = { git: defaultGit, exists: existsSync, roots: defaultRoots, realpath: defaultRealpath, caseInsensitive: process.platform === 'win32' };
 const dirScope = new Map(); const topScope = new Map(); const topIdentity = new Map();
-/** Test seam: inject the git runner (args => stdout|null) and existence probe; clears caches. */
 export function setScopeDependencies(deps = {}) {
   scopeDeps = { git: deps.git ?? defaultGit, exists: deps.exists ?? existsSync, roots: deps.roots ?? defaultRoots, realpath: deps.realpath ?? defaultRealpath, caseInsensitive: deps.caseInsensitive ?? process.platform === 'win32' };
   dirScope.clear(); topScope.clear(); topIdentity.clear();
 }
 
-/** Canonical origin identity of the repository containing `dir`, or null. */
 function repositoryIdentityOf(dir) {
   try {
     const top = scopeDeps.git(['-C', dir, 'rev-parse', '--show-toplevel']);
@@ -142,7 +129,7 @@ function underWorkspace(existing) {
 function inScopeDirectory(dir) {
   if (typeof dir !== 'string' || !dir) return false;
   const existing = nearestExisting(dir); if (!existing) return false;
-  try { if (underWorkspace(existing)) return true; } catch { /* fall through to registry */ }
+  try { if (underWorkspace(existing)) return true; } catch {  }
   return registryError ? false : repositoryInScope(existing);
 }
 function inScopeFile(file, cwd) {
@@ -157,13 +144,10 @@ function isTrustPath(value, cwd) {
   return Boolean(normalized && normalized.includes('/orthic labs/rightkit/ownership/trust.json'));
 }
 
-// Exception entries are plain, git-reviewed records (Orthic-Labs/rightkit#262); only the protected trust file is blocked.
 function isProtectedPath(value, cwd) { return isTrustPath(value, cwd); }
 
 function writeTargetException(command, cwd) {
   if (typeof command !== 'string') return false;
-  // This hook is advisory feedback. Any command naming the protected record is
-  // denied; broker/build admission remains authoritative for opaque shell IO.
   if (!/(?:Orthic Labs[\\/]RightKit|RightKit[\\/]ownership)[\\/]trust\.json/i.test(command)) return false;
   const hasWriteIntent = /(?:>|\btee\b|\b(?:mv|cp|copy|move|del|rm|remove-item|set-content|add-content|out-file|apply_patch|sed\s+-i|perl\s+-i|createWriteStream)\b|\bfs(?:\.promises)?\.(?:writeFile|appendFile|rename|rm|unlink|open)|writeFileSync|writeFile\s*\()/i.test(command);
   return hasWriteIntent && (isProtectedPath(command, cwd) || /(?:Orthic Labs[\\/]RightKit|RightKit[\\/]ownership)[\\/]trust\.json/i.test(command));
@@ -276,9 +260,6 @@ function scannedText(filePath, text, cwd) {
   return sourceExtensions.has(extension) ? stripComments(text, extension) : '';
 }
 
-// RightKit's own tree implements the owned capabilities, so owner source and manifests are never
-// screened as duplicates. Advisory only; protected gates scan registered app repositories.
-// Only the event's own cwd counts; the hook process cwd says nothing about the edited file.
 let explicitCwd;
 function isRightKitTree(target, cwd) {
   if (typeof target !== 'string' || (!isAbsolute(target) && typeof cwd !== 'string')) return false;
@@ -331,8 +312,6 @@ const advice = (reason) => fingerprintDecision({ tier: 'advise' }, reason);
 const manifestFailure = (path) => advice(`could not screen manifest edit: ${path}. Ownership hooks are advisory; protected gates remain authoritative.`);
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-// Small self-contained TOML reader: unsupported syntax throws into advisory
-// feedback, never a guessed dependency verdict. No installed npm closure needed.
 function cargoManifest(text) {
   let at = 0; let table = []; const records = []; const seen = new Set(); const tables = new Set();
   const fail = () => { throw new Error('invalid or unsupported TOML'); };
@@ -495,7 +474,6 @@ function dependencyFeedback(dependencies) {
 }
 
 const dirOfFile = (file, cwd) => driveAbsolute(file) ? parentOf(file) : dirname(isAbsolute(file) ? file : resolve(cwd, file));
-/** Default-deny allowlist screening of NEW direct dependencies in a guarded (registered) repository. */
 function allowlistFeedback(dependencies, dir) {
   if (!dependencies.length || typeof dir !== 'string') return null;
   const active = activeAllowlist(); if (!active) return null;
@@ -508,7 +486,6 @@ function allowlistFeedback(dependencies, dir) {
   const required = 'propose it in ownership-dependency-allowlist.json (advisory until protected trust carries it; trust-sync is retired).';
   return active.trusted ? denial(reason, required) : advice(`${reason} Propose it in ownership-dependency-allowlist.json; it stays advisory until protected trust carries the allowlist (trust-sync is retired).`);
 }
-/** Catalog capability screening first (block-tier always wins), then the allowlist. */
 function dependencyDecision(dependencies, dir) {
   const catalogFeedback = dependencyFeedback(dependencies);
   if (catalogFeedback?.hookSpecificOutput.permissionDecision === 'deny') return catalogFeedback;
@@ -518,7 +495,6 @@ function dependencyDecision(dependencies, dir) {
   return catalogFeedback ?? listed;
 }
 
-// Fixed discovery synonyms are bound to owners, rather than every capability.
 const keywordOwners = {
   oauth: ['rightkit-oauth'], 'model-store': ['rightkit-models'], models: ['rightkit-models'],
   supervisor: ['rightkit-child-process'], ocr: ['rightkit-ocr'], speech: ['rightkit-speech-client'],
@@ -555,7 +531,6 @@ function manifestFeedback(path, before, after, created, cwd) {
 function commandDependencies(command) {
   if (typeof command !== 'string') return [];
   const segments = []; let words = []; let word = ''; let quote = ''; let quoted = false; let skipWord = false;
-  // A finished word is dropped when it is the target of a redirection (`> file`, `2>&1`'s `1`).
   const flush = () => { if (word || quoted) { if (skipWord) skipWord = false; else if (word) words.push(word); } word = ''; quoted = false; };
   const split = () => { flush(); skipWord = false; segments.push(words); words = []; };
   for (let at = 0; at < command.length; at += 1) {
@@ -564,10 +539,8 @@ function commandDependencies(command) {
     if (ch === "'" || ch === '"') { quote = ch; quoted = true; continue; }
     if (ch === '\\' && at + 1 < command.length && /[\s|&;<>()$`"'#\\]/.test(command[at + 1])) { word += command[++at]; continue; }
     if (ch === '#' && !word) { while (at < command.length && command[at] !== '\n') at += 1; split(); continue; }
-    // Command substitution and grouping: `$(`, `(`, `)` and backticks start or end a command.
     if (ch === '$' && command[at + 1] === '(') { split(); at += 1; continue; }
     if (ch === '(' || ch === ')' || ch === '`') { split(); continue; }
-    // Redirections: `>`, `>>`, `>&`, `>|`, `<`, `<<`, `<<<`, `<&`, `<>`, `&>`, `&>>`, with an optional leading fd number.
     if (ch === '>' || ch === '<' || (ch === '&' && command[at + 1] === '>')) {
       if (/^\d+$/.test(word) && !quoted) word = ''; else flush();
       if (ch === '&') at += 1;
@@ -604,7 +577,6 @@ function commandDependencies(command) {
 }
 
 export function ownershipWriteDecision(input, options = {}) {
-  // Heavy-write guard (#800): macOS only, runs before every other check so an unloadable catalog cannot skip it.
   const heavy = heavyWriteHookDecision(input, options.heavyWrite);
   if (heavy) return heavy;
   try {

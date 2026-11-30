@@ -1,14 +1,3 @@
-// Rust lint waivers (bogusyogi/rightkit#1830, first slice): a port of Legion's `legion-dev check-waivers` (engine/bins/legion-dev/src/checks/waivers.rs at
-// db1f28bf) for every repository the gate checks. A waiver is any of:
-//   - a `#[allow(...)]`, `#![allow(...)]`, `#[expect(...)]` or `#![expect(...)]` attribute in Rust code, or one of them inside `cfg_attr(...)`;
-//   - a `[lints]` / `[workspace.lints]` level set to "allow" in a Cargo.toml;
-//   - a rustflags entry that disables lints (-A, --allow, --cap-lints) in a Cargo.toml or .cargo/config(.toml).
-// Rust attributes are matched on code only: comments, string literals (raw and byte strings too) and char literals are blanked first, keeping every
-// newline so line numbers stay exact. TOML comments are blanked; TOML strings are kept (a level or a flag is a string).
-// Not waivers here: `#[warn(...)]` and a "warn" level. The gate's clippy rows run with `-D warnings` (deterministic-scans.mjs clippyArgs), which turns
-// every warning into an error, so a lint lowered to warn still fails; only allow, expect and a lint cap silence it.
-// Fixture trees (`/tests/fixtures/`) are skipped, as in Legion's check: they hold waivers on purpose, as test input.
-
 const WAIVER = /#!?\[\s*(?:allow|expect)\s*\(/g;
 const CFG_ATTR = /#!?\[\s*cfg_attr\s*\(/g;
 const NESTED_WAIVER = /\b(?:allow|expect)\s*\(/;
@@ -25,7 +14,6 @@ export const WAIVER_REASONS = Object.freeze({
   flag: "rustflags disable lints (-A, --allow or --cap-lints)",
 });
 
-/** The kind of file the scan reads, or null for any other file. */
 export function waiverKindOf(file) {
   if (/(^|\/)tests\/fixtures\//.test(file)) return null;
   if (file.endsWith(".rs")) return "rust";
@@ -37,7 +25,6 @@ export function waiverKindOf(file) {
 const isIdent = (c) => c !== undefined && /[\p{L}\p{N}_]/u.test(c);
 const blank = (out, from, to) => { for (let k = from; k < to && k < out.length; k++) if (out[k] !== "\n") out[k] = " "; };
 
-/** Blanks comments (nested block comments too), string contents and char literal contents in Rust source, keeping newlines. */
 export function maskRust(text) {
   const c = Array.from(text); const n = c.length; const out = c.slice();
   let i = 0;
@@ -53,7 +40,6 @@ export function maskRust(text) {
       }
       blank(out, i, Math.min(k, n)); i = Math.min(k, n); continue;
     }
-    // raw strings: r"..", r#".."#, br"..", cr".."
     {
       const r = (c[i] === "b" || c[i] === "c") ? i + 1 : i;
       if (c[r] === "r" && !(i > 0 && isIdent(c[i - 1]))) {
@@ -71,14 +57,13 @@ export function maskRust(text) {
       if (c[i + 1] === "\\") { let k = i + 3; while (k < n && c[k] !== "'" && c[k] !== "\n") k++; if (k < n && c[k] === "'") close = k; }
       else if (c[i + 1] !== undefined && c[i + 1] !== "\n" && c[i + 2] === "'") close = i + 2;
       if (close !== null) { blank(out, i + 1, close); i = close + 1; continue; }
-      i++; continue; // a lifetime
+      i++; continue;
     }
     i++;
   }
   return out.join("");
 }
 
-/** Blanks TOML comments, keeping strings (basic, literal, multi-line) and newlines. */
 export function maskTomlComments(text) {
   const c = Array.from(text); const n = c.length; const out = c.slice();
   let i = 0;
@@ -133,7 +118,6 @@ function manifestWaivers(text, kind) {
   return out;
 }
 
-/** The waivers in one file's text: [{ line, reason }] in line order. `kind` from waiverKindOf. */
 export function waiversIn(text, kind) {
   const found = kind === "rust" ? rustWaivers(text) : kind ? manifestWaivers(text, kind) : [];
   return found.sort((a, b) => a.line - b.line);

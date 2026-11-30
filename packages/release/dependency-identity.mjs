@@ -1,15 +1,3 @@
-// The identity of installed pnpm dependencies (GC-A24, rightkit#1506; Adrian, 2026-11-05: "if that's the best shape, do it").
-//
-// The gate installs `--offline --frozen-lockfile` from pnpm's content-addressed store, which checks every package against the
-// lockfile's integrity hash, so the installed bytes are a function of the lockfile, the store and pnpm. Their identity is therefore
-// pnpm's own record of the install, not a walk over every installed byte (the former walk read ~44k files per root and duplicated
-// pnpm's integrity check). Per node_modules root this binds:
-//   - .modules.yaml and .pnpm-workspace-state-v1.json, with the install timestamps pnpm writes on every install removed;
-//   - .pnpm/lock.yaml, the lockfile pnpm recorded for the virtual store it built;
-//   - every top-level entry (including one level of @scope): its name, kind and link target;
-//   - any link that resolves outside the repository and outside every walked root (a `link:`/`file:` package pnpm did not take from
-//     the store), hashed whole, because no lockfile integrity covers those bytes.
-// A root that does not exist is bound as absent.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -17,12 +5,6 @@ import path from "node:path";
 const sha = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 const inside = (p, dir) => p === dir || p.startsWith(dir + path.sep);
 
-/**
- * The bytes of a pnpm install-state file as identities bind them: pnpm stamps the time of every install into `.modules.yaml`
- * (`prunedAt`) and `.pnpm-workspace-state-v1.json` (`lastValidatedTimestamp`, `validation.recordedAtNs`, the lockfile's
- * `mtimeNs`/`ctimeNs`). Only those fields are dropped (measured 2026-11-05: they were the only bytes of 867 entries in 104 roots
- * that differed between two identical installs). Any other file is returned unchanged.
- */
 export function installStateBytes(name, bytes) {
   if (name === ".modules.yaml") return Buffer.from(String(bytes).replace(/^\s*"?prunedAt"?\s*:.*$/m, ""));
   if (name === ".pnpm-workspace-state-v1.json") {
@@ -40,7 +22,6 @@ export function installStateBytes(name, bytes) {
 
 const STATE_FILES = [".modules.yaml", ".pnpm-workspace-state-v1.json", path.join(".pnpm", "lock.yaml")];
 
-/** Whole-content hash of a directory or file outside the store (a linked local package). Bounded; never follows links inside it. */
 function hashOutside(target, budget) {
   const h = crypto.createHash("sha256");
   const walk = (p) => {
@@ -54,15 +35,11 @@ function hashOutside(target, budget) {
   return h.digest("hex");
 }
 
-/**
- * The identity of the installed dependencies under `dirs` (node_modules directories, absolute or relative to `root`).
- * `repoRoot` (default `root`) bounds what counts as "inside the repository" for linked packages.
- */
 export function installIdentity(root, dirs, { repoRoot = root, maxLinkedEntries = 200000 } = {}) {
   const h = crypto.createHash("sha256");
   const realRepo = fs.realpathSync(repoRoot);
   const walked = [];
-  for (const d of [...dirs].sort()) { try { walked.push(fs.realpathSync(path.resolve(root, d))); } catch { /* absent: bound below */ } }
+  for (const d of [...dirs].sort()) { try { walked.push(fs.realpathSync(path.resolve(root, d))); } catch {  } }
   const outside = new Set();
   const budget = { count: 0, max: maxLinkedEntries };
   const rel = (p) => (inside(p, realRepo) ? path.relative(realRepo, p).split(path.sep).join("/") : p);

@@ -4,12 +4,6 @@ import path from "node:path";
 const DEFAULT_MANIFEST = path.join("src-tauri", "Cargo.toml");
 const LOCK_SOURCES = new Set(["manifest", "workspace", "root"]);
 
-/**
- * Resolve every path which is derived from a native Cargo manifest in one
- * place.  RightRelease historically assumed src-tauri; retaining that
- * default keeps existing applications source-compatible while allowing a
- * workspace package to opt into its real manifest.
- */
 export function resolveNativeCargoLayout({
   appRoot,
   config,
@@ -18,7 +12,6 @@ export function resolveNativeCargoLayout({
   read = (file) => readFileSync(file, "utf8"),
   requireManifest = false,
   requireLock = false,
-  // The repository the app lives in. A manifest outside the app searches for its workspace only up to this directory.
   repoRoot,
 } = {}) {
   if (!appRoot) throw new TypeError("native Cargo layout requires appRoot");
@@ -86,23 +79,16 @@ export function resolveNativeCargoLayout({
   return layout;
 }
 
-/**
- * True when the app has a native Cargo manifest the release must hash and build against: the config declares one
- * (nativeAssembly.cargoManifest / manifest) or the historical src-tauri/Cargo.toml exists. A native iOS app (xcodegen
- * project, Rust static library built by iosPackage.prepare) has neither, and then owns no Cargo layout at all.
- */
 export function nativeCargoDeclared({ appRoot, config, nativeAssembly = config?.nativeAssembly, exists = existsSync } = {}) {
   if (!appRoot) throw new TypeError("native Cargo layout requires appRoot");
   if (nativeAssembly?.cargoManifest ?? nativeAssembly?.manifest) return true;
   return exists(path.resolve(appRoot, DEFAULT_MANIFEST));
 }
 
-/** The manifest nativeAssembly names, if any (a path relative to the app root, or absolute). */
 export function declaredCargoManifest(config, nativeAssembly = config?.nativeAssembly) {
   return nativeAssembly?.cargoManifest ?? nativeAssembly?.manifest;
 }
 
-/** True when the historical Tauri host manifest exists. */
 export function hasDefaultTauriManifest({ appRoot, exists = existsSync } = {}) {
   if (!appRoot) throw new TypeError("native Cargo layout requires appRoot");
   return exists(path.resolve(appRoot, DEFAULT_MANIFEST));
@@ -191,10 +177,6 @@ function discoverWorkspaceRoot({ appRoot, manifestPath, manifestDir, manifestTex
     return normalizeWorkspaceRoot(resolveDeclaredPath(manifestDir, declaredWorkspace), exists);
   }
   if (parsed.hasWorkspace) return manifestDir;
-  // A manifest inside the app searches up to the app root (unchanged); one outside it (a shared crates/ tree) searches up to the
-  // nearest directory that contains both, which is where its workspace and Cargo.lock live.
-  // Only a caller that names the repository opts in to the climb above the app (native iOS); every other caller keeps the
-  // exact historical search, which never leaves the app root.
   let boundary = appRoot;
   if (repoRoot && !isWithin(appRoot, manifestDir)) {
     boundary = commonAncestor(appRoot, manifestDir);

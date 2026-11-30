@@ -11,10 +11,7 @@ import { parseCodesignArgv } from "./codesign-argv.mjs";
 
 export const AGENT_LABEL = "dev.rightkit.signing-agent";
 export const MAX_FRAME = 1024 * 1024;
-// A typed codesign `--identifier` (reverse-DNS characters only; never starts with "-", so it cannot read as an option).
 export const AGENT_IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/;
-// Request schema 2 is codesign-only and is the sole schema that may carry per-item `identifier`. Schema 1 stays valid and
-// byte-compatible for everything else; an agent that predates schema 2 refuses it (and any unknown item field) outright.
 export const CODESIGN_IDENTIFIER_SCHEMA = 2;
 export const NOTARIZATION_TIMEOUT_MS = 1800000;
 export const MAX_NOTARIZATION_TIMEOUT_MS = 7200000;
@@ -29,7 +26,6 @@ export function signingAgentPaths(home = os.userInfo().homedir) {
     log: path.join(directory, "requests.jsonl"), plist: path.join(home, "Library/LaunchAgents", `${AGENT_LABEL}.plist`) };
 }
 export function defaultSigningRoots(home = os.userInfo().homedir, managedRoot = resolveManagedRoots({ home }).gateRoot, cargoTargetDirs = []) {
-  // Both the gate root (RightKit's data) and the broker's data root stay allowed: a root missing from the list refuses a signing request, and a host's roots differ before and after the managed-roots migration.
   return [...new Set(["/Volumes/D/claude", managedRoot, resolveManagedRoots({ home }).dataRoot, "/Volumes/D/rightkit-build-control",
     path.join(home, "Library/Caches/RightSuite/release"), "/tmp", "/private/tmp", os.tmpdir(), ...cargoTargetDirs])];
 }
@@ -42,8 +38,6 @@ export function privatePath(file, mode, { io = fs, uid = process.getuid?.(), kin
   }
 }
 export function ensurePrivateDirectory(directory, { io = fs, uid = process.getuid?.() } = {}) {
-  // Reject symlink ancestors before mkdir/chmod. Existing public ancestors are
-  // fine only if no other uid can replace their children.
   const parts = path.resolve(directory).split(path.sep).filter(Boolean);
   let current = path.parse(directory).root;
   for (const part of parts) {
@@ -66,8 +60,6 @@ function absolute(value) {
   return path.resolve(value);
 }
 export function validateSigningRequest(request, { roots, stagingRoot, io = fs } = {}) {
-  // Node's JS realpath normalizes .. before following links. Native realpath
-  // follows the same path traversal as codesign & catches link/.. escapes.
   const realpath = io.realpathSync.native ?? io.realpathSync;
   const common = ["schema", "token", "type", "allowedRoots", "cwd", "timeoutMs"];
   if (request?.type === "health") {
@@ -90,8 +82,6 @@ export function validateSigningRequest(request, { roots, stagingRoot, io = fs } 
     fail("MAC_SIGNING_AGENT_PROTOCOL", "Invalid schema or signing deadline");
   }
   if (!Array.isArray(request.allowedRoots) || !request.allowedRoots.length || request.allowedRoots.length > 32) fail("MAC_SIGNING_AGENT_PATH_DENIED", "Allowed roots required");
-  // Callers may narrow installed policy, never widen it. Check lexical & real
-  // containment, so symlinks cannot turn a workspace path into another root.
   const installed = roots.map(absolute);
   const allowed = request.allowedRoots.map((root) => {
     const lexical = absolute(root);
@@ -136,8 +126,6 @@ export function validateSigningRequest(request, { roots, stagingRoot, io = fs } 
       || request.targets.some((target, index) => target !== parsed.targets[index])) fail("MAC_SIGNING_AGENT_PROTOCOL", "Codesign target paths do not match argv");
     for (const target of parsed.targets) checked(target);
     for (const file of parsed.entitlements) checked(file, { entitlements: true });
-    // Preserve argv & cwd spelling: relative arguments must resolve exactly as
-    // they would for the original caller, including symlink/.. semantics.
     return { ...request };
   }
   if (request.type === "updater") {
@@ -145,7 +133,6 @@ export function validateSigningRequest(request, { roots, stagingRoot, io = fs } 
     const files = request.files.map((file) => {
       const canonical = checked(file);
       if (!io.statSync(canonical).isFile()) fail("MAC_SIGNING_AGENT_PATH_DENIED", "Updater artifact must be a file");
-      // The signer creates <artifact>.sig; reject existing output symlinks too.
       if (io.existsSync(`${canonical}.sig`) || (() => { try { return io.lstatSync(`${canonical}.sig`).isSymbolicLink(); } catch { return false; } })()) {
         if (io.lstatSync(`${canonical}.sig`).isSymbolicLink()) fail("MAC_SIGNING_AGENT_PATH_DENIED", "Updater signature cannot be a symlink");
         checked(`${canonical}.sig`);
@@ -233,7 +220,6 @@ export function executeSigningRequest(request, { run = spawnSync, home = os.user
       env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "";
       for (const file of request.files) results.push(invoke(pnpm, ["exec", "tauri", "signer", "sign", file], true).result);
     } else {
-      // Preserve caller's inside-out ordering. No arbitrary argv reaches spawn.
       for (const item of request.items) {
         const args = [...(item.force ? ["--force"] : []), ...(item.runtime ? ["--options", "runtime"] : []),
           ...(item.timestamp ? ["--timestamp"] : []), ...(item.identifier !== undefined ? ["--identifier", item.identifier] : []), "--sign", item.identity,
@@ -248,8 +234,6 @@ export function executeSigningRequest(request, { run = spawnSync, home = os.user
     throw error;
   } finally { delete env.TAURI_SIGNING_PRIVATE_KEY; delete env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD; }
 }
-// No notarytool/stapler output is forwarded verbatim: diagnostics can contain
-// account details. Only typed status, submission UUID, counts & issue codes leave Aqua.
 export async function executeNotarizationRequest(request, { launch = spawn, home = os.userInfo().homedir,
   environmentPath = "/usr/bin:/bin", now = Date.now, id = randomUUID(), progress = () => {}, signal } = {}) {
   const deadline = now() + request.timeoutMs;
@@ -276,7 +260,7 @@ export async function executeNotarizationRequest(request, { launch = spawn, home
           bytes += chunk.length;
           if (bytes > MAX_FRAME) { overflow = true; kill(); } else output += chunk.toString();
         });
-        child.stderr.on("data", () => {}); // Drain, never disclose.
+        child.stderr.on("data", () => {});
         child.once("error", () => { failed = true; finish(null); });
         child.once("close", finish);
       } catch { failed = true; finish(null); }
@@ -343,7 +327,6 @@ export function managedSigningLog(file, event, { io = fs } = {}) {
       io.renameSync(file, previous);
     }
   }
-  // Only service-authored metadata is logged, never request/token/key/argv/output.
   io.appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...event })}\n`, { mode: 0o600 });
 }
 export async function startSigningAgent({ paths = signingAgentPaths(), config, io = fs, run = spawnSync, launch = spawn, heartbeatMs = 10000,
@@ -351,7 +334,7 @@ export async function startSigningAgent({ paths = signingAgentPaths(), config, i
   privatePath(paths.directory, 0o700, { io, kind: "directory" });
   privatePath(paths.config, 0o600, { io });
   config ??= JSON.parse(io.readFileSync(paths.config, "utf8"));
-  const token = randomBytes(32).toString("hex"); // Rotate on every start, including every boot.
+  const token = randomBytes(32).toString("hex");
   for (const file of [paths.socket, paths.token]) {
     try { io.lstatSync(file); } catch (error) { if (error.code === "ENOENT") continue; throw error; }
     privatePath(file, 0o600, { io, kind: file === paths.socket ? "socket" : "file" });
@@ -401,7 +384,6 @@ export async function startSigningAgent({ paths = signingAgentPaths(), config, i
           if (request.type !== "health") {
             request.timeoutMs -= Date.now() - receivedAt;
             if (request.timeoutMs <= 0) fail("MAC_SIGNING_AGENT_TIMEOUT", "Signing deadline expired in queue");
-            // Revalidate immediately before effects, not merely on admission.
             request = validateSigningRequest(request, { roots: config.roots, stagingRoot: path.join(paths.directory, "requests"), io });
           }
           const report = notary

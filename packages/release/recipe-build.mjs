@@ -1,33 +1,4 @@
 #!/usr/bin/env node
-// `right-release recipe-build --plan <json>` (bogusyogi/rightkit#345): the single prePackage command that a declarative
-// winPackage / macPackage target expands to. release.mjs runs one prePackage command; a real Tauri app needs several
-// steps before and after `tauri build` (stage ffmpeg / pdfium / sidecars, then the build, then for macOS embed a dylib
-// before release.mjs signs). This runs them in order from a validated plan, with argv arrays and no shell, and fails
-// closed on the first step that does not exit 0. It never signs; release.mjs signs what it leaves behind.
-//
-// Plan: { version: 1, steps: [{ phase: "prepare" | "build" | "postBuild", cmd, args?, cwd?, env? }], cleanup?, stability? }
-// `cwd` is relative to the app root (default the app root). Phases must appear in order prepare, build, postBuild, and
-// exactly one build step is required.
-//
-// Built-in steps (no app script needed), all paths relative to the app root:
-//   cleanup:   { remove?: [file or dir], apps?: { dir, remove?: bool, unregister?: bool }, dmgVolumes?: [name prefix] }
-//              runs BEFORE the first step. `remove` deletes stale artifacts (a stale raw EXE or installer must never be
-//              mistaken for this build's output). `apps` finds stale `*.app` bundles in `dir`, unregisters them with
-//              `lsregister -u` and/or deletes them. `dmgVolumes` detaches /Volumes/<name> and /Volumes/<name> <N> (the macOS
-//              duplicate suffix) only when `hdiutil info -plist` shows the volume is a mounted disk image; `-force` is used
-//              only on retry. The macOS-only parts (apps unregister, dmgVolumes) are skipped off darwin.
-//   stability: { files: [file], intervalMs?, checks?, timeoutMs? } runs right AFTER the build step: each file must exist
-//              and keep the same size and mtime over `checks` consecutive polls `intervalMs` apart (defaults 2 and 1000 ms,
-//              timeout 120 s), so a hung or still-writing Tauri process cannot hand a half-written EXE to signing.
-//   stage:     { pre?: [{ from: app-relative, to: absolute }], post?: [{ from: absolute, to: app-relative, fresh?: bool }] }
-//              the broker-managed target directory shape (bogusyogi/rightkit#924, managed-target-stage.mjs): `pre` copies
-//              app files into the real target directory right before the build step (the signed raw EXE, which tauri bundle
-//              reads from there); `post` waits for each real output to be stable (the stability settings, or their defaults), then copies it (a missing output skips the wait and fails the copy) to its app-relative location right after the build, and with
-//              `fresh` the absolute source is deleted before the build step so a missing output cannot be a leftover. Every
-//              copy deletes a stale destination first, is atomic, and is verified by sha256; a missing source fails the step.
-//              `pre` never creates the broker-side parent directory. `verify: [{ app, real }]` requires the real file to equal the
-//              signed app file before and after the build step; `resolve: { manifest, expected }` re-runs cargo metadata and
-//              requires the planned target directory before and after it (a temporary bridge until the broker exposes artifacts).
 import { existsSync as nodeExistsSync, readFileSync, readdirSync as nodeReaddirSync, readlinkSync as nodeReadlinkSync, rmSync as nodeRmSync, statSync as nodeStatSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -67,12 +38,6 @@ const unknownKeys = (value, allowed, label, errors) => { for (const key of Objec
 const positiveInt = (value) => Number.isInteger(value) && value > 0;
 const badVolumePrefix = (item) => typeof item !== "string" || !item.trim() || item === "." || item === ".." || item.includes("/") || item.includes("\\") || item.includes(":") || item.includes("\0");
 
-/**
- * A relative path that stays inside the app root; returns the normalized form or undefined and pushes an error.
- * `bound` (a door split, row 7.04c R-T2): the absolute Cargo target directories the plan binds. A path strictly inside one of them is also
- * accepted, absolute and without `..`: the snapshot has no target directory, so a split's build output is addressed there. Any other
- * absolute path stays refused.
- */
 function insideApp(value, label, errors, { strict = false, bound = [] } = {}) {
   if (typeof value !== "string" || !value.trim()) { errors.push(`${label} must be a non-empty relative path`); return undefined; }
   const normalized = value.replaceAll("\\", "/");
@@ -90,7 +55,6 @@ function insideApp(value, label, errors, { strict = false, bound = [] } = {}) {
   return normalized;
 }
 
-/** `boundTargets`: the absolute Cargo target directories of a door split (row 7.04c). Absent outside a split. */
 function validateBoundTargets(value, errors) {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || !value.length || value.some((dir) => typeof dir !== "string" || !path.isAbsolute(dir) || dir.replaceAll("\\", "/").split("/").includes(".."))) {
@@ -119,8 +83,6 @@ function validateCleanup(value, errors, bound = []) {
     }
   }
   if (value.killProcesses !== undefined) {
-    // Directories (app-relative, strictly inside the app) whose running executables are stopped before the build: a previous build's app or
-    // helper still running from its output folder locks the very files the build rewrites (rightkit#753). Never a name match.
     if (!Array.isArray(value.killProcesses) || !value.killProcesses.length) errors.push("cleanup.killProcesses must be a non-empty list of relative directories");
     else out.killProcesses = value.killProcesses.map((item, index) => insideApp(item, `cleanup.killProcesses[${index}]`, errors, { strict: true, bound })).filter(Boolean);
   }
@@ -188,7 +150,6 @@ function validateStage(value, errors) {
   return out;
 }
 
-/** `requiredFiles`: app-relative files that must exist (as files) once the prepare steps have staged everything, before the build step. */
 function validateRequiredFiles(value, errors) {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || !value.length) { errors.push("requiredFiles must be a non-empty list of app-relative file paths"); return undefined; }
@@ -219,7 +180,6 @@ function validateNativeHelpersSection(value, errors, bound = []) {
   return app && helpers ? { app, helpers, ...(value.version === undefined ? {} : { version: value.version }), ...(value.forceArch ? { forceArch: value.forceArch } : {}), ...(value.configuration ? { configuration: value.configuration } : {}) } : undefined;
 }
 
-/** Validate a plan strictly; every problem is reported at once as RECIPE_BUILD_PLAN_INVALID. Returns the normalized plan. */
 export function validateRecipePlan(plan) {
   const errors = [];
   if (!isObject(plan)) fail("RECIPE_BUILD_PLAN_INVALID", "recipe plan must be an object");
@@ -258,19 +218,10 @@ export function validateRecipePlan(plan) {
   return { version: RECIPE_BUILD_PLAN_VERSION, steps, ...(boundTargets ? { boundTargets } : {}), ...(cleanup ? { cleanup } : {}), ...(stability ? { stability } : {}), ...(stage ? { stage } : {}), ...(verifySidecars ? { verifySidecars } : {}), ...(nativeHelpers ? { nativeHelpers } : {}), ...(requiredFiles ? { requiredFiles } : {}) };
 }
 
-/** This package's own right-release entry: the door's RightKit, whatever the app's node_modules holds. */
 export const OWN_RIGHT_RELEASE = fileURLToPath(new URL("./cli/right-release.mjs", import.meta.url));
-// cmd.exe would reinterpret these in a shell launch; refuse rather than escape.
 const SHELL_UNSAFE = /[&|<>^%"!\r\n]/;
 
-/**
- * How to launch one step without a shell. `pnpm` runs through the pinned pnpm CLI (npm_execpath, set whenever the
- * release runs under pnpm). On Windows a non-.exe command is a .cmd shim that only a shell can start, so it is allowed
- * only when no argument could be reinterpreted by that shell.
- */
 export function resolveLaunch({ cmd, args = [], platform = process.platform, env = process.env, execPath = process.execPath, ownRightRelease = OWN_RIGHT_RELEASE }) {
-  // A step's `right-release ...` (also `pnpm exec right-release ...` and `pnpm right-release ...`) runs THIS package's own CLI, never the
-  // app's node_modules copy that `pnpm exec` would put first on PATH (the same rule as development.mjs resolveCommand).
   if (cmd === "right-release") return { command: execPath, args: [ownRightRelease, ...args], shell: false };
   if (cmd === "pnpm" && ((args[0] === "exec" && args[1] === "right-release") || args[0] === "right-release")) return { command: execPath, args: [ownRightRelease, ...args.slice(args[0] === "exec" ? 2 : 1)], shell: false };
   if (cmd === "pnpm" && env.npm_execpath) return { command: execPath, args: [env.npm_execpath, ...args], shell: false };
@@ -284,10 +235,6 @@ export function resolveLaunch({ cmd, args = [], platform = process.platform, env
 const defaultSleep = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 const defaultFs = { existsSync: nodeExistsSync, readdirSync: nodeReaddirSync, rmSync: nodeRmSync };
 
-/**
- * Mount points of mounted disk images in `hdiutil info -plist` output: a mount-point counts only when it follows an
- * `image-path` key (so it belongs to an image). Anything unparsable yields an empty set, so nothing is detached.
- */
 export function diskImageMountPoints(plistText) {
   const mounts = new Set();
   const segments = String(plistText).split("<key>image-path</key>").slice(1);
@@ -297,7 +244,6 @@ export function diskImageMountPoints(plistText) {
   return mounts;
 }
 
-/** Running processes as `[{ pid, image }]` (the full path of the executable): `ps` on macOS, /proc on Linux, CIM on Windows. Unreadable rows are dropped. */
 export function listProcessImages({ platform = process.platform, spawnSync = nodeSpawnSync, fs = {} } = {}) {
   if (platform === "darwin") {
     const out = spawnSync("ps", ["-axo", "pid=,comm="], { encoding: "utf8", windowsHide: true });
@@ -320,7 +266,6 @@ export function listProcessImages({ platform = process.platform, spawnSync = nod
   return null;
 }
 
-/** Stop every running process whose executable lies strictly inside one of `dirs` (absolute). Returns the pids stopped. Never the current process. */
 export function killProcessesUnder(dirs, { platform = process.platform, log = () => {}, spawnSync = nodeSpawnSync, fs, kill = (pid, signal) => process.kill(pid, signal), sleep = defaultSleep, selfPid = process.pid } = {}) {
   const fold = (value) => (platform === "win32" ? path.win32.resolve(value).toLowerCase() : path.resolve(value));
   const inside = (image) => dirs.some((dir) => { const rel = path.relative(fold(dir), fold(image)); return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel); });
@@ -334,20 +279,14 @@ export function killProcessesUnder(dirs, { platform = process.platform, log = ()
   if (hits.length && platform !== "win32") {
     sleep(2000);
     const alive = new Set((listProcessImages({ platform, spawnSync, fs }) ?? []).map((item) => item.pid));
-    for (const { pid } of hits) if (alive.has(pid)) { try { kill(pid, "SIGKILL"); } catch { /* gone */ } }
+    for (const { pid } of hits) if (alive.has(pid)) { try { kill(pid, "SIGKILL"); } catch {  } }
   }
   return hits.map((item) => item.pid);
 }
 
-/**
- * Stale-artifact cleanup, run before the build. Returns what it did: { removed, unregistered, detached }.
- * A failing detach or unregister is logged and skipped: the build's own gates decide pass or fail.
- * Options: appRoot, platform, log, spawnSync, fs ({ existsSync, readdirSync, rmSync }), volumesDir.
- */
 export function runRecipeCleanup(cleanup, { appRoot, platform = process.platform, log = () => {}, spawnSync = nodeSpawnSync, fs = defaultFs, volumesDir = "/Volumes" } = {}) {
   const result = { removed: [], unregistered: [], detached: [], killed: [] };
   if (!cleanup) return result;
-  // First: a process still running from an output folder holds its files open, so nothing below (remove, unregister) can finish while it lives.
   if (cleanup.killProcesses?.length) result.killed = killProcessesUnder(cleanup.killProcesses.map((relative) => path.resolve(appRoot, relative)), { platform, log, spawnSync });
   const tool = (cmd, args) => {
     const run = spawnSync(cmd, args, { stdio: "inherit", windowsHide: true });
@@ -357,8 +296,6 @@ export function runRecipeCleanup(cleanup, { appRoot, platform = process.platform
   };
   if (cleanup.dmgVolumes?.length && platform !== "darwin") log("recipe-build: cleanup dmgVolumes skipped (not macOS)");
   else {
-    // Only a volume named exactly `<name>` or `<name> <N>` (the macOS duplicate suffix) that `hdiutil info -plist` reports as
-    // a mounted disk image is detached; a real disk, a network share or a similarly named folder is never touched.
     const candidatesFor = (names) => {
       const wanted = cleanup.dmgVolumes ?? [];
       return names.filter((entry) => wanted.some((volName) => entry === volName || (entry.startsWith(`${volName} `) && /^[0-9]+$/.test(entry.slice(volName.length + 1))))).sort();
@@ -375,7 +312,6 @@ export function runRecipeCleanup(cleanup, { appRoot, platform = process.platform
           const volume = path.posix.join(volumesDir, name);
           if (!imageMounts.has(volume)) { log(`recipe-build: cleanup leaves ${volume} (not a mounted disk image)`); continue; }
           log(`recipe-build: cleanup detach ${volume}`);
-          // No -force first; -force only on retry, and only for a volume confirmed to be an image mount.
           if (tool("hdiutil", ["detach", volume]) || tool("hdiutil", ["detach", "-force", volume])) result.detached.push(name);
         }
       }
@@ -413,11 +349,6 @@ export function runRecipeCleanup(cleanup, { appRoot, platform = process.platform
   return result;
 }
 
-/**
- * Wait until every file exists and keeps the same size and mtime over `checks` consecutive polls `intervalMs` apart.
- * Throws RECIPE_BUILD_ARTIFACT_UNSTABLE when that does not happen within `timeoutMs`. Returns the absolute files.
- * Options: appRoot, log, statSync, sleep(ms), now().
- */
 export function waitForStableArtifacts(stability, { appRoot, log = () => {}, statSync = nodeStatSync, sleep = defaultSleep, now = Date.now } = {}) {
   if (!stability) return [];
   const { intervalMs = 1000, checks = 2, timeoutMs = 120000 } = stability;
@@ -437,12 +368,6 @@ export function waitForStableArtifacts(stability, { appRoot, log = () => {}, sta
   return files;
 }
 
-/**
- * Run the plan: cleanup, prepare steps, the build step, stability polling, then postBuild steps, strictly in order.
- * Returns { steps: [{ phase, cmd, status }], cleaned, stable, staged }. The first failure throws RECIPE_BUILD_STEP_FAILED and
- * nothing after it runs.
- * Options: appRoot (absolute), env, platform, log, spawnSync, fs, sleep, now, statSync (injected in tests).
- */
 export function runRecipeBuild(rawPlan, { appRoot, env = process.env, platform = process.platform, log = () => {}, spawnSync = nodeSpawnSync, fs, sleep, now, statSync, resolveTargetRoot = cargoResolveTargetRoot, door = buildLaunch } = {}) {
   if (typeof appRoot !== "string" || !path.isAbsolute(appRoot)) fail("RECIPE_BUILD_PLAN_INVALID", "appRoot must be an absolute path");
   const plan = validateRecipePlan(rawPlan);
@@ -460,7 +385,6 @@ export function runRecipeBuild(rawPlan, { appRoot, env = process.env, platform =
       checkDir("before the build step");
       removeFreshSources(stagePost, { ...(fs ? { fs } : {}), log });
       staged = stageArtifacts((plan.stage.pre ?? []).map((entry) => resolveEntry(entry, "from")), { ...(fs ? { fs } : {}), log, requireParent: true });
-      // Immediately before the step that embeds the real EXE: it must be exactly the signed in-app copy.
       verifyReal("after the copy-back, before the build step");
     }
     if (step.phase === "build" && plan.requiredFiles) {
@@ -473,10 +397,6 @@ export function runRecipeBuild(rawPlan, { appRoot, env = process.env, platform =
     const cwd = path.resolve(appRoot, step.cwd ?? ".");
     const stepEnv = { ...env, ...(step.env ?? {}) };
     log(`recipe-build: [${step.phase}] ${step.cmd} ${step.args.join(" ")}`.trimEnd());
-    // The release stage goes through the same one door as dev and test (build-launch.mjs; rightkit#1301, one model): on a broker host a pnpm,
-    // node or cargo step is a broker job (in a snapshot stage a carried one, with the Tauri CLI's compiles nested under it), a snapshot stage's
-    // `install` step is skipped, and this package's own right-release runs as it is. Where the door adds nothing (a direct host, a step it
-    // passes through unchanged) the step runs as resolveLaunch decided.
     const own = launch.command === process.execPath && launch.args[0] === OWN_RIGHT_RELEASE;
     const routed = own ? null : door(step.cmd, stepArgs, { env: stepEnv, stepEnv: step.env, platform, cwd, exists: (fs?.existsSync ?? nodeExistsSync) });
     if (routed?.signingEnvDropped?.length) log(`recipe-build: ${routed.signingEnvDropped.join(", ")} suppresses signing in a direct session and is not forwarded to the broker (GB-06: signing material never rides an adapter request); this carried step runs unsigned and the seal is made outside the broker`);
@@ -488,11 +408,9 @@ export function runRecipeBuild(rawPlan, { appRoot, env = process.env, platform =
     }
     done.push({ phase: step.phase, cmd: step.cmd, status: 0 });
     if (step.phase === "build" && plan.stage) { verifyReal("after the build step"); checkDir("after the build step"); }
-    // The REAL outputs must stop changing before anything is copied: a half-written EXE is never staged.
     if (step.phase === "build" && stagePost.length) waitForStableArtifacts({ ...(plan.stability ?? {}), files: stagePost.map((entry) => entry.from).filter((file) => (fs?.existsSync ?? nodeExistsSync)(file)) }, { appRoot, log, ...(sleep ? { sleep } : {}), ...(now ? { now } : {}), ...(statSync ? { statSync } : {}) });
     if (step.phase === "build" && stagePost.length) staged.push(...stageArtifacts(stagePost.map((entry) => resolveEntry(entry, "to")), { ...(fs ? { fs } : {}), log }));
     if (step.phase === "build") stable = waitForStableArtifacts(plan.stability, { appRoot, log, ...(sleep ? { sleep } : {}), ...(now ? { now } : {}), ...(statSync ? { statSync } : {}) });
-    // Native Swift helpers are built and embedded into the built .app AFTER the app exists and BEFORE postBuild and signing.
     if (step.phase === "build" && plan.nativeHelpers) {
       const section = plan.nativeHelpers;
       nativeHelpers = buildAndEmbedNativeHelpers({ appRoot, app: path.resolve(appRoot, section.app), helpers: section.helpers, version: section.version, forceArch: section.forceArch, configuration: section.configuration ?? "release", env, spawn: spawnSync, log, ...(fs ? { fs } : {}) });
@@ -501,12 +419,6 @@ export function runRecipeBuild(rawPlan, { appRoot, env = process.env, platform =
   return { steps: done, cleaned, stable, staged, nativeHelpers };
 }
 
-/**
- * After the prepare steps of a universal macOS build: the stage-sidecar receipt must be for universal-apple-darwin and every
- * externalBin file it lists must be named `<name>-universal-apple-darwin` (the name Tauri's universal build looks for) and hold
- * exactly arm64 and x86_64 (`lipo -archs`). Anything else throws RECIPE_BUILD_SIDECAR_NOT_UNIVERSAL before the Tauri build starts.
- * Options: appRoot, spawnSync, readFile, env, log.
- */
 export function verifyUniversalSidecars(section, { appRoot, spawnSync = nodeSpawnSync, readFile = readFileSync, env = process.env, log = () => {} } = {}) {
   const receiptFile = path.resolve(appRoot, section.receipt);
   let receipt;
@@ -542,14 +454,6 @@ export function parseRecipeBuildArgs(argv) {
   return opts;
 }
 
-/**
- * The commands a build command really runs. A declarative winPackage / macPackage wraps the Tauri build as
- * `node recipe-build.mjs --plan <JSON>` (or `--plan-file <path>`), which hides each step's `--features` inside one JSON
- * argument. The forbidden-feature scan and the cargo-tree closure must see every step, so this returns
- * `[command, ...every prepare / build / postBuild step as { cmd, args, env? }]` (nested wrappers are expanded too), and
- * `[command]` for any other command. A wrapper whose plan cannot be read or validated throws (fail closed).
- * Options: root (the app root, for --plan-file and --app-root), readFile (injected in tests).
- */
 export function expandRecipeBuildCommands(command, { root = process.cwd(), readFile = readFileSync, depth = 0 } = {}) {
   if (command === undefined || command === null) return [];
   const parts = typeof command === "string"

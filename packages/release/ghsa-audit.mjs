@@ -1,16 +1,3 @@
-// Class A `ghsa-audit`: the GitHub advisory database, beside cargo-audit's RustSec (rightkit#1461).
-//
-// cargo-audit and cargo-deny read the pinned RustSec database only. A GitHub advisory RustSec has not yet copied (zip 9.0.4, GHSA-m665-v7pm-7grj,
-// critical, 2026-10-28; Pulse 5d8dac65 passed every cargo-audit scan the week GitHub flagged it) is invisible to both. This scan asks OSV
-// (api.osv.dev, which serves the GitHub advisory database as GHSA-* records for the crates.io ecosystem) about every crates.io package of a
-// workspace's Cargo.lock at the locked version, and a GHSA advisory fails the scan exactly like a RustSec vulnerability does.
-//
-// - A GHSA record that lists a RUSTSEC alias is RustSec's too: cargo-audit and cargo-deny judge it (and the repository's reviewed ignore ledger
-//   decides it), so this scan never double-reports it. A withdrawn record is skipped. Every other GHSA record fails.
-// - Cached like the other advisory scans (GATE-CONTRACT GC-A19): by the lockfile's bytes and the UTC day, under the advisory cache root. A
-//   run with no cache (the door's `live-scans` refresh) asks again.
-// - Offline follows cargo-audit's rule: no same-day cached answer and no network means the scan fails (code ADVISORY_DB); it never passes
-//   unchecked and never falls back to another source.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -20,7 +7,6 @@ const REGISTRY_SOURCE = "registry+https://github.com/rust-lang/crates.io-index";
 const BATCH = 500;
 const TIMEOUT_MS = 30_000;
 
-/** The `[[package]]` entries of a Cargo.lock that come from crates.io: [{ name, version }], sorted and unique. Path and git packages have no advisory here. */
 export function registryPackages(lockText) {
   const out = new Map();
   for (const block of String(lockText ?? "").split(/^\[\[package\]\]\s*$/m).slice(1)) {
@@ -34,9 +20,6 @@ export function registryPackages(lockText) {
 
 const utcDay = (now) => new Date(now()).toISOString().slice(0, 10);
 
-// A network failure or a 429/5xx answer is retried (three attempts, 1 s then 3 s apart): parallel qualification jobs each ask
-// OSV for the whole root lock, and a single dropped connection refused whole units (qualify-direct runs 43071676354,
-// 43077177456: "fetch failed"). Any other answer, and a third failure, still throws: the audit never passes unasked.
 const RETRY_DELAYS_MS = [1_000, 3_000];
 const retryable = (status) => status === 429 || status >= 500;
 async function osvJson(fetchFn, url, init, { sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
@@ -55,7 +38,6 @@ async function osvJson(fetchFn, url, init, { sleep = (ms) => new Promise((resolv
   }
 }
 
-/** One OSV batch query over `packages`, following page tokens: a Map of "name@version" to the ids OSV lists for it. */
 async function queryIds(fetchFn, packages) {
   const found = new Map();
   for (let i = 0; i < packages.length; i += BATCH) {
@@ -76,15 +58,11 @@ async function queryIds(fetchFn, packages) {
   return found;
 }
 
-/**
- * The GitHub-advisory findings for a Cargo.lock: `{ findings: ["vulnerable: zip 9.0.4 GHSA-... (summary)", ...], checked }`. Throws when OSV cannot be asked.
- * `fetchFn` is fetch; `cacheDir` (optional) holds the same-UTC-day answer for these exact lock bytes.
- */
 export async function ghsaFindings({ lockText, fetchFn = globalThis.fetch, cacheDir = null, now = () => Date.now() }) {
   const packages = registryPackages(lockText);
   const cacheFile = cacheDir ? path.join(cacheDir, `${crypto.createHash("sha256").update(String(lockText)).digest("hex")}-${utcDay(now)}.json`) : null;
   if (cacheFile) {
-    try { const hit = JSON.parse(fs.readFileSync(cacheFile, "utf8")); if (Array.isArray(hit?.findings) && Number.isInteger(hit.checked)) return { findings: hit.findings, checked: hit.checked, cached: true }; } catch { /* a miss */ }
+    try { const hit = JSON.parse(fs.readFileSync(cacheFile, "utf8")); if (Array.isArray(hit?.findings) && Number.isInteger(hit.checked)) return { findings: hit.findings, checked: hit.checked, cached: true }; } catch {  }
   }
   if (!packages.length) return { findings: [], checked: 0, cached: false };
   if (typeof fetchFn !== "function") throw new Error("no fetch is available to ask the GitHub advisory database");
@@ -93,7 +71,7 @@ export async function ghsaFindings({ lockText, fetchFn = globalThis.fetch, cache
   const findings = [];
   for (const [key, list] of [...ids.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
     for (const id of [...new Set(list)].sort()) {
-      if (id.startsWith("RUSTSEC-")) continue; // RustSec's own record: cargo-audit and cargo-deny judge it, with the repository's ignore ledger
+      if (id.startsWith("RUSTSEC-")) continue;
       if (!details.has(id)) details.set(id, await osvJson(fetchFn, `${OSV}/vulns/${encodeURIComponent(id)}`, { method: "GET" }));
       const v = details.get(id);
       if (v?.withdrawn) continue;
@@ -104,7 +82,7 @@ export async function ghsaFindings({ lockText, fetchFn = globalThis.fetch, cache
     }
   }
   if (cacheFile) {
-    try { fs.mkdirSync(cacheDir, { recursive: true }); fs.writeFileSync(cacheFile, `${JSON.stringify({ findings, checked: packages.length })}\n`); } catch { /* never fails the scan */ }
+    try { fs.mkdirSync(cacheDir, { recursive: true }); fs.writeFileSync(cacheFile, `${JSON.stringify({ findings, checked: packages.length })}\n`); } catch {  }
   }
   return { findings, checked: packages.length, cached: false };
 }

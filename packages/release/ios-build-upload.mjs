@@ -1,33 +1,3 @@
-// In-process IPA upload through the App Store Connect API build-upload resources (ASC API 4.1). No altool, no Transporter and
-// NO key file: the JWT is signed in memory and every API call carries only that bearer token (settled decision D4).
-//
-// Resources and fields, checked against Apple's reference on 2026-10-18 (the doc pages are JS-rendered, so the field tables were
-// read from developer.apple.com/tutorials/data/documentation/appstoreconnectapi/...):
-//   POST  /v1/buildUploads        https://developer.apple.com/documentation/appstoreconnectapi/post-v1-builduploads
-//         data { type "buildUploads", attributes { cfBundleShortVersionString, cfBundleVersion, platform: IOS|MAC_OS|TV_OS|VISION_OS }  (all required),
-//                relationships { app } (required) }
-//   GET   /v1/apps/{id}/buildUploads, GET /v1/buildUploads/{id}/buildUploadFiles   (the related-endpoint lists on the pages above)
-//   POST  /v1/buildUploadFiles    https://developer.apple.com/documentation/appstoreconnectapi/post-v1-builduploadfiles
-//         data { type "buildUploadFiles", attributes { assetType ASSET, fileName, fileSize, uti "com.apple.ipa" } (all required),
-//                relationships { buildUpload } (required) }
-//         response attributes.uploadOperations[]: { method, url, length, offset, partNumber, entityTag, expiration, requestHeaders[{name,value}] }
-//   PATCH /v1/buildUploadFiles/{id}  https://developer.apple.com/documentation/appstoreconnectapi/patch-v1-builduploadfiles-_id_  (commit)
-//         data { type "buildUploadFiles", id, attributes { uploaded: true, sourceFileChecksums: { file: { hash, algorithm: MD5 } } } } (SHA_256 refused live)
-//   GET   /v1/buildUploads/{id}   attributes.state { state: AWAITING_UPLOAD|PROCESSING|FAILED|COMPLETE, errors[], warnings[], infos[] }
-//         https://developer.apple.com/documentation/appstoreconnectapi/builduploadstate
-// Pre-signed part uploads (https://developer.apple.com/documentation/appstoreconnectapi/uploading-assets-to-app-store-connect, read as
-// the .../tutorials/data/... json): send exactly the bytes offset..offset+length with the operation's requestHeaders and NO JWT; the URL
-// carries an `Expires` unix timestamp; a part that fails may be resent any time before the commit; after an expiry delete the reservation
-// and start over. The page names no fixed host set; its sample is store-030.blobstore.apple.com, so only *.blobstore.apple.com is
-// accepted here (UPLOAD_HOST_SUFFIXES) and anything else fails closed, naming the host. Live run 2026-10-19 (Pulse 0.1.0 2026101803): Apple
-// handed out northamerica-1.object-storage.apple.com operations, so *.object-storage.apple.com is accepted too.
-// Not stated by the reference and so unverified without a live run: that `hash` is lowercase hex, the exact StateDetail error fields,
-// and the `limit` query on the buildUploads list.
-//
-// Idempotent calls (GET, PATCH, each part PUT) are retried with bounded backoff, honouring Retry-After on 429 and 5xx. The create POSTs
-// are never retried: an existing buildUploads for the same app, version and build is looked up first and resumed (AWAITING_UPLOAD),
-// waited for (PROCESSING), finished (COMPLETE) or refused (FAILED), but ONLY if the record is in this vault's journal for the same IPA
-// sha256 (written right after each create POST). Any other record for that version and build is another binary's: refused, never adopted.
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { verifyArtifactFile } from "./publication-artifacts.mjs";
@@ -41,7 +11,6 @@ const EXPIRY_MARGIN_MS = 60_000;
 const fail = (code, message) => { throw new TestFlightError(code, message); };
 const text = (value) => String(value ?? "");
 
-/** The ordered plan for a dry run (pure data, no secret). */
 export function buildUploadPlan({ appId, marketingVersion, buildNumber, ipa }) {
   return [
     { id: "buildUploads.find", method: "GET", url: `https://api.appstoreconnect.apple.com/v1/apps/${appId}/buildUploads`, note: `resume, finish or refuse an existing upload of ${marketingVersion} (${buildNumber})` },
@@ -53,7 +22,6 @@ export function buildUploadPlan({ appId, marketingVersion, buildNumber, ipa }) {
   ];
 }
 
-/** A sealed file read in ranges: hashed in a stream here once, and never held in memory as a whole. */
 export function fileSource(file, evidence) {
   const verified = verifyArtifactFile(file, evidence);
   const same = (stat) => ["dev", "ino", "size", "mtimeMs", "ctimeMs"].every((key) => stat[key] === verified.identity[key]);
@@ -75,7 +43,6 @@ export function fileSource(file, evidence) {
         return buffer;
       } finally { closeSync(fd); }
     },
-    /** MD5 of the sealed bytes (what the commit sends), streamed through read() so a changed file is still refused. */
     md5() {
       if (this._md5) return this._md5;
       const hash = createHash("md5");
@@ -85,7 +52,6 @@ export function fileSource(file, evidence) {
   };
 }
 
-/** One upload operation: PUT, https on an Apple upload host, no credential headers, not expired. Throws before a byte is sent. */
 export function assertUploadOperation(op, { now = Date.now(), hostSuffixes = UPLOAD_HOST_SUFFIXES } = {}) {
   const bad = (message) => fail("IOS_BUILD_UPLOAD_INVALID", message);
   if (text(op.method).toUpperCase() !== "PUT") bad(`unsupported upload operation method ${text(op.method) || "(none)"}`);
@@ -125,7 +91,6 @@ async function putPart(op, bytes, { fetchImpl, sleep, retry, partTimeoutMs, now 
     assertUploadOperation(op, { now: now() });
     let response;
     try {
-      // The URL is pre-signed and carries its own authorisation: no bearer token goes to it, and it is never logged.
       response = await fetchImpl(op.url, { method: "PUT", headers, body: bytes, redirect: "error", signal: AbortSignal.timeout(partTimeoutMs) });
     } catch {
       if (attempt < retry.attempts - 1) { await sleep(retryDelayMs(attempt, undefined, retry)); continue; }
@@ -137,10 +102,6 @@ async function putPart(op, bytes, { fetchImpl, sleep, retry, partTimeoutMs, now 
   }
 }
 
-/**
- * Upload the sealed IPA (a fileSource) and wait until App Store Connect reports the build upload COMPLETE.
- * Returns { buildUploadId, fileId, parts, resumed }.
- */
 export async function uploadIpaToAppStoreConnect({
   client, appId, marketingVersion, buildNumber, source, fileName, journal, exportWindow, fetchImpl = globalThis.fetch,
   pollIntervalMs = 20_000, timeoutMs = 30 * 60_000, partTimeoutMs = 30 * 60_000, retry = RETRY_DEFAULTS, now = () => Date.now(),
@@ -150,8 +111,7 @@ export async function uploadIpaToAppStoreConnect({
   if (!journal || typeof journal.read !== "function" || typeof journal.record !== "function") fail("IOS_BUILD_UPLOAD_CONFIG", "a build-upload journal is required: an upload record is adopted only if this vault created it for this IPA");
   if (!source || !Number.isInteger(source.size) || source.size < 1 || !/^[a-f0-9]{64}$/.test(text(source.sha256))) fail("IOS_BUILD_UPLOAD_CONFIG", "the IPA source is required");
 
-  const journalled = journal.read(); // a damaged journal stops the run before any request
-  // Look before creating: a create that reached Apple but lost its answer must not be repeated.
+  const journalled = journal.read();
   const existing = (await client.getAll(`/v1/apps/${encodeURIComponent(text(appId))}/buildUploads?limit=200`)).filter((item) => {
     const attributes = item.attributes ?? {};
     return text(attributes.cfBundleShortVersionString) === text(marketingVersion) && text(attributes.cfBundleVersion) === text(buildNumber) && (attributes.platform === undefined || attributes.platform === "IOS");
@@ -159,15 +119,9 @@ export async function uploadIpaToAppStoreConnect({
   const stateOf = (item) => text(item.attributes?.state?.state);
   const identity = { appId: text(appId), version: text(marketingVersion), build: text(buildNumber), ipaSha256: source.sha256 };
   const mine = (item) => journalled.find((entry) => entry.buildUploadId === text(item.id) && entry.appId === identity.appId && entry.version === identity.version && entry.build === identity.build);
-  // Only a record this vault created, for these very bytes, may be adopted. Anything else with the same version and build is another
-  // binary's (a second Mac, a fresh vault, a manual upload): our bytes never go into it and its result is never reported as ours.
-  // Xcode's own `-exportArchive` (method app-store-connect) registers an empty build upload for the archive's version and build,
-  // even with destination export. That record is this build's: adopt it only while it is still AWAITING_UPLOAD with no file, was
-  // created inside the sealed export's window (exportWindow: exportStartedAt - 30 s to builtAt, from the sealed receipt), and is the
-  // only record of any state for this version and build.
   const fromOwnExport = async (item) => {
     if (!exportWindow || stateOf(item) !== "AWAITING_UPLOAD") return false;
-    if (existing.length !== 1) return false; // the sole record for this version and build, in any state
+    if (existing.length !== 1) return false;
     const created = Date.parse(text(item.attributes?.createdDate));
     const notBefore = Date.parse(text(exportWindow.notBefore)), notAfter = Date.parse(text(exportWindow.notAfter));
     if (![created, notBefore, notAfter].every(Number.isFinite) || created < notBefore || created > notAfter) return false;
@@ -188,7 +142,6 @@ export async function uploadIpaToAppStoreConnect({
   const checkChecksum = (file) => {
     const reported = file?.attributes?.sourceFileChecksums?.file;
     if (reported?.hash && text(reported.algorithm).toUpperCase() === "SHA_256" && text(reported.hash).toLowerCase() !== source.sha256) fail("IOS_BUILD_UPLOAD_FOREIGN", `build upload file ${text(file.id)} reports a different SHA-256 than the sealed IPA; it is not adopted`);
-    // The commit sends MD5, so a resumed, PROCESSING or COMPLETE file reports MD5: compare it with the sealed bytes too.
     if (reported?.hash && text(reported.algorithm).toUpperCase() === "MD5" && typeof source.md5 === "function" && text(reported.hash).toLowerCase() !== source.md5()) fail("IOS_BUILD_UPLOAD_FOREIGN", `build upload file ${text(file.id)} reports a different MD5 than the sealed IPA; it is not adopted`);
   };
   const filesOf = async (id) => (await client.getAll(`/v1/buildUploads/${encodeURIComponent(id)}/buildUploadFiles`));
@@ -221,7 +174,7 @@ export async function uploadIpaToAppStoreConnect({
     } });
     buildUploadId = text(created.data?.id);
     if (!buildUploadId) fail("IOS_BUILD_UPLOAD_INVALID", "buildUploads returned no id");
-    journal.record({ buildUploadId, buildUploadFileId: null, ...identity }); // before anything else can fail
+    journal.record({ buildUploadId, buildUploadFileId: null, ...identity });
   }
 
   let fileId;
@@ -252,9 +205,7 @@ export async function uploadIpaToAppStoreConnect({
     } else {
       if (!Array.isArray(operations) || !operations.length) fail("IOS_BUILD_UPLOAD_INVALID", "buildUploadFiles returned no upload operations");
       const ordered = tile(operations, source.size);
-      for (const op of ordered) assertUploadOperation(op, { now: now() }); // all structure and header checks before a single byte leaves
-      // The commit carries the file's MD5: the live API refused SHA_256 for sourceFileChecksums.file (HTTP 409, 2026-10-19). The parts tile
-      // the file in order, so the digest is taken over exactly the bytes sent; the sealed SHA-256 is still enforced by fileSource.
+      for (const op of ordered) assertUploadOperation(op, { now: now() });
       const md5 = createHash("md5");
       for (const op of ordered) { const bytes = source.read(op.offset, op.length); md5.update(bytes); await putPart(op, bytes, { fetchImpl, sleep, retry, partTimeoutMs, now }); }
       const fileMd5 = md5.digest("hex");

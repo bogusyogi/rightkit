@@ -1,8 +1,3 @@
-// GB-09: the names the gate emits at the RustRight interface. The client reads the current `RUSTRIGHT_*` spellings and, for migration only, the legacy
-// `RIGHTKIT_*` ones (rustright-cli shims.rs LEGACY_ENV_SPELLINGS, removed by RustRight's task L-1; `RUSTRIGHT_LEGACY_ALIASES=off` makes it read none).
-// Every outbound production call carries the current spelling only: a legacy interface name found in a call's environment is translated to its current
-// spelling (the current one wins when both are set) and the legacy name is dropped, so no route depends on an alias the broker may stop reading. Gate-internal
-// RIGHTKIT_* names that are not part of this interface (RIGHTKIT_MANAGED_ROOT, RIGHTKIT_QA_*, ...) are never touched.
 export const LEGACY_INTERFACE_ENV = Object.freeze({
   RIGHTKIT_BUILD_PRIORITY: "RUSTRIGHT_BUILD_PRIORITY", RIGHTKIT_PARENT_REQUEST_ID: "RUSTRIGHT_PARENT_REQUEST_ID", RIGHTKIT_EXCLUSIVE: "RUSTRIGHT_EXCLUSIVE",
   RIGHTKIT_CANCEL_ON_DISCONNECT: "RUSTRIGHT_CANCEL_ON_DISCONNECT", RIGHTKIT_CALLING_GATE: "RUSTRIGHT_CALLING_GATE", RIGHTKIT_SNAPSHOT_REQUEST: "RUSTRIGHT_SNAPSHOT_REQUEST",
@@ -14,10 +9,8 @@ export const LEGACY_INTERFACE_ENV = Object.freeze({
   RIGHTKIT_BUILD_BROKER_SOCKET: "RUSTRIGHT_BUILD_BROKER_SOCKET",
 });
 
-/** The legacy interface names set in `env` (case-insensitive, as Windows environments are). */
 export const legacyInterfaceNamesIn = (env) => Object.keys(env ?? {}).filter((key) => Object.hasOwn(LEGACY_INTERFACE_ENV, key.toUpperCase()));
 
-/** `env` with every legacy interface name translated to the current spelling (the current value wins) and removed; the same object when there is none. */
 export function currentInterfaceEnv(env) {
   const legacy = legacyInterfaceNamesIn(env);
   if (legacy.length === 0) return env;

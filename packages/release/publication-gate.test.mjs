@@ -1,6 +1,3 @@
-// The test count rule of the publication gate (GATE-CONTRACT GC-A08; Adrian, 2026-11-03, end-to-end tests only: "My decision was no unit
-// tests. Only e2e."): a crate or npm unit that ran zero tests with no failure, skip or ignore passes; a failure still fails, a skip or an
-// ignore beside zero tests is never a pass, and the commit, host and archive binding of a run is unchanged.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import test from "node:test";
@@ -21,7 +18,6 @@ const direct = (doc, expected = {}) => validatePublicationEvidence({ expected: {
 
 test("a crate that ran zero tests with nothing failed, skipped or ignored satisfies the gate", () => {
   assert.deepEqual(direct(evidence()).missing, []);
-  // A run that carries no skip or ignore counts at all (publish.yml's native verify evidence) reports none.
   assert.deepEqual(direct(evidence({ skipped: undefined, ignored: undefined })).missing, []);
   assert.deepEqual(direct(evidence({ passed: 7 })).missing, []);
 });
@@ -35,7 +31,6 @@ test("zero tests beside a failure, a skip or an ignore is refused", () => {
   assert.match(direct(evidence({ failed: 1 })).missing.join("; "), /Linux run receipt 0 invalid: failed \(must be 0\)/);
   assert.match(direct(evidence({ skipped: 1 })).missing.join("; "), /Linux run receipt 0 invalid: passed \(must be > 0, or 0 with nothing skipped or ignored\)/);
   assert.match(direct(evidence({ ignored: 2 })).missing.join("; "), /passed \(must be > 0, or 0 with nothing skipped or ignored\)/);
-  // A positive count with a failure is as refused as before.
   assert.match(direct(evidence({ passed: 3, failed: 1 })).missing.join("; "), /failed \(must be 0\)/);
 });
 
@@ -51,7 +46,6 @@ test("a zero-test run is still bound to the commit, the host and the archive has
   assert.match(direct(evidence(), { commit: "2".repeat(40) }).missing.join("; "), /evidence commit .* != expected commit/);
   assert.match(direct(evidence(), { version: "9.9.9" }).missing.join("; "), /evidence version/);
   assert.match(validatePublicationEvidence({ expected: { kind: "cargo", name, version, commit, directLinux: true }, evidence: evidence(), artifactBytes: Buffer.from("other bytes") }).missing.join("; "), /artifact sha256 does not match/);
-  // Without the direct-Linux request the default hosts are still owed: a Linux run proves neither macOS nor Windows.
   assert.match(validatePublicationEvidence({ expected: { kind: "cargo", name, version, commit }, evidence: evidence(), artifactBytes }).missing.join("; "), /no macOS host run receipt.*no Windows host run receipt/);
 });
 
@@ -67,7 +61,7 @@ test("ranTestsOrNone: a positive count, or zero with nothing skipped or ignored"
   assert.equal(ranTestsOrNone(0, { skipped: 0, ignored: 0 }), true);
   assert.equal(ranTestsOrNone(0, { skipped: 1, ignored: 0 }), false);
   assert.equal(ranTestsOrNone(0, { skipped: 0, ignored: 1 }), false);
-  assert.equal(ranTestsOrNone(4, { skipped: 1, ignored: 1 }), true); // a skip beside real tests is the allowsets' business, as before
+  assert.equal(ranTestsOrNone(4, { skipped: 1, ignored: 1 }), true);
   assert.equal(ranTestsOrNone(-1), false);
   assert.equal(ranTestsOrNone(undefined), false);
 });

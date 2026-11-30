@@ -1,6 +1,3 @@
-// Idempotent Linux host provisioning for apps gated by `rightkit-gate` (rightkit#1365): reads the app's pins, installs Node
-// (official tarball into ~/.local), pnpm (corepack, else npm into ~/.local), Rust (rustup), then fills the pnpm store for every
-// committed lockroot with `pnpm fetch` against a throwaway virtual store, so an existing node_modules is never cleared.
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
@@ -19,7 +16,6 @@ export function readPins(root, read = (p) => (existsSync(p) ? readFileSync(p, "u
   return { node, pnpm: pm ? pm[1] : null, rust };
 }
 
-// "26.8.x" / "26.8" / "26" / "^26.8.0" / "26.8.1" -> newest matching release in the nodejs.org index (array of {version}).
 export function resolveNodeVersion(spec, index) {
   if (!spec) return null;
   const clean = spec.replace(/^[v^~=]+/, "").replace(/\.x\b/g, "").replace(/\.\*/g, "");
@@ -53,7 +49,6 @@ export function findLockroots(root, readDir = (d) => readdirSync(d, { withFileTy
   return out.sort();
 }
 
-// run(cmd, args, opts) -> {status, stdout}; fetchText(url) -> string. Both injectable so the plan is testable offline.
 export function setup({ root, home = homedir(), arch = process.arch, run, fetchText, log = () => {}, env = process.env, dryRun = false } = {}) {
   root = resolve(root);
   const pins = readPins(root);
@@ -92,14 +87,12 @@ export function setup({ root, home = homedir(), arch = process.arch, run, fetchT
       sh("sh", ["-c", "curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path"]);
     }
     log(`Rust ${pins.rust}`);
-    sh("rustup", ["toolchain", "install", "--profile", "minimal"]); // reads rust-toolchain.toml from the app root
+    sh("rustup", ["toolchain", "install", "--profile", "minimal"]);
   }
   const lockroots = findLockroots(root);
   for (const lr of lockroots) {
     const dir = resolve(root, lr);
     log(`pnpm store: ${lr}`);
-    // A throwaway virtual store and modules directory keep `pnpm fetch` from touching the root's node_modules (pnpm 12.16.1
-    // prunes it when only --virtual-store-dir points elsewhere).
     const vstore = dryRun ? join(tmpdir(), "rk-vstore") : mkdtempSync(join(tmpdir(), "rk-vstore-"));
     try { sh("pnpm", ["fetch", "--ignore-scripts", "--virtual-store-dir", vstore, "--modules-dir", join(vstore, "node_modules")], { cwd: dir }); } finally { if (!dryRun) rmSync(vstore, { recursive: true, force: true }); }
   }

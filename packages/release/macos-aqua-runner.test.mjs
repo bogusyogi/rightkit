@@ -77,7 +77,6 @@ test("runInMacAquaSession bootstraps into gui/<uid>, captures exit/stdout/stderr
   assert.deepEqual(calls.map((c) => c[1][0]), ["print", "bootstrap", "bootout"]);
   assert.equal(fs.existsSync(workDirSeen), false, "workDir cleaned up after bootout");
 
-  // Also ensure bootout + cleanup happen even on failed bootstrap.
   const failRes = runInMacAquaSession({
     command: "/opt/rightkit-qa",
     args: ["run"],

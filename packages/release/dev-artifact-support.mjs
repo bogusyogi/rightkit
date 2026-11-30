@@ -1,4 +1,3 @@
-// Shared by sign-dev-artifact.mjs and dev-artifact-refresh.mjs (Orthic-Labs/rightkit#257): the typed error and the path helpers.
 import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 
@@ -13,15 +12,8 @@ export class SignDevArtifactError extends Error {
 export const fail = (code, message) => { throw new SignDevArtifactError(code, message); };
 export const toPosix = (value) => value.split(path.sep).join("/");
 
-/** True when `child` is `parent` or lies below it. Both absolute. */
 export const isWithin = (parent, child) => child === parent || child.startsWith(parent + path.sep);
 
-/**
- * Refuse `absolute` unless every existing component between `base` and it stays inside `base` on disk. Each component is lstat'ed; a
- * symlink (or junction) must resolve, through realpath, to a location inside the real `base`, and a dangling or unreadable one is
- * refused. A path whose tail does not exist yet is judged by its existing prefix. Call it again immediately before every read or
- * write, since a link can appear after the lexical check. Returns `absolute`.
- */
 export function assertInsideOnDisk(base, absolute, label) {
   let realBase;
   try { realBase = realpathSync(base); } catch { fail("SIGN_DEV_ARTIFACT_PATH_INVALID", `${label}: the artifact directory cannot be resolved: ${base}`); }
@@ -44,11 +36,6 @@ export function assertInsideOnDisk(base, absolute, label) {
   return absolute;
 }
 
-/**
- * A path relative to `base` that stays inside it: no absolute path, no `..`, not empty, and not `base` itself (so "." and "a/.."
- * are refused). Lexical first, then every existing component is checked on disk (see assertInsideOnDisk), so a symlink inside the
- * artifact cannot redirect outside it. Returns the absolute path.
- */
 export function contained(base, relative, label) {
   if (typeof relative !== "string" || !relative || path.isAbsolute(relative) || path.win32.isAbsolute(relative) || relative.split(/[\\/]/).includes("..")) {
     fail("SIGN_DEV_ARTIFACT_PATH_INVALID", `${label} must be a relative path inside the artifact directory: ${JSON.stringify(relative)}`);

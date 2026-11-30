@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { externalInputs } from "./bin/rightkit-gate.mjs";
 
-// A small repository: path -> text. `exists` answers for files and for the directories above them, as the gate's git lookup does.
 const repo = (files) => {
   const dirs = new Set(["."]);
   for (const f of Object.keys(files)) { const parts = f.split("/"); for (let i = 1; i < parts.length; i += 1) dirs.add(parts.slice(0, i).join("/")); }
@@ -11,7 +10,6 @@ const repo = (files) => {
 const reach = (files, dir) => { const r = repo(files); return externalInputs({ dir, files: r.list(dir), readBlob: r.readBlob, exists: r.exists }); };
 
 test("a literal that only walks up to a directory the crate is inside is not an input: string handling does not key a crate on the whole repository", () => {
-  // The real lines (RustRight, 2026-11-17): rustright-policy/src/input_closure.rs and workspace_scan.rs, rustright-config/src/paths.rs.
   const files = {
     "crates/policy/src/lib.rs": 'pub fn escapes(clean: &str) -> bool { clean == ".." || clean.starts_with("../") || clean.starts_with("..\\\\") }\npub fn up(out: &mut Vec<&str>) { out.push(".."); }\npub fn two() -> &\'static str { "../.." }\n',
     "crates/policy/Cargo.toml": "[package]\nname = \"policy\"\n",

@@ -17,12 +17,6 @@ import { resolveReleaseLayout } from "./release-state.mjs";
 import { resolveNativeCargoLayout } from "./native-cargo-layout.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
 
-// On a broker-managed host, CARGO_TARGET_DIR is not Cache V2's to own: the build
-// broker unconditionally overrides it to its own per-namespace workspace, so the
-// Cache V2 target layout under cacheRoot is legitimately empty (marker files only)
-// while the real ~18 GB of build output lives in the broker's workspace. Inspecting,
-// migrating, or pruning against that layout on a broker host reads real output as
-// missing/corrupt and can recommend destroying it — never phrase this as a problem.
 const BROKER_MANAGED_MESSAGE = "broker-managed host: the build broker owns CARGO_TARGET_DIR; Cache V2 target checks skipped";
 const BROKER_GATED_COMMANDS = new Set(["status", "prune", "migrate"]);
 
@@ -30,9 +24,6 @@ export async function runCacheCommand(args = process.argv.slice(2), { env = proc
   const [command, ...rest] = args;
   const json = rest.includes("--json");
   const platform = platformFrom(env);
-  // GB-65: the broker-owned route is decided BEFORE the Cache V2 root is resolved. A broker Mac sets no RIGHT_RELEASE_CACHE_ROOT (the broker
-  // owns the target), and resolving the unused root first threw for all three commands before the intended skip. Arguments are still
-  // validated, and nothing is inspected, migrated or pruned on this route.
   if (BROKER_GATED_COMMANDS.has(command) && isBrokerHost(env)) {
     rejectUnknown(rest.filter((value, i) => !(command === "migrate" && (value === "--config" || rest[i - 1] === "--config"))), new Set(command === "status" ? ["--json"] : ["--json", "--dry-run", "--apply"]));
     if (command !== "status" && rest.includes("--dry-run") && rest.includes("--apply")) throw new Error(`cache ${command} accepts either --dry-run or --apply`);

@@ -39,7 +39,6 @@ function statusFor(row, report) {
   return "not-detected";
 }
 
-// Plain exception entries (Orthic-Labs/rightkit#262) that matched no finding in this scan are stale and listed for cleanup.
 function exceptionRequests(root, app, report) {
   const file = path.join(root, EXCEPTIONS_FILE);
   if (!existsSync(file)) return [];

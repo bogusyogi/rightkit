@@ -1,14 +1,3 @@
-// A strict parser for the YAML subset GitHub Actions workflows in this repository use: block
-// mappings, block sequences, literal block scalars (`|` and `|-`, no indentation indicator), flow
-// sequences of scalars on one line, quoted and plain single-line scalars, comments. It parses
-// structure so a contract test can assert on it. It REJECTS everything it does not implement exactly
-// instead of guessing, so an unparsed construct can never pass as "absent" and no scalar can mean
-// something different to GitHub than to the contract: tabs anywhere, folded scalars (`>`) in any
-// form, block scalars with an indentation indicator or `+` chomping, anchors, aliases, tags, merge
-// keys, explicit keys, document markers, flow mappings (except the empty `{}`), flow collections that span lines, multi-line
-// scalars, duplicate keys. Every scalar is returned as a string. Literal block scalars follow the
-// spec: `|` keeps one trailing newline, `|-` none.
-
 function fail(no, message) { throw new Error(`yaml line ${no}: ${message}`); }
 
 function stripComment(text) {
@@ -28,7 +17,6 @@ function scalar(raw, no) {
   if (/^[&*!]/.test(text)) fail(no, `anchors, aliases and tags are not supported: ${text.slice(0, 40)}`);
   if (/^[|>]/.test(text)) fail(no, `block scalar header ${JSON.stringify(text.slice(0, 12))} is not supported here (only "|" and "|-" after a mapping key)`);
   if (/^(?:[-?:](?:\s|$)|[%@`])/.test(text)) fail(no, `YAML indicator at the start of a plain scalar is not supported: ${text.slice(0, 40)}`);
-  // The empty flow mapping alone (`permissions: {}`) is unambiguous; any other flow mapping is refused.
   if (text === "{}") return {};
   if (text.startsWith("{")) fail(no, "flow mappings are not supported");
   if (text.startsWith('"')) {
@@ -53,7 +41,7 @@ function scalar(raw, no) {
     if (quote) fail(no, "unterminated quote in flow sequence");
     items.push(current);
     const kept = items.map((item) => item.trim());
-    while (kept.length && kept.at(-1) === "") kept.pop(); // a trailing comma
+    while (kept.length && kept.at(-1) === "") kept.pop();
     if (kept.includes("")) fail(no, "empty item in a flow sequence");
     return kept.map((item) => scalar(item, no));
   }
@@ -75,7 +63,6 @@ export function parseYaml(source) {
     while (cursor < lines.length) {
       const line = lines[cursor];
       if (line.raw.trim() === "") {
-        // A blank line deeper than the block indentation carries content (its spaces); not modeled.
         if (blockIndent !== null && line.raw.length > blockIndent) fail(line.no, "whitespace-only line inside a block scalar is indented past the block; not supported");
         body.push(""); cursor += 1; continue;
       }
@@ -117,7 +104,6 @@ export function parseYaml(source) {
         out.push(parseBlock(next.indent));
         continue;
       }
-      // "- key: value" opens a mapping whose keys sit at the column after "- ".
       if (keyMatch(content) && !/^["'[]/.test(content)) {
         const childIndent = indent + 1 + offset;
         lines[cursor] = { ...line, indent: childIndent, body: content, raw: " ".repeat(childIndent) + content };

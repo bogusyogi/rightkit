@@ -1,4 +1,3 @@
-// The early checks (early-checks.mjs): pass, fail and skip for each of the four rules, over small temp-dir fixtures, plus their registration in app-check.mjs.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -13,7 +12,6 @@ import {
 const made = [];
 after(() => { for (const dir of made) fs.rmSync(dir, { recursive: true, force: true }); });
 
-/** A temp checkout holding `committed` ({ path: text }); returns the arguments a rule is given. `extra` is written but not listed (installed packages, sealed sets). */
 function checkout(committed, extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-early-"));
   made.push(dir);
@@ -27,8 +25,6 @@ function checkout(committed, extra = {}) {
 
 const config = ({ version = "1.2.3", qa = null, sign = "", app = "demo" } = {}) =>
   `const version = "${version}";\nexport default {\n  app: "${app}",\n  version,\n${qa ? `  qa: { version: "${qa}", config: "rightkit-qa.toml", journeys: { manifest: "journeys.toml", receipt: "qa/receipt.json" } },\n` : ""}${sign}};\n`;
-
-// ---- the release config, read as text -------------------------------------------------------------------------------------------------
 
 test("releaseConfigFacts reads app, version (literal, const or shorthand), qa.version and signing receipts, and nothing nested", () => {
   const sign = `  targets: { win: { sign: { receipt: ".right-release/receipts/win.json", installerReceipt: path.join(a, "b") } }, mac: { notarize: { app: "x.app", receipt: "../state/n.json" } } },\n`;
@@ -49,8 +45,6 @@ test("releaseConfigFacts reads app, version (literal, const or shorthand), qa.ve
   assert.deepEqual([json.app, json.version, json.qaVersion, json.receipts.length], ["j", "2.0.0", "0.10.1", 2]);
   assert.equal(releaseConfigFacts("right-release.config.json", "{"), null);
 });
-
-// ---- 1. version-already-sealed -------------------------------------------------------------------------------------------------------
 
 const sealedManifest = (app, version, commit) => JSON.stringify({ schema: 1, releaseId: `${app}-${version}-${commit.slice(0, 8)}`, app, version, commit });
 
@@ -79,8 +73,6 @@ test("version-already-sealed: passes for the same commit, another version, anoth
   assert.deepEqual(versionAlreadySealed(checkout({ "right-release.config.mjs": "export default { app: 'demo', version: compute() };" }, other)), [], "version is an expression: skipped");
 });
 
-// ---- 2. sign-receipt-in-snapshot -----------------------------------------------------------------------------------------------------
-
 test("receiptInsideSnapshot is build-release.mjs's predicate from the literal alone", () => {
   for (const inside of [".right-release/receipts/x.json", "receipts/x.json", "./x.json", "a/../x.json", "a\\b.json", "."]) assert.equal(receiptInsideSnapshot(inside), true, inside);
   for (const outside of ["../state/x.json", "..\\state\\x.json", "a/../../x.json", "/var/state/x.json", "C:\\state\\x.json", "", undefined]) assert.equal(receiptInsideSnapshot(outside), false, String(outside));
@@ -100,8 +92,6 @@ test("sign-receipt-in-snapshot: passes outside the snapshot, an expression, the 
   assert.deepEqual(signReceiptInSnapshot(checkout({ "README.md": "x" })), []);
   assert.deepEqual(signReceiptInSnapshot(checkout({ "right-release.config.json": JSON.stringify({ app: "j", version: "1.0.0", targets: { win: { sign: { receipt: "r.json" } } } }) })).map((f) => f.subject), ["sign.receipt:r.json"]);
 });
-
-// ---- 3. qa-runner-pin-mismatch -------------------------------------------------------------------------------------------------------
 
 test("requirementAdmits follows Cargo's comparators", () => {
   const yes = [["=0.10.17", "0.10.17"], ["0.10.17", "0.10.17"], ["0.10.17", "0.10.18"], ["^0.10", "0.10.17"], ["~0.10.1", "0.10.17"], ["0.10.*", "0.10.17"], ["*", "0.10.17"], [">=0.10, <0.11", "0.10.17"], ["=0.10.17, <1", "0.10.17"], ["1", "1.4.0"]];
@@ -148,8 +138,6 @@ test("qa-runner-pin-mismatch: skips the legacy plan version, no qa block, no pin
   assert.deepEqual(qaRunnerPinMismatch(checkout({ "apps/ios/right-release.config.mjs": config({ qa: "0.10.15" }), "apps/tauri/Cargo.toml": manifest })), [], "another app's manifest");
   assert.deepEqual(qaRunnerPinMismatch(checkout({ "Cargo.toml": manifest })), [], "no release config");
 });
-
-// ---- 4. lint-table-not-adopted -------------------------------------------------------------------------------------------------------
 
 const SHIPPED = `version = 1
 [lints.rust]
@@ -265,8 +253,6 @@ test("lint-table-not-adopted: a standalone crate carries its own [lints]; invali
   assert.deepEqual(lint(adopted({ "rightkit-lint.json": "{" })).map((f) => f.subject), ["config-unreadable"]);
 });
 
-// ---- 5. rightkit-pin-behind-feed & 6. preseal-script-missing ----------------------------------------------------------------------------
-
 test("rightkit-pin-behind-feed: flags stale @rightkit/* and rightkit-* pins, passes current, skips workspace/path/git and RightKit repo", () => {
   const feed = { registry: { npm: { "@rightkit/release": "0.6.95", "@rightkit/lint": "0.1.0" }, cargo: { "rightkit-daemon": "0.9.5" } } };
   const stale = checkout({
@@ -287,7 +273,6 @@ test("rightkit-pin-behind-feed: flags stale @rightkit/* and rightkit-* pins, pas
     "crates/a/Cargo.toml": '[dependencies]\nrightkit-daemon = { path = "../daemon" }\n',
   });
   assert.deepEqual(rightkitPinBehindFeed({ ...skipped, feed }), []);
-  // A renamed dependency is the crate its `package` names: an alias that happens to be another crate's name is not judged as that crate.
   const renamedFeed = { registry: { npm: {}, cargo: { "rightkit-memory": "0.3.1", "rightkit-memory-client": "0.1.2", "rightkit-daemon": "0.9.5" } } };
   const renamed = checkout({ "Cargo.toml": '[workspace]\n[workspace.dependencies]\nrightkit-memory = { package = "rightkit-memory-client", version = "=0.1.2" }\nhost-daemon = { package = "rightkit-daemon", version = "=0.9.4" }\n' });
   assert.deepEqual(rightkitPinBehindFeed({ ...renamed, feed: renamedFeed }).map((f) => f.subject), ["workspace.dependencies:rightkit-daemon"]);
@@ -306,8 +291,6 @@ test("preseal-script-missing: fails when literal preSeal script is missing, pass
   assert.deepEqual(preSealScriptMissing(present), []);
   assert.deepEqual(preSealScriptMissing(checkout({ "right-release.config.mjs": config() })), []);
 });
-
-// ---- registration --------------------------------------------------------------------------------------------------------------------
 
 test("the six rules are registered with their tiers; the two sealing refusals cannot be excused by a baseline", () => {
   const byId = new Map(RULES.map((rule) => [rule.id, rule]));

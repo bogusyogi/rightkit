@@ -1,12 +1,3 @@
-// right-release hooks: the advisory pre-commit ownership gate is retired (docs/GATE-CONTRACT.md: "Commit and push run no gate and no
-// local hook checks"). Nothing here writes a hook any more.
-//
-//   right-release hooks install [--app <dir>]   (`right-release hooks install` is `rightkit-gate install-hook`: it retires the hook)
-//
-// An earlier release wrote `.git/hooks/pre-commit` (or the one in core.hooksPath) running `right-release ownership --staged`, and
-// kept a foreign pre-commit as pre-commit.rightkit-foreign. Retirement removes the hook by its own marker only and puts the foreign
-// pre-commit back. `right-release ownership --staged` stays a manual command; broker admission and the release gate remain
-// authoritative.
 import { lstatSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +15,6 @@ function git(cwd, args) {
   return String(result.stdout).trim();
 }
 
-/** The directory git runs hooks from: core.hooksPath when configured, else the common hooks directory. */
 export function hooksDirectoryFor(root) {
   const configured = git(root, ["config", "--get", "core.hooksPath"]);
   if (configured) return path.resolve(root, configured);
@@ -33,7 +23,6 @@ export function hooksDirectoryFor(root) {
   return path.resolve(root, common);
 }
 
-/** Remove the ownership pre-commit hook an earlier release wrote, restoring the foreign pre-commit it displaced. { status: "retired" | "restored" | "absent", file } */
 export function retirePreCommitHook(repoDir) {
   const root = repositoryRootFor(repoDir);
   const hooksDir = hooksDirectoryFor(root);

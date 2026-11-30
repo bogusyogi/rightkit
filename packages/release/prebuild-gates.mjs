@@ -1,5 +1,3 @@
-// Source-level release gates that run before a build starts. The build (release.mjs) and `doctor --gates` call the
-// same function, so the doctor can never pass a config the build refuses. Gate order is part of the contract.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
@@ -25,8 +23,6 @@ function git(cwd, runArgs) {
 
 const BUILTIN_ERRORS = new Set([TypeError, RangeError, ReferenceError, SyntaxError, EvalError, URIError]);
 
-// The text of a thrown value as a finding. A gate refuses by throwing an ordinary Error (its message is the exact refusal
-// text); a built-in runtime error (TypeError, ...) is a defect in a gate or its input, so the finding says which gate threw.
 function thrownText(name, error) {
   if (error instanceof Error) return BUILTIN_ERRORS.has(error.constructor) ? `gate ${name} threw ${error.name}: ${error.message}` : error.message;
   return `gate ${name} threw a non-Error value: ${String(error)}`;
@@ -61,7 +57,6 @@ export function evaluatePrebuildGates({ root, config, target, platform, iosSpec,
   const state = { devtoolsAllowance: { mode: "denied" }, inventoryText: null, presenceAccepted: [] };
   const findings = [];
   const failed = new Set();
-  // Run one gate: `after` names the gates it depends on. Returns { ok, value }; a blocked or failed gate is a finding.
   const gate = (name, after, run) => {
     const blocker = after.find((dependency) => failed.has(dependency));
     if (blocker) {
@@ -78,14 +73,12 @@ export function evaluatePrebuildGates({ root, config, target, platform, iosSpec,
     }
   };
 
-  // 1. what the release-switch scan can see: the Rust a build compiles is checked from the manifest it compiles.
   const inputs = gate("switch-inputs", [], () => {
     const switchInputs = releaseSwitchInputs({ appRoot: root, config, target, prepare: iosSpec?.prepare ?? [], nativeIos });
     if (switchInputs.problems.length) throw new Error(`${config.app ?? "app"} ios release-switch scan cannot see what is built:\n- ${switchInputs.problems.join("\n- ")}`);
     return switchInputs;
   });
   const switchInputs = inputs.value;
-  // 2. devtools allowance and forbidden build features.
   gate("devtools-allowance", [], () => {
     state.devtoolsAllowance = resolveDevtoolsAllowance({ config, root });
     if (state.devtoolsAllowance.mode === "content-only") console.log(`right-release: devtools allowance recorded: ${JSON.stringify(devtoolsEvidence(state.devtoolsAllowance))}`);
@@ -101,12 +94,10 @@ export function evaluatePrebuildGates({ root, config, target, platform, iosSpec,
       { label: "target.gradle", command: target.gradle },
     ] });
   });
-  // 3. M12: the frontend build resolves in production mode only.
   gate("production-mode", [], () => {
     const modeProblems = productionModeProblems({ appRoot: root });
     if (modeProblems.length) throw new Error(`${config.app ?? "app"} release frontend is not production-only:\n- ${modeProblems.join("\n- ")}`);
   });
-  // 4. D4 (M21/M23): dependencies, the resolved feature graph and the source switch inventory.
   let releaseSwitchInventoryText = null;
   const inventory = gate("switch-inventory", [], () => {
     const inventoryPath = path.resolve(root, config.releaseSwitches?.inventory ?? "switches.json");
@@ -131,7 +122,6 @@ export function evaluatePrebuildGates({ root, config, target, platform, iosSpec,
         cargoManifest: switchInputs.cargoManifest,
         rust: config.releaseSwitches?.rust,
         features: config.releaseSwitches?.features ?? [],
-        // The shipped triples (never "all": the build broker refuses it); evaluated on the raw config target.
         triples: () => shippedRustTriples({ platform, target: config.targets?.[platform] }),
         commandTexts: closureCommands,
       });
@@ -142,7 +132,6 @@ export function evaluatePrebuildGates({ root, config, target, platform, iosSpec,
       console.log(`right-release: dry run: ${error.message}`);
     }
   });
-  // The scan roots: iOS scans its Xcode project and local packages; other platforms scan the app root minus the declared non-shipped dirs.
   let sourceRoots;
   let skipRoots;
   let repoTop;
@@ -152,7 +141,6 @@ export function evaluatePrebuildGates({ root, config, target, platform, iosSpec,
     gate("source-switch-roots", ["closure-commands", ...(strict ? ["feature-closure"] : [])], () => {
       if (platform === "ios") {
         repoTop = git(root, ["rev-parse", "--show-toplevel"]);
-        // Git reports the canonical path; a caller's root may be a symlink or a Windows short name (hosted temp roots).
         appRootReal = nativeReal(root);
         const swiftSide = (iosOwnershipScope({ repoRoot: repoTop, appRoot: appRootReal, target: config.targets?.ios }) ?? []).filter((dir) => dir !== ".rightkit").map((dir) => path.join(repoTop, dir));
         sourceRoots = [...new Set([...swiftSide, ...localCrateDirsFromTree(treeText, repoTop)])].sort();
@@ -173,14 +161,12 @@ export function evaluatePrebuildGates({ root, config, target, platform, iosSpec,
       });
     }
   }
-  // The scan itself reads the closure commands, the devtools allowance, the tree (strict: a failed closure is no input) and the roots.
   const scanAfter = ["closure-commands", "devtools-allowance", "switch-inventory", ...(strict ? ["feature-closure"] : []), ...(releaseSwitchInventoryText != null ? ["source-switch-roots"] : [])];
   gate("release-switches", scanAfter, () => {
     const closureInput = { treeText, devtools: state.devtoolsAllowance, remoteHost: config.releaseSwitches?.remoteHost, remoteLoopback: config.releaseSwitches?.remoteLoopback, commands: closureCommands.map((c) => commandTokens(c)) };
     if (releaseSwitchInventoryText != null) {
       const envHelpers = config.releaseSwitches?.envHelpers;
       assertNoReleaseSwitches({ ...closureInput, sourceRoot: root, sourceRoots, skipRoots, inventoryText: releaseSwitchInventoryText, appForbid: config.releaseSwitches?.forbid ?? [], envHelpers }, "source switch inventory");
-      // Names that release code only scrubs, clears or sets stay allowed in the binary scan after the build (rightkit#937).
       state.presenceAccepted = [...releasePresenceFindings({ inventoryText: releaseSwitchInventoryText, treeText, sourceRoot: root, sourceRoots, skipRoots, envHelpers }).accepted];
     } else if (treeText != null || closureInput.commands.length) {
       assertNoReleaseSwitches({ ...closureInput, appForbid: config.releaseSwitches?.forbid ?? [] }, "feature closure");

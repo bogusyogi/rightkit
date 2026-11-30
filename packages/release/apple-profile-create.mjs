@@ -7,12 +7,6 @@ import { spawnSync } from "./background-process.mjs";
 import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
 import { appleProfileAuth, decodeAppleProfile, findAppleSigningCertificate, signAppleApiJwt } from "./apple-profile-renew.mjs";
 
-// right-release apple-profile-create: issue a Mac Development provisioning profile
-// (MAC_APP_DEVELOPMENT) for one explicit bundle id with the ICLOUD/CloudKit capability,
-// an Apple Development signing identity and every enabled Mac device of the team.
-// Credentials follow apple-profile-renew: key id/issuer from the release config or
-// APPLE_API_KEY/APPLE_API_ISSUER, the .p8 from a file path, never inline PEM.
-
 const ASC = "https://api.appstoreconnect.apple.com";
 const PROFILE_TYPE = "MAC_APP_DEVELOPMENT";
 const DIRECT_TYPE = "MAC_APP_DIRECT";
@@ -35,8 +29,6 @@ export function containerManualSteps(bundleId, containers) {
   ].join("\n");
 }
 
-// ---- PKCS#10 CSR built with node:crypto only (no openssl binary) -------------------
-
 const derLength = (n) => n < 0x80 ? Buffer.from([n]) : n < 0x100 ? Buffer.from([0x81, n]) : Buffer.from([0x82, n >> 8, n & 0xff]);
 const tlv = (tag, ...parts) => { const body = Buffer.concat(parts); return Buffer.concat([Buffer.from([tag]), derLength(body.length), body]); };
 
@@ -49,8 +41,6 @@ export function buildCsr(commonName, { privateKey, publicKey }) {
   const pem = `-----BEGIN CERTIFICATE REQUEST-----\n${der.toString("base64").replace(/(.{64})/g, "$1\n").replace(/\n$/, "")}\n-----END CERTIFICATE REQUEST-----\n`;
   return { der, info, signature, pem };
 }
-
-// ---- arguments ---------------------------------------------------------------------
 
 const CONTAINER_PATTERN = /^iCloud\.[A-Za-z0-9][A-Za-z0-9.-]*$/;
 const BUNDLE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9.-]*$/;
@@ -93,8 +83,6 @@ function validateProfileMode({ type, certificate, containers = [], registerDevic
   if (containers.length || registerDevices.length || keyOut) fail("APPLE_PROFILE_USAGE", "Direct profiles refuse iCloud containers, device registration & key output.");
 }
 
-// Key material must never ride in config, the environment or arguments. Unlike the
-// renew command this refusal applies on every host.
 export function assertNoInlinePem(env, config, extra = []) {
   const asc = config.appStoreConnect ?? {};
   const named = [["APPLE_API_KEY_PATH", env.APPLE_API_KEY_PATH], ["APPLE_API_KEY", env.APPLE_API_KEY], ["APPLE_API_ISSUER", env.APPLE_API_ISSUER],
@@ -103,8 +91,6 @@ export function assertNoInlinePem(env, config, extra = []) {
     if (String(value ?? "").includes(PEM_MARKER)) fail("APPLE_PROFILE_INLINE_PEM_REFUSED", `${label} carries inline key material; supply the .p8 as a file path (appStoreConnect.keyPath or APPLE_API_KEY_PATH).`);
   }
 }
-
-// ---- local identities --------------------------------------------------------------
 
 function localDevelopmentIdentities(run, now, { tolerant }) {
   const call = (command, args) => {
@@ -121,8 +107,6 @@ function localDevelopmentIdentities(run, now, { tolerant }) {
     return { sha1: sha1(cert.raw), serialNumber: cert.serialNumber, name: /^CN=(.+)$/m.exec(cert.subject)?.[1], expires: Date.parse(cert.validTo), issued: Date.parse(cert.validFrom) };
   }).filter((cert) => valid.has(cert.sha1) && cert.name?.startsWith("Apple Development:") && cert.issued <= now.getTime() && cert.expires > now.getTime());
 }
-
-// ---- main flow ---------------------------------------------------------------------
 
 export async function createAppleProfile({ root, config = {}, bundleId, name, containers = [], type = PROFILE_TYPE, certificate = "create", out, dryRun = true, registerDevices = [], keyOut = "", expectedTeam, expectedKeychainGroup, env = process.env, run = spawnSync, fetch: fetchApi = globalThis.fetch, jwtSigner = signAppleApiJwt, now = new Date(), log = console.log, platform = process.platform, home = os.homedir() }) {
   validateProfileMode({ type, certificate, containers, registerDevices, keyOut, expectedTeam, expectedKeychainGroup });
@@ -148,7 +132,7 @@ export async function createAppleProfile({ root, config = {}, bundleId, name, co
     if (response.status === 403) { const error = new AppleProfileCreateError("APPLE_PROFILE_INSUFFICIENT_ROLE", "ASC key lacks permission for Certificates, Identifiers & Profiles (403); it needs the Admin or App Manager role."); error.status = 403; throw error; }
     if (!response.ok) {
       let detail = "";
-      try { const parsed = await response.json(); detail = String(parsed?.errors?.[0]?.detail ?? parsed?.errors?.[0]?.title ?? "").slice(0, 240); } catch { /* no body */ }
+      try { const parsed = await response.json(); detail = String(parsed?.errors?.[0]?.detail ?? parsed?.errors?.[0]?.title ?? "").slice(0, 240); } catch {  }
       const error = new AppleProfileCreateError("APPLE_PROFILE_API_FAILED", `ASC ${method} ${url.pathname} returned HTTP ${response.status}${detail ? `: ${detail}` : ""}.`);
       error.status = response.status; throw error;
     }
@@ -175,7 +159,6 @@ export async function createAppleProfile({ root, config = {}, bundleId, name, co
 
   if (type === DIRECT_TYPE) return createDirectProfile({ bundleId, name, certificate, expectedTeam, expectedKeychainGroup, outFile, dryRun, env, run, now, log, request, list, mutate, plan });
 
-  // (1) bundle id
   const bundles = await list(query("/v1/bundleIds", { "filter[identifier]": bundleId, limit: "200" }));
   let bundle = bundles.find((item) => item.attributes?.identifier === bundleId && ["MAC_OS", "UNIVERSAL"].includes(item.attributes?.platform));
   plan.bundleId = { identifier: bundleId, id: bundle?.id ?? null, action: bundle ? "reuse" : "create" };
@@ -184,7 +167,6 @@ export async function createAppleProfile({ root, config = {}, bundleId, name, co
     if (result) { bundle = result.data; plan.bundleId.id = bundle?.id ?? null; if (!bundle?.id) fail("APPLE_PROFILE_API_INVALID", "ASC did not return a created bundleId."); }
   }
 
-  // (2) ICLOUD capability with CloudKit, and the container
   const icloudSettings = [{ key: "ICLOUD_VERSION", options: [{ key: "XCODE_6" }] }];
   const capabilities = bundle ? await list(`/v1/bundleIds/${enc(bundle.id)}/bundleIdCapabilities`) : [];
   const icloud = capabilities.find((item) => item.attributes?.capabilityType === "ICLOUD");
@@ -203,7 +185,6 @@ export async function createAppleProfile({ root, config = {}, bundleId, name, co
   }
   plan.containers = containers.map((identifier) => ({ identifier, assignment: "not-verifiable-via-api", verification: "checked on the issued profile entitlements before it is written" }));
 
-  // (4 first, so a missing device list is found before any certificate is created)
   const devices = await list(query("/v1/devices", { "filter[platform]": "MAC_OS", limit: "200" }));
   const registered = [];
   for (const raw of registerDevices) {
@@ -219,7 +200,6 @@ export async function createAppleProfile({ root, config = {}, bundleId, name, co
   if (!enabledDevices.length && !dryRun) fail("APPLE_PROFILE_NO_DEVICES", "No enabled Mac devices in ASC; pass --register-device <UDID> for this Mac.");
   const deviceIds = [...enabledDevices.map((item) => item.id), ...(dryRun ? registered.map(() => "<new device id>") : [])];
 
-  // (3) Apple Development certificate
   const local = localDevelopmentIdentities(run, now, { tolerant: dryRun });
   let ascCert, mode, generate = false;
   if (certificate !== "create") {
@@ -254,7 +234,6 @@ export async function createAppleProfile({ root, config = {}, bundleId, name, co
   }
   const certificateSha1 = plan.certificate.sha1;
 
-  // (5) profile
   const profiles = bundle && ascCert ? await list(query("/v1/profiles", { "filter[name]": name, "filter[profileType]": PROFILE_TYPE, limit: "200" })) : [];
   let profile = profiles.find((item) => item.attributes?.name === name);
   let content = null, createdNow = false;
@@ -284,7 +263,6 @@ export async function createAppleProfile({ root, config = {}, bundleId, name, co
   log(JSON.stringify({ ...plan, calls: undefined }, null, 2));
   if (dryRun) { plan.writes = `would write ${outFile} (0600)`; log(`PLANNED write ${outFile} with mode 0600`); return plan; }
 
-  // verify, then write 0600
   if (typeof content !== "string" || !/^[A-Za-z0-9+/]+={0,2}$/.test(content)) fail("APPLE_PROFILE_API_INVALID", "ASC profileContent is missing or invalid.");
   mkdirSync(path.dirname(outFile), { recursive: true });
   const temporary = `${outFile}.create-${randomUUID()}.tmp`;
@@ -292,7 +270,7 @@ export async function createAppleProfile({ root, config = {}, bundleId, name, co
     writeFileSync(temporary, Buffer.from(content, "base64"), { flag: "wx", mode: 0o600 });
     const problems = verifyIssuedProfile(decodeAppleProfile(temporary, { run }), { bundleId, containers, certificateSha1, deviceUdids: enabledDevices.map((item) => item.attributes.udid), now });
     if (problems.containers.length) {
-      if (createdNow) { try { await request("DELETE", `/v1/profiles/${enc(profile.id)}`); } catch { /* best effort; reported below */ } }
+      if (createdNow) { try { await request("DELETE", `/v1/profiles/${enc(profile.id)}`); } catch {  } }
       fail("APPLE_PROFILE_ICLOUD_CONTAINER_UNASSIGNED", `The issued profile does not carry iCloud container(s) ${problems.containers.join(", ")}${createdNow ? " (the profile just created was deleted again)" : ""}.\n${containerManualSteps(bundleId, containers)}`);
     }
     if (problems.other.length) fail("APPLE_PROFILE_VERIFY_FAILED", `Issued profile ${profile.id} failed verification: ${problems.other.join("; ")}. Nothing was written to ${outFile}.`);
@@ -304,8 +282,6 @@ export async function createAppleProfile({ root, config = {}, bundleId, name, co
   return { ...plan, profileId: profile.id, identitySha1: certificateSha1 };
 }
 
-// Direct profiles authorize one selected existing Developer ID identity. No device,
-// capability, certificate or key creation is reachable from this branch.
 async function createDirectProfile({ bundleId, name, certificate, expectedTeam, expectedKeychainGroup, outFile, dryRun, env, run, now, log, request, list, mutate, plan }) {
   const ascCert = (await request("GET", `/v1/certificates/${enc(certificate)}`)).data;
   if (!ascCert?.id || ascCert.id !== certificate) fail("APPLE_PROFILE_CERT_NOT_IN_ASC", "Selected certificate is absent from ASC.");
@@ -325,7 +301,6 @@ async function createDirectProfile({ bundleId, name, certificate, expectedTeam, 
   const matching = bundles.filter((item) => item.attributes?.identifier === bundleId);
   if (matching.length > 1 || (matching.length && !["MAC_OS", "UNIVERSAL"].includes(matching[0].attributes?.platform))) fail("APPLE_PROFILE_BUNDLE_CONFLICT", "Existing bundle identifier has conflicting platform or duplicate resources.");
   let bundle = matching[0];
-  // Look across types so a dedicated name is never silently duplicated.
   const profiles = (await list(query("/v1/profiles", { "filter[name]": name, limit: "200" }))).filter((item) => item.attributes?.name === name);
   if (profiles.length > 1) fail("APPLE_PROFILE_NAME_CONFLICT", "More than one profile already uses this dedicated name.");
   let profile = profiles[0];
@@ -383,13 +358,9 @@ export function verifyDirectProfile(decoded, { bundleId, name, expectedTeam, exp
   if (!(Date.parse(decoded.ExpirationDate) > now.getTime())) problems.push("expired or missing expiration");
   if (decoded.ProvisionsAllDevices !== true) problems.push("not an all-devices direct profile");
   const debugKeys = ["get-task-allow", "com.apple.security.get-task-allow"].filter((key) => Object.hasOwn(entitlements, key));
-  // Profiles carry an entitlement allowlist (Apple TN3125). Direct profiles may
-  // omit debugging entirely; every present alias must still be boolean false.
   if (debugKeys.some((key) => entitlements[key] !== false)) problems.push("debugging is not disabled");
   if (!certificateSha1 || !(decoded.DeveloperCertificates ?? []).some((data) => sha1(Buffer.from(data, "base64")) === certificateSha1)) problems.push("selected certificate not authorized");
   const groups = entitlements["keychain-access-groups"];
-  // Apple-issued terminal wildcards may authorize an exact app group. This never
-  // changes the app's requested entitlements or permits wildcard CLI input.
   if (!Array.isArray(groups) || !groups.some((group) => group === expectedKeychainGroup || (typeof group === "string" && group.startsWith(`${expectedTeam}.`) && /^[^*]+\*$/u.test(group) && expectedKeychainGroup.startsWith(group.slice(0, -1))))) problems.push("keychain group not authorized");
   if (problems.length) fail("APPLE_PROFILE_VERIFY_FAILED", `Direct profile failed verification: ${problems.join("; ")}.`);
 }
@@ -422,8 +393,6 @@ async function createCertificate({ commonName, request, run, keyOut, home, log }
     return result.stdout;
   };
   try {
-    // The key is stored BEFORE the certificate is requested, so a failure can never
-    // leave a certificate in ASC whose private key is lost. Key bytes are never logged.
     const keyFile = keyOut || path.join(scratch, "key.pem");
     writeFileSync(keyFile, privateKey.export({ type: "pkcs1", format: "pem" }), { mode: 0o600, flag: keyOut ? "wx" : "w" });
     if (!keyOut) {

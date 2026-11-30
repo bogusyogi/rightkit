@@ -54,7 +54,7 @@ export function parseMacResourceSnapshot({ memory = "", swap = "", thermal = "" 
 
 export function parseWindowsResourceSnapshot({ system = "", fallbackTotalBytes = os.totalmem(), fallbackFreeBytes = os.freemem() } = {}) {
   let parsed = {};
-  try { parsed = JSON.parse(String(system).trim().replace(/^\uFEFF/, "")); } catch { /* use Node memory fallback */ }
+  try { parsed = JSON.parse(String(system).trim().replace(/^\uFEFF/, "")); } catch {  }
   const totalMemoryBytes = Number(parsed.TotalBytes) > 0 ? Number(parsed.TotalBytes) : Number(fallbackTotalBytes);
   const freeMemoryBytes = Number(parsed.FreeBytes) >= 0 ? Number(parsed.FreeBytes) : Number(fallbackFreeBytes);
   const cpuLoadPercent = parsed.CpuLoadPercent === null || parsed.CpuLoadPercent === undefined ? null : Number(parsed.CpuLoadPercent);
@@ -182,7 +182,7 @@ export function terminateProcessTree(pid, { platform = process.platform, run = s
   }
   try { kill(-Number(pid), "SIGTERM"); } catch { try { kill(Number(pid), "SIGTERM"); } catch { return; } }
   pause(500);
-  if (treeAlive(pid)) { try { kill(-Number(pid), "SIGKILL"); } catch { try { kill(Number(pid), "SIGKILL"); } catch { /* gone */ } } }
+  if (treeAlive(pid)) { try { kill(-Number(pid), "SIGKILL"); } catch { try { kill(Number(pid), "SIGKILL"); } catch {  } } }
 }
 
 export async function watchOwnedProcessTree(
@@ -235,16 +235,11 @@ export function heavySlotDecision({ env = process.env, brokerHost = false } = {}
   return { take: true, localSteps: false, inherited: false, skipReason: null };
 }
 
-/** The slot decision and the slot it asks for, in one step: what a release run takes before it starts. `acquire` is a seam for tests. */
 export function acquireRunHeavySlot({ env = process.env, brokerHost = false, acquire = acquireHeavyWorkSlot, ...options } = {}) {
   const decision = heavySlotDecision({ env, brokerHost });
   return { decision, slot: decision.take ? acquire(options) : null };
 }
 
-/**
- * Runs the local step `run` holding the heavy-work slot when the decision says the run holds none but has local steps (a broker host: its own `pnpm install` is a process
- * the broker never sees); otherwise `run` runs as it is (the run holds the slot, or inherits one). `onSlot(slot)` is told when the slot is taken and `onSlot(null)` when it ends.
- */
 export async function withLocalHeavySlot(decision, run, { acquire = acquireHeavyWorkSlot, onSlot = () => {}, ...options } = {}) {
   if (!decision?.localSteps) return run(null);
   const slot = acquire(options);
@@ -277,7 +272,6 @@ export function acquireHeavyWorkSlot({
   const token = randomUUID();
   const started = Date.now();
   let lastReport = 0;
-  // Wait attribution: who held the slot, and how long each layer made us wait.
   const waits = { layer: "heavy-work-slot", slotWaitMs: 0, slotBlockers: [], resourceWaitMs: 0, resourceBlockers: [], totalMs: 0 };
   const noteSlotBlocker = (owner) => {
     const identity = owner ? { pid: owner.pid ?? null, argv: Array.isArray(owner.argv) ? owner.argv.slice(0, 8).join(" ").slice(0, 200) : null, since: owner.createdAt ?? null } : { pid: null, argv: null, since: null, starting: true };

@@ -4,33 +4,11 @@ import { createHash } from "node:crypto";
 import { spawnSync } from "./background-process.mjs";
 import { previousPathOf } from "./in-place-install.mjs";
 
-/**
- * `right-release install-app --installer <Setup.exe> --dest <install folder> --exe <App.exe> [--payload <file>]... [--payload-manifest <json>]` on Windows (Orthic-Labs/rightkit#258).
- *
- * The same rule as the macOS install: the app is installed and updated IN PLACE at one fixed folder (`--dest`, the
- * folder the NSIS installer already owns, for example `%LOCALAPPDATA%\Programs\Pulse`). The silent installer is pinned to the
- * fixed folder with `/D=` so it cannot choose another one.
- *
- * DATA SAFETY (Orthic-Labs/rightkit#348): the install folder can also hold USER DATA (CodeRight keeps coderight.db, its WAL,
- * state and models in `%LOCALAPPDATA%\CodeRight`). So this module NEVER copies, restores, removes or overwrites the whole
- * install folder. Rollback is PAYLOAD-ONLY, from an explicit allowlist of the files the installer itself writes:
- *   - the allowlist is `--payload <relative file>` (repeatable) and/or `--payload-manifest <json file>` (`{ "files": [...] }` or a bare array)
- *     plus the `--exe` file; entries are relative regular files inside `--dest`, no directories, wildcards, `..` or drive paths;
- *   - with NO declared payload the allowlist is just the `--exe` file (always backed up and restored; nothing else is);
- *   - no path segment from `--dest` down to an allowlisted file may be a symlink or junction (reparse point); one is refused before backup and before restore or removal;
- *   - the TRANSIENT backup is `<dest>.previous`, holding only the allowlisted files that existed before; it is
- *     deleted after a successful install and after a failure restore, so no copy is ever retained (D01);
- *   - a failed install restores only allowlisted files that existed before and removes only allowlisted files the failed run newly wrote;
- *     it never touches any other file in `--dest`; a stale `<dest>.previous` is cleaned allowlist-scope only,
- *     never as a whole install directory.
- * Dev installs do not pass through this module: they keep no backup at all (see development.mjs, install-app.mjs --dev).
- */
 export class InstallAppWindowsError extends Error {
   constructor(code, message) { super(message); this.name = "InstallAppWindowsError"; this.code = code; }
 }
 
 export function windowsInstallArguments(dest) {
-  // NSIS: /D must be the last argument, unquoted, and names the install folder.
   return ["/S", `/D=${dest}`];
 }
 
@@ -38,7 +16,6 @@ const sha256 = (fs, file) => createHash("sha256").update(fs.readFileSync(file)).
 
 const SEGMENT_BAD = /[<>:"|?*\0]/;
 
-/** One allowlist entry as a normalized `a/b/c` relative file path, or a usage error. */
 function normalizePayloadEntry(entry) {
   if (typeof entry !== "string" || !entry.trim()) throw new InstallAppWindowsError("usage", "a payload entry must be a non-empty relative file path");
   if (path.win32.isAbsolute(entry) || path.posix.isAbsolute(entry) || /^[A-Za-z]:/.test(entry)) throw new InstallAppWindowsError("usage", `payload entry ${JSON.stringify(entry)} must be relative to --dest, not absolute`);
@@ -49,7 +26,6 @@ function normalizePayloadEntry(entry) {
   return segments.join("/");
 }
 
-/** The payload allowlist: `--exe`, `--payload` entries and a `--payload-manifest` file, normalized and de-duplicated. Empty when nothing is declared. */
 export function resolvePayloadAllowlist({ exe, payload = [], payloadManifest = null }, { fs = nodeFs } = {}) {
   const declared = [...(Array.isArray(payload) ? payload : [payload])];
   if (payloadManifest) {
@@ -60,7 +36,6 @@ export function resolvePayloadAllowlist({ exe, payload = [], payloadManifest = n
     if (!Array.isArray(files)) throw new InstallAppWindowsError("usage", `--payload-manifest ${payloadManifest} must be a JSON array of relative files, or { "files": [...] }`);
     declared.push(...files);
   }
-  // `--exe` alone is the minimal allowlist: the executable is always backed up and restored; data files never are.
   const normalized = [...new Set([exe, ...declared].map(normalizePayloadEntry))];
   const lower = new Set();
   for (const entry of normalized) {
@@ -84,7 +59,6 @@ export function installAppWindows(opts, { platform = process.platform, fs = node
   const inDest = (relative) => path.win32.join(dest, ...relative.split("/"));
   const inPrevious = (relative) => path.win32.join(previous, ...relative.split("/"));
   const isFile = (file) => { try { return (fs.lstatSync ?? fs.statSync).call(fs, file).isFile(); } catch { return false; } };
-  // lstat every segment from dest down to the file; a symlink or junction anywhere in the chain is refused. A missing segment ends the walk.
   const assertNoLinks = (relative) => {
     const lstat = fs.lstatSync ?? fs.statSync;
     let current = dest;
@@ -97,7 +71,6 @@ export function installAppWindows(opts, { platform = process.platform, fs = node
   };
   event("start", { installer, dest, replacing: hadInstall, payloadFiles: allowlist.length });
 
-  // Backup: ONLY the allowlisted files that exist now, into `<dest>.previous`. The rest of --dest (user data) is never copied.
   const backedUp = [];
   const absentBefore = [];
   let backupMade = false;
@@ -109,7 +82,6 @@ export function installAppWindows(opts, { platform = process.platform, fs = node
       if (!isFile(file)) throw new InstallAppWindowsError("usage", `payload entry ${relative} is not a regular file in ${dest}; refusing to back it up or roll it back`);
       backedUp.push(relative);
     }
-    // One payload-only rollback copy, replaced on every install (this also clears a whole-folder copy an older RightKit left).
     fs.rmSync(previous, { recursive: true, force: true });
     for (const relative of backedUp) {
       fs.mkdirSync(path.win32.dirname(inPrevious(relative)), { recursive: true });
@@ -118,8 +90,6 @@ export function installAppWindows(opts, { platform = process.platform, fs = node
     backupMade = true;
     event("previous-parked", { previous, files: backedUp.length, payloadOnly: true, transient: true });
   }
-  // Delete the transient park. Ours (backupMade) is exactly the allowlisted scope we just created; a stale
-  // park from an older RightKit is cleaned allowlist-entry by allowlist-entry, never as a whole directory.
   const cleanupPrevious = () => {
     try {
       if (backupMade) { fs.rmSync(previous, { recursive: true, force: true }); return; }
@@ -127,11 +97,9 @@ export function installAppWindows(opts, { platform = process.platform, fs = node
         const file = inPrevious(relative);
         if (fs.existsSync(file) && isFile(file)) fs.rmSync(file, { force: true });
       }
-      try { fs.rmdirSync(previous); } catch { /* non-empty or absent: leave it */ }
-    } catch { /* best effort; never mask the install result */ }
+      try { fs.rmdirSync(previous); } catch {  }
+    } catch {  }
   };
-  // Roll back the payload and nothing else: restore allowlisted files that existed, remove allowlisted files this run newly wrote.
-  // Each file is restored independently; failures are collected and reported together, never masking the installer error.
   const restoreFailures = [];
   const restore = () => {
     if (!backupMade) return false;
@@ -159,7 +127,6 @@ export function installAppWindows(opts, { platform = process.platform, fs = node
     cleanupPrevious();
     throw new InstallAppWindowsError("installer-failed", `installer exited ${result.status ?? "abnormally"}${result.error ? `: ${result.error.message}` : ""}; ${restored ? `restored the ${backedUp.length} payload file(s) of ${dest} from the transient backup (now deleted); no other file was touched` : noRollback}${failureNote()}; reinstall from the release installer if the app does not launch`);
   }
-  // The installer must have updated the fixed folder: the executable is at the same path as before, not in a new folder.
   if (!fs.existsSync(installed) || fs.statSync(installed).size === 0) {
     const restored = restore();
     cleanupPrevious();

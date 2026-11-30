@@ -1,21 +1,3 @@
-// Installed QA stage artifact preparation (Orthic-Labs/rightkit#184).
-//
-// `right-release qa --stage installed` used to hand the sealed directory to the QA runner and nothing more:
-// install-app is Mac-only and nothing mounted or ran the sealed artifacts. This module opens the exact sealed
-// bytes the receipt will name, without touching real user data:
-//
-//   macOS    mounts the sealed DMG read-only and not browsable (`hdiutil attach -readonly -nobrowse -noautoopen`)
-//            at a throwaway mount root under the OS temp directory, and exposes the .app inside the mount.
-//            Nothing is copied to /Applications and no user data directory is read or written.
-//   Windows  runs the sealed NSIS installer silently (`/S /D=<throwaway dir>`; /D is the NSIS install-dir
-//            override and must be last) into a directory under the OS temp directory. Running an installer registers
-//            an uninstall entry for the current user, so it needs an explicit opt-in on a VM or throwaway host
-//            (`RIGHT_RELEASE_QA_ALLOW_INSTALL=1`) or GitHub-hosted CI. It is refused when an install directory
-//            outside the throwaway root is requested without that opt-in. Cleanup runs the installed uninstaller
-//            silently and removes the directory.
-//
-// Both paths also give the runner a throwaway QA data root (`RIGHT_RELEASE_QA_ROOT`) so the app under QA never
-// has to use the real per-user data location. The caller owns `cleanup()`; it never throws.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -35,7 +17,6 @@ export class InstalledQaError extends Error {
 
 const lower = (name) => String(name).toLowerCase();
 
-/** The one sealed DMG (macOS) or NSIS setup executable (Windows). Anything else is ambiguous and refused. */
 export function selectSealedInstaller({ files, platform }) {
   const names = (files ?? []).map((file) => file.name);
   const pick = platform === "win"
@@ -47,7 +28,6 @@ export function selectSealedInstaller({ files, platform }) {
   return pick[0];
 }
 
-/** Windows installers write an uninstall entry: only on CI, or when the operator opted in on a VM / throwaway host. */
 export function assertWindowsInstallAllowed(env = process.env) {
   const ci = env.GITHUB_ACTIONS === "true" && env.RUNNER_ENVIRONMENT === "github-hosted";
   if (ci || env[QA_ALLOW_INSTALL_ENV] === "1") return;
@@ -66,7 +46,7 @@ function prepareMac({ sealedDir, name, tmpdir, spawn, log }) {
       if (!out.ok) log({ event: "installed-qa-detach-failed", mount: mountPoint });
       mountPoint = null;
     }
-    try { rmSync(mountRoot, { recursive: true, force: true }); } catch { /* best effort */ }
+    try { rmSync(mountRoot, { recursive: true, force: true }); } catch {  }
   };
   const attached = spawn("/usr/bin/hdiutil", ["attach", "-nobrowse", "-readonly", "-noautoopen", "-mountrandom", mountRoot, "-plist", dmg], { encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
   if (attached.status !== 0) { cleanup(); throw new InstalledQaError("INSTALLED_QA_MOUNT", `hdiutil attach failed for ${name}: ${describe(attached)}`); }
@@ -94,14 +74,12 @@ function prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir }
   const cleanup = () => {
     try {
       const uninstaller = path.join(target, "uninstall.exe");
-      // `_?=<dir>` keeps the uninstaller in place and synchronous so the directory can be removed afterwards.
       if (existsSync(uninstaller)) spawn(uninstaller, ["/S", `_?=${target}`], { encoding: "utf8", windowsHide: true, shell: false });
-    } catch { /* best effort */ }
-    try { rmSync(root, { recursive: true, force: true }); } catch { /* best effort */ }
-    if (installDir) { try { rmSync(target, { recursive: true, force: true }); } catch { /* best effort */ } }
+    } catch {  }
+    try { rmSync(root, { recursive: true, force: true }); } catch {  }
+    if (installDir) { try { rmSync(target, { recursive: true, force: true }); } catch {  } }
   };
   mkdirSync(target, { recursive: true });
-  // NSIS: /S silent, /D=<dir> install directory; /D must be the last argument, unquoted.
   const result = spawn(installer, ["/S", `/D=${target}`], { encoding: "utf8", windowsHide: true, shell: false });
   if (result.status !== 0) { cleanup(); throw new InstalledQaError("INSTALLED_QA_INSTALL", `sealed installer ${name} failed: ${describe(result)}`); }
   const exes = existsSync(target) ? readdirSync(target).filter((entry) => lower(entry).endsWith(".exe") && lower(entry) !== "uninstall.exe") : [];
@@ -109,10 +87,6 @@ function prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir }
   return { kind: "nsis", installedApp: exes.length === 1 ? path.join(target, exes[0]) : null, installedDir: target, cleanup };
 }
 
-/**
- * Open the sealed installer for the runner. Returns `{ kind, installedApp, installedDir, qaRoot, env, cleanup }`.
- * `env` is merged into the runner environment; `expand` placeholders are `{installedApp}`, `{installedDir}`, `{qaRoot}`.
- */
 export function prepareInstalledArtifacts({ sealedDir, manifest, platform, installDir = null, deps = {} }) {
   const { spawn = defaultSpawnSync, tmpdir = os.tmpdir(), env = process.env, log = () => {}, hostPlatform = process.platform } = deps;
   if (platform === "mac" && hostPlatform !== "darwin") throw new InstalledQaError("INSTALLED_QA_HOST", "mounting the sealed DMG needs macOS");
@@ -122,7 +96,7 @@ export function prepareInstalledArtifacts({ sealedDir, manifest, platform, insta
     ? prepareWindows({ sealedDir, name, tmpdir, spawn, log, env, installDir })
     : prepareMac({ sealedDir, name, tmpdir, spawn, log });
   const qaRoot = mkdtempSync(path.join(tmpdir, "right-qa-root-"));
-  const cleanup = () => { opened.cleanup(); try { rmSync(qaRoot, { recursive: true, force: true }); } catch { /* best effort */ } };
+  const cleanup = () => { opened.cleanup(); try { rmSync(qaRoot, { recursive: true, force: true }); } catch {  } };
   return {
     kind: opened.kind, installedApp: opened.installedApp, installedDir: opened.installedDir, qaRoot, cleanup,
     env: {

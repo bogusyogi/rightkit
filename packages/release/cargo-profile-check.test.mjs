@@ -1,6 +1,3 @@
-// GC-A15 at the check stage (bin/rightkit-gate.mjs cargoProfileRuleLines): an app commit that carries a Cargo profile table other than
-// [profile.release] is refused by check, not only by the release tool. Judged per app root the commit tracks (the directory of a
-// right-release.config), by the release tool's own scan of the commit's snapshot. RightKit's own repository is not an app and gives no line.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -10,7 +7,6 @@ import { cargoProfileRuleLines } from "./bin/rightkit-gate.mjs";
 
 const PACKAGE = (name) => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n`;
 
-/** A snapshot directory holding `files` ({ "relative/path": text }); returns { dir, tracked }. */
 function snapshot(t, files) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-profile-check-")));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

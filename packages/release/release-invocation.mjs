@@ -12,17 +12,10 @@ function git(cwd, args) {
   return result.stdout;
 }
 
-// The native call expands Windows 8.3 short names (RUNNER~1), which Git reports in long form.
 function canonical(file) {
   return path.normalize(realpathSync.native(file)).toLowerCase();
 }
 
-/**
- * The release must run from the primary Git worktree. `split` is a door source split (release-source-identity.mjs, row 7.04): the
- * process then builds the selected commit's snapshot, so the checkout's branch, its HEAD and whether it is detached are irrelevant
- * (GATE-CONTRACT.md: the primary checkout's state is not a build input). Only the primary-worktree identity is still required. Without
- * `split` every check is exactly as it was.
- */
 export function assertPrimaryReleaseCheckout(repoRoot, env = process.env, { split = false } = {}) {
   const worktrees = git(repoRoot, ["worktree", "list", "--porcelain"]);
   const gitDir = git(repoRoot, ["rev-parse", "--git-dir"]).trim();
@@ -76,16 +69,6 @@ function isVerifiedGithubActionsTagCheckout(repoRoot, env) {
   return repository?.toLowerCase() === env.GITHUB_REPOSITORY.toLowerCase();
 }
 
-// A tag-last release chain never has a tag to check out: the whole point is that
-// publication mints the tag only after qualification passes. Every stage instead
-// checks out one exact commit SHA admitted from the default branch, which leaves
-// HEAD detached. Refusing that would force the retired tag-first shape back.
-//
-// This exemption is deliberately STRICTER than the tag one above. A tag proves
-// only that some ref points at this commit; here the commit must additionally be
-// the exact revision this run was admitted against AND be genuinely reachable
-// from the remote branch the dispatch came from, so a detached HEAD parked on an
-// arbitrary, orphaned, or force-pushed commit is still refused.
 function isVerifiedGithubActionsAdmittedDispatch(repoRoot, env) {
   const sha = env.GITHUB_SHA;
   const admitted = env.RIGHT_GIT_SOURCE_REVISION;
@@ -98,8 +81,6 @@ function isVerifiedGithubActionsAdmittedDispatch(repoRoot, env) {
     || !/^[a-f0-9]{40}$/.test(admitted ?? "")
     || !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(env.GITHUB_REPOSITORY ?? "")
   ) return false;
-  // The checkout must be the exact revision the admission stage bound this run
-  // to — not merely some commit the dispatch happened to land on.
   const head = git(repoRoot, ["rev-parse", "HEAD"]).trim();
   if (head !== admitted) return false;
   let origin;
@@ -110,8 +91,6 @@ function isVerifiedGithubActionsAdmittedDispatch(repoRoot, env) {
   }
   const repository = origin.match(/(?:github\.com[/:])([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/i)?.[1];
   if (repository?.toLowerCase() !== env.GITHUB_REPOSITORY.toLowerCase()) return false;
-  // Reachability from the remote branch that was dispatched. A shallow or
-  // ref-less checkout cannot prove this, and so does not get the exemption.
   const dispatchBranch = (env.GITHUB_REF ?? "").replace(/^refs\/heads\//, "");
   const remoteRef = `refs/remotes/origin/${dispatchBranch}`;
   if (spawnSync("git", ["rev-parse", "--verify", "--quiet", remoteRef], { cwd: repoRoot, windowsHide: true }).status !== 0) return false;
@@ -136,27 +115,16 @@ export function resolveConfiguredBuildInputs(config, target, label = "release co
   return configured;
 }
 
-/** The validated or raw iOS package spec of a target (`targets.ios.iosPackage`, or the recipe the build expands it to). */
 export function iosPackageSpecOf(target) {
   if (target?.recipe?.kind === "iosPackage") return target.recipe.spec ?? {};
   if (target?.iosPackage && typeof target.iosPackage === "object") return target.iosPackage;
   return null;
 }
 
-/**
- * Native iOS mode: an iOS target with iosPackage and no src-tauri/Cargo.toml (a declared nativeAssembly.cargoManifest does not
- * leave it). The app is an xcodegen project built by xcodebuild, not a Tauri host: no broker target, no target bridge, no
- * Tauri layout. A declared manifest only pins its Cargo.toml and Cargo.lock as inputs; iosPackage.prepare runs the cargo build.
- * An iOS app that has src-tauri/Cargo.toml (Pulse) keeps the Cargo-backed behaviour exactly.
- */
 export function isNativeIosTarget({ appRoot, target, exists } = {}) {
   return iosPackageSpecOf(target) !== null && !hasDefaultTauriManifest({ appRoot, exists });
 }
 
-/**
- * prepare commands exist to build the app's Rust static library. Without a declared nativeAssembly.cargoManifest the release
- * would hash and seal none of that Rust source graph, so a native iOS target may not carry them.
- */
 export function assertNativeIosPrepareHasManifest(iosSpec, config, appRoot) {
   if (declaredCargoManifest(config)) {
     const problems = nativeIosPrepareProblems({ appRoot, config, prepare: iosSpec?.prepare ?? [] });
@@ -169,14 +137,8 @@ export function assertNativeIosPrepareHasManifest(iosSpec, config, appRoot) {
 }
 
 const FEATURE_FLAGS = new Set(["--features", "-F", "--feature"]);
-// The only cargo subcommands a native iOS prepare may run: each takes --features and builds exactly one manifest. xtask, aliases
-// (which .cargo/config.toml can point anywhere) and cargo-<custom> subcommands are opaque to the feature scan.
 const PREPARE_SUBCOMMANDS = new Set(["build", "rustc", "check"]);
 
-/**
- * With a declared Rust manifest, every prepare command is a bare `cargo`: nothing else can be scanned for the features it enables
- * or be trusted to build only the manifest the release pins. Returns the reasons a command is refused (empty when all are fine).
- */
 export function nativeIosPrepareProblems({ appRoot, config, prepare = [] }) {
   const declared = declaredCargoManifest(config);
   if (!declared) return [];
@@ -200,15 +162,12 @@ export function nativeIosPrepareProblems({ appRoot, config, prepare = [] }) {
       const featureValue = FEATURE_FLAGS.has(arg) ? args[position + 1] : arg.startsWith("--features=") ? arg.slice("--features=".length) : /^-F.+/.test(arg) ? arg.slice(2) : undefined;
       if (featureValue !== undefined && /[$%`]/.test(featureValue)) problems.push(`${where} selects features from a variable (${arg}); the Cargo features it enables cannot be determined`);
     });
-    // No cwd fallback: cargo would otherwise build whatever Cargo.toml the working directory holds.
     if (!manifestPathSeen) problems.push(`${where} has no --manifest-path; pass --manifest-path ${declared} so it builds exactly the declared manifest`);
-    // The lock is hashed before prepare runs; without --locked cargo may rewrite it and build different dependencies.
     if (!args.some((arg) => arg === "--locked" || arg === "--frozen")) problems.push(`${where} has no --locked; pass --locked so cargo builds exactly the pinned Cargo.lock`);
   });
   return problems;
 }
 
-/** The repo-relative-to-app Package.resolved an iosPackage with trusted Swift macros/plugins pins, or null when it trusts none. */
 export function iosTrustPackageResolved(iosSpec) {
   const listed = (value) => Array.isArray(value) && value.length > 0;
   if (!listed(iosSpec?.trustedSwiftMacros) && !listed(iosSpec?.trustedSwiftPlugins)) return null;
@@ -219,7 +178,6 @@ export function iosTrustPackageResolved(iosSpec) {
 
 const outside = (root, file) => { const relative = path.relative(root, file); return relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative); };
 
-/** The Package.swift a SwiftPM target requires: the one in the app root or the config workdir, else the app root's unless the target is an Xcode-built bundle (`notarize.appBeforePackage`). */
 function swiftPackageManifestInputs({ appRoot, config, target }) {
   const roots = [appRoot, path.resolve(appRoot, config?.workdir ?? ".")];
   const found = roots.map((root) => path.join(root, "Package.swift")).find((file) => existsSync(file));
@@ -232,8 +190,6 @@ export function resolveReleaseBuildInputs({ repoRoot, appRoot, configPath, confi
   const iosSpec = iosPackageSpecOf(target);
   const nativeIos = !swift && isNativeIosTarget({ appRoot, target });
   if (nativeIos) assertNativeIosPrepareHasManifest(iosSpec, config, appRoot);
-  // Native iOS: a declared manifest is resolved only to pin its Cargo.toml and lock (refused when there is no lock, or when
-  // either lies outside the repository). The returned layout is null, so no consumer links a broker target or bridges a cargo target.
   const declaredManifest = nativeIos ? declaredCargoManifest(config) : undefined;
   if (declaredManifest && outside(repoRoot, path.resolve(appRoot, declaredManifest))) throw new Error(`declared Cargo manifest ${declaredManifest} is outside the repository ${repoRoot}; a release pins only sources it can seal`);
   const pinnedLayout = nativeIos
@@ -247,23 +203,15 @@ export function resolveReleaseBuildInputs({ repoRoot, appRoot, configPath, confi
   if (nativeIos && pinnedLayout && outside(repoRoot, pinnedLayout.lockPath)) throw new Error(`Cargo.lock ${pinnedLayout.lockPath} is outside the repository ${repoRoot}; a release pins only sources it can seal`);
   const nativeLayout = nativeIos ? null : pinnedLayout;
   const optionalIfPresent = (names) => names.map((f) => path.join(appRoot, f)).filter((f) => existsSync(f));
-  // The xcodegen spec is an input whenever iosPackage names one (a declared-but-missing spec is refused below).
-  // Only native iOS mode: an iOS app with src-tauri keeps exactly its pre-existing input set.
   const iosProjectSpec = nativeIos && typeof iosSpec?.projectSpec === "string" && iosSpec.projectSpec ? [path.resolve(appRoot, iosSpec.projectSpec)] : [];
-  // Reviewed Swift macro/plugin trust (iosPackage.trustedSwiftMacros / trustedSwiftPlugins): the Package.resolved holding the pins is a
-  // required, hashed, git-tracked release input on both iOS paths (native and src-tauri). Without a list nothing is added.
   const packageResolvedInput = iosTrustPackageResolved(iosSpec);
   if (packageResolvedInput && outside(repoRoot, path.resolve(appRoot, packageResolvedInput))) throw new Error(`Package.resolved ${packageResolvedInput} is outside the repository ${repoRoot}; a release pins only sources it can seal`);
   const iosPackageResolved = packageResolvedInput ? [path.resolve(appRoot, packageResolvedInput)] : [];
   const requiredInputs = [
     configPath,
     ...(swift
-      // SwiftPM: the Package.swift is required where the target's layout puts it (the app root or the config's workdir); an Xcode-built
-      // mac bundle that notarizes before it packages (Pulse's mac/ notch, #920) has no root SwiftPM package, so none is demanded.
-      // Package.resolved and the Node manifests only when they exist.
       ? [...swiftPackageManifestInputs({ appRoot, config, target }), ...optionalIfPresent(["Package.resolved", "package.json", "pnpm-lock.yaml"])]
       : nativeIos
-      // Native iOS: package.json and pnpm-lock.yaml only when the app has them, plus the declared Cargo manifest and its lock.
       ? [...optionalIfPresent(["package.json", "pnpm-lock.yaml"]), ...(pinnedLayout ? [pinnedLayout.manifestPath, pinnedLayout.lockPath] : [])]
       : [path.join(appRoot, "package.json"), path.join(appRoot, "pnpm-lock.yaml"), nativeLayout.manifestPath, nativeLayout.lockPath]),
     ...iosProjectSpec,
@@ -287,7 +235,6 @@ export function resolveReleaseBuildInputs({ repoRoot, appRoot, configPath, confi
   return {
     requiredInputs,
     nativeLayout,
-    // The Cargo.lock a native iOS app pins (its layout is null by design); preflight checks it like any other lock.
     cargoLockPaths: nativeIos && pinnedLayout ? [pinnedLayout.lockPath] : [],
     buildInputs: {
       include: configured.include.map(qualify),

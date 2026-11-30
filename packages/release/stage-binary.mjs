@@ -3,14 +3,6 @@ import path from "node:path";
 import { replaceFileInPlace } from "./in-place-install.mjs";
 import { resolveTargetRoot } from "./cargo-target.mjs";
 
-/**
- * A stable staged path for a development or QA binary.
- *
- * The build broker writes Cargo output to per-generation folders (`<managed>/rightkit-build-control/ws/<hash>/g/<gen>/...`)
- * and `cargo-guard` uses a hashed `dev-targets/<project>-<hash>` folder. Those are build output only: their path is not
- * stable, so NOTHING may run from them. macOS ties privacy grants to the path an app runs from, so a dev or QA binary is
- * copied in place to `<root>/.rightkit-dev-bin/<triple-or-host>/<name>` (replaced in place, no `.previous` kept) and run from there.
- */
 export const DEV_STAGE_DIRECTORY = ".rightkit-dev-bin";
 
 export function stagedBinaryPath({ root, name, triple = null }) {
@@ -19,7 +11,6 @@ export function stagedBinaryPath({ root, name, triple = null }) {
   return path.join(path.resolve(root), DEV_STAGE_DIRECTORY, triple ?? "host", name);
 }
 
-/** Copy `source` to its stable staged path in place and return that path. Never launches or keeps anything per build. */
 export function stageDevelopmentBinary({ root, source, name = path.basename(source), triple = null }) {
   const from = path.resolve(root, source);
   if (!statSync(from).isFile()) throw new Error(`staged binary source is not a file: ${from}`);
@@ -28,17 +19,11 @@ export function stageDevelopmentBinary({ root, source, name = path.basename(sour
   return destination;
 }
 
-// The dev and test profiles are written to debug and bench to release (same mapping as development.mjs).
 const profileDirectory = (profile) => (profile === "dev" || profile === "test" ? "debug" : profile === "bench" ? "release" : profile);
 
-/** `{ source }` or `{ manifestPath, bin, targetTriple?, profile? }` (resolved through Cargo's own target directory, broker or not). */
 export function resolveStageSource(entry, { root, resolveTarget = resolveTargetRoot, platform = process.platform, managedOutputDirs = [] } = {}) {
   if (entry.source) {
     const from = path.resolve(root, entry.source);
-    // GB-60: on a receipt-managed build (managedOutputDirs: the output directories signed receipts of this run named) a source path under a `target`
-    // directory is the Cargo target directory's, which the broker keeps elsewhere: it is migrated onto the receipt's directory when exactly one is known,
-    // and refused when the receipts name several (the entry must then say which: manifestPath and bin). A source path outside any target directory is a
-    // source-tree file and is used as written.
     const unique = [...new Set(managedOutputDirs)];
     const segments = path.relative(path.resolve(root), from).split(path.sep).filter(Boolean);
     const at = segments.indexOf("target");

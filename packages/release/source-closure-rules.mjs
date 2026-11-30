@@ -1,23 +1,3 @@
-// Sealed source-closure freshness for the app check. A committed qualification record that claims "these source files, at these
-// digests, produced me" is stale the moment one of those files changes: the claim no longer describes the tree it ships in. Legion's
-// qualification/provider-accuracy/index.json failed exactly so, only after a full Windows build (Orthic-Labs/legion runs 40149636641
-// job 121038474276 and 40158717069 job 121065535787: "AssertionError: source closure stale/incomplete"). This rule reads the same
-// data before any build, as a trusted JSON adapter: no repository code, no network, no clock.
-//
-//   source-closure  SF-01  in any committed *.json, an object { sourceClosure: { sources: { "<path>": "sha256:<hex>" }, digest } }
-//                          (a sealed record) where a listed source is missing from the tree, its bytes no longer hash to the recorded
-//                          digest, or `digest` is not sha256 over the canonical JSON of `sources` (sorted keys, no spaces, UTF-8).
-//
-// What it cannot see: a source the producer would now ADD to the closure. The closure's membership is computed by the producing
-// repository's own code, which a Class A rule never runs; that half stays with the repository's own gate after the build.
-//
-// A digest a producer computes over a projection instead of the raw bytes is declared in .rightkit/source-closures.json by NAME
-// only: { "schema": 1, "normalized": [ { "file": "<sealed json>", "transform": "<identity>", "paths"?: [...] } ] }. The identities
-// are RightKit's (APPROVED_TRANSFORMS below), never the repository's: each binds the exact source path and record families it
-// applies to, the keys it drops, and an input schema of the producer's real semantics, so a field the schema does not know is
-// refused rather than dropped. The rule applies the transform to the CURRENT bytes and compares with the sealed digest: a
-// deleted source fails, a change outside the dropped keys fails, input outside the schema fails. A repository never supplies
-// pointers; an unknown identity, or a declaration that brings its own transform, is a finding and the path is compared raw.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -30,20 +10,17 @@ const MAX_BYTES = 16 * 1024 * 1024;
 const sha256 = (bytes) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 const isPlain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** JSON with every object's keys sorted, no whitespace, non-ASCII kept: Python's json.dumps(sort_keys=True, ensure_ascii=False, separators=(",", ":")). */
 export function canonicalJson(value) {
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   if (isPlain(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
   return JSON.stringify(value);
 }
 
-/** A relative, forward-slash, non-escaping path; anything else is never read. */
 export function safeRelative(value) {
   if (typeof value !== "string" || !value || value.length > 240 || value.includes("\\") || value.includes(":") || value.startsWith("/")) return false;
   return value.split("/").every((part) => part && part !== "." && part !== "..");
 }
 
-/** Every sealed record in a parsed JSON value, depth first: [{ pointer, record }]. */
 export function* sealedRecords(node, pointer = "") {
   if (Array.isArray(node)) { for (let i = 0; i < node.length; i++) yield* sealedRecords(node[i], `${pointer}/${i}`); return; }
   if (!isPlain(node)) return;
@@ -52,8 +29,6 @@ export function* sealedRecords(node, pointer = "") {
   for (const [key, value] of Object.entries(node)) if (key !== "sourceClosure") yield* sealedRecords(value, `${pointer}/${key.replace(/~/g, "~0").replace(/\//g, "~1")}`);
 }
 
-// Legion's provider registry, as its producers read it before digesting (Orthic-Labs/legion, scripts/ci). A provider's benchmark
-// holds exactly these keys today (src/registry/providers.json at cfe76b4 and d27a3d4); a new key is refused, not dropped.
 const LEGION_BENCHMARK_KEYS = Object.freeze(["status", "requiredForCleanClaim", "qualificationDigest", "qualification"]);
 const legionRegistryProblems = (value) => {
   if (!isPlain(value) || !Array.isArray(value.providers)) return "the registry is not an object with a providers array";
@@ -66,22 +41,12 @@ const legionRegistryProblems = (value) => {
   return null;
 };
 
-/**
- * The approved transform identities. `path` is the one source each applies to (null: the declaration names text paths, for the
- * lossless line-ending identity only); `families` the record `family` values it applies to (null: any); `schema` refuses input
- * outside the producer's semantics; `project` is the producer's projection.
- */
 export const APPROVED_TRANSFORMS = Object.freeze({
-  // validate-compatibility-report-accuracy.py:104-111, audit-jvm-sdk-accuracy.py:84-92, audit-reasoning-runtime-registration.py:301-308:
-  // each pops providers[].benchmark whole and digests the canonical JSON of the rest.
   "legion-provider-registry/without-benchmark/v1": {
     path: "src/registry/providers.json", families: ["compatibility-report", "code-jvm-sdk", "reasoning-runtime"], json: true,
     schema: legionRegistryProblems,
     project: (v) => ({ ...v, providers: v.providers.map(({ benchmark: _dropped, ...rest }) => rest) }),
   },
-  // audit-mobile-native-enrollment.py:74-89 (registry_semantics, used by audit-mobile-sdk-accuracy.py:10-13) and
-  // audit-supply-chain-native-accuracy.py:68-73,94-96 (semantics): each drops benchmark status, qualificationDigest and qualification
-  // and keeps requiredForCleanClaim.
   "legion-provider-registry/without-qualification-metadata/v1": {
     path: "src/registry/providers.json", families: ["code-mobile-sdk", "supply-chain-native"], json: true,
     schema: legionRegistryProblems,
@@ -90,14 +55,11 @@ export const APPROVED_TRANSFORMS = Object.freeze({
       return { ...p, benchmark };
     }) }),
   },
-  // CRLF -> LF only: it drops no field, so the declaration names the text paths.
   "text-lf/v1": { path: null, families: null, json: false },
 });
 
-// The canonical JSON form must equal Python's; a non-integer number would print differently, so it is refused.
 const numbersExact = (v) => Array.isArray(v) ? v.every(numbersExact) : isPlain(v) ? Object.values(v).every(numbersExact) : typeof v !== "number" || Number.isSafeInteger(v);
 
-/** The digest of `bytes` under an approved identity: { digest } or { problem } when the input is outside the identity's schema. */
 export function transformedDigest(bytes, identity) {
   const transform = APPROVED_TRANSFORMS[identity];
   if (!transform) return { problem: `transform "${identity}" is not an approved RightKit identity` };
@@ -109,7 +71,6 @@ export function transformedDigest(bytes, identity) {
   return { digest: sha256(Buffer.from(canonicalJson(transform.project(value)), "utf8")) };
 }
 
-/** Parse and validate the declaration. Returns { normalized: [...], problems: [string] }. */
 export function readDeclaration(text) {
   if (text === null) return { normalized: [], problems: [] };
   let doc;
@@ -140,7 +101,6 @@ const labelOf = (record, pointer) => {
   return pointer || "/";
 };
 
-/** The source-closure rule. */
 export function sourceClosure({ root, files }) {
   const tracked = new Set(files ?? []);
   const out = [];
@@ -148,7 +108,6 @@ export function sourceClosure({ root, files }) {
   const declaration = readDeclaration(declarationText);
   for (const problem of declaration.problems) out.push({ file: SOURCE_CLOSURE_DECLARATION, subject: "declaration", problem: `${SOURCE_CLOSURE_DECLARATION} ${problem}`, fix: "repair the declaration; an unreadable exemption exempts nothing" });
   const hashes = new Map();
-  // { digest } | { problem } | null (not in the tree), per source and identity.
   const hashOf = (rel, identity = null) => {
     const key = `${rel}\0${identity ?? ""}`;
     if (!hashes.has(key)) {
@@ -165,7 +124,7 @@ export function sourceClosure({ root, files }) {
     const text = fs.readFileSync(full, "utf8");
     if (!text.includes('"sourceClosure"')) continue;
     let doc;
-    try { doc = JSON.parse(text); } catch { continue; } // json-parse rules own syntax
+    try { doc = JSON.parse(text); } catch { continue; }
     for (const { pointer, record } of sealedRecords(doc)) {
       const label = labelOf(record, pointer);
       const { sources, digest } = record.sourceClosure;

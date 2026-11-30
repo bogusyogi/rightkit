@@ -1,5 +1,3 @@
-// GC-A27 NN06: a row whose inputs did not change is never run again, and nothing is written for it. A passing rule verdict that is already stored is not
-// written back (found by acceptance case 2 on gate 0.6.63, 2026-11-24: the same commit again rewrote one rule-verdicts file; rightkit#1514).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -21,9 +19,7 @@ test("a stored passing rule verdict is read, and passing it again writes nothing
   assert.equal(fs.readFileSync(file, "utf8"), before, "the stored verdict is not rewritten");
   assert.equal(fs.statSync(file).mtimeMs, long.getTime(), "the file is not touched");
   assert.deepEqual(fs.readdirSync(path.dirname(file)), [`${key}.json`], "no temporary file is left");
-  // a verdict that cannot be read as a pass is written
   fs.writeFileSync(file, "{"); cache.pass(key); assert.equal(Boolean(cache.passed(key)), true);
-  // rightkit#1695: the app rules' pass keeps its rule count; a pass stored without one is not reused where the count is needed, and is rewritten with it.
   assert.equal(cache.passed(key, { needRules: true }), null);
   cache.pass(key, 52); assert.equal(cache.passed(key, { needRules: true })?.rules, 52);
   const kept = fs.readFileSync(file, "utf8"); cache.pass(key, 52); assert.equal(fs.readFileSync(file, "utf8"), kept, "a pass with its count is not rewritten");

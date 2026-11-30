@@ -1,4 +1,3 @@
-// What a compile report must carry before `right-release publish-local cargo` uploads a crate (rightkit#1471, rightkit#1560).
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compileReportProblems, unitListCompileProblems, UNIT_LIST_COMPILE_SCHEMA, UNIT_REPORT_SCHEMA } from "./publish-local-cargo.mjs";
@@ -38,23 +37,19 @@ test("a unit-list receipt is refused without commands, requirements or scans, or
   assert.match(compileReportProblems(unitList({ commands: undefined }), ctx).join("; "), /no broker command is recorded/);
   assert.match(compileReportProblems(unitList({ requirements: [] }), ctx).join("; "), /no requirement is recorded/);
   assert.match(compileReportProblems(unitList({ scans: [] }), ctx).join("; "), /no scan is recorded/);
-  // The last attempt decides: an earlier pass followed by a failure is no pass.
   const failedLast = command({ attempts: [{ status: "pass", snapshotEvidence: seam() }, { status: "fail", snapshotEvidence: seam() }] });
   assert.match(compileReportProblems(unitList({ commands: [failedLast] }), ctx).join("; "), /no passing broker seam receipt as its last attempt/);
   assert.deepEqual(compileReportProblems(unitList({ commands: [command({ attempts: [{ status: "fail", snapshotEvidence: seam() }, { status: "pass", snapshotEvidence: seam() }] })] }), ctx), []);
   assert.match(compileReportProblems(unitList({ commands: [command({ attempts: [] })] }), ctx).join("; "), /no passing broker seam receipt/);
-  // A pass that is not a broker seam receipt (no seam flag, no request id, no receipt digest) is no proof of a broker compile.
   for (const evidence of [{ ...seam(), seam: false }, { ...seam(), requestId: "" }, { ...seam(), receiptSha256: "abc" }, undefined]) {
     assert.match(compileReportProblems(unitList({ commands: [command({ attempts: [{ status: "pass", snapshotEvidence: evidence }] })] }), ctx).join("; "), /no passing broker seam receipt/);
   }
-  // A scan with evidence of its own must show a broker seam receipt; a scan answered from the gate's cache carries none and passes on its status.
   for (const evidence of [{ ...seam(), seam: false }, { ...seam(), requestId: "" }, { ...seam(), receiptSha256: "abc" }, null, {}]) {
     assert.match(compileReportProblems(unitList({ scans: [{ id: "clippy:x", status: "pass", snapshotEvidence: evidence }] }), ctx).join("; "), /scan clippy:x carries evidence that is not a broker seam receipt/);
   }
   assert.deepEqual(compileReportProblems(unitList({ scans: [{ id: "doc:x", status: "pass", sharedOrigin: true }] }), ctx), []);
   assert.match(compileReportProblems(unitList({ scans: [{ id: "doc:x", status: "fail", snapshotEvidence: seam() }] }), ctx).join("; "), /scan doc:x is "fail"/);
   assert.match(compileReportProblems(unitList({ scans: [{ id: "doc:x", status: "cached" }] }), ctx).join("; "), /scan doc:x is "cached"/);
-  // The unit's own commands never pass on status alone.
   assert.match(compileReportProblems(unitList({ commands: [command({ attempts: [{ status: "pass" }] })] }), ctx).join("; "), /no passing broker seam receipt/);
   assert.match(compileReportProblems(unitList({ requirements: [{ selector: unit, id: "r", status: "failed" }] }), ctx).join("; "), /requirement r/);
   assert.match(compileReportProblems(unitList({ requirements: [{ selector: "cargo:rightkit-agents", id: "r", status: "passed" }] }), ctx).join("; "), /requirement r/);

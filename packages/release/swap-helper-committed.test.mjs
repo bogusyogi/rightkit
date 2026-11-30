@@ -26,7 +26,6 @@ test("on the Mac a committed helper that matches its digest is used as it is: no
   const dir = pkg(t, "helper");
   const calls = [];
   const prepare = () => prepareSwapHelper({ workspaceRoot: dir, packageDir: dir, platform: "darwin", run: (...a) => { calls.push(a); return { status: 1 }; } });
-  // The signature check runs codesign: where it cannot run (off a Mac, or an unsigned test file) the committed path refuses as unsigned, never builds.
   assert.throws(prepare, (e) => e.code === "SWAP_HELPER_UNSIGNED");
   assert.equal(calls.length, 0, "no Cargo build");
 });

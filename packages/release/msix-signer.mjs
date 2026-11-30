@@ -1,10 +1,3 @@
-// Default signer-subject reader for .msix / .msixbundle.
-// PowerShell Get-AuthenticodeSignature returns nothing for MSIX on hosted Windows runners, so the subject
-// is read from the package's own AppxSignature.p7x: a "PKCX" magic followed by a PKCS#7 SignedData.
-// Pure Node (node:zlib + node:crypto X509Certificate + a small DER walker); no dependency, any host.
-// The certificate chosen is the one named by SignerInfo issuerAndSerialNumber (or subjectKeyIdentifier),
-// never merely the first certificate. Every failure throws MSIX_PUBLISHER_MISMATCH (fail closed).
-
 import { X509Certificate } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { inflateRawSync } from "node:zlib";
@@ -13,7 +6,6 @@ const fail = (message) => Object.assign(new Error(message), { code: "MSIX_PUBLIS
 const MAX_P7X = 4 * 1024 * 1024;
 const SIGNED_DATA_OID = "1.2.840.113549.1.7.2";
 
-// --- zip container -----------------------------------------------------------------------------
 const u64 = (b, o) => Number(b.readBigUInt64LE(o));
 
 function readAt(fd, position, length) {
@@ -27,7 +19,6 @@ function readAt(fd, position, length) {
   return buffer.subarray(0, done);
 }
 
-/** Return the bytes of the named entry of a zip file, or null when absent. */
 export function readZipEntry(file, wanted, { maxBytes = MAX_P7X } = {}) {
   const fd = openSync(file, "r");
   try {
@@ -93,15 +84,13 @@ export function readZipEntry(file, wanted, { maxBytes = MAX_P7X } = {}) {
   } finally { closeSync(fd); }
 }
 
-// --- DER ---------------------------------------------------------------------------------------
-/** Read one TLV at `at`; returns { tag, start (of header), body (start), end }. */
 function tlv(buf, at, limit = buf.length) {
   if (at + 2 > limit) throw new Error("DER truncated");
   const tag = buf[at]; let len = buf[at + 1]; let body = at + 2;
   if ((tag & 0x1f) === 0x1f) throw new Error("DER high tag numbers unsupported");
   if (len & 0x80) {
     const n = len & 0x7f;
-    if (n === 0) return indefinite(buf, tag, at, limit); // BER indefinite length
+    if (n === 0) return indefinite(buf, tag, at, limit);
     if (n > 4 || body + n > limit) throw new Error("DER bad length");
     len = 0;
     for (let i = 0; i < n; i += 1) len = len * 256 + buf[body + i];
@@ -111,7 +100,6 @@ function tlv(buf, at, limit = buf.length) {
   return { tag, start: at, body, end: body + len };
 }
 
-// BER indefinite-length constructed value: children until 00 00.
 function indefinite(buf, tag, at, limit) {
   if (!(tag & 0x20)) throw new Error("indefinite length on primitive");
   const body = at + 2; let p = body;
@@ -135,7 +123,6 @@ const oid = (buf, t) => {
 };
 const intHex = (buf, t) => { let h = buf.subarray(t.body, t.end).toString("hex").replace(/^(00)+(?=.)/, ""); return h.toLowerCase(); };
 
-/** Parse PKCS#7 SignedData; return { certificates: [Buffer], signer: { issuer: Buffer, serial: string } | { ski: string } }. */
 export function parseSignedData(der) {
   const ci = tlv(der, 0);
   if (ci.tag !== 0x30) throw new Error("ContentInfo is not a SEQUENCE");
@@ -163,11 +150,10 @@ export function parseSignedData(der) {
   return { certificates, signer };
 }
 
-/** TBSCertificate issuer (DER) and serial (hex) of a certificate. */
 function certIdentity(cert) {
   const [tbs] = children(cert, tlv(cert, 0));
   const f = children(cert, tbs);
-  const i = f[0].tag === 0xa0 ? 1 : 0; // optional [0] version
+  const i = f[0].tag === 0xa0 ? 1 : 0;
   return { serial: intHex(cert, f[i]), issuer: Buffer.from(whole(cert, f[i + 2])) };
 }
 
@@ -182,20 +168,14 @@ export function signerCertificate(parsed) {
       return id.serial === parsed.signer.serial && id.issuer.equals(parsed.signer.issuer);
     } catch { return false; }
   });
-  // Real Azure Artifact Signing packages embed the signer certificate more than once: drop byte-identical
-  // duplicates, then, if distinct certificates still match, keep the one that is not a CA.
   const distinct = [...new Map(match.map((c) => [c.toString("hex"), c])).values()];
   const leaves = distinct.length > 1 ? distinct.filter((c) => { try { return !new X509Certificate(c).ca; } catch { return false; } }) : distinct;
   if (leaves.length !== 1) throw new Error(`signer certificate not found in the signature (${match.length} matches, ${distinct.length} distinct, ${leaves.length} non-CA)`);
   return new X509Certificate(leaves[0]);
 }
 
-// --- subject rendering ---------------------------------------------------------------------------
 const needsQuote = (v) => /[,+"\\<>;=\r\n]/.test(v) || /^[ #]|\s$/.test(v);
-// Windows (.NET X500DistinguishedName, Get-AuthenticodeSignature, MSIX Identity/@Publisher) names these
-// attributes differently from OpenSSL/Node.
 const WINDOWS_ATTRIBUTE = { ST: "S", emailAddress: "E" };
-/** Render the subject exactly as Windows does: most specific RDN first ("CN=a, O=b, L=c, S=d, C=e"), Windows attribute names. */
 export function renderSubject(x509) {
   return String(x509.subject).split("\n").filter(Boolean).map((line) => {
     const at = line.indexOf("=");
@@ -204,7 +184,6 @@ export function renderSubject(x509) {
   }).reverse().join(", ");
 }
 
-/** Read the signer certificate subject of a signed .msix / .msixbundle from AppxSignature.p7x. Throws MSIX_PUBLISHER_MISMATCH. */
 export function readMsixSignerSubject(file) {
   let p7x;
   try { p7x = readZipEntry(file, "AppxSignature.p7x"); } catch (error) { throw fail(`could not read the signer certificate subject: ${error.message}`); }

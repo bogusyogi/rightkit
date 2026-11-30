@@ -1,8 +1,3 @@
-// Assemble a macOS .app bundle from a SwiftPM executable, then sign (and
-// optionally notarize) it through the existing RightKit signers. Signing is
-// inside-out: nested code first (no entitlements), then the bundle. This module
-// owns bundle assembly only; sign-macos.mjs and notarize-macos.mjs own signing.
-
 import { cpSync, existsSync, mkdirSync, openSync, readSync, closeSync, readdirSync, rmSync, statSync, writeFileSync, lstatSync, chmodSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,7 +47,6 @@ function isMachO(file) {
 }
 const BUNDLE_DIR = /\.(framework|app|xpc|bundle|appex)$/;
 
-/** Nested code to sign before the app: Mach-O files and code bundles, deepest first. Main executable excluded. */
 export function discoverNestedCode(app, mainName) {
   const main = path.join(app, "Contents", "MacOS");
   const found = [];
@@ -71,7 +65,7 @@ export function discoverNestedCode(app, mainName) {
     if (existsSync(dir)) walk(dir);
   }
   const mainDir = path.join(app, "Contents", "MacOS");
-  for (const entry of readdirSync(mainDir)) { /* helpers beside main: sign them too */
+  for (const entry of readdirSync(mainDir)) {
     const full = path.join(mainDir, entry);
     if (entry !== mainName && lstatSync(full).isFile() && isMachO(full)) found.push(full);
   }
@@ -79,11 +73,6 @@ export function discoverNestedCode(app, mainName) {
   return [...new Set(found)].sort((a, b) => depth(b) - depth(a) || a.localeCompare(b));
 }
 
-/**
- * Assemble `<out>/<name>.app`. options: { executable (SwiftPM binary), name, bundleId, version, build,
- * resources[] (files/dirs, e.g. SwiftPM *.bundle, copied into Contents/Resources), frameworks[] (dylibs/.frameworks
- * copied into Contents/Frameworks), iconFile, infoPlistExtra, out }.
- */
 export function assembleMacApp(o, { run = spawnSync, platform = process.platform } = {}) {
   const exe = path.resolve(o.executable ?? "");
   if (!existsSync(exe) || !statSync(exe).isFile()) throw fail("MAC_APP_INVALID", `executable not found: ${exe}`);
@@ -106,7 +95,6 @@ export function assembleMacApp(o, { run = spawnSync, platform = process.platform
   writeFileSync(path.join(contents, "Info.plist"), plist);
   writeFileSync(path.join(contents, "PkgInfo"), "APPL????");
   if (o.frameworks?.length && platform === "darwin") {
-    // SwiftPM binaries do not search Contents/Frameworks by default.
     const probe = run("otool", ["-l", path.join(contents, "MacOS", execName)], { encoding: "utf8" });
     if (!probe.error && !/@executable_path\/\.\.\/Frameworks/.test(probe.stdout ?? "")) {
       const r = run("install_name_tool", ["-add_rpath", "@executable_path/../Frameworks", path.join(contents, "MacOS", execName)], { encoding: "utf8" });
@@ -116,7 +104,6 @@ export function assembleMacApp(o, { run = spawnSync, platform = process.platform
   return { app, nested: discoverNestedCode(app, execName), executable: execName };
 }
 
-/** Sign inside-out through sign-macos.mjs, then optionally notarize via notarize-macos.mjs. */
 export function signAndNotarizeMacApp({ app, nested, entitlements, receiptDir, notarize = false, profile, dryRun = false },
   { run = spawnSync, platform = process.platform, log = (e) => console.error(JSON.stringify(e)) } = {}) {
   const plan = [];

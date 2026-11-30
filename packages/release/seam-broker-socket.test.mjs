@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { socketProblem } from "./seam-broker.mjs";
 
-// A fake file system: each path is { type: "socket" | "link" | "file", uid, to? }.
 const fakeFs = (paths) => ({
   lstat: (p) => { const e = paths[p]; if (!e) throw Object.assign(new Error("missing"), { code: "ENOENT" }); return { isSocket: () => e.type === "socket", isSymbolicLink: () => e.type === "link", uid: e.uid }; },
   realpath: (p) => { let at = p; for (let i = 0; i < 8 && paths[at]?.type === "link"; i += 1) at = paths[at].to; return at; },

@@ -9,12 +9,6 @@ export function resolveReleaseCacheMode({ requested, platform, env = process.env
   return mode;
 }
 
-/**
- * Legacy (non-shared, non-broker) mode links the checkout's target directory to the release cache.
- * A target that already exists and points elsewhere fails closed on developer hosts, where it may hold
- * work. Hosted CI runners are ephemeral: an earlier workflow step (a build or a cache restore) may have
- * created a real target directory, so it is renamed aside and the link created instead of failing.
- */
 export function ensureLegacyTargetLink({ targetLink, cacheTarget, platform = process.platform, env = process.env, fs, now = () => Date.now() }) {
   const linkType = platform === "win32" ? "junction" : "dir";
   if (!fs.existsSync(targetLink)) { fs.symlinkSync(cacheTarget, targetLink, linkType); return { action: "linked" }; }

@@ -1,4 +1,3 @@
-// Internal planner for a receipt-backed mixed runtime bundle. It performs no writes.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,8 +9,6 @@ export const runtimeBundleRelative = (value) => typeof value === "string" && val
     !/[. ]$/.test(part) && !/^(?:con|conin\$|conout\$|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(part));
 const fail = (message) => { throw new Error(`runtime bundle: ${message}`); };
 
-// Check every existing path component before any staging writer runs. Missing
-// components are allowed; links, reparse points and special files are not.
 export function checkRuntimeBundlePath(root, dir, io = fs) {
   if (!path.isAbsolute(root) || !runtimeBundleRelative(dir)) fail("invalid root or directory");
   let current = path.parse(root).root;
@@ -55,7 +52,6 @@ export function checkRuntimeBundlePath(root, dir, io = fs) {
   if (io.existsSync(bundle)) walk(bundle);
 }
 
-/** Reject aliases and links in any existing component of a planned output. */
 export function checkRuntimeBundleOutput(root, output, io = fs) {
   if (!path.isAbsolute(root) || !runtimeBundleRelative(output)) fail("invalid planned output");
   const base = path.resolve(root);
@@ -76,10 +72,6 @@ export function checkRuntimeBundleOutput(root, output, io = fs) {
   }
 }
 
-/** Build strict rightkit-onnx schema 1 from outputs already verified by staging.
- * `catalogRow` is the actual selected, validated catalog row, not a caller-supplied substitute.
- * `rows` are earlier stage receipt rows; nested notices carry their own digest.
- */
 export function planRuntimeBundle({ root, dir, target, identity, catalogRow, rows, io = fs }) {
   checkRuntimeBundlePath(root, dir, io);
   if (!identity || ![identity.version, identity.variant, identity.catalogRow].every((v) => typeof v === "string" && v.trim() === v && v)) fail("invalid ONNX identity");

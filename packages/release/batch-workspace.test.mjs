@@ -118,7 +118,6 @@ test("publisher requirements include secret scan, fmt, asset policy and test ver
     assert.equal(plan.verdict.allowIgnored, true);
     assert.equal(plan.verdict.allowIgnoredReason, "documented");
     assert.equal(plan.verdict.allowMissingAssets, true);
-    // 0.6.95: a host lints its own target only (cross-targets.mjs crossTargetsFor): one clippy requirement, no foreign-target rows.
     assert.equal(plan.requirements.filter((row) => row.argv[0] === "clippy").length, 1);
   } finally {
     if (before === undefined) delete process.env.RIGHTKIT_CROSS_CC_DIR;

@@ -1,4 +1,3 @@
-// RightKit's own units use the same door, but never reuse mutable unit receipts as evidence.
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -23,35 +22,17 @@ const GH = process.platform === "win32" ? "C:\\Program Files\\GitHub CLI\\gh.exe
 const defaultRun = (cmd, args, options = {}) => nodeSpawnSync(cmd, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, ...options });
 const defaultReadJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 
-/**
- * The gate-owned release of one RightKit unit. Runs only on a broker-managed host and only after this process's check, compile,
- * package and qualify stages: (1) the unit's local pre-flight through the broker (rk-pipeline preflight: the compile rows the dispatch
- * adapter admits), (2) the broker-admitted dispatch of publish.yml (rk-pipeline dispatch -> rustright run rightkit-dispatch; the
- * broker's request id is the run's correlation token), (3) rk-pipeline watch --wait: the exact run (sha, attempt, event, workflow,
- * token), then its publish-direct upload run, then the registry, (4) the upload run's publication receipt (the sealed bytes the
- * registry serves: published && registryVerified) read back against the registry itself. A queued dispatch, a missing upload run,
- * an ambiguous receipt or differing registry bytes is a failure; nothing is retried or re-dispatched here (reconcile rk-pipeline's
- * state by hand). The local bundle's digest is reported beside the hosted one, never equated with it.
- */
 export const QUALIFICATION_SCHEMA = "rightkit.unit-qualification/1";
-/** The stages whose broker jobs the hosted admission authenticates (their signed receipts ride in the qualification), and how many
- * receipts one stage may carry (every command of the stage needs its own; the dispatch input is capped at 65535 characters in all and
- * each signed envelope is ~3 KB, which writeQualification checks). */
 export const ATTESTED_STAGES = ["compile", "package"];
 export const MAX_STAGE_RECEIPTS = 64;
 const MAX_QUALIFICATION_BYTES = 58_000;
 
-/** `rustright status <id>`: the broker's own record of one job, reduced to what a verifier needs (id + signed envelope). A job the
- * broker cannot report, or one without a signed envelope, fails the stage: an unauthenticated qualification is worth nothing. */
-/** The commands each stage must have run for this unit, from the same builders the stages use, over the checkout's own config. */
 export function defaultStageCommands({ unit, root, platform, readJson = defaultReadJson }) {
   const manifest = unit.kind === "npm" ? readJson(path.join(root, "packages", unit.name.slice("@rightkit/".length), "package.json")) : undefined;
   return expectedStageCommands({ kind: unit.kind, unit: unit.name, config: readJson(path.join(root, "ci", "gate.config.json")), manifest, platform });
 }
 
 export function readBrokerReceipt(id, { run = defaultRun, platform = process.platform, readFile, env = process.env, installed } = {}) {
-  // The client starts the one way every gate child starts it (broker-client.mjs): on Windows `rustright` is rustright.cmd, which node cannot
-  // spawn, so its target .exe is read from the shim and started directly.
   const r = spawnBrokerClient(run, locateBrokerClient({ platform, env, probe: run, ...(installed ? { installed } : {}) }), ["status", id], { encoding: "utf8", timeout: 60_000, windowsHide: true, shell: false }, { platform, readFile });
   if (r.error || r.status !== 0) throw new Error(`the broker cannot report job ${id} (rustright status failed)`);
   let doc;
@@ -60,13 +41,6 @@ export function readBrokerReceipt(id, { run = defaultRun, platform = process.pla
   if (receipt?.id !== id || !receipt.provenance?.payload || !receipt.provenance.signature) throw new Error(`job ${id} has no signed provenance receipt`);
   return { id, provenance: receipt.provenance };
 }
-/**
- * The signed broker receipts of the seam calls a stage's children filed in the stage ledger (reset plan section 3; stage-seam.mjs and cargo-target-shim.mjs file
- * `mode: "seam"` rows with `status`, `requestId`, `receipt` (the durable receipt's absolute path) and `receiptSha256`). Only a `verified` row that is not in `before` (the
- * ledger's ids before the stage ran) counts; its receipt file is read, its sha256 must equal the ledger's, its own id must be the row's request id, and it must carry a signed
- * provenance envelope. Returns `{ id, provenance }` per distinct job, in ledger order: the shape the qualification carries and CI's publication admission verifies. A row whose
- * receipt cannot be read or does not match its digest is an error: an unauthenticated qualification is worth nothing, and a silently skipped row would hide the failure.
- */
 export function readSeamStageReceipts(ledgerDir, before = new Set(), { readFile = (file) => fs.readFileSync(file) } = {}) {
   const rows = readLedgerDir(ledgerDir).entries.filter((e) => e.mode === "seam" && e.status === "verified" && !before.has(e.id));
   const out = new Map();
@@ -83,22 +57,15 @@ export function readSeamStageReceipts(ledgerDir, before = new Set(), { readFile 
   }
   return [...out.values()];
 }
-/** `<bundle>/qualification.json`: the local stages that passed and the one artifact sha256 they bound, for the dispatcher. */
 export function writeQualification({ report, artifact, unit, commit, tree, runtime, executor, directOrigin = null, write = fs.writeFileSync }) {
   for (const stage of ["check", "compile", "package", "qualify"]) if (report.stages?.[stage]?.ok !== true) throw new Error(`release needs stage ${stage} ok before it runs`);
   if (!artifact?.artifactFile || !/^[0-9a-f]{64}$/.test(artifact.artifactSha256 ?? "")) throw new Error("release needs the qualified artifact");
-  // An npm unit is bound hosted by its content digest (pack-digest.mjs), not by the archive's bytes; for @rightkit/release the local archive
-  // must also have held the swap helper and its signing receipt, the two entries that digest leaves out.
   const content = {};
   if (unit.kind === "npm") {
     if (!/^[0-9a-f]{64}$/.test(artifact.contentSha256 ?? "")) throw new Error("release needs the qualified npm archive's content digest");
     content.contentSha256 = artifact.contentSha256;
     const excluded = exclusionsFor(unit.name);
     if (excluded.length && executor?.kind === "direct") {
-      // A Linux direct origin neither builds nor signs the swap helper (publish.yml's build-swap/sign-swap do, hosted): its archive holds neither
-      // entry, and says so. The Mac rule below is unchanged.
-      // Since 0.6.81 the helper is committed (signed once), so the archive holds it; a signing receipt it must still not hold, and the hosted
-      // sign-swap job still binds the helper it publishes.
       if (!Array.isArray(artifact.contentExcluded) || artifact.contentExcluded.some((p) => p !== SWAP_HELPER_ARCHIVE_BIN)) throw new Error(`a direct origin's ${unit.name} archive may hold the committed ${SWAP_HELPER_ARCHIVE_BIN} but no signing receipt (it holds ${(artifact.contentExcluded ?? []).join(", ") || "an unreadable list"})`);
       content.contentExcluded = [];
     } else if (excluded.length) {
@@ -108,14 +75,10 @@ export function writeQualification({ report, artifact, unit, commit, tree, runti
   }
   const receipt = { schema: QUALIFICATION_SCHEMA, unit: { kind: unit.kind, name: unit.name, version: unit.version }, commit, tree, runtime, executor: executor?.kind ?? null,
     stages: Object.fromEntries(["check", "compile", "package", "qualify"].map((s) => [s, { ...report.stages[s] }])), artifactSha256: artifact.artifactSha256, ...content, writtenAt: new Date().toISOString() };
-  // GB-29: a direct Linux origin has no broker and so no signed receipts; it carries its direct-origin record instead (direct-origin.mjs), which the hosted side re-derives and never trusts
-  // by itself. Every other host owes the broker's signed receipts for the compile and package stages.
   if (executor?.kind === "direct") {
     if (!directOrigin) throw new Error("a direct origin's qualification needs its direct-origin record");
     receipt.directOrigin = directOrigin;
   } else {
-    // The broker's signed receipts for the compile and package stages are what the hosted admission verifies; without them the
-    // booleans above are only this process's say-so.
     for (const stage of ATTESTED_STAGES) {
       const list = report.stages[stage].receipts;
       if (!Array.isArray(list) || list.length < 1 || list.length > MAX_STAGE_RECEIPTS) throw new Error(`release needs 1 to ${MAX_STAGE_RECEIPTS} signed broker receipts of the ${stage} stage (found ${Array.isArray(list) ? list.length : "none"})`);
@@ -127,11 +90,6 @@ export function writeQualification({ report, artifact, unit, commit, tree, runti
   return file;
 }
 
-/**
- * GB-07 (BROKER-CONTRACT section 16): the coordinator that dispatches and pre-flights a unit is the TRUSTED, INSTALLED one: the running gate's own `scripts/ci/rk-pipeline.mjs`, found from this
- * module's own location (never from the `root` snapshot or the `checkout` the release was asked about, so a modified or planted coordinator there cannot change the candidate's logic) with the
- * digest of its bytes, which the release reports. Throws when the gate has none beside it.
- */
 export function trustedCoordinator({ moduleUrl = import.meta.url, exists = fs.existsSync, readFile = fs.readFileSync } = {}) {
   const file = path.resolve(path.dirname(fileURLToPath(moduleUrl)), "..", "..", "scripts", "ci", "rk-pipeline.mjs");
   if (!exists(file)) throw new Error(`the installed coordinator ${file} is not beside the running gate; dispatch and pre-flight run only the gate's own installed rk-pipeline (never one under the snapshot or the checkout), so nothing was started`);
@@ -140,13 +98,6 @@ export function trustedCoordinator({ moduleUrl = import.meta.url, exists = fs.ex
 
 export { controlPlaneProblem };
 
-/**
- * GB-07: the in-gate-process entry to the trusted, installed coordinator. The coordinator's own module is imported into THIS (the gate's) process, from the gate's own installed location
- * (trustedCoordinator), and its `runPipeline` runs the canary, pre-flight, dispatch and watch as in-process calls over the explicit root, commit and qualification the release passes: no child
- * process is started from a path under the snapshot or the checkout, and the coordinator derives no root from where it lives. `expectedSha256` is a registered pin (the digest the host enrolled for
- * the installed coordinator); the file is hashed before and again after it is imported, so bytes that change under the gate are refused. A coordinator that sits inside the managed snapshots root
- * or inside the source snapshot is refused (it would be the candidate's own bytes), and so is a module without the entry.
- */
 export async function loadInGatePipeline({ coordinator = trustedCoordinator(), expectedSha256 = null, snapshotsRoot = null, root = null, pathApi = path, importModule = (url) => import(url), readFile = fs.readFileSync } = {}) {
   const fold = (p) => { const r = pathApi.resolve(String(p)); return pathApi === path.win32 ? r.toLowerCase() : r; };
   const inside = (child, parent) => { const rel = pathApi.relative(fold(parent), fold(child)); return rel === "" || (!rel.startsWith("..") && !pathApi.isAbsolute(rel)); };
@@ -163,18 +114,15 @@ export async function loadInGatePipeline({ coordinator = trustedCoordinator(), e
   return { runPipeline: loaded.runPipeline, coordinator: { file: coordinator.file, sha256: coordinator.sha256 } };
 }
 
-/** The managed snapshots root of this host (`<data root>/snapshots`), or null when the host's roots cannot be resolved. */
 const managedSnapshotsRoot = ({ env, platform }) => { try { return (platform === "win32" ? path.win32 : path.posix).join(resolveManagedRoots({ env, platform }).gateRoot, "snapshots"); } catch { return null; } };
 
 const requireBrokerHost = (executor) => { if (executor?.kind !== "broker") throw new Error("unit release runs only on a broker-managed host (the hosted qualification is dispatched by the RustRight rightkit-dispatch adapter); a direct host has no gate-owned release route, so no upload was started"); };
 
 export async function releaseUnit({ unit, root, checkout = root, commit, tree = null, coordinator = null, pipeline = null, executor, env, artifact, qualification, platform = process.platform, run = defaultRun, readJson = defaultReadJson, out = console.log, scratch = platform === "win32" ? "D:\\scratch" : "/Volumes/D/scratch", registryBytes = defaultRegistryBytes }) {
   requireBrokerHost(executor);
-  // GB-07: the source root and the control-plane checkout are apart, and the coordinator is the gate's own installed one.
   const snapshotsRoot = managedSnapshotsRoot({ env, platform });
   const apart = controlPlaneProblem({ root, checkout, snapshotsRoot, pathApi: platform === "win32" ? path.win32 : path.posix });
   if (apart) throw new Error(`${apart}; nothing was started`);
-  // The coordinator runs in this process when the gate loaded its in-gate entry (`pipeline`, loadInGatePipeline: production); otherwise the installed file runs as a child process (the older route).
   const installed = pipeline?.coordinator ?? coordinator ?? trustedCoordinator();
   if (pipeline) {
     if (typeof pipeline.runPipeline !== "function") throw new Error("the in-gate coordinator entry has no runPipeline; nothing was started");
@@ -186,19 +134,10 @@ export async function releaseUnit({ unit, root, checkout = root, commit, tree = 
   }
   if (typeof qualification !== "string" || !fs.existsSync(qualification)) throw new Error("release needs the unit qualification receipt (written by the gate after the qualify stage); nothing is dispatched without it");
   const registry = unit.kind === "npm" ? "npm" : "crates";
-  // rk-pipeline (the canary, the preflight rows, the dispatch) makes its broker calls as ROOT and ADAPTER requests, and the broker refuses any
-  // such request whose workspace is inside a managed snapshot (service.rs "a root request cannot run inside a managed snapshot"). So it runs from
-  // the PRIMARY CHECKOUT (`checkout`; `root` is the snapshot, which stays the source of the bytes that were qualified). rk-preflight proves the
-  // commit itself: it refuses a checkout whose tracked files are modified, and every row reads HEAD's committed bytes (resolveRowWorkspace
-  // compares each consumer manifest with `git show <sha>`); rk-pipeline dispatch pins HEAD to origin/main. Here HEAD must also be the
-  // qualified commit, or the pre-flight and the dispatch would prove another commit than the one that was packaged.
   if (checkout !== root) {
     const head = run("git", ["rev-parse", "HEAD"], { cwd: checkout, encoding: "utf8" });
     if (head.status !== 0 || String(head.stdout ?? "").trim() !== commit) throw new Error(`the primary checkout ${checkout} is not at the qualified commit ${commit.slice(0, 12)} (HEAD ${String(head.stdout ?? "").trim().slice(0, 12) || "unreadable"}); the release runs rk-pipeline from the checkout, so it proves nothing else, and nothing was started`);
   }
-  // GB-07: the coordinator judges the primary checkout (the broker refuses a root request whose workspace is inside a managed snapshot), and the candidate's logic is protected as well: HEAD is the
-  // qualified commit (above) AND the checkout holds exactly that commit's bytes: no tracked file modified and nothing untracked under scripts/ci or packages/release (an untracked sibling is
-  // importable), checked BEFORE the first coordinator step starts. A modified or newer coordinator in the live checkout therefore can never stand in for the candidate's own.
   if (checkout !== root) {
     const dirty = run("git", ["status", "--porcelain", "--", "scripts/ci", "packages/release"], { cwd: checkout, encoding: "utf8" });
     const tracked = run("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: checkout, encoding: "utf8" });
@@ -221,8 +160,6 @@ export async function releaseUnit({ unit, root, checkout = root, commit, tree = 
     }
     return r;
   };
-  // The candidate's identity is explicit: the commit and tree the gate qualified and the artifact digest it packaged (never read from files under the checkout). A dispatch record for the commit is the
-  // call's own only when it names the same tree and the same artifact digest; one that names another, or none, is ambiguous and never adopted.
   const identity = { tree, artifactSha256: artifact?.artifactSha256 ?? null };
   const findDispatch = () => {
     const found = Object.values(readJson(stateFile).dispatches ?? {}).filter((d) => d.unit === unit.name && d.sha === commit && d.registry === registry);
@@ -235,9 +172,6 @@ export async function releaseUnit({ unit, root, checkout = root, commit, tree = 
     }
     return record;
   };
-  // The pipeline canary (rk-release-canary: the candidate's `right-release doctor` against every app on both hosts, versus the
-  // registry's version) runs before the pre-flight. rk-pipeline exits 2 both for "no pipeline canary for this unit" and for any
-  // internal error, so 2 is accepted only when it says the former (reviewer, 2026-10-27); a canary error never reads as no canary.
   await step(`pipeline canary of ${unit.name} (doctor on every app, both hosts, candidate vs registry)`, ["canary", unit.name, "--sha", commit],
     { accept: [2], acceptWhen: (r) => /no pipeline canary for this unit/.test(`${r.stdout ?? ""}\n${r.stderr ?? ""}`) });
   await step(`local pre-flight of ${unit.name} through the broker`, ["preflight", unit.name, "--registry", registry, "--sha", commit]);
@@ -248,9 +182,6 @@ export async function releaseUnit({ unit, root, checkout = root, commit, tree = 
   const done = findDispatch();
   if (done?.status !== "published" || done.version !== unit.version || !done.uploadRunId) throw new Error(`${unit.name}: the watch ended without a published record (${done?.status ?? "none"}${done?.conclusion ? `: ${done.conclusion}` : ""}); nothing is claimed`);
   const receipt = readPublicationReceipt({ uploadRunId: done.uploadRunId, runId: done.runId, runAttempt: done.runAttempt, run, env, scratch });
-  // The receipt is written by the publish-direct UPLOAD run (its runId/runAttempt are that run's: upload.mjs records GITHUB_RUN_ID);
-  // the qualification run it consumed is its `candidate` (reviewed-candidate.mjs prepareQualified: id qualified-<run>-<attempt>,
-  // runId, runAttempt, sourceSha). Both are bound to what rk-pipeline dispatched and watched, plus commit, registry and repository.
   const candidate = receipt.candidate ?? {};
   const bound = String(receipt.runId) === String(done.uploadRunId)
     && receipt.commit === commit && receipt.registry === registry && receipt.repository === "bogusyogi/rightkit" && receipt.dryRun !== true
@@ -261,12 +192,8 @@ export async function releaseUnit({ unit, root, checkout = root, commit, tree = 
   const rows = (receipt.receipts ?? []).filter((r) => r.unit === unit.name && r.version === unit.version);
   if (rows.length !== 1) throw new Error(`${unit.name}@${unit.version}: the publication receipt holds ${rows.length} row(s) for this unit; exactly one is required`);
   const [row] = rows;
-  // The shared success definition (publication-outcomes.mjs, GB-45): `published` and the uploader's verified reconciliation of an earlier attempt's
-  // identical bytes (`published-by-earlier-attempt`) are both success; the registry readback below still has to serve the receipt's own hash.
   const rowProblem = publicationRowProblem(row);
   if (rowProblem) throw new Error(`${unit.name}@${unit.version}: the publication receipt of upload run ${done.uploadRunId} records no verified publication (${row.outcome}): ${rowProblem}`);
-  // Read the registry back independently of the upload run: npm's dist.shasum (sha1) and the served tarball's sha256 (the receipt
-  // row carries sha256 + sha1, not the sha512 integrity); crates: the sparse index cksum (sha256).
   const served = await registryBytes({ unit, registry, run, env, expected: row, scratch });
   const same = registry === "npm" ? served.shasum === row.sha1 && served.sha256 === row.sha256 : served.cksum === row.sha256;
   if (!same) throw new Error(`${unit.name}@${unit.version}: the registry serves different bytes from the upload receipt (served sha256 ${served.sha256 ?? served.cksum ?? "?"}, receipt ${row.sha256})`);
@@ -278,11 +205,9 @@ export async function releaseUnit({ unit, root, checkout = root, commit, tree = 
   };
 }
 
-/** The one `publication-receipt-*` artifact of the upload run, downloaded and parsed. More or fewer than one is ambiguous. */
 export function readPublicationReceipt({ uploadRunId, runId, runAttempt, run, env, scratch }) {
   const listed = run(GH, ["api", `repos/bogusyogi/rightkit/actions/runs/${uploadRunId}/artifacts`], { env, encoding: "utf8" });
   if (listed.status !== 0) throw new Error(`cannot list the artifacts of upload run ${uploadRunId}`);
-  // publish-direct names its receipt `publication-receipt-<qualification run id>-<its attempt>-<upload attempt>`.
   const pattern = new RegExp(`^publication-receipt-${runId}-${runAttempt}-\\d+$`);
   const names = (JSON.parse(listed.stdout).artifacts ?? []).map((a) => a.name).filter((n) => pattern.test(n));
   if (names.length !== 1) throw new Error(`upload run ${uploadRunId} has ${names.length} publication receipt artifact(s) for run ${runId} attempt ${runAttempt}; exactly one is required`);
@@ -296,13 +221,11 @@ export function readPublicationReceipt({ uploadRunId, runId, runAttempt, run, en
   return JSON.parse(fs.readFileSync(file, "utf8"));
 }
 
-/** What the registry serves for the unit's version: npm dist.integrity + dist.shasum; crates the sparse index cksum. */
 export async function defaultRegistryBytes({ unit, registry, run, env, expected, scratch }) {
   if (registry === "npm") {
     const r = run("npm", ["view", `${unit.name}@${unit.version}`, "dist.shasum", "--json", "--prefer-online"], { env, encoding: "utf8" });
     if (r.status !== 0) throw new Error(`npm view ${unit.name}@${unit.version} failed`);
     const shasum = JSON.parse(r.stdout);
-    // The served tarball itself, hashed here: `npm pack` downloads exactly what the registry serves for that version.
     const dir = path.join(scratch, "rk-unit-readback", `${unit.name.replace("/", "__")}-${unit.version}-${Date.now()}`);
     fs.mkdirSync(dir, { recursive: true });
     const packed = run("npm", ["pack", `${unit.name}@${unit.version}`, "--pack-destination", dir, "--ignore-scripts"], { env, encoding: "utf8", cwd: dir });
@@ -311,7 +234,6 @@ export async function defaultRegistryBytes({ unit, registry, run, env, expected,
     if (files.length !== 1) throw new Error(`npm pack of ${unit.name}@${unit.version} produced ${files.length} tarball(s)`);
     return { shasum: typeof shasum === "string" ? shasum : shasum?.["dist.shasum"], sha256: hash(fs.readFileSync(path.join(dir, files[0]))) };
   }
-  // The sparse index must serve exactly the receipt's sha256 (verifyCargoRegistry throws PUBLICATION_REGISTRY_MISMATCH otherwise).
   const { verifyCargoRegistry } = await import("./cargo-registry-readback.mjs");
   await verifyCargoRegistry({ name: unit.name, version: unit.version, sha256: expected.sha256 });
   return { cksum: expected.sha256 };
@@ -332,16 +254,8 @@ export function resolveUnit(selector, root, { granted = localBuildGranted, readJ
   return { kind, name, version: manifest.version };
 }
 
-/** `ci/known-red.json` hosts by `process.platform`; any other platform (Linux) has no known-red table. */
 const KNOWN_RED_HOST = { darwin: "macos", win32: "windows" };
 
-/**
- * The ci/known-red.json entry that bars this unit from a compile, or null. A unit listed for the host platform is not compiled,
- * packaged or qualified there; one that is headed to release is barred when it is listed for either host (a known-red unit is never
- * published, AGENTS.md; scripts/ci/publish.mjs refuses it the same way). An entry is keyed by the crate name or `rust:<crate>`, the
- * unit's directory or `npm:<directory>` (the ids scripts/ci/gate.mjs and publish.mjs use). A missing file lists nothing; an unreadable
- * one refuses (a table that cannot be read is not an empty table).
- */
 export function knownRedEntry({ unit, root, platform, toRelease = false, readText = (file) => fs.readFileSync(file, "utf8") }) {
   let table;
   try { table = JSON.parse(readText(path.join(root, "ci", "known-red.json"))); }
@@ -359,13 +273,6 @@ export function knownRedEntry({ unit, root, platform, toRelease = false, readTex
   return null;
 }
 
-/** One invocation reruns all owed stages; reports are never read as admission evidence. */
-/**
- * `source` ({ checkout, commit, tree }) marks a run built from the door's snapshot of that commit (row 7.06a): `root` is then the
- * snapshot, `commonDir` the checkout's, and the stages take their identity from the selection (local-publish.mjs sourceGit). `stageGuard`
- * ({ start(stage), end(stage) } returning true or false) is the door's ledger verify around each stage (7.08); `envExtra` carries the
- * Cargo output pin. Without `source` every behavior is the checkout route's, unchanged.
- */
 export async function runUnitGate({ selector, to, root, commonDir, commit, tree, executor, env, platform, check, source = null, stageGuard = null, envExtra = {}, loadOwner = () => import("./local-publish.mjs"), out = console.log, err = console.error, releaser = null, loadPipeline = loadInGatePipeline, resolve = resolveUnit, writeReport, fetchReceipt = readBrokerReceipt, stageCommands = defaultStageCommands, readKnownRed, verifyReceipts = verifyQualificationReceipts, selfGit = null, ciProofOut = null }) {
   const stages = unitStagesTo(to);
   if (!stages) { err(`rightkit-gate: invalid unit stage ${to}`); return 2; }
@@ -376,16 +283,13 @@ export async function runUnitGate({ selector, to, root, commonDir, commit, tree,
     err("rightkit-gate: BLOCKED: CI compile proof requires the managed snapshot broker route for cargo:rightkit-decimal through compile");
     return 1;
   }
-  // Before any compile (so --to compile|package|qualify|release; --to check compiles nothing): a unit recorded red is refused, not built.
   if (stages.includes("compile")) {
     try {
       const red = knownRedEntry({ unit, root, platform, toRelease: stages.includes("release"), ...(readKnownRed ? { readText: readKnownRed } : {}) });
       if (red) { err(`rightkit-gate: BLOCKED: ${selector} is listed in ci/known-red.json for ${red.host} (${red.key}: ${red.reason}); a known-red unit is not compiled, packaged, qualified or published. Fix the defect and remove the entry first`); return 1; }
     } catch (error) { err(`rightkit-gate: BLOCKED: ${error.message}`); return 1; }
   }
-  // GB-29: a Linux origin has no managed volume; its scratch is the gate's own state directory (XDG state), never a Mac path.
   const scratch = platform === "win32" ? "D:\\scratch" : platform === "linux" ? path.join(env.XDG_STATE_HOME || path.join(env.HOME || "/tmp", ".local", "state"), "rightkit", "scratch") : "/Volumes/D/scratch";
-  // The Linux scratch is a gate-owned state directory that may not exist yet; the bundle itself is still created fresh (non-recursive) by the publisher.
   if (platform === "linux") fs.mkdirSync(scratch, { recursive: true, mode: 0o700 });
   const bundle = path.join(scratch, `rk-unit-${randomBytes(12).toString("hex")}`);
   const argv = ["--local", unit.kind === "npm" ? "--package" : "--crate", unit.name, "--workspace", root, "--qualify-only", "--bundle", bundle];
@@ -395,12 +299,7 @@ export async function runUnitGate({ selector, to, root, commonDir, commit, tree,
   const report = { schema: "rightkit.unit-gate-report/1", unit, commit, tree, runtime, executor: executor.kind, stages: {} };
   const save = () => { if (writeReport) writeReport(report); };
   let state, owner, artifact, currentStage, checkTier = null, compileTests = null;
-  // A broker-host run that reaches the qualify stage (--to qualify, or --to release) has its compile and package jobs attested: a pnpm job
-  // is sent the stage nonce, a carried Cargo call a nonce derived from it, both bound to this commit, tree, unit and stage, so each job's
-  // signed receipt can be verified hosted for exactly that and nothing else. `--to qualify` is the sanctioned no-upload route to that
-  // evidence: it writes the qualification and verifies it locally exactly as the hosted admission will, and stops there.
   const attested = (stages.includes("qualify") || ciProof) && executor?.kind === "broker";
-  // GB-29: a direct Linux origin has no broker to attest its stages; it records its own direct-origin evidence (direct-origin.mjs), verified locally as the hosted side will.
   const directLinux = stages.includes("qualify") && executor?.kind === "direct" && platform === "linux";
   const directStages = {};
   const directQualification = () => {
@@ -413,8 +312,6 @@ export async function runUnitGate({ selector, to, root, commonDir, commit, tree,
     const run = startRun({ commonDir, commit, tree, stage });
     try { return await action({ ...env, ...envExtra, ...run.env }); } finally { endRun(run); }
   };
-  // The hosted admission's own verification of the qualification's receipts, run here against the commit before anything is dispatched
-  // (or, for --to qualify, before the run reports success): what it would refuse, this refuses first, naming why.
   const gitAt = selfGit ?? ((...args) => {
     const r = defaultRun("git", args, { cwd: source?.checkout ?? root });
     if (r.error || r.status !== 0) throw new Error(`git ${args[0]} failed`);
@@ -425,23 +322,16 @@ export async function runUnitGate({ selector, to, root, commonDir, commit, tree,
     catch (error) { throw new Error(`the local check of the qualification's signed broker receipts failed; the hosted admission would refuse it, so nothing is dispatched: ${String(error.message).replace(/^publication admission refused: /, "")}`); }
   };
   const receipts = {};
-  // The stage ledger's ids before a stage runs, so the seam calls the stage filed are told from an earlier stage's (the one door ledger holds every stage's).
   const stageLedgerDir = () => { const carried = carriedCargoMapOf(envExtra); return carried?.map?.ledgerDir ?? null; };
   const ledgerIds = () => { const dir = stageLedgerDir(); if (!dir) return new Set(); try { return new Set(readLedgerDir(dir).entries.map((e) => e.id)); } catch { return new Set(); } };
   const collectReceipts = (stage, ids, before = new Set()) => {
     if (!attested || !ATTESTED_STAGES.includes(stage)) return;
-    // Every job of the stage is fetched; the stage owes a signed receipt for EVERY command it runs (hosted admission requires the same),
-    // so a missing one fails here, before any dispatch, naming it. Jobs that are none of the stage's commands are not carried.
-    // A carrier-era job is fetched by id from the broker (`rustright status`); a seam call's receipt is the durable file its ledger row names (readSeamStageReceipts).
-    // A stage's children are one or the other; a stage with both carries both and the hosted admission refuses the mix.
     const dir = stageLedgerDir();
     const seamReceipts = dir ? readSeamStageReceipts(dir, before) : [];
     const fetched = [...[...new Set(ids ?? [])].filter((id) => !seamReceipts.some((r) => r.id === id)).map((id) => fetchReceipt(id)), ...seamReceipts];
-    // A carried cargo command is bound to the directory of the primary checkout it ran in (source.checkout; stage-commands.mjs requestIs).
     const rows = stageCommands({ unit, root, platform })[stage];
     const { assigned, missing } = assignJobs(rows, fetched.map((r) => ({ id: r.id, payload: r.provenance.payload })), { checkout: source?.checkout ?? null });
     if (missing.length) throw new Error(`the ${stage} stage's ${describeCommand(missing[0])} has no broker job receipt (${missing.length} required command(s) missing)`);
-    // GC-A11: a command that compiles nothing runs directly and makes no receipt (rightkit#1484); the stage's carrier ledger must show it ran with exit 0.
     if (rows.some((row) => row.direct === true)) {
       const carried = carriedCargoMapOf(envExtra);
       let entries = null;
@@ -459,7 +349,6 @@ export async function runUnitGate({ selector, to, root, commonDir, commit, tree,
     for (const stage of stages) {
       currentStage = stage;
       if (stageGuard && !(await stageGuard.start(stage))) throw new Error(`RK_CHECK_ERROR: the snapshot is not the commit's bytes plus the ledger before the ${stage} stage`);
-      // A unit run headed to qualify or release owes the release tier: it runs here, before the compile, and qualify does not run it again.
       if (stage === "check") { checkTier = stages.includes("qualify") ? "release" : "compile"; if (await check(checkTier) !== 0) throw new Error(`class A check (${checkTier} tier) failed`); }
       else if (stage === "compile") {
         owner = await loadOwner();
@@ -481,27 +370,21 @@ export async function runUnitGate({ selector, to, root, commonDir, commit, tree,
       }
       let released = null;
       if (stage === "release") {
-        // The qualification receipt the dispatcher carries to publish.yml: the hosted run is bound to these bytes and stages.
         if (directLinux) {
-          // GB-29: the direct-origin qualification is written and verified exactly as the hosted side will. Dispatching it needs the publish workflow's `direct` admission input, which is the
-          // reserved publication authorization (GC-T22): nothing is dispatched from a direct host until that input exists.
           const written = directQualification();
           throw new Error(`RK_DIRECT_RELEASE_HELD: the direct-origin qualification ${written} was written and verified; a direct host has no broker dispatch adapter, so dispatch publish.yml from main with admission=direct and this file as the qualification input (rightkit#1341); nothing was dispatched from here`);
         }
-        requireBrokerHost(executor); // a direct host has no broker receipts to carry: refuse for that reason, not for the missing receipts
+        requireBrokerHost(executor);
         const qualification = writeQualification({ report, artifact, unit, commit, tree, runtime, executor });
         selfCheck(qualification);
-        // GB-07: the default release runs the trusted installed coordinator IN this process (loadInGatePipeline: pinned to the gate's own installed bytes, never a file under the snapshot or the checkout);
-        // a coordinator that cannot be loaded starts nothing. An injected releaser (a test, or another route) owns its own coordinator.
         released = await stageEnv(stage, async (runEnv) => (releaser ?? releaseUnit)({ unit, root, checkout: source?.checkout ?? root, commit, tree, executor, env: runEnv, artifact, qualification, platform, out,
           ...(releaser ? {} : { pipeline: await loadPipeline({ root: source ? root : null, snapshotsRoot: managedSnapshotsRoot({ env: runEnv, platform }), pathApi: platform === "win32" ? path.win32 : path.posix }) }) }));
       }
       if (stageGuard && !(await stageGuard.end(stage))) throw new Error(`RK_CHECK_ERROR: the ${stage} stage's result covers no known bytes (a snapshot byte changed, or a write is outside the ledger)`);
       if (directLinux && (stage === "compile" || stage === "package")) {
-        // The stage guard confirmed the snapshot was the commit's bytes at start and at exit; without one a direct origin has no such evidence and records none.
         if (!stageGuard) throw new Error(`a direct Linux origin needs the snapshot stage guard to evidence the ${stage} stage (RK_DIRECT_ORIGIN_REFUSED)`);
         let command = `${stage} ${unit.kind}:${unit.name}`;
-        try { command = (stageCommands({ unit, root, platform })[stage] ?? []).map(describeCommand).join("; ") || command; } catch { /* the stage name alone identifies the command */ }
+        try { command = (stageCommands({ unit, root, platform })[stage] ?? []).map(describeCommand).join("; ") || command; } catch {  }
         directStages[stage] = directStageEvidence({ stage, commit, tree, command, ...(stage === "package" ? { outputSha256: artifact.artifactSha256 } : {}) });
       }
       report.stages[stage] = { ok: true, ...(stage === "compile" && compileTests ? { tests: compileTests } : {}), ...(stage === "package" || stage === "qualify" ? { artifactFile: artifact.artifactFile, artifactSha256: artifact.artifactSha256, ...(artifact.contentSha256 ? { contentSha256: artifact.contentSha256 } : {}) } : {}), ...(receipts[stage] ? { receipts: receipts[stage] } : {}), ...(released ?? {}) };
@@ -524,7 +407,6 @@ export async function runUnitGate({ selector, to, root, commonDir, commit, tree,
       out(`rightkit-gate: [compile] CI proof ${ciProofOut} verified locally`);
     }
     if (attested && !ciProof && !stages.includes("release")) {
-      // --to qualify on a broker host: the qualification is written beside the artifact and verified as the hosted run will, and no upload exists.
       currentStage = "qualify";
       const qualification = writeQualification({ report, artifact, unit, commit, tree, runtime, executor });
       selfCheck(qualification);

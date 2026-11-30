@@ -1,58 +1,3 @@
-// Release-time enforcement of M23 ("release code cannot use env/settings to select a test, data-root,
-// executable, library or identity") and of the release half of M21 ("exclude the test switch from release
-// builds"). Provisional owner decision D4: `rightkit_daemon::mode` is the runtime decision (a release build
-// reads no override selector at all); this module is the proof, at release time, outside the app.
-//
-// Three layers, one vocabulary (selector classes S1-S6, see `README.md` "Release switch scan"):
-//
-//   1. Feature closure (source layer, AUTHORITATIVE). release.mjs runs `cargo tree -e features,no-dev --locked` in the
-//      app repository (`resolveFeatureClosure`) and fails closed when it cannot, so a build whose graph enables a
-//      forbidden feature anywhere, including by a dependent's feature unification, is refused. The binary marker below
-//      is secondary evidence only (a linker may discard unreferenced data).
-//      Original description: `cargo tree -e features --target <triple>` output must not enable a
-//      forbidden feature anywhere in the resolved graph (`featureClosureFindings`). Declared feature names alone
-//      are not enough: a transitive crate can switch `test-mode` on. Finding id: `forbidden-feature <name>`.
-//   2. Inventory completeness (source layer). Every app commits `switches.json` (schema below). The source walker
-//      (`sourceSwitchFindings`) finds every environment read in app source and rejects any not in the inventory,
-//      any S1-S4 inventory entry that is not compiled out of release builds, and any S5/S6 entry that breaks its
-//      class rule. Finding ids: `unregistered-read`, `dynamic-read`, `not-compiled-out`, `inventory-invalid`.
-//   3. Binary layer. Native binaries must not carry the test-mode marker (`test-mode-capability`) nor any
-//      registry or app-declared deny name from classes S1-S4 (`release-switch-names`), matched as Latin-1/UTF-8
-//      and as UTF-16LE (Windows wide strings). The scan returns a receipt: sha256 of every scanned file.
-//
-// Not claimed: packed installers (NSIS, DMG, compressed MSIX members) are covered only by the pre-pack scan of
-// the staged payload; symlinks are skipped; browser JS is checked at the source layer only; argv flags are
-// enforced only for deny-listed flags (a generic walker cannot tell a CLI definition from a hidden test flag).
-//
-// `switches.json` schema (one per app, committed at the repository root or `src-tauri/`):
-//   {
-//     "schema": 1,
-//     "app": "viewright",
-//     "switches": [
-//       { "name": "HEARDRIGHT_ENGINE_TEST_MODE",         // env var, argv flag, settings key or VITE_* name
-//         "class": "S1",                                  // S1 test activation | S2 authority/identity |
-//                                                         // S3 executable/library/model | S4 state/data root |
-//                                                         // S5 user-content location | S6 diagnostics/tuning
-//         "channel": "env",                               // env | argv | settings | preference | frontend
-//         "anchor": "src/test_mode.rs:97",                // where it is read (informational)
-//         "compiledOut": "feature:test-mode",             // required for S1-S4: feature:<name> | cfg:test |
-//                                                         // cfg:debug_assertions | swift:<CONDITION> (every read sits inside
-//                                                         // a matching `#if <CONDITION>` branch, checked; #1169)
-//         "releasePresence": { "mechanism": "scrub", "owner": "app", "anchor": "src/env.rs:54" },   // optional (S1-S4): the
-//                                                         // name stays in release binaries only because release code scrubs,
-//                                                         // clears or sets it; see `releasePresenceFindings` (#937)
-//         "valueType": "bool",                            // required for S6: bool | int | enum
-//         "userGesture": true,                            // required for S5: chosen by a user gesture
-//         "note": "free text" } ],
-//     "dynamicReads": [ { "file": "src/x.rs", "reason": "..." } ],  // optional: files allowed a non-literal read
-//     "buildConstants": [ { "name": "CUTRIGHT_LICENSE_PUBLIC_KEY_HEX", "channel": "option_env", "buildTimeOnly": true } ]
-//                                                         // optional: builder-supplied compile-time constants that stay in
-//                                                         // release (`option_env!`/`env!`/`import.meta.env.VITE_*`), never read
-//                                                         // at run time (#1009)
-//   }
-//
-// Names the operating system or Cargo supply (`osProvided` and Cargo's own variables in the registry) are not selectors and
-// need no entry (#1045).
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -63,19 +8,14 @@ import { buildScriptRefs, cfgPredicateOf, rustCfgGatedRanges, rustFileGates, cfg
 import { nodeHostTriple } from "./stage-sidecar-command.mjs";
 import { WIN_PACKAGE_DEFAULT_TRIPLE } from "./win-package-recipe.mjs";
 
-export const TEST_MODE_MARKER = "RIGHTKIT-TEST-MODE-COMPILED"; // identical to `TEST_MODE_MARKER_TEXT` in rightkit-daemon/src/mode.rs
+export const TEST_MODE_MARKER = "RIGHTKIT-TEST-MODE-COMPILED";
 const CHUNK = 4 * 1024 * 1024;
 const FORBIDDEN_CLASSES = new Set(["S1", "S2", "S3", "S4"]);
 const CLASSES = new Set(["S1", "S2", "S3", "S4", "S5", "S6", "S7"]);
-// S7, a handoff: a one-time value (a token, a nonce) the app's own code sets on a child process it starts, which the child reads and
-// removes. It selects no test mode, data root, executable, library or identity (M23 names those), so it is not compiled out; both ends
-// are checked in source instead (handoffFindings): the line that sets it on the child and the line that removes it after the read.
 const ANCHOR = /^[^:\s][^:]*:[1-9][0-9]*$/;
 const HANDOFF_SET = /(?:\.envs?\s*\(|\bset_var\s*\(|\bsetenv\s*\(|\benvironment\s*\[|\benv\w*\s*\.\s*insert\s*\()/;
 const HANDOFF_CLEAR = /(?:\benv_remove\s*\(|\bremove_var\s*\(|\bunsetenv\s*\(|\bremoveValue\s*\()/;
 const CHANNELS = new Set(["env", "argv", "settings", "preference", "frontend"]);
-// `swift:<CONDITION>`: the read sits inside `#if <CONDITION>`, a Swift compilation condition the Release build does not define
-// (`DEBUG`, or the app's own, e.g. `PULSE_QA`); the source walk confirms the enclosure and the project's Release settings.
 const COMPILED_OUT = /^(feature:[A-Za-z0-9_-]+|cfg:test|cfg:debug_assertions|swift:[A-Za-z_][A-Za-z0-9_]*)$/;
 const SWIFT_COMPILED_OUT = /^swift:([A-Za-z_][A-Za-z0-9_]*)$/;
 const PRESENCE_MECHANISMS = new Set(["scrub", "clear", "set"]);
@@ -83,14 +23,9 @@ const PRESENCE_OWNERS = new Set(["crate", "app"]);
 const BUILD_CONSTANT_CHANNELS = new Set(["option_env", "env", "vite-define"]);
 
 export const REGISTRY = JSON.parse(readFileSync(new URL("./release-switch-registry.json", import.meta.url), "utf8"));
-// The web QA define and its retired spellings are deny names in every native binary too (the web bundle has its own scan, qa-control-scan.mjs).
 REGISTRY.denyNames = [...REGISTRY.denyNames, ...[REGISTRY.webQa.define, ...REGISTRY.webQa.retired].map((name) => ({ name, class: "S1" }))];
 const OS_PROVIDED = new Set(REGISTRY.osProvided);
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Layer 1: feature closure.
-
-// `cargo tree -e features` lines look like: `├── rightkit-daemon feature "test-mode"` (possibly `(*)` suffixed).
 const FEATURE_LINE = /^[\s│├└─|`+\\-]*([A-Za-z0-9_][A-Za-z0-9_-]*)(?: v[^\s]+)? feature "([^"]+)"/;
 
 export function featureClosureFindings(treeText, { forbidden = [...REGISTRY.forbiddenFeatures, ...REGISTRY.conditionalForbiddenFeatures["content-only"]], allowDevtools = false } = {}) {
@@ -109,23 +44,11 @@ export function featureClosureFindings(treeText, { forbidden = [...REGISTRY.forb
   return findings;
 }
 
-// M7 lane E: the `remote` feature of rightkit-daemon-remote (the HTTPS host with tokio, axum and hyper; rightkit-daemon's own
-// `remote` feature until rightkit-daemon 0.7.0) may enter a release graph only for an app that declares
-// `releaseSwitches.remoteHost: true` (the Hetzner Pulse and PostRight server builds). Its `link` and `relay` features (the device
-// client and the relay protocol, no listener) are not a host. Fail-closed: a value other than a boolean throws, and `false` or an
-// absent key refuses. PK17-2: a `remote` that appears ONLY beneath the daemon `remote-loopback` feature is not a host
-// declaration; that case is judged by `remoteLoopbackFindings`, not here (since rightkit-daemon 0.7.0 the loopback feature
-// enables nothing in rightkit-daemon-remote, so the exception can no longer apply). Any other path to `remote` is refused.
 export const REMOTE_SERVICE_CRATE = "rightkit-daemon-remote";
 export const REMOTE_SERVICE_FEATURE = "remote";
-// The loopback host stays in rightkit-daemon with the local service (2026-11-11 shape review).
 export const REMOTE_LOOPBACK_CRATE = "rightkit-daemon";
 export const REMOTE_LOOPBACK_FEATURE = "remote-loopback";
 
-// Feature lines of a `cargo tree -e features` text with their parent. Default `--prefix indent` output indents each level by
-// four columns (`├── `, `│   `, `    `; `--charset ascii` keeps the width), so depth is the prefix width / 4 and the parent is
-// the nearest earlier line one level up. A flat tree (`--prefix none`) has depth 0 everywhere, so no feature has a parent and
-// every parent-dependent rule treats it as the direct (stricter) case: this fails closed.
 const TREE_PREFIX = /^[\s│├└─|`+\\-]*/;
 function featureTreeEntries(treeText) {
   const entries = []; const stack = [];
@@ -154,10 +77,6 @@ export function remoteServiceFindings(treeText, { remoteHost = false } = {}) {
   return findings;
 }
 
-// PK17-2 / PK06-5: the daemon loopback feature (CodeRight's loopback HTTP + bearer host, loopback-only bind) is its own release
-// declaration, `releaseSwitches.remoteLoopback: true`, distinct from `remoteHost`. Neither declaration implies the other: a server
-// build with `remoteHost: true` still needs `remoteLoopback: true` to ship the loopback feature, and a loopback app that also
-// enables `remote` on its own still needs `remoteHost: true`. Same fail-closed boolean rule as `remoteHost`.
 export function remoteLoopbackFindings(treeText, { remoteLoopback = false } = {}) {
   if (typeof remoteLoopback !== "boolean") throw new Error(`releaseSwitches.remoteLoopback must be true or false, got ${JSON.stringify(remoteLoopback)}`);
   if (remoteLoopback) return [];
@@ -169,7 +88,6 @@ export function remoteLoopbackFindings(treeText, { remoteLoopback = false } = {}
   return [];
 }
 
-// A build command (shell string or { cmd, args }) as one flat token list, whole arguments plus their shell re-tokenisation.
 export function commandTokens(command) {
   const parts = typeof command === "string" ? [command] : [command?.cmd, ...(command?.args ?? [])].filter((v) => v !== undefined).map(String);
   return [...parts, ...parts.flatMap((p) => tokenize(p))];
@@ -179,18 +97,6 @@ function readPackageScripts(root) {
   try { return JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).scripts ?? {}; } catch { return {}; }
 }
 
-// Run `cargo tree -e features,no-dev --locked` for the release target in the app repository (cargo is permitted in app
-// repos; right-release runs there). The build commands' `--features`/`--no-default-features` are forwarded so the closure
-// is the one the command builds; features are also taken from package.json scripts a command runs (`pnpm run <script>`,
-// up to three levels, the same walk as `commandFeatureIssues`), so a hook that is only `pnpm tauri:build` still counts.
-// Choice: parse the resolved script bodies (not a mandatory `releaseSwitches.features`); a feature list hidden in a script
-// shape this walker cannot read (a shell script file) is still caught by the binary layer, and an app may declare extra
-// features in `releaseSwitches.features`, which are always forwarded.
-// Manifest: `cargoManifest` (targets.<os>.cargoManifest) -> `manifest` (releaseSwitches.manifest) -> src-tauri/Cargo.toml
-// -> Cargo.toml. A declared path must exist. With no manifest the gate FAILS (`release-switch-manifest-missing`); the only
-// skip is `rust === false` (releaseSwitches.rust: false, an explicit "this app has no Rust") and only when no candidate
-// manifest exists. Returns { treeText, manifest } or { skipped: <reason> }. Throws when cargo fails: the caller fails closed.
-// `run` is injectable for tests: (command, args, options) => { status, stdout, stderr, error }.
 export function resolveFeatureClosure(options = {}) {
   return resolveCargoTree(options);
 }
@@ -204,11 +110,6 @@ const UPDATER_PLATFORM_TRIPLES = {
 };
 const PLATFORM_HOST_OS = { win: "windows", mac: "apple-darwin" };
 
-/**
- * The Rust triples a release of `target` ships, evaluated on the RAW config target (before recipe expansion), so the
- * feature closure checks exactly the slices that ship and never asks cargo for `--target all` (the RustRight broker
- * refuses it). First matching rule wins. Throws `release-switch-target-unknown` when no shipped triple can be named.
- */
 export function shippedRustTriples({ platform, target, hostTriple = nodeHostTriple } = {}) {
   const explicit = target?.cargoTarget ?? target?.targetTriple ?? target?.rustTarget;
   if (explicit) return explicit === "universal-apple-darwin" ? [...MAC_SLICES] : [explicit];
@@ -232,7 +133,6 @@ export function shippedRustTriples({ platform, target, hostTriple = nodeHostTrip
   throw new Error(`release-switch-target-unknown: cannot name the Rust triple(s) the ${platform} release ships; declare targets.${platform}.cargoTarget`);
 }
 
-/** Shared Cargo tree resolver; keeps each build command's feature selection separate. */
 export function resolveCargoTree({ root, manifest, cargoManifest, rust, features = [], scripts, triple, triples, commandTexts = [],
   edges = "features,no-dev", prefix, noDefaultFeatures = false, label = "feature closure", run = spawnSync } = {}) {
   const { rel, declared, candidates } = resolveCargoManifestPath({ root, cargoManifest, manifest });
@@ -245,13 +145,9 @@ export function resolveCargoTree({ root, manifest, cargoManifest, rust, features
   }
   const baseArgs = ["tree", "--color", "never", "-e", edges, "--locked", "--manifest-path", path.join(root, rel)];
   if (prefix) baseArgs.push("--prefix", prefix);
-  // `triples` may be a function so a target that cannot name its triples still skips cleanly when the app declares no Rust.
   const tripleList = [...new Set((typeof triples === "function" ? triples() : triples) ?? (triple ? [triple] : []))];
   if (tripleList.length === 0) throw new Error(`${label}: no Rust target triple given; the closure never runs \`cargo tree --target all\` (the build broker refuses it). Declare targets.<os>.cargoTarget`);
   const pkgScripts = scripts ?? readPackageScripts(root);
-  // One cargo tree per distinct (features, no-default-features, manifest) combination, one combination per build command
-  // (flags gathered over the command and the package.json scripts it runs). A `--no-default-features` in one command never
-  // changes the graph checked for another, and test-mode in ANY graph fails the gate.
   const combos = new Map();
   const comboFor = (text) => {
     const expanded = [];
@@ -296,14 +192,11 @@ export function resolveCargoTree({ root, manifest, cargoManifest, rust, features
   return { treeText, trees, manifest: rel };
 }
 
-// S1-S4 names an app declares in its switches.json; the binary scan refuses every one (compiledOut claims are
-// verified against the built binary, not trusted).
 export function inventoryDenyNames(inventoryText) {
   const { doc } = parseInventory(inventoryText);
   return (doc?.switches ?? []).filter((e) => FORBIDDEN_CLASSES.has(e?.class) && typeof e?.name === "string" && e.name).map((e) => ({ name: e.name, class: e.class }));
 }
 
-// Findings for a build command (`--features test-mode`, `-F`, `--all-features`, ...). Uses the existing tokenizer.
 export function commandSwitchFindings(argv, { forbidden = [...REGISTRY.forbiddenFeatures, ...REGISTRY.conditionalForbiddenFeatures["content-only"]], allowDevtools = false } = {}) {
   const deny = new Set(forbidden);
   const tokens = argv;
@@ -325,9 +218,6 @@ export function commandSwitchFindings(argv, { forbidden = [...REGISTRY.forbidden
   if (all) findings.push({ layer: "feature-closure", rule: "forbidden-feature all-features", file: "<command>", reason: "forbidden-feature all-features: build command enables every feature, including test-mode" });
   return findings;
 }
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Layer 2: inventory completeness.
 
 export function parseInventory(text, label = "switches.json") {
   const issues = [];
@@ -392,24 +282,16 @@ export function parseInventory(text, label = "switches.json") {
 }
 
 const SOURCE_EXT = new Set([".rs", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".jsx", ".vue", ".svelte", ".swift", ".c", ".cc", ".cpp", ".h", ".m", ".mm"]);
-// Build output and fetched dependencies, never app source: the release recipe's own .right-release/ (Xcode DerivedData, whose
-// SourcePackages/checkouts holds whole dependency repositories), SwiftPM's .build and .swiftpm, and Xcode DerivedData anywhere.
 const SKIP_DIRS = new Set(["node_modules", "target", "dist", "build", ".git", "tests", "__tests__", "benches", "examples", "fixtures", "test", "coverage", ".vite", ".right-release", "deriveddata", "sourcepackages", ".build", ".swiftpm"]);
-// Swift/Xcode test bundles are capitalised (`Tests`, `UITests`, `<App>Tests`, `<App>UITests`): they are test code too.
 const skipDir = (name) => SKIP_DIRS.has(name.toLowerCase()) || /(?:^|[a-z0-9])(?:UI)?Tests$/.test(name);
 const TEST_FILE = /(\.test\.|\.spec\.|_tests?\.rs$|^tests?\.rs$)/;
 
 const CARGO_COMPILE_TIME = /\b(?:option_)?env!\(\s*"([^"]+)"/g;
-// Variables Cargo sets for every build script and crate compilation (the Cargo book, "Environment variables Cargo sets for crates").
 const CARGO_SET = /^(CARGO|CARGO_(PKG_[A-Z_]+|MANIFEST_DIR|MANIFEST_PATH|CRATE_NAME|BIN_NAME|BIN_EXE_[A-Za-z0-9_-]+|PRIMARY_PACKAGE|TARGET_TMPDIR|RUSTC_CURRENT_DIR)|OUT_DIR)$/;
-// Variables Cargo sets only for a build script (the Cargo book, "Environment variables Cargo sets for build scripts"): not selectors
-// when read by `build.rs` with `env::var`/`var_os`, whatever the build is (#1045). Anywhere else these names are ordinary reads.
 const CARGO_BUILD_SCRIPT_SET = /^(OUT_DIR|TARGET|HOST|PROFILE|DEBUG|OPT_LEVEL|NUM_JOBS|RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|RUSTC_LINKER|RUSTDOC|CARGO_ENCODED_RUSTFLAGS|CARGO_MAKEFLAGS|CARGO_CFG_[A-Z0-9_]+|CARGO_FEATURE_[A-Z0-9_]+|CARGO_MANIFEST_LINKS|DEP_[A-Z0-9_]+)$/;
-// Vite inlines `import.meta.env.VITE_*` while building: a compile-time channel, like `env!`/`option_env!`.
 const IMPORT_META_ENV_DOT = /import\.meta\.env\.([A-Za-z_][A-Za-z0-9_]*)/g;
 const IMPORT_META_ENV_INDEX = /import\.meta\.env\[\s*["']([^"']+)["']\s*\]/g;
 const COMPILE_TIME_READS = new Set([CARGO_COMPILE_TIME, IMPORT_META_ENV_DOT, IMPORT_META_ENV_INDEX]);
-// Reads of a literal name; group 1 is the name.
 const LITERAL_READS = [
   /\b(?:std::)?env::var(?:_os)?\(\s*"([^"]+)"\s*\)/g,
   CARGO_COMPILE_TIME,
@@ -419,16 +301,12 @@ const LITERAL_READS = [
   IMPORT_META_ENV_DOT,
   IMPORT_META_ENV_INDEX,
   /environment\[\s*"([^"]+)"\s*\]/g,
-  // clap: `#[arg(env = "X")]`, `#[clap(env = "X")]`, `Arg::new(..).env("X")`.
   /\benv\s*=\s*"([^"]+)"/g,
   /\.env\(\s*"([^"]+)"\s*\)/g,
 ];
-// Bare `var("X")` / `var_os("X")` after `use std::env::var;` or `use std::env::{var, ..}` (also `as` renames are
-// caught by the import test below); applied only to files that import them.
 const BARE_IMPORT = /\buse\s+(?:std|core)::env::(?:var(?:_os)?\b|\{[^}]*\bvar(?:_os)?\b[^}]*\})/;
 const BARE_LITERAL = /(?<![\w:.])var(?:_os)?\(\s*"([^"]+)"\s*\)/g;
 const BARE_DYNAMIC = /(?<![\w:.])var(?:_os)?\(\s*[^")\s]/g;
-// Reads whose name is not a literal.
 const DYNAMIC_READS = [
   /\b(?:std::)?env::var(?:_os)?\(\s*[^")\s]/g,
   /\b(?:std::)?env::vars(?:_os)?\(\s*\)/g,
@@ -436,14 +314,8 @@ const DYNAMIC_READS = [
   /process\.env\[\s*[^"'\]\s]/g,
   /import\.meta\.env\[\s*[^"'\]\s]/g,
 ];
-// Builtins every JS runtime sets; they select nothing and are not part of the inventory.
 const JS_BUILTINS = new Set(["MODE", "DEV", "PROD", "BASE_URL", "SSR", "NODE_ENV"]);
 
-// In a git checkout the walk reads what git knows: tracked files, and untracked files the checkout's ignore rules do not ignore (a new source
-// file not yet committed is still judged). It does not descend into nested repositories, so the agent worktrees under `.claude/worktrees`
-// (each a whole copy of the repository) and ignored backup folders are not read. A gate stage's snapshot has no git directory and is walked
-// on disk as before; it holds only the commit's files. Before this, a doctor run in a primary checkout reported 228 findings where the
-// snapshot had 2 (Pulse 0d781b61, 2026-11-26). Returns paths relative to `root` with `/`, or null when `root` is not in a git work tree.
 function gitListedFiles(root) {
   let r;
   try { r = spawnSync("git", ["-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true }); } catch { return null; }
@@ -459,7 +331,7 @@ function* listedSource(root, skipAbs, listed, wanted) {
     const full = path.join(root, ...parts, name);
     if (skipped.some((dir) => full === dir || full.startsWith(dir + path.sep))) continue;
     if (!wanted(name)) continue;
-    try { if (lstatSync(full).isFile()) yield full; } catch { /* listed by git and gone from disk: nothing to read */ }
+    try { if (lstatSync(full).isFile()) yield full; } catch {  }
   }
 }
 function* walkSource(root, skipAbs = new Set()) {
@@ -479,9 +351,6 @@ function* walkSource(root, skipAbs = new Set()) {
   }
 }
 
-// `releaseSwitches.envHelpers`: macros or functions whose first literal argument is an environment variable name (`dev_var!("X")`,
-// `env_string("X")`). A literal first argument is a read of that name; any other first argument is a non-literal (dynamic) read.
-// The definition (`fn env_string(name: &str)`) is not a call.
 export function envHelperPatterns(envHelpers, problems = []) {
   if (envHelpers === undefined) return { literal: [], dynamic: [] };
   if (!Array.isArray(envHelpers) || !envHelpers.every((name) => typeof name === "string" && /^[A-Za-z_][A-Za-z0-9_]*$/.test(name))) {
@@ -494,7 +363,6 @@ export function envHelperPatterns(envHelpers, problems = []) {
   };
 }
 
-// Xcode and SwiftPM project files, for the Swift Release-configuration check.
 function* walkProjectFiles(root, skipAbs = new Set()) {
   const listed = gitListedFiles(root);
   if (listed) { yield* listedSource(root, skipAbs, listed, (name) => name === "project.pbxproj" || name === "Package.swift" || /\.xcconfig$/.test(name)); return; }
@@ -514,11 +382,6 @@ function* walkProjectFiles(root, skipAbs = new Set()) {
 
 const settingTokens = (value) => String(value).split(/[\s,()"']+/).filter(Boolean);
 
-// `swift:<CONDITION>` is a claim that a Release build does not define CONDITION. The source walk confirms every read is inside
-// `#if CONDITION`; this confirms the project does not define CONDITION for Release: an Xcode `buildSettings` block of a
-// configuration named like Release (or an .xcconfig line for it, or one that names no configuration), or a SwiftPM `.define("X")`
-// that is not limited to `.when(configuration: .debug)`. A condition that only a separate QA build adds on the command line
-// (`xcodebuild SWIFT_ACTIVE_COMPILATION_CONDITIONS='$(inherited) PULSE_QA'`) is not in any project file and passes.
 function swiftReleaseConditionFindings(walkRoots, skipAbs, sourceRoot, conditions) {
   if (conditions.size === 0) return [];
   const out = [];
@@ -553,7 +416,6 @@ function swiftReleaseConditionFindings(walkRoots, skipAbs, sourceRoot, condition
 
 function lineOf(text, index) { let n = 1; for (let i = 0; i < index; i += 1) if (text.charCodeAt(i) === 10) n += 1; return n; }
 
-// inventoryText: contents of switches.json. Returns findings only.
 export function sourceSwitchFindings({ sourceRoot, sourceRoots, inventoryText, inventoryLabel = "switches.json", extraDeny = [], skipRoots = [], envHelpers }) {
   const { doc, issues } = parseInventory(inventoryText, inventoryLabel);
   const findings = [...issues];
@@ -566,9 +428,7 @@ export function sourceSwitchFindings({ sourceRoot, sourceRoots, inventoryText, i
   const dynamicAllowed = new Set((doc.dynamicReads ?? []).map((d) => path.normalize(d.file)));
   const reads = new Set();
   const denyFlags = [...REGISTRY.denyNames, ...extraDeny.map((n) => ({ name: typeof n === "string" ? n : n.name }))].map((d) => d.name).filter((n) => n.startsWith("-"));
-  // `sourceRoots` (absolute directories) narrows the walk to what a target compiles; paths stay relative to `sourceRoot`.
   const walkRoots = Array.isArray(sourceRoots) && sourceRoots.length ? sourceRoots : [sourceRoot];
-  // `skipRoots` (paths relative to `sourceRoot`, validated by `validateNonShipped`) are directories that never ship; the walk does not enter them.
   const skipAbs = new Set((skipRoots ?? []).map((dir) => path.resolve(sourceRoot, dir)));
   for (const file of walkRoots.flatMap((walkRoot) => [...walkSource(walkRoot, skipAbs)])) {
     let text;
@@ -581,14 +441,9 @@ export function sourceSwitchFindings({ sourceRoot, sourceRoots, inventoryText, i
       for (let m = pattern.exec(text); m; m = pattern.exec(text)) {
         const name = m[1];
         if (JS_BUILTINS.has(name) && /\.(ts|tsx|js|mjs|cjs|jsx|vue|svelte)$/.test(file)) continue;
-        // `env!`/`option_env!` of a name Cargo itself sets at compile time (CARGO_PKG_VERSION, CARGO_MANIFEST_DIR, ...) is
-        // not a switch: no caller can choose it. Any other compile-time name is still a read the builder could set.
         if (pattern === CARGO_COMPILE_TIME && CARGO_SET.test(name)) continue;
-        // A build script reads what Cargo sets for it (OUT_DIR, TARGET, PROFILE, CARGO_CFG_*, CARGO_FEATURE_*): not a selector either (#1045).
         if (buildScript && (CARGO_SET.test(name) || CARGO_BUILD_SCRIPT_SET.test(name))) continue;
-        // The operating system's own variables (HOME, APPDATA, LOCALAPPDATA, PATH, ...; registry `osProvided`) select nothing the app can be told.
         if (OS_PROVIDED.has(name) && !registered.has(name)) continue;
-        // A builder-supplied build-time constant is read only through a compile-time channel; a run-time read of it is a switch (#1009).
         if (constants.has(name)) {
           reads.add(name);
           if (!COMPILE_TIME_READS.has(pattern)) findings.push({ layer: "inventory", rule: "build-constant-runtime-read", file: `${rel}:${lineOf(text, m.index)}`, reason: `build-constant-runtime-read: \`${name}\` is declared a builder-supplied build-time constant (buildConstants) but is read at run time here; read it with option_env!/env! or import.meta.env, or register it as a switch` });
@@ -620,8 +475,6 @@ export function sourceSwitchFindings({ sourceRoot, sourceRoots, inventoryText, i
       }
     }
   }
-  // Every swift:<CONDITION> entry is checked against the project's Release settings whether or not a read was found (a declaration that
-  // nothing in the tree reads is still a claim about the build).
   for (const entry of doc.switches) {
     const swift = FORBIDDEN_CLASSES.has(entry?.class) ? SWIFT_COMPILED_OUT.exec(entry.compiledOut ?? "") : null;
     if (swift) swiftConditions.add(swift[1]);
@@ -631,15 +484,11 @@ export function sourceSwitchFindings({ sourceRoot, sourceRoots, inventoryText, i
   return findings;
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Release presence (#937): a name that release code only scrubs, clears or sets.
-
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const ownerNameMatches = (pattern, name) => (pattern.endsWith("*") ? name.startsWith(pattern.slice(0, -1)) : pattern === name);
 const treeHasCrate = (treeText, crate) => typeof treeText === "string" && new RegExp(`(^|[^A-Za-z0-9_-])${escapeRegExp(crate)} v[0-9]`, "m").test(treeText);
 const PRESENCE_CALL = { scrub: /(?:env_remove|remove_var|env_clear|scrub\w*|clear\w*|retain)/, clear: /(?:env_remove|remove_var|env_clear|scrub\w*|clear\w*|retain)/, set: /(?:set_var|\.envs?\s*\(|\bset\w*\s*\()/ };
 
-// Does `<path>:<line>` under the source root show the literal name beside a call matching `call` (two lines either side)? null when it does.
 function anchorCallProblem(sourceRoot, name, anchor, call, what, alias = null) {
   if (!sourceRoot) return "has no source root to read its anchor from";
   const [rel, line] = [anchor.slice(0, anchor.lastIndexOf(":")), Number(anchor.slice(anchor.lastIndexOf(":") + 1))];
@@ -656,7 +505,6 @@ function anchorCallProblem(sourceRoot, name, anchor, call, what, alias = null) {
   return null;
 }
 
-// The identifier a `<path>:<line>` line declares as a constant equal to "name" (`const X: &str = "name";`, `static`, `let`), or null.
 function constantNamed(sourceRoot, anchor, name) {
   if (!sourceRoot) return null;
   const [rel, line] = [anchor.slice(0, anchor.lastIndexOf(":")), Number(anchor.slice(anchor.lastIndexOf(":") + 1))];
@@ -669,17 +517,10 @@ function constantNamed(sourceRoot, anchor, name) {
   return m && m[2] === name ? m[1] : null;
 }
 
-/**
- * Class S7 (handoff): both ends of each entry are read from source. `handoff.setBy` must show the app setting the name on a child
- * process, and `handoff.clearedAt` must show the name being removed from the environment (the reader clears it once read). An entry
- * whose anchors do not show that is `inventory-invalid`: the name is then an ordinary runtime read with no class.
- */
 export function handoffFindings(doc, sourceRoot, inventoryLabel = "switches.json") {
   const findings = [];
   for (const entry of doc?.switches ?? []) {
     if (entry?.class !== "S7" || !ANCHOR.test(entry.handoff?.setBy ?? "") || !ANCHOR.test(entry.handoff?.clearedAt ?? "")) continue;
-    // `handoff.nameConst` (optional): the line declaring the constant the code uses for the name (`const X: &str = "NAME";`). When it
-    // is given and shows that, the two ends may name the constant instead of the literal.
     let alias = null;
     if (entry.handoff.nameConst !== undefined) {
       const declared = ANCHOR.test(entry.handoff.nameConst ?? "") ? constantNamed(sourceRoot, entry.handoff.nameConst, entry.name) : null;
@@ -694,7 +535,6 @@ export function handoffFindings(doc, sourceRoot, inventoryLabel = "switches.json
   return findings;
 }
 
-// Does the app anchor `<path>:<line>` show the name inside a call of the claimed mechanism (a window of two lines either side)?
 function presenceAnchorProblem(sourceRoot, entry) {
   const presence = entry.releasePresence;
   if (!sourceRoot) return "has no source root to read its anchor from";
@@ -711,12 +551,6 @@ function presenceAnchorProblem(sourceRoot, entry) {
   return null;
 }
 
-/**
- * `enclosingCfgFindings`: for each { name, compiledOut } (feature:<n>, cfg:test or cfg:debug_assertions), every literal read of
- * the name in the scanned source must sit inside an item or statement under an attribute `#[cfg(<predicate>)]` (or inside a file
- * its parent declares `#[cfg(<predicate>)] mod x;`). `cfg!()`, a runtime `if`, a read in a TypeScript or other file and a read the
- * attribute does not reach are `read-not-gated`. Findings carry `name`.
- */
 export function enclosingCfgFindings({ sourceRoot, sourceRoots, skipRoots = [], entries, envHelpers }) {
   const findings = [];
   const wanted = new Map(entries.map((entry) => [entry.name, entry]));
@@ -748,13 +582,6 @@ export function enclosingCfgFindings({ sourceRoot, sourceRoots, skipRoots = [], 
   return findings;
 }
 
-/**
- * The S1-S4 names whose `releasePresence` claim holds, so the binary layer may let them stay in a release binary, plus the
- * findings for the claims that do not. A claim holds when (1) its owner is in the tree (`owner: crate`: the registry
- * `presenceOwners` entry for the name and mechanism names a crate the resolved `cargo tree` contains) or the app's own anchor
- * shows the name in a scrub, clear or set call (`owner: app`), AND (2) `enclosingCfgFindings` finds no read of it outside a
- * `#[cfg(<compiledOut>)]` enclosure. Anything else keeps the name in the deny set.
- */
 export function releasePresenceFindings({ inventoryText, treeText, sourceRoot, sourceRoots, skipRoots, envHelpers }) {
   const accepted = new Set(); const findings = [];
   const { doc, issues } = parseInventory(inventoryText);
@@ -783,9 +610,6 @@ export function releasePresenceFindings({ inventoryText, treeText, sourceRoot, s
   findings.push(...gate);
   return { accepted, findings };
 }
-
-// ---------------------------------------------------------------------------------------------------------------------
-// Layer 3: binary layer.
 
 export function denyNamesFor({ denyNames = REGISTRY.denyNames, appForbid = [] } = {}) {
   const out = new Map();
@@ -824,7 +648,6 @@ class SwitchScanner {
   }
 }
 
-// One in-memory buffer (tests, sealed files). Non-native buffers yield no findings (use scanSwitchPaths for files).
 export function bufferSwitchFindings(buffer, { denyMap = denyNamesFor(), file = "<buffer>" } = {}) {
   const bytes = Buffer.from(buffer);
   if (!isNativeBinaryHeader(bytes.subarray(0, 4))) return [];
@@ -853,7 +676,6 @@ function scanFile(file, denyMap) {
   } finally { closeSync(fd); }
 }
 
-// paths: files or directories. Returns { findings, receipt: { files: [{ file, sha256, bytes }], binaries } }.
 export function scanSwitchPaths(paths, { denyMap = denyNamesFor() } = {}) {
   const findings = []; const files = [];
   const visit = (target) => {
@@ -871,7 +693,6 @@ export function scanSwitchPaths(paths, { denyMap = denyNamesFor() } = {}) {
   return { findings, receipt: { files, binaries: files.length } };
 }
 
-// Which of `names` occur (Latin-1 or UTF-16LE) in at least one native binary under `paths`. Same matcher as the release scan.
 export function binaryNamesPresent(paths, names) {
   const present = new Set(); let binaries = 0;
   const visit = (target) => {
@@ -900,23 +721,12 @@ export function binaryNamesPresent(paths, names) {
   return { present, binaries };
 }
 
-/**
- * The dev-build self-check (the `--expect-present` of ViewRight's retired scan, #397): a dev binary is built WITH the QA surface, so
- * the strings the release scan refuses must be there. If the dev binary lacks one (a renamed or stripped marker), the release scan
- * could not see it in a release binary either, and would pass silently. `expect` defaults to the QA control marker, which every dev
- * copy carries (GATE-CONTRACT GC-A07); an app lists more with `releaseSwitches.devSelfCheck.expectPresent`.
- */
 export function devExpectPresentFindings({ binaryPaths, expect = [QA_CONTROL_MARKER] }) {
   const { present, binaries } = binaryNamesPresent(binaryPaths, expect);
   if (binaries === 0) return [{ layer: "binary", rule: "unscannable", file: binaryPaths.join(", "), reason: "unscannable: no Mach-O, PE or ELF file found in the dev build; the dev self-check cannot run" }];
   return expect.filter((name) => !present.has(name)).map((name) => ({ layer: "binary", rule: "dev-expect-absent", file: binaryPaths.join(", "), reason: `dev-expect-absent: the dev binary does not contain \`${name}\`; a scan for it in a release binary could not tell a clean build from a renamed or stripped marker` }));
 }
 
-/**
- * `releaseSwitches.devSelfCheck`: absent means the default (the QA control marker must be in the dev binary); `{ expectPresent: [names] }` adds
- * names; `{ optOut: "<reason>" }` skips the check for an app whose dev build has no QA control server (a reason is required, and it is
- * printed on every dev build). Returns { expect } or { skip: reason }; anything else throws.
- */
 export function devSelfCheckSettings(value) {
   if (value === undefined) return { expect: [QA_CONTROL_MARKER] };
   if (value && typeof value === "object" && !Array.isArray(value)) {
@@ -926,17 +736,9 @@ export function devSelfCheckSettings(value) {
   throw new Error('releaseSwitches.devSelfCheck must be { "expectPresent": ["<string>", ...] } or { "optOut": "<why this dev build has no QA surface>" }');
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// Combined gate.
-
-// Every layer is optional input; a layer given no input is skipped, except that `requireBinary` fails a scan that
-// found no native binary. `bypass: ["feature-closure"]` exists only for the negative fixtures that prove the binary
-// layer independently; release.mjs never passes it.
 export function releaseSwitchFindings({ treeText, commands = [], sourceRoot, sourceRoots, skipRoots, inventoryText, binaryPaths = [], appForbid = [], requireBinary = true, bypass = [], remoteHost, remoteLoopback, devtools, envHelpers, presenceAccepted = [] } = {}) {
   const findings = [];
   const bypassed = new Set(bypass);
-  // A name whose releasePresence claim is proven (owner in the tree or anchored scrub, every read cfg-gated) may stay in a release binary.
-  // `presenceAccepted` carries the result of an earlier full-source run (the pre-build gate) to a binary-only run.
   const presence = sourceRoot && inventoryText != null ? releasePresenceFindings({ inventoryText, treeText, sourceRoot, sourceRoots, skipRoots, envHelpers }) : { accepted: new Set(), findings: [] };
   const presentOk = new Set([...presenceAccepted, ...presence.accepted]);
   findings.push(...presence.findings);
@@ -970,11 +772,9 @@ export function assertNoReleaseSwitches(input, label = "release") {
   );
 }
 
-/** Local (path) packages in a `cargo tree` text under `root`: the directories of crates a target actually compiles. */
 export function localCrateDirsFromTree(treeText, root) {
   const dirs = new Set();
   const base = path.resolve(root);
-  // `name v1 (/abs/path)` and `name v1 (proc-macro) (/abs/path)`; a bare `(*)` or `(proc-macro)` is a marker, not a path.
   for (const m of String(treeText ?? "").matchAll(/ v\S+(?: \(proc-macro\))? \(([^)]+)\)/g)) {
     if (!path.isAbsolute(m[1])) continue;
     const dir = path.resolve(m[1]);
@@ -995,7 +795,6 @@ function hasMarkerFile(dir, marker, depth = 0) {
   return false;
 }
 const hasPackageJson = (dir) => hasMarkerFile(dir, "package.json");
-// A desktop Swift package (Package.swift) is compiled code, never tooling, whether or not a build script reaches it (#939).
 const hasSwiftPackage = (dir) => hasMarkerFile(dir, "Package.swift");
 const within = (outer, inner) => inner === outer || inner.startsWith(outer + path.sep);
 
@@ -1003,8 +802,6 @@ const readJsonSafe = (file) => { try { return JSON.parse(readFileSync(file, "utf
 const readTextSafe = (file) => { try { return readFileSync(file, "utf8"); } catch { return ""; } };
 const BUILD_HOOKS = ["beforeBuildCommand", "beforeDevCommand", "beforeBundleCommand"];
 
-// Existing paths under `base` named by shell command strings (`node ./scripts/x.mjs && pnpm run y`): each path-like token, and
-// the body of every package.json script reached through `run <name>` / `pnpm <name>`.
 function commandRefs(base, commands, scripts) {
   const refs = new Set();
   const seen = new Set();
@@ -1029,8 +826,6 @@ function commandRefs(base, commands, scripts) {
   return refs;
 }
 
-// The standard root-level frontend (package.json at the app root): src/, public/ and every directory index.html, vite.config.*
-// and tsconfig.json name. Quoted strings in vite.config are read as paths when they exist under the root (root, publicDir, build input).
 function rootFrontendDirs(base) {
   const dirs = new Set();
   const typeChecked = new Set();
@@ -1048,13 +843,9 @@ function rootFrontendDirs(base) {
   for (const m of ts.matchAll(/"(?:include|files)"\s*:\s*\[([^\]]*)\]/g)) {
     for (const q of m[1].matchAll(/"([^"]+)"/g)) add(q[1].split(/[*?{[]/)[0].replace(/\/$/, "") || ".", typeChecked);
   }
-  // `tsconfig.json` `include`/`files` only say what `tsc` type-checks (MailRight's `scripts/`), not what a bundle contains (#1070): those
-  // directories are protected only when the frontend import graph reaches them (`frontendImportGraph`), never by being listed.
   return { dirs, typeChecked };
 }
 
-// Source files the frontend build starts from: scripts named by the root `index.html`, `src/main.*` and `src/index.*`, and files named by quoted
-// strings in `vite.config.*` (build input).
 function frontendEntryFiles(base) {
   const entries = new Set();
   const addFile = (rel) => {
@@ -1074,8 +865,6 @@ const JS_SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|vue|svelte)$/;
 const IMPORT_SPEC = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\bnew\s+URL\s*\(\s*)["']([^"']+)["']/g;
 const RESOLVE_EXT = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte", ".json"];
 
-// Every file the frontend build reaches through relative imports (`./x`, `../scripts/x.ts`, `import("./x")`, `new URL("./x", import.meta.url)`)
-// from its entry files. Aliased and bare imports are not followed (the walk cannot resolve tsconfig `paths` or Vite `alias`).
 function frontendImportGraph(base) {
   const seen = new Set();
   const queue = [...frontendEntryFiles(base)];
@@ -1096,16 +885,6 @@ function frontendImportGraph(base) {
 }
 function readdirSafe(dir) { try { return readdirSync(dir); } catch { return []; } }
 
-/**
- * `releaseSwitches.nonShipped: [{ dir, reason }]`: app directories (tooling, bakeoffs, scripts) the desktop source walk skips.
- * An exclusion list: whatever is not declared is still scanned. Each entry is refused (`inventory-invalid`) when the dir is missing,
- * absolute, escapes the root, is a symlink or the root itself, has an empty reason, contains or sits inside a local crate of the release
- * cargo tree, contains or sits inside `src-tauri` or the Tauri `frontendDist` bundle, or contains or sits inside a package that has a
- * `package.json` (a frontend build input) or a `Package.swift`, contains or sits inside a path a Cargo build script compiles or watches (`buildScriptRefs`), overlaps the root frontend (`src/`, `public/`, directories named by `index.html` or
- * `vite.config.*`, when the root has a `package.json`; a directory only `tsconfig.json` names is refused when the frontend import graph reaches it), or contains a file named by a `src-tauri/tauri.conf.json` `before*Command` or a root
- * `package.json` `build*` script or by the release recipe's own commands (`recipeCommands`; followed through `run <script>`), which run during the release build.
- * Returns { findings, roots } where `roots` are the validated root-relative dirs, empty if any entry was refused.
- */
 export function validateNonShipped({ root, treeText, nonShipped, recipeCommands = [] }) {
   const findings = [];
   const roots = [];
@@ -1119,11 +898,11 @@ export function validateNonShipped({ root, treeText, nonShipped, recipeCommands 
     const conf = JSON.parse(readFileSync(path.join(base, "src-tauri", "tauri.conf.json"), "utf8")).build ?? {};
     const dist = conf.frontendDist ?? conf.distDir;
     if (typeof dist === "string" && !/^[a-z][a-z0-9+.-]*:\/\//i.test(dist)) protectedDirs.push(path.resolve(base, "src-tauri", dist));
-  } catch { /* no readable tauri.conf.json: nothing extra to protect */ }
+  } catch {  }
   const pkg = readJsonSafe(path.join(base, "package.json"));
   const frontend = pkg ? rootFrontendDirs(base) : { dirs: new Set(), typeChecked: new Set() };
   const frontendDirs = frontend.dirs;
-  let importGraph;  // built once, only when a declared directory is one tsc type-checks
+  let importGraph;
   const buildScriptDirs = [...new Set([base, path.join(base, "src-tauri"), ...localCrateDirsFromTree(treeText, base)])];
   const buildScripts = buildScriptRefs(buildScriptDirs);
   const scripts = pkg?.scripts && typeof pkg.scripts === "object" ? pkg.scripts : {};
@@ -1131,7 +910,6 @@ export function validateNonShipped({ root, treeText, nonShipped, recipeCommands 
   const commands = [
     ...BUILD_HOOKS.map((k) => hookObj[k]).map((v) => (v && typeof v === "object" ? v.script : v)).filter((v) => typeof v === "string"),
     ...Object.entries(scripts).filter(([name, v]) => /^build/.test(name) && typeof v === "string").map(([, v]) => v),
-    // The release recipe's own commands (targets.<os>.prePackage, package, postSign, packageHook, finalizer): `release.mjs` passes its `closureCommands`.
     ...(Array.isArray(recipeCommands) ? recipeCommands : []).map((c) => (Array.isArray(c) ? c.join(" ") : c)).filter((c) => typeof c === "string"),
   ];
   const buildRefs = commandRefs(base, commands, scripts);

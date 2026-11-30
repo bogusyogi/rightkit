@@ -1,19 +1,10 @@
 import nodeFs from "node:fs";
 import path from "node:path";
 
-/**
- * The one install rule for every app, helper and dev or QA binary (Adrian, 2026-10-17: "No new id, no new folder"):
- * macOS and Windows tie privacy grants to the path and the code identity, so an install or update replaces the
- * copy at ONE fixed path. NO install keeps a retained `<name>.previous` copy (D01/#771): a `previous` path passed
- * to `swapInPlace` is only a TRANSIENT park for the old copy while the new one is verified; it is deleted on
- * success and, on failure, the parked copy is renamed back and the park path is gone. Nothing ever runs from
- * `.previous` or from the staging copy. A stale `<destination>.previous` left by an older RightKit is removed.
- */
 export const PREVIOUS_SUFFIX = ".previous";
 export const STAGING_SUFFIX = ".staging";
 
 export const previousPathOf = (destination) => `${destination}${PREVIOUS_SUFFIX}`;
-/** Fixed (not per-pid) staging sibling. Nothing runs from it: it is fully written and verified, then renamed. */
 export const stagingPathOf = (destination) => `${destination}${STAGING_SUFFIX}`;
 
 const exists = (fs, file) => {
@@ -46,14 +37,13 @@ export function swapInPlace({ staging, destination, previous = null, verify = ()
     fs.renameSync(staging, destination);
     verify(destination);
   } catch (error) {
-    try { fs.rmSync(destination, { recursive: true, force: true }); } catch { /* keep the original error */ }
+    try { fs.rmSync(destination, { recursive: true, force: true }); } catch {  }
     if (movedAside && exists(fs, previous)) fs.renameSync(previous, destination);
-    try { fs.rmSync(staging, { recursive: true, force: true }); } catch { /* best effort */ }
+    try { fs.rmSync(staging, { recursive: true, force: true }); } catch {  }
     throw error;
   }
-  // Verified: the transient park (and any stale retained copy) is deleted, never kept.
-  try { if (movedAside) fs.rmSync(previous, { recursive: true, force: true }); } catch { /* best effort */ }
-  try { fs.rmSync(previousPathOf(destination), { recursive: true, force: true }); } catch { /* best effort */ }
+  try { if (movedAside) fs.rmSync(previous, { recursive: true, force: true }); } catch {  }
+  try { fs.rmSync(previousPathOf(destination), { recursive: true, force: true }); } catch {  }
   return { destination, previous: null };
 }
 
@@ -64,16 +54,14 @@ function replaceWithoutBackup({ staging, destination, verify, fs }) {
     fs.renameSync(staging, destination);
     verify(destination);
   } catch (error) {
-    try { fs.rmSync(destination, { recursive: true, force: true }); } catch { /* keep the original error */ }
-    try { fs.rmSync(staging, { recursive: true, force: true }); } catch { /* best effort */ }
+    try { fs.rmSync(destination, { recursive: true, force: true }); } catch {  }
+    try { fs.rmSync(staging, { recursive: true, force: true }); } catch {  }
     throw error;
   }
-  // No old copy may survive an install, including one an older RightKit left behind.
-  try { fs.rmSync(previousPathOf(destination), { recursive: true, force: true }); } catch { /* best effort */ }
+  try { fs.rmSync(previousPathOf(destination), { recursive: true, force: true }); } catch {  }
   return { destination, previous: null };
 }
 
-/** Copy one dev or QA file to its fixed path in place: temp sibling, then rename. NO backup of the old file. Returns the path. */
 export function replaceFileInPlace(from, destination, { fs = nodeFs } = {}) {
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   const staging = stagingPathOf(destination);

@@ -1,26 +1,4 @@
 #!/usr/bin/env node
-// `right-release test [--config <file>] [--suite <name>[,<name>]]... [--runner <name>] [--list] [--json] [-- <args>]`
-// runs the app's declared test suites from its release config (`right-release.config.json`), one after another, and stops at the first failure.
-//
-//   tests: {
-//     eventPrefix: "e2e",                       // optional; events are `<prefix>_suite_started` / `<prefix>_suite_completed`
-//     runners: {                                // optional named bases a suite or a `--runner` call builds on
-//       vitest: { node: "node_modules/vitest/vitest.mjs", nodeFlags: ["--no-experimental-webstorage"], nodeOptions: ["--no-experimental-webstorage"] },
-//     },
-//     suites: [
-//       { name: "unit", runner: "vitest", args: ["run", "--project", "unit"] },
-//       { name: "runtime-config", node: "scripts/test-runtime-config-e2e.test.mjs", nodeFlags: ["--test"] },
-//       // Expands to journeys-1, journeys-2, ...: the listed journeys run `chunk` at a time in separate processes.
-//       { name: "journeys", node: "scripts/qa-browser-functional.mjs", args: ["--keep-going"],
-//         journeys: { file: "scripts/qa-e2e-journeys.json", key: "journeys", chunk: 12, flag: "--journey" } },
-//     ],
-//   }
-//
-// A step is `{ cmd | node, args?, cwd?, env?, nodeFlags?, nodeOptions? }` (see command-spec.mjs); a suite adds `name`,
-// optionally `runner` (its arguments and flags are appended to the runner's) and `journeys`. Everything runs without a shell
-// from the app root. `--suite journeys` selects every chunk of that group. `--runner vitest -- run --project unit` runs
-// the runner once with the arguments after `--` (the watch or one-off case); `-- <args>` after `--suite` is allowed when
-// exactly one suite is selected. Exit code: 0 when every selected suite passed, else the failing suite's exit code.
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { buildLaunch } from "./build-launch.mjs";
 import path from "node:path";
@@ -65,7 +43,6 @@ function mergeRunner(runner, entry) {
     nodeFlags: uniq(runner?.nodeFlags, own.nodeFlags),
     nodeOptions: uniq(runner?.nodeOptions, own.nodeOptions),
     env: { ...(runner?.env ?? {}), ...(own.env ?? {}) },
-    // A suite that names its own executable replaces the runner's, whichever form each uses.
     ...(runner?.node !== undefined && own.cmd !== undefined ? { node: undefined } : {}),
     ...(runner?.cmd !== undefined && own.node !== undefined ? { cmd: undefined } : {}),
   };
@@ -88,10 +65,6 @@ function expandJourneys(spec, label, appRoot) {
   return chunks.map((names) => [spec.flag, names.join(",")]);
 }
 
-/**
- * The ordered suites a run would execute: `[{ name, group, step, extraArgs }]`. `step` is merged with its runner and
- * validated; journey chunks are already expanded. Pure apart from reading a declared journeys file.
- */
 export function planTests(config, { suites = [], runner, passthrough = [], appRoot }) {
   const tests = config?.tests;
   if (!isObject(tests)) fail("the config declares no tests");
@@ -116,8 +89,6 @@ export function planTests(config, { suites = [], runner, passthrough = [], appRo
   tests.suites.forEach((entry, index) => {
     const label = `tests.suites[${index}]`;
     validateStep(entry, label, ["name", "runner", "journeys", "requires"]);
-    // `requires` (GB-44): the earlier suites (by name or group) whose success this suite's inputs depend on; it is skipped, with the reason recorded,
-    // when one of them failed or was skipped, while every independent suite still runs.
     if (entry.requires !== undefined && (!Array.isArray(entry.requires) || entry.requires.some((r) => typeof r !== "string" || !declared.has(r)))) fail(`${label}.requires must be a list of earlier suite names`);
     if (typeof entry.name !== "string" || !NAME.test(entry.name)) fail(`${label}.name must be set (letters, digits, . _ -)`);
     if (entry.runner !== undefined && !runners[entry.runner]) fail(`${label}.runner names an undeclared runner: ${entry.runner}`);
@@ -153,29 +124,19 @@ export function eventPrefix(config) {
   return prefix;
 }
 
-/**
- * Run the planned suites in order, collecting every reachable failure (GB-44): a failed suite does not stop an independent one, a suite that requires a
- * failed or skipped one is skipped with its reason, and the run ends non-zero. `spawnFn` and `log` are injectable.
- * Resolves `{ exitCode, results: [{ suite, exitCode, durationMs, skipped?, reason?, error? }] }`; a signal (cancellation) rejects.
- */
 export async function runSuites(plan, { appRoot, prefix = "test", env = process.env, spawnFn = spawn, log = console.log, errLog = console.error, door = buildLaunch, config = null, platform = process.platform } = {}) {
   const results = [];
-  // One signing policy, enforced here whatever the config's format (the route probe reads JSON configs only; a legacy .mjs config is judged now): an
-  // unsigned or ad hoc product build, or an identifier override, is refused before any suite runs (rightkit#1303). Mac and Dell only.
   try {
     const readRel = (rel) => { try { return readFileSync(path.resolve(appRoot, rel), "utf8"); } catch { return null; } };
     const listFiles = fsListRustFiles(appRoot);
     assertSuiteSigningPolicy({ config, platform, env, to: "test", readFile: readRel, listFiles });
-    // And the plan that actually runs: runner mode, a selected subset and `-- <args>` passthrough are judged too (rightkit#1303 H1).
     assertPlanSigningPolicy({ config, plan, platform, env, readFile: readRel, listFiles });
   } catch (error) {
     if (!(error instanceof SuiteSigningError)) throw error;
     errLog(`right-release test: [${error.code}] ${error.message}`);
     return { exitCode: 1, results };
   }
-  // GB-44 (BR29): every reachable failure is collected. A failed or errored suite does not stop its independent siblings; only a suite that
-  // REQUIRES a failed or skipped one (its explicit `requires`) is skipped, with the reason recorded. Cancellation (a signal) still stops the whole run.
-  const status = new Map(); // suite name and group -> "passed" | "failed" | "skipped"
+  const status = new Map();
   const waitsFor = (item) => item.requires ?? [];
   const record = (item, outcome) => { for (const key of new Set([item.name, item.group])) status.set(key, outcome); };
   const firstFailure = () => results.find((r) => r.exitCode !== 0 && r.skipped !== true)?.exitCode ?? (results.some((r) => r.skipped) ? 1 : 0);
@@ -195,7 +156,6 @@ export async function runSuites(plan, { appRoot, prefix = "test", env = process.
     let exitCode; let failure = null;
     try {
       exitCode = await new Promise((resolve, reject) => {
-        // A test suite goes through the one door (build-launch.mjs): a broker job on a managed host, which builds it under the app's claim.
         const target = door(invocation.cmd, invocation.args, { env: invocation.env, stepEnv: item.step.env, cwd: invocation.cwd, exists: existsSync });
         const child = spawnFn(target.command, target.args, { cwd: invocation.cwd, env: target.env ? { ...invocation.env, ...target.env } : invocation.env, stdio: "inherit" });
         child.once("error", (error) => reject(Object.assign(error, { spawnFailure: true })));
@@ -205,7 +165,6 @@ export async function runSuites(plan, { appRoot, prefix = "test", env = process.
         });
       });
     } catch (error) {
-      // A suite that cannot start (a refused launch, a spawn error) is a failed suite; a signal is a cancellation and ends the run.
       if (error?.cancelled) throw error;
       failure = error; exitCode = 1;
       errLog(`right-release test: ${item.name}: ${error?.code ? `[${error.code}] ` : ""}${error?.message ?? error}`);
@@ -221,7 +180,6 @@ export async function runSuites(plan, { appRoot, prefix = "test", env = process.
 export async function main(argv = process.argv.slice(2)) {
   const opts = parseTestArgs(argv);
   const { config, appRoot } = await loadAppConfig(opts.config);
-  // `--platform ios`: the app's declared XCUITest journeys (development.targets.ios.uiTests) on its dev device or simulator.
   if (opts.platform !== undefined) {
     if (opts.platform !== "ios") throw new Error(`--platform ${opts.platform}: only ios has platform UI test journeys; other suites are declared in tests.suites`);
     if (opts.suites.length || opts.runner || opts.passthrough.length) throw new Error("--platform ios runs the declared journeys; it takes no --suite, --runner or arguments");

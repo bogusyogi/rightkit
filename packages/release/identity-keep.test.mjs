@@ -1,5 +1,3 @@
-// One identity package per commit (Adrian's list of 29 Nov, item 9). On the Dell on 30 Nov the gate packed and signed HeardRight's identity package on
-// every run of the same commit (43 s, then 29 s), because the snapshot sync removes it and nothing kept it. These are the keep and put-back halves.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -31,7 +29,7 @@ test("the key is the config, the commit's tree, the producer's code and the host
 test("a package built for a commit is kept and put back, with its bytes and its dates, when the same commit runs again", () => {
   const f = fixture(); f.write();
   assert.equal(keepIdentityPackage({ stateFile: f.state, keptDir: f.kept, key, snapshot: f.snapshot, out: "src-tauri/windows/identity/dist", packageFile: "App.Identity.msix", files: f.listed }), null);
-  f.wipe(); // the next run's snapshot sync removes everything the commit does not hold
+  f.wipe();
   const back = restoreIdentityPackage({ stateFile: f.state, keptDir: f.kept, key, snapshot: f.snapshot });
   assert.deepEqual({ restored: back.restored, skipped: back.skipped, out: back.out, package: back.package }, { restored: true, skipped: null, out: "src-tauri/windows/identity/dist", package: "App.Identity.msix" });
   for (const [rel, body] of f.files) { const p = path.join(f.snapshot, ...rel.split("/")); assert.equal(fs.readFileSync(p, "utf8"), body); assert.equal(fs.statSync(p).mtime.toISOString(), "2026-11-29T10:00:00.000Z", "the date is kept, so Cargo sees an unchanged input"); }

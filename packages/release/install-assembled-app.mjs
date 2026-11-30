@@ -1,17 +1,3 @@
-// `install.kind: "assembled-app"` for `right-release dev`: assemble the composite app declared in `assembly.<mac|win>` from the
-// dev-profile build outputs and install it IN PLACE at the one fixed path, with no backup of the old copy
-// (Orthic-Labs/rightkit#348). macOS signs with the stable Developer ID; Windows signs the payload exes through sign-windows.
-//
-// macOS (installAssembledMac): resolve DerivedData (rustright storage) -> xcodegen + xcodebuild the outer app -> assemble in a
-// private temp folder -> sign inside-out (signMacosDevelopmentBundle) -> VERIFY THE STAGED BUNDLE (strict deep, required files,
-// launchd BundleProgram, identity assertions) -> same designated requirement as the installed copy -> installApp (dev) ->
-// verify the installed copy. Nothing touches the destination before the staged bundle verified.
-//
-// Windows (installAssembledWindows): assemble the payload at `<installDirectory>.incoming` -> sign it -> prove it -> lock ->
-// stop the background task and every process in the install folder -> rename the folder aside, the payload in -> restart ->
-// delete the old folder. Failures before the swap leave the install untouched.
-//
-// Every external effect is injectable through `deps`; the defaults are the real RightKit pieces.
 import { createHash } from "node:crypto";
 import nodeFs from "node:fs";
 import os from "node:os";
@@ -44,7 +30,6 @@ function assertKeys(object, allowed, where) {
   if (unknown.length) invalid(`${where} has unknown key(s): ${unknown.join(", ")} (allowed: ${allowed.join(", ")})`);
 }
 
-/** The macOS install descriptor, validated against the assembly it installs. */
 export function resolveAssembledMacDescriptor(descriptor, spec, { config = {} } = {}) {
   assertKeys(descriptor, MAC_KEYS, "development.targets.mac.install");
   if (descriptor.kind !== ASSEMBLED_APP_KIND) invalid(`development.targets.mac.install.kind must be "${ASSEMBLED_APP_KIND}"`);
@@ -63,12 +48,6 @@ export function resolveAssembledMacDescriptor(descriptor, spec, { config = {} } 
 const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/;
 const STANDARD_LOCAL_APPDATA = /^[A-Za-z]:\\Users\\[^\\]+\\AppData\\Local$/i;
 const REDIRECTION_SEGMENT = /^ClaudeProfiles$/i;
-/**
- * Fail closed when a Windows install root is a redirected profile copy (agent shells on the Dell point LOCALAPPDATA and USERPROFILE at a
- * Claude profile, so the swap would hit a copy while the running install stays). Applies to Windows-shaped paths only (drive letter):
- * an installDirectory that is not under %LOCALAPPDATA% must be absolute and free of a ClaudeProfiles segment; one derived from
- * %LOCALAPPDATA% needs LOCALAPPDATA to be exactly C:\Users\<name>\AppData\Local with no redirection segment.
- */
 export function assertRealWindowsRoot(template, resolved, env = process.env) {
   const winPath = (value) => String(value).replace(/\//g, "\\").replace(/\\+$/, "");
   const segments = (value) => winPath(value).split("\\");
@@ -83,7 +62,6 @@ export function assertRealWindowsRoot(template, resolved, env = process.env) {
 }
 
 const WINDOWS_VARS = { LOCALAPPDATA: "LOCALAPPDATA", PROGRAMFILES: "ProgramFiles" };
-/** Expand `%LOCALAPPDATA%` / `%PROGRAMFILES%` in the install folder; the result must be an absolute non-root path. */
 export function expandInstallDirectory(value, env = process.env, { assertProfile = assertRealWindowsRoot } = {}) {
   if (typeof value !== "string" || !value.trim()) invalid("install.installDirectory is required");
   const expanded = value.replace(/%([A-Za-z]+)%/g, (whole, name) => {
@@ -99,7 +77,6 @@ export function expandInstallDirectory(value, env = process.env, { assertProfile
   return normalized.replace(/[\\/]+$/, "");
 }
 
-/** The Windows install descriptor, validated; `installDirectory` stays unexpanded (the environment decides at run time). */
 export function resolveAssembledWindowsDescriptor(descriptor, spec) {
   assertKeys(descriptor, WIN_KEYS, "development.targets.win.install");
   if (descriptor.kind !== ASSEMBLED_APP_KIND) invalid(`development.targets.win.install.kind must be "${ASSEMBLED_APP_KIND}"`);
@@ -120,7 +97,6 @@ export function resolveAssembledWindowsDescriptor(descriptor, spec) {
   return { ...descriptor, stop: { timeoutMs: 15000, ...stop }, restart: { ...restart }, carryOver };
 }
 
-/** The xcodegen + xcodebuild argv commands of the outer app, in order (pure). */
 export function outerBuildCommands({ root, spec, storage, profile }) {
   const outer = spec.outer;
   const commands = [];
@@ -134,7 +110,6 @@ export function outerBuildCommands({ root, spec, storage, profile }) {
 }
 export const outerProductPath = ({ spec, storage }) => path.join(storage.derivedData, "Build", "Products", spec.outer.configuration, spec.outer.product);
 
-/** Run the outer build: unset variables removed from the environment, argv only, no shell. */
 export function buildOuterApp({ root, spec, storage, profile, env = process.env, run = spawnSync }) {
   const clean = { ...env };
   for (const name of spec.outer.unsetEnv) delete clean[name];
@@ -146,13 +121,9 @@ export function buildOuterApp({ root, spec, storage, profile, env = process.env,
 }
 
 export function resolveAssemblyStorage({ root, profile, env, run }) {
-  // Inside the door's source split `root` is the snapshot, where `.right-release` is a reserved path (the stage-output ledger refuses it): the fallback build folder
-  // stays with the checkout's same app-relative directory, as the release lock and the Linux artifacts do (release.mjs, linux-artifacts.mjs).
   const split = readSourceSplit({ env, cwd: root, run });
-  return resolveXcodeStorage({ env, run, cwd: root, fallbackRoot: path.join(split ? split.checkoutAppRoot : root, ".right-release", "assembled-app") }); // one Xcode build folder, never one per profile (GC-A15)
+  return resolveXcodeStorage({ env, run, cwd: root, fallbackRoot: path.join(split ? split.checkoutAppRoot : root, ".right-release", "assembled-app") });
 }
-
-// ---- macOS --------------------------------------------------------------------------------------------------------
 
 function macDefaults() {
   return {
@@ -162,7 +133,6 @@ function macDefaults() {
   };
 }
 
-/** Read-only verification of a staged or installed bundle with /usr/bin/codesign (never the door shim). */
 export function verifyMacSignature({ root, bundle, expectedRequirement, env, run, label }) {
   const capture = (args) => run("/usr/bin/codesign", args, { cwd: root, env, encoding: "utf8", windowsHide: true, shell: false });
   const strict = capture(["--verify", "--strict", "--deep", bundle]);
@@ -192,10 +162,8 @@ export async function installAssembledMac({ root, config, descriptor: rawDescrip
   const staged = path.join(tempRoot, name);
   try {
     d.assemble({ root, spec, profile: "dev", out: staged, outerApp, nestedApps, receipt, env, deps: { fs: d.fs, run: d.run, log: d.log, ...(d.commitCount ? { commitCount: d.commitCount } : {}) } });
-    // 1. Sign inside-out with the stable Developer ID (identifiers/entitlements/assertions are the install.* keys).
     const signing = await d.sign({ root, bundle: staged, descriptor, config, env, run: d.run, ...(d.listFiles ? { listFiles: d.listFiles } : {}), ...(d.isMachO ? { isMachO: d.isMachO } : {}) });
     if (signing.adhoc || !signing.designatedRequirement) refuse("ASSEMBLY_SIGNING_UNSTABLE", `signing produced no stable Developer ID designated requirement for ${staged}; refusing to install`);
-    // 2. Verify the STAGED bundle before the destination is touched.
     verifyMacBundle({ root, spec, bundle: staged, profile: "dev", signed: false, env, deps: { fs: d.fs, run: d.run } });
     verifyMacSignature({ root, bundle: staged, expectedRequirement: signing.designatedRequirement, env, run: d.run, label: "staged" });
     const stagedDigests = new Map();
@@ -203,9 +171,7 @@ export async function installAssembledMac({ root, config, descriptor: rawDescrip
       try { stagedDigests.set(binary, digest(d.fs, platformPath(staged, binary))); }
       catch (error) { refuse("ASSEMBLY_VERIFY_FAILED", `cannot read ${binary} of the staged bundle: ${error.message}`); }
     }
-    // 3. Same identity as the installed copy, or fail: a changed designated requirement resets every privacy grant.
     if (d.fs.existsSync(destination)) await d.assertRequirement({ root, installed: destination, expected: signing.designatedRequirement, env, run: d.run });
-    // 4. Install in place (no backup), then verify the installed copy; a failure removes the bad copy.
     await d.installApp({ app: staged, dev: true, dest: P.dirname(destination), appName: name, bundleId: spec.bundleId, relaunch: null }, { env });
     d.fs.rmSync(previousPathOf(destination), { recursive: true, force: true });
     try {
@@ -230,8 +196,6 @@ export async function installAssembledMac({ root, config, descriptor: rawDescrip
   } finally { d.fs.rmSync(tempRoot, { recursive: true, force: true }); }
 }
 
-// ---- Windows ------------------------------------------------------------------------------------------------------
-
 const SIGN_WINDOWS = fileURLToPath(new URL("./sign-windows.mjs", import.meta.url));
 const BUSY = ["EBUSY", "EPERM", "EPIPE", "EACCES"];
 const quoted = (value) => `'${String(value).replaceAll("'", "''")}'`;
@@ -249,8 +213,6 @@ function windowsDefaults(env) {
     sign: (files) => signTool([], files), verifySigned: (files) => signTool(["--verify-only"], files),
     isRunning: (exe) => ps(`if (@(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq ${quoted(exe)} }).Count -gt 0) { exit 0 } else { exit 1 }`).status === 0,
     stopInDirectory: (dir) => ps(`Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith(${quoted(`${dir}\\`)}, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force`),
-    // Discovery fails closed: a profile folder it cannot read, or a running process whose path it cannot see, throws (unknown is
-    // never reported as "no conflict"). The system junctions and Public carry no per-user Programs folder and are skipped.
     peerInstalls: (product, except) => {
       if (process.platform !== "win32") return [];
       const users = "C:\\Users";
@@ -297,10 +259,7 @@ export function installAssembledWindows({ root, config, descriptor: rawDescripto
   const d = { ...windowsDefaults(env), ...deps };
   const descriptor = resolveAssembledWindowsDescriptor(rawDescriptor, spec);
   const fs = d.fs;
-  // The profile-shape check is injectable for tests whose fixture LOCALAPPDATA is a temp folder; production always runs it.
   const dir = expandInstallDirectory(descriptor.installDirectory, env, { assertProfile: d.assertProfile ?? assertRealWindowsRoot });
-  // A LOCALAPPDATA-derived root must be the real install: another user's Programs\<Product> that holds the running app, or that exists
-  // while this root has no install, means the environment is redirected (an agent-shell profile); refuse before anything is touched.
   if (/%LOCALAPPDATA%/i.test(descriptor.installDirectory)) {
     const product = path.win32.basename(dir.replace(/\//g, "\\"));
     const discover = (what, fn) => { try { return (fn() ?? []).map((item) => String(item).toLowerCase()); } catch (error) { return refuse("ASSEMBLY_INSTALL_FAILED", `cannot verify install root ${dir} is the real install: ${what} discovery failed (${error.message}); nothing was touched`); } };
@@ -325,7 +284,6 @@ export function installAssembledWindows({ root, config, descriptor: rawDescripto
       catch { d.log(`right-release dev: ${target} could not be removed or moved aside (${error.code})`); return false; }
     }
   };
-  // One install at a time: the lock holds this pid; a lock whose process is gone is stale and taken over.
   let locked = false;
   for (let attempt = 0; !locked; attempt += 1) {
     try { fs.writeFileSync(lockFile, String(d.pid), { flag: "wx" }); locked = true; }
@@ -334,15 +292,13 @@ export function installAssembledWindows({ root, config, descriptor: rawDescripto
       let holder = 0;
       try { holder = Number.parseInt(fs.readFileSync(lockFile, "utf8"), 10); } catch { continue; }
       if (Number.isInteger(holder) && holder > 0 && d.isAlive(holder)) fail(`another install (pid ${holder}) is running; the install was not touched`);
-      try { fs.rmSync(lockFile, { force: true }); } catch { /* retry */ }
+      try { fs.rmSync(lockFile, { force: true }); } catch {  }
     }
   }
   try {
-    // A run that stopped between its two renames: the missing install folder gets its old copy back first.
     if (!exists(fs, dir) && exists(fs, replaced)) { fs.renameSync(replaced, dir); d.log(`right-release dev: put back ${dir} from an install that stopped between its two renames`); }
     for (const leftover of [replaced, incoming, previousPathOf(dir)]) if (!removeOrAside(leftover)) fail(`${leftover} could not be removed or moved aside; the install was not touched`);
 
-    // 1. Assemble, sign and prove the incoming payload beside the install (same volume); the running install is not touched.
     const abandon = (message) => { removeOrAside(incoming); fail(`${message}; the install was not touched`); };
     let assembled;
     try {
@@ -359,11 +315,6 @@ export function installAssembledWindows({ root, config, descriptor: rawDescripto
     if (listFiles(fs, incoming).join("\n") !== before.join("\n")) abandon("the incoming payload changed its file list while signing");
     for (const [file, want] of unsigned) if (digest(fs, platformPath(incoming, file)) !== want) abandon(`${file} changed while signing`);
     try { verifyWindowsPayload({ spec, payload: incoming, profile: "dev", fs }); } catch (error) { removeOrAside(incoming); throw error; }
-    // The dev marker's `files` map is written at assembly, before signing, so for every signed executable it names bytes that are no longer on
-    // disk (Pulse 4e2f01b1, 2026-11-26: 8 of 14 hashes differed from the installed files). `files` keeps its meaning (the payload as
-    // assembled); `installed` is added here, after signing and verification, with the hash of each of those files as it will be installed.
-    // The marker is not part of a signature on Windows. A marker that cannot be rewritten is reported and the install goes on: it is no
-    // worse than before.
     if (spec.devMarker) {
       const markerFile = platformPath(incoming, spec.devMarker);
       try {
@@ -373,7 +324,6 @@ export function installAssembledWindows({ root, config, descriptor: rawDescripto
       } catch (error) { d.log(`right-release dev: ${spec.devMarker} could not record the installed hashes (${error.message}); its files map still lists the pre-signing hashes`); }
     }
 
-    // 2. Stop: the background task and everything that runs from the install folder.
     const exe = descriptor.stop.process ? path.join(dir, descriptor.stop.process) : null;
     const wasRunning = exe ? d.isRunning(exe) : false;
     if (descriptor.stop.scheduledTask) d.endTask(descriptor.stop.scheduledTask);
@@ -390,7 +340,6 @@ export function installAssembledWindows({ root, config, descriptor: rawDescripto
       d.stopInDirectory(dir);
     }
 
-    // 3. Swap by rename; Windows refuses while a process (a chat hook, say) runs from the folder, so retry after stopping it again.
     let movedAside = !exists(fs, dir);
     for (let attempt = 1; !movedAside; attempt += 1) {
       try { fs.renameSync(dir, replaced); movedAside = true; }
@@ -408,12 +357,10 @@ export function installAssembledWindows({ root, config, descriptor: rawDescripto
       relaunch();
       abandon(`the new copy could not be moved into place (${error.code}); the old copy was put back and started again`);
     }
-    // 4. Installer-owned files the payload lacks (Uninstall.exe) come from the folder that was moved aside, before it is deleted.
     for (const name of descriptor.carryOver) {
       if (assembled.bound.some((item) => item.dest === name) || before.includes(name) || !exists(fs, platformPath(replaced, name)) || exists(fs, platformPath(dir, name))) continue;
       try { fs.renameSync(platformPath(replaced, name), platformPath(dir, name)); } catch (error) { warnings.push(`${name} could not be carried over (${error.code}); the replaced copy is kept at ${replaced}`); }
     }
-    // 5. Start the new copy; the old folder goes only when nothing needs it (no backup is kept).
     if (descriptor.restart.scheduledTask) d.runTask(descriptor.stop.scheduledTask);
     let launched = !wasRunning;
     if (wasRunning && descriptor.restart.launch) {
@@ -427,10 +374,9 @@ export function installAssembledWindows({ root, config, descriptor: rawDescripto
     for (const warning of warnings) d.log(`right-release dev: WARNING (swap succeeded): ${warning}`);
     d.log(`right-release dev: ${dir}: whole payload swapped in (${before.length} files, ${signFiles.length} signed and verified)`);
     return { installDirectory: dir, files: before.length, signed: signFiles.length, warnings, launched };
-  } finally { try { fs.rmSync(lockFile, { force: true }); } catch { /* a leftover lock of a dead pid is taken over */ } }
+  } finally { try { fs.rmSync(lockFile, { force: true }); } catch {  } }
 }
 
-/** Dispatch used by development.mjs: the validated assembly + descriptor for this platform. */
 export function resolveAssembledInstall({ config, platform }) {
   const spec = resolveAssembly(config, platform);
   const descriptor = config.development.targets[platform].install;

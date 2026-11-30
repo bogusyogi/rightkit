@@ -1,16 +1,3 @@
-// Retirement of the git hooks RightKit used to write (docs/GATE-CONTRACT.md: "Commit and push run no gate and no local hook
-// checks"). `rightkit-gate install-hook` and `right-release hooks install` no longer write a pre-push gate, the forwarders
-// that chained .git/hooks beside it, or the advisory ownership pre-commit step; they remove the ones an earlier release wrote.
-//
-// A file is ours only by its own text, never by its name or its place:
-//   - the gate hook      : line 2 is the header every published hook carries ("# Mandatory local [check and] gate before every
-//                          push (rightkit-gate install-hook). Never bypass with --no-verify.");
-//   - a forwarder        : line 2 is the forwarder header naming the hook it forwards, and that hook is the file's own name
-//                          (pre-commit.rightkit-foreign may forward `pre-commit` or itself);
-//   - the ownership step : the HOOK_MARKER sits in the first three lines.
-// Anything else is a foreign hook and is never read for change, moved, rewritten or deleted. A symbolic link is never ours.
-// One exception to "never moved": the foreign pre-commit the ownership step preserved as pre-commit.rightkit-foreign goes back to
-// pre-commit when the ownership step that displaced it is removed.
 import path from "node:path";
 
 export const HOOK_MARKER = "rightkit-ownership-precommit v1";
@@ -21,7 +8,6 @@ const FORWARDER_HEADER = /^# rightkit-gate install-hook: core\.hooksPath=\.githo
 
 const lines = (text) => String(text).replace(/\r\n/g, "\n").split("\n");
 
-/** What a hook file is, by its text and its name: "gate", "forwarder", "ownership" or null (foreign). `scripts` is false for a directory the gate never wrote into. */
 export function hookKind(name, text, { scripts = true } = {}) {
   const [shebang, second = "", third = ""] = lines(text);
   if (shebang !== "#!/bin/sh") return null;
@@ -33,11 +19,6 @@ export function hookKind(name, text, { scripts = true } = {}) {
   return null;
 }
 
-/**
- * Remove the hooks RightKit wrote from `dir`. `ops` = { readdir, readFile, lstat, unlink, rename, rmdir } (fs-shaped). Returns
- * { found, removed: [name], restored: [name], remaining: [name] }: `found` is false when `dir` cannot be listed, `remaining` is every
- * file left in it (foreign hooks), and an emptied directory is removed (`removedDir`).
- */
 export function retireHooksIn(dir, ops, { scripts = true, removeEmptyDir = scripts } = {}) {
   let names;
   try { names = [...ops.readdir(dir)].map(String).sort(); } catch { return { found: false, removed: [], restored: [], remaining: [], removedDir: false }; }
@@ -53,13 +34,12 @@ export function retireHooksIn(dir, ops, { scripts = true, removeEmptyDir = scrip
     if (!kind) continue;
     try { ops.unlink(file); removed.push(name); } catch { kinds.set(name, null); }
   }
-  // The ownership step displaced a foreign pre-commit into pre-commit.rightkit-foreign: it goes back where git runs it.
   if (kinds.get("pre-commit") === "ownership" && removed.includes("pre-commit") && names.includes(FOREIGN_PRE_COMMIT) && kinds.get(FOREIGN_PRE_COMMIT) === null) {
-    try { ops.rename(path.join(dir, FOREIGN_PRE_COMMIT), path.join(dir, "pre-commit")); restored.push("pre-commit"); } catch { /* left where it is, still foreign */ }
+    try { ops.rename(path.join(dir, FOREIGN_PRE_COMMIT), path.join(dir, "pre-commit")); restored.push("pre-commit"); } catch {  }
   }
   let left = names.filter((name) => !removed.includes(name));
   if (restored.length) left = [...left.filter((name) => name !== FOREIGN_PRE_COMMIT), "pre-commit"].sort();
   let removedDir = false;
-  if (removeEmptyDir && removed.length && !left.length) { try { ops.rmdir(dir); removedDir = true; } catch { /* not empty after all */ } }
+  if (removeEmptyDir && removed.length && !left.length) { try { ops.rmdir(dir); removedDir = true; } catch {  } }
   return { found: true, removed, restored, remaining: left, removedDir };
 }

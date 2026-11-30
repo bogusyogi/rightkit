@@ -1,6 +1,3 @@
-// Ephemeral LaunchAgent runner for executing macOS commands (such as rightkit-qa) inside the logged-in
-// Aqua GUI session when invoked over SSH or another non-Aqua security session, so keychain items and GUI
-// surfaces are accessible without opening an interactive Mac chat or visible terminal window.
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import os from "node:os";
@@ -14,10 +11,6 @@ const CAPTURE = { encoding: "utf8", stdio: "pipe", shell: false, timeout: 10000 
 const xml = (value) => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&apos;");
 function sleepMs(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
 
-/**
- * True on macOS when the caller is NOT in an unlocked Aqua security session (e.g., SSH session),
- * so commands needing Aqua login-keychain credentials must be bootstrapped into gui/<uid>.
- */
 export function shouldUseAquaQaRunner({
   platform = process.platform,
   env = process.env,
@@ -35,7 +28,6 @@ export function shouldUseAquaQaRunner({
   }
 }
 
-/** Build a private LaunchAgent plist that runs this module's `--exec <specPath>` inside Aqua. */
 export function aquaQaPlist({
   label,
   node = process.execPath,
@@ -62,10 +54,6 @@ export function aquaQaPlist({
 `;
 }
 
-/**
- * Bootstrap an ephemeral Aqua LaunchAgent for a single command invocation, wait for completion,
- * capture stdout/stderr/exit status, and tear down the job cleanly on exit or error.
- */
 export function runInMacAquaSession({
   command,
   args = [],
@@ -128,7 +116,7 @@ export function runInMacAquaSession({
         try {
           exitDoc = JSON.parse(io.readFileSync(exitPath, "utf8"));
           break;
-        } catch { /* retry once atomic write completes */ }
+        } catch {  }
       }
       sleep(pollMs);
     }
@@ -152,9 +140,9 @@ export function runInMacAquaSession({
     };
   } finally {
     if (bootstrapped) {
-      try { run("/bin/launchctl", ["bootout", `gui/${uid}/${label}`], CAPTURE); } catch { /* already exited */ }
+      try { run("/bin/launchctl", ["bootout", `gui/${uid}/${label}`], CAPTURE); } catch {  }
     }
-    try { io.rmSync(workDir, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
+    try { io.rmSync(workDir, { recursive: true, force: true }); } catch {  }
   }
 }
 

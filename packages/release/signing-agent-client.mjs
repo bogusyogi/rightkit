@@ -56,7 +56,6 @@ export async function requestSigningAgent(request, { paths = signingAgentPaths()
       settled = true; clearTimeout(timer); socket.destroy();
       if (error) reject(error); else resolve(report);
     };
-    // Wall deadline, rather than an activity timeout which a stalled peer can extend.
     const timer = setTimeout(() => finish(new SigningAgentError("MAC_SIGNING_AGENT_TIMEOUT", "Signing agent response timed out")), timeoutMs);
     socket.on("connect", () => socket.write(frame));
     socket.on("error", (error) => finish(new SigningAgentError(["ENOENT", "ECONNREFUSED"].includes(error.code)
@@ -112,8 +111,6 @@ export async function requestSigningAgent(request, { paths = signingAgentPaths()
   });
 }
 export function requestSigningAgentSync(request, { runClient = spawnSync, home, timeoutMs = (request.timeoutMs ?? 180000) + 5000 } = {}) {
-  // Existing signing call sites are synchronous. Only typed JSON goes to this
-  // child's stdin; credentials & authentication token never enter argv/env.
   const result = runClient(process.execPath, [fileURLToPath(import.meta.url)], { encoding: "utf8", stdio: ["pipe", "pipe", "inherit"], shell: false,
     input: JSON.stringify({ request, home, timeoutMs }), timeout: timeoutMs + 1000, maxBuffer: MAX_FRAME,
     env: { PATH: process.env.PATH, HOME: process.env.HOME } });

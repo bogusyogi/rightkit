@@ -1,18 +1,4 @@
 #!/usr/bin/env node
-// Private-app Linux publication and presigned URLs (rightkit#1230; Pulse guest link, ADR-0004 I1: a pinned sha256, no signature scheme).
-//
-//   right-release linux-publish publish --app <slug> --out-dir <.right-release/linux> --approve <manifest sha256> [--dry-run]
-//   right-release linux-publish presign --app <slug> --version <v> --arch <x86_64|aarch64> [--expires <seconds, 60..86400>]
-//
-// publish   reads `linux-artifacts.json` (linux-artifacts.mjs: one tarball per native architecture with sha256, size and glibc floor), re-hashes every
-//           tarball against it, and uploads tarballs and the manifest to the PRIVATE R2 bucket under `<app>/linux/<version>/`. Each upload is read back
-//           through the streamed sha256 and size check (r2-verified-upload.mjs), so a remote object that differs from the manifest is refused.
-//           Publication of any build needs Adrian's go naming it: `--approve` takes the sha256 of the manifest file he named, and a manifest with any
-//           other digest is refused before anything leaves the host. Only the local release host that built the artifacts runs this.
-// presign   prints, as JSON, a time-limited GET URL for ONE artifact together with its pinned sha256, size and glibc floor, so Pulse can put them in a
-//           one-use guest pass. The URL is the only place a signature appears; credentials are derived in memory from the Cloudflare token (the
-//           credential store, never an environment value printed) and never written anywhere.
-// Native builds only (aarch64 on a Linux VM on the Mac, x86_64 on a Linux VM on the Dell): the manifest holds whichever architectures were packed.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -33,7 +19,6 @@ export class LinuxPublishError extends Error {
 }
 const fail = (message) => { throw new LinuxPublishError(message); };
 
-/** The R2 key of one object of a Linux release: `<app>/linux/<version>/<file>`. */
 export function linuxObjectKey(app, version, file) {
   if (!SLUG.test(app ?? "")) fail(`app ${JSON.stringify(app)} is not an app slug`);
   if (!SEMVER.test(version ?? "")) fail(`version ${JSON.stringify(version)} is not semver`);
@@ -41,7 +26,6 @@ export function linuxObjectKey(app, version, file) {
   return `${app}/linux/${version}/${file}`;
 }
 
-/** Read and validate `linux-artifacts.json`: its schema, app, version, commit, and every architecture entry. Returns { manifest, manifestPath, sha256 }. */
 export function readLinuxManifest({ outDir, app, fs = { existsSync, readFileSync, statSync } }) {
   const manifestPath = path.resolve(outDir, "linux-artifacts.json");
   if (!fs.existsSync(manifestPath)) fail(`no linux-artifacts.json in ${path.resolve(outDir)}; pack the Linux artifacts first (development.targets.linux.archive)`);
@@ -60,7 +44,6 @@ export function readLinuxManifest({ outDir, app, fs = { existsSync, readFileSync
   return { manifest, manifestPath, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
-/** Publish every architecture of the manifest. `approve` must equal the manifest's sha256 (Adrian's named build). Returns { keys, version }. */
 export async function publishLinuxArtifacts({ outDir, app, approve, dryRun = false, env = process.env, credentialStore, upload = uploadVerifiedR2File, fs = { existsSync, readFileSync, statSync }, log = (line) => console.log(line) }) {
   if (!HEX64.test(approve ?? "")) fail("--approve must be the sha256 of the linux-artifacts.json Adrian named (publication of any build needs his go naming it)");
   const { manifest, manifestPath, sha256 } = readLinuxManifest({ outDir, app, fs });
@@ -78,7 +61,6 @@ export async function publishLinuxArtifacts({ outDir, app, approve, dryRun = fal
   if (dryRun) { for (const item of planned) log(`right-release linux-publish: dry-run ${PRIVATE_LINUX_BUCKET}/${item.key}`); return { version: manifest.version, keys: planned.map((item) => item.key), dryRun: true }; }
   const token = resolveCloudflareApiToken({ env, credentialStore, required: true });
   const uploadEnv = { ...env, CLOUDFLARE_API_TOKEN: token };
-  // Tarballs first, the manifest last: a manifest in R2 always names objects that are already there and verified.
   for (const item of planned) {
     await upload(item.file, item.evidence, item.key, "private", { env: uploadEnv });
     log(`right-release linux-publish: ${PRIVATE_LINUX_BUCKET}/${item.key} uploaded and read back (sha256 ${item.evidence.sha256.slice(0, 16)}...)`);
@@ -86,7 +68,6 @@ export async function publishLinuxArtifacts({ outDir, app, approve, dryRun = fal
   return { version: manifest.version, keys: planned.map((item) => item.key) };
 }
 
-/** A presigned URL for one architecture of a published release, with the digest Pulse pins. The manifest is read back from R2 (not trusted from disk). */
 export async function presignLinuxArtifact({ app, version, arch, expiresSeconds = 3600, env = process.env, credentialStore, fetchImpl = fetch, now = new Date() }) {
   if (!LINUX_ARCHES.includes(arch)) fail(`arch must be one of ${LINUX_ARCHES.join(", ")}`);
   const token = resolveCloudflareApiToken({ env, credentialStore, required: true });

@@ -11,7 +11,6 @@ export class PublicationError extends Error {
 }
 export const digestBytes = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-// Read once. Upload boundaries consume these bytes, never reopen their source path.
 export function readVerifiedArtifact(file, evidence) {
   let bytes, identity;
   try {
@@ -36,14 +35,12 @@ function sameIdentity(a, b) {
 }
 export function assertArtifactUnchanged(artifact) {
   let current;
-  try { current = statSync(artifact.file); } catch { /* refusal below */ }
+  try { current = statSync(artifact.file); } catch {  }
   if (!current || !sameIdentity(artifact.identity, current)) throw new PublicationError("PUBLICATION_SOURCE_CHANGED", `artifact replaced after verification: ${artifact.file}`);
   if (digestBytes(artifact.bytes) !== artifact.sha256 || artifact.bytes.length !== artifact.sizeBytes) throw new PublicationError("PUBLICATION_HASH_MISMATCH", `verified bytes changed: ${artifact.file}`);
   return artifact.bytes;
 }
 
-// `streamRoles`: sealed entries of these roles are hash-verified by a streamed read and returned WITHOUT their bytes (the caller reads
-// byte ranges of `file`), so a large IPA is never held in memory.
 export function verifyPublicationRelease({ sealedDir, repoRoot, appRoot, commit, app, version, platform, configPath, releaseId, streamRoles = [], ownershipScope = null, target }, deps = {}) {
   let sealed;
   try { sealed = verifySealedRelease(sealedDir); }
@@ -117,7 +114,6 @@ export function verifyPublicationRelease({ sealedDir, repoRoot, appRoot, commit,
 
 function verifySidecarEmbedding(receipts, signatures, files, target) {
   const fail = () => { throw new PublicationError("PUBLICATION_SIGNATURE_INVALID", "sealed installer sidecar embedding evidence rejected"); };
-  // Build seals these Authenticode receipts in phase order: raw executables, then installers.
   if (receipts.length !== 1 || signatures.length !== 2) fail();
   const [rawSignatures, installerSignatures] = signatures;
   const { embedded, sidecars, rawExe, externalBinArch } = receipts[0];
@@ -161,9 +157,6 @@ function verifySidecarEmbedding(receipts, signatures, files, target) {
   }
 }
 
-// Android AAB receipt (android-release.mjs: contract "android-aab-upload-key-v1"). The receipt was already read from the
-// manifest's signing.receipts and hash-verified by the caller; here it must describe exactly the sealed "aab" file and be
-// signed by the pinned upload certificate. Fails closed with a specific message on any mismatch.
 const ANDROID_RECEIPT_CONTRACT = "android-aab-upload-key-v1";
 function verifyAndroidPublicationReceipt(value, manifest, platform) {
   const invalid = (message) => { throw new PublicationError("PUBLICATION_SIGNATURE_INVALID", message); };
@@ -183,9 +176,6 @@ function verifyAndroidPublicationReceipt(value, manifest, platform) {
   if (value.file.name !== aab.name) invalid("android AAB receipt names a different file than the sealed aab entry");
 }
 
-// iOS IPA receipt (ios-package-recipe.mjs: contract "ios-xcodebuild-archive-automatic-v1"). The receipt was already read from the
-// manifest's signing.receipts and hash-verified by the caller; here it must describe exactly the sealed "ipa" file, for the team
-// and bundle id pinned in the sealed signing policy. Fails closed with a specific message on any mismatch.
 const IOS_RECEIPT_CONTRACT = "ios-xcodebuild-archive-automatic-v1";
 function verifyIosPublicationReceipt(value, manifest, platform) {
   const invalid = (message) => { throw new PublicationError("PUBLICATION_SIGNATURE_INVALID", message); };
@@ -203,7 +193,6 @@ function verifyIosPublicationReceipt(value, manifest, platform) {
   if (value.file.name !== ipa.name) invalid("iOS IPA receipt names a different file than the sealed ipa entry");
 }
 
-// Bounded memory for large artifacts. Transport must read back against this digest.
 export function verifyArtifactFile(file, evidence) {
   if (!/^[a-f0-9]{64}$/.test(evidence?.sha256 ?? "")) throw new PublicationError("PUBLICATION_SEAL_INVALID", "publication hash evidence is required");
   const fd = openSync(file, "r");

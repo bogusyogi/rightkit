@@ -1,13 +1,7 @@
 #!/usr/bin/env node
-// Packaged macOS app identity assertions (M19 owner gap 3): codesign Identifier,
-// TeamIdentifier, hardened runtime, no ad-hoc signature, expected cdhash, and
-// lipo architectures. Asserts only what the caller declares; it never signs.
-// Usage: right-release identity-scan --target <path> [--identifier <id>] [--team <OU>]
-//          [--cdhash <hex>] [--arch <arch>]... [--allow-adhoc]
 import { spawnSync } from "./background-process.mjs";
 import { fileURLToPath } from "node:url";
 
-/** Parse `codesign -dv --verbose=4` output (stderr text) into fields. */
 export function parseCodesignDisplay(text) {
   const out = { authorities: [] };
   for (const line of String(text).split(/\r?\n/)) {
@@ -27,12 +21,10 @@ export function parseCodesignDisplay(text) {
   return out;
 }
 
-/** Parse `lipo -archs` output. */
 export function parseLipoArchs(text) {
   return String(text).trim().split(/\s+/).filter(Boolean);
 }
 
-/** Return the list of failures for the declared expectations (empty = pass). */
 export function assertPackagedIdentity(display, archs, expected = {}) {
   const failures = [];
   if (!expected.allowAdhoc && display.adhoc) failures.push("signature is ad-hoc; a release must be Developer ID signed");

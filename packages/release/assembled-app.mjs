@@ -1,11 +1,3 @@
-// Declarative assembly of a composite desktop app: one definition per platform (`assembly.mac`, `assembly.win` in the
-// release config), shared by `right-release dev` (install in place, install-assembled-app.mjs) and `right-release build`
-// (production packaging through `right-release assemble-app`, assemble-app-command.mjs). Key names, shapes and the Pulse
-// example are in docs/ASSEMBLED-APP.md.
-//
-// This module is the pure half: validation, stage-receipt access, bundle/payload layout, version stamps, bindings and the
-// structural proof of an assembled bundle. Nothing here signs, installs or contacts the network. Every file-system and process
-// effect goes through `deps` (defaults are the real node modules) so tests run against a temp folder with a fake `run`.
 import { createHash } from "node:crypto";
 import nodeFs from "node:fs";
 import path from "node:path";
@@ -31,7 +23,6 @@ const invalid = (message) => refuse("ASSEMBLY_CONFIG_INVALID", message);
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const sha256Of = (fs, file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
-/** A contained relative path with `/` separators; `where` names the key in errors. */
 export function containedRelative(value, where) {
   if (typeof value !== "string" || !value.trim()) invalid(`${where} must be a non-empty relative path`);
   const normalized = value.replaceAll("\\", "/").replace(/^\.\//, "");
@@ -90,7 +81,6 @@ const stageEntry = (item, where, { defaultTo }) => {
 const BUNDLE_ID = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 const COMMON_KEYS = ["productName", "targetTriple", "stageReceipt", "devMarker", "stagingOutput", "bindingFile", "prepare"];
 
-/** The normalized `assembly.mac` definition, or an AssembledAppError (ASSEMBLY_CONFIG_INVALID). */
 export function validateMacAssembly(spec) {
   assertKeys(spec, [...COMMON_KEYS, "bundleId", "outer", "nested", "helpers", "plugins", "launchDaemons", "launchAgents", "resources", "bundleVersion", "require"], "assembly.mac");
   const where = "assembly.mac";
@@ -148,7 +138,6 @@ export function validateMacAssembly(spec) {
   };
 }
 
-/** The normalized `assembly.win` definition. */
 export function validateWindowsAssembly(spec) {
   assertKeys(spec, [...COMMON_KEYS, "payload", "sign", "nsis"], "assembly.win");
   const where = "assembly.win";
@@ -188,7 +177,6 @@ export function validateWindowsAssembly(spec) {
   };
 }
 
-/** `config.assembly.<platform>` validated. Throws when the block is absent. */
 export function resolveAssembly(config, platform) {
   const spec = config?.assembly?.[platform];
   if (spec === undefined) invalid(`the release config declares no assembly.${platform}`);
@@ -197,12 +185,6 @@ export function resolveAssembly(config, platform) {
   return invalid(`assembly.${platform} is not supported (mac or win)`);
 }
 
-// ---- stage receipt -----------------------------------------------------------------------------------------------
-
-/**
- * The stage-sidecar receipt of this assembly, validated for its target. `find(name, kind)` returns `{ file, sha256 }` for a row
- * and re-hashes the staged file against the receipt (fails closed on a missing, other-profile or changed file).
- */
 export function loadStageReceipt({ root, spec, profile, fs = nodeFs }) {
   const receiptFile = path.resolve(root, spec.stageReceipt);
   let receipt;
@@ -225,8 +207,6 @@ export function loadStageReceipt({ root, spec, profile, fs = nodeFs }) {
     },
   };
 }
-
-// ---- layout ------------------------------------------------------------------------------------------------------
 
 function copyFileTo(fs, source, target, label, { executable = false } = {}) {
   let info;
@@ -251,22 +231,17 @@ function copyBuiltApp(fs, source, target, label) {
   fs.cpSync(source, target, { recursive: true, force: true, verbatimSymlinks: true });
 }
 
-/** The marker/binding document: receipt hashes of every staged file placed in the output. */
 export function bindingDocument({ profile, targetTriple, bound }) {
   return { schema: 1, profile, devOnly: profile !== "release", target: targetTriple, files: Object.fromEntries(bound.map(({ dest, sha256 }) => [dest, sha256])) };
 }
 
-// Cargo builds only the release profile (GATE-CONTRACT GC-A15): a dev assembly differs from a release one in its QA marker and signing,
-// never in the Cargo output folder, so both read target/<triple>/release.
 function profileDirectory() { return "release"; }
 
-// The outer Xcode app builds only the Release configuration (GC-A15: no debug build anywhere); any other configuration is refused.
 function releaseConfiguration(configuration, where) {
   if (configuration !== undefined && configuration !== "Release") invalid(`${where}.outer.configuration must be "Release" (no debug build anywhere, GATE-CONTRACT GC-A15); found ${JSON.stringify(configuration)}`);
   return "Release";
 }
 
-/** The built Tauri .app of one `nested` entry (Cargo's own target directory; the product name is the bundle name). */
 export function resolveNestedApp({ root, entry, spec, profile, deps = {} }) {
   const fs = deps.fs ?? nodeFs;
   const base = entry.bundleDirectory
@@ -277,11 +252,6 @@ export function resolveNestedApp({ root, entry, spec, profile, deps = {} }) {
   return app;
 }
 
-/**
- * CFBundleVersion: the commit count of the source revision. A shallow clone is refused (no network, so no unshallow).
- * Inside the door's source split `root` is the snapshot, whose `.git` is a config-only stub that cannot answer: the gate counts the commit in the
- * checkout and hands the number down as RIGHT_BUILD_NUMBER (docs/GATE-CONTRACT.md [GC-A28]); a positive integer there is used as given, anything else falls through to git.
- */
 export function commitCount({ root, env = process.env, run = spawnSync }) {
   if (/^[1-9][0-9]*$/.test(env.RIGHT_BUILD_NUMBER ?? "")) return env.RIGHT_BUILD_NUMBER;
   const git = (args) => {
@@ -304,11 +274,6 @@ function stampBundleVersion({ bundle, build, env, run }) {
   if (add.status !== 0) refuse("ASSEMBLY_VERSION_FAILED", `could not set CFBundleVersion in ${plist}`);
 }
 
-/**
- * Lay out the unsigned macOS bundle at `out` from the xcodebuild product (`outerApp`), the built nested apps and the staged
- * rows. Returns `{ bundle, bound }`; `bound` lists every receipt-staged file placed (bundle-relative dest, receipt sha256),
- * each re-hashed after the copy. Does not sign.
- */
 export function assembleMacBundle({ root, spec, profile, out, outerApp, nestedApps = [], receipt, env = process.env, deps = {} }) {
   const fs = deps.fs ?? nodeFs;
   const run = deps.run ?? spawnSync;
@@ -352,11 +317,6 @@ export function assembleMacBundle({ root, spec, profile, out, outerApp, nestedAp
   return { bundle: out, bound };
 }
 
-/**
- * The structural proof of an assembled (and optionally signed) bundle, read-only: required files, Info.plist identity,
- * launchd `BundleProgram` paths, and (`signed`) `/usr/bin/codesign --verify --strict --deep`. A release bundle must carry no dev marker.
- * Throws AssembledAppError (ASSEMBLY_VERIFY_FAILED) listing every problem.
- */
 export function verifyMacBundle({ root, spec, bundle, profile, signed = false, env = process.env, deps = {} }) {
   const fs = deps.fs ?? nodeFs;
   const run = deps.run ?? spawnSync;
@@ -369,7 +329,7 @@ export function verifyMacBundle({ root, spec, bundle, profile, signed = false, e
   for (const item of [...spec.launchDaemons, ...spec.launchAgents]) {
     const file = nativePath(bundle, item.to);
     const program = capture("/usr/bin/plutil", ["-extract", "BundleProgram", "raw", "-o", "-", file]);
-    if (program.error || program.status !== 0) continue; // a plist may name ProgramArguments instead
+    if (program.error || program.status !== 0) continue;
     const value = String(program.stdout ?? "").trim();
     if (!value || value.startsWith("/") || value.split("/").includes("..")) problems.push(`${item.to}: BundleProgram ${JSON.stringify(value)} must be a relative path inside the bundle`);
     else if (!fs.existsSync(nativePath(bundle, value))) problems.push(`${item.to}: BundleProgram ${value} is not in the bundle`);
@@ -383,15 +343,11 @@ export function verifyMacBundle({ root, spec, bundle, profile, signed = false, e
   return { checked: spec.require.length };
 }
 
-// ---- Windows payload ----------------------------------------------------------------------------------------------
-
-/** Lay out the unsigned Windows payload at `out`. Returns `{ payload, bound }`. */
 export function assembleWindowsPayload({ root, spec, profile, out, receipt, deps = {} }) {
   const fs = deps.fs ?? nodeFs;
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(out, { recursive: true });
   const bound = [];
-  // Directory copies first, then single files, so a file row may overwrite one inside a copied folder (the Muse hook launchers).
   const ordered = [...spec.payload.files.filter((item) => item.from), ...spec.payload.files.filter((item) => !item.from)];
   for (const item of ordered) {
     if (item.ifStaged && !receipt.has(item.ifStaged)) continue;
@@ -418,7 +374,6 @@ export function assembleWindowsPayload({ root, spec, profile, out, receipt, deps
   return { payload: out, bound };
 }
 
-/** The release binding file (outside the signed output). Refuses to write for a dev profile. */
 export function writeReleaseBinding({ root, spec, bound, fs = nodeFs }) {
   const file = path.resolve(root, spec.bindingFile);
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -426,10 +381,6 @@ export function writeReleaseBinding({ root, spec, bound, fs = nodeFs }) {
   return file;
 }
 
-/**
- * A release payload needs its binding: present, `devOnly: false`, profile release; `rehash` (before signing) re-reads every bound file.
- * After signing the bytes change by design, so later steps pass rehash false.
- */
 export function verifyReleaseBinding({ root, spec, output, rehash = false, fs = nodeFs }) {
   const file = path.resolve(root, spec.bindingFile);
   let binding;
@@ -445,7 +396,6 @@ export function verifyReleaseBinding({ root, spec, output, rehash = false, fs = 
   return binding;
 }
 
-/** The structural proof of an assembled Windows payload (required files; release: no dev marker). */
 export function verifyWindowsPayload({ spec, payload, profile, fs = nodeFs }) {
   const problems = [];
   for (const file of spec.payload.require) if (!fs.existsSync(nativePath(payload, file))) problems.push(`missing ${file}`);

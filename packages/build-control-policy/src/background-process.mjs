@@ -1,8 +1,6 @@
 import childProcess from "node:child_process";
 import { promisify } from "node:util";
 
-// Windows PowerShell's inbox ACL cmdlets can fail while importing legacy
-// module type data when inherited PSModulePath entries are present.
 export function windowsPowerShellEnvironment(overrides = {}, base = process.env) {
   const environment = { ...base, ...overrides };
   for (const key of Object.keys(environment)) {
@@ -11,8 +9,6 @@ export function windowsPowerShellEnvironment(overrides = {}, base = process.env)
   return environment;
 }
 
-// Release tooling has no interactive console children. Keep this policy at
-// every Node launch boundary, including fixtures & nested release commands.
 function hiddenArguments(args, options) {
   return Array.isArray(args)
     ? [args, { ...options, windowsHide: true }]
@@ -27,8 +23,6 @@ export function spawnSync(command, args, options) {
   return childProcess.spawnSync(command, ...hiddenArguments(args, options));
 }
 
-// Native ownership ceremonies must be able to show their Windows Hello UI.
-// Keep this exception explicit so ordinary release subprocesses stay hidden.
 export function spawnSyncInteractive(command, args, options) {
   return childProcess.spawnSync(command, ...(Array.isArray(args)
     ? [args, { ...options, shell: false, windowsHide: false }]
@@ -45,7 +39,5 @@ export function execFile(file, args, options, callback) {
   return childProcess.execFile(file, ...hiddenArguments(args, options), callback);
 }
 
-// Node's custom promisifier returns { stdout, stderr } & exposes promise.child.
-// Preserve that contract for release-token's existing promisify(execFile).
 execFile[promisify.custom] = (file, args, options) =>
   childProcess.execFile[promisify.custom](file, ...hiddenArguments(args, options));

@@ -1,20 +1,3 @@
-// Bundle the rightkit-ffmpeg decode sidecar (ffmpeg + ffprobe) into a desktop app and seal its identity.
-//
-//   targets.mac.mediaSidecar = {
-//     arch: "aarch64",                       // catalog arch (default: build host); one arch per build
-//     variant: "decode",                     // catalog variant (default "decode")
-//     variants: { ffmpeg: "export-ass" },    // optional per-tool variant override (a tool not named uses `variant`)
-//     tools: ["ffmpeg", "ffprobe"],          // default both
-//     stageDir: "src-tauri/binaries",        // Tauri externalBin directory (default)
-//     bundleDir: "Contents/MacOS",           // mac only: where Tauri puts externalBin (or "Contents/Resources")
-//     notices: { dir: "src-tauri/resources/third-party/ffmpeg", sourceOfferContact: "https://..." },
-//     catalog: "path/to/artifacts.json",     // optional; default: the rightkit-ffmpeg crate Cargo resolves
-//     stage: { cmd: "cargo", args: [...] },  // optional: runs rightkit_ffmpeg::stage_external_bin
-//   }
-//
-// This module owns the config shape, catalog row selection, the notice set, the pre-sign checks and the receipt.
-// It never signs and never hashes the catalog's content digest (the crate's stage_external_bin does that when it
-// copies the binary in); release.mjs signs the files with the app and build-release.mjs seals the receipt.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, copyFileSync } from "node:fs";
 import path from "node:path";
@@ -35,7 +18,6 @@ const isObject = (value) => value !== null && typeof value === "object" && !Arra
 const sha256Bytes = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const sha256File = (file) => sha256Bytes(readFileSync(file));
 
-/** Tauri target triple for a catalog os/arch pair (same table as rightkit-ffmpeg `tauri_target_triple`). */
 export function sidecarTargetTriple(os, arch) {
   const table = {
     "macos/aarch64": "aarch64-apple-darwin",
@@ -50,12 +32,10 @@ export function sidecarTargetTriple(os, arch) {
   return triple;
 }
 
-/** `ffmpeg-<triple>[.exe]`: the file Tauri resolves for `externalBin: ["binaries/ffmpeg"]`. */
 export function stagedFileName(tool, os, arch) {
   return `${tool}-${sidecarTargetTriple(os, arch)}${os === "windows" ? ".exe" : ""}`;
 }
 
-/** The name Tauri gives the binary inside the bundle (no triple). */
 export function bundledFileName(tool, os) {
   return `${tool}${os === "windows" ? ".exe" : ""}`;
 }
@@ -64,10 +44,6 @@ export function hostCatalogArch(nodeArch = process.arch) {
   return nodeArch === "arm64" ? "aarch64" : nodeArch === "x64" ? "x86_64" : nodeArch;
 }
 
-/**
- * Validate and normalise `targets.<platform>.mediaSidecar`. Every problem is reported at once.
- * Returns { os, arch, variant, tools, stageDir, bundleDir, notices: { dir, sourceOfferContact }, catalog?, stage? }.
- */
 export function validateMediaSidecarConfig(raw, { platform, hostArch = hostCatalogArch() } = {}) {
   const errors = [];
   const os = PLATFORM_OS[platform];
@@ -88,7 +64,6 @@ export function validateMediaSidecarConfig(raw, { platform, hostArch = hostCatal
   if (!Array.isArray(tools) || !tools.length || new Set(tools).size !== tools.length || tools.some((tool) => !MEDIA_SIDECAR_TOOLS.includes(tool))) {
     errors.push(`tools must be a non-empty list without duplicates drawn from ${MEDIA_SIDECAR_TOOLS.join(", ")}`);
   }
-  // One entry may mix variants (for example the export-ass ffmpeg with the decode ffprobe): `variants` maps a tool to its variant.
   let variants;
   if (raw.variants !== undefined) {
     if (!isObject(raw.variants) || !Object.keys(raw.variants).length) errors.push("variants must be an object mapping a tool to a catalog variant slug");
@@ -125,17 +100,11 @@ export function validateMediaSidecarConfig(raw, { platform, hostArch = hostCatal
   return { os, arch, variant, ...(variants ? { variants } : {}), tools: [...tools], stageDir, ...(bundleDir ? { bundleDir } : {}), notices, ...(catalog ? { catalog } : {}), ...(stage ? { stage } : {}) };
 }
 
-/** `sign.nestedCode` entries for the macOS bundle: the sidecar executables, hardened runtime, no entitlements. */
 export function mediaSidecarNestedCode(config) {
   if (config.os !== "macos") return {};
   return Object.fromEntries(config.tools.map((tool) => [`${config.bundleDir}/${bundledFileName(tool, "macos")}`, { hardenedRuntime: true }]));
 }
 
-/**
- * Select the one approved catalog row per tool for this variant/os/arch. A missing row, a pending or stale row, or an
- * approved row without a content digest refuses the release: Linux has no approved row yet, so a Linux plan fails
- * here with MEDIA_SIDECAR_NO_ROW instead of shipping an unverified binary.
- */
 export function selectSidecarRows(catalog, config) {
   if (!isObject(catalog) || !Array.isArray(catalog.artifacts)) throw invalid("MEDIA_SIDECAR_CATALOG_INVALID", "catalog has no artifacts array");
   return config.tools.map((tool) => {
@@ -155,10 +124,6 @@ export function selectSidecarRows(catalog, config) {
   });
 }
 
-/**
- * Plan the sidecar for one build. `catalog` is the parsed artifacts.json, `crateDir` the rightkit-ffmpeg crate
- * directory (notice files are relative to it), `root` the app root.
- */
 export function planMediaSidecar({ config, catalog, crateDir, crateVersion, catalogBytes, root }) {
   const rows = selectSidecarRows(catalog, config);
   const files = rows.map((row) => ({
@@ -192,7 +157,6 @@ export function planMediaSidecar({ config, catalog, crateDir, crateVersion, cata
   };
 }
 
-/** The written LGPL source offer: where the exact FFmpeg source, the build recipe and the licence text are. */
 export function sourceOfferText({ rows, contact, crateVersion }) {
   const lines = [
     "FFmpeg source offer",
@@ -218,7 +182,6 @@ export function sourceOfferText({ rows, contact, crateVersion }) {
   return `${lines.join("\n")}\n`;
 }
 
-/** Copy the catalog's notice files and write the source offer into the app's notice directory. Idempotent. */
 export function writeMediaSidecarNotices(plan, { exists = existsSync, mkdir = mkdirSync, copy = copyFileSync, write = writeFileSync } = {}) {
   for (const { source } of plan.notices) {
     if (!exists(source)) throw invalid("MEDIA_SIDECAR_NOTICE_MISSING", `notice file not found in the rightkit-ffmpeg crate: ${source}`);
@@ -229,7 +192,6 @@ export function writeMediaSidecarNotices(plan, { exists = existsSync, mkdir = mk
   return [...plan.notices.map((item) => item.dest), plan.offerPath];
 }
 
-/** Before signing: every staged binary exists, is a non-empty file, and its hash is recorded. */
 export function verifyStagedSidecars(plan, { exists = existsSync, stat = (file) => statSync(file), hashFile = sha256File } = {}) {
   return plan.files.map((file) => {
     if (!exists(file.stagedPath)) throw invalid("MEDIA_SIDECAR_NOT_STAGED", `${file.tool} is not staged: expected ${file.stagedPath} (rightkit_ffmpeg::stage_external_bin writes it; configure mediaSidecar.stage or stage it in prePackage)`);
@@ -239,7 +201,6 @@ export function verifyStagedSidecars(plan, { exists = existsSync, stat = (file) 
   });
 }
 
-/** After signing: the receipt that build-release.mjs seals into the release manifest. `signed` maps tool to { sha256, sizeBytes }. */
 export function buildMediaSidecarReceipt(plan, preSign, signed, { notices = [], hashFile = sha256File, signing } = {}) {
   const config = plan.config;
   return {
@@ -271,7 +232,6 @@ export function buildMediaSidecarReceipt(plan, preSign, signed, { notices = [], 
   };
 }
 
-/** Structural check used by the seal and by publication. `expected` optionally pins variant, os and tools. */
 export function validateMediaSidecarReceipt(receipt, expected = {}) {
   const fail = (message) => { throw invalid("MEDIA_SIDECAR_RECEIPT_INVALID", `media sidecar receipt: ${message}`); };
   if (!isObject(receipt) || receipt.schema !== 1 || receipt.contract !== MEDIA_SIDECAR_CONTRACT) fail("unrecognized contract");
@@ -292,7 +252,6 @@ export function validateMediaSidecarReceipt(receipt, expected = {}) {
   return receipt;
 }
 
-/** macOS: the nested signing receipt must show every sidecar signed (strict-valid) with the digest now on disk. */
 export function macSidecarSigningProblems(nestedReceipt, signedFiles) {
   const problems = [];
   const byFile = new Map((nestedReceipt?.files ?? []).map((item) => [path.resolve(item.file), item]));
@@ -309,7 +268,6 @@ export function sidecarFileEvidence(file, { hashFile = sha256File, stat = (item)
   return { sha256: hashFile(file), sizeBytes: stat(file).size };
 }
 
-/** Windows: each sidecar's signed digest must be one the raw-EXE signing receipt recorded as Valid after signing. */
 export function windowsSidecarSigningProblems(rawReceipt, receipt) {
   const problems = [];
   const signed = new Map((rawReceipt?.files ?? []).map((item) => [item.after?.sha256, item]));

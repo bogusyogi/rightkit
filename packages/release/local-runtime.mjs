@@ -1,23 +1,3 @@
-// Local runtime-budget proof of ONE runtime owner on THIS host (Adrian 2026-10-22: runtime proofs no longer need GitHub CI).
-// Called by local-qualify.mjs after the host's units are qualified, so the machine is not busy with them. For every trusted
-// workload of the crate it runs the pinned Cargo command through the RustRight broker, repeatedly, each time in a quiet window
-// whose evidence it records, and returns the entry that goes into this host's `local-verify` receipt as `runtime.crates[crate]`.
-//
-// Trust and measurement, mirroring the Actions path (scripts/ci/runtime-qualify.mjs):
-//   - WHICH workloads run comes from the trusted table in runtime-qualify.mjs (`workloadsFor`), never from the candidate. The
-//     candidate's crates/<crate>/benches/workloads.json must equal that table exactly (`readSourcePrescription`) or the run
-//     refuses. The harness code is loaded from `root`, a clean checkout whose HEAD is on origin/main (local-qualify.mjs
-//     checkoutState) and equals the candidate commit; admission later requires every helper of the harness to equal the
-//     promotion checkout's (`harness.helpers` below), exactly as CI requires the producer's blobs to.
-//   - WHAT is measured is the candidate's source at `commit`: the checkout is verified clean and at `commit` before and
-//     after every run, so the bench cannot have built anything else. Every file the measurement depends on is hashed from
-//     the git blobs of `commit` into `bindings`, as CI does (bindSource).
-//   - HOW it is measured: the same `RESULT budget` line the bench prints, parsed and recorded by the owner's own
-//     `recordMeasurement`, checked by the owner's own `measurementProblems` against the frozen budget (profile, ceilings,
-//     required scale). The submitted record is the WORST of `repeats` runs, every run must pass, and each run holds a window
-//     that local-runtime-proof.mjs `windowProblems` calls quiet. A disturbed window refuses; it is never retried silently.
-// The broker has no client-held exclusive lease (docs/CI.md), so quiet is DETECTED: health snapshots before, during and after,
-// the broker's job listing for overlapping root jobs, and host CPU idle before and after.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -36,9 +16,6 @@ const CREDENTIAL_LIKE = /TOKEN|PASSWORD|SECRET|CREDENTIAL|^ACTIONS_ID_TOKEN/i;
 const BROKER_ENV = ["RUSTRIGHT_BUILD_BROKER_SOCKET", "RIGHTKIT_BUILD_BROKER_SOCKET", "RIGHTKIT_CONTROL_ROOT", "RIGHTKIT_DATA_ROOT", "RIGHTKIT_MANAGED_ROOT"];
 const BENCH_TIMEOUT_MS = 40 * 60 * 1000;
 
-// ---- host evidence -------------------------------------------------------------------------------
-
-/** Candidate locations of the broker's health.json on this host, most specific first. */
 export function brokerHealthFiles({ env = process.env, platform = process.platform, home = os.homedir() } = {}) {
   const join = platform === "win32" ? path.win32.join : path.posix.join;
   const files = [env.RK_BROKER_HEALTH_FILE, ...managedControlCandidates({ env, platform }).map((root) => join(root, "health.json"))];
@@ -46,7 +23,6 @@ export function brokerHealthFiles({ env = process.env, platform = process.platfo
   return [...new Set(files.filter(Boolean))];
 }
 
-/** The newest readable broker snapshot, stamped with the time it was read; null when none is readable. */
 export function readBrokerHealth({ files, readFile = fs.readFileSync, now = Date.now } = {}) {
   let best = null;
   for (const file of files) {
@@ -59,7 +35,6 @@ export function readBrokerHealth({ files, readFile = fs.readFileSync, now = Date
 }
 
 const cpuTotals = (cpus) => cpus.reduce((sum, cpu) => { const t = cpu.times; sum.idle += t.idle; sum.total += t.user + t.nice + t.sys + t.idle + t.irq; return sum; }, { idle: 0, total: 0 });
-/** Host-wide CPU idle share over `ms`, from the OS tick counters (every process, not only ours). */
 export async function sampleCpu(ms, { cpus = os.cpus, loadavg = os.loadavg, sleep = sleepFor, now = Date.now, platform = process.platform } = {}) {
   const startedAtMs = now();
   const first = cpuTotals(cpus());
@@ -69,7 +44,6 @@ export async function sampleCpu(ms, { cpus = os.cpus, loadavg = os.loadavg, slee
   return { startedAtMs, durationMs: now() - startedAtMs, idlePercent: total > 0 ? round3((100 * (second.idle - first.idle)) / total) : null, cores: cpus().length, loadavg1: platform === "win32" ? null : round3(loadavg()[0]) };
 }
 
-/** Root jobs of the broker's listing (`rustright list`): live ones from `inFlight`, finished ones from `recent`. Tolerant of wrapping. */
 export function parseBrokerJobs(text) {
   const jobs = []; let found = false;
   const take = (rows, live) => {
@@ -91,11 +65,6 @@ export function parseBrokerJobs(text) {
 }
 
 const samePath = (a, b) => String(a ?? "").replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase() === String(b ?? "").replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
-/**
- * Which root jobs touched the span [fromMs, toMs]. `ours` counts the root jobs in the measured checkout that were submitted
- * at the run start; anything else that overlaps the span, in any workspace, is foreign. A finished job whose end is unknown
- * is treated as still running (it overlaps).
- */
 export function analyzeJobs({ jobs, root, fromMs, toMs, runStartMs, checkedAtMs, slackMs = 1000 }) {
   const mine = jobs.filter((job) => samePath(job.workspace, root) && job.submittedAtMs >= runStartMs - 5000 && job.submittedAtMs <= runStartMs + 60_000);
   const overlaps = (job) => (job.startedAtMs ?? job.submittedAtMs) <= toMs + slackMs && (job.live || job.endedAtMs === null || job.endedAtMs >= fromMs - slackMs);
@@ -103,7 +72,6 @@ export function analyzeJobs({ jobs, root, fromMs, toMs, runStartMs, checkedAtMs,
   return { checked: true, fromMs, toMs, checkedAtMs, ours: mine.length, foreign: foreign.map(({ id, workspace, live, startedAtMs, endedAtMs }) => ({ id, workspace, live, startedAtMs, endedAtMs })) };
 }
 
-/** The broker listing at one moment, reduced to what the window proof needs: when it was read, which root jobs it names, which are live. */
 export const listingRecord = (jobs, checkedAtMs) => ({ checked: true, checkedAtMs, ids: jobs.map((job) => job.id), live: jobs.filter((job) => job.live).map((job) => job.id) });
 
 async function listBrokerJobs({ client, env, run }) {
@@ -111,8 +79,6 @@ async function listBrokerJobs({ client, env, run }) {
   if (result.error || result.status !== 0) throw new Error(`rustright list failed: ${result.error?.message ?? `exit ${result.status}`}`);
   return parseBrokerJobs(result.stdout);
 }
-
-// ---- the proof -----------------------------------------------------------------------------------
 
 async function defaultHarness(root) {
   const [owner, proof, budgets, supplement, workloadEnv] = await Promise.all([
@@ -122,15 +88,8 @@ async function defaultHarness(root) {
   return { owner, proof, budgets, workloadEnv, helperPaths: supplement.trustedRuntimeHelperPaths };
 }
 
-/** `args` of a pinned bench command with `--no-run` before the bench's own `--` arguments: a warm build, never a measurement. */
 export const warmArgs = (args) => { const at = args.indexOf("--"); return at < 0 ? [...args, "--no-run"] : [...args.slice(0, at), "--no-run", ...args.slice(at)]; };
 
-/**
- * Measures `crate` on this host and returns its runtime entry (see scripts/ci/runtime-supplement.mjs verifyLocalRuntimeProof
- * for what admission checks). Throws with every reason on the first refusal; nothing partial is returned.
- * options: root, commit, crate, version, archiveSha256, candidateId, broker, cargoCommand, repository, scratch,
- *          repeats (policy range), waitIdleMs (how long to wait for a quiet host before refusing).
- */
 export async function measureRuntimeCrate(options, deps = {}) {
   const { root, commit, crate, version, archiveSha256, candidateId, broker, cargoCommand, repository, scratch, repeats, waitIdleMs = 0 } = options;
   const log = deps.log ?? (() => {});
@@ -152,7 +111,6 @@ export async function measureRuntimeCrate(options, deps = {}) {
   };
   assertCheckout("start");
 
-  // Trusted coverage first: a crate without it has nothing to run, and the candidate cannot supply its own list.
   const trusted = owner.workloadsFor(crate);
   const { prescription, workloads } = owner.readSourcePrescription(crate, blob);
   if (JSON.stringify(workloads.map((w) => w.id)) !== JSON.stringify(trusted.map((w) => w.id))) throw new Error("candidate workloads differ from the trusted table");
@@ -163,7 +121,6 @@ export async function measureRuntimeCrate(options, deps = {}) {
   const bindings = {};
   for (const full of [...lsTree([`crates/${crate}/src`]), `crates/${crate}/Cargo.toml`]) bindings[full] = sha256(blob(full));
   Object.assign(bindings, owner.bindHarnessMetadata(crate, prescription, blob));
-  // Bind the same context files as the hosted producer. Cargo locks are bound in bindHarnessMetadata.
   for (const full of lsTree([`crates/${crate}/Cargo.toml`, "rust-toolchain.toml", ".cargo", `crates/${crate}/.cargo`, `crates/${crate}/benches`, "crates/rightkit-child-process/src", "crates/rightkit-child-process/Cargo.toml"])) bindings[full] = sha256(blob(full));
   const { specs, problems: scopeProblems = [] } = (deps.measuredPathspecs ?? H.budgets.measuredPathspecs)(crateDir, { base: root });
   if (scopeProblems.length) throw new Error(`cannot bind the measured dependency scope: ${scopeProblems.join("; ")}`);
@@ -206,8 +163,6 @@ export async function measureRuntimeCrate(options, deps = {}) {
     }
   }
 
-  // The owner recorder rewrites runtime-budget.json and writes an evidence alias inside the checkout, as in CI; it is restored
-  // in `finally` and the checkout is verified clean again.
   function recordRun({ workload, raw, index, command }) {
     const budgetFile = path.join(crateDir, "runtime-budget.json");
     const before = fs.readFileSync(budgetFile);
@@ -230,7 +185,6 @@ export async function measureRuntimeCrate(options, deps = {}) {
   for (const workload of trusted) {
     const gate = owner.budgetForWorkload(budget, workload);
     const command = `cargo ${workload.args.join(" ")}`;
-    // Warm build first: compilation is never part of a quiet window and never overlaps a measurement.
     log(`[local-runtime] ${crate}/${workload.id}: warm build`);
     const warm = await invoke(warmArgs(workload.args), { env: { ...baseEnv, ...brokerEnv }, timeout: BENCH_TIMEOUT_MS });
     if (warm.error || warm.status !== 0) throw new Error(`${workload.id}: the warm build failed (${warm.error?.message ?? `exit ${warm.status}`})\n${tail(`${warm.stdout}\n${warm.stderr}`)}`);
@@ -240,7 +194,6 @@ export async function measureRuntimeCrate(options, deps = {}) {
       const label = `${workload.id} run ${index + 1}/${repeats}`;
       log(`[local-runtime] ${crate}/${label}: waiting for a quiet host`);
       const quiet = await awaitQuiet(label);
-      // The broker's job listing at grant: read once the host is quiet and before the run starts. Nothing may be live.
       let grantJobs;
       try { grantJobs = listingRecord(await listJobs(), now()); } catch (error) { grantJobs = { checked: false, error: error.message }; }
       let provisioned; let cleanup = null; let result; const during = [];
@@ -252,7 +205,6 @@ export async function measureRuntimeCrate(options, deps = {}) {
         let finished = false;
         running.then(() => { finished = true; }, () => { finished = true; });
         while (!finished) {
-          // Only a snapshot the broker WROTE during the run is evidence of it, and each distinct write is kept once.
           const sample = readHealth(); if (sample && sample.writtenAtMs >= startedAtMs && (!during.length || sample.writtenAtMs > during[during.length - 1].writtenAtMs)) during.push(sample);
           await Promise.race([running.catch(() => {}), sleep(1000)]);
         }
@@ -260,7 +212,6 @@ export async function measureRuntimeCrate(options, deps = {}) {
       } catch (error) { result = { error, status: null, signal: null, stdout: "", stderr: `workload environment failed: ${error.message}` }; }
       finally { try { provisioned?.dispose(); } catch (error) { cleanup = error.message; } }
       const endedAtMs = now();
-      // Broker idle again, from a snapshot written after the run ended (the broker rewrites health every 5 s).
       let afterHealth = null; const settleBy = now() + 20_000;
       for (;;) {
         const sample = readHealth(); if (sample) afterHealth = sample;
@@ -309,7 +260,6 @@ export async function measureRuntimeCrate(options, deps = {}) {
   };
 }
 
-/** Fills in what is only known once the packed manifest is sealed (the host measured before the driver sealed it). */
 export function bindRuntimeManifest(runtime, manifestSha256) {
   const bound = structuredClone(runtime);
   for (const entry of Object.values(bound.crates)) {

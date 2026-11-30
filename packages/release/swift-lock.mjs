@@ -1,12 +1,5 @@
-// File-only SwiftPM lockfile check (class A scan `swift-lock`; Adrian 2026-11-01: "the build should not be able to proceed if the lockfile
-// isn't a match"). Like `cargo --locked` and `pnpm --frozen-lockfile`, a committed Package.resolved that disagrees with the declared
-// dependencies must fail before any compile. This module reads committed files and executes nothing: Package.swift is code, so SwiftPM is
-// never run; the `.package(...)` declarations are read literally, and a declaration that cannot be read literally is a finding (never a
-// silent pass). It checks the ROOT package's own declarations against the pins: transitive pins and the pins' own consistency with
-// dependency manifests are SwiftPM's (`--disable-automatic-resolution` in the class B swift-build scan).
 import path from "node:path";
 
-// ---- versions -------------------------------------------------------------------------------------------------------------
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 export function parseVersion(text) {
   const m = SEMVER.exec(String(text ?? "").trim());
@@ -35,7 +28,6 @@ export function compareVersions(a, b) {
 }
 const V = (major, minor, patch) => ({ major, minor, patch, pre: [], text: `${major}.${minor}.${patch}` });
 
-/** Requirement as { type, ... } -> readable text. */
 export function requirementText(r) {
   switch (r.type) {
     case "exact": return `exact ${r.version}`;
@@ -48,7 +40,6 @@ export function requirementText(r) {
   }
 }
 
-/** null when the pin ({ version, branch, revision }) satisfies the requirement, else the reason. */
 export function requirementProblem(req, pin) {
   const pinned = pin.version ? `version ${pin.version}` : pin.branch ? `branch ${pin.branch}` : pin.revision ? `revision ${pin.revision}` : "no version";
   if (req.type === "branch") return pin.branch === req.branch ? null : `pins ${pinned}, not branch ${req.branch}`;
@@ -69,21 +60,16 @@ export function requirementProblem(req, pin) {
   }
 }
 
-// ---- locations ------------------------------------------------------------------------------------------------------------
-/** SwiftPM's package identity of a URL or path: its last path component without `.git`, lower-cased. */
 export function identityOf(location) {
   const parts = String(location).replace(/[\\/]+$/, "").split(/[\\/:]/);
   return (parts[parts.length - 1] ?? "").replace(/\.git$/i, "").toLowerCase();
 }
-/** A comparable form of a repository location: no scheme, user, `.git`, trailing slash or case; scp form equals URL form. */
 export function normalizeLocation(location) {
   let t = String(location).trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, "").replace(/^[^@/]+@/, "");
   t = t.replace(/^([^/:]+):(?!\d+\/)/, "$1/").replace(/\/+$/, "").replace(/\.git$/, "").replace(/\/+$/, "");
   return t;
 }
 
-// ---- Package.swift --------------------------------------------------------------------------------------------------------
-/** The text with comments blanked (newlines kept, offsets unchanged); string literals are left whole. */
 function maskComments(text) {
   let out = ""; let i = 0;
   while (i < text.length) {
@@ -103,7 +89,6 @@ function maskComments(text) {
   return out;
 }
 
-/** Index just past the `)` that closes the `(` at `open`, or -1. Strings are skipped whole. */
 function closeParen(text, open) {
   let depth = 0;
   for (let i = open; i < text.length; i++) {
@@ -136,7 +121,6 @@ const FUNC = new RegExp(`^(?:Package\\.Dependency\\.Requirement)?\\.(upToNextMaj
 
 function versionOrNull(s) { return parseVersion(s) ? s : null; }
 
-/** Parse one `.package(...)` argument list: { kind: "remote"|"local", url, path, requirement } or { problem }. */
 function parseDependency(args) {
   let url = null; let local = null; let requirement = null;
   const fail = (problem) => ({ problem });
@@ -186,12 +170,10 @@ function parseDependency(args) {
   return { kind: "remote", url, requirement };
 }
 
-/** { deps: [{ line, kind, url, path, identity, requirement }], problems: [{ line, text }] } from Package.swift source, read literally. */
 export function parsePackageSwift(source) {
   const text = maskComments(String(source));
   const deps = []; const problems = [];
   const lineAt = (idx) => text.slice(0, idx).split("\n").length;
-  // Lines inside an `#if` ... `#endif` region cannot be evaluated without Swift's compiler conditions.
   const conditional = new Set(); let depth = 0;
   text.split("\n").forEach((l, i) => {
     const t = l.trim();
@@ -214,8 +196,6 @@ export function parsePackageSwift(source) {
   return { deps, problems };
 }
 
-// ---- Package.resolved -----------------------------------------------------------------------------------------------------
-/** { pins: [{ identity, location, version, branch, revision }], problems: [text] } for Package.resolved versions 1, 2 and 3. */
 export function parseResolved(source) {
   let doc;
   try { doc = JSON.parse(String(source).replace(/^﻿/, "")); } catch (e) { return { pins: [], problems: [`not valid JSON: ${e.message}`] }; }
@@ -235,7 +215,6 @@ export function parseResolved(source) {
   return { pins, problems: [] };
 }
 
-/** Findings for the declared remote dependencies against the pins. `label(dep)` prefixes each finding with its file (and line). */
 function matchPins(deps, pins, { label, resolvedFile }) {
   const out = [];
   for (const d of deps) {
@@ -253,7 +232,6 @@ function matchPins(deps, pins, { label, resolvedFile }) {
 const join = (dir, f) => (dir === "" || dir === "." ? f : `${dir}/${f}`);
 const tryRead = (read, exists, file) => (exists(file) ? { text: read(file) } : null);
 
-/** Findings for the Swift package at `dir` (repo-relative, "." for the root). `read`/`exists` take repo-relative paths. */
 export function packageLockProblems({ dir, read, exists }) {
   const manifest = join(dir, "Package.swift"); const resolvedFile = join(dir, "Package.resolved");
   const src = tryRead(read, exists, manifest);
@@ -272,11 +250,9 @@ export function packageLockProblems({ dir, read, exists }) {
   return out;
 }
 
-// ---- Xcode projects -------------------------------------------------------------------------------------------------------
 const unquote = (v) => { const t = v.trim(); return t.startsWith('"') && t.endsWith('"') ? t.slice(1, -1).replace(/\\"/g, '"') : t; };
 const field = (block, name) => { const m = new RegExp(`(?:^|[\\s;{])${name}\\s*=\\s*("(?:[^"\\\\]|\\\\.)*"|[^;\\s]+)\\s*;`).exec(block); return m ? unquote(m[1]) : null; };
 
-/** { deps, problems } for the XCRemoteSwiftPackageReference objects of a project.pbxproj. */
 export function parsePbxproj(source) {
   const text = String(source); const deps = []; const problems = [];
   const re = /isa\s*=\s*XCRemoteSwiftPackageReference\s*;/g; let m;
@@ -305,7 +281,6 @@ export function parsePbxproj(source) {
   return { deps, problems };
 }
 
-/** Findings for one `<name>.xcodeproj` directory (repo-relative). */
 export function xcodeProjectLockProblems({ project, read, exists }) {
   const pbx = `${project}/project.pbxproj`;
   const resolvedFile = `${project}/project.xcworkspace/xcshareddata/swiftpm/Package.resolved`;
@@ -324,7 +299,6 @@ export function xcodeProjectLockProblems({ project, read, exists }) {
   return out;
 }
 
-/** The scan's repository-relative lock owners for a changed file: a Swift package directory or an `.xcodeproj` directory. */
 export function lockOwnerOf(file, { exists, ancestorDirs }) {
   const parts = file.split("/");
   const xi = parts.findIndex((p) => p.endsWith(".xcodeproj"));

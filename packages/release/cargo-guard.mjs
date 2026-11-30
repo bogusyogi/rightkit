@@ -130,15 +130,10 @@ export function resolveRealRustc({ env = process.env, run = spawnSync } = {}) {
   return path.resolve(rustc);
 }
 
-// Locate the broker's own managed cargo shim on PATH (the agent-bin launcher
-// that routes into the build broker). Used to hand a whole invocation to the
-// broker on a managed host instead of resolving & running the real toolchain
-// ourselves — which would bypass managed build control entirely.
 export function resolveManagedCargoShim({ env = process.env, platform = process.platform, exists = existsSync } = {}) {
   const win = platform === "win32" || platform === "win";
   const delimiter = win ? ";" : ":";
   const agentBin = /(?:^|[\\/])(?:\.rightkit-managed|\.rustright|rightkitmanagedagent|rightkit[\\/]build-control|rustright[\\/]build-control)[\\/]agent-bin[\\/]?$/i;
-  // Every extension cargo-contract.mjs managedCargoShimOnPath accepts (PATHEXT, else .COM;.EXE;.BAT;.CMD), so a shim that predicate sees is a shim this finds.
   const extensions = win ? String(env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean).map((extension) => extension.toLowerCase()) : [""];
   for (const directory of String(env.PATH ?? "").split(delimiter).filter(Boolean)) {
     if (!agentBin.test(directory)) continue;
@@ -150,11 +145,6 @@ export function resolveManagedCargoShim({ env = process.env, platform = process.
   return null;
 }
 
-/**
- * The broker's own client for a broker host whose cargo shim is not on PATH (a Dell socket or managed client with no agent-bin directory, a non-login shell, the declared
- * Linux route): the shared route managed-cargo.mjs runCargoSync takes (`brokerClientRoute`): `{ client, env }`, run as `<client> cargo <args>`; `{ refusal }` when the declared
- * route is invalid or the Mac's socket is unavailable; null when no client is reachable.
- */
 export const resolveBrokerClientRoute = brokerClientRoute;
 
 function pathApi(platform) {
@@ -195,18 +185,11 @@ export function cargoCacheEnvironment(args, {
   const projectRoot = cargoProjectRoot(args, { cwd, platform, exists });
   const projectName = paths.basename(projectRoot).replace(/[^A-Za-z0-9._-]+/g, "-") || "cargo";
   const projectHash = createHash("sha256").update(platform === "win32" || platform === "win" ? projectRoot.toLowerCase() : projectRoot).digest("hex").slice(0, 12);
-  // Build output only (hashed per project path): nothing runs from here. Dev and QA binaries run from the fixed
-  // staged path (`stage-binary.mjs`), not from this folder or the broker's `ws/<hash>/g/<gen>` target.
   const defaultTarget = paths.join(cacheRoot, "dev-targets", `${projectName}-${projectHash}`);
   const defaultSccache = paths.join(cacheRoot, "sccache");
   const targetOption = args.find((value) => value.startsWith("--target-dir="));
   const targetIndex = args.findIndex((value) => value === "--target-dir");
   const explicitTarget = targetOption?.slice("--target-dir=".length) ?? (targetIndex >= 0 ? args[targetIndex + 1] : null);
-  // On a broker-managed host, CARGO_TARGET_DIR is not this cache's to police: the
-  // build broker unconditionally overrides it to its own per-namespace workspace
-  // outside the shared cache root, so asserting it stays inside cacheRoot is a
-  // spurious failure, not a real violation. Pass the broker's own value through
-  // untouched instead of rejecting it.
   const broker = isBrokerHost(env, platform, exists);
   if (explicitTarget && !broker) assertInsideCache(explicitTarget, cacheRoot, "--target-dir", { cwd, platform });
   const targetDir = broker
@@ -241,19 +224,9 @@ function spawnCargo(command, args, env) {
 
 export async function runCargoGuard(args, { env = process.env, policyOptions = {}, resolveCargo = resolveRealCargo, resolveRustc = resolveRealRustc, runHeavy = runHeavyCommand, runLight = spawnCargo, resolveShim = resolveManagedCargoShim, resolveClientRoute = resolveBrokerClientRoute, isBrokerHost = brokerManagedHost } = {}) {
   assertComputePolicyAllowsCargo(args, { ...policyOptions, env });
-  // On a broker-managed host the build broker owns the toolchain, cache, and
-  // quotas. Resolving the real Cargo here and running it via runHeavy would
-  // bypass the broker (and, on Windows, resolveReal* itself fails: `rustup
-  // which` routes through the managed shim into the broker's isolated
-  // RUSTUP_HOME, which has no default toolchain). Hand the whole invocation to
-  // the broker's own cargo shim instead — everything through the broker.
   if (isBrokerHost(env)) {
     const shim = resolveShim({ env });
     if (shim) return runLight(shim, args, env);
-    // No shim on PATH (a Dell socket or managed client with no agent-bin, a non-login shell, the declared Linux route): hand the call to the managed or declared runtime
-    // client, the client brokerManagedHost resolves, as `<client> cargo <args>`. Running the real cargo here would be a build outside the broker, which neither counts nor
-    // admits it (the heavy-work slot is not taken on a broker host, rightkit#1367 step 2), so a call that guards (a build) is refused when no client is reachable.
-    // Only a command that guards (a build) goes to the client; a light command (fmt, metadata, --version, ...) builds nothing and runs the real cargo as it always did.
     if (shouldGuardCargo(args)) {
       const route = resolveClientRoute({ env });
       if (route && !route.refusal) return runLight(route.client, ["cargo", ...args], route.env);
@@ -266,10 +239,6 @@ export async function runCargoGuard(args, { env = process.env, policyOptions = {
   const cargo = resolveCargo({ env });
   if (shouldGuardCargo(args)) {
     const guarded = cargoCacheEnvironment(args, { env, isBrokerHost });
-    // Pin RUSTC on every platform, not just Windows: cargo otherwise resolves
-    // bare `rustc` from its child PATH, and on this Mac that reached a stale
-    // 1.78.0 shim while cargo 1.97 passed --check-cfg — failing any crate
-    // build with "the `-Z unstable-options` flag must also be passed".
     if (!guarded.RUSTC) guarded.RUSTC = resolveRustc({ env });
     return runHeavy(["--", cargo, ...args], { env: guarded });
   }

@@ -4,9 +4,6 @@ import { createHash } from "node:crypto";
 import { cargoManifestState } from "./cargo-manifest-text.mjs";
 
 export const FORBIDDEN_PACKAGE_PATH = /(^|\/)(?:\.env(?:\.[^/]*)?|target(?:\/.*)?|node_modules(?:\/.*)?|[^/]+\.(?:p8|p12|pem|key))$/i;
-// A PEM private key is its header followed by key data: a line of base64, after a line break or after an escaped "\n" inside a string literal (a key
-// pasted into code or JSON). The header alone is a format marker, as in code that checks an uploaded key's shape (rightkit-remote-gateway push_key.rs:
-// valid_p8 compares the text with the BEGIN/END markers); it holds no key and is not flagged, so no exemption record is needed for it.
 export const PEM_PRIVATE_KEY = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:\r?\n|(?:\\r)?\\n)[A-Za-z0-9+/=]{40,}/;
 export const SECRET_PATTERNS = [
   PEM_PRIVATE_KEY,
@@ -22,7 +19,6 @@ export function packageFileViolations(files) {
     .filter((file) => FORBIDDEN_PACKAGE_PATH.test(file));
 }
 
-// ---- the secret scan ---------------------------------------------------------------------------------------------------
 export const SECRET_SCAN_RECORDS_FILE = ".rightkit/secret-scan-records.json";
 const RECORD_KINDS = Object.freeze(["env-template", "fixture"]);
 const RECORD_KEYS = Object.freeze(["path", "sha256", "kind", "note"]);
@@ -48,7 +44,6 @@ const recordLine = (relative, sha256, kind) => JSON.stringify({ path: relative, 
 const repoRelativePath = (p) => p !== "" && p !== "." && !p.includes("\\") && !p.includes("\0") && !p.startsWith("/") && !/^[A-Za-z]:/.test(p) && !p.endsWith("/")
   && path.posix.normalize(p) === p && !p.split("/").includes("..");
 
-/** `{ records: Map<path, { sha256, kind, note }>, problems: string[] }` from the text of the records file (undefined: no file). A record with a problem admits nothing. */
 export function parseSecretScanRecords(text) {
   const records = new Map();
   const problems = [];
@@ -136,13 +131,13 @@ function publishableOwner(file, repoRoot) {
     if (!cargoDecided && fs.existsSync(path.join(dir, "Cargo.toml"))) {
       cargoDecided = true;
       let state = null;
-      try { state = cargoManifestState(fs.readFileSync(path.join(dir, "Cargo.toml"), "utf8")); } catch { /* unreadable: publishable */ }
+      try { state = cargoManifestState(fs.readFileSync(path.join(dir, "Cargo.toml"), "utf8")); } catch {  }
       if (state === null || (state.hasPackage && !state.unpublished)) return `the publishable crate at ${shown(dir)} (its Cargo.toml [package] does not say publish = false)`;
     }
     if (!npmDecided && fs.existsSync(path.join(dir, "package.json"))) {
       npmDecided = true;
       let manifest = null;
-      try { manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8").replace(/^\uFEFF/, "")); } catch { /* unreadable: publishable */ }
+      try { manifest = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8").replace(/^\uFEFF/, "")); } catch {  }
       if (manifest?.private !== true) return `the publishable package at ${shown(dir)} (its package.json is not "private": true)`;
     }
     if ((cargoDecided && npmDecided) || dir === root || path.dirname(dir) === dir) return null;
@@ -178,7 +173,6 @@ function fileViolations(relative, bytes, records) {
   return [`${where}; sha256 ${sha256}. If this is a redaction or screening test vector and not a credential, review it and add this record to ${SECRET_SCAN_RECORDS_FILE}: ${line}`];
 }
 
-// `skip(absolutePath)`: a caller's exclusion (the gate's git-ignored paths of a live tree); a skipped directory is not descended.
 function walkFiles(root, skip = null) {
   const files = [];
   const pending = [root];
@@ -195,11 +189,6 @@ function walkFiles(root, skip = null) {
   return files;
 }
 
-/**
- * Files under `crateDir` that must not be committed or packaged. Strict by default: bare relative paths. With `envTemplates: true`
- * (the repository gate) the reviewed records of `<repoRoot>/.rightkit/secret-scan-records.json` apply and each violation is a
- * `<repo-relative path>[:<line>]: <reason>` line; `repoRoot` (default `crateDir`) is the root those paths and the records are relative to.
- */
 export function scanCrateForSecrets(crateDir, { envTemplates = false, repoRoot = crateDir, skip = null } = {}) {
   if (envTemplates) return scanRepositoryForSecrets(crateDir, repoRoot, skip);
   const violations = [];

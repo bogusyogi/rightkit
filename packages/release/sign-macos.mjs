@@ -24,8 +24,6 @@ const files = args
     && (manifestIndex < 0 || index !== manifestIndex + 1))
   .map((arg) => path.resolve(arg));
 
-// A manifest carries per-file settings (entitlements, codesign options) in signing order; the plain form
-// signs every positional file with the same optional --entitlements.
 if (manifestPath && (files.length || entitlementsPath)) fail("--manifest cannot be combined with positional files or --entitlements");
 if (!manifestPath && !files.length) fail("usage: node sign-macos.mjs [--dry-run] [--entitlements <path>] --receipt <path> <file>... | --manifest <json>");
 if (!receiptPath) fail("--receipt requires a path");

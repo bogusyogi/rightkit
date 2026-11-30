@@ -1,11 +1,3 @@
-// The committed file listing a QA journeys run reads when its root is the door's git-less snapshot.
-//
-// `rightkit-qa journeys run` binds its build record and the scenario files it reads to committed source. In a checkout it asks git; in
-// the door's snapshot there is no git, and `.rightkit-source-identity.json` names only the commit and tree ids, which cannot prove one
-// file. So the qualify stage writes, OUTSIDE the snapshot (a file inside it would be an extra the snapshot verify refuses), the exact
-// list of the commit's committed files with the sha256 of their committed bytes, and hands its path to the runner as
-// RIGHTKIT_QA_SOURCE_LISTING. The runner treats a file as committed only when it is listed and its bytes match; anything else fails
-// closed. The listing is computed from the checkout's object database for the selected commit (never from the snapshot's files).
 import { createHash } from "node:crypto";
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -22,10 +14,6 @@ function gitBytes(git, cwd, args, input) {
   return Buffer.isBuffer(r.stdout) ? r.stdout : Buffer.from(String(r.stdout ?? ""), "utf8");
 }
 
-/**
- * `{ path: sha256 }` for every regular file (mode 100644 or 100755) of `commit`'s tree, read from the object database of `checkout`.
- * Symlinks and submodules are not regular committed files and are left out, so the runner never counts them as committed source.
- */
 export function committedFileDigests({ checkout, commit, git = spawnSync }) {
   if (!HEX40.test(String(commit))) throw new Error(`a QA source listing needs a full commit id, got ${commit}`);
   const listed = gitBytes(git, checkout, ["ls-tree", "-r", "-z", "--full-tree", commit]).toString("utf8").split("\0").filter(Boolean);
@@ -52,10 +40,6 @@ export function committedFileDigests({ checkout, commit, git = spawnSync }) {
   return files;
 }
 
-/**
- * Writes the listing for a door source split and returns its path. `source` is release-source-identity's snapshot source
- * (`commit`, `tree`, `checkout`, `snapshot`); `dir` is a directory outside the snapshot.
- */
 export function writeQaSourceListing({ source, dir, git = spawnSync }) {
   if (!source?.snapshot || !source?.checkout) throw new Error("a QA source listing is written only for a door source split");
   const files = committedFileDigests({ checkout: source.checkout, commit: source.commit, git });

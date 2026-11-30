@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { aa03, aa04, aa05, aa06, aa07, aa08, aa09, aa10, aa11, aa12, aa13, aa14, aa15, aa16, aa17, aa18, aa19, aa20, aa21, FAIL, judge, LINE_IDS, LINES, NOT_MEASURED, PASS, pkgs, worst } from "./app-acceptance-lines.mjs";
+import { aa01, aa03, aa04, aa05, aa06, aa07, aa08, aa09, aa10, aa11, aa12, aa13, aa14, aa15, aa16, aa17, aa18, aa19, aa20, aa21, FAIL, judge, LINE_IDS, LINES, NOT_MEASURED, PASS, pkgs, worst } from "./app-acceptance-lines.mjs";
 import { ownerTracer, sidecarBoundCratesAt } from "./app-acceptance-run.mjs";
 
 const HOST = "x86_64-pc-windows-msvc";
 const SNAP = "D:/m/snapshots/52cd6e2910aa0001";
 let n = 0;
-/** A broker job as the driver hands it to the judges. Times are milliseconds. */
 const job = (verb, crates, { ws = "engine", submitted = 0, spawned = submitted, ended = spawned + 1000, extra = [], blockers = [], status = "SUCCEEDED", ...rest } = {}) => {
   const args = ["--profile", "release", ...crates.flatMap((c) => ["-p", c]), ...extra];
   return { file: `r${n++}.json`, verified: true, jobId: `j${n}`, argv: ["cargo", verb, ...args], sub: verb, args, cwd: `${SNAP}/${ws}`, gate: { snapshot: SNAP, commit: "c".repeat(40) }, submitted, started: spawned, spawned, ended, blockers, status, ...rest };
@@ -20,6 +19,21 @@ test("every line has an id, a sentence and the words it comes from", () => {
 
 test("pkgs reads -p in each spelling", () => {
   assert.deepEqual(pkgs({ args: ["-p", "a", "--package", "b", "--package=c", "-pd"] }), ["a", "b", "c", "d"]);
+});
+
+test("AA01: the hash the broker signed for the verdict it read is the hash of the verdict the run left; file times are not read", () => {
+  const H = "a".repeat(64);
+  const j = (gate) => job("clippy", ["x"], { submitted: 5000, gate: { snapshot: SNAP, commit: "c".repeat(40), classA: "D:\\v\\Verdict-1.json", ...gate } });
+  const base = { processGaps: [], verdictHashes: { "verdict-1.json": H } };
+  assert.equal(aa01(run("a", "first", [j({ classASha256: H })], base)).status, PASS);
+  const other = aa01(run("a", "first", [j({ classASha256: "b".repeat(64) })], base));
+  assert.equal(other.status, FAIL); assert.match(other.detail, /not the one this run left/);
+  const unsigned = aa01(run("a", "first", [j({})], base));
+  assert.equal(unsigned.status, FAIL); assert.match(unsigned.detail, /signed no hash of the Class A verdict/);
+  const unlisted = aa01(run("a", "first", [j({ classASha256: H })], { processGaps: [], verdictHashes: {} }));
+  assert.equal(unlisted.status, FAIL); assert.match(unlisted.detail, /not in the launcher's hashed listing/);
+  const late = aa01(run("a", "first", [j({ classASha256: H })], { ...base, starts: [{ program: "rustfmt", args: ["--check"], at: 1000, end: 9000 }] }));
+  assert.equal(late.status, FAIL); assert.match(late.detail, /had not ended at the first submission/);
 });
 
 test("AA03: the 29 Nov shape, one crate per request and other machines' targets, fails; one request per workspace and stage passes", () => {
@@ -92,7 +106,6 @@ test("AA10: apps launched together must each reach the broker while the others a
   const late = run("pulse", "first", [job("clippy", ["p"], { submitted: 61_000 })], { startMs: 0, endMs: 90_000 });
   assert.equal(aa10([a, b, late]).status, FAIL);
   assert.equal(aa10([a]).status, NOT_MEASURED);
-  // 30 Nov, Dell: CodeRight was stopped by its own cheap checks after 42 s and sent the broker nothing. The others' first requests came later; they did not wait for it.
   const stopped = run("coderight", "first", [], { startMs: 0, endMs: 42_000, exit: 1 });
   const h = run("heardright", "first", [job("clippy", ["h"], { submitted: 300_000 })], { startMs: 0, endMs: 900_000 });
   const p = run("pulse", "first", [job("build", ["p"], { submitted: 80_000 })], { startMs: 0, endMs: 530_000 });
@@ -101,24 +114,18 @@ test("AA10: apps launched together must each reach the broker while the others a
 
 test("AA11: an overlapping second run of one app and the same kind is refused at once from OS/broker facts only (GC-A29); waiting or running fails", () => {
   const first = run("a", "twice-1", [job("clippy", ["x"], { submitted: 1000 })], { startMs: 0, endMs: 50_000 });
-  // Judged purely from OS/broker facts: exit !== 0, 0 jobs, overlap, no log string required.
   const cleanRefusal = run("a", "twice-2", [], { startMs: 100, endMs: 200, exit: 1, log: "", record: { status: "blocked", endedAt: "2026-11-30T00:00:00Z" } });
   const r = aa11(first, cleanRefusal);
   assert.equal(r.status, PASS); assert.match(r.detail, /GC-A29/);
-  // Waited and sent jobs after first ended -> fails.
   const waited = run("a", "twice-2", [job("clippy", ["x"], { submitted: 52_000 })], { startMs: 100, endMs: 60_000, exit: 0 });
   const notRefused = aa11(first, waited);
   assert.equal(notRefused.status, FAIL); assert.match(notRefused.detail, /was not refused: it ran after waiting/);
-  // Exited 0 while overlapping with 0 jobs -> fails.
   const silentZero = run("a", "twice-2", [], { startMs: 100, endMs: 60_000, exit: 0 });
   assert.equal(aa11(first, silentZero).status, FAIL);
-  // Record stayed running -> fails.
   const stillRunning = run("a", "twice-2", [], { startMs: 100, endMs: 200, exit: 1, record: { status: "running" } });
   assert.equal(aa11(first, stillRunning).status, FAIL);
-  // Broker request sent while first held snapshot -> fails.
   const early = run("a", "twice-2", [job("clippy", ["x"], { submitted: 20_000 })], { startMs: 100, endMs: 60_000, exit: 0 });
   assert.equal(aa11(first, early).status, FAIL);
-  // Non-overlapping -> not measured.
   const after = run("a", "twice-2", [], { startMs: 70_000, endMs: 90_000, exit: 0 });
   assert.equal(aa11(first, after).status, NOT_MEASURED);
   assert.equal(aa11(first, null).status, NOT_MEASURED);
@@ -152,11 +159,11 @@ test("ownerTracer: a window is ours only when its process descends from a gate o
   const iso = (s) => `2026-11-30T00:00:${s}Z`;
   const roots = new Map([[500, { from: t("10"), to: t("50") }], [77, { from: -Infinity, to: Infinity }]]);
   const events = [
-    { id: 4688, pid: 500, ppid: 400, time: iso("10") }, // the gate
-    { id: 4688, pid: 600, ppid: 500, time: iso("12") }, // its child
-    { id: 4688, pid: 610, ppid: 600, time: iso("13") }, // its grandchild
-    { id: 4688, pid: 700, ppid: 77, time: iso("20") }, // a broker job
-    { id: 4688, pid: 900, ppid: 300, time: iso("21") }, // Edge from the taskbar: its parent is the shell
+    { id: 4688, pid: 500, ppid: 400, time: iso("10") },
+    { id: 4688, pid: 600, ppid: 500, time: iso("12") },
+    { id: 4688, pid: 610, ppid: 600, time: iso("13") },
+    { id: 4688, pid: 700, ppid: 77, time: iso("20") },
+    { id: 4688, pid: 900, ppid: 300, time: iso("21") },
   ];
   const baseline = [{ pid: 300, ppid: 4, started: "2026-11-29T08:00:00Z" }, { pid: 77, ppid: 4, started: "2026-11-29T08:00:00Z" }, { pid: 310, ppid: 300, started: "2026-11-29T09:00:00Z" }];
   const ours = ownerTracer({ events, baseline, roots, continuous: true });
@@ -165,10 +172,8 @@ test("ownerTracer: a window is ours only when its process descends from a gate o
   assert.equal(ours(900, t("22")), false, "started during the run by the shell (30 Nov: Edge, opened by Adrian)");
   assert.equal(ours(310, t("22")), false, "alive before the run, child of the shell");
   assert.equal(ours(12345, t("22")), null, "in neither record: a hole, not a pass");
-  // A process number is reused: 600 named something else before the gate's child took it, and a baseline process whose parent number is now the gate's is not its child.
   const reused = ownerTracer({ events, baseline: [...baseline, { pid: 320, ppid: 500, started: "2026-11-29T09:00:00Z" }], roots, continuous: true });
   assert.equal(reused(320, t("22")), false, "its parent 500 was another process a day earlier");
-  // A record made before the process table was kept: an unbroken record of starts means a process with no start was there before the runs.
   assert.equal(ownerTracer({ events, baseline: null, roots, continuous: true })(300, t("22")), false);
   assert.equal(ownerTracer({ events, baseline: null, roots, continuous: false })(300, t("22")), null);
 });
@@ -184,14 +189,10 @@ test("AA08: unit test programs run once; an end-to-end crate's programs are buil
   const base = { log, starts: started, processGaps: [], imageNow: hashes };
   const ok = aa08(run("a", "first", [unit, e2e], base), { stage: "compile" });
   assert.equal(ok.status, PASS, ok.detail); assert.match(ok.detail, /1 end-to-end build/);
-  // The same record judged as a run to qualify: there the end-to-end program must have been started.
   assert.equal(aa08(run("a", "first", [unit, e2e], base), { stage: "qualify" }).status, FAIL);
-  // Started in a stage that does not run it.
   const early = aa08(run("a", "first", [unit, e2e], { ...base, starts: [...started, { exe: "D:/m/t/release/deps/journey-0123456789abcdef.exe", at: 8000 }] }), { stage: "compile" });
   assert.equal(early.status, FAIL); assert.match(early.detail, /a stage that does not run it/);
-  // A unit test program that never ran still fails, whatever the stage.
   assert.equal(aa08(run("a", "first", [unit, e2e], { ...base, starts: [] }), { stage: "compile" }).status, FAIL);
-  // No hashes kept after the run: the signed-program part is not shown, so the line is not measured rather than passed or failed.
   assert.equal(aa08(run("a", "first", [unit, e2e], { ...base, imageNow: null }), { stage: "compile" }).status, NOT_MEASURED);
   assert.equal(aa08(run("a", "first", [unit, e2e], { ...base, imageNow: { ...hashes, [key("core-0123456789abcdef")]: "cd".repeat(32) } }), { stage: "compile" }).status, FAIL);
 });

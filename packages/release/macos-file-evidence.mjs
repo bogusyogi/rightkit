@@ -1,5 +1,3 @@
-// Content evidence for a macOS signing entry: a plain file hashes its bytes; a directory (.app bundle)
-// hashes a deterministic tree digest. Shared by sign-macos.mjs (writes the receipt) and release.mjs (verifies it).
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import path from "node:path";

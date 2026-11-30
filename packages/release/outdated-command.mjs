@@ -1,10 +1,4 @@
 #!/usr/bin/env node
-// `right-release update <args>`: run the @rightkit/outdated updater (its `right-update` bin) that this package pins.
-//
-// Why a command and not only the dependency: pnpm links just the bins of a project's direct dependencies into
-// node_modules/.bin, so an app that depends on @rightkit/release alone has no `right-update` on its path even though
-// @rightkit/outdated is installed beneath release. This module finds the updater installed for @rightkit/release and
-// runs its bin, so `pnpm exec right-release update run` works in every app that can run `right-release`.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +7,6 @@ import { spawn } from "./background-process.mjs";
 export const OUTDATED_PACKAGE = "@rightkit/outdated";
 export const OUTDATED_BIN = "right-update";
 
-/** The exact command a refusal gives an app that must move a stale RightKit pin. */
 export const UPDATE_COMMAND = "pnpm exec right-release update run";
 
 export class OutdatedUnavailableError extends Error {
@@ -26,11 +19,6 @@ export class OutdatedUnavailableError extends Error {
 
 const here = () => path.dirname(fileURLToPath(import.meta.url));
 
-/**
- * Directory of the @rightkit/outdated installed for the package at `fromDir`, or null. This is Node's lookup
- * (each ancestor's node_modules, never one named node_modules itself) done on the filesystem, because
- * @rightkit/outdated exports only "." under an `import` condition and a caller must not depend on that shape.
- */
 export function findOutdatedPackage(fromDir = here()) {
   let directory = realpathSync(fromDir);
   for (;;) {
@@ -44,7 +32,6 @@ export function findOutdatedPackage(fromDir = here()) {
   }
 }
 
-/** Absolute path of the `right-update` script of the @rightkit/outdated installed for the package at `fromDir`. */
 export function resolveOutdatedBin(fromDir = here()) {
   const root = findOutdatedPackage(fromDir);
   if (root === null) {
@@ -68,7 +55,6 @@ export function resolveOutdatedBin(fromDir = here()) {
   return file;
 }
 
-/** Run the updater with `argv` and resolve to its exit status. */
 export function runOutdated(argv, { fromDir = here(), cwd = process.cwd(), env = process.env, stdio = "inherit" } = {}) {
   const bin = resolveOutdatedBin(fromDir);
   return new Promise((resolve, reject) => {
@@ -80,7 +66,6 @@ export function runOutdated(argv, { fromDir = here(), cwd = process.cwd(), env =
 
 const MANIFEST_COMMANDS = new Set(["check", "apply", "gate", "land", "discard", "run"]);
 
-/** The explanation `update <command>` gives when the repository has no .rightkit/update.json, or null when it has one (or the command reads none). */
 export function missingManifestMessage(argv, { cwd = process.cwd(), fromDir = here() } = {}) {
   if (!MANIFEST_COMMANDS.has(argv[0])) return null;
   const repoFlag = argv.findIndex((arg) => arg === "--repo" || arg.startsWith("--repo="));

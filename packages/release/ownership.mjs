@@ -1,10 +1,7 @@
-// RightKit ownership scan. Public exports retain the original findings-array API.
 import { isBlockingFinding } from "./ownership-verdict.mjs";
 import { spawnSync } from "./background-process.mjs";
 import { canonicalRepositoryIdentity, loadTrustedExternal, occurrenceHash, resolveKeyLogTrust, sha256, verifyProtectedProvenance } from "./ownership-approval.mjs";
 import { createRequire } from "node:module";
-// smol-toml loads on first parse, not at import: CI jobs whose closure reaches this module without installing
-// @rightkit/release dependencies (publish.yml crates pack, bind) never parse TOML here (rightkit#1341).
 let smolTomlParse;
 const parseToml = (text) => (smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
 import { sourceNonCode } from "./ownership-source.mjs";
@@ -23,7 +20,6 @@ import path from "node:path";
 export const MANIFEST_FILE = "rightkit-ownership.json";
 export const EXCEPTIONS_FILE = path.join(".rightkit", "ownership-exceptions.json");
 const CODE_EXT = new Set([".rs", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".jsx", ".swift", ".m", ".mm", ".c", ".cc", ".cpp", ".h", ".py", ".go", ".kt", ".java", ".cs"]);
-// Listed installed/build inputs retain explicit coverage diagnostics.
 const OPAQUE_DIRS = new Set(["target", ".build", "DerivedData", "Pods"]);
 export const SCANNER_VERSION = "2.6.0";
 export const catalogDigest = (manifest) => sha256(manifest);
@@ -38,14 +34,10 @@ function sourceMatchers(manifest) {
   const sources = manifest.capabilities.flatMap((c) => c.fingerprints.filter((f) => f.type === "source").map((f) => ({ c, f, re: new RegExp(f.pattern, f.codeOnly ? `${(f.flags ?? "").replace(/[gy]/g, "")}g` : f.flags ?? "") })));
   let prefilter;
   try {
-    // Backreferences cannot be relocated safely inside one alternation. In that
-    // case use a permissive prefilter; individual expressions stay authoritative.
     if (sources.some(({ f }) => /\\[1-9]|\\k</.test(f.pattern))) throw new Error("backreference");
     const flags = [...new Set(`m${sources.map(({ re }) => re.flags.replace(/[gy]/g, "")).join("")}`)].join("");
     prefilter = new RegExp(sources.map(({ f }) => `(?:${f.pattern})`).join("|") || "(?!)", flags);
   } catch { prefilter = /[\s\S]/; }
-  // `excludePaths` (exact files or directory prefixes) keeps a source rule off the paths that
-  // hold its own positive samples, such as the scanner's fixtures.
   const excluded = new Map(sources.filter(({ f }) => f.excludePaths?.length).map(({ f }) => [f.id, f.excludePaths]));
   const matchers = { digest, sources, prefilter, excluded };
   catalogCache.set(digest, matchers);
@@ -161,10 +153,6 @@ function resolveLocalPath(root, sourceFile, pathValue, coverage, display, invent
   } catch { coverage.push({ path: display, status: "unscanned", reason: `${reasonPrefix}-path-unresolved${detail ? `:${detail}` : ""}` }); }
 }
 
-// A Git dependency pinned by a full 40-hex `rev` is immutable. When its URL is third-party it is equivalent to a registry
-// dependency and is not a gap (Orthic-Labs/rightkit#677). A first-party URL (Orthic-Labs, bogusyogi, or an org listed in
-// ownership-repositories.json) stays an unscanned fatal gap because first-party code must be scanned. A branch, a tag, a
-// short rev or no rev is always an unscanned coverage gap.
 const FULL_GIT_REV = /^[0-9a-f]{40}$/i;
 export const PINNED_GIT_DEPENDENCY = "pinned-git-dependency";
 const FIRST_PARTY_GIT_ORGS = new Set(["github.com/orthic-labs", "github.com/bogusyogi"]);
@@ -180,7 +168,7 @@ function firstPartyGitOrgs() {
   try {
     const config = JSON.parse(readFileSync(new URL("./ownership-repositories.json", import.meta.url), "utf8"));
     for (const repo of config.repositories ?? []) { const key = gitHostOrg(repo.repositoryIdentity ?? ""); if (key) orgs.add(key); }
-  } catch { /* the built-in first-party orgs still apply */ }
+  } catch {  }
   return (configuredFirstParty = orgs);
 }
 export const isFirstPartyGitUrl = (url) => { const key = gitHostOrg(url); return key === null || firstPartyGitOrgs().has(key); };
@@ -209,8 +197,6 @@ function parseCargo(parsed, file, out, workspace, root, coverage, inventory, cov
         const rev = spec.rev ?? inherited.rev;
         const moving = [spec.branch, inherited.branch, spec.tag, inherited.tag].some((value) => value !== undefined);
         if (typeof git === "string" && typeof rev === "string" && FULL_GIT_REV.test(rev) && !moving && !isFirstPartyGitUrl(git)) {
-          // Immutable third-party source, not a gap: kept out of `coverage` (every coverage row blocks the gate) and reported on
-          // `deps.covered`. `scanned: false` records that the source is pinned, not examined.
           covered.push({ path: file, status: PINNED_GIT_DEPENDENCY, reason: `git-dependency-source:${name}`, fingerprint: `${git}@${rev.toLowerCase()}`, scanned: false });
         } else coverage.push({ path: file, status: "unscanned", reason: `git-dependency-source:${name}` });
       }
@@ -245,9 +231,6 @@ function fileInventory(appRoot, trust, pathPrefix = "", repositoryRoot = appRoot
   return listedCoverage(inventory);
 }
 
-// A scoped scan also reads the workspace/lockfile authorities that sit in an ancestor directory of a scope root
-// (a root Cargo.toml / Cargo.lock / lockfile resolves a member crate's inherited fields and lock graph), so a member
-// of a larger workspace is judged against the same lockfile as in a whole-repository scan.
 function inScopeOrAuthority(scope, rel) {
   if (inOwnershipScope(scope, rel)) return true;
   const dir = path.posix.dirname(rel);
@@ -255,8 +238,6 @@ function inScopeOrAuthority(scope, rel) {
     && scope.some((root) => dir === "." || root === dir || root.startsWith(`${dir}/`));
 }
 
-// Directories named by local path dependencies of in-scope manifests that are not yet in scope. A target that is not a
-// directory of the committed tree is left to resolveLocalPath, which records a blocking coverage gap for it.
 function localDependencyRoots(deps, scope, entries) {
   const roots = new Set();
   for (const dep of deps) {
@@ -306,7 +287,6 @@ function committedFileInventory(appRoot, trust, pathPrefix, committed, scope = n
   return { files, coverage, committed: true, pathPrefix, repositoryFiles, snapshotFiles: new Map(repositoryFiles.map((file) => [file.rel, file])) };
 }
 
-// Blank out Swift `//` and nested `/* */` comments outside string literals, keeping offsets.
 export function stripSwiftComments(text) {
   const out = text.split("");
   let quote = false, depth = 0;
@@ -386,8 +366,6 @@ function resolveDependencyVersions(appRoot, inventory, deps, coverage, contentDi
             const refs = lock.package.filter((p) => p.name === owner).flatMap((p) => p.dependencies ?? []);
             candidates = candidates.filter((p) => refs.some((ref) => ref === `${d.name} ${p.version}` || ref.startsWith(`${d.name} ${p.version} (`)));
           }
-          // A crate may declare two versions of one package under different names (windows 0.61 and 0.62 lanes): the declared
-          // requirement picks the resolved one, by Cargo's default caret rule (or an exact `=` pin).
           if (candidates.length > 1 && typeof d.requirement === "string") candidates = candidates.filter((p) => cargoRequirementMatches(d.requirement, p.version));
           if (candidates.length !== 1 || typeof candidates[0].version !== "string") throw new Error(`Cargo.lock resolution missing or ambiguous: ${d.name}`);
           d.resolvedVersion = candidates[0].version;
@@ -440,8 +418,6 @@ function resolveDependencyVersions(appRoot, inventory, deps, coverage, contentDi
   }
 }
 
-/** Declared fixture files and their sha256 from every `.rightkit/fixture-files.json` in the inventory, keyed by app-relative path (each file's
- * paths are relative to the folder holding its `.rightkit`). An unreadable declaration declares nothing. */
 export function declaredFixtureDigests(inventory) {
   const out = new Map();
   for (const x of inventory.files ?? []) {
@@ -458,16 +434,10 @@ export function declaredFixtureDigests(inventory) {
 
 function dependenciesFromInventory(appRoot, inventory) {
   const deps = [], coverage = [], contentDigests = [], covered = [];
-  // Workspace inheritance is loaded before member manifests.
   const manifestNames = new Set(["Cargo.toml", "package.json", "Package.swift"]);
-  // A manifest the repository declares as a test fixture (`.rightkit/fixture-files.json`, rightkit#1291: { files: { "<path>": { sha256, note } } },
-  // the declaration the Class A scans honour) is a known-answer input, not one of the app's dependencies, while its bytes are still the declared
-  // ones. Legion's Audit fixtures (upstream cargo-geiger, node-outdated package.json files) were refused as 68 un-allowlisted dependencies.
   const fixtures = declaredFixtureDigests(inventory);
   const manifests = inventory.files.filter((x) => manifestNames.has(path.posix.basename(x.rel)) && !(x.bytes && fixtures.get(x.rel) === byteDigest(x.bytes)));
   const primaryFiles = manifests.filter((x) => !x.inNodeModules);
-  // Follow only explicitly declared local package roots into installed layouts. Their own
-  // manifests are first-party inputs; unrelated installed transitive manifests stay opaque.
   const selected = new Set(primaryFiles.map((x) => x.rel));
   const visitedRoots = new Set();
   const queue = primaryFiles.filter((x) => path.posix.basename(x.rel) === "package.json");
@@ -488,7 +458,7 @@ function dependenciesFromInventory(appRoot, inventory) {
           if (path.posix.basename(x.rel) === "package.json") queue.push(x);
         }
       }
-    } catch { /* malformed manifests are reported in the normal parsing pass */ }
+    } catch {  }
   }
   const files = manifests.filter((x) => selected.has(x.rel));
   const cargoFiles = files.filter((x) => path.posix.basename(x.rel) === "Cargo.toml");
@@ -551,7 +521,6 @@ export function directDependencies(appRoot) {
   return deps;
 }
 
-/** Git-listed content inventory; clean inputs use their blob IDs. */
 export function contentInventory(appRoot) {
   const inventory = listedCoverage(gitListedInventory(appRoot, { maxFileBytes: () => 64 * 1024 * 1024 }));
   const files = inventory.files.filter((file) => file.digest).map((file) => ({ path: file.rel, size: file.size, digest: file.digest }));
@@ -570,10 +539,7 @@ function scanRepositoryRoot(appRoot) {
   const result = spawnSync("git", ["-C", appRoot, "rev-parse", "--show-toplevel", "HEAD"], { encoding: "utf8", windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
   const [rootPath, head] = String(result.stdout ?? "").trimEnd().split(/\r?\n/);
   const commit = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head ?? "") ? head : null;
-  // Unborn repositories still print their root before HEAD resolution fails.
   if (!rootPath || !path.isAbsolute(rootPath)) return { root: path.resolve(appRoot), prefix: "", pathBase: "scan-root", commit };
-  // Git prints the resolved root (macOS /private/var/...); resolve the app root the same way so a
-  // symlinked spelling (/var, /tmp) is not mistaken for a path outside the repository.
   const real = (p) => { try { return realpathSync.native(p); } catch { return path.resolve(p); } };
   const root = real(rootPath), app = real(appRoot);
   const relative = path.relative(root, app);
@@ -614,7 +580,6 @@ function trustedProvenance(appRoot, inventory, trust, repositoryIdentity, covera
           if (!inventoried?.bytes || inventoried.size > 2 * 1024 * 1024) { safe = false; break; }
           content = inventoried.bytes;
         } else {
-          // Multi-root records may include repository siblings; read them only to verify the full signed record.
           if (st.size > 2 * 1024 * 1024) { safe = false; break; }
           content = readFileSync(current);
         }
@@ -647,9 +612,6 @@ function scanInternal(appRoot, manifest, { inventory = fileInventory(appRoot), t
     }
   }
   if (allowlistPolicy && repositoryIdentity) {
-    // Default-deny: a direct dependency that is not a RightKit package, not a first-party path dependency, and
-    // not in the repository baseline or global list is a finding. Block-tier catalog dependencies are reported by
-    // their own (always blocking) fingerprints above, so allowlisting can never relax them.
     const owners = [...catalogOwners, ...(manifest.internalOwners ?? []).map((owner) => typeof owner === "string" ? owner : owner.package)];
     const blocked = new Set(manifest.capabilities.flatMap((c) => c.fingerprints.filter((f) => f.type === "dependency" && findingPolicy(c, f).tier === "block").map((f) => `${f.ecosystem}:${f.name}`)));
     for (const d of deps) {
@@ -691,16 +653,6 @@ const shippedAllowlistFile = path.join(path.dirname(fileURLToPath(import.meta.ur
 function shippedAllowlist() {
   try { const parsed = JSON.parse(readFileSync(shippedAllowlistFile, "utf8")); return validateAllowlist(parsed).ok ? parsed : null; } catch { return null; }
 }
-/**
- * Which allowlist applies and how hard. The protected trust copy governs every repository
- * registered in trust and blocks. When no trust copy applies, or while approval enrollment is pending, the shipped proposal
- * is advisory and only for repositories it has a baseline for.
- *
- * The host's protected copy cannot be refreshed (trust-sync is retired), so an entry RightKit admitted after that copy was written
- * was refused on that host for good (CodeRight, cargo:image and cargo:mdns-sd, admitted in rightkit#1752, refused on the Mac). The
- * list a registered repository is judged against is therefore the union of the host copy and the list this gate ships: every
- * entry either one admits is admitted. Nothing the host copy admits is lost, and the tier rules are unchanged.
- */
 export function mergedAllowlist(host, shipped) {
   if (!shipped) return host;
   const union = (a = [], b = []) => [...new Set([...a, ...b])];
@@ -779,16 +731,9 @@ function enrollmentPending(trust, state) {
   return !keys.every((key) => key?.keyId && key.publicKeyPem && !trust.revokedKeyIds?.includes(key.keyId)) || keys[0]?.keyId === keys[1]?.keyId || keys[0]?.publicKeyPem === keys[1]?.publicKeyPem;
 }
 
-/** Effective enforcement policy; a fingerprint without a tier is treated as `block` (fail closed). */
 function findingPolicy(c, f) {
   return { tier: f.tier ?? c.tier ?? "block", ...(f.policy ? { policy: f.policy } : {}) };
 }
-/**
- * Plain exception entries (Orthic-Labs/rightkit#262), reviewed through git, no signatures:
- * { capability, package (alias: crate), reason, owner, date }, optional narrowing { fingerprint, path }.
- * An entry marks every finding of that capability/package (and fingerprint/path when given) `excepted`;
- * an entry that matches no finding is reported as a stale warning; a malformed or legacy signed entry is a problem.
- */
 export function validateExceptionEntry(entry) {
   const problems = [];
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return ["not an object"];
@@ -807,11 +752,6 @@ export function exceptionMatches(entry, finding) {
   if (entry.path !== undefined && !(finding.file === entry.path || finding.file?.startsWith(`${entry.path.replace(/\/$/, "")}/`))) return false;
   return true;
 }
-/**
- * A repository RightKit does not bind (listed in the shipped ownership-advise-only.json with the owner's ruling in `ratifiedBy`): it
- * may use RightKit packages but owes none, so every finding of its scan is advice. Violations lose their
- * blocking tier and any `banned` policy; they are still reported in full. Coverage gaps and scan problems are not findings and still refuse.
- */
 let adviseOnlyList;
 function adviseOnlyRepositories() {
   if (adviseOnlyList === undefined) {
@@ -895,8 +835,6 @@ function checkCommitted(appRoot, manifest, options, acquire, readAuthority = rea
   const committed = committedSourceDataForInternalUse(sourceHandle);
   if (!committed) throw new Error("committed ownership: supplied source handle was not acquired by trusted Git reader");
   if ((options.expectedCommit && committed.commit !== options.expectedCommit) || (options.expectedTree && committed.tree !== options.expectedTree)) throw new Error("committed ownership: source handle does not match expected commit/tree");
-  // Compare real paths: Git reports the resolved root (macOS /private/var/...), while callers
-  // may pass a symlinked spelling of the same directory (/var/..., /tmp/...).
   const real = (p) => { try { return realpathSync.native(p); } catch { return path.resolve(p); } };
   const relativeRoot = path.relative(real(committed.repositoryRoot), real(appRoot));
   if (relativeRoot === ".." || relativeRoot.startsWith(`..${path.sep}`) || path.isAbsolute(relativeRoot)) throw new Error("committed ownership: scan root is outside committed repository");
@@ -926,8 +864,6 @@ function checkCommitted(appRoot, manifest, options, acquire, readAuthority = rea
   const committedEnrollment = trust?.rootFingerprint
     ? { enrolled: trust.enrollmentComplete === true, pending: trust.enrollmentComplete !== true }
     : trustState?.pending !== undefined || trustState?.enrolled !== undefined ? trustState : undefined;
-  // The scope is closed under local path dependencies: a path dependency of an in-scope manifest that lands in an
-  // out-of-scope directory adds that directory to the scope and the scan repeats, so compiled-in code is never skipped.
   let scope = declaredScope ? [...declaredScope] : null;
   let inventory, scanned;
   for (let round = 0; ; round += 1) {
@@ -942,7 +878,6 @@ function checkCommitted(appRoot, manifest, options, acquire, readAuthority = rea
     if (round >= 64) throw new Error("committed ownership: scan scope did not converge under local path dependencies");
     scope = [...new Set([...scope, ...added])].sort();
   }
-  // Provenance and lockfile diagnostics are computed beside the inventory; a scoped scan reports only gaps under its scope.
   if (scope) scanned.coverage = scanned.coverage.filter((entry) => typeof entry.path !== "string" || entry.path === "." || inScopeOrAuthority(scope, entry.path));
   const exceptionPath = [location.prefix.replace(/\/$/, ""), EXCEPTIONS_FILE.split(path.sep).join("/")].filter(Boolean).join("/");
   const exceptionObject = committed.entries.find((entry) => entry.rel === exceptionPath);
@@ -969,17 +904,14 @@ function checkCommitted(appRoot, manifest, options, acquire, readAuthority = rea
   return { ok: !result.violations.some(isBlockingFinding) && !result.problems.length && !coverage.length, rows, ...result, findings: scanned.findings, coverage, metadata };
 }
 
-/** Protected production scan: acquire and inspect exact HEAD blobs without reading checkout contents. */
 export function checkCommittedApp(appRoot, manifest, options = {}) {
   return checkCommitted(appRoot, manifest, options, acquireCommittedSource);
 }
 
-/** Explicit test-only seam for bounded Git process failures and fixtures. */
 export function checkCommittedAppForTest(appRoot, manifest, options = {}) {
   return checkCommitted(appRoot, manifest, options, options.acquireCommittedSourceForTest ?? acquireCommittedSource, options.readAuthorityForTest);
 }
 
-/** Cargo's default requirement (`0.61`, `^1.2`, `=0.3.4`, `>=2.10.1, <3`) against a resolved version; anything else matches. */
 function cargoRequirementMatches(requirement, version) {
   const parse = (v) => String(v).split("+")[0].split("-")[0].split(".").map((n) => Number(n));
   const [x, y = 0, z = 0] = parse(version);

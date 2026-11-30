@@ -19,8 +19,6 @@ export class MacSigningSessionError extends Error {
 const capture = { encoding: "utf8", stdio: "pipe", timeout: 5000, shell: false };
 const interactionDenied = (r) => r.status === 36 || /errSecInteractionNotAllowed|User interaction is not allowed/i.test(`${r.stderr ?? ""}`);
 
-// Metadata access alone does not prove private-key access. SSH always needs the
-// GUI route; launchctl identifies other non-Aqua bootstrap/security sessions.
 export function detectMacSigningSession({ env = process.env, run = spawnSync } = {}) {
   if (env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT) return { guiRunner: true, reason: "SSH security session" };
   const manager = run("/bin/launchctl", ["managername"], capture);
@@ -35,8 +33,6 @@ export function detectMacSigningSession({ env = process.env, run = spawnSync } =
   return { guiRunner: false, reason: "Aqua security session" };
 }
 
-// Parse legacy callers' signing argv into a closed, typed protocol. The agent
-// reconstructs argv itself & never accepts executable names or environment.
 export function codesignAgentItems(commands) {
   if (!Array.isArray(commands) || !commands.length) throw new TypeError("Codesign commands required");
   return commands.map((args) => {
@@ -78,10 +74,7 @@ export function runMacGuiSigning({ kind, commands, files, cwd = process.cwd(), e
   try {
     if (kind === "codesign") {
       plan.items = codesignAgentItems(commands);
-      // Only a request that carries a typed identifier uses schema 2; every other codesign request stays schema 1.
       if (plan.items.some((item) => item.identifier !== undefined)) plan.schema = CODESIGN_IDENTIFIER_SCHEMA;
-      // Development signing generates entitlements in TMPDIR. Copy only those
-      // plist bytes into managed private staging, never broaden signing roots.
       for (const item of plan.items) {
         if (!item.entitlements || roots.some((root) => within(root, item.entitlements) && within(io.realpathSync(root), io.realpathSync(item.entitlements)))) continue;
         if (!staging) {
@@ -104,7 +97,6 @@ export function runMacGuiSigning({ kind, commands, files, cwd = process.cwd(), e
     try { report = request(plan, clientOptions); }
     catch (error) {
       let missing = error.code === "MAC_SIGNING_AGENT_UNAVAILABLE";
-      // An installed agent that predates typed identifiers refuses schema 2: upgrade it once, never loop on a rejected request.
       if (!missing && plan.schema === CODESIGN_IDENTIFIER_SCHEMA && error.code === "MAC_SIGNING_AGENT_PROTOCOL") {
         const health = request({ schema: 1, type: "health" }, { home, timeoutMs: 1500 });
         missing = !health.capabilities?.includes("codesign-identifier");
@@ -112,7 +104,7 @@ export function runMacGuiSigning({ kind, commands, files, cwd = process.cwd(), e
       if (!missing) throw error;
       requireMacGuiSession({ run, uid });
       install({ home, username, uid, run, io, managedRoot: env.RIGHTKIT_MANAGED_ROOT });
-      report = request(plan, clientOptions); // One install attempt, one retry.
+      report = request(plan, clientOptions);
     }
     if (report.schema !== 1 || report.ok !== true || !Array.isArray(report.results)
       || report.results.length !== (plan.items?.length ?? plan.files.length)
@@ -158,8 +150,6 @@ export function runMacGuiNotarization({ kind = "notarize", file, profile = "appl
   try { report = request(plan, options); }
   catch (error) {
     let missing = error.code === "MAC_SIGNING_AGENT_UNAVAILABLE";
-    // Upgrade earlier installed agents once; never turn a rejected path or
-    // malformed request into an install/retry loop.
     if (error.code === "MAC_SIGNING_AGENT_PROTOCOL") {
       const health = request({ schema: 1, type: "health" }, { home, timeoutMs: 1500 });
       missing = !health.capabilities?.includes(kind);
@@ -184,7 +174,6 @@ export function runMacGuiNotarization({ kind = "notarize", file, profile = "appl
 
 export function signMacUpdaterFiles(files, options = {}) {
   const { cwd = process.cwd(), env = process.env, run = spawnSync, username = os.userInfo().username } = options;
-  // Inherited updater key material must not bypass the Keychain or GUI signing agent on managed hosts.
   refuseManagedEnvSecrets(env, ["TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"]);
   const commands = files.map((file) => ["exec", "tauri", "signer", "sign", file]);
   const signingEnv = { ...env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? "" };

@@ -84,7 +84,6 @@ function syncDirectory(directory) {
   catch (error) { if (process.platform !== "win32" || !["EISDIR", "EPERM"].includes(error.code)) throw error; }
   finally { if (fd !== undefined) closeSync(fd); }
 }
-// Called only inside the existing elevated trust-update ceremony.
 function persistCheckpoint(trust, bytes, file, audit) {
   const directory = path.dirname(checkpointPath(file, trust.rootFingerprint));
   audit(path.dirname(file));
@@ -114,12 +113,9 @@ function persistCheckpoint(trust, bytes, file, audit) {
     closeSync(lockFd); unlinkSync(lock); syncDirectory(directory);
   }
 }
-/** Read one exact key-log blob from the protected authority checkout's Git HEAD. */
 export function readCommittedKeyAuthority(trust) { return readAuthority(trust); }
 function readAuthority(trust, { file, audit = auditPath } = {}) {
   try {
-    // The authority's own shape is judged before anything host-specific: a malformed authority is "malformed" on every
-    // platform, not "unsupported platform" on the hosts that have no protected trust location (fixture scan-error-key-authority-malformed).
     const expected = validateAuthority(trust?.keyAuthority);
     file ??= trustedPath();
     const top = String(git(expected.checkoutPath, ["rev-parse", "--show-toplevel"])).trim();
@@ -152,8 +148,6 @@ function readAuthority(trust, { file, audit = auditPath } = {}) {
       cache.set(key, result);
       if (cache.size > 64) cache.delete(cache.keys().next().value);
     }
-    // Re-resolve on each call so current protected policy is always merged into
-    // the cached chain result; approval-policy changes never reuse stale trust.
     const protectedState = resolveProtectedCheckpoint(trust, result.bytes, file, audit);
     const resolved = protectedState.resolved;
     if (!protectedState.state || protectedState.state.keyCheckpoint.sequence < resolved.checkpoint.sequence) throw new Error("checkpoint advance required: run the elevated ownership trust update on this host");
@@ -165,7 +159,6 @@ function readAuthority(trust, { file, audit = auditPath } = {}) {
 
 export const __testOnly = Object.freeze({ MAX_LOG_BYTES, checkpointPath, readAuthority, persistCheckpoint });
 
-// Wrapper preserves the existing updater's elevation, request digest, lock & policy checks.
 const realOrSelf = (file) => { try { return realpathSync(file); } catch { return path.resolve(file); } };
 if (process.argv[1] && realOrSelf(process.argv[1]) === realOrSelf(fileURLToPath(import.meta.url))) {
   try {
@@ -181,7 +174,6 @@ if (process.argv[1] && realOrSelf(process.argv[1]) === realOrSelf(fileURLToPath(
     const request = JSON.parse(bytes.toString("utf8"));
     if (!request || request.schema !== 1 || Object.keys(request).some((key) => !["schema", "log", "rootFingerprint", "baseline", "authority"].includes(key))) throw new Error("checkpoint update request schema is malformed");
     const file = trustedPath();
-    // Check existing sidecar before the updater changes protected trust.
     try { const existing = boundedJson(file, (target) => auditPath(target, false)); resolveProtectedCheckpoint(existing, Buffer.from(JSON.stringify(request.log)), file, (target) => auditPath(target, false)); }
     catch (error) { if (error.code !== "ENOENT") throw error; }
     const updated = performProtectedTrustUpdate(request);

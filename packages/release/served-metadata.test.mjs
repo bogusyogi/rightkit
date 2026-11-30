@@ -19,10 +19,8 @@ test("NN10: a snapshot's cargo metadata is taken from the resident gate's answer
   holds = false;
   assert.equal(make(false)("cargo", args, { cwd: snap }).stdout, "{\"from\":\"cargo\"}");
   assert.deepEqual(started, [`cargo ${args.join(" ")}`], "no answer: Cargo runs as before");
-  // Only metadata is ever asked of it; a fetch runs here.
   make(false)("cargo", ["fetch", "--locked"], { cwd: snap });
   assert.equal(asked.filter((a) => a.startsWith("fetch")).length, 0);
-  // A call outside the snapshot never reaches it.
   const before = asked.length; make(false)("cargo", args, { cwd: os.tmpdir() }); assert.equal(asked.length, before);
   fs.rmSync(snap, { recursive: true, force: true }); fs.rmSync(tmpRoot, { recursive: true, force: true });
 });

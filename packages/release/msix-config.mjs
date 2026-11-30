@@ -1,23 +1,3 @@
-// `msix` target schema for right-release configs (targets.win.msix) and the
-// `windows-msix-signed-v1` signing contract. Pure validation; no I/O.
-//
-// targets.win = {
-//   signed: true, signingContract: "windows-msix-signed-v1",
-//   projectType: "swiftpm",                      // optional; auto-detected from Package.swift
-//   prePackage: { cmd, args },                   // SwiftPM build + stage (swift-package windows-stage)
-//   msix: {
-//     stageDir, out,                             // flat payload dir produced by prePackage; .msix path
-//     identity: { name, publisher, publisherDisplayName, displayName, description?, version, architecture, executable },
-//     capabilities: ["internetClient"], minWindowsVersion?, maxWindowsVersionTested?,
-//     virtualization: { fileSystemWrite: "enabled|disabled", registryWrite: "enabled|disabled" },  // explicit, required
-//     assets: { storeLogo, square150, square44 },
-//     runtime: { dlls: ["swiftCore.dll", ...], systemDlls?: [], dependencies?: [{ name, minVersion, provides: [] }] },
-//     appInstaller?: { uri, msixUri, out, hoursBetweenUpdateChecks?, showPrompt?, updateBlocksActivation? (needs showPrompt), automaticBackgroundTask? (default true) },
-//   },
-//   updater?: { kind: "tauri" | "appinstaller", artifacts: [...] },   // tauri stays the default
-//   installer: { artifacts: [{ file: "<out>.msix", key }] },
-// }
-
 export const MSIX_SIGNING_CONTRACT = "windows-msix-signed-v1";
 export const UPDATER_KINDS = Object.freeze(["tauri", "appinstaller"]);
 export const VIRTUALIZATION_VALUES = Object.freeze(["enabled", "disabled"]);
@@ -29,7 +9,6 @@ const isHttps = (value) => { try { return new URL(value).protocol === "https:"; 
 
 const versionedUri = (value, version) => { try { return decodeURIComponent(new URL(value).pathname).includes(version); } catch { return false; } };
 
-/** Returns an array of human-readable problems (empty when valid). */
 export function validateMsixTarget(target, app = "app") {
   const e = [];
   const at = (message) => e.push(`${app} win msix: ${message}`);

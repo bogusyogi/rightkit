@@ -43,7 +43,6 @@ export function installSigningAgent({ home = os.userInfo().homedir, username = o
   const found = run("/usr/bin/which", ["pnpm"], capture);
   const pnpm = String(found.stdout ?? "").trim();
   if (found.error || found.status !== 0 || !path.isAbsolute(pnpm) || pnpm.includes("\n")) throw new SigningAgentError("MAC_SIGNING_AGENT_INSTALL_FAILED", "Provisioned pnpm executable is unavailable");
-  // Resident runtime is self-contained; no package/checkout imports after install.
   for (const root of cargoTargetDirs) {
     if (typeof root !== "string" || !path.isAbsolute(root) || ["/", home, "/Volumes", "/Volumes/D"].includes(path.resolve(root))) throw new SigningAgentError("MAC_SIGNING_AGENT_PATH_DENIED", "Cargo target root must be a dedicated absolute directory");
   }
@@ -53,8 +52,6 @@ export function installSigningAgent({ home = os.userInfo().homedir, username = o
     io.writeFileSync(target, io.readFileSync(new URL(`./${name}`, import.meta.url)), { mode: 0o600 });
   }
   if (io.existsSync(paths.config)) privatePath(paths.config, 0o600, { io, uid });
-  // SSH & Aqua can inherit different TMPDIR spellings. Include both aliases of
-  // this uid's Darwin temp root, since bundlers can canonicalize temporary paths.
   const temp = run("/usr/bin/getconf", ["DARWIN_USER_TEMP_DIR"], capture);
   const directory = String(temp.stdout ?? "").trim();
   const temporaryRoots = [];
@@ -72,7 +69,6 @@ export function installSigningAgent({ home = os.userInfo().homedir, username = o
   if (!loaded.error && loaded.status === 0) {
     const stopped = run("/bin/launchctl", ["bootout", `gui/${uid}/${AGENT_LABEL}`], capture);
     if (stopped.error || stopped.status !== 0) throw new SigningAgentError("MAC_SIGNING_AGENT_INSTALL_FAILED", "Could not stop existing signing agent");
-    // bootout is asynchronous: wait until launchd has released the label before bootstrapping again.
     const gone = now() + 10000;
     while (now() < gone) {
       const still = run("/bin/launchctl", ["print", `gui/${uid}/${AGENT_LABEL}`], capture);
@@ -81,7 +77,6 @@ export function installSigningAgent({ home = os.userInfo().homedir, username = o
     }
   }
   let boot = run("/bin/launchctl", ["bootstrap", `gui/${uid}`, paths.plist], capture);
-  // Exit 5 (EIO) is launchd still tearing the old job down; retry briefly.
   for (let attempt = 0; attempt < 20 && !boot.error && boot.status === 5; attempt++) {
     sleepMs(250);
     boot = run("/bin/launchctl", ["bootstrap", `gui/${uid}`, paths.plist], capture);

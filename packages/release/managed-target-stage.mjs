@@ -1,12 +1,3 @@
-// Broker-managed Cargo target directories (bogusyogi/rightkit#924). On a RustRight-managed host the broker owns the
-// Cargo target directory outside the app, but release.mjs addresses every artifact by an app-relative path (no `..`).
-// A recipe whose Cargo target directory is outside the app AND under a managed root therefore stages its declared
-// artifacts: after the build they are copied from the real target directory to their default app-relative location,
-// and before a later step that reads the signed raw EXE from the target directory (tauri bundle) the signed copy is
-// copied back. A `fresh` source is deleted before the build and every source is polled until stable before it is
-// copied, so only this build's finished output is staged. Every copy is atomic (temp file beside the destination, then rename) and verified by sha256 against its
-// source; a destination in the broker tree is never created (its parent must exist) and the target directory is re-resolved
-// and must be the planned one. This is a temporary bridge until the broker exposes artifacts into the app. A stale destination is deleted first, so a failed copy can never leave an old artifact to be signed or sealed.
 import { createHash } from "node:crypto";
 import { cpSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -23,12 +14,10 @@ function realOrSelf(value) {
   try { return realpathSync(value); } catch { return path.resolve(value); }
 }
 
-/** The directories the RustRight broker owns: the managed data and control roots (and the legacy root). */
 export function defaultManagedRoots(env = process.env) {
   return managedControlCandidates({ env }).filter((root) => typeof root === "string" && path.isAbsolute(root));
 }
 
-/** True when `dir` is strictly under one of `roots` (case-insensitive on Windows). Symlinks are resolved when they exist. */
 export function isUnderManagedRoot(dir, roots, { platform = process.platform } = {}) {
   const fold = (value) => (platform === "win32" ? value.toLowerCase() : value);
   const target = fold(realOrSelf(dir));
@@ -39,10 +28,6 @@ export function isUnderManagedRoot(dir, roots, { platform = process.platform } =
   });
 }
 
-/**
- * A content digest of a file, or of a directory tree (relative path, kind, file sha256, symlink target and executable bit
- * of every entry, sorted). Symlinks are never followed.
- */
 export function contentDigest(file, fs = {}) {
   const lstat = fs.lstatSync ?? lstatSync;
   const readDir = fs.readdirSync ?? readdirSync;
@@ -68,21 +53,14 @@ export function contentDigest(file, fs = {}) {
   return { kind: "directory", sha256: sha256Of(lines.join("\n")) };
 }
 
-/**
- * Copy one artifact from `from` to `to` (both absolute): delete a stale destination, check the source exists, copy beside
- * the destination, verify the copy's sha256 against the source (read before and after the copy), then rename into place.
- * Returns { from, to, kind, sha256 }.
- */
 export function stageArtifact({ from, to }, { fs = {}, log = () => {}, requireParent = false } = {}) {
   const remove = fs.rmSync ?? rmSync;
   const copy = fs.cpSync ?? cpSync;
   const rename = fs.renameSync ?? renameSync;
   const makeDir = fs.mkdirSync ?? mkdirSync;
-  // A destination in the broker's tree is never created: a missing parent means the generation was rotated or evicted.
   if (requireParent && !(fs.lstatSync ?? lstatSync)(path.dirname(to), { throwIfNoEntry: false })) {
     fail("STAGE_PARENT_MISSING", `managed target stage: the broker directory ${path.dirname(to)} does not exist (the build-control generation was rotated or evicted); not creating it, ${from} was not copied`, { from, to });
   }
-  // A destination left by an earlier build is never an acceptable result: remove it before anything else.
   remove(to, { recursive: true, force: true });
   if (!(fs.lstatSync ?? lstatSync)(from, { throwIfNoEntry: false })) {
     fail("STAGE_SOURCE_MISSING", `managed target stage: the build did not produce ${from}; ${to} was removed and nothing was copied, so no stale artifact can be packaged`, { from, to });
@@ -106,7 +84,6 @@ export function stageArtifact({ from, to }, { fs = {}, log = () => {}, requirePa
   return { from, to, kind: before.kind, sha256: before.sha256 };
 }
 
-/** The two files (or trees) must have the same sha256; `what` names the check in the message. */
 export function verifySameContent({ app, real }, { what, fs = {} } = {}) {
   const a = contentDigest(app, fs).sha256;
   let b;
@@ -114,7 +91,6 @@ export function verifySameContent({ app, real }, { what, fs = {} } = {}) {
   if (a !== b) fail("STAGE_REAL_CHANGED", `managed target stage (${what}): ${real} (sha256 ${b}) is no longer the signed ${app} (sha256 ${a}); another build in the same workspace changed it, so nothing was packaged or copied out`, { app, real });
 }
 
-/** The Cargo target directory must still be the one planned: a broker generation rotation or eviction changes it. */
 export function assertTargetDirUnchanged({ manifest, expected }, resolveTargetRoot, { what } = {}) {
   let now;
   try { now = resolveTargetRoot(manifest); } catch (error) { fail("STAGE_TARGET_DIR_CHANGED", `managed target stage (${what}): cannot re-resolve the Cargo target directory (${error.message})`, { manifest, expected }); }
@@ -122,7 +98,6 @@ export function assertTargetDirUnchanged({ manifest, expected }, resolveTargetRo
   if (!same(now, expected)) fail("STAGE_TARGET_DIR_CHANGED", `managed target stage (${what}): the Cargo target directory is now ${now}, not the ${expected} planned for this release (broker generation rotated or evicted); refusing to copy`, { manifest, expected, now });
 }
 
-/** Remove the sources named `fresh` before a build step, so a missing output after it cannot be a leftover. */
 export function removeFreshSources(entries, { fs = {}, log = () => {} } = {}) {
   const remove = fs.rmSync ?? rmSync;
   for (const entry of entries) {
@@ -132,7 +107,6 @@ export function removeFreshSources(entries, { fs = {}, log = () => {} } = {}) {
   }
 }
 
-/** Stage every entry in order; the first failure throws and nothing after it is copied. */
 export function stageArtifacts(entries, options = {}) {
   return entries.map((entry) => stageArtifact(entry, options));
 }

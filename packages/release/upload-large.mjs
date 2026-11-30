@@ -21,9 +21,7 @@ export async function runLargeUpload(argv, { run = spawnSync, env = process.env,
     const value = JSON.parse(readFileSync(evidencePath, "utf8"));
     evidence = { sha256: value.artifactSha256, sizeBytes: value.sizeBytes };
   }
-  // Validate before runner discovery or any remote operation, including dry runs.
   await uploadVerifiedR2File(localFile, evidence, r2Key, bucketAlias, { dryRun: true });
-  // The Cloudflare token is resolved only for a real upload; it is injected into the Wrangler child environment alone.
   const dryRun = env.RIGHT_RELEASE_UPLOAD_DRY_RUN === "1";
   const token = resolveCloudflareApiToken({ env, credentialStore, required: !dryRun });
   const uploadEnv = dryRun ? env : { ...env, CLOUDFLARE_API_TOKEN: token };

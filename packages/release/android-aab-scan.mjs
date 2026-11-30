@@ -1,13 +1,3 @@
-// Release-tier scan of an Android App Bundle (.aab), read in-process: an AAB is a ZIP, so no unzip, bundletool or
-// jarsigner binary is run. It applies the same refusals the desktop lane applies to its binaries:
-//   - every native library (`<module>/lib/<abi>/*.so`) is an ELF file and goes through the shared QA/debug rules of
-//     qa-control-scan.mjs (QA control marker, wdio WebDriver, remote debugging, devtools, dev-inspect);
-//   - every frontend text file inside the bundle goes through the web-bundle mock markers of qa-control-scan.mjs;
-//   - the bundle must be a well-formed AAB (BundleConfig.pb and a base manifest) with at least one native library, so an
-//     empty or wrong file never reads as "clean";
-//   - the bundle must carry exactly one jarsigner signature block, whose first certificate is returned as a SHA-256
-//     fingerprint (the caller pins it to the expected upload key) and which must not be the Android debug certificate.
-// Fails closed: anything that cannot be read is a finding or a problem, never a pass.
 import { createHash, X509Certificate } from "node:crypto";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -18,7 +8,7 @@ const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
 
 const DEFAULT_LIMITS = Object.freeze({
   maxEntries: 50_000,
-  maxFileBytes: 2 * 1024 * 1024 * 1024 - 1, // readFileSync ceiling
+  maxFileBytes: 2 * 1024 * 1024 * 1024 - 1,
   maxEntryBytes: 1024 * 1024 * 1024,
   totalInflated: 6 * 1024 * 1024 * 1024,
 });
@@ -30,7 +20,6 @@ const SIGNATURE_BLOCK = /^META-INF\/([^/]+)\.(RSA|DSA|EC)$/i;
 const WEB_FILE = /\.(?:m?js|cjs|html?|css|map)$/i;
 const DEBUG_CERT_MARKER = Buffer.from("Android Debug", "latin1");
 
-// ---- CRC-32 (verifies that an entry was read whole and unmodified) -----------------------------------------------
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
   for (let n = 0; n < 256; n += 1) {
@@ -47,7 +36,6 @@ export function crc32(buffer) {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-// ---- ZIP reader (stored and deflate; ZIP64 sizes and offsets) ----------------------------------------------------
 function u64(buffer, offset) {
   const value = buffer.readBigUInt64LE(offset);
   if (value > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("zip64 value out of range");
@@ -122,7 +110,6 @@ export function readZipEntry(buffer, entry, limits = DEFAULT_LIMITS) {
   return data;
 }
 
-// ---- PKCS#7 signature block --------------------------------------------------------------------------------------
 function tlv(buffer, at, limit = buffer.length) {
   if (at + 2 > limit) throw new Error("DER truncated");
   const tag = buffer[at]; let length = buffer[at + 1]; let head = 2;
@@ -147,7 +134,6 @@ function children(buffer, node) {
   return out;
 }
 
-// DER certificates carried by a PKCS#7 SignedData block, in file order (jarsigner writes the signer first).
 export function pkcs7Certificates(block) {
   const root = tlv(block, 0);
   if (root.tag !== 0x30) throw new Error("signature block is not a DER sequence");
@@ -155,7 +141,6 @@ export function pkcs7Certificates(block) {
   if (!oid || oid.tag !== 0x06 || !wrap || wrap.tag !== 0xa0) throw new Error("signature block is not PKCS#7 SignedData");
   const signed = children(block, wrap)[0];
   if (!signed || signed.tag !== 0x30) throw new Error("signature block has no SignedData");
-  // SignedData: version, digestAlgorithms, contentInfo, [0] certificates, [1] crls, signerInfos.
   const certificates = children(block, signed).find((part, index) => index >= 3 && part.tag === 0xa0);
   if (!certificates) throw new Error("signature block carries no certificate");
   return children(block, certificates).filter((cert) => cert.tag === 0x30).map((cert) => block.subarray(cert.start, cert.end));
@@ -169,7 +154,7 @@ function signerOf(blockName, block, problems) {
     if (certificates.length === 0) throw new Error("signature block carries no certificate");
     const der = certificates[0];
     let subject = null; let notAfter = null;
-    try { const x509 = new X509Certificate(der); subject = x509.subject.replace(/\n/g, ", "); notAfter = Date.parse(x509.validTo); } catch { /* the pinned fingerprint is the authority */ }
+    try { const x509 = new X509Certificate(der); subject = x509.subject.replace(/\n/g, ", "); notAfter = Date.parse(x509.validTo); } catch {  }
     return { block: blockName, certSha256: sha256Hex(der), certificates: certificates.length, subject, notAfter: Number.isFinite(notAfter) ? notAfter : null, debugCertificate: der.includes(DEBUG_CERT_MARKER) };
   } catch (error) {
     problems.push(`${blockName}: ${error.message}`);
@@ -177,9 +162,6 @@ function signerOf(blockName, block, problems) {
   }
 }
 
-// ---- the AAB scan ------------------------------------------------------------------------------------------------
-// Returns { entries, problems[], findings[], nativeLibs[], webFiles, signature }. `problems` are structural/signature
-// defects, `findings` are test-automation or debugging surfaces; either one refuses the release.
 export function scanAabBuffer(buffer, { allowContentOnlyDevtools = false, limits, label = "<aab>" } = {}) {
   const lim = limitsOf(limits);
   const result = { entries: 0, problems: [], findings: [], nativeLibs: [], webFiles: 0, signature: null };
@@ -240,8 +222,6 @@ export function scanAab(file, options = {}) {
   return scanAabBuffer(readFileSync(file), { ...options, label: options.label ?? file });
 }
 
-// Writes every native library of the bundle to `dir` (flat, index-named, so an entry name can never escape it) and returns
-// the written paths. Lets the caller run path-based layers (release-switch scan) over the same bytes.
 export function extractNativeLibs(file, dir, { limits } = {}) {
   const lim = limitsOf(limits);
   const buffer = readFileSync(file);

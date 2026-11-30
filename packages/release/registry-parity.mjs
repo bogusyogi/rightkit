@@ -60,26 +60,21 @@ function runPnpm(args, options = {}) {
 
 async function extract(archive, destination) {
   await mkdir(destination, { recursive: true });
-  // GNU tar reads the colon in an absolute Windows path (C:\...) as a remote
-  // host spec, and MSYS tar rejects absolute Windows -C targets; run from the
-  // destination with a relative archive path so no absolute path reaches tar.
   execFileSync('tar', ['-xzf', relative(destination, archive)], { cwd: destination, stdio: 'pipe' });
   return join(destination, 'package');
 }
 
-// Every npm package RightKit publishes: the names in rightkit-versions.json (adopted, staged, legacy).
 export async function publishedPackageNames() {
   const versions = JSON.parse(await readFile(join(packageRoot, 'rightkit-versions.json'), 'utf8'));
   return [...new Set([...Object.keys(versions.npm ?? {}), ...Object.keys(versions.stagedNpm ?? {}), ...Object.keys(versions.legacyNpm ?? {})])].sort();
 }
 
-// name -> directory for every package under packages/*, resolved by package.json `name`.
 async function treePackageDirs() {
   const dirs = new Map();
   for (const entry of await readdir(join(packageRoot, '..'), { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const dir = join(packageRoot, '..', entry.name);
-    try { dirs.set(JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')).name, dir); } catch { /* not a package */ }
+    try { dirs.set(JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')).name, dir); } catch {  }
   }
   return dirs;
 }

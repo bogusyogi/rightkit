@@ -1,33 +1,7 @@
-// Registry-bound RightKit pins: at build admission the controller resolves the app's EXACT locked RightKit versions
-// (Cargo.lock entries, pnpm-lock.yaml resolutions) against the canonical registries, so a new version of a known
-// RightKit package needs no new release of this tool.
-//
-// What admission checks, per exact locked name+version of a RightKit-OWNED package (known names only; there is no
-// maintainer-membership proof, so a name first published after this tool is refused until the ownership data lists it):
-//   - ownership: named in the bundled ownership/inventory data (a rightkit-* or @rightkit/* prefix alone is not enough)
-//   - source: canonical crates.io / npmjs.org registry resolution only (no path, git, tarball or directory overrides)
-//   - policy: not revoked, not below the recorded minimum (rightkit-versions.json keeps those policies)
-//   - registry: the exact version exists, is not yanked (crates.io) / deprecated (npm), and the registry digest
-//     (Cargo index `cksum`, npm `dist.integrity`) equals the lock's digest. That is METADATA agreement between the
-//     registry and the lock; it is not proof of the bytes a build consumes (nothing here materializes or hashes packages)
-//   - freshness (build admission only): a pin behind the registry's latest (crates.io max_stable_version, npm
-//     dist-tags.latest) is refused. A .rightkit/update.json hold is a migration lane task and grants no exception
-//   - coverage: every RightKit dependency a manifest declares needs a lock entry for that package name somewhere in the
-//     canonical lock inventory (a name-level check, not importer-specific proof)
-// Registry existence proves publication only; every other qualification requirement stays separate.
-//
-// TRUST SCOPE: the admitted snapshot, its admission record and the release-inputs payload are plain JSON files in the
-// release state root. Reuse (worker, resume, seal) checks that they agree with each other, with this release's identity
-// and with the current locks. That is a TRUSTED-LOCAL consistency check, not an authenticated provenance boundary:
-// anyone who can write the state root can forge a consistent set. A resume therefore proves "the recorded admission
-// is internally consistent and still matches the locks", and does NOT prove the registry still says so or that the
-// controller wrote it. Nothing here rewrites a pin.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
-// smol-toml loads on first parse, not at import: CI jobs whose closure reaches this module without installing
-// @rightkit/release dependencies (publish.yml crates pack, bind) never parse TOML here (rightkit#1341).
 let smolTomlParse;
 const parseToml = (text) => (smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
 import { isExcludedScanDirectory } from "./cargo-contract.mjs";
@@ -47,8 +21,6 @@ export const REGISTRIES = Object.freeze({
 const CRATES_IO_SOURCES = new Set(["registry+https://github.com/rust-lang/crates.io-index", "registry+https://index.crates.io/"]);
 const EXACT_SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const USER_AGENT = "right-release-resolver/1 (https://github.com/bogusyogi/rightkit)";
-// The updater is @rightkit/outdated, a dependency of this package; `right-release update` runs its bin (pnpm links only an
-// app's direct dependencies' bins, so `pnpm exec right-update` does not exist in an app that has just @rightkit/release).
 export const FIX = `run \`${UPDATE_COMMAND}\` (the pinned @rightkit/outdated updater; it reads .rightkit/update.json, and says how to create it when the app has none) to move the pin, or set the exact version by hand and refresh the lock`;
 const DEFAULT_ATTEMPTS = 3;
 const DEFAULT_TIMEOUT_MS = 15000;
@@ -71,9 +43,6 @@ const stable = (value) => {
   return JSON.stringify(value);
 };
 
-// ---------------------------------------------------------------------------------------------- ownership + policy
-
-/** Owned names per registry, from the bundled versions file and ownership inventory. */
 export function ownedRightKitNames(versions = {}, ownership = {}) {
   const owned = { cargo: new Set(), npm: new Set() };
   for (const key of ["npm", "stagedNpm", "legacyNpm"]) for (const name of Object.keys(versions[key] ?? {})) owned.npm.add(name);
@@ -98,7 +67,6 @@ function recordedVersions(versions, ecosystem, name) {
   return [...found].sort(compareVersions);
 }
 
-/** Policy that survives the move to registry resolution: recorded minimum and explicit revocations. */
 function policyProblem(versions, ecosystem, name, version) {
   const revoked = versions.revoked?.[ecosystem]?.[name];
   if ((Array.isArray(revoked) ? revoked : revoked === undefined ? [] : [revoked]).includes(version)) return `${name} ${version} is revoked by release policy`;
@@ -110,8 +78,6 @@ function policyProblem(versions, ecosystem, name, version) {
 export function policyRevision(versions, releaseVersion = "") {
   return sha256(stable({ versions, releaseVersion })).slice(0, 16);
 }
-
-// ---------------------------------------------------------------------------------------------- lockfiles
 
 function scanFiles(root, wanted) {
   const found = [];
@@ -154,7 +120,6 @@ function pnpmLockEntries(file) {
   return entries;
 }
 
-/** Every RightKit-candidate lock entry (owned, or carrying a RightKit prefix) under root. */
 export function collectLockedRightKit(root, owned, { extraLocks = [] } = {}) {
   const lockFiles = [...new Set([...scanFiles(root, new Set(["Cargo.lock", "pnpm-lock.yaml"])), ...extraLocks.map((f) => path.resolve(f)).filter((f) => existsSync(f) && /^(?:Cargo\.lock|pnpm-lock\.yaml)$/.test(path.basename(f)))])];
   const entries = [];
@@ -162,9 +127,6 @@ export function collectLockedRightKit(root, owned, { extraLocks = [] } = {}) {
     const all = path.basename(file) === "Cargo.lock" ? cargoLockEntries(file) : pnpmLockEntries(file);
     for (const entry of all) {
       if (owned[entry.ecosystem].has(entry.name)) { entries.push(entry); continue; }
-      // An app's own path/workspace crate or package that happens to carry the prefix (no registry source, e.g. Pulse's
-      // rightkit-mesh-ffi) is app-local code, not a RightKit pin. A prefixed name that DOES resolve from a registry and is not
-      // owned stays a refusal (it could be a squatted or foreign package).
       if (prefixed(entry.ecosystem, entry.name) && entry.source !== null) entries.push(entry);
     }
   }
@@ -174,7 +136,6 @@ export function collectLockedRightKit(root, owned, { extraLocks = [] } = {}) {
 const MANIFEST_DEP_TABLES = ["dependencies", "dev-dependencies", "build-dependencies"];
 const NPM_DEP_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"];
 
-/** Directories whose manifests need lock proof: the app root plus the directory of every canonical lock outside it. */
 function manifestRoots(root, extraLocks) {
   const roots = [path.resolve(root)];
   for (const lock of extraLocks) {
@@ -184,7 +145,6 @@ function manifestRoots(root, extraLocks) {
   return roots;
 }
 
-/** RightKit dependencies the manifests under root declare (Cargo.toml, package.json): the inputs that need lock proof. */
 export function declaredRightKitDependencies(root, owned, extraLocks = []) {
   const found = [];
   const take = (ecosystem, name, file, local = false, requirement = null) => {
@@ -195,25 +155,18 @@ export function declaredRightKitDependencies(root, owned, extraLocks = []) {
     try {
       if (path.basename(file) === "package.json") {
         const pkg = JSON.parse(readFileSync(file, "utf8"));
-        // A git/file/link/workspace specifier never resolves from the registry; the package-contract validator refuses it by name.
         for (const section of NPM_DEP_SECTIONS) for (const [name, spec] of Object.entries(pkg[section] ?? {})) if (!/[:/]/.test(String(spec))) take("npm", name, file, false, String(spec));
       } else {
         const doc = parseToml(readFileSync(file, "utf8"));
         const tables = [...MANIFEST_DEP_TABLES.map((t) => doc[t]), doc.workspace?.dependencies, ...Object.values(doc.target ?? {}).flatMap((target) => MANIFEST_DEP_TABLES.map((t) => target?.[t]))];
-        // A path or workspace dependency on an unowned prefixed name is app-local (see collectLockedRightKit).
         for (const table of tables) for (const [key, spec] of Object.entries(table ?? {})) take("cargo", typeof spec === "object" && spec && typeof spec.package === "string" ? spec.package : key, file, typeof spec === "object" && spec !== null && (typeof spec.path === "string" || spec.workspace === true), typeof spec === "string" ? spec : typeof spec?.version === "string" ? spec.version : null);
       }
-    } catch { /* an unreadable manifest is the manifest validators' finding */ }
+    } catch {  }
   }
   return found;
 }
 
 
-/**
- * Whether `version` satisfies a declared requirement, read as the ecosystem reads it: Cargo's bare "0.5.0" is "^0.5.0", npm's is exact;
- * "=", "^", "~", ">=", ">", "<=", "<" and Cargo's comma-joined sets are understood. Returns null when the requirement is not one of these
- * (a tag, a range with spaces or "||", a wildcard), so the caller can stay conservative.
- */
 export function satisfiesRequirement(version, requirement, ecosystem) {
   const parse = (v) => { const m = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-[0-9A-Za-z.-]+)?$/.exec(String(v).trim()); return m ? { parts: [Number(m[1]), m[2] === undefined ? null : Number(m[2]), m[3] === undefined ? null : Number(m[3])] } : null; };
   const full = parse(version);
@@ -233,7 +186,6 @@ export function satisfiesRequirement(version, requirement, ecosystem) {
     if (op === "<=") return cmp(req) <= 0;
     if (op === "<") return cmp(req) < 0;
     if (op === "~") return cmp(req) >= 0 && a === x && (y === null || b === y);
-    // Caret: the left-most non-zero part is fixed.
     if (cmp(req) < 0) return false;
     if (x !== 0) return a === x;
     if (y === null) return a === 0;
@@ -249,13 +201,11 @@ export function satisfiesRequirement(version, requirement, ecosystem) {
   return results.includes(null) ? null : results.every(Boolean);
 }
 
-/** Declared RightKit dependencies that no lock entry proves: no bundled-only fallback. */
 export function coverageProblems(declared, lockedEntries) {
   const have = new Set(lockedEntries.map((e) => `${e.ecosystem}\0${e.name}`));
   return [...new Set(declared.filter((d) => !have.has(`${d.ecosystem}\0${d.name}`)).map((d) => `${path.basename(d.file)} declares ${d.name} but no ${d.ecosystem === "cargo" ? "Cargo.lock" : "pnpm-lock.yaml"} entry proves it (${d.file}); a missing or incomplete lockfile cannot be admitted`))];
 }
 
-/** Pre-network refusals for one lock entry. */
 function lockProblems(entry, owned, versions) {
   const label = `${entry.name} ${entry.version}`;
   const where = `(${path.basename(entry.lockFile)})`;
@@ -268,8 +218,6 @@ function lockProblems(entry, owned, versions) {
   if (policy) problems.push(policy);
   return problems;
 }
-
-// ---------------------------------------------------------------------------------------------- registry client
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -301,9 +249,6 @@ function cargoIndexUrl(name) {
 }
 const npmUrl = (name) => `${REGISTRIES.npm}${name.replace("/", "%2f")}`;
 
-// ---------------------------------------------------------------------------------------------- cache (external storage only)
-
-/** Cache root under the release tool's configured shared cache root; null when none is configured (never internal disk). */
 export function defaultRegistryCacheDir(env = process.env, platform = process.platform) {
   try { return path.join(resolveSharedCacheRoot({ env, platform }), "rightkit-registry"); } catch { return null; }
 }
@@ -329,12 +274,6 @@ function makeCache(dir, warn) {
   };
 }
 
-// ---------------------------------------------------------------------------------------------- resolution
-
-/**
- * Resolve every distinct exact RightKit lock entry once. Returns the snapshot; throws RightKitRegistryError.
- * Options are injectable for tests: fetchImpl, sleep, now, cacheDir.
- */
 export async function resolveRightKitPins({
   root, extraLocks = [], versions, ownership, releaseVersion = "",
   fetchImpl = globalThis.fetch, sleep = defaultSleep, now = () => Date.now(),
@@ -361,7 +300,6 @@ export async function resolveRightKitPins({
   const observedAt = new Date(now()).toISOString();
   const packuments = new Map();
   const packument = (name) => { if (!packuments.has(name)) packuments.set(name, client.getJson(npmUrl(name), { accept: "application/vnd.npm.install-v1+json" })); return packuments.get(name); };
-  // The freshness bar needs publish dates: the abbreviated packument has no `time`, so the full one is read for the settle.
   const fullPackuments = new Map();
   const fullPackument = (name) => { if (!fullPackuments.has(name)) fullPackuments.set(name, client.getJson(npmUrl(name), { accept: "application/json" })); return fullPackuments.get(name); };
   const indexes = new Map();
@@ -407,8 +345,6 @@ export async function resolveRightKitPins({
     throw new RightKitRegistryError("registry-outage", `registry unreachable; cannot prove exact RightKit pins (recoverable: retry; there is no offline override for a fresh admission):\n${outages.map((o) => `- ${o.label}: ${o.message}`).join("\n")}`, { recoverable: true, problems: outages.map((o) => o.label) });
   }
 
-  // Latest per distinct package. `latest` is ALWAYS the value the registry reports now. The cache keeps a separate
-  // high-water mark that only guards against stale or out-of-order answers; it is never reported as the live state.
   const latest = [];
   const freshOutages = [];
   const conflicts = [];
@@ -435,25 +371,19 @@ export async function resolveRightKitPins({
       if (typeof value !== "string" || !EXACT_SEMVER.test(value)) throw new RightKitRegistryError("registry-outage", `${entry.name} registry answer carries no usable latest version`, { recoverable: true });
       const previous = cache.read("latest", entry.ecosystem, entry.name);
       const mark = previous?.highWater?.version ?? previous?.latest;
-      // The freshness bar is the settled latest (published at least SETTLE_MS ago), never above the live latest.
       const settled = settledLatest(entry.ecosystem, body);
-      // Fail closed: a registry answer without publish dates cannot prove a version is settled (never fall back to the live latest).
       if (settled === null) throw new RightKitRegistryError("registry-outage", `${entry.name} registry answer carries no publish dates, so the 24-hour settle cannot be judged`, { recoverable: true });
       const bar = settled && EXACT_SEMVER.test(settled) && compareVersions(settled, value) < 0 ? settled : value;
       const row = { ecosystem: entry.ecosystem, name: entry.name, latest: bar, ...(bar !== value ? { liveLatest: value } : {}), observedAt, via: "live" };
       let highWater = { version: value, observedAt };
       if (typeof mark === "string" && EXACT_SEMVER.test(mark) && compareVersions(mark, value) > 0) {
         if (entry.ecosystem === "npm" && await stillPublished(entry, mark)) {
-          // An npm `latest` dist-tag is set by the maintainer and may be moved lower on purpose while the higher version stays
-          // published: follow the registry. The high-water mark only protects against event-order downgrades of derived answers.
           row.moved = { from: mark, observedAt: previous?.highWater?.observedAt ?? previous?.observedAt };
         } else if (await stillPublished(entry, mark)) {
-          // The higher version is still published, so the lower answer is stale or out of order: keep the mark, never downgrade.
           conflicts.push(`${entry.name}: registry reports latest ${value} but ${mark} (observed ${previous?.highWater?.observedAt ?? previous?.observedAt}) is still published; the answer is stale or out of order`);
           highWater = { version: mark, observedAt: previous?.highWater?.observedAt ?? previous?.observedAt };
           row.conflict = { highWater: mark };
         } else {
-          // The previously observed version was withdrawn (yanked, deprecated or unpublished): the live state wins, no cache deletion needed.
           row.withdrawn = { version: mark, observedAt: previous?.highWater?.observedAt ?? previous?.observedAt };
         }
       }
@@ -472,7 +402,6 @@ export async function resolveRightKitPins({
   const sort = (rows) => rows.sort((a, b) => `${a.ecosystem}${a.name}${a.version ?? ""}`.localeCompare(`${b.ecosystem}${b.name}${b.version ?? ""}`));
   const snapshot = {
     schema: SNAPSHOT_SCHEMA,
-    // admission: latest was read live at build admission; inspection: doctor/informational (never bindable to a build).
     mode: requireLiveLatest ? "admission" : "inspection",
     observedAt,
     registries: { cargo: REGISTRIES.cargo, npm: REGISTRIES.npm },
@@ -496,8 +425,6 @@ async function pool(items, task) {
   }));
 }
 
-// ---------------------------------------------------------------------------------------------- snapshot
-
 export function snapshotDigest(snapshot) {
   const { digest, ...rest } = snapshot;
   return sha256(stable(rest));
@@ -519,7 +446,6 @@ export function loadSnapshot(file) {
 
 const key3 = (e) => `${e.ecosystem}\0${e.name}\0${e.version}`;
 
-/** Structure, digest and internal consistency: entries agree with their lock digest, latest covers exactly the entries. */
 export function assertSnapshotIntegrity(snapshot) {
   if (!snapshot || snapshot.schema !== SNAPSHOT_SCHEMA || !Array.isArray(snapshot.entries) || !Array.isArray(snapshot.latest)) throw new RightKitRegistryError("bad-snapshot", "RightKit registry snapshot has an unsupported shape");
   if (snapshot.digest !== snapshotDigest(snapshot)) throw new RightKitRegistryError("bad-snapshot", "RightKit registry snapshot digest does not match its content");
@@ -546,7 +472,6 @@ export function assertSnapshotIntegrity(snapshot) {
   if (problems.length) throw new RightKitRegistryError("bad-snapshot", `RightKit registry snapshot is inconsistent:\n${problems.map((p) => `- ${p}`).join("\n")}`, { problems });
 }
 
-/** A snapshot that may be bound to a build: it must be an admission, with every latest read live. */
 export function assertAdmissionSnapshot(snapshot) {
   assertSnapshotIntegrity(snapshot);
   if (snapshot.mode !== "admission") throw new RightKitRegistryError("bad-snapshot", `RightKit registry snapshot was not taken at build admission (mode ${snapshot.mode ?? "<missing>"})`);
@@ -554,7 +479,6 @@ export function assertAdmissionSnapshot(snapshot) {
   if (stale.length) throw new RightKitRegistryError("bad-snapshot", `RightKit registry snapshot carries non-live latest observations: ${stale.join(", ")}`);
 }
 
-/** The bound snapshot must describe exactly the current locked RightKit inputs: nothing missing, nothing extra, same digests. */
 export function assertSnapshotCoversLocks(snapshot, { root, versions, ownership, extraLocks = [] }) {
   const owned = ownedRightKitNames(versions, ownership);
   const { entries } = collectLockedRightKit(root, owned, { extraLocks });
@@ -572,7 +496,6 @@ export function assertSnapshotCoversLocks(snapshot, { root, versions, ownership,
   if (problems.length) throw new RightKitRegistryError("snapshot-mismatch", `bound RightKit registry snapshot does not match the locked inputs:\n${[...new Set(problems)].map((p) => `- ${p}`).join("\n")}`, { problems });
 }
 
-/** Canonical lock inventory: the build's own inputs (requiredInputs, native Cargo locks, declared extra locks), not a rebuilt partial list. */
 export function rightKitLockInventory({ requiredInputs = [], cargoLockPaths = [], nativeLayout = null, config = {}, root }) {
   const isLock = (file) => /^(?:Cargo\.lock|pnpm-lock\.yaml)$/.test(path.basename(file));
   return [...new Set([
@@ -581,21 +504,11 @@ export function rightKitLockInventory({ requiredInputs = [], cargoLockPaths = []
   ].map((file) => path.resolve(file)))];
 }
 
-// ---------------------------------------------------------------------------------------------- admitted state (controller-owned)
-
 export const SNAPSHOT_FILE = "rightkit-registry-snapshot.json";
 export const ADMISSION_FILE = "rightkit-admission.json";
 const LOCK_PAYLOAD_FILE = "release-inputs.lock.json";
 const fileSha = (file) => sha256(readFileSync(file));
 
-/**
- * The controller (build-release) retains, in the release state root it already owns, which snapshot was admitted for
- * which release: release id, commit, platform, the snapshot digest and the hash of the release-inputs lock payload.
- * Workers and resumes accept a snapshot only when this record, the snapshot and the lock payload agree. These are
- * trusted-local files (the state root the controller already uses for release-inputs.lock.json): the check catches
- * mix-ups, stale or foreign state and edits that leave the files inconsistent; it does NOT authenticate them, and a
- * writer of the state root can forge a consistent set. There is no signing layer.
- */
 export function writeAdmissionRecord(stateRoot, { releaseId, commit, platform, snapshot }) {
   const record = { schema: 1, releaseId, commit, platform, snapshotDigest: snapshot.digest, lockPayloadSha256: fileSha(path.join(stateRoot, LOCK_PAYLOAD_FILE)) };
   const file = path.join(stateRoot, ADMISSION_FILE);
@@ -605,7 +518,6 @@ export function writeAdmissionRecord(stateRoot, { releaseId, commit, platform, s
   return record;
 }
 
-/** Load the admitted snapshot of THIS release from its state root, or refuse. `inPreflight` skips the lock payload hash (the controller rewrites it next). */
 export function loadAdmittedSnapshot(stateRoot, { releaseId, commit, platform, snapshotFile = path.join(stateRoot, SNAPSHOT_FILE), inPreflight = false }) {
   const refuse = (message) => { throw new RightKitRegistryError("no-admission", `${message}; the RightKit registry snapshot is only accepted from this release's admitted state (${stateRoot}). Start a fresh build to re-admit.`); };
   if (path.resolve(snapshotFile) !== path.resolve(stateRoot, SNAPSHOT_FILE)) refuse(`snapshot ${snapshotFile} is not the admitted snapshot of this release`);
@@ -637,12 +549,6 @@ export function verifiedVersionMaps(snapshot) {
   return maps;
 }
 
-/**
- * Adrian, 2026-11-02: a pin is held to the newest version that has been published for at least 24 hours (`SETTLE_MS`), so a RightKit publish
- * during an app's run never turns its pins stale. The registry's live latest is still recorded (`liveLatest`). Versions are the registry's own:
- * crates.io `versions[]` ({num, created_at, yanked}), npm `time` + `versions` (deprecated skipped). When no stable version is that old, the
- * oldest stable version is the floor (nothing newer is required yet). Returns null when the registry answer carries no dates.
- */
 export const SETTLE_MS = 24 * 60 * 60 * 1000;
 export function settledLatest(ecosystem, body, { now = Date.now(), settleMs = SETTLE_MS } = {}) {
   let rows;
@@ -659,19 +565,12 @@ export function settledLatest(ecosystem, body, { now = Date.now(), settleMs = SE
   return settled.length ? settled.at(-1).v : rows.sort(byVersion)[0].v;
 }
 
-// ---------------------------------------------------------------------------------------------- freshness + holds
-
 function matchesPattern(name, pattern) {
   if (pattern.startsWith("/")) {
     try { return new RegExp(pattern.replace(/^\/|\/[a-z]*$/g, "")).test(name); } catch { return false; }
   }
   return name === pattern;
 }
-/**
- * Holds named in the nearest .rightkit/update.json (app root up to the repository boundary). A hold is a migration
- * lane task for the updater (right-update); it is reported next to a stale pin and never grants permission to seal it.
- * Only holds the file itself declares are read (policy.held, policy.tier.held); no built-in pattern is applied here.
- */
 export function readUpdateHolds(root) {
   let dir = path.resolve(root);
   for (;;) {
@@ -696,23 +595,11 @@ function holdFor(holds, name) {
   return pattern ? `tier.held ${pattern}` : null;
 }
 
-/**
- * Pure verdict over a snapshot's observed latest values.
- *  - enforce (admission): EVERY pin behind latest is refused, held or not. A hold is a migration lane task
- *    (`tasks`), never permission to seal a stale pin; no exception is derived from right-update's hold list.
- *  - otherwise (doctor): the same rows are informational `newer` lines.
- */
 export function evaluateRightKitFreshness(snapshot, holds, { enforce = false, declared = null } = {}) {
-  // `declared`: the RightKit names the app's own manifests declare (`${ecosystem}\0${name}`). A stale entry the app does not declare is a
-  // transitive lock entry: only the RightKit units that depend on it can move it, so it is reported, never refused (Pulse 0.6.80: rightkit-fs
-  // 0.4.19, required ^0.4 by the latest rightkit-http, -pdf and others). With no set given every entry is judged as before.
   const isDirect = (entry) => {
     if (!declared) return true;
     const reqs = declared.get(`${entry.ecosystem}\0${entry.name}`);
     if (!reqs) return false;
-    // Declared by name: direct only when its version meets one of the app's own requirements for that name (Pulse 0.6.81: it declares
-    // rightkit-fs =0.5.0, and the 0.4.19 the latest rightkit-http still pulls in is transitive). A name declared with no readable
-    // requirement (a workspace-inherited entry, an unparsed range) stays direct.
     const verdicts = reqs.map((r) => (r === null ? null : satisfiesRequirement(entry.version, r, entry.ecosystem)));
     return verdicts.includes(true) || verdicts.every((v) => v === null);
   };
@@ -752,14 +639,6 @@ export function formatAge(ms) {
   return hours < 72 ? `${hours} hours` : `${Math.round(hours / 24)} days`;
 }
 
-// ---------------------------------------------------------------------------------------------- orchestration
-
-/**
- * One entry point for the doctor, the build and the release worker.
- *  - snapshotFile + reuse: consume that bound snapshot (no network) after checking it covers the current locks.
- *  - otherwise resolve live; with snapshotFile + write, bind the result there for later phases.
- * The freshness verdict is recomputed from the snapshot every time, so a changed hold takes effect on resume.
- */
 export async function prepareRightKitResolution({ root, snapshotFile = null, boundSnapshot = null, reuse = false, write = false, admission = false, env = process.env, ...options }) {
   const { versions, ownership } = options;
   let snapshot;
@@ -770,14 +649,11 @@ export async function prepareRightKitResolution({ root, snapshotFile = null, bou
     assertSnapshotCoversLocks(snapshot, { root, versions, ownership, extraLocks: options.extraLocks });
     source = "bound";
   } else if (reuse) {
-    // A resume or a worker never replaces frozen evidence: a missing admitted snapshot is refused, not re-resolved.
     throw new RightKitRegistryError("snapshot-missing", "the admitted RightKit registry snapshot is missing; refusing to resolve again over frozen evidence. Start a fresh build to re-admit.");
   } else {
     snapshot = await resolveRightKitPins({ root, cacheDir: options.cacheDir ?? defaultRegistryCacheDir(env), requireLiveLatest: admission, ...options });
     source = "resolved";
   }
-  // Freshness is an admission gate. A bound snapshot is frozen evidence: seal, resume and upload never re-check it,
-  // so a publication after admission neither mutates nor restarts an admitted build.
   const enforce = admission && source === "resolved";
   let declared = null;
   try {
@@ -801,12 +677,10 @@ export function summarizeSnapshot(snapshot, source) {
   return `${snapshot.entries.length} exact pins verified against the registries (cargo ${count("cargo")}, npm ${count("npm")}); ${how} ${snapshot.digest.slice(0, 12)} observed ${snapshot.observedAt}; policy ${snapshot.policyRevision}`;
 }
 
-/** Evidence block for the sealed manifest. Metadata agreement (lock digest = registry digest) only, not byte proof. */
 export function registryEvidence(snapshot) {
   return { schema: EVIDENCE_VERSION, digest: snapshot.digest, snapshot };
 }
 
-/** Manifest fields a new seal carries: the evidence and an explicit marker that makes its absence detectable. */
 export function registryManifestFields(snapshot, toolVersion) {
   return { rightkitRegistryEvidence: EVIDENCE_VERSION, ...(toolVersion ? { rightReleaseVersion: toolVersion } : {}), rightkitRegistry: registryEvidence(snapshot) };
 }
@@ -815,12 +689,6 @@ export const LEGACY_RELEASES_ENV = "RIGHT_RELEASE_LEGACY_REGISTRY_RELEASES";
 const NEW_SEAL_FROM = "0.6.0";
 const legacyReleaseIdsFromEnv = (env = process.env) => String(env[LEGACY_RELEASES_ENV] ?? "").split(",").map((v) => v.trim()).filter(Boolean);
 
-/**
- * A manifest must carry versioned registry evidence. New seals record `rightReleaseVersion` (>= 0.6.0) with the
- * evidence; stripping the evidence from such a seal is refused whatever else is set. Only an explicitly identified
- * pre-0.6.0 artifact is exempt: its manifest records no tool version (or one below 0.6.0) AND its release id is
- * named in `legacyReleaseIds` / RIGHT_RELEASE_LEGACY_REGISTRY_RELEASES. There is no global switch.
- */
 export function assertManifestRegistryEvidence(manifest, { legacyReleaseIds = legacyReleaseIdsFromEnv() } = {}) {
   const marker = manifest?.rightkitRegistryEvidence;
   const evidence = manifest?.rightkitRegistry;

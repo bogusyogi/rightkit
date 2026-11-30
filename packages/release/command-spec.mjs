@@ -1,13 +1,6 @@
-// Shared argv command shape for the declarative `tests` and `web` config sections (`right-release test`, `web-build`).
-// A step is one command run without a shell:
-//   { cmd, args?, cwd?, env? }                  any executable ("node" means this Node binary)
-//   { node, args?, nodeFlags?, nodeOptions? }   a Node script path inside the app, run by this Node binary
-// `cwd` and `node` are app-relative and may not leave the app. `nodeFlags` go before the script, `nodeOptions` are merged
-// (de-duplicated) into NODE_OPTIONS for the child. Unknown keys are refused so a typo cannot silently change a run.
 import path from "node:path";
 import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
 
-/** Load an app's release config (`right-release.config.json`, or the legacy `.mjs` while it is the only one); the app root is the config file's directory. */
 export async function loadAppConfig(configFile = defaultReleaseConfigFile()) {
   const configPath = path.resolve(configFile);
   return { config: await importReleaseConfig(configPath, { lenient: true }), appRoot: path.dirname(configPath), configPath };
@@ -33,7 +26,6 @@ const stringList = (value, label) => {
   return [...value];
 };
 
-/** Validate one step; `extraKeys` are accepted and left to the caller. Returns the step. */
 export function validateStep(step, label, extraKeys = []) {
   if (!isObject(step)) fail(`${label} must be an object`);
   const allowed = new Set([...STEP_KEYS, ...extraKeys]);
@@ -50,17 +42,12 @@ export function validateStep(step, label, extraKeys = []) {
   return step;
 }
 
-/** Add flags to a NODE_OPTIONS string without repeating one already present. */
 export function mergeNodeOptions(existing, flags) {
   const present = (existing ?? "").trim().split(/\s+/).filter(Boolean);
   for (const flag of flags) if (!present.includes(flag)) present.push(flag);
   return present.join(" ");
 }
 
-/**
- * Resolve a validated step to what to spawn: `{ cmd, args, cwd, env }`. `extraArgs` are appended after the step's own
- * arguments (the `--` passthrough of `right-release test`). `cmd: "node"` and `node:` use `process.execPath`.
- */
 export function resolveInvocation(step, { appRoot, baseEnv = process.env, extraArgs = [] }) {
   const args = [...(step.args ?? []), ...extraArgs];
   let cmd;

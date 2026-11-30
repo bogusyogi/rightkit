@@ -1,15 +1,3 @@
-// M24 R1 (invocation admission) and the R2 hook-string rules.
-//
-// A command that a release config, a package alias or a framework hook asks RightKit to run is admitted only as one COMPLETE approved
-// invocation: an exact executable and an argument vector that matches a typed entry below. There is no shell, so there is nothing to
-// quote: an operator, an environment injection, a substitution or a chained second command in any string is refused outright, and
-// `pnpm exec` runs only an approved installed runtime. Aliases (`pnpm run x`, `pnpm x`) are followed through package.json with a
-// depth bound; a cycle, an unknown alias or any unadmitted step anywhere in the chain blocks the whole invocation. Caller strings and
-// process identity never establish "official" origin: a step carries no origin field (an unknown key is refused), and only the
-// executable and arguments are judged.
-//
-// Everything here is a pure function over the step and an optional `scripts` map; it reads no file and runs nothing. The scanner
-// (`pipeline-scan.mjs`) supplies the app's package.json scripts and the shared-generator registry.
 import path from "node:path";
 import { classifyTokens, commandBaseName } from "./pipeline-tools.mjs";
 
@@ -29,15 +17,12 @@ const admit = (id, via, extra = {}) => ({ admitted: true, id, via, ...extra });
 export const MAX_ALIAS_DEPTH = 8;
 export const MAX_COMMAND_TIMEOUT_MS = 6 * 60 * 60 * 1000;
 
-/** Keys a command step may carry. `env` and `nodeOptions` are environment injection; there is no `shell`, `origin` or `official` key. */
 export const STEP_ALLOWED_KEYS = Object.freeze(["cmd", "node", "args", "cwd", "timeoutMs", "name", "nodeFlags"]);
 const ENV_INJECTION_KEYS = new Set(["env", "nodeOptions", "envFile", "shell"]);
 
-/** Operators, redirects, substitutions and variable expansion: anything a shell or a script runner could re-interpret. */
 const SHELL_META = /[\0\r\n]|&&|\|\||[;|<>`]|\$\(|\$\{|\$[A-Za-z_]|%[A-Za-z_][A-Za-z0-9_]*%|\^\^/;
 export const hasShellMeta = (text) => SHELL_META.test(String(text));
 
-/** right-release subcommands a config may invoke (the CLI's own commands; unknown names are refused). */
 export const OWNER_SUBCOMMANDS = Object.freeze(new Set([
   "release", "build", "package", "publish", "upload", "deps", "publish-update", "hardening", "harden", "hardeningscan", "sign-windows",
   "sign-updater", "sign-dev-artifact", "sign-candidate", "engine-locate", "stage-sidecar", "init", "pe", "icons", "recipe-build",
@@ -48,7 +33,6 @@ export const OWNER_SUBCOMMANDS = Object.freeze(new Set([
   "pipeline",
 ]));
 
-/** right-release subcommands that start another pipeline run: a generator or a framework hook may never run one (R2, R4). */
 export const PIPELINE_DISPATCH_SUBCOMMANDS = Object.freeze(new Set([
   "release", "build", "package", "publish", "upload", "publish-update", "github", "dev", "install-app", "recipe-build", "sign-windows",
   "sign-updater", "sign-dev-artifact", "sign-candidate", "create-mac-updater", "swift-package", "dmg", "addon", "apple",
@@ -57,7 +41,6 @@ export const PIPELINE_DISPATCH_SUBCOMMANDS = Object.freeze(new Set([
 const INTERPRETERS = new Set(["bash", "sh", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "cmd", "powershell", "pwsh", "python", "python3", "py", "ruby", "perl", "php", "osascript", "wsl", "env", "sudo", "xargs", "wscript", "cscript", "deno", "bun"]);
 const PACKAGE_MANAGERS = new Set(["npm", "npx", "yarn", "corepack", "pnpx"]);
 const PNPM_BUILTINS = new Set(["add", "install", "i", "remove", "rm", "uninstall", "update", "up", "upgrade", "exec", "run", "run-script", "dlx", "publish", "pack", "rebuild", "store", "config", "link", "ln", "unlink", "list", "ls", "outdated", "audit", "why", "root", "bin", "create", "deploy", "patch", "patch-commit", "import", "init", "licenses", "prune", "fetch", "env", "setup", "self-update", "completion", "approve-builds", "dedupe", "doctor", "server", "cache", "recursive", "-r", "--filter", "-F", "--version", "-v", "--help", "-h"]);
-/** pnpm subcommands that run a package.json script of the same name. */
 const PNPM_SCRIPT_SHORTHANDS = new Set(["test", "t", "start", "stop", "restart"]);
 const CARGO_SUBCOMMANDS = new Set(["build", "check", "test", "clippy", "fmt", "metadata", "tree", "doc", "bench", "about", "fetch", "vendor"]);
 const NODE_FLAG = /^(?:--disable-warning=[A-Za-z0-9_-]+|--no-experimental-webstorage|--no-warnings|--max-old-space-size=\d{3,6})$/;
@@ -72,10 +55,6 @@ function relativeInside(value) {
   return normalized.split("/").includes("..") || normalized === "" ? null : normalized;
 }
 
-/**
- * Split one command line into tokens (quotes group, a backslash escapes outside single quotes). Returns `{ tokens }` or
- * `{ error }`; an unquoted operator is an error, so a chained second command can never be hidden in the text.
- */
 export function tokenizeCommandLine(text) {
   const input = String(text);
   if (/[\0\r\n]/.test(input)) return { error: "a command line may not contain a newline or NUL" };
@@ -107,7 +86,6 @@ function shellSafeArgs(args, label) {
   return bad === undefined ? null : refuse("R1-operators", `${label}: argument ${JSON.stringify(bad)} contains an operator, substitution, environment reference or newline`);
 }
 
-/** Validate a step's shape and return `{ cmd, args, cwd }` (a `node` step becomes `cmd: "node"`), or a refusal. */
 export function normalizeStep(step) {
   if (!isObject(step)) return refuse("R1-shape", "a command must be an object { cmd, args? }");
   for (const key of Object.keys(step)) {
@@ -130,7 +108,6 @@ export function normalizeStep(step) {
   return { cmd: step.cmd, args: argList, cwd: step.cwd };
 }
 
-/** The approved installed runtimes a `pnpm exec` (or `node node_modules/...`) may start. */
 const flagTable = (spec) => (rest, label) => {
   for (let i = 0; i < rest.length; i += 1) {
     const arg = rest[i];
@@ -156,7 +133,6 @@ const TAURI_OPTIONS = flagTable({
 });
 const TAURI_PASSTHROUGH = flagTable({ "--profile": "profile", "--locked": "none", "--features": "value", "--no-default-features": "none", "--jobs": "int", "--frozen": "none", "--offline": "none" });
 
-/** `--config <json | path>`: an inline override may set only the typed keys below, and each hook inside it passes R2. */
 export function validateTauriConfigOverride(text, options = {}, label = "tauri --config") {
   const value = String(text).trim();
   if (!value.startsWith("{")) {
@@ -187,7 +163,6 @@ export function validateTauriConfigOverride(text, options = {}, label = "tauri -
   return null;
 }
 
-/** A Tauri `before*Command` value: a string or `{ script, cwd }`; one admitted command, no chain. */
 export function admitTauriHook(entry, options = {}, label = "tauri hook") {
   const script = typeof entry === "string" ? entry : isObject(entry) && typeof entry.script === "string" ? entry.script : null;
   if (script === null) return refuse("R2-tauri-hook", `${label} must be a command string or { script, cwd }`);
@@ -205,7 +180,6 @@ function admitTauri(rest, options, label) {
   const dash = rest.indexOf("--");
   const own = dash >= 0 ? rest.slice(1, dash) : rest.slice(1);
   const pass = dash >= 0 ? rest.slice(dash + 1) : [];
-  // `--config` values carry JSON that the generic flag table cannot judge: validate them here, then check the remaining flags.
   const plain = [];
   for (let i = 0; i < own.length; i += 1) {
     if (own[i] === "--config" || own[i] === "-c" || own[i].startsWith("--config=")) {
@@ -224,7 +198,6 @@ function admitTauri(rest, options, label) {
 
 const VITE_OPTIONS = flagTable({ "--config": "path", "-c": "path", "--outDir": "path", "--base": "value", "--emptyOutDir": "none" });
 
-/** `pnpm exec <bin>` and `node node_modules/...` runtimes. */
 function admitRuntime(bin, rest, options, label) {
   switch (bin) {
     case "right-release": return admitRightRelease(rest, label);
@@ -238,11 +211,6 @@ function admitRuntime(bin, rest, options, label) {
   }
 }
 
-/**
- * `rightkit-gate install-hook`: retires the git hooks an earlier release wrote and registers the agent hook, so an app's `prepare` script may run it.
- * It builds, signs, packages and uploads nothing. The gate itself (`rightkit-gate`, `--base`) compiles and is never run by a release
- * config; only the installer and the version probe are admitted.
- */
 function admitRightKitGate(args, label) {
   if (args.length === 1 && (args[0] === "install-hook" || args[0] === "--version")) return admit(`rightkit-gate-${args[0].replace(/^--/, "")}`, "owner");
   return refuse("R1-owner-subcommand", `${label}: only rightkit-gate install-hook (and --version) is an admitted pipeline command; the gate itself is run through the door, never by a release config`);
@@ -316,7 +284,6 @@ function admitPnpm(args, options, label, chain) {
   return meta ?? admitAlias(sub, options, chain);
 }
 
-/** Follow a package.json alias (and its pre/post hooks): every step must be admitted; a cycle or an unknown name blocks. */
 export function admitAlias(name, options = {}, chain = []) {
   const scripts = options.scripts;
   if (!isObject(scripts)) return refuse("R1-alias-unresolved", `package script "${name}" cannot be resolved (no package.json scripts were supplied); an unknown reachable owner blocks`);
@@ -327,14 +294,12 @@ export function admitAlias(name, options = {}, chain = []) {
   for (const hook of [`pre${name}`, name, `post${name}`]) {
     if (scripts[hook] === undefined) continue;
     if (typeof scripts[hook] !== "string") return refuse("R1-alias-unknown", `package script "${hook}" is not a string`);
-    // The hook name joins the chain so `prebuild: pnpm run build` is a cycle, not an unbounded descent.
     const result = admitHookString(scripts[hook], options, hook === name ? next : [...next, hook]);
     if (!result.admitted) return refuse(result.code, `script "${hook}": ${result.reason}`);
   }
   return admit(`alias:${name}`, "alias", { chain: next });
 }
 
-/** One command line (a package script, a Tauri hook, a workflow step, an Xcode phase): a single admitted command, no chain. */
 export function admitHookString(text, options = {}, chain = []) {
   const tokenized = tokenizeCommandLine(text);
   if (tokenized.error) return refuse("R1-operators", tokenized.error);
@@ -343,11 +308,6 @@ export function admitHookString(text, options = {}, chain = []) {
   return admitInvocation({ cmd, args }, { ...options, aliasChain: chain });
 }
 
-/**
- * R1: is this one step an approved invocation? Returns `{ admitted: true, id, via }` or `{ admitted: false, code, reason }`.
- * `options`: `scripts` (package.json scripts, for alias traversal), `stage` (reported only), `label` (message prefix),
- * `admitGenerator({ script, args, cwd })` (the shared-generator registry check; absent means no generator is admitted).
- */
 export function admitInvocation(step, options = {}) {
   const label = options.label ?? "command";
   const normalized = normalizeStep(step);

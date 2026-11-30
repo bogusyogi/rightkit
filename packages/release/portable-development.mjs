@@ -5,13 +5,6 @@ import { stagingPathOf, swapInPlace } from "./in-place-install.mjs";
 
 const CHUNK_BYTES = 1024 * 1024;
 
-/**
- * Install an unsigned development payload in place at the fixed path `<installRoot>/current` (a real directory).
- * No versions/ folder, no digest folder, no symlink or junction. NO old copy is kept (Orthic-Labs/rightkit#348): the
- * old `current` is removed and the verified staging copy is renamed over it, and a stale `current.previous` left by an
- * older RightKit is removed. A failed install leaves `current` absent or partial; reinstall from an older build. A
- * legacy `current` symlink or junction from the old layout is removed the same way.
- */
 export function installPortableDevelopment(descriptor, { root, platform = process.platform, env = process.env } = {}) {
   const emit = (event, fields = {}) => process.stdout.write(`${JSON.stringify({ event: `DEV_INSTALL_${event}`, ...fields })}
 `);

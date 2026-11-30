@@ -1,5 +1,3 @@
-// NN39: the gate's own record of when each Class A row was ready, taken by a lane and ended, and how many lanes its queue had
-// (deterministic-scans.mjs runScans `classALanes`). Its way into the coverage report (gate-coverage.mjs `lane`) is held until the contract test accepts that field.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -34,7 +32,6 @@ test("every Class A row that was answered has a lane record: ready, then taken, 
       assert.equal(l.lanes, jobs);
       assert.ok(before <= l.readyAt && l.readyAt <= l.startedAt && l.startedAt <= l.endedAt && l.endedAt <= after, JSON.stringify(l));
     }
-    // One queue: both rows were ready at the same moment, the moment the queue was opened to its lanes.
     assert.equal(result.classALanes[0].readyAt, result.classALanes[1].readyAt);
   }
 });

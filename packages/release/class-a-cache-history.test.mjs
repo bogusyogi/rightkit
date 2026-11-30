@@ -39,12 +39,10 @@ test("a cache with no history is set aside and restarted by the gate itself, onc
   fs.writeFileSync(path.join(dirs.storeDir, "old-result.json"), JSON.stringify({ status: "pass" }));
   const notes = [];
   const restarted = openClassAHistory({ ...dirs, onRestart: (n) => notes.push(n) });
-  // Reported once, with where the old store went; the old result is kept there and is not in the new store.
   assert.equal(notes.length, 1); assert.equal(notes[0].store, path.resolve(dirs.storeDir)); assert.match(notes[0].reason, /no history/);
   assert.ok(notes[0].storeAside.startsWith(path.resolve(dirs.storeDir) + ".set-aside-"));
   assert.equal(JSON.parse(fs.readFileSync(path.join(notes[0].storeAside, "old-result.json"), "utf8")).status, "pass");
   assert.deepEqual(fs.readdirSync(dirs.storeDir), []);
-  // The new store starts with an empty history: every row is a first observation, and a result recorded now is a hit on the next open.
   const row = fingerprint("restarted", "source-a");
   assert.equal(restarted.forecast([row])[0].expected, "run");
   restarted.record({ fingerprints: [row], retained: [{ id: row.id, key: row.key, status: "pass" }], mismatches: [] });
@@ -106,7 +104,6 @@ test("legacy Class A history stays readable without inventing Class B evidence",
   fs.writeFileSync(a.file, JSON.stringify({ body, sha256: createHash("sha256").update(body).digest("hex") }));
   const legacy = fs.readFileSync(a.file, "utf8");
   assert.equal(openClassAHistory(dirs).forecast([row])[0].expected, "hit");
-  // A history from before compile results were recorded cannot forecast them: the gate sets the store and that history aside and restarts both.
   const notes = [];
   const b = openClassBHistory({ ...dirs, onRestart: (n) => notes.push(n) });
   assert.equal(notes.length, 1); assert.match(notes[0].reason, /before compile results were recorded/);

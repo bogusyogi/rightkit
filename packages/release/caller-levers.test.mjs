@@ -1,4 +1,3 @@
-// Step F of the Dell sequence (status file 11.7; settled with Gemini, 2026-11-24; rightkit#1514): what a caller of the gate may not choose.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -15,7 +14,6 @@ test("F5, F6: the working folder and the gate's own self-call flags are refused 
     assert.match(callerRefusal({ args, exists: none }), /refused|own call/);
     assert.equal(callerRefusal({ args, exists: none, selfCall: true }), null);
   }
-  // the git pre-push route and ordinary stages are untouched
   assert.equal(callerRefusal({ args: [], exists: none }), null);
   assert.equal(callerRefusal({ args: ["--to", "compile", "--commit", "x"], exists: none }), null);
 });
@@ -45,7 +43,6 @@ test("F4: a check that skipped executing scans says PARTIAL and never prints a f
   const gate = fs.readFileSync(path.join(here, "bin", "rightkit-gate.mjs"), "utf8");
   assert.match(gate, /if \(notRun\.length\) o\.out\(.*PARTIAL: .*executing check\(s\) did not run/);
   assert.doesNotMatch(gate, /PARTIAL: \$\{notRun\.length\}[^\n]*return 3;/);
-  // The content-only branch prints "class A content pass", never the full/scoped pass line publish admission requires.
   const branch = gate.slice(gate.indexOf("if (classAOnly) {\n      // `check` judged the content only"), gate.indexOf("if (!recordHistory()) return 1;\n    o.out(`${tag} pass ("));
   assert.ok(branch.length > 0); assert.doesNotMatch(branch, /class A \$\{plan\.scopeDigest \? "scoped" : "full"\} pass/);
 });

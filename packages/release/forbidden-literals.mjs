@@ -1,18 +1,6 @@
-// Release-time absence scan: fail when any file under the scanned targets contains one of a set of
-// forbidden byte strings (secret names, secret values read from the environment). The app declares
-// WHAT is forbidden and WHERE to look; nothing here names a product, a secret or a path.
-//
-// Used by an app's own check script (`scripts/assert-...mjs`), which holds only its configuration:
-//
-//   import { runForbiddenLiteralScan } from "@rightkit/release/forbidden-literals.mjs";
-//   runForbiddenLiteralScan({ root, defaults: [...], literals: [...], envNames: [...],
-//                             failure: "reusable model bearer material found in", ok: "...: ok" });
-//
-// Symlinks are never followed. A scan target that does not exist is an error, never a pass.
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
-/** Every regular file under `target` (a file, or a directory walked recursively), symlinks skipped. */
 export function filesWithin(target) {
   if (!existsSync(target)) throw new Error(`scan target does not exist: ${target}`);
   const stat = lstatSync(target);

@@ -1,17 +1,3 @@
-// Prove the installer actually ships the bytes we signed.
-//
-// Signing the raw EXE and signing the installer are two separate signatures.
-// Between them Tauri copies the EXE into the NSIS payload, and a single byte
-// changed anywhere in that hand-off invalidates the inner Authenticode signature
-// while leaving the outer installer signature perfectly valid. Every check that
-// stops at "the installer is signed" therefore passes on a broken build — which
-// is how invalid binaries shipped.
-//
-// So we open the finished installer, pull the embedded executable back out, and
-// require it to be byte-identical to the EXE we signed. No inference, no proxy.
-// 7-Zip reads the NSIS container format; if it is absent we fail closed rather
-// than record an unverified pass.
-
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -44,15 +30,6 @@ export function resolveSevenZip({ env = process.env, exists = existsSync, which 
   );
 }
 
-/**
- * Names of the files NSIS will install, parsed from 7-Zip's technical listing
- * (`-slt`). The column-aligned default listing leaves the date blank for entries
- * NSIS synthesises, which makes positional parsing quietly wrong; the key/value
- * form has no such ambiguity. Directory entries are dropped.
- *
- * The first record describes the archive itself and is separated from the member
- * records by a `----------` rule, so parsing starts after that rule.
- */
 export function parseSevenZipListing(stdout) {
   const lines = String(stdout).replace(/\r\n?/g, "\n").split("\n");
   const start = lines.findIndex((line) => line.trim() === "----------");
@@ -83,10 +60,6 @@ export function listNsisPayload(installer, { sevenZip = resolveSevenZip(), run =
   return parseSevenZipListing(result.stdout);
 }
 
-/**
- * Extract one payload entry to a temporary directory and return its bytes.
- * The caller owns nothing: the temporary directory is always removed.
- */
 export function extractNsisEntry(installer, entryName, { sevenZip = resolveSevenZip(), run = runSevenZip, tempRoot = os.tmpdir(), exactMember = false } = {}) {
   const resolvedInstaller = path.resolve(installer);
   const base = path.posix.basename(String(entryName).replace(/\\/g, "/"));
@@ -94,9 +67,6 @@ export function extractNsisEntry(installer, entryName, { sevenZip = resolveSeven
   const destination = path.join(tempRoot, `right-nsis-${process.pid}-${Math.random().toString(16).slice(2)}`);
   mkdirSync(destination, { recursive: true });
   try {
-    // NSIS entries may live below `$PLUGINSDIR/release`. A basename-only 7-Zip
-    // filter then reports `No files to process`, so resolve the actual archive
-    // member first & extract that exact path.
     const requested = String(entryName).replace(/\\/g, "/");
     const members = listNsisPayload(resolvedInstaller, { sevenZip, run });
     const exact = members.filter((member) => member.name.toLowerCase() === requested.toLowerCase());
@@ -122,11 +92,6 @@ export function extractNsisEntry(installer, entryName, { sevenZip = resolveSeven
   }
 }
 
-/**
- * The load-bearing check: the executable inside the installer must be the exact
- * executable we signed. Returns a receipt; throws with the byte-level reason if
- * the bytes drifted.
- */
 export function verifyNsisEmbeddedBinary({
   installer,
   entryName,

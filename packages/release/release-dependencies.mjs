@@ -1,4 +1,3 @@
-// App-specific release dependency policy. Development builds never call this gate.
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { resolveCargoTree } from "./release-switch-scan.mjs";
@@ -13,7 +12,6 @@ function crateNames(names) {
   return [...new Set(names)];
 }
 
-/** Exact package matches from `cargo tree -e normal --prefix none`, deduplicated across versions. */
 export function forbiddenCrateFindings(treeText, forbiddenCrates) {
   const denied = new Set(crateNames(forbiddenCrates));
   const found = new Set();
@@ -24,12 +22,6 @@ export function forbiddenCrateFindings(treeText, forbiddenCrates) {
   return [...found].sort();
 }
 
-/**
- * Enforce config.releaseDependencies for one release target before packaging.
- * `commands` may supply already-expanded release hooks; `run` injects the Cargo runner for tests.
- * Returns { skipped } without Cargo when no policy is declared, else { manifest, target, trees, forbiddenCrates }.
- * Cargo errors, empty output, invalid policy & forbidden packages throw; dry runs obey this gate too.
- */
 export function assertReleaseDependencies({ root, config = {}, target = {}, commands, run } = {}) {
   const policy = config.releaseDependencies;
   if (policy === undefined) return { skipped: "no releaseDependencies policy" };

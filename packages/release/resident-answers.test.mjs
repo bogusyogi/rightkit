@@ -1,5 +1,3 @@
-// Answers the open gate process keeps for later runs (resident-answers.mjs), and the broker's status asked over its pipe (broker-admission.mjs
-// wireStatus). Both replace a child process per question; neither may ever give back an answer whose grounds have changed.
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
@@ -9,7 +7,6 @@ import { test } from "node:test";
 import { LARGE_FILE_BYTES, answerKey, fileMark, fileMarks, recallAnswer, rememberAnswer } from "./resident-answers.mjs";
 import { wireStatus } from "./broker-admission.mjs";
 
-/** A stand-in for the open process's store: the two operations, in memory. */
 function store() {
   const kept = new Map(); const asked = [];
   const ask = (req) => { asked.push(req.op); if (req.op === "answer-put") { kept.set(req.key, req.value); return { ok: true }; } if (req.op === "answer-get") return { ok: true, value: kept.get(req.key) ?? null }; return null; };
@@ -39,7 +36,7 @@ test("an answer is given back only while every file it depends on still has the 
     fs.writeFileSync(config, "store-dir=x\n");
     const s = store(); const key = answerKey(["pnpm --version", dir]);
     assert.equal(recallAnswer(key, { ask: s.ask }), null);
-    const marks = fileMarks([config, later]); // taken before the tool runs; `later` does not exist yet
+    const marks = fileMarks([config, later]);
     rememberAnswer(key, "12.16.1", marks, { ask: s.ask });
     assert.equal(recallAnswer(key, { ask: s.ask }), "12.16.1");
     fs.writeFileSync(config, "store-dir=y\n");
@@ -70,7 +67,6 @@ test("nothing is kept on an unreadable mark, and nothing is believed from a repl
   assert.doesNotThrow(() => rememberAnswer(key, "v", [], { ask: () => { throw new Error("no server"); } }));
 });
 
-/** A stand-in for the broker's pipe: records what was written and lets the test answer. */
 function pipe() {
   const conn = new EventEmitter(); conn.written = []; conn.destroyed = false;
   conn.write = (text) => { conn.written.push(text); return true; };

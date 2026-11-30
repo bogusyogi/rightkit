@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Sanctioned, non-intrusive local app install from a signed DMG (macOS); --dev also accepts a
-// Developer ID-signed, not-notarized zip or .app.
-// Never uses a shell, osascript, AppleEvents, or foreground activation.
 import { execFile as nodeExecFile, execFileSync as nodeExecFileSync } from "./background-process.mjs";
 import { detachWithRetry } from "./hdiutil-detach.mjs";
 import { previousPathOf } from "./in-place-install.mjs";
@@ -57,7 +54,6 @@ export function parseArgs(argv) {
     }
   }
   if (opts.installer !== null) {
-    // Windows: run the sealed NSIS installer in place at one fixed folder; rollback is payload-only (--payload / --payload-manifest), never the whole folder.
     if (opts.dmg !== null || opts.zip !== null || opts.app !== null || opts.recover || opts.dev) throw new InstallAppError("usage", "--installer cannot be combined with --dmg, --zip, --app, --dev or --recover");
     if (!argv.includes("--dest") || opts.exe === null) throw new InstallAppError("usage", "--installer requires --dest <fixed install folder> and --exe <App.exe>");
     if (opts.payloadManifest !== null) opts.payloadManifest = path.resolve(opts.payloadManifest);
@@ -91,13 +87,10 @@ export function parseArgs(argv) {
   return opts;
 }
 
-// --- pure parsers ---------------------------------------------------------
-
 function xmlUnescape(text) {
   return text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 }
 
-// Minimal plist reader for hdiutil attach -plist output (dict/array/string/data/integer/true/false).
 export function parsePlist(xml) {
   const cleaned = String(xml).replace(/<\?[\s\S]*?\?>/g, "").replace(/<!--[\s\S]*?-->/g, "").replace(/<!DOCTYPE[^>]*>/gi, "");
   const tokens = [...cleaned.matchAll(/<(\/?)([a-zA-Z]+)(?:\s[^>]*?)?(\s*\/)?>|([^<]+)/g)];
@@ -120,7 +113,7 @@ export function parsePlist(xml) {
         if (n[2] !== "key") throw new InstallAppError("plist", "expected key");
         pos += 1;
         const key = tokens[pos]?.[4] !== undefined ? xmlUnescape(tokens[pos++][4]) : "";
-        pos += 1; // </key>
+        pos += 1;
         out[key] = readValue();
       }
     }
@@ -136,7 +129,7 @@ export function parsePlist(xml) {
     }
     let text = "";
     if (tokens[pos]?.[4] !== undefined) { text = xmlUnescape(tokens[pos][4]); pos += 1; }
-    pos += 1; // closing tag
+    pos += 1;
     if (name === "integer") return Number(text);
     if (name === "real") return Number(text);
     return text;
@@ -160,7 +153,6 @@ export function parseTeamId(codesignDvvOutput) {
   return value && value !== "not set" ? value : null;
 }
 
-// Parse `ps -axo pid=,comm=` and return pids whose executable lives inside <app>/Contents/MacOS/.
 export function matchPids(psOutput, appBundlePath, { selfPid = process.pid } = {}) {
   const prefix = `${appBundlePath.replace(/\/+$/, "")}/Contents/MacOS/`;
   const pids = [];
@@ -180,16 +172,9 @@ export function trashName(appName, now = new Date()) {
   return `${base} ${stamp}.app`;
 }
 
-// --- orchestration --------------------------------------------------------
-
-// The environment an installed app is launched with (rightkit#690): HOME is the account's home from the password database
-// (getpwuid via os.userInfo), never the invoking shell's HOME (an agent shell in a second Claude profile has a profile HOME), and
-// CLAUDE_CONFIG_DIR is dropped so the app never inherits a Claude profile it was not started from.
 export function launchEnvironment(base = process.env, { home = os.userInfo().homedir } = {}) {
   const environment = { ...base, HOME: home };
   delete environment.CLAUDE_CONFIG_DIR;
-  // The installed app is the user's, not the build's: a door run's own variables (build ownership, broker socket, carrier map, run
-  // markers) must not follow it, or every later door run finds the running app holding that run's ownership (Pulse Mac dev, 2026-11-06).
   for (const key of Object.keys(environment)) if (/^(RIGHTKIT_(BUILD_|CARGO_|CARRIED_|MANAGED_AGENT_)|RK_GATE_)/.test(key)) delete environment[key];
   return environment;
 }
@@ -204,15 +189,12 @@ function errText(error) {
   return `${error?.stderr || ""}${error?.stdout || ""}`.trim() || error?.message || String(error);
 }
 
-// --- crash-safe swap: journal + recovery -----------------------------------
-
 const JOURNAL_RE = /^\.(.+)\.rightkit-install\.json$/;
 
 export function journalPathFor(dest, appName) {
   return path.join(dest, `.${appName.replace(/\.app$/, "")}.rightkit-install.json`);
 }
 
-// Atomic write: temp file, fsync, rename, then a best-effort fsync of the directory.
 export function writeJournal(fsImpl, file, data) {
   const tmp = `${file}.tmp`;
   const fd = fsImpl.openSync(tmp, "w");
@@ -222,16 +204,12 @@ export function writeJournal(fsImpl, file, data) {
   try {
     const dfd = fsImpl.openSync(path.dirname(file), "r");
     try { fsImpl.fsyncSync(dfd); } finally { fsImpl.closeSync(dfd); }
-  } catch { /* directory fsync is best effort */ }
+  } catch {  }
 }
 
-// --- atomic swap helper (rightkit-swap: renamex_np(RENAME_SWAP)) -------------
-
-// Errors that mean "no atomic swap here": fall back to the two-rename + journal path.
 const SWAP_FALLBACK_CODES = new Set(["ENOHELPER", "ENOTSUP", "EINVAL", "ENOSYS"]);
 const SWAP_HELPER_NAME = "rightkit-swap";
 
-// Resolve order: env RIGHTKIT_SWAP, then <package>/bin/darwin/rightkit-swap, then PATH.
 export function resolveSwapHelper({ env = process.env, fsImpl = fs, pkgDir = path.dirname(fileURLToPath(import.meta.url)) } = {}) {
   const usable = (p) => { try { return fsImpl.statSync(p).isFile(); } catch { return false; } };
   if (env.RIGHTKIT_SWAP && usable(env.RIGHTKIT_SWAP)) return env.RIGHTKIT_SWAP;
@@ -249,16 +227,6 @@ function coded(code, message) {
   return error;
 }
 
-// Sync on purpose: signal-handler rollback must be able to swap back. Throws an error whose `code`
-// is in SWAP_FALLBACK_CODES when no atomic swap is possible here (no helper, or exit 3 / ENOTSUP / EINVAL).
-// A helper that exists must be code-signed (#258): an unsigned one is a typed SWAP_HELPER_UNSIGNED error naming the fix,
-// never a silent downgrade. No helper at all keeps the documented journaled two-rename fallback, which is logged
-// (`swap-fallback`, then `replaced {swap}`).
-/**
- * The committed helper reaches a Mac without its executable bit when the gate package was packed on Windows (no mode bits there; 0.6.81), and an
- * installed gate's folder is read-only. Such a helper runs as a private copy with mode 0755 under the temporary folder, named by its sha256; the
- * copy keeps the embedded code signature, which was checked on the shipped file. An executable helper, or any failure here, runs as it is.
- */
 export function runnableHelper(helper, { fsImpl = fs, tmp = os.tmpdir() } = {}) {
   try {
     if (process.platform === "win32" || (fsImpl.statSync(helper).mode & 0o111) !== 0) return helper;
@@ -288,7 +256,6 @@ export function createSwapPaths({ env = process.env, resolve = resolveSwapHelper
   };
 }
 
-// Exchange two paths, falling back to three renames only when no atomic swap exists (roll-back/recovery).
 function swapBack(swapPaths, fsImpl, a, b) {
   try { swapPaths(a, b); return "atomic"; }
   catch (error) {
@@ -305,21 +272,13 @@ const defaultIsAlive = (pid) => {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
 };
 
-// Retire the replaced bundle after the new one verifies: NO `<installed>.previous` is retained (D01/#771).
-// Only the exact journaled park scope is cleaned: the old bundle at its staged/backup path and the stale
-// `<installed>.previous` an older RightKit left beside this fixed path. Nothing else in dest is touched.
 function retireOldBundle(fsImpl, bundle, installed) {
-  const rm = (p) => { if (p) { try { fsImpl.rmSync(p, { recursive: true, force: true }); } catch { /* best effort */ } } };
+  const rm = (p) => { if (p) { try { fsImpl.rmSync(p, { recursive: true, force: true }); } catch {  } } };
   rm(bundle);
   rm(previousPathOf(installed));
 }
 
-// Exclusive per-destination install lock: a lock file beside the installed apps, created O_EXCL. A lock whose pid is dead is
-// stale and taken over once. Held across recovery, staging, journal mutation and cleanup so two installers never share the
-// fixed staging/journal paths.
 const LOCK_NAME = ".rightkit-install.lock";
-// Locks this process currently holds. A lock naming our own pid that is not in this set was leaked (a simulated or
-// aborted install in this process), so it is stale exactly like a dead pid's.
 const heldLocks = new Set();
 function acquireInstallLock({ dest, fsImpl, pid, isAlive }) {
   const lock = path.join(dest, LOCK_NAME);
@@ -327,19 +286,18 @@ function acquireInstallLock({ dest, fsImpl, pid, isAlive }) {
     try {
       fsImpl.writeFileSync(lock, JSON.stringify({ pid }), { flag: "wx" });
       heldLocks.add(lock);
-      return () => { heldLocks.delete(lock); try { fsImpl.rmSync(lock, { force: true }); } catch { /* best effort */ } };
+      return () => { heldLocks.delete(lock); try { fsImpl.rmSync(lock, { force: true }); } catch {  } };
     } catch (error) {
       if (error?.code !== "EEXIST") throw new InstallAppError("lock-failed", `cannot create install lock ${lock}: ${errText(error)}`);
       let holder = null;
       try { holder = JSON.parse(fsImpl.readFileSync(lock, "utf8")).pid; } catch { holder = null; }
       if (Number.isInteger(holder) && isAlive(holder) && !(holder === pid && !heldLocks.has(lock))) throw new InstallAppError("install-locked", `another install holds ${lock} (pid ${holder})`);
-      try { fsImpl.rmSync(lock, { force: true }); } catch { /* retry decides */ }
+      try { fsImpl.rmSync(lock, { force: true }); } catch {  }
     }
   }
   throw new InstallAppError("install-locked", `could not take install lock ${lock}`);
 }
 
-// Deterministic roll-forward/back of any interrupted install journal in `dest`. Idempotent.
 export async function recoverInstalls({ dest, appName = null, run, fsImpl, home, now, event, sleep, isAlive = defaultIsAlive, selfPid = process.pid, swapPaths = createSwapPaths() }) {
   let names = [];
   try { names = fsImpl.readdirSync(dest).filter((n) => JOURNAL_RE.test(n)); } catch { return []; }
@@ -350,19 +308,17 @@ export async function recoverInstalls({ dest, appName = null, run, fsImpl, home,
     let j;
     try { j = JSON.parse(fsImpl.readFileSync(file, "utf8")); } catch {
       event("recovery-journal-unreadable", { journal: file });
-      try { fsImpl.rmSync(file, { force: true }); } catch { /* best effort */ }
+      try { fsImpl.rmSync(file, { force: true }); } catch {  }
       continue;
     }
     if (j.pid && j.pid !== selfPid && isAlive(j.pid)) { event("recovery-skipped", { journal: file, pid: j.pid, reason: "install still running" }); continue; }
     const has = (p) => Boolean(p) && fsImpl.existsSync(p);
-    const rm = (p) => { if (p) { try { fsImpl.rmSync(p, { recursive: true, force: true }); } catch { /* best effort */ } } };
+    const rm = (p) => { if (p) { try { fsImpl.rmSync(p, { recursive: true, force: true }); } catch {  } } };
     let action;
     let keepJournal = false;
     let keepStaged = false;
     try {
       if (j.swap === "atomic") {
-        // Atomic mode: `installed` is never absent. After the exchange, `staged` holds the OLD bundle;
-        // before it, `staged` holds the new copy. The staged copy's inode (journaled) tells them apart.
         const swapped = has(j.installed) && Number.isFinite(j.stagedIno) && fsImpl.statSync(j.installed).ino === j.stagedIno;
         if (!has(j.installed)) {
           if (has(j.staged)) { fsImpl.renameSync(j.staged, j.installed); action = "restored-backup"; }
@@ -372,10 +328,9 @@ export async function recoverInstalls({ dest, appName = null, run, fsImpl, home,
           let ok = j.phase === "verified";
           if (!ok) { try { await verifyBundle(run, j.installed, { assess: !j.dev, staple: false }); ok = true; } catch { ok = false; } }
           if (ok) {
-            // Roll forward: the old bundle at the staged path is retired below, never kept as `.previous`.
             action = "rolled-forward";
           } else {
-            swapBack(swapPaths, fsImpl, j.staged, j.installed); // staged now holds the bad new bundle
+            swapBack(swapPaths, fsImpl, j.staged, j.installed);
             action = "rolled-back";
           }
         }
@@ -386,7 +341,7 @@ export async function recoverInstalls({ dest, appName = null, run, fsImpl, home,
         let ok = j.phase === "verified";
         if (!ok) { try { await verifyBundle(run, j.installed, { assess: !j.dev, staple: false }); ok = true; } catch { ok = false; } }
         if (ok) {
-          rm(j.backup); // validated journaled backup scope only; never retained as `.previous`
+          rm(j.backup);
           action = "rolled-forward";
         } else {
           rm(j.installed);
@@ -396,10 +351,10 @@ export async function recoverInstalls({ dest, appName = null, run, fsImpl, home,
       } else action = "cleared";
     } catch (error) {
       event("recovery-failed", { journal: file, reason: errText(error) });
-      continue; // leave the journal for the next run
+      continue;
     }
     if (!keepStaged) rm(j.staged);
-    if (j.installed) rm(previousPathOf(j.installed)); // no retained `.previous` survives recovery
+    if (j.installed) rm(previousPathOf(j.installed));
     if (j.mount && has(j.mount)) {
       const out = await detachWithRetry({ mount: j.mount, log: (e) => event(e.event, e), sleep, detach: (args) => run("/usr/bin/hdiutil", args) });
       if (out.ok) rm(j.mountRoot);
@@ -448,21 +403,17 @@ export async function installApp(opts, deps = {}) {
   let mounted = false;
   let mountPoint = null;
   let failedStage = "start";
-  let swap = null; // set once the journal exists; tracks which renames happened
+  let swap = null;
   let releaseLock = () => {};
-  let devOldRemoved = false; // a dev install removed the old bundle; nothing can put it back
+  let devOldRemoved = false;
 
-  const removeQuiet = (p) => { if (p) { try { fsImpl.rmSync(p, { recursive: true, force: true }); } catch { /* best effort */ } } };
-  // Undo an unfinished swap using renames only. Sync on purpose so a signal handler can run it.
+  const removeQuiet = (p) => { if (p) { try { fsImpl.rmSync(p, { recursive: true, force: true }); } catch {  } } };
   const rollbackSwap = () => {
     if (!swap) return;
     const s = swap;
     swap = null;
     try {
       if (s.mode === "atomic") {
-        // installed was never absent. Before the exchange only the staged copy needs removing; after it,
-        // exchange back (installed = old again, staged = the new copy) and drop the new copy. Once final,
-        // staged holds the verified-old bundle awaiting retirement (deletion), so it must not be touched.
         if (!s.final) {
           if (s.swapped) swapBack(swapPaths, fsImpl, s.staged, s.installed);
           removeQuiet(s.staged);
@@ -476,7 +427,7 @@ export async function installApp(opts, deps = {}) {
       } else {
         removeQuiet(s.staged);
       }
-    } catch { /* recovery on the next run finishes the job */ }
+    } catch {  }
   };
   let signaled = false;
   const onSignal = (sig) => {
@@ -488,7 +439,7 @@ export async function installApp(opts, deps = {}) {
         event("interrupted", { signal: sig });
         await detach();
         cleanupExtract();
-      } catch { /* exiting anyway */ }
+      } catch {  }
       releaseLock();
       exit(128 + (os.constants.signals[sig] || 0));
     })();
@@ -499,11 +450,11 @@ export async function installApp(opts, deps = {}) {
     if (!mounted) return;
     mounted = false;
     await detachWithRetry({ mount: mountPoint, log: (e) => event(e.event, e), sleep, detach: (args) => run("/usr/bin/hdiutil", args) });
-    try { fsImpl.rmSync(mountRoot, { recursive: true, force: true }); } catch { /* best effort */ }
+    try { fsImpl.rmSync(mountRoot, { recursive: true, force: true }); } catch {  }
   };
   const cleanupExtract = () => {
     if (!extractRoot) return;
-    try { fsImpl.rmSync(extractRoot, { recursive: true, force: true }); } catch { /* best effort */ }
+    try { fsImpl.rmSync(extractRoot, { recursive: true, force: true }); } catch {  }
     extractRoot = null;
   };
 
@@ -556,7 +507,6 @@ export async function installApp(opts, deps = {}) {
     const installed = path.join(opts.dest, appName);
     const hadInstalled = fsImpl.existsSync(installed);
 
-    // Verify the mounted app before touching anything installed.
     failedStage = "verify";
     const { team: newTeam, ticket } = await verifyBundle(run, sourceApp, { assess: !dev, staple: !dev, dmg: opts.dmg });
     const newBundleId = await readBundleId(run, sourceApp);
@@ -571,13 +521,9 @@ export async function installApp(opts, deps = {}) {
     const bundleId = opts.bundleId || newBundleId;
     event("verified", { app: appName, bundleId, teamId: newTeam, replacing: hadInstalled, ...(ticket ? { ticket } : {}) });
 
-    // Stage a verified copy on the destination volume so the swap is rename(2) only.
     failedStage = "stage";
     const base = appName.replace(/\.app$/, "");
-    // Staging is never run from: it is verified, then renamed into place. Its name is fixed per app (no per-pid sibling), like the
-    // journal beside it; the old bundle's transient park is the fixed `<installed>.previous`, deleted once verified.
     const staged = path.join(opts.dest, `.${base}.rightkit-install.app`);
-    // Dev installs keep NO old copy of any kind (Orthic-Labs/rightkit#348): the old bundle is removed, never moved to `.previous`.
     const backup = hadInstalled && !dev ? previousPathOf(installed) : null;
     const journal = journalPathFor(opts.dest, appName);
     const journalData = { schema: 1, appName, pid, phase: "staging", dev, installed, backup, staged, mount: mountPoint, mountRoot };
@@ -595,28 +541,21 @@ export async function installApp(opts, deps = {}) {
       if (stagedTeam !== newTeam || stagedId !== newBundleId) throw new InstallAppError("staged-mismatch", `staged copy ${staged} does not match the verified source (team ${stagedTeam}, bundle id ${stagedId})`);
     }
 
-    // Quit running instance without UI.
     failedStage = "quit";
     const wasRunning = hadInstalled ? (await findPids(run, installed)).length > 0 : false;
     const quit = hadInstalled ? await quitApp(run, kill, sleep, installed) : { pids: [], killed: [] };
     event("quit", { wasRunning, pids: quit.pids, forced: quit.killed });
 
-    // Swap. Preferred: one atomic exchange (renamex_np RENAME_SWAP), so `installed` is never absent even
-    // under SIGKILL; the old bundle then sits at the staged path. Fallback (no helper, or a volume without
-    // RENAME_SWAP): old -> backup, staged -> installed, journaled. The old bundle is never retired before
-    // the new one is verified.
     failedStage = "replace";
     let jd = journalData;
     let swapMode;
     if (!hadInstalled) {
-      swapMode = "rename"; // nothing to exchange: a single rename onto an absent name is atomic
+      swapMode = "rename";
       swap.mode = "two-rename";
       writeJournal(fsImpl, journal, { ...jd, phase: "swapping", swap: swapMode });
       fsImpl.renameSync(staged, installed);
       swap.stagedIn = true;
     } else if (dev) {
-      // Dev: remove the old bundle, then rename the verified staged copy over the fixed path. No backup, no exchange (an exchange
-      // would park the old bundle at the staged path). A failure from here leaves the path absent or partial: reinstall from an older DMG.
       swapMode = "replace";
       swap.mode = "two-rename";
       jd = { ...journalData, swap: "two-rename", backup: null };
@@ -637,14 +576,13 @@ export async function installApp(opts, deps = {}) {
         swap.mode = "two-rename";
         jd = { ...journalData, swap: "two-rename" };
         writeJournal(fsImpl, journal, { ...jd, phase: "swapping" });
-        removeQuiet(backup); // clear the transient park (or a stale .previous) before parking the old bundle
+        removeQuiet(backup);
         fsImpl.renameSync(installed, backup); swap.backedUp = true;
         fsImpl.renameSync(staged, installed);
         swap.stagedIn = true;
       }
       if (swapMode === "atomic") writeJournal(fsImpl, journal, { ...jd, phase: "swapped" });
     }
-    // Dev builds are not notarized: clear quarantine on the NEW bundle only so Gatekeeper does not block it.
     if (dev) {
       try { await run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", installed]); }
       catch (error) { event("quarantine-clear-failed", { installed, reason: errText(error) }); }
@@ -652,33 +590,26 @@ export async function installApp(opts, deps = {}) {
     await detach();
     cleanupExtract();
 
-    // Re-verify installed copy; on failure the catch below rolls back to the backup.
     failedStage = "reverify";
     await verifyBundle(run, installed, { assess: !dev, staple: false });
     writeJournal(fsImpl, journal, { ...jd, phase: "verified", mount: null, mountRoot: null });
     swap.final = true;
 
-    // Only now is the old bundle retired: deleted, never kept as `<installed>.previous` (D01).
-    const oldBundle = swapMode === "atomic" ? staged : backup; // atomic: the exchange left the old bundle at the staged path
+    const oldBundle = swapMode === "atomic" ? staged : backup;
     if (hadInstalled && oldBundle) retireOldBundle(fsImpl, oldBundle, installed);
-    else removeQuiet(previousPathOf(installed)); // a stale `.previous` from an older RightKit survives no install
+    else removeQuiet(previousPathOf(installed));
     removeQuiet(journal);
     swap = null;
     event("replaced", { installed, previous: null, swap: swapMode });
 
-    // A dev install from a build folder (--app) leaves that product registered with Launch Services, which then resolves the bundle
-    // id to it instead of the installed copy (rightkit#1225): unregister it so only the installed copy is known.
     if (opts.app && path.resolve(sourceApp) !== path.resolve(installed)) {
       try { await run(LSREGISTER, ["-u", sourceApp]); event("unregistered", { path: sourceApp }); }
       catch (error) { event("unregister-failed", { path: sourceApp, reason: errText(error) }); }
     }
 
-    // Relaunch hidden and in the background only.
     const relaunch = opts.relaunch === null ? wasRunning : opts.relaunch;
     if (relaunch) {
       failedStage = "relaunch";
-      // By the installed path, never by bundle id: Launch Services may resolve the id to another registered copy (rightkit#1225).
-      // HOME from the password database and no CLAUDE_CONFIG_DIR, so the app never runs with an agent profile's folders (rightkit#690).
       const launchEnv = launchEnvironment(env);
       await execFile("/usr/bin/open", ["-g", "-j", "--env", `HOME=${launchEnv.HOME}`, installed], { env: launchEnv });
       event("relaunched", { bundleId, installed });
@@ -718,7 +649,6 @@ async function verifyBundle(run, app, { assess, staple, dmg = null }) {
   let ticket = null;
   let haveStapler = true;
   if (staple) {
-    // Clean macOS hosts have no Xcode/CLT, so `xcrun stapler` can be missing.
     try { await run("/usr/bin/xcrun", ["--find", "stapler"]); } catch { haveStapler = false; }
   }
   if (staple && !haveStapler) {
@@ -732,8 +662,6 @@ async function verifyBundle(run, app, { assess, staple, dmg = null }) {
     try { await run("/usr/bin/xcrun", ["stapler", "validate", app]); ticket = "app-ticket"; }
     catch (error) {
       if (!dmg) throw new InstallAppError("stapler-validate", `stapler-validate failed for ${app}: ${errText(error)}`);
-      // Standard Tauri flow: the DMG carries the notarization ticket, not the app. Accept only when the
-      // stapled DMG validates, its primary signature is accepted, and Gatekeeper reports the app Notarized Developer ID.
       await step("stapler-validate", "/usr/bin/xcrun", ["stapler", "validate", dmg]);
       await step("spctl-dmg", "/usr/sbin/spctl", ["-a", "-t", "open", "--context", "context:primary-signature", dmg]);
       const assessed = await step("spctl-notarized", "/usr/sbin/spctl", ["-a", "-t", "exec", "-vv", app]);
@@ -781,11 +709,6 @@ async function quitApp(run, kill, sleep, app) {
   return { pids, killed: remaining };
 }
 
-/**
- * The plugin half of the install transaction (rightkit#1442): after the app is in place, register its plugin from the INSTALLED app's plugin folder in every
- * Claude config root and read the version back. `--plugin-dir` is that folder inside the installed app (`--plugin-app` names the app slug, default: the plugin's
- * own name). A failure here is reported as the install's failure: the app is installed, the plugin is not current.
- */
 async function installAppPlugin(opts, emit, deps = {}) {
   const { registerAppPlugin, readPluginManifest } = await import("./plugin-delivery.mjs");
   const pluginDir = path.resolve(opts.pluginDir);

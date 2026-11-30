@@ -3,7 +3,6 @@ import path from "node:path";
 import test from "node:test";
 import { generateCargoNotices } from "./cargo-license-notices.mjs";
 
-// rightkit#1718: the broker runs cargo-about with no working directory of the app's, so every path it reads is absolute.
 test("cargo about gets absolute --config, --manifest-path and template paths, whatever the runner's working directory", () => {
   const appRoot = path.resolve("/repo/apps/coderight-tauri");
   const calls = [];

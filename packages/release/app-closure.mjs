@@ -1,8 +1,3 @@
-// Executing scans follow the selected unit's committed dependency closure. File-only scans stay repository-wide. A pnpm root's lockfile
-// install and audit are workspace scans (they read that root's whole install graph and the network advisory data): they follow the closure.
-// A Cargo scan (metadata, package list, deny, audit) executes cargo, through the broker on a broker host: it is an executing scan,
-// never a file-only one, and follows the Rust closure (no Rust unit in the closure, no Cargo scan).
-// Unknown local dependency edges refuse; they never silently omit checks or authorize every repository unit.
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { parse } from "smol-toml";
@@ -33,7 +28,6 @@ export function manifestDependencyFacts(source) {
   return { paths, inherits };
 }
 
-/** Source-only workspace membership for discovery. No Cargo process is needed for unrelated workspaces. */
 export function cargoMetadataFromManifests({ manifests, readFile }) {
   const docs = new Map();
   for (const file of manifests) {
@@ -64,8 +58,6 @@ export function cargoMetadataFromManifests({ manifests, readFile }) {
       if (ws) {
         const rel = path.posix.relative(at, dir);
         if (!(ws.exclude ?? []).some((p) => glob(p, rel))) {
-          // Cargo automatically includes path dependencies under the workspace root. An exact owner is confirmed by Cargo
-          // for every selected workspace before scans; unrelated workspaces need only their source inventory for file-only checks.
           if ((ws.members ?? []).some((p) => glob(p, rel))) return at;
         }
       }
@@ -87,7 +79,6 @@ export function cargoMetadataFromManifests({ manifests, readFile }) {
   };
 }
 
-/** npm/Rust unit names plus local dependency directories. readFile takes a repository-relative committed path. */
 export function closureOf({ scopeDirs, npmUnits = [], rustUnits = [], readFile }) {
   const dirs = [...new Set(scopeDirs.map((d) => posix(d).replace(/^\.\//, "").replace(/\/$/, "") || "."))].sort();
   const npm = new Set(); const rust = new Set(); const dependencyDirs = new Set();
@@ -119,7 +110,6 @@ export function closureOf({ scopeDirs, npmUnits = [], rustUnits = [], readFile }
     }
   }
   const byDir = new Map(rustUnits.map((u) => [u.dir, u]));
-  // A local npm dependency can own native Cargo sources too. Its executing checks & output binding share that same closure.
   const rustScopes = [...new Set([...dirs, ...dependencyDirs])];
   const queue = rustUnits.filter((u) => rustScopes.some((d) => within(u.dir, d)));
   for (const u of queue) rust.add(u.name);
@@ -136,8 +126,6 @@ export function closureOf({ scopeDirs, npmUnits = [], rustUnits = [], readFile }
       const dir = localDir(base, spec.path); dependencyDirs.add(dir);
       const dep = byDir.get(dir);
       if (!dep) {
-        // Excluded/vendor crates are valid dependency sources, not standalone scan units. Read their committed manifests &
-        // follow their own edges; missing/unreadable paths still refuse before execution.
         const vendored = read(dir, "Cargo.toml", parse);
         if (typeof vendored.package?.name !== "string") throw problem(`${u.dir}/Cargo.toml local dependency ${name} at ${dir} has no committed package`);
         queue.push({ dir, cargoDir: vendored.workspace ? dir : workspaceDir, name: null });
@@ -150,7 +138,6 @@ export function closureOf({ scopeDirs, npmUnits = [], rustUnits = [], readFile }
         local(workspaceDir, inherited, name);
       } else local(u.dir, spec, name);
     }
-    // Workspace source overrides are compile inputs too, including renamed & target-qualified dependencies.
     const ws = workspaceManifest();
     for (const table of [...Object.values(ws.patch ?? {}), ws.replace ?? {}]) for (const [name, spec] of Object.entries(table)) local(workspaceDir, spec, name);
   }
@@ -158,31 +145,21 @@ export function closureOf({ scopeDirs, npmUnits = [], rustUnits = [], readFile }
   return { npm, rust, dirs, dependencyDirs: [...dependencyDirs].sort(), widened: [] };
 }
 
-// The Class A Cargo scans deterministic-scans.mjs plans: `cargo-metadata|cargo-deny|cargo-audit[:<workspace label>]` run in the Cargo workspace
-// named by the scan's `cwd` (none = the repository root workspace); `cargo-package-list:<unit name>` runs for one unit. The workspace label
-// in an id is not always the directory (a crate-per-workspace layout labels by crate), so the workspace is read from `cwd`, never the id.
 const CARGO_WORKSPACE_SCAN = /^(?:cargo-(?:metadata|deny|audit)|build-helpers)(?::.+)?$/;
 const CARGO_PACKAGE_LIST = /^cargo-package-list:(.+)$/;
 const cleanWorkspace = (dir) => posix(dir ?? ".").replace(/^\.\//, "").replace(/\/+$/, "") || ".";
 
-/** A Class A scan that runs cargo (resolves metadata, lists a package, or runs cargo-deny / cargo-audit). */
 export const isCargoScan = (s) => CARGO_WORKSPACE_SCAN.test(String(s.id)) || CARGO_PACKAGE_LIST.test(String(s.id));
 
-/** A scan that runs repository code or cargo: tests, executing rows (tsc, eslint, biome, generators), the suite API contract, and every Cargo scan. */
 export const isExecutingScan = (s) => s.executes === true || s.kind === "test" || s.id === "suite-api" || isCargoScan(s);
 
-/** Keep file-only checks; filter every executing unit check (Cargo scans included) & refuse unclassified repository execution. */
 export function scopeScans(scans, closure, { rustUnits = [], npmUnits = [] } = {}) {
-  // The pnpm roots that hold a unit of the closure: a root's lockfile install and audit (pnpm-lockfile[:<root>], pnpm-audit[:<root>])
-  // read that root's whole install graph, so they run only for these (GC-A03). A Rust-only closure, or a sample app's own root, has none.
   const closureNpmRoots = new Set(npmUnits.filter((u) => closure.npm.has(u.name)).map((u) => cleanWorkspace(u.root ?? ".")));
   const names = rustUnits.map((u) => u.name).sort((a, b) => b.length - a.length);
-  // The Cargo workspaces that hold a unit of the closure: a workspace-level Cargo scan (metadata, deny, audit) runs only for these.
   const closureWorkspaces = new Set(rustUnits.filter((u) => closure.rust.has(u.name)).map((u) => cleanWorkspace(u.cargoDir)));
   const kept = []; const dropped = [];
   for (const s of scans) {
     const npm = /^(?:tsc|eslint|biome|oxlint|test:npm):(.+)$/.exec(s.id);
-    // A cross-target scan id ends in `@<target triple>` (clippy:<crate>@aarch64-apple-darwin, cross-targets.mjs); a crate name never contains `@`.
     const rust = /^(?:clippy|check|check-features|check-dependent|doc|test:rust|test:rust-serial):(.+)$/.exec(s.id);
     const cargoList = CARGO_PACKAGE_LIST.exec(s.id);
     let include = true; let narrowed = null;
@@ -200,8 +177,6 @@ export function scopeScans(scans, closure, { rustUnits = [], npmUnits = [] } = {
     else if (Array.isArray(s.batch?.units)) {
       const selected = s.batch.units.filter((n) => closure.rust.has(n));
       if (selected.length && selected.length !== s.batch.units.length && s.class !== "B") throw problem(`mixed executing batch ${s.id} cannot be scoped exactly`);
-      // --scope accepts Class A snapshot checks only. A mixed Class B batch never runs in this route; retain no partial command
-      // that could compile unrelated units. Scoped B execution is refused by the gate before planning.
       include = selected.length === s.batch.units.length;
     }
     else if (rust) { const owner = rust[1].replace(/@[^@:]+$/, ""); const name = names.find((n) => owner === n || owner.startsWith(`${n}:`)); if (!name) throw problem(`scan ${s.id} has no known Rust owner`); include = closure.rust.has(name); }
@@ -217,7 +192,6 @@ export function scopeScans(scans, closure, { rustUnits = [], npmUnits = [] } = {
   return { scans: kept, dropped };
 }
 
-/** Scope identity also binds scan selection so prior Class A evidence cannot admit another scope. */
 export function scopedPlan(plan, scans, closure) {
   const digest = (rows) => createHash("sha256").update(JSON.stringify(rows)).digest("hex");
   const scopeDigest = digest({ dirs: closure.dirs, npm: [...closure.npm].sort(), rust: [...closure.rust].sort(), dependencyDirs: closure.dependencyDirs });

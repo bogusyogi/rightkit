@@ -1,10 +1,3 @@
-// TestFlight distribution through the App Store Connect API: wait for one EXACT build to finish processing, assign it to beta
-// groups, and (HeardRight parity) put it into external beta review when an external group is selected. A port of HeardRight's
-// scripts/testflight-distribute.py to Node, with the JWT signed in-process from the Keychain key (signAppleApiJwtWithKey)
-// instead of shelling out to openssl on a .p8 file. No App Store submission happens here: the only review object created is
-// the TestFlight beta app review submission, and only when `submitExternalBetaReview` is true.
-//
-// Everything external is injected (`fetchImpl`, `sleep`, `monotonic`, `now`) so tests run no network and no real wait.
 import { signAppleApiJwtWithKey } from "./apple-profile-renew.mjs";
 
 export const ASC_API = "https://api.appstoreconnect.apple.com";
@@ -18,8 +11,6 @@ export class TestFlightError extends Error {
 const fail = (code, message) => { throw new TestFlightError(code, message); };
 const text = (value) => String(value ?? "");
 
-// Apple's limit is 20 minutes; stay well under it (1080 s at most) and renew one minute before expiry, so a 30 minute wait never
-// uses a stale token.
 export const MAX_JWT_LIFETIME_SECONDS = 1080;
 export function createTokenProvider({ privateKey, keyId, issuer, now = () => new Date(), lifetimeSeconds = MAX_JWT_LIFETIME_SECONDS, sign = signAppleApiJwtWithKey }) {
   if (!Number.isInteger(lifetimeSeconds) || lifetimeSeconds < 120 || lifetimeSeconds > MAX_JWT_LIFETIME_SECONDS) fail("TESTFLIGHT_CONFIG_INVALID", `the JWT lifetime must be 120..${MAX_JWT_LIFETIME_SECONDS} seconds`);
@@ -37,11 +28,9 @@ export function createTokenProvider({ privateKey, keyId, issuer, now = () => new
   };
 }
 
-// ---- bounded retry of idempotent calls ----------------------------------------------------------------------------
 export const RETRY_DEFAULTS = Object.freeze({ attempts: 5, baseMs: 1000, maxBackoffMs: 30_000, maxRetryAfterMs: 120_000 });
 const IDEMPOTENT = new Set(["GET", "HEAD", "PUT", "PATCH", "DELETE"]);
 
-/** Seconds or an HTTP date in a Retry-After header, as milliseconds (undefined when absent or unreadable). */
 export function parseRetryAfter(value, nowMs = Date.now()) {
   const raw = String(value ?? "").trim();
   if (!raw) return undefined;
@@ -51,7 +40,6 @@ export function parseRetryAfter(value, nowMs = Date.now()) {
 }
 export const retryableStatus = (status) => status === 429 || (status >= 500 && status <= 599);
 
-/** Delay before retry number `attempt` (0-based): Retry-After when given (capped), else exponential backoff (capped). */
 export function retryDelayMs(attempt, retryAfterMs, { baseMs, maxBackoffMs, maxRetryAfterMs } = RETRY_DEFAULTS) {
   if (retryAfterMs !== undefined) return Math.min(retryAfterMs, maxRetryAfterMs);
   return Math.min(baseMs * 2 ** attempt, maxBackoffMs);
@@ -59,8 +47,6 @@ export function retryDelayMs(attempt, retryAfterMs, { baseMs, maxBackoffMs, maxR
 
 export function createAscClient({ tokenProvider, fetchImpl = globalThis.fetch, apiBase = ASC_API, timeoutMs = 30_000, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), retry = RETRY_DEFAULTS, now = () => Date.now() }) {
   const base = new URL(apiBase);
-  // Only idempotent calls (GET, PATCH, PUT, DELETE) are retried, on a network error, 429 or 5xx, honouring Retry-After. A POST is never
-  // retried: a create that reached Apple but lost its answer must be looked up, not repeated.
   const request = async (method, pathOrUrl, body, { retries = IDEMPOTENT.has(method) ? retry.attempts - 1 : 0 } = {}) => {
     const url = new URL(pathOrUrl, base);
     if (url.origin !== base.origin || !url.pathname.startsWith("/v1/")) fail("TESTFLIGHT_API_INVALID", "an App Store Connect URL is outside the API origin");
@@ -87,7 +73,7 @@ export function createAscClient({ tokenProvider, fetchImpl = globalThis.fetch, a
         try {
           const payload = await response.json();
           detail = (payload?.errors ?? []).map((item) => text(item.detail || item.title)).join("; ");
-        } catch { /* no body */ }
+        } catch {  }
         detail = detail.replace(/Bearer\s+\S+/gi, "Bearer [redacted]").replace(/\s+/g, " ").slice(0, 400);
         fail("TESTFLIGHT_API_FAILED", `App Store Connect ${method} ${url.pathname} failed with HTTP ${response.status}${detail ? `: ${detail}` : ""}`);
       }
@@ -118,16 +104,11 @@ const groupName = (group) => text(group?.attributes?.name || group?.id);
 const isInternal = (group) => Boolean(group?.attributes?.isInternalGroup);
 
 export function normalizeGroupSelection(groups) {
-  // No implicit policy: the app says "all" or names its groups.
   if (groups === "all") return "all";
   if (Array.isArray(groups) && groups.length && groups.every((name) => typeof name === "string" && name.trim())) return [...new Set(groups.map((name) => name.trim()))];
   return fail("TESTFLIGHT_CONFIG_INVALID", 'groups is required: "all" or a non-empty list of beta group names');
 }
 
-/**
- * Wait for the exact build, assign it to the selected beta groups (re-read until the assignment converges), and handle
- * external beta review. Returns the evidence object (no secret in it).
- */
 export async function distributeToTestFlight({
   client, appId, marketingVersion, buildNumber, groups, submitExternalBetaReview = false,
   pollIntervalMs = 20_000, timeoutMs = 30 * 60_000, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -181,8 +162,6 @@ export async function distributeToTestFlight({
   const buildId = text(build.id);
   log(`TestFlight: build ${identity} is VALID (${buildId})`);
 
-  // An internal group with access to all builds gets every build by itself, and App Store Connect refuses to assign one
-  // (HTTP 422 "Cannot add internal group to a build", live run 2026-10-19), so it is not assigned and counts as holding the build.
   const automatic = (group) => isInternal(group) && group.attributes?.hasAccessToAllBuilds === true;
   for (const group of await listGroups()) {
     if (automatic(group)) log(`TestFlight: internal group ${groupName(group)} receives every build (access to all builds)`);
@@ -254,7 +233,6 @@ export async function distributeToTestFlight({
   };
 }
 
-/** The API plan printed by a dry run (pure data, no secret). */
 export function testflightPlan({ appId, marketingVersion, buildNumber, groups, submitExternalBetaReview }) {
   const selection = normalizeGroupSelection(groups);
   return [

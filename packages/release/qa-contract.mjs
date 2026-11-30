@@ -21,9 +21,6 @@ export function validateQaBackdoorContract(root, packageScripts = {}) {
   }
 
   const rustSource = readRustSources(path.join(root, "src-tauri", "src")).replace(/\s+/g, " ");
-  // GATE-CONTRACT GC-A07 (rightkit#1433): the dev copy is the release build plus `qa-native`, so the feature is no longer required to sit behind a
-  // debug-assertions profile (the earlier rule demanded a `compile_error!` for qa-native outside debug builds, which forced a debug profile). An app
-  // that still carries that cfg passes until it adopts GC-A07; what stays required is that the WebDriver registration exists only behind `qa-native`.
   if (!/cfg\s*\([^"]{0,120}feature\s*=\s*"qa-native"/.test(rustSource)
       || !/tauri_plugin_wdio_webdriver::init/.test(rustSource)) {
     issues.push("WebDriver registration must be behind the qa-native feature");
@@ -61,25 +58,11 @@ function readRustSources(root) {
   return files.sort().map((file) => readFileSync(file, "utf8")).join("\n");
 }
 
-// ---------------------------------------------------------------- QA adoption (mandatory for every app)
-//
-// RightKit QA is a mandatory component: every Orthic Labs app must carry a recognised QA lane. Recognised lanes:
-//  - the native wdio lane (`right-qa.config.mjs`, validated by validateQaBackdoorContract above),
-//  - `@rightkit/qa` in any non-node_modules package.json (dependencies or devDependencies), and/or
-//  - `rightkit-qa` in any Cargo.toml (dependencies, dev-dependencies or build-dependencies).
-// `@rightkit/qa-chrome` is the web-UI companion; its presence is not enforced (a UI cannot be detected reliably)
-// but its pin is lag-checked like the others.
-// A pin behind the latest published version (rightkit-versions.json) is a warning; a breaking-bump lag (the
-// `breakingBump` rule rightkit-drift uses) refuses. The only exemption is for repositories that are not apps
-// (qa-adoption-exemptions.json, RightKit-owned: changing it takes a RightKit release). No per-app opt-out.
-
 export const QA_EXEMPTIONS_FILE = "qa-adoption-exemptions.json";
 const NPM_QA = "@rightkit/qa";
 const NPM_QA_CHROME = "@rightkit/qa-chrome";
 const CARGO_QA = "rightkit-qa";
 const NPM_SECTIONS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
-// `.build` is SwiftPM's build folder: its `checkouts/` hold the package.json files of fetched dependencies (a RightKit checkout among them), which are
-// not the app's manifests. CodeRight's doctor read one there and refused the app's QA adoption (2026-11-26).
 const SKIP_DIRS = /^(node_modules(\..*)?|target|vendor|dist|build|\.build|\.git|\.cache|\.right-release)$/;
 const MAX_DEPTH = 6;
 const EXEMPTION_KINDS = ["library", "tooling"];
@@ -90,7 +73,6 @@ const latestFor = (versions, ecosystem, name) => versions.registry
   ? versions.registry[ecosystem]?.[name]
   : ecosystem === "npm" ? versions.stagedNpm?.[name] ?? versions.npm?.[name] : versions.stagedCargo?.[name] ?? versions.cargo?.[name];
 
-/** package.json and Cargo.toml files in the app tree, skipping node_modules (any suffix), target, vendor, dist and the RightKit tree. */
 export function qaManifests(appRoot, { readdir = readdirSync } = {}) {
   const found = [];
   const visit = (dir, depth) => {
@@ -107,11 +89,6 @@ export function qaManifests(appRoot, { readdir = readdirSync } = {}) {
   return found.sort();
 }
 
-/**
- * Native Apple UI-test targets under `appRoot`: an XcodeGen `project.yml` target of `type: bundle.ui-testing`,
- * or an `.xcodeproj` whose `project.pbxproj` declares `com.apple.product-type.bundle.ui-testing`. An XCUITest
- * target is the QA lane of a native iOS or macOS app, which has no package.json or Cargo.toml to pin RightKit QA in.
- */
 export function nativeAppleUiTestLanes(appRoot, { readdir = readdirSync, readFile = readFileSync } = {}) {
   const lanes = [];
   const read = (file) => { try { return readFile(file, "utf8"); } catch { return ""; } };
@@ -134,12 +111,10 @@ export function nativeAppleUiTestLanes(appRoot, { readdir = readdirSync, readFil
   return [...new Set(lanes)].sort();
 }
 
-/** `[dependencies]`-style section header that holds dependencies (including target-specific ones). */
 const DEPENDENCY_HEADER = /^\[\s*(?:target\.[^\]]+\.)?(?:dev-|build-)?dependencies\s*\]/;
 const DEPENDENCY_TABLE_HEADER = /^\[\s*(?:target\.[^\]]+\.)?(?:dev-|build-)?dependencies\.([A-Za-z0-9_-]+)\s*\]/;
 const WORKSPACE_DEPENDENCY = /^\[\s*workspace\.dependencies\s*\]/;
 
-/** `rightkit-qa` declarations in a Cargo.toml: [{ version | null }]. Path, git and workspace deps carry no version. */
 export function cargoQaPins(text, crate = CARGO_QA) {
   const pins = [];
   let section = null;
@@ -172,7 +147,6 @@ export function cargoQaPins(text, crate = CARGO_QA) {
   return pins.map(({ version, local }) => ({ version: local ? null : version }));
 }
 
-/** `@rightkit/qa` style declarations in one parsed package.json. */
 export function npmQaPins(manifest, name) {
   const pins = [];
   for (const section of NPM_SECTIONS) {
@@ -183,7 +157,6 @@ export function npmQaPins(manifest, name) {
   return pins;
 }
 
-/** Normalise a git remote to `host/owner/repo` lowercase, so ssh and https spellings of one repository agree. */
 export function normalizeRepositoryIdentity(url) {
   const text = String(url ?? "").trim().replace(/\.git$/i, "").replace(/\/+$/, "");
   const ssh = text.match(/^(?:ssh:\/\/)?git@([^:/]+)[:/](.+)$/);
@@ -200,16 +173,12 @@ function loadExemptions() {
   try { return JSON.parse(readFileSync(new URL(`./${QA_EXEMPTIONS_FILE}`, import.meta.url), "utf8")); } catch { return { nonAppRepositories: [] }; }
 }
 
-/**
- * The exemption for a repository that is not an app, or null. Matched by git `origin` identity against the
- * RightKit-owned list; the RightKit source tree itself is recognised by its release package, with no list entry.
- */
 export function qaExemption({ appRoot, repoRoot }, { exemptions = loadExemptions(), remote = originRemote, exists = existsSync, readFile = readFileSync } = {}) {
   for (const root of [appRoot, repoRoot].filter(Boolean)) {
     try {
       const manifest = path.join(root, "packages", "release", "package.json");
       if (exists(manifest) && JSON.parse(readFile(manifest, "utf8")).name === "@rightkit/release") return { kind: "tooling", reason: "the RightKit source tree is not an app" };
-    } catch { /* not the RightKit tree */ }
+    } catch {  }
   }
   for (const entry of exemptions.nonAppRepositories ?? []) {
     if (!EXEMPTION_KINDS.includes(entry?.kind) || !entry.reason || !entry.repositoryIdentity) continue;
@@ -222,7 +191,6 @@ export function qaExemption({ appRoot, repoRoot }, { exemptions = loadExemptions
 }
 
 
-/** Pure evaluation: { exempt, lane, refusals[], warnings[] }. */
 export function evaluateQaAdoption({ appRoot, repoRoot, app }, deps = {}) {
   const { readFile = readFileSync, exists = existsSync, versions = loadRightkitVersions() } = deps;
   const exempt = qaExemption({ appRoot, repoRoot }, deps);
@@ -262,7 +230,6 @@ export function evaluateQaAdoption({ appRoot, repoRoot, app }, deps = {}) {
   return { exempt: null, lane, refusals, warnings };
 }
 
-/** Release gate: throws when the app has no QA lane or lags a breaking version; warnings go to `warn`. */
 export function assertQaAdoption(opts, deps = {}) {
   const { warn = (line) => console.error(line) } = deps;
   const result = evaluateQaAdoption(opts, deps);

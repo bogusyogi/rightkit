@@ -1,16 +1,4 @@
 #!/usr/bin/env node
-// `right-release assemble-app`: the production (and dev-artifact) face of the declarative app assembly (`assembly.mac`,
-// `assembly.win`; assembled-app.mjs). The same definition drives `right-release dev` (install-assembled-app.mjs).
-//
-//   assemble-app --platform mac|win --profile release [--build] [--out <dir>] [--config <file>]
-//       lays out the unsigned bundle/payload at assembly.<p>.stagingOutput (the existing sign matrix, notarization and DMG/NSIS
-//       steps read it), writes the release binding (receipt hashes) beside it and verifies both. --build first runs
-//       assembly.<p>.prepare.release and (mac) xcodegen + xcodebuild of the outer app. --profile dev needs --out.
-//   assemble-app --platform mac|win --verify-staged [--signed]
-//       read-only structural proof of the staged output (required files, launchd BundleProgram, bundle id, no dev marker,
-//       the release binding; --signed also runs `codesign --verify --strict --deep`, and skips the byte re-hash).
-//   assemble-app --platform win --package
-//       makensis from assembly.win.nsis over the staged payload, then Authenticode-signs the installer (sign-windows).
 import { spawnSync } from "./background-process.mjs";
 import nodeFs, { existsSync, realpathSync } from "node:fs";
 import { BUILD_LAUNCH_REFUSED, buildLaunch } from "./build-launch.mjs";
@@ -20,7 +8,6 @@ import { assembleMacBundle, assembleWindowsPayload, AssembledAppError, loadStage
 import { buildOuterApp, outerProductPath, resolveAssemblyStorage } from "./install-assembled-app.mjs";
 
 const SIGN_WINDOWS = fileURLToPath(new URL("./sign-windows.mjs", import.meta.url));
-/** This package's own right-release entry: it comes back through the door for its own children (development.mjs OWN_RIGHT_RELEASE). */
 const OWN_RIGHT_RELEASE = fileURLToPath(new URL("./cli/right-release.mjs", import.meta.url));
 const refuse = (code, message) => { throw new AssembledAppError(code, message); };
 
@@ -48,11 +35,6 @@ export function parseAssembleArgs(argv) {
   return opts;
 }
 
-/**
- * GB-59 (GATE commit/broker entry; BR20): every compile-capable prepare step goes through the one build door (build-launch.mjs), like a dev build step: on a
- * broker host it is a carried or adapter job with the step's declared env (a refusal comes before anything is spawned), anywhere else the plain command.
- * This package's own `right-release` keeps its process order (its children come back through the door). Trusted release orchestration stays session-side.
- */
 function runPrepare({ root, spec, env, run, resolveCommand, log, door = buildLaunch, exists = existsSync }) {
   for (const command of spec.prepare.release) {
     const args = (command.args ?? []).map(String);
@@ -72,7 +54,6 @@ function runPrepare({ root, spec, env, run, resolveCommand, log, door = buildLau
   }
 }
 
-/** Where the output goes: --out (relative to the app root) or the declared staging folder. */
 const outputOf = ({ root, spec, opts }) => path.resolve(root, opts.out ?? spec.stagingOutput);
 
 export function findMakensis({ env = process.env, fs = nodeFs, run = spawnSync } = {}) {
@@ -85,13 +66,11 @@ export function findMakensis({ env = process.env, fs = nodeFs, run = spawnSync }
   return refuse("ASSEMBLY_TOOL_MISSING", "makensis (NSIS 3) was not found; install NSIS on the packaging host or set RIGHTKIT_MAKENSIS");
 }
 
-/** The makensis argv for assembly.win.nsis: `{payload}`, `{output}` and `{version}` are substituted in every define. */
 export function nsisArguments({ root, spec, payload, output, version }) {
   const subst = (text) => text.replaceAll("{payload}", payload).replaceAll("{output}", output).replaceAll("{version}", version);
   return ["/V2", ...Object.entries(spec.nsis.defines).map(([name, value]) => `/D${name}=${subst(value)}`), path.resolve(root, spec.nsis.script)];
 }
 
-/** Run one assemble-app invocation. `deps` replaces the process and file-system effects (tests). */
 export async function assembleApp({ root, config, opts, env = process.env, deps = {} }) {
   const d = { fs: nodeFs, run: spawnSync, log: (line) => console.log(line), storage: resolveAssemblyStorage, buildOuter: buildOuterApp, ...deps };
   if (!d.resolveCommand) ({ resolveCommand: d.resolveCommand } = await import("./development.mjs"));
@@ -122,7 +101,6 @@ export async function assembleApp({ root, config, opts, env = process.env, deps 
     const made = d.run(makensis, nsisArguments({ root, spec, payload: out, output, version: String(config.version ?? "") }), { cwd: root, env, stdio: "inherit", windowsHide: true, shell: false });
     if (made.error || made.status !== 0) refuse("ASSEMBLY_BUILD_FAILED", `makensis failed (${made.status ?? made.error?.message})`);
     if (!d.fs.existsSync(output)) refuse("ASSEMBLY_BUILD_FAILED", `makensis did not write ${output}`);
-    // The payload exes were signed by the release sign step; the installer is signed here with RightKit's own signer.
     const signed = d.run(process.execPath, [SIGN_WINDOWS, output], { cwd: root, env, stdio: "inherit", windowsHide: true, shell: false });
     if (signed.error || signed.status !== 0) refuse("ASSEMBLY_SIGNING_FAILED", `sign-windows failed on ${output} (${signed.status ?? signed.error?.message})`);
     d.log(`assemble-app: installer ${output}`);

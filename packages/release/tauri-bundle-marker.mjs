@@ -1,14 +1,3 @@
-// Tauri stamps the bundle kind into the compiled binary as an ASCII marker, and
-// its NSIS bundler rewrites that marker WHILE bundling. Doing that to an EXE we
-// already Authenticode-signed silently invalidates the signature — the installer
-// then ships a binary Windows reports as unsigned/corrupt, which is exactly the
-// failure this module exists to make impossible.
-//
-// The contract: patch the marker to its final value BEFORE signing, so Tauri's
-// own rewrite finds nothing left to change and the signed bytes survive intact.
-// Fail closed on anything ambiguous — a missing marker, more than one marker, or
-// a byte changing outside the marker all mean the assumption no longer holds.
-
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, realpathSync } from "node:fs";
 import path from "node:path";
@@ -34,13 +23,6 @@ export function bundleMarkerBuffer(code) {
   return Buffer.from(`${MARKER_PREFIX}${code}`, "ascii");
 }
 
-/**
- * Rewrite the single unknown bundle marker to the requested bundle kind.
- *
- * Idempotent by design: a binary already carrying the target marker (and no
- * unknown marker) is reported as `alreadyPatched` rather than failing, so a
- * retried build does not have to distinguish "never patched" from "resumed".
- */
 export function patchTauriBundleType(file, { bundle = "nsis", read = readFileSync, write = writeFileSync } = {}) {
   const targetCode = BUNDLE_MARKERS[bundle];
   if (!targetCode) {
@@ -56,9 +38,6 @@ export function patchTauriBundleType(file, { bundle = "nsis", read = readFileSyn
   const targetOffsets = findAll(before, targetMarker);
 
   if (unknownOffsets.length === 0) {
-    // Already patched. tauri-utils 2.10 also compiles the match literal of the target marker into the binary (platform.rs bundle_type), so a
-    // patched binary of that line carries two target markers, the patched static next to the literal (rightkit#1556); an older Tauri, one.
-    // A warm rebuild that reuses the already patched (and signed) output therefore finds 0 unknown and 1 or 2 target markers.
     if (targetOffsets.length === 1 || targetOffsets.length === 2) {
       return {
         file: resolved,
@@ -110,15 +89,10 @@ export function patchTauriBundleType(file, { bundle = "nsis", read = readFileSyn
   };
 }
 
-/** Back-compat alias for the original app-local helper name. */
 export function patchTauriBundleTypeForNsis(file, options = {}) {
   return patchTauriBundleType(file, { ...options, bundle: "nsis" });
 }
 
-/**
- * Report which markers a binary currently carries, without writing. Used by the
- * post-package audit to prove the packaged binary is the one that was signed.
- */
 export function readTauriBundleMarkers(file, { read = readFileSync } = {}) {
   const resolved = path.resolve(file);
   const bytes = read(resolved);

@@ -1,12 +1,3 @@
-// Ownership gate for the STAGED tree (index content), never the working tree: the manual command `right-release ownership --staged`.
-// No git hook runs it any more (docs/GATE-CONTRACT.md: commit runs no local hook check).
-// Authoritative enforcement stays in broker admission and the release gate.
-//
-//   right-release ownership --staged [--app <dir>] [--json]
-//
-// Block-tier findings without a valid exception fail the gate. Advise-tier findings print a
-// summary and pass. A new Cargo.toml/package.json whose name or description matches a catalog
-// capability keyword is advised unless it declares that capability's owner package.
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -30,12 +21,10 @@ function git(cwd, args, { env = cleanEnv(), encoding = "buffer" } = {}) {
   return result.stdout;
 }
 
-/** Repository top-level for a directory, or a thrown error when it is not a Git worktree. */
 export function repositoryRootFor(dir) {
   return realpathSync(String(git(path.resolve(dir), ["rev-parse", "--show-toplevel"], { encoding: "utf8" })).trim());
 }
 
-/** Staged index path for this repository; honors GIT_INDEX_FILE so pre-commit hooks see the real index. */
 function stagedIndex(repoRoot) {
   if (process.env.GIT_INDEX_FILE) return path.resolve(repoRoot, process.env.GIT_INDEX_FILE);
   return path.resolve(repoRoot, String(git(repoRoot, ["rev-parse", "--git-path", "index"], { encoding: "utf8" })).trim());
@@ -45,11 +34,6 @@ function stagedEnv(repoRoot) {
   return { ...cleanEnv(), GIT_INDEX_FILE: stagedIndex(repoRoot) };
 }
 
-/**
- * Materialize the staged index into a throwaway worktree. The temporary repository borrows the
- * real object store through alternates, so blobs are the exact staged bytes. The real HEAD,
- * index, and working tree are never written.
- */
 export function materializeStagedTree(repoRoot) {
   const root = realpathSync(repoRoot);
   const workdir = mkdtempSync(path.join(os.tmpdir(), "rightkit-staged-"));
@@ -73,7 +57,6 @@ export function materializeStagedTree(repoRoot) {
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Keyword index from the catalog: each capability id matches its hyphen, space, or underscore spellings. */
 export function capabilityKeywords(manifest) {
   const byCapability = new Map();
   for (const entry of manifest.capabilities ?? []) {
@@ -106,7 +89,6 @@ function manifestIdentity(file, bytes) {
   return { name: parsed.name ?? "", description: parsed.description ?? "", declared };
 }
 
-/** Advisory: new staged manifests whose name/description mention a capability without declaring its owner. */
 export function newManifestAdvisories(repoRoot, manifest, { env = stagedEnv(repoRoot) } = {}) {
   const added = git(repoRoot, ["diff", "--cached", "--name-only", "--diff-filter=A", "-z"], { env })
     .toString("utf8").split("\0").filter(Boolean)
@@ -128,16 +110,11 @@ export function newManifestAdvisories(repoRoot, manifest, { env = stagedEnv(repo
   return advisories;
 }
 
-/**
- * Scan the staged tree. `scan` and `trust` are injectable for fixtures; production loads the
- * protected trust registry through the scanner itself.
- */
 export function scanStaged(repoRoot, { manifest, scan = checkApp, trust, materialize = materializeStagedTree } = {}) {
   const root = realpathSync(repoRoot);
   const resolvedManifest = manifest ?? JSON.parse(readFileSync(DEFAULT_MANIFEST, "utf8"));
   const staged = materialize(root);
   let result;
-  // Hooks export GIT_DIR/GIT_INDEX_FILE; the scanner's own Git calls must address the staged copy only.
   const saved = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^GIT_/i.test(key)));
   for (const key of Object.keys(saved)) delete process.env[key];
   try {
@@ -175,7 +152,6 @@ export function formatStagedReport(result) {
   return lines.join("\n");
 }
 
-/** CLI entry used by `right-release ownership --staged`. Returns the process exit code. */
 export function main(args, { print = (line) => console.log(line), scanner = scanStaged } = {}) {
   const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
   let repoRoot;

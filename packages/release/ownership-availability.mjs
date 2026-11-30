@@ -1,4 +1,3 @@
-// Publication evidence, rollout staging & adopted pins are separate states.
 export function ownershipAvailability(entry, versions) {
   const name = entry.package;
   const ecosystem = name === "RightKitSwift" || name === "rightkit-swift" ? "swift"

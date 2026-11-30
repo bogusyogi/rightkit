@@ -1,12 +1,3 @@
-// GitHub Releases lane of `right-release publish-update` (Orthic-Labs/rightkit#237).
-//
-// The updater artifacts and their minisign signatures are the ones the r2-rightapps lane already uses: they are
-// signed once by `sign-updater.mjs` with the suite updater key (loaded from the OS credential store, never a
-// key file), sealed, and re-verified by `verifyPublicationRelease`. This module only turns the same
-// `platforms` map the r2 lane builds ({ <platform>: { signature, url } }) into a Tauri v2 static `latest.json`
-// and uploads it, with the bundles and their `.sig` files, as assets of the GitHub release `v<version>`, so
-// `https://github.com/<owner>/<repo>/releases/latest/download/latest.json` resolves. It adds no key and no trust root:
-// a Right Suite app's updater keys come from the Right Suite contract (`resolveUpdaterTrust`), never from the app's config.
 import { createHash, createPublicKey, verify as cryptoVerify } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -16,9 +7,7 @@ import { RIGHT_SUITE_APP_KEYS, RIGHT_SUITE_UPDATER_PUBLIC_KEYS, RIGHT_SUITE_UPDA
 
 const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
-// GitHub rewrites other characters in an asset name, which would make the manifest url differ from the asset.
 const ASSET_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$/;
-// Tauri v2 updater platform keys: <os>-<arch>, optionally <os>-<arch>-<installer>.
 const PLATFORM_RE = /^(?:windows|darwin|linux)-(?:x86_64|aarch64|i686|armv7)(?:-(?:nsis|msi|app|appimage|deb|rpm))?$/;
 export const UPDATER_KEY_ID_RE = /^[0-9A-F]{16}$/;
 
@@ -50,16 +39,10 @@ export function githubAssetUrl(repo, tag, name) {
   return `https://github.com/${assertGitHubRepository(repo)}/releases/download/${tag}/${assertAssetName(name)}`;
 }
 
-/** The stable URL an app configures as its updater endpoint (resolves to the newest non-draft, non-prerelease release). */
 export function githubLatestJsonUrl(repo) {
   return `https://github.com/${assertGitHubRepository(repo)}/releases/latest/download/${LATEST_JSON_NAME}`;
 }
 
-/**
- * Key id (16 upper-case hex digits, as minisign prints it) of the key that made a Tauri `.sig` file's content.
- * The `.sig` text is base64 of a minisign signature file; its second line is base64 of
- * [2-byte algorithm][8-byte key id, little endian][64-byte signature].
- */
 export function updaterSignatureKeyId(signatureText) {
   return parseMinisignSignature(signatureText)?.keyId ?? null;
 }
@@ -97,20 +80,15 @@ function parseMinisignPublicKey(publicKeyText) {
     if (raw.length === 42 && ["Ed", "ED"].includes(raw.subarray(0, 2).toString("latin1"))) {
       return { keyId: Buffer.from(raw.subarray(2, 10)).reverse().toString("hex").toUpperCase(), key: raw.subarray(10) };
     }
-  } catch { /* fall through to raw forms */ }
+  } catch {  }
   try {
     const raw = Buffer.from(text, "base64");
     if (raw.length === 42 && ["Ed", "ED"].includes(raw.subarray(0, 2).toString("latin1"))) return { keyId: Buffer.from(raw.subarray(2, 10)).reverse().toString("hex").toUpperCase(), key: raw.subarray(10) };
     if (raw.length === 32) return { keyId: null, key: raw };
-  } catch { /* invalid below */ }
+  } catch {  }
   return null;
 }
 
-/**
- * Cryptographic minisign (Ed25519) verification over the EXACT artifact bytes. `Ed` signatures
- * cover the bytes directly; `ED` signatures cover their BLAKE2b-512 prehash. Returns false (never
- * throws) for any malformed signature/key, key-id mismatch, or bad signature.
- */
 export function verifyMinisignSignature(bytes, signatureText, publicKeyText) {
   const sig = parseMinisignSignature(signatureText);
   const pub = parseMinisignPublicKey(publicKeyText);
@@ -123,28 +101,14 @@ export function verifyMinisignSignature(bytes, signatureText, publicKeyText) {
   } catch { return false; }
 }
 
-/**
- * Require a cryptographically valid minisign signature over `bytes` under `publicKeyText` (for a suite app, the
- * contract key `resolveUpdaterTrust` returns). The key-id check (`assertUpdaterKeyId`) names the wrong key; this is the seal/upload gate.
- */
 export function assertUpdaterSignature(bytes, signatureText, publicKeyText, label = "updater signature") {
   if (!verifyMinisignSignature(bytes, signatureText, publicKeyText)) {
     throw new PublicationError("PUBLICATION_SIGNATURE_INVALID", `${label} does not cryptographically verify over the exact artifact bytes under the declared updater public key`);
   }
 }
 
-// Case-insensitively: release config accepts app names in any case, and a different spelling must not move the trust root out of the contract.
 export const isSuiteUpdaterApp = (app) => typeof app === "string" && RIGHT_SUITE_APP_KEYS.includes(app.toLowerCase());
 
-/**
- * The updater trust a sealed signature is checked against: `{ keyId, publicKey, suite }`. `now` is unix seconds and `keys` the
- * accepted-key list, both injectable for tests.
- *
- * A Right Suite app (RIGHT_SUITE_APP_KEYS) takes its key from the contract so a config cannot swap the trust root: the key id is
- * the configured `distribution.updaterKeyId` or else the contract's signing key, it must be a listed, unexpired key, and a declared
- * public key must be that key's exact contract text. Any other app (Ember has its own updater key) keeps the declared key as the
- * only trust root and the key id stays optional.
- */
 export function resolveUpdaterTrust({ app, configuredPublicKey, configuredKeyId, now = Math.floor(Date.now() / 1000), keys = RIGHT_SUITE_UPDATER_PUBLIC_KEYS } = {}) {
   if (!isSuiteUpdaterApp(app)) {
     if (typeof configuredPublicKey !== "string" || !configuredPublicKey.trim()) {
@@ -167,10 +131,6 @@ export function resolveUpdaterTrust({ app, configuredPublicKey, configuredKeyId,
   return { keyId, publicKey: accepted.publicKey, suite: true };
 }
 
-/**
- * Refuses a signature made by any key other than `expectedKeyId`. Pass `trust.keyId` from `resolveUpdaterTrust`. An undefined id
- * is a no-op only for an app outside the Right Suite; with `app` set to a suite app the id is resolved and enforced even when omitted.
- */
 export function assertUpdaterKeyId(signatureText, expectedKeyId, label = "updater signature", { app, now, keys } = {}) {
   if (isSuiteUpdaterApp(app)) expectedKeyId = resolveUpdaterTrust({ app, configuredKeyId: expectedKeyId, now, keys }).keyId;
   if (expectedKeyId === undefined) return;
@@ -179,7 +139,6 @@ export function assertUpdaterKeyId(signatureText, expectedKeyId, label = "update
   if (actual !== expectedKeyId) throw new PublicationError("PUBLICATION_SIGNATURE_KEY_MISMATCH", `${label} was not made by updater key ${expectedKeyId} (found ${actual ?? "unreadable"})`);
 }
 
-/** Tauri v2 static manifest. `platforms` is { <target>: { signature, url } }, exactly what the r2 lane builds. */
 export function buildLatestJson({ version, notes, pubDate, platforms }) {
   assertUpdaterVersion(version);
   const entries = Object.entries(platforms ?? {});
@@ -193,18 +152,12 @@ export function buildLatestJson({ version, notes, pubDate, platforms }) {
   return { version, notes: notes ?? "", pub_date: pubDate, platforms: sorted };
 }
 
-/** The win and mac runs publish separately to one latest.json: keep the other platform's entries for the same version. */
 export function mergeLatestJson(existing, next) {
   if (!existing) return next;
   if (existing.version !== next.version) throw new PublicationError("PUBLICATION_MANIFEST_CONFLICT", `remote latest.json is for ${existing.version}, not ${next.version}; refusing to overwrite it`);
   return buildLatestJson({ version: next.version, notes: next.notes, pubDate: next.pub_date, platforms: { ...(existing.platforms ?? {}), ...next.platforms } });
 }
 
-/**
- * Uploads the sealed updater bundles, their signatures and latest.json to release `tag` of `repo`, creating the
- * (public, non-draft) release when it does not exist. Every sealed asset is byte-verified after upload; latest.json
- * is read back and compared. `assets` is [{ file, evidence }] with the sealed artifact as evidence.
- */
 export function publishGitHubUpdaterRelease({ repo, tag, title, notes, assets, latest, stateDir, dryRun = false, run = runCommand }) {
   assertGitHubRepository(repo);
   const byName = new Map();
@@ -213,7 +166,6 @@ export function publishGitHubUpdaterRelease({ repo, tag, title, notes, assets, l
     if (byName.has(name) && byName.get(name).file !== asset.file) throw new PublicationError("PUBLICATION_ASSET_NAME_INVALID", `duplicate updater asset name: ${name}`);
     byName.set(name, asset);
   }
-  // A dry run makes no network call: it only reports the assets it would publish.
   if (dryRun) return { status: "would-publish", tag, assets: [...byName.keys(), LATEST_JSON_NAME] };
   const existing = run("gh", ["release", "view", tag, "--repo", repo, "--json", "tagName"], { allowFailure: true });
 
@@ -230,7 +182,6 @@ export function publishGitHubUpdaterRelease({ repo, tag, title, notes, assets, l
     if (inspectRemoteAsset(tag, repo, asset.file, run, asset.evidence) !== "match") throw new PublicationError("PUBLICATION_REMOTE_VERIFY_FAILED", `GitHub release asset missing after upload: ${repo}/${tag}/${path.basename(asset.file)}`);
   }
 
-  // Merge with the other platform's entries, then upload latest.json last so it never points at a missing asset.
   const downloadDir = path.join(stateDir, "remote-latest");
   rmSync(downloadDir, { recursive: true, force: true });
   mkdirSync(downloadDir, { recursive: true });

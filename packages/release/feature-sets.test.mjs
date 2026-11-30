@@ -1,4 +1,3 @@
-// Host-scoped feature sets and `unlintedFeatures` (ci/gate.config.json rust.<crate>; feature-sets.mjs; docs/GATE-CONTRACT.md "Feature sets").
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -83,8 +82,6 @@ test("unlintedFeatures: reasons are required; a crate that names any gets no --a
   assert.deepEqual(defaultCheckFeatureSets({ unlintedFeatures: { regen: "why" } }, "fx"), []);
 });
 
-// ---- planning ------------------------------------------------------------------------------------------------------------------
-
 function fixture(names = ["fx"]) {
   fs.mkdirSync(scratch, { recursive: true });
   const root = fs.mkdtempSync(path.join(scratch, "rk-featuresets-"));
@@ -119,11 +116,9 @@ test("planning: a host plans only the sets that name it, and no row names a fore
   assert.deepEqual(rowIds(win).filter((id) => !id.includes("@")), ["clippy:fx:0", "clippy:fx:1", "doc:fx", "test:rust:fx:0", "test:rust:fx:1"]);
   assert.equal(featuresOfRow(win, "clippy:fx:1"), "vulkan");
   assert.deepEqual(rowIds(linux), [], "the crate is scoped to darwin and win32 by platforms: no row on linux");
-  // 0.6.95: a host plans rows for its own target only (crossTargetsFor returns none), for an unscoped set as for a scoped one.
   assert.deepEqual(rowIds(darwin).filter((id) => id.includes("@")), []);
   assert.deepEqual(rowIds(win).filter((id) => id.includes("@")), []);
   assert.ok(!rowIds(darwin).some((id) => /^clippy:fx:[12]@/.test(id)));
-  // No default `--all-features` check row and no `regen` feature on any row: it is unlinted.
   for (const result of [darwin, win]) {
     assert.ok(!rowIds(result).some((id) => id.startsWith("check-features")), "checkFeatureSets [[]] adds no check row");
     for (const id of rowIds(result)) assert.ok(!/regen|all-features/.test(JSON.stringify(result.scans.find((s) => s.id === id).args)), id);
@@ -175,7 +170,6 @@ test("no-change proof: rustCratePlan equals the pre-scoping formula for every ex
     }
   }
   assert.ok(compared > 100, `compared ${compared} crate plans`);
-  // The only host-scoped entries in the repository: the three tts crates (Metal/Vulkan/BLAS) and the four with a sqlcipher-system check set.
   assert.deepEqual(Object.entries(config).filter(([name, own]) => hasHostScopedSets(own, name)).map(([name]) => name).sort(), ["rightkit-bench", "rightkit-credentials", "rightkit-db", "rightkit-transcript-library", "rightkit-tts", "rightkit-tts-qwen", "rightkit-tts-qwen-sys"]);
 });
 
@@ -189,7 +183,6 @@ test("no-change proof: planScans rows of existing crates come from the configure
       const sets = Array.isArray(config[name].featureSets) && config[name].featureSets.length ? config[name].featureSets : [[]];
       const ids = new Set(result.scans.map((s) => s.id));
       sets.forEach((_set, i) => assert.ok(ids.has(sets.length === 1 ? `test:rust:${name}` : `test:rust:${name}:${i}`), `${name} ${platform} test ${i}`));
-      // 0.6.95: a lint row for the host target, and no row for a foreign target.
       assert.ok([...ids].some((id) => id.startsWith("clippy:") && id.includes(name) && !id.includes("@")), `${name} ${platform}: a lint row for its own target`);
       for (const target of Object.values(CROSS_TARGETS)) assert.ok(![...ids].some((id) => id.startsWith(`clippy:${name}`) && id.endsWith(`@${target}`)), `${name} ${platform}: no row for ${target}`);
     }
@@ -202,11 +195,8 @@ test("requiredScanIds: a host's required set is its own sets; a crate with host-
   assert.ok(ids("darwin").includes("clippy:fx:1") && !ids("darwin").includes("clippy:fx:2"));
   assert.ok(ids("win32").includes("clippy:fx:1") && ids("darwin").includes("doc:fx"));
   assert.throws(() => requiredScanIds({ units: ["fx"], crateFeatures: { fx: SCOPED }, exists }), /host-scoped sets: the host's platform/);
-  // an array-only crate needs no platform
   assert.ok(requiredScanIds({ units: ["fx"], crateFeatures: { fx: { featureSets: [[], ["--features", "a"]] } }, exists }).includes("clippy:fx:1"));
 });
-
-// ---- coverage ------------------------------------------------------------------------------------------------------------------
 
 test("coverage: a feature is covered when any declared set enables it, whatever its hosts", () => {
   const sets = rustCoverageSets(SCOPED, "fx");
@@ -251,14 +241,11 @@ test("a crate with no explicit sets and unlintedFeatures gets a generated set th
   assert.deepEqual(planned.lintSets, [[], ["--features", "metal,native,vulkan"]]);
   assert.deepEqual(planned.checkSets, []);
   assert.deepEqual(featureCoverageProblems({ name, manifestText: MANIFEST, sets: rustCoverageSets(effective, name), unlinted: own.unlintedFeatures }), []);
-  // without unlintedFeatures the generated set is --all-features, as before
   const plain = effectiveCrateFeatures({ crateFeatures: { [name]: {} }, units: [name], manifestOf: () => MANIFEST })[name];
   assert.deepEqual(rustCratePlan(plain, "darwin", name).lintSets, [[], ["--all-features"]]);
   assert.throws(() => effectiveCrateFeatures({ crateFeatures: { [name]: { unlintedFeatures: { regen: "" } } }, units: [name], manifestOf: () => MANIFEST }), /rust\.fx\.unlintedFeatures\.regen needs a non-empty reason/);
   assert.throws(() => effectiveCrateFeatures({ crateFeatures: { [name]: { featureSets: [{ features: [], hosts: ["mac"], hostsReason: "x" }] } }, units: [name], manifestOf: () => MANIFEST }), /rust\.fx\.featureSets\[0\]\.hosts/);
 });
-
-// ---- the repository's own entries ------------------------------------------------------------------------------------------------
 
 test("ci/gate.config.json: the four host-scoped crates are linted on the host that can build them, nothing is uncovered", () => {
   const config = JSON.parse(fs.readFileSync(path.join(repoRoot, "ci", "gate.config.json"), "utf8")).rust;
@@ -280,8 +267,6 @@ test("ci/gate.config.json: the four host-scoped crates are linted on the host th
   }
 });
 
-// ---- local publication and the evidence it must show --------------------------------------------------------------------------------
-
 test("localTestPlan: a host plans its own sets; no step names a foreign target and an unprovisioned zig refuses nothing", () => {
   const scopedOnly = { rust: { fx: { platforms: ["darwin", "win32"], platformsReason: "fixture", featureSets: [{ features: [], hosts: ["darwin", "win32"], hostsReason: "x" }, { features: ["--features", "metal"], hosts: ["darwin"], hostsReason: "x" }], checkFeatureSets: [[]] } } };
   const stepsOf = (config, platform) => localTestPlan({ kind: "cargo", unit: "fx", dir: "crates/fx", config, batch: false, platform }).steps.map((step) => step.args.join(" "));
@@ -294,7 +279,6 @@ test("localTestPlan: a host plans its own sets; no step names a foreign target a
     assert.ok(!stepsOf(scopedOnly, "win32").some((s) => s.includes("metal")));
     assert.equal(localTestPlan({ kind: "cargo", unit: "fx", dir: "crates/fx", config: scopedOnly, platform: "win32" }).featureLabels.join("|"), "default");
     assert.deepEqual(localTestPlan({ kind: "cargo", unit: "fx", dir: "crates/fx", config: scopedOnly, platform: "linux" }).featureLabels, ["not built on linux (ci/gate.config.json platforms)"]);
-    // 0.6.95: an unscoped set has no cross step either
     const mixed = { rust: { fx: { platforms: ["darwin", "win32"], platformsReason: "fixture", featureSets: [[], { features: ["--features", "metal"], hosts: ["darwin"], hostsReason: "x" }] } } };
     process.env.RIGHTKIT_CROSS_CC_DIR = path.join(scratch, "zig-fixture");
     const cross = stepsOf(mixed, "darwin").filter((s) => s.includes("--target"));
@@ -325,17 +309,12 @@ test("publication evidence: the batch must show the sets of the host that produc
   });
   const batchOf = (...rows) => ({ tree, workspaces: { fx: workspace }, checks: rows });
   const missing = (batch, platform) => batchClippyMissingForHost(batch, evidence, SCOPED, platform, workspace).map(({ features, target }) => `${features.join(" ") || "default"} @ ${target ?? "native"}`);
-  // darwin produced: default and metal, native only (0.6.95: no foreign-target row is planned or required)
   const darwinBatch = batchOf(row([]), row(["--features", "metal"]));
   assert.deepEqual(missing(darwinBatch, "darwin"), []);
   assert.deepEqual(missing(batchOf(row([])), "darwin"), ["--features metal @ native"]);
-  // the same batch from win32 is not evidence of win32's sets: vulkan is missing
   assert.deepEqual(missing(darwinBatch, "win32").sort(), ["--features vulkan @ native"]);
-  // a metal row for a foreign target is never required
   assert.ok(!missing(batchOf(row([])), "darwin").some((m) => m.startsWith("metal") && !m.endsWith("@ native")));
-  // every declared set scoped to other hosts: nothing this host's batch could prove
   const other = { featureSets: [{ features: [], hosts: ["win32"], hostsReason: "x" }] };
   assert.equal(batchClippyMissingForHost(darwinBatch, evidence, other, "darwin", workspace).length, 1);
-  // an entry with no object: every set, native only
   assert.deepEqual(batchClippyMissingForHost(batchOf(row([])), evidence, { featureSets: [[]] }, "darwin", workspace).map((m) => m.target), []);
 });

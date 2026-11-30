@@ -1,19 +1,3 @@
-// The rightkit-qa runner an app's `qa.version` names, obtained the one sanctioned way (rightkit#1309 pins are routine; never a PATH binary).
-//
-// `right-release qa` used to take the runner from `qa.runner` (a file inside the source) or the first `rightkit-qa` on PATH. A source snapshot holds no
-// runner and PATH is not a trust root, so a package stage's source QA had nothing admissible to run. The runner is now a managed tool, the pattern of
-// scan-tool-enrolment.mjs:
-//
-//   record   `<managed data root>/qa-runners/<mac|win>/record.json`, `{schema, platform, runners: {<version>: {path, sha256, version}}, enrolledAt}`, and the
-//            binary itself at `<managed data root>/qa-runners/<platform>/<version>/rightkit-qa[.exe]`: a COPY the enrol operation made, so a later
-//            `cargo clean` or target rotation cannot change what a receipt digests. Outside every repository and snapshot.
-//   enrol    `enrollQaRunner` (also `right-release qa runner enroll`): the operator names a built file (RightKit's own gate-built `crates/rightkit-qa`
-//            output) and the version; the file must be a regular executable that answers `--version` with exactly `rightkit-qa <version>`; its copy is
-//            digested and recorded. A second enrolment of the same version is a rotation and needs `rotate`.
-//   use      `resolveManagedQaRunner`: the record names the version the app declared; the managed file must still be a real file inside the managed
-//            directory whose sha256 IS the recorded one and which still answers `--version` as that version. Anything else refuses, naming it.
-//   admit    unchanged and separate: the sealed receipt carries the runner's sha256, and qa-admission-policy.json `approvedRunners` (version + platform +
-//            sha256, release-qa-policy.mjs approve-runner) decides whether the receipt is admitted. This module trusts nothing on its own.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -33,7 +17,6 @@ export class QaRunnerError extends Error {
 }
 const fail = (code, message) => { throw new QaRunnerError(code, message); };
 
-/** True when `qa.version` names a rightkit-qa release (`0.10.0`), as opposed to the legacy QA plan version (`"1"`). */
 export const isRunnerVersion = (version) => SEMVER.test(String(version ?? ""));
 
 export const runnerExecutableName = (platform) => (platform === "win" ? "rightkit-qa.exe" : "rightkit-qa");
@@ -51,7 +34,6 @@ export const qaRunnerFile = ({ dataRoot, platform, version }) => {
 const sha256OfFile = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const isInside = (child, parent) => { const rel = path.relative(parent, child); return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel); };
 
-/** The runner's own answer to `--version` must be exactly `rightkit-qa <version>`; the file that answers is the file that is digested. */
 function assertReportsVersion(file, version, spawn) {
   const run = spawn(file, ["--version"], { encoding: "utf8", windowsHide: true, timeout: 30000 });
   const output = String(run?.stdout ?? "").trim();
@@ -74,10 +56,6 @@ function readRecord({ dataRoot, platform }) {
   return { file, record };
 }
 
-/**
- * The explicit enrol operation. `runner` is a built rightkit-qa file (an absolute path); its copy under the managed directory is what is recorded.
- * Enrols on the host whose platform it is (the bytes are executed here to read their version). Returns `{ file, runnerFile, entry, rotated }`.
- */
 export function enrollQaRunner({ dataRoot, platform, runner, version, rotate = false, spawn = spawnSync, hostPlatform = process.platform, now = () => new Date() }) {
   checkPlatform(platform);
   if (HOST_PLATFORM[hostPlatform] !== platform) fail("RK_QA_RUNNER_PLATFORM", `a ${platform} runner is enrolled on a ${platform} host (this is ${hostPlatform}): its bytes are executed to read their version`);
@@ -108,11 +86,6 @@ export function enrollQaRunner({ dataRoot, platform, runner, version, rotate = f
   return { file, runnerFile: target, entry, rotated: Boolean(had) };
 }
 
-/**
- * The managed runner for `version` on `platform`: `{ file, sha256, version, source: "managed" }`, or a typed refusal. The record is read, the file it names
- * must be the managed copy (inside the managed directory, not a link), its bytes must still hash to the recorded sha256, and it must still answer
- * `--version` with that version. There is no fallback: a missing enrolment is a refusal that names the operation that makes one.
- */
 export function resolveManagedQaRunner({ dataRoot, platform, version, spawn = spawnSync }) {
   checkPlatform(platform);
   if (!isRunnerVersion(version)) fail("RK_QA_RUNNER_VERSION", `qa.version ${JSON.stringify(version)} is not a rightkit-qa version (major.minor.patch)`);
@@ -131,7 +104,6 @@ export function resolveManagedQaRunner({ dataRoot, platform, version, spawn = sp
   return { file: expected, sha256: actual, version, source: "managed" };
 }
 
-/** `node qa-runner.mjs enroll --data-root <dir> --platform mac|win --runner <file> --version <v> [--rotate]` or `show --data-root <dir> --platform mac|win`. */
 export function main(argv, { out = (m) => process.stdout.write(`${m}\n`), err = (m) => process.stderr.write(`${m}\n`), env = process.env, spawn, program = "qa-runner.mjs" } = {}) {
   const [command, ...rest] = argv;
   const opt = (name) => { const i = rest.indexOf(name); return i < 0 ? undefined : rest[i + 1]; };

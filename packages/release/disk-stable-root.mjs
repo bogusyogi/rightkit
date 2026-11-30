@@ -4,10 +4,6 @@ import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { previousPathOf, stagingPathOf, swapInPlace } from "./in-place-install.mjs";
 
-// The scheduled disk job must never bind to a pnpm store, a pnpm global hash directory or a checkout: those move or vanish
-// on upgrade. `disk schedule install` copies the installed package into this per-user root and binds the job to it.
-// See docs/architecture/development-installed-product-boundary.md (installed bindings use a stable `current` root).
-
 const pathFor = (platform) => (platform === "win32" || platform === "win" ? path.win32 : path.posix);
 
 export function stableRootPath({ platform = process.platform, env = process.env, home = os.homedir() } = {}) {
@@ -31,7 +27,6 @@ export function isUnderStable(file, stable, platform = process.platform) {
 
 const readJson = (file) => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } };
 
-// Walk up from `from` looking for `node_modules/<name>` (or `<name>` directly inside a node_modules directory).
 function findDependency(name, from) {
   let dir = from;
   for (;;) {
@@ -44,8 +39,6 @@ function findDependency(name, from) {
   }
 }
 
-/** Runtime dependency directories of a package (transitive), as `{ name, dir }`, found beside the package (lexical path
- * first, then its real path, so pnpm's symlinked layout works). */
 export function collectDependencies(pkgRoot) {
   const found = new Map();
   const visit = (root) => {
@@ -53,7 +46,7 @@ export function collectDependencies(pkgRoot) {
     for (const name of deps) {
       if (found.has(name)) continue;
       let real = root;
-      try { real = realpathSync(root); } catch { /* keep lexical */ }
+      try { real = realpathSync(root); } catch {  }
       const dir = findDependency(name, root) ?? findDependency(name, real);
       if (!dir) throw new Error(`disk: dependency ${name} of ${root} was not found beside the installed package`);
       found.set(name, dir);
@@ -64,15 +57,11 @@ export function collectDependencies(pkgRoot) {
   return [...found].map(([name, dir]) => ({ name, dir }));
 }
 
-/** Copy the installed @rightkit/release package (and its dependencies) into the stable root. The new tree is built in
- * the fixed `current.staging`, swapped in by rename (the old copy is parked at `current.previous` only until the
- * smoke test at `current` passes, then deleted; a failed swap or smoke run renames it back). No copy is retained.
- * Returns `{ stable, cli, version, replaced, unchanged }`. */
 export function installStableRoot({ cli, platform = process.platform, env = process.env, home = os.homedir(), now = Date.now(), nodePath = process.execPath, smoke = true } = {}) {
   const stable = stableRootPath({ platform, env, home });
   const stableCli = stableCliPath(stable, platform);
   let realCli = cli;
-  try { realCli = realpathSync(cli); } catch { /* keep lexical */ }
+  try { realCli = realpathSync(cli); } catch {  }
   if (isUnderStable(cli, stable, platform) || isUnderStable(realCli, stable, platform)) {
     return { stable, cli: stableCli, version: readJson(path.join(stable, "node_modules", "@rightkit", "release", "package.json"))?.version, replaced: false, unchanged: true };
   }
@@ -83,9 +72,8 @@ export function installStableRoot({ cli, platform = process.platform, env = proc
 
   const parent = path.dirname(stable);
   mkdirSync(parent, { recursive: true });
-  // Legacy per-pid names from earlier versions; the fixed names are `current.staging` and `current.previous`.
   for (const name of readdirSync(parent)) {
-    if (/^current\.(staging|prev)-/.test(name)) try { rmSync(path.join(parent, name), { recursive: true, force: true }); } catch { /* in use: leave it */ }
+    if (/^current\.(staging|prev)-/.test(name)) try { rmSync(path.join(parent, name), { recursive: true, force: true }); } catch {  }
   }
   const staging = stagingPathOf(stable);
   const previous = previousPathOf(stable);
@@ -107,8 +95,6 @@ export function installStableRoot({ cli, platform = process.platform, env = proc
     rmSync(staging, { recursive: true, force: true });
     throw error;
   }
-  // Swap first, then smoke-run at the fixed `current` path (never from the staging path). A failed run renames
-  // the transiently parked `current.previous` back; a passed run deletes it (nothing is retained).
   const replaced = existsSync(stable);
   try {
     swapInPlace({
@@ -125,15 +111,13 @@ export function installStableRoot({ cli, platform = process.platform, env = proc
   return { stable, cli: stableCli, version: pkg.version, replaced, unchanged: false };
 }
 
-/** Registered schedule target: the CLI path the launchd job or Windows task runs, or null when none is registered. */
 export function readScheduleBinding({ platform = process.platform, home = os.homedir(), file, run = spawnSync, label = "RightKit Disk Hygiene", plistFile } = {}) {
   if (platform === "darwin") {
     const plist = plistFile ?? file ?? path.join(home, "Library", "LaunchAgents", "dev.rightkit.disk-hygiene.plist");
     if (!existsSync(plist)) return null;
-    // Parse the plist natively: launchd/plutil formatting and XML escaping must not change the binding.
     const result = run("/usr/bin/plutil", ["-extract", "ProgramArguments", "json", "-o", "-", "--", plist], { encoding: "utf8" });
     let args;
-    try { if (result.status === 0) args = JSON.parse(String(result.stdout)); } catch { /* malformed binding fails evaluation below */ }
+    try { if (result.status === 0) args = JSON.parse(String(result.stdout)); } catch {  }
     const valid = Array.isArray(args) && typeof args[0] === "string" && typeof args[1] === "string";
     return valid ? { node: args[0], cli: args[1], source: plist } : { node: null, cli: null, source: plist };
   }
@@ -145,7 +129,6 @@ export function readScheduleBinding({ platform = process.platform, home = os.hom
   return { node: exe ?? null, cli: quoted ? quoted[1] : (args.split(/\s+/)[0] || null), source: label };
 }
 
-/** Evaluate a binding against the stable root. */
 export function evaluateBinding(binding, { platform = process.platform, env = process.env, home = os.homedir(), exists = existsSync } = {}) {
   if (!binding) return { registered: false, ok: true, problems: [] };
   const stable = stableRootPath({ platform, env, home });
@@ -159,7 +142,6 @@ export function evaluateBinding(binding, { platform = process.platform, env = pr
   return { registered: true, ok: problems.length === 0, problems, cli: binding.cli, node: binding.node, stable };
 }
 
-/** `disk run` self-check: this process's own package must be intact and a registered schedule must be bound to the stable root. */
 export function selfCheck({ moduleDir, platform = process.platform, env = process.env, home = os.homedir(), binding = () => readScheduleBinding({ platform, home }), exists = existsSync } = {}) {
   const problems = [];
   const pkg = readJson(path.join(moduleDir, "package.json"));

@@ -15,7 +15,6 @@ export function runSignUpdater(args, {
   env = process.env, platform = process.platform, cwd = process.cwd(),
   execCredential = execWithUpdaterCredential, resolvePnpm = resolvePnpmCli,
   signMac = signMacUpdaterFiles, exists = existsSync, remove = rmSync, read = (file) => readFileSync(file, "utf8"), log = console.log,
-  // The artifact-path context of a door split (release-artifact-path.mjs, row 7.04c): `--file` is then the bound Cargo target's, never the checkout's.
   artifactPaths = null,
 } = {}) {
   const files = [];
@@ -47,11 +46,10 @@ export function runSignUpdater(args, {
   for (const key of Object.keys(signingEnv)) {
     if (["TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"].includes(key.toUpperCase())) delete signingEnv[key];
   }
-  // The credential store holds whichever key was last provisioned, so the signature, not the request, says what signed the file.
   const assertSignedByExpectedKey = (file) => {
     if (keyId === undefined) return;
     let found = null;
-    try { found = updaterSignatureKeyId(read(`${file}.sig`)); } catch { /* an unreadable signature is refused below */ }
+    try { found = updaterSignatureKeyId(read(`${file}.sig`)); } catch {  }
     if (found !== keyId) throw new Error(`updater signature ${file}.sig was not made by updater key ${keyId} (found ${found ?? "unreadable"})`);
   };
   for (const file of files) {

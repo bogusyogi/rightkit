@@ -1,6 +1,3 @@
-// Minimal PE import reader: names of DLLs a Windows binary loads (regular + delay-load).
-// Pure Buffer parsing so dependency closure checks run on any host.
-
 export const PE_MACHINES = Object.freeze({ 0x8664: "x64", 0xaa64: "arm64", 0x014c: "x86" });
 
 function fail(message) { throw Object.assign(new Error(message), { code: "PE_INVALID" }); }
@@ -55,7 +52,6 @@ export function readPeImports(bytes) {
       delayImports.add(cstring(name));
     }
   }
-  // Optional header Subsystem is at offset 68 in both PE32 and PE32+ (2 = WINDOWS_GUI, 3 = WINDOWS_CUI).
   const subsystem = buf.readUInt16LE(optional + 68);
   return { machine, architecture: PE_MACHINES[machine] ?? `0x${machine.toString(16)}`, subsystem, imports: [...imports], delayImports: [...delayImports] };
 }

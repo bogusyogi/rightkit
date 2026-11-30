@@ -23,17 +23,11 @@ const pair = (value, label, positive = false) => {
 
 const definedOnly = (object) => Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined));
 
-/** Layer explicit options over an appdmg-style spec file (`spec`); explicit values win. */
 export function resolveDmgOptions(input = {}) {
   const { spec, ...explicit } = input;
   return spec ? { ...readDmgSpec(spec, { app: explicit.app }), ...definedOnly(explicit) } : explicit;
 }
 
-/**
- * Developer ID sign a finished disk image (#646): secure timestamp, no hardened runtime (a disk image has none), an
- * optional stable `--identifier`, strict verification, and an optional signing receipt (the sign-macos.mjs shape) so a
- * later notarize step can bind to it. It never notarizes or uploads. Developer ID only: no ad hoc or Apple Development fallback.
- */
 export function signBuiltDmg({ file, identifier, receipt }) {
   const identity = resolveMacosDeveloperIdIdentity();
   const files = signMacosEntries([{ file, hardenedRuntime: false, options: [], ...(identifier ? { identifier } : {}) }], {
@@ -53,10 +47,6 @@ export function signBuiltDmg({ file, identifier, receipt }) {
   return files;
 }
 
-/**
- * Build the branded DMG; with `sign: true` (CLI `--sign`) it is then Developer ID signed (`identifier`, `signReceipt`
- * optional) and a signing failure removes the unsigned image so nothing downstream can pick it up. `signDmg` is injectable.
- */
 export function buildDmg(input = {},
 { platform = process.platform, run = spawnSync, makeAlias = backgroundAlias,
   log = (event) => console.error(JSON.stringify(event)), sleep, signDmg = signBuiltDmg } = {}) {
@@ -84,7 +74,6 @@ export function buildDmg(input = {},
   }
   if (background) {
     background = path.resolve(background);
-    // Existing Right Suite backgrounds include TIFF; accept PNG & TIFF without conversion.
     if (!statSync(background).isFile() || !/\.(png|tiff?)$/i.test(background)) throw fail("DMG_INVALID_OPTIONS", "background must be PNG or TIFF");
     if (/\.png$/i.test(background) && !readFileSync(background).subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) {
       throw fail("DMG_INVALID_OPTIONS", "invalid PNG signature");
@@ -103,7 +92,6 @@ export function buildDmg(input = {},
     if (result.error || result.status !== 0) throw fail("DMG_COMMAND_FAILED", `${tool} ${args[0]} failed: ${result.error?.message ?? result.stderr ?? result.status}`);
     return result;
   };
-  // Detach flakes with "Resource busy": bounded retry with backoff, then -force as the last resort.
   const detach = () => {
     const outcome = detachWithRetrySync({ mount, log, ...(sleep ? { sleep } : {}),
       detach: (args) => run("/usr/bin/hdiutil", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], shell: false, timeout: 300000 }) });
@@ -113,21 +101,16 @@ export function buildDmg(input = {},
   try {
     mkdirSync(stage); mkdirSync(mount);
     command("/usr/bin/ditto", [app, path.join(stage, path.basename(app))]);
-    // The compressed DMG cannot be scanned afterwards: scan the staged payload before it is packed. An unreadable
-    // path or a finding fails; the "no binary at all" check lives in release.mjs, which knows the signed app.
     assertNoQaControl([stage], "dmg staging");
     symlinkSync("/Applications", path.join(stage, "Applications"));
     const relative = background ? path.join(".background", path.basename(background)) : null;
     if (relative) { mkdirSync(path.join(stage, ".background")); copyFileSync(background, path.join(stage, relative)); }
-    // Include layout headroom in hdiutil's source-folder size estimate. Alias
-    // CNIDs become available only after mounting, when this reservation is replaced.
     writeFileSync(path.join(stage, ".DS_Store"), Buffer.alloc(64 * 1024));
     command("/usr/bin/hdiutil", ["create", "-fs", "HFS+", "-format", "UDRW", "-volname", volname, "-srcfolder", stage, rw]);
     attaching = true;
     command("/usr/bin/hdiutil", ["attach", "-readwrite", "-nobrowse", "-noautoopen", "-mountpoint", mount, rw]);
     attached = true; attaching = false;
     if (volumeIcon) {
-      // Custom volume icon: .VolumeIcon.icns at the root plus the volume's kHasCustomIcon (0x0400) Finder flag.
       copyFileSync(volumeIcon, path.join(mount, ".VolumeIcon.icns"));
       const finderInfo = Buffer.alloc(32); finderInfo.writeUInt16BE(0x0400, 8);
       command("/usr/bin/xattr", ["-wx", "com.apple.FinderInfo", finderInfo.toString("hex"), mount]);
@@ -141,7 +124,6 @@ export function buildDmg(input = {},
     renameSync(compressed, out);
     let signed;
     if (sign) {
-      // Developer ID sign the finished image. A failure removes the unsigned image: nothing downstream may pick it up.
       try { signed = signDmg({ file: out, ...(identifier ? { identifier } : {}), ...(signReceipt ? { receipt: path.resolve(signReceipt) } : {}) }); }
       catch (error) {
         rmSync(out, { force: true });
@@ -159,7 +141,6 @@ export function buildDmg(input = {},
       try { detach(); attached = false; attaching = false; }
       catch (error) { log({ event: "dmg-cleanup-failed", mount, work, message: error.message }); }
     }
-    // Never recurse through a mount that failed to detach.
     if (!attached && !attaching) rmSync(work, { recursive: true, force: true });
   }
 }
@@ -171,7 +152,6 @@ export function parseDmgArguments(args) {
   flags.set("--identifier", "identifier"); flags.set("--receipt", "signReceipt");
   const options = {};
   for (let i = 1; i < args.length; i += 2) {
-    // `--sign` is the one value-less flag: Developer ID sign the finished image (#646).
     if (args[i] === "--sign") { if (options.sign !== undefined) throw fail("DMG_INVALID_OPTIONS", "invalid option: --sign"); options.sign = true; i -= 1; continue; }
     const key = flags.get(args[i]);
     if (!key || options[key] !== undefined || !args[i + 1] || args[i + 1].startsWith("--")) throw fail("DMG_INVALID_OPTIONS", `invalid option: ${args[i]}`);

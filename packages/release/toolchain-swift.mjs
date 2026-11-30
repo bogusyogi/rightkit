@@ -1,19 +1,4 @@
 #!/usr/bin/env node
-// `right-release toolchain swift --version <x.y[.z]> --sha256 <pin> [--url <https url>] [--github-env] [--json]`
-// (Orthic-Labs/rightkit#436): the one owner of the pinned Swift toolchain install on Windows, replacing the swift.org installer
-// block copied into SwiftRight's workflows and release script.
-//
-//   1. download the swift.org Windows release installer (default URL derived from the version), or reuse a file already on disk;
-//   2. refuse unless its sha256 equals the pin (checked before anything runs, and a bad download is deleted);
-//   3. skip the install when the pinned version is already the swift.exe on PATH, else run it silently (`/quiet /norestart`;
-//      exit 0 and 3010 pass, anything else prints the log tail and fails);
-//   4. find swift.exe (the refreshed Machine/User PATH, then the installer's Toolchains folders), require `swift --version` to
-//      report the pinned version, and find the Swift runtime bin (`Runtimes\\<ver>\\usr\\bin`, marked by swiftCore.dll);
-//   5. with `--github-env` (GITHUB_ENV / GITHUB_PATH set), export what the installer changed: variables it added or changed in
-//      the Machine/User environment (SDKROOT and friends; values are never printed, only names) and the new PATH entries,
-//      the swift directory and the runtime bin.
-//
-// Windows only. It never signs, never builds and reads no secret; the sha256 pin is the trust anchor, not the URL.
 import { createHash } from "node:crypto";
 import nodeFs from "node:fs";
 import os from "node:os";
@@ -32,15 +17,12 @@ const fail = (code, message, details) => { throw new ToolchainError(code, messag
 
 const VERSION = /^\d+\.\d+(?:\.\d+)?$/;
 const SHA256 = /^[0-9A-Fa-f]{64}$/;
-/** Variables the installer may legitimately set; these names are never exported to later steps even when they changed. */
 const NEVER_EXPORT = /^(?:GITHUB_|RUNNER_|ACTIONS_|NODE_OPTIONS$|BASH_ENV$|ENV$|COMSPEC$|PATHEXT$|TEMP$|TMP$|PATH$)/i;
 
-/** swift.org release installer URL for a version (x86_64 Windows 10+). */
 export function swiftInstallerUrl(version) {
   return `https://download.swift.org/swift-${version}-release/windows10/swift-${version}-RELEASE/swift-${version}-RELEASE-windows10.exe`;
 }
 
-/** Validate the options; returns the normalized { version, sha256 (lower case), url, githubEnv, json }. */
 export function resolveSwiftOptions(raw) {
   const errors = [];
   if (typeof raw.version !== "string" || !VERSION.test(raw.version)) errors.push("--version must be a Swift release such as 6.4.0");
@@ -67,10 +49,6 @@ export function parseToolchainArgs(argv) {
   return opts;
 }
 
-/**
- * What an installer run changed: variables whose Machine or User value is new or different (never PATH, never a denied name,
- * never a name or value GITHUB_ENV cannot carry on one line), and the PATH entries it added. Pure.
- */
 export function diffInstallerEnvironment(before, after) {
   const changed = {};
   for (const level of ["Machine", "User"]) {
@@ -88,14 +66,12 @@ export function diffInstallerEnvironment(before, after) {
 
 const READ_ENVIRONMENT = "$ErrorActionPreference='Stop'; $r=@{}; foreach($l in 'Machine','User'){ $h=@{}; foreach($e in [Environment]::GetEnvironmentVariables($l).GetEnumerator()){ $h[[string]$e.Key]=[string]$e.Value }; $r[$l]=$h }; $r | ConvertTo-Json -Compress -Depth 4";
 
-/** The Machine and User environment as the registry holds it now ({ Machine: {...}, User: {...} }). */
 export function readInstallerEnvironment(run = nodeSpawnSync) {
   const result = run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", READ_ENVIRONMENT], { encoding: "utf8", windowsHide: true, shell: false });
   if (result?.error || result?.status !== 0) fail("TOOLCHAIN_ENVIRONMENT_UNREADABLE", `cannot read the Machine/User environment (${result?.error?.message ?? `exit ${result?.status}`})`);
   try { return JSON.parse(String(result.stdout)); } catch { return fail("TOOLCHAIN_ENVIRONMENT_UNREADABLE", "the environment listing was not JSON"); }
 }
 
-/** Depth-limited search for `name` below `root` (the installer's Toolchains folder). */
 function findBelow(fs, root, name, depth = 6) {
   if (depth < 0 || !fs.existsSync(root)) return undefined;
   let entries;
@@ -124,10 +100,6 @@ async function defaultDownload(url, file, { fs = nodeFs } = {}) {
 
 const sha256OfFile = (fs, file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
-/**
- * Install (or confirm) the pinned Swift toolchain. Every effect is injectable: platform, env, fs, run, download(url, file) ->
- * sha256 hex, tmpdir, log. Returns { version, swift, runtimeBin, installed, exported: { variables: [names], path: [entries] } }.
- */
 export async function installSwiftToolchain(rawOptions, deps = {}) {
   const options = resolveSwiftOptions(rawOptions);
   const platform = deps.platform ?? process.platform;
@@ -145,7 +117,6 @@ export async function installSwiftToolchain(rawOptions, deps = {}) {
   const currentPath = env.Path ?? env.PATH ?? "";
   const onPath = (pathEnv) => pathEnv.split(";").map((dir) => dir.trim()).filter(Boolean).map((dir) => win.join(dir, "swift.exe")).find((candidate) => fs.existsSync(candidate));
 
-  // Already the pinned version: nothing to install. The pin is still the contract for a fresh install below.
   let installed = false;
   let swift = onPath(currentPath);
   let pathEnv = currentPath;
@@ -161,11 +132,10 @@ export async function installSwiftToolchain(rawOptions, deps = {}) {
       const download = deps.download ?? ((url, file) => defaultDownload(url, file, { fs }));
       const actual = String(await download(options.url, installer)).toLowerCase();
       if (actual !== options.sha256) {
-        try { fs.rmSync(installer, { force: true }); } catch { /* best effort */ }
+        try { fs.rmSync(installer, { force: true }); } catch {  }
         fail("TOOLCHAIN_HASH_MISMATCH", `Swift installer sha256 ${actual} does not match the pin ${options.sha256}; the download was removed and nothing was installed`, { expected: options.sha256, actual });
       }
     }
-    // Hash the bytes that will run, not the bytes that were streamed: a file reused from disk was checked above.
     const onDisk = sha256OfFile(fs, installer);
     if (onDisk !== options.sha256) fail("TOOLCHAIN_HASH_MISMATCH", `Swift installer on disk sha256 ${onDisk} does not match the pin ${options.sha256}`, { expected: options.sha256, actual: onDisk });
     before = readInstallerEnvironment(run);
@@ -174,7 +144,7 @@ export async function installSwiftToolchain(rawOptions, deps = {}) {
     if (result?.error) fail("TOOLCHAIN_INSTALL_FAILED", `could not start the Swift installer: ${result.error.message}`);
     if (result.status !== 0 && result.status !== 3010) {
       let tail = "";
-      try { tail = String(fs.readFileSync(installLog)).split(/\r?\n/).slice(-60).join("\n"); } catch { /* no log */ }
+      try { tail = String(fs.readFileSync(installLog)).split(/\r?\n/).slice(-60).join("\n"); } catch {  }
       fail("TOOLCHAIN_INSTALL_FAILED", `Swift installer failed with exit code ${result.status}${tail ? `\n${tail}` : ""}`, { exitCode: result.status });
     }
     installed = true;
@@ -193,7 +163,6 @@ export async function installSwiftToolchain(rawOptions, deps = {}) {
     if (!probe.ok) fail("TOOLCHAIN_VERSION_MISMATCH", `the installed swift.exe does not report Swift version ${options.version}: ${probe.text.trim().split(/\r?\n/)[0] ?? "no output"}`, { swift });
   }
 
-  // Runtimes\<version>\usr\bin is a sibling of Toolchains under the install root (swiftCore.dll marks it).
   let installRoot;
   for (let cursor = win.dirname(swift); cursor && win.dirname(cursor) !== cursor; cursor = win.dirname(cursor)) {
     if (win.basename(cursor).toLowerCase() === "toolchains") { installRoot = win.dirname(cursor); break; }

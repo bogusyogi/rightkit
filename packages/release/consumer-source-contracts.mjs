@@ -1,21 +1,3 @@
-// Consumer source contracts: files-only check rules for mechanisms that failed consumer CI minutes into a run, read as data before
-// any build (SellRight's historical Class A rows of the consumer audit). Like the shell contract, every rule is
-// { id, gap, run({ root, files }) } and returns findings [{ file, subject, problem, fix }]: `root` holds the exported tree, `files`
-// is the posix path of every tracked file, `problem` starts with "<file>:<line>", and rule|file|subject (no line number) is the
-// identity an app baseline names. Node builtins only (preflight runs with no node_modules); no repository code, workflow, script,
-// Vite or Caddy config is executed, imported or evaluated: workflow YAML, package.json and Caddyfiles are read as text.
-//
-//   workflow-action-pair     CA-04  one job runs github/codeql-action init/autobuild/analyze at different refs (SellRight dependabot
-//                                   PRs #263/#264 bumped init or analyze alone to v4.39.0: the job fails at analyze)
-//   referenced-input         CA-07  a command input a checkout does not have: a package.json script or workflow `run:` that runs
-//                                   `node|sh|bash|python <file>` absent from the commit or outside the repository, a `pnpm --dir`
-//                                   / `npm --prefix` directory, workflow `working-directory` or `cache-dependency-path` that is absent
-//   caddy-global-options     CA-08  a Caddyfile whose first block is (or, with its {$VAR} address empty, becomes) the global options
-//                                   block while it holds site directives such as `encode` (Caddy refuses "unrecognized global option")
-//
-// Legitimate exceptions stay accepted: build outputs (dist/, build/, out/, target/, node_modules/ ...), anything spelled with a
-// variable, glob or expression, directories a workflow checks out or downloads into (`path:` of actions/checkout or
-// download-artifact), fixtures (a fixtures/ or testdata/ tree), and Caddy global options this rule does not know (plugins add them).
 import path from "node:path";
 import fs from "node:fs";
 
@@ -26,13 +8,11 @@ const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, r
 const lineOf = (text, offset) => text.slice(0, offset).split("\n").length;
 const workflowFiles = (files) => files.filter((f) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(f)).sort();
 
-// ---- a line reader for GitHub workflow YAML (block style, the form workflows are written in) ------------------------------------
 const unquote = (value) => {
   const v = value.trim();
   if ((v.startsWith('"') && v.endsWith('"') && v.length > 1) || (v.startsWith("'") && v.endsWith("'") && v.length > 1)) return v.slice(1, -1);
   return v;
 };
-/** `value` without a trailing ` # comment` (outside quotes). */
 const stripComment = (value) => {
   let quote = null;
   for (let i = 0; i < value.length; i += 1) {
@@ -44,12 +24,6 @@ const stripComment = (value) => {
   return value;
 };
 
-/**
- * Every `key: value` of a block-style YAML document: { line, key, value, block, path, items }. `path` is the chain of keys above and
- * including this one; `items[i]` is the sequence-item number of path[i] (null outside a sequence item), so two keys of one step share
- * the item number at the step's depth. A block scalar (`|`, `>`) is `block: [{ line, text }]` and its lines are not read as keys.
- * Flow collections and anchors are not followed (workflows rarely use them; a key inside one is simply not seen).
- */
 export function yamlEntries(text) {
   const lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
   const out = [];
@@ -100,7 +74,6 @@ export function yamlEntries(text) {
   return out;
 }
 
-/** The steps of each job: Map(job -> [{ item, entries }]) and the job-level and workflow-level defaults.run.working-directory. */
 function workflowJobs(entries) {
   const jobs = new Map();
   const stepOf = new Map();
@@ -120,9 +93,6 @@ function workflowJobs(entries) {
 }
 const stepGet = (step, ...rel) => step.entries.find((e) => e.rel.length === rel.length && e.rel.every((k, i) => k === rel[i])) ?? null;
 
-// ---- CA-04: paired actions in one job run one version --------------------------------------------------------------------------
-// CodeQL's init writes the database and configuration that autobuild and analyze read; the action refuses a job whose steps come from
-// different releases. A ref is compared exactly: `@v4` beside `@<sha> # v4.38.3` is also two refs (the tag moves).
 const PAIRED_ACTIONS = [{ repo: "github/codeql-action", parts: new Set(["init", "autobuild", "analyze", "resolve-environment"]) }];
 
 function workflowActionPair({ root, files }) {
@@ -158,16 +128,12 @@ function workflowActionPair({ root, files }) {
   return out;
 }
 
-// ---- CA-07: a command input the checkout does not have -------------------------------------------------------------------------
-// Directories a build or install writes: a path through one of them is produced, not committed.
 const PRODUCED_SEGMENT = /^(dist|dist-[^/]*|build|out|\.output|target|node_modules|coverage|\.next|\.nuxt|\.svelte-kit|\.turbo|\.cache)$/;
 const DYNAMIC = /[$*?[\]{}%`~<>]|^\(|\)$/;
 const SCRIPT_EXT = /\.(?:mjs|cjs|js|mts|cts|ts|tsx|sh|bash|py)$/;
-// Interpreter flags that take the next word as their value.
 const FLAG_VALUE = new Set(["--import", "--require", "-r", "--loader", "--experimental-loader", "--conditions", "-C", "--input-type", "--test-reporter", "--test-reporter-destination", "--env-file", "--title", "--stack-size", "-c", "-o", "-m", "-W", "-X"]);
 const EVAL_FLAG = /^(-e|--eval|-p|--print|-c|-m)$/;
 
-/** Shell words of one command line: quotes kept together, `&&`, `||`, `;`, `|` and newlines split commands. */
 export function shellCommands(text) {
   const commands = [];
   let words = [];
@@ -190,10 +156,6 @@ export function shellCommands(text) {
   return commands;
 }
 
-/**
- * The repository inputs one command names, given its words: [{ kind: "file" | "dir", value }]. `cd` is returned as { kind: "cd" }.
- * Only shapes that are certainly paths are read: the script an interpreter runs, and the directory pnpm/npm/yarn is pointed at.
- */
 export function commandInputs(words) {
   const w = words;
   let i = 0;
@@ -226,7 +188,6 @@ export function commandInputs(words) {
   return out;
 }
 
-/** A path matcher for the tracked .gitignore files: a path (or a directory above it) the repository ignores is produced, not committed. */
 export function gitignoreMatcher(root, files) {
   const rules = new Map();
   for (const f of files.filter((x) => /(^|\/)\.gitignore$/.test(x))) {
@@ -269,7 +230,6 @@ function trackedIndex(files) {
   for (const f of files) { let d = path.posix.dirname(f); while (d !== "." && !dirSet.has(d)) { dirSet.add(d); d = path.posix.dirname(d); } }
   return { fileSet, dirSet };
 }
-/** What `value` (relative to `cwd`, both posix and repository-relative) is: "outside", "skip" (dynamic or produced) or its normalized path. */
 function resolveInput(cwd, value, produced = [], ignored = () => false) {
   if (DYNAMIC.test(value) || value === "" || value.startsWith("/")) return { state: "skip" };
   const joined = path.posix.normalize(path.posix.join(cwd, value));
@@ -331,10 +291,6 @@ function referencedInput({ root, files }) {
     if (text === null) continue;
     const entries = yamlEntries(text);
     const { jobs, topDefaultsDir } = workflowJobs(entries);
-    // Directories a step checks out or downloads into exist only at run time. Only an unconditional actions/checkout or
-    // actions/download-artifact step earlier in the same job guarantees one; a step with `if:` or `continue-on-error`, an
-    // actions/cache restore (a miss restores nothing), a later step and another job's step do not, and an input under such a
-    // path is reported UNSUPPORTED instead of passing.
     const producers = [];
     for (const [job, { steps }] of jobs) steps.forEach((step, i) => {
       const u = stepGet(step, "uses");
@@ -391,7 +347,6 @@ function referencedInput({ root, files }) {
         const run = stepGet(step, "run");
         if (run) {
           const lines = run.block ? run.block : [{ line: run.line, text: run.value }];
-          // One shell per step: a `cd` carries to the lines after it.
           let dir = cwd;
           for (const { line, text: l } of lines) {
             const commands = shellCommands(l);
@@ -407,13 +362,9 @@ function referencedInput({ root, files }) {
   return out;
 }
 
-// ---- CA-08: Caddyfile global options ---------------------------------------------------------------------------------------------
-// HTTP handler and site directives: never a global option. Names that are both (log, metrics) and unknown names (a plugin's global
-// option) are not judged.
 const SITE_DIRECTIVES = new Set(["abort", "acme_server", "basic_auth", "basicauth", "bind", "encode", "error", "file_server", "forward_auth", "fs", "handle", "handle_errors", "handle_path", "header", "intercept", "invoke", "log_append", "log_name", "log_skip", "map", "method", "php_fastcgi", "push", "redir", "request_body", "request_header", "respond", "reverse_proxy", "rewrite", "root", "route", "skip_log", "templates", "tls", "tracing", "try_files", "uri", "vars"]);
 const caddyFiles = (files) => files.filter((f) => /(^|\/)(Caddyfile(\.[^/]*)?|[^/]+\.caddyfile)$/i.test(f) && scanned(f) && !FIXTURE_TREE.test(f)).sort();
 
-/** Top-level blocks of a Caddyfile: [{ header, line, directives: [{ name, line }] }] (directives at depth 1 only). */
 export function caddyBlocks(text) {
   const blocks = [];
   let depth = 0;
@@ -451,8 +402,6 @@ function caddyGlobalOptions({ root, files }) {
       out.push({ file, subject: `global:${site[0].name}`, problem: `${file}:${site[0].line} \`${site[0].name}\` sits in the global options block (the first block, with no address): Caddy refuses it as an unrecognized global option`, fix: `move ${site.map((d) => d.name).join(", ")} into a site block (an address before its {)` });
       continue;
     }
-    // A site address spelled only with environment placeholders and no non-empty default: an empty variable leaves the block with
-    // no address, and the first block without one is the global options block.
     const fragile = first.header.every((t) => /^\{\$[A-Za-z_][A-Za-z0-9_]*(?::)?\}$/.test(t.replace(/,$/, "")));
     if (fragile) {
       const vars = first.header.map((t) => /\{\$([A-Za-z0-9_]+)/.exec(t)[1]);

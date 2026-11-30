@@ -1,15 +1,3 @@
-// The right-release source split (docs/GATE-CONTRACT.md "Commit-only build"; item 7 rows 7.03 to 7.05).
-//
-// Under the commit-only build the gate selects a commit, syncs it into a gate-owned snapshot and runs every stage from there. A
-// right-release child the door starts for a stage (dev, test, stage-sidecar) therefore runs with its cwd inside the SNAPSHOT: its
-// sources, its config and every command it spawns resolve there. What stays with the CHECKOUT is the git context the door run was
-// made in (the run file, the primary-checkout rule, the commit's object database) and every output or cache right-release owns
-// (`.right-release/...`).
-//
-// The split is never taken from a flag or from the child's own idea of the repository. The door writes it into its live run file
-// (gate-stages.mjs startRun `source`) and names the checkout in RK_GATE_CHECKOUT; this module re-reads the run file, requires the
-// run alive, and requires the process to sit inside the snapshot that run names. Anything inconsistent throws (fail closed): a
-// child told it is split that cannot prove it never builds from where it stands.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
@@ -27,10 +15,6 @@ const real = (p) => { try { return fs.realpathSync.native(p); } catch { return p
 const fold = (p) => (process.platform === "win32" || process.platform === "darwin" ? p.toLowerCase() : p);
 const contains = (parent, child) => { const rel = path.relative(fold(real(parent)), fold(real(child))); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
 
-/**
- * The split this process runs under, or null when RK_GATE_CHECKOUT is not set (the checkout route: hosted CI, or no door).
- * Throws SourceSplitError when it is set and anything about it cannot be proven. `run` runs git (tests inject a double).
- */
 export function readSourceSplit({ env = process.env, cwd = process.cwd(), run = spawnSync, readFile, alive } = {}) {
   const named = env[CHECKOUT_ENV];
   if (named === undefined || named === "") return null;
@@ -56,13 +40,8 @@ export function readSourceSplit({ env = process.env, cwd = process.cwd(), run = 
   });
 }
 
-/** Whether `file` lies inside the split's snapshot. */
 export const inSnapshot = (split, file) => contains(split.snapshot, file);
 
-/**
- * The git context a door-checked step needs: `{ commonDir, commit }` of the live run for a split process, else of the git
- * repository at `cwd` (HEAD), else null. door.mjs, web-build and the right-release CLI ask the same question, so they share it.
- */
 export function doorContextFor({ cwd = process.cwd(), env = process.env, run = spawnSync } = {}) {
   const split = readSourceSplit({ env, cwd, run });
   if (split) return { commonDir: split.commonDir, commit: split.commit, split };

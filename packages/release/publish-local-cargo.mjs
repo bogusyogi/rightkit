@@ -1,22 +1,4 @@
 #!/usr/bin/env node
-// `right-release publish-local cargo --crate <name> --commit <sha> --compile-report <file>`: the local crates route (Adrian, 2026-11-03,
-// rightkit#1471: "the npm and crates are both local ... feel free to push but no ci"). The crates.io token is cargo's own,
-// stored by cargo's macOS Keychain provider; on the Mac this command reads it through /usr/bin/security and hands it to its one `cargo publish`
-// call (cargo's own provider is admitted per program path, which the broker's pinned toolchain changes).
-//
-// It publishes exactly one commit's crate, and only when:
-//   1. the commit is on origin/main;
-//   2. a unit-gate report (`rightkit-gate --to compile --unit cargo:<name> --commit <sha> --receipt-out <file>`, schema
-//      rightkit.unit-gate-report/1) from either broker host names this crate and version, this exact commit and its tree, with the
-//      check and compile stages ok: the gate's Class A and its broker compile of that commit are the verification;
-//      or a unit-list receipt (`rightkit-gate --to compile --units-file <file> --receipt-dir <dir>`, schema
-//      rightkit.unit-list-compile/1, one per unit of one shared run) names this crate with status "passed", this exact commit, and
-//      binds every recorded command to this commit and tree with a passing broker seam receipt (rightkit#1560);
-//   3. the version is not on crates.io yet.
-// The commit's `crates/` folder is exported (git archive) to a temporary folder; `cargo package` and `cargo publish` run there with
-// `--no-verify --locked` and compile nothing, so they run with the broker's own cargo directly, as the gate's Class A cargo does
-// (GATE-CONTRACT GC-A11; RustRight serves only a repository's primary checkout). The crates.io index checksum must then equal the
-// sha256 of the packaged .crate.
 import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -26,17 +8,8 @@ import { fileURLToPath } from "node:url";
 import { directCargoPath } from "./managed-cargo.mjs";
 
 export const UNIT_REPORT_SCHEMA = "rightkit.unit-gate-report/1";
-/** The per-unit receipt a unit-list run writes (`rightkit-gate --to compile --units-file <file> --receipt-dir <dir>`): one shared run, one receipt per unit (rightkit#1560). */
 export const UNIT_LIST_COMPILE_SCHEMA = "rightkit.unit-list-compile/1";
 
-/**
- * Why a unit-list receipt does not prove this crate at this commit; empty when it does. The gate writes status "passed" only when its
- * shared run exited 0, its union was verified and every requirement of the unit passed (rightkit-gate.mjs, the unit-list report). This
- * re-checks what the file itself carries: the unit, the exact commit, every recorded command bound to that commit and tree with a
- * passing broker seam receipt as its last attempt, every requirement and every scan passed (a scan with evidence of its own must show a
- * broker seam receipt; one answered from the gate's cache has none). The receipt names no version: the caller
- * reads the version from the commit's own Cargo.toml, and the commit and tree are bound here.
- */
 export function unitListCompileProblems(report, { name, commit, tree }) {
   const problems = [];
   const unit = `cargo:${name}`;
@@ -59,8 +32,6 @@ export function unitListCompileProblems(report, { name, commit, tree }) {
   for (const r of requirements) if (r?.selector !== unit || !passed(r?.status)) problems.push(`requirement ${r?.id} (${JSON.stringify(r?.selector)}) is ${JSON.stringify(r?.status)}`);
   const scans = Array.isArray(report?.scans) ? report.scans : [];
   if (!scans.length) problems.push("no scan is recorded for the unit");
-  // A scan the run answered from the gate's cache carries no evidence of its own (the pass was stored by the run that executed it); a scan
-  // that carries evidence must carry a broker seam receipt. The unit's own commands above are never answered without one.
   for (const sc of scans) {
     if (!passed(sc?.status)) problems.push(`scan ${sc?.id} is ${JSON.stringify(sc?.status)}`);
     else if (sc.snapshotEvidence !== undefined && !seamReceipt(sc.snapshotEvidence)) problems.push(`scan ${sc?.id} carries evidence that is not a broker seam receipt`);
@@ -68,7 +39,6 @@ export function unitListCompileProblems(report, { name, commit, tree }) {
   return problems;
 }
 
-/** The Keychain item cargo's macOS provider stores the crates.io token under. */
 export const CARGO_KEYCHAIN_SERVICE = "cargo-registry:https://github.com/rust-lang/crates.io-index";
 const KEYCHAIN_READ_MS = 60_000;
 const PUBLISH_CALL_MS = 10 * 60_000;
@@ -90,15 +60,8 @@ export function parseArgs(argv) {
   return out;
 }
 
-/** The per-unit result of a together compile (gate/compile.mjs unitResult): each crate carries its own result and the broker job that proves each call. */
 export const UNIT_RESULT_SCHEMA = "rightkit.unit-result/1";
 
-/**
- * Why a unit result does not prove this crate at this commit; empty when it does. It must name the unit, the exact commit and tree, say
- * "passed", show lint, test build and tests passed (docs too when the crate has a library call), and every call that named the crate must have
- * passed with a broker job as evidence (a request id and the sha256 of its signed receipt). A call skipped because it had already passed for this
- * commit carries the job that proved it then.
- */
 export function unitResultProblems(report, { name, commit, tree }) {
   const problems = [];
   const unit = `cargo:${name}`;
@@ -120,7 +83,6 @@ export function unitResultProblems(report, { name, commit, tree }) {
   return problems;
 }
 
-/** The reasons a unit-gate report does not prove this crate, version and commit compiled; empty when it does. */
 export function compileReportProblems(report, { name, version, commit, tree }) {
   if (report?.schema === UNIT_RESULT_SCHEMA) return unitResultProblems(report, { name, commit, tree });
   if (report?.schema === UNIT_LIST_COMPILE_SCHEMA) return unitListCompileProblems(report, { name, commit, tree });
@@ -135,7 +97,6 @@ export function compileReportProblems(report, { name, version, commit, tree }) {
   return problems;
 }
 
-/** crates.io sparse index path for a crate name (https://doc.rust-lang.org/cargo/reference/registry-index.html#index-files). */
 export function indexPath(name) {
   const n = name.toLowerCase();
   if (n.length <= 2) return `${n.length}/${n}`;
@@ -178,17 +139,14 @@ export async function publishLocalCargo(argv, { run = (cmd, args, opts) => spawn
   const problems = compileReportProblems(report, { name, version, commit, tree });
   if (problems.length) fail(`the compile report does not prove cargo:${name} ${version} at ${commit}: ${problems.join("; ")}`);
   log(`publish-local: compile report ok for cargo:${name} ${version} at ${commit.slice(0, 12)} (executor ${report.executor ?? (report.schema === UNIT_LIST_COMPILE_SCHEMA ? `broker seam, unit-list run ${report.runId}` : report.schema === UNIT_RESULT_SCHEMA ? "broker seam, together compile" : "unknown")})`);
-  // What the unit's tests did, when the report carries it: a skipped asset-gated test (a SKIP marker line) is said, never counted as run.
   const unitTests = report?.stages?.compile?.tests;
   if (unitTests && Number.isInteger(unitTests.executed)) log(`publish-local: tests of cargo:${name}: ${unitTests.executed} passed, ${unitTests.skipped ?? 0} skipped${(unitTests.skipped ?? 0) > 0 ? " (a skipped test returned early and did not exercise what it needs)" : ""}, ${unitTests.ignored ?? 0} ignored`);
-  // The broker's cargo, run directly: package and publish --no-verify compile nothing (GC-A11).
   const pathKey = platform === "win32" ? (Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "Path") : "PATH";
   const direct = directCargoPath({ env: { ...env, PATH: env[pathKey] }, platform, gateWrappers: true });
   const cargoEnv = { ...env, [pathKey]: direct.path };
 
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "rk-publish-local-cargo-"));
   try {
-    // The whole crates/ folder: cargo reads each path dependency's manifest while it packages.
     const archive = run("git", ["archive", "--format=tar", commit, "crates"], { cwd: o.repo, maxBuffer: 1 << 30 });
     if (archive.status !== 0) fail(`git archive ${commit} crates failed`);
     if (run("tar", ["-x", "-C", work], { input: archive.stdout }).status !== 0) fail("unpacking the commit's crate folder failed");
@@ -200,9 +158,6 @@ export async function publishLocalCargo(argv, { run = (cmd, args, opts) => spawn
     const sha256 = crypto.createHash("sha256").update(fs.readFileSync(crateFile)).digest("hex");
     log(`publish-local: packaged ${name}-${version}.crate sha256 ${sha256}`);
 
-    // Mac: cargo's own Keychain provider is admitted per program path, and the broker's pinned toolchain moves that path with every
-    // toolchain, so a background publish waited on an approval prompt nobody saw. The token is read here through /usr/bin/security (one
-    // fixed path, as the npm route reads its token), bounded so a refusal fails instead of hanging, and handed to this one cargo call only.
     const publishEnv = { ...cargoEnv };
     if (platform === "darwin") {
       const read = run("/usr/bin/security", ["find-generic-password", "-s", CARGO_KEYCHAIN_SERVICE, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: KEYCHAIN_READ_MS });

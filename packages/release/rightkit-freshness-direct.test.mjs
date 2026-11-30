@@ -27,7 +27,6 @@ test("admission refuses a stale pin the app declares, and reports a stale transi
 test("a name the app declares is direct only at a version its own requirement admits (Pulse 0.6.81: rightkit-fs =0.5.0, @rightkit/release 0.6.81)", () => {
   const declared = new Map([["cargo\0rightkit-fs", ["=0.5.0"]], ["npm\0@rightkit/release", ["0.6.81"]]]);
   const verdict = evaluateRightKitFreshness(snapshot, null, { enforce: true, declared });
-  // rightkit-fs 0.5.0 is the declared pin and is behind 0.5.1: refused. 0.4.19 and @rightkit/release 0.6.4 are other units' entries: warnings.
   assert.deepEqual(verdict.refusals.map((r) => r.split(" ").slice(0, 3).join(" ")), ["rightkit-fs pinned 0.5.0"]);
   assert.ok(verdict.warnings.some((w) => w.startsWith("rightkit-fs 0.4.19 ")));
   assert.ok(verdict.warnings.some((w) => w.startsWith("@rightkit/release 0.6.4 ")));
@@ -43,10 +42,10 @@ test("a declared name whose requirement cannot be read stays direct; with no dec
 test("requirements are read as each ecosystem reads them", () => {
   assert.equal(satisfiesRequirement("0.5.0", "=0.5.0", "cargo"), true);
   assert.equal(satisfiesRequirement("0.4.19", "=0.5.0", "cargo"), false);
-  assert.equal(satisfiesRequirement("0.4.19", "0.4", "cargo"), true); // Cargo bare = caret
+  assert.equal(satisfiesRequirement("0.4.19", "0.4", "cargo"), true);
   assert.equal(satisfiesRequirement("0.5.0", "0.4", "cargo"), false);
   assert.equal(satisfiesRequirement("1.2.3", "^1.0.0", "cargo"), true);
-  assert.equal(satisfiesRequirement("0.6.4", "0.6.81", "npm"), false); // npm bare = exact
+  assert.equal(satisfiesRequirement("0.6.4", "0.6.81", "npm"), false);
   assert.equal(satisfiesRequirement("0.6.81", "0.6.81", "npm"), true);
   assert.equal(satisfiesRequirement("0.6.90", "^0.6.81", "npm"), true);
   assert.equal(satisfiesRequirement("0.6.90", "~0.6.81", "npm"), true);

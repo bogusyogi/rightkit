@@ -1,4 +1,3 @@
-// GC-A21: the relay in front of the gate's inherited-output children stamps every line and ends the way its child ended.
 import test from "node:test";
 import assert from "node:assert";
 import { spawnSync } from "node:child_process";

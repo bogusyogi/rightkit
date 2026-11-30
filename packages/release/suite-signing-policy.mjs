@@ -1,12 +1,3 @@
-// The signing policy of a gate-run test or dev build (rightkit#1303, GATE-CONTRACT "One signing identity per product, every build"). Pure: it reads
-// nothing but what its caller hands it, so the gate's route decision (rightkit-gate.mjs routePlan, from the commit's own bytes) and the tests all judge the same text.
-//
-//   - The identity is derived, never declared: the app's tauri.conf.json `identifier` is the one id. Mac install.bundleId must equal it, and a
-//     dev or test Tauri `--config` that overrides it is refused. The team is DEFAULT_TEAM, the signer subject WINDOWS_SIGNER_SUBJECT.
-//   - A suite that builds a product (tauri build/bundle, or a cargo build of the tauri package or a sidecar package) must be named by a later `sign`
-//     step; a Windows dev `install.kind: "tauri"` is refused (`tauri-authenticode` is the signed route); RIGHTKIT_DEV_SIGNING
-//     (ad hoc) is refused.
-//   - These refusals apply on Mac and Dell only (process.platform darwin or win32). Linux builds sign nothing and hosted CI is exempt.
 import path from "node:path";
 import { createRequire } from "node:module";
 import { DEFAULT_TEAM, WINDOWS_SIGNER_SUBJECT } from "./signing-identity.mjs";
@@ -16,8 +7,6 @@ export const SIGN_SUBJECT = WINDOWS_SIGNER_SUBJECT;
 export const WINDOWS_TAURI_KIND = "tauri";
 export const WINDOWS_SIGNED_KIND = "tauri-authenticode";
 
-// The package's TOML parser (smol-toml, a dependency of this package), loaded on first use: the installed gate must start, and run its checks, in an app
-// with no node_modules, so it is never imported at module load. Where it cannot be loaded, manifests read as unparsed and the policy stays conservative.
 let tomlParser;
 function parseToml(text) {
   if (tomlParser === undefined) { try { tomlParser = createRequire(import.meta.url)("smol-toml").parse; } catch { tomlParser = null; } }
@@ -37,19 +26,14 @@ const refuse = (code, message, details) => { throw new SuiteSigningError(code, m
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const SIGNING_ID = /^[A-Za-z0-9][A-Za-z0-9.-]{0,254}$/;
 
-// ---- what a step is -------------------------------------------------------------------------------------------------------------
-
 const base = (program) => path.basename(String(program ?? "").replaceAll("\\", "/")).replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
-/** A config word as text: a string, or a typed `{ "$json": value }` template (the raw config a commit holds) as the JSON it expands to. */
 const wordText = (word) => (typeof word === "string" ? word : isObject(word) && Object.hasOwn(word, "$json") ? JSON.stringify(word.$json) : JSON.stringify(word));
 
-/** The words a step runs: its program, then its arguments, as text. */
 export function stepWords(step) {
   const own = step?.node !== undefined ? ["node", String(step.node)] : step?.cmd !== undefined ? [String(step.cmd)] : [];
   return [...own, ...(Array.isArray(step?.args) ? step.args.map(wordText) : [])];
 }
 
-/** A suite entry merged with its runner's command and arguments (enough to read what it runs; journeys and env are not needed here). */
 export function suiteStep(entry, runners = {}) {
   const runner = typeof entry.runner === "string" && isObject(runners[entry.runner]) ? runners[entry.runner] : {};
   return {
@@ -62,10 +46,8 @@ export function suiteStep(entry, runners = {}) {
 
 const firstWord = (words) => words.find((word) => !word.startsWith("-") && !word.startsWith("+"));
 
-/** The package names and manifest paths a cargo build step names: `-p x`, `--package x`, `--package=x`, `--manifest-path p`. */
 function cargoTargets(words) {
   const packages = []; const manifests = []; const excluded = [];
-  // Words after `--` belong to the program, not to cargo.
   const end = words.indexOf("--");
   (end === -1 ? words : words.slice(0, end)).forEach((word, i) => {
     if (word === "--exclude") { if (words[i + 1] !== undefined) excluded.push(words[i + 1]); return; }
@@ -78,7 +60,6 @@ function cargoTargets(words) {
   return { packages: packages.filter(Boolean), manifests: manifests.filter(Boolean), excluded: excluded.filter(Boolean) };
 }
 
-/** The `name` of a Cargo manifest's [package] table, or null. A line scan; declared bins and test paths use smol-toml (productTargets). */
 export function cargoPackageName(text) {
   let inPackage = false;
   for (const line of String(text).split(/\r?\n/)) {
@@ -90,18 +71,11 @@ export function cargoPackageName(text) {
   return null;
 }
 
-/**
- * `{ packages, manifests, dirs, testsLaunch, testsUnknown }`: what counts as a product for a cargo step (the Tauri package and every sidecar package).
- * `dirs` maps a product package to its directory (null when no manifest path is known). `testsLaunch` holds the product packages whose integration tests
- * (`<dir>/tests/**.rs`) reference `CARGO_BIN_EXE_`, which launches the package's own bin; `testsUnknown` the product packages whose tests cannot be listed
- * (no directory, or no `listFiles`), which cannot be classified. `listFiles(dir)` lists the `.rs` files under an app-relative directory ([] when it has
- * none, null when it cannot be read).
- */
 export function productTargets({ config = {}, readFile = () => null, devPlatform = null, listFiles = null } = {}) {
   const manifests = new Set(); const packages = new Set(); const dirs = new Map();
   const testsLaunch = new Set(); const testsUnknown = new Set();
-  const launchBins = new Map(); // package -> Set(every bin its test sources launch; "*" when a name is not literal)
-  const declaredBins = new Map(); // package -> Set(its declared bins), or null when its manifest cannot be read
+  const launchBins = new Map();
+  const declaredBins = new Map();
   const tauriPackages = new Set();
   const norm = (p) => path.posix.normalize(String(p).replaceAll("\\", "/"));
   const dirOf = (manifest) => path.posix.dirname(norm(manifest));
@@ -110,10 +84,8 @@ export function productTargets({ config = {}, readFile = () => null, devPlatform
     if (manifest !== undefined && !dirs.has(name)) dirs.set(name, dirOf(manifest));
     else if (!dirs.has(name)) dirs.set(name, null);
   };
-  // A package with no declared manifest path is found in the workspace: the root Cargo.toml's `[workspace] members` (globs included, minus `exclude`),
-  // the member whose `[package] name` is it. Read from the commit, never by cargo. A package that is missing or in two members stays unresolved.
   const workspaceDirs = () => {
-    const found = new Map(); // package name -> Set of directories
+    const found = new Map();
     if (typeof listFiles !== "function") return found;
     const globRe = (pattern) => new RegExp(`^${pattern.replace(/[.+^${}()|\\]/g, "\\$&").replaceAll("**", "\u0000").replaceAll("*", "[^/]*").replaceAll("?", "[^/]").replaceAll("\u0000", ".*")}$`);
     const record = (dir, text) => { const name = typeof text === "string" ? cargoPackageName(text) : null; if (name) found.set(name, new Set([...(found.get(name) ?? []), dir])); };
@@ -158,17 +130,14 @@ export function productTargets({ config = {}, readFile = () => null, devPlatform
       const at = (rel) => (dir === "." ? rel : `${dir}/${rel}`);
       const files = dir !== null && typeof listFiles === "function" ? listFiles(at("tests")) : null;
       if (!Array.isArray(files)) { testsUnknown.add(name); continue; }
-      // The manifest, read once with the package's TOML parser: its [[test]] paths are test sources too, and its [[bin]] tables declare bins.
       const manifestText = readFile(at("Cargo.toml"));
       let manifest = null;
       if (typeof manifestText === "string") {
         try { manifest = parseToml(manifestText) ?? null; } catch { testsUnknown.add(name); continue; }
-        // No parser available: [[test]] paths cannot be listed, so a manifest that declares any cannot be classified.
         if (manifest === null && /\[\[\s*test\s*\]\]|\btest\s*=\s*\[/.test(manifestText)) { testsUnknown.add(name); continue; }
       }
       const sources = new Set(files.filter((item) => /\.rs$/.test(item)));
       for (const entry of Array.isArray(manifest?.test) ? manifest.test : []) if (typeof entry?.path === "string") sources.add(norm(at(entry.path)));
-      // Every CARGO_BIN_EXE_<bin> in ANY test source of the package (tests/** and [[test]] paths) counts for every cargo test of it: no narrowing by target.
       const bins = new Set();
       for (const file of sources) {
         const text = readFile(file);
@@ -179,7 +148,6 @@ export function productTargets({ config = {}, readFile = () => null, devPlatform
         for (const bin of named.length ? named : ["*"]) bins.add(bin);
       }
       if (bins.size) launchBins.set(name, bins);
-      // The bins the package declares: [[bin]] names (any TOML form), src/main.rs (the package's own name) and src/bin/*. A "*" launch needs all signed.
       if (manifest === null) { declaredBins.set(name, null); continue; }
       const declared = new Set();
       for (const entry of Array.isArray(manifest.bin) ? manifest.bin : []) if (typeof entry?.name === "string") declared.add(entry.name);
@@ -215,8 +183,6 @@ export function productTargets({ config = {}, readFile = () => null, devPlatform
 
 const CARGO_BUILD_VERBS = new Set(["build", "b", "rustc", "install", "run", "r"]);
 const CARGO_TEST_VERBS = new Set(["test", "t", "bench"]);
-/** The target-selection flags of a cargo step (before any `--`). */
-/** The values of a repeatable `--flag value` / `--flag=value` option of a step (before any `--`). */
 function flagValues(words, flag) {
   const end = words.indexOf("--");
   const own = end < 0 ? words : words.slice(0, end);
@@ -229,21 +195,7 @@ function cargoSelectors(words) {
   return new Set((end < 0 ? words : words.slice(0, end)).map((word) => word.replace(/=.*$/, "")).filter((word) => ["--lib", "--bin", "--bins", "--test", "--tests", "--example", "--examples", "--bench", "--benches", "--all-targets", "--doc"].includes(word)));
 }
 
-/**
- * Classify the executables a step produces, by artifact rather than by verb (rightkit#1303, Approver's Muse ruling). `{ product, launches, unknown }`:
- *   - product: a Tauri `build`/`bundle`; a cargo `build`/`run`/`install`/`rustc` that produces a bin of a product package (no selector, `--bin`,
- *     `--bins`, `--all-targets`): the bin must be signed by a LATER sign step. `launches` (also set by a cargo `run`): the step runs a product bin,
- *     as does a cargo `test`/`bench` that builds the integration tests of a product package whose tests reference `CARGO_BIN_EXE_`: a sign step
- *     must come EARLIER. A cargo step naming no package covers every product package.
- *   - harness (neither flag set): in-place Rust test binaries (`--lib`, `--bins` unit tests, `--tests` of a package that never launches its bin),
- *     `--lib`/`--test`/`--tests` builds and an explicitly selected `--example` or `--bench`; they need no product signing.
- *   - unknown: a product package's tests that cannot be read (no directory known, or no way to list them). Refused before anything runs.
- * Only a cargo `build`-like or `test`-like verb produces an executable; `check`, `clippy`, `doc`, `metadata` and the rest never do.
- */
 export function classifyStepArtifacts(step, targets = { packages: new Set(), manifests: new Set() }) {
-  // `packages`: the product packages the step builds or launches (a Tauri build builds only the shell's own package); `buildsAny`: a bare default build
-  // with no product known, which may produce any product bin; `launchBins`: package -> Set of the bin names a launching step runs ("*" when the name
-  // is not literal); `layout`: { target, dir }, the --target triple (null: none) and the profile directory the step's outputs land in.
   const out = { product: false, launches: false, unknown: [], packages: new Set(), buildsAny: false, launchBins: new Map(), layout: null };
   const words = stepWords(step);
   if (!words.length) return out;
@@ -276,21 +228,17 @@ export function classifyStepArtifacts(step, targets = { packages: new Set(), man
       if (hit) selected.add(hit[0]); else out.unknown.push(`${manifest} (a product manifest whose package is not known)`);
     }
   }
-  // `--exclude <pkg>` (and `--exclude=<pkg>`, repeated) removes a package from a workspace-wide step.
   for (const name of named.excluded) selected.delete(name);
   const selectors = cargoSelectors(cargoWords);
   const none = selectors.size === 0;
   if (building) {
-    // A bin is produced with no selector, `--bin`, `--bins` or `--all-targets`; `--example`, `--lib`, `--test(s)` and `--bench(es)` alone are harnesses.
     const bins = none || selectors.has("--bin") || selectors.has("--bins") || selectors.has("--all-targets");
-    // No package named and no product known (a bare default): the workspace builds its default members, which include the product.
     if (bins && (selected.size > 0 || (all && targets.packages.size === 0))) {
       out.product = true;
       for (const name of selected) out.packages.add(name);
       if (selected.size === 0) out.buildsAny = true;
       if (command === "run" || command === "r") {
         out.launches = true;
-        // `cargo run` starts `--bin <x>`, else the package's default bin, which carries the package's name.
         const named = flagValues(cargoWords, "--bin");
         for (const name of selected) out.launchBins.set(name, new Set(named.length ? named : [name]));
       }
@@ -299,9 +247,6 @@ export function classifyStepArtifacts(step, targets = { packages: new Set(), man
   }
   const integration = none || selectors.has("--test") || selectors.has("--tests") || selectors.has("--all-targets");
   if (!integration) return out;
-  // GB-43 (GATE Class A inventory/42, E19): `--no-run` (before the `--` boundary; after it the flag is the test harness's, not Cargo's) builds the test
-  // executables and runs none of them. It PRODUCES the bins an integration test would later launch (CARGO_BIN_EXE_), so those still need a later sign
-  // step before any consumer runs them, but it launches nothing, so it needs no earlier one. Produced and executed artifacts are modelled separately.
   const ownWords = cargoWords.indexOf("--") < 0 ? cargoWords : cargoWords.slice(0, cargoWords.indexOf("--"));
   const compileOnly = ownWords.includes("--no-run");
   for (const name of selected) {
@@ -312,7 +257,6 @@ export function classifyStepArtifacts(step, targets = { packages: new Set(), man
     } else if (targets.testsLaunch?.has(name)) {
       out.launches = true;
       out.packages.add(name);
-      // Every bin the package's test sources launch, whatever `--test` selects (no narrowing).
       const bins = targets.launchBins?.get(name);
       out.launchBins.set(name, bins?.size ? new Set(bins) : new Set(["*"]));
     }
@@ -320,11 +264,6 @@ export function classifyStepArtifacts(step, targets = { packages: new Set(), man
   return out;
 }
 
-/**
- * Where a step's outputs land under the build's target directory: `--target` (null when none: the build then writes `<profile>/<bin>`, with no triple
- * directory) and the profile directory (debug by default, `release` for --release, the name for --profile X with dev and test mapping to debug and bench
- * to release; a Tauri build is release unless --debug).
- */
 function stepLayout(words, { command, tauri = false } = {}) {
   const end = words.indexOf("--");
   const own = end < 0 ? words : words.slice(0, end);
@@ -336,7 +275,6 @@ function stepLayout(words, { command, tauri = false } = {}) {
   return { target, dir };
 }
 
-/** True when a sign file path is exactly where a step with `layout` leaves `bin`: `<triple>/<profile>/<bin>[.exe]` for a --target build, `<profile>/<bin>[.exe]` otherwise. */
 function signPathNames(file, layout, bin) {
   const segments = String(file).replaceAll("\\", "/").split("/");
   const expected = layout.target ? [layout.target, layout.dir] : [layout.dir];
@@ -344,24 +282,10 @@ function signPathNames(file, layout, bin) {
   return expected.every((segment, i) => segments[i] === segment) && segments[segments.length - 1].replace(/\.exe$/i, "") === bin;
 }
 
-/**
- * GB-42 (GATE 42, E19; stable identity before launch): why `cargo run` or an integration test that uses CARGO_BIN_EXE_ is never safe in a build
- * stage. Cargo resolves the product bin inside the build's output directory, so such a step starts the raw, unsigned bytes in the target directory.
- * Product bins run only from the installed, signed build (GATE-CONTRACT GC-A07: QA journeys run after the build against the installed dev copy).
- */
 export const RAW_TARGET_LAUNCH = "launches a product bin Cargo resolves inside the build's target directory (cargo run, or an integration test using CARGO_BIN_EXE_): the signer signs a copy elsewhere and nothing redirects Cargo or a compile-time literal to it, so the bytes that run are never the signed ones. Product bins run only from the installed, signed build (GATE-CONTRACT GC-A07)";
 
-/**
- * Launch binding (rightkit#1303): the earlier sign steps that satisfy a launching suite must name, in `sign.files`, each executable it launches. `launch` is
- * the launching step's classification. A sign file covers a bin when `classOf(from)` (the classification of the earlier suite it names) is a build of that
- * package (a Tauri build builds only the shell's package), that build's output layout equals the launch's (the same explicit --target, or neither; the same profile),
- * and the path is exactly where that layout leaves the bin. `signs` is `[{ files: [{ from, path }] }]`, the sign steps before the launch. A bin whose name is
- * not literal ("*") needs every bin the package declares covered (`declaredBins(pkg)`; null when they cannot be read, which is never covered).
- * Returns the launched bins no sign file covers (`"pkg:bin"`), empty when every one is covered.
- */
 export function uncoveredLaunchBins(launch, signs, classOf, declaredBins = () => null) {
   const missing = [];
-  // Exactly the same layout: cargo writes a --target build under <triple>/ and a build with none under <profile>/ alone, so a host triple never stands in for a missing --target.
   const same = (x, y) => x.target === y.target && x.dir === y.dir;
   const covers = (pkg, bin) => signs.some((sign) => sign.files.some((file) => {
     const built = classOf(file.from);
@@ -378,16 +302,11 @@ export function uncoveredLaunchBins(launch, signs, classOf, declaredBins = () =>
   return missing;
 }
 
-/**
- * Whether a step builds or launches a product, by artifact (see `classifyStepArtifacts`). A step whose artifacts cannot be classified counts as one
- * here (the policy refuses it separately, before it runs).
- */
 export function isProductBuildStep(step, targets = { packages: new Set(), manifests: new Set() }) {
   const found = classifyStepArtifacts(step, targets);
   return found.product || found.launches || found.unknown.length > 0;
 }
 
-/** Why a step asks for ad hoc signing (the ad hoc opt-in), or null. */
 export function adHocReason(step) {
   const words = stepWords(step);
   const named = words.find((word) => /RIGHTKIT_DEV_SIGNING/.test(word));
@@ -396,7 +315,6 @@ export function adHocReason(step) {
   return null;
 }
 
-/** The Tauri `--config`/`-c` values of a step (inline JSON text or a path). */
 export function tauriConfigValues(step) {
   const words = stepWords(step);
   const values = [];
@@ -407,10 +325,8 @@ export function tauriConfigValues(step) {
   return values;
 }
 
-/** True when a parsed Tauri config (or merge patch) sets `identifier`. */
 const setsIdentifier = (value) => isObject(value) && Object.hasOwn(value, "identifier");
 
-/** Why a step's Tauri `--config` overrides the identifier, or null. `readFile(path)` reads an app-relative file's text (null when it cannot). */
 export function identifierOverrideReason(step, readFile = () => null) {
   for (const value of tauriConfigValues(step)) {
     const text = String(value).trim();
@@ -427,15 +343,8 @@ export function identifierOverrideReason(step, readFile = () => null) {
   return null;
 }
 
-// ---- the product's one identifier -----------------------------------------------------------------------------------------------
-
-/**
- * The product's bundle identifier: `identifier` of tauri.conf.json beside the Tauri manifest. A platform file (tauri.macos.conf.json,
- * tauri.windows.conf.json) that sets a different one is refused. `readFile(path)` reads an app-relative file's text (null when absent).
- */
 export function productIdentifier(options) { return productIdentity(options).identifier; }
 
-/** The identifier plus the product's declared main binary name (tauri.conf.json `mainBinaryName`, or null when it declares none). */
 export function productIdentity({ readFile, manifestPath = "src-tauri/Cargo.toml" }) {
   const dir = path.posix.dirname(String(manifestPath).replaceAll("\\", "/"));
   const at = (name) => (dir === "." ? name : `${dir}/${name}`);
@@ -454,25 +363,15 @@ export function productIdentity({ readFile, manifestPath = "src-tauri/Cargo.toml
   return { identifier, mainBinaryName };
 }
 
-/** The mac dev install must name the same id: `install.bundleId`, when set, equals the Tauri identifier. */
 export function assertBundleIdMatches(config, identifier) {
   const bundleId = config?.development?.targets?.mac?.install?.bundleId;
   if (bundleId !== undefined && bundleId !== identifier) refuse("SIGN_IDENTIFIER_MISMATCH", `development.targets.mac.install.bundleId ${JSON.stringify(bundleId)} differs from the tauri.conf.json identifier ${JSON.stringify(identifier)}; one id per product, derived from tauri.conf.json`);
 }
 
-// ---- the gate's refusals --------------------------------------------------------------------------------------------------------
-
-/** The codes of the gate's signing refusals (the route probe lists them beside its own). */
 export const SIGNING_REFUSAL_CODES = Object.freeze(["RK_SUITE_UNSIGNED_BUILD", "RK_SUITE_ADHOC_SIGNING", "RK_SUITE_IDENTIFIER_OVERRIDE", "RK_SUITE_IDENTIFIER_MISMATCH", "RK_DEV_WIN_UNSIGNED_INSTALL", "RK_DEV_UNSIGNED_INSTALL", "RK_SUITE_UNCLASSIFIED_ARTIFACT", "RK_SUITE_LAUNCH_UNBOUND"]);
 
-/** Hosts these refusals apply to: the Mac and the Dell. Linux and hosted CI are exempt. */
 export const signingRefusalHost = (platform, env = {}) => (platform === "darwin" || platform === "win32") && !(env.GITHUB_ACTIONS === "true" && env.CI === "true" && env.RUNNER_ENVIRONMENT === "github-hosted");
 
-/**
- * Every signing refusal for an app's config on this host, `[{ code, message }]` (empty when the host is exempt or the config is clean).
- * `to` is the stage (`dev`, `test`); `devPlatform` the `--platform` of a dev run (default: the host's); `readFile(rel)` reads an app-relative file of the
- * commit (text, or null).
- */
 export function suiteSigningRefusals({ config, platform, env = {}, to, devPlatform = null, buildOnly = false, readFile = () => null, listFiles = null }) {
   if (!signingRefusalHost(platform, env) || !isObject(config)) return [];
   const out = [];
@@ -482,10 +381,9 @@ export function suiteSigningRefusals({ config, platform, env = {}, to, devPlatfo
   const targets = productTargets({ config, readFile, devPlatform: null, listFiles });
   const runners = isObject(config.tests?.runners) ? config.tests.runners : {};
   const suites = Array.isArray(config.tests?.suites) ? config.tests.suites.filter(isObject) : [];
-  // Suites run by `right-release test`; development builds run by `right-release dev`.
   const judged = to === "dev" ? [] : suites;
   const signs = [];
-  const classified = new Map(); // suite name -> its artifacts
+  const classified = new Map();
   judged.forEach((entry, index) => {
     if (entry.sign !== undefined) {
       const files = Array.isArray(entry.sign?.files) ? entry.sign.files.filter(isObject) : [];
@@ -517,7 +415,6 @@ export function suiteSigningRefusals({ config, platform, env = {}, to, devPlatfo
       if (!signs.some((sign) => sign.index > index && sign.from.has(entry.name))) add("RK_SUITE_UNSIGNED_BUILD", `${label} builds a product and no later { sign: { files: [{ from: ${JSON.stringify(entry.name)}, path }] } } step names it; a ${platform === "darwin" ? "Mac" : "Dell"} test build is signed with the product's one identity before anything runs it`);
     }
   });
-  // Development targets (`right-release dev`).
   const target = config.development?.targets?.[dev];
   if (target && (to === "dev" || to === undefined || to === null)) {
     const install = isObject(target.install) ? target.install : {};
@@ -529,8 +426,6 @@ export function suiteSigningRefusals({ config, platform, env = {}, to, devPlatfo
       const override = isProductBuildStep(step, targets) ? identifierOverrideReason(step, readFile) : null;
       if (override) add("RK_SUITE_IDENTIFIER_OVERRIDE", `${label}: ${override}`);
     });
-    // Only a signed install route leaves a signed binary: `command` and `portable` installs, no install at all, `--build-only` and `stage` entries
-    // all leave (or hand QA) the raw, unsigned build (rightkit#1303 M2).
     if (dev === "mac" || dev === "win") {
       if (!install.kind || install.kind === "command" || install.kind === "portable") add("RK_DEV_UNSIGNED_INSTALL", `development.targets.${dev}.install ${install.kind ? `kind ${JSON.stringify(install.kind)}` : "is missing"}: it leaves the product binary unsigned; use a signed install kind (${dev === "win" ? `"${WINDOWS_SIGNED_KIND}"` : '"tauri-devid"'})`);
       if (buildOnly) add("RK_DEV_UNSIGNED_INSTALL", `--build-only on development.targets.${dev} builds the product and signs nothing; a ${platform === "darwin" ? "Mac" : "Dell"} dev build is signed with the product's one identity`);
@@ -546,13 +441,6 @@ export function suiteSigningRefusals({ config, platform, env = {}, to, devPlatfo
   return out;
 }
 
-/**
- * The policy applied to the RESOLVED plan of a `right-release test` run (rightkit#1303 H1), which is what actually executes: runner mode (`--runner`),
- * a selected subset of suites and the `-- <args>` passthrough are all judged, not only `config.tests.suites`. For every non-sign item, its merged
- * step plus `extraArgs` is checked for ad hoc signing and an identifier override; a step that builds a product needs a sign item LATER in the same
- * plan whose `from` names it (by name or group). Runner mode has no sign item, so a runner invocation that builds a product is refused.
- * `plan` is `planTests`' result: `[{ name, group, step, extraArgs, sign? }]`.
- */
 export function planSigningRefusals({ config, plan, platform, env = {}, readFile = () => null, listFiles = null }) {
   if (!signingRefusalHost(platform, env) || !Array.isArray(plan)) return [];
   const out = [];
@@ -590,17 +478,11 @@ export function planSigningRefusals({ config, plan, platform, env = {}, readFile
   return out;
 }
 
-/** Throws SuiteSigningError with the first refusal of `planSigningRefusals`; a no-op off the Mac and the Dell. */
 export function assertPlanSigningPolicy({ config, plan, platform = process.platform, env = process.env, readFile = () => null, listFiles = null }) {
   const [first] = planSigningRefusals({ config, plan, platform, env, readFile, listFiles });
   if (first) refuse(first.code, first.message);
 }
 
-/**
- * The same policy at run time, on the config a run actually loaded, whatever its format (right-release.config.json or a legacy right-release.config.mjs).
- * The route probe (routePlan) reads only the commit's JSON config, so a .mjs config is enforced here: the suite runner before any suite runs and the
- * dev runner before a target builds. Throws SuiteSigningError with the first refusal's code (RK_SUITE_*); a no-op off the Mac and the Dell.
- */
 export function assertSuiteSigningPolicy({ config, platform = process.platform, env = process.env, to, devPlatform = null, buildOnly = false, readFile = () => null, listFiles = null }) {
   const [first] = suiteSigningRefusals({ config, platform, env, to, devPlatform, buildOnly, readFile, listFiles });
   if (first) refuse(first.code, first.message);

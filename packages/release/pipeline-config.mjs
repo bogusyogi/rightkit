@@ -1,23 +1,12 @@
-// M24: every command a release config hands to RightKit is judged here, before anything runs.
-//
-// A release config is data. The places where it can name an executable are the dev build and install commands, the package, signing
-// and publish hooks, the recipe `prepare` / `postBuild` lists, the native assembly hooks, the sidecar `command` entries and the web
-// build steps. `collectConfigCommands` finds every object that carries `cmd` or `node` under those roots (so a command hidden in a
-// new key is still seen), and `validateConfigPipeline` runs R1 admission on each one (R2 inside Tauri `--config` overrides, R4 for a
-// `node` generator). Each finding names its JSON pointer, its line in the config file, its pipeline stage and who owns the step.
-// `tests` and `qa` are not pipeline commands (M20, M21) and are not walked.
 import { admitHookString, admitInvocation } from "./pipeline-admission.mjs";
 import { makeGeneratorAdmitter } from "./pipeline-generators.mjs";
 
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const escapePointer = (key) => String(key).replaceAll("~", "~0").replaceAll("/", "~1");
 
-/** Config roots that can carry a command. Everything else (checks, buildInputs, legal, distribution, qa, tests) is typed data. */
 export const PIPELINE_CONFIG_ROOTS = Object.freeze(["development", "targets", "nativeAssembly", "sidecars", "web"]);
-/** The only keys of a command object that can change what runs; every other key on the node is typed host metadata. */
 const COMMAND_KEYS = ["cmd", "node", "args", "cwd", "timeoutMs", "nodeFlags", "env", "nodeOptions", "envFile", "shell"];
 
-/** The pipeline stage a command pointer belongs to. */
 export function stageOfPointer(pointer) {
   const parts = pointer.split("/").slice(1);
   if (parts[0] === "development") {
@@ -40,7 +29,6 @@ export function stageOfPointer(pointer) {
   return "pipeline";
 }
 
-/** Every command node under the pipeline roots: `[{ pointer, stage, step }]`, plus string-form hooks (`nativeAssembly.finalizer`). */
 export function collectConfigCommands(config) {
   const found = [];
   const visit = (node, pointer, depth) => {
@@ -63,15 +51,9 @@ export function collectConfigCommands(config) {
 }
 
 const UNKNOWN_CODE = /(?:unknown|unresolved|cycle|depth|unregistered|containment)/;
-/** Who owns a refused step: `unknown` when ownership could not be established (it blocks), else the app that wrote it. */
 export const ownershipOfCode = (code) => (UNKNOWN_CODE.test(code) ? "unknown" : "app-owned");
 export const ruleOfCode = (code) => String(code).split("-")[0];
 
-/**
- * Judge every command in a release config. `options`: `scripts` (the app's package.json scripts), `registry` + `appRoot` (the shared
- * generator registry for a `node` step), `lineOf(pointer)` (config line numbers), `containment`, `readBytes`, `readText` (injectable).
- * Returns the findings; an empty list means every command is an admitted RightKit invocation.
- */
 export function validateConfigPipeline(config, options = {}) {
   const findings = [];
   const app = typeof config?.app === "string" ? config.app : "";

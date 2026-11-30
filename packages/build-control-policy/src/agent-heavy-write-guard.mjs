@@ -1,51 +1,3 @@
-// Bounded agent-action guard for heavy writes to the Mac internal drive (Orthic-Labs/rightkit#800).
-//
-// Host policy (storage lead, Mac): /Volumes/D is the ONLY agent volume. /Volumes/E is Adrian's personal volume and
-// agent writes there are denied, as are writes to every other mount. No agent creates simulators: `simctl create`
-// and `clone` are denied (use the shared iPhone 18 Pro). DerivedData lives at /Volumes/D/.xcode/DerivedData and run
-// outputs in /Volumes/D/scratch. The agent volume list comes from host config: `RIGHTKIT_AGENT_VOLUMES`
-// (path-delimited `:`), else the single volume /Volumes/D that disk-policy.json names for mac scratch and workspace
-// roots. This module is PreToolUse feedback for the agent-policy write hook (ownership-write-hook.mjs calls
-// heavyWriteHookDecision first). It runs on macOS only and does nothing elsewhere.
-//
-// What it does, and no more:
-//   * `simctl create|clone` is denied. Other simctl subcommands pass unless --set names a protected location.
-//   * `xcodebuild` build/test/archive needs `-derivedDataPath` on a verified agent volume; so do any -archivePath,
-//     -resultBundlePath, -exportPath, -clonedSourcePackagesDirPath, -packageCachePath and the SYMROOT/OBJROOT/
-//     DSTROOT-style overrides that are present. Read-only queries pass.
-//   * Writes (redirects, tee, cp, mv, mkdir, touch, rsync, ditto, tar, unzip, curl, wget, dd of=, find -exec ...) and
-//     Write/Edit/apply_patch targets are checked after cwd and realpath resolution. They are denied when they land in
-//     the internal CoreSimulator Devices directory, the internal Library/Caches directory of a known app owner, the
-//     RightKit shared/models default path, or a mount that is not an agent volume.
-//   * Clones, worktrees and downloads are stricter than "somewhere on the agent volume": `git clone` (also with no
-//     directory, which lands in the working directory), `git worktree add`, curl and wget file outputs and `hf` /
-//     `huggingface-cli download` must write below a RUN ROOT. A run root is a directory directly under
-//     /Volumes/D/scratch that is a real directory (not a symlink) holding a regular `.rightkit-run.json` lease whose
-//     `leaseUntil` is still in the future; `right-release disk run-root <name>` creates it. The run root itself, a
-//     sibling, a symlinked run directory or lease, an expired, unreadable or malformed lease, and any `..` are refused.
-//     The lease is read through the fs seam and the guard never writes it. Primary checkouts are created by hand, not by an agent.
-//   * The lease is created only by `right-release disk run-root <name>`: ANY write destination named `.rightkit-run.json`
-//     (redirects, tee, cp/mv/install/rsync/ditto/tar/unzip, sed -i, dd of=, Write/Edit/apply_patch paths, curl -O and wget
-//     of a URL with that file name) is refused, a lease must carry the name of its own directory, and one that lasts more
-//     than MAX_LEASE_DAYS (30) after its createdAt, or was created in the future, is not a lease.
-//   * There is NO textual prefilter: every command and path is parsed and every destination is resolved.
-//   * There is no full shell emulator. A construct is either resolved exactly or REFUSED with a message that says how
-//     to rewrite it ("split into separate commands", "use an absolute path"). Refusal is always acceptable; a false
-//     allow never. An unknown expression or option is never accepted as a known-safe prefix: a word that STARTS with an
-//     unevaluated expansion could be an option (`cp "$X" dst`), so it is refused; unknown option arities are refused too.
-//
-// "Agent volume" means: the destination contains no `..`; every existing ancestor is resolved with realpath (symlinks
-// followed, a dangling symlink is refused); the result is /Volumes/<name>/... with /Volumes/<name> an agent volume;
-// and both that mount and the nearest existing ancestor are on a device different from "/", "/System/Volumes/Data"
-// and the home volume (st_dev). `/Volumes/Macintosh HD` (a symlink to "/"), `/Volumes/D-evil` (not a mount) and
-// `/Volumes/E` (not an agent volume) all fail.
-//
-// Not a sandbox and not confinement: scripts, services, child processes, makefiles, IDEs and tools that choose their
-// own locations escape every visible argument. Native write-location proof is still required (README). Known limits of
-// the run-root rules, left alone on purpose: `gh repo clone`, `git init` followed by `git fetch`, scripts and heredocs
-// that clone or download, a shell redirect of curl's stdout to a workspace file, WGETRC, a server-chosen file name
-// (curl -J, wget --content-disposition) and archive members or cloned files that carry a lease file.
-// Nothing here changes SDK defaults, moves, deletes, resets or symlinks anything.
 import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
@@ -56,14 +8,9 @@ export const HEAVY_WRITE_TAG = '[HOOK:rightkit-heavy-write:block]';
 export const AGENT_VOLUME = '/Volumes/D';
 export const SCRATCH_EXAMPLE = '/Volumes/D/scratch/<run>';
 export const DERIVED_DATA = '/Volumes/D/.xcode/DerivedData';
-// Spelled as packages/release/disk-policy.json spells them for mac (a test pins the match). The installed guard is one copied
-// file and cannot import release/, so these are copies; RIGHTKIT_WORKSPACE_ROOTS and RIGHTKIT_SCRATCH_ROOTS (path-delimited
-// `:`, the same idiom as RIGHTKIT_AGENT_VOLUMES) override them on a host that keeps its roots elsewhere.
 export const WORKSPACE_ROOT = '/Volumes/D/claude';
 export const RUN_ROOT_PARENT = '/Volumes/D/scratch';
-/** Written by `right-release disk run-root <name>` as {"schema":1,"name","createdAt","leaseUntil"}; the sweep skips a run root while it is in the future. */
 export const RUN_LEASE_FILE = '.rightkit-run.json';
-/** `right-release disk run-root --days N` accepts at most this many days (packages/release/disk-policy.mjs MAX_LEASE_DAYS); a lease that claims more is not one. */
 export const MAX_LEASE_DAYS = 30;
 const DAY_MS = 86_400_000;
 const RUN_COMMAND = 'right-release disk run-root <name>';
@@ -80,17 +27,13 @@ export const HEAVY_WRITE_RULES = Object.freeze([
 ]);
 
 const DYN = Symbol('dynamic');
-/** `env -i` removed this variable from the child's environment (unlike "not tracked", which means "inherited from the hook"). */
 const UNSET = Symbol('unset');
-/** Map keys (not variable names) that record "this HOME/XDG_CONFIG_HOME was set by a plain shell assignment and never exported". They live in `vars` so every Map copy carries them. */
 const UNEXPORTED = '\0unexported:';
 const GIT_PROBE_VARS = ['HOME', 'XDG_CONFIG_HOME'];
-/** Map key: whether HOME/XDG_CONFIG_HOME is exported is UNKNOWN (conditional export, export -n, an unmodelled flag, a dynamic word). gitProbeEnv refuses it. */
 const UNKNOWN_EXPORT = '\0unknown-export:';
 const HEAVY_PROGRAMS = /simctl|xcodebuild/i;
 const MAX_DEPTH = 6;
 
-// Known app owners come from the packaged ownership-repositories.json (repository names), as the write hook does.
 const FALLBACK_OWNERS = ['coderight', 'cutright', 'genright', 'heardright', 'mailright', 'rightsites', 'scraperight', 'viewright', 'voiceright', 'postright', 'cockpit', 'legion', 'workright', 'sellright', 'pulse', 'swiftright'];
 const EXTRA_OWNERS = ['rightkit', 'rustright', 'swiftrightfactory', 'orthic labs', 'orthiclabs'];
 export function loadAppOwners() {
@@ -99,7 +42,7 @@ export function loadAppOwners() {
     const file = fileURLToPath(new URL('./ownership-repositories.json', import.meta.url));
     const parsed = JSON.parse(readFileSync(file, 'utf8')).repositories.map((entry) => String(entry.repositoryIdentity).split('/').at(-1).toLowerCase()).filter(Boolean);
     if (parsed.length) names = parsed;
-  } catch { /* packaged list unreadable: the built-in copy of the same names applies */ }
+  } catch {  }
   return [...new Set([...names, ...EXTRA_OWNERS])];
 }
 let ownersCache = null;
@@ -111,10 +54,7 @@ const ownerCacheName = (name, owners) => {
     || /^(?:e2e|parakeet)_/.test(lower);
 };
 
-// ---------------------------------------------------------------------------------------------------------------
-// Filesystem seam (real by default; tests inject a virtual one).
 export const realFs = {
-  // null when the entry does not exist; 'symlink' | 'dir' | 'file' otherwise; throws on any other error (fail closed).
   kind(target) {
     try {
       const info = lstatSync(target);
@@ -123,7 +63,6 @@ export const realFs = {
   },
   realpath: (target) => realpathSync.native(target),
   device: (target) => { try { return statSync(target).dev; } catch { return undefined; } },
-  // The text of a small regular file; throws for anything else. O_NOFOLLOW closes the window between kind() and the read.
   readFile(target) {
     const fd = openSync(target, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     try {
@@ -134,7 +73,6 @@ export const realFs = {
   },
 };
 
-/** Resolve `absolute` through every existing ancestor. Returns { real, anchor } or { error }. `absolute` has no `..`. */
 function resolveDestination(absolute, fs) {
   let probe = absolute; const tail = [];
   try {
@@ -151,7 +89,6 @@ function resolveDestination(absolute, fs) {
   } catch (error) { return { error: `${probe} cannot be inspected (${error?.code ?? error?.message})` }; }
 }
 
-/** Exact (physical) resolution of a path that may contain ".." after a symlink: each ".." applies to the real directory. */
 function physicalResolve(absolute, fs) {
   let resolved = '/'; let missing = false;
   try {
@@ -184,12 +121,12 @@ function context(options = {}) {
     workspaceRoots: roots(options.workspaceRoots, hostEnv.RIGHTKIT_WORKSPACE_ROOTS, WORKSPACE_ROOT),
     runRootParents: roots(options.runRootParents, hostEnv.RIGHTKIT_SCRATCH_ROOTS, RUN_ROOT_PARENT),
     systemRoots: options.systemRoots ?? ['/', '/System/Volumes/Data'],
-    env: options.env ?? process.env, // the hook's own environment (inherited GIT_* overrides)
+    env: options.env ?? process.env,
     clock: options.clock ?? Date.now,
-    gitRunner: options.gitRunner ?? defaultGitRunner, // seam: (args, {cwd, timeout, home, path}) => {status, stdout}
-    gitDeadline: null, // set on the first git spawn: one 5 s budget per hook call
+    gitRunner: options.gitRunner ?? defaultGitRunner,
+    gitDeadline: null,
     owners: options.owners ?? cachedOwners(),
-    cwd: 'cwd' in options ? options.cwd : process.cwd(), // an explicit null means "working directory unknown"
+    cwd: 'cwd' in options ? options.cwd : process.cwd(),
   };
 }
 const isAgentMount = (mount, ctx) => ctx.agentVolumes.some((volume) => volume.toLowerCase() === mount.toLowerCase());
@@ -207,7 +144,6 @@ function internalDevices(ctx) {
   return { devices };
 }
 
-/** Verified-agent-volume check for a resolved word. Returns { ok: true, real } or { ok: false, why, unknown }. */
 function agentDestination(word, cwd, ctx) {
   const fail = (why, unknown = false) => ({ ok: false, why, unknown });
   if (word.dyn) return fail('the value depends on a shell expansion, glob or substitution the guard cannot evaluate', true);
@@ -234,19 +170,14 @@ function agentDestination(word, cwd, ctx) {
   return { ok: true, real: resolved.real };
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Protected locations (writes are denied when the resolved destination lands inside one).
 function protectedRoots(ctx) {
   return [
     { id: 'CoreSimulator Devices', root: path.join(ctx.home, 'Library/Developer/CoreSimulator/Devices') },
     { id: 'RightKit shared/models', root: path.join(ctx.home, 'Library/Application Support/Orthic Labs/shared/models') },
   ];
 }
-// A lease is created only by `right-release disk run-root`: a file with the lease's name is never a write destination, however the
-// path is spelled (APFS ignores case) or reached (a symlink resolves to it).
 const isLeaseFile = (file) => path.basename(file).toLowerCase() === RUN_LEASE_FILE;
 const leaseHit = (value) => (isLeaseFile(value) ? { rule: 'run-lease-forgery', what: `${value}, a run lease file; the lease is created only by \`${RUN_COMMAND}\`` } : null);
-/** null, or { rule, what } for a destination that is internal-heavy, on a non-agent volume, or cannot be resolved. */
 function protectedHit(candidate, ctx) {
   const roots = protectedRoots(ctx);
   const homeVariants = [ctx.home];
@@ -276,7 +207,7 @@ function protectedHit(candidate, ctx) {
   const named = leaseHit(lexical);
   if (named) return named;
   if (candidate.split('/').includes('..')) {
-    const physical = physicalResolve(candidate, ctx.fs); // ".." after a symlink means the real parent, not the lexical one
+    const physical = physicalResolve(candidate, ctx.fs);
     if (physical.error) return { rule: 'undeterminable-destination', what: physical.error };
     return leaseHit(physical.real) ?? matches(physical.real) ?? matches(lexical);
   }
@@ -285,10 +216,6 @@ function protectedHit(candidate, ctx) {
   return leaseHit(resolved.real) ?? matches(resolved.real);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Shell tokenizer. Unlike the dependency tokenizer in ownership-write-hook.mjs it KEEPS redirect targets, shell
-// variables and command substitutions, and the operator before and after every simple command, so the guard can see
-// (or admit it cannot see) every destination and whether a `cd` is certain to have run.
 function tokenize(text) {
   const segments = []; let seg = { words: [], redirects: [], nested: [], startOp: null, endOp: null };
   let parts = []; let buf = ''; let started = false; let glob = false; let redirect = null; const heredocs = [];
@@ -307,7 +234,7 @@ function tokenize(text) {
     seg = { words: [], redirects: [], nested: [], startOp: marker ? null : op, endOp: null };
   };
   const dynamicPart = () => { flushLiteral(); parts.push({ t: 'dyn' }); started = true; };
-  const matching = (from) => { // index of the ")" matching the "(" just before `from`
+  const matching = (from) => {
     let depth = 1;
     for (let i = from; i < text.length; i += 1) {
       const c = text[i];
@@ -320,7 +247,7 @@ function tokenize(text) {
     throw new Error('unclosed substitution');
   };
   let at = 0;
-  const dollar = () => { // text[at] === '$'; leaves `at` on the last consumed character
+  const dollar = () => {
     const next = text[at + 1];
     if (next === '(') {
       if (text[at + 2] === '(') { const end = matching(at + 2); dynamicPart(); at = end; return; }
@@ -417,8 +344,6 @@ function tokenize(text) {
   return segments;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Resolution of words against tracked shell variables and the tracked working directory.
 function resolveWord(word, scope) {
   let v = ''; let dyn = Boolean(word.glob); let prefix = null; let partDyn = false;
   const cut = () => { if (prefix === null) prefix = v; };
@@ -428,7 +353,7 @@ function resolveWord(word, scope) {
       if (word.glob && prefix === null && /[*?[{}~]/.test(part.v)) { prefix = v.slice(0, v.length - part.v.length) + part.v.slice(0, part.v.search(/[*?[{}~]/)); }
     } else if (part.t === 'var') {
       let value = scope.vars.get(part.name);
-      if (value === undefined && scope.unknownAll) value = DYN; // an earlier eval/source/read may have set anything
+      if (value === undefined && scope.unknownAll) value = DYN;
       if (value === undefined && part.name === 'HOME') value = scope.home;
       if (value === undefined && part.name === 'PWD' && scope.cwd) value = scope.cwd;
       if (value === undefined || value === DYN) { dyn = true; partDyn = true; cut(); } else v += value === UNSET ? '' : value;
@@ -446,15 +371,8 @@ const assignmentOf = (word) => {
   return { name: match[1], word: { parts: rest, glob: word.glob } };
 };
 const variablesOf = (word) => word.parts.filter((part) => part.t === 'var').map((part) => part.name);
-// Joins WITHOUT normalising: a ".." that follows a symlink must reach physicalResolve intact (realpath of each existing
-// prefix first, then the ".." step), never be folded away lexically.
 const absolutePath = (value, cwd) => (value.startsWith('/') ? value : cwd ? `${cwd === '/' ? '' : cwd.replace(/\/+$/, '')}/${value}` : null);
-/** Real directory for a path, resolving each existing prefix before applying "..", or null when it cannot be resolved. */
 const physicalDir = (absolute, ctx) => { const resolved = physicalResolve(absolute, ctx.fs); return resolved.error ? null : resolved.real; };
-/**
- * The directory a shell `cd` lands in. Logical shells fold ".." lexically before chdir; `cd -P` and chdir(2) callers
- * (env -C, tool workdirs) resolve symlinks first. When the two disagree the directory is unknown (null).
- */
 function cdTarget(value, cwd, ctx) {
   const absolute = absolutePath(value, cwd);
   if (!absolute) return null;
@@ -462,11 +380,9 @@ function cdTarget(value, cwd, ctx) {
   const raw = physicalDir(absolute, ctx);
   return logical && raw && logical === raw ? raw : null;
 }
-/** The part of a resolved word after `offset` characters (an attached option value), keeping its dyn flag and static prefix. */
 const sliceWord = (word, offset) => { const prefix = word.prefix ?? word.v; return { v: word.v.slice(offset), dyn: word.dyn, prefix: prefix.length > offset ? prefix.slice(offset) : '' }; };
 const trimToDirectory = (prefix) => (prefix.endsWith('/') ? prefix : prefix.slice(0, prefix.lastIndexOf('/') + 1));
 
-// ---------------------------------------------------------------------------------------------------------------
 function violation(rule, why, required) { return { rule, why, required }; }
 const AGENT_NOTE = `Agent volume: ${AGENT_VOLUME} only (run outputs in ${SCRATCH_EXAMPLE}, DerivedData in ${DERIVED_DATA}); /Volumes/E is Adrian's personal volume.`;
 const requiredFor = {
@@ -520,7 +436,7 @@ function xcodebuildRule(args, scope, ctx) {
       const output = OUTPUT_FLAGS.find((flag) => flag.toLowerCase() === key);
       if (output) { const value = args[index + 1]; if (value) { values.set(output, [...(values.get(output) ?? []), value]); index += 1; } else values.set(output, [...(values.get(output) ?? []), { v: '', dyn: true, missing: true }]); continue; }
       if (XCODEBUILD_VALUE_FLAGS.has(key)) index += 1;
-      else if (!XCODEBUILD_BOOLEAN_FLAGS.has(key)) unknownFlag = true; // arity unknown: never accepted as a known-safe prefix
+      else if (!XCODEBUILD_BOOLEAN_FLAGS.has(key)) unknownFlag = true;
       continue;
     }
     const setting = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(word.v);
@@ -556,13 +472,9 @@ function xcodebuildRule(args, scope, ctx) {
   return null;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Option parsing. One engine handles short clusters with attached values (-o/path, -oPATH, -sSLo path), long options
-// with "=" or a separate value, and unique-prefix abbreviations. Wrappers are strict (an unknown option means the
-// program name cannot be located, so the command is refused); writers are permissive (unknown options are flags).
 function parseOptions(args, spec) {
   const opts = []; const operands = []; const known = [...(spec.longArg ?? []), ...(spec.longFlag ?? [])];
-  const shortFlag = spec.strict ? (spec.shortFlag ?? '') : spec.shortFlag; // a strict wrapper knows its flags; a writer guesses
+  const shortFlag = spec.strict ? (spec.shortFlag ?? '') : spec.shortFlag;
   const take = (index) => (index < args.length ? args[index] : null);
   for (let index = 0; index < args.length; index += 1) {
     const word = args[index];
@@ -582,8 +494,6 @@ function parseOptions(args, spec) {
       const exact = known.includes(name) ? [name] : [];
       const candidates = exact.length ? exact : known.filter((candidate) => name && candidate.startsWith(name));
       if (!candidates.length) {
-        // An unknown option is refused even as --name=value: knowing its arity does not tell what it means (it may name an
-        // output file). A --no-X negation is accepted only when X itself is a known option.
         if (spec.allowNo && name.startsWith('no-') && known.includes(name.slice(3))) continue;
         if (spec.strict) return { error: `unknown option ${word.v}` };
         continue;
@@ -606,7 +516,7 @@ function parseOptions(args, spec) {
       if ((spec.shortArg ?? '').includes(letter)) {
         const rest = word.v.slice(k + 1);
         let value;
-        if (word.dyn || k + 1 < word.v.length) value = sliceWord(word, k + 1); // an unresolved expansion right after the letter is an attached (dynamic) value
+        if (word.dyn || k + 1 < word.v.length) value = sliceWord(word, k + 1);
         else { value = take(index + 1); if (!value) return { error: `-${letter} has no value` }; index += 1; }
         opts.push({ name: letter, value });
         valued = true;
@@ -643,11 +553,6 @@ const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'osas
 const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', '}', 'fi', 'done', 'esac', 'in']);
 const REMOTE = new Set(['ssh', 'plink', 'mosh']);
 
-// Ordinary writers. Option tables name the options that carry a destination or a value that is not an operand.
-// Every table is STRICT: shortArg lists the single-letter options that take a value, shortFlag the ones that do not,
-// longArg/longFlag the same for long options. An option in neither list is refused (its arity would be a guess, and a
-// wrong guess either swallows a real destination or turns a value into one). `--name=value` for an unknown long option
-// is accepted because the "=" fixes the arity. `allowNo` accepts rsync/wget style `--no-<flag>` negations.
 const WRITERS = {
   cp: { dest: 'last', shortArg: 'tS', shortFlag: 'afHiLlnPpRrsTuvXxcdbNZ', longArg: ['target-directory', 'suffix'], longFlag: ['archive', 'force', 'interactive', 'link', 'no-clobber', 'no-dereference', 'preserve', 'recursive', 'symbolic-link', 'update', 'verbose', 'parents', 'backup', 'reflink', 'sparse', 'no-target-directory', 'one-file-system', 'dereference', 'remove-destination', 'strip-trailing-slashes', 'attributes-only', 'copy-contents', 'debug'], destOpts: ['t', 'target-directory'] },
   mv: { dest: 'last', shortArg: 'tS', shortFlag: 'finvhTubx', longArg: ['target-directory', 'suffix'], longFlag: ['force', 'interactive', 'no-clobber', 'verbose', 'update', 'backup', 'no-target-directory', 'strip-trailing-slashes', 'debug'], destOpts: ['t', 'target-directory'] },
@@ -681,14 +586,8 @@ const WRITERS = {
   },
 };
 
-// Lower-cased: APFS and NTFS are case-insensitive, so `Git`, `CURL` and `/usr/bin/Curl` run the real binaries.
 function programName(word) { return path.basename(word.v.replace(/\\/g, '/')).replace(/\.exe$/i, '').toLowerCase(); }
 
-/**
- * A write destination. G1: every unresolved destination is refused, including one with a safe-looking prefix (a
- * "/Volumes/D/" head followed by any unresolved part). A static head that already lands in a protected place is denied
- * with its own rule first. `prefixOnly` (a dynamic program name) checks the static head and never refuses.
- */
 function protectedWrite(word, scope, ctx, via, prefixOnly = false) {
   if (word.dyn) {
     const head = trimToDirectory(word.prefix ?? '');
@@ -707,10 +606,6 @@ function protectedWrite(word, scope, ctx, via, prefixOnly = false) {
 }
 const cwdWord = (scope) => (scope.cwd ? { v: scope.cwd, dyn: false } : null);
 
-// ---------------------------------------------------------------------------------------------------------------
-// Run roots. A clone, a worktree or a download is admitted only below a directory that RightKit leased for the run
-// (`right-release disk run-root <name>`): the disk sweep skips a leased directory, so what an agent fetches there cannot
-// be deleted under it, and everything else on the agent volume ages out by the normal scratch rules.
 const DEVICE_SINKS = new Set(['/dev/null', '/dev/stdout', '/dev/stderr']);
 const runRootHint = (rule, ctx) => {
   const parent = ctx.runRootParents[0] ?? RUN_ROOT_PARENT;
@@ -721,7 +616,6 @@ const runRootHint = (rule, ctx) => {
   return `Create a run root first: \`${RUN_COMMAND}\` makes ${parent}/<name>/ with its ${RUN_LEASE_FILE} lease (3 days, --days N to change), then ${next}. The lease must still be running; the run root directory itself, a symlink, "..", a sibling directory or an expired lease does not count. Primary checkouts live in ${workspace}/<repo> and are not created by agents. ${AGENT_NOTE}`;
 };
 
-/** { lease } when `run` holds a regular lease file that is well formed and still running, else { why }. Unreadable or malformed is NOT a lease. */
 function runLease(run, ctx) {
   const file = path.join(run, RUN_LEASE_FILE);
   let kind;
@@ -732,8 +626,6 @@ function runLease(run, ctx) {
   try { lease = JSON.parse(ctx.fs.readFile(file)); } catch (error) { return { why: `${file} cannot be read as a lease (${error?.code ?? error?.message})` }; }
   const [created, until] = [lease?.createdAt, lease?.leaseUntil].map((value) => (typeof value === 'string' ? Date.parse(value) : NaN));
   if (lease?.schema !== 1 || typeof lease.name !== 'string' || !Number.isFinite(created) || !Number.isFinite(until)) return { why: `${file} is not a schema 1 lease` };
-  // A lease is bound to its own directory (a copied lease file names another run root) and to the window `disk run-root` can
-  // write: at most MAX_LEASE_DAYS from its creation, which itself cannot lie in the future (one day of clock skew is tolerated).
   if (lease.name !== path.basename(run)) return { why: `the lease in ${file} names "${lease.name}", not this run root` };
   if (until - created > (MAX_LEASE_DAYS + 1) * DAY_MS) return { why: `the lease in ${file} lasts more than ${MAX_LEASE_DAYS} days (${lease.createdAt} to ${lease.leaseUntil}), which \`${RUN_COMMAND}\` never writes` };
   if (created > ctx.clock() + DAY_MS) return { why: `the lease in ${file} was created in the future (${lease.createdAt})` };
@@ -741,11 +633,6 @@ function runLease(run, ctx) {
   return { lease };
 }
 
-/**
- * The leased run root `real` (an exact physical path) lies below: { run } or { why }. The run root is the directory directly
- * under a run-root parent. It must be a real directory (so is every ancestor: realpath must give the same string back) holding
- * a live lease; `real` may equal it, the callers decide whether that is a destination.
- */
 function runRootOf(real, ctx) {
   const parent = ctx.runRootParents.find((candidate) => within(candidate, real) && real.length > candidate.length);
   if (!parent) return { why: `${real} is not below a run-root parent (${ctx.runRootParents.join(', ') || 'none is configured'})` };
@@ -761,13 +648,6 @@ function runRootOf(real, ctx) {
   return lease.why ? lease : { run, lease: lease.lease };
 }
 
-/**
- * A destination that must lie below a leased run root. The agent-volume and internal-path rules still come first (a
- * destination on /Volumes/E stays `non-agent-volume`, an unresolved word stays `undeterminable-destination`). Then the
- * destination is resolved exactly (no ".."), must be below a run root with a live lease on an agent volume, and must not be the
- * lease file or the run root itself. `directory` says the word names a directory the tool puts files into (a working directory,
- * --output-dir, -P): the run root may then be that directory.
- */
 function runRootDestination(word, scope, ctx, via, rule, { directory = false } = {}) {
   const found = protectedWrite({ ...word, prefix: word.prefix ?? word.v }, scope, ctx, via);
   if (found) return found;
@@ -777,7 +657,6 @@ function runRootDestination(word, scope, ctx, via, rule, { directory = false } =
   const absolute = absolutePath(text, scope.cwd);
   if (!absolute) return deny(`"${text}" is relative and the working directory is not known`);
   if (absolute.split('/').includes('..')) return deny(`"${text}" contains ".." traversal`);
-  // The run directory as typed must itself be a real directory: a symlink there is refused even when it leads to a leased one.
   const typed = path.normalize(absolute);
   const typedParent = ctx.runRootParents.find((candidate) => within(candidate, typed) && typed.length > candidate.length);
   if (typedParent) {
@@ -797,11 +676,6 @@ function runRootDestination(word, scope, ctx, via, rule, { directory = false } =
   return null;
 }
 
-/**
- * `hf download` / `huggingface-cli download`: the files land in --local-dir, else in the shared Hugging Face cache, so
- * --local-dir is required and (with --cache-dir, if given) must lie in a leased run root. A long option that is a prefix of
- * --local-dir or --cache-dir counts as that option (argparse abbreviates). Other subcommands (login, upload, scan-cache) pass.
- */
 function huggingFaceRule(program, args, scope, ctx) {
   const rule = 'download-outside-run-root';
   const first = args[0];
@@ -833,9 +707,7 @@ function huggingFaceRule(program, args, scope, ctx) {
   return null;
 }
 
-/** Tar mode and destinations. Create/append/update/delete write -f; extract writes the -C directories (or the cwd). */
 function tarRule(args, scope, ctx) {
-  // -h is --dereference (BSD and GNU), a no-value flag; help is only --help or -?. A help word never skips an output option.
   if (args.some((word) => ['--help', '--version', '--usage', '-?'].includes(word.v)) && !args.some((word) => /^--(?:i|l)/.test(word.v))) return null;
   const letters = { flag: 'vkmnOoPpqSUwzjJZyaBlLhHdGiVWRFE0123456789', arg: 'fCbITXsN' };
   const longMode = { create: 'c', extract: 'x', get: 'x', list: 't', append: 'r', update: 'u', delete: 'd', catenate: 'A', concatenate: 'A', diff: 'x?', compare: 'x?' };
@@ -845,7 +717,7 @@ function tarRule(args, scope, ctx) {
   const modes = new Set(); const files = []; const dirs = []; const outputs = []; let unknown = null;
   const list = args.slice();
   const first = list[0];
-  if (first && !first.dyn && first.v && !first.v.startsWith('-')) list[0] = { ...first, v: `-${first.v}` }; // old style: "tar cf a.tar ..."
+  if (first && !first.dyn && first.v && !first.v.startsWith('-')) list[0] = { ...first, v: `-${first.v}` };
   for (let index = 0; index < list.length && !unknown; index += 1) {
     const word = list[index];
     if (word.dyn && !word.prefix) { if (index === 0 || word.v === '') { unknown = 'an option or mode word is built from a shell expansion'; } continue; }
@@ -892,11 +764,10 @@ function tarRule(args, scope, ctx) {
   if (modes.size !== 1) return refuse(`tar: the mode (create, extract or list) ${modes.size ? 'is ambiguous' : 'cannot be determined'}`, 'State exactly one mode explicitly: "tar -cf <archive> -C <read dir> ." (create), "tar -xf <archive> -C <dir>" (extract) or "tar -tf <archive>" (list).');
   const mode = [...modes][0];
   const check = (word, via) => protectedWrite(word, scope, ctx, via);
-  // --index-file and --listed-incremental name files tar WRITES, in every mode, so they are checked before any read-only return.
   for (const output of outputs) { const found = check(output.word, output.via); if (found) return found; }
   if (mode === 't') return null;
   if (mode === 'x') {
-    if (!dirs.length) { // extraction lands in the working directory
+    if (!dirs.length) {
       const here = cwdWord(scope);
       return here ? check(here, 'tar -x (no -C, extracts into the working directory)') : refuse('tar -x without -C extracts into a working directory that is not known', 'Use "tar -xf <archive> -C <absolute dir>".');
     }
@@ -905,13 +776,12 @@ function tarRule(args, scope, ctx) {
       if (dir.dyn) return refuse('tar -C is built from a shell expansion', SPLIT);
       const resolved = absolutePath(dir.v, base);
       if (!resolved) return refuse('tar -C is relative and the working directory is not known', 'Use "tar -xf <archive> -C <absolute dir>".');
-      base = physicalDir(resolved, ctx); // chdir(2): resolve symlinks of each existing prefix before any ".."
+      base = physicalDir(resolved, ctx);
       if (!base) return refuse(`tar -C ${dir.v} cannot be resolved`, 'Use "tar -xf <archive> -C <absolute dir that exists>".');
       const found = check({ v: base, dyn: false }, 'tar -x -C'); if (found) return found;
     }
     return null;
   }
-  // create / append / update / delete / catenate: -C is a READ directory, -f is the write destination.
   for (const file of files) {
     if (!file.dyn && file.v === '-') continue;
     if (dirs.length && !file.dyn && !file.v.startsWith('/')) return refuse('tar -f is a relative archive path combined with -C; implementations differ on which directory it is relative to', 'Use an absolute archive path: "tar -cf /Volumes/D/scratch/a.tar -C <dir> .".');
@@ -920,19 +790,16 @@ function tarRule(args, scope, ctx) {
   return null;
 }
 
-/** True when a URL word's last path segment (as written, or percent-decoded as curl does for -O) is the lease file's name. An unresolved word is judged by its literal text. */
 function urlNamesLease(word) {
   const segment = word.v.replace(/[?#].*$/, '').split('/').at(-1);
   let decoded = segment;
-  try { decoded = decodeURIComponent(segment); } catch { /* keep the raw segment */ }
+  try { decoded = decodeURIComponent(segment); } catch {  }
   return [segment, decoded].some((name) => name.toLowerCase() === RUN_LEASE_FILE);
 }
 
 function writerRule(program, args, scope, ctx) {
   const spec = WRITERS[program];
   const parsed = parseOptions(args, { ...spec, strict: true });
-  // An option whose arity is not in the table is refused: guessing it either swallows a real destination (a flag read as
-  // taking a value) or turns a value into a destination operand.
   if (parsed.error) return refuse(`${program}: ${parsed.error}; the guard does not know that option's arity, so it cannot tell which word is the destination`, `Remove the option, or split the command so the destination is an explicit absolute path given with options the guard models.`);
   const targets = [];
   const has = (...names) => parsed.opts.some((opt) => names.includes(opt.name));
@@ -941,15 +808,12 @@ function writerRule(program, args, scope, ctx) {
   const operands = parsed.operands;
   const last = operands.at(-1);
   const remote = (word) => ['rsync', 'scp'].includes(program) && /^[^/]*:/.test(word.v) && !word.v.startsWith('/');
-  // curl's -o/--output is resolved per operation below (it is relative to that operation's --output-dir).
   if (spec.destOpts) collect(program === 'curl' ? spec.destOpts.filter((name) => name !== 'o' && name !== 'output') : spec.destOpts);
   const hasDirectory = has('t', 'target-directory');
   if (spec.dest === 'last') {
     if (program === 'install' && has('d', 'directory')) {
-      for (const word of operands) targets.push({ word, via: 'install -d' }); // every operand is a directory to create
+      for (const word of operands) targets.push({ word, via: 'install -d' });
     } else if (program === 'ln') {
-      // ln: with -t DIR the destination is DIR; with 2+ operands it is the last (a directory means <dir>/<basename> of each
-      // source, which lies inside it); with ONE operand the link is created at <cwd>/<basename(target)>.
       if (!hasDirectory) {
         if (operands.length >= 2) targets.push({ word: last, via: 'ln' });
         else if (operands.length === 1) {
@@ -960,8 +824,6 @@ function writerRule(program, args, scope, ctx) {
         }
       }
     } else if (operands.length >= 2 && !remote(last) && !(last.stdin && hasDirectory)) {
-      // With -t/--target-directory the last operand is a source in GNU tools but the destination in BSD ones (which have
-      // no -t); both are checked, so a protected last operand is denied either way.
       targets.push({ word: last, via: program });
     }
   }
@@ -972,12 +834,8 @@ function writerRule(program, args, scope, ctx) {
     if (!readOnly && !parsed.opts.some((opt) => opt.name === 'd')) { const here = cwdWord(scope); if (here) targets.push({ word: here, via: 'unzip (no -d, extracts into the working directory)' }); else return refuse('unzip without -d extracts into a working directory that is not known', 'Use "unzip <archive> -d <absolute dir>".'); }
   }
   if (spec.dest === 'curl') {
-    // -K/--config can set any output option, so it is refused. -w/--write-out can write a file through %output{}.
     if (has('K', 'config')) return refuse('curl -K/--config: the config file can set any output path', 'Pass the options on the command line instead of a config file.');
     for (const word of valuesOf('w', 'write-out')) if (word.dyn || /%output\s*\{/.test(word.v)) return refuse('curl --write-out may write a file through %output{...} (or is built from a shell expansion)', 'Use a literal --write-out format without %output{}.');
-    // `--next` (or `-:`) starts a new operation, and --output-dir, -O, -J and -o belong to ONE operation: `curl --output-dir R -O U --next -O U`
-    // writes its second file into the working directory. Each operation is checked on its own. --remote-name-all is
-    // applied to every operation (the conservative reading: it can only add a working-directory write).
     const operations = [[]];
     for (const opt of parsed.opts) { if (opt.name === 'next' || opt.name === ':') operations.push([]); else operations.at(-1).push(opt); }
     const remoteNameAll = has('remote-name-all');
@@ -986,7 +844,6 @@ function writerRule(program, args, scope, ctx) {
       const named = (...names) => operation.some((opt) => names.includes(opt.name));
       const dirs = operation.filter((opt) => opt.name === 'output-dir' && opt.value).map((opt) => opt.value);
       for (const dir of dirs) targets.push({ word: dir, via: 'curl --output-dir', directory: true });
-      // -o with a relative file name lands in --output-dir when the operation has one (the last wins), else in the working directory.
       const base = dirs.at(-1);
       for (const opt of operation) {
         if ((opt.name !== 'o' && opt.name !== 'output') || !opt.value) continue;
@@ -994,7 +851,6 @@ function writerRule(program, args, scope, ctx) {
         const inDir = base && !base.dyn && !value.dyn && value.v !== '-' && value.v !== '' && !value.v.startsWith('/');
         targets.push({ word: inDir ? { v: `${base.v.replace(/\/+$/, '')}/${value.v}`, dyn: false } : value, via: `curl -${opt.name.length > 1 ? '-' : ''}${opt.name}` });
       }
-      // Implicit output: -O/--remote-name/--remote-name-all/-J write into --output-dir, else the working directory.
       if (named('O', 'remote-name', 'J') || remoteNameAll) {
         implicit = true;
         if (dirs.length) continue;
@@ -1003,28 +859,21 @@ function writerRule(program, args, scope, ctx) {
         else return refuse('curl -O/--remote-name-all writes into a working directory that is not known', 'Use "curl -o <absolute file>" or --output-dir with an absolute path.');
       }
     }
-    // -O names the file after the URL: a URL that ends in the lease file's name would write one.
     if (implicit) for (const word of [...operands, ...valuesOf('url')]) if (urlNamesLease(word)) return violation('run-lease-forgery', `curl -O would save ${word.v} as ${RUN_LEASE_FILE}, a run lease file; the lease is created only by \`${RUN_COMMAND}\``, requiredFor.lease);
   }
   if (spec.dest === 'wget') {
     const document = parsed.opts.find((opt) => opt.name === 'O' || opt.name === 'output-document')?.value;
     const prefixes = valuesOf('P', 'directory-prefix');
     const spiderOnly = has('spider') && !has('r', 'recursive', 'm', 'mirror', 'p', 'page-requisites');
-    // -e/--execute runs a wgetrc command (dir_prefix=, output_document=, logfile=) and --config reads a whole wgetrc: either
-    // can move every output, so only a few harmless settings are accepted.
     if (has('config')) return refuse('wget --config: the config file can set any output path', 'Pass the options on the command line instead of a config file.');
     for (const word of valuesOf('e', 'execute')) if (word.dyn || !/^\s*(?:robots|use_proxy|http_proxy|https_proxy|ftp_proxy|no_proxy|tries|wait|waitretry|timeout|content_disposition|check_certificate|retry_connrefused)\s*=/i.test(word.v)) return refuse(`wget -e/--execute ${word.dyn ? '(built from a shell expansion)' : word.v}: a wgetrc command can set any output path`, 'Use the dedicated wget options (-O, -P) instead of -e.');
     for (const prefix of prefixes) targets.push({ word: prefix, via: 'wget -P', directory: true });
     if (!document && !spiderOnly) for (const word of operands) if (urlNamesLease(word)) return violation('run-lease-forgery', `wget would save ${word.v} as ${RUN_LEASE_FILE}, a run lease file; the lease is created only by \`${RUN_COMMAND}\``, requiredFor.lease);
-    // -i FILE writes into the working directory with no URL operand, and -b without a log file writes wget-log there. A plain
-    // --spider fetch saves nothing (a recursive or page-requisites one briefly writes the pages it scans, so it keeps the rule).
     const writesHere = !spiderOnly && (operands.length || has('i', 'input-file'));
     const logsHere = has('b', 'background') && !has('o', 'output-file', 'a', 'append-output');
     if ((!document && !prefixes.length && writesHere) || logsHere) { const here = cwdWord(scope); if (here) targets.push({ word: here, via: 'wget (writes into the working directory)', directory: true }); else return refuse('wget writes into a working directory that is not known', 'Use "wget -O <absolute file>".'); }
   }
   if (program === 'rsync') {
-    // --write-batch=F and --only-write-batch=F write F and F.sh. --backup-dir and --partial-dir resolve against the
-    // DESTINATION root (receiver side); --temp-dir is checked against both the cwd and the destination root.
     for (const word of valuesOf('write-batch', 'only-write-batch')) {
       targets.push({ word, via: 'rsync --write-batch' });
       targets.push({ word: { v: `${word.v}.sh`, dyn: word.dyn, prefix: word.prefix }, via: 'rsync --write-batch (the .sh companion)' });
@@ -1033,17 +882,17 @@ function writerRule(program, args, scope, ctx) {
     const destRoot = destination && !remote(destination) && !destination.dyn ? absolutePath(destination.v, scope.cwd) : null;
     for (const [names, label] of [[['backup-dir'], 'rsync --backup-dir'], [['partial-dir'], 'rsync --partial-dir'], [['T', 'temp-dir'], 'rsync --temp-dir']]) {
       for (const word of valuesOf(...names)) {
-        if (word.dyn || word.v.startsWith('/')) { if (!names.includes('T')) targets.push({ word, via: label }); continue; } // -T/--temp-dir are already collected as destOpts
-        if (destination && remote(destination)) continue; // the remote side
+        if (word.dyn || word.v.startsWith('/')) { if (!names.includes('T')) targets.push({ word, via: label }); continue; }
+        if (destination && remote(destination)) continue;
         if (!destRoot) return refuse(`${label} ${word.v} is relative to the destination root, which cannot be resolved`, 'Use an absolute --backup-dir/--partial-dir/--temp-dir path and a literal destination.');
         targets.push({ word: { v: `${destRoot.replace(/\/+$/, '')}/${word.v}`, dyn: false }, via: `${label} (relative to the destination root)` });
       }
     }
   }
   for (const target of targets) {
-    if (target.word.v === '-' && ['wget', 'curl', 'dd'].includes(program)) continue; // stdout
+    if (target.word.v === '-' && ['wget', 'curl', 'dd'].includes(program)) continue;
     const downloader = program === 'curl' || program === 'wget';
-    const sink = downloader && !target.word.dyn && DEVICE_SINKS.has(target.word.v); // /dev/null and friends write no file
+    const sink = downloader && !target.word.dyn && DEVICE_SINKS.has(target.word.v);
     const found = downloader && !sink
       ? runRootDestination(target.word, scope, ctx, target.via, 'download-outside-run-root', { directory: target.directory })
       : protectedWrite({ ...target.word, prefix: target.word.prefix ?? target.word.v }, scope, ctx, target.via);
@@ -1052,7 +901,6 @@ function writerRule(program, args, scope, ctx) {
   return null;
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 function analyzeText(text, ctx, state, depth) {
   const heavyText = HEAVY_PROGRAMS.test(text);
   if (depth > MAX_DEPTH) return refuse('shell nesting is too deep to analyze', SPLIT);
@@ -1064,7 +912,6 @@ function analyzeText(text, ctx, state, depth) {
   for (let index = 0; index < segments.length; index += 1) {
     const seg = segments[index];
     if (seg.marker === 'open') {
-      // "name ()" opens a function definition: nothing in its body runs at definition time, so treat the rest as conditional.
       const body = segments[index + 1]; const before = segments[index - 1];
       if (body && !body.marker && !body.words.length && segments[index + 2]?.marker === 'close' && before && !before.marker && before.words.length) state.compound = true;
       stack.push({ vars: new Map(state.vars), cwd: state.cwd, chainCd: state.chainCd }); state.chainCd = false; continue;
@@ -1072,20 +919,15 @@ function analyzeText(text, ctx, state, depth) {
     if (seg.marker === 'close') { const saved = stack.pop(); if (saved) { state.vars = saved.vars; state.cwd = saved.cwd; state.chainCd = saved.chainCd; } continue; }
     const found = analyzeSegment(seg, ctx, state, depth, heavyText);
     if (found) return found;
-    // A `cd` is certain to have run only inside the same && chain; once the chain ends the working directory is unknown.
     if (seg.endOp !== '&&' && state.chainCd) { state.cwd = null; state.chainCd = false; }
   }
   return null;
 }
 
-/** A copy of the shell state for a subshell, command substitution or child shell. */
 const forkState = (state, vars = state.vars, cwd = state.cwd) => ({ vars: new Map(vars), cwd, home: state.home, chainCd: false, compound: state.compound, unknownAll: state.unknownAll });
-/** After eval/source/read: any variable may have changed, so no earlier value is trusted. */
 function poison(state) { state.vars = new Map(); state.unknownAll = true; state.chainCd = false; state.cwd = null; }
-/** An assignment certainly runs only at the start of a chain outside any compound command, function body, pipeline or background job. */
 const certainRun = (ops, state) => !state.compound && [null, ';', '\n'].includes(ops?.startOp ?? null) && [null, ';', '\n', '&&', '||'].includes(ops?.endOp ?? null);
 function assignVar(state, ops, name, value) { state.vars.set(name, certainRun(ops, state) ? value : DYN); }
-/** Export state of `name` before an assignment: true (in the environment git inherits), false (a shell-only variable) or 'unknown'. Only HOME/XDG_CONFIG_HOME are tracked. */
 function exportState(state, ctx, name) {
   if (!GIT_PROBE_VARS.includes(name)) return true;
   if (state.vars.has(UNKNOWN_EXPORT + name)) return 'unknown';
@@ -1098,12 +940,6 @@ function markExport(state, name, exported) {
   if (exported === false) state.vars.set(UNEXPORTED + name, true);
   else if (exported === 'unknown') state.vars.set(UNKNOWN_EXPORT + name, true);
 }
-/**
- * export/declare/typeset/readonly/local. Only the modelled literal forms change export state, and an EXPORT only counts when
- * it certainly runs: `export NAME[=literal]` and `declare|typeset -x NAME[=literal]` export; `declare|typeset|readonly|local
- * NAME[=literal]` without a flag do not. Any other flag (-n, -f, -p, -fx, +x, a dynamic word) or a dynamic name leaves the
- * export state of the named HOME/XDG_CONFIG_HOME (or of both, for a dynamic name) UNKNOWN, which the probe refuses.
- */
 function declareBuiltin(program, rest, state, scope, ctx) {
   const certain = certainRun(scope.ops, state);
   const dynamicTarget = (word) => word.dyn && !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word.v);
@@ -1130,16 +966,12 @@ function analyzeSegment(seg, ctx, state, depth, heavyText) {
     const found = analyzeText(inner, ctx, forkState(state), depth + 1);
     if (found) return found;
   }
-  // Leading control keywords (`then X=1`, `do cmd`) are stripped BEFORE assignments are read, and make every later
-  // assignment conditional (the body may not run).
   let words = seg.words;
   while (words.length && (rawLiteral(words[0]) === '!' || COMPOUND_KEYWORDS.has(rawLiteral(words[0])))) {
     if (rawLiteral(words[0]) !== '!') state.compound = true;
     words = words.slice(1);
   }
   const ops = { startOp: seg.startOp, endOp: seg.endOp };
-  // POSIX: the words of a simple command are expanded BEFORE its prefix assignments take effect; the assignments reach
-  // only the child's environment. Everything below resolves with `pre` (the shell's values); `child` adds the assignments.
   const pre = { vars: new Map(state.vars), cwd: state.cwd, home: state.home, unknownAll: state.unknownAll, ops };
   const assigned = [];
   while (words.length && assignmentOf(words[0])) {
@@ -1162,7 +994,7 @@ function analyzeSegment(seg, ctx, state, depth, heavyText) {
     return refuse('a command word uses a variable assigned in the same command (the shell expands it before the assignment applies, so it sees the previous value)', SPLIT);
   }
   const child = { vars: new Map(pre.vars), cwd: pre.cwd, home: pre.home, unknownAll: pre.unknownAll, ops: pre.ops };
-  for (const [name, value] of assigned) { child.vars.set(name, value); markExport(child, name, true); } // a prefix assignment reaches the child's environment
+  for (const [name, value] of assigned) { child.vars.set(name, value); markExport(child, name, true); }
   const args = words.map((word) => resolveWord(word, pre));
   return analyzeCommand(args, ctx, state, child, depth, heavyText);
 }
@@ -1197,11 +1029,6 @@ function shellScript(rest) {
   return { script: null };
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// find, sed -i and git: commands that write (or hand a destination to another command) in ways the writer tables
-// do not describe.
-
-/** `find` start paths and expression. Leading -H/-L/-P/-E/-X/-d/-s/-x are options; -f PATH is a start path (BSD). */
 function findStarts(rest) {
   const starts = []; const options = []; let index = 0;
   for (; index < rest.length; index += 1) {
@@ -1216,7 +1043,6 @@ function findStarts(rest) {
 
 function findRule(rest, ctx, state, scope, depth, heavyText) {
   const { starts, options, expression } = findStarts(rest);
-  // -L and -H follow symlinks (the last of -H/-L/-P wins); -follow always does.
   const follows = ['-H', '-L'].includes(options.filter((option) => ['-H', '-L', '-P'].includes(option)).at(-1)) || expression.some((word) => word.v === '-follow');
   const startWords = starts.length ? starts : (scope.cwd ? [{ v: scope.cwd, dyn: false, prefix: scope.cwd }] : [{ v: '', dyn: true, prefix: '' }]);
   for (let index = 0; index < expression.length; index += 1) {
@@ -1227,14 +1053,9 @@ function findRule(rest, ctx, state, scope, depth, heavyText) {
     } else if (['-fprint', '-fprint0', '-fprintf', '-fls'].includes(word.v) && expression[index + 1]) {
       const found = protectedWrite(expression[index + 1], scope, ctx, `find ${word.v}`); if (found) return found;
     } else if (word.v === '-execdir' || word.v === '-okdir') {
-      // The nested command runs in the directory of each match, so neither its cwd nor its relative paths can be resolved.
       return refuse(`find ${word.v} runs the command in the directory of each match, whose location the guard cannot resolve`, 'Use find -exec with absolute destination paths, or collect the paths and act on them in separate commands.');
     } else if (word.v === '-exec' || word.v === '-ok') {
       let end = index + 1; while (end < expression.length && !(expression[end].v === ';' || expression[end].v === '+')) end += 1;
-      // "{}" is whatever find matched: it is always an unresolved word (a start root does not bound it: -L follows a child
-      // symlink to another volume), so a nested writer whose destination contains it is refused by the unresolved-destination rule.
-      // Each nested command runs in a FORKED state and scope (copies of cwd, env and variables): a nested `env -C`, cd or
-      // assignment must never change what a sibling or later command sees.
       const nestedState = forkState(state, scope.vars, scope.cwd);
       const nestedScope = { ...scope, vars: new Map(scope.vars), cwd: scope.cwd };
       const found = analyzeCommand(expression.slice(index + 1, end), ctx, nestedState, nestedScope, depth + 1, heavyText);
@@ -1247,16 +1068,10 @@ function findRule(rest, ctx, state, scope, depth, heavyText) {
 
 const SED_LONG_ARG = ['expression', 'line-length'];
 const SED_LONG_FLAG = ['regexp-extended', 'quiet', 'silent', 'separate', 'null-data', 'zero-terminated', 'posix', 'debug', 'sandbox', 'follow-symlinks', 'binary', 'unbuffered', 'help', 'version', 'in-place'];
-/**
- * Read a LITERAL sed script and report the files it writes: `w FILE`, `W FILE` and `s/x/y/w FILE` (the file name runs to
- * the end of the line). The `e` command and the `s///e` flag execute commands and are refused, as is anything the reader
- * cannot parse with certainty (an unknown flag, an unterminated pattern, an odd command): the caller refuses it.
- * Returns { files } or { error }.
- */
 function sedScriptEffects(text) {
   const files = []; const n = text.length; let i = 0;
   const fail = (why) => ({ error: why });
-  const readDelimited = (from, delimiter) => { // index just after the closing delimiter, or -1
+  const readDelimited = (from, delimiter) => {
     for (let at = from; at < n; at += 1) {
       if (text[at] === '\\') { at += 1; continue; }
       if (text[at] === delimiter) return at + 1;
@@ -1269,7 +1084,6 @@ function sedScriptEffects(text) {
     const c = text[i];
     if (/[\s;{}!]/.test(c)) { i += 1; continue; }
     if (c === '#') { i = restOfLine(i).end; continue; }
-    // address: line numbers, $, first~step, addr+N, addr,addr, /regex/I, \cregexc
     if (/[0-9$,~+]/.test(c)) { i += 1; continue; }
     if (c === '/' || c === '\\') {
       const delimiter = c === '/' ? '/' : text[i + 1];
@@ -1304,7 +1118,7 @@ function sedScriptEffects(text) {
     }
     if (c === 'w' || c === 'W') { const { value, end } = restOfLine(i + 1); if (!value) return fail(`the ${c} command has no file name`); files.push(value); i = end; continue; }
     if (c === 'e' || c === 'E') return fail('the e command executes commands');
-    if (c === 'r' || c === 'R' || c === 'a' || c === 'i' || c === 'c') { // read file / text: to the end of the line (text may continue after a backslash-newline)
+    if (c === 'r' || c === 'R' || c === 'a' || c === 'i' || c === 'c') {
       let at = i + 1; for (;;) { const line = restOfLine(at); if (line.value.endsWith('\\') && line.end < n) { at = line.end + 1; continue; } i = line.end; break; }
       continue;
     }
@@ -1314,13 +1128,6 @@ function sedScriptEffects(text) {
   }
   return { files };
 }
-/**
- * sed. BSD sed (`sed`): `-i EXT` takes the NEXT word as the backup suffix (possibly empty), `-iEXT` attaches it. GNU sed
- * (`gsed`): `-i` and `-iSUFFIX` only attach, `--in-place[=SUFFIX]`. -i edits each file operand in place (a destination).
- * A literal script is read: every w/W FILE and s///w FILE is a destination; e and s///e are refused. A script that is not
- * literal (an expansion), -f (the script is unseen), an unknown option, a BSD suffix word that looks like a script or option (`sed -i -e ...`, `sed -i 's/a/b/' f`), and an
- * in-place edit with no file operand.
- */
 function sedRule(program, args, scope, ctx) {
   const gnu = program === 'gsed';
   const operands = []; const scripts = []; let inPlace = false; let scriptGiven = false;
@@ -1348,8 +1155,8 @@ function sedRule(program, args, scope, ctx) {
       const letter = word.v[k];
       if (letter === 'i') {
         inPlace = true; valued = true;
-        if (word.dyn || k + 1 < word.v.length) break; // -iSUFFIX attached (BSD and GNU)
-        if (!gnu) { // BSD: the next word is the backup suffix, even when empty
+        if (word.dyn || k + 1 < word.v.length) break;
+        if (!gnu) {
           const suffix = args[index + 1];
           if (!suffix) return refuseSed('-i has no backup suffix word');
           if (suffix.dyn || /[\s/\\]/.test(suffix.v) || suffix.v.startsWith('-')) return refuseSed(`BSD sed would take "${suffix.dyn ? '(unevaluated)' : suffix.v}" as the backup suffix, so the script and file positions are ambiguous`);
@@ -1372,7 +1179,6 @@ function sedRule(program, args, scope, ctx) {
   const scriptWords = [...scripts];
   if (!scriptGiven && operands.length) scriptWords.push(operands[0]);
   for (const text of scriptWords) {
-    // A script can write through w/W and s///w, and run commands through e and s///e, so a script that is not a literal is refused.
     if (text.dyn) return refuseSed('the script is built from a shell expansion (or comes from outside the command line), and a script can write files through w/W or s///w');
     const effects = sedScriptEffects(text.v);
     if (effects.error) return refuseSed(`${effects.error}; the guard refuses a script it cannot read with certainty`);
@@ -1399,11 +1205,9 @@ const GIT_READ_ONLY = new Set(['status', 'log', 'diff', 'show', 'rev-parse', 'ls
 const GIT_DIFF_FAMILY = new Set(['log', 'diff', 'show', 'diff-tree', 'diff-index', 'diff-files', 'whatchanged', 'range-diff']);
 const GIT_LOCAL_WRITERS = new Set(['add', 'commit', 'checkout', 'switch', 'restore', 'reset', 'merge', 'rebase', 'stash', 'fetch', 'pull', 'push', 'gc', 'cherry-pick', 'revert', 'mv', 'rm', 'clean']);
 const GIT_CODE_OPTIONS = /^--(upload-pack|receive-pack|exec|exec-path|open-files-in-pager)(=|$)/;
-// GIT_* variables that cannot move the repository, change configuration or run a program.
 const GIT_HARMLESS_ENV = [/^GIT_TERMINAL_PROMPT$/, /^GIT_PAGER$/, /^GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL|DATE)$/];
 const GIT_BUDGET_MS = 5000;
 
-/** The first GIT_* variable, in the hook's own process env or the command's tracked/prefix env, that is not harmless. */
 function gitEnvViolation(scope, ctx) {
   const bad = (name, value) => name.startsWith('GIT_') && !GIT_HARMLESS_ENV.some((pattern) => pattern.test(name)) && !(name === 'GIT_EDITOR' && (value === 'true' || value === ':')) && !(name === 'GIT_OPTIONAL_LOCKS' && value === '0');
   for (const [name, value] of scope.vars) if (bad(name, typeof value === 'string' ? value : undefined)) return name;
@@ -1411,10 +1215,9 @@ function gitEnvViolation(scope, ctx) {
   return null;
 }
 
-/** Default git runner: bounded, read-only, with a scrubbed environment: PATH, the EFFECTIVE HOME and XDG_CONFIG_HOME (they select the global configuration), no GIT_*. */
 export function gitChildEnv({ home, xdgConfigHome, path: searchPath }) {
   const env = { PATH: searchPath ?? '', LC_ALL: 'C', GIT_OPTIONAL_LOCKS: '0' };
-  if (home !== undefined) env.HOME = home; // undefined = the real child has no HOME (env -i): never invent one
+  if (home !== undefined) env.HOME = home;
   if (xdgConfigHome !== undefined) env.XDG_CONFIG_HOME = xdgConfigHome;
   return env;
 }
@@ -1426,16 +1229,9 @@ export function defaultGitRunner(args, { cwd, timeout, home, xdgConfigHome, path
   return { status: result.status, stdout: result.stdout };
 }
 
-/** Run git through the ctx seam. All spawns in one hook call share a 5 s budget; no time left means no spawn and a refusal. */
-/**
- * The HOME and XDG_CONFIG_HOME git would see for THIS command (they pick the global configuration the probe must read): the
- * value the command sets (prefix assignment, export, env), else the hook's inherited one. A value set by the command that
- * cannot be resolved literally refuses; they are never silently dropped.
- */
 function gitProbeEnv(scope, ctx) {
   const probe = { home: ctx.env.HOME ?? ctx.home, xdgConfigHome: ctx.env.XDG_CONFIG_HOME };
   for (const [name, key] of [['HOME', 'home'], ['XDG_CONFIG_HOME', 'xdgConfigHome']]) {
-    // A plain `NAME=v` statement (no export, and NAME is not already in the environment) changes only the shell, not git's environment.
     if (scope.vars.has(UNEXPORTED + name)) return { error: `${name} was set by a plain shell assignment that is not exported, so the guard cannot tell which value git sees (use "export ${name}=..." or a prefix assignment)` };
     if (scope.vars.has(UNKNOWN_EXPORT + name)) return { error: `whether ${name} is exported is not known here (a conditional export, export -n, an unmodelled declare/export flag or a dynamic name), and it selects the global git configuration the probe must read` };
     if (!scope.vars.has(name)) {
@@ -1443,7 +1239,7 @@ function gitProbeEnv(scope, ctx) {
       continue;
     }
     const value = scope.vars.get(name);
-    if (value === UNSET) { probe[key] = undefined; continue; } // env -i: the child has none
+    if (value === UNSET) { probe[key] = undefined; continue; }
     if (typeof value !== 'string') return { error: `${name} is set by this command to a value that cannot be resolved literally, and it selects the global git configuration the probe must read` };
     probe[key] = value;
   }
@@ -1462,14 +1258,6 @@ function gitRun(ctx, args, cwd, probe) {
   } catch (error) { return { ok: false, status: null, why: `git could not be run (${error?.code ?? error?.message})` }; }
 }
 
-/**
- * Repo-local writers are admitted only on git's OWN resolution of the repository: no GIT_* overrides (outside a harmless
- * list), then `git -c core.fsmonitor=false -c core.untrackedCache=false rev-parse --path-format=absolute --show-toplevel
- * --absolute-git-dir --git-common-dir` run read-only in the repository directory (honouring -C) resolves global and
- * included configuration, gitdir: files, commondir and core.worktree. Each of the three outputs, resolved physically, and the
- * repository directory itself must be on an agent volume. A failure, timeout, no time left or unparseable output refuses.
- * Hooks, filters and a global core.hooksPath are code execution outside the guard (README limits).
- */
 function gitRepositoryClosure(sub, scope, cwd, ctx) {
   const refuseRepo = (why) => refuse(`git ${sub}: ${why}`, 'Run git inside a normal repository whose work tree, git directory and common directory (as git itself resolves them) are all on /Volumes/D, with no GIT_* overrides.');
   const offAgent = (what, why) => violation('non-agent-volume', `git ${sub} writes into ${what}, ${why}`, requiredFor.path);
@@ -1495,7 +1283,6 @@ function gitRepositoryClosure(sub, scope, cwd, ctx) {
   return null;
 }
 
-/** The worktrees git lists for the repository at `cwd` (physical): { roots: [{ raw, real }] } or { error }. */
 function gitWorktreeRoots(ctx, probe, cwd) {
   const run = gitRun(ctx, ['worktree', 'list', '--porcelain'], cwd, probe);
   if (!run.ok) return { error: run.why };
@@ -1510,7 +1297,6 @@ function gitWorktreeRoots(ctx, probe, cwd) {
   return roots.length ? { roots } : { error: 'git worktree list printed no worktree' };
 }
 
-/** Classify a git remote URL or path: network (allowed), local (a path to check), or refused (a remote helper). */
 function gitRemoteKind(url) {
   if (/^[A-Za-z][A-Za-z0-9+.-]*::/.test(url)) return { refuse: `the remote helper URL ${url} runs a program` };
   const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/(.*)$/.exec(url);
@@ -1521,11 +1307,10 @@ function gitRemoteKind(url) {
     if (host && host !== 'localhost') return { network: true };
     try { return { local: decodeURIComponent(slash < 0 ? '/' : rest.slice(slash)) }; } catch { return { refuse: `the file:// URL ${url} cannot be decoded` }; }
   }
-  if (/^[^/]*:/.test(url)) return { network: true }; // scp-like host:path
+  if (/^[^/]*:/.test(url)) return { network: true };
   return { local: url };
 }
 
-/** push/fetch/pull: a local-path or file:// remote must resolve physically onto an agent volume; network URLs are fine. */
 function gitRemoteCheck(sub, after, cwd, ctx, probe) {
   const refuseRemote = (why) => refuse(`git ${sub}: ${why}`, 'Use a network remote, or a local remote on /Volumes/D given as an absolute path or a remote name whose URL is such a path.');
   const valued = sub === 'push' ? ['-o', '--push-option', '--repo'] : sub === 'fetch' ? ['-j', '--jobs', '--depth', '--deepen', '--shallow-since', '--shallow-exclude', '--refmap', '--server-option', '-o', '--negotiation-tip', '--filter', '--repo']
@@ -1537,7 +1322,7 @@ function gitRemoteCheck(sub, after, cwd, ctx, probe) {
     if (!word.dyn && /^--repo=/.test(word.v)) { repository = sliceWord(word, 7); break; }
     if (!word.dyn && word.v === '--repo') { repository = after[index + 1] ?? null; break; }
     if (!word.dyn && word.v.startsWith('-') && word.v.length > 1) { if (valued.includes(word.v)) index += 1; continue; }
-    repository = word; break; // the first operand is the repository (dynamic ones included: they are refused below)
+    repository = word; break;
   }
   if (repository?.dyn) return refuseRemote('the remote operand is built from a shell expansion, so whether it is a local path cannot be resolved');
   const urls = [];
@@ -1557,7 +1342,7 @@ function gitRemoteCheck(sub, after, cwd, ctx, probe) {
   else {
     const remotes = fromRemotes(repository ? repository.v : null);
     if (remotes.error) return refuseRemote(remotes.error);
-    if (repository && !remotes.known) urls.push(repository.v); // not a remote name: git treats it as a relative path
+    if (repository && !remotes.known) urls.push(repository.v);
     else urls.push(...remotes.found);
   }
   for (const url of urls) {
@@ -1574,21 +1359,19 @@ function gitRemoteCheck(sub, after, cwd, ctx, probe) {
   return null;
 }
 
-/** Read-only-looking git forms that refresh the index (.git/index, index.lock) unless optional locks are off. */
 const GIT_INDEX_TOUCHING = new Set(['status', 'diff', 'diff-files', 'diff-index', 'describe']);
 function gitTouchesIndex(name, after) {
-  if (name === 'diff') return !after.some((word) => word.v === '--no-index'); // --no-index never reads a repository
+  if (name === 'diff') return !after.some((word) => word.v === '--no-index');
   if (GIT_INDEX_TOUCHING.has(name)) return true;
   if (name !== 'ls-files') return false;
   return after.some((word) => {
-    if (word.dyn && !word.prefix) return true; // could be -m
+    if (word.dyn && !word.prefix) return true;
     if (word.v === '--') return false;
     if (word.v.startsWith('--')) { const long = word.v.slice(2).split('=')[0]; return long.length > 0 && 'modified'.startsWith(long) || long.length > 0 && 'deleted'.startsWith(long); }
     return /^-[A-Za-z]*[md]/.test(word.v);
   });
 }
 
-/** Options of any git command that WRITE a file: --output (and its unique abbreviations --out, --outp, --outpu). */
 function gitOutputFiles(args, strictDynamic) {
   const files = [];
   for (let index = 0; index < args.length; index += 1) {
@@ -1606,7 +1389,6 @@ function gitOutputFiles(args, strictDynamic) {
   return { files };
 }
 
-/** Is `git tag|branch ARGS` a listing (read-only) rather than a create/delete/rename (repo-local write)? */
 function gitListing(sub, args) {
   const letters = sub === 'branch' ? 'dDmMcCfut' : 'dasumFfe';
   const longWrite = sub === 'branch'
@@ -1616,7 +1398,7 @@ function gitListing(sub, args) {
   let list = false; const operands = [];
   for (let index = 0; index < args.length; index += 1) {
     const word = args[index];
-    if (word.dyn && !word.prefix) return null; // could be a write flag
+    if (word.dyn && !word.prefix) return null;
     if (word.v === '--') { operands.push(...args.slice(index + 1)); break; }
     if (word.v.startsWith('--')) {
       const name = word.v.slice(2).split('=')[0];
@@ -1635,21 +1417,11 @@ function gitListing(sub, args) {
   return list || operands.length === 0;
 }
 
-/** git 2.47 `git config` long options (including the subcommand-mode ones). Negated forms git accepts are listed explicitly. */
 const GIT_CONFIG_LONG = ['global', 'system', 'local', 'worktree', 'file', 'blob', 'get', 'get-all', 'get-regexp', 'get-urlmatch', 'replace-all', 'add', 'unset', 'unset-all', 'rename-section', 'remove-section', 'list',
   'fixed-value', 'type', 'no-type', 'bool', 'int', 'bool-or-int', 'path', 'expiry-date', 'null', 'name-only', 'includes', 'no-includes', 'show-origin', 'show-scope', 'get-colorbool', 'get-color', 'edit',
   'default', 'comment', 'all', 'regexp', 'value', 'url', 'show-names', 'no-show-names', 'append'];
-/** Long options that take a value ("--comment X" or "--comment=X"). */
 const GIT_CONFIG_VALUE_OPTIONS = new Set(['file', 'blob', 'type', 'default', 'comment', 'value', 'url']);
 
-/**
- * Parse `git config` arguments ONCE into { options: [{ name, value }], operands: [] }. Long options are canonicalised
- * (exact name wins, a unique prefix maps to the full name; unknown or ambiguous refuses). A value-taking option consumes its
- * value word (the next word, or the part after "=", or for -f/-t the rest of the cluster or the next word) so that value is
- * never classified as an option or an operand. `--` ends the options. Short options: -l = list, -e = edit, -z = null,
- * -f = file, -t = type. Every read/write/scope/edit/file decision is made from these nodes only.
- * Dynamic option-like words never reach here (the caller refuses them).
- */
 function parseGitConfigArgs(words) {
   const options = []; const operands = [];
   for (let index = 0; index < words.length; index += 1) {
@@ -1675,7 +1447,7 @@ function parseGitConfigArgs(words) {
           if (!value) return { error: `-${letter} has no value` };
           if (at + 1 >= word.v.length) index += 1;
           options.push({ name: letter === 'f' ? 'file' : 'type', value });
-          break; // the rest of the cluster was the value
+          break;
         }
         const named = { l: 'list', e: 'edit', z: 'null' }[letter];
         if (named) options.push({ name: named, value: null });
@@ -1685,19 +1457,6 @@ function parseGitConfigArgs(words) {
   return { options, operands };
 }
 
-/**
- * git. Global options are parsed strictly; `-C` applies in order (each relative one against the previous, resolved
- * physically); `-c`, `--config-env`, `--git-dir`, `--work-tree`, `--namespace` and `--exec-path=` are REFUSED. Subcommands:
- *   (a) read-only forms are allowed;
- *   (b) repo-local writers (add, commit, checkout, switch, restore, reset, merge, rebase, stash, fetch, pull, push, gc,
- *       tag/branch create, remote add/set-url, config set ...) are admitted only on the closure gitRepositoryClosure checks;
- *       push/fetch/pull also resolve their remote (gitRemoteCheck);
- *   (c) output writers are destinations on every subcommand: --output FILE, init [DIR], clone, worktree add PATH / move,
- *       archive -o, bundle create FILE, format-patch -o DIR (or the cwd), config --file FILE;
- *   (d) any other subcommand or unparsed form is refused.
- * clone: the destination is the explicit DIR (second operand) or <cwd>/<repository name>. worktree add: PATH, the FIRST
- * operand (never the trailing commit-ish). Unknown options, extra operands and unresolved words are refused.
- */
 function gitRule(rest, scope, ctx) {
   const refuseGit = (why) => refuse(`git: ${why}`, 'Run git with literal options and an absolute destination, for example "git clone URL /Volumes/D/scratch/<name>/<repo>" after `right-release disk run-root <name>`.');
   const globals = parseOptions(rest, GIT_GLOBAL);
@@ -1710,24 +1469,21 @@ function gitRule(rest, scope, ctx) {
   for (const opt of globals.opts.filter((entry) => entry.name === 'C')) {
     if (opt.value.dyn) return refuseGit('-C is built from a shell expansion');
     const target = cwd === null && !opt.value.v.startsWith('/') ? null : absolutePath(opt.value.v, cwd);
-    cwd = target ? physicalDir(target, ctx) : null; // chdir(2): symlinks before ".."
+    cwd = target ? physicalDir(target, ctx) : null;
   }
   const inner = { ...scope, cwd };
   const [sub, ...after] = globals.operands;
-  // Every git invocation, read-only forms included: a GIT_* override can move the repository or run a program.
   const envBad = gitEnvViolation(scope, ctx);
   if (envBad) return refuseGit(`${envBad} is set, which can move or reconfigure git (only GIT_TERMINAL_PROMPT, GIT_PAGER, GIT_EDITOR=true|:, GIT_OPTIONAL_LOCKS=0 and GIT_AUTHOR_*/GIT_COMMITTER_* name/email/date are allowed)`);
-  if (!sub) return null; // git --version, git --help
+  if (!sub) return null;
   if (sub.dyn) return refuseGit('the subcommand is built from a shell expansion');
   const name = sub.v;
   const destinations = [];
   const lockValue = scope.vars.has('GIT_OPTIONAL_LOCKS') ? scope.vars.get('GIT_OPTIONAL_LOCKS') : ctx.env.GIT_OPTIONAL_LOCKS;
   const optionalLocksOff = globals.opts.some((opt) => opt.name === 'no-optional-locks') || lockValue === '0';
-  // (c) every subcommand: --output FILE. Dynamic leading words are refused only where --output is a diff option.
   const outputs = gitOutputFiles(after, GIT_DIFF_FAMILY.has(name) || name === 'format-patch');
   if (outputs.error) return refuseGit(`${name}: ${outputs.error}`);
   for (const word of outputs.files) destinations.push({ word, via: `git ${name} --output` });
-  // `rule` set: every destination must lie below a leased run root (clone, worktree add), not just on an agent volume.
   const finish = (rule = null) => {
     for (const destination of destinations) {
       const found = rule ? runRootDestination(destination.word, inner, ctx, destination.via, rule) : protectedWrite({ ...destination.word, prefix: destination.word.prefix ?? destination.word.v }, inner, ctx, destination.via);
@@ -1735,7 +1491,7 @@ function gitRule(rest, scope, ctx) {
     }
     return null;
   };
-  const writer = () => { // (b) a repo-local writer
+  const writer = () => {
     if (after.some((word) => GIT_CODE_OPTIONS.test(word.v) || (name === 'rebase' && (word.v === '-x' || /^--exec/.test(word.v))))) return refuseGit(`${name}: an option runs an external command (--upload-pack, --receive-pack, --exec)`);
     const closed = gitRepositoryClosure(name, scope, cwd, ctx);
     if (closed) return closed;
@@ -1771,10 +1527,6 @@ function gitRule(rest, scope, ctx) {
     else destinations.push({ word: { v: cwd, dyn: false }, via: 'git init (the working directory)' });
     const found = finish();
     if (found) return found;
-    // Reinit and nested init: when the target exists, git's own resolution there must be on the agent volume. A target that
-    // already has a .git entry (dir or gitdir: file) or sits inside a repository is reinitialised through its existing
-    // gitdir/commondir, so a redirected one (E, internal) is denied. Only a target with no .git entry on which git says
-    // "not a repository" (status 128) is a fresh init that checks the target alone.
     const targetWord = parsed.operands[0];
     const target = targetWord ? (targetWord.v.startsWith('/') ? targetWord.v : cwd ? absolutePath(targetWord.v, cwd) : null) : cwd;
     if (!target) return refuseGit('init: the target directory is not known');
@@ -1782,7 +1534,7 @@ function gitRule(rest, scope, ctx) {
     if (!real) return refuseGit(`init: the target ${target} cannot be resolved`);
     let present; let dotGit;
     try { present = ctx.fs.kind(real); dotGit = present ? ctx.fs.kind(`${real.replace(/\/+$/, '')}/.git`) : null; } catch (error) { return refuseGit(`init: the target cannot be inspected (${error?.code ?? error?.message})`); }
-    if (!present) return null; // a new directory: nothing exists to reinitialise
+    if (!present) return null;
     const probe = gitProbeEnv(scope, ctx);
     if (probe.error) return refuseGit(`init: ${probe.error}`);
     const unresolved = refuse('git init: the existing repository at the target cannot be resolved (a redirected or broken reinit is refused)', 'Run git init in a new directory, or in a repository whose work tree, git directory and common directory are all on /Volumes/D.');
@@ -1814,7 +1566,7 @@ function gitRule(rest, scope, ctx) {
     let file = null;
     for (const word of after.slice(1)) {
       if (word.dyn && !word.prefix) return refuseGit('bundle create: an argument starts with an unevaluated expansion');
-      if (word.v.startsWith('-')) continue; // --quiet, --progress, --version=N
+      if (word.v.startsWith('-')) continue;
       file = word; break;
     }
     if (!file) return refuseGit('bundle create has no file operand');
@@ -1849,7 +1601,6 @@ function gitRule(rest, scope, ctx) {
     if (action.dyn) return refuseGit('the worktree subcommand is built from a shell expansion');
     if (action.v === 'list') return finish();
     if (!['add', 'move', 'remove', 'prune', 'lock', 'unlock', 'repair'].includes(action.v)) return refuseGit(`worktree ${action.v} is not understood`);
-    // The SOURCE repository (the -C repo) holds .git/worktrees/<name>: its work tree, git dir and common dir must be on D.
     const closed = gitRepositoryClosure(`worktree ${action.v}`, scope, cwd, ctx);
     if (closed) return closed;
     const parsed = parseOptions(after.slice(1), action.v === 'add' ? GIT_WORKTREE_ADD : GIT_WORKTREE_OTHER);
@@ -1858,7 +1609,6 @@ function gitRule(rest, scope, ctx) {
     const probe = gitProbeEnv(scope, ctx);
     if (probe.error) return refuseGit(`worktree ${action.v}: ${probe.error}`);
     const offRoot = (root, why) => violation('non-agent-volume', `git worktree ${action.v} affects the worktree ${root.real}, which is not on an agent volume: ${why}`, requiredFor.path);
-    // Resolve an existing worktree operand to the root git lists (exact physical path, else git's unique-suffix match).
     const existing = (word, listed) => {
       if (word.dyn) return { error: 'a worktree operand is built from a shell expansion' };
       const absolute = absolutePath(word.v, cwd);
@@ -1878,8 +1628,8 @@ function gitRule(rest, scope, ctx) {
     const listAll = () => gitWorktreeRoots(ctx, probe, cwd);
     if (action.v === 'add') {
       if (operands.length < 1 || operands.length > 2) return refuseGit(`worktree add takes PATH and an optional commit-ish, got ${operands.length} operands`);
-      destinations.push({ word: operands[0], via: 'git worktree add' }); // PATH, never the trailing commit-ish
-      return finish('repo-create-outside-run-root'); // move and repair stay on the agent-volume check: they relocate or relink an existing worktree
+      destinations.push({ word: operands[0], via: 'git worktree add' });
+      return finish('repo-create-outside-run-root');
     }
     if (action.v === 'move') {
       if (operands.length !== 2) return refuseGit(`worktree move takes a worktree and a new location, got ${operands.length} operands`);
@@ -1888,7 +1638,7 @@ function gitRule(rest, scope, ctx) {
       if (found) return found;
       const listed = listAll();
       if (listed.error) return refuseGit(`worktree move: ${listed.error}`);
-      return needRoot(operands[0], listed.roots); // the OLD path is affected by the move too
+      return needRoot(operands[0], listed.roots);
     }
     if (action.v === 'remove' || action.v === 'lock' || action.v === 'unlock') {
       if (operands.length !== 1) return refuseGit(`worktree ${action.v} takes exactly one worktree, got ${operands.length} operands`);
@@ -1906,7 +1656,7 @@ function gitRule(rest, scope, ctx) {
       return null;
     }
     if (operands.length) return refuseGit('worktree prune takes no operands');
-    return finish(); // prune: only the source repository's own .git/worktrees (closure checked above)
+    return finish();
   }
   if (name === 'tag' || name === 'branch') {
     const listing = gitListing(name, after);
@@ -1921,29 +1671,26 @@ function gitRule(rest, scope, ctx) {
   }
   if (name === 'config') {
     if (after.some((word) => word.dyn && (!word.prefix || word.v.startsWith('-')))) return refuseGit('config: an option or argument is built from an unevaluated expansion and could be -f/--file or --global; write the options, key and value as literals');
-    // git's parse-options accepts unique PREFIXES of long options (--glo = --global). Parse once into option nodes (values
-    // consumed by their option) and decide only from those nodes; unknown or ambiguous long options refuse.
     const parsed = parseGitConfigArgs(after);
     if (parsed.error) return refuseGit(`config: ${parsed.error}`);
     const { options, operands } = parsed;
     const named = (...names) => options.some((option) => names.includes(option.name));
-    const files = options.filter((option) => option.name === 'file').map((option) => option.value); // -f/--file in every form: the file is a destination
+    const files = options.filter((option) => option.name === 'file').map((option) => option.value);
     for (const word of files) destinations.push({ word, via: 'git config --file' });
     if (named('edit') || operands[0]?.v === 'edit') return refuseGit('config --edit / config edit runs an editor');
     const writes = named('unset', 'unset-all', 'add', 'replace-all', 'rename-section', 'remove-section');
     const reads = options.some((option) => /^(get|list|show-)/.test(option.name) || option.name === 'name-only') || (operands.length <= 1 && !writes);
     const scopeFlag = named('global', 'system');
-    const blob = named('blob'); // read-only: git refuses to write a blob
-    if (files.length) return finish(); // an explicit file: the destination check is the whole rule (no repository is involved)
+    const blob = named('blob');
+    if (files.length) return finish();
     if (blob) return reads ? finish() : refuseGit('config --blob is read-only');
     if (scopeFlag) return reads ? finish() : refuseGit('config --global/--system writes the user or system configuration, which is not a repository destination');
     if (reads) return finish();
-    return writer(); // git config key value, --unset, --add ... write the repository configuration
+    return writer();
   }
   if (GIT_READ_ONLY.has(name) || GIT_DIFF_FAMILY.has(name)) {
     if (after.some((word) => GIT_CODE_OPTIONS.test(word.v) || word.v === '-O' || /^-O./.test(word.v))) return refuseGit(`${name}: an option runs an external program (--upload-pack, --exec, -O pager)`);
-    if (name === 'reflog' && after.some((word) => word.dyn || ['expire', 'delete'].includes(word.v))) return writer(); // reflog expire|delete rewrite .git/logs
-    // status, diff, describe and friends refresh the index opportunistically: .git/index and index.lock are WRITES unless optional locks are off.
+    if (name === 'reflog' && after.some((word) => word.dyn || ['expire', 'delete'].includes(word.v))) return writer();
     if (gitTouchesIndex(name, after) && !optionalLocksOff) return writer();
     return finish();
   }
@@ -1969,9 +1716,9 @@ function analyzeCommand(items, ctx, state, scope, depth, heavyText) {
       if (program === 'cd') {
         const target = rest.find((word) => word.v !== '--' && !/^-[LPe@]+$/.test(word.v));
         if (!target) next = cdTarget(ctx.home, null, ctx);
-        else if (!target.dyn && target.v !== '-') next = cdTarget(target.v, state.cwd, ctx); // null when logical and physical ".." disagree
+        else if (!target.dyn && target.v !== '-') next = cdTarget(target.v, state.cwd, ctx);
       }
-      if (endOp === '|' || endOp === '&') return null; // a pipeline stage or background job: its cd never reaches later commands
+      if (endOp === '|' || endOp === '&') return null;
       if (next && endOp === '&&' && startOp !== '||') { state.cwd = next; state.chainCd = true; } else state.cwd = null;
       return null;
     }
@@ -1979,7 +1726,6 @@ function analyzeCommand(items, ctx, state, scope, depth, heavyText) {
       declareBuiltin(program, rest, state, scope, ctx);
       return null;
     }
-    // Builtins that change variables or the shell in ways the guard does not follow: forget what it knew.
     if (program === 'read' || program === 'mapfile' || program === 'readarray' || program === 'unset' || program === 'getopts' || program === 'let' || (program === 'printf' && rest.some((word) => word.v === '-v'))) {
       const names = rest.filter((word) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(word.v)).map((word) => word.v);
       for (const name of [...names, 'REPLY', 'MAPFILE', 'OPTARG', 'OPTIND']) state.vars.set(name, DYN);
@@ -1988,8 +1734,8 @@ function analyzeCommand(items, ctx, state, scope, depth, heavyText) {
     }
     if (program === 'for' || program === 'select') { state.compound = true; if (rest[0]) state.vars.set(rest[0].v, DYN); return null; }
     if (program === 'case' || program === 'function' || program === 'coproc') { state.compound = true; return null; }
-    if (program === 'source' || program === '.') { poison(state); return null; } // the sourced file can set anything
-    if (program === 'trap') { // the handler text runs later; analyze it as if it ran now
+    if (program === 'source' || program === '.') { poison(state); return null; }
+    if (program === 'trap') {
       const handler = rest.find((word) => !word.v.startsWith('-'));
       if (handler && !handler.dyn && handler.v) return analyzeText(handler.v, ctx, forkState(state, scope.vars, scope.cwd), depth + 1);
       return handler?.dyn ? refuse('trap is given a handler built from a shell expansion', SPLIT) : null;
@@ -2000,9 +1746,8 @@ function analyzeCommand(items, ctx, state, scope, depth, heavyText) {
       let index = 0;
       const unset = program === 'env' ? parsed.opts.filter((opt) => ['u', 'unset'].includes(opt.name)) : [];
       const chdir = parsed.opts.find((opt) => ['C', 'chdir', 'D'].includes(opt.name) && (program === 'env' || opt.name === 'chdir' || opt.name === 'D'));
-      if (parsed.opts.some((opt) => ['i', 'ignore-environment'].includes(opt.name))) scope.vars = new Map(GIT_PROBE_VARS.map((name) => [name, UNSET])); // the child has no HOME/XDG_CONFIG_HOME, which is not the hook's inherited value
+      if (parsed.opts.some((opt) => ['i', 'ignore-environment'].includes(opt.name))) scope.vars = new Map(GIT_PROBE_VARS.map((name) => [name, UNSET]));
       for (const opt of unset) scope.vars.set(opt.value?.v ?? '', DYN);
-      // chdir(2) semantics: symlinks in each existing prefix resolve BEFORE any "..", never lexically.
       if (chdir) { const resolved = chdir.value.dyn ? null : absolutePath(chdir.value.v, scope.cwd); scope.cwd = resolved ? physicalDir(resolved, ctx) : null; }
       const operands = parsed.operands;
       for (; index < operands.length; index += 1) {
@@ -2021,9 +1766,6 @@ function analyzeCommand(items, ctx, state, scope, depth, heavyText) {
         for (const opt of parsed.opts) if (WRAPPERS[program].writes.includes(opt.name) && opt.value) { const found = protectedWrite(opt.value, scope, ctx, `${program} -o`); if (found) return found; }
       }
       if (program === 'xargs') {
-        // stdin supplies words that are appended to, or substituted into, the command. When the command is one the guard
-        // tracks (a writer, tar/find/sed/git, xcodebuild/simctl, a wrapper, a shell, an interpreter) those words control its
-        // final argv, so the destination cannot be resolved: refuse. A command the guard does not model is passed through.
         const command = parsed.operands[0];
         const tracked = new Set([...Object.keys(WRITERS), ...Object.keys(WRAPPERS), ...INTERPRETERS, 'tar', 'bsdtar', 'gtar', 'find', 'sed', 'gsed', 'git', 'hf', 'huggingface-cli', 'xcodebuild', 'simctl', 'xcrun', 'sh', 'bash', 'zsh', 'dash', 'ksh', 'eval', 'trap', 'sudo', 'env']);
         if (command && (command.dyn || tracked.has(programName(command)))) return refuse(`xargs: stdin controls the final arguments of ${command.dyn ? 'a command built from a shell expansion' : programName(command)}, so its destination cannot be resolved`, 'Run the command directly with literal arguments (a for loop over a literal list), not through xargs.');
@@ -2035,12 +1777,12 @@ function analyzeCommand(items, ctx, state, scope, depth, heavyText) {
       if (error) return refuse(`${program}: an option word is built from a shell expansion`, SPLIT);
       if (!script) return null;
       if (script.dyn) return refuse(`the ${program} -c script is built from a shell expansion and cannot be analyzed`, SPLIT);
-      return analyzeText(script.v, ctx, forkState(state, scope.vars, scope.cwd), depth + 1); // a child shell: its assignments do not come back
+      return analyzeText(script.v, ctx, forkState(state, scope.vars, scope.cwd), depth + 1);
     }
     if (program === 'eval') {
       if (rest.some((word) => word.dyn)) return refuse('eval is given a shell expansion that cannot be analyzed', SPLIT);
       const found = analyzeText(rest.map((word) => word.v).join(' '), ctx, forkState(state, scope.vars, scope.cwd), depth + 1);
-      poison(state); // eval runs in THIS shell: whatever it assigned or cd'ed to is not tracked
+      poison(state);
       return found;
     }
     if (INTERPRETERS.has(program) || /^python[\d.]+$/.test(program)) {
@@ -2061,8 +1803,6 @@ function analyzeCommand(items, ctx, state, scope, depth, heavyText) {
   return refuse('command wrappers are nested too deeply to analyze', SPLIT);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-/** The first violation for one shell command string, or null. `options`: { cwd, home, fs, owners, volumesRoot, agentVolumes, systemRoots }. */
 export function heavyCommandViolation(command, options = {}) {
   if (typeof command !== 'string') return null;
   const ctx = context(options);
@@ -2073,7 +1813,6 @@ export function heavyCommandViolation(command, options = {}) {
   }
 }
 
-/** The violation for one file path written by Write/Edit/MultiEdit/apply_patch, or null. */
 export function heavyPathViolation(file, options = {}) {
   if (typeof file !== 'string' || !file) return null;
   const ctx = context(options);
@@ -2090,16 +1829,9 @@ export function heavyWriteDenial(found) {
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `${HEAVY_WRITE_TAG}\nWhy: [${found.rule}] ${found.why}. Adrian's rule: no agent writes to the Mac internal drive; /Volumes/D is the only agent volume.\nRequired: ${found.required}` } };
 }
 
-// ---------------------------------------------------------------------------------------------------------------
 const SHELL_TOOLS = new Set(['Bash', 'bash', 'shell', 'Shell', 'exec_command', 'shell_command']);
 const QUOTES = new Set(['"', "'", '`']);
 
-/**
- * Decode ONE JavaScript string literal at `from` exactly as the language does: \n \r \t \b \f \v, \0 (not before a digit),
- * \xHH, \uHHHH, \u{H...}, line continuations, and identity escapes. Anything it does not decode with certainty (legacy
- * octal, malformed \x or \u, a raw newline in a quoted string, an unterminated literal) returns null, and the caller refuses.
- * `interpolated` is true when a template literal contains `${`.
- */
 function stringLiteralAt(code, from) {
   const quote = code[from];
   if (!QUOTES.has(quote)) return null;
@@ -2121,7 +1853,7 @@ function stringLiteralAt(code, from) {
     else if (e === 'f') value += '\f';
     else if (e === 'v') value += '\v';
     else if (e === '0') { if (/\d/.test(code[i + 1] ?? '')) return null; value += '\0'; }
-    else if (/[1-9]/.test(e)) return null; // legacy octal escape / \8 \9
+    else if (/[1-9]/.test(e)) return null;
     else if (e === 'x') {
       const hex = /^[0-9a-fA-F]{2}/.exec(code.slice(i + 1, i + 3));
       if (!hex) return null;
@@ -2137,14 +1869,13 @@ function stringLiteralAt(code, from) {
         if (!hex) return null;
         value += String.fromCharCode(parseInt(hex[0], 16)); i += 4;
       }
-    } else if (e === '\r') { if (code[i + 1] === '\n') i += 1; } // line continuation
-    else if (e === '\n' || e === ' ' || e === ' ') { /* line continuation */ }
-    else value += e; // identity escape (\\ \' \" \` \$ and any other character)
+    } else if (e === '\r') { if (code[i + 1] === '\n') i += 1; }
+    else if (e === '\n' || e === ' ' || e === ' ') {  }
+    else value += e;
   }
   return null;
 }
 
-/** Tokens of composed JavaScript: strings (decoded), identifiers, numbers and single punctuation characters. Null when it cannot be read exactly. */
 function jsTokens(code) {
   const tokens = [];
   for (let i = 0; i < code.length;) {
@@ -2165,18 +1896,11 @@ function jsTokens(code) {
   return { tokens };
 }
 
-/**
- * Every exec_command-style call object in composed functions.exec code: { command, cwd } with each call's OWN workdir.
- * The cmd/command and workdir/cwd values must each be ONE complete string literal; anything else (concatenation, call,
- * identifier, template interpolation, shorthand, spread, computed key, duplicate key) refuses the whole code.
- */
 function composedCalls(code, outerCwd, resolveDir) {
   const lexed = jsTokens(code);
   if (lexed.error) return { refuse: lexed.error };
   const { tokens } = lexed; const calls = [];
   const KEYS = ['cmd', 'command', 'workdir', 'cwd'];
-  // Only DIRECT calls with inline literals: exec_command must be called with an object literal written in the call, an
-  // object built earlier, passed by variable, mutated (p.cmd = ..., p["cmd"] = ...) or merged is refused.
   for (let i = 0; i < tokens.length; i += 1) {
     const token = tokens[i];
     if (token.t === 'id' && /exec_command$/.test(token.v) && !(tokens[i + 1]?.v === '(' && tokens[i + 1].t === 'p' && tokens[i + 2]?.v === '{' && tokens[i + 2].t === 'p')) return { refuse: 'exec_command is not called directly with an inline object literal (indirect call, variable argument or alias)' };
@@ -2184,7 +1908,7 @@ function composedCalls(code, outerCwd, resolveDir) {
     if (token.t === 'p' && token.v === '[' && tokens[i + 1]?.t === 'str' && KEYS.includes(tokens[i + 1].v) && tokens[i + 2]?.v === ']') return { refuse: 'the code indexes a cmd/command/workdir/cwd property, so the arguments of a call may be built or mutated indirectly' };
   }
   const closeFor = { '{': '}', '[': ']', '(': ')' };
-  const matchClose = (open) => { // index of the token that closes the bracket at tokens[open]
+  const matchClose = (open) => {
     const stack = [];
     for (let i = open; i < tokens.length; i += 1) {
       const token = tokens[i];
@@ -2198,7 +1922,6 @@ function composedCalls(code, outerCwd, resolveDir) {
     if (tokens[open].t !== 'p' || tokens[open].v !== '{') continue;
     const close = matchClose(open);
     if (close < 0) return { refuse: 'the code has unbalanced brackets' };
-    // split the body at top-level commas
     const properties = []; let current = []; let depth = 0;
     for (let i = open + 1; i < close; i += 1) {
       const token = tokens[i];
@@ -2244,10 +1967,6 @@ function commandsOf(input, cwd, resolveDir) {
   return composedCalls(command, cwd, resolveDir);
 }
 
-/**
- * PreToolUse decision, or null when the guard has no objection. macOS hosts only (`input.platform` overrides
- * `process.platform`, as for the other policy hooks). `options` is the test seam passed to the checks above.
- */
 export function heavyWriteHookDecision(input, options = {}) {
   const platform = options.platform ?? input?.platform ?? process.platform;
   if (platform !== 'darwin') return null;
@@ -2255,7 +1974,6 @@ export function heavyWriteHookDecision(input, options = {}) {
   const data = input?.tool_input ?? input?.toolInput ?? {};
   const base = typeof input?.cwd === 'string' && input.cwd ? input.cwd : process.cwd();
   const declared = [data.workdir, data.cwd].find((value) => typeof value === 'string' && value);
-  // A tool workdir is handed to chdir(2): resolve symlinks of each existing prefix BEFORE applying "..".
   const resolveDir = (absolute) => { const resolved = physicalResolve(absolute, options.fs ?? realFs); return resolved.error ? null : resolved.real; };
   const cwd = declared ? resolveDir(declared.startsWith('/') ? declared : `${base.replace(/\/+$/, '')}/${declared}`) : base;
   const scoped = { ...options, cwd };

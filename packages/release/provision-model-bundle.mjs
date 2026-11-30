@@ -1,20 +1,4 @@
 #!/usr/bin/env node
-// `right-release provision-model [--config <file>] [--id <bundle>] [--dry-run]`: the pinned, verified build-time fetch of a catalog model
-// bundle (#993), replacing the per-app fetch scripts. The app declares what to provision:
-//
-//   modelBundles: [{
-//     id: "embeddinggemma2-q4",                                     // the bundle id in the rightkit-models catalog
-//     dest: "src-tauri/resources/embed_model",                      // app-relative directory the files are provisioned into
-//     pins: [{ path: "model.onnx", sha256: "<64 hex>", size: 123 }, ...],   // the catalog's own pins for the bundle: nothing is fetched unpinned
-//     source: { baseUrl: "https://host/models" }                    // https; each file is <baseUrl>/<id>/<path> (a pin may carry its own `url`)
-//           | { r2: { bucket: "rightsites-updates", prefix: "models" } }   // S3-signed GET of <prefix>/<id>/<path>; credentials derived in memory from CLOUDFLARE_API_TOKEN
-//   }]
-//
-// Every file is downloaded into `<file>.part` (resumed with a Range request when a partial copy exists), then its size and sha256 are checked
-// against the pin before it is renamed into place; a file that already matches its pin is not fetched again; a mismatch deletes the partial copy
-// and fails, and a file in place is never replaced by unverified bytes. The pins come from the app's config, which takes them from the
-// `rightkit-models` catalog spec for the bundle (crates/rightkit-models/src/suite/catalog.rs): this module judges bytes against pins, it does
-// not read the catalog. Nothing is signed, uploaded or written outside `dest`.
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
@@ -32,7 +16,6 @@ const PIN_KEYS = ["path", "sha256", "size", "url"];
 const SAFE_ID = /^[a-z0-9][a-z0-9._-]*$/;
 const R2_NAME = /^[a-z0-9][a-z0-9.-]{2,62}$/;
 
-/** Validate one bundle declaration; returns it with pins' paths normalised. Throws CommandSpecError. */
 export function validateModelBundle(bundle, label = "modelBundles entry") {
   if (!isObject(bundle)) fail(`${label} must be an object`);
   const unknown = Object.keys(bundle).filter((key) => !BUNDLE_KEYS.includes(key));
@@ -84,10 +67,6 @@ async function appendBody(response, part, append) {
   }
 }
 
-/**
- * Provision `bundle` (validated) under `appRoot`. `fetchImpl` is fetch; `env` carries CLOUDFLARE_API_TOKEN for an r2 source. Resolves to
- * { id, dest, files: [{ path, sha256, size, status: "present" | "fetched" }] }.
- */
 export async function provisionModelBundle({ id, pins, dest, source }, { appRoot = process.cwd(), env = process.env, fetchImpl = fetch, log = () => {}, dryRun = false } = {}) {
   const bundle = validateModelBundle({ id, pins, dest, source });
   const root = path.resolve(appRoot, bundle.dest);
@@ -120,7 +99,6 @@ export async function provisionModelBundle({ id, pins, dest, source }, { appRoot
         }
       } catch (error) { throw new Error(`model ${bundle.id}: fetching ${pin.path} failed (${error.message})`); }
       if (!response.body) throw new Error(`model ${bundle.id}: fetching ${pin.path} returned no body`);
-      // A server that ignored the Range header sends the whole file: start the partial copy over.
       await appendBody(response, part, offset > 0 && response.status === 206);
     }
     const got = await digestOfFile(part);

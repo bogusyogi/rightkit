@@ -1,4 +1,3 @@
-// The process-liveness probe that outlived the build-ownership record (scripts/ci/rk-pipeline.mjs acquireLock reads it): alive, start time, boot time.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { lockBootTimeMs, lockProcessIdentity } from "./lock-identity.mjs";

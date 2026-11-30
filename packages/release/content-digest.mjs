@@ -1,7 +1,3 @@
-// Signature-independent content digest: exact JS port of crates/rightkit-ffmpeg/src/content_digest.rs.
-// PE (Authenticode rule), thin 64-bit LE Mach-O (canonical unsigned image) & universal Mach-O (per-slice).
-// A malformed recognized format FAILS (ContentDigestError); never falls back to a plain hash.
-// Anything else is plain SHA-256. Archive/download SHA-256 remains a separate, independent value.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 

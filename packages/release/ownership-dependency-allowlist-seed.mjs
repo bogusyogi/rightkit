@@ -1,9 +1,4 @@
 #!/usr/bin/env node
-// Propose or regenerate dependency-allowlist baselines from each registered repository's CURRENT direct
-// dependencies. This only edits the committed proposal file; it is advisory until a protected trust copy carries it (trust-sync is retired).
-//   node ownership-dependency-allowlist-seed.mjs --workspace <dir> [--write]
-// Existing approvals are never removed (union with the current file); block-tier catalog dependencies
-// and RightKit packages are never recorded as approvals.
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,9 +10,7 @@ import { ALLOWLIST_FILE, entryKey, isRightKitPackage, sourceKind, validateAllowl
 const here = path.dirname(fileURLToPath(import.meta.url));
 const readJson = (name) => JSON.parse(readFileSync(path.join(here, name), "utf8"));
 
-// Universally approved tooling: tiny on purpose. Everything else is per-repository.
 export const SEED_GLOBAL = Object.freeze(["npm:@types/node", "npm:typescript", "npm:vitest"]);
-// A renamed repository that has no checkout of its own reuses the baseline of its current name.
 export const SEED_ALIASES = Object.freeze({ "https://github.com/orthic-labs/cockpit": "https://github.com/orthic-labs/pulse" });
 
 function localCheckouts(workspace) {
@@ -27,7 +20,7 @@ function localCheckouts(workspace) {
     if (!existsSync(path.join(dir, ".git"))) continue;
     const origin = spawnSync("git", ["-C", dir, "config", "--get", "remote.origin.url"], { encoding: "utf8", windowsHide: true });
     if (origin.status !== 0) continue;
-    try { found.set(canonicalRepositoryIdentity(origin.stdout.trim()), dir); } catch { /* not a canonical remote */ }
+    try { found.set(canonicalRepositoryIdentity(origin.stdout.trim()), dir); } catch {  }
   }
   return found;
 }

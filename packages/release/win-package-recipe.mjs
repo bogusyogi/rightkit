@@ -1,19 +1,3 @@
-// Declarative default for the Windows two-phase NSIS package step (bogusyogi/rightkit#345).
-//
-// A target that declares `winPackage: { installer: "nsis", productName, updater, ... }` and no `package`
-// script is packaged by this recipe instead of an app-local build-windows-nsis.mjs. The phases are the ones
-// the eight app scripts share, in the only order that keeps Authenticode valid:
-//
-//   build         tauri build --no-bundle                    (raw EXE; no installer yet)
-//   marker        patch the Tauri bundle marker to NSS       (BEFORE signing: Tauri rewrites it while bundling)
-//   sign-raw      sign every executable the installer wraps  (sidecars first, then the raw EXE)
-//   bundle        tauri bundle --bundles nsis                (wraps the signed bytes; never recompiles)
-//   verify        raw EXE unchanged on disk + installer embeds exactly the signed EXE
-//   sign-installer  Authenticode-sign the installer
-//   updater       sign-updater over the SIGNED installer     (a signature made earlier is stale: signing changes bytes)
-//
-// Every spawn, sign and file-system effect goes through `deps`, so the recipe is testable with fakes only.
-
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -39,7 +23,6 @@ export const WIN_PACKAGE_PHASE_ERROR = "RK_WIN_PACKAGE_PHASE";
 
 const ALLOWED_KEYS = new Set(["installer", "productName", "sidecars", "updater", "perMachine", "rawExe", "installerFile", "tauriCwd", "triple"]);
 
-/** Invalid `targets.win.winPackage` configuration. `issues` lists every problem found, not just the first. */
 export class WinPackageConfigError extends Error {
   constructor(issues) {
     super(`invalid winPackage configuration:\n${issues.map((issue) => `- ${issue}`).join("\n")}`);
@@ -49,7 +32,6 @@ export class WinPackageConfigError extends Error {
   }
 }
 
-/** A phase of a valid recipe failed. `phase` names it; `cause` carries the underlying error when there is one. */
 export class WinPackageRecipeError extends Error {
   constructor(phase, message, cause) {
     super(`winPackage ${phase} failed: ${message}`);
@@ -82,11 +64,6 @@ function relativeInside(appRoot, value, label, issues) {
   return resolved;
 }
 
-/**
- * An artifact path under a broker-managed root (the RustRight data root, .rightkit-managed, rightkit-build-control) may be absolute
- * (rightkit#717): the raw EXE and the NSIS installer of a managed Cargo target live there, and the Authenticode-before-NSIS contract
- * must address them where Tauri writes them. Anything absolute outside a managed root, or with a `..` segment, is still refused.
- */
 function managedAbsolute(value, label, issues, managedRoots) {
   if (typeof value !== "string" || value.trim() === "" || value !== value.trim() || value.includes("\0")) return undefined;
   if (!(path.win32.isAbsolute(value) || path.posix.isAbsolute(value))) return undefined;
@@ -96,10 +73,6 @@ function managedAbsolute(value, label, issues, managedRoots) {
   return path.resolve(value);
 }
 
-/**
- * Validate `target.winPackage` strictly and return the normalised plan. Throws WinPackageConfigError listing
- * every problem. Unknown keys are refused so a typo cannot silently drop a sidecar or the updater step.
- */
 export function validateWinPackage({ appRoot, config = {}, target, env = process.env, managedRoots = defaultManagedRoots(env) } = {}) {
   const issues = [];
   if (typeof appRoot !== "string" || appRoot === "") issues.push("appRoot must be a non-empty string");
@@ -178,7 +151,6 @@ export function validateWinPackage({ appRoot, config = {}, target, env = process
   });
 }
 
-/** Only an expanded, explicitly disabled winPackage may omit updater signing. */
 export function winPackageUpdaterDisabled(rawTarget, expandedTarget) {
   return rawTarget?.winPackage?.updater === false
     && expandedTarget?.recipe?.kind === "winPackage"
@@ -189,20 +161,10 @@ function sha256File(file, read) {
   return createHash("sha256").update(read(file)).digest("hex");
 }
 
-/**
- * Real effects. Every one is replaceable through `deps`; tests replace all of them.
- * `signWindows(files, { phase })` must throw on any failure and return `[{ file, sha256 }]` of the signed bytes.
- */
 export function defaultWinPackageDeps({ appRoot, target, env }) {
   const runSync = (command, args, options) => spawnSync(command, args, options);
   const spawn = (command, args, options) => {
-    // `pnpm` and `node` start as argv arrays under this very node (resolveCommand: the pnpm CLI file, never the pnpm.cmd shim), with no shell: a
-    // shell would re-quote `tauri --config <json>` and let an argument inject (L8). Only a command resolved to something else keeps the old
-    // rule (a shell for anything that is not an .exe or .com on Windows).
     const direct = command === "pnpm" || command === "node";
-    // GB-28 (BR11): a compile-capable step takes the one door (build-launch.mjs) first. On a broker-managed host that is a carried adapter job
-    // (or a refusal, before anything starts); on a direct host it is the plain command, resolved to its argv form below. Nothing here reaches
-    // the shared toolchain around the door.
     let launch = { command, args };
     if (direct) {
       const stepEnv = options?.env ?? env;
@@ -235,7 +197,6 @@ export function defaultWinPackageDeps({ appRoot, target, env }) {
       const evidence = JSON.parse(readFileSync(receipt, "utf8"));
       return evidence.files.map((item) => ({ file: path.resolve(item.file), sha256: item.after?.sha256 }));
     },
-    // The signing key comes from the OS credential provider inside sign-updater; no key path is ever passed down.
     signUpdater(file, { dryRun = false } = {}) {
       const childEnv = { ...env };
       delete childEnv.TAURI_SIGNING_PRIVATE_KEY;
@@ -249,9 +210,7 @@ export function defaultWinPackageDeps({ appRoot, target, env }) {
   };
 }
 
-/** Where a produced artifact really is: the declared path, else the managed artifact directory (same rule as release.mjs). */
 function locate(declared, { env, fs, split = false }) {
-  // A door split (row 7.04c, R-T2): the declared path is already the bound target's; there is no artifact-directory fallback for it.
   if (split) return declared;
   if (fs.existsSync(declared)) return declared;
   const managed = env.RIGHT_RELEASE_ARTIFACT_DIR;
@@ -262,16 +221,9 @@ function locate(declared, { env, fs, split = false }) {
   return declared;
 }
 
-/**
- * Run the whole recipe for one win target. Returns a receipt; throws WinPackageConfigError before any effect
- * when the configuration is invalid, and WinPackageRecipeError (with `.phase`) when a phase fails. A failed
- * phase stops the recipe: nothing later runs, so a failed signature can never be wrapped into an installer.
- */
 export function runWinPackageRecipe({ appRoot, config = {}, target, deps = {} } = {}) {
   const plan = validateWinPackage({ appRoot, config, target });
   const env = deps.env ?? process.env;
-  // GB-28 (GATE one entry): this exported helper is not a door of its own. With its real effects (no injected spawn) it refuses, before any
-  // compile, unless a live door run launched it; a dry run and the fakes a test injects start nothing real.
   if (!deps.spawn && deps.dryRun !== true) {
     const refusal = (deps.doorRefusal ?? doorRefusal)({ cwd: plan.appRoot, env, command: "win-package-recipe" });
     if (refusal) throw new WinPackageConfigError([refusal]);
@@ -279,8 +231,6 @@ export function runWinPackageRecipe({ appRoot, config = {}, target, deps = {} } 
   const base = defaultWinPackageDeps({ appRoot: plan.appRoot, target, env });
   const d = { ...base, ...deps, env, fs: { ...base.fs, ...(deps.fs ?? {}) } };
   const { fs } = d;
-  // A door split has no target directory in its snapshot: the plan's `<app>/src-tauri/target/...` paths mean the bound target (R-T1, R-T3), where the
-  // raw EXE is deleted before the build, signed in place, bundled and verified. Outside a split this is the identity.
   const artifactPaths = d.artifactPaths ?? splitArtifactContext({ cwd: plan.appRoot, env, target });
   const split = artifactPaths.mode === "split";
   const placed = (declared) => {
@@ -307,8 +257,6 @@ export function runWinPackageRecipe({ appRoot, config = {}, target, deps = {} } 
     if (result?.error) throw new Error(`could not start tauri: ${result.error.message}`);
     if (result?.status !== 0) throw new Error(`tauri ${args[0]} exited ${result?.status ?? "without a status"}`);
   };
-  // `tauri bundle` never signs the updater artifact itself: createUpdaterArtifacts is forced off and sign-updater signs the
-  // Authenticode-signed installer. An empty key and password stop Tauri from ever prompting.
   const quiet = { TAURI_SIGNING_PRIVATE_KEY: "", TAURI_SIGNING_PRIVATE_KEY_PASSWORD: env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? "" };
 
   if (d.platform !== "win32" && !dry) throw new WinPackageRecipeError("build", `the Windows package recipe must run on Windows, not ${d.platform}`);
@@ -319,7 +267,7 @@ export function runWinPackageRecipe({ appRoot, config = {}, target, deps = {} } 
 
   phase("build", () => {
     if (!dry) fs.rmSync(rawExe, { force: true });
-    tauri(["build", "--no-bundle", "--target", plan.triple, "--", "--locked"], quiet); // the reviewed lockfile only (rightkit#725)
+    tauri(["build", "--no-bundle", "--target", plan.triple, "--", "--locked"], quiet);
     if (dry) return;
     raw = locate(rawExe, { env, fs, split });
     if (!fs.existsSync(raw)) throw new Error(`tauri build did not produce the raw EXE: ${rawExe}`);
@@ -329,7 +277,6 @@ export function runWinPackageRecipe({ appRoot, config = {}, target, deps = {} } 
   const marker = phase("marker", () => (dry ? null : d.patchMarker(raw, { bundle: "nsis" })));
 
   const signedRaw = phase("sign-raw", () => {
-    // Sidecars first, raw EXE last, in one signing call: nothing the installer wraps is left unsigned.
     const files = [...sidecars, raw];
     const evidence = d.signWindows(files, { phase: "raw-exe", dryRun: dry });
     if (dry) return null;

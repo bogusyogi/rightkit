@@ -1,17 +1,4 @@
 #!/usr/bin/env node
-// The host smoke for a peer promote (rustright-install `trusted-gate promote --peer-result --smoke`; rightkit#1848; Adrian, 27 Nov 2026: "yes promote mac").
-// A host that cannot run the GC-A27 acceptance (the Mac: no process record, a Windows cases file) trusts a candidate gate on a pinned peer's passing result for
-// the same archive bytes, plus this smoke, written here and verified by the installer:
-//   - the candidate's gate prints the archive's version;
-//   - the runtime manifest read through the agent shim names the broker running here;
-//   - one real compile through this host's broker with the candidate gate, every broker job tagged with the contract-run nonce
-//     (RK_GATE_CONTRACT_*: each job's signed nonce is contractJobNonce(runId, sealed, "smoke", call), the definition RustRight's job_nonce shares), so the
-//     installer can bind each signed claim to this candidate and a smoke for another candidate (or an earlier one) does not verify.
-// It writes rightkit.host-smoke/1 and its job-claims/ beside it. Exit 0 when the smoke is written, whether or not it passed: the verdict is in the record.
-//
-//   node smoke-run.mjs --sealed <candidate sha256> --managed <managed root> --repo <primary checkout> --out <dir> [--host mac] [--commit <sha>] [--unit cargo:rightkit-<name> | --unit none]
-// --unit none compiles the whole repository (`--to compile`): a repository without a committed .rightkit-local-build.json, such as rk-witness-fixture,
-// takes no unit (the gate refuses a unit there). --commit defaults to the repository's HEAD.
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -24,14 +11,12 @@ export const SMOKE_SCHEMA = "rightkit.host-smoke/1";
 export const SMOKE_STEP = "smoke";
 const HEX64 = /^[0-9a-f]{64}$/;
 
-/** The `rustright` client on PATH (the agent shim on the Mac), or null. */
 export function rustrightOnPath({ env = process.env, platform = process.platform, exists = fs.existsSync } = {}) {
   const names = platform === "win32" ? ["rustright.exe", "rustright.cmd"] : ["rustright"];
   for (const dir of String(env.PATH ?? env.Path ?? "").split(path.delimiter).filter(Boolean)) for (const name of names) { const file = path.join(dir, name); if (exists(file)) return file; }
   return null;
 }
 
-/** The claims of the tagged jobs a gate launch filed in `jobsFile`: { id, bytes, sha256, call } each, read from the broker receipt each job names. */
 export function claimsOfJobs(jobsFile, { read = (f) => fs.readFileSync(f, "utf8") } = {}) {
   let text = ""; try { text = read(jobsFile); } catch { return { claims: [], problems: [`no tagged job was filed (${jobsFile} is missing)`] }; }
   const claims = []; const problems = [];
@@ -47,7 +32,6 @@ export function claimsOfJobs(jobsFile, { read = (f) => fs.readFileSync(f, "utf8"
   return { claims, problems };
 }
 
-/** Builds the smoke record from what was observed. `pass` holds only when every observation is present and the compile passed with at least one signed job. */
 export function buildSmoke({ runId, host, sealed, archive, versionPrinted, runtimeBrokerDigest, commit, tree, compileExit, claims, problems }) {
   const all = [...problems];
   if (versionPrinted !== archive.version) all.push(`the candidate's gate printed ${JSON.stringify(versionPrinted)}, the archive is ${archive.version}`);
@@ -76,7 +60,6 @@ export async function main(argv = process.argv.slice(2), { out = console.log } =
   const problems = [];
   const printed = spawnSync(process.execPath, [gate, "--version"], { encoding: "utf8", windowsHide: true });
   const versionPrinted = String(printed.stdout ?? "").trim().split(/\r?\n/).pop() ?? "";
-  // The candidate's own runtimeManifestPathOf (follows the agent shim to the client it starts), so the smoke reads the manifest the way that gate will.
   let runtimeBrokerDigest = null;
   const client = rustrightOnPath();
   if (!client) problems.push("no rustright client on PATH");

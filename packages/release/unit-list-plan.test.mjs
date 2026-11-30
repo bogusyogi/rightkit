@@ -1,5 +1,3 @@
-// A unit-list run (reset plan step 5) plans ONE scan set (the plan's rows plus one scan per publisher requirement they do not prove) and runs it with runScans' own class B
-// grouping; judgeUnitList answers per requirement and per unit. These tests replace unit-list-compile.test.mjs (the grouped publisher scheduler, deleted).
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -59,7 +57,6 @@ test("a requirement that moved to its workspace root is planned there, so it gro
   const b = requirement("b", ["check", "--profile", "release", "--target", "aarch64-apple-darwin", "-p", "rightkit-b", "--all-targets"], { cwd: "crates/rightkit-b" });
   const prove = (r, exists = () => false) => proveWorkspaceCwd({ requirement: r, snapshot: "/snapshot", checkout: "/checkout", exists, toolchainOf: () => "stable-x86_64" });
   assert.equal(prove(a).normalized, true);
-  // The override is the host's own spelling of that file (on Windows "/snapshot" resolves to "<drive>:\\snapshot" and joins with backslashes).
   const override = path.join(path.resolve("/snapshot"), "crates", "rightkit-b", ".cargo", "config.toml");
   assert.equal(prove(b, (p) => p === override).normalized, false);
   const planned = planUnitListScans({ entries: [entry("cargo:a", a), entry("cargo:b", b)], adapt, normalizedCwds: new Map([["a", prove(a).cwd], ["b", prove(b).cwd]]) });
@@ -70,7 +67,6 @@ test("a requirement that moved to its workspace root is planned there, so it gro
 });
 
 test("NN27: a plan row that compiles the same crate, features, target and environment stands for the publisher check and clippy; nothing else does", () => {
-  // planScans' own rows go through oneOutput like the publisher rows (release profile, the host's one target)
   const plannedRow = (id, argv) => ({ id, class: "B", tool: "rustright", cwd: ".", env: {}, args: ["cargo", ...oneOutput(argv, { platform: process.platform })] });
   const plannedClippy = plannedRow("clippy:a", ["clippy", "-p", "a", "--no-deps", "--all-targets", "--", "-D", "warnings"]);
   const plannedCheck = plannedRow("check:b", ["check", "-p", "b", "--all-targets", "--locked"]);
@@ -135,7 +131,6 @@ test("a requirement a plan row proves is judged on that row and the receipt name
   assert.deepEqual(results, [{ selector: "cargo:a", id: "a-check", coverageKey: entries[0].requirements[0].coverageKey, providedBy: "clippy:a", status: "passed", evidenceHash: "b".repeat(64) }]);
 });
 
-// runScans' own class B grouping runs publisher rows: two crates' checks are one cargo invocation, each member keeps its own row.
 test("runScans groups publisher rows of one configuration into one invocation and keeps every member's own row", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-unit-list-")); const target = path.join(root, "target"); fs.mkdirSync(target, { recursive: true });
   fs.writeFileSync(path.join(root, "Cargo.toml"), "[workspace]\nmembers = []\n");
