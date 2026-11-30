@@ -138,8 +138,15 @@ crate is recorded below with its reason.
   `RIGHTKIT_QA_HIDDEN` and `RIGHTKIT_QA_MUTE` move from the deny list to a new class, "control session", readable
   only inside `rightkit-control`. Classes S3 and S4 and `--rightkit-qa-credentials` stay denied.
 - **GC-A10:** the installed-app guard stops looking for the QA marker and checks the grant instead.
-- **HeardRight's locked exposure rules** hold for agents. A granted test tool can dictate and deliver text, as the
-  QA build does today. This is the one consequence that touches a locked product rule; it needs Adrian's yes.
+- **The locked exposure rules need one amendment, and the spike cannot pass on HeardRight without it.** Today the
+  rules are "not overridable by configuration" (`rightkit-agent-tools` `exposure.rs:1-2`): no pasteboard or clipboard
+  command for any app, and for HeardRight (locked by app name, `backends/control.rs:52`) no dictation, delivery or
+  history command and no generic read channel (script, DOM, accessibility, screenshot). The QA server is outside
+  those rules only because it is a separate surface compiled under `qa-native`. All 12 J-016 tests use something the
+  rules refuse to agents (9 use script, DOM, click or screenshot; 2 use `toggle_recording`; 1 uses `seed_history`).
+  Amendment for Adrian's yes: "The exposure rules bind the commands level: agents and other apps. The full level is a
+  test tool, not an agent; it is a separate path that does not pass the agent exposure filter, exactly as the QA
+  build is today." The commands level stays as strict as now, in code as well as in wording.
 - **EC-03** (`qa-runner-pin-mismatch`) compares the runner with `rightkit-control`.
 
 ## Consequences
@@ -162,9 +169,13 @@ crate is recorded below with its reason.
 
 ## Order of work
 
-1. **Spike, throwaway (HeardRight, Windows):** build once with the server always on and a stub grant; run the named
-   J-016 tests hidden; record QA time, start-up time, installer size; confirm zero compile requests during QA. Fail
-   rule: any journey fails for a reason the single build causes.
+1. **Spike, throwaway (HeardRight, Windows):** build once with the server always on and a stub grant; run three
+   J-016 tests hidden (`qa-e2e/tests/release_windows.rs`, last pass run 0a61a201):
+   `about_legal::about_shows_the_version_and_the_notices` (script, click, screenshot),
+   `history::a_deleted_transcript_stays_deleted` (`seed_history`, and a grant that survives a restart) and
+   `dictation_capture::a_recording_from_the_real_microphone_seals` (`toggle_recording`, real microphone). Record QA
+   time, start-up time and installer size; confirm zero compile requests during QA. Fail rule: any of the three fails
+   for a reason the single build causes.
 2. RightKit: `rightkit-control` with levels, grants and the prompt; registry class; runner and `right-ctl` on it.
 3. HeardRight, then CodeRight, then Pulse (delete overrides, journeys on snapshot and restore).
 4. Gate deletions and the contract amendments.
