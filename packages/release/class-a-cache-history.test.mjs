@@ -111,7 +111,7 @@ test("legacy Class A history stays readable without inventing Class B evidence",
   const b = openClassBHistory({ ...dirs, onRestart: (n) => notes.push(n) });
   assert.equal(notes.length, 1); assert.match(notes[0].reason, /before compile results were recorded/);
   assert.equal(fs.readFileSync(notes[0].historyAside, "utf8"), legacy, "the old history is kept as it was");
-  assert.equal(JSON.parse(JSON.parse(fs.readFileSync(a.file, "utf8")).body).schema, 2);
+  assert.equal(JSON.parse(JSON.parse(fs.readFileSync(a.file, "utf8")).body).schema, 3);
   assert.equal(b.forecast([{ ...row, invocationId: row.id }])[0].expected, "run");
   assert.equal(openClassAHistory(dirs).forecast([row])[0].expected, "run", "Class A starts again with the store it belongs to");
   if (notes[0].storeAside) fs.rmSync(notes[0].storeAside, { recursive: true, force: true });
@@ -158,4 +158,25 @@ test("Class B identifies invocation changes & rejects unexplained group keys", (
   assert.deepEqual(forecast.changes.invocation, { from: first.invocationId, to: changed.invocationId });
   assert.throws(() => warm.forecast([{ ...changed, invocationId: first.invocationId }]), /Cause unknown/);
   assert.throws(() => warm.record({ fingerprints: [changed], retained: [{ id: changed.id, key: first.key, status: "pass" }], mismatches: [] }), /stored evidence does not match frozen identity/);
+});
+
+test("legacy schema 2 history rotates once onto schema 3, and schema 3 still flags non-input drift as expected hit", (t) => {
+  const dirs = location(t);
+  const a = openClassAHistory(dirs);
+  const row = fingerprint("upgrade-row", "source-a");
+  a.record({ fingerprints: [row], retained: [{ id: row.id, key: row.key, status: "pass" }], mismatches: [] });
+  const document = JSON.parse(JSON.parse(fs.readFileSync(a.file, "utf8")).body);
+  const legacyBody = JSON.stringify({ ...document, schema: 2 });
+  fs.writeFileSync(a.file, JSON.stringify({ body: legacyBody, sha256: createHash("sha256").update(legacyBody).digest("hex") }));
+  const notes = [];
+  const rotated = openClassAHistory({ ...dirs, onRestart: (n) => notes.push(n) });
+  assert.equal(notes.length, 1);
+  assert.match(notes[0].reason, /cross-gate schema 3/);
+  assert.equal(JSON.parse(JSON.parse(fs.readFileSync(a.file, "utf8")).body).schema, 3);
+  assert.equal(rotated.forecast([row])[0].expected, "run");
+  rotated.record({ fingerprints: [row], retained: [{ id: row.id, key: row.key, status: "pass" }], mismatches: [] });
+  const drifted = { ...row, key: createHash("sha256").update("drifted").digest("hex"), toolVersion: "other-tool" };
+  assert.equal(openClassAHistory(dirs).forecast([drifted])[0].expected, "hit");
+  if (notes[0].storeAside) fs.rmSync(notes[0].storeAside, { recursive: true, force: true });
+  fs.rmSync(notes[0].historyAside, { force: true });
 });

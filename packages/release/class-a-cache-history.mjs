@@ -7,6 +7,7 @@ import { explainKeyChange } from "./deterministic-scans.mjs";
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const digest = /^[0-9a-f]{64}$/;
+const HISTORY_SCHEMA = 3;
 
 // Separate from the mutable scan cache. Removing a scan result must leave its
 // prior outcome available, including a cached failure or a previously seen key.
@@ -44,9 +45,9 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
     const envelope = JSON.parse(fs.readFileSync(file, "utf8"));
     if (typeof envelope.body !== "string" || hash(envelope.body) !== envelope.sha256) throw new Error("invalid " + label + " cache history checksum: " + file);
     const body = JSON.parse(envelope.body);
-    if (body.namespace !== namespace || ![1, 2].includes(body.schema)) throw new Error("invalid " + label + " cache history: " + file);
+    if (body.namespace !== namespace || ![1, 2, HISTORY_SCHEMA].includes(body.schema)) throw new Error("invalid " + label + " cache history: " + file);
     if (body.schema === 1 && !Array.isArray(body.rows)) throw new Error("invalid Class A cache history: " + file);
-    if (body.schema === 2 && (!body.stages || !Array.isArray(body.stages.A) || !Array.isArray(body.stages.B))) throw new Error("invalid " + label + " cache history: " + file);
+    if ((body.schema === 2 || body.schema === HISTORY_SCHEMA) && (!body.stages || !Array.isArray(body.stages.A) || !Array.isArray(body.stages.B))) throw new Error("invalid " + label + " cache history: " + file);
     return body;
   };
   const rowsFor = (document) => {
@@ -63,16 +64,22 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
     } catch (cause) {
       throw new Error(label + " cache at " + store + " cannot be used (" + reason + ") and could not be set aside: " + (cause.code ?? cause.message));
     }
-    save({ schema: 2, namespace, stages: { A: [], B: [] } });
+    save({ schema: HISTORY_SCHEMA, namespace, stages: { A: [], B: [] } });
     if (typeof onRestart === "function") onRestart({ store, reason, storeAside, historyAside });
     return new Map();
   };
   let baseline;
   try {
     const document = read();
-    if (stage === "B" && document.schema === 1) {
+    if ((stage === "B" && document.schema === 1) || document.schema === 2) {
+      const why = document.schema === 1
+        ? "its history was written before compile results were recorded"
+        : "its history used legacy gate-bound keys (checker#/RUSTRIGHT_*); resetting once to cross-gate schema 3";
       const lock = acquireFileLock(file + ".lock", label + " cache history");
-      try { const again = read(); baseline = again.schema === 1 ? restart("its history was written before compile results were recorded") : rowsFor(again); } finally { lock.release(); }
+      try {
+        const again = read();
+        baseline = (stage === "B" && again.schema === 1) || again.schema === 2 ? restart(why) : rowsFor(again);
+      } finally { lock.release(); }
     } else baseline = rowsFor(document);
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
@@ -93,7 +100,7 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
           baseline = new Map();
           // Both classes acquire their independent first-use evidence in one
           // atomic write, before either class may populate the physical store.
-          save({ schema: 2, namespace, stages: { A: [], B: [] } });
+          save({ schema: HISTORY_SCHEMA, namespace, stages: { A: [], B: [] } });
         }
       }
     } finally { lock.release(); }
