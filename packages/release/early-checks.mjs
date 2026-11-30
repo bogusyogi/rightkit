@@ -14,7 +14,12 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { parse as parseToml } from "smol-toml";
+import { createRequire } from "node:module";
+
+// smol-toml loads on first parse, not at import (as crate-graph.mjs does): app-check.mjs imports this module, and a copy of this
+// package without node_modules (a gate snapshot of RightKit's own tree, an installed copy) must still load app-check.
+let smolTomlParse;
+const parseToml = (text) => (smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
 
 const SKIPPED_TREE = /(^|\/)(node_modules|vendor|target)\//;
 const FIXTURE_TREE = /(^|\/)tests\/fixtures\//;
