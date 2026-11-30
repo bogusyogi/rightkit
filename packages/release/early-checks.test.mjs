@@ -287,6 +287,10 @@ test("rightkit-pin-behind-feed: flags stale @rightkit/* and rightkit-* pins, pas
     "crates/a/Cargo.toml": '[dependencies]\nrightkit-daemon = { path = "../daemon" }\n',
   });
   assert.deepEqual(rightkitPinBehindFeed({ ...skipped, feed }), []);
+  // A renamed dependency is the crate its `package` names: an alias that happens to be another crate's name is not judged as that crate.
+  const renamedFeed = { registry: { npm: {}, cargo: { "rightkit-memory": "0.3.1", "rightkit-memory-client": "0.1.2", "rightkit-daemon": "0.9.5" } } };
+  const renamed = checkout({ "Cargo.toml": '[workspace]\n[workspace.dependencies]\nrightkit-memory = { package = "rightkit-memory-client", version = "=0.1.2" }\nhost-daemon = { package = "rightkit-daemon", version = "=0.9.4" }\n' });
+  assert.deepEqual(rightkitPinBehindFeed({ ...renamed, feed: renamedFeed }).map((f) => f.subject), ["workspace.dependencies:rightkit-daemon"]);
   const rkRepo = checkout({
     "packages/release/rightkit-versions.json": JSON.stringify(feed),
     "package.json": '{"devDependencies":{"@rightkit/release":"0.1.0"}}',

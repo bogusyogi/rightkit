@@ -635,7 +635,9 @@ export function rightkitPinBehindFeed({ root, files, feed = null }) {
     try { doc = parseToml(raw.replace(/^\uFEFF/, "")); } catch { continue; }
     const checkTable = (section, deps) => {
       if (!deps || typeof deps !== "object") return;
-      for (const [crate, value] of Object.entries(deps)) {
+      for (const [key, value] of Object.entries(deps)) {
+        // A renamed dependency (`alias = { package = "rightkit-x", ... }`) is judged as the crate it names, never as its alias.
+        const crate = value && typeof value === "object" && typeof value.package === "string" ? value.package : key;
         if (!crate.startsWith("rightkit-")) continue;
         const latest = registryCargo[crate];
         if (!semverParts(latest)) continue;
