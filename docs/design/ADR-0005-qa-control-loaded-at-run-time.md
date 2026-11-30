@@ -1,8 +1,33 @@
 # ADR-0005: The QA control is loaded at run time, so an app compiles once
 
-Status: proposed, 2026-11-30. Decision authority: Adrian. Owner: `rightkit-qa` (capability `desktop-qa`).
-Replaces the "dev is release plus `qa-native`" clause of GATE-CONTRACT GC-A07. Tracks fix-list items 8, 12 and O1
-(`D:\scratch\gate-broker-ssot\tools\head.md:98,102,145`), bogusyogi/rightkit#1514.
+Status: draft, NOT READY (2026-11-30). An EGM review the same day (`D:\scratch\gate-broker-fix-list-egm-2026-11-30.md`,
+Part 2) found six blockers; the author re-checked four in the code and they hold. The direction stands (one compile of
+the app, no QA control in the package). The mechanism in "Decision" is NOT settled: it is chosen after the baseline and
+the spike below. Decision authority: Adrian. Owner: `rightkit-qa` (capability `desktop-qa`). Tracks fix-list items 8,
+12 and O1 (`D:\scratch\gate-broker-ssot	ools\head.md:98,102,145`), bogusyogi/rightkit#1514.
+
+## Review result (EGM, 2026-11-30) and what changes
+
+| # | Finding | Checked | Effect on this ADR |
+|---|---|---|---|
+| B1 | The release-switch scan (M23) refuses a release binary that reads a QA switch at run time: `RIGHTKIT_CONTROL_SERVICE`, `RIGHTKIT_QA_HIDDEN`, `--rightkit-qa-credentials` are deny names (`release-switch-registry.json:34,62,126`); a read outside a compiled-out item is `read-not-gated` (`release-switch-scan.mjs:744`). Each app's `switches.json` declares `feature:qa-native` | confirmed | A hook cannot ship until that rule and every app's `switches.json` change with it, with an allowlist of exactly what the hook may read |
+| B2 | The in-app part is not "four calls": it must be a Tauri plugin registered before any window exists; it injects page scripts, hooks webview creation, enforces hidden activation and listens for placement events (`embedded/mod.rs:593-627`) | confirmed | The always-shipped part is larger than claimed; the interface must be written as a table and sized before D2 and D5 can be judged |
+| B3 | HeardRight's credential-owner mode runs first in `main`, triggered by an argument, before Tauri (`src/main.rs:13-16`) | confirmed | Not covered by a plugin hook; needs its own decision (Mac journey J-017; Mac is deferred) |
+| B4 | "macOS checks the signer for free" is false: HeardRight and CodeRight entitlements set `disable-library-validation` (`entitlements.plist:17`) | confirmed | Rule 2 is withdrawn; a signer check, if wanted, lives in the hook on both systems |
+| B5 | The spike had no pass or fail rule and came after the expensive work | accepted | The spike is step 1, throwaway, with the pass and fail rules of EGM P2-B5 |
+| B6 | The contract amendment is unwritten (GC-A07, GC-A10's installed-app guard, GC-I10 partly revived by the prebuilt journey route) | accepted | A dated amendment quoting Adrian's 30 November words ships in the same commit as the code |
+| M1 | The web QA half and the sidecars are also built twice (`qa-web-pairing.mjs`, `stage-sidecar.mjs` `devFeatures`) | not re-checked | The second-build inventory below is incomplete |
+| M5 | No measured cost of the second build; a lighter mechanism may do | accepted | Baseline first |
+
+**Before any mechanism is chosen:**
+1. **Baseline (broker receipts, HeardRight on the Dell):** units rebuilt and seconds for the dev build after a release
+   build of the same commit. This is the cost the whole change removes.
+2. **Throwaway spike (HeardRight, Windows), two mechanisms side by side:** (a) the control as a loaded library behind a
+   plugin hook; (b) no in-app control at all: the runner drives WebView2 over its debugging protocol, which
+   `rightkit-qa` already speaks for browsers through `rightkit-browser`, with typed QA commands as ordinary app
+   commands. Pass and fail rules: EGM P2-B5 (named journeys pass hidden, zero app-crate compiles during QA, installed
+   files identical to the package output, warm QA time recorded, negative cases).
+3. Rewrite "Decision" for the mechanism that passes with the smaller always-shipped part.
 
 ## Request
 
@@ -140,7 +165,7 @@ No signature check is added on Windows. It can be added to the hook later in one
 schema: architecture-decision.v1
 decision_id: ADR-0005
 record_worthiness: { hard_to_reverse: true, surprising_without_context: true, real_trade_off: true }
-decision_status: proposed
+decision_status: draft
 realization_status: not_started
 date: 2026-11-30T11:12:00Z
 owner: rightkit-qa
