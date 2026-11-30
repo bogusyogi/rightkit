@@ -22,6 +22,7 @@ mod gate;
 mod index;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod limits;
+mod name_search;
 mod names;
 pub mod policy;
 mod query;
@@ -35,6 +36,7 @@ pub use index::{
     RootStatus, SearchOptions, SizeInfo, SortKey, Status, StorageStatus, WatchCounters,
     WriteBudgetStatus,
 };
+pub use name_search::{search_found, NameFound, WholeDiskFilter};
 pub use query::Query;
 pub use walk::{Walk, WalkEntry, WalkOptions};
 

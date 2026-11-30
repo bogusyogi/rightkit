@@ -11927,7 +11927,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fsindex"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "libc 0.2.191",
  "memchr",

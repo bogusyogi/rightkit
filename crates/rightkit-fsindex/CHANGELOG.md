@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.4
+
+- Logic moved from Pulse (bogusyogi/pulse#643): `name_search` runs a Windows Search name query with Pulse's whole-disk answer filter. `search_found` over-fetches, drops hits outside the fixed drives or under an excluded folder, applies the extension filter, and returns `None` when Windows Search does not answer or does not cover the scope. `WholeDiskFilter` holds the fixed drives, the exclude list (the Windows defaults when the caller has none) and the ignore file the caller names. The settings flags and the ignore file's name stay with the caller.
+
 ## 0.6.3
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.
