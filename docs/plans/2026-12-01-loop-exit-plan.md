@@ -55,10 +55,26 @@
   - Inline all replacement/new clauses verbatim (no `"unchanged from draft 2"` cross-references).
   - Update contradicting operative rows: supersede `GC-A16` and `GC-A28`, update `GC-A17`, keep `GC-A18` + `AA03` aligned with 2-phase pre-sidecar/web lint, update `GC-A07`/`A09`/`A10`/`I10`/`A30`–`A32`; in `BROKER-CONTRACT.md`, reconcile line `747`, replace Item `20a` (host target only), update Item `21` (`:768–769` for `warmAnalysis` budget + adapter tokens), update `GB-98`/`GB-103`, retire `GB-112`.
 
-### 1D. Accept & Promote `0.6.96`
-- Pack `0.6.96` as candidate; run real-app build acceptance (`--to package`, concurrent `first`/`repeat`/`next` + probes) across HeardRight, CodeRight, and Pulse as they sit today.
+### 1D. Qualification List, Pulse Verification & Promoting `0.6.96`
+
+**Authoritative qualification lists:**
+- **Pass list:** `docs/GATE-CONTRACT.md` lines `239–259` (`AA01`–`AA21`), plus the non-duplicate build checks below (`L1`, `L3`, `L4`, `L5`, `L7`, `L12`, broker health).
+- **Breakage baseline:** `D:\scratch\gate-broker-fix-list-consolidated-2026-11-30.md` + Step 1A–1C above (note: `70bc3a54` and `54bfba0d8` already resolved the earlier crate-publish and `e2e-app` lockfile items).
+- **Evidence sheet (`D:\scratch\gate-broker-ssot\plans\2026-11-30-evidence-sheet.md`):** align step numbers to this plan and fill every build row's `"Why it will pass"` cell with file:line proof *before* starting the acceptance run (`NN-23`).
+
+**What a "perfect build pass" requires (Pulse 3-build sequence: `first` → `repeat` → `next commit`):**
+1. **Clean baseline first:** run the 3-build qualification on Pulse's **last known-good compiling commit (`origin/main`) first**, *before* Pulse's 11 local uncompiled commits, so any failure is unambiguously a gate/broker defect rather than an uncompiled app error. Then build Pulse's 11 local commits on top of the proven gate.
+2. **Stage completion & records:** every build finishes `check → compile → package` with a complete run record (`AA13`).
+3. **Class A first & host-target only:** Class A finishes before any broker job (`AA01`), early checks (G28, version-sealed, `early-checks.mjs` without swallowing `smol-toml`) run before compile, and zero Mac/Linux cross-target jobs reach the broker (`L12`).
+4. **Workspace grouping & 2-phase early lint:** one broker request per workspace, stage, and feature set, keeping the 2-phase pre-sidecar/web lint split with 100% Phase-1 hit in Phase 2 (`AA03`).
+5. **Real caching & `package` reuse:** `repeat` does zero Class A/broker work (`AA06`), a second `--to package` on the same commit does zero work (`L1`), sidecars stage once, `dist/` staging never trips `verifySnapshot`, a forced package failure leaves `compile` standing (`L4`), and `next commit` rebuilds only touched workspaces (`AA07`) with recorded `sccache` hits (`L7`).
+6. **Broker health, gaps & coexistence:** `health.json` stays `HEALTHY` (`directory-census` completing, 0 skips), `attestedProbe: true`, consecutive Pulse job gaps ≤ 2 s (`AA05`), no visible windows (`AA12`), no duplicate process or broker command (`AA18`), within time limits (`AA14`), duplicate overlapping Pulse build refuses immediately (`AA11`), different kind on same commit queues at the broker (`L5`), and `0.6.94` still runs cleanly beside `0.6.96` (`L3`).
+
+**Promotion bar (`app-acceptance-run.mjs` — 3 apps together):**
+- Pulse solo cannot prove multi-app concurrency (`AA10`) or the 80% CPU/RAM cap under load (`AA15`), and `--to package` proves only the **build pipeline**, not runtime QA (Steps 2–3).
+- Pack `0.6.96` as candidate; run `app-acceptance-run.mjs` (`--to package`, concurrent `first` / `repeat` / `next` + probes) across **HeardRight, CodeRight, and Pulse together** so `AA01`–`AA21` + build checks pass under real multi-app load.
 - Publish `0.6.96` locally from Dell, promote on Dell, swap launcher.
-- **Step 1 Done:** broker is `HEALTHY`, `0.6.96` is promoted, and all 3 apps build cleanly to `package` on Dell.
+- **Step 1 Done:** broker is `HEALTHY`, `0.6.96` is promoted, and all 3 apps pass the full build qualification on Dell.
 
 ---
 
