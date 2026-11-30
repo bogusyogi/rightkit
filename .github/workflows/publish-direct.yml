@@ -162,6 +162,7 @@ jobs:
             /pnpm-lock.yaml
             packages/*/package.json
             packages/release/scan-digest.mjs
+            packages/release/secret-scan.mjs
             packages/release/feature-sets.mjs
             packages/release/protected-credentials.mjs
             packages/release/runtime-manifest-refresh.mjs
