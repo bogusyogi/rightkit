@@ -5157,7 +5157,10 @@ export async function main(argv, io = {}) {
     if (problem) { o.err(`rightkit-gate: ${problem}\n${USAGE}`); return 2; }
   }
   const requestedTo = option("--to");
-  if (REMOVED_GATE_STAGES.has(requestedTo)) {
+  // A RightKit unit's qualify and release stages are not app dev/QA: they qualify and hand one crate or package to the publish
+  // workflow (qualify-direct.yml runs `--to release --unit`), so a unit run keeps them; the door refuses them for apps only.
+  const unitPublishStage = unitFlag && (requestedTo === "qualify" || requestedTo === "release");
+  if (REMOVED_GATE_STAGES.has(requestedTo) && !unitPublishStage) {
     o.err(removedStageRefusalMessage(requestedTo));
     return 2;
   }
