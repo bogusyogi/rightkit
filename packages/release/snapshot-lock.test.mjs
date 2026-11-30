@@ -443,7 +443,7 @@ test("GC-A29: a holder with unknown kind refuses immediately with RK_RUN_LOCK_BU
   fs.rmSync(f.base, { recursive: true, force: true });
 });
 
-test("same-commit sync preserves ignored staged output directories across repeated runs", () => {
+test("same-commit sync does not preserve staged output directories (Step 1C: staging records own them)", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "rk-preserve-staged-"));
   const repo = path.join(base, "repo");
   fs.mkdirSync(repo);
@@ -475,13 +475,12 @@ test("same-commit sync preserves ignored staged output directories across repeat
   }
   fs.writeFileSync(path.join(first.path, "stray-ignored.tmp"), "remove me");
   const second = syncSnapshot({ checkout: repo, rev: commit1, root, managedRoot: null });
-  assert.equal(second.removed, 1, "only the unpreserved stray file is removed");
-  assert.deepEqual(second.removedPaths, ["stray-ignored.tmp"]);
-  assert.equal(second.preservedDirs.length, 5);
+  assert.equal(second.removed, 3, "staged output dirs and the stray file are removed (no preserved dirs)");
+  assert.deepEqual(second.preservedDirs, []);
   for (const rel of stagedFiles) {
-    assert.equal(fs.readFileSync(path.join(second.path, ...rel.split("/")), "utf8"), `staged:${rel}`);
+    assert.equal(fs.existsSync(path.join(second.path, ...rel.split("/"))), false, `${rel} not preserved`);
   }
-  assert.equal(second.preservedEntries.length, 5);
+  assert.equal(second.preservedEntries.length, 0);
 
   fs.writeFileSync(path.join(repo, "a.txt"), "b\n");
   git("add", "a.txt");
