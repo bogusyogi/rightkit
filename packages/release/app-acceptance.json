@@ -1,11 +1,11 @@
 {
   "schema": "rightkit.app-acceptance/1",
   "about": "The acceptance run on real apps (Adrian, 30 Nov 2026: 'acceptance should be based on a combination of HR, CR and pulse actual apps being built'). Three apps are launched together at one commit, launched again at the same commit, then at the next commit; one of them is launched twice at once. The fifteen lines AA01 to AA15 (app-acceptance-lines.mjs) are judged from those runs' own records. `base` and `next` are resolved to full commit ids when the run starts and written into the verdict.",
-  "stage": "compile",
+  "stage": "package",
   "apps": [
     { "name": "heardright", "repo": { "win32": "D:\\Claude\\heardright", "darwin": "/Volumes/D/claude/heardright" }, "base": "HEAD~1", "next": "HEAD" },
     { "name": "coderight", "repo": { "win32": "D:\\Claude\\coderight", "darwin": "/Volumes/D/claude/coderight" }, "base": "HEAD~1", "next": "HEAD" },
-    { "name": "pulse", "repo": { "win32": "D:\\Claude\\pulse", "darwin": "/Volumes/D/claude/pulse" }, "base": "HEAD~1", "next": "HEAD" }
+    { "name": "pulse", "repo": { "win32": "D:\\Claude\\pulse", "darwin": "/Volumes/D/claude/pulse" }, "base": "eb94e3d74e17ab87c955400e7376753245f5eb89", "next": "7076b18f22e37f1ed215f8f2233fecbb4936ca45" }
   ],
   "twiceApp": "heardright",
   "limits": {
