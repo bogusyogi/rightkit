@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync as nodeExistsSync, readFileSync, readdirSync as nodeReaddirSync, readlinkSync as nodeReadlinkSync, rmSync as nodeRmSync, statSync as nodeStatSync } from "node:fs";
+import { existsSync as nodeExistsSync, readFileSync, readdirSync as nodeReaddirSync, readlinkSync as nodeReadlinkSync, realpathSync as nodeRealpathSync, rmSync as nodeRmSync, statSync as nodeStatSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync as nodeSpawnSync } from "./background-process.mjs";
@@ -392,6 +392,13 @@ export function runRecipeBuild(rawPlan, { appRoot, env = process.env, platform =
       if (missing.length) fail("RECIPE_BUILD_REQUIRED_FILES_MISSING", `required files are missing after the prepare steps (${missing.length}): ${missing.join(", ")}; the build is invalid without them`, { missing });
     }
     if (step.phase === "build" && plan.verifySidecars) verifyUniversalSidecars(plan.verifySidecars, { appRoot, spawnSync, env, log, ...(fs?.readFileSync ? { readFile: fs.readFileSync } : {}) });
+    const prepareKind = step.phase === "prepare" ? ((step.args ?? []).map(String).includes("web-build") ? "web-build" : (step.args ?? []).map(String).includes("stage-sidecar") ? "stage-sidecar" : null) : null;
+    const stagedRoot = prepareKind === "web-build" ? env.RK_GATE_WEB_BUILT : prepareKind === "stage-sidecar" ? env.RK_GATE_SIDECARS_STAGED : null;
+    if (prepareKind && typeof stagedRoot === "string" && stagedRoot) {
+      let same = false;
+      try { same = nodeRealpathSync.native(stagedRoot) === nodeRealpathSync.native(appRoot); } catch { same = path.resolve(stagedRoot) === path.resolve(appRoot); }
+      if (same) { log(`recipe-build: [prepare] ${prepareKind} skipped; the gate already staged it for this run`); done.push({ phase: step.phase, cmd: step.cmd, status: 0, skipped: "gate-staged" }); continue; }
+    }
     const stepArgs = lockedTauriArgs(step.args, env);
     const launch = resolveLaunch({ cmd: step.cmd, args: stepArgs, platform, env });
     const cwd = path.resolve(appRoot, step.cwd ?? ".");

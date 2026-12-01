@@ -1911,7 +1911,7 @@ async function runStages(o, args, root, git, io) {
       }
       if (ok && ds && sidecarConfigs.length > 0 && !o.runCompile) {
         o.out(`${tag} [compile] running non-sidecar clippy/doc checks before staging web assets and sidecars`);
-        ok = (await main(["--all", "--commit", commit, "--snapshot", ds.path], { ...io, cwd: root, readStdin: () => "", snapshotLock: ds.lock, classAEarlier: true, preSidecarFastDiag: true, seamScope: appDir === "." ? null : [appDir], snapshotLedger: ds.ledger?.entries ?? [] })) === 0;
+        ok = (await main(["--all", "--commit", commit, "--snapshot", ds.path, ...appScope], { ...io, cwd: root, readStdin: () => "", snapshotLock: ds.lock, classAEarlier: true, preSidecarFastDiag: true, seamScope: appDir === "." ? null : [appDir], snapshotLedger: ds.ledger?.entries ?? [] })) === 0;
       }
       if (ok && ds) ok = await stageWebBuildOnce({ o, ds, root, git, appDir, cli, commonDir, commit, tree, stage, executor });
       if (ok && ds) ok = await stageWindowsIdentityOnce({ o, ds, root, git, appDir, cli, commonDir, commit, tree, stage, executor });
@@ -1934,7 +1934,7 @@ async function runStages(o, args, root, git, io) {
           if (!ds.carriedOutputs?.has(key)) (ds.carriedOutputs ??= new Map()).set(key, dir);
         }
       };
-      if (ok) ok = (await (o.runCompile ?? (() => main(ds ? ["--all", "--commit", commit, "--snapshot", ds.path] : ["--all"], { ...io, cwd: root, readStdin: () => "", ...(ds ? { snapshotLock: ds.lock, classAEarlier: true, seamScope: appDir === "." ? null : [appDir], snapshotLedger: ds.ledger?.entries ?? [], onCompileLedger: (entries) => { ds.compileAdmitted = entries; }, onDirectReceipt: (r) => { directReceipt = r; }, onCompileOutputs: reportOutputs, onQualifyOwed: (list) => { qualifyOwed = list; }, onLimitedEvidence: (list) => { limitedEvidence = list; } } : {}) })))({ reportOutputs })) === 0;
+      if (ok) ok = (await (o.runCompile ?? (() => main(ds ? ["--all", "--commit", commit, "--snapshot", ds.path, ...appScope] : ["--all"], { ...io, cwd: root, readStdin: () => "", ...(ds ? { snapshotLock: ds.lock, classAEarlier: true, seamScope: appDir === "." ? null : [appDir], snapshotLedger: ds.ledger?.entries ?? [], onCompileLedger: (entries) => { ds.compileAdmitted = entries; }, onDirectReceipt: (r) => { directReceipt = r; }, onCompileOutputs: reportOutputs, onQualifyOwed: (list) => { qualifyOwed = list; }, onLimitedEvidence: (list) => { limitedEvidence = list; } } : {}) })))({ reportOutputs })) === 0;
       if (directReceipt) extra = { ...extra, direct: directReceipt };
       if (qualifyOwed.length) extra = { ...extra, qualifyOwed };
       if (limitedEvidence.length) extra = { ...extra, limitedEvidence };
@@ -2349,7 +2349,8 @@ export const stagedFilesDigest = (file) => { try { const r = JSON.parse(fs.readF
 export async function stageSidecarsOnce({ o, ds, root, git = null, configs, appDir, cli, commonDir, commit, tree, stage, executor = null, tag = "rightkit-gate:", target = null }) {
   const staged = ds.sidecarsStaged instanceof Set ? ds.sidecarsStaged : (ds.sidecarsStaged = new Set());
   const key = target ?? "host";
-  if (staged.has(key)) return true;
+  const markStaged = () => { if (o.env) o.env.RK_GATE_SIDECARS_STAGED = snapshotAppRootOf(ds.path, appDir); };
+  if (staged.has(key)) { markStaged(); return true; }
   staged.add(key);
   if (!configs.length) return true;
   const { attributionProblems, reportedPaths } = await import("../stage-ledger.mjs");
@@ -2407,6 +2408,7 @@ export async function stageSidecarsOnce({ o, ds, root, git = null, configs, appD
       else fs.rmSync(stateFile, { force: true });
     } catch (e) { o.out(`${tag} [${stage}] stage-sidecar ${config}: the staging state was not recorded (${e.message}); the next run stages again`); }
   }
+  markStaged();
   return true;
 }
 
@@ -3966,7 +3968,7 @@ export async function main(argv, io = {}) {
   if (snapshotB && executor.kind === "refuse") { o.err(`${tag} BLOCKED: ${executor.problem}; nothing ran`); return 1; }
   const allFilesMode = classAOnly || args.includes("--all");
   const snapshot = planOnly ? null : classAOnly ? classACommit : snapshotB ? option("--commit") : "HEAD";
-  if (snapshot && !classAOnly) {
+  if (snapshot && !classAOnly && !o.classAEarlier) {
     const appArgv = ["--repo", root, "--commit", snapshot, "--rule-tier", option("--rule-tier") ?? "compile"];
     const appTree = o.appCheck ? null : git("rev-parse", `${snapshot}^{tree}`);
     const appCache = appTree && !failed(appTree) ? ruleVerdictCache({ checkout: root, spawn: o.spawn }) : null;
