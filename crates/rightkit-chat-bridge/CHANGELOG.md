@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.9
+
+- Fix: a message to an Antigravity chat is posted with `agy --conversation <id> --print <text> --print-timeout 150s --output-format json`, and the receipt comes from agy's own `status` (`delivered` on `SUCCESS`, `refused` otherwise with agy's error text). The earlier `agy agentapi send-message` entry only works from inside Antigravity: from outside it failed with `ANTIGRAVITY_LS_ADDRESS is not set`, so every send was refused (bogusyogi/pulse#729).
+
 ## 0.2.8
 
 - Fix: a hook harness whose hook runs detached (Muse on Windows: the plugin launcher's parent has exited) registers the live harness process, the one naming the session on its command line (`muse resume <id>`) or the only one running, instead of the exited launcher, which made a running Muse chat look gone ("no chat matches", 2026-11-30).
