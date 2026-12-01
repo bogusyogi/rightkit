@@ -1814,6 +1814,7 @@ async function runStages(o, args, root, git, io) {
   let doorRegistryAdmissionFile = null;
   for (const stage of stages) {
     if (stage === "check" && publisherUploadOnly && receipt.stages.check?.ok && tierAtLeast(receipt.stages.check.ruleTier ?? "compile", earlyTier)) { o.out(`${tag} [check] already passed (${receipt.stages.check.ruleTier ?? "compile"} tier) for this exact input (commit, tree, lockfiles, gate, toolchain)`); continue; }
+    if (stage === "compile" && existingSealed) { o.out(`${tag} [compile] already passed for the sealed set ${existingSealed.id} (manifest ${existingSealed.digest.slice(0, 12)}); no rows are read again`); continue; }
     if (stage === "compile" && receipt.stages.compile?.ok) {
       const outputsProblem = (o.compileReuseProblem ?? compileReuseProblem)(receipt.stages.compile, { env: o.env });
       const reuse = compileStageReuse({ outputsProblem, executorKind: executor.kind, stages, sealedIntact: sealedIntact || Boolean(existingSealed) });
