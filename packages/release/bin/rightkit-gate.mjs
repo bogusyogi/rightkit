@@ -3451,7 +3451,7 @@ export function doorPath(o, gateFile = o.gateFile ?? fileURLToPath(import.meta.u
   return { [key]: `${bin}${path.delimiter}${(o.env ?? {})[key] ?? ""}` };
 }
 
-const STAGE_VALUE_FLAGS = Object.freeze(["--to", "--platform", "--tier", "--commit", "--receipt-in", "--receipt-out", "--unit", "--units-file", "--all-units-exception", "--receipt-dir", "--base", "--ci-proof-out"]);
+const STAGE_VALUE_FLAGS = Object.freeze(["--to", "--platform", "--tier", "--commit", "--receipt-in", "--receipt-out", "--unit", "--units-file", "--all-units-exception", "--receipt-dir", "--base", "--ci-proof-out", "--app-dir", "--qa-receipt"]);
 const STAGE_BOOLEAN_FLAGS = Object.freeze(["--route", "--changed"]);
 
 export function stageArgsProblem(args) {
