@@ -102,7 +102,12 @@ export const APP_CALLERS = Object.freeze({
 
 export function filesNamingGate(repo, { git = (args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }) } = {}) {
   let out = "";
-  try { out = git(["grep", "-l", "rightkit-gate", "--", ".", ":!packages/release/**", ":!docs/**", ":!**/*.md", ":!**/*.test.mjs", ":!**/CHANGELOG*"]); } catch (e) { if (e.status !== 1) throw e; }
+  const pathspec = ["--", ".", ":!packages/release/**", ":!docs/**", ":!**/*.md", ":!**/*.test.mjs", ":!**/CHANGELOG*"];
+  try { out = git(["grep", "-l", "rightkit-gate", ...pathspec]); } catch (e) {
+    if (e.status === 128 && /not a git repository/.test(String(e.stderr ?? e.message ?? ""))) {
+      try { out = git(["grep", "--no-index", "--exclude-standard", "-l", "rightkit-gate", ...pathspec]); } catch (inner) { if (inner.status !== 1) throw inner; }
+    } else if (e.status !== 1) throw e;
+  }
   return out.split(/\r?\n/).filter(Boolean).map((f) => f.replaceAll("\\", "/")).sort();
 }
 
