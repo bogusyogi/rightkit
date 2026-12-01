@@ -121,7 +121,7 @@ export function admitAppAcceptanceResult({ result, readJob, archiveBytes, commit
     readJob,
     problems,
     facts,
-    onPayload: (name, payload) => {
+    onPayload: (name, payload, job) => {
       if (typeof payload.nonce !== "string" || !payload.nonce.trim()) { problems.push(`${name}: the broker signed no nonce for it`); return false; }
       const status = payload.result?.status ?? null; const exitCode = payload.result?.exitCode ?? null;
       const killRecover = job.killRecover === true || job.probe === "killRecover";
