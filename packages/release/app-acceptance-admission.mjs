@@ -107,6 +107,7 @@ export function admitAppAcceptanceResult({ result, readJob, archiveBytes, commit
   for (const app of listed) {
     for (const [c, t] of [[app?.base, app?.baseTree], [app?.next, app?.nextTree]]) {
       if (typeof c !== "string" || typeof t !== "string") problems.push(`app ${JSON.stringify(app?.name ?? null)} names no commit and tree for both its base and its next`);
+      else if (appOfTarget.has(`${c}|${t}`) && appOfTarget.get(`${c}|${t}`) !== app.name) problems.push(`apps ${appOfTarget.get(`${c}|${t}`)} and ${app.name} name the same commit and tree, so one signed job would stand for both`);
       else appOfTarget.set(`${c}|${t}`, app.name);
     }
   }
