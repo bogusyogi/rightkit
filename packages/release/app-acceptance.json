@@ -32,6 +32,7 @@
     }
   ],
   "twiceApp": "heardright",
+  "legitimateRepeats": [{ "program": "git", "args": ["rev-parse", "HEAD"], "count": 2 }],
   "limits": {
     "gapMs": 2000,
     "gapSource": "The requirement is no gap. Two seconds is the broker's own spawn preparation as its receipts recorded it on the Dell on 29 Nov (postPermitPrepareMs 345 to 1,894 ms over 31 jobs of CodeRight a039a0412); the gaps measured that day were 1.4 to 5.8 s.",

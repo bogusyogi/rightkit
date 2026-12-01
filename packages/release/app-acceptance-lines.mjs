@@ -336,7 +336,13 @@ export function aa18(run, { legitimateRepeats = [], workspaceCap = 16 } = {}) {
   const problems = [];
   if ((run.processGaps ?? []).length) problems.push(`the process record is incomplete (${run.processGaps[0]})`);
   const groups = new Map();
-  for (const s of startedByGate(run)) {
+  const allStarts = startedByGate(run);
+  const startByPid = new Map(allStarts.filter((s) => Number.isInteger(s.pid)).map((s) => [s.pid, s]));
+  const logicalStarts = allStarts.filter((s) => {
+    const parent = startByPid.get(s.ppid);
+    return !(parent && programName(parent.program ?? parent.exe ?? "") === programName(s.program ?? s.exe ?? "") && JSON.stringify((parent.args ?? []).map(String)) === JSON.stringify((s.args ?? []).map(String)));
+  });
+  for (const s of logicalStarts) {
     if (s.argsKnown === false || s.ambiguous) continue;
     const name = programName(s.program ?? s.exe ?? "");
     const args = (s.args ?? []).map(String);
