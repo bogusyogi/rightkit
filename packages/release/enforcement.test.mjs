@@ -100,7 +100,8 @@ test("step1c: L16 carve-outs, L18 receipt, protocol keying, cap", async () => {
   assert.equal(mainOnlyProblem({ branch: "feat", commitArg: "abc", checkoutBranch: "main" }), null);
   assert.match(mainOnlyProblem({ branch: "feat" }), /L16/);
   assert.match(qaReceiptProblem(null), /L18/);
-  assert.equal(qaReceiptProblem({ packageSha256: "a".repeat(64), journeyListSha256: "b".repeat(64), session: {} }), null);
+  assert.equal(qaReceiptProblem({ packageSha256: "a".repeat(64), journeyListSha256: "b".repeat(64), session: { id: "s1" } }), null);
+  assert.match(qaReceiptProblem({ packageSha256: "a".repeat(64), journeyListSha256: "b".repeat(64), session: {} }), /session record missing or empty/);
   assert.equal(compileRowKeyPart({ brokerProtocolVersion: "3.9", clientBinaryHash: "zzz" }), "broker-protocol:3.9");
   assert.equal(classAConcurrency({ cpus: 16 }), 4);
 });

@@ -7,7 +7,7 @@ import { qaReceiptFileProblem, qaReceiptProblem } from "./step1c.mjs";
 import { COMPILE_TIER_IDS, RULES, tierOf } from "./app-check.mjs";
 
 const sha = (c) => c.repeat(64);
-const receipt = (over = {}) => ({ packageSha256: sha("a"), journeyListSha256: sha("b"), session: {}, ...over });
+const receipt = (over = {}) => ({ packageSha256: sha("a"), journeyListSha256: sha("b"), session: { id: "s1" }, ...over });
 
 test("L18: a receipt binds to the actual sealed package digest", () => {
   assert.equal(qaReceiptProblem(receipt()), null);
@@ -35,8 +35,8 @@ test("L18: qaReceiptFileProblem refuses a missing, unreadable, invalid or unboun
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("L18: upload-release and publish-update refuse a missing or unbound QA receipt before they publish", () => {
-  for (const file of ["upload-release.mjs", "publish-update.mjs"]) {
+test("L18: upload-release, publish-update and github-release refuse a missing or unbound QA receipt before they publish", () => {
+  for (const file of ["upload-release.mjs", "publish-update.mjs", "github-release.mjs"]) {
     const src = fs.readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
     assert.match(src, /"--qa-receipt"/, `${file} parses --qa-receipt`);
     assert.match(src, /qaReceiptFileProblem\(qaReceipt, \{ sealedPackageSha256: sealedDigests \}\)/, `${file} binds the receipt to the sealed digests`);

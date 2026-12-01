@@ -27,7 +27,7 @@
 | NN-9 | Host target only; no cross-target jobs (L12) |
 | NN-10 | 3 concurrent apps <=80% CPU/RAM (AA15) |
 | NN-11 | No visible windows (AA12) |
-| NN-12 | Schema-3 history in new filename; 0.6.94 coexists (L3) |
+| NN-12 | Schema-4 history & result store (rightkit-gate-cache-v4) in new filenames; 0.6.94 coexists (L3) |
 | NN-13 | Never cache proc-macro panics or missing generated inputs |
 | NN-14 | Key compile rows on broker client protocol version, not binary hash |
 | NN-15 | Launcher reads pointer file written only by promote/demote; pinned Node |
@@ -317,6 +317,8 @@ Adrian, 2026-11-03: "i wnat all dev completely gone. all debug too. completely g
 | `AA19` | Killed-run recovery: killing a live gate run leaves no stale locks or live orphaned child processes, and the next ordinary run recovers cleanly and exits 0. |
 | `AA20` | Every repository caller of rightkit-gate is classified and gets the answer its contract requires. |
 | `AA21` | Cross-gate cache reuse: running the exact same commit under a second gate path with different RUSTRIGHT_CALLING_GATE and altered PKG_CONFIG_PATH reruns 0 Class A rows and 0 Class B broker jobs. |
+
+**What admits a verdict** (2026-12-02, rightkit#1514; both readers, `app-acceptance-admission.mjs` and rustright `trusted_gate.rs`, hold these). Every one of AA01 to AA21 is `pass`: no line is waived, and AA14 is `not measured`, so not admitted, until every limit in `app-acceptance.json` is set. The verdict covers every app `app-acceptance.json` names and no other (at least three), each with a base and a next commit and tree and at least one verified broker job signed for it; a run launched with `--apps` on a subset is never a pass. The judge files that ran are the judge files the verdict names (`judgeFilesAreRunners` is true); a mismatch is not a pass. AA01 reads `gate.classASha256` from each signed receipt: the SHA-256 of the Class A verdict bytes the broker read at admission (BROKER-CONTRACT §17).
 
 **History (2026-11-20 to 2026-11-29): the twelve-line fixture test.** Removed on 2026-11-30 on Adrian's word (dictated: "I specifically asked that the acceptance tests that were in Right be removed, and for CodeWrite, HerdWrite, and Pulse to be used for acceptance testing", meaning RightKit, CodeRight and HeardRight). Its seven fixture cases, its judge, its driver, its result writer and its admission are deleted from `packages/release`, and its fixture repository `rk-witness-fixture` is gone; a `rightkit.acceptance-result/1` record is refused by name. `acceptance-lines.mjs`, `acceptance-cases.mjs` and `acceptance-launch.mjs` keep their names because the broker installer names them (rustright `trusted_gate.rs` `APP_JUDGE_FILES`); they hold only the reading of a run's records and its launcher, and no test. Everything from here to the 43-rule history below is the record of that test. Nothing runs it and nothing admits its result.
 

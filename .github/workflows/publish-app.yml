@@ -5,8 +5,9 @@
 # run no Actions, so publication runs here, once, for all of them. Only the publish job, in the protected
 # app-publication environment, holds the publication credentials (APP_REPO_TOKEN for the app
 # repository's draft release and GitHub Releases; CLOUDFLARE_* for R2). It re-runs class A on the
-# exact commit, then `right-release upload --qa-receipt` refuses a QA receipt that is not bound to the sealed package
-# digests and uploads exactly the sealed bytes through the app's own distribution provider.
+# exact commit, then the sealed manifest's distribution provider picks the publisher (`right-release publish-update`
+# for r2-rightapps, `right-release upload` for github-releases); each refuses a QA receipt that is not bound to the
+# sealed package digests and publishes exactly the sealed bytes.
 name: publish-app
 on:
   workflow_dispatch:
@@ -134,12 +135,22 @@ jobs:
             rm -rf "$unpack" && mkdir -p "$unpack"
             tar -xzf "$staged/sealed-$platform.tar.gz" -C "$unpack" --no-same-owner --no-same-permissions
             [ -z "$(find "$unpack" ! -type f ! -type d -print -quit)" ] || { echo "::error::staged archive holds a link or special file"; exit 1; }
-            stray="$(find "$unpack" -mindepth 1 \( -type f -o -type d \) -print | sed "s#^$unpack#.#" | { grep -Ev "^\./\.right-release(/sealed(/[A-Za-z0-9._-]+(/$platform(/.*)?)?)?)?$" || true; })"
-            [ -z "$stray" ] || { echo "::error::staged archive holds paths outside .right-release/sealed/<id>/$platform: $stray"; exit 1; }
+            pdir="$platform"
+            if [ "$platform" = "win" ]; then pdir="windows"; fi
+            stray="$(find "$unpack" -mindepth 1 \( -type f -o -type d \) -print | sed "s#^$unpack#.#" | { grep -Ev "^\./\.right-release(/sealed(/[A-Za-z0-9._-]+(/$pdir(/.*)?)?)?)?$" || true; })"
+            [ -z "$stray" ] || { echo "::error::staged archive holds paths outside .right-release/sealed/<id>/$pdir: $stray"; exit 1; }
             mkdir -p "$root/.right-release/sealed"
             cp -R "$unpack/.right-release/sealed/." "$root/.right-release/sealed/"
             ids="$(find "$unpack/.right-release/sealed" -mindepth 1 -maxdepth 1 -type d -printf '%f\n')"
             [ "$(printf '%s\n' "$ids" | wc -l)" -eq 1 ] || { echo "::error::expected exactly one sealed id for $platform, found: $ids"; exit 1; }
-            pnpm exec right-release upload --release "$ids" --platform "$platform" --tier "$TIER" --qa-receipt "$staged/qa-receipt-$platform.json"
+            provider="$(node -e 'const fs = require("node:fs"); const p = JSON.parse(fs.readFileSync(process.argv[1], "utf8"))?.distribution?.provider ?? ""; process.stdout.write(String(p));' "$root/.right-release/sealed/$ids/$pdir/release-manifest.json")"
+            if [ "$provider" = "r2-rightapps" ]; then
+              pnpm exec right-release publish-update --release "$ids" --platform "$platform" --tier "$TIER" --qa-receipt "$staged/qa-receipt-$platform.json"
+            elif [ "$provider" = "github-releases" ]; then
+              pnpm exec right-release upload --release "$ids" --platform "$platform" --tier "$TIER" --qa-receipt "$staged/qa-receipt-$platform.json"
+            else
+              echo "::error::sealed release-manifest.json has unsupported distribution.provider: ${provider:-<missing>}"
+              exit 1
+            fi
           done
           gh release delete "$staging" -R "$APP" --yes --cleanup-tag

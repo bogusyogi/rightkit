@@ -122,7 +122,7 @@ export function listFolder(dir, { cap = 200_000 } = {}) {
   return out;
 }
 export function cacheStoreDir(repo, _env = null, run = execFileSync) {
-  try { const common = String(run("git", ["-C", repo, "rev-parse", "--git-common-dir"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true })).trim(); return common ? path.join(path.resolve(repo, common), "rightkit-gate-cache") : null; } catch { return null; }
+  try { const common = String(run("git", ["-C", repo, "rev-parse", "--git-common-dir"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true })).trim(); return common ? path.join(path.resolve(repo, common), "rightkit-gate-cache-v4") : null; } catch { return null; }
 }
 export function statSnapshots(root, sinceMs, { cap = 200_000, entries = null } = {}) {
   if (!root) return { root: null, dirs: {}, known: false };

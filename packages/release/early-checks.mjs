@@ -1,19 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 
-let smolTomlParse;
-function loadSmolToml() {
-  const tries = [import.meta.url];
-  try { tries.push(pathToFileURL(fs.realpathSync(fileURLToPath(import.meta.url)))); } catch {  }
-  if (process.argv[1]) tries.push(pathToFileURL(path.resolve(process.argv[1])));
-  if (process.env.RK_RELEASE_PACKAGE_ROOT) { try { tries.push(pathToFileURL(path.join(fs.realpathSync(process.env.RK_RELEASE_PACKAGE_ROOT), "package.json"))); } catch { tries.push(pathToFileURL(path.join(process.env.RK_RELEASE_PACKAGE_ROOT, "package.json"))); } }
-  let last = null;
-  for (const base of tries) { try { return createRequire(base)("smol-toml").parse; } catch (e) { last = e; } }
-  throw last;
-}
-const parseToml = (text) => (smolTomlParse ??= loadSmolToml())(text);
+const parseToml = (text) => loadTomlParse()(text);
 
 const SKIPPED_TREE = /(^|\/)(node_modules|vendor|target)\//;
 const FIXTURE_TREE = /(^|\/)tests\/fixtures\//;
@@ -238,7 +227,7 @@ export function qaRunnerPinMismatch({ root, files }) {
       if (base && !manifest.startsWith(`${base}/`)) continue;
       const text = readText(root, manifest);
       let doc;
-      try { doc = text === null ? null : parseToml(text); } catch (e) { if (/Cannot find module|Cannot find package|ERR_MODULE_NOT_FOUND/.test(String(e?.message ?? e))) out.push({ file: manifest, subject: "toml-load", problem: `${manifest}: TOML parser unavailable (${String(e?.message ?? e).split("\n")[0]}); not swallowed`, fix: "install the gate with its dependencies (smol-toml) so manifests can be parsed" }); continue; }
+      try { doc = text === null ? null : parseToml(text); } catch (e) { rethrowIfTomlLoadError(e); continue; }
       for (const { requirement } of crateRequirements(doc)) {
         if (requirementAdmits(requirement, facts.qaVersion)) continue;
         out.push({
@@ -543,7 +532,7 @@ export function rightkitPinBehindFeed({ root, files, feed = null }) {
     const raw = readText(root, file);
     if (raw === null) continue;
     let doc;
-    try { doc = parseToml(raw.replace(/^\uFEFF/, "")); } catch (e) { if (/Cannot find module|Cannot find package|ERR_MODULE_NOT_FOUND/.test(String(e?.message ?? e))) out.push({ file, subject: "toml-load", problem: `${file}: TOML parser unavailable (${String(e?.message ?? e).split("\n")[0]}); not swallowed`, fix: "install the gate with its dependencies (smol-toml) so manifests can be parsed" }); continue; }
+    try { doc = parseToml(raw.replace(/^\uFEFF/, "")); } catch (e) { rethrowIfTomlLoadError(e); continue; }
     const checkTable = (section, deps) => {
       if (!deps || typeof deps !== "object") return;
       for (const [key, value] of Object.entries(deps)) {

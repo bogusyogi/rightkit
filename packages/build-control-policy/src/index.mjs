@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { dirname, join, parse, resolve } from 'node:path';
 import { desktopIntrusionViolation, DESKTOP_INTRUSION_REASON } from './desktop-intrusion-policy.mjs';
 import { localDevelopmentPolicy, localDevelopmentCargoAllowed } from './local-development.mjs';
+import { newestInstalledGate } from './host-gate.mjs';
 
 const tools = new Set(['cargo', 'rustc', 'rustdoc']);
 const githubActionsOnly = 'github-actions-only';
@@ -408,14 +409,13 @@ function repoHasDoor(cwd) {
   return candidates.some(hasConfig);
 }
 
-export function agentDoorViolation(command, { platform = process.platform, home = process.env.HOME ?? '', cwd = process.cwd(), read = readFileSync, realpath = realpathSync, hasDoor = repoHasDoor } = {}) {
+const installedGateEntry = ({ platform }) => newestInstalledGate({ platform })?.entry ?? null;
+
+export function agentDoorViolation(command, { platform = process.platform, cwd = process.cwd(), realpath = realpathSync, hasDoor = repoHasDoor, gateEntry = installedGateEntry } = {}) {
   if (typeof command !== 'string') throw new TypeError('command must be a string');
   if (!['darwin', 'win32'].includes(platform) || !hasDoor(cwd)) return null;
-  const config = platform === 'darwin' ? join(home, 'Library', 'Application Support', 'RightKit', 'build-control', 'config.json')
-    : platform === 'win32' ? 'D:\\.rightkit-managed\\config.json' : null;
   let pin = null;
-  try { pin = realpath(JSON.parse(read(config, 'utf8')).admission.trustedEntry.path); } catch {  }
-  if (!pin) return null;
+  try { const entry = gateEntry({ platform }); pin = entry ? realpath(entry) : null; } catch {  }
   for (const { argv } of executableInvocations(command)) {
     const name = basename(argv[0] ?? '');
     if (name === 'rightkit-host-gate' || name === 'rustright') continue;
@@ -469,7 +469,6 @@ export function claudeHookDecision(input) {
   }) ?? managedBuildViolation(inspectedCommand ?? '') ?? (() => {
     const violation = agentDoorViolation(inspectedCommand ?? '', {
       cwd: input?.cwd ?? input?.tool_input?.cwd ?? process.cwd(),
-      home: input?.environment?.HOME ?? process.env.HOME ?? '',
       ...(input?.platform ? { platform: input.platform } : {}),
     });
     return violation ? `agent-door:${violation}` : null;
@@ -486,7 +485,6 @@ export function clineHookDecision(input) {
   }) ?? managedBuildViolation(command ?? '') ?? (() => {
     const violation = agentDoorViolation(command ?? '', {
       cwd: input?.cwd ?? input?.preToolUse?.cwd ?? input?.tool_input?.cwd ?? process.cwd(),
-      home: input?.environment?.HOME ?? process.env.HOME ?? '',
       ...(input?.platform ? { platform: input.platform } : {}),
     });
     return violation ? `agent-door:${violation}` : null;

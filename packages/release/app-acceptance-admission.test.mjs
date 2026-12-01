@@ -86,30 +86,38 @@ test("the contract's GC-A27 table is the twenty-one real-app lines, word for wor
 test("real-app acceptance verdict admission accepts valid full and baseline runs and refuses violations", () => {
   const appJudgeFiles = appJudgeFileHashes();
   for (const f of APP_JUDGE_FILES) assert.match(String(appJudgeFiles[f]), /^[0-9a-f]{64}$/, f);
-  const APP_BASE = "1".repeat(40); const APP_BASE_TREE = "2".repeat(40);
-  const APP_NEXT = "3".repeat(40); const APP_NEXT_TREE = "4".repeat(40);
+  const appConfigBytes = fs.readFileSync(new URL("./app-acceptance.json", import.meta.url));
+  const APP_NAMES = JSON.parse(String(appConfigBytes)).apps.map((a) => a.name);
+  assert.deepEqual(APP_NAMES, ["heardright", "coderight", "pulse"], "GC-A27 names the three apps");
+  const hex = (n) => n.toString(16).padStart(2, "0").repeat(20);
+  const APPS = APP_NAMES.map((name, i) => ({ name, base: hex(0x10 + i), baseTree: hex(0x20 + i), next: hex(0x30 + i), nextTree: hex(0x40 + i) }));
+  const APP_BASE = APPS[0].base; const APP_BASE_TREE = APPS[0].baseTree; const APP_NEXT_TREE = APPS[0].nextTree;
   const cBase = claim(10, { commit: APP_BASE, tree: APP_BASE_TREE });
-  const cNext = claim(11, { commit: APP_NEXT, tree: APP_NEXT_TREE });
+  const cNext = claim(11, { commit: APPS[0].next, tree: APP_NEXT_TREE });
+  const cOthers = APPS.slice(1).map((a, i) => claim(20 + i, { commit: a.base, tree: a.baseTree }));
   const makeLines = (over = {}) => Object.fromEntries(APP_LINES.map((l) => [l.id, { line: l.line, words: l.words, status: over[l.id] ?? "pass", detail: "ok" }]));
-  const appFixture = (over = {}, claims = [cBase, cNext]) => {
+  const appFixture = (over = {}, claims = [cBase, cNext, ...cOthers]) => {
     const bundle = new Map(claims.map((c) => [c.jobId, c.bytes]));
     const result = {
       schema: APP_ACCEPTANCE_VERDICT_SCHEMA, runId: RUN, host: "dell", commit: COMMIT, tree: TREE,
       gate: { path: `D:\\gates\\trusted-gates\\candidates\\${SEALED}\\node_modules\\@rightkit\\release\\bin\\rightkit-gate.mjs`, sealedSha256: SEALED },
-      judgeFiles: { ...appJudgeFiles }, baselineUnmeasured: false, pass: true,
+      judgeFiles: { ...appJudgeFiles }, judgeFilesAreRunners: true, pass: true,
       jobClaims: "job-claims", gateSeal: "gate-seal",
-      apps: [{ name: "heardright", base: APP_BASE, baseTree: APP_BASE_TREE, next: APP_NEXT, nextTree: APP_NEXT_TREE }],
+      apps: APPS.map((a) => ({ ...a })),
       lines: makeLines(), jobs: claims.map((c) => c.entry), ...over,
     };
     const readJob = (id) => { if (!bundle.has(id)) throw Object.assign(new Error("absent"), { code: "ENOENT" }); return bundle.get(id); };
     return { result, readJob, bundle };
   };
-  const admitApp = (f, over = {}) => admitAppAcceptanceResult({ result: f.result, readJob: f.readJob, archiveBytes, commit: COMMIT, tree: TREE, pipeline, appJudgeFiles, manifestBytes, sourceBytes, ...over });
+  const admitApp = (f, over = {}) => admitAppAcceptanceResult({ result: f.result, readJob: f.readJob, archiveBytes, commit: COMMIT, tree: TREE, pipeline, appJudgeFiles, appConfigBytes, manifestBytes, sourceBytes, ...over });
   assert.equal(admitApp(appFixture()).ok, true);
-  assert.equal(admitApp(appFixture({ lines: makeLines({ AA14: "not measured" }), baselineUnmeasured: true })).ok, true);
-  refused(admitApp(appFixture({ lines: makeLines({ AA14: "not measured" }), baselineUnmeasured: false })), /AA14/);
-  refused(admitApp(appFixture({ lines: makeLines({ AA11: "not measured" }), baselineUnmeasured: true })), /AA11/);
-  refused(admitApp(appFixture({ lines: makeLines({ AA17: "not measured" }), baselineUnmeasured: true })), /AA17/);
+  refused(admitApp(appFixture({ lines: makeLines({ AA14: "not measured" }), baselineUnmeasured: true })), /AA14 is "not measured"/);
+  refused(admitApp(appFixture({ lines: makeLines({ AA11: "not measured" }) })), /AA11/);
+  refused(admitApp(appFixture({ judgeFilesAreRunners: false })), /judgeFilesAreRunners/);
+  refused(admitApp(appFixture({ apps: APPS.slice(0, 2).map((a) => ({ ...a })) }, [cBase, cNext, cOthers[0]])), /no run of pulse/);
+  refused(admitApp(appFixture({}, [cBase, cNext, cOthers[0]])), /no verified broker job is signed for pulse/);
+  refused(admitApp(appFixture({ apps: [...APPS, { name: "other", base: hex(0x50), baseTree: hex(0x51), next: hex(0x52), nextTree: hex(0x53) }] })), /"other", which app-acceptance\.json does not/);
+  refused(admitApp(appFixture(), { appConfigBytes: Buffer.from(JSON.stringify({ apps: [{ name: "heardright" }] })) }), /at least 3 distinct apps/);
   refused(admitApp(appFixture({ lines: makeLines({ AA21: "fail" }) })), /AA21/);
   refused(admitApp(appFixture({ lines: makeLines({ AA03: "fail" }) })), /AA03/);
   refused(admitApp(appFixture({ judgeFiles: { ...appJudgeFiles, "app-acceptance-run.mjs": "0".repeat(64) } })), /judge file app-acceptance-run\.mjs/);

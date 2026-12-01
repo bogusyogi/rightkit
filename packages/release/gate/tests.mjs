@@ -99,8 +99,10 @@ function runOne({ file, args, cwd, env, timeoutMs, spawn, platform = process.pla
 
 export function testProgramsAtOnce({ cpus = os.cpus().length } = {}) { return Math.max(1, cpus - 2); }
 
-export function testWidth({ cpus = os.cpus().length, programs, jobs = testProgramsAtOnce({ cpus }), apps = 3, cap = 0.8 } = {}) {
-  const budget = Math.max(1, Math.floor((cpus * cap) / apps));
+export function testWidth({ cpus = os.cpus().length, totalMemBytes = null, programs, jobs = testProgramsAtOnce({ cpus }), apps = 3, cap = 0.8, perWorkerBytes = 512 * 1024 * 1024 } = {}) {
+  const cpuBudget = Math.max(1, Math.floor((cpus * cap) / apps));
+  const ramBudget = Number.isFinite(totalMemBytes) && totalMemBytes > 0 ? Math.max(1, Math.floor((totalMemBytes * cap) / (apps * perWorkerBytes))) : Infinity;
+  const budget = Math.min(cpuBudget, ramBudget);
   const atOnce = Math.max(1, Math.min(budget, jobs, Math.max(1, programs ?? budget)));
   return { budget, atOnce, threads: Math.max(1, Math.floor(budget / atOnce)) };
 }
@@ -122,7 +124,7 @@ export async function runTests({ executables, crates, env = process.env, cpus = 
   }
   counts.programs = work.length;
   const runs = new Map(crates.map((c) => [c.name, []]));
-  const sideBySide = testWidth({ cpus, programs: work.filter((w) => !w.crate.quiet).length, jobs }); const alone = testWidth({ cpus, programs: 1, jobs: 1 });
+  const sideBySide = testWidth({ cpus, totalMemBytes: os.totalmem(), programs: work.filter((w) => !w.crate.quiet).length, jobs }); const alone = testWidth({ cpus, totalMemBytes: os.totalmem(), programs: 1, jobs: 1 });
   const one = async ({ exe, crate, args }) => {
     const threads = args.some((a) => a.startsWith("--test-threads")) ? null : (crate.quiet ? alone.threads : sideBySide.threads);
     const programEnv = { ...testProgramEnv(env, crate.assetGated === true), CARGO_MANIFEST_DIR: crate.dir, ...(threads === null ? {} : { RUST_TEST_THREADS: String(threads) }) };

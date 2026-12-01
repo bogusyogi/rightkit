@@ -25,7 +25,7 @@ export function qaReceiptProblem(r, { sealedPackageSha256 } = {}) {
   if (!r) return "L18: no QA receipt";
   if (!SHA.test(r.packageSha256 ?? "")) return "L18: QA receipt package SHA-256 missing/invalid";
   if (!SHA.test(r.journeyListSha256 ?? "")) return "L18: QA receipt journey-list SHA-256 missing/invalid";
-  if (!r.session || typeof r.session !== "object") return "L18: QA receipt session record missing";
+  if (!r.session || typeof r.session !== "object" || Array.isArray(r.session) || Object.keys(r.session).length === 0) return "L18: QA receipt session record missing or empty";
   if (sealedPackageSha256 !== undefined) {
     const wanted = [sealedPackageSha256].flat().filter((d) => SHA.test(d ?? ""));
     if (!wanted.length) return "L18: the sealed package digest is unknown, so the QA receipt cannot be bound to it";
@@ -51,7 +51,14 @@ export const compileRowKeyPart = ({ brokerProtocolVersion, clientBinaryHash } = 
   if (!brokerProtocolVersion) throw new Error("compile rows key on broker client protocol version; none given");
   return `broker-protocol:${brokerProtocolVersion}`; // clientBinaryHash deliberately unused (3.9)
 };
-export const classAConcurrency = ({ cpus = os.cpus().length, apps = 3, cap = 0.8 } = {}) => Math.max(1, Math.floor((cpus * cap) / apps));
+export const classAConcurrency = ({ cpus = os.cpus().length, totalMemBytes = null, apps = 3, cap = 0.8, perWorkerBytes = 512 * 1024 * 1024 } = {}) => {
+  const cpuBudget = Math.max(1, Math.floor((cpus * cap) / apps));
+  if (Number.isFinite(totalMemBytes) && totalMemBytes > 0) {
+    const ramBudget = Math.max(1, Math.floor((totalMemBytes * cap) / (apps * perWorkerBytes)));
+    return Math.min(cpuBudget, ramBudget);
+  }
+  return cpuBudget;
+};
 export const hiddenSpawnOptions = (o = {}) => ({ ...o, windowsHide: true });
 // GC-I10: journey crates are compiled in `compile` without running them; the
 // receipt records each journey binary's path + SHA-256.

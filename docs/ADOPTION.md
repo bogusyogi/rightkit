@@ -17,7 +17,7 @@ Status values compare each pin with the latest published version (registry-recor
 
 - Packages in RightKit: 288 (236 crates, 52 npm packages).
 - Packages with at least one app pin: 178.
-- App pins: 674. Stale: 334. Ahead of published: 0. Unpublished: 0. Local: 54. Git: 0. Unparsed: 0.
+- App pins: 674. Stale: 331. Ahead of published: 0. Unpublished: 0. Local: 54. Git: 0. Unparsed: 0.
 - Vendored copies of RightKit packages inside app repos: 40.
 - App and package pairs with more than one requirement: 12.
 
@@ -88,7 +88,7 @@ Status values compare each pin with the latest published version (registry-recor
 | `rightkit-captions` | crates.io | 0.1.1 | 0.1.1 | 1 | cutright | - |
 | `rightkit-catalog` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
 | `rightkit-channel-memory` | crates.io | 0.2.3 | 0.2.3 | 1 | postright | 1 vendored copy |
-| `rightkit-chat-bridge` | crates.io | 0.2.8 | 0.2.8 | 0 | none | - |
+| `rightkit-chat-bridge` | crates.io | 0.2.10 | 0.2.9 | 0 | none | - |
 | `rightkit-child-process` | crates.io | 0.5.17 | 0.5.17 | 9 | coderight, cutright, genright, heardright, legion, mailright, postright, scraperight, viewright | 10 stale |
 | `rightkit-clipboard` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
 | `rightkit-clipboard-history` | crates.io | 0.4.0 | 0.4.0 | 0 | none | - |
@@ -114,7 +114,7 @@ Status values compare each pin with the latest published version (registry-recor
 | `rightkit-crash` | crates.io | 0.4.4 | 0.4.4 | 8 | coderight, cutright, genright, heardright, mailright, postright, scraperight, viewright | 1 vendored copy; 11 stale |
 | `rightkit-credentials` | crates.io | 0.5.11 | 0.5.11 | 8 | coderight, cutright, genright, heardright, mailright, postright, scraperight, viewright | 11 stale |
 | `rightkit-crypto` | crates.io | 0.1.4 | 0.1.4 | 5 | coderight, genright, heardright, mailright, postright | 4 stale |
-| `rightkit-daemon` | crates.io | 0.9.5 | 0.9.5 | 8 | coderight, cutright, genright, heardright, mailright, postright, scraperight, viewright | 1 vendored copy; 13 stale |
+| `rightkit-daemon` | crates.io | 0.9.5 | 0.9.5 | 8 | coderight, cutright, genright, heardright, mailright, postright, scraperight, viewright | 1 vendored copy; 11 stale |
 | `rightkit-daemon-remote` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
 | `rightkit-db` | crates.io | 0.5.11 | 0.5.11 | 7 | coderight, cutright, heardright, mailright, postright, scraperight, viewright | 1 vendored copy; 5 stale |
 | `rightkit-decimal` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
@@ -151,7 +151,7 @@ Status values compare each pin with the latest published version (registry-recor
 | `rightkit-evidence-governance` | crates.io | 0.1.1 | 0.1.1 | 1 | legion | - |
 | `rightkit-evidence-report` | crates.io | 0.1.1 | 0.1.1 | 1 | legion | - |
 | `rightkit-feed` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
-| `rightkit-ffmpeg` | crates.io | 0.3.5 | 0.3.5 | 4 | coderight, cutright, genright, scraperight | 8 stale |
+| `rightkit-ffmpeg` | crates.io | 0.3.5 | 0.3.5 | 4 | coderight, cutright, genright, scraperight | 7 stale |
 | `rightkit-file-watch` | crates.io | 0.4.4 | 0.4.4 | 2 | coderight, viewright | 1 stale |
 | `rightkit-fs` | crates.io | 0.5.2 | 0.5.2 | 9 | coderight, cutright, genright, heardright, legion, mailright, postright, scraperight, viewright | 1 vendored copy; 19 stale |
 | `rightkit-fsindex` | crates.io | 0.6.4 | 0.6.4 | 0 | none | 1 vendored copy |
@@ -468,8 +468,8 @@ Status values compare each pin with the latest published version (registry-recor
 | `rightkit-crypto` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.1.4` | 0.1.4 | current |
 | `rightkit-crypto` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.1.3` | 0.1.4 | stale |
 | `rightkit-crypto` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.1.3` | 0.1.4 | stale |
-| `rightkit-daemon` | coderight | `coderight/apps/coderight-tauri/src-tauri/crates/daemon-client/Cargo.toml` | dependencies | `=0.9.4` | 0.9.5 | stale |
-| `rightkit-daemon` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.9.4` | 0.9.5 | stale |
+| `rightkit-daemon` | coderight | `coderight/apps/coderight-tauri/src-tauri/crates/daemon-client/Cargo.toml` | dependencies | `=0.9.5` | 0.9.5 | current |
+| `rightkit-daemon` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.9.5` | 0.9.5 | current |
 | `rightkit-daemon` | cutright | `cutright/apps/cutright/src-tauri/Cargo.toml` | dependencies | `=0.9.0` | 0.9.5 | stale |
 | `rightkit-daemon` | cutright | `cutright/crates/cutright-ui-e2e/Cargo.toml` | dependencies | `=0.9.0` | 0.9.5 | stale |
 | `rightkit-daemon` | genright | `genright/crates/genright-core/Cargo.toml` | dependencies | `=0.9.0` | 0.9.5 | stale |
@@ -545,7 +545,7 @@ Status values compare each pin with the latest published version (registry-recor
 | `rightkit-evidence-report` | legion | `legion/engine/crates/legion-application/Cargo.toml` | dependencies | `=0.1.1` | 0.1.1 | current |
 | `rightkit-evidence-report` | legion | `legion/engine/crates/legion-audit/Cargo.toml` | dependencies | `=0.1.1` | 0.1.1 | current |
 | `rightkit-evidence-report` | legion | `legion/engine/crates/legion-identity/Cargo.toml` | dependencies | `=0.1.1` | 0.1.1 | current |
-| `rightkit-ffmpeg` | coderight | `coderight/engine/crates/media/Cargo.toml` | dependencies | `=0.3.4` | 0.3.5 | stale |
+| `rightkit-ffmpeg` | coderight | `coderight/engine/crates/media/Cargo.toml` | dependencies | `=0.3.5` | 0.3.5 | current |
 | `rightkit-ffmpeg` | cutright | `cutright/apps/cutright/src-tauri/Cargo.toml` | dependencies | `=0.3.1` | 0.3.5 | stale |
 | `rightkit-ffmpeg` | cutright | `cutright/crates/cutright-engine/Cargo.toml` | dependencies | `=0.3.1` | 0.3.5 | stale |
 | `rightkit-ffmpeg` | cutright | `cutright/crates/cutright-speech/Cargo.toml` | dependencies | `=0.3.1` | 0.3.5 | stale |

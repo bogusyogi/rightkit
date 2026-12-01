@@ -21,6 +21,17 @@ export function appJudgeFileHashes(dir = here) {
   return hashListedFiles(APP_JUDGE_FILES, dir);
 }
 
+const MIN_ACCEPTANCE_APPS = 3;
+function requiredAppNames(appConfigBytes, problems) {
+  let names = null;
+  try { names = JSON.parse(String(appConfigBytes)).apps.map((a) => a.name); } catch { names = null; }
+  if (!Array.isArray(names) || names.some((n) => typeof n !== "string" || !n) || new Set(names).size !== names.length || names.length < MIN_ACCEPTANCE_APPS) {
+    problems.push(`app-acceptance.json does not name at least ${MIN_ACCEPTANCE_APPS} distinct apps (GC-A27), so the required apps are not known`);
+    return [];
+  }
+  return names;
+}
+
 function verifyHostPins({ host, pipeline, problems }) {
   const platform = PLATFORM_OF[host];
   const pins = platform ? pipeline?.attestation?.[platform] : null;
@@ -68,7 +79,7 @@ function verifyClaimBundle({ jobs, pins, readJob, problems, facts, onPayload }) 
   }
 }
 
-export function admitAppAcceptanceResult({ result, readJob, archiveBytes, commit = null, tree = null, pipeline, appJudgeFiles, manifestBytes = null, sourceBytes = null }) {
+export function admitAppAcceptanceResult({ result, readJob, archiveBytes, commit = null, tree = null, pipeline, appJudgeFiles, appConfigBytes, manifestBytes = null, sourceBytes = null }) {
   const problems = [];
   const facts = { host: result?.host ?? null, version: null, sealedSha256: result?.gate?.sealedSha256 ?? null, archiveSha256: null, jobsListed: 0, jobsVerified: 0, signedSteps: [], nnBasis: "app-acceptance-judge" };
   if (result?.schema !== APP_ACCEPTANCE_VERDICT_SCHEMA) {
@@ -77,29 +88,32 @@ export function admitAppAcceptanceResult({ result, readJob, archiveBytes, commit
   }
   const lines = result.lines && typeof result.lines === "object" ? result.lines : {};
   for (const id of APP_LINE_IDS) {
-    const entry = lines[id];
-    const st = entry?.status ?? null;
-    if (id === "AA14") {
-      if (st !== "pass" && !(st === "not measured" && result.baselineUnmeasured === true)) problems.push(`AA14 is ${JSON.stringify(st)}, not "pass"`);
-    } else if (st !== "pass") {
-      problems.push(`${id} is ${JSON.stringify(st)}, not "pass"`);
-    }
+    const st = lines[id]?.status ?? null;
+    if (st !== "pass") problems.push(`${id} is ${JSON.stringify(st)}, not "pass"`);
   }
   if (result.pass !== true) problems.push(`the result's pass is ${JSON.stringify(result.pass ?? null)}, not true`);
   for (const name of APP_JUDGE_FILES) {
     const have = result.judgeFiles?.[name]; const mine = appJudgeFiles?.[name] ?? null;
     if (typeof have !== "string" || mine === null || have !== mine) problems.push(`judge file ${name} is ${have ?? "absent"} in the result, this checkout's is ${mine ?? "absent"}`);
   }
+  if (result.judgeFilesAreRunners !== true) problems.push("the judge that ran is not the judge the result names (judgeFilesAreRunners is not true)");
   if (commit && result.commit !== commit) problems.push(`the result is for commit ${String(result.commit).slice(0, 12)}, the release commit is ${commit.slice(0, 12)}`);
   if (tree && result.tree !== tree) problems.push(`the result's tree ${String(result.tree).slice(0, 12)} is not the release commit's tree ${tree.slice(0, 12)}`);
   const pins = verifyHostPins({ host: result.host, pipeline, problems });
   verifySealedArchive({ gate: result.gate, archiveBytes, manifestBytes, sourceBytes, problems, facts });
-  const allowedTargets = new Set();
-  for (const app of Array.isArray(result.apps) ? result.apps : []) {
-    if (typeof app?.base === "string" && typeof app?.baseTree === "string") allowedTargets.add(`${app.base}|${app.baseTree}`);
-    if (typeof app?.next === "string" && typeof app?.nextTree === "string") allowedTargets.add(`${app.next}|${app.nextTree}`);
+  const requiredApps = requiredAppNames(appConfigBytes, problems);
+  const appOfTarget = new Map();
+  const listed = Array.isArray(result.apps) ? result.apps : [];
+  for (const app of listed) {
+    for (const [c, t] of [[app?.base, app?.baseTree], [app?.next, app?.nextTree]]) {
+      if (typeof c !== "string" || typeof t !== "string") problems.push(`app ${JSON.stringify(app?.name ?? null)} names no commit and tree for both its base and its next`);
+      else appOfTarget.set(`${c}|${t}`, app.name);
+    }
   }
-  if (allowedTargets.size === 0) problems.push("the result names no app commits and trees (apps)");
+  const listedNames = listed.map((a) => a?.name);
+  for (const name of requiredApps) if (!listedNames.includes(name)) problems.push(`the result has no run of ${name}, which app-acceptance.json requires`);
+  for (const name of listedNames) if (!requiredApps.includes(name)) problems.push(`the result names ${JSON.stringify(name ?? null)}, which app-acceptance.json does not`);
+  const appsSigned = new Set();
   verifyClaimBundle({
     jobs: result.jobs,
     pins,
@@ -108,12 +122,15 @@ export function admitAppAcceptanceResult({ result, readJob, archiveBytes, commit
     facts,
     onPayload: (name, payload) => {
       const c = payload.gate?.commit; const t = payload.gate?.tree;
-      if (typeof c !== "string" || typeof t !== "string" || !allowedTargets.has(`${c}|${t}`)) {
+      const app = typeof c === "string" && typeof t === "string" ? appOfTarget.get(`${c}|${t}`) : undefined;
+      if (app === undefined) {
         problems.push(`${name}: the broker signed ${String(c).slice(0, 12)}/${String(t).slice(0, 12)}, which is not one of the result's app commits/trees`);
         return false;
       }
+      appsSigned.add(app);
       return true;
     },
   });
+  for (const name of requiredApps) if (listedNames.includes(name) && !appsSigned.has(name)) problems.push(`no verified broker job is signed for ${name}`);
   return { ok: problems.length === 0, problems, facts };
 }

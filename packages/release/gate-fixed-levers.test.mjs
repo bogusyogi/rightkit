@@ -15,9 +15,9 @@ for (const name of ["RK_GATE_CACHE_DIR", "RK_GATE_LEGACY_ROWS", "RK_GATE_SERVE",
   });
 }
 
-test("the scan store is the folder rightkit-gate-cache in the repository's git folder, wherever the gate opens it", () => {
+test("the scan store is the folder rightkit-gate-cache-v4 in the repository's git folder, wherever the gate opens it", () => {
   const gate = fs.readFileSync(path.join(here, "bin/rightkit-gate.mjs"), "utf8");
   const stores = gate.split("\n").filter((l) => /const storeDir = /.test(l));
   assert.ok(stores.length >= 3, "the gate opens its store in at least three places");
-  for (const l of stores) { assert.match(l, /"rightkit-gate-cache"\)/); assert.doesNotMatch(l, /env/); }
+  for (const l of stores) { assert.match(l, /"rightkit-gate-cache-v4"\)/); assert.doesNotMatch(l, /env/); }
 });

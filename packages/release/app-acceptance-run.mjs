@@ -566,10 +566,11 @@ const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, 
     ...(phases.killRecover?.killed ? [phases.killRecover.killed] : []),
     ...(phases.killRecover?.after ? [phases.killRecover.after] : []),
   ];
+  const killRecoverIds = new Set((phases.killRecover?.killed?.jobs ?? []).map((j) => json(j.file)?.id).filter(Boolean));
   const claimsById = new Map();
   for (const r of allRuns) for (const j of r.jobs ?? []) {
     const doc = json(j.file); const c = doc ? claimOf(doc) : null;
-    if (c && !claimsById.has(c.id)) claimsById.set(c.id, c);
+    if (c && !claimsById.has(c.id)) claimsById.set(c.id, { ...c, killRecover: killRecoverIds.has(c.id) });
   }
   const claims = [...claimsById.values()];
   fs.mkdirSync(path.join(out, "job-claims"), { recursive: true });
@@ -588,10 +589,13 @@ const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, 
   const judgeFiles = appJudgeFileHashes(judgeDir);
   const runnerCopies = appJudgeFileHashes(here);
   const judgeFilesAreRunners = Object.keys(judgeFiles).every((name) => judgeFiles[name] !== null && judgeFiles[name] === runnerCopies[name]);
-  if (!judgeFilesAreRunners) console.log(`warning: the judge ran from ${here}, but the verdict names the files of ${judgeDir}; they are not the same bytes (judgeFilesAreRunners false in the verdict)`);
-  const hasNullLimit = Object.values(cfg.limitsMs ?? {}).some((m) => Object.values(m ?? {}).some((v) => v === null));
-  const baselineUnmeasured = hasNullLimit && verdict.lines.AA14?.status === "not measured";
-  const pass = LINES.every((l) => (l.id === "AA14" ? (verdict.lines[l.id]?.status === "pass" || baselineUnmeasured) : verdict.lines[l.id]?.status === "pass"));
+  const appsMissing = cfg.apps.map((a) => a.name).filter((name) => !apps.some((a) => a.name === name));
+  const notAdmissible = [
+    ...(judgeFilesAreRunners ? [] : [`the judge ran from ${here}, but the verdict names the files of ${judgeDir}, which are not the same bytes`]),
+    ...(appsMissing.length ? [`the run left out ${appsMissing.join(", ")} of the configured apps`] : []),
+  ];
+  for (const why of notAdmissible) console.log(`not a pass: ${why}`);
+  const pass = notAdmissible.length === 0 && LINES.every((l) => verdict.lines[l.id]?.status === "pass");
   const lite = (r) => r && ({ app: r.app, phase: r.phase, dir: r.dir, commit: r.commit, exit: r.exit, killed: r.killed === true, durationMs: r.durationMs, jobs: (r.jobs ?? []).length, queuedMsMax: Math.max(0, ...(r.jobs ?? []).map((j) => j.queueMs ?? 0)), rebuiltUnits: (r.jobs ?? []).reduce((n, j) => n + (j.rebuilt ?? 0), 0), record: r.record?.status ?? null });
   const probes = {
     crossGate: phases.crossGate ? { secondGatePath: phases.crossGate.secondGatePath ?? null, differentGate: phases.crossGate.differentGate, alteredPkgConfig: phases.crossGate.alteredPkgConfig, run: lite(phases.crossGate) } : null,
@@ -601,12 +605,12 @@ const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, 
   };
   const record = {
     schema: APP_ACCEPTANCE_VERDICT_SCHEMA, runId, at: new Date().toISOString(), host, hostname: os.hostname(), platform: process.platform,
-    commit, tree, repoRoot, pass, baselineUnmeasured, accepted: verdict.accepted,
-    gate: { path: resolvedGate, sealedSha256 }, judgeFiles, judgeFilesFrom: judgeDir, judgeFilesAreRunners: judgeFilesAreRunners,
+    commit, tree, repoRoot, pass, notAdmissible, accepted: verdict.accepted,
+    gate: { path: resolvedGate, sealedSha256 }, judgeFiles, judgeFilesFrom: judgeDir, judgeFilesAreRunners,
     broker: { enrolledDigest: pin?.brokerDigest ?? null, keyId: pin?.keyId ?? null, host: pin?.host ?? null, pins: path.join(managed, "pins", `broker-${process.platform}.json`) },
     phaseEnv: { first: { [IGNORE_SEALED_ENV]: "1" } },
     jobClaims: "job-claims", gateSeal: "gate-seal",
-    jobs: claims.map((c) => ({ requestId: c.id, claimSha256: c.sha256 })),
+    jobs: claims.map((c) => ({ requestId: c.id, claimSha256: c.sha256, ...(c.killRecover ? { killRecover: true } : {}) })),
     managed: path.resolve(managed), client, env: envSet, pathFirst: pathFirst ?? null, config: path.resolve(cfgFile), stage: cfg.stage,
     apps: apps.map((a) => ({ ...a })), lines: Object.fromEntries(LINES.map((l) => [l.id, { line: l.line, words: l.words, ...verdict.lines[l.id] }])),
     runs: allRuns.map(lite), probes,

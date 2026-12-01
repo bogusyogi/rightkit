@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -75,7 +75,8 @@ export function evidencePathFromOutput(stdout) {
 
 export function assertSnapshotConfigured(qaConfigFile) {
   let table;
-  try { table = createRequire(import.meta.url)("smol-toml").parse(readFileSync(qaConfigFile, "utf8")); } catch (error) {
+  try { table = loadTomlParse()(readFileSync(qaConfigFile, "utf8")); } catch (error) {
+    rethrowIfTomlLoadError(error);
     throw new Error(`qa.config ${qaConfigFile} is not readable TOML: ${error.message}`);
   }
   const snapshot = table?.snapshot;
@@ -255,7 +256,7 @@ function usage(code) {
 
 export function journeysBuildWorkspace({ manifestFile, appRoot, args = [] }) {
   if (!existsSync(manifestFile)) return appRoot;
-  const doc = createRequire(import.meta.url)("smol-toml").parse(readFileSync(manifestFile, "utf8"));
+  const doc = loadTomlParse()(readFileSync(manifestFile, "utf8"));
   const ids = new Set();
   for (let index = 0; index < args.length; index += 1) {
     if (args[index] === "--id" && args[index + 1]) ids.add(String(args[index + 1]));

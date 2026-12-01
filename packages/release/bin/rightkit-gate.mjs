@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { openClassAHistory, openClassBHistory } from "../class-a-cache-history.mjs";
-import { mainOnlyProblem, qaReceiptProblem, qaReceiptFileProblem, compileRowKeyPart, classAConcurrency, expectedStageLine, overrunEvents, journeyReceiptEntries, journeyBinariesProblem, gateLockFileEnv } from "../step1c.mjs";
+import { mainOnlyProblem, qaReceiptFileProblem, compileRowKeyPart, classAConcurrency, expectedStageLine, overrunEvents, journeyReceiptEntries, journeyBinariesProblem, gateLockFileEnv } from "../step1c.mjs";
+import { loadTomlParse, rethrowIfTomlLoadError } from "../toml-parser.mjs";
 import { scanEnforcement, scanSnapshotEnforcement, EN_RULES } from "../enforcement.mjs";
 const cacheRestartNote = (o) => ({ store, reason, storeAside }) => (o.out ?? console.log)(`rightkit-gate: cache restarted: ${store} could not be used (${reason}); ${storeAside ? `the old one is kept at ${storeAside}` : "there was no old store to keep"}; every row is checked once more and stored here`);
 import { writeFileAtomic } from "../atomic-write.mjs";
@@ -49,7 +50,6 @@ import { readDiskPolicy, scratchRoots } from "../disk-policy.mjs";
 import { buildDirectReceipt, directVerdict, resolveTargetDirectory, verifyDirectReceipt, writeDirectDiagnostics } from "../direct-receipt.mjs";
 import { platformDirOf } from "../platform-dir.mjs";
 import { buildInventory, classifyUnitResults, dependencyFirstOrder, selectAffectedAcrossInventories, classifyUnitRows, unitListReport } from "../affected-units.mjs";
-import { createRequire } from "node:module";
 import { BUILD_CONTROL_PROTOCOL, HANDSHAKE_PROBE_ID, RUNTIME_MANIFEST_FILE, brokerControlTarget, parseRuntimeIdentity, runtimeManifestPathOf } from "../seam-broker.mjs";
 import { snapshotReclaimJudge } from "../seam-broker.mjs";
 import net from "node:net";
@@ -648,15 +648,13 @@ export function lockScope({ changed, cargoDir = ".", unitNames, showBase, readLo
 
 const SHARED_RUST_INPUTS = ["Cargo.lock", "Cargo.toml", "rust-toolchain", "rust-toolchain.toml", ".cargo", "deny.toml", "clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml", "vendor"];
 const GATE_CONFIG = "ci/gate.config.json";
-let manifestTomlParse;
-const loadManifestTomlParse = () => (manifestTomlParse ??= createRequire(import.meta.url)("smol-toml").parse);
 export function cargoManifestsOfWorkspace({ dir, all, readBlob }) {
-  const parseToml = loadManifestTomlParse();
+  const parseToml = loadTomlParse();
   const isManifest = (f) => /(^|\/)Cargo\.toml$/.test(f);
   const present = new Set(all.filter(isManifest));
   const every = [...present].sort();
   const isTable = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-  const docOf = (f) => { try { const t = readBlob(f); return typeof t === "string" ? parseToml(t) : null; } catch { return null; } };
+  const docOf = (f) => { try { const t = readBlob(f); return typeof t === "string" ? parseToml(t) : null; } catch (e) { rethrowIfTomlLoadError(e); return null; } };
   const inRepo = (p) => { const n = path.posix.normalize(p); return n.startsWith("..") ? null : n === "." ? "" : n; };
   const join = (base, rel) => inRepo(path.posix.join(base === "." ? "" : base, rel));
   const dirs = dir === "." ? ["."] : dir.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/")).concat(".");
@@ -1339,7 +1337,7 @@ export function inventoryAtCommit({ git, commit }) {
   if (failed(listed)) throw new Error(`cannot list the tree of ${commit.slice(0, 12)}: ${why(listed)}`);
   const files = new Set(text(listed).split("\0").filter(Boolean));
   const show = (file) => { const r = git("show", `${commit}:${file}`); if (failed(r)) throw new Error(`cannot read ${file} at ${commit.slice(0, 12)}: ${why(r)}`); return text(r); };
-  const parse = createRequire(import.meta.url)("smol-toml").parse;
+  const parse = loadTomlParse();
   const manifests = new Map();
   for (const file of [...files].filter((f) => f === "Cargo.toml" || /^crates\/[^/]+\/Cargo\.toml$/.test(f)).sort()) {
     try { manifests.set(path.posix.dirname(file), parse(show(file))); }
@@ -1398,8 +1396,8 @@ export function privateUnitManifest({ selector, content }) {
   if (!match) throw new Error(`invalid unit selector ${selector}`);
   const kind = match[1] ? "npm" : "cargo";
   let parsed;
-  try { parsed = kind === "npm" ? JSON.parse(content) : createRequire(import.meta.url)("smol-toml").parse(content); }
-  catch (error) { throw new Error(`${selector}: cannot parse manifest: ${error.message}`); }
+  try { parsed = kind === "npm" ? JSON.parse(content) : loadTomlParse()(content); }
+  catch (error) { rethrowIfTomlLoadError(error); throw new Error(`${selector}: cannot parse manifest: ${error.message}`); }
   const pkg = kind === "npm" ? parsed : parsed.package;
   const name = match[1] ?? match[2];
   if (pkg?.name !== name) throw new Error(`${selector}: manifest name does not match`);
@@ -1646,14 +1644,8 @@ async function runStages(o, args, root, git, io) {
   const to = option("--to");
   if (REMOVED_GATE_STAGES.has(to)) { o.err(removedStageRefusalMessage(to)); return 2; }
   const STAGE_EXPECTED_MS = { check: 300000, compile: 1800000, package: 600000, tool: 600000 };
-  if (stagesTo(to)) o.out(`${tag} expected: ${expectedStageLine(stagesTo(to).map((name) => ({ name, expectedMs: STAGE_EXPECTED_MS[name] ?? 600000 })))} (cap: classA concurrency ${classAConcurrency({})} per app, 3 apps <=80% CPU)`);
+  if (stagesTo(to)) o.out(`${tag} expected: ${expectedStageLine(stagesTo(to).map((name) => ({ name, expectedMs: STAGE_EXPECTED_MS[name] ?? 600000 })))} (cap: classA concurrency ${classAConcurrency({ totalMemBytes: os.totalmem() })} per app, 3 apps <=80% CPU/RAM)`);
   o.stageExpectedMs = STAGE_EXPECTED_MS;
-  const qaReceiptFile = option("--qa-receipt");
-  if (qaReceiptFile) {
-    let receipt = null; try { receipt = JSON.parse(fs.readFileSync(qaReceiptFile, "utf8")); } catch (e) { o.err(`${tag} BLOCKED: cannot read --qa-receipt ${qaReceiptFile}: ${e.message}; nothing ran`); return 2; }
-    const problem = qaReceiptProblem(receipt);
-    if (problem) { o.err(`${tag} BLOCKED: ${problem}; nothing ran`); return 2; }
-  }
   o.brokerKeyPart = compileRowKeyPart({ brokerProtocolVersion: BUILD_CONTROL_PROTOCOL });
   let stages = stagesTo(to);
   if (!stages) { o.err(`${tag} --to must be one of ${STAGES.join(", ")}${to === "tool" ? " (--to tool builds one named tool unit: --to tool --unit cargo:rightkit-qa or --to tool --unit cargo:rightkit-credentials)" : ""}`); return 2; }
@@ -1801,7 +1793,7 @@ async function runStages(o, args, root, git, io) {
   const ignoreSealed = o.env?.RK_GATE_IGNORE_SEALED === "1";
   const sealedNow = !ignoreSealed && platform && receipt.stages.package?.ok ? (o.sealedFor ?? sealedFor)({ root: releaseRoot, commit, platform }) : null;
   const sealedIntact = Boolean(sealedNow && sealedNow.id === receipt.stages.package.sealed && sealedNow.digest === receipt.stages.package.manifestSha256);
-  const existingSealed = ignoreSealed ? null : (() => { try { return (o.sealedFor ?? sealedFor)({ root: releaseRoot, commit, platform }); } catch { return null; } })();
+  const existingSealed = ignoreSealed || !platform ? null : (() => { try { return (o.sealedFor ?? sealedFor)({ root: releaseRoot, commit, platform }); } catch { return null; } })();
   const earlyTier = to === "package" ? "release" : "compile";
   const tierAtLeast = (have, need) => have === "release" || need === "compile";
   const appScope = appDir === "." ? [] : ["--scope", appDir];
@@ -1840,7 +1832,7 @@ async function runStages(o, args, root, git, io) {
       recordStageOutcome(receipt, stage, { ok: true, at: new Date().toISOString(), platform, sealed: existingSealed.id, manifestSha256: existingSealed.digest, reusedSealed: true });
       save(); continue;
     }
-    if (ds && !(await openSnapshotStage({ o, ds, root, stage, tag }))) { recordStageOutcome(receipt, stage, { ok: false, at: new Date().toISOString(), snapshot: { path: ds.path, tree: ds.tree, intactAfter: false }, snapshotLock: ds.lock.token }); save(); o.err(`${tag} --to ${to} stopped before ${stage}: the snapshot is not the commit's bytes plus the ledger; nothing ran`); return 2; }
+    if (ds && !(await openSnapshotStage({ o, ds, root, stage, tag }))) { recordStageOutcome(receipt, stage, { ok: false, at: new Date().toISOString(), snapshot: { path: ds.path, tree: ds.tree, intactAfter: false }, snapshotLock: ds.lock.token }); save(); o.err(`${tag} --to ${to} stopped before ${stage}: the snapshot is not the commit's bytes plus the ledger; nothing ran`); if (stage !== "check") for (const line of failureBreakdownLines({ stage, to, commit, platform })) o.err(`${tag} ${line}`); return 2; }
     let ok = false; const at = new Date().toISOString(); const stageStartedMs = Date.now(); let extra = {}; let directReceipt = null; let packageSigned = new Map();
     const stageTimer = { name: stage, startedAt: stageStartedMs, expectedMs: (o.stageExpectedMs ?? {})[stage] ?? 600000 };
     overrunTimer = setInterval(() => { for (const e of overrunEvents([stageTimer])) o.err(`${tag} [${stage}] OVERRUN: ${Math.round(e.overranMs / 1000)}s past expected ${Math.round(stageTimer.expectedMs / 1000)}s`); }, 30000);
@@ -1899,7 +1891,7 @@ async function runStages(o, args, root, git, io) {
       extra = { ruleTier: earlyTier };
     }
     else if (stage === "compile") {
-      { const problem = await pinFloor(true); if (problem) { o.err(`${tag} BLOCKED: ${problem.message}; nothing compiled`); return 1; } }
+      { const problem = await pinFloor(true); if (problem) { o.err(`${tag} BLOCKED: ${problem.message}; nothing compiled`); for (const line of failureBreakdownLines({ stage, to, commit, platform })) o.err(`${tag} ${line}`); return 1; } }
       const sidecarConfigs = sidecarConfigsOf();
       ok = true;
       // Registry pin checks run on --to compile too: without --platform the host's own platform is admitted.
@@ -2021,6 +2013,7 @@ async function runStages(o, args, root, git, io) {
           recordStageOutcome(receipt, stage, { ok: false, at, voided: SPLIT_TARGET_DRIFT_CODE, ...extra, snapshot: { path: ds.path, tree: ds.tree, intactAfter: closedDrift.ok }, snapshotLock: ds.lock.token });
           save();
           o.err(`${tag} --to ${to} stopped at ${stage}: ${SPLIT_TARGET_DRIFT_CODE}; the sealed set is void and nothing after it ran`);
+          for (const line of failureBreakdownLines({ stage, to, commit, platform })) o.err(`${tag} ${line}`);
           return 2;
         }
       }
@@ -2042,6 +2035,7 @@ async function runStages(o, args, root, git, io) {
           recordStageOutcome(receipt, stage, { ok: false, at, voided: SPLIT_TARGET_DRIFT_CODE, ...extra, snapshot: { path: ds.path, tree: ds.tree, intactAfter: closedDrift.ok }, snapshotLock: ds.lock.token });
           save();
           o.err(`${tag} --to ${to} stopped at ${stage}: ${SPLIT_TARGET_DRIFT_CODE}; the sealed set is void and nothing after it ran`);
+          for (const line of failureBreakdownLines({ stage, to, commit, platform })) o.err(`${tag} ${line}`);
           return 2;
         }
       }
@@ -2050,7 +2044,7 @@ async function runStages(o, args, root, git, io) {
       const closed = await closeSnapshotStage({ o, ds, root, stage, step: stage, tag, signedInPlace: packageSigned });
       const { receiptLedger } = await import("../stage-ledger.mjs");
       extra = { ...extra, snapshot: { path: ds.path, tree: ds.tree, intactAfter: closed.ok, ledger: receiptLedger(closed.entries) }, snapshotLock: ds.lock.token };
-      if (!closed.ok) { recordStageOutcome(receipt, stage, { ok: false, at, ...extra }); save(); o.err(`${tag} --to ${to} stopped at ${stage}: the result covers no known bytes`); return 2; }
+      if (!closed.ok) { recordStageOutcome(receipt, stage, { ok: false, at, ...extra }); save(); o.err(`${tag} --to ${to} stopped at ${stage}: the result covers no known bytes`); if (stage !== "check") for (const line of failureBreakdownLines({ stage, to, commit, platform })) o.err(`${tag} ${line}`); return 2; }
     }
     recordStageOutcome(receipt, stage, { ok, at, ...extra });
     save();
@@ -2126,11 +2120,13 @@ function stageForPublisher(o, args, root, git) {
 
 async function walkDoorSnapshot(o, ds, root) {
   const snap = await import("../snapshot.mjs");
-  const entries = (o.treeEntries ?? snap.treeEntries)(root, ds.commit);
-  const tracked = new Set(entries.map((e) => e.path));
-  const dependencyRoots = (o.dependencyDirs ?? snap.dependencyDirs)(entries, o.platform);
+  const cacheKey = `${root}\0${ds.commit}\0${o.platform}`;
+  if (!ds._walkMeta || ds._walkMeta.key !== cacheKey) {
+    const entries = (o.treeEntries ?? snap.treeEntries)(root, ds.commit);
+    ds._walkMeta = { key: cacheKey, tracked: new Set(entries.map((e) => e.path)), dependencyRoots: (o.dependencyDirs ?? snap.dependencyDirs)(entries, o.platform) };
+  }
   const { walkSnapshot } = await import("../stage-ledger.mjs");
-  return (o.walkSnapshot ?? walkSnapshot)({ dir: ds.path, tracked, dependencyRoots, env: o.env, platform: o.platform });
+  return (o.walkSnapshot ?? walkSnapshot)({ dir: ds.path, tracked: ds._walkMeta.tracked, dependencyRoots: ds._walkMeta.dependencyRoots, env: o.env, platform: o.platform });
 }
 
 async function verifyDoorSnapshot(o, ds, root, { ledger, admitNew = false }) {
@@ -3539,7 +3535,7 @@ export async function main(argv, io = {}) {
     if (fullAdmission && snapshotDir && !o.runScans && o.classA !== false) {
       try {
         const commonDir = o.spawn === defaultSpawn ? sealedRepoInfo(snapshotCheckout).commonDir : (() => { const common = o.spawn("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: snapshotCheckout }); if (failed(common) || !text(common).trim()) throw new Error("cannot identify Class A cache location"); return text(common).trim(); })();
-        const storeDir = path.join(commonDir, "rightkit-gate-cache");
+        const storeDir = path.join(commonDir, "rightkit-gate-cache-v4");
         history = openClassAHistory({ historyRoot: path.join(gateRunsRoot({ env: o.env, platform: o.platform }), "rightkit-class-a-history"), storeDir, onRestart: cacheRestartNote(o) });
       } catch (error) { o.err(`rightkit-gate: BLOCKED: ${error.message}`); return 1; }
     }
@@ -4262,7 +4258,7 @@ export async function main(argv, io = {}) {
     }
     o.onQualifyOwed?.((plan.qualifyOwed ?? []).filter((x) => x.kind !== "e2e-crate" || plan.scans.some((s) => s.id === x.id)));
     const defaultJobs = typeof os.availableParallelism === "function" ? os.availableParallelism() : os.cpus().length;
-    const jobs = classAConcurrency({ cpus: defaultJobs });
+    const jobs = classAConcurrency({ cpus: defaultJobs, totalMemBytes: os.totalmem() });
     const brokerHost = executor.kind === "broker";
     const classBJobs = LOCAL_CLASS_B_JOBS;
     const executorClient = path.basename(String(cargoCommand[0] ?? "")).replace(/\.(exe|cmd|bat)$/i, "") === "rustright" ? (brokerClientOf(o, executor) ?? cargoCommand[0]) : null;
@@ -4393,7 +4389,7 @@ export async function main(argv, io = {}) {
         };
         const objectIdMemo = new Map();
         const objectId = (p) => { if (ids.has(p)) return ids.get(p); if (!objectIdMemo.has(p)) objectIdMemo.set(p, under(p).length ? digestOf(under(p)) : null); return objectIdMemo.get(p); };
-        const storeDir = path.join(path.resolve(root, text(common).trim()), "rightkit-gate-cache");
+        const storeDir = path.join(path.resolve(root, text(common).trim()), "rightkit-gate-cache-v4");
         classAHistory = o[CLASS_A_HISTORY] ?? openClassAHistory({ historyRoot: path.join(gateRunsRoot({ env: o.env, platform: o.platform }), "rightkit-class-a-history"), storeDir, onRestart: cacheRestartNote(o) });
         const store = fileScanCache(storeDir);
         const listFiles = (dir) => under(dir);
@@ -4442,7 +4438,7 @@ export async function main(argv, io = {}) {
             return key === "" || key === "." ? treeId : (treeIds.get(key) ?? null);
           };
           const keyFromSnapshot = Boolean(snapshotB && snapshotBCommit && snapshotBCommit.commit === headSha && !o.keyReadsFromGit);
-          const storeDir = path.join(path.resolve(root, text(common).trim()), "rightkit-gate-cache");
+          const storeDir = path.join(path.resolve(root, text(common).trim()), "rightkit-gate-cache-v4");
           if (needsForecast) classBHistory = openClassBHistory({ historyRoot: path.join(gateRunsRoot({ env: o.env, platform: o.platform }), "rightkit-class-a-history"), storeDir, onRestart: cacheRestartNote(o) });
           if (needsForecast && !classAHistory && !(snapshotB && o.classAEarlier === true)) classAHistory = o[CLASS_A_HISTORY] ?? openClassAHistory({ historyRoot: path.join(gateRunsRoot({ env: o.env, platform: o.platform }), "rightkit-class-a-history"), storeDir, onRestart: cacheRestartNote(o) });
           const store = fileScanCache(storeDir);

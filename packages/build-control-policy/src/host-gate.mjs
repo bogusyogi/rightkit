@@ -1,28 +1,9 @@
 #!/usr/bin/env node
 import { createHash, randomBytes } from 'node:crypto';
-import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { closeSync, fsyncSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { join, posix, win32 } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-
-export function packageDigest(root, platform = process.platform) {
-  const lines = [];
-  const walk = (dir, prefix = '') => {
-    for (const name of readdirSync(dir)) {
-      const full = join(dir, name);
-      const relative = prefix ? `${prefix}/${name}` : name;
-      const meta = lstatSync(full);
-      if (meta.isSymbolicLink()) lines.push(`${relative}\tlink\t-\t${readlinkSync(full)}`);
-      else if (meta.isDirectory()) walk(full, relative);
-      else if (meta.isFile()) lines.push(`${relative}\tfile\t${platform !== 'win32' && (meta.mode & 0o111) ? 'x' : '-'}\t${createHash('sha256').update(readFileSync(full)).digest('hex')}`);
-      else throw new Error(`unsupported package entry: ${relative}`);
-    }
-  };
-  walk(realpathSync(root));
-  lines.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
-  return createHash('sha256').update(lines.map((line) => `${line}\n`).join('')).digest('hex');
-}
 
 export function linuxGate({ cwd = process.cwd(), read = readFileSync, realpath = realpathSync, gitTop = defaultGitTop } = {}) {
   const top = gitTop(cwd);
@@ -157,24 +138,10 @@ export function missingModules(files, text) {
   }
   return missing.sort();
 }
-export function pinnedGate({ platform = process.platform, home = homedir(), read = readFileSync, realpath = realpathSync, treeHash = packageDigest, cwd, gitTop } = {}) {
+export function hostGateFallback({ platform = process.platform, read = readFileSync, realpath = realpathSync, cwd, gitTop } = {}) {
   if (platform === 'linux') return linuxGate({ cwd, read, realpath, ...(gitTop ? { gitTop } : {}) });
-  const config = platform === 'darwin' ? join(home, 'Library', 'Application Support', 'RightKit', 'build-control', 'config.json')
-    : platform === 'win32' ? 'D:\\.rightkit-managed\\config.json' : null;
-  if (!config) throw new Error('host gate is available on managed Mac and Windows hosts and on Linux only');
-  const parsed = JSON.parse(read(config, 'utf8'));
-  const pin = parsed?.admission?.trustedEntry ?? parsed?.buildRules?.checkAdmission?.trustedGate;
-  if (typeof pin?.path !== 'string' || !(platform === 'win32' ? win32 : posix).isAbsolute(pin.path) || !/^[a-f0-9]{64}$/.test(pin.sha256 ?? '') || (pin.treeSha256 !== undefined && !/^[a-f0-9]{64}$/.test(pin.treeSha256))) throw new Error('trusted gate pin is missing or invalid');
-  const target = realpath(pin.path);
-  const digest = createHash('sha256').update(read(target)).digest('hex');
-  if (digest !== pin.sha256) throw new Error('trusted gate entry digest does not match host pin');
-  const normalized = pin.path.replaceAll('\\', '/');
-  const marker = '/node_modules/@rightkit/release/';
-  const end = normalized.lastIndexOf(marker);
-  if (end < 0) throw new Error('trusted gate is outside its pinned package');
-  const packageRoot = normalized.slice(0, end + marker.length - 1);
-  if (pin.treeSha256 !== undefined && treeHash(packageRoot, platform) !== pin.treeSha256) throw new Error('trusted gate package digest does not match host pin');
-  return target;
+  if (platform !== 'darwin' && platform !== 'win32') throw new Error('host gate is available on managed Mac and Windows hosts and on Linux only');
+  throw new Error('no sealed gate is installed; install a published @rightkit/release with rustright-install trusted-gate');
 }
 
 export function trustedGate(options = {}) {
@@ -182,7 +149,7 @@ export function trustedGate(options = {}) {
   for (const s of newest?.skipped ?? []) (options.warn ?? ((line) => console.error(line)))(`rightkit-host-gate: installed gate ${s.version} (${s.install.slice(0, 12)}) is not used: ${s.reason}`);
   if (newest?.missing?.length) (options.warn ?? ((line) => console.error(line)))(`rightkit-host-gate: installed gate ${newest.version} is INCOMPLETE: it loads ${newest.missing.slice(0, 3).join(', ')}${newest.missing.length > 3 ? ` and ${newest.missing.length - 3} more` : ''}, which its package does not contain; whatever needs that will fail. Install a fixed @rightkit/release (rustright-install trusted-gate).`);
   if (newest && !newest.entry) throw new Error(`no installed gate is intact (${newest.skipped.length} install(s) passed over, listed above); install a published @rightkit/release with rustright-install trusted-gate`);
-  return newest ? newest.entry : pinnedGate(options);
+  return newest ? newest.entry : hostGateFallback(options);
 }
 
 export function pinnedNode({ isFile = (file) => { try { return statSync(file).isFile(); } catch { return false; } }, ...options } = {}) {

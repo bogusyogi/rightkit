@@ -7,9 +7,9 @@ import { explainKeyChange } from "./deterministic-scans.mjs";
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const digest = /^[0-9a-f]{64}$/;
-// Schema 4: compile rows are keyed on cargo version + broker protocol, no broker digest (NN-14), so a schema-3 history (written by an earlier
-// 0.6.96 candidate or 0.6.94) names different tool versions. It sits in its own file, which this gate never reads or renames, so the older gate
-// keeps working on the same store and this one starts empty instead of stopping on RK_CACHE_DIVERGENCE over a key shape it no longer produces.
+// Schema 4: compile rows are keyed on cargo version + broker protocol, no broker digest (NN-14), and live in a sibling result store
+// (`rightkit-gate-cache-v4`) with its own `.schema4.json` history file. 0.6.94 keeps `rightkit-gate-cache` + `.json` untouched, and this gate
+// starts cold in `rightkit-gate-cache-v4` without sharing 0.6.94's entries or weakening RK_CACHE_DIVERGENCE (L3/NN-12, AA17).
 const HISTORY_SCHEMA = 4;
 const SCHEMA_FILE = ".schema4.json";
 const EARLIER_SCHEMA_FILES = [".schema3.json", ".json"];

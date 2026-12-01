@@ -12,6 +12,7 @@ import { admitInstalledQa } from "./release-qa-audit.mjs";
 import { addonManifestSha256, validateAddonConfig, validateAddonManifest } from "./addon-contract.mjs";
 import { RIGHTRELEASE_MANIFEST_SIGNER, verifyManifestCatalogSignature } from "./sign-release-manifest.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
+import { qaReceiptFileProblem } from "./step1c.mjs";
 
 const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const RELEASE_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,159}$/;
@@ -356,7 +357,7 @@ function runCombined(command, args, commandRunner = spawnSync) {
 
 function usage(code) {
   console.log([
-    "usage: right-release github --release <sealed-id> --tier patch|update --platform mac|win [--config right-release.config.json] [--repo owner/repo] [--dry-run]",
+    "usage: right-release github --release <sealed-id> --tier patch|update --platform mac|win [--config right-release.config.json] [--repo owner/repo] [--qa-receipt <file>] [--dry-run]",
     "       right-release github --addon <config> --platform mac|win [--repo owner/repo] [--dry-run]",
   ].join("\n"));
   process.exit(code);
@@ -367,6 +368,7 @@ if (process.argv[1] && realOrSelf(process.argv[1]) === realOrSelf(fileURLToPath(
   const args = process.argv.slice(2);
   const options = { platform: process.platform === "win32" ? "win" : "mac", releaseId: "", addon: "", repo: "", dryRun: false };
   let tier = "";
+  let qaReceipt = "";
   const defaultConfigName = defaultReleaseConfigFile();
   let configName = defaultConfigName;
   for (let index = 0; index < args.length; index += 1) {
@@ -376,6 +378,8 @@ if (process.argv[1] && realOrSelf(process.argv[1]) === realOrSelf(fileURLToPath(
     else if (args[index] === "--repo") options.repo = args[++index];
     else if (args[index] === "--tier") tier = args[++index];
     else if (args[index].startsWith("--tier=")) tier = args[index].slice("--tier=".length);
+    else if (args[index] === "--qa-receipt") qaReceipt = args[++index];
+    else if (args[index].startsWith("--qa-receipt=")) qaReceipt = args[index].slice("--qa-receipt=".length);
     else if (args[index] === "--config") configName = args[++index];
     else if (args[index] === "--dry-run") options.dryRun = true;
     else if (args[index] === "-h" || args[index] === "--help") usage(0);
@@ -402,6 +406,12 @@ if (process.argv[1] && realOrSelf(process.argv[1]) === realOrSelf(fileURLToPath(
     }
     options.repo = authority.repo;
     if (!options.dryRun) {
+      const sealedDigests = [sha256(authority.sealed.manifestPath), ...(authority.sealed.manifest.files ?? []).map((item) => item.sha256)];
+      const receiptProblem = qaReceiptFileProblem(qaReceipt, { sealedPackageSha256: sealedDigests });
+      if (receiptProblem) {
+        console.error(`right-release github: ${receiptProblem}; publish of ${options.releaseId} refused`);
+        process.exit(1);
+      }
       admitInstalledQa({ repoRoot: authority.repoRoot, manifest: authority.sealed.manifest, platform: options.platform, configName: path.relative(process.cwd(), authority.configPath) || configName, releaseConfigSha256: sha256(authority.configPath) }, { provider: "github-releases" });
     }
     plan = prepareGitHubRelease({ repoRoot: authority.repoRoot, releaseId: options.releaseId, platform: options.platform, repo: options.repo });

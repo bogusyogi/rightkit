@@ -104,7 +104,7 @@ export function admitFromFiles({ receiptFile, archiveFile, commit, pipelineFile 
     const orNull = (f) => { try { return fs.readFileSync(f); } catch { return null; } };
     const seal = receipt.gateSeal === "gate-seal" ? path.join(dir, "gate-seal") : null;
     let tree = null; try { tree = treeOf(commit); } catch (e) { problems.push(`the tree of ${commit} cannot be read (${e.message})`); }
-    const admitted = admitAppAcceptanceResult({ result: receipt, readJob: (id) => fs.readFileSync(path.join(dir, "job-claims", `${id}.json`)), archiveBytes, commit, tree, pipeline, appJudgeFiles: appJudgeFileHashes(judgeDir),
+    const admitted = admitAppAcceptanceResult({ result: receipt, readJob: (id) => fs.readFileSync(path.join(dir, "job-claims", `${id}.json`)), archiveBytes, commit, tree, pipeline, appJudgeFiles: appJudgeFileHashes(judgeDir), appConfigBytes: orNull(path.join(judgeDir, "app-acceptance.json")),
       manifestBytes: seal ? orNull(path.join(seal, "manifest.txt")) : null, sourceBytes: seal ? orNull(path.join(seal, "trusted-gate-source.json")) : null });
     return { ...admitted, ok: admitted.ok && problems.length === 0, problems: [...problems, ...admitted.problems] };
   }

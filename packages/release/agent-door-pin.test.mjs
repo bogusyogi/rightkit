@@ -5,23 +5,26 @@ import { doorDenial } from "./door-policy.mjs";
 
 const GATE = "D:/.rightkit-managed/trusted-gates/abc/node_modules/@rightkit/release/bin/rightkit-gate.mjs";
 const OTHER = "D:/somewhere/else/rightkit-gate.mjs";
-const host = (config) => ({
+const host = (gateEntry) => ({
   platform: "win32",
-  cwd: "D:\\app",
+  cwd: "D:\app",
   hasDoor: () => true,
-  read: () => JSON.stringify(config),
+  gateEntry,
   realpath: (p) => p,
 });
 
-test("the agent door reads the pinned gate from admission.trustedEntry", () => {
-  const options = host({ admission: { trustedEntry: { path: GATE, sha256: "a".repeat(64) } } });
-  assert.equal(agentDoorViolation(`node ${GATE} --to compile`, options), null, "the pinned gate is the door");
+test("the agent door trusts only the gate entry the launcher would run", () => {
+  const options = host(() => GATE);
+  assert.equal(agentDoorViolation(`node ${GATE} --to compile`, options), null, "the launcher's gate is the door");
   assert.equal(agentDoorViolation(`node ${OTHER} --to compile`, options), "untrusted-gate", "another gate entry is not");
 });
 
-test("the deleted buildRules.checkAdmission.trustedGate pin is no longer read", () => {
-  const options = host({ buildRules: { checkAdmission: { trustedGate: { path: GATE, sha256: "a".repeat(64) } } } });
-  assert.equal(agentDoorViolation(`node ${OTHER} --to compile`, options), null, "no admission.trustedEntry means no pin, so the door does not enforce one");
+test("with no usable installed gate the door still enforces: no gate entry is trusted", () => {
+  for (const gateEntry of [() => null, () => { throw new Error("gate pointer install is missing"); }]) {
+    const options = host(gateEntry);
+    assert.equal(agentDoorViolation(`node ${GATE} --to compile`, options), "untrusted-gate");
+    assert.equal(agentDoorViolation("rightkit-host-gate --to compile", options), null, "the launcher itself stays the door");
+  }
 });
 
 test("the door denial names only stages that exist: compile and package", () => {
