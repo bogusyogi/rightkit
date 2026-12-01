@@ -5,7 +5,7 @@
   "apps": [
     { "name": "heardright", "repo": { "win32": "D:\\Claude\\heardright", "darwin": "/Volumes/D/claude/heardright" }, "base": "HEAD~1", "next": "HEAD" },
     { "name": "coderight", "repo": { "win32": "D:\\Claude\\coderight", "darwin": "/Volumes/D/claude/coderight" }, "base": "HEAD~1", "next": "HEAD" },
-    { "name": "pulse", "repo": { "win32": "D:\\Claude\\pulse", "darwin": "/Volumes/D/claude/pulse" }, "base": "eb94e3d74e17ab87c955400e7376753245f5eb89", "next": "33484f9a225bb5d3055e4ab7b87d98e57c19aad5" }
+    { "name": "pulse", "repo": { "win32": "D:\\Claude\\pulse", "darwin": "/Volumes/D/claude/pulse" }, "base": "eb94e3d74e17ab87c955400e7376753245f5eb89", "next": "5958d120a197e04f9f855a8ed16a3dda5cd628fa" }
   ],
   "twiceApp": "heardright",
   "limits": {
