@@ -295,8 +295,8 @@ test("preseal-script-missing: fails when literal preSeal script is missing, pass
 test("the six rules are registered with their tiers; the two sealing refusals cannot be excused by a baseline", () => {
   const byId = new Map(RULES.map((rule) => [rule.id, rule]));
   const expected = {
-    "version-already-sealed": "release",
-    "sign-receipt-in-snapshot": "release",
+    "version-already-sealed": "compile",
+    "sign-receipt-in-snapshot": "compile",
     "qa-runner-pin-mismatch": "compile",
     "lint-table-not-adopted": "compile",
     "rightkit-pin-behind-feed": "compile",

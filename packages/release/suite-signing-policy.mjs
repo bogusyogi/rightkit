@@ -1,5 +1,5 @@
 import path from "node:path";
-import { createRequire } from "node:module";
+import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 import { DEFAULT_TEAM, WINDOWS_SIGNER_SUBJECT } from "./signing-identity.mjs";
 
 export const SIGN_TEAM = DEFAULT_TEAM;
@@ -7,12 +7,7 @@ export const SIGN_SUBJECT = WINDOWS_SIGNER_SUBJECT;
 export const WINDOWS_TAURI_KIND = "tauri";
 export const WINDOWS_SIGNED_KIND = "tauri-authenticode";
 
-let tomlParser;
-function parseToml(text) {
-  if (tomlParser === undefined) { try { tomlParser = createRequire(import.meta.url)("smol-toml").parse; } catch { tomlParser = null; } }
-  if (tomlParser === null) return undefined;
-  return tomlParser(text);
-}
+const parseToml = (text) => loadTomlParse()(text);
 
 export class SuiteSigningError extends Error {
   constructor(code, message, details = {}) {
@@ -133,8 +128,7 @@ export function productTargets({ config = {}, readFile = () => null, devPlatform
       const manifestText = readFile(at("Cargo.toml"));
       let manifest = null;
       if (typeof manifestText === "string") {
-        try { manifest = parseToml(manifestText) ?? null; } catch { testsUnknown.add(name); continue; }
-        if (manifest === null && /\[\[\s*test\s*\]\]|\btest\s*=\s*\[/.test(manifestText)) { testsUnknown.add(name); continue; }
+        try { manifest = parseToml(manifestText); } catch (e) { rethrowIfTomlLoadError(e); testsUnknown.add(name); continue; }
       }
       const sources = new Set(files.filter((item) => /\.rs$/.test(item)));
       for (const entry of Array.isArray(manifest?.test) ? manifest.test : []) if (typeof entry?.path === "string") sources.add(norm(at(entry.path)));

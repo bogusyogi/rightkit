@@ -25,9 +25,11 @@ import { CANCEL_WAIT_ENV, operationDeadlineEnv } from "./broker-admission.mjs";
 import { pnpmVersionAnswerAsync, windowsPnpmIdentity } from "./snapshot-dependency-reuse.mjs";
 import { crateFeatureContextDigest, stripSelectors } from "./cargo-selection.mjs";
 import { brokerAdmissionProbeOutcome, hasMacReleaseTarget, qaRunnerVersionProblems, rightkitFeedAndLintTableProblems, signingReadinessOutcome, signingReceiptInSnapshotProblems } from "./f7-class-a-checks.mjs";
+import { BUILD_CONTROL_PROTOCOL } from "./seam-broker.mjs";
 import { CLASS_A_ENV, NOT_EXECUTED_EXIT, RECEIPT_NONCE_ENV, classifyToolDeath, contractJobTag, judgeSeamOutcome, normalizeWorkspace, recordContractJob, seamEnv, seamSettled, verdictForRun } from "./gate-seam.mjs";
 
 export const SCAN_RESULT_SCHEMA = "rightkit.deterministic-scans/1";
+const BROKER_PROTOCOL_KEY_PART = `broker-protocol:${BUILD_CONTROL_PROTOCOL}`;
 export const seamRunState = { rows: 0, unsettled: 0, open: 0 };
 export const CHECKER_CLOSURE_FILES = Object.freeze([
   "./advisory-db.mjs",
@@ -58,6 +60,7 @@ export const CHECKER_CLOSURE_FILES = Object.freeze([
   "./resident-answers.mjs",
   "./rustright-names.mjs",
   "./scan-digest.mjs",
+  "./seam-broker.mjs",
   "./secret-scan.mjs",
   "./snapshot-changes.mjs",
   "./snapshot-dependency-reuse.mjs",
@@ -66,6 +69,7 @@ export const CHECKER_CLOSURE_FILES = Object.freeze([
   "./snapshot-root-config.mjs",
   "./snapshot.mjs",
   "./swift-lock.mjs",
+  "./toml-parser.mjs",
   "./tool-version-memo.mjs",
 ]);
 export const checkerIdentityOf = (name, sourceHashHex) => `${name}#${String(sourceHashHex).slice(0, 16)}`;
@@ -440,9 +444,10 @@ export function usableStoredPass(hit, s, { cacheKey, viaSeam = false } = {}) {
   if (row.batchedWith || row.batchCommand) return false;
   if ((s.kind === "test" || s.runOutside) && testResultsProblem(row.results) !== null) return false;
   if ((s.coverageKey || s.provesPublisher) && viaSeam && !/^[0-9a-f]{64}$/.test(row.snapshotEvidence?.receiptSha256 ?? "")) return false;
+  if (s.e2e === true && !s.runOutside && !Array.isArray(row.executableProof?.binaries)) return false;
   if (Array.isArray(s.testGroup)) {
     if (!row.memberRuns || typeof row.memberRuns !== "object") return false;
-    for (const m of s.testGroup) { const v = row.memberRuns[m.id]; if (!v || v.status !== "pass" || testResultsProblem(v.results) !== null) return false; }
+    for (const m of s.testGroup) { const v = row.memberRuns[m.id]; if (!v || v.status !== "pass" || testResultsProblem(v.results) !== null || (s.e2e === true && !Array.isArray(v.executableProof?.binaries))) return false; }
   }
   return true;
 }
@@ -660,7 +665,7 @@ export const isFailureCacheableCompileId = (id) => /^(?:check|check-features|che
 export function isDeterministicCompileDiagnostics(text) {
   const t = String(text ?? "");
   const diagnostics = /(?:^|\n)\s*error(?:\[[A-Za-z]\d+\])?: /.test(t) || /could not compile|aborting due to/.test(t);
-  const environmental = /failed to (?:download|fetch|get|update|load source|create|write|open|remove)|network|spurious|timed out|No space left|Too many open files|Permission denied|Resource temporarily|Text file busy|internal compiler error|panicked at|proc[ -]?macro panicked|error: proc macro panicked|pkg-config|PKG_CONFIG|system library|was not found in the pkg-config search path|Package [^\n]* was not found|linker `[^`]*` not found|unable to find library|cannot find -l|signal: |SIGKILL|SIGSEGV|Killed|failed to select a version for|no matching package named|location searched:|candidate versions found which didn't match|couldn't read [^\n]*: No such file|failed to read [^\n]*(?:generated|OUT_DIR|include!)|No such file or directory \(os error 2\)[^\n]*(?:generated|OUT_DIR|\.rs['"]?$)|missing generated|generated file[^\n]*not found/i.test(t);
+  const environmental = /failed to (?:download|fetch|get|update|load source|create|write|open|remove)|network|spurious|timed out|No space left|Too many open files|Permission denied|Resource temporarily|Text file busy|internal compiler error|panicked at|proc[ -]?macro panicked|error: proc macro panicked|pkg-config|PKG_CONFIG|system library|was not found in the pkg-config search path|Package [^\n]* was not found|linker `[^`]*` not found|unable to find library|cannot find -l|signal: |SIGKILL|SIGSEGV|Killed|failed to select a version for|no matching package named|location searched:|candidate versions found which didn't match|couldn't read [^\n]*: No such file|failed to read [^\n]*(?:generated|OUT_DIR|include!)|No such file or directory \(os error 2\)[^\n]*(?:generated|OUT_DIR|\.rs['"]?$)|missing generated|generated file[^\n]*not found|The system cannot find the (?:file|path) specified|os error [23]\b/i.test(t);
   return diagnostics && !environmental;
 }
 export const isLiveScan = (id) => LIVE_SCAN_IDS.some((p) => id === p || String(id).startsWith(`${p}:`));
@@ -1114,6 +1119,7 @@ export function planScans({
   const cargoBase = (ws, args, { raw = false } = {}) => { let argv; try { argv = oneOutput(raw ? args : everyFailure(args), { platform, arch: nativeArch }); } catch (error) { return { ...refusedScan(error), ...(ws !== "." ? { cwd: ws } : {}) }; } return { tool: cargoCommand[0], args: [...cargoCommand.slice(1), ...argv], ...(ws !== "." ? { cwd: ws } : {}), ...(targetDirs?.[ws] ? { env: { CARGO_TARGET_DIR: targetDirs[ws] } } : {}) }; };
   const cargoIn = (ws, ...args) => ({ ...cargoBase(ws, args), ...(cargoLiveRoot ? { root: "cargoLive" } : {}) });
   const cargoTestIn = (ws, ...args) => ({ ...cargoBase(ws, [...args, "--message-format=json"], { raw: true }), root: "cargoLive" });
+  const e2eCompileIn = (ws, ...args) => ({ ...cargoBase(ws, [...args, "--message-format=json"], { raw: true }), ...(cargoLiveRoot ? { root: "cargoLive" } : {}) });
   const cargoReadIn = (ws, ...args) => cargoBase(ws, args);
   const unitMap = (units, kind) => {
     if (units === null) return null;
@@ -1509,8 +1515,8 @@ export function planScans({
       const e2e = e2eCrateDirs instanceof Set && e2eCrateDirs.has(rustDir(name));
       if (e2e) { qualifyOwed.push({ id: rustScanId.testRust(name, sets.length, 0), kind: "e2e-crate", dir: rustDir(name), crate: crateOf(name), reason: "end-to-end crate: its tests drive a built app and never run as class B unit tests (P7)" }); notes.push(`${crateOf(name)} is an end-to-end crate: its test scan compiles with --no-run here; its tests run in the qualify stage against the built app (qa.journeys), never as class B unit tests`); }
       sets.forEach((set, i) => {
-        add({ id: rustScanId.testRust(name, sets.length, i), class: B, ...quiet, ...(!e2e && cargoLiveRoot && quiet.quiet !== true ? { batchUnit: name } : {}), ...(e2e ? { e2e: true } : {}), ...(e2e ? cargoIn(wsOf(name), "test", "-p", crateOf(name), ...set, "--locked", "--no-run") : cargoLiveRoot ? { ...cargoTestIn(wsOf(name), "test", "-p", crateOf(name), ...set, "--locked"), runOutside: { args: [] } } : cargoIn(wsOf(name), "test", "-p", crateOf(name), ...set, "--locked", "--no-fail-fast")) });
-        if (own.alsoSerial) add({ id: rustScanId.testRustSerial(name, sets.length, i), class: B, ...quiet, ...(e2e ? { e2e: true, ...(cargoLiveRoot ? { reuseExecutables: rustScanId.testRust(name, sets.length, i) } : {}) } : {}), ...(e2e ? cargoIn(wsOf(name), "test", "-p", crateOf(name), ...set, "--locked", "--no-run") : cargoLiveRoot ? { ...cargoTestIn(wsOf(name), "test", "-p", crateOf(name), ...set, "--locked"), runOutside: { args: ["--test-threads=1"] }, reuseExecutables: rustScanId.testRust(name, sets.length, i) } : cargoIn(wsOf(name), "test", "-p", crateOf(name), ...set, "--locked", "--no-fail-fast", "--", "--test-threads=1")) });
+        add({ id: rustScanId.testRust(name, sets.length, i), class: B, ...quiet, ...(cargoLiveRoot && quiet.quiet !== true ? { batchUnit: name } : {}), ...(e2e ? { e2e: true } : {}), ...(e2e ? e2eCompileIn(wsOf(name), "test", "-p", crateOf(name), ...set, "--locked", "--no-run") : cargoLiveRoot ? { ...cargoTestIn(wsOf(name), "test", "-p", crateOf(name), ...set, "--locked"), runOutside: { args: [] } } : cargoIn(wsOf(name), "test", "-p", crateOf(name), ...set, "--locked", "--no-fail-fast")) });
+        if (own.alsoSerial) add({ id: rustScanId.testRustSerial(name, sets.length, i), class: B, ...quiet, ...(e2e ? { e2e: true, ...(cargoLiveRoot ? { reuseExecutables: rustScanId.testRust(name, sets.length, i) } : {}) } : {}), ...(e2e ? e2eCompileIn(wsOf(name), "test", "-p", crateOf(name), ...set, "--locked", "--no-run") : cargoLiveRoot ? { ...cargoTestIn(wsOf(name), "test", "-p", crateOf(name), ...set, "--locked"), runOutside: { args: ["--test-threads=1"] }, reuseExecutables: rustScanId.testRust(name, sets.length, i) } : cargoIn(wsOf(name), "test", "-p", crateOf(name), ...set, "--locked", "--no-fail-fast", "--", "--test-threads=1")) });
       });
     }
     for (const name of pkgNames) {
@@ -2751,7 +2757,7 @@ export async function runScans(plan, options = {}) {
     const targetAt = (i) => bScans[i].batchable.target ?? null;
     if (options.classBBatching === true) {
       const byKey = new Map();
-      bScans.forEach((s, i) => { if (s.batchable && !s.deferred && (laneOf(s) === "compile" || laneOf(s) === "doc" || (options.groupTests !== false && laneOf(s) === "tests" && s.runOutside && (/^test:rust/.test(s.id) || s.publisherRustTest === true)))) { if (!byKey.has(s.batchable.key)) byKey.set(s.batchable.key, []); byKey.get(s.batchable.key).push(i); } });
+      bScans.forEach((s, i) => { if (s.batchable && !s.deferred && (laneOf(s) === "compile" || laneOf(s) === "doc" || (options.groupTests !== false && laneOf(s) === "tests" && (s.runOutside || s.e2e === true) && (/^test:rust/.test(s.id) || s.publisherRustTest === true)))) { if (!byKey.has(s.batchable.key)) byKey.set(s.batchable.key, []); byKey.get(s.batchable.key).push(i); } });
       for (const all of byKey.values()) {
         const parts = new Map();
         for (const i of all) {
@@ -3353,13 +3359,13 @@ export async function runScans(plan, options = {}) {
               const nodeEnv = { ...deps.env, ...(nodeSentinel ? { CARGO_TARGET_DIR: nodeSentinel, CARGO_BUILD_TARGET_DIR: nodeSentinel } : {}), ...s.env, ...(extraEnv ?? {}), ...(cargoLedger ? { [SCAN_TOKEN_ENV]: scanTokenOf(s.id) } : {}) };
               const digest = cache.digest(s, { childEnv: nodeEnv, cwd: scanDir, command: p.command, shimProof: options.nodeCheckShimContext ?? null });
               const bytes = p.identity?.sha256 ?? (observed ? commandIdentity(observed) : s.tool === "pnpm" && admission ? pnpmIdentity?.digest : null);
-              const toolVersion = s.tool === "rustright" ? `broker-protocol:${options.brokerProtocolVersion ?? "3.9"}` : [bytes ? `${p.version}@${bytes}` : p.version, ...depVersions].join(" + ");
+              const toolVersion = s.tool === "rustright" ? [p.version, BROKER_PROTOCOL_KEY_PART, ...depVersions].join(" + ") : [bytes ? `${p.version}@${bytes}` : p.version, ...depVersions].join(" + ");
               const keyEnv = (env) => (s.coverageKey ? Object.fromEntries(Object.entries(env ?? {}).filter(([k]) => buildEnvName(k) && !/^(?:RIGHTKIT_BUILD_OWNERSHIP|RK_GATE_|RIGHTKIT_CARRIED_|RIGHTKIT_CARGO_SCAN|RIGHTKIT_RUN_|RUSTRIGHT_OWNERSHIP|TMPDIR$|PWD$|OLDPWD$|SHLVL$|_$)/.test(k))) : env);
               const inherited = cache.narrowNodeCheck && /^node-check:/.test(s.id) ? sha256('node-check-child-env-in-digest/1') : inheritedEnvDigest(keyEnv(deps.env), s.tool ?? null);
               if (digest) {
                 cacheKey = scanCacheKey({ id: s.id, command: keyCommand(s), toolVersion, env: keyEnv(s.env ?? {}), inheritedEnv: inherited, digest });
                 keyParts = { inputs: sha256(String(digest)), env: sha256(canonicalJson({ toolVersion, env: keyEnv(s.env ?? {}), inherited })), raw: { command: s.command ?? null, inputs: String(digest), toolVersion, env: keyEnv(s.env ?? {}), inherited, inheritedShape: inheritedEnvShape(keyEnv(deps.env), s.tool ?? null) } };
-                if (typeof options.failureIdentity === "string" && options.failureIdentity !== "" && (isFailureCacheableCompileId(s.id) || isRustTestRowId(s.id)) && (!s.runOutside || isRustTestRowId(s.id)) && !s.publisherRustTest && (s.tool === "rustright" || s.tool === "cargo")) failKey = scanCacheKey({ id: s.id, command: `${keyCommand({ command: s.command })} ;; ${FAILURE_KEY_SCHEMA}`, toolVersion: `${toolVersion} ;; broker-runtime ${s.tool === "rustright" ? `broker-protocol:${options.brokerProtocolVersion ?? "3.9"}` : options.failureIdentity}`, env: s.env ?? {}, inheritedEnv: inherited, digest });
+                if (typeof options.failureIdentity === "string" && options.failureIdentity !== "" && (isFailureCacheableCompileId(s.id) || isRustTestRowId(s.id)) && (!s.runOutside || isRustTestRowId(s.id)) && !s.publisherRustTest && (s.tool === "rustright" || s.tool === "cargo")) failKey = scanCacheKey({ id: s.id, command: `${keyCommand({ command: s.command })} ;; ${FAILURE_KEY_SCHEMA}`, toolVersion: `${toolVersion} ;; broker-runtime ${s.tool === "rustright" ? BROKER_PROTOCOL_KEY_PART : options.failureIdentity}`, env: s.env ?? {}, inheritedEnv: inherited, digest });
               }
             } catch (error) { cacheKey = null; row.cacheKeyError = String(error?.message ?? error).slice(0, 300); }
           }
@@ -3416,7 +3422,7 @@ export async function runScans(plan, options = {}) {
                 ...(viaSeam && retainedReceiptValid(hit.row.snapshotEvidence) && typeof hit.row.snapshotEvidence.outputDir === "string" && hit.row.snapshotEvidence.outputDir ? { cachedOutputDir: hit.row.snapshotEvidence.outputDir } : {}) };
             }
             const failHit = cached ? null : readRowCache(failKey, admission);
-            if (failHit && failHit.key === failKey && failHit.row?.status === "fail" && failHit.row.id === s.id && sameCommand(failHit.row.command, s) && failHit.row.failureIdentity === options.failureIdentity && failHit.row.code === "EXIT" && typeof failHit.row.detail === "string" && failHit.row.detail !== "") {
+            if (failHit && failHit.key === failKey && failHit.row?.status === "fail" && failHit.row.id === s.id && sameCommand(failHit.row.command, s) && failHit.row.code === "EXIT" && typeof failHit.row.detail === "string" && failHit.row.detail !== "") {
               cached = { ...row, ...(row.seam ? { seamSettled: true } : {}), status: "fail", code: failHit.row.code, cached: true, failureCached: true, detail: `cached failure ${String(failHit.at ?? "").slice(0, 10) || "earlier"} (same inputs, toolchain and broker runtime): ${failHit.row.detail}`, ...(failHit.row.authenticatedFailure ? { authenticatedFailure: failHit.row.authenticatedFailure } : {}), ...(failHit.row.jsonSummary ? { jsonSummary: failHit.row.jsonSummary } : {}) };
             }
             found = hit ?? failHit;
@@ -3543,7 +3549,7 @@ export async function runScans(plan, options = {}) {
           const seamSpawnEnv = (composed) => { if (!viaSeam) return composed; const out = { ...composed }; for (const key of Object.keys(out)) if (/^(CARGO_TARGET_DIR|CARGO_BUILD_TARGET_DIR)$/i.test(key)) delete out[key]; return out; };
           let listingDir = null; let listingFile = null; let listingText = ""; let listingCut = false;
           let testOutputs = null;
-          if (s.runOutside || s.captureJson) { listingDir =fs.mkdtempSync(path.join(tmpRoot, "rk-testlist-")); listingFile = path.join(listingDir, "listing.jsonl"); }
+          if (s.runOutside || s.captureJson || s.e2e === true) { listingDir =fs.mkdtempSync(path.join(tmpRoot, "rk-testlist-")); listingFile = path.join(listingDir, "listing.jsonl"); }
           try {
           let seamVars = {};
           const seamSuite = !viaSeam && Boolean(deps.gateSeam) && s.class === SCAN_CLASS.B && Boolean(s.brokerCall);
@@ -3585,7 +3591,7 @@ export async function runScans(plan, options = {}) {
             brokerAdmission.start();
           }
           try { r = await deps.spawn(p.command, spawnArgs, { cwd: viaSeam ? path.join(deps.gateSeam.snapshot, s.cwd ?? "") : path.join(rootDir(s.root), s.cwd ?? ""), env: seamSpawnEnv({ ...deps.env, ...sentinelEnv, ...readTargetEnv, ...s.env, ...(extraEnv ?? {}), ...guardEnv, ...ledgerEnv, ...refEnv, ...(carriedScan && !watched ? scanOperationEnv({ ...deps.env, ...s.env }, limitMs) : {}), ...trustEnv, ...seamVars }), signal: scanSignal, ...(listingFile ? { stdoutFile: listingFile } : {}), ...(metadata && options.cargoWorkspaceFactsFor ? { stdoutKeep: 32 * OUTPUT_KEEP } : {}), ...(watched ? {} : { timeout: limitMs }) }); } finally { stopClock(); advisory?.cleanup?.(); }
-          if ((s.runOutside || s.captureJson) && r && !r.error) {
+          if ((s.runOutside || s.captureJson || s.e2e === true) && r && !r.error) {
             let fromFile = false;
             try { if (fs.existsSync(listingFile) && fs.statSync(listingFile).size > 0) { listingText = fs.readFileSync(listingFile, "utf8"); fromFile = true; } } catch {  }
             if (!fromFile) { listingText = String(r.stdout ?? ""); listingCut = r.truncated === true; }
@@ -3639,6 +3645,32 @@ export async function runScans(plan, options = {}) {
           } finally {
             if (tscProject) fs.rmSync(tscProject.dir, { recursive: true, force: true });
             if (listingDir) fs.rmSync(listingDir, { recursive: true, force: true });
+          }
+          if (s.e2e === true && !s.runOutside && status === "pass" && r && !r.error) {
+            const fail = (c, d) => { status = "fail"; code = c; detail = d; };
+            const listing = parseTestListing(listingText);
+            const platform = deps.platform ?? process.platform;
+            if (listingCut) fail("TEST_LISTING", `${s.id}: the compile listing was cut at the kept output tail, so the test executables cannot be enumerated`);
+            else if (listing.buildFinished !== true) fail("TEST_LISTING", `${s.id}: the compile exited 0 but its --message-format=json listing has no successful build-finished record (${listing.buildFinished === false ? "a build-finished record said failure" : "none found"})`);
+            else {
+              let boundDirs = []; let generationRoots = null;
+              if (viaSeam) { boundDirs = row.snapshotEvidence?.outputDir ? [row.snapshotEvidence.outputDir] : []; generationRoots = deps.gateSeam.outputRoots ?? null; }
+              else boundDirs = [path.resolve(path.join(rootDir(s.root), s.cwd ?? ""), s.env?.CARGO_TARGET_DIR ?? deps.env?.CARGO_TARGET_DIR ?? "target")];
+              const signedOn = viaSeam && row.snapshotEvidence && Object.hasOwn(row.snapshotEvidence, "testExecutables");
+              const contained = listing.binaries.length ? containTestExecutables(listing.binaries, { boundDirs, generationRoots, platform, ops: { ...TEST_RUN_OPS, ...(options.testRunOps ?? {}) } }) : { accepted: [], problems: [] };
+              const signedProblems = signedOn ? signedTestExecutableProblems(contained.accepted, row.snapshotEvidence.testExecutables, row.snapshotEvidence.testExecutablesReason, platform) : [];
+              const receiptMissing = signedOn && Array.isArray(row.snapshotEvidence.testExecutables) ? row.snapshotEvidence.testExecutables.map((e) => (typeof e?.path === "string" ? e.path : typeof e?.executable === "string" ? e.executable : null)).filter(Boolean).filter((p) => { let real = p; try { real = fs.realpathSync.native(p); } catch {  } return !contained.accepted.some((b) => b.real === real || b.executable === p); }) : [];
+              if (viaSeam && !signedOn) fail("TEST_EXECUTABLE_UNSIGNED", `${s.id}: the broker's receipt lists no test executables`);
+              else if (contained.problems.length) fail("TEST_EXECUTABLE_OUTSIDE_OUTPUT", `${s.id}: ${contained.problems.slice(0, 5).join("; ")}; the row fails`);
+              else if (signedProblems.length) fail("TEST_EXECUTABLE_UNSIGNED", `${s.id}: ${signedProblems.slice(0, 5).join("; ")}; the row fails`);
+              else if (receiptMissing.length) fail("TEST_EXECUTABLE_MISSING", `${s.id}: the broker's receipt lists ${receiptMissing.length} test executable(s) cargo's listing did not yield (${receiptMissing.slice(0, 3).join(", ")}); the row fails`);
+              else {
+                const compileOnly = (bins) => ({ runner: "libtest", tests: 0, pass: 0, fail: 0, skipped: 0, todo: 0, binaries: bins.length });
+                row.acceptedBinaries = contained.accepted; row.executableProof = executableProofOf(contained.accepted, boundDirs); row.results = compileOnly(contained.accepted);
+                if (Array.isArray(s.testGroup)) row.memberRuns = Object.fromEntries(s.testGroup.map((m) => { const bins = contained.accepted.filter((b) => b.package === m.crate); return [m.id, { status: "pass", results: compileOnly(bins), detail: `${m.id}: end-to-end crate compiled with --no-run (${bins.length} test executable(s)); no test runs here`, acceptedBinaries: bins, executableProof: executableProofOf(bins, boundDirs) }]; }));
+                detail = `${s.id}: end-to-end crate compiled with --no-run; ${contained.accepted.length} test executable(s) listed from cargo's --message-format=json output`;
+              }
+            }
           }
           if (s.runOutside && status === "pass" && r && !r.error) {
             const fail = (c, d) => { status = "fail"; code = c; detail = d; };
@@ -3731,7 +3763,7 @@ export async function runScans(plan, options = {}) {
             if (problem) { status = "fail"; code = problem.code; detail = problem.detail; }
           }
           if (status === "fail" && failKey && !signal?.aborted && !ledgerProblem && typeof detail === "string" && detail !== "" && (code === "EXIT" && !classifyToolDeath({ status: r?.status, signal: r?.signal, platform: deps.platform ?? process.platform }) && (!carriedScan || (viaSeam && row.snapshotEvidence?.receiptStatus === "FAILED"))) && isDeterministicCompileDiagnostics(`${r?.stdout ?? ""}\n${r?.stderr ?? ""}`) && (!isRustTestRowId(s.id) || isTestCompileFailure(`${r?.stdout ?? ""}\n${r?.stderr ?? ""}`))) {
-            storeScanOutcome(failKey, { id: s.id, class: s.class, command: s.command, tool: s.tool ?? null, toolVersion: row.toolVersion, status: "fail", code, detail: detail.slice(0, 6000), failureIdentity: options.failureIdentity, ...(row.authenticatedFailure ? { authenticatedFailure: row.authenticatedFailure } : {}), ...(row.jsonSummary ? { jsonSummary: row.jsonSummary } : {}) }, admission);
+            storeScanOutcome(failKey, { id: s.id, class: s.class, command: s.command, tool: s.tool ?? null, toolVersion: row.toolVersion, status: "fail", code, detail: detail.slice(0, 6000), ...(row.authenticatedFailure ? { authenticatedFailure: row.authenticatedFailure } : {}), ...(row.jsonSummary ? { jsonSummary: row.jsonSummary } : {}) }, admission);
           }
           if (status === "pass" && !signal?.aborted) {
             if (metadata && options.cargoWorkspaceFactsFor && r?.truncated) throw new Error("Cargo workspace facts require complete metadata output");

@@ -6,6 +6,7 @@ import { spawnSync as nodeSpawnSync } from "./background-process.mjs";
 import { buildLaunch } from "./build-launch.mjs";
 import { resolveTargetRoot as cargoResolveTargetRoot } from "./cargo-target.mjs";
 import { buildAndEmbedNativeHelpers, validateNativeHelpers } from "./native-helpers.mjs";
+import { nodeHostTriple } from "./stage-sidecar-command.mjs";
 import { lockedTauriArgs } from "./tauri-locked.mjs";
 import { assertTargetDirUnchanged, removeFreshSources, stageArtifacts, verifySameContent } from "./managed-target-stage.mjs";
 
@@ -175,7 +176,7 @@ function validateNativeHelpersSection(value, errors, bound = []) {
   let helpers;
   try { helpers = validateNativeHelpers(value.helpers, { label: "nativeHelpers.helpers" }); } catch (error) { errors.push(...(error.details?.errors ?? [error.message])); }
   if (value.forceArch !== undefined && !["arm64", "x86_64"].includes(value.forceArch)) errors.push("nativeHelpers.forceArch must be arm64 or x86_64");
-  if (value.configuration !== undefined && !["release", "debug"].includes(value.configuration)) errors.push("nativeHelpers.configuration must be release or debug");
+  if (value.configuration !== undefined && value.configuration !== "release") errors.push("nativeHelpers.configuration must be release (there is no debug build)");
   if (value.version !== undefined && (typeof value.version !== "string" || !/^\d+(\.\d+){0,2}$/.test(value.version))) errors.push("nativeHelpers.version must be 1-3 numeric parts");
   return app && helpers ? { app, helpers, ...(value.version === undefined ? {} : { version: value.version }), ...(value.forceArch ? { forceArch: value.forceArch } : {}), ...(value.configuration ? { configuration: value.configuration } : {}) } : undefined;
 }
@@ -368,7 +369,20 @@ export function waitForStableArtifacts(stability, { appRoot, log = () => {}, sta
   return files;
 }
 
-export function runRecipeBuild(rawPlan, { appRoot, env = process.env, platform = process.platform, log = () => {}, spawnSync = nodeSpawnSync, fs, sleep, now, statSync, resolveTargetRoot = cargoResolveTargetRoot, door = buildLaunch } = {}) {
+// A gate-staged sidecar set is reusable only for the target it was staged for: RK_GATE_SIDECARS_TARGET is the concrete
+// triple the gate staged. The step's --target ("host" or no --target is this host; "package" is decided by the recipe, so it
+// always runs) must resolve to that same triple, otherwise stage-sidecar runs.
+export function stagedSidecarTargetMatches(args, env, hostTriple = nodeHostTriple) {
+  const staged = env.RK_GATE_SIDECARS_TARGET;
+  if (typeof staged !== "string" || staged === "") return false;
+  const list = args.map(String);
+  const at = list.indexOf("--target");
+  const requested = at < 0 ? undefined : list[at + 1];
+  if (at >= 0 && (requested === undefined || requested.startsWith("--") || requested === "package")) return false;
+  try { return (requested === undefined ? (env.TAURI_ENV_TARGET_TRIPLE || hostTriple()) : requested === "host" ? hostTriple() : requested) === staged; } catch { return false; }
+}
+
+export function runRecipeBuild(rawPlan, { appRoot, env = process.env, platform = process.platform, log = () => {}, spawnSync = nodeSpawnSync, fs, sleep, now, statSync, resolveTargetRoot = cargoResolveTargetRoot, door = buildLaunch, hostTriple = nodeHostTriple } = {}) {
   if (typeof appRoot !== "string" || !path.isAbsolute(appRoot)) fail("RECIPE_BUILD_PLAN_INVALID", "appRoot must be an absolute path");
   const plan = validateRecipePlan(rawPlan);
   const done = [];
@@ -397,6 +411,7 @@ export function runRecipeBuild(rawPlan, { appRoot, env = process.env, platform =
     if (prepareKind && typeof stagedRoot === "string" && stagedRoot) {
       let same = false;
       try { same = nodeRealpathSync.native(stagedRoot) === nodeRealpathSync.native(appRoot); } catch { same = path.resolve(stagedRoot) === path.resolve(appRoot); }
+      if (same && prepareKind === "stage-sidecar") same = stagedSidecarTargetMatches(step.args ?? [], env, hostTriple);
       if (same) { log(`recipe-build: [prepare] ${prepareKind} skipped; the gate already staged it for this run`); done.push({ phase: step.phase, cmd: step.cmd, status: 0, skipped: "gate-staged" }); continue; }
     }
     const stepArgs = lockedTauriArgs(step.args, env);

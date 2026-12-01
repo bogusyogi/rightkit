@@ -145,9 +145,9 @@ export const gatesRequired = (version) => versionAtLeast(version, GATES_REQUIRED
 /** Candidates from this version on must answer `rightkit-gate --to <stage> --route` (rightkit#1297); one that cannot is broken. */
 export const ROUTE_REQUIRED_FROM = "0.6.14";
 export const routeRequired = (version) => versionAtLeast(version, ROUTE_REQUIRED_FROM);
-/** The stages every cell probes, in order; a mobile build has no installed-QA lane, so ios has no qualify. */
-export const ROUTE_STAGES = Object.freeze(["dev", "test", "compile", "package", "qualify"]);
-export const routeStagesFor = (platform) => ROUTE_STAGES.filter((s) => !(s === "qualify" && platform === "ios"));
+/** The stages every cell probes, in order: the gate ends at package (GATE-CONTRACT NN-5), so there is no dev, test or qualify stage to route. */
+export const ROUTE_STAGES = Object.freeze(["compile", "package"]);
+export const routeStagesFor = () => ROUTE_STAGES;
 export const ROUTE_SCHEMA = "rightkit-gate.route/1";
 export const ROUTE_TIMEOUT_MS = 60_000;
 

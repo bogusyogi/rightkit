@@ -1096,6 +1096,7 @@ export const COMPILE_TIER_IDS = Object.freeze(new Set([
   "scratch-checkout",
   "lint-waiver-added",
   "qa-runner-pin-mismatch", "lint-table-not-adopted", "rightkit-pin-behind-feed", "preseal-script-missing",
+  "commit-citations", "version-already-sealed", "sign-receipt-in-snapshot", "notice-lock-digest",
 ]));
 export const tierOf = (rule) => (COMPILE_TIER_IDS.has(rule.id) ? "compile" : "release");
 export function rulesForTier(tier, rules = RULES) {

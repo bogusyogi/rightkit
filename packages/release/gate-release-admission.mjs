@@ -79,8 +79,14 @@ export function admitGateRelease({ receipt, readJob, archiveBytes, commit, pipel
   return { ok: problems.length === 0, problems, facts };
 }
 
-export function admitFromFiles({ receiptFile, archiveFile, commit, pipelineFile = null, treeOf = defaultTreeOf }) {
+const treeInRepo = (repoRoot) => (commit) => String(execFileSync("git", ["-C", repoRoot, "rev-parse", `${commit}^{tree}`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true })).trim();
+
+// `repoRoot`: the RightKit checkout the release commit and the pipeline file belong to, and whose packages/release holds the judge files this admission hashes. Without it, this package's own checkout.
+export function admitFromFiles({ receiptFile, archiveFile, commit, pipelineFile = null, treeOf = null, repoRoot = null }) {
   const here = path.dirname(fileURLToPath(import.meta.url));
+  const root = repoRoot ? path.resolve(repoRoot) : path.resolve(here, "..", "..");
+  const judgeDir = repoRoot ? path.join(root, "packages", "release") : here;
+  treeOf ??= repoRoot ? treeInRepo(root) : defaultTreeOf;
   const problems = [];
   if (!receiptFile) problems.push("no contract-test receipt was named");
   if (!archiveFile) problems.push("no package archive was named");
@@ -88,7 +94,7 @@ export function admitFromFiles({ receiptFile, archiveFile, commit, pipelineFile 
   const read = (label, f, parse) => { try { const b = fs.readFileSync(f); return parse ? JSON.parse(String(b)) : b; } catch (e) { problems.push(`${label} ${f} cannot be read (${e.code ?? e.message})`); return null; } };
   const receipt = receiptFile ? read("the receipt", receiptFile, true) : null;
   const archiveBytes = archiveFile ? read("the archive", archiveFile, false) : null;
-  const pipeline = read("the pipeline file", pipelineFile ?? path.resolve(here, "..", "..", "ci", "rk-pipeline.json"), true);
+  const pipeline = read("the pipeline file", pipelineFile ?? path.join(root, "ci", "rk-pipeline.json"), true);
   const sealed = read("contract-nn.json", path.join(here, "contract-nn.json"), true);
   if (problems.length) return { ok: false, problems, facts: null };
   if (receipt.schema === RETIRED_TWELVE_LINE_SCHEMA) return { ok: false, problems: [`the record is a ${RETIRED_TWELVE_LINE_SCHEMA} (the twelve-line fixture acceptance, removed on 30 Nov 2026): a gate release is admitted on a real-app acceptance verdict (${APP_ACCEPTANCE_VERDICT_SCHEMA})`], facts: null };
@@ -98,7 +104,7 @@ export function admitFromFiles({ receiptFile, archiveFile, commit, pipelineFile 
     const orNull = (f) => { try { return fs.readFileSync(f); } catch { return null; } };
     const seal = receipt.gateSeal === "gate-seal" ? path.join(dir, "gate-seal") : null;
     let tree = null; try { tree = treeOf(commit); } catch (e) { problems.push(`the tree of ${commit} cannot be read (${e.message})`); }
-    const admitted = admitAppAcceptanceResult({ result: receipt, readJob: (id) => fs.readFileSync(path.join(dir, "job-claims", `${id}.json`)), archiveBytes, commit, tree, pipeline, appJudgeFiles: appJudgeFileHashes(),
+    const admitted = admitAppAcceptanceResult({ result: receipt, readJob: (id) => fs.readFileSync(path.join(dir, "job-claims", `${id}.json`)), archiveBytes, commit, tree, pipeline, appJudgeFiles: appJudgeFileHashes(judgeDir),
       manifestBytes: seal ? orNull(path.join(seal, "manifest.txt")) : null, sourceBytes: seal ? orNull(path.join(seal, "trusted-gate-source.json")) : null });
     return { ...admitted, ok: admitted.ok && problems.length === 0, problems: [...problems, ...admitted.problems] };
   }
@@ -127,14 +133,14 @@ export function gateReleaseGuard({ name, archiveFile, commit, env = process.env,
 
 export function main(argv = process.argv.slice(2), { out = console.log } = {}) {
   const opt = (name) => { const i = argv.indexOf(name); return i < 0 ? undefined : argv[i + 1]; };
-  const known = new Set(["--receipt", "--archive", "--commit", "--pipeline", "--record"]);
+  const known = new Set(["--receipt", "--archive", "--commit", "--pipeline", "--record", "--repo-root"]);
   for (const a of argv) if (a.startsWith("--") && !known.has(a)) { out(`gate-release-admission REFUSED: unknown option ${a}`); return 64; }
   const problems = [];
   if (!opt("--receipt")) problems.push("--receipt <contract-test receipt> is required");
   if (!opt("--archive")) problems.push("--archive <package archive in question> is required");
   if (!opt("--commit") || !/^[0-9a-f]{40}$/.test(opt("--commit"))) problems.push("--commit <40-hex release commit> is required");
   let result = null;
-  if (!problems.length || opt("--receipt") || opt("--archive")) { result = admitFromFiles({ receiptFile: opt("--receipt"), archiveFile: opt("--archive"), commit: opt("--commit"), pipelineFile: opt("--pipeline") ?? null }); if (!problems.length) problems.push(...result.problems); else problems.push(...result.problems.filter((p) => /cannot be read/.test(p))); }
+  if (!problems.length || opt("--receipt") || opt("--archive")) { result = admitFromFiles({ receiptFile: opt("--receipt"), archiveFile: opt("--archive"), commit: opt("--commit"), pipelineFile: opt("--pipeline") ?? null, repoRoot: opt("--repo-root") ?? null }); if (!problems.length) problems.push(...result.problems); else problems.push(...result.problems.filter((p) => /cannot be read/.test(p))); }
   if (problems.length) { out(`gate-release-admission REFUSED (${problems.length} problem(s))`); for (const p of problems) out(`  ${p}`); return 1; }
   const f = result.facts;
   if (opt("--record")) fs.writeFileSync(opt("--record"), `${JSON.stringify({ schema: "rightkit.gate-release-admission/1", ok: true, unit: GATE_PACKAGE, version: f.version, archiveSha256: f.archiveSha256, commit: opt("--commit"), host: f.host, sealedSha256: f.sealedSha256, jobsVerified: f.jobsVerified, signedSteps: f.signedSteps, nnBasis: f.nnBasis }, null, 2)}\n`);

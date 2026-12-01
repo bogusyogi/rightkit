@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { missingModules, newestInstalledGate, trustedGate } from "../build-control-policy/src/host-gate.mjs";
+import { missingModules, newestInstalledGate, pinnedNode, readGatePointer, trustedGate, writeGatePointer } from "../build-control-policy/src/host-gate.mjs";
 
 const sha = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 const PKG = "node_modules/@rightkit/release";
@@ -82,4 +82,124 @@ test("missingModules follows static and import() specifiers that name an extensi
   assert.deepEqual(missingModules(files, text), [], "a specifier without an extension is prose; a path that leaves the package is another package's");
   files.delete(`./${PKG}/seam.mjs`);
   assert.deepEqual(missingModules(files, text), ["seam.mjs"]);
+});
+
+const POINTER = "gate-pointer.json";
+const pointerFile = (root) => path.join(root, POINTER);
+const putPointer = (root, fields) => fs.writeFileSync(pointerFile(root), `${JSON.stringify(fields)}\n`);
+const NODE = process.execPath;
+
+test("writeGatePointer writes through a same-directory temp file and renames it over the old pointer, leaving no temp behind", () => {
+  const root = tmp();
+  const a = install(root, "0.6.58", COMPLETE);
+  const b = install(root, "0.6.59", COMPLETE);
+  writeGatePointer({ root, action: "promote", install: a, version: "0.6.58", node: NODE });
+  const first = readGatePointer({ root });
+  assert.equal(first.action, "promote"); assert.equal(first.install, a); assert.equal(first.version, "0.6.58"); assert.equal(first.node, NODE); assert.ok(!Number.isNaN(Date.parse(first.at)));
+  writeGatePointer({ root, action: "demote", install: b, version: "0.6.59", node: NODE });
+  const got = readGatePointer({ root });
+  assert.equal(got.install, b); assert.equal(got.action, "demote");
+  assert.deepEqual(fs.readdirSync(root).filter((n) => n.includes("gate-pointer")), [POINTER], "no temp file is left in the directory");
+  assert.ok(fs.readFileSync(pointerFile(root), "utf8").endsWith("}\n"));
+});
+
+test("writeGatePointer refuses what promote/demote do not write, and writes nothing", () => {
+  const root = tmp();
+  const a = install(root, "0.6.58", COMPLETE);
+  const before = fs.readdirSync(root).sort();
+  assert.throws(() => writeGatePointer({ root, action: "install", install: a, node: NODE }), /only be written by promote\/demote/);
+  assert.throws(() => writeGatePointer({ root, action: "promote", install: "abc", node: NODE }), /install digest/);
+  assert.throws(() => writeGatePointer({ root, action: "promote", install: a }), /absolute pinned node path/);
+  assert.throws(() => writeGatePointer({ root, action: "promote", install: a, node: "node" }), /absolute pinned node path/);
+  assert.deepEqual(fs.readdirSync(root).sort(), before);
+});
+
+test("a write that cannot complete leaves the previous pointer untouched and no temp file", () => {
+  const root = tmp();
+  const a = install(root, "0.6.58", COMPLETE);
+  fs.mkdirSync(pointerFile(root));
+  assert.throws(() => writeGatePointer({ root, action: "promote", install: a, node: NODE }));
+  assert.ok(fs.statSync(pointerFile(root)).isDirectory());
+  assert.deepEqual(fs.readdirSync(root).filter((n) => n.startsWith(POINTER)), [POINTER]);
+  const missing = path.join(tmp(), "no-such-dir");
+  assert.throws(() => writeGatePointer({ root: missing, action: "promote", install: a, node: NODE }));
+  assert.equal(fs.existsSync(missing), false);
+});
+
+test("with no pointer the newest-install rule applies and the launcher's own Node runs", () => {
+  const root = tmp();
+  const newest = install(root, "0.6.58", COMPLETE);
+  install(root, "0.6.56", COMPLETE);
+  assert.equal(readGatePointer({ root }), null);
+  assert.equal(pick(root).install, newest);
+  assert.equal(pinnedNode({ root }), process.execPath);
+});
+
+test("a pointer picks its install even when a newer intact one exists", () => {
+  const root = tmp();
+  const old = install(root, "0.6.56", COMPLETE);
+  install(root, "0.6.58", COMPLETE);
+  writeGatePointer({ root, action: "promote", install: old, version: "0.6.56", node: NODE });
+  const got = pick(root);
+  assert.equal(got.install, old); assert.equal(got.version, "0.6.56"); assert.deepEqual(got.skipped, []); assert.deepEqual(got.missing, []);
+  assert.ok(trustedGate({ root, warn: () => {} }).startsWith(path.join(root, old)));
+});
+
+test("a pointer to a tampered install fails closed: no other install and no host pin is tried", () => {
+  const root = tmp();
+  const pointed = install(root, "0.6.56", COMPLETE);
+  const other = install(root, "0.6.58", COMPLETE);
+  writeGatePointer({ root, action: "promote", install: pointed, node: NODE });
+  assert.equal(pick(root).install, pointed);
+  fs.writeFileSync(path.join(root, pointed, PKG, "seam.mjs"), "export const seam = 2; // edited after install\n");
+  assert.throws(() => pick(root), /gate pointer install [0-9a-f]{12} \(0\.6\.56\) is not used: a file no longer matches its manifest/);
+  assert.throws(() => trustedGate({ root, warn: () => {} }), /gate pointer install/);
+  assert.equal(fs.existsSync(path.join(root, other)), true, "the other install stayed intact and still was not used");
+});
+
+test("a pointer to an install whose manifest or entry is gone, or never existed, fails closed", () => {
+  const root = tmp();
+  const pointed = install(root, "0.6.56", COMPLETE);
+  install(root, "0.6.58", COMPLETE);
+  writeGatePointer({ root, action: "promote", install: pointed, node: NODE });
+  fs.rmSync(path.join(root, `${pointed}.manifest.txt`));
+  assert.throws(() => pick(root), /gate pointer names install [0-9a-f]{12}, which is not a sealed install here/);
+  assert.throws(() => trustedGate({ root, warn: () => {} }), /not a sealed install here/);
+  writeGatePointer({ root, action: "promote", install: "f".repeat(64), node: NODE });
+  assert.throws(() => pick(root), /not a sealed install here/);
+  const root2 = tmp(); const kept = install(root2, "0.6.57", COMPLETE);
+  fs.rmSync(path.join(root2, kept, PKG, "bin", "rightkit-gate.mjs"));
+  writeGatePointer({ root: root2, action: "promote", install: kept, node: NODE });
+  assert.throws(() => pick(root2), /not a sealed install here/);
+});
+
+test("a pointer that exists but cannot be trusted fails closed instead of reading as no pointer", () => {
+  const root = tmp();
+  const a = install(root, "0.6.58", COMPLETE);
+  fs.writeFileSync(pointerFile(root), "{ not json");
+  assert.throws(() => readGatePointer({ root }), /not valid JSON/);
+  assert.throws(() => pick(root), /not valid JSON/);
+  assert.throws(() => pinnedNode({ root }), /not valid JSON/);
+  putPointer(root, { action: "promote", install: "xyz", node: NODE });
+  assert.throws(() => pick(root), /no valid install digest/);
+  putPointer(root, { action: "promote", install: a });
+  assert.throws(() => pick(root), /no absolute pinned node path/);
+  assert.throws(() => pinnedNode({ root }), /no absolute pinned node path/);
+  putPointer(root, { action: "promote", install: a, node: "node" });
+  assert.throws(() => pinnedNode({ root }), /no absolute pinned node path/);
+  fs.rmSync(pointerFile(root)); fs.mkdirSync(pointerFile(root));
+  assert.throws(() => readGatePointer({ root }), /exists but cannot be read/);
+});
+
+test("pinnedNode returns the pointer's Node when it is a file, and refuses a pointer whose Node is absent (no fall back to this process's Node)", () => {
+  const root = tmp();
+  const a = install(root, "0.6.58", COMPLETE);
+  const pinned = path.join(tmp(), path.basename(NODE));
+  fs.copyFileSync(NODE, pinned);
+  writeGatePointer({ root, action: "promote", install: a, node: pinned });
+  assert.equal(pinnedNode({ root }), pinned);
+  fs.rmSync(pinned);
+  assert.throws(() => pinnedNode({ root }), /pins node at .* which is not a file/);
+  writeGatePointer({ root, action: "promote", install: a, node: path.dirname(pinned) });
+  assert.throws(() => pinnedNode({ root }), /which is not a file/);
 });

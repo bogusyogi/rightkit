@@ -68,5 +68,14 @@ test("test files are not published", () => {
 test("every file of the gate's contract test is published: trusted-gate promote reads each one from the installed candidate", () => {
   const contract = JSON.parse(fs.readFileSync(path.join(ROOT, "contract-nn.json"), "utf8"));
   const missing = (contract.runnerFiles ?? []).filter((f) => !published(f));
-  assert.deepEqual(missing, [], "0.6.80: promote refused because acceptance-lines.test.mjs was not in the package");
+  assert.deepEqual(missing, [], `trusted-gate promote refused: ${missing.join(", ")} not in the package`);
+});
+
+test("the files list names no file that does not exist, and the retired development.mjs is neither a file nor an export", () => {
+  const fileEntries = pkg.files.filter((f) => !f.startsWith("!") && !f.includes("*"));
+  const absent = fileEntries.filter((f) => !fs.existsSync(path.join(ROOT, f)));
+  assert.deepEqual(absent, [], "package.json files names a file that is not in the package source");
+  assert.equal(fs.existsSync(path.join(ROOT, "development.mjs")), false, "development.mjs is retired (NN-5)");
+  assert.equal(Object.hasOwn(pkg.exports, "./development.mjs"), false);
+  assert.ok(fs.existsSync(path.join(ROOT, pkg.exports["./command-resolve.mjs"])), "resolveCommand lives in command-resolve.mjs");
 });

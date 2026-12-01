@@ -2,8 +2,8 @@
 import fs from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { openClassAHistory, openClassBHistory } from "../class-a-cache-history.mjs";
-import { mainOnlyProblem, qaReceiptProblem, compileRowKeyPart, classAConcurrency, expectedStageLine, overrunEvents, journeyReceiptEntries, gateLockFileEnv } from "../step1c.mjs";
-import { scanEnforcement, EN_RULES } from "../enforcement.mjs";
+import { mainOnlyProblem, qaReceiptProblem, qaReceiptFileProblem, compileRowKeyPart, classAConcurrency, expectedStageLine, overrunEvents, journeyReceiptEntries, journeyBinariesProblem, gateLockFileEnv } from "../step1c.mjs";
+import { scanEnforcement, scanSnapshotEnforcement, EN_RULES } from "../enforcement.mjs";
 const cacheRestartNote = (o) => ({ store, reason, storeAside }) => (o.out ?? console.log)(`rightkit-gate: cache restarted: ${store} could not be used (${reason}); ${storeAside ? `the old one is kept at ${storeAside}` : "there was no old store to keep"}; every row is checked once more and stored here`);
 import { writeFileAtomic } from "../atomic-write.mjs";
 import { envNamed, gateRunsRoot, resolveManagedRoots } from "../managed-roots.mjs";
@@ -649,13 +649,14 @@ export function lockScope({ changed, cargoDir = ".", unitNames, showBase, readLo
 const SHARED_RUST_INPUTS = ["Cargo.lock", "Cargo.toml", "rust-toolchain", "rust-toolchain.toml", ".cargo", "deny.toml", "clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml", "vendor"];
 const GATE_CONFIG = "ci/gate.config.json";
 let manifestTomlParse;
-const parseManifestToml = (text) => (manifestTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
+const loadManifestTomlParse = () => (manifestTomlParse ??= createRequire(import.meta.url)("smol-toml").parse);
 export function cargoManifestsOfWorkspace({ dir, all, readBlob }) {
+  const parseToml = loadManifestTomlParse();
   const isManifest = (f) => /(^|\/)Cargo\.toml$/.test(f);
   const present = new Set(all.filter(isManifest));
   const every = [...present].sort();
   const isTable = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
-  const docOf = (f) => { try { const t = readBlob(f); return typeof t === "string" ? parseManifestToml(t) : null; } catch { return null; } };
+  const docOf = (f) => { try { const t = readBlob(f); return typeof t === "string" ? parseToml(t) : null; } catch { return null; } };
   const inRepo = (p) => { const n = path.posix.normalize(p); return n.startsWith("..") ? null : n === "." ? "" : n; };
   const join = (base, rel) => inRepo(path.posix.join(base === "." ? "" : base, rel));
   const dirs = dir === "." ? ["."] : dir.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/")).concat(".");
@@ -1610,38 +1611,53 @@ export async function rightkitDoorRule(o, args, root, git, io, { unitsFileFlag, 
   return { exit: 1 };
 }
 
+// NN-32 (GC-A32): a build failure after Class A is reported as a 6-field breakdown and the run STOPs until Adrian says go.
+export const FAILURE_BREAKDOWN_FIELDS = Object.freeze(["what", "why", "avoidable", "whose-fault", "why-class-a-missed-it", "prevention"]);
+export function failureBreakdownLines({ stage, to, commit, platform }) {
+  const subject = `[${stage}] of --to ${to}${platform ? ` (${platform})` : ""} on ${String(commit ?? "").slice(0, 12)}`;
+  const hint = { what: `${subject} failed after Class A passed (see the failing output above)`, why: "root cause not yet traced; trace it from the failing output before any rerun", avoidable: "to be judged from the root cause", "whose-fault": "to be named from the root cause", "why-class-a-missed-it": "name the Class A scan that should have caught it, or the missing scan", prevention: "name the Class A scan or rule that closes it" };
+  return [`BREAKDOWN (6 fields; fill each before reporting):`, ...FAILURE_BREAKDOWN_FIELDS.map((f, i) => `BREAKDOWN ${i + 1}/6 ${f}: ${hint[f]}`), "STOP: no further gate run, build or CI until Adrian says go"];
+}
+
+// L16 (NN-26): the gate runs on main only. Judged once at the outer door for check, clippy, --unit and every --to stage;
+// nested door runs (RK_GATE_RUN / a door snapshot) were judged by the outer run. A git failure refuses: it is never swallowed.
+export function l16Refusal({ o, args, cwd }) {
+  if (o.doorSnapshot || (o.env ?? {}).RK_GATE_RUN) return null;
+  const git = (...a) => o.spawn("git", a, { cwd });
+  const option = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
+  const head = git("rev-parse", "--abbrev-ref", "HEAD");
+  if (failed(head)) return `L16: cannot read the checkout branch (${why(head)})`;
+  const name = text(head).trim();
+  const detached = name === "HEAD";
+  let checkoutBranch = detached ? null : name;
+  if (detached) {
+    const sha = git("rev-parse", "--verify", "-q", "HEAD");
+    const tip = git("rev-parse", "--verify", "-q", "refs/heads/main");
+    if (!failed(sha) && !failed(tip) && text(sha).trim() && text(sha).trim() === text(tip).trim()) checkoutBranch = "main";
+  }
+  return mainOnlyProblem({ branch: detached ? null : name, env: o.env ?? {}, commitArg: option("--commit") ?? null, checkoutBranch });
+}
+const l16Gated = (args) => (args[0] === "clippy" || args[0] === "check" || args.includes("--to"))
+  && !args.some((a) => ["--route", "--list", "--print-baseline", "--plan", "--version", "-v", "--help", "-h"].includes(a));
+
 async function runStages(o, args, root, git, io) {
   const option = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
   const tag = "rightkit-gate:";
   const to = option("--to");
-  if (["release", "upload", "publish"].includes(to) && !option("--unit") && !option("--units-file") && !args.includes("--changed")) {
-    const f = option("--qa-receipt");
-    let receipt = null; if (f) { try { receipt = JSON.parse(fs.readFileSync(f, "utf8")); } catch {  } }
-    const problem = qaReceiptProblem(receipt);
-    if (problem) { o.err(`${tag} BLOCKED: ${problem}; --to ${to} without a valid QA receipt (package SHA-256 + journey-list SHA-256 + session record) is refused; nothing ran`); return 2; }
-  }
   if (REMOVED_GATE_STAGES.has(to)) { o.err(removedStageRefusalMessage(to)); return 2; }
-  try {
-    const branchRaw = (o.doorSnapshot || (o.env ?? {}).RK_GATE_RUN) ? null : git("rev-parse", "--abbrev-ref", "HEAD");
-    if (branchRaw === null) throw new Error("nested door run: outer run already judged L16");
-    const branch = failed(branchRaw) ? null : text(branchRaw).trim();
-    const problem = mainOnlyProblem({ branch: branch === "HEAD" ? null : branch, env: o.env ?? {}, commitArg: option("--commit") ?? null, checkoutBranch: branch === "HEAD" ? null : branch });
-    if (problem && !o.doorSnapshot && !(o.env ?? {}).RK_GATE_RUN) { o.err(`${tag} BLOCKED: ${problem}; nothing ran`); return 2; }
-  } catch {  }
   const STAGE_EXPECTED_MS = { check: 300000, compile: 1800000, package: 600000, tool: 600000 };
   if (stagesTo(to)) o.out(`${tag} expected: ${expectedStageLine(stagesTo(to).map((name) => ({ name, expectedMs: STAGE_EXPECTED_MS[name] ?? 600000 })))} (cap: classA concurrency ${classAConcurrency({})} per app, 3 apps <=80% CPU)`);
   o.stageExpectedMs = STAGE_EXPECTED_MS;
   const qaReceiptFile = option("--qa-receipt");
   if (qaReceiptFile) {
-    let receipt = null; try { receipt = JSON.parse(fs.readFileSync(qaReceiptFile, "utf8")); } catch {  }
+    let receipt = null; try { receipt = JSON.parse(fs.readFileSync(qaReceiptFile, "utf8")); } catch (e) { o.err(`${tag} BLOCKED: cannot read --qa-receipt ${qaReceiptFile}: ${e.message}; nothing ran`); return 2; }
     const problem = qaReceiptProblem(receipt);
     if (problem) { o.err(`${tag} BLOCKED: ${problem}; nothing ran`); return 2; }
   }
-  o.brokerKeyPart = (() => { try { return compileRowKeyPart({ brokerProtocolVersion: o.env?.RUSTRIGHT_PROTOCOL_VERSION ?? "3.9" }); } catch { return "broker-protocol:3.9"; } })();
+  o.brokerKeyPart = compileRowKeyPart({ brokerProtocolVersion: BUILD_CONTROL_PROTOCOL });
   let stages = stagesTo(to);
   if (!stages) { o.err(`${tag} --to must be one of ${STAGES.join(", ")}${to === "tool" ? " (--to tool builds one named tool unit: --to tool --unit cargo:rightkit-qa or --to tool --unit cargo:rightkit-credentials)" : ""}`); return 2; }
   if (!STAGE_SOURCES[to]) { o.err(`${tag} BLOCKED: stage ${to} has no STAGE_SOURCES row naming its source; nothing ran`); return 2; }
-  const devTest = false;
   const platform = option("--platform");
   const tier = option("--tier");
   if (stages.includes("package") && !PLATFORMS.includes(platform)) { o.err(`${tag} --to ${to} needs --platform ${PLATFORMS.join("|")}`); return 2; }
@@ -1652,30 +1668,27 @@ async function runStages(o, args, root, git, io) {
     const snapModule = await import("../snapshot.mjs");
     try { selected = snapModule.resolveCommit(root, option("--commit") ?? "HEAD"); }
     catch (e) {
-      if (o.routeProbe) return await runRouteProbe(o, args, root, git, { to, platform, stages: devTest ? [] : stages, devTest, appDir: "." });
+      if (o.routeProbe) return await runRouteProbe(o, args, root, git, { to, platform, stages, appDir: "." });
       o.err(`${tag} cannot resolve ${option("--commit") ?? "HEAD"} to a commit: ${e.message}`); return 2;
     }
   }
   const scopeCommit = o.doorSnapshot ? o.doorSnapshot.commit : selected ? selected.commit : text(git("rev-parse", "HEAD")).trim();
   const inventory = committedConfigDirs({ git, commit: scopeCommit });
   if (inventory.refusal) { o.err(`${tag} cannot read the app configuration of the selected commit: ${inventory.refusal}`); return 2; }
-  let { appRoot, appDir } = appRootOf({ root, cwd: o.cwd, configDirs: inventory.dirs, soleNestedApp: devTest || Boolean(to && to !== "check") });
+  let { appRoot, appDir } = appRootOf({ root, cwd: o.cwd, configDirs: inventory.dirs, soleNestedApp: Boolean(to && to !== "check") });
   const appDirArg = option("--app-dir");
   if (appDirArg !== undefined) {
     if (!inventory.dirs.has(appDirArg)) { o.err(`${tag} --app-dir ${appDirArg} names no committed right-release.config directory at ${scopeCommit.slice(0, 12)}`); return 2; }
     appDir = appDirArg; appRoot = appDir === "." ? root : path.join(root, ...appDir.split("/"));
   }
-  if (o.routeProbe) return await runRouteProbe(o, args, root, git, { to, platform, stages: devTest ? [] : stages, devTest, appDir });
+  if (o.routeProbe) return await runRouteProbe(o, args, root, git, { to, platform, stages, appDir });
   if (!o.doorSnapshot) {
     const whichRoute = (cmd) => { const r = o.spawn(o.platform === "win32" ? "where" : "which", [cmd]); return failed(r) ? [] : text(r).split(/\r?\n/).map((l) => l.trim()).filter(Boolean); };
     const routeExecutor = (o.resolveExecutor ?? gateResolveExecutor)({ env: o.env, platform: o.platform, exists: o.exists, which: whichRoute, readFile: o.readFile });
     let decided;
-    try { decided = routePlan(o, { to, stages: devTest ? [] : stages, devTest, executor: routeExecutor, stagePlatform: platform, appConfig: selected && to !== "check" ? routeAppConfig({ git, commit: selected.commit, appDir, platform: devTestPlatform(args) }) : null }); }
+    try { decided = routePlan(o, { to, stages, executor: routeExecutor, stagePlatform: platform, appConfig: selected && to !== "check" ? routeAppConfig({ git, commit: selected.commit, appDir, platform: devTestPlatform(args) }) : null }); }
     catch (e) { o.err(`${tag} ${e.message}`); return 2; }
     if (decided.refusal) { o.err(`${tag} BLOCKED: ${decided.refusal.code}: ${decided.refusal.message}; nothing ran${decided.route === "snapshot" ? " and the checkout is never built" : ""}`); return 1; }
-    const sealedProvider = () => (selected?.commit ? sealedProviderOf((o.sealedFor ?? sealedFor)({ root, commit: selected.commit, platform })) : null);
-    const notPublisher = decided.route === "snapshot" ? releaseRouteRefusal(o, { stages, platform, sealedProvider }) : null;
-    if (notPublisher) { o.err(`${tag} BLOCKED: ${notPublisher.code}: ${notPublisher.message}; nothing ran and the checkout is never built`); return 1; }
     if (decided.route === "snapshot" && !hosted) {
       const snapSync = await import("../snapshot.mjs");
       const mismatch = await declaredSnapshotRootRefusal(o, routeExecutor, o.snapshotRoot ?? snapSync.snapshotRoot({ platform: o.platform, env: o.env }));
@@ -1704,7 +1717,6 @@ async function runStages(o, args, root, git, io) {
       releaseSeamLock({ o, release: taken.release, seamBody: started ? taken.body : null, tag });
     }
   }
-  if (devTest) return await runDevTest(o, args, root, git, io, to, appRoot, appDir);
   const ds = o.doorSnapshot ?? null;
   const commit = ds ? ds.commit : text(git("rev-parse", "HEAD")).trim();
   const tree = ds ? ds.tree : text(git("rev-parse", "HEAD^{tree}")).trim();
@@ -1731,11 +1743,6 @@ async function runStages(o, args, root, git, io) {
     tree, lockFiles, gate: "rightkit.stage-binding/2", executor: o.brokerException ? `${executor.kind}:exception:${o.brokerException.exceptionId}` : executor.kind,
     toolchain: { classA: { "cargo-deny": version("cargo-deny", ["--version"]), "cargo-audit": version("cargo-audit", ["--version"]), actionlint: version("actionlint", ["-version"]), shellcheck: version("shellcheck", ["--version"]) }, node: process.version, rustc: brokerToolchainOf(o, executor)?.rustc.version ?? version(executor.kind === "broker" && executor.cargo.length > 1 ? executor.cargo[0] : "rustc", executor.kind === "broker" && executor.cargo.length > 1 ? ["rustc", "-V"] : ["-V"]), pnpm: version("pnpm", ["--version"]) },
   });
-  const r2LocalRelease = stages.includes("release") && !mobile && sealedProviderOf((o.sealedFor ?? sealedFor)({ root, commit, platform })) === "r2-rightapps";
-  if (stages.includes("release") && !mobile && !r2LocalRelease && !(o.env.GITHUB_ACTIONS === "true" && o.env.RIGHTKIT_PUBLISHER === "github-environment")) {
-    o.err(`${tag} BLOCKED: --to release runs only in the trusted publisher (the release workflow's protected publication job). Run --to qualify here, then dispatch the release workflow for ${commit.slice(0, 12)}`);
-    return 1;
-  }
   const receiptIn = option("--receipt-in");
   if (receiptIn !== undefined) {
     let imported = null;
@@ -1767,7 +1774,7 @@ async function runStages(o, args, root, git, io) {
     let childOk = false;
     try {
       o.out(`${tag} [${stage}] right-release ${cliArgs.join(" ")}${sourceOf ? ` (from the snapshot ${ds.path})` : ""}`);
-      const r = (o.spawnInherit ?? inheritLaunch)(process.execPath, [cli, ...cliArgs], { cwd: sourceOf ? snapshotAppRootOf(ds.path, appDir) : appRoot, env: carriedEnv(carrier, { ...o.env, ...run.env }, extraEnv) });
+      const r = (o.spawnInherit ?? inheritLaunch)(process.execPath, [cli, ...cliArgs], { cwd: sourceOf ? snapshotAppRootOf(ds.path, appDir) : appRoot, env: carriedEnv(carrier, { ...o.env, ...run.env, ...(ds?.stagedEnv ?? {}) }, extraEnv) });
       childOk = r.status === 0;
     } finally { endRun(run); }
     const carriedOk = await carrier.finish({ stage });
@@ -1790,16 +1797,13 @@ async function runStages(o, args, root, git, io) {
   o.out(`${tag} --to ${to} for ${commit.slice(0, 12)}${appDir === "." ? "" : ` (app ${appDir})`}: ${stages.join(" -> ")}; executor ${executor.kind}`);
   const sidecarConfigsOf = () => committedSidecarConfigs({ o, git, commit, appDir, base: ds ? ds.path : root });
   const releaseRoot = root;
-  const sealedNow = receipt.stages.package?.ok ? (o.sealedFor ?? sealedFor)({ root: releaseRoot, commit, platform }) : null;
-  const qualifyReuse = stages.includes("qualify") || stages.includes("release") ? await import("../qualify-reuse.mjs") : null;
-  const installedQaReceiptDigest = (...a) => qualifyReuse.installedQaReceiptDigest(...a);
-  const qualifyReuseProblem = (...a) => qualifyReuse.qualifyReuseProblem(...a);
-  const qualifyRecordProblem = (recorded) => (o.qualifyReuseProblem ?? qualifyReuseProblem)({ recorded, sealedNow, repoRoot: releaseRoot, platform, ...(o.verifyQa !== undefined ? { verify: o.verifyQa } : (o.env.GITHUB_ACTIONS === "true" && o.env.RIGHTKIT_PUBLISHER === "github-environment" ? { verify: null } : {})) });
+  // RK_GATE_IGNORE_SEALED=1 (set by app-acceptance-run for phase first only): earlier sealed releases of this commit are not reused, so the compile and package stages really run.
+  const ignoreSealed = o.env?.RK_GATE_IGNORE_SEALED === "1";
+  const sealedNow = !ignoreSealed && receipt.stages.package?.ok ? (o.sealedFor ?? sealedFor)({ root: releaseRoot, commit, platform }) : null;
   const sealedIntact = Boolean(sealedNow && sealedNow.id === receipt.stages.package.sealed && sealedNow.digest === receipt.stages.package.manifestSha256);
-  const existingSealed = (() => { try { return (o.sealedFor ?? sealedFor)({ root: releaseRoot, commit, platform }); } catch { return null; } })();
-  const earlyTier = ["qualify", "release", "package"].includes(to) ? "release" : "compile";
+  const existingSealed = ignoreSealed ? null : (() => { try { return (o.sealedFor ?? sealedFor)({ root: releaseRoot, commit, platform }); } catch { return null; } })();
+  const earlyTier = to === "package" ? "release" : "compile";
   const tierAtLeast = (have, need) => have === "release" || need === "compile";
-  const publisherUploadOnly = to === "release" && !mobile;
   const appScope = appDir === "." ? [] : ["--scope", appDir];
   const appPackageJson = () => { const shown = git("show", `${commit}:${appDir === "." ? "" : `${appDir}/`}package.json`); return failed(shown) ? null : text(shown); };
   const pinFloor = async (installed) => {
@@ -1817,9 +1821,10 @@ async function runStages(o, args, root, git, io) {
   };
   const phaseTimings = [];
   let doorRegistryAdmissionFile = null;
+  let overrunTimer = null;
+  try {
   for (const stage of stages) {
-    if (stage === "check" && publisherUploadOnly && receipt.stages.check?.ok && tierAtLeast(receipt.stages.check.ruleTier ?? "compile", earlyTier)) { o.out(`${tag} [check] already passed (${receipt.stages.check.ruleTier ?? "compile"} tier) for this exact input (commit, tree, lockfiles, gate, toolchain)`); continue; }
-    if (stage === "compile" && existingSealed && (sealedIntact || o.env?.RK_GATE_SEALED_REUSE === "1")) { o.out(`${tag} [compile] already passed for the sealed set ${existingSealed.id} (manifest ${existingSealed.digest.slice(0, 12)}); no rows are read again`); continue; }
+    if (stage === "compile" && existingSealed && sealedIntact) { o.out(`${tag} [compile] already passed for the sealed set ${existingSealed.id} (manifest ${existingSealed.digest.slice(0, 12)}); no rows are read again`); continue; }
     if (stage === "compile" && receipt.stages.compile?.ok) {
       const outputsProblem = (o.compileReuseProblem ?? compileReuseProblem)(receipt.stages.compile, { env: o.env });
       const reuse = compileStageReuse({ outputsProblem, executorKind: executor.kind, stages, sealedIntact: sealedIntact || Boolean(existingSealed) });
@@ -1827,7 +1832,7 @@ async function runStages(o, args, root, git, io) {
       else if (reuse === "skip") { o.out(`${tag} [${stage}] already passed for this exact input (commit, tree, lockfiles, gate, toolchain) and its outputs are intact`); continue; }
       if (outputsProblem && !sealedIntact) o.out(`${tag} [${stage}] the recorded compile no longer stands: ${outputsProblem}; running it again (warm)`);
     }
-    if (((stage === "check" && publisherUploadOnly) || stage === "compile" || stage === "package") && sealedIntact) {
+    if ((stage === "compile" || stage === "package") && sealedIntact) {
       o.out(`${tag} [${stage}] already passed for the sealed set ${sealedNow.id} (manifest ${sealedNow.digest.slice(0, 12)})`); continue;
     }
     if (stage === "package" && existingSealed) {
@@ -1835,19 +1840,10 @@ async function runStages(o, args, root, git, io) {
       recordStageOutcome(receipt, stage, { ok: true, at: new Date().toISOString(), platform, sealed: existingSealed.id, manifestSha256: existingSealed.digest, reusedSealed: true });
       save(); continue;
     }
-    if (stage === "qualify" && to !== "qualify" && sealedIntact && receipt.stages.qualify?.ok && receipt.stages.qualify.manifestSha256 === sealedNow.digest) {
-      const problem = qualifyRecordProblem(receipt.stages.qualify);
-      if (!problem) { o.out(`${tag} [qualify] already passed for the sealed set ${sealedNow.id} (manifest ${sealedNow.digest.slice(0, 12)}; protected QA receipt ${receipt.stages.qualify.qaReceiptDigest.slice(0, 12)} verified)`); continue; }
-      o.out(`${tag} [qualify] the recorded result no longer stands: ${problem}; it runs again`);
-    }
-    if (to === "release" && !mobile && stage !== "release") {
-      o.err(`${tag} BLOCKED: [${stage}] --to release only uploads: the receipt must already record ${stage} for the sealed bytes on disk (${sealedNow ? `manifest ${sealedNow.digest.slice(0, 12)}` : "none found"}); run --to qualify on the host and stage again`);
-      return 1;
-    }
     if (ds && !(await openSnapshotStage({ o, ds, root, stage, tag }))) { recordStageOutcome(receipt, stage, { ok: false, at: new Date().toISOString(), snapshot: { path: ds.path, tree: ds.tree, intactAfter: false }, snapshotLock: ds.lock.token }); save(); o.err(`${tag} --to ${to} stopped before ${stage}: the snapshot is not the commit's bytes plus the ledger; nothing ran`); return 2; }
     let ok = false; const at = new Date().toISOString(); const stageStartedMs = Date.now(); let extra = {}; let directReceipt = null; let packageSigned = new Map();
     const stageTimer = { name: stage, startedAt: stageStartedMs, expectedMs: (o.stageExpectedMs ?? {})[stage] ?? 600000 };
-    const overrunTimer = setInterval(() => { for (const e of overrunEvents([stageTimer])) o.err(`${tag} [${stage}] OVERRUN: ${Math.round(e.overranMs / 1000)}s past expected ${Math.round(stageTimer.expectedMs / 1000)}s`); }, 30000);
+    overrunTimer = setInterval(() => { for (const e of overrunEvents([stageTimer])) o.err(`${tag} [${stage}] OVERRUN: ${Math.round(e.overranMs / 1000)}s past expected ${Math.round(stageTimer.expectedMs / 1000)}s`); }, 30000);
     if (overrunTimer.unref) overrunTimer.unref();
     if (stage === "check") {
       { const problem = await pinFloor(false); if (problem) { o.err(`${tag} BLOCKED: ${problem.message}; no class A row ran and nothing compiled`); return 1; } }
@@ -1860,7 +1856,19 @@ async function runStages(o, args, root, git, io) {
           if (note) o.out(`${tag} [check] note: ${note}`);
         }
       } catch {  }
-      ok = (await (o.runCheck ?? (() => main(["check", "--commit", ds ? commit : "HEAD", "--full-a", ...(ds ? ["--snapshot", ds.path] : []), ...appScope, "--rule-tier", earlyTier], { ...io, cwd: root, ...(ds ? { snapshotLock: ds.lock, snapshotLedger: ds.ledger?.entries ?? [] } : {}) })))(earlyTier)) === 0;
+      let appKnownFindings = false;
+      let appFreshPass = false;
+      const checkOut = (m) => { const line = String(m); if (/known finding\(s\) in /.test(line) || /cached pass/.test(line)) appKnownFindings = true; else if (/check: [0-9a-f]{12} passed \d+ rules \(/.test(line)) appFreshPass = true; return (io.out ?? o.out)(m); };
+      ok = (await (o.runCheck ?? (() => main(["check", "--commit", ds ? commit : "HEAD", "--full-a", ...(ds ? ["--snapshot", ds.path] : []), ...appScope, "--rule-tier", earlyTier], { ...io, out: checkOut, cwd: root, ...(ds ? { snapshotLock: ds.lock, snapshotLedger: ds.ledger?.entries ?? [] } : {}) })))(earlyTier)) === 0;
+      if (ok && ds && appFreshPass && !appKnownFindings) {
+        // The app check just passed on this tree with no baseline-known findings, so the child right-release calls
+        // (which refuse known findings of BUILD_REFUSES rules) need not run it again.
+        try {
+          const { guardVerdict } = await import("../guard-verdict.mjs");
+          const { BUILD_REFUSES } = await import("../app-check.mjs");
+          for (const t of earlyTier === "release" ? ["release", "compile"] : ["compile"]) guardVerdict({ commonDir, tree, tier: t, refuse: BUILD_REFUSES })?.pass();
+        } catch (e) { o.out(`${tag} [check] note: the app-check verdict was not primed for the child calls (${e.message}); they run it themselves`); }
+      }
       if (ok) {
         const planted = [
           { path: "src/x.test.mjs", text: "test()" }, { path: "src/a.mjs", text: "// EN-EXCEPTION" },
@@ -1871,21 +1879,20 @@ async function runStages(o, args, root, git, io) {
         const detected = new Set(scanEnforcement(planted, { journeyCrates: new Set(["crates/journey"]) }).map((f) => f.id));
         const missing = EN_RULES.map((r) => r.id).filter((id) => !detected.has(id));
         if (missing.length) { o.err(`${tag} BLOCKED: [check] EN scanner self-check failed, planted cases not detected: ${missing.join(", ")}`); ok = false; }
-        else o.out(`${tag} [check] EN1-EN7 scanner self-check passed (planted cases detected; app findings advisory until Step 3)`);
-      }
-      if (ok && stages.includes("qualify") && !mobile && PLATFORMS.includes(platform)) {
-        const shape = await journeysShapeProblems({ o, git, commit, appDir, base: ds ? ds.path : root, platform });
-        if (shape.length) { for (const line of shape) o.err(`${tag} BLOCKED: [check] ${line}`); ok = false; }
-        if (ok && !o.skipQualifyReadiness) {
-          const baseDir = ds ? ds.path : root;
-          const listed = git("ls-tree", "-r", "--name-only", "-z", ds ? commit : "HEAD");
-          const allFiles = failed(listed) ? [] : text(listed).split("\0").filter(Boolean);
-          const scopedFiles = appDir === "." ? allFiles : allFiles.filter((f) => f === appDir || f.startsWith(`${appDir}/`));
-          const running = qaAppAlreadyRunningProblems({ platform: o.platform, files: scopedFiles, root: baseDir, readFile: o.readFile, spawnSync: (c, a, opts) => o.spawn(c, a, opts) });
-          for (const problem of running) { o.err(`${tag} BLOCKED: [check] ${problem}`); ok = false; }
-          if (ok) {
-            const kc = await qaKeychainSshReadinessOutcome({ platform: o.platform, env: o.env, files: scopedFiles, root: baseDir, readFile: o.readFile, detectSession: detectMacSigningSession, requireGui: requireMacGuiSession, probeAgent: () => requestSigningAgent({ schema: 1, type: "probe" }) });
-            if (kc.status === "fail") { o.err(`${tag} BLOCKED: [check] ${kc.detail}`); ok = false; }
+        else o.out(`${tag} [check] EN1-EN7 scanner self-check passed (planted cases detected)`);
+        if (ok) {
+          // The planted cases prove the scanner works; this scans the commit's actual files. Advisory in Step 1, blocking once
+          // RK_GATE_EN_BLOCKING=1 (Step 3 toggle).
+          const enMode = o.env.RK_GATE_EN_BLOCKING === "1" ? "blocking" : "advisory";
+          const enListed = git("ls-tree", "-r", "--name-only", "-z", ds ? commit : "HEAD");
+          if (failed(enListed)) { o.err(`${tag} BLOCKED: [check] EN scan cannot list the commit's files: ${why(enListed)}`); ok = false; }
+          else {
+            const enFiles = text(enListed).split("\0").filter(Boolean).filter((f) => appDir === "." || f === appDir || f.startsWith(`${appDir}/`));
+            const en = scanSnapshotEnforcement({ root: ds ? ds.path : root, files: enFiles, mode: enMode, appOwned: !rightkitIdentityAt(git, ds ? commit : "HEAD") });
+            const say = enMode === "blocking" ? o.err : o.out;
+            for (const line of en.lines.slice(0, 50)) say(`${tag} [check] ${enMode === "blocking" ? "BLOCKED: " : "advisory: "}${line}`);
+            o.out(`${tag} [check] EN scan of the commit's files (${enMode}): ${en.scanned} scanned, ${en.findings.length} finding(s), ${en.unreadable.length} unreadable`);
+            if (!en.ok) ok = false;
           }
         }
       }
@@ -1895,21 +1902,33 @@ async function runStages(o, args, root, git, io) {
       { const problem = await pinFloor(true); if (problem) { o.err(`${tag} BLOCKED: ${problem.message}; nothing compiled`); return 1; } }
       const sidecarConfigs = sidecarConfigsOf();
       ok = true;
-      const wantsAdmission = shouldRunPackageAdmission({ stages, mobile, platform });
+      // Registry pin checks run on --to compile too: without --platform the host's own platform is admitted.
+      const admitPlatform = platform ?? (o.platform === "win32" ? "win" : o.platform === "darwin" ? "mac" : null);
+      const wantsAdmission = shouldRunPackageAdmission({ stages, mobile, platform: admitPlatform });
       const admissionDryRun = async (when) => {
-        o.out(`${tag} [compile] release admission dry-run for ${platform} ${when} (right-release build --platform ${platform} --dry-run)`);
-        if (!await rightRelease(stage, ["build", "--platform", platform, "--dry-run"])) { o.err(`${tag} BLOCKED: [compile] the release admission (pin freshness, host tools, credentials, signing hosts) refused ${platform}; nothing compiled`); return false; }
+        o.out(`${tag} [compile] release admission dry-run for ${admitPlatform} ${when} (right-release build --platform ${admitPlatform} --dry-run)`);
+        if (!await rightRelease(stage, ["build", "--platform", admitPlatform, "--dry-run"])) { o.err(`${tag} BLOCKED: [compile] the release admission (pin freshness, host tools, credentials, signing hosts) refused ${admitPlatform}; nothing compiled`); return false; }
         return true;
       };
       const admissionAfterStaging = wantsAdmission && executor.kind === "broker" && Boolean(ds);
       if (wantsAdmission && !admissionAfterStaging) ok = await admissionDryRun("before any compile");
       if (ok && wantsAdmission && admissionAfterStaging) {
         const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "rk-door-registry-")), "admission.json");
-        o.out(`${tag} [compile] registry admission for ${platform} before any compile (right-release build --platform ${platform} --registry-admission-out)`);
-        if (await rightRelease(stage, ["build", "--platform", platform, "--registry-admission-out", file])) doorRegistryAdmissionFile = file;
-        else { o.err(`${tag} BLOCKED: [compile] the registry admission (pin freshness against the registries; signing secrets in the environment) refused ${platform}; nothing compiled`); ok = false; }
+        o.out(`${tag} [compile] registry admission for ${admitPlatform} before any compile (right-release build --platform ${admitPlatform} --registry-admission-out)`);
+        if (await rightRelease(stage, ["build", "--platform", admitPlatform, "--registry-admission-out", file])) doorRegistryAdmissionFile = file;
+        else { o.err(`${tag} BLOCKED: [compile] the registry admission (pin freshness against the registries; signing secrets in the environment) refused ${admitPlatform}; nothing compiled`); ok = false; }
       }
-      if (ok && ds && sidecarConfigs.length > 0 && !o.runCompile) {
+      // Phase 1 also covers an app with no sidecar config whose Tauri crate binds a frontendDist: its web assets must exist before any compile.
+      const frontendDistBound = () => {
+        if (!ds) return false;
+        try {
+          const tl = git("ls-tree", "-r", "--name-only", "-z", commit);
+          if (failed(tl)) return false;
+          const confDirs = new Set(text(tl).split("\0").filter((f) => /(^|\/)(tauri\.conf\.json5?|Tauri\.toml)$/.test(f) && (appDir === "." || f.startsWith(`${appDir}/`))).map((f) => path.posix.dirname(f)));
+          return [...confDirs].some((dir) => sidecarBoundCrate({ dir: path.join(ds.path, ...(dir === "." ? [] : dir.split("/"))), exists: o.exists, readFile: o.readFile }).bound);
+        } catch { return false; }
+      };
+      if (ok && ds && (sidecarConfigs.length > 0 || frontendDistBound()) && !o.runCompile) {
         o.out(`${tag} [compile] running non-sidecar clippy/doc checks before staging web assets and sidecars`);
         ok = (await main(["--all", "--commit", commit, "--snapshot", ds.path, ...appScope], { ...io, cwd: root, readStdin: () => "", snapshotLock: ds.lock, classAEarlier: true, preSidecarFastDiag: true, seamScope: appDir === "." ? null : [appDir], snapshotLedger: ds.ledger?.entries ?? [] })) === 0;
       }
@@ -1924,6 +1943,7 @@ async function runStages(o, args, root, git, io) {
         if (ds.carriedOutputs?.size && uncovered.length === 0) ok = await admissionDryRun("after the sidecars were staged, before the app compiles");
         else o.out(`${tag} [compile] release admission dry-run skipped here: no broker receipt names the Cargo target of ${uncovered.length ? uncovered.map((w) => path.relative(root, w).replaceAll("\\", "/") || ".").join(", ") : "the app"} yet; the package stage's build runs the same admission rows at its start`);
       }
+      const journeyOwed = { planned: [], binaries: [] };
       let compiledDirs = []; let compiledBins = null; let qualifyOwed = []; let limitedEvidence = [];
       const reportOutputs = (dirs, bins = null, byCargoDir = []) => {
         compiledDirs = [...dirs]; compiledBins = bins;
@@ -1934,19 +1954,17 @@ async function runStages(o, args, root, git, io) {
           if (!ds.carriedOutputs?.has(key)) (ds.carriedOutputs ??= new Map()).set(key, dir);
         }
       };
-      if (ok) ok = (await (o.runCompile ?? (() => main(ds ? ["--all", "--commit", commit, "--snapshot", ds.path, ...appScope] : ["--all"], { ...io, cwd: root, readStdin: () => "", ...(ds ? { snapshotLock: ds.lock, classAEarlier: true, seamScope: appDir === "." ? null : [appDir], snapshotLedger: ds.ledger?.entries ?? [], onCompileLedger: (entries) => { ds.compileAdmitted = entries; }, onDirectReceipt: (r) => { directReceipt = r; }, onCompileOutputs: reportOutputs, onQualifyOwed: (list) => { qualifyOwed = list; }, onLimitedEvidence: (list) => { limitedEvidence = list; } } : {}) })))({ reportOutputs })) === 0;
+      if (ok) ok = (await (o.runCompile ?? (() => main(ds ? ["--all", "--commit", commit, "--snapshot", ds.path, ...appScope] : ["--all"], { ...io, cwd: root, readStdin: () => "", ...(ds ? { snapshotLock: ds.lock, classAEarlier: true, seamScope: appDir === "." ? null : [appDir], snapshotLedger: ds.ledger?.entries ?? [], onCompileLedger: (entries) => { ds.compileAdmitted = entries; }, onDirectReceipt: (r) => { directReceipt = r; }, onCompileOutputs: reportOutputs, onJourneyBinaries: (v) => { journeyOwed.planned = v.planned; journeyOwed.binaries = v.binaries; }, onDependenciesInstalled: (installedAt) => { (ds.stagedEnv ??= {}).RK_GATE_DEPS_INSTALLED = installedAt; }, onQualifyOwed: (list) => { qualifyOwed = list; }, onLimitedEvidence: (list) => { limitedEvidence = list; } } : {}) })))({ reportOutputs })) === 0;
       if (directReceipt) extra = { ...extra, direct: directReceipt };
       if (qualifyOwed.length) extra = { ...extra, qualifyOwed };
       if (limitedEvidence.length) extra = { ...extra, limitedEvidence };
       if (ok) extra = { ...extra, outputs: compileOutputsRecord({ dirs: compiledDirs, env: o.env, builtBins: compiledBins }) };
-      if (ok) {
-        const journeyBins = [];
-        for (const [dir, entry] of Object.entries(compiledBins ?? {})) {
-          const profile = Array.isArray(entry) ? "release" : entry?.profile ?? "release";
-          const bins = Array.isArray(entry) ? entry : entry?.bins ?? [];
-          for (const b of bins) journeyBins.push(path.join(dir, ...profile.split("/"), process.platform === "win32" ? `${b}.exe` : b));
-        }
-        if (journeyBins.length) extra = { ...extra, journeyBinaries: journeyReceiptEntries(journeyBins) };
+      if (ok && journeyOwed.planned.length) {
+        // GC-I10: the receipt records the e2e/journey test executables this compile actually produced (path + SHA-256), not the app's own bins.
+        const entries = journeyReceiptEntries(journeyOwed.binaries.map((x) => x.executable));
+        const problem = journeyBinariesProblem(entries);
+        if (problem) { o.err(`${tag} BLOCKED: [compile] ${problem}; ${journeyOwed.planned.length} e2e/journey scan(s) were planned`); ok = false; }
+        else extra = { ...extra, journeyBinaries: entries };
       }
       if (ok && ds && directReceipt?.declaredInputDigests) {
         const { declaredInputProblems } = await import("../stage-ledger.mjs");
@@ -2027,38 +2045,6 @@ async function runStages(o, args, root, git, io) {
           return 2;
         }
       }
-    } else {
-      const sealed = receipt.stages.package?.ok ? receipt.stages.package : null;
-      const current = sealed ? (o.sealedFor ?? sealedFor)({ root: releaseRoot, commit, platform }) : null;
-      if (!sealed || !current || current.id !== sealed.sealed || current.digest !== sealed.manifestSha256) {
-        o.err(`${tag} BLOCKED: [${stage}] needs the sealed set the package stage produced for this commit, unchanged (sealed manifest digest)`);
-        ok = false;
-      } else if (stage === "release" && mobile) {
-        const releaseTier = receipt.stages.check?.ok && receipt.stages.check.ruleTier === "release"
-          ? (o.out(`${tag} [release] the release tier already passed at check for this exact input; not run again`), 0)
-          : await (o.runReleaseCheck ?? (() => main(["check", "--commit", ds ? commit : "HEAD", "--full-a", ...(ds ? ["--snapshot", ds.path] : []), ...appScope, "--rule-tier", "release"], { ...io, cwd: root, ...(ds ? { snapshotLock: ds.lock } : {}) })))();
-        if (releaseTier !== 0) { o.err(`${tag} [release] the release tier (every rule and scan) is red for ${commit.slice(0, 12)}; nothing was uploaded`); ok = false; }
-        else ok = await rightRelease(stage, ["upload", "--platform", platform, "--release", sealed.sealed, "--apply"]);
-        extra = { sealed: sealed.sealed, manifestSha256: sealed.manifestSha256, track: platform === "ios" ? "testflight" : "play-internal", ruleTier: "release" };
-      } else if (stage === "qualify") {
-        const releaseTier = receipt.stages.check?.ok && receipt.stages.check.ruleTier === "release"
-          ? (o.out(`${tag} [qualify] the release tier already passed at check for this exact input; not run again`), 0)
-          : await (o.runReleaseCheck ?? (() => main(["check", "--commit", ds ? commit : "HEAD", "--full-a", ...(ds ? ["--snapshot", ds.path] : []), ...appScope, "--rule-tier", "release"], { ...io, cwd: root, ...(ds ? { snapshotLock: ds.lock } : {}) })))();
-        if (releaseTier !== 0) { o.err(`${tag} [qualify] the release tier (every rule and scan) is red for ${commit.slice(0, 12)}; nothing was qualified`); ok = false; }
-        else {
-          const owedProblems = qualifyOwedProblem({ o, git, commit, appDir, base: ds ? ds.path : root, owed: receipt.stages.compile?.qualifyOwed ?? [] });
-          for (const p of owedProblems) o.err(`${tag} BLOCKED: [qualify] ${p}`);
-          ok = owedProblems.length === 0 && await rightRelease(stage, ["qa", "--stage", "installed", "--platform", platform, "--release", sealed.sealed]);
-        }
-        extra = { sealed: sealed.sealed, manifestSha256: sealed.manifestSha256, ruleTier: "release", ...(ok ? { qaReceiptDigest: (o.installedQaReceiptDigest ?? installedQaReceiptDigest)({ repoRoot: releaseRoot, releaseId: sealed.sealed, platform }) } : {}) };
-      } else {
-        if (!receipt.stages.qualify?.ok || receipt.stages.qualify.manifestSha256 !== sealed.manifestSha256) { o.err(`${tag} BLOCKED: [release] the sealed set was not qualified (installed QA) in this door run's receipt`); ok = false; }
-        else if (qualifyRecordProblem(receipt.stages.qualify)) { o.err(`${tag} BLOCKED: [release] the recorded qualification no longer stands: ${qualifyRecordProblem(receipt.stages.qualify)}; nothing was uploaded`); ok = false; }
-        else if (sealedProviderOf(sealedNow) === "r2-rightapps" && sealedNow?.digest === sealed.manifestSha256 && !(o.env.GITHUB_ACTIONS === "true" && o.env.RIGHTKIT_PUBLISHER === "github-environment")) {
-          ok = await rightReleaseFromCheckout(stage, ["publish-update", "--release", sealed.sealed, "--platform", platform, "--tier", tier]); extra = { sealed: sealed.sealed, manifestSha256: sealed.manifestSha256, tier, route: "r2-local" };
-        }
-        else { ok = await rightRelease(stage, ["upload", "--release", sealed.sealed, "--platform", platform, "--tier", tier]); extra = { sealed: sealed.sealed, manifestSha256: sealed.manifestSha256, tier }; }
-      }
     }
     if (ds) {
       const closed = await closeSnapshotStage({ o, ds, root, stage, step: stage, tag, signedInPlace: packageSigned });
@@ -2066,15 +2052,19 @@ async function runStages(o, args, root, git, io) {
       extra = { ...extra, snapshot: { path: ds.path, tree: ds.tree, intactAfter: closed.ok, ledger: receiptLedger(closed.entries) }, snapshotLock: ds.lock.token };
       if (!closed.ok) { recordStageOutcome(receipt, stage, { ok: false, at, ...extra }); save(); o.err(`${tag} --to ${to} stopped at ${stage}: the result covers no known bytes`); return 2; }
     }
-    if (ok && Date.now() - stageStartedMs > stageTimer.expectedMs * 2) { clearInterval(overrunTimer); recordStageOutcome(receipt, stage, { ok: false, at, ...extra, overrunHard: true }); save(); o.err(`${tag} --to ${to} stopped at ${stage}: OVERRUN HARD: ${Math.round((Date.now() - stageStartedMs) / 1000)}s exceeded 2x the expected ${Math.round(stageTimer.expectedMs / 1000)}s; nothing after it ran`); return 2; }
     recordStageOutcome(receipt, stage, { ok, at, ...extra });
     save();
-    clearInterval(overrunTimer);
+    clearInterval(overrunTimer); overrunTimer = null;
     for (const e of overrunEvents([stageTimer], Date.now())) o.err(`${tag} [${stage}] OVERRUN at end: ${Math.round(e.overranMs / 1000)}s past expected`);
     phaseTimings.push(`${stage} ${seconds(Date.now() - stageStartedMs)}${ok ? "" : " (failed)"}`);
     o.out(`${tag} [${stage}] ${ok ? "passed" : "failed"} in ${seconds(Date.now() - stageStartedMs)}`);
-    if (!ok) { o.err(`${tag} --to ${to} stopped at ${stage}: nothing after it ran; phase timings: ${phaseTimings.join(", ")}`); return 1; }
+    if (!ok) {
+      o.err(`${tag} --to ${to} stopped at ${stage}: nothing after it ran; phase timings: ${phaseTimings.join(", ")}`);
+      if (stage !== "check") for (const line of failureBreakdownLines({ stage, to, commit, platform })) o.err(`${tag} ${line}`);
+      return 1;
+    }
   }
+  } finally { if (overrunTimer) clearInterval(overrunTimer); }
   o.out(`${tag} --to ${to} passed: ${stages.join(", ")}; phase timings: ${phaseTimings.join(", ") || "none ran"}`);
   return 0;
 }
@@ -2095,13 +2085,17 @@ function stageForPublisher(o, args, root, git) {
   if (inventory.refusal) { o.err(`${tag} cannot read the app configuration of ${commit.slice(0, 12)}: ${inventory.refusal}`); return 2; }
   const { appRoot, appDir } = appRootOf({ root, cwd: o.cwd, configDirs: inventory.dirs });
   const receipt = (o.readReceipt ?? readReceipt)({ commonDir, commit, app: appDir });
-  const pack = receipt?.stages?.package; const qual = receipt?.stages?.qualify;
+  const pack = receipt?.stages?.package;
   const releaseRoot = root;
   const sealed = pack?.ok ? (o.sealedFor ?? sealedFor)({ root: releaseRoot, commit, platform }) : null;
-  if (!pack?.ok || !qual?.ok || pack.platform !== platform || qual.manifestSha256 !== pack.manifestSha256 || !sealed || sealed.id !== pack.sealed || sealed.digest !== pack.manifestSha256) {
-    o.err(`${tag} BLOCKED: stage needs this host's receipt for ${commit.slice(0, 12)} with package and qualify passed on ${platform} and the sealed set unchanged; run rightkit-gate --to qualify --platform ${platform} first`);
+  if (!pack?.ok || pack.platform !== platform || !sealed || sealed.id !== pack.sealed || sealed.digest !== pack.manifestSha256) {
+    o.err(`${tag} BLOCKED: stage needs this host's receipt for ${commit.slice(0, 12)} with package passed on ${platform} and the sealed set unchanged; run rightkit-gate --to package --platform ${platform} first`);
     return 1;
   }
+  // The gate ends at package (NN-5): installed QA runs outside it and writes the L18 QA receipt, which the publisher requires and binds to the sealed package digest.
+  const qaReceiptFile = option("--qa-receipt") ? path.resolve(o.cwd, option("--qa-receipt")) : null;
+  const qaProblem = qaReceiptFileProblem(qaReceiptFile, { sealedPackageSha256: sealed.digest });
+  if (qaProblem) { o.err(`${tag} BLOCKED: ${qaProblem}; nothing was staged`); return 1; }
   const releaseTag = `rightkit-staging-${receiptKey(commit, appDir)}`;
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "rightkit-stage-"));
   try {
@@ -2115,7 +2109,9 @@ function stageForPublisher(o, args, root, git) {
       const made = gh("release", "create", releaseTag, "--draft", "--target", commit, "--title", `staging ${commit.slice(0, 12)}`, "--notes", "Sealed and qualified sets for the trusted publisher; not a release.");
       if (failed(made)) { o.err(`${tag} could not create the draft ${releaseTag}: ${text(made).trim()}`); return 1; }
     }
-    const up = gh("release", "upload", releaseTag, archive, receiptFile, "--clobber");
+    const qaAsset = path.join(work, `qa-receipt-${platform}.json`);
+    fs.copyFileSync(qaReceiptFile, qaAsset);
+    const up = gh("release", "upload", releaseTag, archive, receiptFile, qaAsset, "--clobber");
     if (failed(up)) { o.err(`${tag} could not upload to ${releaseTag}: ${text(up).trim()}`); return 1; }
     o.out(`${tag} staged ${sealed.id}/${platform} (manifest ${sealed.digest.slice(0, 12)}) in draft ${releaseTag}`);
     if (tier) {
@@ -2130,8 +2126,9 @@ function stageForPublisher(o, args, root, git) {
 
 async function walkDoorSnapshot(o, ds, root) {
   const snap = await import("../snapshot.mjs");
-  const tracked = new Set((o.treeEntries ?? snap.treeEntries)(root, ds.commit).map((e) => e.path));
-  const dependencyRoots = (o.dependencyDirs ?? snap.dependencyDirs)((o.treeEntries ?? snap.treeEntries)(root, ds.commit), o.platform);
+  const entries = (o.treeEntries ?? snap.treeEntries)(root, ds.commit);
+  const tracked = new Set(entries.map((e) => e.path));
+  const dependencyRoots = (o.dependencyDirs ?? snap.dependencyDirs)(entries, o.platform);
   const { walkSnapshot } = await import("../stage-ledger.mjs");
   return (o.walkSnapshot ?? walkSnapshot)({ dir: ds.path, tracked, dependencyRoots, env: o.env, platform: o.platform });
 }
@@ -2187,21 +2184,6 @@ export function packageSignedInPlace({ ds, receipt, readFile = (f) => fs.readFil
     const now = createHash("sha256").update(readFile(file)).digest("hex");
     if (now === e.sha256) continue;
     if (doc.files.some((f) => f?.preSignSha256 === e.sha256 && f?.signedSha256 === now)) out.set(e.path, { sha256Before: e.sha256, sha256After: now });
-  }
-  return out;
-}
-
-export function readSignedInPlaceReport(file, snapshotDir, { readFile = (f) => fs.readFileSync(f, "utf8"), exists = fs.existsSync } = {}) {
-  const out = new Map();
-  if (!exists(file)) return out;
-  const report = JSON.parse(readFile(file));
-  if (report?.schema !== "rightkit.signed-in-place/1" || !Array.isArray(report.files)) throw new Error(`${file} is not a rightkit.signed-in-place/1 report`);
-  for (const f of report.files) {
-    const rel = typeof f?.path === "string" ? path.relative(snapshotDir, path.resolve(f.path)) : "";
-    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) throw new Error(`${file} names ${f?.path}, which is not inside the snapshot ${snapshotDir}`);
-    if (!/^[0-9a-f]{64}$/.test(f.sha256Before ?? "") || !/^[0-9a-f]{64}$/.test(f.sha256After ?? "")) throw new Error(`${file}: ${rel} lacks its before/after sha256`);
-    if (!/\.(exe|dll)$/i.test(rel)) throw new Error(`${file} names ${rel}, which is not an executable or library the signer signs`);
-    out.set(rel.split(path.sep).join("/"), { sha256Before: f.sha256Before, sha256After: f.sha256After });
   }
   return out;
 }
@@ -2347,10 +2329,15 @@ const sidecarStateFile = (snapshotPath, { config, target, mode }) => path.join(p
 const fileSha256 = (file) => { try { return createHash("sha256").update(fs.readFileSync(file)).digest("hex"); } catch { return null; } };
 export const stagedFilesDigest = (file) => { try { const r = JSON.parse(fs.readFileSync(file, "utf8")); if (!Array.isArray(r?.files)) return null; return createHash("sha256").update(JSON.stringify(r.files.map((x) => [x?.path ?? null, x?.sha256 ?? null]).sort())).digest("hex"); } catch { return null; } };
 
-export async function stageSidecarsOnce({ o, ds, root, git = null, configs, appDir, cli, commonDir, commit, tree, stage, executor = null, tag = "rightkit-gate:", target = null }) {
+// "host" is never a staged key: [compile] and [package] must name the same concrete target triple to share one staging and its state file.
+export function concreteHostTarget(o = {}) {
+  try { return hostTarget(o.platform ?? process.platform, o.arch ?? process.arch); } catch { return "host"; }
+}
+
+async function stageSidecarsOnceUnlocked({ o, ds, root, git = null, configs, appDir, cli, commonDir, commit, tree, stage, executor = null, tag = "rightkit-gate:", target = null }) {
   const staged = ds.sidecarsStaged instanceof Set ? ds.sidecarsStaged : (ds.sidecarsStaged = new Set());
-  const key = target ?? "host";
-  const markStaged = () => { if (o.env) o.env.RK_GATE_SIDECARS_STAGED = snapshotAppRootOf(ds.path, appDir); };
+  const key = target ?? concreteHostTarget(o);
+  const markStaged = () => { const e = (ds.stagedEnv ??= {}); e.RK_GATE_SIDECARS_STAGED = snapshotAppRootOf(ds.path, appDir); e.RK_GATE_SIDECARS_TARGET = key; };
   if (staged.has(key)) { markStaged(); return true; }
   staged.add(key);
   if (!configs.length) return true;
@@ -2362,7 +2349,7 @@ export async function stageSidecarsOnce({ o, ds, root, git = null, configs, appD
     const carrier = await carrierForChildren({ o, ds, root, git, executor, stage, tag, appDir });
     if (carrier.refusal) { o.err(`${tag} BLOCKED: ${carrier.refusal}; nothing was staged`); return false; }
     const run = startRun({ commonDir, commit, tree, stage, source });
-    const mode = stage === "dev" ? "dev" : "release"; const stateFile = sidecarStateFile(ds.path, { config, target: key, mode });
+    const mode = "release"; const stateFile = sidecarStateFile(ds.path, { config, target: key, mode });
     let prior = null; try { prior = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { prior = null; }
     const partsNow = (dirs) => (git && Array.isArray(dirs) ? sidecarSourceKeyParts({ git, commit, config, target: key, mode, dirs, env: o.env, gateIdentity: sidecarGateIdentity(o.gatePackage) }) : null);
     const keyOf = (parts) => (parts ? createHash("sha256").update(JSON.stringify(parts)).digest("hex") : null);
@@ -2379,7 +2366,7 @@ export async function stageSidecarsOnce({ o, ds, root, git = null, configs, appD
     let r;
     try {
       o.out(`${tag} [${stage}] right-release stage-sidecar --config ${path.join(ds.path, config)}${target ? ` --target ${target}` : ""}${unchanged ? " --if-stale (its sources are those of the last staging: the staged files are checked, nothing is built)" : ""} (from the snapshot ${ds.path})`);
-      r = (o.spawnCapture ?? ((cmd, a, opts) => spawnInherit(cmd, a, { ...opts, encoding: "utf8", maxBuffer: 1 << 26 })))(process.execPath, [cli, "stage-sidecar", "--config", path.join(ds.path, config), ...(target ? ["--target", target] : []), ...(unchanged ? ["--if-stale"] : []), "--json"], { cwd: snapshotAppRootOf(ds.path, appDir), env: carriedEnv(carrier, { ...cleanEnv, ...run.env, RIGHTKIT_BUILD_MODE: stage === "dev" ? "dev" : "release" }) });
+      r = (o.spawnCapture ?? ((cmd, a, opts) => spawnInherit(cmd, a, { ...opts, encoding: "utf8", maxBuffer: 1 << 26 })))(process.execPath, [cli, "stage-sidecar", "--config", path.join(ds.path, config), ...(target ? ["--target", target] : []), ...(unchanged ? ["--if-stale"] : []), "--json"], { cwd: snapshotAppRootOf(ds.path, appDir), env: carriedEnv(carrier, { ...cleanEnv, ...run.env, RIGHTKIT_BUILD_MODE: "release" }) });
     } finally { endRun(run); }
     const carriedOk = await carrier.finish({ stage });
     if (r?.stderr) o.err(String(r.stderr).trimEnd());
@@ -2411,36 +2398,6 @@ export async function stageSidecarsOnce({ o, ds, root, git = null, configs, appD
   }
   markStaged();
   return true;
-}
-
-export function qualifyOwedProblem({ o, git, commit, appDir = ".", base, owed }) {
-  if (!Array.isArray(owed) || !owed.length) return [];
-  const listed = git("ls-tree", "-r", "--name-only", "-z", commit);
-  const configs = (failed(listed) ? [] : text(listed).split("\0").filter((f) => /(^|\/)right-release\.config\.(json|mjs)$/.test(f)).filter((f) => appDir === "." || f.startsWith(`${appDir}/`)));
-  const declared = configs.some((f) => { try { return /\bqa\b[\s\S]*(^|[\s,{])["']?journeys["']?\s*:/m.test(o.readFile(path.join(base, f))); } catch { return false; } });
-  if (declared) return [];
-  return owed.map((x) => `${x.id} (${x.kind}${x.dir ? ` ${x.dir}` : ""}) is owed to qualification (${x.reason}) but no release config under ${appDir} declares qa.journeys, so nothing would run it; declare qa.journeys with a journeys.toml that covers it`);
-}
-
-export async function journeysShapeProblems({ o, git, commit, appDir = ".", base, platform }) {
-  const listed = git("ls-tree", "-r", "--name-only", "-z", commit);
-  const configs = (failed(listed) ? [] : text(listed).split("\0").filter((f) => /(^|\/)right-release\.config\.(json|mjs)$/.test(f)).filter((f) => appDir === "." || f.startsWith(`${appDir}/`)));
-  const problems = [];
-  let judge = null;
-  for (const config of configs) {
-    let body;
-    try { body = String(o.readFile(path.join(base, config))); } catch { continue; }
-    const m = /\bjourneys["']?\s*:\s*\{[^{}]*?\bmanifest["']?\s*:\s*["']([^"']+)["']/.exec(body);
-    if (!m) continue;
-    const manifestRel = path.posix.join(path.posix.dirname(config), m[1]);
-    let manifestText;
-    try { manifestText = String(o.readFile(path.join(base, manifestRel))); } catch { continue; }
-    judge ??= (await import("../release-qa-hardening.mjs")).criticalJourneySelectionProblems;
-    let found;
-    try { found = judge(manifestText, platform); } catch { continue; }
-    for (const line of found) problems.push(`${manifestRel}: ${line}`);
-  }
-  return problems;
 }
 
 export function committedWebBuildConfigs({ o, git, commit, appDir = ".", base }) {
@@ -2483,16 +2440,29 @@ export function webBuildCacheList(cacheDir, declared) {
   return listed.every((rel) => declared.includes(rel)) ? listed : null;
 }
 
-export async function stageWebBuildOnce({ o, ds, root, git = null, appDir, cli, commonDir, commit, tree, stage, executor = null, tag = "rightkit-gate:" }) {
-  if (ds.webBuilt) return true;
+// L5 (NN-28): staging into one snapshot is serialised across gate processes by a per-snapshot staging lock; a holder whose process
+// died is reclaimed, a live holder is waited for. Taken once per stage function, never nested.
+async function underStagingLock({ o, ds }, fn) {
+  if (o.skipStagingLock === true || !ds?.path || !(o.exists ?? fs.existsSync)(path.dirname(ds.path))) return await fn();
+  const { withSnapshotStagingLock } = await import("../snapshot.mjs");
+  return await withSnapshotStagingLock(ds.path, fn);
+}
+export const stageSidecarsOnce = (args) => underStagingLock(args, () => stageSidecarsOnceUnlocked(args));
+export const stageWebBuildOnce = (args) => underStagingLock(args, () => stageWebBuildOnceUnlocked(args));
+export const stageWindowsIdentityOnce = (args) => underStagingLock(args, () => stageWindowsIdentityOnceUnlocked(args));
+
+const markWebBuilt = (ds, appDir) => { (ds.stagedEnv ??= {}).RK_GATE_WEB_BUILT = snapshotAppRootOf(ds.path, appDir); };
+
+async function stageWebBuildOnceUnlocked({ o, ds, root, git = null, appDir, cli, commonDir, commit, tree, stage, executor = null, tag = "rightkit-gate:" }) {
+  if (ds.webBuilt) { if (ds.webBuildMarked) markWebBuilt(ds, appDir); return true; }
   ds.webBuilt = true;
   const { readDeclaredInputs, SnapshotRequestError } = await import("../compile-inputs.mjs");
   let declared;
   try { declared = readDeclaredInputs(ds.path).map((x) => x.split(/[\\/]/).join("/")); }
   catch (e) { if (e instanceof SnapshotRequestError) return true; throw e; }
   const absent = () => declared.filter((rel) => !(o.exists ?? fs.existsSync)(path.join(ds.path, ...rel.split("/"))));
-  const markBuilt = () => { if (declared.length && o.env) o.env.RK_GATE_WEB_BUILT = snapshotAppRootOf(ds.path, appDir); };
-  if (!absent().length) { markBuilt(); return true; }
+  const markBuilt = () => { ds.webBuildMarked = true; markWebBuilt(ds, appDir); };
+  if (!absent().length) { if (declared.length) markBuilt(); return true; }
   const configs = git ? committedWebBuildConfigs({ o, git, commit, appDir, base: ds.path }) : [];
   if (!configs.length) { o.out(`${tag} [${stage}] declared compile input(s) ${absent().join(", ")} are absent from the snapshot and no release config under ${appDir} declares web.build; the compile will report them missing`); return true; }
   const { declaredOutputProblems } = await import("../stage-ledger.mjs");
@@ -2539,11 +2509,13 @@ export async function stageWebBuildOnce({ o, ds, root, git = null, appDir, cli, 
       } catch (e) { o.out(`${tag} [${stage}] web-build ${config}: the dist cache was not written (${e.message}); the next run builds again`); }
     }
   }
-  if (!absent().length) markBuilt();
+  // web-build ran (or was restored) and its outputs were verified against the ledger above; the declared inputs still absent here
+  // belong to the sidecar and identity stages and are not a reason to run web-build again.
+  markBuilt();
   return true;
 }
 
-export async function stageWindowsIdentityOnce({ o, ds, root, git = null, appDir, cli, commonDir, commit, tree, stage, executor = null, tag = "rightkit-gate:" }) {
+async function stageWindowsIdentityOnceUnlocked({ o, ds, root, git = null, appDir, cli, commonDir, commit, tree, stage, executor = null, tag = "rightkit-gate:" }) {
   if (ds.identityBuilt) return true;
   ds.identityBuilt = true;
   const { readDeclaredInputs, SnapshotRequestError } = await import("../compile-inputs.mjs");
@@ -2836,7 +2808,7 @@ async function runUnitSnapshot(o, args, root, git, io, option) {
   const executor = (o.resolveExecutor ?? gateResolveExecutor)({ env: o.env, platform: o.platform, exists: o.exists, which, readFile: o.readFile }); applyExecutorEnv(o, executor);
   if (executor.kind === "refuse") { o.err(`${tag} BLOCKED: ${executor.problem}`); return 1; }
   if (option("--ci-proof-out") && executor.kind !== "broker") { o.err(`${tag} BLOCKED: --ci-proof-out requires the managed snapshot broker`); return 1; }
-  { const decided = routePlan(o, { to: option("--to"), stages: [], devTest: true, executor });
+  { const decided = routePlan(o, { to: option("--to"), stages: [], executor });
     if (decided.refusal?.code === "RK_BROKER_CAPABILITY_MISSING") { o.err(`${tag} BLOCKED: ${decided.refusal.code}: ${decided.refusal.message}; nothing ran`); return 1; } }
   const common = git("rev-parse", "--git-common-dir");
   if (failed(common) || !text(common).trim()) { o.err(`${tag} cannot read the git directory`); return 2; }
@@ -3038,13 +3010,6 @@ export const ROUTE_PROBE_STAGES = Object.freeze(["check", "compile", "package"])
 export const ROUTE_SCHEMA = "rightkit-gate.route/1";
 
 
-export function releaseRouteRefusal(o, { stages, platform, sealedProvider = () => null }) {
-  if (!stages.includes("release") || MOBILE_PLATFORMS.has(platform)) return null;
-  if (o.env.GITHUB_ACTIONS === "true" && o.env.RIGHTKIT_PUBLISHER === "github-environment") return null;
-  if (sealedProvider() === "r2-rightapps") return null;
-  return { code: "RK_RELEASE_PUBLISHER_ONLY", message: "--to release runs only in the trusted publisher (the release workflow's protected publication job). Run --to qualify on the native host, then dispatch the release workflow for the commit" };
-}
-
 export function sealedProviderOf(sealed, { readFile = (f) => fs.readFileSync(f) } = {}) {
   if (!sealed?.manifest) return null;
   try {
@@ -3055,7 +3020,7 @@ export function sealedProviderOf(sealed, { readFile = (f) => fs.readFileSync(f) 
   } catch { return null; }
 }
 
-export function routePlan(o, { to, stages, devTest, executor, appConfig = null, stagePlatform = null }) {
+export function routePlan(o, { to, stages, executor, appConfig = null, stagePlatform = null }) {
   const refuse = (code, stage, message) => ({ code, stage, message });
   const hosted = o.env.GITHUB_ACTIONS === "true";
   const snapshot = !hosted && snapshotRouteSelected(o);
@@ -3063,18 +3028,14 @@ export function routePlan(o, { to, stages, devTest, executor, appConfig = null, 
   if (snapshot) {
     if (o.env.TAURI_CONFIG !== undefined) return { route, refusal: refuse("RK_TAURI_CONFIG_OVERRIDE", to, "TAURI_CONFIG is set in the environment; it would replace the commit's Tauri configuration (externalBin included) for every build below, so a commit-only build refuses it") };
     const hostNeeded = STAGE_NATIVE_HOST[stagePlatform];
-    if (stagePlatform && (stages.includes("package") || stages.includes("qualify")) && hostNeeded && o.platform !== hostNeeded) {
+    if (stagePlatform && stages.includes("package") && hostNeeded && o.platform !== hostNeeded) {
       return { route, refusal: refuse("RK_STAGE_HOST_MISMATCH", to, `--to ${to} --platform ${stagePlatform} builds the ${stagePlatform} artifact, which is constructed only on a ${hostNeeded === "darwin" ? "Mac" : "Windows"} host (this host is ${o.platform}); a Mac or Windows artifact is never cross-built from another platform, so nothing was started`) };
     }
     const refused = to === "check" ? null : snapshotRouteRefusal(o);
     if (refused) return { route, refusal: refuse(refused.code, to, refused.message) };
   }
-  if (snapshot && appConfig?.config && (to === "test" || to === "dev")) {
-    const [first] = suiteSigningRefusals({ config: appConfig.config, platform: o.platform, env: o.env, to, devPlatform: appConfig.devPlatform ?? null, readFile: appConfig.readFile, listFiles: appConfig.listFiles ?? null });
-    if (first) return { route, refusal: refuse(first.code, to, first.message) };
-  }
   if (snapshot && appConfig?.config && o.platform === "darwin") {
-    const macRun = (to === "test" || to === "dev") ? (appConfig.devPlatform ?? "mac") === "mac" : stages.includes("package") && stagePlatform === "mac";
+    const macRun = stages.includes("package") && stagePlatform === "mac";
     if (macRun) {
       const problem = nativeHelpersRefusalText(appConfig.config);
       if (problem) return { route, refusal: refuse("NATIVE_HELPERS_INVALID", to, problem) };
@@ -3106,7 +3067,7 @@ export function devTestPlatform(args) {
   return (at >= 0 ? find(args.slice(at + 1)) : null) ?? find(at >= 0 ? args.slice(0, at) : args);
 }
 
-async function runRouteProbe(o, args, root, git, { to, platform, stages, devTest, appDir }) {
+async function runRouteProbe(o, args, root, git, { to, platform, stages, appDir }) {
   const tag = "rightkit-gate: --route:";
   const option = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
   const snap = await import("../snapshot.mjs");
@@ -3116,7 +3077,7 @@ async function runRouteProbe(o, args, root, git, { to, platform, stages, devTest
   const which = (cmd) => { const r = o.spawn(o.platform === "win32" ? "where" : "which", [cmd]); return failed(r) ? [] : text(r).split(/\r?\n/).map((l) => l.trim()).filter(Boolean); };
   const executor = (o.resolveExecutor ?? gateResolveExecutor)({ env: o.env, platform: o.platform, exists: o.exists, which, readFile: o.readFile });
   let plan;
-  try { plan = routePlan(o, { to, stages, devTest, executor, stagePlatform: platform, appConfig: to !== "check" ? routeAppConfig({ git, commit: selected.commit, appDir, platform: devTestPlatform(args) }) : null }); }
+  try { plan = routePlan(o, { to, stages, executor, stagePlatform: platform, appConfig: to !== "check" ? routeAppConfig({ git, commit: selected.commit, appDir, platform: devTestPlatform(args) }) : null }); }
   catch (e) { o.err(`${tag} ${e.message}`); return 2; }
   if (!plan.refusal && plan.route === "snapshot") {
     let at = null; try { at = o.snapshotRoot ?? snap.snapshotRoot({ platform: o.platform, env: o.env }); } catch { at = null; }
@@ -3128,7 +3089,7 @@ async function runRouteProbe(o, args, root, git, { to, platform, stages, devTest
   o.out(JSON.stringify({
     schema: ROUTE_SCHEMA, gate: version, to, platform: platform ?? null, host: o.platform, app: appDir, commit: selected.commit,
     executor: executor.kind, route: plan.route,
-    stages: devTest ? ["check", to] : stages, refusal: plan.refusal, checkoutClean: failed(dirty) ? null : !text(dirty).trim(),
+    stages, refusal: plan.refusal, checkoutClean: failed(dirty) ? null : !text(dirty).trim(),
   }));
   return 0;
 }
@@ -3174,29 +3135,6 @@ export function readAnsweringRoots({ endpoint, identity, connect = (target) => n
     conn.on("error", (e) => problem(`the broker connection at ${endpoint} failed (${e?.code ?? e?.message ?? e})`));
     conn.on("close", closed); conn.on("end", closed);
   });
-}
-
-export function brokerRuntimeIdentityText({ clients, env = {}, platform = process.platform, readFile = (f) => fs.readFileSync(f, "utf8"), realpath = (f) => fs.realpathSync.native(f), exists = fs.existsSync } = {}) {
-  const sep = platform === "win32" ? ";" : ":";
-  const pathKey = Object.keys(env).find((k) => k.toLowerCase() === "path") ?? "PATH";
-  const candidates = (client) => {
-    const name = String(client ?? ""); if (!name) return [];
-    if (/[\\/]/.test(name)) return [name];
-    const exts = platform === "win32" ? ["", ".exe", ".cmd", ".bat"] : [""];
-    return String(env[pathKey] ?? "").split(sep).filter(Boolean).flatMap((dir) => exts.map((e) => path.join(dir, `${name}${e}`)));
-  };
-  for (const client of clients ?? []) {
-    for (const candidate of candidates(client)) {
-      try {
-        if (!exists(candidate)) continue;
-        let file = candidate;
-        try { file = resolveBrokerClient(candidate, { platform, readFile }).file; } catch { continue; }
-        const identity = parseRuntimeIdentity(readFile(runtimeManifestPathOf(file, { platform, read: readFile, realpath })));
-        if (identity.ok) return `${identity.identity.version}:${identity.identity.brokerDigest}:${identity.identity.clientDigest}`;
-      } catch {  }
-    }
-  }
-  return null;
 }
 
 export async function queryBrokerDataRoot(o, executor) {
@@ -3336,108 +3274,12 @@ export function cargoOutputPin({ o, git, root, commit, executor, snapshot, manif
   return { dir: workspaces.size ? [...workspaces.values()][0] : null, workspaces, dirs: [...workspaces.values()] };
 }
 
-export async function runRenderStage({ o, ds, root, appDir, commit, tree, env, pinnedTarget = null, targetDirs = {}, tag = "rightkit-gate:" }) {
-  let gateConfig = null;
-  try { gateConfig = JSON.parse(o.readFile(path.join(ds.path, GATE_CONFIG))); } catch { gateConfig = null; }
-  const declared = renderViewsOf(gateConfig, appDir);
-  if (declared.problems) { for (const p of declared.problems) o.err(`${tag} BLOCKED: [render] ${p}`); o.err(`${tag} nothing compiled`); return 1; }
-  if (declared.none) { o.err(`${tag} BLOCKED: [render] ${appDir === "." ? "the repository" : appDir} declares no renderViews target in ${GATE_CONFIG}; nothing compiled`); return 1; }
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  let outDir;
-  try { outDir = path.join(gateRunsRoot({ env: o.env, platform: o.platform }), "rightkit-gate-render", `${path.basename(root)}-${commit.slice(0, 12)}-${stamp}-${process.pid}`); }
-  catch (error) { o.err(`${tag} BLOCKED: [render] no run-output root to store the images in (${error.message}); nothing compiled`); return 1; }
-  o.out(`${tag} [render] ${declared.package}:${declared.bin}, ${declared.cases.length} case(s): ${declared.cases.join(", ")}; evidence in ${outDir}`);
-  const result = renderViews({
-    target: declared, snapshotRoot: ds.path, commit, tree, outDir, env, platform: o.platform, arch: process.arch,
-    targetDir: targetDirs[declared.cargoDir] ?? pinnedTarget,
-    runCargo: (cargoArgs, options) => runCargoSync(cargoArgs, { ...options, encoding: "utf8", maxBuffer: 512 * 1024 * 1024 }),
-    runExecutable: (exe, exeArgs, options) => o.spawn(exe, exeArgs, { cwd: options.cwd, env: options.env, boundedMs: options.timeoutMs }),
-    log: (m) => o.out(`${tag} [render] ${m}`),
-  });
-  if (!result.ok) { for (const p of result.problems) o.err(`${tag} BLOCKED: [render] ${p}`); return 1; }
-  for (const c of result.receipt.cases) o.out(`${tag} [render] ${c.name}: ${c.png} ${c.width}x${c.height} sha256 ${c.sha256}`);
-  o.out(`${tag} [render] receipt ${result.receiptFile} (${result.receipt.cases.length} image(s); executable sha256 ${result.receipt.executable.sha256})`);
-  return 0;
-}
-
 function buildNumberOf({ o, git, commit, tag }) {
   const shallow = git("rev-parse", "--is-shallow-repository");
   const count = failed(shallow) || text(shallow).trim() === "true" ? null : git("rev-list", "--count", commit);
   if (count && !failed(count) && /^[1-9][0-9]*$/.test(text(count).trim())) return { RIGHT_BUILD_NUMBER: text(count).trim() };
   o.out(`${tag} note: no build number for ${commit.slice(0, 12)} (the checkout is shallow or cannot count its history); an app that stamps CFBundleVersion will refuse with ASSEMBLY_VERSION_UNAVAILABLE`);
   return {};
-}
-
-async function runDevTest(o, args, root, git, io, to, appRoot, appDir) {
-  const tag = "rightkit-gate:";
-  const separator = args.indexOf("--");
-  const passthrough = separator >= 0 ? args.slice(separator + 1) : [];
-  const gateArgs = separator >= 0 ? args.slice(0, separator) : args;
-  const platformAt = gateArgs.indexOf("--platform");
-  if (platformAt >= 0 && gateArgs[platformAt + 1] && !passthrough.includes("--platform")) passthrough.unshift("--platform", gateArgs[platformAt + 1]);
-  const ds = o.doorSnapshot ?? null;
-  const commit = ds ? ds.commit : text(git("rev-parse", "HEAD")).trim();
-  const tree = ds ? ds.tree : text(git("rev-parse", "HEAD^{tree}")).trim();
-  const common = text(git("rev-parse", "--git-common-dir")).trim();
-  if (!/^[0-9a-f]{40}$/.test(commit) || !common) { o.err(`${tag} cannot read HEAD and the git directory`); return 2; }
-  { const at = (f) => (appDir === "." ? f : `${appDir}/${f}`);
-    if (!["right-release.config.json", "right-release.config.mjs"].some((f) => !failed(git("cat-file", "-e", `${commit}:${at(f)}`)))) {
-      o.err(`${tag} --to ${to} runs an app's own ${to} through right-release, and ${appDir === "." ? "this repository" : appDir} has no right-release.config.json or .mjs at ${commit.slice(0, 12)}; nothing ran. A Cargo workspace's own tests run in --to compile (its test:rust rows).`);
-      return 2;
-    } }
-  if (!ds) {
-    const dirty = git("status", "--porcelain", "--untracked-files=no");
-    if (failed(dirty) || text(dirty).trim()) { o.err(`${tag} BLOCKED: the checkout differs from HEAD; every stage works on the commit, so commit or stash first`); return 1; }
-  }
-  const which = (cmd) => { const r = o.spawn(o.platform === "win32" ? "where" : "which", [cmd]); return failed(r) ? [] : text(r).split(/\r?\n/).map((l) => l.trim()).filter(Boolean); };
-  const executor = (o.resolveExecutor ?? gateResolveExecutor)({ env: o.env, platform: o.platform, exists: o.exists, which, readFile: o.readFile }); applyExecutorEnv(o, executor);
-  if (executor.kind === "refuse") { o.err(`${tag} BLOCKED: ${executor.problem}`); return 1; }
-  o.out(`${tag} --to ${to} for ${commit.slice(0, 12)}${appDir === "." ? "" : ` (app ${appDir})`}: check (class A) -> right-release ${to}; executor ${executor.kind}${ds ? `; snapshot ${ds.path}` : ""}`);
-  const checked = await (o.runCheck ?? (() => main(["check", "--commit", ds ? commit : "HEAD", "--full-a", ...(ds ? ["--snapshot", ds.path] : []), ...(appDir === "." ? [] : ["--scope", appDir])], { ...io, cwd: root, ...(ds ? { snapshotLock: ds.lock } : {}) })))();
-  if (checked !== 0) { o.err(`${tag} --to ${to} stopped at check: nothing compiled`); return 1; }
-  if (ds && !(await openSnapshotStage({ o, ds, root, stage: to, tag }))) { o.err(`${tag} --to ${to} stopped: the snapshot is not the commit's bytes plus the ledger; nothing compiled`); return 2; }
-  const pin = ds && executor.kind !== "broker" ? await cargoOutputPinForScope({ o, git, root, commit, executor, snapshot: ds.path, ...(appDir === "." ? {} : { scopeDirs: [appDir] }) }) : { dir: null };
-  if (pin.refusal) { o.err(`${tag} BLOCKED: RK_SNAPSHOT_OUTPUT_UNPINNED: ${pin.refusal}; nothing compiled`); return 1; }
-  if (pin.dir) o.out(`${tag} output directory for the Cargo workspace: ${pin.dir} (the checkout's)`);
-  let pinMulti = null;
-  if (pin.dirs?.length > 1) {
-    pinMulti = await bindUnitCargo({ o, git, root, ds, executor, which: whichIn(o), ...(appDir === "." ? {} : { scopeDirs: [appDir] }) });
-    if (pinMulti.refusal) { o.err(`${tag} BLOCKED: RK_SNAPSHOT_OUTPUT_UNPINNED: ${pinMulti.refusal}; nothing compiled`); return 1; }
-    if (pinMulti.note) o.out(`${tag} ${pinMulti.note}`);
-  }
-  const commonDir = path.resolve(root, common);
-  const source = ds ? sourceSplitOf({ root, ds, appDir }) : null;
-  const buildNumber = ds ? buildNumberOf({ o, git, commit, tag }) : {};
-  if (ds) {
-    const sidecarConfigs = committedSidecarConfigs({ o, git, commit, appDir, base: ds.path });
-    const rr = fileURLToPath(new URL("../cli/right-release.mjs", import.meta.url));
-    if (!(await stageWebBuildOnce({ o, ds, root, git, appDir, cli: rr, commonDir, commit, tree, stage: to, executor, tag })) || !(await stageWindowsIdentityOnce({ o, ds, root, git, appDir, cli: rr, commonDir, commit, tree, stage: to, executor, tag }))) {
-      o.err(`${tag} --to ${to} stopped: the declared compile inputs could not be produced; nothing compiled`); return 1;
-    }
-    const staged = await stageSidecarsOnce({ o, ds, root, git, configs: sidecarConfigs, appDir, cli: fileURLToPath(new URL("../cli/right-release.mjs", import.meta.url)), commonDir, commit, tree, stage: to, executor, tag });
-    if (!staged) { o.err(`${tag} --to ${to} stopped: the declared sidecars could not be staged; nothing compiled`); return 1; }
-  }
-  const carrier = await carrierForChildren({ o, ds, root, git, executor, stage: to, tag, appDir });
-  if (carrier.refusal) { o.err(`${tag} BLOCKED: ${carrier.refusal}; nothing compiled`); return 1; }
-  const run = startRun({ commonDir, commit, tree, stage: to, ...(source ? { source } : {}) });
-  try {
-    const cli = fileURLToPath(new URL("../cli/right-release.mjs", import.meta.url));
-    const childEnv = carriedEnv(carrier, { ...o.env, ...run.env, ...buildNumber }, { ...doorPath({ ...o, env: { ...o.env, ...carrier.env } }), ...(pin.dir ? { CARGO_TARGET_DIR: pin.dir } : (pinMulti?.env ?? {})) });
-    if (to === "render") {
-      const rendered = ds ? await runRenderStage({ o, ds, root, appDir, commit, tree, env: childEnv, pinnedTarget: pin.dir ?? null, targetDirs: pinMulti?.targetDirs ?? {}, tag }) : (o.err(`${tag} BLOCKED: --to render runs on the snapshot route only; nothing compiled`), 1);
-      const carriedRendered = await carrier.finish({ stage: to });
-      if (ds && !(await closeSnapshotStage({ o, ds, root, stage: to, step: to, tag })).ok) { o.err(`${tag} --to ${to} stopped: the result covers no known bytes`); return 2; }
-      return rendered === 0 && carriedRendered ? 0 : 1;
-    }
-    const signedReport = ds && to === "dev" && o.platform === "win32" ? `${ds.path}.signed-in-place.json` : null;
-    if (signedReport) { try { fs.rmSync(signedReport, { force: true }); } catch {  } }
-    const r = (o.spawnInherit ?? inheritLaunch)(process.execPath, [cli, to, ...passthrough], { cwd: source ? snapshotAppRootOf(ds.path, appDir) : appRoot, env: signedReport ? { ...childEnv, RIGHTKIT_SIGNED_IN_PLACE_REPORT: signedReport } : childEnv });
-    const carriedOk = await carrier.finish({ stage: to });
-    let signedInPlace = new Map();
-    if (signedReport && r.status === 0) { try { signedInPlace = readSignedInPlaceReport(signedReport, ds.path); await assertSignedInPlaceSigned(o, ds.path, signedInPlace); } catch (e) { o.err(`${tag} RK_CHECK_ERROR: [${to}] ${e.message}`); return 2; } }
-    if (ds && !(await closeSnapshotStage({ o, ds, root, stage: to, step: to, tag, signedInPlace })).ok) { o.err(`${tag} --to ${to} stopped: the result covers no known bytes`); return 2; }
-    return r.status === 0 && carriedOk ? 0 : 1;
-  } finally { endRun(run); carrier.cleanup(); try { pinMulti?.cleanup?.(); } catch {  } }
 }
 
 function applyExecutorEnv(o, executor) {
@@ -3570,6 +3412,10 @@ export async function main(argv, io = {}) {
     return 2;
   }
   const option = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
+  if (!selfCall && l16Gated(args)) {
+    const problem = l16Refusal({ o, args, cwd: option("--repo") ? path.resolve(o.cwd, option("--repo")) : o.cwd });
+    if (problem) { o.err(`rightkit-gate: BLOCKED: ${problem}; nothing ran`); return 2; }
+  }
   if (args[0] === "candidate-receipt") return (await import("../candidate-receipt-command.mjs")).candidateReceiptCommand(o, args.slice(1));
   if (args[0] === "clippy") return (await import("../clippy-route.mjs")).clippyCommand(o, args.slice(1), { main, io, absoluteEnv: SNAPSHOT_ABSOLUTE_ENV, seamLockFor });
   if (args.includes("--version") || args.includes("-v")) {
@@ -4177,7 +4023,10 @@ export async function main(argv, io = {}) {
           }
         }
         o.out(`${tag} snapshot ${snapshotB} is commit ${snapshotBCommit.commit} tree ${snapshotBCommit.tree} (verified before the compile)`);
-        for (const r of sc.installSnapshotDependencies({ checkout, snapshot: snapshotB, ...snapshotBCommit, ...(o.snapshotLedger !== undefined ? { ledger: o.snapshotLedger } : {}), roots: installRoots, ...(closure ? { packageDirs: npm.filter((u) => closure.npm.has(u.name)).map((u) => u.dir) } : {}), env: o.env, spawn: o.spawn })) o.out(`${tag} ${sc.describeInstall(r)}`);
+        const installedB = sc.installSnapshotDependencies({ checkout, snapshot: snapshotB,...snapshotBCommit, ...(o.snapshotLedger !== undefined ? { ledger: o.snapshotLedger } : {}), roots: installRoots, ...(closure ? { packageDirs: npm.filter((u) => closure.npm.has(u.name)).map((u) => u.dir) } : {}), env: o.env, spawn: o.spawn });
+        for (const r of installedB) o.out(`${tag} ${sc.describeInstall(r)}`);
+        // Tell the door that every install root of the whole app was installed, so right-release prepare steps need not run pnpm install again.
+        if (!closure && installedB.length && installedB.every((r) => !r.skipped)) o.onDependenciesInstalled?.(snapshotB);
       } catch (error) { o.err(`${tag} ${error.code === "RK_CHECK_ERROR" ? "RK_CHECK_ERROR" : "BLOCKED"}: ${error.message}`); return error.code === "RK_CHECK_ERROR" ? 2 : 1; }
       if (executor.kind === "broker" && manifests.length) {
         try {
@@ -4254,12 +4103,13 @@ export async function main(argv, io = {}) {
     let fullPlan;
     fullPlan = planScans({
       changed, contentRoot: repo, liveRoot: (classAOnly && snapshot) || snapshotB ? repo : root, trustedRoot: snapshotA ?? snapshotB ?? root, includeTests: true, rustScope, cargoCommand: planCargoCommand, targetDirs, cargoShim: Boolean(cargoShim),
-      tier: fullA ? "release" : (option("--rule-tier") ?? "compile"), cargoLiveRoot,
+      tier: option("--rule-tier") ?? (fullA ? "release" : "compile"), cargoLiveRoot,
       quietTests: fullA || o.env.RK_GATE_QUIET_TESTS === "local" ? "local" : "ci", packageFeatures, liveExecution: (fullA && (args.includes("--worktree") || Boolean(snapshotA))) || Boolean(snapshotB),
       e2eCrateDirs, swiftPackages,
       rustUnits: rust.units, npmUnits: npm, npmRoots, cargoDir: ".", rustLocks, crateFeatures, crateDependents, externalInputs,
       classBBatching: !o[PRIVATE_SCOPED_COMPILE], shardSolo: shardSoloOf(o, repo),
       localCompile: true,
+      brokerAdmissionProbe: executor.kind === "broker",
       preSidecarFastDiag: Boolean(o.preSidecarFastDiag),
       exists: o.exists, readFile: o.readFile, platform: o.platform,
     });
@@ -4643,16 +4493,16 @@ export async function main(argv, io = {}) {
       return { ok: true, dataRoot: frame.roots?.dataRoot ?? null, leaseRights: frame.leaseRights, sshCallerAllowed: frame.sshCallerAllowed, capabilities: frame.capabilities };
     });
     const scanOptions = {
-      tier: fullA ? "release" : (option("--rule-tier") ?? "compile"),
+      tier: option("--rule-tier") ?? (fullA ? "release" : "compile"),
       ...(signingAgentHealth ? { signingAgentHealth } : {}),
       ...(brokerAdmissionProbe ? { brokerAdmissionProbe } : {}),
       ...(authenticateCargoWorkspace ? { cargoWorkspaceFactsFor: authenticateCargoWorkspace } : {}),
       ...(classACargoPath ? { classAToolPaths: { cargo: classACargoPath } } : {}),
       ...(() => { const bt = brokerToolchainOf(o, executor); return bt ? { brokerToolchain: bt } : {}; })(),
       ...(snapshot ? { trackedFiles: files } : {}),
-      classes: stageClasses, ...(classAEarlier ? { classAEarlier: true } : {}), jobs, classBJobs, brokerProtocolVersion: String(o.brokerKeyPart ?? "broker-protocol:3.9").replace("broker-protocol:", ""), classBBatching: !o[PRIVATE_SCOPED_COMPILE], groupTests: true,
+      classes: stageClasses, ...(classAEarlier ? { classAEarlier: true } : {}), jobs, classBJobs, classBBatching: !o[PRIVATE_SCOPED_COMPILE], groupTests: true,
       classBPipeline: Number.POSITIVE_INFINITY, ...(brokerHost ? { brokerHost: true } : {}), ...(brokerLive ? { brokerLive } : {}), signal: ac.signal, ...(cache ? { cache } : {}),
-      ...(brokerHost && cache ? (() => { const identity = brokerRuntimeIdentityText({ clients: [brokerClient, executor?.client, cargoCommand[0]], env: { ...o.env, ...(executor.env ?? {}) }, platform: o.platform }); return identity ? { failureIdentity: identity } : {}; })() : {}),
+      ...(brokerHost && cache ? { failureIdentity: `broker-protocol:${BUILD_CONTROL_PROTOCOL}` } : {}),
       ...(declaredClient && !scanSpawn ? { spawn: withDeclaredClient(defaultSpawnAsync) } : {}),
       ...(gateSeam ? { gateSeam } : {}),
       toolPolicy: scanTools?.policy ?? {},
@@ -4747,6 +4597,12 @@ export async function main(argv, io = {}) {
     const deferrals = scanDeferrals(scanResult);
     for (const line of deferrals) failures.push(`DEFERRED ${line}`);
     for (const note of scanResult.notes) o.out(`${tag} ${note}`);
+    if (o.onJourneyBinaries) {
+      const planned = plan.scans.filter((x) => x.e2e === true).map((x) => x.id);
+      const rows = new Map((scanResult.scans ?? []).map((r) => [r.id, r]));
+      const binaries = planned.flatMap((id) => rows.get(id)?.executableProof?.binaries ?? []).filter((x) => typeof x?.executable === "string");
+      o.onJourneyBinaries({ planned, binaries });
+    }
     try {
       const report = buildCoverageReport({ plan, scanResult, keys: scanKeys, keyErrors, cacheDisabled, classes: classAOnly ? ["A"] : classAEarlier ? ["B"] : ["A", "B"], commit: snapshotBCommit?.commit ?? snapshotCommitId?.commit ?? hostedCommitA?.commit ?? null, startedAt: new Date(directTiming.cargoStart).toISOString(), endedAt: new Date(directTiming.cargoEnd).toISOString() });
       o.onLimitedEvidence?.(limitedEvidenceOf(report));

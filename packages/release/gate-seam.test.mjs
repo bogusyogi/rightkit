@@ -363,8 +363,7 @@ test("appRootOf finds the nested app on Windows whatever the letter case of the 
 });
 
 test("a staged entry re-signed in place is admitted only from its staged bytes to the reported signed bytes (rightkit#1555)", async () => {
-  const { signedInPlaceAdmits, readSignedInPlaceReport } = await import("./bin/rightkit-gate.mjs");
-  const { writeSignedInPlaceReport, SIGNED_IN_PLACE_REPORT_ENV } = await import("./development.mjs");
+  const { signedInPlaceAdmits } = await import("./bin/rightkit-gate.mjs");
   const a = "a".repeat(64), b = "b".repeat(64), c = "c".repeat(64);
   const was = { path: "src-tauri/binaries/engine.exe", kind: "staged", sha256: a, size: 10 };
   assert.equal(signedInPlaceAdmits(was, { sha256: b }, { sha256Before: a, sha256After: b }), true);
@@ -372,24 +371,6 @@ test("a staged entry re-signed in place is admitted only from its staged bytes t
   assert.equal(signedInPlaceAdmits(was, { sha256: b }, { sha256Before: c, sha256After: b }), false, "signed from other bytes than staged");
   assert.equal(signedInPlaceAdmits(was, { sha256: b }, undefined), false, "not reported");
   assert.equal(signedInPlaceAdmits(was, undefined, { sha256Before: a, sha256After: b }), false, "removed");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-signed-"));
-  const snap = path.join(dir, "snap");
-  fs.mkdirSync(path.join(snap, "src-tauri", "binaries"), { recursive: true });
-  const report = path.join(dir, "snap.signed-in-place.json");
-  assert.equal(writeSignedInPlaceReport({}, { files: [] }), null, "no variable, no report");
-  writeSignedInPlaceReport({ [SIGNED_IN_PLACE_REPORT_ENV]: report }, { files: [{ path: path.join(snap, "src-tauri", "binaries", "engine.exe"), kind: "signed-in-place", sha256Before: a, sha256: b }] });
-  const map = readSignedInPlaceReport(report, snap);
-  assert.deepEqual([...map.entries()], [["src-tauri/binaries/engine.exe", { sha256Before: a, sha256After: b }]]);
-  assert.equal(readSignedInPlaceReport(path.join(dir, "absent.json"), snap).size, 0);
-  fs.writeFileSync(report, JSON.stringify({ schema: "rightkit.signed-in-place/1", files: [{ path: path.join(dir, "outside.exe"), sha256Before: a, sha256After: b }] }));
-  assert.throws(() => readSignedInPlaceReport(report, snap), /not inside the snapshot/);
-  fs.writeFileSync(report, JSON.stringify({ schema: "rightkit.signed-in-place/1", files: [{ path: path.join(snap, "x.exe"), sha256Before: a }] }));
-  assert.throws(() => readSignedInPlaceReport(report, snap), /before\/after sha256/);
-  fs.writeFileSync(report, JSON.stringify({ schema: "rightkit.signed-in-place/1", files: [{ path: path.join(snap, "src-tauri", "tauri.conf.json"), sha256Before: a, sha256After: b }] }));
-  assert.throws(() => readSignedInPlaceReport(report, snap), /not an executable or library/);
-  fs.writeFileSync(report, JSON.stringify({ schema: "rightkit.signed-in-place/1", files: [{ path: path.join(snap, "src-tauri", "binaries", "engine.exe"), sha256Before: a, sha256After: b }] }));
-  writeSignedInPlaceReport({ [SIGNED_IN_PLACE_REPORT_ENV]: report }, undefined);
-  assert.equal(readSignedInPlaceReport(report, snap).size, 0);
 });
 
 test("the gate verifies every reported in-place file's Authenticode signature and signer itself (rightkit#1555)", async () => {
@@ -405,18 +386,6 @@ test("the gate verifies every reported in-place file's Authenticode signature an
   await assert.rejects(assertSignedInPlaceSigned({ verifyWindows: () => { throw new Error("Authenticode verification did not report Valid"); } }, snap, map), /did not report Valid/);
   await assert.rejects(assertSignedInPlaceSigned({ verifyWindows: () => [] }, snap, map), /not validly Authenticode-signed/);
   await assertSignedInPlaceSigned({ verifyWindows: () => { throw new Error("must not be called"); } }, snap, new Map());
-});
-
-test("the installed-exe check accepts the two NSS markers a patched tauri-utils 2.10 binary carries and still catches other differences", async () => {
-  const { assertInstalledExecutableMatches } = await import("./development.mjs");
-  const m = (code) => `__TAURI_BUNDLE_TYPE_VAR_${code}`;
-  const built = Buffer.from(`MZ..${m("NSS")}${m("NSS")}..payload`, "ascii");
-  const read = (f) => (f === "built" ? built : f === "same" ? Buffer.from(built) : f === "other" ? Buffer.from(`MZ..${m("NSS")}${m("NSS")}..PAYLOAD`, "ascii") : Buffer.from(`MZ..${m("UNK")}${m("NSS")}..payload`, "ascii"));
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-marker-"));
-  const at = (name) => { const f = path.join(dir, name); fs.writeFileSync(f, read(name)); return f; };
-  assertInstalledExecutableMatches(at("built"), at("same"));
-  assertInstalledExecutableMatches(at("built"), at("unpatched"));
-  assert.throws(() => assertInstalledExecutableMatches(at("built"), at("other")), /does not match this dev build/);
 });
 
 test("the bundle-marker patch accepts an already patched tauri-utils 2.10 binary (0 UNK, 2 NSS) and still refuses ambiguity (rightkit#1556)", async () => {

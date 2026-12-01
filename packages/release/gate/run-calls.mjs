@@ -5,18 +5,6 @@ import { crateResults, readCargoStream } from "./crate-results.mjs";
 
 const sha256 = (text) => crypto.createHash("sha256").update(text).digest("hex");
 
-export function restrictCall(call, names) {
-  const keep = new Set(names);
-  const args = [];
-  let had = false;
-  for (let i = 0; i < call.args.length; i += 1) {
-    if (call.args[i] === "--") { args.push(...call.args.slice(i)); break; }
-    if (call.args[i] === "-p") { had = true; if (keep.has(call.args[i + 1])) args.push("-p", call.args[i + 1]); i += 1; continue; }
-    args.push(call.args[i]);
-  }
-  return had ? { ...call, id: `${call.id}:green`, args, crates: call.crates.filter((c) => keep.has(c.name)) } : call;
-}
-
 export const CALL_KEY_ENV = Object.freeze(["ANDROID_NDK_HOME", "CI", "IPHONEOS_DEPLOYMENT_TARGET", "NDK_HOME", "RUSTDOCFLAGS", "RUST_BACKTRACE", "RUST_LOG", "SOURCE_DATE_EPOCH", "TZ"]);
 export const CALL_DISPLAY_ENV = Object.freeze(["CARGO_TERM_COLOR", "NO_COLOR", "TERM", "__CF_USER_TEXT_ENCODING"]);
 
@@ -52,23 +40,20 @@ export function fullOutputOf(job, { readFile = (f) => fs.readFileSync(f, "utf8")
   return { dropped, full, why: null };
 }
 
-export function signedBrokerOf(job, { readFile = (f) => fs.readFileSync(f, "utf8") } = {}) {
-  try { const d = JSON.parse(readFile(job.receipt)).provenance?.payload?.broker?.brokerDigest; return typeof d === "string" && d ? d : null; } catch { return null; }
-}
 export function unrememberable(forwarded) {
   if (!Array.isArray(forwarded)) return "its receipt does not say which environment variables the broker forwarded";
   const odd = forwarded.filter((n) => !CALL_KEY_ENV.includes(n) && !CALL_DISPLAY_ENV.includes(n));
   return odd.length ? `the broker forwarded ${odd.slice(0, 6).join(", ")}${odd.length > 6 ? `, +${odd.length - 6} more` : ""}, which the remembered-call key does not carry` : null;
 }
 
-export const CALL_KEY_SCHEMA = "rightkit.gate-call-key/3";
+export const CALL_KEY_SCHEMA = "rightkit.gate-call-key/4";
 
 export function callKey(call, identity, env = {}, content) {
-  for (const field of ["toolchain", "host", "broker"]) {
+  for (const field of ["toolchain", "host", "protocol"]) {
     if (typeof identity?.[field] !== "string" || !identity[field]) throw new TypeError(`callKey: identity.${field} is missing; a call cannot be remembered without it`);
   }
   if (typeof content !== "string" || !/^[0-9a-f]{64}$/.test(content)) throw new TypeError("callKey: content is missing; a call cannot be remembered without the digest of what it reads");
-  return sha256(JSON.stringify({ v: 3, schema: CALL_KEY_SCHEMA, toolchain: identity.toolchain, host: identity.host, broker: identity.broker, content, cwd: call.cwd ?? ".", args: call.args, env: CALL_KEY_ENV.map((n) => [n, typeof env?.[n] === "string" ? env[n] : null]) }));
+  return sha256(JSON.stringify({ v: 4, schema: CALL_KEY_SCHEMA, toolchain: identity.toolchain, host: identity.host, protocol: identity.protocol, content, cwd: call.cwd ?? ".", args: call.args, env: CALL_KEY_ENV.map((n) => [n, typeof env?.[n] === "string" ? env[n] : null]) }));
 }
 
 export function fileStore(dir) {
@@ -121,15 +106,13 @@ export async function runCallsAsync(options) {
   return { outcomes, counts };
 }
 
-function callFlows({ calls, store = null, identity, hostTriple, env = {}, forwarded = forwardedOf, output = fullOutputOf, signedBroker = signedBrokerOf, contentOf = null }) {
+function callFlows({ calls, store = null, identity, hostTriple, env = {}, forwarded = forwardedOf, output = fullOutputOf, contentOf = null }) {
   const outcomes = [];
-  const counts = { calls: calls.length, ran: 0, skipped: 0, jobs: 0, greenReruns: 0, notRemembered: 0 };
+  const counts = { calls: calls.length, ran: 0, skipped: 0, jobs: 0, notRemembered: 0 };
   const envOf = (which) => (typeof env === "function" ? env(which) : env);
   if (store && typeof contentOf !== "function") throw new TypeError("runCalls: a store needs contentOf(call), the digest of what the call reads; a pass cannot be remembered without it");
-  const remember = (which, job, state) => {
+  const remember = (which, job) => {
     if (!store) return null;
-    const ranBy = signedBroker(job, identity);
-    if (ranBy !== identity.broker) { counts.notRemembered += 1; state.brokerChanged = true; return `its receipt says broker ${ranBy ?? "(not stated)"} ran it, the key names ${identity.broker}`; }
     const why = unrememberable(forwarded(job));
     if (why) { counts.notRemembered += 1; return why; }
     const content = contentOf(which);
@@ -159,7 +142,7 @@ function callFlows({ calls, store = null, identity, hostTriple, env = {}, forwar
   };
   const flow = function* (call) {
     const remembered = store ? store.get(callKey(call, identity, envOf(call), contentOf(call))) ?? null : null;
-    let notRemembered = null; const state = { brokerChanged: false };
+    let notRemembered = null;
     if (remembered) {
       counts.skipped += 1;
       return { call, state: "skipped", results: call.crates.map((c) => ({ crate: c.name, result: "passed", detail: "" })), jobs: [], evidence: remembered.job };
@@ -171,28 +154,11 @@ function callFlows({ calls, store = null, identity, hostTriple, env = {}, forwar
     let evidence = null;
     if (allPassed(results) && first.status === 0 && !refusalOf(first)) {
       evidence = jobs[0];
-      notRemembered = remember(call, evidence, state);
-    } else {
-      const green = results.filter((r) => r.result === "passed").map((r) => r.crate);
-      const reduced = green.length ? restrictCall(call, green) : null;
-      if (reduced && reduced !== call && reduced.crates.length < call.crates.length) {
-        counts.jobs += 1; counts.greenReruns += 1;
-        const second = yield reduced;
-        const again = judge(reduced, second);
-        jobs.push(jobOf(second));
-        const proven = allPassed(again) && second.status === 0 && !refusalOf(second);
-        if (proven) {
-          evidence = jobs[1];
-          notRemembered = remember(reduced, evidence, state);
-        } else {
-          const byName = new Map(again.map((r) => [r.crate, r]));
-          results = results.map((r) => (r.result !== "passed" ? r : byName.get(r.crate)?.result === "passed" ? { crate: r.crate, result: "unknown", detail: "passed in the together call, but the call naming only the passing crates did not exit 0" } : byName.get(r.crate) ?? r));
-        }
-      } else if (green.length) {
-        results = results.map((r) => (r.result === "passed" ? { crate: r.crate, result: "unknown", detail: `the job exited ${first.status} with no failure attributed to a crate; nothing is proven` } : r));
-      }
+      notRemembered = remember(call, evidence);
+    } else if (!results.some((r) => r.result === "failed")) {
+      results = results.map((r) => (r.result === "passed" ? { crate: r.crate, result: "unknown", detail: `the job exited ${first.status} with no failure attributed to a crate; nothing is proven` } : r));
     }
-    return { call, state: "ran", results, jobs, evidence, ...(notRemembered ? { notRemembered } : {}), ...(state.brokerChanged ? { brokerChanged: true } : {}) };
+    return { call, state: "ran", results, jobs, evidence, ...(notRemembered ? { notRemembered } : {}) };
   };
   return { flows: calls.map((call) => flow(call)), outcomes, counts };
 }

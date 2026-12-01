@@ -77,6 +77,18 @@ export const LINE_IDS = Object.freeze(LINES.map((l) => l.id));
 export function aa01(run) { const f = classABeforeBroker(run, { skipNeverRan: true }); return f.length ? fail(f.join("; ")) : pass(`${run.jobs.length} request(s), each after the Class A verdict`); }
 export function aa02(run) { const f = receiptsNameTheCommit(run, { skipNeverRan: true }); return f.length ? fail(f.join("; ")) : pass(`${run.jobs.length} receipt(s) name ${String(run.commit).slice(0, 12)}`); }
 
+const unitName = (unit) => String(unit).replace(/@[^@]*$/, "");
+export function phaseTwoCacheProblem(phase1, phase2) {
+  if (Number.isFinite(phase1.submitted) && Number.isFinite(phase2.submitted) && phase2.submitted < phase1.submitted) return `Phase 2 (${short(phase2)}) was sent before Phase 1 (${short(phase1)}), so it could not reuse Phase 1's work`;
+  const first = phase1.rebuiltPackages; const second = phase2.rebuiltPackages;
+  if (!Array.isArray(first) || !Array.isArray(second)) return `the Phase 1 and Phase 2 receipts do not both report their rebuilt units (attribution.rebuilt), so a 100% Phase-1 cache hit in Phase 2 is not shown (${short(phase1)} | ${short(phase2)})`;
+  if (phase1.rebuiltTruncated !== false || phase2.rebuiltTruncated !== false) return `a rebuilt-unit list is truncated or does not say it is complete, so a 100% Phase-1 cache hit in Phase 2 is not shown (${short(phase1)} | ${short(phase2)})`;
+  const compiledInOne = new Set(first);
+  const checkedInOne = new Set(pkgs(phase1));
+  const again = [...new Set(second)].filter((unit) => compiledInOne.has(unit) || checkedInOne.has(unitName(unit)));
+  return again.length ? `Phase 2 (${short(phase2)}) compiled ${again.length} unit(s) that Phase 1 had already compiled or checked (${again.slice(0, 5).join(", ")}${again.length > 5 ? `, +${again.length - 5}` : ""}): not a 100% Phase-1 cache hit` : null;
+}
+
 export function aa03(run, { hostTarget, sidecarBoundCrates = null } = {}) {
   const jobs = run.jobs.filter((j) => j.sub && !isStagingBuild(j) && j.sub !== "fmt" && j.sub !== "metadata");
   const byGroup = new Map();
@@ -90,7 +102,12 @@ export function aa03(run, { hostTarget, sidecarBoundCrates = null } = {}) {
       const pkgsB = new Set(pkgs(list[1]));
       const disjoint = pkgsA.size > 0 && pkgsB.size > 0 && [...pkgsA].every((p) => !pkgsB.has(p));
       const oneSidecar = isSidecarOnly(list[0]) !== isSidecarOnly(list[1]);
-      if (disjoint && oneSidecar) continue;
+      if (disjoint && oneSidecar) {
+        const [phase1, phase2] = isSidecarOnly(list[0]) ? [list[1], list[0]] : [list[0], list[1]];
+        const miss = phaseTwoCacheProblem(phase1, phase2);
+        if (miss) problems.push(`2-phase split (${key}): ${miss}`);
+        continue;
+      }
     }
     problems.push(`${list.length} requests for one workspace, stage, feature set and target (${key}): ${list.map(short).join(" | ")}`);
   }

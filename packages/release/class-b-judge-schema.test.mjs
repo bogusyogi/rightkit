@@ -8,8 +8,8 @@ import test from "node:test";
 import { CLASS_B_JUDGE_SCHEMA, classBJudgeFiles } from "./bin/rightkit-gate.mjs";
 
 const RECORDED = {
-  seam: { schema: "seam/1", digest: "ffa2a9a25305960f7f9c33a47186a0d003b9c1f3bb7c6547a2a5d869592d9330" },
-  direct: { schema: "direct/1", digest: "0b2c817427676273d08552bacfc8673f1f8f4be95b2b5f98871d790ff92ae880" },
+  seam: { schema: "seam/1", digest: "221f5079edb20ecb43b30f61f243180c52d858dc592ea960a3652073e9dbf9af" },
+  direct: { schema: "direct/1", digest: "b5411e39f67a7185490350ecd0ed370c83867d515218aed9f08b84d772a57cf8" },
 };
 
 const here = path.dirname(fileURLToPath(import.meta.url));

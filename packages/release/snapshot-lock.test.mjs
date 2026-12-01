@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { SnapshotError, WINDOWS_JOB_SCHEMA, acquireSnapshotLock, containLockHolder, liveLockChildren, lockHolderRun, queryJobHolder, lockView, recordLockChild, windowsJobLive, repositoryOf, snapshotCommand, syncSnapshot, takeSnapshotLock } from "./snapshot.mjs";
+import { SnapshotError, WINDOWS_JOB_SCHEMA, acquireSnapshotLock, containLockHolder, liveLockChildren, lockHolderRun, queryJobHolder, lockView, recordLockChild, windowsJobLive, repositoryOf, snapshotCommand, syncSnapshot, takeSnapshotLock, acquireSnapshotStagingLock, acquireSnapshotStagingLockAsync, snapshotStagingLockFile, withSnapshotStagingLock } from "./snapshot.mjs";
 import { spawn as spawnAsync } from "node:child_process";
 
 const GIT_ENV = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
@@ -489,4 +489,77 @@ test("same-commit sync does not preserve staged output directories (Step 1C: sta
   const third = syncSnapshot({ checkout: repo, rev: commit2, root, managedRoot: null });
   assert.equal(fs.existsSync(path.join(third.path, "dist")), false);
   fs.rmSync(base, { recursive: true, force: true });
+});
+
+test("L5/NN-28: a co-holder arriving mid-sync waits for the primary's sync, then proves the finished snapshot", () => {
+  const f = fixture();
+  fs.mkdirSync(f.root, { recursive: true });
+  const winFake = { windowsOps: fakeWindowsOps() };
+  const first = acquireSnapshotLock(f.lockFile, {}, { run: { kind: "compile", commit: f.commit }, ...winFake });
+  const second = acquireSnapshotLock(f.lockFile, {}, { run: { kind: "clippy", commit: f.commit }, ...winFake });
+  assert.equal(second.coHeld, true);
+  const dir = f.lockFile.slice(0, -".lock".length);
+  // The primary is mid-sync: its marker names the exact lock text it holds.
+  fs.writeFileSync(`${dir}.syncing`, JSON.stringify({ schema: 1, pid: process.pid, commit: f.commit, lock: fs.readFileSync(f.lockFile, "utf8") }));
+  const co = (coHoldWait) => syncSnapshot({ checkout: f.repo, rev: f.commit, root: f.root, managedRoot: null, lock: { held: lockView(second) }, coHoldWait });
+  // Still syncing after the bounded wait: a clean busy refusal, nothing written, no mismatch crash.
+  assert.throws(() => co({ waitMs: 20, pollMs: 1, sleep: () => {} }), (e) => e instanceof SnapshotError && e.code === "busy" && /still syncing/.test(e.message));
+  assert.equal(fs.existsSync(dir), false, "the co-holder wrote nothing");
+  // The primary finishes while the co-holder waits: it then verifies and returns without writing.
+  let slept = 0;
+  const waited = co({ waitMs: 5000, pollMs: 1, sleep: () => { slept += 1; if (slept === 1) sync(f, { held: lockView(first) }); } });
+  assert.equal(waited.coHeld, true);
+  assert.equal(waited.written, 0);
+  assert.ok(slept >= 1);
+  assert.equal(fs.existsSync(`${dir}.syncing`), false, "the primary removed its marker when its sync ended");
+  drainFake(f.lockFile); first();
+  drainFake(second.lockFile); second();
+  fs.rmSync(f.base, { recursive: true, force: true });
+});
+
+test("L5/NN-28: a stale sync marker (its primary is gone) is ignored; an unsynced snapshot is a clean mismatch", () => {
+  const f = fixture();
+  fs.mkdirSync(f.root, { recursive: true });
+  const winFake = { windowsOps: fakeWindowsOps() };
+  const first = acquireSnapshotLock(f.lockFile, {}, { run: { kind: "compile", commit: f.commit }, ...winFake });
+  const second = acquireSnapshotLock(f.lockFile, {}, { run: { kind: "clippy", commit: f.commit }, ...winFake });
+  const dir = f.lockFile.slice(0, -".lock".length);
+  fs.writeFileSync(`${dir}.syncing`, JSON.stringify({ schema: 1, pid: 1, commit: f.commit, lock: "{\"some\":\"other lock\"}" }));
+  assert.throws(
+    () => syncSnapshot({ checkout: f.repo, rev: f.commit, root: f.root, managedRoot: null, lock: { held: lockView(second) }, coHoldWait: { graceMs: 10, pollMs: 1, sleep: () => {} } }),
+    (e) => e instanceof SnapshotError && e.code === "mismatch",
+  );
+  drainFake(f.lockFile); first();
+  drainFake(second.lockFile); second();
+  fs.rmSync(f.base, { recursive: true, force: true });
+});
+
+test("L5/NN-28: the snapshot staging lock is re-entrant, recovers a dead holder and refuses a live one", async () => {
+  const f = fixture();
+  fs.mkdirSync(f.root, { recursive: true });
+  const snap = path.join(f.root, "snap");
+  const lockFile = snapshotStagingLockFile(snap);
+  assert.equal(lockFile, `${path.resolve(snap)}.staging.lck`);
+  const a = acquireSnapshotStagingLock(snap);
+  assert.throws(() => acquireSnapshotStagingLock(snap), (e) => e instanceof SnapshotError && e.code === "busy" && /already held by this process/.test(e.message));
+  const b = acquireSnapshotStagingLock(snap, { reentrant: true });
+  assert.equal(a.held(), true);
+  b();
+  assert.equal(fs.existsSync(lockFile), true, "the outer holder still holds it");
+  a();
+  assert.equal(fs.existsSync(lockFile), false);
+  // A holder whose process is gone is reclaimed.
+  fs.writeFileSync(lockFile, JSON.stringify({ schema: 1, pid: deadPid(), host: os.hostname(), startedAt: "2026-01-01T00:00:00Z", token: "dead" }));
+  const c = acquireSnapshotStagingLock(snap, { timeoutMs: 1000, pollMs: 1, sleep: () => {} });
+  assert.equal(JSON.parse(fs.readFileSync(lockFile, "utf8")).pid, process.pid);
+  c();
+  // A live holder (this pid on another host cannot be judged gone) is waited for, then refused with busy.
+  fs.writeFileSync(lockFile, JSON.stringify({ schema: 1, pid: process.pid, host: `other-${os.hostname()}`, startedAt: "2026-01-01T00:00:00Z", token: "live" }));
+  assert.throws(() => acquireSnapshotStagingLock(snap, { timeoutMs: 20, pollMs: 1, sleep: () => {} }), (e) => e instanceof SnapshotError && e.code === "busy");
+  await assert.rejects(acquireSnapshotStagingLockAsync(snap, { timeoutMs: 20, pollMs: 1 }), (e) => e instanceof SnapshotError && e.code === "busy");
+  assert.equal(JSON.parse(fs.readFileSync(lockFile, "utf8")).token, "live", "a live holder's lock is never touched");
+  fs.rmSync(lockFile, { force: true });
+  assert.equal(await withSnapshotStagingLock(snap, async () => fs.existsSync(lockFile)), true);
+  assert.equal(fs.existsSync(lockFile), false);
+  fs.rmSync(f.base, { recursive: true, force: true });
 });

@@ -19,6 +19,21 @@ const plain = (p) => String(p ?? "").replace(/^\\\\\?\\/, "").replace(/\\/g, "/"
 const git = (repo, args) => String(execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 256 * 1024 * 1024 })).trim();
 const json = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")); } catch { return null; } };
 const cpuSamplesOf = (file) => { let text = ""; try { text = fs.readFileSync(file, "utf8"); } catch { text = ""; } return { samples: text.split(/\r?\n/).slice(1).map((l) => Number(/,"?(-?[\d.]+)"?\s*$/.exec(l)?.[1])).filter(Number.isFinite) }; };
+// The gate ignores a sealed release already on disk for the commit it is run on when this is "1" in its environment (compile and package both run for real).
+// The runner sets it for phase first only: repeat must find the work done, and next is a different commit.
+export const IGNORE_SEALED_ENV = "RK_GATE_IGNORE_SEALED";
+export function receiptsDirOf(managed, exists = fs.existsSync) {
+  const current = path.join(managed, "build-control", "receipts");
+  const legacy = path.join(managed, "rightkit-build-control", "receipts");
+  return exists(current) ? current : exists(legacy) ? legacy : current;
+}
+export function appDirOf(app) {
+  const raw = app?.appDir;
+  if (raw === undefined || raw === null) return null;
+  const dir = String(raw).replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!dir || path.posix.isAbsolute(dir) || /^[a-z]:/i.test(dir) || dir.split("/").some((part) => part === ".." || part === "")) throw new Error(`${app?.name ?? "an app"}: appDir ${JSON.stringify(raw)} must be a relative path inside the repository`);
+  return dir === "." ? null : dir.replace(/^(\.\/)+/, "");
+}
 const moveAside = (from, to) => { if (!fs.existsSync(from)) return false; fs.mkdirSync(path.dirname(to), { recursive: true }); fs.renameSync(from, to); return true; };
 
 export function defaultClient(managed, platform = process.platform, exists = fs.existsSync) {
@@ -33,24 +48,35 @@ export function lockHeldMsOf(log) {
 export function workspacesAt(repo, commit, run = git) {
   return run(repo, ["ls-tree", "-r", "--name-only", commit]).split("\n").filter((p) => /(^|\/)Cargo\.lock$/.test(p)).map((p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : ".")).sort();
 }
+const TAURI_CONF_NAMES = Object.freeze(["tauri.conf.json", "tauri.conf.json5", "Tauri.toml"]);
+// Mirrors sidecarBoundCrate in deterministic-scans.mjs (the gate's own test): a Tauri config binds its crate when it lists an externalBin or names a frontendDist.
+export function tauriConfigBinds(body) {
+  try {
+    const conf = JSON.parse(body);
+    const list = conf?.bundle?.externalBin ?? conf?.tauri?.bundle?.externalBin;
+    if (Array.isArray(list) && list.length) return true;
+    const dist = conf?.bundle?.frontendDist ?? conf?.frontendDist ?? conf?.tauri?.bundle?.frontendDist ?? conf?.build?.frontendDist;
+    return (typeof dist === "string" && dist.length > 0) || (Array.isArray(dist) && dist.length > 0);
+  } catch {  }
+  return /(^|[\s{,"'])externalBin["']?\s*[:=]\s*\[\s*["']/.test(body) || /(^|[\s{,"'])frontendDist["']?\s*[:=]\s*(\[\s*)?["']/.test(body);
+}
 export function sidecarBoundCratesAt(repo, commit, run = git) {
   const files = run(repo, ["ls-tree", "-r", "--name-only", commit]).split("\n").filter(Boolean);
-  const manifests = new Set(files.filter((p) => /(^|\/)Cargo\.toml$/.test(p)));
+  const present = new Set(files);
   const bound = new Set();
-  for (const conf of files.filter((p) => /(^|\/)(tauri\.conf\.json|tauri\.conf\.json5|Tauri\.toml)$/.test(p))) {
-    let body = ""; try { body = run(repo, ["show", `${commit}:${conf}`]); } catch { continue; }
-    let hasExternalBin = false;
-    try { const parsed = JSON.parse(body); const list = parsed?.bundle?.externalBin ?? parsed?.tauri?.bundle?.externalBin; hasExternalBin = Array.isArray(list) && list.length > 0; } catch { hasExternalBin = /(^|[\s{,"'])externalBin["']?\s*[:=]\s*\[\s*["']/.test(body); }
-    if (!hasExternalBin) continue;
-    const dirs = []; for (let d = conf.includes("/") ? conf.slice(0, conf.lastIndexOf("/")) : "."; ; d = d.includes("/") ? d.slice(0, d.lastIndexOf("/")) : ".") { dirs.push(d); if (d === ".") break; }
-    for (const dir of dirs) {
-      const manifest = dir === "." ? "Cargo.toml" : `${dir}/Cargo.toml`;
-      if (!manifests.has(manifest)) continue;
-      let text = ""; try { text = run(repo, ["show", `${commit}:${manifest}`]); } catch { break; }
-      const name = /\[package\][^[]*?^name\s*=\s*"([^"]+)"/m.exec(text)?.[1];
-      if (name) bound.add(name);
-      break;
-    }
+  for (const manifest of files.filter((p) => /(^|\/)Cargo\.toml$/.test(p))) {
+    const dir = manifest.includes("/") ? manifest.slice(0, manifest.lastIndexOf("/")) : ".";
+    const at = (base, name) => (base === "." ? name : `${base}/${name}`);
+    const binds = [dir, at(dir, "src-tauri")].some((base) => TAURI_CONF_NAMES.some((name) => {
+      const file = at(base, name);
+      if (!present.has(file)) return false;
+      let body = ""; try { body = run(repo, ["show", `${commit}:${file}`]); } catch { return false; }
+      return tauriConfigBinds(body);
+    }));
+    if (!binds) continue;
+    let text = ""; try { text = run(repo, ["show", `${commit}:${manifest}`]); } catch { continue; }
+    const name = /\[package\][^[]*?^name\s*=\s*"([^"]+)"/m.exec(text)?.[1];
+    if (name) bound.add(name);
   }
   return bound;
 }
@@ -203,8 +229,11 @@ export function receiptExtras(file) {
   const time = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t : NaN; };
   const blockers = (d.scheduler?.blockers ?? []).map((b) => (typeof b === "string" ? b : b?.reason ?? b?.kind ?? JSON.stringify(b)));
   const cancellation = d.cancellation ?? d.result?.cancellation ?? null;
+  const rebuiltList = d.attribution?.rebuilt;
+  const rebuiltPackages = Array.isArray(rebuiltList?.packages) ? rebuiltList.packages.map((p) => (typeof p === "string" ? p : p?.package ? (p.version ? `${p.package}@${p.version}` : String(p.package)) : "")).filter(Boolean) : null;
   return {
     spawned: time(d.scheduler?.spawnedAt), blockers, rebuilt: Number.isFinite(Number(d.attribution?.rebuilt?.count)) && d.attribution?.rebuilt ? Number(d.attribution.rebuilt.count) : null,
+    rebuiltPackages, rebuiltTruncated: rebuiltPackages ? rebuiltList.truncated !== false : null,
     cancelReason: d.cancelReason ?? cancellation?.cancelReason ?? null, cancelRequester: cancellation?.requester ?? null,
     adapter: d.stage?.source === "adapter" ? d.stage.name : d.request?.kind === "adapter" ? d.request.adapter ?? "adapter" : null, lane: d.lane ?? null,
     brokerPid: d.broker?.pid ?? null, jobPid: d.processOwnership?.pid ?? null,
@@ -283,7 +312,7 @@ async function main() {
   const all = (n) => argv.flatMap((a, i) => (a === n ? [argv[i + 1]] : []));
   const out = opt("--out"); const gate = opt("--gate"); const managed = opt("--managed");
   if (!out || !gate || !managed) {
-    console.error("usage: app-acceptance-run.mjs --out <dir> --gate <rightkit-gate.mjs> --managed <data root> [--config <file>] [--apps a,b] [--phases first,repeat,next] [--no-twice] [--gate-second <path>] [--no-probes] [--probes list] [--rustright <client>] [--env NAME=VALUE] [--path-first <dir>] [--broker-pid <pid>] [--plan]");
+    console.error("usage: app-acceptance-run.mjs --out <dir> --gate <rightkit-gate.mjs> --managed <data root> [--repo-root <RightKit checkout>] [--commit <sha>] [--tree <sha>] [--config <file>] [--apps a,b] [--phases first,repeat,next] [--no-twice] [--gate-second <path>] [--no-probes] [--probes list] [--rustright <client>] [--env NAME=VALUE] [--path-first <dir>] [--broker-pid <pid>] [--plan]");
     process.exit(2);
   }
   const cfgFile = opt("--config") ?? path.join(here, "app-acceptance.json");
@@ -299,21 +328,29 @@ async function main() {
   const env = { ...process.env };
   const envSet = {};
   for (const pair of all("--env")) { const i = String(pair).indexOf("="); if (i > 0) { env[pair.slice(0, i)] = pair.slice(i + 1); envSet[pair.slice(0, i)] = pair.slice(i + 1); } }
+  if (IGNORE_SEALED_ENV in envSet) { console.error(`app-acceptance-run: ${IGNORE_SEALED_ENV} is set by the runner for phase first only; it cannot be passed with --env`); process.exit(2); }
+  delete env[IGNORE_SEALED_ENV];
+  const firstEnv = { ...env, [IGNORE_SEALED_ENV]: "1" };
   const pathFirst = opt("--path-first");
-  if (pathFirst) { const key = Object.keys(env).find((k) => k.toLowerCase() === "path") ?? "PATH"; env[key] = `${pathFirst}${path.delimiter}${env[key] ?? ""}`; }
-  const receiptsDir = path.join(managed, "rightkit-build-control", "receipts");
+  if (pathFirst) { const key = Object.keys(env).find((k) => k.toLowerCase() === "path") ?? "PATH"; env[key] = `${pathFirst}${path.delimiter}${env[key] ?? ""}`; firstEnv[key] = env[key]; }
+  const receiptsDir = receiptsDirOf(managed);
   const snapshotsRoot = path.join(managed, "snapshots");
   const recordsDir = path.join(managed, "runs", "records");
   const apps = cfg.apps.filter((a) => !wantApps || wantApps.includes(a.name)).map((a) => {
     const repo = a.repo[process.platform]; if (!repo) throw new Error(`${a.name} has no checkout for ${process.platform}`);
     const base = git(repo, ["rev-parse", `${a.base}^{commit}`]);
     const next = git(repo, ["rev-parse", `${a.next}^{commit}`]);
-    return { name: a.name, repo, base, baseTree: git(repo, ["rev-parse", `${base}^{tree}`]), next, nextTree: git(repo, ["rev-parse", `${next}^{tree}`]) };
+    return { name: a.name, repo, appDir: appDirOf(a), base, baseTree: git(repo, ["rev-parse", `${base}^{tree}`]), next, nextTree: git(repo, ["rev-parse", `${next}^{tree}`]) };
   });
-  const repoRoot = path.resolve(here, "../..");
+  // The RightKit checkout the verdict is for. The gate under test is usually a sealed candidate outside any checkout, so its own location says nothing about the release commit.
+  const repoRootOpt = opt("--repo-root");
+  const repoRoot = repoRootOpt ? path.resolve(repoRootOpt) : path.resolve(here, "../..");
   let commit = opt("--commit"); let tree = opt("--tree");
   if (!commit) { try { commit = git(repoRoot, ["rev-parse", "HEAD^{commit}"]); } catch { commit = null; } }
   if (commit && !tree) { try { tree = git(repoRoot, ["rev-parse", `${commit}^{tree}`]); } catch { tree = null; } }
+  if (repoRootOpt && (!commit || !tree)) throw new Error(`--repo-root ${repoRoot} does not give a commit and tree${opt("--commit") ? ` for ${opt("--commit")}` : ""}: the verdict would name no release commit`);
+  // The judge's files are the candidate gate's own copies (what the trusted-gate promotion hashes), not the copies beside this runner.
+  const judgeDir = path.dirname(path.dirname(path.resolve(gate)));
   const runId = crypto.randomBytes(32).toString("hex");
   const host = process.platform === "win32" ? "dell" : process.platform === "darwin" ? "mac" : "linux";
   const hostTarget = process.platform === "win32" ? "x86_64-pc-windows-msvc" : process.platform === "darwin" ? (process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin") : "x86_64-unknown-linux-gnu";
@@ -342,7 +379,7 @@ async function main() {
   };
   const one = async (app, phase, runCommit, { gatePath = gate, runEnv = env, lockName = `${app.name}-${phase}.launch.lock`, onStart = null, killedFlag = () => false } = {}) => {
     const dir = path.join(out, `${app.name}-${phase}`);
-    const nestedDir = nestedAppDirOf(app, runCommit);
+    const nestedDir = app.appDir ?? nestedAppDirOf(app, runCommit);
     const code = judgeOnly ? (json(path.join(dir, "launch.json"))?.exit ?? null)
       : await launch({ out: dir, commit: runCommit, kind: cfg.stage, receiptsDir, repo: app.repo, gate: gatePath, lock: path.join(out, lockName), gateArgs: ["--to", cfg.stage, ...(nestedDir ? ["--app-dir", nestedDir] : []), ...(cfg.stage === "package" ? ["--platform", process.platform === "win32" ? "win" : "mac"] : [])], env: runEnv, snapshotsRoot, managedRoot: managed, onStart });
     const l = json(path.join(dir, "launch.json")) ?? {};
@@ -371,8 +408,8 @@ async function main() {
     if (!judgeOnly) for (const a of apps) restoreFirst.push(await setAsideStageReceipts(a.repo, a.base, path.join(out, "set-aside", "first-receipts")));
     try {
       const twiceApp = twiceWanted ? apps.find((a) => a.name === cfg.twiceApp) : null;
-      const second = twiceApp ? new Promise((r) => setTimeout(r, judgeOnly ? 0 : 3000)).then(() => one(twiceApp, "twice-2", twiceApp.base)) : null;
-      phases.first = await Promise.all(apps.map((a) => one(a, "first", a.base)));
+      const second = twiceApp ? new Promise((r) => setTimeout(r, judgeOnly ? 0 : 3000)).then(() => one(twiceApp, "twice-2", twiceApp.base, { runEnv: firstEnv })) : null;
+      phases.first = await Promise.all(apps.map((a) => one(a, "first", a.base, { runEnv: firstEnv })));
       if (second) phases.twice = { first: { ...phases.first.find((r) => r.app === twiceApp.name), phase: "twice-1" }, second: await second };
     } finally { for (const restore of restoreFirst) restore(); }
     const badFirst = phases.first.filter((r) => runExitOf(r) !== 0);
@@ -406,7 +443,7 @@ async function main() {
       const alteredPkgConfig = crossEnv.PKG_CONFIG_PATH !== env.PKG_CONFIG_PATH;
       const restore = await setAsideStageReceipts(probeApp.repo, probeApp.base, path.join(out, "set-aside", "cross-gate-receipts"));
       try {
-        const run = await one(probeApp, "cross-gate", probeApp.base, { gatePath: secondGate, runEnv: { ...crossEnv, RK_GATE_SEALED_REUSE: "1" } });
+        const run = await one(probeApp, "cross-gate", probeApp.base, { gatePath: secondGate, runEnv: crossEnv });
         phases.crossGate = { ...run, secondGatePath: path.resolve(secondGate), differentGate, alteredPkgConfig };
         fs.writeFileSync(metaFile, `${JSON.stringify({ secondGatePath: path.resolve(secondGate), differentGate, alteredPkgConfig })}\n`);
       } finally { restore(); }
@@ -479,7 +516,7 @@ async function main() {
         const killed = await one(probeApp, "kill-killed", probeApp.base, { lockName: `${probeApp.name}-kill.launch.lock`, onStart, killedFlag: () => wasKilled });
         if (timer) clearInterval(timer);
         fs.writeFileSync(metaFile, `${JSON.stringify({ killed: wasKilled })}\n`);
-        const after = await one(probeApp, "kill-after", probeApp.base, { lockName: `${probeApp.name}-kill.launch.lock`, runEnv: { ...env, RK_GATE_SEALED_REUSE: "1" } });
+        const after = await one(probeApp, "kill-after", probeApp.base, { lockName: `${probeApp.name}-kill.launch.lock` });
         phases.killRecover = { killed, after };
       } finally { restoreReceipts(); }
     }
@@ -501,7 +538,10 @@ async function main() {
 
   if (!stoppedEarly && phasesWanted.includes("next")) {
     console.log("phase next: every app at its next commit, together");
-    phases.next = await Promise.all(apps.map((a) => one(a, "next", a.next)));
+    const restoreNext = [];
+    if (!judgeOnly) for (const a of apps) restoreNext.push(await setAsideStageReceipts(a.repo, a.next, path.join(out, "set-aside", "next-receipts")));
+    try { phases.next = await Promise.all(apps.map((a) => one(a, "next", a.next))); }
+    finally { for (const restore of restoreNext) restore(); }
   }
 
   const windowRecord = await windows.stop();
@@ -545,6 +585,10 @@ const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, 
       }
     }
   }
+  const judgeFiles = appJudgeFileHashes(judgeDir);
+  const runnerCopies = appJudgeFileHashes(here);
+  const judgeFilesAreRunners = Object.keys(judgeFiles).every((name) => judgeFiles[name] !== null && judgeFiles[name] === runnerCopies[name]);
+  if (!judgeFilesAreRunners) console.log(`warning: the judge ran from ${here}, but the verdict names the files of ${judgeDir}; they are not the same bytes (judgeFilesAreRunners false in the verdict)`);
   const hasNullLimit = Object.values(cfg.limitsMs ?? {}).some((m) => Object.values(m ?? {}).some((v) => v === null));
   const baselineUnmeasured = hasNullLimit && verdict.lines.AA14?.status === "not measured";
   const pass = LINES.every((l) => (l.id === "AA14" ? (verdict.lines[l.id]?.status === "pass" || baselineUnmeasured) : verdict.lines[l.id]?.status === "pass"));
@@ -557,8 +601,10 @@ const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, 
   };
   const record = {
     schema: APP_ACCEPTANCE_VERDICT_SCHEMA, runId, at: new Date().toISOString(), host, hostname: os.hostname(), platform: process.platform,
-    commit, tree, pass, baselineUnmeasured, accepted: verdict.accepted,
-    gate: { path: resolvedGate, sealedSha256 }, judgeFiles: appJudgeFileHashes(here),
+    commit, tree, repoRoot, pass, baselineUnmeasured, accepted: verdict.accepted,
+    gate: { path: resolvedGate, sealedSha256 }, judgeFiles, judgeFilesFrom: judgeDir, judgeFilesAreRunners: judgeFilesAreRunners,
+    broker: { enrolledDigest: pin?.brokerDigest ?? null, keyId: pin?.keyId ?? null, host: pin?.host ?? null, pins: path.join(managed, "pins", `broker-${process.platform}.json`) },
+    phaseEnv: { first: { [IGNORE_SEALED_ENV]: "1" } },
     jobClaims: "job-claims", gateSeal: "gate-seal",
     jobs: claims.map((c) => ({ requestId: c.id, claimSha256: c.sha256 })),
     managed: path.resolve(managed), client, env: envSet, pathFirst: pathFirst ?? null, config: path.resolve(cfgFile), stage: cfg.stage,

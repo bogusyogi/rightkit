@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, readlinkSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, readlinkSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -48,18 +48,42 @@ function defaultGitTop(cwd) {
 
 export const GATE_POINTER = 'gate-pointer.json';
 export function readGatePointer({ platform = process.platform, root = platform === 'win32' ? 'D:\\.rightkit-managed\\trusted-gates' : '/Volumes/D/.rightkit-managed/trusted-gates', read = readFileSync } = {}) {
-  const join2 = platform === 'win32' ? win32.join : posix.join;
-  try {
-    const p = JSON.parse(String(read(join2(root, GATE_POINTER))));
-    if (typeof p?.install === 'string' && /^[a-f0-9]{64}$/.test(p.install) && typeof p?.node === 'string' && p.node.length) return p;
-  } catch {  }
-  return null;
+  const path = platform === 'win32' ? win32 : posix;
+  const file = path.join(root, GATE_POINTER);
+  let text;
+  try { text = String(read(file)); } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw new Error(`gate pointer ${file} exists but cannot be read: ${error.message}`);
+  }
+  let p;
+  try { p = JSON.parse(text); } catch (error) { throw new Error(`gate pointer ${file} is not valid JSON: ${error.message}`); }
+  if (typeof p?.install !== 'string' || !/^[a-f0-9]{64}$/.test(p.install)) throw new Error(`gate pointer ${file} has no valid install digest`);
+  if (typeof p?.node !== 'string' || !p.node.length || !path.isAbsolute(p.node)) throw new Error(`gate pointer ${file} has no absolute pinned node path`);
+  return p;
 }
 export function writeGatePointer({ platform = process.platform, root = platform === 'win32' ? 'D:\\.rightkit-managed\\trusted-gates' : '/Volumes/D/.rightkit-managed/trusted-gates', action, install, version, node } = {}) {
   if (!['promote', 'demote'].includes(action)) throw new Error('gate pointer may only be written by promote/demote');
-  if (!/^[a-f0-9]{64}$/.test(install ?? '') || !node) throw new Error('gate pointer needs install digest + pinned node path');
-  const join2 = platform === 'win32' ? win32.join : posix.join;
-  writeFileSync(join2(root, GATE_POINTER), `${JSON.stringify({ action, install, version: version ?? null, node, at: new Date().toISOString() })}\n`);
+  const path = platform === 'win32' ? win32 : posix;
+  if (!/^[a-f0-9]{64}$/.test(install ?? '') || typeof node !== 'string' || !node.length || !path.isAbsolute(node)) throw new Error('gate pointer needs install digest + absolute pinned node path');
+  const target = path.join(root, GATE_POINTER);
+  const temp = path.join(root, `${GATE_POINTER}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+  const bytes = Buffer.from(`${JSON.stringify({ action, install, version: version ?? null, node, at: new Date().toISOString() })}\n`);
+  let fd;
+  try {
+    fd = openSync(temp, 'wx');
+    writeSync(fd, bytes);
+    fsyncSync(fd);
+    closeSync(fd);
+    fd = undefined;
+    renameSync(temp, target);
+  } catch (error) {
+    if (fd !== undefined) { try { closeSync(fd); } catch { } }
+    try { unlinkSync(temp); } catch { }
+    throw error;
+  }
+  if (platform !== 'win32') {
+    try { const dir = openSync(root, 'r'); try { fsyncSync(dir); } finally { closeSync(dir); } } catch { }
+  }
 }
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 const newer = (a, b) => { const x = SEMVER.exec(a).slice(1).map(Number); const y = SEMVER.exec(b).slice(1).map(Number); for (let i = 0; i < 3; i += 1) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
@@ -69,8 +93,9 @@ export function newestInstalledGate({ platform = process.platform, root = platfo
   const ENTRY = './node_modules/@rightkit/release/bin/rightkit-gate.mjs';
   const PKG = './node_modules/@rightkit/release/package.json';
   const candidates = [];
+  const pointer = readGatePointer({ platform, root, read });
   let entries = [];
-  try { entries = list(root); } catch { return null; }
+  try { entries = list(root); } catch { if (pointer) throw new Error(`gate pointer exists but ${root} cannot be listed`); return null; }
   for (const name of entries) {
     if (!/^[a-f0-9]{64}$/.test(name)) continue;
     let manifest;
@@ -90,17 +115,23 @@ export function newestInstalledGate({ platform = process.platform, root = platfo
     candidates.push({ version, entry, install: name, files: lines });
   }
   candidates.sort((a, b) => (newer(a.version, b.version) ? -1 : newer(b.version, a.version) ? 1 : a.install < b.install ? -1 : a.install > b.install ? 1 : 0));
-  const pointer = readGatePointer({ platform, root, read });
-  if (pointer) { const at = candidates.findIndex((c) => c.install === pointer.install); if (at > 0) candidates.unshift(candidates.splice(at, 1)[0]); }
+  const intactInstall = (c) => {
+    for (const [rel, digest] of c.files) {
+      try { if (sha(read(join2(root, c.install, ...rel.replace(/^\.\//, '').split('/')))) !== digest) return false; } catch { return false; }
+    }
+    return true;
+  };
+  const missingFor = (c) => missingModules(c.files, (rel) => String(read(join2(root, c.install, ...rel.replace(/^\.\//, '').split('/')))));
+  if (pointer) {
+    const pointed = candidates.find((c) => c.install === pointer.install);
+    if (!pointed) throw new Error(`gate pointer names install ${pointer.install.slice(0, 12)}, which is not a sealed install here (its manifest or package files are missing or do not match); promote an intact install`);
+    if (!intactInstall(pointed)) throw new Error(`gate pointer install ${pointer.install.slice(0, 12)} (${pointed.version}) is not used: a file no longer matches its manifest; promote an intact install`);
+    return { version: pointed.version, entry: pointed.entry, install: pointed.install, skipped: [], missing: missingFor(pointed) };
+  }
   const skipped = [];
   for (const c of candidates) {
-    let intact = true;
-    for (const [rel, digest] of c.files) {
-      try { if (sha(read(join2(root, c.install, ...rel.replace(/^\.\//, '').split('/')))) !== digest) { intact = false; break; } } catch { intact = false; break; }
-    }
-    if (!intact) { skipped.push({ version: c.version, install: c.install, reason: 'a file no longer matches its manifest' }); continue; }
-    const missing = missingModules(c.files, (rel) => String(read(join2(root, c.install, ...rel.replace(/^\.\//, '').split('/')))));
-    return { version: c.version, entry: c.entry, install: c.install, skipped, missing };
+    if (!intactInstall(c)) { skipped.push({ version: c.version, install: c.install, reason: 'a file no longer matches its manifest' }); continue; }
+    return { version: c.version, entry: c.entry, install: c.install, skipped, missing: missingFor(c) };
   }
   return skipped.length ? { version: null, entry: null, install: null, skipped } : null;
 }
@@ -154,10 +185,11 @@ export function trustedGate(options = {}) {
   return newest ? newest.entry : pinnedGate(options);
 }
 
-export function pinnedNode(options = {}) {
+export function pinnedNode({ isFile = (file) => { try { return statSync(file).isFile(); } catch { return false; } }, ...options } = {}) {
   const pointer = readGatePointer(options);
-  if (pointer?.node && existsSync(pointer.node)) return pointer.node;
-  return process.execPath;
+  if (!pointer) return process.execPath;
+  if (!isFile(pointer.node)) throw new Error(`gate pointer pins node at ${pointer.node}, which is not a file; promote again with a present node`);
+  return pointer.node;
 }
 export function main(args = process.argv.slice(2)) {
   try {

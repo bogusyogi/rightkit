@@ -20,7 +20,7 @@ function checkout(t) {
   }
   fs.writeFileSync(path.join(dir, ".rightkit-local-build.json"), "{}\n");
   const git = (...args) => { const r = spawnSync("git", [...GIT, ...args], { cwd: dir, encoding: "utf8" }); assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`); return r.stdout.trim(); };
-  git("init", "-q"); git("add", "-A"); git("commit", "-q", "-m", "two units");
+  git("init", "-q", "-b", "main"); git("add", "-A"); git("commit", "-q", "-m", "two units");
   return { dir, commit: git("rev-parse", "HEAD"), base };
 }
 

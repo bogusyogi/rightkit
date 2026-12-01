@@ -216,16 +216,17 @@ export const CLIPPY_ROUTE = "rightkit-gate clippy [<cargo clippy args>]";
 
 export function doorDenial(violation) {
   if (violation === "cargo clippy") {
-    return `[HOOK:one-door:block]\nWhy: \`${violation}\` builds outside the one door. Every check, compile, test, package and release goes through rightkit-gate, class A first.\nRequired: ${CLIPPY_ROUTE} (Clippy on HEAD's commit, class A first).`;
+    return `[HOOK:one-door:block]\nWhy: \`${violation}\` builds outside the one door. Every check, compile and package goes through rightkit-gate, class A first.\nRequired: ${CLIPPY_ROUTE} (Clippy on HEAD's commit, class A first).`;
   }
   const mobile = /^(cargo )?tauri (android|ios)$|^xcodebuild (archive|install)|^gradle (assemble|bundle|build|publish|install)/.test(violation) ? (/ios|xcodebuild/.test(violation) ? "ios" : "android") : null;
-  const stage = /^right-release (dev|test)$/.test(violation) ? violation.slice("right-release ".length) : /^(cargo )?tauri dev$/.test(violation) ? "dev"
-    : /^right-release (upload|publish|publish-update|github)$/.test(violation) ? "release" : /^right-release qa$/.test(violation) ? "qualify"
+  // The gate ends at package (GATE-CONTRACT NN-5): there is no dev, test, qualify or release stage to name. A dev or test entry
+  // is a compile; every other packaging, upload or QA entry is answered by the package stage (QA and upload run outside the gate).
+  const stage = /^right-release (dev|test)$/.test(violation) || /^(cargo )?tauri dev$/.test(violation) ? "compile"
     : /^right-release /.test(violation) || /^(cargo )?tauri (build|bundle|android|ios)$/.test(violation) || /^xcodebuild (archive|install)/.test(violation) || /^gradle /.test(violation) ? "package"
     : "compile";
   const platform = mobile ?? "mac|win";
-  const tail = stage === "package" || stage === "qualify" ? ` --platform ${platform}` : stage === "release" ? ` --platform ${platform}${mobile ? "" : " --tier patch|update"}` : stage === "dev" || stage === "test" ? " -- <arguments>" : "";
-  return `[HOOK:one-door:block]\nWhy: \`${violation}\` builds outside the one door. Every check, compile, test, package and release goes through rightkit-gate, class A first.\nRequired: rightkit-gate --to ${stage}${tail} (or rustright cargo ... on a broker host, which runs class A first).`;
+  const tail = stage === "package" ? ` --platform ${platform}` : "";
+  return `[HOOK:one-door:block]\nWhy: \`${violation}\` builds outside the one door. Every check, compile and package goes through rightkit-gate, class A first.\nRequired: rightkit-gate --to ${stage}${tail} (or rustright cargo ... on a broker host, which runs class A first).`;
 }
 
 export function claudeDoorDecision(input) {

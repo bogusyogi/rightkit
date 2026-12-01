@@ -54,7 +54,8 @@ test("the commit's own listing and blobs, read by full id, are remembered within
 });
 test("sidecar staging is told its build mode; a caller's RIGHTKIT_BUILD_MODE never reaches it (the key names the mode the gate chose)", async () => {
   const { readFileSync } = await import("node:fs"); const src = readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
-  assert.match(src, /RIGHTKIT_BUILD_MODE: stage === "dev" \? "dev" : "release" \}/);
+  assert.match(src, /RIGHTKIT_BUILD_MODE: "release" \}/);
+  assert.doesNotMatch(src, /RIGHTKIT_BUILD_MODE: stage === "dev"/, "the dev stage is retired (NN-5): sidecars stage in release mode only");
   assert.doesNotMatch(src, /\.\.\.\(stage === "dev" \? \{ RIGHTKIT_BUILD_MODE: "dev" \} : \{\}\)/);
 });
 test("the staged files are compared by path and sha256, not by when the receipt was written", async () => {

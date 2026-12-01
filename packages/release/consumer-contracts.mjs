@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
+import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 
 const DATA_FILE = new URL("./consumer-contracts.json", import.meta.url);
 let cachedData = null;
@@ -147,11 +147,6 @@ export function staticString(skel, text, expr, seen = []) {
   return { unsupported: `\`${name}\`, which has no top-level declaration in this file` };
 }
 
-let tomlParse;
-function tomlParser() {
-  if (tomlParse === undefined) { try { tomlParse = createRequire(import.meta.url)("smol-toml").parse; } catch { tomlParse = null; } }
-  return tomlParse;
-}
 
 export function resolveTyped(root, set, appDir, node) {
   const json = "$fromJson" in node;
@@ -176,9 +171,8 @@ export function resolveTyped(root, set, appDir, node) {
       }
     }
   } else {
-    const parse = tomlParser();
-    if (!parse) return { unsupported: `a $fromToml node, and no TOML parser (smol-toml) is installed beside this package` };
-    try { current = parse(text); } catch { return { bad: `reads ${spec.file}, which is not valid TOML` }; }
+    const parse = loadTomlParse();
+    try { current = parse(text); } catch (e) { rethrowIfTomlLoadError(e); return { bad: `reads ${spec.file}, which is not valid TOML` }; }
     for (const k of where.split(".")) {
       if (!current || typeof current !== "object" || Array.isArray(current) || !Object.prototype.hasOwnProperty.call(current, k)) return { bad: `selects ${where}, which is not in ${spec.file}` };
       current = current[k];

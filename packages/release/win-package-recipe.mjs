@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "./background-process.mjs";
 import { buildLaunch, BUILD_LAUNCH_REFUSED } from "./build-launch.mjs";
 import { doorRefusal } from "./door.mjs";
-import { resolveCommand } from "./development.mjs";
+import { resolveCommand } from "./command-resolve.mjs";
 import { verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
 import { resolveArtifactPath, splitArtifactContext } from "./release-artifact-path.mjs";
 import { signingReceiptPath } from "./signing-receipts.mjs";

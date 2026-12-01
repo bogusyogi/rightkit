@@ -1,13 +1,12 @@
-# The trusted publisher for every Right Suite app: the last stage of the one door (rightkit-gate).
-# A native host signs, seals and installed-QAs an app through `rightkit-gate --to qualify`; then
-# `rightkit-gate stage` puts the sealed set and its receipt in the app repository's draft release
-# rightkit-staging-<commit> and dispatches this workflow. App repositories are private and run no
-# Actions, so publication runs here, once, for all of them. Only the publish job, in the protected
+# The trusted publisher for every Right Suite app. The gate ends at package (GATE-CONTRACT NN-5): a native host
+# signs and seals an app through `rightkit-gate --to package`, installed QA runs outside the gate on the exact sealed
+# package and writes the QA receipt, then `rightkit-gate stage` puts the sealed set and its receipts in the app
+# repository's draft release rightkit-staging-<commit> and dispatches this workflow. App repositories are private and
+# run no Actions, so publication runs here, once, for all of them. Only the publish job, in the protected
 # app-publication environment, holds the publication credentials (APP_REPO_TOKEN for the app
 # repository's draft release and GitHub Releases; CLOUDFLARE_* for R2). It re-runs class A on the
-# exact commit, then `rightkit-gate --to release --receipt-in` takes the receipt only for that commit,
-# tree, lockfiles and gate, refuses bytes that differ from the sealed digest or were never qualified,
-# and uploads exactly them through the app's own distribution provider.
+# exact commit, then `right-release upload --qa-receipt` refuses a QA receipt that is not bound to the sealed package
+# digests and uploads exactly the sealed bytes through the app's own distribution provider.
 name: publish-app
 on:
   workflow_dispatch:
@@ -128,7 +127,7 @@ jobs:
           staged="$RUNNER_TEMP/staged"
           root="$PWD"
           for platform in $PLATFORMS; do
-            gh release download "$staging" -R "$APP" --pattern "sealed-$platform.tar.gz" --pattern "receipt-$platform.json" --dir "$staged" --clobber
+            gh release download "$staging" -R "$APP" --pattern "sealed-$platform.tar.gz" --pattern "qa-receipt-$platform.json" --dir "$staged" --clobber
             # The archive is host-supplied: unpack it outside the checkout, accept only regular files and directories under
             # .right-release/sealed/<id>/<platform>/ (no links, nothing else), and copy just that into the checkout.
             unpack="$RUNNER_TEMP/unpack-$platform"
@@ -139,6 +138,8 @@ jobs:
             [ -z "$stray" ] || { echo "::error::staged archive holds paths outside .right-release/sealed/<id>/$platform: $stray"; exit 1; }
             mkdir -p "$root/.right-release/sealed"
             cp -R "$unpack/.right-release/sealed/." "$root/.right-release/sealed/"
-            pnpm exec rightkit-gate --to release --platform "$platform" --tier "$TIER" --receipt-in "$staged/receipt-$platform.json"
+            ids="$(find "$unpack/.right-release/sealed" -mindepth 1 -maxdepth 1 -type d -printf '%f\n')"
+            [ "$(printf '%s\n' "$ids" | wc -l)" -eq 1 ] || { echo "::error::expected exactly one sealed id for $platform, found: $ids"; exit 1; }
+            pnpm exec right-release upload --release "$ids" --platform "$platform" --tier "$TIER" --qa-receipt "$staged/qa-receipt-$platform.json"
           done
           gh release delete "$staging" -R "$APP" --yes --cleanup-tag

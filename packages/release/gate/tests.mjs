@@ -99,8 +99,8 @@ function runOne({ file, args, cwd, env, timeoutMs, spawn, platform = process.pla
 
 export function testProgramsAtOnce({ cpus = os.cpus().length } = {}) { return Math.max(1, cpus - 2); }
 
-export function testWidth({ cpus = os.cpus().length, programs, jobs = testProgramsAtOnce({ cpus }) } = {}) {
-  const budget = Math.max(1, Math.floor(cpus * 0.8));
+export function testWidth({ cpus = os.cpus().length, programs, jobs = testProgramsAtOnce({ cpus }), apps = 3, cap = 0.8 } = {}) {
+  const budget = Math.max(1, Math.floor((cpus * cap) / apps));
   const atOnce = Math.max(1, Math.min(budget, jobs, Math.max(1, programs ?? budget)));
   return { budget, atOnce, threads: Math.max(1, Math.floor(budget / atOnce)) };
 }

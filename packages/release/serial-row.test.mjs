@@ -91,7 +91,7 @@ test("plain was a cache hit but its executable changed: the serial row compiles 
   assert.equal(testRuns(calls, exe).length, 1); assert.ok(testRuns(calls, exe)[0].args.includes("--test-threads=1"));
 });
 
-function groupRig({ executables = true, e2e = false } = {}) {
+function groupRig({ executables = true, e2e = false, e2eBatch = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-serial-grp-")); const target = path.join(root, "target"); fs.mkdirSync(path.join(target, "release"), { recursive: true });
   fs.writeFileSync(path.join(root, "Cargo.toml"), "[workspace]\nmembers = []\n");
   const exes = {}; for (const c of ["a", "b"]) { const l = path.join(target, "release", `${c}-1`); fs.writeFileSync(l, "#!/bin/sh\n", { mode: 0o755 }); exes[c] = { link: l, real: fs.realpathSync.native(l) }; }
@@ -109,10 +109,11 @@ function groupRig({ executables = true, e2e = false } = {}) {
   const base = (crate) => ({ class: "B", tool: "cargo", env: { CARGO_TARGET_DIR: target } });
   const plain = (crate) => ({ ...base(crate), id: `test:rust:${crate}`, args: ["test", "-p", crate, "--locked", "--message-format=json"], command: `cargo test -p ${crate} --locked --message-format=json`, runOutside: { args: [] }, batchable: { key: "k", at: 1, crate, unit: crate } });
   const serial = e2e
-    ? { ...base("a"), id: "test:rust-serial:a", e2e: true, reuseExecutables: "test:rust:a", args: ["test", "-p", "a", "--locked", "--no-run"], command: "cargo test -p a --locked --no-run" }
+    ? { ...base("a"), id: "test:rust-serial:a", e2e: true, reuseExecutables: "test:rust:a", args: ["test", "-p", "a", "--locked", "--no-run", "--message-format=json"], command: "cargo test -p a --locked --no-run --message-format=json" }
     : { ...base("a"), id: "test:rust-serial:a", args: ["test", "-p", "a", "--locked", "--message-format=json"], command: "cargo test -p a --locked --message-format=json", runOutside: { args: ["--test-threads=1"] }, reuseExecutables: "test:rust:a" };
-  const e2ePlain = { ...base("a"), id: "test:rust:a", e2e: true, args: ["test", "-p", "a", "--locked", "--no-run"], command: "cargo test -p a --locked --no-run" };
-  const scans = e2e ? [e2ePlain, serial] : [plain("a"), plain("b"), serial];
+  const e2ePlain = { ...base("a"), id: "test:rust:a", e2e: true, args: ["test", "-p", "a", "--locked", "--no-run", "--message-format=json"], command: "cargo test -p a --locked --no-run --message-format=json" };
+  const e2eMember = (crate) => ({ ...base(crate), id: `test:rust:${crate}`, e2e: true, args: ["test", "-p", crate, "--locked", "--no-run", "--message-format=json"], command: `cargo test -p ${crate} --locked --no-run --message-format=json`, batchable: { key: "e2e", at: 1, crate, unit: crate } });
+  const scans = e2eBatch ? [e2eMember("a"), e2eMember("b")] : e2e ? [e2ePlain, serial] : [plain("a"), plain("b"), serial];
   const plan = { schema: "rightkit.deterministic-scans/1", roots: { contentRoot: root, liveRoot: root }, scans, notes: [], deferred: [], qualifyOwed: [] };
   const store = new Map();
   const cache = { read: (k) => store.get(k) ?? null, write: (k, row) => { store.set(k, { key: k, at: new Date().toISOString(), row }); }, digest: (scan) => `d-${scan.id}` };
@@ -143,13 +144,34 @@ test("a test group with no executable: every member passes with nothing to run, 
 });
 
 test("end-to-end crate: the serial row is the plain row's --no-run compile, so a cache hit of the plain row passes it without compiling", async () => {
-  const { run, calls, dropSerial, compileCalls } = groupRig({ e2e: true });
+  const { run, calls, dropSerial, compileCalls, exes } = groupRig({ e2e: true });
   const first = await run();
   assert.equal(byId(first, "test:rust-serial:a").status, "pass"); assert.equal(compileCalls().length, 1, "one compile in the cold run");
+  const plainRow = byId(first, "test:rust:a");
+  assert.deepEqual(plainRow.executableProof.binaries.map((b) => [b.package, b.target, b.executable]), [["a", "a", exes.a.link]], "the compiled test executable is listed from cargo's JSON messages");
+  assert.match(plainRow.executableProof.binaries[0].sha256, /^[0-9a-f]{64}$/);
   dropSerial(); calls.length = 0;
   const second = await run();
   assert.equal(byId(second, "test:rust:a").cached, true);
+  assert.deepEqual(byId(second, "test:rust:a").executableProof.binaries.map((b) => b.executable), [exes.a.link], "a cache hit still carries the executable list");
   const serial = byId(second, "test:rust-serial:a");
   assert.equal(serial.status, "pass", JSON.stringify(serial)); assert.equal(serial.reusedExecutablesOf, "test:rust:a");
   assert.equal(compileCalls().length, 0, "no compile on the warm run");
+});
+
+test("end-to-end crates of one workspace compile as one batched --no-run --message-format=json request and each member lists its own executables, cold and warm", async () => {
+  const { run, calls, compileCalls, exes } = groupRig({ e2eBatch: true });
+  const first = await run();
+  assert.equal(compileCalls().length, 1, "one request for both end-to-end crates");
+  assert.deepEqual(compileCalls()[0].args.filter((a, i, all) => all[i - 1] === "-p"), ["a", "b"]);
+  assert.ok(compileCalls()[0].args.includes("--no-run") && compileCalls()[0].args.includes("--message-format=json"));
+  for (const c of ["a", "b"]) {
+    const row = byId(first, `test:rust:${c}`);
+    assert.equal(row.status, "pass", JSON.stringify(row)); assert.ok(row.batchedWith);
+    assert.deepEqual(row.executableProof.binaries.map((b) => [b.package, b.executable]), [[c, exes[c].link]]);
+  }
+  calls.length = 0;
+  const second = await run();
+  assert.equal(compileCalls().length, 0, "the warm run compiles nothing");
+  for (const c of ["a", "b"]) assert.deepEqual(byId(second, `test:rust:${c}`).executableProof.binaries.map((b) => b.executable), [exes[c].link]);
 });

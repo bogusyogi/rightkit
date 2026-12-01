@@ -43,7 +43,7 @@ test("F4: a check that skipped executing scans says PARTIAL and never prints a f
   const gate = fs.readFileSync(path.join(here, "bin", "rightkit-gate.mjs"), "utf8");
   assert.match(gate, /if \(notRun\.length\) o\.out\(.*PARTIAL: .*executing check\(s\) did not run/);
   assert.doesNotMatch(gate, /PARTIAL: \$\{notRun\.length\}[^\n]*return 3;/);
-  const branch = gate.slice(gate.indexOf("if (classAOnly) {\n      // `check` judged the content only"), gate.indexOf("if (!recordHistory()) return 1;\n    o.out(`${tag} pass ("));
+  const branch = gate.slice(gate.indexOf("if (classAOnly) {\n      const notRun = plan.scans.filter"), gate.indexOf("if (!recordHistory()) return 1;\n    o.out(`${tag} pass ("));
   assert.ok(branch.length > 0); assert.doesNotMatch(branch, /class A \$\{plan\.scopeDigest \? "scoped" : "full"\} pass/);
 });
 test("a run from the command line has every default file function (0.6.68 lost readFile, writeFile, mkdir, chmod and readdir to a comment)", async () => {

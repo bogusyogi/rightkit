@@ -1,7 +1,7 @@
 # ADR-0005: One build; QA drives the shipped app on real data, unlocked by an owner pass
 
 - **Status:** proposed, revision 6, 2026-11-30 (the phone is out of the door; see "Revision 6"). Was: revision 5, 2026-11-30. Revision 4 was reviewed adversarially by the RR chat over 31 messages
-  (`D:\scratchr-debate-2026-11-30\`); revision 5 records what that review changed. Awaiting Adrian's go on the plan.
+  (`D:\scratch\rr-debate-2026-11-30\`); revision 5 records what that review changed. Awaiting Adrian's go on the plan.
 - **Decision authority:** Adrian.
 - **Tracks:** fix-list items 8, 12 and O1; bogusyogi/rightkit#1514; bogusyogi/pulse#645.
 - **Earlier revisions:** 1 and 2 (a QA library loaded by a hook) and 3 (three grant levels with an in-app prompt) are
@@ -31,14 +31,14 @@ this list is the decision.
   `rightkit-device-link-core` are untouched.
 - **Unchanged from revision 5:** one build; two endpoints; eyes and hands only; the owner endpoint bound only in a
   session the QA runner launched, after the pass verifies; the pass check is two files that depend on no RightKit
-  crate and are judge files; compiled out on the Mac until the Mac's stage; enforcement rules E1 to E7.
+  crate and are judge files; compiled out on the Mac until the Mac's stage; enforcement rules EN1 to EN7 (`packages/release/enforcement.mjs`; named EN so they do not collide with GATE-CONTRACT section 6, E1 to E21).
 - **What is lost, said plainly:** nothing only the owner holds signs the rules. A change to a rule, to the list of
   approved tests or to the journey list takes his typed words in a chat, quoted with the message id, and is read by a
   chat that did not write it; the files' hash is printed in every verdict. That catches a change. It does not block one.
 
 ## Revision 5: what the review changed
 
-The plan that carries this decision is `D:\scratch\gate-broker-ssot\plans6-11-30-loop-exit-plan.md` (draft 5,
+The plan that carries this decision is `D:\scratch\gate-broker-ssot\plans\2026-11-30-loop-exit-plan.md` (draft 5,
 stage 1 and stage J). Where a section below disagrees with this list, this list is the decision.
 
 - **No stopgap and no interim build.** Adrian, 2026-11-30: "neither, i want it gone completely. temp solution leads to
@@ -62,7 +62,7 @@ stage 1 and stage J). Where a section below disagrees with this list, this list 
 - **Found by the review, not known at revision 4:** the phone's approval key is enrolled on neither of Adrian's
   computers and the Dell has no Pulse admin service (read 2026-11-30). Enrolment is the first act of the exit.
 - **The spike is withdrawn.** Nothing is built to find out. The evidence sheet is written before the first run.
-- **Enforcement** (rules E1 to E7, each with a planted case) and the journey list he signs are in the plan, stage 1.6.
+- **Enforcement** (rules EN1 to EN7, each with a planted case) and the journey list he signs are in the plan, stage 1.6.
 - **What customers are told:** one paragraph in each app's product documentation: the app can be driven by the
   vendor's test tool only on a machine holding a vendor-signed pass for that machine, and nothing listens without it.
 
@@ -168,6 +168,8 @@ Everything else the QA server has today is a test power, and every test power is
 
 ## Decision
 
+This section is the revision 4 text. Where it disagrees with "Revision 6" and "Revision 5" above, those win: the owner pass is signed by a P-256 key held in the computer's security chip (not by Adrian's key, his phone or the `rightkit-license` verifier), there is no `right-ctl pass mint`, and two crates change (`rightkit-control` and `rightkit-qa`). Decision items 1, 2 and 4 to 8 stand as written.
+
 1. **One build.** `qa-native`, the dev build, the qualify build, `DEV_TIER_FEATURES` and sidecar `devFeatures` are
    deleted. The installed dev app is the package output.
 2. **Two doors, one service** (`control-<app>`, the fixed name `serve_commands` uses today; no variable selects it).
@@ -219,16 +221,18 @@ Everything else the QA server has today is a test power, and every test power is
 
 | Where | Today | Amendment |
 |---|---|---|
-| `docs/GATE-CONTRACT.md` GC-A07 (`:44`, `:52`) | "The dev copy is the release build ... plus exactly one feature, `qa-native`"; locked quote "Control server: dev only. Release cannot have it." | "2026-11-30 supersedes the 2026-11-02 definition. There is one build. The driving interface ships with no test powers and opens only for an owner pass." Quotes Adrian's four lines above. Needs his recorded yes because it reverses a locked sentence |
-| GC-A09 (`:65`) | No `test-mode`; journeys on real data | Adds: no seed, fixture, mock or redirect in the QA tool or any app |
-| GC-A10 (`:67`) | The installed-app guard looks for the QA marker | The guard checks that the app answers the owner door for a valid pass |
-| GC-I10 (`:509`) | Superseded by GC-A07 | Restored: QA takes the compile stage's journey binary and compiles nothing |
+| `docs/GATE-CONTRACT.md` GC-A07 (the clause and its "Definition" bullet) | "The dev copy is the release build ... plus exactly one feature, `qa-native`"; locked quote "Control server: dev only. Release cannot have it." | "2026-11-30 supersedes the 2026-11-02 definition. There is one build. The driving interface ships with no test powers and opens only for an owner pass." Quotes Adrian's four lines above. Needs his recorded yes because it reverses a locked sentence |
+| GC-A09 | No `test-mode`; journeys on real data | Adds: no seed, fixture, mock or redirect in the QA tool or any app |
+| GC-A10 | The installed-app guard looks for the QA marker | The guard checks that the app answers the owner door for a valid pass |
+| GC-I10 | Superseded by GC-A07 (until Step 1C) | Restored: QA takes the compile stage's journey binary and compiles nothing |
 | `docs/APP-BOUNDARY.md` M21, M23 | Test switch excluded from release; no selector in release | Unchanged in wording. S1 to S4 stay refused. One new class, below |
 | `release-switch-scan.mjs`, `release-switch-registry.json` | Classes S1 to S7; `RIGHTKIT_QA_HIDDEN` S1, `RIGHTKIT_CONTROL_SERVICE` S3 | New class **S8, owner-session option**: the token-file variable, `RIGHTKIT_QA_HIDDEN`, `RIGHTKIT_QA_MUTE`. Source layer: an S8 name may be read only in the crate `rightkit-control`; anywhere else is `owner-session-read-outside-owner`. Binary layer: S8 names are allowed; S1 to S4, `--rightkit-qa-credentials` and the `test-mode` marker stay refused. `RIGHTKIT_CONTROL_SERVICE` is deleted, not moved. Runs in class A before compile |
 | `qa-build-features.mjs`, `qa-control-scan.mjs`, `qa-web-pairing.mjs`, `qa-contract.mjs`, `stage-sidecar.mjs`, `development.mjs`, the dev-marker check in the scan | Assume a QA marker in a dev binary | Deleted or reduced to "no forbidden feature in any build" |
 | `early-checks.mjs` EC-03 `qa-runner-pin-mismatch` | Config `qa.version` against the app's `rightkit-qa` requirement | Runner protocol version against the `rightkit-control` protocol version the app links |
 | `rightkit-agent-tools` exposure rules (`exposure.rs`, `backends/control.rs:52`) | Bind the one service | Bind the public door, unchanged. The owner door is a separate path, as the QA build is today |
 | New scan, class A | none | `no-fake-data`: refuses `seed_`, `fixture`, `mock` and data-root overrides in an app's journey code and QA config |
+
+State at revision 6: the Step 1C amendments in `docs/GATE-CONTRACT.md` (0.6.96) already carry the "one build, no dev stage, no `qa-native` build" half of the GC-A07 and GC-A10 rows and the GC-I10 restoration. The reversal of the locked sentence "Control server: dev only. Release cannot have it." is not applied: it waits for Adrian's recorded yes ("Decisions needed from Adrian", item 2).
 
 ## Per-app migration (review C5)
 
@@ -312,12 +316,12 @@ snapshot, H1 prebuilt journey flags, F1 and F2 for the Pulse hub. HeardRight 0.1
 ```yaml
 schema: architecture-decision.v1
 decision_id: ADR-0005
-rev: 4
-review_status: not_reviewed
+rev: 6
+review_status: "revision 4 reviewed adversarially by the RR chat (31 messages); revisions 5 and 6 not independently reviewed"
 record_worthiness: { hard_to_reverse: true, surprising_without_context: true, real_trade_off: true }
 decision_status: proposed
 realization_status: not_started
-date: 2026-11-30T15:00:00Z
+date: 2026-11-30
 owner: rightkit-control
 decision_authority: Adrian
 decision_question: How does QA drive the shipped app on real data with one build and nothing a customer can call a back door?
@@ -329,12 +333,12 @@ alternatives:
   - { id: C-5, description: out-of-process drivers only, disposition: rejected }
   - { id: C-3, description: qa-native feature and two builds (today), disposition: rejected }
 decision: C-7
-rationale: One build and tested-equals-shipped. With fake data gone, QA needs only reads, input and product commands, so no test power ships. An owner-signed, machine-bound pass makes the driving door absent on customer machines.
+rationale: One build and tested-equals-shipped. With fake data gone, QA needs only reads, input and product commands, so no test power ships. An owner pass for one machine and one OS account, signed by a P-256 key that rightkit-qa makes in the computer's security chip and checked by two judge files in rightkit-control, makes the driving door absent on customer machines. No phone, no Pulse, no elevated service (revision 6).
 evidence_refs: [crates/rightkit-qa/src/embedded/mod.rs, crates/rightkit-license/src/lib.rs, crates/rightkit-daemon/src/peer_signature.rs, packages/release/release-switch-scan.mjs, docs/E2E-TESTING-STANDARD.md, docs/design/ADR-0005-review-rev3.md, "D:/scratch/pulse-qualify/build-receipts.json"]
-consequences: [GC-A07 definition superseded, GC-I10 restored, release-switch class S8 added, no-fake-data scan added, qa-native and the dev build deleted, eval fixtures and mock deleted from rightkit-qa, driving interface documented as a product surface]
-residual_risks: [R-1 same-user program on a pass-holding machine, R-2 owner key leak, R-3 effects a restore cannot undo, A-3 macOS credential snapshot open, A-4 web QA branches not audited]
+consequences: [GC-A07 definition superseded, GC-I10 restored, release-switch class S8 added, no-fake-data scan added, enforcement rules EN1 to EN7 added with planted cases, qa-native and the dev build deleted, eval fixtures and mock deleted from rightkit-qa, two crates change (rightkit-control and rightkit-qa), driving interface documented as a product surface]
+residual_risks: [R-1 same-user program on a pass-holding machine (also able to mint a pass; accepted), R-2 owner key exposure, R-3 effects a restore cannot undo, A-3 macOS credential snapshot open, A-4 web QA branches not audited, chip key creation without elevation not yet tried (fallback: non-exportable key in the Windows software key store)]
 reversibility_and_exit: Until step 4 each app still has its qa-native path and returns to it by keeping the feature. After step 4 the dev build is gone; going back means restoring the gate's dev tier from git.
 review_triggers: [spike fails, a test power is found reachable in a shipped build, a buyer requires the driving code absent rather than inert, the owner key is exposed]
-dependents: [GATE-CONTRACT GC-A07 GC-A09 GC-A10 GC-I10, APP-BOUNDARY M21 M23, heardright, coderight, pulse, rightkit-qa, rightkit-agent-tools, rightkit-license]
+dependents: [GATE-CONTRACT GC-A07 GC-A09 GC-A10 GC-I10, APP-BOUNDARY M21 M23, heardright, coderight, pulse, rightkit-control, rightkit-qa, rightkit-agent-tools]
 related_decisions: [ADR-0001]
 ```

@@ -40,7 +40,7 @@ test("contract-nn.json names the real-app judge's files and the contract's hash,
   const listed = JSON.parse(fs.readFileSync(new URL("./contract-nn.json", import.meta.url), "utf8"));
   assert.deepEqual(Object.keys(listed), ["schema", "contractSha256", "runnerFiles", "ids", "retiredRunner"]);
   assert.equal(listed.schema, "rightkit.contract-nn/1");
-  assert.equal(listed.contractSha256, sha(fs.readFileSync(CONTRACT_FILE)), "docs/GATE-CONTRACT.md changed: write its sha256 into packages/release/contract-nn.json (contractSha256)");
+  assert.equal(listed.contractSha256, sha(Buffer.from(contractText.replace(/\r\n/g, "\n"))), "docs/GATE-CONTRACT.md changed: write its sha256 into packages/release/contract-nn.json (contractSha256)");
   assert.deepEqual(listed.runnerFiles, [...APP_JUDGE_FILES].sort(), "the sealed list names the files that judge the real-app acceptance");
   for (const name of listed.runnerFiles) assert.ok(fs.existsSync(new URL(`./${name}`, import.meta.url)), `${name} is in the package`);
   assert.ok(listed.runnerFiles.includes("acceptance-lines.mjs"));
@@ -130,6 +130,13 @@ test("real-app acceptance verdict admission accepts valid full and baseline runs
     const pipelineFile = path.join(dir, "pipeline.json"); fs.writeFileSync(pipelineFile, JSON.stringify(pipeline));
     const ok = admitFromFiles({ receiptFile: path.join(dir, "app-verdict.json"), archiveFile, commit: COMMIT, pipelineFile, treeOf: () => TREE });
     assert.deepEqual(ok.problems, []); assert.equal(ok.ok, true);
+    const repoRoot = path.join(dir, "checkout"); const releaseDir = path.join(repoRoot, "packages", "release");
+    fs.mkdirSync(releaseDir, { recursive: true });
+    for (const name of APP_JUDGE_FILES) fs.copyFileSync(new URL(`./${name}`, import.meta.url), path.join(releaseDir, name));
+    const viaRoot = admitFromFiles({ receiptFile: path.join(dir, "app-verdict.json"), archiveFile, commit: COMMIT, pipelineFile, treeOf: () => TREE, repoRoot });
+    assert.deepEqual(viaRoot.problems, []); assert.equal(viaRoot.ok, true, "the judge files are read from the named checkout's packages/release");
+    fs.appendFileSync(path.join(releaseDir, "app-acceptance-lines.mjs"), "\n// edited\n");
+    refused(admitFromFiles({ receiptFile: path.join(dir, "app-verdict.json"), archiveFile, commit: COMMIT, pipelineFile, treeOf: () => TREE, repoRoot }), /judge file app-acceptance-lines\.mjs/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

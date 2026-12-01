@@ -414,7 +414,7 @@ export function agentDoorViolation(command, { platform = process.platform, home 
   const config = platform === 'darwin' ? join(home, 'Library', 'Application Support', 'RightKit', 'build-control', 'config.json')
     : platform === 'win32' ? 'D:\\.rightkit-managed\\config.json' : null;
   let pin = null;
-  try { pin = realpath(JSON.parse(read(config, 'utf8')).buildRules.checkAdmission.trustedGate.path); } catch {  }
+  try { pin = realpath(JSON.parse(read(config, 'utf8')).admission.trustedEntry.path); } catch {  }
   if (!pin) return null;
   for (const { argv } of executableInvocations(command)) {
     const name = basename(argv[0] ?? '');
@@ -447,7 +447,7 @@ function denialMessage(blocked) {
     return `[HOOK:rustright-managed-build:block]\nWhy: Local public-repository execution forbidden: ${blocked.slice('github-actions-only:'.length)}\nRequired: Push changes & use managed GitHub Actions (RustRight does not run public-repository builds locally).`;
   }
   if (blocked.startsWith('agent-door:')) {
-    return `[HOOK:rightkit-door:block]\nWhy: direct build or test entry is outside the managed door: ${blocked.slice('agent-door:'.length)}\nRequired: run rightkit-host-gate --to dev or --to test.`;
+    return `[HOOK:rightkit-door:block]\nWhy: direct build or test entry is outside the managed door: ${blocked.slice('agent-door:'.length)}\nRequired: run rightkit-host-gate --to compile or --to package (the gate ends at package).`;
   }
   return `[HOOK:rustright-managed-build:block]\nWhy: RustRight manages local cargo and rustup on this machine; direct local use is forbidden: ${blocked}\nRequired: Run it through RustRight ("rustright cargo ...", "rustright rustc ..." or "rustright rustdoc ..."). Cargo or rustup on another host over ssh is allowed.`;
 }

@@ -6,6 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { assembleMacBundle, assembleWindowsPayload, AssembledAppError, loadStageReceipt, resolveAssembly, resolveNestedApp, verifyMacBundle, verifyReleaseBinding, verifyWindowsPayload, writeReleaseBinding } from "./assembled-app.mjs";
 import { buildOuterApp, outerProductPath, resolveAssemblyStorage } from "./install-assembled-app.mjs";
+import { nodeHostTriple } from "./stage-sidecar-command.mjs";
 
 const SIGN_WINDOWS = fileURLToPath(new URL("./sign-windows.mjs", import.meta.url));
 const OWN_RIGHT_RELEASE = fileURLToPath(new URL("./cli/right-release.mjs", import.meta.url));
@@ -35,10 +36,55 @@ export function parseAssembleArgs(argv) {
   return opts;
 }
 
-function runPrepare({ root, spec, env, run, resolveCommand, log, door = buildLaunch, exists = existsSync }) {
+const realPath = (file) => { try { return realpathSync.native(file); } catch { return path.resolve(file); } };
+const sameRoot = (marker, dir, real) => typeof marker === "string" && marker !== "" && real(marker) === real(dir);
+const withinRoot = (marker, dir, real) => {
+  if (typeof marker !== "string" || marker === "") return false;
+  const rel = path.relative(real(marker), real(dir));
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+};
+
+// The release subcommand a prepare row runs ("web-build", "stage-sidecar", ...) and its remaining args, or null.
+function releaseSubcommand(command, args) {
+  if (command.cmd === "right-release") return { name: args[0], rest: args.slice(1) };
+  if (command.cmd !== "pnpm") return null;
+  if (args[0] === "exec" && args[1] === "right-release") return { name: args[2], rest: args.slice(3) };
+  if (args[0] === "right-release") return { name: args[1], rest: args.slice(2) };
+  return null;
+}
+const optionValue = (args, name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
+
+// Gate-staged markers (rightkit-gate sets them through the child env only, never process.env):
+//   RK_GATE_DEPS_INSTALLED   snapshot root whose pnpm dependencies the gate already installed
+//   RK_GATE_WEB_BUILT        snapshot app root whose declared web outputs the gate already built
+//   RK_GATE_SIDECARS_STAGED  snapshot app root whose sidecars the gate already staged
+//   RK_GATE_SIDECARS_TARGET  concrete target triple those sidecars were staged for
+// A step is skipped only when the marker realpath-equals this step's app root (install: the marker root
+// contains the step's cwd, since one workspace install covers every app under it) and, for sidecars, the
+// requested target resolves to the staged triple. Anything else runs as before.
+export function gateStagedSkip({ command, args, cwd, env, real = realPath, hostTriple = nodeHostTriple }) {
+  if (command.cmd === "pnpm" && (args[0] === "install" || args[0] === "i")) {
+    return withinRoot(env.RK_GATE_DEPS_INSTALLED, cwd, real) ? "install" : null;
+  }
+  const sub = releaseSubcommand(command, args);
+  if (!sub || (sub.name !== "web-build" && sub.name !== "stage-sidecar")) return null;
+  const config = optionValue(sub.rest, "--config");
+  const appRoot = config ? path.dirname(path.resolve(cwd, config)) : cwd;
+  if (sub.name === "web-build") return sameRoot(env.RK_GATE_WEB_BUILT, appRoot, real) ? "web-build" : null;
+  if (!sameRoot(env.RK_GATE_SIDECARS_STAGED, appRoot, real) || !env.RK_GATE_SIDECARS_TARGET) return null;
+  const requested = optionValue(sub.rest, "--target");
+  if (requested === "package") return null;
+  let wanted;
+  try { wanted = requested === undefined ? (env.TAURI_ENV_TARGET_TRIPLE || hostTriple()) : requested === "host" ? hostTriple() : requested; } catch { return null; }
+  return wanted === env.RK_GATE_SIDECARS_TARGET ? "stage-sidecar" : null;
+}
+
+export function runPrepare({ root, spec, env, run, resolveCommand, log, door = buildLaunch, exists = existsSync, real = realPath, hostTriple = nodeHostTriple }) {
   for (const command of spec.prepare.release) {
     const args = (command.args ?? []).map(String);
     const cwd = path.resolve(root, command.cwd ?? ".");
+    const skipped = gateStagedSkip({ command, args, cwd, env, real, hostTriple });
+    if (skipped) { log(`assemble-app: prepare ${command.cmd} ${args.join(" ")} skipped; the gate already did ${skipped} for this snapshot root${skipped === "stage-sidecar" ? ` and target ${env.RK_GATE_SIDECARS_TARGET}` : ""}`); continue; }
     const ownReleaseStep = (args[0] === "exec" && args[1] === "right-release") || args[0] === "right-release";
     const resolved = command.cmd === "pnpm" && !ownReleaseStep ? { command: "pnpm", args } : resolveCommand(command.cmd, args, { root, env });
     const own = resolved.command === process.execPath && resolved.args[0] === OWN_RIGHT_RELEASE;
@@ -73,7 +119,7 @@ export function nsisArguments({ root, spec, payload, output, version }) {
 
 export async function assembleApp({ root, config, opts, env = process.env, deps = {} }) {
   const d = { fs: nodeFs, run: spawnSync, log: (line) => console.log(line), storage: resolveAssemblyStorage, buildOuter: buildOuterApp, ...deps };
-  if (!d.resolveCommand) ({ resolveCommand: d.resolveCommand } = await import("./development.mjs"));
+  if (!d.resolveCommand) ({ resolveCommand: d.resolveCommand } = await import("./command-resolve.mjs"));
   const spec = resolveAssembly(config, opts.platform);
   const out = outputOf({ root, spec, opts });
   const profile = opts.profile;

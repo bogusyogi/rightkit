@@ -4,7 +4,7 @@ import nodeFs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync as nodeSpawnSync } from "./background-process.mjs";
-import { resolveCommand } from "./development.mjs";
+import { resolveCommand } from "./command-resolve.mjs";
 import { carriedCargoMapOf } from "./stage-seam.mjs";
 import { BUILD_LAUNCH_REFUSED, buildLaunch } from "./build-launch.mjs";
 import { directCargoPath, directHost, managedHost, nonCompilingCargoEnv, runCargoSync } from "./managed-cargo.mjs";

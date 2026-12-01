@@ -68,7 +68,7 @@ installSpawnLedger();
 const args = process.argv.slice(2);
 const first = args[0];
 const WORKTREE_COMPILES = new Set(["stage-sidecar", "stage-xcframework"]);
-const SPLIT_COMMANDS = new Set(["dev", "test", "stage-sidecar", "stage-xcframework", "web-build", "build", "package", "release", "qa", "assemble-app", "create-mac-updater"]);
+const SPLIT_COMMANDS = new Set(["test", "stage-sidecar", "stage-xcframework", "web-build", "build", "package", "release", "qa", "assemble-app", "create-mac-updater"]);
 const MOBILE_UPLOAD = (argv) => argv.some((a, i) => (a === "--platform" && ["ios", "android"].includes(argv[i + 1])) || a === "--platform=ios" || a === "--platform=android");
 async function requireGreenCheck() {
   const { guardCommand, checkedCommandOf, checkModeFor, appDirectory } = await import("../app-check.mjs");
@@ -99,16 +99,6 @@ if (!first || first === "-h" || first === "--help") {
 }
 if (first === "--version" || first === "-v") {
   run("release.mjs", ["--version"]);
-} else if (first === "dev") {
-  if (!helpOrVersion) await requireGreenCheck();
-  try {
-    const { main } = await import("../development.mjs");
-    await main(args.slice(1));
-  } catch (error) {
-    console.error(`right-release dev: ${error.code ? `[${error.code}] ` : ""}${error.message}`);
-    process.exitCode = 1;
-  }
-  process.exit(process.exitCode ?? 0);
 }
 const githubBuildCommands = new Set(["release", "build", "package", "swift-package", "sign-windows", "sign-updater", "create-mac-updater", "cargo-target", "web-build", "test"]);
 
@@ -130,11 +120,7 @@ try {
 if (!helpOrVersion) await requireGreenCheck();
 
 if (first === "doctor") {
-  if (args.includes("--all")) {
-    runTest(["--test", path.join(packageRoot, "right-suite-contract.test.mjs")]);
-  } else {
-    run("release.mjs", ["--doctor", ...args.slice(1)]);
-  }
+  run("release.mjs", ["--doctor", ...args.slice(1)]);
 } else if (first === "check") {
   const { appDirectory } = await import("../app-check.mjs");
   const { main } = await import("../bin/rightkit-gate.mjs");
@@ -148,11 +134,6 @@ if (first === "doctor") {
   run("bin/rightkit-gate.mjs", ["install-hook"], { cwd: app >= 0 ? path.resolve(args[app + 1]) : process.cwd() });
 } else if (first === "hooks") {
   run("ownership-hooks.mjs", args.slice(1));
-} else if (first === "suite-doctor") {
-  runTest(
-    ["--test", path.join(packageRoot, "right-suite-contract.test.mjs")],
-    "[right-release] suite-doctor passed",
-  );
 } else if (first === "cache") {
   run("cache-command.mjs", args.slice(1));
 } else if (first === "disk") {
@@ -239,23 +220,6 @@ function run(script, scriptArgs, { cwd = process.cwd() } = {}) {
   child.on("exit", (code) => process.exit(code ?? 1));
 }
 
-function runTest(testArgs, successMessage) {
-  const child = spawn(process.execPath, testArgs, {
-    cwd: process.cwd(),
-    env: process.env,
-    stdio: "inherit",
-    windowsHide: true,
-  });
-  child.on("error", (error) => {
-    console.error(`right-release: failed to start doctor --all: ${error.message}`);
-    process.exit(1);
-  });
-  child.on("exit", (code) => {
-    if (code === 0 && successMessage) console.log(successMessage);
-    process.exit(code ?? 1);
-  });
-}
-
 function runBinary(cmd, cmdArgs) {
   const child = spawn(cmd, cmdArgs, {
     cwd: process.cwd(),
@@ -311,8 +275,6 @@ Commands:
                                                       Write the notices for shipped programs that are not Cargo or npm dependencies (config legal.binaryNotices); --check only compares
   toolchain swift --version <x.y.z> --sha256 <pin> [--url <https url>] [--github-env] [--json]
                                                       Windows: install the pinned swift.org Swift toolchain (sha256 verified before it runs), check swift --version, find the runtime bin; --github-env exports what the installer changed to GITHUB_ENV / GITHUB_PATH
-  dev --platform win|mac [--config <path>] [--dry-run] [--build-only]
-                                                      Incremental unsigned build & optional local install
   swift-package <windows-stage|msix|mac-app> --config <swift-package.json> [--dry-run] [--no-sign] [--sign] [--notarize] [--profile <name>]
                                                       Stage SwiftPM app; build+sign MSIX (Windows) or assemble+sign+notarize .app (macOS); never uploads
   bundle-scan [--allow-name <basename>]... <bundle-root>...
@@ -385,7 +347,7 @@ Commands:
   signing-agent install|uninstall|status              Manage invisible Aqua-session signing service
   check [--repo <dir>] [--config <file>] [--commit <rev> | --worktree] [--only <rule,...>] [--list] [--print-baseline] [--baseline <file>]
                                                       The offline app check, same as rightkit-gate check: committed files only, every finding in one run (exit 0 pass, 1 findings, 2 could not run).
-                                                      Build, package, dev, test, web-build, swift-package, recipe-build, assemble-app, stage-sidecar, qa, upload, publish, publish-update, github, doctor,
+                                                      Build, package, test, web-build, swift-package, recipe-build, assemble-app, stage-sidecar, qa, upload, publish, publish-update, github, doctor,
                                                       sign-windows, sign-updater, sign-candidate, sign-dev-artifact, addon build and create-mac-updater run it first and start nothing when it is red; there is no flag that skips it.
                                                       Baseline: .rightkit/app-check-baseline.json (entries carry issue, added and sunset; the sunset is at most 90 days after added)
   doctor [--platform mac|win] [--gates] [--inspect] [--strict]
@@ -393,8 +355,6 @@ Commands:
                                                       --inspect lists admission findings (newer RightKit versions) as information instead of refusing them
                                                       --strict makes a row that could not run on this host (NOT RUN) a blocking problem; without it NOT RUN is printed and does not fail
                                                       --admission is still accepted and does nothing (admission is the default); it cannot be combined with --inspect
-  doctor --all                                       Verify all Right Suite app release contracts
-  suite-doctor                                       Verify all local Right Suite repositories
   ownership [--app <dir>] [--json]                   Fail on app copies of RightKit-owned capabilities
   ownership --staged [--app <dir>] [--json]          Manual check: scan the staged index for block-tier findings (no git hook runs it)
   hooks install [--app <dir>]                        Alias of rightkit-gate install-hook: retires the pre-push gate and the pre-commit ownership hook an earlier release wrote; writes no git hook

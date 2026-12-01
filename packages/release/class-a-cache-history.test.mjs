@@ -54,6 +54,32 @@ test("a cache with no history is set aside and restarted by the gate itself, onc
   assert.throws(() => openClassAHistory(dirs), /checksum/);
 });
 
+test("L3/NN-12: a store 0.6.94 still shares is never set aside: schema-3 history starts beside the legacy history and the store keeps its files", (t) => {
+  const dirs = location(t);
+  const store = path.resolve(dirs.storeDir);
+  const namespace = createHash("sha256").update(process.platform === "win32" ? store.toLowerCase() : store).digest("hex");
+  fs.mkdirSync(dirs.storeDir);
+  fs.writeFileSync(path.join(dirs.storeDir, "legacy-result.json"), JSON.stringify({ status: "pass" }));
+  fs.mkdirSync(dirs.historyRoot, { recursive: true });
+  const legacy = path.join(dirs.historyRoot, namespace + ".json");
+  fs.writeFileSync(legacy, "legacy 0.6.94 history, left exactly as it is");
+  for (const open of [openClassAHistory, openClassBHistory]) {
+    const notes = [];
+    const history = open({ ...dirs, onRestart: (n) => notes.push(n) });
+    assert.deepEqual(notes, [], "nothing was restarted");
+    assert.equal(path.basename(history.file), namespace + ".schema3.json");
+    assert.ok(fs.existsSync(history.file));
+    assert.deepEqual(fs.readdirSync(dirs.storeDir), ["legacy-result.json"], "the shared store was not renamed or emptied");
+    assert.deepEqual(fs.readdirSync(path.dirname(dirs.storeDir)).filter((n) => n.includes("set-aside")), [], "no set-aside copy exists");
+    assert.equal(fs.readFileSync(legacy, "utf8"), "legacy 0.6.94 history, left exactly as it is");
+  }
+  const row = fingerprint("coexisting", "source-a");
+  const first = openClassAHistory(dirs);
+  assert.equal(first.forecast([row])[0].expected, "run");
+  first.record({ fingerprints: [row], retained: [{ id: row.id, key: row.key, status: "pass" }], mismatches: [] });
+  assert.equal(openClassAHistory(dirs).forecast([row])[0].expected, "hit");
+});
+
 test("concurrent scoped runs retain both records & refusal cannot change history", (t) => {
   const dirs = location(t);
   const a = openClassAHistory(dirs);

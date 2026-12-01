@@ -729,7 +729,7 @@ export function lockHolderRun(lockFile, raw = null) {
   return { pid: holder.pid ?? null, commit: holder.commit ?? (mine ? run.commit : null) ?? null, token: holder.token, kind, at: holder.startedAt ?? (mine ? run.at : null) ?? null };
 }
 
-export function acquireSnapshotLock(lockFile, hooks = {}, { body: seamBody = null, judge = null, run = null, platform = process.platform, windowsOps = windowsJobOps, identityOf = (pid) => processIdentity(pid, { platform: process.platform, spawnSync: (c, a, o) => spawnSync(c, a, o) }) } = {}) {
+export function acquireSnapshotLock(lockFile, hooks = {}, { body: seamBody = null, judge = null, run = null, platform = process.platform, windowsOps = windowsJobOps, identityOf = (pid) => processIdentity(pid, { platform: process.platform, spawnSync: (c, a, o) => spawnSync(c, a, o), memoSelf: true }) } = {}) {
   let birth = null; if (!seamBody) { try { birth = identityOf(process.pid) ?? null; } catch { birth = null; } }
   const baseBody = seamBody ?? { pid: process.pid, host: os.hostname(), startedAt: new Date().toISOString(), token: crypto.randomUUID(), ...(typeof birth === "string" && birth ? { birth } : {}) };
   const bodyObj = run && typeof run.kind === "string" && run.kind
@@ -957,8 +957,146 @@ export function takeSnapshotLock({ checkout, root = snapshotRoot(), managedRoot 
 
 export const lockView = (release) => ({ token: release.token, lockFile: release.lockFile, held: release.held, joined: true, ...(release.coHeld ? { coHeld: true } : {}) });
 
+// ---- Per-snapshot staging lock (L5, NN-28) --------------------------------------------------------------------
+// The snapshot lock (`<dir>.lock`) says who owns the snapshot for a run; co-holders of the same commit share it.
+// Staging web assets, sidecars and the Windows identity writes INTO the snapshot, so two co-holders must not do it
+// at once. This lock serializes those writes across processes. It is a sibling file of the snapshot directory,
+// named so it can never be mistaken for a co-holder lock (`<key>.<token>.lock`) or a staging directory.
+export const STAGING_LOCK_SUFFIX = ".staging.lck";
+export const snapshotStagingLockFile = (snapshotRoot) => `${path.resolve(snapshotRoot)}${STAGING_LOCK_SUFFIX}`;
+const heldStagingLocks = new Map();
+const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(1, ms)); };
+const sleepAsync = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(1, ms)));
 
-export function syncSnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), managedRoot = hostManagedRootFor(root), device, now = () => Date.now(), lock = {}, resident = managedRoot ? serveRequest : null } = {}) {
+function stagingHolderState(raw, { identityOf, kill }) {
+  let holder = null;
+  try { holder = JSON.parse(raw); } catch { holder = null; }
+  if (!holder || !Number.isInteger(holder.pid) || holder.pid <= 0 || typeof holder.host !== "string" || !holder.host) return { unreadable: true };
+  if (holder.host !== os.hostname()) return { live: true, holder };
+  let probe = null;
+  try { kill(holder.pid, 0); } catch (e) { probe = e.code ?? String(e); }
+  if (probe === null && typeof holder.birth === "string" && holder.birth) {
+    let now = null; try { now = identityOf(holder.pid); } catch { now = null; }
+    if (typeof now === "string" && now && now !== holder.birth) probe = "ESRCH";
+  }
+  if (probe === null) return { live: true, holder };
+  if (probe === "ESRCH") return { live: false, holder };
+  return { live: true, holder, unprovable: probe };
+}
+
+function stagingLockAttempt(file, { identityOf, kill, reentrant = false }) {
+  const held = heldStagingLocks.get(file);
+  if (held && !reentrant) return { busy: {}, why: "held by this process", inProcess: true };
+  if (held) {
+    held.count += 1;
+    let released = false;
+    return { release: Object.assign(() => { if (released) return; released = true; held.count -= 1; if (held.count === 0) held.free(); }, { lockFile: file, token: held.token, held: () => heldStagingLocks.get(file) === held && held.owns() }) };
+  }
+  const token = crypto.randomUUID();
+  let birth = null; try { birth = identityOf(process.pid) ?? null; } catch { birth = null; }
+  const body = JSON.stringify({ schema: 1, pid: process.pid, host: os.hostname(), startedAt: new Date().toISOString(), token, ...(typeof birth === "string" && birth ? { birth } : {}) });
+  const publishExclusive = (target) => {
+    const tmp = `${target}.${crypto.randomUUID()}.tmp`;
+    fs.writeFileSync(tmp, body, { flag: "wx", mode: 0o600 });
+    try { fs.linkSync(tmp, target); return true; }
+    catch (e) { if (e.code === "EEXIST") return false; throw new SnapshotError("error", `cannot create the staging lock ${target}: ${e.message}`); }
+    finally { fs.rmSync(tmp, { force: true }); }
+  };
+  const read = (target) => { try { return fs.readFileSync(target, "utf8"); } catch (e) { if (e.code === "ENOENT") return null; throw new SnapshotError("error", `cannot read the staging lock ${target}: ${e.message}`); } };
+  if (publishExclusive(file)) {
+    const owns = () => read(file) === body;
+    const entry = { count: 1, token, owns, free: () => { if (owns()) fs.rmSync(file, { force: true }); heldStagingLocks.delete(file); } };
+    heldStagingLocks.set(file, entry);
+    let released = false;
+    return { release: Object.assign(() => { if (released) return; released = true; entry.count -= 1; if (entry.count === 0) entry.free(); }, { lockFile: file, token, held: () => heldStagingLocks.get(file) === entry && owns() }) };
+  }
+  const observed = read(file);
+  if (observed === null) return { retry: true };
+  const state = stagingHolderState(observed, { identityOf, kill });
+  if (state.unreadable) throw new SnapshotError("busy", `the staging lock ${file} cannot be read as a lock; remove it only if no staging is running`);
+  if (state.live) return { busy: state.holder, why: state.unprovable ? `holder pid ${state.holder.pid} cannot be proven gone (${state.unprovable})` : `held by pid ${state.holder.pid} on ${state.holder.host} since ${state.holder.startedAt}` };
+  // The holder is gone: reclaim under an exclusive reclaim file so two newcomers never both remove and re-create it.
+  const reclaim = `${file}.reclaim`;
+  if (!publishExclusive(reclaim)) {
+    const other = read(reclaim);
+    const otherState = other === null ? null : stagingHolderState(other, { identityOf, kill });
+    if (other !== null && (!otherState || otherState.unreadable || otherState.live === false)) { fs.rmSync(reclaim, { force: true }); return { retry: true }; }
+    return { busy: {}, why: "being reclaimed by another process" };
+  }
+  try { if (read(file) === observed) fs.rmSync(file, { force: true }); }
+  finally { fs.rmSync(reclaim, { force: true }); }
+  return { retry: true, reclaimedFrom: `pid ${state.holder.pid}` };
+}
+
+// acquireSnapshotStagingLock(snapshotRoot, { timeoutMs = 600000, pollMs = 250, reentrant = false, sleep, identityOf, kill })
+//   -> release()  (idempotent; also has .lockFile, .token, .held()). Blocks (synchronously) until the lock is free,
+//   recovers a lock whose holder process is gone, and throws SnapshotError("busy") after timeoutMs. A second acquire of
+//   the same snapshot inside this process throws busy at once (it would wait on itself forever) unless { reentrant: true },
+//   which shares the one lock (freed by the last release): use it only for nested calls, never for concurrent tasks.
+// acquireSnapshotStagingLockAsync(...) is the same without blocking the event loop (a concurrent in-process task waits its turn);
+//   withSnapshotStagingLock(snapshotRoot, fn, opts) runs `fn` (sync or async) under the lock and always releases.
+const stagingDeps = (o = {}) => ({ identityOf: o.identityOf ?? ((pid) => processIdentity(pid, { platform: process.platform, spawnSync: (c, a, op) => spawnSync(c, a, op), memoSelf: true })), kill: o.kill ?? ((pid, sig) => process.kill(pid, sig)), reentrant: o.reentrant === true });
+const stagingTimeout = (file, last, ms) => new SnapshotError("busy", `the snapshot staging lock ${file} is ${last ?? "held"}; gave up after ${ms}ms (another run is staging into this snapshot)`);
+export function acquireSnapshotStagingLock(snapshotRoot, { timeoutMs = 600000, pollMs = 250, sleep = sleepSync, ...o } = {}) {
+  const file = snapshotStagingLockFile(snapshotRoot);
+  const deps = stagingDeps(o);
+  const start = Date.now();
+  let last = null;
+  for (;;) {
+    const r = stagingLockAttempt(file, deps);
+    if (r.release) return r.release;
+    if (r.inProcess) throw new SnapshotError("busy", `the snapshot staging lock ${file} is already held by this process; pass { reentrant: true } for a nested acquire`);
+    if (r.busy) last = r.why;
+    if (Date.now() - start >= timeoutMs) throw stagingTimeout(file, last, timeoutMs);
+    if (!r.retry) sleep(pollMs);
+  }
+}
+export async function acquireSnapshotStagingLockAsync(snapshotRoot, { timeoutMs = 600000, pollMs = 250, sleep = sleepAsync, ...o } = {}) {
+  const file = snapshotStagingLockFile(snapshotRoot);
+  const deps = stagingDeps(o);
+  const start = Date.now();
+  let last = null;
+  for (;;) {
+    const r = stagingLockAttempt(file, deps);
+    if (r.release) return r.release;
+    if (r.busy) last = r.why;
+    if (Date.now() - start >= timeoutMs) throw stagingTimeout(file, last, timeoutMs);
+    if (!r.retry) await sleep(pollMs);
+  }
+}
+export async function withSnapshotStagingLock(snapshotRoot, fn, opts = {}) {
+  const release = await acquireSnapshotStagingLockAsync(snapshotRoot, opts);
+  try { return await fn(); } finally { release(); }
+}
+
+// ---- Co-holder arriving while the primary is still syncing (L5, NN-28) -------------------------------------------
+// The primary writes `<dir>.syncing` (naming the exact lock text it held) for the length of its sync and removes it in
+// its finally. A co-holder that arrives mid-sync waits for the marker to go away, then proves the finished snapshot;
+// a marker whose lock is no longer the live primary lock (the primary died) is stale and ignored.
+const syncMarkerOf = (dir) => `${dir}.syncing`;
+function primaryIsSyncing(dir) {
+  let marker = null;
+  try { marker = JSON.parse(fs.readFileSync(syncMarkerOf(dir), "utf8")); } catch { return false; }
+  if (typeof marker?.lock !== "string" || !marker.lock) return false;
+  try { return fs.readFileSync(`${dir}.lock`, "utf8") === marker.lock; } catch { return false; }
+}
+function awaitPrimarySync({ dir, stateFile, commit, tree, assertLockHeld, wait: { waitMs, graceMs, pollMs, sleep } }) {
+  const start = Date.now();
+  for (;;) {
+    assertLockHeld();
+    const syncing = primaryIsSyncing(dir);
+    const prior = readState(stateFile);
+    const synced = Boolean(prior && prior.commit === commit && prior.tree === tree);
+    if (synced && !syncing) return { prior, stillSyncing: false };
+    const elapsed = Date.now() - start;
+    if (elapsed >= (syncing ? waitMs : graceMs)) return { prior, stillSyncing: syncing };
+    sleep(pollMs);
+  }
+}
+
+
+export function syncSnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), managedRoot = hostManagedRootFor(root), device, now = () => Date.now(), lock = {}, resident = managedRoot ? serveRequest : null, coHoldWait = {} } = {}) {
+  const coWait = { waitMs: 300000, graceMs: 2000, pollMs: 200, sleep: sleepSync, ...coHoldWait };
   const started = now();
   const repo = repositoryOf(checkout);
   const { commit, tree } = resolveCommit(repo.checkout, rev);
@@ -973,16 +1111,35 @@ export function syncSnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), ma
   }
   const release = joined ?? acquireSnapshotLock(`${dir}.lock`, {}, { body: lock.body ?? null, judge: lock.judge ?? null, ...(lock.identityOf ? { identityOf: lock.identityOf } : {}) });
   const assertLockHeld = () => { if (!release.held()) throw new SnapshotError("busy", `snapshot lock ${release.lockFile ?? `${dir}.lock`} is no longer held by this sync`); };
+  let syncMarkerWritten = null;
   try {
     const stateFile = `${dir}.state.json`;
-    const prior = readState(stateFile);
     if (joined?.coHeld === true) {
-      assertLockHeld();
-      if (!prior || prior.commit !== commit || prior.tree !== tree) {
-        throw new SnapshotError("mismatch", `snapshot ${dir} is not synced to commit ${commit} (state=${prior?.commit ?? "none"}) for co-held run`);
+      // A co-holder never writes. It may arrive while the primary is still syncing: wait for that sync to finish
+      // (bounded), then prove the finished snapshot. It never reads a half-synced tree or a state from before the sync.
+      for (let attempt = 0; ; attempt += 1) {
+        const { prior, stillSyncing } = awaitPrimarySync({ dir, stateFile, commit, tree, assertLockHeld, wait: coWait });
+        if (stillSyncing) throw new SnapshotError("busy", `the primary holder of snapshot ${dir} is still syncing after ${coWait.waitMs}ms; the co-held run for commit ${commit} did not wait longer (retry once that sync ends)`);
+        if (!prior || prior.commit !== commit || prior.tree !== tree) {
+          throw new SnapshotError("mismatch", `snapshot ${dir} is not synced to commit ${commit} (state=${prior?.commit ?? "none"}) for co-held run`);
+        }
+        try { verifySnapshot({ checkout: repo.checkout, rev: commit, root, dir, managedRoot, device, resident, admitNew: true }); }
+        catch (error) {
+          // The primary began another sync between our state read and the verify: that is not a mismatch, wait again.
+          if (attempt < 8 && error instanceof SnapshotError && primaryIsSyncing(dir)) continue;
+          throw error;
+        }
+        assertLockHeld();
+        return { schema: SNAPSHOT_SCHEMA, path: dir, repoKey: repo.key, commit, tree, written: 0, removed: 0, removedPaths: [], modesFixed: 0, unchanged: entries.length, linksRemoved: 0, hardLinksReplaced: 0, casesFixed: 0, coHeld: true, preservedDirs: [], preservedEntries: [], ms: now() - started };
       }
-      verifySnapshot({ checkout: repo.checkout, rev: commit, root, dir, managedRoot, device, resident, admitNew: true });
-      return { schema: SNAPSHOT_SCHEMA, path: dir, repoKey: repo.key, commit, tree, written: 0, removed: 0, removedPaths: [], modesFixed: 0, unchanged: entries.length, linksRemoved: 0, hardLinksReplaced: 0, casesFixed: 0, coHeld: true, preservedDirs: [], preservedEntries: [], ms: now() - started };
+    }
+    const prior = readState(stateFile);
+    assertLockHeld();
+    {
+      let lockText = ""; try { lockText = fs.readFileSync(release.lockFile ?? `${dir}.lock`, "utf8"); } catch {  }
+      const marker = syncMarkerOf(dir);
+      fs.writeFileSync(marker, JSON.stringify({ schema: 1, pid: process.pid, commit, lock: lockText, at: new Date().toISOString() }), { mode: 0o600 });
+      syncMarkerWritten = marker;
     }
     const existing = lstat(dir);
     if (existing && !existing.isDirectory()) removeEntry(dir);
@@ -1161,6 +1318,7 @@ export function syncSnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), ma
     writeState(stateFile, { schema: STATE_SCHEMA, repo: repo.checkout, repoKey: repo.key, commit, tree, paths: [...wanted.keys()], stat: nextStat, syncedAt: new Date(now()).toISOString() });
     return { schema: SNAPSHOT_SCHEMA, path: dir, repoKey: repo.key, commit, tree, written, removed, removedPaths: removedPaths.slice(0, 8), modesFixed, unchanged, linksRemoved, hardLinksReplaced, casesFixed, identity, preservedDirs, preservedEntries, ms: now() - started };
   } finally {
+    if (syncMarkerWritten) { try { fs.rmSync(syncMarkerWritten, { force: true }); } catch {  } }
     if (!joined) release();
   }
 }

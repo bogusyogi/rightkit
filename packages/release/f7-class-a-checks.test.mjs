@@ -133,3 +133,16 @@ test("rightkit-signing-agent validates and executes probe requests without leaki
   });
   assert.deepEqual(res, { schema: 1, ok: true, hasDeveloperId: true, keychainOk: true, notaryOk: true });
 });
+
+test("NN-30: smol-toml load failures are rethrown, genuine TOML parse errors are not load errors", async () => {
+  const { TomlLoadError, loadTomlParse, rethrowIfTomlLoadError } = await import("./toml-parser.mjs");
+  const loadFailure = new TomlLoadError(new Error("Cannot find module 'smol-toml'"));
+  assert.match(loadFailure.message, /smol-toml could not be loaded: Cannot find module/);
+  assert.throws(() => rethrowIfTomlLoadError(loadFailure), (e) => e === loadFailure);
+  const parse = loadTomlParse();
+  let parseError;
+  try { parse("this is = = not toml"); } catch (e) { parseError = e; }
+  assert.ok(parseError, "smol-toml rejects malformed TOML");
+  assert.doesNotThrow(() => rethrowIfTomlLoadError(parseError));
+  assert.equal(parse('name = "x"').name, "x");
+});

@@ -92,7 +92,6 @@ export function clippyBatchPlan(entries, { solo = [], separate = new Map(), side
     let reason = null;
     if (soloSet.has(e.name) || soloSet.has(crate)) reason = "ci/shards.json solo: the crate always gets an invocation of its own";
     else if (separate instanceof Map && separate.has(e.name)) reason = separate.get(e.name);
-    else if (set.some((w) => !CLIPPY_UNIVERSAL_FEATURE_FLAGS.includes(w))) reason = `ci/gate.config.json featureSets names crate-specific features (${set.join(" ")})${e.count > 1 ? `; ${crate} declares ${e.count} feature configurations that are separate invocations by construction` : ""}`;
     const bound = sidecarBound.has(e.name) || sidecarBound.has(crate);
     const identity = { ws: e.ws, set, target: sel.target, profile: sel.profile, lint, ...(reason || bound ? { only: e.name, sidecar: bound } : {}) };
     const key = canonicalJson({ ...identity, toolchain, env: e.env ?? null });

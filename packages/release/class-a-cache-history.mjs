@@ -32,6 +32,7 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
   if (relative === "" || (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep))) throw new Error(label + " cache history must be outside " + store);
   const namespace = hash(process.platform === "win32" ? store.toLowerCase() : store);
   const file = path.join(historyRoot, namespace + ".schema3.json");
+  const legacyFile = path.join(historyRoot, namespace + ".json");
   const save = (document) => {
     const body = JSON.stringify(document);
     writeFileAtomic(file, JSON.stringify({ sha256: hash(body), body }), { mode: 0o600 });
@@ -87,7 +88,10 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
           if (cause.code !== "EEXIST") throw cause;
           existing = true;
         }
-        if (existing) baseline = restart("it has no history");
+        if (existing && fs.existsSync(legacyFile)) {
+          baseline = new Map();
+          save({ schema: HISTORY_SCHEMA, namespace, stages: { A: [], B: [] } });
+        } else if (existing) baseline = restart("it has no history");
         else {
           baseline = new Map();
           save({ schema: HISTORY_SCHEMA, namespace, stages: { A: [], B: [] } });

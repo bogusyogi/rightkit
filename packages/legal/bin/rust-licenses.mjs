@@ -45,6 +45,7 @@ export function runRustLicenses(options) {
   const result = spawnSync(process.execPath, [entry, ...rustLicensesArgs(options)], {
     cwd: options.root,
     stdio: "inherit",
+    windowsHide: true,
   });
   if (result.error) throw new Error(`rust-licenses: could not start right-release (${result.error.message})`);
   return result.status ?? 1;

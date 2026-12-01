@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { judgeSeamOutcome, seamSettled, receiptIsTerminalFor, classAVerdict, writeClassAVerdict, verdictFileName } from "./gate-seam.mjs";
-import { verdictForCwd } from "./seam-broker.mjs";
+import { BUILD_CONTROL_PROTOCOL, verdictForCwd } from "./seam-broker.mjs";
 import { runShim, SHIM_MAP_SCHEMA } from "./cargo-target-shim.mjs";
 import { seamRunState } from "./deterministic-scans.mjs";
 import { runStageAdapter, runStageCargo, installStageCarrier, carriedOutputDir } from "./stage-seam.mjs";
@@ -261,6 +261,18 @@ test("D4/D5. a cached failure read on a seam run submitted nothing and is settle
   assert.equal(seamRun.seam, true); assert.equal(seamRun.seamSettled, true, "a cached failure keeps no lock");
   assert.equal(seamRunState.unsettled, before.unsettled, "no unsettled row counted");
   assert.equal(seamRunState.open, before.open, "open is lowered once the seam run counted its rows");
+});
+
+test("NN-14: a compile row's tool identity is the cargo version plus the broker client protocol, never a broker or client binary digest", async () => {
+  const row = { id: "check:a", class: "B", tool: "rustright", root: "cargoLive", args: ["cargo", "check", "-p", "a", "--locked"], command: "rustright cargo check -p a --locked" };
+  const rig = seamScanRig({ listing: [] });
+  const store = new Map(); const cache = { read: (k) => store.get(k) ?? null, write: (k, v) => { store.set(k, { key: k, at: "x", row: v }); }, digest: (s) => `d-${s.id}` };
+  const result = (await runScans(planOf(rig.snapshot, [row]), { ...rig.opts, cache })).scans[0];
+  const identity = result.cacheMiss?.now?.toolVersion;
+  assert.equal(typeof identity, "string", JSON.stringify(result));
+  assert.match(identity, /^cargo /, "the cargo version is kept");
+  assert.ok(identity.endsWith(` + broker-protocol:${BUILD_CONTROL_PROTOCOL}`), identity);
+  assert.doesNotMatch(identity, /[0-9a-f]{64}/, "no binary digest in the key");
 });
 
 test("NN41 on a broker host: a seam compile that failed with compiler diagnostics is cached like a pass, and the next run submits nothing", async () => {

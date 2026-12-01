@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createRequire } from "node:module";
 import { spawnSync as backgroundSpawnSync } from "./background-process.mjs";
+import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 
-let tomlParse;
-const parseToml = (text) => (tomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(String(text ?? ""));
+const parseToml = (text) => loadTomlParse()(String(text ?? ""));
+const rethrowLoadError = rethrowIfTomlLoadError;
 
 const SKIPPED_TREE = /(^|\/)(node_modules|vendor|target)\//;
 const FIXTURE_TREE = /(^|\/)(?:fixtures?|ci\/consumers|__fixtures__|test-fixtures)\//;
@@ -17,7 +17,7 @@ const stripVersionOps = (v) => String(v ?? "").trim().replace(/^[=^~]+\s*/, "").
 
 export function shouldRunPackageAdmission({ stages = [], mobile = false, platform = process.platform, platforms = ["win", "mac"] } = {}) {
   if (mobile || !platforms.includes(platform)) return false;
-  return stages.includes("package") || stages.includes("qualify") || stages.includes("release");
+  return stages.includes("compile") || stages.includes("package");
 }
 
 export function hasMacReleaseTarget(root, configFiles, readFile = (f) => fs.readFileSync(f, "utf8")) {
@@ -125,7 +125,7 @@ export function qaRunnerVersionProblems({ root, files, readFile = (f) => fs.read
   for (const f of normFiles.filter((x) => /(^|\/)Cargo\.toml$/.test(x) && !SKIPPED_TREE.test(x) && !FIXTURE_TREE.test(x))) {
     const raw = readSafe(root, f, readFile);
     if (raw === null) continue;
-    try { manifests.set(f, parseToml(raw)); } catch {  }
+    try { manifests.set(f, parseToml(raw)); } catch (e) { rethrowLoadError(e); }
   }
   const workspaceQaVersion = (fromDir) => {
     for (let dir = fromDir; ; dir = dirOf(dir)) {
@@ -246,7 +246,7 @@ export function rightkitFeedAndLintTableProblems({ root, files, tier = "compile"
       const r = parseToml(rawRules);
       if (r.version !== 1 || !r.lints?.rust || !r.lints?.clippy) problems.push("packages/lint/rules/rust.toml: must declare version = 1 with [lints.rust] and [lints.clippy]");
       else parsedRules = r;
-    } catch (e) { problems.push(`packages/lint/rules/rust.toml: invalid TOML (${e.message})`); }
+    } catch (e) { rethrowLoadError(e); problems.push(`packages/lint/rules/rust.toml: invalid TOML (${e.message})`); }
   } else if (hasFile("packages/lint/package.json")) {
     problems.push("packages/lint/rules/rust.toml: missing @rightkit/lint rule table");
   }
@@ -264,7 +264,7 @@ export function rightkitFeedAndLintTableProblems({ root, files, tier = "compile"
       const text = readSafe(root, mf, readFile);
       if (text === null) continue;
       let doc;
-      try { doc = parseToml(text); } catch { continue; }
+      try { doc = parseToml(text); } catch (e) { rethrowLoadError(e); continue; }
       const lintTable = doc?.workspace?.lints;
       if (!lintTable && !lintCfg) continue;
       if (!lintTable) continue;
@@ -390,7 +390,7 @@ export async function qaKeychainSshReadinessOutcome({
         needsCredentials = true;
         break;
       }
-    } catch {  }
+    } catch (e) { rethrowLoadError(e); }
   }
   if (!needsCredentials) {
     return { status: "pass", notApplicable: true, advice: "QA keychain SSH readiness: not-applicable (no [[snapshot.credentials]] declared)" };
@@ -462,7 +462,7 @@ export function qaAppAlreadyRunningProblems({
       for (const name of names) {
         if (typeof name === "string" && name.trim()) wanted.push({ cfg, name: name.trim(), key: normalizeProcName(name, platform) });
       }
-    } catch {  }
+    } catch (e) { rethrowLoadError(e); }
   }
   if (!wanted.length) return [];
   const res = platform === "win32"

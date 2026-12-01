@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { aa01, aa03, aa04, aa05, aa06, aa07, aa08, aa09, aa10, aa11, aa12, aa13, aa14, aa15, aa16, aa17, aa18, aa19, aa20, aa21, FAIL, judge, LINE_IDS, LINES, NOT_MEASURED, PASS, pkgs, worst } from "./app-acceptance-lines.mjs";
-import { ownerTracer, sidecarBoundCratesAt } from "./app-acceptance-run.mjs";
+import { IGNORE_SEALED_ENV, appDirOf, ownerTracer, receiptExtras, receiptsDirOf, sidecarBoundCratesAt, tauriConfigBinds } from "./app-acceptance-run.mjs";
+import { sidecarBoundCrate } from "./deterministic-scans.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { descendantPidsFromEvents, openDescendantStarts } from "./acceptance-launch.mjs";
 
 const HOST = "x86_64-pc-windows-msvc";
@@ -60,12 +64,26 @@ test("AA03: the 29 Nov shape, one crate per request and other machines' targets,
   assert.equal(aa03(featureSets, { hostTarget: HOST }).status, PASS, "a feature set is its own request");
   const scopedSolo = run("pulse", "first", [job("clippy", ["membrane"], { ws: "membrane/engine", extra: ["--features", "qa-native"] }), job("clippy", ["membrane-runtime"], { ws: "membrane/engine", extra: ["--features", "qa-native"] }), job("clippy", ["cortex-store"], { ws: "membrane/engine", extra: ["--features", "qa-native"] })]);
   assert.equal(aa03(scopedSolo, { hostTarget: HOST }).status, PASS, "an unqualified feature names each solo crate's own feature: three distinct scoped sets");
+  const complete = { rebuiltTruncated: false };
   const twoPhase = run("heardright", "first", [
-    job("clippy", ["hr-core", "hr-audio"], { ws: "." }),
-    job("clippy", ["heardright-tauri"], { ws: "." }),
+    job("clippy", ["hr-core", "hr-audio"], { ws: ".", submitted: 0, rebuiltPackages: ["hr-core@0.1.0", "hr-audio@0.1.0", "serde@1.0.0"], ...complete }),
+    job("clippy", ["heardright-tauri"], { ws: ".", submitted: 5000, rebuiltPackages: ["heardright-tauri@0.1.0", "tauri@2.0.0"], ...complete }),
   ]);
-  assert.equal(aa03(twoPhase, { hostTarget: HOST, sidecarBoundCrates: new Set(["heardright-tauri"]) }).status, PASS, "2-phase clippy split isolating sidecar-bound crate passes");
+  const bound = { hostTarget: HOST, sidecarBoundCrates: new Set(["heardright-tauri"]) };
+  assert.equal(aa03(twoPhase, bound).status, PASS, "2-phase clippy split isolating sidecar-bound crate passes when Phase 2 rebuilds nothing Phase 1 compiled");
   assert.equal(aa03(twoPhase, { hostTarget: HOST }).status, FAIL, "without sidecarBound designation, splitting clippy in one workspace fails");
+  const split = (phase1, phase2) => run("heardright", "first", [job("clippy", ["hr-core", "hr-audio"], { ws: ".", submitted: 0, ...phase1 }), job("clippy", ["heardright-tauri"], { ws: ".", submitted: 5000, ...phase2 })]);
+  const missed = aa03(split({ rebuiltPackages: ["serde@1.0.0"], ...complete }, { rebuiltPackages: ["heardright-tauri@0.1.0", "serde@1.0.0"], ...complete }), bound);
+  assert.equal(missed.status, FAIL); assert.match(missed.detail, /not a 100% Phase-1 cache hit/); assert.match(missed.detail, /serde@1\.0\.0/);
+  const checkedAgain = aa03(split({ rebuiltPackages: [], ...complete }, { rebuiltPackages: ["hr-core@0.1.0"], ...complete }), bound);
+  assert.equal(checkedAgain.status, FAIL, "a crate Phase 1 named with -p and Phase 2 compiled again is a miss even when Phase 1 was warm");
+  const noData = aa03(split({}, { rebuiltPackages: [], ...complete }), bound);
+  assert.equal(noData.status, FAIL); assert.match(noData.detail, /do not both report their rebuilt units/);
+  const cut = aa03(split({ rebuiltPackages: [], rebuiltTruncated: true }, { rebuiltPackages: [], ...complete }), bound);
+  assert.equal(cut.status, FAIL); assert.match(cut.detail, /truncated/);
+  const reversed = aa03(run("heardright", "first", [job("clippy", ["hr-core"], { ws: ".", submitted: 9000, rebuiltPackages: [], ...complete }), job("clippy", ["heardright-tauri"], { ws: ".", submitted: 100, rebuiltPackages: [], ...complete })]), bound);
+  assert.equal(reversed.status, FAIL); assert.match(reversed.detail, /was sent before Phase 1/);
+  assert.equal(aa03(split({ rebuiltPackages: [], ...complete }, { rebuiltPackages: ["heardright-tauri@0.1.0"], ...complete }), bound).status, PASS, "a fully warm Phase 1 and a Phase 2 that builds only its own crate passes");
   const splitTest = run("heardright", "first", [
     job("test", ["hr-core"], { ws: ".", extra: ["--no-run"] }),
     job("test", ["heardright-tauri"], { ws: ".", extra: ["--no-run"] }),
@@ -166,6 +184,61 @@ test("sidecarBoundCratesAt: reads bundle.externalBin from the commit itself, nam
     throw new Error(`unexpected git ${args}`);
   };
   assert.deepEqual([...sidecarBoundCratesAt("repo", "c", run)], ["app-shell"]);
+});
+
+test("sidecarBoundCratesAt: a frontendDist alone binds a crate, in the same places and spellings as the gate's sidecarBoundCrate", () => {
+  const files = {
+    "apps/a/src-tauri/Cargo.toml": '[package]\nname = "a-tauri"\n',
+    "apps/a/src-tauri/tauri.conf.json": JSON.stringify({ build: { frontendDist: "../dist" } }),
+    "apps/b/Cargo.toml": '[package]\nname = "b-shell"\n',
+    "apps/b/tauri.conf.json5": '{ bundle: { frontendDist: "dist" } }',
+    "apps/c/Cargo.toml": '[package]\nname = "c-shell"\n',
+    "apps/c/src-tauri/tauri.conf.json": JSON.stringify({ build: { devUrl: "http://localhost:1420" } }),
+    "apps/d/Cargo.toml": '[package]\nname = "d-lib"\n',
+    "apps/e/Cargo.toml": '[package]\nname = "e-array"\n',
+    "apps/e/tauri.conf.json": JSON.stringify({ bundle: { frontendDist: ["a", "b"] } }),
+    "apps/f/Cargo.toml": '[package]\nname = "f-empty"\n',
+    "apps/f/tauri.conf.json": JSON.stringify({ build: { frontendDist: "" }, bundle: { externalBin: [] } }),
+  };
+  const run = (_repo, args) => {
+    if (args[0] === "ls-tree") return Object.keys(files).join("\n");
+    if (args[0] === "show") return files[String(args[1]).replace(/^c:/, "")] ?? "";
+    throw new Error(`unexpected git ${args}`);
+  };
+  assert.deepEqual([...sidecarBoundCratesAt("repo", "c", run)].sort(), ["a-tauri", "b-shell", "e-array"]);
+  const exists = (file) => Object.hasOwn(files, String(file).replaceAll("\\", "/"));
+  const readFile = (file) => files[String(file).replaceAll("\\", "/")];
+  const gateSays = Object.keys(files).filter((f) => f.endsWith("/Cargo.toml")).map((f) => path.posix.dirname(f)).filter((dir) => sidecarBoundCrate({ dir, exists, readFile }).bound).map((dir) => /name = "([^"]+)"/.exec(files[`${dir}/Cargo.toml`])[1]).sort();
+  assert.deepEqual([...sidecarBoundCratesAt("repo", "c", run)].sort(), gateSays, "the judge and the gate name the same crates");
+  assert.equal(tauriConfigBinds('{ build: { frontendDist: "dist" } }'), true);
+  assert.equal(tauriConfigBinds('[build]\nfrontendDist = "dist"\n'), true, "the Tauri.toml spelling binds too");
+  assert.equal(tauriConfigBinds('[build]\ndevUrl = "http://localhost:1420"\n'), false);
+});
+
+test("appDirOf, receiptsDirOf and the gate-ignore variable", () => {
+  assert.equal(appDirOf({ name: "x" }), null);
+  assert.equal(appDirOf({ name: "x", appDir: "apps/coderight-tauri" }), "apps/coderight-tauri");
+  assert.equal(appDirOf({ name: "x", appDir: "apps\\coderight-tauri\\" }), "apps/coderight-tauri");
+  assert.equal(appDirOf({ name: "x", appDir: "." }), null);
+  for (const bad of ["../x", "/abs", "C:/abs", "a//b", "a/../b", ""]) assert.throws(() => appDirOf({ name: "x", appDir: bad }), /appDir/, bad);
+  const has = (...dirs) => (p) => dirs.some((d) => path.join("M", d) === p);
+  assert.equal(receiptsDirOf("M", has("build-control/receipts", "rightkit-build-control/receipts")), path.join("M", "build-control", "receipts"));
+  assert.equal(receiptsDirOf("M", has("rightkit-build-control/receipts")), path.join("M", "rightkit-build-control", "receipts"));
+  assert.equal(receiptsDirOf("M", has()), path.join("M", "build-control", "receipts"));
+  assert.equal(IGNORE_SEALED_ENV, "RK_GATE_IGNORE_SEALED");
+});
+
+test("receiptExtras reads the rebuilt units a receipt names, and whether that list is complete", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-extras-"));
+  try {
+    const write = (name, attribution) => { const f = path.join(dir, name); fs.writeFileSync(f, JSON.stringify({ attribution })); return f; };
+    const whole = receiptExtras(write("a.json", { rebuilt: { count: 2, packages: [{ verb: "Checking", package: "serde", version: "1.0.0" }, { verb: "Checking", package: "hr-core", version: "" }], truncated: false } }));
+    assert.deepEqual(whole.rebuiltPackages, ["serde@1.0.0", "hr-core"]); assert.equal(whole.rebuiltTruncated, false); assert.equal(whole.rebuilt, 2);
+    const cut = receiptExtras(write("b.json", { rebuilt: { count: 9, packages: [], truncated: true } }));
+    assert.equal(cut.rebuiltTruncated, true);
+    const none = receiptExtras(write("c.json", { available: false }));
+    assert.equal(none.rebuiltPackages, null); assert.equal(none.rebuiltTruncated, null);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("ownerTracer: a window is ours only when its process descends from a gate of this run or from the broker", () => {

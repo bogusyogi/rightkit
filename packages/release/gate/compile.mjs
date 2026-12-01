@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync as nodeSpawnSync } from "node:child_process";
 import { DOC_DENY, osOfTriple, planCalls, planNotes } from "./calls.mjs";
 import { fileStore, resultsByCrate, runCallsAsync } from "./run-calls.mjs";
 import { contentIndex, dirSource, gitSource } from "./call-content.mjs";
@@ -10,7 +9,7 @@ import { runSeamCargoCallAsync } from "./send-async.mjs";
 import { runTests } from "./tests.mjs";
 import { CROSS_TARGETS, hostTarget } from "../cross-targets.mjs";
 import { resolveBrokerClient } from "../broker-client.mjs";
-import { runtimeManifestPathOf } from "../seam-broker.mjs";
+import { BUILD_CONTROL_PROTOCOL } from "../seam-broker.mjs";
 import { codeClosure } from "../code-closure.mjs";
 
 export const UNIT_RESULT_SCHEMA = "rightkit.unit-result/1";
@@ -30,23 +29,12 @@ export function gateCodeFiles(dir = HERE, { readFile = (f) => fs.readFileSync(f,
   return codeClosure(list(dir).filter((n) => n.endsWith(".mjs") && !n.endsWith(".test.mjs")).map((n) => path.join(dir, n)), dir, { readFile });
 }
 
-export function gateIdentity({ commit, snapshot, platform, client, readFile = (f) => fs.readFileSync(f, "utf8"), realpath = fs.realpathSync.native }) {
+export function gateIdentity({ commit, snapshot, platform, readFile = (f) => fs.readFileSync(f, "utf8") }) {
   let toolchain = "unpinned";
   for (const file of ["rust-toolchain.toml", "rust-toolchain"]) { try { toolchain = crypto.createHash("sha256").update(readFile(path.join(snapshot, file))).digest("hex").slice(0, 16); break; } catch {  } }
-  let broker = "none";
-  if (client) { try { const m = JSON.parse(readFile(runtimeManifestPathOf(client, { platform, read: readFile, realpath }))); broker = typeof m.brokerDigest === "string" && /^[0-9a-f]{64}$/.test(m.brokerDigest) ? m.brokerDigest : "unknown"; } catch { broker = "unknown"; } }
   const code = crypto.createHash("sha256");
   for (const f of gateCodeFiles(HERE)) code.update(f.name).update("\0").update(f.text).update("\0");
-  return { commit, toolchain, host: platform, broker, brokerKnown: /^[0-9a-f]{64}$/.test(broker), gate: code.digest("hex").slice(0, 16) };
-}
-
-export function runningBrokerDigest({ client, env, spawnSync = nodeSpawnSync }) {
-  if (!client) return null;
-  let r; try { r = spawnSync(client, ["doctor", "--json", "--no-scan"], { encoding: "utf8", timeout: 60_000, windowsHide: true, env }); } catch { return null; }
-  if (!r || r.error) return null;
-  let doctor; try { doctor = JSON.parse(String(r.stdout)); } catch { return null; }
-  const a = doctor?.answeringBroker; const d = a?.handshakeRuntime?.brokerDigest;
-  return a?.answered === true && typeof d === "string" && /^[0-9a-f]{64}$/.test(d) ? d : null;
+  return { commit, toolchain, host: platform, protocol: BUILD_CONTROL_PROTOCOL, gate: code.digest("hex").slice(0, 16) };
 }
 
 export function callEnv(env, call) {
@@ -67,7 +55,7 @@ export function testBuildWaits(call, index, calls) {
   return calls.flatMap((c, j) => (j < index && c.stage === "test-build" && c.crates.some((x) => call.crates.some((y) => y.name === x.name)) ? [j] : []));
 }
 
-export async function compileTogether({ snapshot, commit, crates, rustConfig = {}, platform = process.platform, arch = process.arch, client = "rustright", env = process.env, verdictFile, storeDir, out = () => {}, onUnsettled = () => {}, send = null, runTestsWith = runTests, identityOf = gateIdentity, askBroker = runningBrokerDigest, gitDir = null, metadata = null, contentSource = null, indexOf = contentIndex, signal = null }) {
+export async function compileTogether({ snapshot, commit, crates, rustConfig = {}, platform = process.platform, arch = process.arch, client = "rustright", env = process.env, verdictFile, storeDir, out = () => {}, onUnsettled = () => {}, send = null, runTestsWith = runTests, identityOf = gateIdentity, gitDir = null, metadata = null, contentSource = null, indexOf = contentIndex, signal = null }) {
   if (client) client = resolveBrokerClient(client, { platform }).file;
   let gated = {};
   try { gated = JSON.parse(fs.readFileSync(path.join(snapshot, "ci", "asset-gated.json"), "utf8")).crates ?? {}; } catch { gated = {}; }
@@ -75,10 +63,9 @@ export async function compileTogether({ snapshot, commit, crates, rustConfig = {
   const { hostTriple, otherTriples } = targetsFor(platform, arch);
   const calls = planCalls({ crates: infos, host: platform, hostTriple, otherTriples });
   const notes = planNotes({ crates: infos, host: platform });
-  const identity = identityOf({ commit, snapshot, platform, client });
+  const identity = identityOf({ commit, snapshot, platform });
   const seamEnv = { ...env, RUSTRIGHT_GATE_COMMIT: commit, RUSTRIGHT_CLASS_A: verdictFile };
-  let storeOff = !storeDir ? "no store was asked for" : !identity.brokerKnown ? "the installed broker's build (brokerDigest of its runtime manifest) cannot be read" : null;
-  if (!storeOff) { const live = askBroker({ client, env: seamEnv }); if (live !== identity.broker) storeOff = live ? `the running broker is ${live}, the installed runtime is ${identity.broker}` : "the running broker did not state its build"; }
+  let storeOff = !storeDir ? "no store was asked for" : null;
   let contentOf = null;
   if (!storeOff) {
     try { contentOf = (await indexOf({ source: contentSource ?? (gitDir ? gitSource({ gitDir, commit }) : dirSource({ root: snapshot })), calls, metadata })).contentOf; }
@@ -86,7 +73,7 @@ export async function compileTogether({ snapshot, commit, crates, rustConfig = {
   }
   let store = storeOff ? null : fileStore(storeDir);
   if (storeDir && storeOff) out(`nothing is remembered or reused in this run: ${storeOff}`);
-  const testScope = crypto.createHash("sha256").update(JSON.stringify(["commit", "toolchain", "host", "broker", "gate"].map((k) => identity[k]))).digest("hex");
+  const testScope = crypto.createHash("sha256").update(JSON.stringify(["commit", "toolchain", "host", "protocol", "gate"].map((k) => identity[k]))).digest("hex");
   const controller = new AbortController();
   if (signal) { if (signal.aborted) controller.abort(); else signal.addEventListener("abort", () => controller.abort(), { once: true }); }
   const sendCall = send ?? (async (call) => {
@@ -98,7 +85,7 @@ export async function compileTogether({ snapshot, commit, crates, rustConfig = {
   out(`together compile: ${infos.length} crate(s), ${calls.length} call(s) planned (${calls.filter((c) => c.crates.length > 1).length} name more than one crate; the largest names ${Math.max(0, ...calls.map((c) => c.crates.length))})`);
   const started = Date.now();
   const tests = {}; const testCounts = { programs: 0, ran: 0, cached: 0, unreaped: 0 };
-  const callScope = (call) => (contentOf ? crypto.createHash("sha256").update(JSON.stringify(["content", identity.toolchain, identity.host, identity.broker, contentOf(call)])).digest("hex") : testScope);
+  const callScope = (call) => (contentOf ? crypto.createHash("sha256").update(JSON.stringify(["content", identity.toolchain, identity.host, identity.protocol, contentOf(call)])).digest("hex") : testScope);
   const executablesOfJob = new Map();
   const runTestsOf = async (o) => {
     const green = o.results.filter((r) => r.result === "passed").map((r) => infos.find((i) => i.name === r.crate));
@@ -129,8 +116,7 @@ export async function compileTogether({ snapshot, commit, crates, rustConfig = {
   const onCall = async (o) => {
     if (o.notRemembered) out(`not remembered ${o.call.id}: ${o.notRemembered}`);
     const red = o.results.filter((r) => r.result !== "passed");
-    out(`${o.state === "skipped" ? "skipped" : red.length ? "red    " : "passed "} ${o.call.id} (${o.call.crates.length} crate(s)${o.jobs.length > 1 ? ", green rerun sent" : ""})${red.length ? `: ${red.slice(0, 8).map((r) => `${r.crate} ${r.result}`).join(", ")}${red.length > 8 ? `, +${red.length - 8} more` : ""}` : ""}`);
-    if (store && o.brokerChanged) { store = null; out("the broker's build changed during this run: nothing further is remembered or reused"); }
+    out(`${o.state === "skipped" ? "skipped" : red.length ? "red    " : "passed "} ${o.call.id} (${o.call.crates.length} crate(s))${red.length ? `: ${red.slice(0, 8).map((r) => `${r.crate} ${r.result}`).join(", ")}${red.length > 8 ? `, +${red.length - 8} more` : ""}` : ""}`);
     if (o.call.stage === "test-build") await queueTests(o);
     if (testCounts.unreaped && !stopped) { stopped = `stopped after ${o.call.id}: ${testCounts.unreaped} test program(s) timed out and are not proven stopped; calls not yet answered were stopped`; out(stopped); controller.abort(); }
   };
@@ -149,7 +135,7 @@ export async function compileTogether({ snapshot, commit, crates, rustConfig = {
     byCrate[info.name] = { result: !planned ? (notes.notOnThisHost.includes(info.name) ? "not-on-this-host" : "unknown") : words.every((w) => w === "passed") ? "passed" : words.includes("failed") ? "failed" : words.includes("not-built") ? "not-built" : "unknown", stages };
   }
   const allCounts = { ...counts, tests: testCounts, seconds: Math.round((Date.now() - started) / 1000) };
-  out(`together compile: calls ${counts.ran} ran, ${counts.skipped} skipped, ${counts.jobs} broker job(s), ${counts.greenReruns} green rerun(s); test programs ${testCounts.ran} ran, ${testCounts.cached} cached; ${allCounts.seconds} s`);
+  out(`together compile: calls ${counts.ran} ran, ${counts.skipped} skipped, ${counts.jobs} broker job(s); test programs ${testCounts.ran} ran, ${testCounts.cached} cached; ${allCounts.seconds} s`);
   const owed = Object.entries(byCrate).filter(([, v]) => v.result !== "not-on-this-host");
   const code = owed.length > 0 && owed.every(([, v]) => v.result === "passed") ? 0 : 1;
   return { code, byCrate, counts: allCounts, notes, calls: outcomes.map((o) => ({ id: o.call.id, stage: o.call.stage, cwd: o.call.cwd ?? ".", args: o.call.args, state: o.state, jobs: o.jobs, evidence: o.evidence, crates: o.results })) };

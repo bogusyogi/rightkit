@@ -244,7 +244,17 @@ export function judgeSeamOutcome({ child, stderr, commit, tree, classA = null, e
   return { status: "pass", code: null, detail: null, result, evidence, receiptRead };
 }
 
-export function processIdentity(pid = process.pid, { platform = process.platform, spawnSync = null, readFile = (f) => fs.readFileSync(f, "utf8") } = {}) {
+// A process's own identity never changes, and on Windows the probe costs seconds (a PowerShell start), so the real probe of
+// this very process is answered once when the caller opts in with memoSelf (the lock paths do; tests with fakes do not).
+const selfIdentityMemo = new Map();
+export function processIdentity(pid = process.pid, { platform = process.platform, spawnSync = null, readFile = (f) => fs.readFileSync(f, "utf8"), memoSelf = false } = {}) {
+  if (memoSelf && pid === process.pid) {
+    const key = `${platform}:${pid}`;
+    if (selfIdentityMemo.has(key)) return selfIdentityMemo.get(key);
+    const found = processIdentity(pid, { platform, spawnSync, readFile });
+    if (found !== null) selfIdentityMemo.set(key, found);
+    return found;
+  }
   if (!Number.isInteger(pid) || pid <= 0) return null;
   if (platform === "darwin") {
     if (typeof spawnSync !== "function") return null;
