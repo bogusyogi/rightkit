@@ -21,7 +21,7 @@ Plan item 2.10 (gaps C4-16, C4-17). `@rightkit/release` had no `exports` map, so
 | `./cargo-target.mjs` | app-import | imported by coderight, cutright, heardright, postright, pulse, scraperight, viewright |
 | `./cli/right-release.mjs` | bin | target of the `right-release` bin; `@rightkit/legal` resolves it with `createRequire().resolve`, scripts in four apps and Legion spawn it by path |
 | `./config-inspect.mjs` | sdk | README (Release config inspection): strict read-only M24 config inspection |
-| `./development.mjs` | retired (NN-5) | removed in Step 1C; `resolveCommand` moved to `./command-resolve.mjs`. cutright, ember and mailright still import it and must move off it |
+| `./development.mjs` | retired (NN-5) | removed in Step 1C; `resolveCommand` moved to `./command-resolve.mjs`. the consumer rows below are stale: checked 2 Dec, cutright and mailright (in sync with origin) and origin/main of ember import it nowhere; only Ember's stale local checkout (1041 commits behind origin) still does |
 | `./command-resolve.mjs` | internal | `resolveCommand`, `resolvePnpmCli`; imported by assemble-app-command, stage-sidecar, win-package-recipe, sign-updater |
 | `./direct-bootstrap.mjs` | app-import | imported by coderight, legion |
 | `./disk-policy.mjs` | app-import | imported by pulse |
