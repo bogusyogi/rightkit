@@ -4385,8 +4385,14 @@ export async function main(argv, io = {}) {
         const common = git("rev-parse", "--git-common-dir");
         if (failed(common)) throw new Error("no git directory");
         const { files, ids, digestOf } = live;
-        const under = (dir) => (dir === "." || dir === "" ? files : files.filter((f) => f === dir || f.startsWith(`${dir}/`)));
-        const objectId = (p) => (ids.has(p) ? ids.get(p) : under(p).length ? digestOf(under(p)) : null);
+        let byDir = null;
+        const under = (dir) => {
+          if (dir === "." || dir === "") return files;
+          if (!byDir) { byDir = new Map(); for (const f of files) { for (let at = f.indexOf("/"); at >= 0; at = f.indexOf("/", at + 1)) { const d = f.slice(0, at); const list = byDir.get(d); if (list) list.push(f); else byDir.set(d, [f]); } } }
+          return byDir.get(dir) ?? (ids.has(dir) ? [dir] : []);
+        };
+        const objectIdMemo = new Map();
+        const objectId = (p) => { if (ids.has(p)) return ids.get(p); if (!objectIdMemo.has(p)) objectIdMemo.set(p, under(p).length ? digestOf(under(p)) : null); return objectIdMemo.get(p); };
         const storeDir = path.join(path.resolve(root, text(common).trim()), "rightkit-gate-cache");
         classAHistory = o[CLASS_A_HISTORY] ?? openClassAHistory({ historyRoot: path.join(gateRunsRoot({ env: o.env, platform: o.platform }), "rightkit-class-a-history"), storeDir, onRestart: cacheRestartNote(o) });
         const store = fileScanCache(storeDir);
