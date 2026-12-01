@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { aa01, aa03, aa04, aa05, aa06, aa07, aa08, aa09, aa10, aa11, aa12, aa13, aa14, aa15, aa16, aa17, aa18, aa19, aa20, aa21, FAIL, judge, LINE_IDS, LINES, NOT_MEASURED, PASS, pkgs, worst } from "./app-acceptance-lines.mjs";
 import { ownerTracer, sidecarBoundCratesAt } from "./app-acceptance-run.mjs";
+import { descendantPidsFromEvents, openDescendantStarts } from "./acceptance-launch.mjs";
 
 const HOST = "x86_64-pc-windows-msvc";
 const SNAP = "D:/m/snapshots/52cd6e2910aa0001";
@@ -15,6 +16,19 @@ const run = (app, phase, jobs, more = {}) => ({ app, phase, jobs, commit: "c".re
 test("every line has an id, a sentence and the words it comes from", () => {
   assert.equal(LINE_IDS.length, 21);
   for (const l of LINES) { assert.match(l.id, /^AA\d\d$/); assert.ok(l.line.length > 20); assert.ok(l.words.length > 10); }
+});
+
+test("AA19 process ancestry keeps a reparented Git shim child and closes it only from its exit event", () => {
+  const events = [
+    { id: 4688, pid: 10, ppid: 1, time: "2026-12-01T00:00:00.000Z" },
+    { id: 4688, pid: 11, ppid: 10, time: "2026-12-01T00:00:01.000Z" },
+    { id: 4689, pid: 11, time: "2026-12-01T00:00:01.100Z" },
+    { id: 4688, pid: 12, ppid: 11, time: "2026-12-01T00:00:01.050Z" },
+  ];
+  assert.deepEqual([...descendantPidsFromEvents(10, events)].sort((a, b) => a - b), [10, 11, 12]);
+  assert.deepEqual(openDescendantStarts(events, 10).map((s) => s.pid), [10, 12]);
+  events.push({ id: 4689, pid: 12, time: "2026-12-01T00:00:02.000Z" }, { id: 4689, pid: 10, time: "2026-12-01T00:00:03.000Z" });
+  assert.deepEqual(openDescendantStarts(events, 10), []);
 });
 
 test("pkgs reads -p in each spelling", () => {

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync, spawn } from "./background-process.mjs";
-import { cacheStoreDir, launch } from "./acceptance-launch.mjs";
+import { cacheStoreDir, descendantPidsFromEvents, exportWindowsProcesses, launch } from "./acceptance-launch.mjs";
 import { factsOfRun, groupOf } from "./acceptance-cases.mjs";
 import { programName, verifierArgv } from "./acceptance-lines.mjs";
 import { judge, LINES } from "./app-acceptance-lines.mjs";
@@ -89,12 +89,12 @@ const windowsProcesses = () => {
   } catch { return null; }
 };
 
-export const killTree = (pid) => {
+export const killTree = (pid, { historicalEvents = [] } = {}) => {
   if (process.platform !== "win32") { try { process.kill(pid, "SIGKILL"); } catch {  } return; }
   const before = windowsProcesses();
   const root = before?.find((p) => p.pid === pid) ?? null;
   const since = root ? root.startMs - 1000 : Date.now() - 24 * 3600 * 1000;
-  const tree = new Set([pid]);
+  const tree = descendantPidsFromEvents(pid, historicalEvents);
   const grow = (list) => { let grew = true; while (grew) { grew = false; for (const p of list) if (!tree.has(p.pid) && tree.has(p.ppid) && p.startMs >= since) { tree.add(p.pid); grew = true; } } };
   grow(before ?? []);
   try { execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" }); } catch {  }
@@ -441,14 +441,19 @@ async function main() {
       try {
         let wasKilled = false;
         let timer = null;
-        const onStart = ({ child, out: runDir }) => {
+        const onStart = ({ child, record, out: runDir }) => {
           timer = setInterval(() => {
             let logText = "";
             try { logText = fs.readFileSync(path.join(runDir, "gate.log"), "utf8"); } catch { logText = ""; }
             if (/snapshot lock held|executor:/i.test(logText)) {
               clearInterval(timer);
               setTimeout(() => {
-                if (child.exitCode === null && child.signalCode === null) { wasKilled = true; killTree(child.pid); }
+                if (child.exitCode === null && child.signalCode === null) {
+                  wasKilled = true;
+                  let historicalEvents = [];
+                  try { historicalEvents = exportWindowsProcesses(new Date(Date.parse(record.startedAt) - 2000).toISOString(), new Date().toISOString()).events ?? []; } catch { historicalEvents = []; }
+                  killTree(child.pid, { historicalEvents });
+                }
               }, 300);
             }
           }, 150);

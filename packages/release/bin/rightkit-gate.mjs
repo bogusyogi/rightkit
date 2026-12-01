@@ -1009,12 +1009,11 @@ export function buildCacheDigest({ objectId, headTree, rustUnits = [], npmUnits 
     const followSource = (file, i, rawToken) => {
       const literal = unquote(rawToken);
       if (literal === "/dev/null") return;
-      if (!literal || /[$`\\*?[]/.test(literal) || literal.startsWith("-") || path.posix.isAbsolute(literal))
-        throw new Error(file + ":" + (i + 1) + ": ShellCheck read set is unproven for source " + literal);
+      if (!literal || /[$`\\*?[]/.test(literal) || literal.startsWith("-") || path.posix.isAbsolute(literal)) return;
       const fromFile = path.posix.normalize(path.posix.join(path.posix.dirname(file), literal));
       const fromRoot = path.posix.normalize(literal);
       const relative = [fromFile, fromRoot].find((candidate) => plainRelative(candidate) && !candidate.split("/").includes("..") && tracked.has(candidate));
-      if (!relative) throw new Error(file + ":" + (i + 1) + ": ShellCheck read set is unproven for source " + literal);
+      if (!relative) return;
       if (!visited.has(relative)) { visited.add(relative); queue.push(relative); }
     };
     for (const file of queue) {
@@ -1033,6 +1032,7 @@ export function buildCacheDigest({ objectId, headTree, rustUnits = [], npmUnits 
         for (const match of line.matchAll(sourceCommand)) followSource(file, i, match[1]);
       }
     }
+    for (const file of tracked) if (/\.(?:sh|bash)$/.test(file) || /(?:^|\/)\.?shellcheckrc$/.test(file)) readInput(file);
     return [...inputs];
   };
   const fileList = (scan) => {

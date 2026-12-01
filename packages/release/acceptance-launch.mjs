@@ -43,6 +43,31 @@ export const sameFingerprint = (a, b) => complete(a) && complete(b) && JSON.stri
 
 const XML_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 const unxml = (s) => String(s).replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(Number.parseInt(h, 16))).replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d))).replace(/&(amp|lt|gt|quot|apos);/g, (_, n) => XML_ENTITIES[n]);
+export function descendantPidsFromEvents(rootPid, events = []) {
+  const starts = (events ?? []).filter((e) => e?.id === 4688 && Number.isInteger(e.pid)).sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+  const tree = new Set([rootPid]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const e of starts) if (!tree.has(e.pid) && tree.has(e.ppid)) { tree.add(e.pid); grew = true; }
+  }
+  return tree;
+}
+
+export function openDescendantStarts(events = [], rootPid) {
+  const sorted = [...(events ?? [])].filter((e) => e?.id === 4688 || e?.id === 4689).sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
+  const starts = [];
+  for (const e of sorted) {
+    if (e.id === 4688) starts.push({ pid: e.pid, ppid: e.ppid, at: Date.parse(e.time), end: null });
+    else {
+      const open = [...starts].reverse().find((s) => s.pid === e.pid && s.end === null && s.at <= Date.parse(e.time));
+      if (open) open.end = Date.parse(e.time);
+    }
+  }
+  const tree = descendantPidsFromEvents(rootPid, events);
+  return starts.filter((s) => tree.has(s.pid) && s.end === null);
+}
+
 export function parseWevtutilEvents(text) {
   const out = [];
   for (const m of String(text).matchAll(/<Event[ >][\s\S]*?<\/Event>/g)) {
@@ -178,8 +203,18 @@ export async function launch({ out, commit, kind = null, receiptsDir, limits = n
   save();
   try { fs.closeSync(logFd); } catch {  }
   if (!exportProcesses && platform === "win32") await new Promise((resolve) => setTimeout(resolve, 2000));
-  const from = new Date(Date.parse(record.startedAt) - 2000).toISOString(); const to = new Date(Date.now() + 2000).toISOString();
-  const exported = exportProcesses ? exportProcesses(from, to) : platform === "win32" ? exportWindowsProcesses(from, to) : { kind: null, from, to, newest: null, continuous: false, events: [], problems: [`no process record is collected on ${platform} yet (eslogger on the Mac)`] };
+  const from = new Date(Date.parse(record.startedAt) - 2000).toISOString();
+  let exported;
+  if (exportProcesses) exported = exportProcesses(from, new Date(Date.now() + 2000).toISOString());
+  else if (platform === "win32") {
+    const deadline = Date.now() + 30_000;
+    for (;;) {
+      exported = exportWindowsProcesses(from, new Date(Date.now() + 2000).toISOString());
+      const open = record.gatePid ? openDescendantStarts(exported.events ?? [], record.gatePid) : [];
+      if (!open.length || Date.now() >= deadline) break;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  } else exported = { kind: null, from, to: new Date(Date.now() + 2000).toISOString(), newest: null, continuous: false, events: [], problems: [`no process record is collected on ${platform} yet (eslogger on the Mac)`] };
   fs.writeFileSync(path.join(out, "processes.json"), `${JSON.stringify(exported)}\n`);
   const tmp = `${lastFile}.${process.pid}.tmp`; fs.writeFileSync(tmp, `${JSON.stringify({ runId, out: path.resolve(out), commit, fingerprint: fp, host, endedAt: record.endedAt, exit: code, signal: signal ?? null })}\n`); fs.renameSync(tmp, lastFile);
   try { const held = JSON.parse(fs.readFileSync(lockFile, "utf8")); if (held.runId === runId) fs.rmSync(lockFile, { force: true }); } catch {  }

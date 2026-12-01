@@ -53,13 +53,14 @@ test("ShellCheck key binds entry, tracked configuration and transitive literal s
   assert.notEqual(digest().key, afterLeaf);
 });
 
-test("ShellCheck reports uncacheable rows with sources or options it cannot bind", (t) => {
+test("ShellCheck keys every tracked shell file and .shellcheckrc; runtime or outside sources do not make the row uncacheable", (t) => {
   const { write, digest } = fixture(t);
   for (const shell of ['. "$SOURCE"', "source ../outside.inc"]) {
     write("scripts/check.sh", `#!/bin/sh\n${shell}\n`);
     const result = digest();
-    assert.equal(result.key, null);
-    assert.match(result.reason, /scripts\/check\.sh:2: ShellCheck read set is unproven/);
+    assert.notEqual(result.key, null);
+    assert.equal(result.reason, undefined);
+    assert.deepEqual(JSON.parse(result.key).files.map(([name]) => name), [".shellcheckrc", "scripts/check.sh"]);
   }
   write("scripts/check.sh", "#!/bin/sh\nif true; then cd .; fi\nfor f in a b; do echo \"$f\"; done\n");
   assert.equal(digest().reason, undefined);
