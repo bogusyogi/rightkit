@@ -67,7 +67,7 @@ test("L3/NN-12: a store 0.6.94 still shares is never set aside: schema-3 history
     const notes = [];
     const history = open({ ...dirs, onRestart: (n) => notes.push(n) });
     assert.deepEqual(notes, [], "nothing was restarted");
-    assert.equal(path.basename(history.file), namespace + ".schema3.json");
+    assert.equal(path.basename(history.file), namespace + ".schema4.json");
     assert.ok(fs.existsSync(history.file));
     assert.deepEqual(fs.readdirSync(dirs.storeDir), ["legacy-result.json"], "the shared store was not renamed or emptied");
     assert.deepEqual(fs.readdirSync(path.dirname(dirs.storeDir)).filter((n) => n.includes("set-aside")), [], "no set-aside copy exists");
@@ -134,7 +134,7 @@ test("legacy Class A history stays readable without inventing Class B evidence",
   const b = openClassBHistory({ ...dirs, onRestart: (n) => notes.push(n) });
   assert.equal(notes.length, 1); assert.match(notes[0].reason, /before compile results were recorded/);
   assert.equal(fs.readFileSync(notes[0].historyAside, "utf8"), legacy, "the old history is kept as it was");
-  assert.equal(JSON.parse(JSON.parse(fs.readFileSync(a.file, "utf8")).body).schema, 3);
+  assert.equal(JSON.parse(JSON.parse(fs.readFileSync(a.file, "utf8")).body).schema, 4);
   assert.equal(b.forecast([{ ...row, invocationId: row.id }])[0].expected, "run");
   assert.equal(openClassAHistory(dirs).forecast([row])[0].expected, "run", "Class A starts again with the store it belongs to");
   if (notes[0].storeAside) fs.rmSync(notes[0].storeAside, { recursive: true, force: true });
@@ -183,7 +183,7 @@ test("Class B identifies invocation changes & rejects unexplained group keys", (
   assert.throws(() => warm.record({ fingerprints: [changed], retained: [{ id: changed.id, key: first.key, status: "pass" }], mismatches: [] }), /stored evidence does not match frozen identity/);
 });
 
-test("legacy schema 2 history rotates once onto schema 3, and schema 3 still flags non-input drift as expected hit", (t) => {
+test("legacy schema 2 history rotates once onto schema 4, and schema 4 still flags non-input drift as expected hit", (t) => {
   const dirs = location(t);
   const a = openClassAHistory(dirs);
   const row = fingerprint("upgrade-row", "source-a");
@@ -194,12 +194,32 @@ test("legacy schema 2 history rotates once onto schema 3, and schema 3 still fla
   const notes = [];
   const rotated = openClassAHistory({ ...dirs, onRestart: (n) => notes.push(n) });
   assert.equal(notes.length, 1);
-  assert.match(notes[0].reason, /cross-gate schema 3/);
-  assert.equal(JSON.parse(JSON.parse(fs.readFileSync(a.file, "utf8")).body).schema, 3);
+  assert.match(notes[0].reason, /cross-gate schema 4/);
+  assert.equal(JSON.parse(JSON.parse(fs.readFileSync(a.file, "utf8")).body).schema, 4);
   assert.equal(rotated.forecast([row])[0].expected, "run");
   rotated.record({ fingerprints: [row], retained: [{ id: row.id, key: row.key, status: "pass" }], mismatches: [] });
   const drifted = { ...row, key: createHash("sha256").update("drifted").digest("hex"), toolVersion: "other-tool" };
   assert.equal(openClassAHistory(dirs).forecast([drifted])[0].expected, "hit");
   if (notes[0].storeAside) fs.rmSync(notes[0].storeAside, { recursive: true, force: true });
   fs.rmSync(notes[0].historyAside, { force: true });
+});
+
+test("NN-14: a schema-3 history written under the old tool-version key is left alone; schema 4 starts empty beside it, so no row diverges on the new key shape", (t) => {
+  const dirs = location(t);
+  const store = path.resolve(dirs.storeDir);
+  const namespace = createHash("sha256").update(process.platform === "win32" ? store.toLowerCase() : store).digest("hex");
+  const older = openClassAHistory(dirs);
+  const row = fingerprint("compile-row", "source-a");
+  older.record({ fingerprints: [row], retained: [{ id: row.id, key: row.key, status: "pass" }], mismatches: [] });
+  const schema3 = path.join(dirs.historyRoot, namespace + ".schema3.json");
+  fs.renameSync(older.file, schema3);
+  fs.writeFileSync(path.join(dirs.storeDir, "kept.json"), "{}");
+  const before = fs.readFileSync(schema3, "utf8");
+  const notes = [];
+  const next = openClassAHistory({ ...dirs, onRestart: (n) => notes.push(n) });
+  assert.deepEqual(notes, [], "nothing is restarted and the store is not set aside");
+  assert.equal(fs.readFileSync(schema3, "utf8"), before, "the older gate's history is untouched");
+  assert.ok(fs.existsSync(path.join(dirs.storeDir, "kept.json")));
+  const moved = { ...row, key: createHash("sha256").update("new key shape").digest("hex"), toolVersion: "cargo 1.99.1 + broker-protocol:rustright.build-control.client.v2" };
+  assert.equal(next.forecast([moved])[0].expected, "run", "no prior row, so a miss is expected and nothing stops");
 });

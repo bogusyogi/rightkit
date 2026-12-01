@@ -7,7 +7,12 @@ import { explainKeyChange } from "./deterministic-scans.mjs";
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const digest = /^[0-9a-f]{64}$/;
-const HISTORY_SCHEMA = 3;
+// Schema 4: compile rows are keyed on cargo version + broker protocol, no broker digest (NN-14), so a schema-3 history (written by an earlier
+// 0.6.96 candidate or 0.6.94) names different tool versions. It sits in its own file, which this gate never reads or renames, so the older gate
+// keeps working on the same store and this one starts empty instead of stopping on RK_CACHE_DIVERGENCE over a key shape it no longer produces.
+const HISTORY_SCHEMA = 4;
+const SCHEMA_FILE = ".schema4.json";
+const EARLIER_SCHEMA_FILES = [".schema3.json", ".json"];
 
 export function openClassAHistory(options) {
   return openHistory(options, "A");
@@ -31,8 +36,8 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
   const relative = path.relative(store, path.resolve(historyRoot));
   if (relative === "" || (!path.isAbsolute(relative) && relative !== ".." && !relative.startsWith(".." + path.sep))) throw new Error(label + " cache history must be outside " + store);
   const namespace = hash(process.platform === "win32" ? store.toLowerCase() : store);
-  const file = path.join(historyRoot, namespace + ".schema3.json");
-  const legacyFile = path.join(historyRoot, namespace + ".json");
+  const file = path.join(historyRoot, namespace + SCHEMA_FILE);
+  const earlierHistory = () => EARLIER_SCHEMA_FILES.some((suffix) => fs.existsSync(path.join(historyRoot, namespace + suffix)));
   const save = (document) => {
     const body = JSON.stringify(document);
     writeFileAtomic(file, JSON.stringify({ sha256: hash(body), body }), { mode: 0o600 });
@@ -41,9 +46,9 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
     const envelope = JSON.parse(fs.readFileSync(file, "utf8"));
     if (typeof envelope.body !== "string" || hash(envelope.body) !== envelope.sha256) throw new Error("invalid " + label + " cache history checksum: " + file);
     const body = JSON.parse(envelope.body);
-    if (body.namespace !== namespace || ![1, 2, HISTORY_SCHEMA].includes(body.schema)) throw new Error("invalid " + label + " cache history: " + file);
+    if (body.namespace !== namespace || ![1, 2, 3, HISTORY_SCHEMA].includes(body.schema)) throw new Error("invalid " + label + " cache history: " + file);
     if (body.schema === 1 && !Array.isArray(body.rows)) throw new Error("invalid Class A cache history: " + file);
-    if ((body.schema === 2 || body.schema === HISTORY_SCHEMA) && (!body.stages || !Array.isArray(body.stages.A) || !Array.isArray(body.stages.B))) throw new Error("invalid " + label + " cache history: " + file);
+    if ((body.schema >= 2) && (!body.stages || !Array.isArray(body.stages.A) || !Array.isArray(body.stages.B))) throw new Error("invalid " + label + " cache history: " + file);
     return body;
   };
   const rowsFor = (document) => {
@@ -69,7 +74,7 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
     if ((stage === "B" && document.schema === 1) || document.schema === 2) {
       const why = document.schema === 1
         ? "its history was written before compile results were recorded"
-        : "its history used legacy gate-bound keys (checker#/RUSTRIGHT_*); resetting once to cross-gate schema 3";
+        : "its history used legacy gate-bound keys (checker#/RUSTRIGHT_*); resetting once to cross-gate schema 4";
       const lock = acquireFileLock(file + ".lock", label + " cache history");
       try {
         const again = read();
@@ -88,7 +93,7 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
           if (cause.code !== "EEXIST") throw cause;
           existing = true;
         }
-        if (existing && fs.existsSync(legacyFile)) {
+        if (existing && earlierHistory()) {
           baseline = new Map();
           save({ schema: HISTORY_SCHEMA, namespace, stages: { A: [], B: [] } });
         } else if (existing) baseline = restart("it has no history");
