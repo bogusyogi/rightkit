@@ -2713,6 +2713,7 @@ export async function runScans(plan, options = {}) {
         }
       };
     };
+    await Promise.all([...new Map(content.map((i) => { const s = aScans[i]; return [`${s.tool ?? ""}\0${s.cwd ?? ""}`, s]; }).values())].map((s) => probe(s.tool, path.join(rootDir(s.root), s.cwd ?? "")).catch(() => null)));
     await Promise.all(Array.from({ length: aJobs }, drain(content, null, aJobs)));
     await Promise.all(Array.from({ length: testJobs }, drain(tests, null, testJobs)));
     if (quietTests.length) {

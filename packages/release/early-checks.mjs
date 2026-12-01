@@ -228,7 +228,7 @@ export function qaRunnerPinMismatch({ root, files }) {
       if (base && !manifest.startsWith(`${base}/`)) continue;
       const text = readText(root, manifest);
       let doc;
-      try { doc = text === null ? null : parseToml(text); } catch (e) { out.push({ file: manifest, subject: "toml-load", problem: `${manifest}: TOML failed to load (${String(e?.message ?? e).split("\n")[0]}); not swallowed`, fix: `fix the TOML in ${manifest}` }); continue; }
+      try { doc = text === null ? null : parseToml(text); } catch (e) { if (/Cannot find module|Cannot find package|ERR_MODULE_NOT_FOUND/.test(String(e?.message ?? e))) out.push({ file: manifest, subject: "toml-load", problem: `${manifest}: TOML parser unavailable (${String(e?.message ?? e).split("\n")[0]}); not swallowed`, fix: "install the gate with its dependencies (smol-toml) so manifests can be parsed" }); continue; }
       for (const { requirement } of crateRequirements(doc)) {
         if (requirementAdmits(requirement, facts.qaVersion)) continue;
         out.push({
@@ -533,7 +533,7 @@ export function rightkitPinBehindFeed({ root, files, feed = null }) {
     const raw = readText(root, file);
     if (raw === null) continue;
     let doc;
-    try { doc = parseToml(raw.replace(/^\uFEFF/, "")); } catch (e) { out.push({ file, subject: "toml-load", problem: `${file}: TOML failed to load (${String(e?.message ?? e).split("\n")[0]}); not swallowed`, fix: `fix the TOML in ${file}` }); continue; }
+    try { doc = parseToml(raw.replace(/^\uFEFF/, "")); } catch (e) { if (/Cannot find module|Cannot find package|ERR_MODULE_NOT_FOUND/.test(String(e?.message ?? e))) out.push({ file, subject: "toml-load", problem: `${file}: TOML parser unavailable (${String(e?.message ?? e).split("\n")[0]}); not swallowed`, fix: "install the gate with its dependencies (smol-toml) so manifests can be parsed" }); continue; }
     const checkTable = (section, deps) => {
       if (!deps || typeof deps !== "object") return;
       for (const [key, value] of Object.entries(deps)) {

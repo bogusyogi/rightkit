@@ -345,8 +345,8 @@ const ADMISSION_DEPENDENCIES = {
   "scripts/ci/rk-routing.mjs": "6b3c6350a653c5284146c98dcd7df306c5ce8b96d5a5dd14c2e8f39c0dfb29c1",
   "scripts/ci/consumer-recipes.mjs": "31b042a25b531762cd3566cb3811f2ff836ecd7e158484b1c959a0c9dbb55c13",
   "scripts/ci/workflow-yaml.mjs": "c9e6fe758036e9e246915b2205d520e7ffc8e9f0e0a1a4117c2affc96dd015f5",
-  "packages/release/workflow-yaml.mjs": "13491a0cbebe60575f459be004333d4782c1dbe66fe18963c1b1eba0410f4ced",
-  "packages/release/broker-client.mjs": "0beb5d9b953fe9048944c594dc91c61f5edcc1f4fad2fa8c56eeedff8e434198",
+  "packages/release/workflow-yaml.mjs": "f714d794eb72f1e9adc0e374747df80cc8f7836bb7e57cbc414cfe5d05815114",
+  "packages/release/broker-client.mjs": "32f850f00823a383ddf460570dd5aa1d6bd59b8c92c9b3be4272767fcaf3b0d5",
 };
 export async function requirePreflight(opts) {
   if (opts.workflow !== "publish" || !["crates", "npm"].includes(opts.registry)) throw Object.assign(new Error("only scoped crates/npm publication has local admission; general CI dispatch is not admitted"), { code: "ci-not-admitted" });

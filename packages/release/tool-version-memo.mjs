@@ -13,11 +13,11 @@ export function resolveOnPath(cmd, { env = process.env, platform = process.platf
   return null;
 }
 
-export function versionKey(cmd, args, file, { stat = (f) => fs.statSync(f) } = {}) {
+export function versionKey(cmd, args, file, { stat = (f) => fs.statSync(f), read = (f) => fs.readFileSync(f) } = {}) {
   if (!file || /\.(cmd|bat)$/i.test(file)) return null;
-  let st; try { st = stat(file); } catch { return null; }
-  if (!st?.isFile?.()) return null;
-  return crypto.createHash("sha256").update(JSON.stringify(["rightkit.tool-version/1", cmd, args, file, st.size, Math.trunc(st.mtimeMs)])).digest("hex");
+  let bytes; try { if (!stat(file)?.isFile?.()) return null; bytes = read(file); } catch { return null; }
+  const content = crypto.createHash("sha256").update(bytes).digest("hex");
+  return crypto.createHash("sha256").update(JSON.stringify(["rightkit.tool-version/2", cmd, args, content])).digest("hex");
 }
 
 export function rememberedVersion(cmd, args, { run, storeFile = null, env = process.env, platform = process.platform, resolve = resolveOnPath, stat, readFile = (f) => fs.readFileSync(f, "utf8"), writeFile = (f, t) => { fs.mkdirSync(path.dirname(f), { recursive: true }); const tmp = `${f}.${process.pid}.tmp`; fs.writeFileSync(tmp, t); fs.renameSync(tmp, f); } } = {}) {
