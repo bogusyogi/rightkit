@@ -1,9 +1,8 @@
 import { isBlockingFinding } from "./ownership-verdict.mjs";
 import { spawnSync } from "./background-process.mjs";
 import { canonicalRepositoryIdentity, loadTrustedExternal, occurrenceHash, resolveKeyLogTrust, sha256, verifyProtectedProvenance } from "./ownership-approval.mjs";
-import { createRequire } from "node:module";
-let smolTomlParse;
-const parseToml = (text) => (smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
+import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
+const parseToml = (text) => loadTomlParse()(text);
 import { sourceNonCode } from "./ownership-source.mjs";
 import { OWNERSHIP_LOCKFILES, transitiveDependencies } from "./ownership-lockfiles.mjs";
 import { ALLOWLIST_FILE, ALLOWLIST_FINDING_ID, evaluateDependency, sourceKind, validateAllowlist } from "./ownership-dependency-allowlist.mjs";
@@ -465,7 +464,7 @@ function dependenciesFromInventory(appRoot, inventory) {
   const workspaces = [];
   for (const x of cargoFiles) {
       try { const parsed = parseToml(x.bytes.toString("utf8")); const deps = cargoWorkspace(parsed); if (Object.keys(deps).length) workspaces.push({ dir: path.posix.dirname(x.rel), deps }); }
-    catch { coverage.push({ path: x.rel, status: "unscanned", reason: "invalid-cargo-toml" }); }
+    catch (error) { rethrowIfTomlLoadError(error); coverage.push({ path: x.rel, status: "unscanned", reason: "invalid-cargo-toml" }); }
   }
   for (const x of files) {
     const { rel, bytes } = x;
@@ -476,7 +475,7 @@ function dependenciesFromInventory(appRoot, inventory) {
       const dir = path.posix.dirname(rel);
       const workspace = workspaces.filter((x) => x.dir === "." || dir === x.dir || dir.startsWith(`${x.dir}/`)).sort((a, b) => b.dir.length - a.dir.length)[0] ?? { dir: ".", deps: {} };
       try { parseCargo(parseToml(text), rel, deps, workspace, appRoot, coverage, inventory, covered); }
-      catch { coverage.push({ path: rel, status: "unscanned", reason: "invalid-cargo-toml" }); }
+      catch (error) { rethrowIfTomlLoadError(error); coverage.push({ path: rel, status: "unscanned", reason: "invalid-cargo-toml" }); }
     }
     else if (base === "package.json") {
       let pkg; try { pkg = JSON.parse(text); } catch { coverage.push({ path: rel, status: "unscanned", reason: "invalid-json" }); continue; }

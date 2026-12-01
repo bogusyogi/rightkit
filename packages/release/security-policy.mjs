@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { loadTomlParse } from "./toml-parser.mjs";
 import path from "node:path";
 
 const KEYS = ["tauriConfig", "csp", "capabilities"];
@@ -8,8 +8,7 @@ const CAPABILITY_RULE_KEYS = ["exact", "require", "forbid"];
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const stringList = (value) => Array.isArray(value) && value.every((item) => typeof item === "string" && item.trim() !== "");
 
-let smolTomlParse;
-const parseToml = (text) => (smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
+const parseToml = (text) => loadTomlParse()(text);
 
 function insideApp(root, relative, label) {
   if (typeof relative !== "string" || !relative.trim() || path.isAbsolute(relative) || /^[A-Za-z]:/.test(relative) || relative.replaceAll("\\", "/").split("/").includes("..")) {

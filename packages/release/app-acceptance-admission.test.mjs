@@ -116,6 +116,9 @@ test("real-app acceptance verdict admission accepts valid full and baseline runs
   refused(admitApp(appFixture({ judgeFilesAreRunners: false })), /judgeFilesAreRunners/);
   refused(admitApp(appFixture({ apps: APPS.slice(0, 2).map((a) => ({ ...a })) }, [cBase, cNext, cOthers[0]])), /no run of pulse/);
   refused(admitApp(appFixture({}, [cBase, cNext, cOthers[0]])), /no verified broker job is signed for pulse/);
+  refused(admitApp(appFixture({}, [cBase, cNext, cOthers[0], claim(21, { commit: APPS[2].base, tree: APPS[2].baseTree, extra: { result: { status: "FAILED", exitCode: 1 } } })])), /job-21.*not SUCCEEDED\/0.*no verified broker job is signed for pulse/);
+  refused(admitApp(appFixture({}, [cBase, cNext, cOthers[0], claim(21, { commit: APPS[2].base, tree: APPS[2].baseTree, extra: { nonce: " " } })])), /job-21: the broker signed no nonce/);
+  refused(admitApp(appFixture({ apps: APPS.map((a, i) => (i === 1 ? { ...a, base: APPS[0].base, baseTree: APPS[0].baseTree } : { ...a })) })), /name the same commit and tree/);
   refused(admitApp(appFixture({ apps: [...APPS, { name: "other", base: hex(0x50), baseTree: hex(0x51), next: hex(0x52), nextTree: hex(0x53) }] })), /"other", which app-acceptance\.json does not/);
   refused(admitApp(appFixture(), { appConfigBytes: Buffer.from(JSON.stringify({ apps: [{ name: "heardright" }] })) }), /at least 3 distinct apps/);
   refused(admitApp(appFixture({ lines: makeLines({ AA21: "fail" }) })), /AA21/);

@@ -1,6 +1,5 @@
-import { createRequire } from "node:module";
-let smolTomlParse;
-const parseToml = (text) => (smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
+import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
+const parseToml = (text) => loadTomlParse()(text);
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { sha256 } from "./ownership-approval.mjs";
@@ -114,7 +113,7 @@ function cargoPathDependencies(doc) {
 function cargoMembership(manifests, lockDir) {
   try {
     const rootRel = path.posix.join(lockDir, "Cargo.toml"), docs = new Map();
-    for (const { rel, bytes } of manifests) { try { docs.set(path.posix.relative(lockDir, path.posix.dirname(rel)), parseToml(bytes.toString("utf8"))); } catch {  } }
+    for (const { rel, bytes } of manifests) { try { docs.set(path.posix.relative(lockDir, path.posix.dirname(rel)), parseToml(bytes.toString("utf8"))); } catch (error) { rethrowIfTomlLoadError(error); } }
     const root = docs.get("");
     if (!manifests.some((m) => m.rel === rootRel) || !root || !object(root.workspace)) return null;
     const patterns = [...stringList(root.workspace.members), ...stringList(root.workspace["default-members"])], excludes = stringList(root.workspace.exclude);

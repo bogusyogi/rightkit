@@ -75,7 +75,7 @@ function verifyClaimBundle({ jobs, pins, readJob, problems, facts, onPayload }) 
     let doc; try { doc = JSON.parse(String(bytes)); } catch { problems.push(`${name}: its claim is not JSON`); continue; }
     if (Object.keys(doc ?? {}).some((k) => k !== "id" && k !== "publication")) { problems.push(`${name}: the bundle holds more than the claim (only id and publication may be handed over)`); continue; }
     let payload; try { payload = verifyPublicationClaim(doc, pins, job.requestId); } catch (e) { problems.push(`${name}: ${e.code ? `${e.code}: ` : ""}${e.message}`); continue; }
-    if (onPayload(name, payload)) facts.jobsVerified += 1;
+    if (onPayload(name, payload, job)) facts.jobsVerified += 1;
   }
 }
 
@@ -122,6 +122,10 @@ export function admitAppAcceptanceResult({ result, readJob, archiveBytes, commit
     problems,
     facts,
     onPayload: (name, payload) => {
+      if (typeof payload.nonce !== "string" || !payload.nonce.trim()) { problems.push(`${name}: the broker signed no nonce for it`); return false; }
+      const status = payload.result?.status ?? null; const exitCode = payload.result?.exitCode ?? null;
+      const killRecover = job.killRecover === true || job.probe === "killRecover";
+      if (!((status === "SUCCEEDED" && exitCode === 0) || (status === "CANCELLED" && killRecover))) { problems.push(`${name}: the broker signed terminal status ${JSON.stringify(status)} exitCode ${JSON.stringify(exitCode)}, not SUCCEEDED/0`); return false; }
       const c = payload.gate?.commit; const t = payload.gate?.tree;
       const app = typeof c === "string" && typeof t === "string" ? appOfTarget.get(`${c}|${t}`) : undefined;
       if (app === undefined) {

@@ -1,8 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { createRequire } from "node:module";
-let smolTomlParse;
-const parse = (text) => (smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
+import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
+const parse = (text) => loadTomlParse()(text);
 
 const DEP_TABLES = ["dependencies", "build-dependencies", "dev-dependencies"];
 
@@ -11,7 +10,7 @@ export function findWorkspaceRoot(dir, { exists = existsSync, readFile = readFil
   for (;;) {
     const manifest = path.join(current, "Cargo.toml");
     if (exists(manifest)) {
-      try { if (parse(readFile(manifest, "utf8")).workspace) return current; } catch {  }
+      try { if (parse(readFile(manifest, "utf8")).workspace) return current; } catch (error) { rethrowIfTomlLoadError(error); }
     }
     const parent = path.dirname(current);
     if (parent === current) return null;

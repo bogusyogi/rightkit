@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
+import { loadTomlParse } from "./toml-parser.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { requiresDesktopAgentSurface } from "./ownership-applicability.mjs";
 
-let smolTomlParse;
-const parseToml = (text) => (smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
+const parseToml = (text) => loadTomlParse()(text);
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
 export const DATA_FILE = "ownership-mandatory-set.json";

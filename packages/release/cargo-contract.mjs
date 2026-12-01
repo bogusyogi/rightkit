@@ -1,5 +1,5 @@
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
+import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { directPlatform, gateNoBroker, linuxBrokerDeclared, managedRuntimeClient, runCargoSync } from "./managed-cargo.mjs";
@@ -147,7 +147,6 @@ function assertNoRightKitOverrides(parsed, label, source) {
   }
 }
 
-let smolTomlParse;
 function readToml(file, label) {
   let text;
   try {
@@ -156,8 +155,9 @@ function readToml(file, label) {
     throw new Error(`${label} could not be read: ${error.message}`);
   }
   try {
-    return (smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
+    return loadTomlParse()(text);
   } catch (error) {
+    rethrowIfTomlLoadError(error);
     throw new Error(`${label} is not valid TOML: ${error.message}`);
   }
 }

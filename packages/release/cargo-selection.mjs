@@ -1,17 +1,11 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { createRequire } from "node:module";
+import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 import path from "node:path";
 import { parseLock, reach } from "./lock-graph.mjs";
 
-let smolTomlParse;
 function tryParseToml(text) {
-  try {
-    smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse;
-    return smolTomlParse(String(text).replace(/^\uFEFF/, ""));
-  } catch {
-    return null;
-  }
+  try { return loadTomlParse()(String(text).replace(/^\uFEFF/, "")); } catch (error) { rethrowIfTomlLoadError(error); return null; }
 }
 
 const DEP_SECTIONS = ["dependencies", "dev-dependencies", "build-dependencies", "dev_dependencies", "build_dependencies"];

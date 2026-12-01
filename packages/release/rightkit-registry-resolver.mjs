@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { createRequire } from "node:module";
-let smolTomlParse;
-const parseToml = (text) => (smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
+import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
+const parseToml = (text) => loadTomlParse()(text);
 import { isExcludedScanDirectory } from "./cargo-contract.mjs";
 import { resolveSharedCacheRoot } from "./cache-policy.mjs";
 import { parsePnpmYaml, pnpmProjectDocument } from "./ownership-lockfiles.mjs";
@@ -96,7 +95,7 @@ function scanFiles(root, wanted) {
 
 function cargoLockEntries(file) {
   let doc;
-  try { doc = parseToml(readFileSync(file, "utf8")); } catch (error) { throw new RightKitRegistryError("bad-lock", `${file} is not a readable Cargo.lock: ${error.message}`); }
+  try { doc = parseToml(readFileSync(file, "utf8")); } catch (error) { rethrowIfTomlLoadError(error); throw new RightKitRegistryError("bad-lock", `${file} is not a readable Cargo.lock: ${error.message}`); }
   return (doc.package ?? []).map((pkg) => ({ ecosystem: "cargo", name: pkg.name, version: pkg.version, source: pkg.source ?? null, digest: pkg.checksum ? { algo: "sha256", value: String(pkg.checksum).toLowerCase() } : null, lockFile: file }));
 }
 
@@ -161,7 +160,7 @@ export function declaredRightKitDependencies(root, owned, extraLocks = []) {
         const tables = [...MANIFEST_DEP_TABLES.map((t) => doc[t]), doc.workspace?.dependencies, ...Object.values(doc.target ?? {}).flatMap((target) => MANIFEST_DEP_TABLES.map((t) => target?.[t]))];
         for (const table of tables) for (const [key, spec] of Object.entries(table ?? {})) take("cargo", typeof spec === "object" && spec && typeof spec.package === "string" ? spec.package : key, file, typeof spec === "object" && spec !== null && (typeof spec.path === "string" || spec.workspace === true), typeof spec === "string" ? spec : typeof spec?.version === "string" ? spec.version : null);
       }
-    } catch {  }
+    } catch (error) { rethrowIfTomlLoadError(error); }
   }
   return found;
 }
