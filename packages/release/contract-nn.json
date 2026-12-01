@@ -1,6 +1,6 @@
 {
   "schema": "rightkit.contract-nn/1",
-  "contractSha256": "2e79c2ddb414b7e3a4cddf58d801e171da0d552ea5a0a418d6f73e926e71d9b7",
+  "contractSha256": "8131fa4394158c456b48082e66e92f61b66566fe91ff93eb7e146ff3bde54bee",
   "runnerFiles": [
     "acceptance-callers.mjs",
     "acceptance-cases.mjs",
@@ -73,7 +73,7 @@
       "NN42",
       "NN43"
     ],
-    "contractSha256": "2e79c2ddb414b7e3a4cddf58d801e171da0d552ea5a0a418d6f73e926e71d9b7",
+    "contractSha256": "8131fa4394158c456b48082e66e92f61b66566fe91ff93eb7e146ff3bde54bee",
     "budgetsSha256": "c49ca00d962e9352c2d6d3029fce09ff07ef937c8bd6dccaa672998c15559ead",
     "runnerSha256": "68a396860b00079b0e71a7d37147d9605cee2ca8b28bda52f440a9fa06738d10",
     "runnerFiles": [

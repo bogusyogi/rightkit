@@ -27,6 +27,15 @@ test("with no usable installed gate the door still enforces: no gate entry is tr
   }
 });
 
+test("a sealed staged candidate is a door too; an unsealed one, or another path under candidates, is not (GC-T17)", () => {
+  const SHA = "c".repeat(64);
+  const CAND = `D:/.rightkit-managed/trusted-gates/candidates/${SHA}/node_modules/@rightkit/release/bin/rightkit-gate.mjs`;
+  const options = { ...host(() => GATE), candidateEntry: ({ install }) => (install === SHA ? CAND : null) };
+  assert.equal(agentDoorViolation(`node ${CAND} --to package`, options), null);
+  assert.equal(agentDoorViolation(`node ${CAND.replace(SHA, "d".repeat(64))} --to package`, options), "untrusted-gate");
+  assert.equal(agentDoorViolation(`node D:/elsewhere/candidates/${SHA}/node_modules/@rightkit/release/bin/rightkit-gate.mjs --to package`, options), "untrusted-gate");
+});
+
 test("the door denial names only stages that exist: compile and package", () => {
   for (const violation of ["cargo build", "right-release dev", "right-release test", "tauri dev", "right-release qa", "right-release upload", "right-release publish", "right-release build", "tauri build", "xcodebuild archive", "gradle assembleRelease"]) {
     const text = doorDenial(violation);

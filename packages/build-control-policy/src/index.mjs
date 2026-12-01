@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { dirname, join, parse, resolve } from 'node:path';
 import { desktopIntrusionViolation, DESKTOP_INTRUSION_REASON } from './desktop-intrusion-policy.mjs';
 import { localDevelopmentPolicy, localDevelopmentCargoAllowed } from './local-development.mjs';
-import { newestInstalledGate } from './host-gate.mjs';
+import { newestInstalledGate, sealedCandidateEntry } from './host-gate.mjs';
 
 const tools = new Set(['cargo', 'rustc', 'rustdoc']);
 const githubActionsOnly = 'github-actions-only';
@@ -411,7 +411,7 @@ function repoHasDoor(cwd) {
 
 const installedGateEntry = ({ platform }) => newestInstalledGate({ platform })?.entry ?? null;
 
-export function agentDoorViolation(command, { platform = process.platform, cwd = process.cwd(), realpath = realpathSync, hasDoor = repoHasDoor, gateEntry = installedGateEntry } = {}) {
+export function agentDoorViolation(command, { platform = process.platform, cwd = process.cwd(), realpath = realpathSync, hasDoor = repoHasDoor, gateEntry = installedGateEntry, candidateEntry = sealedCandidateEntry } = {}) {
   if (typeof command !== 'string') throw new TypeError('command must be a string');
   if (!['darwin', 'win32'].includes(platform) || !hasDoor(cwd)) return null;
   let pin = null;
@@ -427,6 +427,8 @@ export function agentDoorViolation(command, { platform = process.platform, cwd =
       : ['node', 'nodejs'].includes(name) ? argv.find((arg) => /(?:^|[\\/])rightkit-gate\.mjs$/i.test(arg)) : null;
     if (gateScript) {
       try { if (pin && realpath(gateScript) === pin) continue; } catch {  }
+      const staged = /[\\/]candidates[\\/]([a-f0-9]{64})[\\/]node_modules[\\/]@rightkit[\\/]release[\\/]bin[\\/]rightkit-gate\.mjs$/i.exec(gateScript);
+      try { const entry = staged ? candidateEntry({ platform, install: staged[1].toLowerCase() }) : null; if (entry && realpath(gateScript) === realpath(entry)) continue; } catch {  }
       return 'untrusted-gate';
     }
     const operation = dynamicInvocation(argv);

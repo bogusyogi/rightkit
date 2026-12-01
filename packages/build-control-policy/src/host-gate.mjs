@@ -66,6 +66,26 @@ export function writeGatePointer({ platform = process.platform, root = platform 
     try { const dir = openSync(root, 'r'); try { fsyncSync(dir); } finally { closeSync(dir); } } catch { }
   }
 }
+export const GATE_CANDIDATES = 'candidates';
+// GC-T17: a candidate that rustright-install staged under <trusted-gates>/candidates/<sha256 of its manifest> is the one gate besides the
+// trusted one an agent may run, to pack and accept the gate that replaces it. Returns its entry when the manifest hashes to the folder's
+// name and every file it lists still has its bytes; null otherwise.
+export function sealedCandidateEntry({ platform = process.platform, root = platform === 'win32' ? 'D:\\.rightkit-managed\\trusted-gates' : '/Volumes/D/.rightkit-managed/trusted-gates', install, read = readFileSync } = {}) {
+  if (!/^[a-f0-9]{64}$/.test(install ?? '')) return null;
+  const join2 = platform === 'win32' ? win32.join : posix.join;
+  const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  const dir = join2(root, GATE_CANDIDATES);
+  let manifest;
+  try { manifest = read(join2(dir, `${install}.manifest.txt`)); } catch { return null; }
+  if (sha(manifest) !== install) return null;
+  const files = String(manifest).split('\n').map((l) => l.split('\t')).filter((f) => f.length === 4 && f[1] === 'file');
+  const entryRel = './node_modules/@rightkit/release/bin/rightkit-gate.mjs';
+  if (!files.some((f) => f[0] === entryRel)) return null;
+  for (const [rel, , , digest] of files) {
+    try { if (sha(read(join2(dir, install, ...rel.replace(/^\.\//, '').split('/')))) !== digest) return null; } catch { return null; }
+  }
+  return join2(dir, install, 'node_modules', '@rightkit', 'release', 'bin', 'rightkit-gate.mjs');
+}
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 const newer = (a, b) => { const x = SEMVER.exec(a).slice(1).map(Number); const y = SEMVER.exec(b).slice(1).map(Number); for (let i = 0; i < 3; i += 1) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
 export function newestInstalledGate({ platform = process.platform, root = platform === 'win32' ? 'D:\\.rightkit-managed\\trusted-gates' : '/Volumes/D/.rightkit-managed/trusted-gates', read = readFileSync, list = readdirSync } = {}) {
