@@ -1799,7 +1799,7 @@ async function runStages(o, args, root, git, io) {
   const releaseRoot = root;
   // RK_GATE_IGNORE_SEALED=1 (set by app-acceptance-run for phase first only): earlier sealed releases of this commit are not reused, so the compile and package stages really run.
   const ignoreSealed = o.env?.RK_GATE_IGNORE_SEALED === "1";
-  const sealedNow = !ignoreSealed && receipt.stages.package?.ok ? (o.sealedFor ?? sealedFor)({ root: releaseRoot, commit, platform }) : null;
+  const sealedNow = !ignoreSealed && platform && receipt.stages.package?.ok ? (o.sealedFor ?? sealedFor)({ root: releaseRoot, commit, platform }) : null;
   const sealedIntact = Boolean(sealedNow && sealedNow.id === receipt.stages.package.sealed && sealedNow.digest === receipt.stages.package.manifestSha256);
   const existingSealed = ignoreSealed ? null : (() => { try { return (o.sealedFor ?? sealedFor)({ root: releaseRoot, commit, platform }); } catch { return null; } })();
   const earlyTier = to === "package" ? "release" : "compile";
