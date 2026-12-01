@@ -469,8 +469,12 @@ fn peers_listing(store: &Store, me: &Identity) -> Value {
     // than the cache window; otherwise it sweeps. Before this, each answer swept the folders a
     // second time beside the hub's scan.
     let sessions = super::hub::local_chats(store, PEERS_CACHE);
+    let scanned = swept.elapsed();
     let list = super::local_peers_from(store, me, &sessions);
+    let listed = swept.elapsed();
     let value = listing_json_from(store, me, &list, &sessions);
+    let built = swept.elapsed();
+    let ms = |d: std::time::Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
     *lock_cache() = Some((Instant::now(), key.clone(), value.clone()));
     // One line per answer built (answers served from this cache are not logged), whether it swept or
     // took the hub's scan: how long it took and how many chats it found, so a slow `chat.peers` is
@@ -479,7 +483,10 @@ fn peers_listing(store: &Store, me: &Identity) -> Value {
         rightkit_logs::Level::Info,
         "chat.peers.sweep",
         json!({
-            "durationMs": u64::try_from(swept.elapsed().as_millis()).unwrap_or(u64::MAX),
+            "durationMs": ms(swept.elapsed()),
+            "scanMs": ms(scanned),
+            "peersMs": ms(listed.saturating_sub(scanned)),
+            "listingMs": ms(built.saturating_sub(listed)),
             "sessions": sessions.len(),
             "pid": std::process::id(),
         }),

@@ -306,7 +306,8 @@ fn listed_identity(pid: u32, recorded: Option<&str>, domain: Option<&str>) -> Op
 /// * Claude Desktop and the IDE extension (`claude-vscode`) are app chats: always listed
 ///   (a file without the key is an older Claude's and is kept).
 /// * The terminal (`cli`) is listed only when `terminal` is on, the session is `interactive`
-///   and its newest `statusUpdatedAt` / `updatedAt` is within `TERMINAL_CHAT_WINDOW`. On Linux
+///   or a background job (`bg`) that is not a `spare` (a job Claude Code keeps warm with no
+///   chat in it yet), and its newest `statusUpdatedAt` / `updatedAt` is within `TERMINAL_CHAT_WINDOW`. On Linux
 ///   (the headless server, no host app) a terminal chat older than the window stays listed
 ///   while its process is alive and its messaging socket still exists (`old_terminal_chat_kept`):
 ///   the server's chats are terminal chats, often idle for days, and a chat that is not listed
@@ -319,7 +320,7 @@ fn listed_entrypoint(value: &Value, terminal: bool, now_ms: u64) -> bool {
         None | Some("claude-desktop" | "claude-vscode") => true,
         Some("cli") => {
             terminal
-                && value.get("kind").and_then(Value::as_str) == Some("interactive")
+                && terminal_kind_listed(value)
                 && ["statusUpdatedAt", "updatedAt"]
                     .iter()
                     .filter_map(|k| value.get(*k).and_then(Value::as_u64))
@@ -331,6 +332,14 @@ fn listed_entrypoint(value: &Value, terminal: bool, now_ms: u64) -> bool {
                     })
         }
         Some(_) => false,
+    }
+}
+
+fn terminal_kind_listed(value: &Value) -> bool {
+    match value.get("kind").and_then(Value::as_str) {
+        Some("interactive") => true,
+        Some("bg") => value.get("spare").and_then(Value::as_bool) != Some(true),
+        _ => false,
     }
 }
 
@@ -1645,4 +1654,29 @@ fn resolve_exact(peers: &[Peer], query: &str) -> Result<(Peer, Option<String>), 
         "\"{query}\"; {scope}: {}",
         near.join(", ")
     )))
+}
+
+#[cfg(test)]
+mod listed_kind_tests {
+    use super::{listed_entrypoint, terminal_kind_listed};
+    use serde_json::json;
+
+    #[test]
+    fn a_background_job_chat_is_listed_and_a_spare_is_not() {
+        let now = 1_796_164_000_000_u64;
+        let chat = |kind: &str, spare: Option<bool>| {
+            let mut value = json!({"entrypoint": "cli", "kind": kind, "statusUpdatedAt": now});
+            if let Some(spare) = spare {
+                value["spare"] = json!(spare);
+            }
+            value
+        };
+        assert!(listed_entrypoint(&chat("interactive", None), true, now));
+        assert!(listed_entrypoint(&chat("bg", None), true, now));
+        assert!(listed_entrypoint(&chat("bg", Some(false)), true, now));
+        assert!(!listed_entrypoint(&chat("bg", Some(true)), true, now));
+        assert!(!listed_entrypoint(&chat("sdk", None), true, now));
+        assert!(!listed_entrypoint(&chat("bg", None), false, now));
+        assert!(!terminal_kind_listed(&json!({"entrypoint": "cli"})));
+    }
 }

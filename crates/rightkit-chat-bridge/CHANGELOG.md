@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.11
+
+- Fix: a Claude Code chat started as a background job (`kind: "bg"` in its session file) is listed and can be messaged; a spare job with no chat in it (`spare: true`) stays unlisted. Before, only `kind: "interactive"` terminal chats were listed, so such a chat could send and never receive (bogusyogi/rightkit#1975).
+- The `chat.peers.sweep` log event also records `scanMs`, `peersMs` and `listingMs`, so a slow answer names its slow step (bogusyogi/pulse#769).
+
 ## 0.2.10
 
 - A command run inside an Antigravity chat is that chat: `agy` is a chat process and `ANTIGRAVITY_CONVERSATION_ID` names its conversation, so `whoami`, `reply` and `send` no longer take the sender to be the chat that messaged it (bogusyogi/pulse#729).
