@@ -122,7 +122,8 @@ export function gateVerdict(result, sha, scope = []) {
   const rules = new RegExp(`^${at}check: ${sha.slice(0, 12)} passed (\\d+) rules \\(release tier\\) in \\d+(?:\\.\\d+)?s(?: \\(.*\\))?$`, "m").exec(out);
   const classA = new RegExp(`^${at}rightkit-gate: class A (?:scoped|full) pass: (\\d+) deterministic check\\(s\\), the ones that execute repository code included, over (\\d+) file\\(s\\) of ${sha}$`, "m").exec(out);
   requireThat(!new RegExp(`^${at}rightkit-gate: PARTIAL: `, "m").test(out), `rightkit-gate check at ${sha.slice(0, 12)} skipped checks that execute the unit's code (PARTIAL); nothing is admitted`);
-  requireThat(result?.status === 0 && rules && classA && Number(rules[1]) > 0 && Number(classA[1]) > 0, `rightkit-gate check did not pass at ${sha.slice(0, 12)} (exit ${result?.status}); nothing is admitted`);
+  const problemLines = out.split(/\r?\n/).filter((l) => /FAIL |problem\(s\) in/.test(l)).slice(0, 10).join(" / ");
+  requireThat(result?.status === 0 && rules && classA && Number(rules[1]) > 0 && Number(classA[1]) > 0, `rightkit-gate check did not pass at ${sha.slice(0, 12)} (exit ${result?.status}); nothing is admitted${problemLines ? `: ${problemLines}` : ""}`);
   return { command: gateCommand(sha, scope), exit: 0, rules: Number(rules[1]), classAScans: Number(classA[1]), classAFiles: Number(classA[2]) };
 }
 
