@@ -1819,7 +1819,7 @@ async function runStages(o, args, root, git, io) {
   let doorRegistryAdmissionFile = null;
   for (const stage of stages) {
     if (stage === "check" && publisherUploadOnly && receipt.stages.check?.ok && tierAtLeast(receipt.stages.check.ruleTier ?? "compile", earlyTier)) { o.out(`${tag} [check] already passed (${receipt.stages.check.ruleTier ?? "compile"} tier) for this exact input (commit, tree, lockfiles, gate, toolchain)`); continue; }
-    if (stage === "compile" && existingSealed) { o.out(`${tag} [compile] already passed for the sealed set ${existingSealed.id} (manifest ${existingSealed.digest.slice(0, 12)}); no rows are read again`); continue; }
+    if (stage === "compile" && existingSealed && (sealedIntact || o.env?.RK_GATE_SEALED_REUSE === "1")) { o.out(`${tag} [compile] already passed for the sealed set ${existingSealed.id} (manifest ${existingSealed.digest.slice(0, 12)}); no rows are read again`); continue; }
     if (stage === "compile" && receipt.stages.compile?.ok) {
       const outputsProblem = (o.compileReuseProblem ?? compileReuseProblem)(receipt.stages.compile, { env: o.env });
       const reuse = compileStageReuse({ outputsProblem, executorKind: executor.kind, stages, sealedIntact: sealedIntact || Boolean(existingSealed) });
@@ -2066,6 +2066,7 @@ async function runStages(o, args, root, git, io) {
       extra = { ...extra, snapshot: { path: ds.path, tree: ds.tree, intactAfter: closed.ok, ledger: receiptLedger(closed.entries) }, snapshotLock: ds.lock.token };
       if (!closed.ok) { recordStageOutcome(receipt, stage, { ok: false, at, ...extra }); save(); o.err(`${tag} --to ${to} stopped at ${stage}: the result covers no known bytes`); return 2; }
     }
+    if (ok && Date.now() - stageStartedMs > stageTimer.expectedMs * 2) { clearInterval(overrunTimer); recordStageOutcome(receipt, stage, { ok: false, at, ...extra, overrunHard: true }); save(); o.err(`${tag} --to ${to} stopped at ${stage}: OVERRUN HARD: ${Math.round((Date.now() - stageStartedMs) / 1000)}s exceeded 2x the expected ${Math.round(stageTimer.expectedMs / 1000)}s; nothing after it ran`); return 2; }
     recordStageOutcome(receipt, stage, { ok, at, ...extra });
     save();
     clearInterval(overrunTimer);

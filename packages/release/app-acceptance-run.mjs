@@ -363,22 +363,32 @@ async function main() {
   };
 
   const phases = { first: [], repeat: [], next: [], twice: null, crossGate: null, cacheTamper: null, killRecover: null, callers: null };
+  let stoppedEarly = null;
+  const runExitOf = (r) => r?.launchExit ?? r?.exit ?? null;
   if (phasesWanted.includes("first")) {
     console.log("phase first: every app at its base commit, together");
-    const twiceApp = twiceWanted ? apps.find((a) => a.name === cfg.twiceApp) : null;
-    const second = twiceApp ? new Promise((r) => setTimeout(r, judgeOnly ? 0 : 3000)).then(() => one(twiceApp, "twice-2", twiceApp.base)) : null;
-    phases.first = await Promise.all(apps.map((a) => one(a, "first", a.base)));
-    if (second) phases.twice = { first: { ...phases.first.find((r) => r.app === twiceApp.name), phase: "twice-1" }, second: await second };
+    const restoreFirst = [];
+    if (!judgeOnly) for (const a of apps) restoreFirst.push(await setAsideStageReceipts(a.repo, a.base, path.join(out, "set-aside", "first-receipts")));
+    try {
+      const twiceApp = twiceWanted ? apps.find((a) => a.name === cfg.twiceApp) : null;
+      const second = twiceApp ? new Promise((r) => setTimeout(r, judgeOnly ? 0 : 3000)).then(() => one(twiceApp, "twice-2", twiceApp.base)) : null;
+      phases.first = await Promise.all(apps.map((a) => one(a, "first", a.base)));
+      if (second) phases.twice = { first: { ...phases.first.find((r) => r.app === twiceApp.name), phase: "twice-1" }, second: await second };
+    } finally { for (const restore of restoreFirst) restore(); }
+    const badFirst = phases.first.filter((r) => runExitOf(r) !== 0);
+    if (badFirst.length) { stoppedEarly = `phase first: ${badFirst.map((r) => `${r.app} exit ${runExitOf(r)}`).join(", ")}`; console.log(`fail-fast: ${stoppedEarly}; nothing else runs`); }
   }
-  if (phasesWanted.includes("repeat")) {
+  if (!stoppedEarly && phasesWanted.includes("repeat")) {
     console.log("phase repeat: the same commits again");
     phases.repeat = await Promise.all(apps.map((a) => one(a, "repeat", a.base)));
+    const badRepeat = phases.repeat.filter((r) => runExitOf(r) !== 0 || (r.jobs ?? []).length > 0);
+    if (badRepeat.length) { stoppedEarly = `phase repeat: ${badRepeat.map((r) => `${r.app} exit ${runExitOf(r)}, ${(r.jobs ?? []).length} broker job(s)`).join(", ")}`; console.log(`fail-fast: ${stoppedEarly}; nothing else runs`); }
   }
 
   const resolvedGate = path.resolve(gate);
   const probeApp = apps.find((a) => a.name === cfg.twiceApp) ?? apps[0];
 
-  if (probesWanted.includes("crossGate") && probeApp) {
+  if (!stoppedEarly && probesWanted.includes("crossGate") && probeApp) {
     console.log("probe crossGate (AA21): same commit under second gate path and altered PKG_CONFIG_PATH");
     const metaFile = path.join(out, "cross-gate-meta.json");
     if (judgeOnly) {
@@ -396,14 +406,14 @@ async function main() {
       const alteredPkgConfig = crossEnv.PKG_CONFIG_PATH !== env.PKG_CONFIG_PATH;
       const restore = await setAsideStageReceipts(probeApp.repo, probeApp.base, path.join(out, "set-aside", "cross-gate-receipts"));
       try {
-        const run = await one(probeApp, "cross-gate", probeApp.base, { gatePath: secondGate, runEnv: crossEnv });
+        const run = await one(probeApp, "cross-gate", probeApp.base, { gatePath: secondGate, runEnv: { ...crossEnv, RK_GATE_SEALED_REUSE: "1" } });
         phases.crossGate = { ...run, secondGatePath: path.resolve(secondGate), differentGate, alteredPkgConfig };
         fs.writeFileSync(metaFile, `${JSON.stringify({ secondGatePath: path.resolve(secondGate), differentGate, alteredPkgConfig })}\n`);
       } finally { restore(); }
     }
   }
 
-  if (probesWanted.includes("cacheTamper") && probeApp) {
+  if (!stoppedEarly && probesWanted.includes("cacheTamper") && probeApp) {
     console.log("probe cacheTamper (AA17): forecast + unexpected cache miss stops before broker dispatch");
     const metaFile = path.join(out, "cache-tamper-meta.json");
     if (judgeOnly) {
@@ -433,7 +443,7 @@ async function main() {
     }
   }
 
-  if (probesWanted.includes("killRecover") && probeApp) {
+  if (!stoppedEarly && probesWanted.includes("killRecover") && probeApp) {
     console.log("probe killRecover (AA19): kill live gate run and verify next ordinary run recovers");
     const metaFile = path.join(out, "kill-recover-meta.json");
     if (judgeOnly) {
@@ -469,13 +479,13 @@ async function main() {
         const killed = await one(probeApp, "kill-killed", probeApp.base, { lockName: `${probeApp.name}-kill.launch.lock`, onStart, killedFlag: () => wasKilled });
         if (timer) clearInterval(timer);
         fs.writeFileSync(metaFile, `${JSON.stringify({ killed: wasKilled })}\n`);
-        const after = await one(probeApp, "kill-after", probeApp.base, { lockName: `${probeApp.name}-kill.launch.lock` });
+        const after = await one(probeApp, "kill-after", probeApp.base, { lockName: `${probeApp.name}-kill.launch.lock`, runEnv: { ...env, RK_GATE_SEALED_REUSE: "1" } });
         phases.killRecover = { killed, after };
       } finally { restoreReceipts(); }
     }
   }
 
-  if (probesWanted.includes("callers") && probeApp) {
+  if (!stoppedEarly && probesWanted.includes("callers") && probeApp) {
     console.log("probe callers (AA20): every repository caller of rightkit-gate");
     const callersFile = path.join(out, "callers-result.json");
     if (judgeOnly) {
@@ -489,7 +499,7 @@ async function main() {
     }
   }
 
-  if (phasesWanted.includes("next")) {
+  if (!stoppedEarly && phasesWanted.includes("next")) {
     console.log("phase next: every app at its next commit, together");
     phases.next = await Promise.all(apps.map((a) => one(a, "next", a.next)));
   }

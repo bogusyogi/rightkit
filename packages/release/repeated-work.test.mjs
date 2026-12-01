@@ -17,6 +17,16 @@ test("compile main runs use the same appScope as check (no pnpm reinstall wipe)"
   for (const c of calls) assert.match(c, /\.\.\.appScope/);
 });
 
+test("acceptance runner fails fast after first/repeat and clears first receipts; compile sealed skip is scoped", () => {
+  const runner = fs.readFileSync(new URL("./app-acceptance-run.mjs", import.meta.url), "utf8");
+  assert.match(runner, /let stoppedEarly = null;/);
+  assert.match(runner, /set-aside", "first-receipts"/);
+  assert.match(runner, /badRepeat = phases\.repeat\.filter\(\(r\) => runExitOf\(r\) !== 0 \|\| \(r\.jobs \?\? \[\]\)\.length > 0\)/);
+  assert.match(runner, /!stoppedEarly && probesWanted\.includes\("crossGate"\)/);
+  assert.match(gateSource, /existingSealed && \(sealedIntact \|\| o\.env\?\.RK_GATE_SEALED_REUSE === "1"\)/);
+  assert.match(gateSource, /OVERRUN HARD:/);
+});
+
 test("recipe-build prepare skips web-build and stage-sidecar the gate already staged", (t) => {
   const appRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rk-recipe-skip-"));
   t.after(() => fs.rmSync(appRoot, { recursive: true, force: true }));
