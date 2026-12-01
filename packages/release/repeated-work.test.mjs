@@ -12,6 +12,7 @@ test("compile never re-runs app-check after check passed on the same snapshot (c
 });
 
 test("compile main runs use the same appScope as check (no pnpm reinstall wipe)", () => {
+  assert.match(gateSource, /Array\.isArray\(o\.seamScope\) && o\.seamScope\.length/);
   const calls = gateSource.split("\n").filter((l) => l.includes('"--snapshot", ds.path, ...appScope'));
   assert.equal(calls.length, 2);
   for (const c of calls) assert.match(c, /\.\.\.appScope/);
