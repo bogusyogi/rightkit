@@ -1659,7 +1659,12 @@ async function runStages(o, args, root, git, io) {
   const scopeCommit = o.doorSnapshot ? o.doorSnapshot.commit : selected ? selected.commit : text(git("rev-parse", "HEAD")).trim();
   const inventory = committedConfigDirs({ git, commit: scopeCommit });
   if (inventory.refusal) { o.err(`${tag} cannot read the app configuration of the selected commit: ${inventory.refusal}`); return 2; }
-  const { appRoot, appDir } = appRootOf({ root, cwd: o.cwd, configDirs: inventory.dirs, soleNestedApp: devTest });
+  let { appRoot, appDir } = appRootOf({ root, cwd: o.cwd, configDirs: inventory.dirs, soleNestedApp: devTest || Boolean(to && to !== "check") });
+  const appDirArg = option("--app-dir");
+  if (appDirArg !== undefined) {
+    if (!inventory.dirs.has(appDirArg)) { o.err(`${tag} --app-dir ${appDirArg} names no committed right-release.config directory at ${scopeCommit.slice(0, 12)}`); return 2; }
+    appDir = appDirArg; appRoot = appDir === "." ? root : path.join(root, ...appDir.split("/"));
+  }
   if (o.routeProbe) return await runRouteProbe(o, args, root, git, { to, platform, stages: devTest ? [] : stages, devTest, appDir });
   if (!o.doorSnapshot) {
     const whichRoute = (cmd) => { const r = o.spawn(o.platform === "win32" ? "where" : "which", [cmd]); return failed(r) ? [] : text(r).split(/\r?\n/).map((l) => l.trim()).filter(Boolean); };

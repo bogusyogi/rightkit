@@ -333,10 +333,18 @@ async function main() {
   const cpu = judgeOnly ? { stop: () => cpuSamplesOf(path.join(out, "cpu.csv")) } : startCpuSampler(path.join(out, "cpu.csv"));
   const windows = judgeOnly ? { stop: async () => json(path.join(out, "windows.json")) ?? { ok: false, problem: "this folder holds no window record" } } : startWindowWatch(out);
   const roots = new Map(); const events = []; let continuous = true;
+  const nestedAppDirOf = (app, commit) => {
+    try {
+      const listed = git(app.repo, ["ls-tree", "-r", "--name-only", "-z", commit]);
+      const dirs = [...new Set(listed.split("\0").filter((f) => /(^|\/)right-release\.config\.(json|mjs)$/.test(f)).map((f) => path.posix.dirname(f)))];
+      return dirs.length === 1 && dirs[0] !== "." ? dirs[0] : null;
+    } catch { return null; }
+  };
   const one = async (app, phase, runCommit, { gatePath = gate, runEnv = env, lockName = `${app.name}-${phase}.launch.lock`, onStart = null, killedFlag = () => false } = {}) => {
     const dir = path.join(out, `${app.name}-${phase}`);
+    const nestedDir = nestedAppDirOf(app, runCommit);
     const code = judgeOnly ? (json(path.join(dir, "launch.json"))?.exit ?? null)
-      : await launch({ out: dir, commit: runCommit, kind: cfg.stage, receiptsDir, repo: app.repo, gate: gatePath, lock: path.join(out, lockName), gateArgs: ["--to", cfg.stage, ...(cfg.stage === "package" ? ["--platform", process.platform === "win32" ? "win" : "mac"] : [])], env: runEnv, snapshotsRoot, managedRoot: managed, onStart });
+      : await launch({ out: dir, commit: runCommit, kind: cfg.stage, receiptsDir, repo: app.repo, gate: gatePath, lock: path.join(out, lockName), gateArgs: ["--to", cfg.stage, ...(nestedDir ? ["--app-dir", nestedDir] : []), ...(cfg.stage === "package" ? ["--platform", process.platform === "win32" ? "win" : "mac"] : [])], env: runEnv, snapshotsRoot, managedRoot: managed, onStart });
     const l = json(path.join(dir, "launch.json")) ?? {};
     if (Number.isInteger(l.gatePid)) roots.set(l.gatePid, { from: Date.parse(l.startedAt), to: Date.parse(l.endedAt) });
     const processes = json(path.join(dir, "processes.json")); if (processes?.continuous !== true) continuous = false;
