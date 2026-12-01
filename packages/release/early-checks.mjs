@@ -3,7 +3,15 @@ import path from "node:path";
 import { createRequire } from "node:module";
 
 let smolTomlParse;
-const parseToml = (text) => (smolTomlParse ??= createRequire(import.meta.url)("smol-toml").parse)(text);
+function loadSmolToml() {
+  const tries = [import.meta.url];
+  try { tries.push(new URL(`file://${fs.realpathSync(new URL(import.meta.url).pathname.replace(/^\//, ""))}`)); } catch {  }
+  if (process.argv[1]) tries.push(`file://${path.resolve(process.argv[1]).replaceAll("\\", "/")}`);
+  let last = null;
+  for (const base of tries) { try { return createRequire(base)("smol-toml").parse; } catch (e) { last = e; } }
+  throw last;
+}
+const parseToml = (text) => (smolTomlParse ??= loadSmolToml())(text);
 
 const SKIPPED_TREE = /(^|\/)(node_modules|vendor|target)\//;
 const FIXTURE_TREE = /(^|\/)tests\/fixtures\//;
