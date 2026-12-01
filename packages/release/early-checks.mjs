@@ -1,12 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 let smolTomlParse;
 function loadSmolToml() {
   const tries = [import.meta.url];
-  try { tries.push(new URL(`file://${fs.realpathSync(new URL(import.meta.url).pathname.replace(/^\//, ""))}`)); } catch {  }
-  if (process.argv[1]) tries.push(`file://${path.resolve(process.argv[1]).replaceAll("\\", "/")}`);
+  try { tries.push(pathToFileURL(fs.realpathSync(fileURLToPath(import.meta.url)))); } catch {  }
+  if (process.argv[1]) tries.push(pathToFileURL(path.resolve(process.argv[1])));
   let last = null;
   for (const base of tries) { try { return createRequire(base)("smol-toml").parse; } catch (e) { last = e; } }
   throw last;
