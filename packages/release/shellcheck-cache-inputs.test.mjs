@@ -74,3 +74,12 @@ test("ShellCheck keys every tracked shell file and .shellcheckrc; runtime or out
   assert.match(digest().reason, /scripts\/\.shellcheckrc:1: unsupported ShellCheck configuration/);
   assert.match(digest({ SHELLCHECK_OPTS: "--source-path=../outside" }).reason, /SHELLCHECK_OPTS/);
 });
+
+test("ShellCheck source-path annotation is cacheable when its tracked source is keyed", (t) => {
+  const { write, digest } = fixture(t);
+  write("scripts/lib.sh", "#!/bin/sh\n");
+  write("scripts/check.sh", '#!/bin/sh\n# shellcheck source-path=SCRIPTDIR source=lib.sh\n. "$HERE/lib.sh"\n');
+  const result = digest();
+  assert.notEqual(result.key, null);
+  assert.deepEqual(JSON.parse(result.key).files.map(([name]) => name), [".shellcheckrc", "scripts/check.sh", "scripts/lib.sh"]);
+});

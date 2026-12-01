@@ -971,7 +971,7 @@ export function buildCacheDigest({ objectId, headTree, rustUnits = [], npmUnits 
       inputs.add(relative);
       return content.split(/\r\n|[\r\n]/).map((line) => line.trim());
     };
-    const safeDirective = /^(?:(?:disable|enable|shell|extended-analysis|external-sources)=[\w,-]+[ \t]*)+$/;
+    const safeDirective = /^(?:(?:disable|enable|shell|extended-analysis|external-sources|source-path|check|override)=[\w,-]+[ \t]*)+$/;
     const checkedRc = new Set();
     let checkedHostRc = false;
     const checkHostRc = () => {
@@ -1791,6 +1791,7 @@ async function runStages(o, args, root, git, io) {
   const qualifyReuseProblem = (...a) => qualifyReuse.qualifyReuseProblem(...a);
   const qualifyRecordProblem = (recorded) => (o.qualifyReuseProblem ?? qualifyReuseProblem)({ recorded, sealedNow, repoRoot: releaseRoot, platform, ...(o.verifyQa !== undefined ? { verify: o.verifyQa } : (o.env.GITHUB_ACTIONS === "true" && o.env.RIGHTKIT_PUBLISHER === "github-environment" ? { verify: null } : {})) });
   const sealedIntact = Boolean(sealedNow && sealedNow.id === receipt.stages.package.sealed && sealedNow.digest === receipt.stages.package.manifestSha256);
+  const existingSealed = (() => { try { return (o.sealedFor ?? sealedFor)({ root: releaseRoot, commit, platform }); } catch { return null; } })();
   const earlyTier = ["qualify", "release", "package"].includes(to) ? "release" : "compile";
   const tierAtLeast = (have, need) => have === "release" || need === "compile";
   const publisherUploadOnly = to === "release" && !mobile;
@@ -1822,6 +1823,11 @@ async function runStages(o, args, root, git, io) {
     }
     if (((stage === "check" && publisherUploadOnly) || stage === "compile" || stage === "package") && sealedIntact) {
       o.out(`${tag} [${stage}] already passed for the sealed set ${sealedNow.id} (manifest ${sealedNow.digest.slice(0, 12)})`); continue;
+    }
+    if (stage === "package" && existingSealed) {
+      o.out(`${tag} [package] sealed set ${existingSealed.id} already exists for this commit on ${platform} (manifest ${existingSealed.digest.slice(0, 12)}); reusing it, no build ran`);
+      recordStageOutcome(receipt, stage, { ok: true, at: new Date().toISOString(), platform, sealed: existingSealed.id, manifestSha256: existingSealed.digest, reusedSealed: true });
+      save(); continue;
     }
     if (stage === "qualify" && to !== "qualify" && sealedIntact && receipt.stages.qualify?.ok && receipt.stages.qualify.manifestSha256 === sealedNow.digest) {
       const problem = qualifyRecordProblem(receipt.stages.qualify);
@@ -3788,7 +3794,14 @@ export async function main(argv, io = {}) {
   const top = o.spawn("git", ["rev-parse", "--show-toplevel"], { cwd: o.cwd });
   if (failed(top) || !text(top).trim()) { o.err("rightkit-gate: not inside a git repository"); return 2; }
   const root = path.resolve(text(top).trim());
-  const git = (...a) => o.spawn("git", a, { cwd: root });
+  const headMemo = new Map();
+  const git = (...a) => {
+    const key = a[0] === "rev-parse" && (a[1] === "HEAD" || a[1] === "--abbrev-ref") ? a.join("\0") : null;
+    if (key && headMemo.has(key)) return headMemo.get(key);
+    const r = o.spawn("git", a, { cwd: root });
+    if (key && !failed(r)) headMemo.set(key, r);
+    return r;
+  };
   if (hostedCommitA) {
     try { await verifyCommittedCheckout({ git, root, ...hostedCommitA, when: "before class A discovery" }); }
     catch (error) { o.err(`rightkit-gate: RK_CHECK_ERROR: ${error.message}; nothing scanned`); return 2; }
