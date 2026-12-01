@@ -7,10 +7,14 @@
 //! `status`, `CASCADE_RUN_STATUS_RUNNING` while a turn runs), as observed in agy on the Dell on
 //! 2026-11-30. Both are read read-only and merged by id; the CLI's copy wins a title.
 //!
-//! Reaching a chat is Antigravity's own entry, `agy agentapi send-message <conversation id>
-//! <content>`, which posts the text into that conversation. There is no hook to claim it, so the
-//! receipt is `queued` once agy accepts it (exit 0), `refused` when agy refuses, and `unsupported`
-//! when agy is not installed.
+//! Reaching a chat is `agy --conversation <conversation id> --print <content> --print-timeout 150s
+//! --output-format json` (stdin closed), which runs one turn of that conversation with the text and
+//! prints `{"conversation_id":…,"status":"SUCCESS","response":…,…}`. The receipt comes from that
+//! `status`: `delivered` on `SUCCESS`, `refused` on any other status or a non-zero exit (agy's own
+//! error text, from stdout or stderr, is carried in the reason), and `unsupported` when agy is not
+//! installed. The earlier `agy agentapi send-message` entry only works from inside Antigravity: from
+//! outside it fails with `ANTIGRAVITY_LS_ADDRESS is not set` and then `unauthenticated: missing CSRF
+//! token` (observed with agy 1.5.20 on the Dell, bogusyogi/pulse#729).
 
 use super::deliver_claude::shim;
 use super::deliver_codex::thread_text;
@@ -26,8 +30,11 @@ pub const KIND: &str = "antigravity";
 /// How many conversations (newest first) are listed.
 pub const SESSION_LIMIT: usize = 100;
 
-/// How long agy may take to accept a message.
-const SEND_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long agy is told to wait for the turn (`--print-timeout`).
+const PRINT_TIMEOUT: &str = "150s";
+
+/// How long the process may run: agy's own turn limit plus a margin to start and print.
+const SEND_TIMEOUT: Duration = Duration::from_secs(170);
 const CAPTURE_CAP: usize = 64 * 1024;
 
 /// The status Antigravity writes while a turn runs.
@@ -220,7 +227,16 @@ pub fn add_sessions(sessions: &mut Vec<LocalSession>, terminal: bool) {
     }
 }
 
-/// Post `env` into the conversation through `agy agentapi send-message`.
+/// What agy's JSON output says: `(status, error)`, either of which may be absent.
+fn agy_verdict(stdout: &[u8]) -> (Option<String>, Option<String>) {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(stdout) else {
+        return (None, None);
+    };
+    let text = |key: &str| value.get(key).and_then(|v| v.as_str()).map(str::to_string);
+    (text("status"), text("error").or_else(|| text("message")))
+}
+
+/// Post `env` into the conversation through `agy --conversation <id> --print`.
 pub fn deliver(session: &LocalSession, env: &Envelope) -> Result<Receipt, ChatError> {
     if !valid_id(&session.id) {
         return Ok(shim::refused("This Antigravity chat's id is not valid."));
@@ -231,10 +247,14 @@ pub fn deliver(session: &LocalSession, env: &Envelope) -> Result<Receipt, ChatEr
         ));
     };
     let args = vec![
-        "agentapi".to_string(),
-        "send-message".to_string(),
+        "--conversation".to_string(),
         session.id.clone(),
+        "--print".to_string(),
         thread_text(env),
+        "--print-timeout".to_string(),
+        PRINT_TIMEOUT.to_string(),
+        "--output-format".to_string(),
+        "json".to_string(),
     ];
     let options = RunOptions::new(SEND_TIMEOUT)
         .stdout_cap(CAPTURE_CAP)
@@ -244,14 +264,23 @@ pub fn deliver(session: &LocalSession, env: &Envelope) -> Result<Receipt, ChatEr
             "agy didn't answer within {} seconds; the message may or may not have reached the chat.",
             SEND_TIMEOUT.as_secs()
         ))),
-        Ok(done) if done.status.success() => Ok(shim::queued(
-            "Antigravity accepted the message into this chat; it reads it at its next turn.",
-        )),
         Ok(done) => {
-            let why = String::from_utf8_lossy(&done.stderr.bytes);
+            let (status, error) = agy_verdict(&done.stdout.bytes);
+            if done.status.success() && status.as_deref() == Some("SUCCESS") {
+                return Ok(shim::delivered(
+                    "Antigravity ran the message as a turn of this chat (status SUCCESS).",
+                ));
+            }
+            let stdout = String::from_utf8_lossy(&done.stdout.bytes);
+            let stderr = String::from_utf8_lossy(&done.stderr.bytes);
+            let why = error
+                .or_else(|| (!stdout.trim().is_empty()).then(|| stdout.trim().to_string()))
+                .or_else(|| (!stderr.trim().is_empty()).then(|| stderr.trim().to_string()))
+                .unwrap_or_default();
             let why = super::envelope::plain_label(why.trim(), 200);
+            let state = status.map_or_else(|| "no status".to_string(), |s| format!("status {s}"));
             Ok(shim::refused(&format!(
-                "agy refused the message ({}): {why}",
+                "agy refused the message (exit {}, {state}): {why}",
                 done.status
             )))
         }
