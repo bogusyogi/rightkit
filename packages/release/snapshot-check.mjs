@@ -356,8 +356,10 @@ export function verifySnapshotStore({ checkout, snapshot, commit, tree, ledger, 
         cwd: dir, env: { ...env, COREPACK_ENABLE_AUTO_PIN: "0", CI: "true" }, maxBuffer: 1 << 28,
       });
     } catch (error) { r = { error }; } finally {
-      fs.rmSync(virtualStore, { recursive: true, force: true });
-      try { restoreState(); } catch (error) { throw new CheckError(`root ${root}: the offline store check changed ${stateFile} and it could not be put back: ${error.message}`); }
+      let restoreError = null; try { restoreState(); } catch (error) { restoreError = error; }
+      let cleanupError = null; try { fs.rmSync(virtualStore, { recursive: true, force: true }); } catch (error) { cleanupError = error; }
+      if (restoreError) throw new CheckError(`root ${root}: the offline store check changed ${stateFile} and it could not be put back: ${restoreError.message}${cleanupError ? `; its temporary store ${virtualStore} could not be removed either: ${cleanupError.message}` : ""}`);
+      if (cleanupError) throw new CheckError(`root ${root}: the offline store check could not remove its temporary store ${virtualStore}: ${cleanupError.message}`);
     }
     const ms = now() - started;
     if (failed(r)) {
