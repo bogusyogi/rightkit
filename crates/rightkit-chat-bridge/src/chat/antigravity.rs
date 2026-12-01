@@ -7,12 +7,14 @@
 //! `status`, `CASCADE_RUN_STATUS_RUNNING` while a turn runs), as observed in agy on the Dell on
 //! 2026-11-30. Both are read read-only and merged by id; the CLI's copy wins a title.
 //!
-//! Reaching a chat is `agy --conversation <conversation id> --print <content> --print-timeout 150s
+//! Reaching a chat is `agy --conversation <conversation id> --print <content> --print-timeout 30s
 //! --output-format json` (stdin closed), which runs one turn of that conversation with the text and
 //! prints `{"conversation_id":…,"status":"SUCCESS","response":…,…}`. The receipt comes from that
-//! `status`: `delivered` on `SUCCESS`, `refused` on any other status or a non-zero exit (agy's own
-//! error text, from stdout or stderr, is carried in the reason), and `unsupported` when agy is not
-//! installed. The earlier `agy agentapi send-message` entry only works from inside Antigravity: from
+//! `status`: `delivered` on `SUCCESS`, and also when agy's wait ran out with `turn still in
+//! progress` (the chat has the message and is answering it; the bridge needs the message taken,
+//! not the answer: observed 2026-12-02 on the Dell, where a 150 s wait ended that way and the chat
+//! had read the message); `refused` on any other status or a non-zero exit (agy's own error text,
+//! from stdout or stderr, is carried in the reason), and `unsupported` when agy is not installed. The earlier `agy agentapi send-message` entry only works from inside Antigravity: from
 //! outside it fails with `ANTIGRAVITY_LS_ADDRESS is not set` and then `unauthenticated: missing CSRF
 //! token` (observed with agy 1.5.20 on the Dell, bogusyogi/pulse#729).
 
@@ -31,10 +33,13 @@ pub const KIND: &str = "antigravity";
 pub const SESSION_LIMIT: usize = 100;
 
 /// How long agy is told to wait for the turn (`--print-timeout`).
-const PRINT_TIMEOUT: &str = "150s";
+const PRINT_TIMEOUT: &str = "30s";
 
-/// How long the process may run: agy's own turn limit plus a margin to start and print.
-const SEND_TIMEOUT: Duration = Duration::from_secs(170);
+/// How long the process may run: agy's own wait plus a margin to start and print.
+const SEND_TIMEOUT: Duration = Duration::from_secs(50);
+
+/// What agy's error says when its wait ran out while the turn it started is still running.
+const TURN_RUNNING: &str = "turn still in progress";
 const CAPTURE_CAP: usize = 64 * 1024;
 
 /// The status Antigravity writes while a turn runs.
@@ -271,6 +276,11 @@ pub fn deliver(session: &LocalSession, env: &Envelope) -> Result<Receipt, ChatEr
                     "Antigravity ran the message as a turn of this chat (status SUCCESS).",
                 ));
             }
+            if error.as_deref().is_some_and(|e| e.contains(TURN_RUNNING)) {
+                return Ok(shim::delivered(
+                    "Antigravity started a turn of this chat with the message; agy stopped waiting for its answer.",
+                ));
+            }
             let stdout = String::from_utf8_lossy(&done.stdout.bytes);
             let stderr = String::from_utf8_lossy(&done.stderr.bytes);
             let why = error
@@ -280,7 +290,7 @@ pub fn deliver(session: &LocalSession, env: &Envelope) -> Result<Receipt, ChatEr
             let why = super::envelope::plain_label(why.trim(), 200);
             let state = status.map_or_else(|| "no status".to_string(), |s| format!("status {s}"));
             Ok(shim::refused(&format!(
-                "agy refused the message (exit {}, {state}): {why}",
+                "agy refused the message ({}, {state}): {why}",
                 done.status
             )))
         }

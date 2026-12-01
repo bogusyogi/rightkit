@@ -1028,6 +1028,8 @@ pub enum ChatProcess {
 fn harness_variable(kind: &str) -> String {
     if kind == "codex" {
         "CODEX_THREAD_ID".to_string()
+    } else if kind == antigravity::KIND {
+        "ANTIGRAVITY_CONVERSATION_ID".to_string()
     } else {
         format!("{}_SESSION_ID", kind.to_ascii_uppercase().replace('-', "_"))
     }
@@ -1146,10 +1148,20 @@ pub fn chat_process(
     {
         return Some(ChatProcess::Harness(found.kind.clone()));
     }
+    if is_agy(&ancestor.name) {
+        return Some(ChatProcess::Harness(antigravity::KIND.to_string()));
+    }
     std::iter::once(&"codex")
         .chain(codex_hook::HOOK_HARNESSES)
         .find(|kind| ancestor.name.contains(**kind))
         .map(|kind| ChatProcess::Harness(kind.to_string()))
+}
+
+/// Whether a process name is Antigravity's `agy` (`agy`, `agy.exe`, with or without a folder).
+/// The whole name, not a part of one: `legacy.exe` is not agy.
+fn is_agy(name: &str) -> bool {
+    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    file.eq_ignore_ascii_case("agy") || file.eq_ignore_ascii_case("agy.exe")
 }
 
 /// The calling chat, proven from the calling process rather than taken from its environment
@@ -1196,6 +1208,7 @@ pub fn prove_caller(
             .chain(codex_hook::HOOK_HARNESSES)
             .map(|kind| harness_variable(kind)),
     );
+    claims.push(harness_variable(antigravity::KIND));
     // A harness registered through the plugin's hook names its chat the same way.
     for kind in sessions
         .iter()

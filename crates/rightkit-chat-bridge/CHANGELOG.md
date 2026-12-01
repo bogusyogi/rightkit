@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.10
+
+- A command run inside an Antigravity chat is that chat: `agy` is a chat process and `ANTIGRAVITY_CONVERSATION_ID` names its conversation, so `whoami`, `reply` and `send` no longer take the sender to be the chat that messaged it (bogusyogi/pulse#729).
+- An Antigravity turn that is still running when agy stops waiting is `delivered`, not `refused`, and agy waits 30 s for it, not 150 s.
+
 ## 0.2.9
 
 - Fix: a message to an Antigravity chat is posted with `agy --conversation <id> --print <text> --print-timeout 150s --output-format json`, and the receipt comes from agy's own `status` (`delivered` on `SUCCESS`, `refused` otherwise with agy's error text). The earlier `agy agentapi send-message` entry only works from inside Antigravity: from outside it failed with `ANTIGRAVITY_LS_ADDRESS is not set`, so every send was refused (bogusyogi/pulse#729).

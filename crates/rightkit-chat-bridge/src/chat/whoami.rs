@@ -96,7 +96,10 @@ pub fn report(sessions: &[LocalSession], env: &dyn Fn(&str) -> Option<String>) -
             .chain(
                 super::codex_hook::HOOK_HARNESSES
                     .iter()
-                    .map(|kind| super::harness_variable(kind)),
+                    .map(|kind| super::harness_variable(kind))
+                    .chain(std::iter::once(super::harness_variable(
+                        super::antigravity::KIND,
+                    ))),
             );
             for name in claims {
                 if let Some(value) = var(&name).filter(|v| v.chars().count() > 8) {
