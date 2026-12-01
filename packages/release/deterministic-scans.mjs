@@ -234,7 +234,6 @@ export function scanCacheKey({ id, command, toolVersion, env = {}, inheritedEnv,
 }
 
 export function classACacheMismatch(expected, observed, fingerprint) {
-  if (expected.firstObservation && observed.actual === "hit" && typeof observed.key === "string" && (observed.key === expected.key || observed.key === expected.failureKey)) return null;
   if (observed.actual === expected.expected && (!expected.status || observed.status === expected.status)
     && (expected.expected !== "hit" || !expected.key || expected.key === observed.key)) return null;
   return {

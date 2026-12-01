@@ -122,7 +122,7 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
         return { id, key: source.key, expected: "hit", status: "pass", source, reason: "unchanged member of prior verified feature-equivalent invocation" };
       }
       if (pass || fail) return { id, key: pass ? key : failureKey, expected: "hit", status: pass ? "pass" : "fail", reason: "prior verified result for this key" };
-      if (!prior) return { id, key, ...(failureKey ? { failureKey } : {}), expected: "run", firstObservation: true, reason: "first observation of row in this store" };
+      if (!prior) return { id, key, expected: "run", reason: "first observation of row in this store" };
       const changes = explainKeyChange(prior.last, { inputs, toolVersion, inherited: environment, ...(command !== undefined ? { command } : {}) });
       if (knownSource && !source) changes.invocationContext = { reason: retainedSourceEligible === false ? "consumer requires its own invocation evidence" : "feature-resolution context changed", from: knownSource.featureContext ?? null, to: featureContext ?? null };
       if (stage === "B" && prior.last.invocationId !== invocationId) changes.invocation = { from: prior.last.invocationId ?? null, to: invocationId ?? null };
