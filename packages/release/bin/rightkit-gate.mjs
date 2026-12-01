@@ -2624,6 +2624,28 @@ async function verifyCommittedCheckout({ git, root, commit, tree, when }) {
   if (actual !== tree) throw new Error(`hosted CI checkout is raw tree ${actual}, not tree ${tree} of commit ${commit} ${when}`);
 }
 
+export function readCommittedBatch({ spawn, root, commit, files }) {
+  const out = new Map();
+  if (!files.length) return out;
+  let r; try { r = spawn("git", ["cat-file", "--batch"], { cwd: root, input: Buffer.from(files.map((f) => `${commit}:${f}
+`).join(""), "utf8"), maxBuffer: 1 << 30 }); } catch { return out; }
+  if (failed(r) || r.stdout === undefined || r.stdout === null) return out;
+  const bytes = Buffer.isBuffer(r.stdout) ? r.stdout : Buffer.from(String(r.stdout), "utf8");
+  let at = 0;
+  for (const file of files) {
+    const end = bytes.indexOf(10, at);
+    if (end < 0) return new Map();
+    const header = bytes.subarray(at, end).toString("utf8").split(" ");
+    at = end + 1;
+    if (header.length !== 3 || header[1] !== "blob") { if (header[header.length - 1] === "missing") continue; return new Map(); }
+    const size = Number(header[2]);
+    if (!Number.isInteger(size) || at + size > bytes.length) return new Map();
+    out.set(file, bytes.subarray(at, at + size).toString("utf8"));
+    at += size + 1;
+  }
+  return out;
+}
+
 async function committedCargoManifests({ o, git, root, commit, scopeDirs, extraWorkspaces = [] }) {
   const listed = git("ls-tree", "-r", "--name-only", "-z", commit);
   if (failed(listed)) throw new Error(`cannot list the files of ${commit.slice(0, 12)}: ${why(listed)}`);
@@ -2632,8 +2654,10 @@ async function committedCargoManifests({ o, git, root, commit, scopeDirs, extraW
   const allManifests = tracked("Cargo.toml");
   if (!scopeDirs?.length) return { manifests: allManifests, hasCargo: allManifests.length > 0 };
   const fileSet = new Set(files);
+  const batched = readCommittedBatch({ spawn: o.spawn, root, commit, files: files.filter((f) => /(?:^|\/)(?:Cargo\.toml|package\.json)$/.test(f)) });
   const readCommitted = (file) => {
     if (!fileSet.has(file)) throw new Error(`RK_SCOPE_CLOSURE: ${file} is absent from commit ${commit}`);
+    if (batched.has(file)) return batched.get(file);
     const r = git("show", `${commit}:${file}`);
     if (failed(r)) throw new Error(`RK_SCOPE_CLOSURE: cannot read ${file} of commit ${commit}: ${why(r)}`);
     return text(r);

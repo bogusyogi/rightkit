@@ -342,13 +342,23 @@ export function verifySnapshotStore({ checkout, snapshot, commit, tree, ledger, 
     if (pin && version !== pin) throw new CheckError(`pnpm ${version} is on PATH, but root ${root} of the commit pins pnpm@${pin} (packageManager); install the pinned pnpm`);
     fs.mkdirSync(tmpRoot, { recursive: true });
     const virtualStore = fs.mkdtempSync(path.join(tmpRoot, "rightkit-store-check-"));
+    const stateFile = path.join(dir, "node_modules", ".pnpm-workspace-state-v1.json");
+    let stateBefore = null; try { stateBefore = fs.readFileSync(stateFile); } catch (error) { if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") throw new CheckError(`root ${root}: cannot read ${stateFile} before the offline store check: ${error.message}`); }
+    const restoreState = () => {
+      let now_ = null; try { now_ = fs.readFileSync(stateFile); } catch (error) { if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") throw error; }
+      if (stateBefore === null) { if (now_ !== null) fs.rmSync(stateFile, { force: true }); return; }
+      if (now_ === null || !now_.equals(stateBefore)) { const tmp = `${stateFile}.${process.pid}.restore`; fs.writeFileSync(tmp, stateBefore); fs.renameSync(tmp, stateFile); }
+    };
     const started = now();
     let r;
     try {
       r = spawn("pnpm", ["fetch", "--offline", "--ignore-scripts", "--ignore-pnpmfile", "--store-dir", storeDir, "--virtual-store-dir", path.join(virtualStore, ".pnpm"), "--modules-dir", path.join(virtualStore, "node_modules"), "--config.enable-global-virtual-store=false", "--reporter", "append-only"], {
         cwd: dir, env: { ...env, COREPACK_ENABLE_AUTO_PIN: "0", CI: "true" }, maxBuffer: 1 << 28,
       });
-    } catch (error) { r = { error }; } finally { fs.rmSync(virtualStore, { recursive: true, force: true }); }
+    } catch (error) { r = { error }; } finally {
+      fs.rmSync(virtualStore, { recursive: true, force: true });
+      try { restoreState(); } catch (error) { throw new CheckError(`root ${root}: the offline store check changed ${stateFile} and it could not be put back: ${error.message}`); }
+    }
     const ms = now() - started;
     if (failed(r)) {
       const joined = `${r?.stdout ?? ""}\n${r?.stderr ?? ""}`.replace(/(https?:\/\/)\s+/g, "$1");

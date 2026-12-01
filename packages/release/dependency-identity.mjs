@@ -10,6 +10,7 @@ export function installStateBytes(name, bytes) {
   if (name === ".pnpm-workspace-state-v1.json") {
     try {
       const state = JSON.parse(String(bytes)); delete state.lastValidatedTimestamp;
+      if (state.settings && typeof state.settings === "object") delete state.settings.virtualStoreDir;
       if (state.validation && typeof state.validation === "object") {
         delete state.validation.recordedAtNs;
         for (const entry of Object.values(state.validation.files ?? {})) if (entry && typeof entry === "object") { delete entry.mtimeNs; delete entry.ctimeNs; }
