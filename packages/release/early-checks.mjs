@@ -8,6 +8,7 @@ function loadSmolToml() {
   const tries = [import.meta.url];
   try { tries.push(pathToFileURL(fs.realpathSync(fileURLToPath(import.meta.url)))); } catch {  }
   if (process.argv[1]) tries.push(pathToFileURL(path.resolve(process.argv[1])));
+  if (process.env.RK_RELEASE_PACKAGE_ROOT) tries.push(pathToFileURL(path.join(process.env.RK_RELEASE_PACKAGE_ROOT, "package.json")));
   let last = null;
   for (const base of tries) { try { return createRequire(base)("smol-toml").parse; } catch (e) { last = e; } }
   throw last;
