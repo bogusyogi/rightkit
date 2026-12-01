@@ -98,7 +98,7 @@ export const killTree = (pid) => {
   const grow = (list) => { let grew = true; while (grew) { grew = false; for (const p of list) if (!tree.has(p.pid) && tree.has(p.ppid) && p.startMs >= since) { tree.add(p.pid); grew = true; } } };
   grow(before ?? []);
   try { execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" }); } catch {  }
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
     const live = windowsProcesses();
     if (!live) return;
@@ -225,7 +225,17 @@ function prepareSecondGate(resolvedGate, out, explicitSecond) {
     && path.basename(path.dirname(path.dirname(pkgRoot))) === "node_modules";
   if (isNodeModulesLayout) {
     const nm = path.dirname(path.dirname(pkgRoot));
-    fs.cpSync(nm, path.join(destRoot, "node_modules"), { recursive: true, dereference: true });
+    const destNm = path.join(destRoot, "node_modules");
+    fs.cpSync(nm, destNm, { recursive: true, dereference: true });
+    const pkgJson = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8"));
+    for (const dep of Object.keys(pkgJson.dependencies ?? {})) {
+      const destDep = path.join(destNm, ...dep.split("/"));
+      if (fs.existsSync(destDep)) continue;
+      const pnpmDir = path.join(nm, ".pnpm");
+      const hit = fs.existsSync(pnpmDir) ? fs.readdirSync(pnpmDir).find((d) => d.startsWith(`${dep.replace("/", "+")}@`)) : null;
+      const src = hit ? path.join(pnpmDir, hit, "node_modules", ...dep.split("/")) : path.join(nm, ...dep.split("/"));
+      if (fs.existsSync(src)) fs.cpSync(src, destDep, { recursive: true, dereference: true });
+    }
     return path.join(destRoot, "node_modules", "@rightkit", "release", "bin", "rightkit-gate.mjs");
   }
   fs.cpSync(pkgRoot, destRoot, { recursive: true, dereference: true });

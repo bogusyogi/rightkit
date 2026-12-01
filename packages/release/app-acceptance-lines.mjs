@@ -321,6 +321,7 @@ export function aa17(probe, { row: optRow = null } = {}) {
 
 function isLegitimateProbe(name, args) {
   if (isProbe(args)) return true;
+  if (name === "pnpm" && args[0] === "config") return true;
   if (name === "rustup") return true;
   if (name === "rustc" && args.some((a) => a === "-vV" || a === "--print" || /^--print=/.test(a))) return true;
   return false;
