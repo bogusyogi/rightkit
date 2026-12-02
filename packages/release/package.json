@@ -85,9 +85,7 @@
     "!*.test.mjs",
     "!cli/*.test.mjs",
     "!gate/*.test.mjs",
-    "!standalone-clone-evidence.json",
-    "!refusals.json",
-    "!provenance-real-receipt.fixture.json"
+    "!standalone-clone-evidence.json"
   ],
   "sideEffects": false,
   "scripts": {

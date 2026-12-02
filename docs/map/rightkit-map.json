@@ -30900,20 +30900,6 @@
     ]
    }
   },
-  "provenance-real-receipt.fixture.json": {
-   "test_only": {
-    "@rightkit/release": [
-     "packages/release/provenance-verify.test.mjs:108 (test)"
-    ]
-   }
-  },
-  "provenance-real-receipt.pins.json": {
-   "test_only": {
-    "@rightkit/release": [
-     "packages/release/provenance-verify.test.mjs:111 (test)"
-    ]
-   }
-  },
   "publication-receipt.json": {
    "@rightkit/release": [
     "packages/release/unit-gate.mjs:262",
@@ -31159,13 +31145,6 @@
     "@rightkit/release": [
      "packages/release/snapshot-request.test.mjs:750 (test)",
      "packages/release/snapshot-broker.test.mjs:181 (test)"
-    ]
-   }
-  },
-  "refusals.json": {
-   "test_only": {
-    "@rightkit/release": [
-     "packages/release/doctor-parity.test.mjs:39 (test)"
     ]
    }
   },

@@ -409,7 +409,7 @@ export function classAEnvironmentDigest({ root, files, spawn = defaultSpawn, inc
   // A row that runs pnpm or repository code reads none of these: cargo-deny's default policy, and the acceptance and admission pins only the
   // gate's own acceptance code reads. Binding them made a gate build that changed only its acceptance pins miss pnpm-lockfile and pnpm-audit
   // on an unchanged commit (Dell 2026-12-02, Pulse 802352a85, candidates ef9dc49c -> 0f20b5d9; SSOT fix-list item 13, AA21).
-  const notReadByRows = /^(?:deny-default\.toml|app-acceptance\.json|contract-nn\.json|provenance-real-receipt\.pins\.json):/;
+  const notReadByRows = /^(?:deny-default\.toml|app-acceptance\.json|contract-nn\.json):/;
   if (onRowEnvironment) onRowEnvironment(bind(gateFiles.filter((entry) => !notReadByRows.test(entry))));
   return bind(gateFiles);
 }
