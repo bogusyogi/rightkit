@@ -909,19 +909,18 @@ function stageCargoBin(entry, ctx) {
 }
 
 function stageCargoSlice(entry, ctx, triple, { dest }) {
-  const { source, sourceSha256 } = stageCargoBuild(entry, ctx, triple);
+  const { source, sourceSha256 } = stageCargoBuild(entry, ctx, triple, ctx.prebuilt?.get(entry.index) ?? null);
   if (entry.sha256 && entry.sha256 !== sourceSha256) fail("STAGE_SIDECAR_HASH_MISMATCH", `${entry.bin} built to ${sourceSha256}, expected ${entry.sha256}`, { expected: entry.sha256, actual: sourceSha256 });
   const copied = copyInto(ctx, source, dest, { executable: true });
   return [{ kind: "cargo-bin", name: entry.name, path: rel(ctx, dest), ...copied, sourceSha256, package: entry.package, bin: entry.bin, profile: entry.profile, features: entry.features, externalBin: !entry.dest }];
 }
 
-function stageCargoBuild(entry, ctx, triple) {
-  const { run, appRoot, env, fs } = ctx;
+function cargoBuildPlan(entry, ctx, triple) {
+  const { env } = ctx;
   const manifestFile = manifestFileOf(ctx, entry);
   const args = oneOutput(["cargo", "build", "--locked", ...(manifestFile ? ["--manifest-path", manifestFile] : []),
     "-p", entry.package, "--bin", entry.bin, "--target", triple,
     ...(entry.features.length ? ["--features", entry.features.join(",")] : []), "--message-format=json-render-diagnostics"]);
-  ctx.log(`stage-sidecar: rightkit ${args.join(" ")}`);
   let buildEnv = env;
   const carried = Boolean(carriedCargoMapOf(env)?.map);
   if (ctx.split && !carried) {
@@ -929,7 +928,28 @@ function stageCargoBuild(entry, ctx, triple) {
     if (!pinned.dir) fail("STAGE_SIDECAR_BUILD_FAILED", `the cargo output directory for ${entry.package} cannot be resolved from the snapshot (${pinned.error}); nothing was built`, { package: entry.package });
     buildEnv = { ...env, CARGO_TARGET_DIR: pinned.dir };
   }
-  const built = run("rustright", args, { cwd: appRoot, env: buildEnv });
+  return { manifestFile, args, buildEnv, carried };
+}
+
+// Two or more cargo-bin entries of one target are submitted together, each a carried seam call on its own thread, so
+// the broker runs them back to back; each entry then stages from its own result exactly as a lone build would.
+async function prebuildCargoBins(plan, ctx) {
+  const entries = plan.entries.filter((entry) => !entry.skipped && entry.kind === "cargo-bin");
+  if (entries.length < 2 || ctx.target.arch === "universal" || !carriedCargoMapOf(ctx.env)?.map) return new Map();
+  const { runCargoOnThread } = await import("./cargo-thread.mjs");
+  const results = await Promise.all(entries.map((entry) => {
+    const { args, buildEnv } = cargoBuildPlan(entry, ctx, ctx.target.triple);
+    ctx.log(`stage-sidecar: rightkit ${args.join(" ")} (submitted with ${entries.length - 1} other sidecar build(s))`);
+    return runCargoOnThread(args.slice(1), { cwd: ctx.appRoot, env: buildEnv, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, shell: false, windowsHide: true, stdio: ["inherit", "pipe", "inherit"] });
+  }));
+  return new Map(entries.map((entry, i) => [entry.index, results[i]]));
+}
+
+function stageCargoBuild(entry, ctx, triple, prebuilt = null) {
+  const { run, appRoot, fs } = ctx;
+  const { manifestFile, args, buildEnv, carried } = cargoBuildPlan(entry, ctx, triple);
+  if (!prebuilt) ctx.log(`stage-sidecar: rightkit ${args.join(" ")}`);
+  const built = prebuilt ?? run("rustright", args, { cwd: appRoot, env: buildEnv });
   if (built?.error || built?.status !== 0) fail("STAGE_SIDECAR_BUILD_FAILED", `rustright cargo build of ${entry.package} failed (${built?.error?.message ?? `exit ${built?.status}`})`, { package: entry.package, stderr: tail(built?.stderr) });
   let source = artifactFromStream(built.stdout, entry.bin);
   if (carried && (!source || !fs.existsSync(source))) {
@@ -1937,6 +1957,7 @@ export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifSt
   if (current) return { receipt: current, receiptPath: path.resolve(appRoot, plan.receiptPath), files: current.files, externalBinNames: current.files.filter((file) => file.externalBin).map((file) => file.name), unchanged: true };
   assertNotNested(plan, env);
   if (!runtimeRows.size) await claimNativeOutputs(plan, ctx);
+  if (!deps.run) ctx.prebuilt = await prebuildCargoBins(plan, ctx);
   const files = [];
   const skipped = [];
   for (const entry of plan.entries) {

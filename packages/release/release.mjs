@@ -67,6 +67,7 @@ import { runIosPackageRecipe } from "./ios-package-recipe.mjs";
 import { releaseSwitchInputs } from "./ios-build-context.mjs";
 import { productionBuildEnv, productionModeProblems } from "./production-mode.mjs";
 import { evaluatePrebuildGates } from "./prebuild-gates.mjs";
+import { START_BARRIER_ENV, START_BARRIER_PID_ENV, awaitStartBarrier as awaitStartBarrierFile, startBarrierOf } from "./start-barrier.mjs";
 import { UNBOUND_ADVICE_CHECKS, UNBOUND_ADVICE_GATES, unboundRepository } from "./unbound-repository.mjs";
 import { defaultReleaseConfigFile, importReleaseConfig, releaseConfigFieldProblems } from "./release-config.mjs";
 import { describeRegistryError, formatNotRun, runAdmission } from "./admission.mjs";
@@ -1179,26 +1180,13 @@ function commandList(value) {
 // prebuild gates, the release lock) reads only the commit's sources, and nothing below runs until the gate writes "go"
 // with the environment its compile stage produced. "stop", or the gate's process gone, ends this build before it built anything.
 async function awaitStartBarrier(env = process.env) {
-  const file = env.RIGHT_RELEASE_START_BARRIER;
-  if (!file) return;
-  const owner = Number(env.RIGHT_RELEASE_START_BARRIER_PID);
-  const ownerAlive = () => { try { process.kill(owner, 0); return true; } catch (error) { return error.code === "EPERM"; } };
+  if (!startBarrierOf(env)) return;
   console.log("right-release: ready; parked until the gate's compile stage closes");
-  let beat = Date.now();
-  for (;;) {
-    let message = null;
-    try { message = JSON.parse(readFileSync(file, "utf8")); } catch {  }
-    if (message?.go === true) {
-      for (const [key, value] of Object.entries(message.env ?? {})) if (typeof value === "string") env[key] = value;
-      break;
-    }
-    if (typeof message?.stop === "string") fail(`the gate stopped this package build before it began: ${message.stop}`);
-    if (Number.isInteger(owner) && owner > 0 && !ownerAlive()) fail(`the gate (pid ${owner}) that started this package build is gone; nothing was built`);
-    if (Date.now() - beat >= 120000) { console.log("right-release: still parked; the gate's compile stage has not closed yet"); beat = Date.now(); }
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  delete env.RIGHT_RELEASE_START_BARRIER;
-  delete env.RIGHT_RELEASE_START_BARRIER_PID;
+  const answer = await awaitStartBarrierFile({ env });
+  if (!answer.go) fail(answer.reason);
+  Object.assign(env, answer.env);
+  delete env[START_BARRIER_ENV];
+  delete env[START_BARRIER_PID_ENV];
   const owed = env.RIGHT_RELEASE_NODE_MODULES_OWED;
   delete env.RIGHT_RELEASE_NODE_MODULES_OWED;
   if (owed && !existsSync(path.join(owed, "node_modules"))) fail(`the gate's snapshot at ${owed} has no node_modules: the gate installs them before the package stage; nothing is installed here (rightkit#1443)`);

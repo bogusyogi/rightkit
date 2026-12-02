@@ -1789,6 +1789,21 @@ async function runStages(o, args, root, git, io) {
     const carriedOk = await carrier.finish({ stage });
     return childOk && carriedOk;
   };
+  // The same call as rightRelease, without blocking the gate: it runs beside the stage the gate is in.
+  const rightReleaseAsync = async (stage, cliArgs) => {
+    const carrier = await carrierForChildren({ o, ds, root, git, executor, stage, tag, appDir });
+    if (carrier.refusal) { o.err(`${tag} BLOCKED: ${carrier.refusal}; nothing ran`); return false; }
+    const run = startRun({ commonDir, commit, tree, stage, ...(sourceOf ? { source: sourceOf } : {}) });
+    let childOk = false;
+    try {
+      o.out(`${tag} [${stage}] right-release ${cliArgs.join(" ")}${sourceOf ? ` (from the snapshot ${ds.path})` : ""}, beside the check stage`);
+      const options = { cwd: sourceOf ? snapshotAppRootOf(ds.path, appDir) : appRoot, env: carriedEnv(carrier, { ...o.env, ...run.env, ...(ds?.stagedEnv ?? {}) }), stdio: "inherit" };
+      const child = stampChildLines ? spawnBackground(process.execPath, [STAMP_RELAY, process.execPath, cli, ...cliArgs], options) : spawnBackground(process.execPath, [cli, ...cliArgs], options);
+      childOk = await new Promise((resolve) => { child.once("exit", (code) => resolve(code === 0)); child.once("error", () => resolve(false)); });
+    } catch { childOk = false; } finally { endRun(run); }
+    const carriedOk = await carrier.finish({ stage });
+    return childOk && carriedOk;
+  };
   // The package stage's `right-release build` starts once the compile stage's registry admission passed. It runs its own
   // admission, preflight and prebuild gates while the compile runs and parks at its start barrier; the gate releases it
   // when the compile stage closed, so only the close's proof and the release sit between the compile's last broker job
@@ -1814,12 +1829,21 @@ async function runStages(o, args, root, git, io) {
       return null;
     }
     o.out(`${tag} [package] right-release ${cliArgs.join(" ")} started early${sourceOf ? ` (from the snapshot ${ds.path})` : ""}; it parks at its start barrier until the compile stage closes`);
-    const exited = new Promise((resolve) => { child.once("exit", (code) => resolve(code)); child.once("error", () => resolve(null)); });
-    const say = (message) => writeFileAtomic(barrier, `${JSON.stringify(message)}\n`);
     let settled = false;
+    let died = null;
+    const exited = new Promise((resolve) => {
+      const ended = (code) => {
+        if (!settled && died === null) { died = `the early right-release ${cliArgs.join(" ")} ended (${code === null ? "it did not start" : `exit ${code}`}) before the compile stage released it`; o.err(`${tag} BLOCKED: [package] ${died}`); }
+        resolve(code);
+      };
+      child.once("exit", ended); child.once("error", () => ended(null));
+    });
+    const say = (message) => writeFileAtomic(barrier, `${JSON.stringify(message)}\n`);
     const settle = async () => { endRun(run); fs.rmSync(barrierDir, { recursive: true, force: true }); return carrier.finish({ stage: "package" }); };
     return {
+      failure: () => died,
       async release() {
+        if (died !== null) { settled = true; await exited; await settle(); return false; }
         settled = true;
         carrier.know(Object.fromEntries(ds.carriedOutputs ?? []));
         say({ go: true, env: { ...(ds?.stagedEnv ?? {}) } });
@@ -1868,6 +1892,17 @@ async function runStages(o, args, root, git, io) {
   const phaseTimings = [];
   let doorRegistryAdmissionFile = null;
   let overrunTimer = null;
+  // The compile stage's registry admission reads only the commit and the registries, so it runs beside the check stage;
+  // the compile stage takes its verdict (and stops on its refusal) instead of starting it then.
+  let earlyAdmission = null;
+  {
+    const admitPlatform = platform ?? (o.platform === "win32" ? "win" : o.platform === "darwin" ? "mac" : null);
+    const compileRuns = stages.includes("check") && stages.includes("compile") && !receipt.stages.compile?.ok && !(existingSealed && sealedIntact);
+    if (compileRuns && ds && executor.kind === "broker" && !o.spawnInherit && !o.runCompile && shouldRunPackageAdmission({ stages, mobile, platform: admitPlatform })) {
+      const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "rk-door-registry-")), "admission.json");
+      earlyAdmission = { file, platform: admitPlatform, done: rightReleaseAsync("compile", ["build", "--platform", admitPlatform, "--registry-admission-out", file]) };
+    }
+  }
   try {
   for (const stage of stages) {
     if (stage === "compile" && existingSealed && sealedIntact) { o.out(`${tag} [compile] already passed for the sealed set ${existingSealed.id} (manifest ${existingSealed.digest.slice(0, 12)}); no rows are read again`); continue; }
@@ -1958,7 +1993,12 @@ async function runStages(o, args, root, git, io) {
       };
       const admissionAfterStaging = wantsAdmission && executor.kind === "broker" && Boolean(ds);
       if (wantsAdmission && !admissionAfterStaging) ok = await admissionDryRun("before any compile");
-      if (ok && wantsAdmission && admissionAfterStaging) {
+      if (ok && wantsAdmission && admissionAfterStaging && earlyAdmission?.platform === admitPlatform) {
+        o.out(`${tag} [compile] registry admission for ${admitPlatform}: taking the verdict of the call started beside the check stage`);
+        const early = earlyAdmission; earlyAdmission = null;
+        if (await early.done) doorRegistryAdmissionFile = early.file;
+        else { o.err(`${tag} BLOCKED: [compile] the registry admission (pin freshness against the registries; signing secrets in the environment) refused ${admitPlatform}; nothing compiled`); ok = false; }
+      } else if (ok && wantsAdmission && admissionAfterStaging) {
         const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "rk-door-registry-")), "admission.json");
         o.out(`${tag} [compile] registry admission for ${admitPlatform} before any compile (right-release build --platform ${admitPlatform} --registry-admission-out)`);
         if (await rightRelease(stage, ["build", "--platform", admitPlatform, "--registry-admission-out", file])) doorRegistryAdmissionFile = file;
@@ -1985,6 +2025,7 @@ async function runStages(o, args, root, git, io) {
       if (ok && ds) ok = await stageWindowsIdentityOnce({ o, ds, root, git, appDir, cli, commonDir, commit, tree, stage, executor });
       if (ok && ds) ok = await stageSidecarsOnce({ o, ds, root, git, configs: sidecarConfigs, appDir, cli, commonDir, commit, tree, stage, executor });
       else for (const config of ok ? sidecarConfigs : []) if (!await rightRelease(stage, ["stage-sidecar", "--config", path.join(root, config)])) { ok = false; break; }
+      if (ok && parkedPackage?.failure()) ok = false;
       if (ok && admissionAfterStaging) {
         let appWorkspaces = [];
         try { appWorkspaces = Object.entries(await snapshotCargoWorkspaces({ git, ds, root })).filter(([dir]) => appDir === "." || dir === appDir || dir.startsWith(`${appDir}/`)).map(([, checkout]) => checkout); } catch { appWorkspaces = []; }
@@ -2004,6 +2045,7 @@ async function runStages(o, args, root, git, io) {
         }
       };
       if (ok) ok = (await (o.runCompile ?? (() => main(ds ? ["--all", "--commit", commit, "--snapshot", ds.path, ...appScope] : ["--all"], { ...io, cwd: root, readStdin: () => "", ...(ds ? { snapshotLock: ds.lock, classAEarlier: true, seamScope: appDir === "." ? null : [appDir], snapshotLedger: ds.ledger?.entries ?? [], onCompileLedger: (entries) => { ds.compileAdmitted = entries; }, onDirectReceipt: (r) => { directReceipt = r; }, onCompileOutputs: reportOutputs, onJourneyBinaries: (v) => { journeyOwed.planned = v.planned; journeyOwed.binaries = v.binaries; }, onDependenciesInstalled: (installedAt) => { (ds.stagedEnv ??= {}).RK_GATE_DEPS_INSTALLED = installedAt; }, onQualifyOwed: (list) => { qualifyOwed = list; }, onLimitedEvidence: (list) => { limitedEvidence = list; } } : {}) })))({ reportOutputs })) === 0;
+      if (ok && parkedPackage?.failure()) ok = false;
       if (directReceipt) extra = { ...extra, direct: directReceipt };
       if (qualifyOwed.length) extra = { ...extra, qualifyOwed };
       if (limitedEvidence.length) extra = { ...extra, limitedEvidence };
@@ -2122,6 +2164,7 @@ async function runStages(o, args, root, git, io) {
   } finally {
     if (overrunTimer) clearInterval(overrunTimer);
     if (parkedPackage) { const parked = parkedPackage; parkedPackage = null; await parked.stop("the gate run ended before the package stage released it"); }
+    if (earlyAdmission) { const early = earlyAdmission; earlyAdmission = null; await early.done; }
   }
   o.out(`${tag} --to ${to} passed:${stages.join(", ")}; phase timings: ${phaseTimings.join(", ") || "none ran"}`);
   return 0;

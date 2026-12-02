@@ -6,6 +6,7 @@ import {
   closeSync,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -19,6 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { awaitStartBarrier, startBarrierOf } from "./start-barrier.mjs";
 import { preflightOwnershipScope } from "./ownership-scope.mjs";
 import { spawn, spawnSync } from "./background-process.mjs";
 import { RightKitRegistryError, SNAPSHOT_ENV, SNAPSHOT_FILE, assertManifestRegistryEvidence, loadAdmittedSnapshot, prepareRightKitResolution, registryManifestFields, rightKitLockInventory, writeAdmissionRecord, writeSnapshot } from "./rightkit-registry-resolver.mjs";
@@ -206,15 +208,19 @@ try {
   const nativeIos = iosContext?.nativeIos ?? false;
   const nativeLayout = iosContext ? iosContext.nativeLayout : resolveNativeCargoLayout({ appRoot, config });
   let artifactPaths = null;
-  if (splitSource) {
+  // A split's Cargo target is the one the gate's compile stage proved (the carrier map's output directories); a build the
+  // gate started early resolves it once the barrier opens, and its preflight meanwhile skips the bound-target check.
+  const resolveSplitArtifacts = () => {
     try {
       assertSplitCommandPaths(releaseCommandSteps({ target, config, root: appRoot }), splitArtifactContext({ cwd: appRoot, env: process.env, nativeLayout, config, target, snapshotRoot: sourceRoot, resolve: false }));
-      artifactPaths = splitArtifactContext({
+      return splitArtifactContext({
         cwd: appRoot, nativeLayout, config, target, snapshotRoot: sourceRoot,
         env: { ...process.env, RIGHT_RELEASE_ARTIFACT_DIR: resolveArtifactDir({ app: config.app, version: config.version, managedRoot: resolveManagedRoot({ env: process.env }) }) },
       });
     } catch (error) { if (error instanceof ArtifactPathError) fail(error.message); throw error; }
-  }
+  };
+  const splitDeferred = Boolean(splitSource && startBarrierOf(process.env));
+  if (splitSource && !splitDeferred) artifactPaths = resolveSplitArtifacts();
   if (platform === "win" && target.signingContract === "windows-raw-exe-authenticode-before-nsis-v1") {
     assertNsisInPlaceUpgradeContract(appRoot, target.nsisUpgradeContract);
   }
@@ -272,7 +278,7 @@ try {
     : undefined;
   if (cacheMode === "shared") assertSccacheVersion(toolVersions.sccache);
 
-  const preflight = buildPreflight({ config, configPath, appRoot, repoRoot: layout.repoRoot, platform, nativeLayout, target, pinnedCargoLocks, releaseSource, sourceRoot, artifactPaths });
+  const preflight = buildPreflight({ config, configPath, appRoot, repoRoot: layout.repoRoot, platform, nativeLayout, target, pinnedCargoLocks, releaseSource, sourceRoot, artifactPaths: splitDeferred ? { mode: "split", boundTargets: [] } : artifactPaths });
   const preflightBlockers = preflightFailures(preflight);
   if (preflightBlockers.length > 0) {
     fail(`preflight found ${preflightBlockers.length} blocking problem(s):\n${formatPreflight(preflightBlockers)}`);
@@ -445,7 +451,7 @@ try {
           if (linked.action === "moved-aside") console.error(`[right-release] hosted CI: moved existing ${targetLink} aside to ${linked.aside}`);
         }
         const needsNodeInstall = nativeIos ? hasPackageJson : resolveProjectType({ appRoot, config, target }) !== "swiftpm" || config.packageManager;
-        if (needsNodeInstall && splitSource && process.env.RIGHT_RELEASE_START_BARRIER) {
+        if (needsNodeInstall && splitSource && startBarrierOf(process.env)) {
           // Started early by the gate: its compile stage installs node_modules while this build is parked, so the worker checks them when released.
           env.RIGHT_RELEASE_NODE_MODULES_OWED = appRoot;
         } else if (needsNodeInstall && splitSource) {
@@ -455,7 +461,23 @@ try {
       },
       build: async () => {
         throwIfInterrupted();
-        await runProgress(
+        // The worker parks at the same barrier; once it opens, this process takes the compile stage's environment and
+        // binds the split's target before the worker's first Cargo call can name it, stopping the worker if it cannot.
+        let workerSettled = false;
+        const late = splitDeferred ? awaitStartBarrier({ env: process.env, log: () => {}, cancelled: () => workerSettled }).then((answer) => {
+          if (!answer.go) return null;
+          Object.assign(process.env, answer.env);
+          try {
+            artifactPaths = resolveSplitArtifacts();
+            const planted = artifactPaths.boundTargets.map((bound) => path.join(appRoot, bound.prefix)).filter((dir) => { try { lstatSync(dir); return true; } catch { return false; } });
+            if (planted.length) throw new Error(`RK_SPLIT_TARGET_PATH: ${planted.join(", ")} exists in the snapshot; a split binds its target outside it and nothing may sit there`);
+            return null;
+          } catch (error) {
+            if (requestActiveRunStop) void requestActiveRunStop(error.message);
+            return error;
+          }
+        }) : null;
+        const worker = runProgress(
           process.execPath,
           [WORKER, "--config", configPath, "--platform", platform, "--no-upload", "--resume", ...(resumeFrom ? ["--resume-from", resumeFrom] : []), ...(skipChecks ? ["--skip-checks"] : [])],
           appRoot,
@@ -464,6 +486,11 @@ try {
           path.join(stateRoot, "stall-build.log"),
           { livenessOwnerTimeoutMs: target.package?.livenessOwnerTimeoutMs ?? null },
         );
+        const workerFailure = await worker.then(() => null, (error) => error);
+        workerSettled = true;
+        const lateFailure = late ? await late : null;
+        if (lateFailure) fail(lateFailure.message);
+        if (workerFailure) throw workerFailure;
         checkpoint(stateRoot, "build_complete");
         checkpoint(stateRoot, "signed");
         if (hardeningScanTargets(target).length > 0) checkpoint(stateRoot, "hardened");
