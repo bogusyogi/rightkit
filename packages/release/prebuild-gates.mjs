@@ -2,7 +2,8 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { assertReleaseDependencies } from "./release-dependencies.mjs";
-import { assertNoForbiddenBuildFeatures } from "./qa-build-features.mjs";
+import { assertNoForbiddenBuildFeatures, resolveCargoManifestPath } from "./qa-build-features.mjs";
+import { readCargoLockText } from "./control-service.mjs";
 import { expandRecipeBuildCommands } from "./recipe-build.mjs";
 import { assertNoReleaseSwitches, commandTokens, localCrateDirsFromTree, releasePresenceFindings, resolveFeatureClosure, shippedRustTriples, validateNonShipped } from "./release-switch-scan.mjs";
 import { iosOwnershipScope } from "./ownership-scope.mjs";
@@ -49,12 +50,12 @@ function thrownText(name, error) {
  * `detail` is the exact refusal text the build prints (after "right-release: ").
  * `strict` is true for a real release build (a missing switches.json or an unrunnable feature closure fails);
  * a dry run passes false and only reports the closure problem.
- * Also returns `devtoolsAllowance`, `inventoryText` (the switches.json text or null) and `presenceAccepted` (S1-S4 names whose `releasePresence` claim the
- * source proved, #937) for the later binary scans.
+ * Also returns `devtoolsAllowance`, `inventoryText` (the switches.json text or null), `presenceAccepted` (S1-S4 names whose `releasePresence` claim the
+ * source proved, #937) and `lockText` (the app's Cargo.lock text or null, which proves the published rightkit-control) for the later binary scans.
  * @returns {{ findings: { name: string, detail: string }[], treeText: string | undefined, devtoolsAllowance: object, inventoryText: string | null }}
  */
 export function evaluatePrebuildGates({ root, config, target, platform, iosSpec, nativeIos, nativeAssembly, nativeFinalizer, strict = true }) {
-  const state = { devtoolsAllowance: { mode: "denied" }, inventoryText: null, presenceAccepted: [] };
+  const state = { devtoolsAllowance: { mode: "denied" }, inventoryText: null, presenceAccepted: [], lockText: null };
   const findings = [];
   const failed = new Set();
   const gate = (name, after, run) => {
@@ -163,7 +164,9 @@ export function evaluatePrebuildGates({ root, config, target, platform, iosSpec,
   }
   const scanAfter = ["closure-commands", "devtools-allowance", "switch-inventory", ...(strict ? ["feature-closure"] : []), ...(releaseSwitchInventoryText != null ? ["source-switch-roots"] : [])];
   gate("release-switches", scanAfter, () => {
-    const closureInput = { treeText, devtools: state.devtoolsAllowance, remoteHost: config.releaseSwitches?.remoteHost, remoteLoopback: config.releaseSwitches?.remoteLoopback, commands: closureCommands.map((c) => commandTokens(c)) };
+    const lockManifest = resolveCargoManifestPath({ root, cargoManifest: switchInputs.cargoManifest, manifest: config.releaseSwitches?.manifest }).rel;
+    state.lockText = lockManifest ? readCargoLockText(root, lockManifest) : null;
+    const closureInput = { lockText: state.lockText ?? undefined, treeText, devtools: state.devtoolsAllowance, remoteHost: config.releaseSwitches?.remoteHost, remoteLoopback: config.releaseSwitches?.remoteLoopback, commands: closureCommands.map((c) => commandTokens(c)) };
     if (releaseSwitchInventoryText != null) {
       const envHelpers = config.releaseSwitches?.envHelpers;
       assertNoReleaseSwitches({ ...closureInput, sourceRoot: root, sourceRoots, skipRoots, inventoryText: releaseSwitchInventoryText, appForbid: config.releaseSwitches?.forbid ?? [], envHelpers }, "source switch inventory");

@@ -2065,7 +2065,7 @@ async function runStages(o, args, root, git, io) {
       if (ok) extra = { ...extra, outputs: compileOutputsRecord({ dirs: compiledDirs, env: o.env, builtBins: compiledBins }) };
       if (ok && journeyOwed.planned.length) {
         // GC-I10: the receipt records the e2e/journey test executables this compile actually produced (path + SHA-256), not the app's own bins.
-        const entries = journeyReceiptEntries(journeyOwed.binaries.map((x) => x.executable));
+        const entries = journeyReceiptEntries(journeyOwed.binaries.map((x) => ({ path: x.executable, package: x.package, target: x.target })));
         const problem = journeyBinariesProblem(entries);
         if (problem) { o.err(`${tag} BLOCKED: [compile] ${problem}; ${journeyOwed.planned.length} e2e/journey scan(s) were planned`); ok = false; }
         else extra = { ...extra, journeyBinaries: entries };
@@ -3026,7 +3026,7 @@ async function bindUnitCargo({ o, git, root, ds, executor, which, scopeDirs, ext
   catch (error) { if (dir) fs.rmSync(dir, { recursive: true, force: true }); return { refusal: `the runtime cargo wrapper cannot be installed (${error.message})` }; }
   const scan = shimModule.shimScanEnv(o.env, installed);
   const delta = Object.fromEntries(Object.entries(scan).filter(([k, v]) => o.env[k] !== v));
-  const { CARRIED_CARGO_MAP_ENV, settlePendingSeam } = await import("../stage-seam.mjs");
+  const { CARRIED_CARGO_MAP_ENV } = await import("../stage-seam.mjs");
   const { readLedgerDir } = await import("../cargo-ledger.mjs");
   const seamCounted = installed.mode === "broker";
   if (seamCounted) seamRunState.open += 1;
@@ -3034,11 +3034,11 @@ async function bindUnitCargo({ o, git, root, ds, executor, which, scopeDirs, ext
   return {
     targetDirs,
     env: { ...delta, ...(installed.mode === "broker" ? { [CARRIED_CARGO_MAP_ENV]: installed.mapFile } : {}) }, note: `runtime cargo wrapper ${installed.shim} (${installed.mode}): each cargo call a unit stage reaches binds its workspace's checkout target directory or is refused`,
-    check: async () => { settlePendingSeam(installed.ledgerDir, { env: o.env }); return readLedgerDir(installed.ledgerDir).problems ?? []; },
+    check: async () => readLedgerDir(installed.ledgerDir).problems ?? [],
     cleanup: () => {
       if (seamCounted && !counted) {
         counted = true;
-        try { settlePendingSeam(installed.ledgerDir, { env: o.env }); const { entries, malformed } = readLedgerDir(installed.ledgerDir); seamRunState.unsettled += entries.filter((e) => e.mode === "seam" && e.settled !== true).length + malformed; }
+        try { const { entries, malformed } = readLedgerDir(installed.ledgerDir); seamRunState.unsettled += entries.filter((e) => e.mode === "seam" && e.settled !== true).length + malformed; }
         catch { seamRunState.unsettled += 1;  }
         seamRunState.open -= 1;
       }

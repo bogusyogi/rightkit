@@ -1,7 +1,6 @@
 export const RENAMED_AWAY = new Map([
   ["rightkit-shell", "rightkit-tauri-shell"],
   ["rightkit-tauri", "rightkit-device"],
-  ["rightkit-control", "rightkit-qa-driver"],
   ["rightkit-jobs", "rightkit-job-queue"],
   ["rightkit-process", "rightkit-child-process"],
   ["rightkit-framed-sidecar", "rightkit-sidecar"],

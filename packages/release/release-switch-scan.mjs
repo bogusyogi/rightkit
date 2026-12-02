@@ -3,7 +3,8 @@ import { closeSync, existsSync, lstatSync, openSync, readFileSync, readSync, rea
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { featuresInTokens, resolveCargoManifestPath, scriptTarget, tokenize } from "./qa-build-features.mjs";
-import { QA_CONTROL_MARKER, isNativeBinaryHeader } from "./qa-control-scan.mjs";
+import { isNativeBinaryHeader } from "./qa-control-scan.mjs";
+import { CONTROL_CRATE, OWNER_SESSION_NAMES, controlServiceLockFindings, loadControlPin, ownerSessionHits, owningCrateName, pinnedControlEntry } from "./control-service.mjs";
 import { buildScriptRefs, cfgPredicateOf, rustCfgGatedRanges, rustFileGates, cfgImplies, swiftConditionEnclosed } from "./release-switch-cfg.mjs";
 import { nodeHostTriple } from "./stage-sidecar-command.mjs";
 import { WIN_PACKAGE_DEFAULT_TRIPLE } from "./win-package-recipe.mjs";
@@ -25,6 +26,7 @@ const BUILD_CONSTANT_CHANNELS = new Set(["option_env", "env", "vite-define"]);
 export const REGISTRY = JSON.parse(readFileSync(new URL("./release-switch-registry.json", import.meta.url), "utf8"));
 REGISTRY.denyNames = [...REGISTRY.denyNames, ...[REGISTRY.webQa.define, ...REGISTRY.webQa.retired].map((name) => ({ name, class: "S1" }))];
 const OS_PROVIDED = new Set(REGISTRY.osProvided);
+const OWNER_SESSION_SET = new Set(OWNER_SESSION_NAMES);
 
 const FEATURE_LINE = /^[\s│├└─|`+\\-]*([A-Za-z0-9_][A-Za-z0-9_-]*)(?: v[^\s]+)? feature "([^"]+)"/;
 
@@ -233,6 +235,10 @@ export function parseInventory(text, label = "switches.json") {
     if (typeof entry?.name !== "string" || !entry.name) { bad("every switch needs a `name`"); continue; }
     if (names.has(entry.name)) bad(`${where} is listed twice`);
     names.add(entry.name);
+    if (OWNER_SESSION_SET.has(entry.name) || entry.class === "S8") {
+      issues.push({ layer: "inventory", rule: "owner-session-declared", file: label, reason: `owner-session-declared: ${where} is an owner-session option (class S8) owned by the crate ${CONTROL_CRATE}; an app's switches.json may not list it` });
+      continue;
+    }
     if (!CLASSES.has(entry.class)) bad(`${where}: \`class\` must be one of S1..S7`);
     if (!CHANNELS.has(entry.channel)) bad(`${where}: \`channel\` must be one of ${[...CHANNELS].join(", ")}`);
     if (FORBIDDEN_CLASSES.has(entry.class)) {
@@ -430,16 +436,23 @@ export function sourceSwitchFindings({ sourceRoot, sourceRoots, inventoryText, i
   const denyFlags = [...REGISTRY.denyNames, ...extraDeny.map((n) => ({ name: typeof n === "string" ? n : n.name }))].map((d) => d.name).filter((n) => n.startsWith("-"));
   const walkRoots = Array.isArray(sourceRoots) && sourceRoots.length ? sourceRoots : [sourceRoot];
   const skipAbs = new Set((skipRoots ?? []).map((dir) => path.resolve(sourceRoot, dir)));
+  const ownerCrateCache = new Map();
   for (const file of walkRoots.flatMap((walkRoot) => [...walkSource(walkRoot, skipAbs)])) {
     let text;
     try { text = readFileSync(file, "utf8"); } catch { continue; }
     const rel = path.relative(sourceRoot, file);
     const bare = BARE_IMPORT.test(text) && /\.rs$/.test(file);
     const buildScript = path.basename(file) === "build.rs";
+    if (owningCrateName(file, { stopAt: sourceRoot, cache: ownerCrateCache }) !== CONTROL_CRATE) {
+      for (const hit of ownerSessionHits(text)) {
+        findings.push({ layer: "inventory", rule: "owner-session-read-outside-owner", file: `${rel}:${lineOf(text, hit.index)}`, reason: `owner-session-read-outside-owner: \`${hit.name}\` is an owner-session option (class S8); only the published crate ${CONTROL_CRATE} may name it, and this file is not in that crate` });
+      }
+    }
     for (const pattern of [...LITERAL_READS, ...helpers.literal, ...(bare ? [BARE_LITERAL] : [])]) {
       pattern.lastIndex = 0;
       for (let m = pattern.exec(text); m; m = pattern.exec(text)) {
         const name = m[1];
+        if (OWNER_SESSION_SET.has(name)) continue;
         if (JS_BUILTINS.has(name) && /\.(ts|tsx|js|mjs|cjs|jsx|vue|svelte)$/.test(file)) continue;
         if (pattern === CARGO_COMPILE_TIME && CARGO_SET.test(name)) continue;
         if (buildScript && (CARGO_SET.test(name) || CARGO_BUILD_SCRIPT_SET.test(name))) continue;
@@ -624,6 +637,7 @@ export function denyNamesFor({ denyNames = REGISTRY.denyNames, appForbid = [] } 
 function needlesFor(denyMap) {
   const needles = [{ rule: "test-mode-capability", name: TEST_MODE_MARKER, buffers: [Buffer.from(TEST_MODE_MARKER, "latin1"), Buffer.from(TEST_MODE_MARKER, "utf16le")] }];
   for (const [name, cls] of denyMap) needles.push({ rule: "release-switch-names", name, cls, buffers: [Buffer.from(name, "latin1"), Buffer.from(name, "utf16le")] });
+  for (const name of OWNER_SESSION_NAMES) if (!denyMap.has(name)) needles.push({ rule: "owner-session-name", name, cls: "S8", buffers: [Buffer.from(name, "latin1"), Buffer.from(name, "utf16le")] });
   return needles;
 }
 
@@ -641,11 +655,23 @@ class SwitchScanner {
     }
     this.tail = Buffer.from(window.subarray(Math.max(0, window.length - (this.max - 1))));
   }
+  ownerSessionNames() {
+    return [...this.hits.values()].filter((n) => n.rule === "owner-session-name").map((n) => n.name);
+  }
   findings(file) {
-    return [...this.hits.values()].map((n) => ({ layer: "binary", rule: n.rule, file, reason: n.rule === "test-mode-capability"
+    return [...this.hits.values()].filter((n) => n.rule !== "owner-session-name").map((n) => ({ layer: "binary", rule: n.rule, file, reason: n.rule === "test-mode-capability"
       ? `test-mode-capability: contains ${TEST_MODE_MARKER} (the \`test-mode\` capability is compiled in)`
       : `release-switch-names: contains the ${n.cls} selector name \`${n.name}\` (release code must not read it)` }));
   }
+}
+
+export function ownerSessionBinaryFindings({ names = [], binaryPaths = [], lockText, pin }) {
+  if (names.length === 0) return [];
+  const where = binaryPaths.join(", ");
+  const list = [...names].sort().join(", ");
+  if (lockText == null) return [{ layer: "binary", rule: "owner-session-without-pinned-control", file: where, reason: `owner-session-without-pinned-control: the binary contains the owner-session name(s) ${list} but no Cargo.lock was read, so nothing shows they come from the published ${CONTROL_CRATE}` }];
+  if (pinnedControlEntry(lockText, pin ?? loadControlPin())) return [];
+  return [{ layer: "binary", rule: "owner-session-without-pinned-control", file: where, reason: `owner-session-without-pinned-control: the binary contains the owner-session name(s) ${list} but Cargo.lock has no pinned release of the published ${CONTROL_CRATE}, so some other code reads them` }];
 }
 
 export function bufferSwitchFindings(buffer, { denyMap = denyNamesFor(), file = "<buffer>" } = {}) {
@@ -672,12 +698,12 @@ function scanFile(file, denyMap) {
       const chunk = buffer.subarray(0, read);
       hash.update(chunk); bytes += read; scanner.push(chunk);
     }
-    return { sha256: hash.digest("hex"), bytes, findings: scanner.findings(file) };
+    return { sha256: hash.digest("hex"), bytes, findings: scanner.findings(file), ownerSession: scanner.ownerSessionNames() };
   } finally { closeSync(fd); }
 }
 
 export function scanSwitchPaths(paths, { denyMap = denyNamesFor() } = {}) {
-  const findings = []; const files = [];
+  const findings = []; const files = []; const ownerSession = new Set();
   const visit = (target) => {
     let st;
     try { st = lstatSync(target); } catch { return; }
@@ -688,9 +714,10 @@ export function scanSwitchPaths(paths, { denyMap = denyNamesFor() } = {}) {
     if (!result) return;
     files.push({ file: target, sha256: result.sha256, bytes: result.bytes });
     findings.push(...result.findings);
+    for (const name of result.ownerSession) ownerSession.add(name);
   };
   for (const target of paths) visit(target);
-  return { findings, receipt: { files, binaries: files.length } };
+  return { findings, receipt: { files, binaries: files.length }, ownerSession: [...ownerSession] };
 }
 
 export function binaryNamesPresent(paths, names) {
@@ -721,22 +748,7 @@ export function binaryNamesPresent(paths, names) {
   return { present, binaries };
 }
 
-export function devExpectPresentFindings({ binaryPaths, expect = [QA_CONTROL_MARKER] }) {
-  const { present, binaries } = binaryNamesPresent(binaryPaths, expect);
-  if (binaries === 0) return [{ layer: "binary", rule: "unscannable", file: binaryPaths.join(", "), reason: "unscannable: no Mach-O, PE or ELF file found in the dev build; the dev self-check cannot run" }];
-  return expect.filter((name) => !present.has(name)).map((name) => ({ layer: "binary", rule: "dev-expect-absent", file: binaryPaths.join(", "), reason: `dev-expect-absent: the dev binary does not contain \`${name}\`; a scan for it in a release binary could not tell a clean build from a renamed or stripped marker` }));
-}
-
-export function devSelfCheckSettings(value) {
-  if (value === undefined) return { expect: [QA_CONTROL_MARKER] };
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    if (typeof value.optOut === "string" && value.optOut.trim() && value.expectPresent === undefined) return { skip: value.optOut.trim() };
-    if (value.optOut === undefined && Array.isArray(value.expectPresent) && value.expectPresent.length > 0 && value.expectPresent.every((name) => typeof name === "string" && name)) return { expect: [...new Set([QA_CONTROL_MARKER, ...value.expectPresent])] };
-  }
-  throw new Error('releaseSwitches.devSelfCheck must be { "expectPresent": ["<string>", ...] } or { "optOut": "<why this dev build has no QA surface>" }');
-}
-
-export function releaseSwitchFindings({ treeText, commands = [], sourceRoot, sourceRoots, skipRoots, inventoryText, binaryPaths = [], appForbid = [], requireBinary = true, bypass = [], remoteHost, remoteLoopback, devtools, envHelpers, presenceAccepted = [] } = {}) {
+export function releaseSwitchFindings({ treeText, commands = [], sourceRoot, sourceRoots, skipRoots, inventoryText, binaryPaths = [], appForbid = [], requireBinary = true, bypass = [], remoteHost, remoteLoopback, devtools, envHelpers, presenceAccepted = [], lockText, controlPin } = {}) {
   const findings = [];
   const bypassed = new Set(bypass);
   const presence = sourceRoot && inventoryText != null ? releasePresenceFindings({ inventoryText, treeText, sourceRoot, sourceRoots, skipRoots, envHelpers }) : { accepted: new Set(), findings: [] };
@@ -753,10 +765,12 @@ export function releaseSwitchFindings({ treeText, commands = [], sourceRoot, sou
     for (const argv of commands) findings.push(...commandSwitchFindings(argv, { allowDevtools: devtools?.mode === "content-only" }));
   }
   if (sourceRoot && inventoryText != null) findings.push(...sourceSwitchFindings({ sourceRoot, sourceRoots, skipRoots, inventoryText, extraDeny: appForbid, envHelpers }));
+  if (lockText != null) findings.push(...controlServiceLockFindings({ lockText, pin: controlPin ?? loadControlPin() }));
   let receipt = { files: [], binaries: 0 };
   if (binaryPaths.length) {
     const scanned = scanSwitchPaths(binaryPaths, { denyMap });
     findings.push(...scanned.findings); receipt = scanned.receipt;
+    findings.push(...ownerSessionBinaryFindings({ names: scanned.ownerSession, binaryPaths, lockText, pin: controlPin }));
     if (requireBinary && receipt.binaries === 0 && findings.length === 0) findings.push({ layer: "binary", rule: "unscannable", file: binaryPaths.join(", "), reason: "unscannable: no Mach-O, PE or ELF file found to scan; cannot verify" });
   }
   return { findings, receipt };

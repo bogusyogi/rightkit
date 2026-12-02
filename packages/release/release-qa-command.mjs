@@ -14,9 +14,9 @@ import { verifySealedRelease } from "./release-state.mjs";
 import { auditMain } from "./release-qa-audit.mjs";
 import { journeyRequiredItem, QA_RUN_ENV, relativePosix, validateJourneysReceipt } from "./release-qa-hardening.mjs";
 import { prepareInstalledArtifacts } from "./release-qa-installed.mjs";
-import { CLASS_A_ENV } from "./gate-seam.mjs";
-import { verdictForCwd } from "./seam-broker.mjs";
 import { QA_SOURCE_LISTING_ENV, writeQaSourceListing } from "./qa-source-listing.mjs";
+import { prepareJourneyInput } from "./qa-journeys-prebuilt.mjs";
+import { gateStateDir } from "./gate-stages.mjs";
 import { main as policyMain } from "./release-qa-policy.mjs";
 import { darwinKeyFile, PROTECTED_SECRETS } from "./protected-credentials.mjs";
 import {
@@ -85,7 +85,7 @@ export function assertSnapshotConfigured(qaConfigFile) {
   if (!named) throw new Error(`QA journeys run on the real app data under a snapshot and restore (GATE-CONTRACT GC-A10, rightkit#1437): ${qaConfigFile} has no usable [snapshot] table (app_name, extra_paths, suite_shared or android, plus process_names and the [[snapshot.credentials]] items a journey changes). Declare it; no memory backend, test-mode or dummy data stands in for it`);
 }
 
-export const SOURCE_QA_REMOVED = "source QA is removed (GATE-CONTRACT GC-A07): QA journeys run after the build against the installed dev copy";
+export const SOURCE_QA_REMOVED = "source QA is removed (GATE-CONTRACT GC-A07): QA journeys run after the build against the installed package";
 
 export async function runQa({ stage, platform, releaseIdArg, configPath, deps = {} }) {
   if (stage === "source") throw new Error(SOURCE_QA_REMOVED);
@@ -158,7 +158,7 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     installedStep = platform === "win" ? "install" : "mount";
     installedMs = msSince(prepareStart);
   }
-  let run, journeysRun = null;
+  let run, journeysRun = null, journeyInput = null;
   let evidenceFile = null, evidence = null, evidenceSha256 = null;
   try {
     const expand = (value) => String(value).replaceAll("{sealedDir}", sealed?.sealedDir ?? "").replaceAll("{releaseId}", releaseId)
@@ -169,7 +169,6 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
       : null;
     const runCwd = appRoot;
     const stageEnv = deps.env ?? process.env;
-    const classAForRoot = sourceListing && stageEnv[CLASS_A_ENV] ? (deps.verdictForCwd ?? verdictForCwd)(stageEnv, journeysBuildWorkspace({ manifestFile: path.resolve(appRoot, journeysConfig.manifest ?? "journeys.toml"), appRoot, args: (journeysConfig.args?.[stage] ?? []).map(String) })) : null;
     const baseEnv = { ...process.env };
     if (!split) {
       for (const k of Object.keys(baseEnv)) {
@@ -177,7 +176,7 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
       }
     }
     const runEnv = {
-      ...baseEnv, ...(sourceListing ? { [QA_SOURCE_LISTING_ENV]: sourceListing } : {}), ...(classAForRoot ? { [CLASS_A_ENV]: classAForRoot } : {}), RIGHT_RELEASE_QA_STAGE: stage, RIGHT_RELEASE_QA_COMMIT: source.commit, RIGHT_RELEASE_QA_RELEASE_ID: releaseId,
+      ...baseEnv, ...(sourceListing ? { [QA_SOURCE_LISTING_ENV]: sourceListing } : {}), RIGHT_RELEASE_QA_STAGE: stage, RIGHT_RELEASE_QA_COMMIT: source.commit, RIGHT_RELEASE_QA_RELEASE_ID: releaseId,
       ...(sealed ? { RIGHT_RELEASE_QA_SEALED_DIR: sealed.sealedDir } : {}), ...(installedDirs.length ? { RIGHTKIT_QA_INSTALLED_DIRS: installedDirs.join(";") } : {}), ...(installedQa?.env ?? {}),
     };
     const args = ["run", "--config", qaConfig, ...((config.qa.args?.[stage] ?? []).map(expand))];
@@ -203,13 +202,20 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
     }
     if (journeysConfig && !journeysConfig.receipt) {
       const journeysStart = clock();
-      journeysRun = execJourneys(runnerFile, ["journeys", "run", "--root", runCwd, ...((journeysConfig.args?.[stage] ?? []).map(expand))], {
+      const home = split ? release.checkout : repoRoot;
+      const commonDir = path.resolve(home, String(gitRunner("git", ["-C", home, "rev-parse", "--git-common-dir"], { encoding: "utf8", windowsHide: true }).stdout ?? "").trim() || ".git");
+      journeyInput = (deps.prepareJourneyInput ?? prepareJourneyInput)({
+        runnerFile, runCwd, args: (journeysConfig.args?.[stage] ?? []).map(expand), env: runEnv, commonDir, commit: source.commit,
+        app: relativePosix(split ? release.snapshot : repoRoot, appRoot) || ".", dir: path.join(gateStateDir(commonDir), "qa-journeys"), spawn: deps.spawnRunner ?? spawnSync,
+      });
+      journeysRun = execJourneys(runnerFile, journeyInput.args, {
         cwd: runCwd, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: runEnv,
       });
       reportTiming("journeys", msSince(journeysStart));
     }
   } finally {
     const cleanupStart = clock();
+    journeyInput?.cleanup();
     installedQa?.cleanup();
     if (installedStep) reportTiming(installedStep, installedMs + msSince(cleanupStart));
   }
@@ -252,36 +258,6 @@ export async function runQa({ stage, platform, releaseIdArg, configPath, deps = 
 function usage(code) {
   console.log("usage: right-release qa --stage installed --platform mac|win [--release <sealed-id>] [--config right-release.config.json]\n       (seals the QA receipt; admission is warn or refuse per app in qa-admission-policy.json; refused inside a QA run)\n       right-release qa audit [--app <dir>] [--json] [--since <YYYY-MM-DD>]\n       right-release qa policy show | set --repo <rightkit checkout> --app <app> --mode warn|refuse --set-by <name> [--stage installed]\n                             | approve-runner --repo <rightkit checkout> --runner <file> --version <v> --platform mac|win --set-by <name> [--note <text>]\n       (policy writes name their checkout with --repo or --dir and are refused inside node_modules or a trusted-gates root)");
   process.exit(code);
-}
-
-export function journeysBuildWorkspace({ manifestFile, appRoot, args = [] }) {
-  if (!existsSync(manifestFile)) return appRoot;
-  const doc = loadTomlParse()(readFileSync(manifestFile, "utf8"));
-  const ids = new Set();
-  for (let index = 0; index < args.length; index += 1) {
-    if (args[index] === "--id" && args[index + 1]) ids.add(String(args[index + 1]));
-    else if (String(args[index]).startsWith("--id=")) ids.add(String(args[index]).slice("--id=".length));
-  }
-  const journeys = (Array.isArray(doc.journey) ? doc.journey : []).filter((journey) => ids.size === 0 || ids.has(String(journey.id)));
-  const wanted = new Set(journeys.filter((journey) => journey.adapter).map((journey) => String(journey.adapter)));
-  const builds = (Array.isArray(doc.adapter) ? doc.adapter : [])
-    .filter((adapter) => Array.isArray(adapter.build) && (ids.size === 0 || wanted.has(String(adapter.name))))
-    .map((adapter) => ({ name: `adapter ${adapter.name}`, command: adapter.build.map(String) }));
-  if (Array.isArray(doc.app_build?.command) && journeys.some((journey) => !journey.adapter)) builds.push({ name: "app_build", command: doc.app_build.command.map(String) });
-  const dirOf = (command) => {
-    const separator = command.indexOf("--");
-    const index = command.findIndex((value, at) => (separator < 0 || at < separator) && (value === "--manifest-path" || value.startsWith("--manifest-path=")));
-    if (index < 0) return appRoot;
-    const manifest = command[index] === "--manifest-path" ? command[index + 1] : command[index].slice("--manifest-path=".length);
-    return manifest ? path.dirname(path.resolve(appRoot, manifest)) : appRoot;
-  };
-  const dirs = new Map();
-  for (const build of builds) { const dir = dirOf(build.command); dirs.set(dir, [...(dirs.get(dir) ?? []), build.name]); }
-  if (dirs.size === 0) return appRoot;
-  if (dirs.size > 1) {
-    throw new Error(`${manifestFile}: the journeys builds of this run select different rustright workspaces (${[...dirs].map(([dir, names]) => `${dir}: ${names.join(", ")}`).join("; ")}); one run carries one Class A verdict, so name one journey set per run with --id`);
-  }
-  return [...dirs.keys()][0];
 }
 
 export async function main(args) {

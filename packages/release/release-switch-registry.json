@@ -31,10 +31,6 @@
       "class": "S1"
     },
     {
-      "name": "RIGHTKIT_QA_HIDDEN",
-      "class": "S1"
-    },
-    {
       "name": "RIGHTKIT_QA_DATA_DIR",
       "class": "S4"
     },
@@ -139,6 +135,19 @@
     "content-only": [
       "devtools",
       "content-devtools"
+    ]
+  },
+  "ownerSession": {
+    "class": "S8",
+    "crate": "rightkit-control",
+    "launchers": [
+      "rightkit-qa"
+    ],
+    "names": [
+      "RIGHTKIT_QA_CONTROL_TOKEN_FILE",
+      "RIGHTKIT_QA_HIDDEN",
+      "RIGHTKIT_QA_MUTE",
+      "RIGHTKIT_QA_WINDOW_LABEL"
     ]
   },
   "webQa": {
