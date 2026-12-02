@@ -149,6 +149,18 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
       }
     } finally { lock.release(); }
   }
+  // A history file this store got before the carry-over existed, still without a row: carry over now, once (`carriedFrom` marks it).
+  if (baseline.size === 0 && earlierStore) {
+    const lock = acquireFileLock(file + ".lock", label + " cache history");
+    try {
+      const again = read();
+      if (again.schema === HISTORY_SCHEMA && !again.carriedFrom && again.stages.A.length === 0 && again.stages.B.length === 0) {
+        fs.mkdirSync(store, { recursive: true });
+        const first = firstDocument();
+        if (first.carriedFrom) { save(first); baseline = rowsFor(first); }
+      } else baseline = rowsFor(again);
+    } finally { lock.release(); }
+  }
 
   // A stage with no history at all, in a store that replaced one which had rows for it, would run every row cold. That is a miss the
   // inputs do not explain: it stops here, before lookup and dispatch, unless Adrian's approval file for this store is present.
