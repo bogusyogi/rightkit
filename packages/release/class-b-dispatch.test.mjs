@@ -41,6 +41,17 @@ test("the gate hands commands over without a per-workspace limit and without a w
   assert.doesNotMatch(gate, /solo\.includes\(unit\) \|\| sidecarBoundCrate/);
 });
 
+// 2026-12-02 RustRight c6a66a4e: the test batch was submitted only after clippy's receipt, 2.6 s after clippy's job
+// ended (JOB_GAP before 8e8c64e3). Tests now queue behind the fast rows at the broker.
+test("with the fast-row stop armed, a chain's tests are handed over while its clippy and doc rows still run", async () => {
+  const started = []; const release = [];
+  const done = scheduleBrokerHostClassB({ scans, lanes, carried: () => true, localJobs: 3, pipeline: Number.POSITIVE_INFINITY, stopBeforeTests: () => false, run: (i) => { started.push(i); return new Promise((resolve) => release.push(resolve)); } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(started, [0, 1, 2, 3, 4, 5], "the test row is queued before any fast row ended");
+  while (release.length) { release.shift()(); await new Promise((resolve) => setImmediate(resolve)); }
+  await done;
+});
+
 test("A1: preSidecarFastDiag drops sidecar-bound crates and test rows while keeping non-Tauri batchable keys identical across Phase 1 and Phase 2", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rk-a1-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

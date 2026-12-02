@@ -2133,30 +2133,27 @@ export async function scheduleBrokerHostClassB({ scans, lanes, carried, localJob
   const take = async () => { while (held >= limit) await new Promise((resolve) => waiters.push(resolve)); held += 1; };
   const free = () => { held -= 1; waiters.shift()?.(); };
   const depth = Math.max(1, Number(pipeline) || 1);
-  const runChain = async (chain, waitBetweenPhases = false) => {
-    const flight = new Set(); let fastDiagDone = false;
+  // A chain's tests are submitted behind its clippy and doc rows, not after their receipts: the broker queues them on
+  // the workspace and starts the next the moment the last ends (AA05). A test row not yet submitted when a fast row
+  // has failed is skipped; one already queued runs.
+  const gated = typeof stopBeforeTests === "function" ? (i) => (fastDiagRow.has(i) || !stopBeforeTests() ? run(i) : undefined) : run;
+  const runGated = async (chain) => {
+    const flight = new Set();
     for (const i of chain) {
       const local = !carried(scans[i]);
-      if (waitBetweenPhases && !fastDiagDone && !fastDiagRow.has(i)) { await Promise.all(flight); fastDiagDone = true; }
       if (local) {
         await Promise.all(flight);
         await take();
-        try { await run(i); } finally { free(); }
+        try { await gated(i); } finally { free(); }
         continue;
       }
       while (flight.size >= depth) await Promise.race(flight);
-      const job = Promise.resolve(run(i)).finally(() => flight.delete(job));
+      const job = Promise.resolve(gated(i)).finally(() => flight.delete(job));
       flight.add(job);
     }
     await Promise.all(flight);
   };
-  if (typeof stopBeforeTests === "function") {
-    await Promise.all([...chains.values()].map((chain) => runChain(chain.filter((i) => fastDiagRow.has(i)), false)));
-    if (stopBeforeTests()) return;
-    await Promise.all([...chains.values()].map((chain) => runChain(chain.filter((i) => !fastDiagRow.has(i)), false)));
-    return;
-  }
-  await Promise.all([...chains.values()].map((chain) => runChain(chain, false)));
+  await Promise.all([...chains.values()].map((chain) => runGated(chain)));
 }
 
 export function laneOf(scan) {
