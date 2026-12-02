@@ -2,6 +2,7 @@
 
 ## 0.10.19
 
+- `OwnerLaunch::fresh_start(bool)`: start the installed app as a first run. Inside an armed snapshot only (refused otherwise), each data root the snapshot holds is moved aside into the snapshot folder before launch, so the app finds no data; paths the snapshot excludes are put back at once, so live state other processes keep is never stranded. The restore puts the owner's data back.
 - `right-ctl-pass` mints an owner pass on macOS: the record is signed by the Mac owner key in the Secure Enclave through the signed helper `owner-pass-key` (source in `macos/owner-pass-key/main.swift`), found with its key handle in `<managed root>/owner-pass`. The account id of a Mac pass is the decimal user id.
 - The owner-door runner of ADR-0005 revision 6. `owner::OwnerApp` is a client for every owner order of `rightkit-control` (`control-<app>-owner`): viewport, focus, pointer, key, type, wait, dom, ax, screenshot and the lease orders. No order carries script.
 - `owner_launch`: starts the installed app with a per-run token, hidden; a restart keeps the token; it refuses to start while the app or one of its named helper processes is running.
