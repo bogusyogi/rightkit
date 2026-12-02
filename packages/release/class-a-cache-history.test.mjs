@@ -33,6 +33,25 @@ test("prior verified results independently determine warm, changed, reverted & m
   assert.deepEqual(openClassAHistory(dirs).forecast([first, changed]).map((r) => r.expected), ["hit", "hit"]);
 });
 
+// 2026-12-02 RustRight c6a66a4e: history recorded by gate ffaac02c, read by gate 9f456ad9, whose cargo-deny key names the
+// cargo version instead of the broker protocol: RK_CACHE_DIVERGENCE refused the run although no input changed.
+test("a key that drifted with unchanged inputs is a divergence under the gate scheme that recorded it, and a miss under another", (t) => {
+  const dirs = location(t);
+  const recorded = fingerprint("cargo-deny", "source-a");
+  const older = openClassAHistory({ ...dirs, keyScheme: "older-gate" });
+  older.record({ fingerprints: [recorded], mismatches: [], retained: [{ id: recorded.id, key: recorded.key, status: "pass" }] });
+  const drifted = { ...recorded, key: createHash("sha256").update("new scheme").digest("hex"), toolVersion: "cargo 1.99.1" };
+  const sameScheme = openClassAHistory({ ...dirs, keyScheme: "older-gate" }).forecast([drifted])[0];
+  assert.equal(sameScheme.expected, "hit");
+  assert.ok(sameScheme.unexpectedDrift?.tool, "the same gate cannot explain its own key: a divergence");
+  const newer = openClassAHistory({ ...dirs, keyScheme: "newer-gate" });
+  const otherScheme = newer.forecast([drifted])[0];
+  assert.equal(otherScheme.expected, "run");
+  assert.match(otherScheme.reason, /key scheme changed: recorded by gate key scheme older-gate, this gate is newer-gate/);
+  newer.record({ fingerprints: [drifted], mismatches: [], retained: [{ id: drifted.id, key: drifted.key, status: "pass" }] });
+  assert.equal(openClassAHistory({ ...dirs, keyScheme: "newer-gate" }).forecast([drifted])[0].expected, "hit", "the run records it under the new scheme");
+});
+
 test("a cache with no history is set aside and restarted by the gate itself, once, in the same place; corrupted history still refuses", (t) => {
   const dirs = location(t);
   fs.mkdirSync(dirs.storeDir);

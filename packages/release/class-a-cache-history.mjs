@@ -7,6 +7,17 @@ import { explainKeyChange } from "./deterministic-scans.mjs";
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const digest = /^[0-9a-f]{64}$/;
+// The gate code that builds row keys. A row's history names the scheme that recorded it: a key that drifted with
+// unchanged inputs under the same scheme is a divergence (the gate cannot explain its own key), while one recorded by
+// another gate build is a key-scheme change, which reads as a miss for that row (AA19), not a refusal.
+const KEY_SCHEME_FILES = ["./deterministic-scans.mjs", "./step1c.mjs", "./class-a-cache-history.mjs", "./bin/rightkit-gate.mjs"];
+export const KEY_SCHEME = (() => {
+  const h = createHash("sha256");
+  for (const file of KEY_SCHEME_FILES) {
+    try { h.update(file).update("\0").update(fs.readFileSync(new URL(file, import.meta.url))); } catch { h.update(file).update("\0absent"); }
+  }
+  return h.digest("hex").slice(0, 16);
+})();
 // Schema 4: compile rows are keyed on cargo version + broker protocol, no broker digest (NN-14), and live in a sibling result store
 // (`rightkit-gate-cache-v4`) with its own `.schema4.json` history file. 0.6.94 keeps `rightkit-gate-cache` + `.json` untouched, and this gate
 // reads what the store before it proved: Class A keys did not change, so their history and result files are carried over and those rows
@@ -42,7 +53,7 @@ function setAside(target) {
   return to;
 }
 
-function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
+function openHistory({ historyRoot, storeDir, onRestart = null, keyScheme = KEY_SCHEME }, stage) {
   const label = "Class " + stage;
   const store = path.resolve(storeDir);
   const relative = path.relative(store, path.resolve(historyRoot));
@@ -204,6 +215,9 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
       if (changes.inputs.length > 0 || commandChanged || changes.invocation || changes.invocationContext) {
         return { id, key, priorKey: prior.last.key, expected: "run", changes, reason: "no prior result for this input, tool & environment identity" };
       }
+      if (prior.last.scheme !== keyScheme) {
+        return { id, key, priorKey: prior.last.key, expected: "run", changes, reason: `key scheme changed: recorded by gate key scheme ${prior.last.scheme ?? "(before key schemes were recorded)"}, this gate is ${keyScheme}` };
+      }
       return { id, key, priorKey: prior.last.key, expected: "hit", unexpectedDrift: changes, reason: "source inputs unchanged; unexpected non-input key drift" };
     });
   }
@@ -236,7 +250,7 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
           entry.sources = entry.sources.filter((item) => item.memberKey !== source.memberKey);
           entry.sources.push(source);
         }
-        entry.last = { key, inputs: row.inputs, toolVersion: row.toolVersion, inherited: row.environment, ...(row.command !== undefined ? { command: row.command } : {}), ...(stage === "B" ? { invocationId: row.invocationId } : {}) };
+        entry.last = { key, scheme: keyScheme, inputs: row.inputs, toolVersion: row.toolVersion, inherited: row.environment, ...(row.command !== undefined ? { command: row.command } : {}), ...(stage === "B" ? { invocationId: row.invocationId } : {}) };
         merged.set(id, entry);
       }
       if (document.schema === 1) document.rows = [...merged];
