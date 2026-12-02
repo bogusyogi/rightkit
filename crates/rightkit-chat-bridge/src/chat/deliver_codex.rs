@@ -1033,11 +1033,7 @@ fn keep_rollout_path(home: &Path, id: &str, recorded: &str) -> PathBuf {
         let mut archived = path.clone().into_os_string();
         archived.push(".zst");
         let archived = PathBuf::from(archived);
-        if archived.is_file() {
-            archived
-        } else {
-            path
-        }
+        if archived.is_file() { archived } else { path }
     };
     let mut known = KNOWN_PATHS
         .lock()

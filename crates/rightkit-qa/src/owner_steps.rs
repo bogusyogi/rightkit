@@ -27,8 +27,8 @@ use crate::check::parse_box;
 use crate::control::{token, Mode, WINDOW_LABEL_ENV};
 use crate::media;
 use crate::owner::{
-    AxReply, Button, ChordReply, ClickOpts, DomMatch, Locator, Modifier, NativeAction, NativeButton,
-    NativePoint, OwnerApp, WaitSpec, WaitState, WaitTarget, USER_ACTIVE_PREFIX,
+    AxReply, Button, ChordReply, ClickOpts, DomMatch, Locator, Modifier, NativeAction,
+    NativeButton, NativePoint, OwnerApp, WaitSpec, WaitState, WaitTarget, USER_ACTIVE_PREFIX,
 };
 use crate::owner_launch::{installed_binary, OwnerLaunch, QuitReport, RunningApp};
 use crate::scenario::{dur, ensure_capture_allowed, pb, pf, pf_or, ps, ps_opt, pv, Ctx};
@@ -273,12 +273,9 @@ impl Ctx<'_> {
 }
 
 fn owner_of<'c>(ctx: &'c Ctx) -> Result<&'c OwnerApp> {
-    ctx.owner
-        .as_ref()
-        .map(|r| r.app.owner())
-        .ok_or_else(|| {
-            Error("no UI app launched through the owner door; add a ui_launch step first".into())
-        })
+    ctx.owner.as_ref().map(|r| r.app.owner()).ok_or_else(|| {
+        Error("no UI app launched through the owner door; add a ui_launch step first".into())
+    })
 }
 
 /// Run one `ui_*` step on the owner door.
@@ -607,11 +604,7 @@ fn native_matches(el: &Value, pick: &Pick) -> bool {
 }
 
 /// Every element of the surface a step reads: the native window `label` names, or the webview.
-fn ax_elements(
-    app: &OwnerApp,
-    p: &Map<String, Value>,
-    window: Option<&str>,
-) -> Result<Vec<Value>> {
+fn ax_elements(app: &OwnerApp, p: &Map<String, Value>, window: Option<&str>) -> Result<Vec<Value>> {
     let label = native_label(p);
     let reply = app.ax(label.as_deref(), window)?;
     Ok(match label {
@@ -691,8 +684,11 @@ fn wait(app: &OwnerApp, p: &Map<String, Value>, window: Option<&str>) -> Result<
     let pick =
         pick_of(p)?.ok_or_else(|| Error("ui_wait needs `selector`, `text` or `role`".into()))?;
     let state = wait_state(&ps_opt(p, "state").unwrap_or_else(|| "present".into()))?;
-    let mut spec = WaitSpec::new(WaitTarget::One(web_locator(&pick)), state)
-        .timeout(dur(p, "timeout_s", 10.0));
+    let mut spec = WaitSpec::new(WaitTarget::One(web_locator(&pick)), state).timeout(dur(
+        p,
+        "timeout_s",
+        10.0,
+    ));
     spec.equals = pv(p, "equals").cloned();
     spec.name = ps_opt(p, "attribute");
     spec.non_empty = pb(p, "non_empty");
@@ -782,12 +778,17 @@ fn choose<'a>(
 ) -> Result<&'a Value> {
     let what = pick.describe();
     if hits.is_empty() {
-        return err(format!("{what} matched no element of native window `{label}`"));
+        return err(format!(
+            "{what} matched no element of native window `{label}`"
+        ));
     }
     match index {
         Some(i) => match hits.get(i) {
             Some(el) => Ok(*el),
-            None => err(format!("index {i} is past the {} matches of {what}", hits.len())),
+            None => err(format!(
+                "index {i} is past the {} matches of {what}",
+                hits.len()
+            )),
         },
         None if hits.len() == 1 => Ok(hits[0]),
         None => err(format!(
@@ -1028,7 +1029,9 @@ fn type_text(app: &OwnerApp, p: &Map<String, Value>, window: Option<&str>) -> Re
         }
         None => {
             if pv(p, "selector").is_some() {
-                return err("ui_type types into the focused element of the webview; click it first");
+                return err(
+                    "ui_type types into the focused element of the webview; click it first",
+                );
             }
             app.type_text(&text, window)?;
             Ok(json!({"ok": true, "target": "webview"}))
