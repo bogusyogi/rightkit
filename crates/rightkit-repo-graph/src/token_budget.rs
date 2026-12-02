@@ -226,8 +226,8 @@ fn byte_capped(
     } = span;
     let mut retained_bytes = 0usize;
     let mut retained_end = end_line;
-    for index in (start_line - 1)..end_line.min(lines.len()) {
-        let line_bytes = lines[index].len() + 1;
+    for (index, line) in lines.iter().enumerate().take(end_line).skip(start_line - 1) {
+        let line_bytes = line.len() + 1;
         if retained_bytes + line_bytes > max_bytes {
             break;
         }

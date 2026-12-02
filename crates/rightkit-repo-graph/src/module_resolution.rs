@@ -1501,7 +1501,7 @@ fn select_wildcard_target(
             match_pattern(key, request).map(|star| (key.as_str(), value, star))
         })
         .collect();
-    matches.sort_by(|left, right| right.0.len().cmp(&left.0.len()));
+    matches.sort_by_key(|entry| std::cmp::Reverse(entry.0.len()));
     let (_, value, star) = matches.first()?;
     select_conditional_target(value, conditions, star)
 }
@@ -1754,7 +1754,7 @@ impl<F: JsFs> JsProject<F> {
                     .map(|star| (pattern.replace('*', "").len(), targets, star))
             })
             .collect();
-        matches.sort_by(|left, right| right.0.cmp(&left.0));
+        matches.sort_by_key(|entry| std::cmp::Reverse(entry.0));
         let Some(best) = matches.first().map(|found| found.0) else {
             return Vec::new();
         };

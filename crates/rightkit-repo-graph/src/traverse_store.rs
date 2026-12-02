@@ -624,9 +624,9 @@ pub fn bounded_path(
     Ok(payload)
 }
 
-fn architecture_sample<'a>(
-    generation: &'a GraphGeneration,
-) -> (Vec<&'a GraphNode>, usize, usize, BTreeMap<String, usize>) {
+fn architecture_sample(
+    generation: &GraphGeneration,
+) -> (Vec<&GraphNode>, usize, usize, BTreeMap<String, usize>) {
     let mut incoming: HashSet<&str> = HashSet::new();
     let mut outgoing: HashSet<&str> = HashSet::new();
     let mut by_kind: BTreeMap<String, usize> = BTreeMap::new();

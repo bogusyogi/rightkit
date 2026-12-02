@@ -310,7 +310,7 @@ fn config_section(
         if edge.kind != "CONFIGURES" {
             continue;
         }
-        let source_own = own.iter().any(|id| *id == edge.source);
+        let source_own = own.contains(&edge.source);
         let target_own = edge
             .target
             .as_deref()

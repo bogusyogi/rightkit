@@ -647,7 +647,7 @@ fn command_position_words(body: &str) -> Vec<String> {
     let mut found: BTreeSet<String> = BTreeSet::new();
     for line in body.lines() {
         let code = line.split('#').next().unwrap_or("");
-        let segments = code.split(|c: char| matches!(c, ';' | '|' | '&' | '(' | ')' | '{' | '`'));
+        let segments = code.split([';', '|', '&', '(', ')', '{', '`']);
         for segment in segments {
             let mut rest = segment.trim_start();
             loop {

@@ -31,9 +31,11 @@ fn open_error(error: StoreError) -> BlueprintError {
     }
 }
 
+type StoredGeneration = (Option<String>, Option<Value>, (u64, u64));
+
 fn identity(
     connection: &rightkit_db::rusqlite::Connection,
-) -> Result<(Option<String>, Option<Value>, (u64, u64)), BlueprintError> {
+) -> Result<StoredGeneration, BlueprintError> {
     let envelope =
         store::read_generation_envelope(connection).map_err(crate::engine::store_error)?;
     let rows = store::stored_graph_rows(connection).map_err(crate::engine::store_error)?;

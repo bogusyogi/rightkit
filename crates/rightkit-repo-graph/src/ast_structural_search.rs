@@ -70,7 +70,7 @@ fn name_matches(node: &GraphNode, name: Option<&str>, exact: bool) -> bool {
         .filter(|value| !value.is_empty())
         .collect();
     if exact {
-        return values.iter().any(|value| *value == name);
+        return values.contains(&name);
     }
     let wanted = name.to_lowercase();
     values

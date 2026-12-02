@@ -1388,7 +1388,7 @@ fn lexical_facts(
                 &symbol.name,
                 symbol.start_line,
                 symbol.end_line,
-                &[symbol.label.clone()],
+                std::slice::from_ref(&symbol.label),
                 "LEXICAL",
                 ConfidenceTier::ExactResolution,
             ));
