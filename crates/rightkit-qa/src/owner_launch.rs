@@ -282,7 +282,9 @@ fn check_env(spec: &OwnerLaunch) -> Result<()> {
         }
         crate::control::env_key_allowed(key, &spec.env_keys, cfg!(target_os = "macos"))?;
         if key.is_empty() || key.contains(['=', '\0']) || value.contains('\0') {
-            return err(format!("environment entry {key:?} cannot be passed to a process"));
+            return err(format!(
+                "environment entry {key:?} cannot be passed to a process"
+            ));
         }
     }
     Ok(())

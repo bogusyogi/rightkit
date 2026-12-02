@@ -397,11 +397,7 @@ pub fn host_grant_check(
         && batch_valid(batch, now)
         && redemption_fits(grant, redemption, now)
         && check_bound(&batch.sig.check, host.id, host.key_hex)
-        && ed25519_verify(
-            &host_key,
-            &redemption_signing_input(redemption),
-            &signature,
-        ))
+        && ed25519_verify(&host_key, &redemption_signing_input(redemption), &signature))
     .then(|| batch.sig.check.clone())
 }
 
@@ -440,10 +436,7 @@ fn member_fits(member: &crate::list::CircleMember) -> bool {
     });
     device.device_id == device_id_for_key(&key)
         && device.schema_version == DEVICE_REF_SCHEMA_VERSION
-        && device
-            .display_name
-            .as_deref()
-            .is_none_or(clean_name)
+        && device.display_name.as_deref().is_none_or(clean_name)
         && relay_ok
 }
 
@@ -471,8 +464,7 @@ pub fn verify_list(
         ));
     }
     pinned_issuer(issuer)?;
-    let signature =
-        unhex_fixed::<64>(&list.signature).ok_or(ListFault::Malformed("hex length"))?;
+    let signature = unhex_fixed::<64>(&list.signature).ok_or(ListFault::Malformed("hex length"))?;
     if !ed25519_verify(issuer_key, &list.signing_input(), &signature) {
         return Err(ListFault::SignatureInvalid);
     }
@@ -525,7 +517,8 @@ pub fn verify_list(
                 }
                 if body.can_admit {
                     if let Some(key) = &body.member_check {
-                        if !keys.contains(key) && check_bound(key, &body.device_id, &body.public_key)
+                        if !keys.contains(key)
+                            && check_bound(key, &body.device_id, &body.public_key)
                         {
                             keys.push(key.clone());
                             admitters.insert(
@@ -638,7 +631,10 @@ pub fn verify_list(
             continue;
         }
         let admit = body.can_admit
-            && matches!(device.platform, DevicePlatform::Mac | DevicePlatform::Windows)
+            && matches!(
+                device.platform,
+                DevicePlatform::Mac | DevicePlatform::Windows
+            )
             && body.member_check.as_ref().is_some_and(|k| {
                 admitters.get(k).is_some_and(|(d, _)| d == id)
                     && check_bound(k, id, &member.public_key)

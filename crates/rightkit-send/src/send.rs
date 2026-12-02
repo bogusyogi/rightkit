@@ -308,14 +308,25 @@ pub fn deliver_phased(
     on: &mut dyn FnMut(Progress),
 ) -> Result<Outcome, SendFailure> {
     let mut phase = FailurePhase::BeforeRequest;
-    deliver_in(me, peer, entries, clipboard, cancel, register, on, &mut phase)
-        .map_err(|error| SendFailure { error, phase })
+    deliver_in(
+        Route { me, peer },
+        entries,
+        clipboard,
+        cancel,
+        register,
+        on,
+        &mut phase,
+    )
+    .map_err(|error| SendFailure { error, phase })
 }
 
-#[allow(clippy::too_many_arguments)]
+struct Route<'a> {
+    me: &'a DeviceInfo,
+    peer: &'a Peer,
+}
+
 fn deliver_in(
-    me: &DeviceInfo,
-    peer: &Peer,
+    route: Route<'_>,
     entries: &[Entry],
     clipboard: bool,
     cancel: &AtomicBool,
@@ -323,6 +334,7 @@ fn deliver_in(
     on: &mut dyn FnMut(Progress),
     phase: &mut FailurePhase,
 ) -> Result<Outcome, Error> {
+    let Route { me, peer } = route;
     // Sends go only over a verified TLS connection to a pinned identity.
     if !peer.https {
         return Err(Error::PeerPlaintext {

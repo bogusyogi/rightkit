@@ -111,8 +111,7 @@ fn scan_zstd<T>(
     loop {
         let start = bytes[..end]
             .iter()
-            .rposition(|b| *b == b'
-')
+            .rposition(|b| *b == b'\n')
             .map_or(0, |at| at + 1);
         let line = &bytes[start..end];
         if !line.is_empty()

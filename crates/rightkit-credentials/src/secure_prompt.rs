@@ -140,9 +140,8 @@ fn prompt(
         const BAD_NAME: &str =
             "The prompt's fixed name is empty, too long or has a control character.";
         let units: Vec<u16> = name.encode_utf16().collect();
-        let fits = !units.is_empty()
-            && units.len() < USER_UNITS
-            && !name.chars().any(char::is_control);
+        let fits =
+            !units.is_empty() && units.len() < USER_UNITS && !name.chars().any(char::is_control);
         if !fits {
             return Err(BAD_NAME.to_string());
         }

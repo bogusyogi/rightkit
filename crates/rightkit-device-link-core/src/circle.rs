@@ -118,10 +118,10 @@ pub use rightkit_device_link_types::circle::{
     CheckKey, EndorsementBatch, EndorsementBody, GrantPair, KeyBinding, MEMBER_CLASS_GUEST,
     MEMBER_CLASS_MEMBER, OwnerSig, Redemption, TokenGrant, secret_hash,
 };
-use rightkit_device_link_types::list::{encode_batches, encode_member, encode_pairs};
 pub use rightkit_device_link_types::list::{
     CircleMember, CircleRevoke, MemberList, circle_pairing_id,
 };
+use rightkit_device_link_types::list::{encode_batches, encode_member, encode_pairs};
 use rightkit_fs::digest::hex;
 use rightkit_owner_approvals::approval_sig::{self, OwnerCheckProof};
 

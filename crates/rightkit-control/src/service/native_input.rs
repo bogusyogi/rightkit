@@ -188,7 +188,9 @@ fn parse_chord(params: &Value) -> Result<Chord, ServiceError> {
         .and_then(Value::as_str)
         .ok_or_else(|| bad("chord needs 'key', such as \"alt+space\""))?;
     if params.get("requires_idle").and_then(Value::as_bool) != Some(true) {
-        return Err(bad("chord sends system input and needs 'requires_idle': true"));
+        return Err(bad(
+            "chord sends system input and needs 'requires_idle': true",
+        ));
     }
     let lower = spec.trim().to_ascii_lowercase();
     let parts: Vec<&str> = lower.split('+').map(str::trim).collect();
@@ -229,7 +231,11 @@ fn parse_click(params: &Value) -> Result<Click, ServiceError> {
             "left" => Button::Left,
             "middle" => Button::Middle,
             "right" => Button::Right,
-            other => return Err(bad(format!("unknown button '{other}': left, middle or right"))),
+            other => {
+                return Err(bad(format!(
+                    "unknown button '{other}': left, middle or right"
+                )))
+            }
         },
         Some(_) => return Err(bad("'button' is left, middle or right")),
     };
@@ -269,7 +275,9 @@ fn parse(params: &Value) -> Result<Request, ServiceError> {
                 .ok_or_else(|| bad("type needs non-empty 'text'"))?;
             let units: Vec<u16> = text.encode_utf16().collect();
             if units.len() > MAX_TYPE_UNITS {
-                return Err(bad(format!("type takes at most {MAX_TYPE_UNITS} UTF-16 units")));
+                return Err(bad(format!(
+                    "type takes at most {MAX_TYPE_UNITS} UTF-16 units"
+                )));
             }
             Ok(Request::Type(units))
         }
@@ -432,7 +440,12 @@ pub fn run(t: &NativeTarget, params: &Value) -> Result<Value, ServiceError> {
             Ok(reply(t, "move", MECH_MOVE, id, Some((sx, sy, cx, cy))))
         }
         Request::Key(key) => {
-            post(hwnd, WM_KEYDOWN, usize::from(key.vk), key_lparam(&key, false))?;
+            post(
+                hwnd,
+                WM_KEYDOWN,
+                usize::from(key.vk),
+                key_lparam(&key, false),
+            )?;
             sleep(PACE);
             post(hwnd, WM_KEYUP, usize::from(key.vk), key_lparam(&key, true))?;
             Ok(reply(t, "key", MECH_KEY, None, None))
@@ -660,8 +673,7 @@ fn send_chord(t: &NativeTarget, chord: &Chord) -> Result<Value, ServiceError> {
     }
     sleep(chord.settle);
 
-    let (foreground_restored, cursor_restored) =
-        restore(prev_fg, prev_cursor, cursor_known, false);
+    let (foreground_restored, cursor_restored) = restore(prev_fg, prev_cursor, cursor_known, false);
     Ok(json!({
         "ok": true,
         "label": t.label,

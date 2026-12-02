@@ -3107,7 +3107,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-control"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "libc",
  "ring",
@@ -3120,7 +3120,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-credentials"
-version = "0.5.11"
+version = "0.5.12"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-child-process",
@@ -3168,7 +3168,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fs"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "libc",
  "sha2 0.11.1",
@@ -3223,7 +3223,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.10.19"
+version = "0.10.20"
 dependencies = [
  "getrandom 0.4.3",
  "png",
@@ -3271,7 +3271,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.13"
+version = "0.8.14"
 dependencies = [
  "block2",
  "libc",

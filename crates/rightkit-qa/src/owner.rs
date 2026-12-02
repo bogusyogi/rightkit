@@ -1114,7 +1114,10 @@ impl OwnerApp {
             client.call("health", json!({}))
         });
         match reply {
-            None => err(format!("token-less probe: no reply within {}ms", timeout.as_millis())),
+            None => err(format!(
+                "token-less probe: no reply within {}ms",
+                timeout.as_millis()
+            )),
             Some(Ok(v)) => err(format!(
                 "the owner door answered a token-less order ({v}): the run token is not enforced"
             )),
