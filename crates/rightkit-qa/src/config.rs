@@ -416,6 +416,8 @@ pub struct SnapshotConfig {
     /// or writes the shared folder. Every suite app that can touch it must be in `process_names`.
     #[serde(default)]
     pub suite_shared: bool,
+    #[serde(default)]
+    pub app_identifier: Option<String>,
     /// An Android app: its package data on the device or emulator.
     #[serde(default)]
     pub android: Option<AndroidSnapshotConfig>,
@@ -485,6 +487,21 @@ impl SnapshotConfig {
                 return err(format!(
                     "[snapshot].exclude entry {p:?} is neither absolute nor home-relative (~/...)"
                 ));
+            }
+        }
+        if let Some(id) = &self.app_identifier {
+            let id = id.trim();
+            let one_name = !id.is_empty()
+                && id != "."
+                && id != ".."
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+            if !one_name
+                || id.len() > 128
+                || id != self.app_identifier.as_deref().unwrap_or_default()
+            {
+                return err("[snapshot].app_identifier must be the app's bundle identifier, one folder name of letters, digits, dots, dashes and underscores");
             }
         }
         for c in &self.credentials {

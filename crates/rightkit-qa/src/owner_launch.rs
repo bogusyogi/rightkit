@@ -1,0 +1,709 @@
+use crate::config::QaConfig;
+use crate::control::token;
+use crate::focus_watch::{FocusReport, FocusWatch};
+use crate::installed::{installed_root_of, installed_roots_with, Os};
+use crate::owner::{app_name_ok, Locator, OwnerApp, WaitSpec};
+use crate::process::{is_alive, kill_tree, Tracker};
+use crate::util::{canonical_plain, err, sleep_ms, tail, Error, Result};
+use rightkit_child_process::OwnedChild;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+pub const ENV_HIDDEN: &str = "RIGHTKIT_QA_HIDDEN";
+pub const ENV_MUTE: &str = "RIGHTKIT_QA_MUTE";
+pub const ENV_WINDOW_LABEL: &str = "RIGHTKIT_QA_WINDOW_LABEL";
+
+#[cfg(windows)]
+const REMOVED_SWITCHES: &[&str] = &[
+    "RIGHTKIT_SUITE_ROOT",
+    "RIGHTKIT_CONTROL_SERVICE",
+    "RIGHTKIT_QA_FOCUS",
+    "RIGHTKIT_QA_BACKGROUND",
+    "RIGHTKIT_QA_NATIVE",
+];
+
+const TOKEN_FILE_NAME: &str = "owner-control.token";
+
+#[derive(Debug, Clone)]
+pub struct OwnerLaunch {
+    pub app: String,
+    pub binary: PathBuf,
+    pub product_dirs: Vec<String>,
+    pub run_dir: PathBuf,
+    pub hidden: bool,
+    pub mute: bool,
+    pub focus: bool,
+    pub window_label: Option<String>,
+    pub helper_processes: Vec<String>,
+    pub startup_timeout: Duration,
+    pub ready: Locator,
+}
+
+impl OwnerLaunch {
+    pub fn new(app: &str, binary: PathBuf, run_dir: PathBuf) -> OwnerLaunch {
+        OwnerLaunch {
+            app: app.to_string(),
+            binary,
+            product_dirs: Vec::new(),
+            run_dir,
+            hidden: true,
+            mute: true,
+            focus: false,
+            window_label: None,
+            helper_processes: Vec::new(),
+            startup_timeout: Duration::from_secs(60),
+            ready: Locator::css("body *"),
+        }
+    }
+
+    pub fn from_config(cfg: &QaConfig, run_dir: PathBuf) -> Result<OwnerLaunch> {
+        let binary = installed_binary(cfg)?;
+        let mut spec = OwnerLaunch::new(&cfg.app, binary, run_dir);
+        spec.product_dirs = cfg.installed_product_dirs();
+        if !cfg.ui.window_label.trim().is_empty() {
+            spec.window_label = Some(cfg.ui.window_label.trim().to_string());
+        }
+        if let Some(seconds) = cfg.ui.startup_timeout_s {
+            spec.startup_timeout = Duration::from_secs(seconds);
+        }
+        Ok(spec)
+    }
+
+    pub fn hidden(mut self, hidden: bool) -> Self {
+        self.hidden = hidden;
+        self
+    }
+
+    pub fn mute(mut self, mute: bool) -> Self {
+        self.mute = mute;
+        self
+    }
+
+    pub fn focus(mut self, focus: bool) -> Self {
+        self.focus = focus;
+        self
+    }
+
+    pub fn helpers<I, S>(mut self, names: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.helper_processes = names.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn ready(mut self, locator: Locator) -> Self {
+        self.ready = locator;
+        self
+    }
+
+    fn process_names(&self) -> Vec<String> {
+        let mut names = self.helper_processes.clone();
+        if let Some(own) = self.binary.file_name().and_then(|n| n.to_str()) {
+            names.push(own.to_string());
+        }
+        names
+    }
+}
+
+#[cfg(windows)]
+fn local_app_data() -> Result<PathBuf> {
+    match std::env::var("LOCALAPPDATA") {
+        Ok(v) if Path::new(&v).is_absolute() => Ok(PathBuf::from(v)),
+        _ => err("LOCALAPPDATA is not an absolute path; the installed app cannot be located"),
+    }
+}
+
+pub fn installed_binary(cfg: &QaConfig) -> Result<PathBuf> {
+    let configured = cfg.ui_binary()?.ok_or_else(|| {
+        Error("the QA config names no [ui] binaries entry for this platform".into())
+    })?;
+    let exe = configured
+        .file_name()
+        .ok_or_else(|| {
+            Error(format!(
+                "[ui] binaries {} has no file name",
+                configured.display()
+            ))
+        })?
+        .to_owned();
+    find_installed(&exe, &cfg.installed_product_dirs())
+}
+
+#[cfg(windows)]
+fn find_installed(exe: &std::ffi::OsStr, dirs: &[String]) -> Result<PathBuf> {
+    let base = local_app_data()?;
+    if dirs.is_empty() {
+        return err("the QA config names no installed product folder ([ui] installed_dirs or a productName)");
+    }
+    let found = dirs
+        .iter()
+        .map(|dir| base.join(dir).join(exe))
+        .find(|p| p.is_file());
+    found.ok_or_else(|| {
+        Error(format!(
+            "no installed copy of {} under {}: install the package output first",
+            exe.to_string_lossy(),
+            dirs.iter()
+                .map(|d| base.join(d).display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn find_installed(exe: &std::ffi::OsStr, dirs: &[String]) -> Result<PathBuf> {
+    if dirs.is_empty() {
+        return err(
+            "the QA config names no installed product name ([ui] installed_dirs or a productName)",
+        );
+    }
+    let applications = Path::new("/Applications");
+    for dir in dirs {
+        if !crate::installed::product_dir_name_ok(dir) {
+            return err(format!(
+                "installed product name {dir:?} is not one folder name"
+            ));
+        }
+        let bundle = applications.join(format!("{}.app", dir.trim()));
+        if !bundle.is_dir() {
+            continue;
+        }
+        let resolved = crate::control::resolve_bundle_executable(&bundle).map(PathBuf::from);
+        let fallback = bundle.join("Contents").join("MacOS").join(exe);
+        if let Some(found) = resolved.or_else(|| Some(fallback).filter(|p| p.is_file())) {
+            return Ok(found);
+        }
+    }
+    err(format!(
+        "no installed copy of {} under {}: install the package output first",
+        exe.to_string_lossy(),
+        dirs.iter()
+            .map(|d| applications
+                .join(format!("{}.app", d.trim()))
+                .display()
+                .to_string())
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn find_installed(_exe: &std::ffi::OsStr, _dirs: &[String]) -> Result<PathBuf> {
+    err("the owner door has an installed-app launch on Windows and macOS only")
+}
+
+pub fn require_installed(binary: &Path, product_dirs: &[String]) -> Result<()> {
+    let os = Os::current();
+    let home = std::env::var("HOME")
+        .ok()
+        .or_else(|| std::env::var("USERPROFILE").ok())
+        .unwrap_or_default();
+    let roots = installed_roots_with(os, &|k| std::env::var(k).ok(), &home, product_dirs);
+    let resolved = canonical_plain(binary)
+        .map_err(|e| Error(format!("cannot resolve {}: {e}", binary.display())))?;
+    match installed_root_of(os, &resolved.display().to_string(), &roots) {
+        Some(_) => Ok(()),
+        None => err(format!(
+            "{} is not under an installed-apps location; the owner door is driven on the installed package output, never a build output",
+            resolved.display()
+        )),
+    }
+}
+
+fn require_pass_files() -> Result<()> {
+    let dir = rightkit_control::pass::pass_path()
+        .ok_or_else(|| Error("this platform has no owner pass location".into()))?;
+    for name in ["pass.json", "pass.sig"] {
+        if !dir.join(name).is_file() {
+            return err(format!(
+                "no owner pass on this machine ({} is missing): run `right-ctl-pass mint --app <name> --days <n>`",
+                dir.join(name).display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn refuse_running(spec: &OwnerLaunch) -> Result<()> {
+    let running = crate::snapshot::running_processes(&spec.process_names())?;
+    if running.is_empty() {
+        return Ok(());
+    }
+    err(format!(
+        "{} is already running ({}); quit it first. One run at a time per app. Nothing was started.",
+        spec.app,
+        running.join(", ")
+    ))
+}
+
+#[derive(Debug, Clone)]
+pub struct QuitReport {
+    pub pid: u32,
+    pub process_gone: bool,
+    pub endpoint_closed: bool,
+    pub helpers_running: Vec<String>,
+    pub focus: Option<FocusReport>,
+}
+
+struct Started {
+    owner: OwnerApp,
+    child: Option<OwnedChild>,
+    pid: u32,
+}
+
+pub struct RunningApp {
+    spec: OwnerLaunch,
+    owner: OwnerApp,
+    child: Option<OwnedChild>,
+    pid: u32,
+    token: String,
+    token_file: PathBuf,
+    log_path: PathBuf,
+    tracker: Tracker,
+    focus: Option<FocusWatch>,
+    focus_final: Option<FocusReport>,
+    stopped: bool,
+}
+
+impl std::ops::Deref for RunningApp {
+    type Target = OwnerApp;
+
+    fn deref(&self) -> &OwnerApp {
+        &self.owner
+    }
+}
+
+#[cfg(windows)]
+fn spawn(
+    spec: &OwnerLaunch,
+    token_file: &Path,
+    log_path: &Path,
+    _deadline: Instant,
+    _focus: Option<&FocusWatch>,
+) -> Result<(u32, Option<OwnedChild>)> {
+    use rightkit_child_process::OwnedCommand;
+    use std::process::{Command, Stdio};
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)?;
+    let log_err = log.try_clone()?;
+    let mut cmd = Command::new(crate::util::plain_path(&spec.binary));
+    cmd.current_dir(&spec.run_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(log_err));
+    for name in REMOVED_SWITCHES {
+        cmd.env_remove(name);
+    }
+    cmd.env(token::ENV_AUTH_FILE, token_file);
+    for (name, on) in [(ENV_HIDDEN, spec.hidden), (ENV_MUTE, spec.mute)] {
+        if on {
+            cmd.env(name, "1");
+        } else {
+            cmd.env_remove(name);
+        }
+    }
+    match &spec.window_label {
+        Some(label) => cmd.env(ENV_WINDOW_LABEL, label),
+        None => cmd.env_remove(ENV_WINDOW_LABEL),
+    };
+    let mut owned = OwnedCommand::from_command(cmd);
+    if spec.hidden {
+        owned.windows_hide();
+    }
+    let child = owned
+        .spawn()
+        .map_err(|e| Error(format!("failed to start {}: {e}", spec.binary.display())))?;
+    Ok((child.id(), Some(child)))
+}
+
+#[cfg(target_os = "macos")]
+fn bundle_of(binary: &Path) -> Result<PathBuf> {
+    let macos = binary.parent();
+    let contents = macos.and_then(Path::parent);
+    let bundle = contents.and_then(Path::parent);
+    match (macos, contents, bundle) {
+        (Some(m), Some(c), Some(b))
+            if m.file_name().is_some_and(|n| n == "MacOS")
+                && c.file_name().is_some_and(|n| n == "Contents")
+                && b.extension().is_some_and(|e| e == "app") =>
+        {
+            Ok(b.to_path_buf())
+        }
+        _ => err(format!(
+            "{} is not the executable of an app bundle (<name>.app/Contents/MacOS/<exe>)",
+            binary.display()
+        )),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn pids_with_command_prefix(prefix: &str) -> std::result::Result<Vec<u32>, String> {
+    use std::process::Command;
+    let out = crate::process::output_bounded(
+        Command::new("ps").args(["-ax", "-o", "pid=,command="]),
+        Duration::from_secs(30),
+    )
+    .map_err(|e| format!("ps PID inventory failed: {e}"))?
+    .ok_or_else(|| "ps PID inventory did not finish within 30s".to_string())?;
+    if !out.status.success() {
+        return Err(format!("ps PID inventory exited with {}", out.status));
+    }
+    let mut pids = vec![];
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let line = line.trim_start();
+        let Some((pid, cmd)) = line.split_once(' ') else {
+            continue;
+        };
+        if cmd.trim_start().starts_with(prefix) {
+            pids.push(
+                pid.trim()
+                    .parse::<u32>()
+                    .map_err(|e| format!("invalid PID inventory row: {e}"))?,
+            );
+        }
+    }
+    Ok(pids)
+}
+
+#[cfg(target_os = "macos")]
+fn spawn(
+    spec: &OwnerLaunch,
+    token_file: &Path,
+    log_path: &Path,
+    deadline: Instant,
+    focus: Option<&FocusWatch>,
+) -> Result<(u32, Option<OwnedChild>)> {
+    use std::process::Command;
+    let bundle = std::fs::canonicalize(bundle_of(&std::fs::canonicalize(&spec.binary)?)?)?;
+    let needle = format!("{}/Contents/MacOS/", bundle.display());
+    if let (Some(watch), Some(executable)) =
+        (focus, crate::control::resolve_bundle_executable(&bundle))
+    {
+        watch.track_prefix(executable);
+    }
+    let token_text = token_file
+        .to_str()
+        .ok_or_else(|| Error("the token file path is not valid UTF-8".into()))?;
+    let mut env: Vec<(&str, String)> = vec![(token::ENV_AUTH_FILE, token_text.to_string())];
+    for (name, on) in [(ENV_HIDDEN, spec.hidden), (ENV_MUTE, spec.mute)] {
+        if on {
+            env.push((name, "1".to_string()));
+        }
+    }
+    if let Some(label) = &spec.window_label {
+        env.push((ENV_WINDOW_LABEL, label.clone()));
+    }
+    let mut cmd = Command::new("open");
+    cmd.current_dir(&spec.run_dir);
+    if spec.hidden {
+        cmd.args(["-g", "-j", "-n"]);
+    } else {
+        cmd.arg("-n");
+    }
+    for (name, value) in &env {
+        crate::control::env_key_allowed(name, &[], true)?;
+        cmd.arg("--env").arg(format!("{name}={value}"));
+    }
+    cmd.arg("--stdout")
+        .arg(log_path)
+        .arg("--stderr")
+        .arg(log_path)
+        .arg(&bundle);
+    let status = crate::process::status_bounded(&mut cmd, Duration::from_secs(60))?
+        .ok_or_else(|| Error("`open` did not return within 60s".into()))?;
+    if !status.success() {
+        return err(format!("open exited {status}"));
+    }
+    loop {
+        if let Some(pid) = pids_with_command_prefix(&needle)
+            .ok()
+            .and_then(|pids| pids.into_iter().next())
+        {
+            return Ok((pid, None));
+        }
+        if Instant::now() >= deadline {
+            return err("launched app pid not found");
+        }
+        sleep_ms(100);
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn spawn(
+    _spec: &OwnerLaunch,
+    _token_file: &Path,
+    _log_path: &Path,
+    _deadline: Instant,
+    _focus: Option<&FocusWatch>,
+) -> Result<(u32, Option<OwnedChild>)> {
+    let _ = (ENV_HIDDEN, ENV_MUTE, ENV_WINDOW_LABEL);
+    err("the owner door has an installed-app launch on Windows and macOS only")
+}
+
+fn await_door(
+    spec: &OwnerLaunch,
+    token: &str,
+    pid: u32,
+    deadline: Instant,
+    log_path: &Path,
+) -> Result<OwnerApp> {
+    let mut last;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match OwnerApp::try_connect(&spec.app, token, left.min(Duration::from_secs(5))) {
+            Ok(owner) => return Ok(owner),
+            Err(e) => last = e,
+        }
+        if !is_alive(pid) {
+            return err(format!(
+                "{} exited before its owner door came up (pid {pid}); log tail: {}",
+                spec.app,
+                log_tail(log_path)
+            ));
+        }
+        if Instant::now() >= deadline {
+            return err(format!(
+                "no owner door `control-{}-owner` within {}ms (last: {last}). The door opens only with a valid owner pass for this machine, account and app; log tail: {}",
+                spec.app,
+                spec.startup_timeout.as_millis(),
+                log_tail(log_path)
+            ));
+        }
+        sleep_ms(100);
+    }
+}
+
+fn log_tail(path: &Path) -> String {
+    std::fs::read(path)
+        .map(|b| tail(&String::from_utf8_lossy(&b), 1500))
+        .unwrap_or_default()
+}
+
+fn stop_process(child: &mut Option<OwnedChild>, pid: u32) {
+    if let Some(mut c) = child.take() {
+        if let (_, Some(note)) = crate::process::terminate_bounded(&mut c) {
+            eprintln!("{note}");
+        }
+    }
+    kill_tree(pid);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && is_alive(pid) {
+        sleep_ms(50);
+    }
+}
+
+impl RunningApp {
+    pub fn launch(spec: OwnerLaunch, tracker: &Tracker) -> Result<RunningApp> {
+        if !app_name_ok(&spec.app) {
+            return err(format!(
+                "app name `{}` must be lowercase letters, digits and dashes",
+                spec.app
+            ));
+        }
+        crate::snapshot::require_armed()?;
+        require_installed(&spec.binary, &spec.product_dirs)?;
+        require_pass_files()?;
+        if !spec.run_dir.is_absolute() {
+            return err(format!(
+                "the run directory must be absolute: {}",
+                spec.run_dir.display()
+            ));
+        }
+        std::fs::create_dir_all(&spec.run_dir)?;
+        refuse_running(&spec)?;
+        let token_file = spec.run_dir.join(TOKEN_FILE_NAME);
+        let token = token::write_file(&token_file)?;
+        let log_path = spec.run_dir.join(format!("app-{}.log", spec.app));
+        let focus = spec.hidden.then(|| FocusWatch::start(true));
+        let started = match RunningApp::start(
+            &spec,
+            tracker,
+            &token,
+            &token_file,
+            &log_path,
+            focus.as_ref(),
+        ) {
+            Ok(started) => started,
+            Err(e) => {
+                let _ = std::fs::remove_file(&token_file);
+                return Err(e);
+            }
+        };
+        let mut app = RunningApp {
+            spec,
+            owner: started.owner,
+            child: started.child,
+            pid: started.pid,
+            token,
+            token_file,
+            log_path,
+            tracker: tracker.clone(),
+            focus,
+            focus_final: None,
+            stopped: false,
+        };
+        if let Err(e) = app.finish_launch() {
+            let _ = app.quit();
+            return Err(e);
+        }
+        Ok(app)
+    }
+
+    fn start(
+        spec: &OwnerLaunch,
+        tracker: &Tracker,
+        token: &str,
+        token_file: &Path,
+        log_path: &Path,
+        focus: Option<&FocusWatch>,
+    ) -> Result<Started> {
+        let deadline = Instant::now() + spec.startup_timeout;
+        let (pid, mut child) = spawn(spec, token_file, log_path, deadline, focus)?;
+        if let Some(watch) = focus {
+            watch.track_primary(pid);
+        }
+        tracker.register(pid, &spec.app);
+        let owner = match await_door(spec, token, pid, deadline, log_path) {
+            Ok(owner) => owner,
+            Err(e) => {
+                stop_process(&mut child, pid);
+                tracker.forget(pid);
+                return Err(e);
+            }
+        };
+        owner.set_pid(pid);
+        Ok(Started { owner, child, pid })
+    }
+
+    fn finish_launch(&mut self) -> Result<()> {
+        let ready = WaitSpec::present(self.spec.ready.clone()).timeout(self.spec.startup_timeout);
+        self.owner.wait_for(&ready, None).map_err(|e| {
+            Error(format!(
+                "{} window never became ready: {e}; log tail: {}",
+                self.spec.app,
+                log_tail(&self.log_path)
+            ))
+        })?;
+        if self.spec.focus {
+            self.owner.focus(None).map_err(|e| {
+                Error(format!(
+                    "focus requested but the window could not be focused: {e}"
+                ))
+            })?;
+        }
+        Ok(())
+    }
+
+    pub fn owner(&self) -> &OwnerApp {
+        &self.owner
+    }
+
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    pub fn token_file(&self) -> &Path {
+        &self.token_file
+    }
+
+    pub fn log_path(&self) -> &Path {
+        &self.log_path
+    }
+
+    pub fn spec(&self) -> &OwnerLaunch {
+        &self.spec
+    }
+
+    pub fn focus_report(&self) -> Option<FocusReport> {
+        match &self.focus {
+            Some(watch) => Some(watch.report()),
+            None => self.focus_final.clone(),
+        }
+    }
+
+    pub fn restart(&mut self) -> Result<()> {
+        if self.stopped {
+            return err("the app was quit; a quit run cannot restart");
+        }
+        let endpoint = self.owner.endpoint();
+        stop_process(&mut self.child, self.pid);
+        if is_alive(self.pid) {
+            return err(format!(
+                "{} (pid {}) is still running; it cannot be relaunched",
+                self.spec.app, self.pid
+            ));
+        }
+        self.tracker.forget(self.pid);
+        if !endpoint.is_empty() && rightkit_daemon::probe_endpoint(&endpoint) {
+            return err(format!(
+                "the owner endpoint of {} is still open after the process ended",
+                self.spec.app
+            ));
+        }
+        crate::snapshot::require_armed()?;
+        let on_disk = token::read_file(&self.token_file)?;
+        if on_disk != self.token {
+            return err(format!(
+                "the run's token file {} no longer holds this run's token",
+                self.token_file.display()
+            ));
+        }
+        require_pass_files()?;
+        let started = RunningApp::start(
+            &self.spec,
+            &self.tracker,
+            &self.token,
+            &self.token_file,
+            &self.log_path,
+            self.focus.as_ref(),
+        )?;
+        self.owner = started.owner;
+        self.child = started.child;
+        self.pid = started.pid;
+        self.finish_launch()
+    }
+
+    pub fn quit(&mut self) -> Result<QuitReport> {
+        if self.stopped {
+            return err("the app was already quit");
+        }
+        self.stopped = true;
+        let endpoint = self.owner.endpoint();
+        stop_process(&mut self.child, self.pid);
+        let focus = self.focus.take().map(|mut watch| watch.finish());
+        self.focus_final = focus.clone();
+        let process_gone = !is_alive(self.pid);
+        if process_gone {
+            self.tracker.forget(self.pid);
+        }
+        let endpoint_closed = endpoint.is_empty() || !rightkit_daemon::probe_endpoint(&endpoint);
+        let _ = std::fs::remove_file(&self.token_file);
+        let helpers_running = if self.spec.helper_processes.is_empty() {
+            Vec::new()
+        } else {
+            crate::snapshot::running_processes(&self.spec.helper_processes)?
+        };
+        Ok(QuitReport {
+            pid: self.pid,
+            process_gone,
+            endpoint_closed,
+            helpers_running,
+            focus,
+        })
+    }
+}
+
+impl Drop for RunningApp {
+    fn drop(&mut self) {
+        if !self.stopped {
+            if let Err(e) = self.quit() {
+                eprintln!("owner app stop failed: {e}");
+            }
+        }
+    }
+}

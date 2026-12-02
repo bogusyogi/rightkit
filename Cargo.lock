@@ -12812,13 +12812,14 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.10.18"
+version = "0.11.0"
 dependencies = [
  "getrandom 0.4.3",
  "png",
  "rightkit-automation",
  "rightkit-browser",
  "rightkit-child-process",
+ "rightkit-control",
  "rightkit-credentials",
  "rightkit-daemon",
  "rightkit-fs",

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.0
+
+- The owner-door runner of ADR-0005 revision 6. `owner::OwnerApp` is a client for every owner order of `rightkit-control` (`control-<app>-owner`): viewport, focus, pointer, key, type, wait, dom, ax, screenshot and the lease orders. No order carries script.
+- `owner_launch`: starts the installed app with a per-run token, hidden; a restart keeps the token; it refuses to start while the app or one of its named helper processes is running.
+- `focus_watch` (and `macos_focus` on macOS): the proof that the app never came to the front during a hidden run; the verdict is returned when the run quits.
+- `pass_mint` and the `right-ctl-pass` tool: mint an owner pass for this computer, signed by its security-chip key (Windows).
+- Snapshot: Windows Credential Manager items and WebView2 user data are saved and restored with the data folders; on macOS the Keychain items whose service starts with the app id are saved and restored without ever prompting, and WebKit storage is not copied (a journey that changes it puts it back through the app).
+- `journeys::reuse`: a journey keeps its last passing receipt while the fingerprint of everything it exercises is unchanged. With nothing declared the input is the whole installed artifact; a journey narrows it with `inputs` globs, and a glob that matches nothing is an error. Rust inputs are the `cargo metadata` package closure, read through the broker client. A reused receipt records the artifact it ran on.
+- Depends on `rightkit-control` 0.5.1 with `default-features = false` (the pass module, no Tauri).
+- The script-evaluation paths (`eval`, `js`, `wait_js`) are still present; they are removed when the three apps' journeys run on the owner door.
+
 ## 0.10.18
 
 - macOS and Linux: a QA home's directory name is short enough that the app's control socket stays inside the home. The name was `<label>-<16 hex>`; the socket path under it is at most 100 bytes only for a label of 5 characters or fewer, and past that `rightkit-daemon` moves the socket to a fallback in the binding process's temp directory. Pulse's Mac journey (label `pulse-hub`, path 104 bytes) launched the hub, which printed its control banner and never published a control record, and the runner waited out its 90 s (29 Nov, three runs); the same build's functional run (label `pulse`, 100 bytes) passed. The suffix is now 8 to 16 hex digits, as many as keep the name within 22 bytes, so labels up to 13 characters stay in the suite folder. Homes named by earlier versions are still recognised. Windows is unchanged (named pipes).

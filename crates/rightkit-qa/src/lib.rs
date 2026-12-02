@@ -75,6 +75,7 @@ pub mod display_prefs;
 pub mod embedded;
 pub mod engine;
 pub mod evidence;
+pub mod focus_watch;
 pub mod frametrace;
 pub mod guard;
 pub mod harness;
@@ -103,9 +104,12 @@ pub mod mock;
 pub mod onboarding_qa;
 /// Journey helpers for native overlay windows the app reports itself: step report, hit-box and open/close waits.
 pub mod overlay_qa;
+pub mod owner;
+pub mod owner_launch;
 pub mod page;
 /// Page-audit probes and helpers for visual journeys on a live app: layout measurement, footer and tooltip geometry, hover and theme helpers.
 pub mod page_audit;
+pub mod pass_mint;
 pub mod plugin;
 pub mod pool;
 pub mod process;
