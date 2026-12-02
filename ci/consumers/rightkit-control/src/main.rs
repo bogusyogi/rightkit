@@ -163,14 +163,23 @@ fn main() {
     assert_eq!(impossible.expiry(), Err(PassError::Malformed));
     assert_eq!(impossible.machine_id(), Err(PassError::Malformed));
 
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "macos")) {
         let facts = machine_facts().expect("this computer's facts");
         assert_ne!(facts.machine_id_sha256, [0u8; 32]);
-        assert!(
-            facts.os_account_sid.starts_with("S-1-"),
-            "{}",
-            facts.os_account_sid
-        );
+        if cfg!(windows) {
+            assert!(
+                facts.os_account_sid.starts_with("S-1-"),
+                "{}",
+                facts.os_account_sid
+            );
+        } else {
+            assert!(
+                !facts.os_account_sid.is_empty()
+                    && facts.os_account_sid.bytes().all(|b| b.is_ascii_digit()),
+                "{}",
+                facts.os_account_sid
+            );
+        }
         let path = pass_path().expect("the pass path");
         assert!(
             path.ends_with("RightKit/owner-pass") || path.ends_with("RightKit\\owner-pass"),

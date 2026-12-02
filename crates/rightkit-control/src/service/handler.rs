@@ -1,10 +1,10 @@
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use super::native_window::NativeTarget;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use super::owner;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use super::session::Opened;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use super::viewport::PlacementGate;
 use super::{CommandFn, SignedApp};
 use rightkit_agent_tools::{AppProfile, CLIENT_APP, ERR_INVALID_ARGS, ERR_NOT_ALLOWED};
@@ -25,7 +25,7 @@ struct PublicDoor<R: Runtime> {
     owner_session: bool,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 pub fn start<R: Runtime>(
     handle: &AppHandle<R>,
     app: &'static str,
@@ -59,7 +59,7 @@ pub fn start<R: Runtime>(
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn start<R: Runtime>(
     handle: &AppHandle<R>,
     app: &'static str,

@@ -74,7 +74,7 @@ fn parse_value(rest: &str) -> Result<Option<String>> {
     }
     if let Some(hex) = rest.strip_prefix("0x") {
         let digits: String = hex.chars().take_while(char::is_ascii_hexdigit).collect();
-        if digits.len() % 2 != 0 {
+        if !digits.len().is_multiple_of(2) {
             return err("a keychain attribute has an odd-length hex value");
         }
         let bytes = (0..digits.len())

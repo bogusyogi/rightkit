@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- The owner door on macOS: `control-<app>-owner` is hosted on a Mac under the same rule as on Windows (owner pass verified, then the run's token file, the pass checked again on every order). Page orders, real input, viewport, screenshot and focus drive the WKWebView; `focus` never brings the app forward or shows a hidden window. Native-window orders answer `no_such_target` on macOS.
+- `pass::pass_path` and `pass::machine_facts` on macOS: the pass lives in `~/Library/Application Support/RightKit/owner-pass`, the machine id is the SHA-256 of the hardware UUID text, the account id is the decimal user id.
+- `OWNER_KEYS` gains the Mac owner key (P-256, Secure Enclave).
+
 ## 0.5.1
 
 - Add `Control::native_window_in(label, find)`: `find` returns the `(pid, hwnd)` of a window in another process of the same app (a separate Win32 process such as a notch). The owner door's `ax` and `screenshot` for that label look the window up under the given pid. Read-only and owner door only, exactly like `native_window`, which is unchanged; no input order reaches a native window.

@@ -26,6 +26,7 @@ pub enum KeyEv {
         chars: String,
         flags: u64,
     },
+    #[cfg(windows)]
     Text(String),
 }
 
