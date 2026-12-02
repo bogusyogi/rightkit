@@ -12927,7 +12927,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-repo-graph"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "arborium-rescript",
  "getrandom 0.4.3",

@@ -405,17 +405,48 @@ pub fn doctor(repo_root: impl Into<String>, full: bool) -> Value {
     let repo_root = repo_root.into();
     let root = std::path::Path::new(&repo_root);
     let generated_at = chrono_now_iso();
-    let (mut state, errors, warnings, reasons) = native_store_diagnostics(root);
+    let (mut state, errors, mut warnings, mut reasons) = native_store_diagnostics(root);
     let graph_db_shown = crate::graph_dir::graph_db_display(root);
 
-    // Fold errors into the state only when the store itself is not already
-    // missing/corrupt, matching legacy's early return for those two states.
-    if state != "missing" && state != "corrupt" {
-        state = if !errors.is_empty() {
-            "broken".to_string()
+    // A readable store is `ready` only while its generation matches the source: any other
+    // verdict names its reason, so `degraded` is never reported without one.
+    if state == "ready" {
+        if !errors.is_empty() {
+            state = "broken".to_string();
         } else {
-            "degraded".to_string()
-        };
+            let stale = match status(repo_root.clone(), None) {
+                Ok(status) => {
+                    let freshness = status
+                        .get("state")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unavailable")
+                        .to_string();
+                    let paths = status
+                        .pointer("/freshnessReceipt/staleSources/pathsCount")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    (freshness != "fresh").then(|| {
+                        (
+                            "stale_graph",
+                            format!(
+                                "Blueprint graph is {freshness} against the working tree ({paths} stale source paths); run `blueprint refresh`."
+                            ),
+                        )
+                    })
+                }
+                Err(error) => Some((
+                    "status_unavailable",
+                    format!("Blueprint status could not be read: {error}"),
+                )),
+            };
+            if let Some((code, message)) = stale {
+                warnings.push(message.clone());
+                reasons.push(
+                    serde_json::json!({"code": code, "severity": "warning", "message": message}),
+                );
+                state = "degraded".to_string();
+            }
+        }
     }
 
     serde_json::json!({
