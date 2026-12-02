@@ -3286,7 +3286,7 @@ export function readAnsweringRoots({ endpoint, identity, connect = (target) => n
     const finish = (result) => { if (settled) return; settled = true; clearTimeout(timer); try { conn?.destroy(); } catch {  } resolve(result); };
     const problem = (why) => finish({ ok: false, problem: why });
     try { conn = connect(endpoint); } catch (e) { problem(`cannot connect to the broker at ${endpoint} (${e?.code ?? e?.message ?? e})`); return; }
-    timer = setTimeout(() => problem(`the broker at ${endpoint} reported no roots within ${timeoutMs} ms`), timeoutMs);
+    timer = setTimeout(() => setImmediate(() => problem(`the broker at ${endpoint} reported no roots within ${timeoutMs} ms`)), timeoutMs);
     conn.on("connect", () => { try { conn.write(`${JSON.stringify({ type: "STATUS", protocol: BUILD_CONTROL_PROTOCOL, runtime: identity, id: HANDSHAKE_PROBE_ID })}\n`); } catch (e) { problem(`cannot send the probe to the broker at ${endpoint} (${e?.message ?? e})`); } });
     conn.on("data", (chunk) => {
       buffer += String(chunk);

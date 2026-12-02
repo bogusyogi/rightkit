@@ -62,7 +62,9 @@ export function wireStatus({ endpoint, protocol, runtime, id, timeoutMs = 15_000
     const finish = (frame) => { if (settled) return; settled = true; clearTimeout(timer); try { conn?.destroy(); } catch {  } resolve(frame); };
     if (typeof endpoint !== "string" || !endpoint || typeof id !== "string" || !id) { finish(null); return; }
     try { conn = connect(endpoint); } catch { finish(null); return; }
-    timer = setTimeout(() => finish(null), timeoutMs); timer.unref?.();
+    // The deadline measures the broker, not this process: a timer that comes due while the event loop was held by
+    // synchronous work (a long in-process scan) yields one poll turn first, so an answer already on the pipe is read.
+    timer = setTimeout(() => setImmediate(() => finish(null)), timeoutMs); timer.unref?.();
     conn.on("connect", () => { try { conn.write(`${JSON.stringify({ type: "STATUS", protocol, runtime, id })}\n`); } catch { finish(null); } });
     conn.on("data", (chunk) => {
       buffer += String(chunk);
