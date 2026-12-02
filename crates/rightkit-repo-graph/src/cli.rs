@@ -190,6 +190,29 @@ pub fn search(
     )
 }
 
+/// [`search`] with an `astPattern` (`kind`, `label`, `name`, `exactName`, `pathPrefix`,
+/// `declaringType`, `relation`, `limit`): the answer carries a `structural` section from
+/// `ast_structural_search::search_ast_structure` beside the lexical candidates.
+pub fn search_structural(
+    repo_root: impl Into<String>,
+    query_text: impl Into<String>,
+    ast_pattern: Value,
+    limit: Option<usize>,
+    deadline_ms: Option<u64>,
+) -> Result<Value, BlueprintError> {
+    let mut input = serde_json::json!({"query": query_text.into(), "astPattern": ast_pattern});
+    if let Some(limit) = limit {
+        input["maxCandidates"] = Value::from(limit);
+    }
+    run_query(
+        "cli-search-structural",
+        Operation::Search,
+        repo_root,
+        input,
+        deadline_ms,
+    )
+}
+
 /// Resolve a source-bound seed and return the bounded recall projection.
 pub fn recall(
     repo_root: impl Into<String>,
@@ -692,7 +715,8 @@ pub fn languages() -> Value {
 /// Native `blueprint rules [check|baseline|explain]` (CLI parity,
 /// `commands.mjs:458` case `"rules"`). Delegates to
 /// `crate::lib_cli_rules::run`, returning the legacy typed error code/exit
-/// class on failure via `BlueprintError`.
+/// class on failure via `BlueprintError`. `baseline` here answers its rule count only;
+/// [`rules_baseline`] captures one.
 pub fn rules(
     repo_root: impl Into<String>,
     subcommand: Option<&str>,
@@ -700,4 +724,301 @@ pub fn rules(
     let repo_root = repo_root.into();
     crate::lib_cli_rules::run(std::path::Path::new(&repo_root), subcommand)
         .map_err(|error| BlueprintError::new(error.code(), error.message()))
+}
+
+/// `rules baseline [name]`: evaluate `blueprint.rules.yml` over the current generation and
+/// capture the unsuppressed violations as the named baseline (`default` when no name is given)
+/// in the repository's `rules-baselines` state directory.
+pub fn rules_baseline(
+    repo_root: impl Into<String>,
+    name: Option<&str>,
+) -> Result<Value, BlueprintError> {
+    let repo_root = repo_root.into();
+    crate::lib_cli_rules::capture_baseline(std::path::Path::new(&repo_root), name)
+}
+
+/// `neighborhood <anchor...>`: the bounded local subgraph around the anchors (node ids, file
+/// paths or symbol paths), as `RepositoryNeighborhoodV1`. `allow_stale` of `Some(false)` refuses
+/// a graph that is not fresh with `stale_blocked`; otherwise a stale answer carries `stale: true`.
+pub fn neighborhood(
+    repo_root: impl Into<String>,
+    anchors: &[String],
+    budget_tokens: Option<f64>,
+    max_hops: Option<usize>,
+    allow_stale: Option<bool>,
+    deadline_ms: Option<u64>,
+) -> Result<Value, BlueprintError> {
+    let mut input = serde_json::json!({"anchors": anchors});
+    if let Some(budget) = budget_tokens {
+        input["budgetTokens"] = Value::from(budget);
+    }
+    if let Some(hops) = max_hops {
+        input["maxHops"] = Value::from(hops);
+    }
+    if let Some(allow) = allow_stale {
+        input["allowStale"] = Value::from(allow);
+    }
+    run_query(
+        "cli-neighborhood",
+        Operation::Neighborhood,
+        repo_root,
+        input,
+        deadline_ms,
+    )
+}
+
+/// Bounded, ranked traversal with a continuation cursor (`traverse`): `input.kind` is
+/// `neighbors`, `impact`, `path`, `architecture` or `mermaid`.
+pub fn traverse(
+    repo_root: impl Into<String>,
+    input: Value,
+    deadline_ms: Option<u64>,
+) -> Result<Value, BlueprintError> {
+    run_query(
+        "cli-traverse",
+        Operation::Traverse,
+        repo_root,
+        input,
+        deadline_ms,
+    )
+}
+
+/// Read-only freshness observation: watcher clocks, journal, pending domains and a bounded live
+/// observation of the working tree.
+pub fn freshness_observe(
+    repo_root: impl Into<String>,
+    deadline_ms: Option<u64>,
+) -> Result<Value, BlueprintError> {
+    run_query(
+        "cli-freshness-observe",
+        Operation::FreshnessObserve,
+        repo_root,
+        serde_json::json!({}),
+        deadline_ms,
+    )
+}
+
+/// Bring the graph to the current source (a refresh when the observation is not caught up) and
+/// record a durable generation receipt.
+pub fn freshness_barrier(
+    repo_root: impl Into<String>,
+    deadline_ms: Option<u64>,
+) -> Result<Value, BlueprintError> {
+    run_query(
+        "cli-freshness-barrier",
+        Operation::FreshnessBarrier,
+        repo_root,
+        serde_json::json!({}),
+        deadline_ms,
+    )
+}
+
+/// Reconcile the store with the tree by content digest and report what changed.
+pub fn freshness_reconcile(
+    repo_root: impl Into<String>,
+    deadline_ms: Option<u64>,
+) -> Result<Value, BlueprintError> {
+    run_query(
+        "cli-freshness-reconcile",
+        Operation::FreshnessReconcile,
+        repo_root,
+        serde_json::json!({}),
+        deadline_ms,
+    )
+}
+
+/// The working-tree overlay as typed candidates: dirty files with their diffs, and files whose
+/// content has moved past the generation.
+pub fn freshness_overlay(
+    repo_root: impl Into<String>,
+    include_live: bool,
+    deadline_ms: Option<u64>,
+) -> Result<Value, BlueprintError> {
+    run_query(
+        "cli-freshness-overlay",
+        Operation::FreshnessOverlay,
+        repo_root,
+        serde_json::json!({"live": include_live}),
+        deadline_ms,
+    )
+}
+
+/// `phase2 plan`: which claim verdicts and understanding dimensions are reusable. `input` may
+/// carry `verdicts`, `understanding`, `write` and `completePending`.
+pub fn phase2_plan(
+    repo_root: impl Into<String>,
+    input: Value,
+    deadline_ms: Option<u64>,
+) -> Result<Value, BlueprintError> {
+    run_query(
+        "cli-phase2-plan",
+        Operation::Phase2Plan,
+        repo_root,
+        input,
+        deadline_ms,
+    )
+}
+
+/// Whether the phase-2 artifacts are complete and bound to the current generation.
+pub fn phase2_verify(
+    repo_root: impl Into<String>,
+    input: Value,
+    deadline_ms: Option<u64>,
+) -> Result<Value, BlueprintError> {
+    run_query(
+        "cli-phase2-verify",
+        Operation::Phase2Verify,
+        repo_root,
+        input,
+        deadline_ms,
+    )
+}
+
+/// `phase2 seal`: bind the supplied (or stored) verdicts and understanding to the generation.
+pub fn phase2_seal(
+    repo_root: impl Into<String>,
+    input: Value,
+    deadline_ms: Option<u64>,
+) -> Result<Value, BlueprintError> {
+    run_query(
+        "cli-phase2-seal",
+        Operation::Phase2Seal,
+        repo_root,
+        input,
+        deadline_ms,
+    )
+}
+
+/// Open the store (creating it when absent) and report its identity.
+pub fn db_open(
+    repo_root: impl Into<String>,
+    deadline_ms: Option<u64>,
+) -> Result<Value, BlueprintError> {
+    run_query(
+        "cli-db-open",
+        Operation::DbOpen,
+        repo_root,
+        serde_json::json!({}),
+        deadline_ms,
+    )
+}
+
+/// Report whether the store is at the schema version this build writes.
+pub fn db_migrate(
+    repo_root: impl Into<String>,
+    deadline_ms: Option<u64>,
+) -> Result<Value, BlueprintError> {
+    run_query(
+        "cli-db-migrate",
+        Operation::DbMigrate,
+        repo_root,
+        serde_json::json!({}),
+        deadline_ms,
+    )
+}
+
+/// `grant issue`: a signed scope grant for a task over path globs of the current generation.
+pub fn grant_issue(
+    repo_root: impl Into<String>,
+    task_id: &str,
+    paths: &[String],
+    ttl_minutes: Option<u64>,
+) -> Result<Value, BlueprintError> {
+    let repo_root: String = repo_root.into();
+    let root = std::path::Path::new(&repo_root);
+    let manifest = crate::graph_views::graph_manifest(root)?;
+    let generation = manifest.get("generationId").and_then(Value::as_str);
+    crate::scope_grant::issue_scope_grant(root, generation, task_id, paths, ttl_minutes, None)
+}
+
+/// `grant check`: whether a stored grant of the task covers the path. `allowed: false` answers
+/// carry the reason; the legacy exit code for a refusal was 4.
+pub fn grant_check(
+    repo_root: impl Into<String>,
+    task_id: &str,
+    path: &str,
+) -> Result<Value, BlueprintError> {
+    let repo_root: String = repo_root.into();
+    let root = std::path::Path::new(&repo_root);
+    let manifest = crate::graph_views::graph_manifest(root)?;
+    let generation = manifest.get("generationId").and_then(Value::as_str);
+    Ok(crate::scope_grant::check_scope_grant(
+        root, generation, task_id, path, None,
+    ))
+}
+
+/// `hygiene status`.
+pub fn hygiene_status(repo_root: impl Into<String>) -> Value {
+    let repo_root: String = repo_root.into();
+    crate::hygiene::hygiene_status(std::path::Path::new(&repo_root))
+}
+
+/// `hygiene refresh` over the facts an Audit collector produced.
+pub fn hygiene_refresh(
+    repo_root: impl Into<String>,
+    facts: Option<Value>,
+    only: Option<&[String]>,
+    offline: bool,
+) -> Result<Value, BlueprintError> {
+    let repo_root: String = repo_root.into();
+    crate::hygiene::hygiene_refresh(std::path::Path::new(&repo_root), facts, only, offline)
+}
+
+/// `graph manifest`: the generation envelope without nodes or edges.
+pub fn graph_manifest(repo_root: impl Into<String>) -> Result<Value, BlueprintError> {
+    let repo_root: String = repo_root.into();
+    crate::graph_views::graph_manifest(std::path::Path::new(&repo_root))
+}
+
+/// `graph audit-projection`: the discovery packet for an audit, pinned to `expected_generation`
+/// when given.
+pub fn graph_audit_projection(
+    repo_root: impl Into<String>,
+    expected_generation: Option<&str>,
+) -> Result<Value, BlueprintError> {
+    let repo_root: String = repo_root.into();
+    crate::graph_views::audit_projection(std::path::Path::new(&repo_root), expected_generation)
+}
+
+/// `graph schema`.
+pub fn graph_schema() -> Value {
+    crate::graph_views::graph_schema()
+}
+
+/// `graph mermaid`: the flowchart text of a view of the current generation.
+pub fn graph_mermaid(
+    repo_root: impl Into<String>,
+    view: &str,
+    options: &crate::traverse_store::TraverseOptions,
+    limit: usize,
+) -> Result<String, BlueprintError> {
+    let repo_root: String = repo_root.into();
+    crate::graph_views::mermaid(std::path::Path::new(&repo_root), view, options, limit)
+}
+
+/// `candidates`: the source-bound candidate set a task recalls (`candidateSet` of the recall
+/// answer), for callers that want the set alone. `anchors` are paths or symbols that seed the
+/// recall beside the task text.
+pub fn candidates(
+    repo_root: impl Into<String>,
+    task: &str,
+    anchors: &[String],
+    limit: Option<usize>,
+    deadline_ms: Option<u64>,
+) -> Result<Value, BlueprintError> {
+    let mut input = serde_json::json!({"task": task, "anchors": anchors});
+    if let Some(limit) = limit {
+        input["maxCandidates"] = Value::from(limit);
+    }
+    let answer = run_query(
+        "cli-candidates",
+        Operation::Recall,
+        repo_root,
+        input,
+        deadline_ms,
+    )?;
+    answer
+        .get("candidateSet")
+        .cloned()
+        .ok_or_else(|| BlueprintError::malformed("recall answer carries no candidateSet"))
 }

@@ -846,7 +846,27 @@ fn read_native_inputs(root: &Path) -> Option<(Value, Value, Value, Option<Value>
         "nodes": doc_nodes,
     });
     let index = json!({"schemaVersion": 1, "sourceSignature": source_signature, "files": files});
-    let stale = json!({"missingReferences": [], "staleClaims": []});
+    let stale_claims: Vec<Value> = claims
+        .iter()
+        .filter(|claim| claim.get("status").and_then(Value::as_str) == Some("stale"))
+        .cloned()
+        .collect();
+    let mut missing_statement = conn
+        .prepare(
+            "SELECT evidence_doc_path, evidence_code_path FROM claim_code_edges              WHERE kind = 'missing_reference' ORDER BY rowid",
+        )
+        .ok()?;
+    let missing_references: Vec<Value> = missing_statement
+        .query_map([], |row| {
+            Ok(json!({
+                "source": row.get::<_, Option<String>>(0)?,
+                "path": row.get::<_, Option<String>>(1)?,
+            }))
+        })
+        .ok()?
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    let stale = json!({"missingReferences": missing_references, "staleClaims": stale_claims});
     Some((map, Value::Array(claims), stale, None, index))
 }
 

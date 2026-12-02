@@ -509,22 +509,7 @@ pub const PROVIDER_ID: &str = "blueprint-frameworks";
 pub const PROVIDER_VERSION: &str = "gated-evidence-v1";
 
 fn safe_name(value: &str) -> String {
-    let mut out: String = value
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    out.truncate(100);
-    if out.is_empty() {
-        "fact".into()
-    } else {
-        out
-    }
+    super::safe_id(value)
 }
 
 fn fact_node(
@@ -548,6 +533,8 @@ fn fact_node(
         "providerVersion": PROVIDER_VERSION,
         "confidenceTier": "CROSS_FILE_HEURISTIC",
         "confidence": 0.75,
+        "labels": [category],
+        "qualifiedName": format!("{}:{category}:{name}", file.path),
     });
     if let (Some(base), Some(extra)) = (evidence.as_object_mut(), attributes.as_object()) {
         for (key, value) in extra {

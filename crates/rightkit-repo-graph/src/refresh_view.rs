@@ -286,6 +286,7 @@ impl RefreshView {
         call_names: &HashSet<String>,
         created: &HashSet<String>,
         after_paths: &HashSet<String>,
+        modules: Option<&crate::module_resolution::JsPathIndex<'_>>,
     ) -> Result<BTreeSet<String>, BlueprintError> {
         let mut dependents = BTreeSet::new();
         if call_names.is_empty() && created.is_empty() {
@@ -323,10 +324,26 @@ impl RefreshView {
             let affected = if is_call {
                 call_names.contains(reference)
             } else {
-                crate::module_resolution::resolve_import_with(source, reference, |path| {
-                    after_paths.contains(path)
-                })
-                .is_some_and(|target| created.contains(&target))
+                let relative =
+                    crate::module_resolution::resolve_import_with(source, reference, |path| {
+                        after_paths.contains(path)
+                    });
+                let target = relative.or_else(|| {
+                    let modules = modules?;
+                    if !crate::module_resolution::is_js_family_path(source)
+                        || reference.starts_with('.')
+                        || reference.starts_with('/')
+                    {
+                        return None;
+                    }
+                    let bare = modules.resolve_bare(source, reference);
+                    if bare.status == crate::module_resolution::JsStatus::Resolved {
+                        bare.resolved.filter(|found| after_paths.contains(found))
+                    } else {
+                        None
+                    }
+                });
+                target.is_some_and(|target| created.contains(&target))
             };
             if affected {
                 dependents.insert(source.to_owned());

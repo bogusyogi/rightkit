@@ -18,7 +18,8 @@ use crate::contracts::BarrierResult;
 use crate::freshness::{
     content_digest, stable_read_with_limit, StableReadError, MAX_SOURCE_FILE_BYTES,
 };
-use crate::graph::RepoIgnore;
+use crate::graph::{is_canonical_ignored_dir, is_canonical_ignored_file, RepoIgnore};
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 pub const DEFAULT_MAX_FILES: usize = 100_000;
 pub const DEFAULT_MAX_SNAPSHOT_BYTES: u64 = 256 * 1024 * 1024;
@@ -170,8 +171,117 @@ fn excluded(relative: &str, config: &SnapshotConfig) -> bool {
 
 /// Build/output folders the host app file index also skips; the shared policy already covers
 /// target, node_modules, .git, build, dist and __pycache__, so only the remainder is added.
-fn dir_skipped(ignore: &RepoIgnore, relative: &str, name: &str) -> bool {
+fn dir_skipped(ignore: &WalkRules, relative: &str, name: &str) -> bool {
     matches!(name, ".gradle" | ".venv") || ignore.dir_ignored(relative, name)
+}
+
+struct WalkRules {
+    root: PathBuf,
+    base: RepoIgnore,
+    exclude: Gitignore,
+    nested: Mutex<BTreeMap<String, Option<Arc<Gitignore>>>>,
+}
+
+impl WalkRules {
+    fn for_root(root: &Path) -> Self {
+        let mut builder = GitignoreBuilder::new(root);
+        let git_dir = resolve_git_dir(root);
+        let _ = builder.add(git_dir.join("info").join("exclude"));
+        if let Ok(text) = fs::read_to_string(git_dir.join("commondir")) {
+            let common = Path::new(text.trim());
+            let common = if common.is_absolute() {
+                common.to_path_buf()
+            } else {
+                git_dir.join(common)
+            };
+            let _ = builder.add(common.join("info").join("exclude"));
+        }
+        let exclude = builder.build().unwrap_or_else(|_| Gitignore::empty());
+        Self {
+            root: root.to_path_buf(),
+            base: RepoIgnore::for_root(root),
+            exclude,
+            nested: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    fn invalidate(&self) {
+        if let Ok(mut cache) = self.nested.lock() {
+            cache.clear();
+        }
+    }
+
+    fn nested_gitignore(&self, relative_dir: &str) -> Option<Arc<Gitignore>> {
+        let mut cache = self.nested.lock().ok()?;
+        if let Some(found) = cache.get(relative_dir) {
+            return found.clone();
+        }
+        let dir = self.root.join(relative_dir);
+        let file = dir.join(".gitignore");
+        let loaded = if file.is_file() {
+            let mut builder = GitignoreBuilder::new(&dir);
+            let _ = builder.add(&file);
+            builder.build().ok().map(Arc::new)
+        } else {
+            None
+        };
+        cache.insert(relative_dir.to_owned(), loaded.clone());
+        loaded
+    }
+
+    fn nested_repository(&self, relative: &str) -> bool {
+        fs::symlink_metadata(self.root.join(relative).join(".git")).is_ok()
+    }
+
+    fn matched(&self, relative: &str, is_dir: bool) -> Option<bool> {
+        let mut ancestors = Vec::new();
+        let mut end = relative.len();
+        while let Some(slash) = relative[..end].rfind('/') {
+            end = slash;
+            ancestors.push(end);
+        }
+        for end in ancestors {
+            let Some(gitignore) = self.nested_gitignore(&relative[..end]) else {
+                continue;
+            };
+            match gitignore.matched(Path::new(&relative[end + 1..]), is_dir) {
+                ignore::Match::Ignore(_) => return Some(true),
+                ignore::Match::Whitelist(_) => return Some(false),
+                ignore::Match::None => {}
+            }
+        }
+        None
+    }
+
+    fn dir_ignored(&self, relative: &str, name: &str) -> bool {
+        if is_canonical_ignored_dir(name) || self.nested_repository(relative) {
+            return true;
+        }
+        match self.matched(relative, true) {
+            Some(decision) => decision,
+            None => {
+                self.base.dir_ignored(relative, name)
+                    || self.exclude.matched(Path::new(relative), true).is_ignore()
+            }
+        }
+    }
+
+    fn file_ignored(&self, relative: &str, name: &str) -> bool {
+        if is_canonical_ignored_file(relative, name) {
+            return true;
+        }
+        match self.matched(relative, false) {
+            Some(decision) => decision,
+            None => {
+                self.base.file_ignored(relative, name)
+                    || self.exclude.matched(Path::new(relative), false).is_ignore()
+            }
+        }
+    }
+}
+
+fn is_gitignore_path(path: &str) -> bool {
+    path == ".gitignore" || path.ends_with("/.gitignore")
 }
 
 fn confined(root: &Path, path: &Path) -> Result<bool, SnapshotError> {
@@ -197,7 +307,7 @@ fn walk(
     root: &Path,
     current: &Path,
     config: &SnapshotConfig,
-    ignore: &RepoIgnore,
+    ignore: &WalkRules,
     output: &mut Vec<SnapshotEntry>,
     bytes: &mut u64,
     digest: bool,
@@ -372,7 +482,7 @@ pub fn check_limits(
     cancellation: &CancellationToken,
 ) -> Result<(), SnapshotError> {
     let root = canonical_root(&config.root)?;
-    let ignore = RepoIgnore::for_root(&root);
+    let ignore = WalkRules::for_root(&root);
     walk(
         &root,
         &root,
@@ -419,7 +529,7 @@ fn snapshot_reusing(
         prev_started_ns: previous_started_ns,
     });
     let root = canonical_root(&config.root)?;
-    let ignore = RepoIgnore::for_root(&root);
+    let ignore = WalkRules::for_root(&root);
     // Metadata-only pre-walk (#435): an over-limit tree used to be read and digested up to the
     // byte limit before it was refused, on every retry. This pass costs directory listings only.
     walk(
@@ -731,7 +841,7 @@ pub struct NativeWatcher {
     sequence: u64,
     clock: Arc<dyn MonotonicClock>,
     sink: Option<Arc<dyn LifecycleSink>>,
-    ignore: RepoIgnore,
+    ignore: WalkRules,
     native_queue: Arc<Mutex<NativeEventQueue>>,
     last_snapshot_at: Option<Instant>,
     last_git_head_probe_at: Option<Instant>,
@@ -847,7 +957,7 @@ impl NativeWatcher {
             sequence: 0,
             clock: Arc::new(SteadyClock::new()),
             sink: None,
-            ignore: RepoIgnore::for_root(&root),
+            ignore: WalkRules::for_root(&root),
             native_queue: queue,
             last_snapshot_at: Some(Instant::now()),
             last_git_head_probe_at: None,
@@ -1001,6 +1111,12 @@ impl NativeWatcher {
         queue.keys.clear();
         drop(queue);
         let observed = !events.is_empty();
+        if events.iter().any(|event| {
+            is_gitignore_path(&event.path)
+                || event.rename_to.as_deref().is_some_and(is_gitignore_path)
+        }) {
+            self.ignore.invalidate();
+        }
         let events = events
             .into_iter()
             .filter(|event| self.native_event_is_source(event))

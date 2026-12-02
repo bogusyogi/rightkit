@@ -44,7 +44,7 @@ fn to_projection_generation(generation: &GraphGeneration) -> Generation {
         nodes: generation
             .nodes
             .iter()
-            .filter_map(|n| serde_json::to_value(n).ok())
+            .map(crate::graph::node_store_value)
             .collect(),
         edges: generation
             .edges

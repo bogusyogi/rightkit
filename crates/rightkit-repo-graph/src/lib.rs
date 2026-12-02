@@ -18,6 +18,7 @@ macro_rules! stderr_line {
 pub mod api;
 pub mod cli;
 pub mod contracts;
+pub mod doc_claims;
 pub mod doc_truth;
 pub mod engine;
 pub mod export;
@@ -49,7 +50,7 @@ pub use api::{
 };
 pub use cli::{
     architecture_orientation, expand, manual_refresh, recall, run_one_shot, run_query, search,
-    status,
+    search_structural, status,
 };
 pub use engine::{native_blueprint_operation, NativeBlueprintOperation};
 pub use export::{build_evidence_pack, execute_export, findings_to_sarif};
@@ -134,10 +135,17 @@ pub mod lib_application_snapshots;
 pub mod lib_findings_specifier;
 pub mod lib_generated_docs;
 pub mod orientation_projection;
+pub mod orientation_sections;
 pub mod process_projection;
 pub mod reanchor;
 pub mod signature_projection;
 pub mod test_recommendation;
+
+pub mod ast_structural_search;
+pub mod portable_identity;
+pub mod schema_extractors;
+pub mod structural_intelligence;
+pub mod token_budget;
 
 pub mod providers;
 
@@ -146,3 +154,23 @@ pub mod freshness_observation;
 pub mod lib_cli_languages;
 pub mod lib_cli_rules;
 mod qa_env;
+
+pub mod comment_claims;
+pub mod conformance_verifier;
+pub mod dirty_files;
+pub mod freshness_barrier;
+pub mod graph_views;
+pub mod hygiene;
+pub mod incremental_phase2;
+mod iso_time;
+pub mod lib_rules_baseline;
+pub mod lib_rules_exceptions;
+pub mod live_overlay;
+pub mod neighborhood;
+pub mod orientation_evidence;
+pub mod publication_policy;
+pub mod run_ledger;
+pub mod scope_grant;
+pub mod store_ops;
+pub mod traversal_cursor;
+pub mod traverse_store;

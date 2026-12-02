@@ -259,6 +259,54 @@ pub fn load_node_edges(conn: &Connection, source: &str) -> Result<Vec<Value>, St
     load_edges(conn, Some(source))
 }
 
+/// One node row by id without reading the graph: a symbol by its primary key, a file by its
+/// `file:` path or node id, an annotation node by its primary key.
+pub fn load_node_by_id(conn: &Connection, id: &str) -> Result<Option<Value>, StoreError> {
+    let symbol_path: Option<String> = conn
+        .query_row("SELECT path FROM symbols WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    let path = match symbol_path {
+        Some(path) => Some(path),
+        None => conn
+            .query_row(
+                "SELECT path FROM files WHERE path = ?1 OR node_id = ?2",
+                [id.strip_prefix("file:").unwrap_or(id), id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?,
+    };
+    if let Some(path) = path {
+        return Ok(load_nodes(conn, Some(path.as_str()))?
+            .into_iter()
+            .find(|node| node.get("id").and_then(Value::as_str) == Some(id)));
+    }
+    let payload: Option<String> = conn
+        .query_row(
+            "SELECT payload FROM annotation_nodes WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(payload
+        .map(|text| serde_json::from_str::<Value>(&text))
+        .transpose()?)
+}
+
+/// Edge counts by kind, from the kind index.
+pub fn edge_kind_counts(conn: &Connection) -> Result<BTreeMap<String, u64>, StoreError> {
+    let mut statement =
+        conn.prepare("SELECT kind, COUNT(*) FROM edges GROUP BY kind ORDER BY kind")?;
+    let mut rows = statement.query([])?;
+    let mut counts = BTreeMap::new();
+    while let Some(row) = rows.next()? {
+        let count: i64 = row.get(1)?;
+        counts.insert(row.get::<_, String>(0)?, count.max(0) as u64);
+    }
+    Ok(counts)
+}
+
 /// The file report row of one source path, if the path is stored (#635).
 pub fn load_path_file_report(conn: &Connection, path: &str) -> Result<Option<Value>, StoreError> {
     Ok(load_file_reports(conn, Some(path))?.into_iter().next())
@@ -389,6 +437,71 @@ fn clear_generation_rows(tx: &Transaction<'_>) -> Result<(), StoreError> {
          DELETE FROM provider_ranks;",
     )?;
     Ok(())
+}
+
+/// The artifact name under which the last document projection is recorded in `artifact_state`.
+pub const DOCUMENT_PROJECTION_ARTIFACT: &str = "document-projection";
+
+/// The fingerprint the stored document projection was derived under, if one was written.
+pub fn document_projection_fingerprint(conn: &Connection) -> Result<Option<String>, StoreError> {
+    Ok(conn
+        .query_row(
+            "SELECT fingerprint FROM artifact_state WHERE artifact = ?1",
+            [DOCUMENT_PROJECTION_ARTIFACT],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?)
+}
+
+/// Replace the whole relational document projection (documents, claims, claim-code edges and
+/// document supersession) in one transaction, record its `fingerprint` in `artifact_state`, and
+/// drop any legacy `__membraneDocumentRows` envelope marker so a load reads these tables.
+pub fn replace_document_projection(
+    conn: &mut Connection,
+    generation_id: &str,
+    fingerprint: &str,
+    projection: DocumentProjectionRows,
+) -> Result<(), StoreError> {
+    let generation = Generation {
+        documents: Some(projection.documents),
+        claims: Some(projection.claims),
+        claim_code_edges: Some(projection.claim_code_edges),
+        document_supersession: Some(projection.document_supersession),
+        ..Generation::default()
+    };
+    let updated_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0);
+    let tx = conn.transaction()?;
+    replace_document_rows(&tx, &generation, generation_id)?;
+    tx.execute(
+        "DELETE FROM generation WHERE key = '__membraneDocumentRows'",
+        [],
+    )?;
+    tx.execute(
+        "INSERT INTO artifact_state(artifact,generation_id,fingerprint,updated_ms) \
+         VALUES(?1,?2,?3,?4) ON CONFLICT(artifact) DO UPDATE SET \
+         generation_id=excluded.generation_id, fingerprint=excluded.fingerprint, \
+         updated_ms=excluded.updated_ms",
+        params![
+            DOCUMENT_PROJECTION_ARTIFACT,
+            generation_id,
+            fingerprint,
+            updated_ms
+        ],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// The four relational row families of one document projection.
+#[derive(Debug, Default)]
+pub struct DocumentProjectionRows {
+    pub documents: Vec<Value>,
+    pub claims: Vec<Value>,
+    pub claim_code_edges: Vec<Value>,
+    pub document_supersession: Vec<Value>,
 }
 
 fn replace_document_rows(

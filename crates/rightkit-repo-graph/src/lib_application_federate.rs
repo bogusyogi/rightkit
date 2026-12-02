@@ -29,9 +29,9 @@
 //! across every repository exactly as `build_contract_registry`/
 //! `stitch_contract_traces` already do for the single-crate case.
 
-use crate::api::{BlueprintApi, BlueprintError, BlueprintRequest, CancellationToken};
+use crate::api::{BlueprintApi, BlueprintError, BlueprintRequest, CancellationToken, Deadline};
 use crate::contract_registry::{self, ContractEdge, ContractNode};
-use crate::model::Operation;
+use crate::model::{Operation, MIN_DEADLINE_MS};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -178,9 +178,29 @@ struct RepoSpec {
     generation: Option<String>,
 }
 
+/// Share of the remaining request time given to the per-repository queries; the rest is kept for
+/// stitching contracts across the repositories' own stored generations.
+const QUERY_SHARE_PERCENT: u64 = 75;
+/// Least time left for loading one more repository's generation when stitching contracts.
+const STITCH_MIN_REMAINING_MS: u64 = 250;
+
+/// Route one query across the named repositories, each with the request's own deadline.
 pub fn execute_federate(
     request: &BlueprintRequest,
     cancellation: &CancellationToken,
+) -> Result<Value, BlueprintError> {
+    execute_federate_within(request, cancellation, None)
+}
+
+/// Route one query across the named repositories inside the request's overall `deadline`. Each
+/// repository is given an equal share of the time left (so sixteen whole-graph loads cannot run
+/// one after another past the request deadline and discard every answer); a repository that finds
+/// no share left, and a contract stitch that finds no time left, are recorded as omissions and
+/// the slices that were answered are returned.
+pub fn execute_federate_within(
+    request: &BlueprintRequest,
+    cancellation: &CancellationToken,
+    deadline: Option<Deadline>,
 ) -> Result<Value, BlueprintError> {
     let repositories_value = request
         .input
@@ -286,7 +306,32 @@ pub fn execute_federate(
 
     let mut slices = Vec::with_capacity(repositories.len());
     let operation_target = crate::engine::native_blueprint_operation();
-    for repo in &repositories {
+    let total_repositories = repositories.len() as u64;
+    let remaining_ms = |left: Deadline| left.remaining().as_millis() as u64;
+    for (index, repo) in repositories.iter().enumerate() {
+        let mut child_deadline_ms = request.deadline_ms;
+        if let Some(deadline) = deadline {
+            let remaining_ms = remaining_ms(deadline);
+            let share =
+                remaining_ms * QUERY_SHARE_PERCENT / 100 / (total_repositories - index as u64);
+            if share < MIN_DEADLINE_MS {
+                slices.push(json!({
+                    "repoId": repo.repo_id,
+                    "repoRoot": repo.repo_root,
+                    "generationId": "unavailable",
+                    "receiptId": Value::Null,
+                    "results": [],
+                    "omissions": [{
+                        "reason": "repository_skipped_deadline",
+                        "repoId": repo.repo_id,
+                        "remainingMs": remaining_ms,
+                    }],
+                    "contracts": [],
+                }));
+                continue;
+            }
+            child_deadline_ms = child_deadline_ms.min(share);
+        }
         let mut child_input = query_input.clone();
         if let Value::Object(map) = &mut child_input {
             map.insert("repoRoot".into(), json!(repo.repo_root));
@@ -303,7 +348,7 @@ pub fn execute_federate(
         child_request.input = child_input;
         child_request.repo_id = Some(repo.repo_id.clone());
         child_request.generation = repo.generation.clone();
-        child_request.deadline_ms = request.deadline_ms;
+        child_request.deadline_ms = child_deadline_ms;
         let response = operation_target.dispatch(child_request, cancellation.clone());
         let observed_generation = response.generation.clone();
         let response_error = response.error;
@@ -388,6 +433,14 @@ pub fn execute_federate(
     let mut federation_omissions: Vec<Value> = Vec::new();
     let mut registries = Vec::with_capacity(repositories.len());
     for repo in &repositories {
+        if deadline.is_some_and(|left| remaining_ms(left) < STITCH_MIN_REMAINING_MS) {
+            federation_omissions.push(json!({
+                "reason": "contract_stitching_skipped_deadline",
+                "repoId": repo.repo_id,
+                "detail": "no time left to load this repository's generation for contract stitching",
+            }));
+            continue;
+        }
         match contract_registry_for_repo(&repo.repo_root, &repo.repo_id) {
             Some(registry) => registries.push(registry),
             None => federation_omissions.push(json!({

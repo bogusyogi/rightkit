@@ -33,6 +33,7 @@ pub struct Rule {
     pub disallow: RuleDisallow,
     pub severity: String,
     pub rationale: Option<String>,
+    pub exceptions: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +49,7 @@ struct InProgressRule {
     disallow: RuleDisallow,
     severity: String,
     rationale: Option<String>,
+    exceptions: Vec<serde_json::Value>,
 }
 
 fn strip_quotes(value: &str) -> String {
@@ -77,6 +79,7 @@ pub fn parse_rules(yaml: &str) -> RuleSet {
                         disallow: c.disallow,
                         severity: c.severity,
                         rationale: c.rationale,
+                        exceptions: c.exceptions,
                     });
                 }
             }
@@ -107,6 +110,24 @@ pub fn parse_rules(yaml: &str) -> RuleSet {
             continue;
         }
         if section == Some("exceptions") {
+            let (starts_item, body) = match line.strip_prefix('-') {
+                Some(rest) => (true, rest.trim()),
+                None => (false, line),
+            };
+            let Some(idx) = body.find(':') else { continue };
+            let key = body[..idx].trim();
+            if key.is_empty() {
+                continue;
+            }
+            if starts_item || c.exceptions.is_empty() {
+                c.exceptions.push(serde_json::json!({"ruleId": c.id}));
+            }
+            if let Some(serde_json::Value::Object(item)) = c.exceptions.last_mut() {
+                item.insert(
+                    key.to_string(),
+                    serde_json::Value::String(strip_quotes(&body[idx + 1..])),
+                );
+            }
             continue;
         }
         if line == "from:" {

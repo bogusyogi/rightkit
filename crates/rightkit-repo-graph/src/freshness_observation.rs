@@ -14,7 +14,7 @@
 // -- a `-z`-parsed status plus `rev-list --count` -- so a small local copy
 // is kept here rather than reaching into a sibling module's private API).
 
-use crate::git_command::run_git;
+use crate::git_command::{plain_path, run_git};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
@@ -40,6 +40,7 @@ fn run_git_bounded_timeout(
     max_buffer: usize,
     timeout: Duration,
 ) -> Option<Vec<u8>> {
+    let root = plain_path(root);
     let output = run_git(
         None,
         [OsStr::new("-C"), root.as_os_str()]

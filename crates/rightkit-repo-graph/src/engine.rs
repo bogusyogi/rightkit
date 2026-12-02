@@ -55,6 +55,11 @@ impl NativeBlueprintOperation {
         context: &RequestContext,
     ) -> Result<Value, BlueprintError> {
         context.check()?;
+        if request.method == Operation::Changes {
+            // Argument validation precedes every store and graph read: a request that names no
+            // reference answers at once instead of after the identity of the whole store is built.
+            crate::lib_application_snapshots::require_change_reference(&request.input)?;
+        }
         let root = confined_root(request, context)?;
         check_paths(request, &root)?;
         crate::graph_dir::retire_legacy_graph(&root);
@@ -63,34 +68,7 @@ impl NativeBlueprintOperation {
             Operation::Doctor => doctor(request, &root),
             Operation::Repair => repair(request, &root),
             Operation::Build | Operation::Refresh => {
-                // A rebuilt or refreshed store leaves any cached copy of the old generation
-                // unreachable; drop it on every exit so it is never held until the next query.
-                let _evict = EvictCachedGeneration(&db_path);
-                if request.generation.is_some()
-                    || request
-                        .input
-                        .get("generation")
-                        .and_then(Value::as_str)
-                        .is_some()
-                {
-                    // The stored identity is in the envelope; never load the graph for it (#635).
-                    let stored = RefreshView::open(&db_path)?.envelope()?;
-                    ensure_generation_id(request, &stored.generation_id)?;
-                }
-                match verified_construction_reason(&db_path)? {
-                    Some(verified) => {
-                        defer_oversized_rebuild(&db_path)?;
-                        build_and_publish(request, context, &root, &db_path, verified)
-                    }
-                    None => {
-                        if let Some(unchanged) =
-                            unchanged_generation_response(request, &root, &db_path)?
-                        {
-                            return Ok(unchanged);
-                        }
-                        incremental_refresh_with_repair(request, context, &root, &db_path)
-                    }
-                }
+                refresh_publish(request, context, &root, &db_path)
             }
             Operation::Status | Operation::DbStatus => status(request, context, &root, &db_path)
                 .and_then(|value| bounded_generation_response(request, value)),
@@ -246,9 +224,11 @@ impl NativeBlueprintOperation {
                 }
                 Ok(result)
             }
-            Operation::Federate => {
-                crate::lib_application_federate::execute_federate(request, &context.cancellation)
-            }
+            Operation::Federate => crate::lib_application_federate::execute_federate_within(
+                request,
+                &context.cancellation,
+                Some(context.deadline),
+            ),
             Operation::Architecture
                 if request.input.get("view").and_then(Value::as_str) == Some("changes") =>
             {
@@ -260,7 +240,9 @@ impl NativeBlueprintOperation {
             | Operation::Expand
             | Operation::Impact
             | Operation::Path
-            | Operation::Architecture => {
+            | Operation::Architecture
+            | Operation::Neighborhood
+            | Operation::Traverse => {
                 let (generation, source_observation) = load_current_shared(&db_path)?;
                 ensure_generation(request, &generation)?;
                 // #554: a search answers with the page its scan reaches inside its deadline, so it
@@ -283,8 +265,42 @@ impl NativeBlueprintOperation {
                     Some(&indexed_paths),
                     FreshnessObservation::LiveBounded(context.deadline.remaining()),
                 );
+                let fresh = receipt.get("freshness").and_then(Value::as_str) == Some("fresh");
+                if request.method == Operation::Neighborhood
+                    && !fresh
+                    && request.input.get("allowStale").and_then(Value::as_bool) == Some(false)
+                {
+                    let mut error = BlueprintError::new(
+                        "stale_blocked",
+                        "Blueprint freshness barrier did not catch up; pass allowStale to accept a stale neighborhood",
+                    );
+                    error.details = Some(json!({"receipt": receipt}));
+                    return Err(error);
+                }
                 let mut effective_request = request.clone();
                 apply_freshness_suppression(&mut effective_request, &receipt);
+                if matches!(
+                    request.method,
+                    Operation::Neighborhood | Operation::Traverse
+                ) {
+                    if !effective_request.input.is_object() {
+                        effective_request.input = json!({});
+                    }
+                    effective_request.input["receiptId"] =
+                        json!(format!("generation-readonly-{}", generation.generation_id));
+                    effective_request.input["sourceState"] =
+                        json!(if fresh { "clean" } else { "stale" });
+                    effective_request.input["dirtyFileCount"] = receipt
+                        .pointer("/staleSources/pathsCount")
+                        .cloned()
+                        .or_else(|| {
+                            receipt
+                                .pointer("/staleSources/paths")
+                                .and_then(Value::as_array)
+                                .map(|paths| json!(paths.len()))
+                        })
+                        .unwrap_or_else(|| json!(0));
+                }
                 let dense = if request.method == Operation::Recall {
                     Some(crate::hybrid_task::request_dense(
                         Arc::clone(&generation),
@@ -301,6 +317,24 @@ impl NativeBlueprintOperation {
                     context,
                     dense,
                 )?;
+                if request.method == Operation::Architecture {
+                    fill_orientation_sections(&mut result, &generation, &root, &db_path);
+                }
+                if request.method == Operation::Neighborhood && !fresh {
+                    if let Value::Object(object) = &mut result {
+                        object.insert("stale".into(), json!(true));
+                    }
+                }
+                if !fresh
+                    && receipt.get("freshness").and_then(Value::as_str)
+                        == Some("changed_since_generation")
+                    && request.input.get("overlay").and_then(Value::as_bool) != Some(false)
+                    && !matches!(request.method, Operation::Traverse)
+                {
+                    if let Value::Object(object) = &mut result {
+                        object.insert("overlay".into(), crate::live_overlay::query_overlay(&root));
+                    }
+                }
                 if let Some(observation) = source_observation {
                     if let Value::Object(object) = &mut result {
                         object.insert("sourceObservation".into(), observation);
@@ -318,16 +352,64 @@ impl NativeBlueprintOperation {
                 }
                 Ok(result)
             }
+            Operation::FreshnessObserve
+            | Operation::FreshnessBarrier
+            | Operation::FreshnessReconcile
+            | Operation::FreshnessOverlay => {
+                crate::freshness_barrier::execute(request, context, &root, &db_path)
+            }
+            Operation::Phase2Plan | Operation::Phase2Verify | Operation::Phase2Seal => {
+                crate::incremental_phase2::execute(request, context, &root, &db_path)
+            }
+            Operation::DbOpen | Operation::DbMigrate => {
+                crate::store_ops::execute(request, context, &root, &db_path)
+            }
             Operation::Export => export_html_map(request, context, &db_path),
-            operation => Err(BlueprintError::new(
-                "unsupported_operation",
-                format!(
-                    "native Blueprint operation {} is unsupported",
-                    operation.as_str()
-                ),
-            )),
         }
     }
+}
+
+/// Build or refresh the published generation: a missing, incompatible or corrupt store is rebuilt, an
+/// unchanged one answers from its envelope, and anything else is refreshed incrementally. The
+/// answer carries the document projection of the published generation.
+pub(crate) fn refresh_publish(
+    request: &BlueprintRequest,
+    context: &RequestContext,
+    root: &Path,
+    db_path: &Path,
+) -> Result<Value, BlueprintError> {
+    // A rebuilt or refreshed store leaves any cached copy of the old generation
+    // unreachable; drop it on every exit so it is never held until the next query.
+    let _evict = EvictCachedGeneration(db_path);
+    if request.generation.is_some()
+        || request
+            .input
+            .get("generation")
+            .and_then(Value::as_str)
+            .is_some()
+    {
+        // The stored identity is in the envelope; never load the graph for it (#635).
+        let stored = RefreshView::open(db_path)?.envelope()?;
+        ensure_generation_id(request, &stored.generation_id)?;
+    }
+    let outcome = match verified_construction_reason(db_path)? {
+        Some(verified) => {
+            defer_oversized_rebuild(db_path)?;
+            build_and_publish(request, context, root, db_path, verified)
+        }
+        None => match unchanged_generation_response(request, root, db_path)? {
+            Some(unchanged) => Ok(unchanged),
+            None => incremental_refresh_with_repair(request, context, root, db_path),
+        },
+    };
+    let mut value = outcome?;
+    // Claims, joins and supersession are derived from the generation just published (or
+    // left unchanged), so they are projected here and never lag the graph.
+    let projection = ensure_document_projection(root, db_path, context);
+    if let Value::Object(object) = &mut value {
+        object.insert("documentProjection".into(), projection);
+    }
+    Ok(value)
 }
 
 fn confined_root(
@@ -804,7 +886,7 @@ fn incremental_partial(
     if paths.iter().any(|path| {
         path.is_empty()
             || path.starts_with('/')
-            || path.contains("..")
+            || path.split('/').any(|part| part == "..")
             || path.starts_with(".agent/")
     }) {
         return Err(unsupported("pending path is outside incremental scope"));
@@ -1168,7 +1250,13 @@ fn incremental_partial(
         .map(|(path, _)| path.clone())
         .collect();
     let mut late_dependents = Vec::new();
-    for dependent in view.reference_dependents(&transition_names, &created, &after_paths)? {
+    let module_index = crate::module_resolution::JsPathIndex::new(root, &after_paths);
+    for dependent in view.reference_dependents(
+        &transition_names,
+        &created,
+        &after_paths,
+        Some(&module_index),
+    )? {
         if target_events.contains_key(&dependent)
             || !before_paths.contains(&dependent)
             || !after_paths.contains(&dependent)
@@ -1285,7 +1373,7 @@ fn incremental_partial(
     }
     let resolution_index = graph::symbol_index(stand_ins.iter());
     for facts in facts_by_path.values_mut() {
-        graph::resolve_file_facts_edges(facts, &resolution_index);
+        graph::resolve_file_facts_edges_with_modules(facts, &resolution_index, Some(&module_index));
     }
     log.mark("resolve", facts_by_path.len() as u64);
     drop(view);
@@ -1455,7 +1543,7 @@ fn provider_batches_for_path(
             provider_version: provider_version.to_owned(),
             nodes: nodes
                 .into_iter()
-                .filter_map(|node| serde_json::to_value(node).ok())
+                .map(|node| graph::node_store_value(&node))
                 .collect(),
             edges: edges
                 .into_iter()
@@ -1495,17 +1583,8 @@ fn file_delta_from_graph(
     };
     if let Some(facts) = facts {
         let mut nodes = Vec::with_capacity(facts.nodes.len() + 1);
-        nodes.push(
-            serde_json::to_value(facts.file).map_err(|error| {
-                BlueprintError::new("blueprint_delta_failed", error.to_string())
-            })?,
-        );
-        nodes.extend(
-            facts
-                .nodes
-                .into_iter()
-                .filter_map(|node| serde_json::to_value(node).ok()),
-        );
+        nodes.push(graph::node_store_value(&facts.file));
+        nodes.extend(facts.nodes.iter().map(graph::node_store_value));
         let dependencies = facts
             .edges
             .iter()
@@ -1876,6 +1955,11 @@ fn build_and_publish(
         .or_else(|| request.input.get("generate-docs"))
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    if generate_docs_requested {
+        // The product doc is written from the stored claims, so they are projected first. A
+        // projection that fails is reported by the answer's `documentProjection` below.
+        let _ = ensure_document_projection(root, db_path, context);
+    }
     let docs_value = if generate_docs_requested {
         let docs_options = crate::lib_generated_docs::GenerateDocsOptions {
             no_readme_link: request
@@ -2643,7 +2727,7 @@ fn architecture_changes(
 /// changed-path enumeration only inside the same deadline. Incomplete
 /// observation produces honest `unavailable`/whole-generation suppression,
 /// never a guessed `fresh`.
-enum FreshnessObservation {
+pub(crate) enum FreshnessObservation {
     Sealed,
     LiveBounded(Duration),
 }
@@ -2656,7 +2740,7 @@ enum FreshnessObservation {
 /// non-mutating: the probe is read-only, and changed-path enumeration runs
 /// lazily only when drift is detected. `indexed_paths`, when supplied,
 /// confines `staleSources` to paths this generation actually indexed.
-fn generation_freshness_receipt(
+pub(crate) fn generation_freshness_receipt(
     root: &Path,
     generation_id: &str,
     source_observation: Option<&Value>,
@@ -2774,14 +2858,14 @@ fn apply_freshness_suppression(request: &mut BlueprintRequest, receipt: &Value) 
     request.input["staleWholeGeneration"] = json!(whole_generation);
 }
 
-fn now_unix_ms() -> u64 {
+pub(crate) fn now_unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or(0)
 }
 
-fn open_store(path: &Path) -> Result<rightkit_db::rusqlite::Connection, BlueprintError> {
+pub(crate) fn open_store(path: &Path) -> Result<rightkit_db::rusqlite::Connection, BlueprintError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| {
             BlueprintError::new("blueprint_store_unavailable", error.to_string())
@@ -2954,7 +3038,7 @@ fn generation_cache() -> &'static Mutex<Vec<(PathBuf, CachedGeneration)>> {
     CACHE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-fn load_current_shared(
+pub(crate) fn load_current_shared(
     path: &Path,
 ) -> Result<(Arc<GraphGeneration>, Option<Value>), BlueprintError> {
     if !path.exists() {
@@ -3011,7 +3095,7 @@ fn load_current_shared(
     Ok((generation, observation))
 }
 
-fn ensure_generation(
+pub(crate) fn ensure_generation(
     request: &BlueprintRequest,
     generation: &GraphGeneration,
 ) -> Result<(), BlueprintError> {
@@ -3083,6 +3167,110 @@ fn export_html_map(
     }))
 }
 
+/// Replace the `not_evaluated` placeholders of an architecture summary answer with the five
+/// orientation sections (`owner`, `component`, `config`, `governingClaims`,
+/// `derivedConstraints`) for the anchor the request resolved to. A named architecture view carries
+/// none of the keys and is left as it is.
+fn fill_orientation_sections(
+    result: &mut Value,
+    generation: &GraphGeneration,
+    root: &Path,
+    db_path: &Path,
+) {
+    let Some(object) = result.as_object_mut() else {
+        return;
+    };
+    if !object.contains_key("derivedConstraints") {
+        return;
+    }
+    let anchor = object
+        .get("resolution")
+        .and_then(|resolution| resolution.pointer("/resolved/id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let connection = store::open_store_read_only(db_path).ok();
+    let sources = crate::orientation_sections::OrientationSources {
+        root,
+        generation,
+        connection: connection.as_ref(),
+    };
+    for (key, section) in crate::orientation_sections::sections(&sources, anchor.as_deref()) {
+        object.insert(key.to_owned(), section);
+    }
+}
+
+/// Bring the stored document projection (documents, claims, claim-code edges, supersession) up to
+/// the published generation. A projection that cannot be produced is reported in the answer as
+/// `state: failed` with its code; it never fails the build or refresh that published the graph.
+fn ensure_document_projection(root: &Path, db_path: &Path, context: &RequestContext) -> Value {
+    match refresh_document_projection(root, db_path, context) {
+        Ok(summary) => summary,
+        Err(error) => json!({"state": "failed", "code": error.code, "message": error.message}),
+    }
+}
+
+fn refresh_document_projection(
+    root: &Path,
+    db_path: &Path,
+    context: &RequestContext,
+) -> Result<Value, BlueprintError> {
+    let (generation_id, fingerprint, projection) = {
+        let connection = store::open_store_read_only(db_path).map_err(store_error)?;
+        let envelope = store::read_generation_envelope(&connection)
+            .map_err(store_error)?
+            .ok_or_else(|| {
+                BlueprintError::new(
+                    "blueprint_store_missing",
+                    "no persisted Blueprint generation exists",
+                )
+            })?;
+        let generation_id = envelope.generation_id().unwrap_or_default().to_owned();
+        let source_hash = envelope
+            .manifest
+            .as_ref()
+            .and_then(|manifest| manifest.get("sourceHash"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let fingerprint = format!(
+            "v{}:{generation_id}:{source_hash}",
+            crate::doc_claims::PROJECTION_VERSION
+        );
+        let stored = store::document_projection_fingerprint(&connection).map_err(store_error)?;
+        if stored.as_deref() == Some(fingerprint.as_str()) {
+            return Ok(json!({"state": "current", "generationId": generation_id}));
+        }
+        let projection = crate::doc_claims::project(&connection, root, &generation_id, context)?;
+        (generation_id, fingerprint, projection)
+    };
+    context.check()?;
+    let summary = json!({
+        "state": "projected",
+        "generationId": generation_id,
+        "documents": projection.documents.len(),
+        "claims": projection.claims.len(),
+        "claimCodeEdges": projection.claim_code_edges.len(),
+        "supports": projection.edge_count("supports"),
+        "contradicts": projection.edge_count("contradicts"),
+        "missingReferences": projection.edge_count("missing_reference"),
+        "supersession": projection.document_supersession.len(),
+        "omissions": projection.omissions,
+    });
+    let mut connection = open_store(db_path)?;
+    store::replace_document_projection(
+        &mut connection,
+        &generation_id,
+        &fingerprint,
+        store::DocumentProjectionRows {
+            documents: projection.documents,
+            claims: projection.claims,
+            claim_code_edges: projection.claim_code_edges,
+            document_supersession: projection.document_supersession,
+        },
+    )
+    .map_err(store_error)?;
+    Ok(summary)
+}
+
 fn to_store_generation(graph: &GraphGeneration, source_observation: Value) -> Generation {
     Generation {
         schema_version: Some(graph.schema_version),
@@ -3096,7 +3284,7 @@ fn to_store_generation(graph: &GraphGeneration, source_observation: Value) -> Ge
         nodes: graph
             .nodes
             .iter()
-            .filter_map(|value| serde_json::to_value(value).ok())
+            .map(crate::graph::node_store_value)
             .collect(),
         edges: graph
             .edges
