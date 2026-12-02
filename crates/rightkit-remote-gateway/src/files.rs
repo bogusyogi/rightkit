@@ -537,7 +537,10 @@ pub fn image(
     {
         return Err(Refusal::new(
             "too_large",
-            "the image is larger than --max-pixel; the app cannot shrink an image, so it is not returned",
+            format!(
+                "the image is larger than --max-pixel; {app} cannot shrink an image, so it is not returned",
+                app = crate::config::product()
+            ),
         ));
     }
     let size = bytes.len() as u64;

@@ -251,9 +251,10 @@ fn run(call: &Call, args: &Value) -> Result<Value> {
                 denied.code(),
                 format!(
                     "the ChatGPT gateway is read-only: the owner turned on remoteReadOnly in {}",
-                    HOST_TOOLS
-                        .get()
-                        .map_or("the app's settings", |h| h.settings_place)
+                    HOST_TOOLS.get().map_or_else(
+                        || format!("{} Settings", crate::config::product()),
+                        |h| h.settings_place.to_string()
+                    )
                 ),
             )
         })?;
@@ -375,7 +376,9 @@ fn run(call: &Call, args: &Value) -> Result<Value> {
                 "not_built",
                 format!(
                     "{other} is not built into this {}",
-                    HOST_TOOLS.get().map_or("app", |h| h.app_name)
+                    HOST_TOOLS
+                        .get()
+                        .map_or(crate::config::product(), |h| h.app_name)
                 ),
             )),
         },

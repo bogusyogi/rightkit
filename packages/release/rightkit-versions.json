@@ -595,7 +595,7 @@
     "rightkit-android": "0.3.3",
     "rightkit-app-host": "0.1.3",
     "rightkit-app-icon": "0.1.1",
-    "rightkit-app-lock": "0.1.1",
+    "rightkit-app-lock": "0.1.2",
     "rightkit-app-manager": "0.2.5",
     "rightkit-app-settings": "0.4.5",
     "rightkit-app-update": "0.2.1",
@@ -637,7 +637,7 @@
     "rightkit-context-runtime": "0.1.5",
     "rightkit-contracts": "0.1.11",
     "rightkit-contrast": "0.1.0",
-    "rightkit-control": "0.5.1",
+    "rightkit-control": "0.6.0",
     "rightkit-crash": "0.4.4",
     "rightkit-credentials": "0.5.11",
     "rightkit-crypto": "0.1.4",
@@ -726,7 +726,7 @@
     "rightkit-onnx": "0.3.2",
     "rightkit-overlay": "0.2.4",
     "rightkit-overlay-win": "0.1.7",
-    "rightkit-owner-approvals": "0.1.3",
+    "rightkit-owner-approvals": "0.1.4",
     "rightkit-ownership": "0.4.7",
     "rightkit-passkeys": "0.1.0",
     "rightkit-pdf": "0.3.6",
@@ -744,7 +744,7 @@
     "rightkit-record": "0.4.1",
     "rightkit-reframe": "0.2.1",
     "rightkit-remote-compute": "0.2.2",
-    "rightkit-remote-gateway": "0.1.6",
+    "rightkit-remote-gateway": "0.1.7",
     "rightkit-repo-graph": "0.3.4",
     "rightkit-repo-graph-grammars": "0.1.1",
     "rightkit-research": "0.1.2",
@@ -908,7 +908,7 @@
       "rightkit-dictation-inference": "0.2.5",
       "rightkit-dictation-models": "0.3.5",
       "rightkit-dictation-pill": "0.1.4",
-      "rightkit-dictation-runtime": "0.2.9",
+      "rightkit-dictation-runtime": "0.2.10",
       "rightkit-dictation-tauri": "0.4.1",
       "rightkit-dictation-telemetry": "0.2.4",
       "rightkit-dictation-text-pipeline": "0.2.8",
@@ -1306,7 +1306,8 @@
       "0.1.11",
       "0.3.0",
       "0.4.0",
-      "0.5.0"
+      "0.5.0",
+      "0.5.1"
     ],
     "rightkit-crash": [
       "0.1.0",
@@ -1971,12 +1972,14 @@
       "0.2.3"
     ],
     "rightkit-owner-approvals": [
-      "0.1.2"
+      "0.1.2",
+      "0.1.3"
     ],
     "rightkit-remote-gateway": [
       "0.1.3",
       "0.1.4",
-      "0.1.5"
+      "0.1.5",
+      "0.1.6"
     ],
     "rightkit-web-session": [
       "0.1.1"
@@ -2012,7 +2015,8 @@
       "0.2.0"
     ],
     "rightkit-app-lock": [
-      "0.1.0"
+      "0.1.0",
+      "0.1.1"
     ],
     "rightkit-adapt": [
       "0.2.0"

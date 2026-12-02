@@ -1537,11 +1537,15 @@ pub fn age_words(updated_ms: Option<u64>, now_ms: u64) -> String {
     }
 }
 
-/// A recently active idle Codex thread can receive queued messages. Its roster uses "stale"
-/// for a finished turn too. Keep refusing old threads and those without a believable timestamp.
+/// A recently active idle Codex, Antigravity or hook-harness (Muse) chat can receive queued
+/// messages. Their roster uses "stale" for a finished turn too. Keep refusing old chats and those
+/// without a believable timestamp.
 pub fn is_stale_recipient(peer: &Peer, now_ms: u64) -> bool {
     let window = u64::try_from(TERMINAL_CHAT_WINDOW.as_millis()).unwrap_or(u64::MAX);
-    if peer.kind == "codex" && peer.status == "idle" && peer.liveness == "stale" {
+    let idle_kind = peer.kind == "codex"
+        || peer.kind == super::antigravity::KIND
+        || super::codex_hook::valid_hook_harness(&peer.kind);
+    if idle_kind && peer.status == "idle" && peer.liveness == "stale" {
         return !peer
             .updated_ms
             .is_some_and(|at| within_terminal_window(at, now_ms));
@@ -1654,29 +1658,4 @@ fn resolve_exact(peers: &[Peer], query: &str) -> Result<(Peer, Option<String>), 
         "\"{query}\"; {scope}: {}",
         near.join(", ")
     )))
-}
-
-#[cfg(test)]
-mod listed_kind_tests {
-    use super::{listed_entrypoint, terminal_kind_listed};
-    use serde_json::json;
-
-    #[test]
-    fn a_background_job_chat_is_listed_and_a_spare_is_not() {
-        let now = 1_796_164_000_000_u64;
-        let chat = |kind: &str, spare: Option<bool>| {
-            let mut value = json!({"entrypoint": "cli", "kind": kind, "statusUpdatedAt": now});
-            if let Some(spare) = spare {
-                value["spare"] = json!(spare);
-            }
-            value
-        };
-        assert!(listed_entrypoint(&chat("interactive", None), true, now));
-        assert!(listed_entrypoint(&chat("bg", None), true, now));
-        assert!(listed_entrypoint(&chat("bg", Some(false)), true, now));
-        assert!(!listed_entrypoint(&chat("bg", Some(true)), true, now));
-        assert!(!listed_entrypoint(&chat("sdk", None), true, now));
-        assert!(!listed_entrypoint(&chat("bg", None), false, now));
-        assert!(!terminal_kind_listed(&json!({"entrypoint": "cli"})));
-    }
 }

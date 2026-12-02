@@ -83,13 +83,20 @@ mod imp {
         if !chat::selected(settings, kind, id) {
             return Err(Refusal::new(
                 "not_selected",
-                "that chat is not selected for remote use; select it in the app's settings (remoteChatRead)",
+                format!(
+                    "that chat is not selected for remote use; select it in {app} Settings (remoteChatRead)",
+                    app = crate::config::product()
+                ),
             ));
         }
         let store = rightkit_chat_bridge::chat::store::Store::open_default().map_err(|e| {
             Refusal::new(
                 "read_failed",
-                format!("could not open the app's chat store: {}", e.kind()),
+                format!(
+                    "could not open {app}'s chat store: {}",
+                    e.kind(),
+                    app = crate::config::product()
+                ),
             )
         })?;
         let session = rightkit_chat_bridge::chat::roster::local_sessions_with_terminal(&store)
@@ -99,13 +106,17 @@ mod imp {
         if !chat::selected(settings, Some(session.kind.as_str()), id) {
             return Err(Refusal::new(
                 "not_selected",
-                "that chat is not selected for remote use; select it in the app's settings (remoteChatRead)",
+                format!(
+                    "that chat is not selected for remote use; select it in {app} Settings (remoteChatRead)",
+                    app = crate::config::product()
+                ),
             ));
         }
         let pid = session.pid.ok_or_else(|| {
             not_addressable(format!(
-                "The app lists this {} chat without a process, so there is no terminal to find",
-                session.kind
+                "{app} lists this {} chat without a process, so there is no terminal to find",
+                session.kind,
+                app = crate::config::product()
             ))
         })?;
         Ok(Target {
@@ -136,9 +147,10 @@ mod imp {
         /// One tmux command; its standard output.
         pub fn run(args: &[&str]) -> Result<String> {
             let bin = binary().ok_or_else(|| {
-                super::not_addressable(
-                    "tmux is not installed here, and tmux is the only terminal the app can address",
-                )
+                super::not_addressable(format!(
+                    "tmux is not installed here, and tmux is the only terminal {app} can address",
+                    app = crate::config::product()
+                ))
             })?;
             let options = rightkit_child_process::RunOptions::new(Duration::from_secs(5))
                 .stdout_cap(1024 * 1024)
@@ -195,9 +207,10 @@ mod imp {
                 .find_map(|p| panes.iter().find(|(_, pane_pid)| pane_pid == p))
                 .map(|(id, _)| id.clone())
                 .ok_or_else(|| {
-                    super::not_addressable(
-                        "this chat is not running inside a tmux pane; the app can address a chat's terminal only through tmux (Terminal.app, iTerm2, Ghostty, Warp and the editors' terminals are not addressable)",
-                    )
+                    super::not_addressable(format!(
+                        "this chat is not running inside a tmux pane; {app} can address a chat's terminal only through tmux (Terminal.app, iTerm2, Ghostty, Warp and the editors' terminals are not addressable)",
+                        app = crate::config::product()
+                    ))
                 })
         }
     }
@@ -207,9 +220,10 @@ mod imp {
 
     #[cfg(not(unix))]
     fn pane_of(_pid: u32) -> Result<String> {
-        Err(not_addressable(
-            "The app can address a chat's terminal only through tmux, which does not run on Windows; no other console is addressable",
-        ))
+        Err(not_addressable(format!(
+            "{app} can address a chat's terminal only through tmux, which does not run on Windows; no other console is addressable",
+            app = crate::config::product()
+        )))
     }
 
     #[cfg(not(unix))]
@@ -280,7 +294,10 @@ mod imp {
         if super::super::sensitive::sensitive_value(text).is_some() {
             return Err(Refusal::new(
                 "sensitive_input",
-                "The app does not type a password, card number, bank detail or government ID for an agent",
+                format!(
+                    "{app} does not type a password, card number, bank detail or government ID for an agent",
+                    app = crate::config::product()
+                ),
             ));
         }
         let pane = pane_of(target.pid)?;

@@ -270,7 +270,10 @@ mod imp {
         if stderr.contains("-1743") || stderr.contains("-1744") {
             return Err(Refusal::new(
                 "permission_missing",
-                "The app is not allowed to control that app; allow it in System Settings, Privacy & Security, Automation",
+                format!(
+                    "{app} is not allowed to control that app; allow it in System Settings, Privacy & Security, Automation",
+                    app = crate::config::product()
+                ),
             ));
         }
         Err(Refusal::new(

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4
+
+- Fix (pulse#774 SL-01): the default PIN hook (before `set_hooks`) now refuses (`pin_unavailable`) instead of answering "no PIN is set", so a process without a PIN service never replaces an owner key on possession alone; every `pin_is_set` caller already refuses or goes to the PIN or signature path on an error.
+- Additive (pulse#774 WL-01): `set_cli_command(name)`, the host's command-line name; the "not enrolled" refusals say "run `{name} admin enrol` here" when it is set.
+- The "switched off here" refusals and the macOS keychain partition refusal name the host's product name (`rightkit_app_host::host().product_name()`) instead of "the app".
+
 ## 0.1.3
 
 - Additive: the `phone_challenge` module (public from this change). Version bump for the Pulse pins and for the dependants that now require 0.1.3 (`rightkit-remote-gateway` 0.1.4, `rightkit-web-session` 0.1.2, `rightkit-device-link-core`). Not compiled.

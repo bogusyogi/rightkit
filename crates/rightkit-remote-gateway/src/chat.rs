@@ -48,7 +48,10 @@ pub fn read(settings: &Settings, chat: &str, limit: Option<u64>) -> Result<Value
     if !settings.enabled {
         return Err(Refusal::new(
             "remote_off",
-            "remote tools are turned off in the app's settings (remoteTools)",
+            format!(
+                "remote tools are turned off in {app} Settings (remoteTools)",
+                app = crate::config::product()
+            ),
         ));
     }
     let chat = chat.trim();
@@ -62,7 +65,10 @@ pub fn read(settings: &Settings, chat: &str, limit: Option<u64>) -> Result<Value
     if !selected(settings, kind, id) {
         return Err(Refusal::new(
             "not_selected",
-            "that chat is not selected for remote reading; select it in the app's settings (remoteChatRead)",
+            format!(
+                "that chat is not selected for remote reading; select it in {app} Settings (remoteChatRead)",
+                app = crate::config::product()
+            ),
         ));
     }
     let turns_cap = settings.chat_read_max_turns;
@@ -86,7 +92,10 @@ pub fn read(settings: &Settings, chat: &str, limit: Option<u64>) -> Result<Value
     if !selected(settings, Some(found_kind.as_str()), id) {
         return Err(Refusal::new(
             "not_selected",
-            "that chat is not selected for remote reading; select it in the app's settings (remoteChatRead)",
+            format!(
+                "that chat is not selected for remote reading; select it in {app} Settings (remoteChatRead)",
+                app = crate::config::product()
+            ),
         ));
     }
     let read = read_turns(&found_kind, &path, limit as usize).map_err(|e| match e {
@@ -168,7 +177,10 @@ pub fn history(settings: &Settings, cursor: &serde_json::Map<String, Value>) -> 
     if !settings.ledger_share {
         return Err(Refusal::new(
             "not_granted",
-            "this computer does not share chat history (the app's settings, ledgerTranscriptShare)",
+            format!(
+                "this computer does not share chat history ({app} Settings, ledgerTranscriptShare)",
+                app = crate::config::product()
+            ),
         ));
     }
     let mut chunks: Vec<Value> = Vec::new();
@@ -299,13 +311,20 @@ pub fn peers(settings: &Settings) -> Result<Value> {
     if !settings.enabled {
         return Err(Refusal::new(
             "remote_off",
-            "remote tools are turned off in the app's settings (remoteTools)",
+            format!(
+                "remote tools are turned off in {app} Settings (remoteTools)",
+                app = crate::config::product()
+            ),
         ));
     }
     let store = Store::open_default().map_err(|e| {
         Refusal::new(
             "read_failed",
-            format!("could not open the app's chat store: {}", e.kind()),
+            format!(
+                "could not open {app}'s chat store: {}",
+                e.kind(),
+                app = crate::config::product()
+            ),
         )
     })?;
     let me = rightkit_chat_bridge::chat::local_identity(&store)

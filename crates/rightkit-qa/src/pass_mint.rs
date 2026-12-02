@@ -33,6 +33,9 @@ fn app_ok(app: &str) -> bool {
 }
 
 fn sid_ok(sid: &str) -> bool {
+    if cfg!(target_os = "macos") {
+        return !sid.is_empty() && sid.bytes().all(|b| b.is_ascii_digit());
+    }
     sid.starts_with("S-")
         && sid
             .bytes()
@@ -80,7 +83,7 @@ pub fn canonical_record(apps: &[String], facts: &MachineFacts, not_after: &str) 
         return err(format!("app `{dup}` is listed twice"));
     }
     if !sid_ok(&facts.os_account_sid) {
-        return err("the OS account id is not a SID string");
+        return err("the OS account id is not valid for this platform");
     }
     let list = apps
         .iter()
@@ -95,6 +98,7 @@ pub fn canonical_record(apps: &[String], facts: &MachineFacts, not_after: &str) 
     ))
 }
 
+#[cfg(not(target_os = "macos"))]
 fn digest(record: &[u8]) -> [u8; 32] {
     let mut hasher = rightkit_fs::digest::Sha256Hasher::new();
     hasher.update(record);
@@ -186,12 +190,62 @@ fn sign(record: &[u8]) -> Result<Vec<u8>> {
     chip::sign(record)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn sign(record: &[u8]) -> Result<Vec<u8>> {
+    let dir = crate::storage::managed_root(None).join("owner-pass");
+    let helper = dir.join("owner-pass-key");
+    let handle = dir.join("mac-enclave-key.handle");
+    for needed in [&helper, &handle] {
+        if !needed.is_file() {
+            return err(format!(
+                "the Mac owner key needs {}; build the helper from crates/rightkit-qa/macos/owner-pass-key/main.swift, sign it with a Developer ID and run `owner-pass-key make` once",
+                needed.display()
+            ));
+        }
+    }
+    let stem = format!("mint-{}", std::process::id());
+    let record_file = dir.join(format!("{stem}.record"));
+    let signature_file = dir.join(format!("{stem}.sig"));
+    let run = || -> Result<Vec<u8>> {
+        rightkit_fs::private::write_private_file(&record_file, record)
+            .map_err(|e| Error(format!("cannot write {}: {e}", record_file.display())))?;
+        let output = std::process::Command::new(&helper)
+            .arg("sign")
+            .arg(&handle)
+            .arg(&record_file)
+            .arg(&signature_file)
+            .output()
+            .map_err(|e| Error(format!("cannot run {}: {e}", helper.display())))?;
+        if !output.status.success() {
+            return err(format!(
+                "{} refused to sign: {}",
+                helper.display(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        let signature = std::fs::read(&signature_file)
+            .map_err(|e| Error(format!("cannot read {}: {e}", signature_file.display())))?;
+        if signature.len() != 64 {
+            return err(format!(
+                "the Mac owner key returned {} signature bytes, expected 64",
+                signature.len()
+            ));
+        }
+        Ok(signature)
+    };
+    let result = run();
+    let _ = std::fs::remove_file(&record_file);
+    let _ = std::fs::remove_file(&signature_file);
+    result
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn sign(record: &[u8]) -> Result<Vec<u8>> {
     let _ = digest(record);
-    err(format!(
-        "minting is Windows-only for now (the Mac key comes with the Mac spike). Fallback: {FALLBACK}"
-    ))
+    err(
+        "minting needs a Windows TPM key or a Mac Secure Enclave key; this platform has neither"
+            .to_string(),
+    )
 }
 
 fn self_check(

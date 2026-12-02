@@ -546,12 +546,18 @@ pub fn request(
                     if matches!(unlock::pin_is_set(), Ok(false)) {
                         return Err(Refusal::new(
                             "pin_not_set",
-                            "this change makes a gate less safe, so it needs the system check (Windows Hello, Touch ID or your Mac password) or a host app PIN, and neither was available; set a PIN in the app's settings (Remote access), then turn this on again",
+                            format!(
+                                "this change makes a gate less safe, so it needs the system check (Windows Hello, Touch ID or your Mac password) or a {app} PIN, and neither was available; set a {app} PIN in {app} Settings (Remote access), then turn this on again",
+                                app = crate::config::product()
+                            ),
                         ));
                     }
                     return Err(Refusal::new(
                         "unlock_needs_auth",
-                        "this change makes a gate less safe, so it needs the system check (Windows Hello, Touch ID or your Mac password), which was not available or not confirmed, or your host app PIN",
+                        format!(
+                            "this change makes a gate less safe, so it needs the system check (Windows Hello, Touch ID or your Mac password), which was not available or not confirmed, or your {app} PIN",
+                            app = crate::config::product()
+                        ),
                     ));
                 }
             }

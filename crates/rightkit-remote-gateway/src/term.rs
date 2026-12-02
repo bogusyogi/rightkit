@@ -464,7 +464,10 @@ fn stop_pty(pid: u32, pty: &Pty) -> bool {
 fn private_folder() -> Refusal {
     Refusal::new(
         "sensitive_path",
-        "that is one of the app's or Membrane's private folders (state, memory store, owner key); the terminal never starts there or names it",
+        format!(
+            "that is one of {app}'s or Membrane's private folders (state, memory store, owner key); the terminal never starts there or names it",
+            app = crate::config::product()
+        ),
     )
 }
 
@@ -528,7 +531,10 @@ fn check_policy(settings: &Settings, command: &str) -> Result<()> {
         {
             return Err(Refusal::new(
                 "command_denied",
-                "that command is on the user's deny list in the app's settings (remoteTermDeny); nothing was run",
+                format!(
+                    "that command is on the user's deny list in {app} Settings (remoteTermDeny); nothing was run",
+                    app = crate::config::product()
+                ),
             ));
         }
     }
@@ -543,7 +549,10 @@ fn check_policy(settings: &Settings, command: &str) -> Result<()> {
         if !plain || !all_allowed || parts.is_empty() {
             return Err(Refusal::new(
                 "command_not_allowed",
-                "that command is not on the user's allow list in the app's settings (remoteTermAllow; every program in the line must be listed, and redirections, `$` and backticks are not accepted); nothing was run",
+                format!(
+                    "that command is not on the user's allow list in {app} Settings (remoteTermAllow; every program in the line must be listed, and redirections, `$` and backticks are not accepted); nothing was run",
+                    app = crate::config::product()
+                ),
             ));
         }
     }
@@ -1035,7 +1044,10 @@ pub fn write(settings: &Settings, origin: Origin, args: &Value) -> Result<Value>
         )),
         Err(RecvTimeoutError::Disconnected) => Err(Refusal::new(
             "internal_error",
-            "the write failed inside the app",
+            format!(
+                "the write failed inside {app}",
+                app = crate::config::product()
+            ),
         )),
     }
 }

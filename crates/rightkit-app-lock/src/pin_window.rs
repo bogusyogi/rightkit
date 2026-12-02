@@ -67,6 +67,18 @@ fn hwnd_of(key: isize) -> HWND {
 ///
 /// `hint` is the explanatory line under the entry.
 pub fn pin_dialog(title: &str, prompt: &str, hint: &str, submit: Submit) {
+    pin_dialog_reporting(title, prompt, hint, submit, &|_, _| {});
+}
+
+/// [`pin_dialog`], but a window that cannot be made is reported through `report` (the failing
+/// call and its Windows error) before this returns.
+pub fn pin_dialog_reporting(
+    title: &str,
+    prompt: &str,
+    hint: &str,
+    submit: Submit,
+    report: &dyn Fn(&'static str, &windows::core::Error),
+) {
     let Some(instance) = unsafe { GetModuleHandleW(None) }.ok().map(HINSTANCE::from) else {
         return;
     };
@@ -84,13 +96,20 @@ pub fn pin_dialog(title: &str, prompt: &str, hint: &str, submit: Submit) {
         ..Default::default()
     };
     if unsafe { RegisterClassW(&registered) } == 0 {
+        report("RegisterClassW", &windows::core::Error::from_thread());
         return;
     }
-    run_dialog(class, instance, [title, prompt, hint], submit);
+    run_dialog(class, instance, [title, prompt, hint], submit, report);
     let _ = unsafe { UnregisterClassW(class, Some(instance)) };
 }
 
-fn run_dialog(class: PCWSTR, instance: HINSTANCE, texts: [&str; 3], submit: Submit) {
+fn run_dialog(
+    class: PCWSTR,
+    instance: HINSTANCE,
+    texts: [&str; 3],
+    submit: Submit,
+    report: &dyn Fn(&'static str, &windows::core::Error),
+) {
     let [title, prompt, hint] = texts;
     let (width, height) = (380, 236);
     let (screen_w, screen_h) =
@@ -112,8 +131,12 @@ fn run_dialog(class: PCWSTR, instance: HINSTANCE, texts: [&str; 3], submit: Subm
             None,
         )
     };
-    let Ok(window) = created else {
-        return;
+    let window = match created {
+        Ok(window) => window,
+        Err(error) => {
+            report("CreateWindowExW", &error);
+            return;
+        }
     };
     let child = |class: PCWSTR, text: &str, style: u32, rect: (i32, i32, i32, i32), id: i32| {
         let text = wide(text);

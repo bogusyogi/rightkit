@@ -700,13 +700,19 @@ impl Settings {
         if !self.gateway {
             return Err(Refusal::new(
                 "gateway_off",
-                "the ChatGPT gateway is turned off in the app's settings (remoteGateway)",
+                format!(
+                    "the ChatGPT gateway is turned off in {app} Settings (remoteGateway)",
+                    app = crate::config::product()
+                ),
             ));
         }
         if !self.enabled {
             return Err(Refusal::new(
                 "remote_off",
-                "remote tools are turned off in the app's settings (remoteTools)",
+                format!(
+                    "remote tools are turned off in {app} Settings (remoteTools)",
+                    app = crate::config::product()
+                ),
             ));
         }
         Ok(())
@@ -720,13 +726,19 @@ impl Settings {
         if !self.enabled {
             return Err(Refusal::new(
                 "remote_off",
-                "remote tools are turned off in the app's settings (remoteTools)",
+                format!(
+                    "remote tools are turned off in {app} Settings (remoteTools)",
+                    app = crate::config::product()
+                ),
             ));
         }
         if !self.docs {
             return Err(Refusal::new(
                 "docs_off",
-                "document tools are turned off in the app's settings (remoteDocs)",
+                format!(
+                    "document tools are turned off in {app} Settings (remoteDocs)",
+                    app = crate::config::product()
+                ),
             ));
         }
         Ok(())
@@ -740,13 +752,19 @@ impl Settings {
         if !self.enabled {
             return Err(Refusal::new(
                 "remote_off",
-                "remote tools are turned off in the app's settings (remoteTools)",
+                format!(
+                    "remote tools are turned off in {app} Settings (remoteTools)",
+                    app = crate::config::product()
+                ),
             ));
         }
         if !self.files_write {
             return Err(Refusal::new(
                 "files_write_off",
-                "changing files is turned off in the app's settings (remoteFilesWrite)",
+                format!(
+                    "changing files is turned off in {app} Settings (remoteFilesWrite)",
+                    app = crate::config::product()
+                ),
             ));
         }
         Ok(())
@@ -758,13 +776,19 @@ impl Settings {
         if !self.enabled {
             return Err(Refusal::new(
                 "remote_off",
-                "remote tools are turned off in the app's settings (remoteTools)",
+                format!(
+                    "remote tools are turned off in {app} Settings (remoteTools)",
+                    app = crate::config::product()
+                ),
             ));
         }
         if !self.terminals {
             return Err(Refusal::new(
                 "terminals_off",
-                "terminals are turned off in the app's settings (remoteTerminals)",
+                format!(
+                    "terminals are turned off in {app} Settings (remoteTerminals)",
+                    app = crate::config::product()
+                ),
             ));
         }
         Ok(())
@@ -778,13 +802,19 @@ impl Settings {
         if !self.enabled {
             return Err(Refusal::new(
                 "remote_off",
-                "remote tools are turned off in the app's settings (remoteTools)",
+                format!(
+                    "remote tools are turned off in {app} Settings (remoteTools)",
+                    app = crate::config::product()
+                ),
             ));
         }
         if !self.launch {
             return Err(Refusal::new(
                 "launch_off",
-                "opening apps is turned off in the app's settings (remoteLaunch)",
+                format!(
+                    "opening apps is turned off in {app} Settings (remoteLaunch)",
+                    app = crate::config::product()
+                ),
             ));
         }
         Ok(())
@@ -796,13 +826,19 @@ impl Settings {
         if !self.enabled {
             return Err(Refusal::new(
                 "remote_off",
-                "remote tools are turned off in the app's settings (remoteTools)",
+                format!(
+                    "remote tools are turned off in {app} Settings (remoteTools)",
+                    app = crate::config::product()
+                ),
             ));
         }
         if !self.agent_memory {
             return Err(Refusal::new(
                 "agent_memory_off",
-                "the agent's memory is turned off in the app's settings (agentMemory)",
+                format!(
+                    "the agent's memory is turned off in {app} Settings (agentMemory)",
+                    app = crate::config::product()
+                ),
             ));
         }
         Ok(())
@@ -814,13 +850,19 @@ impl Settings {
         if !self.enabled {
             return Err(Refusal::new(
                 "remote_off",
-                "remote tools are turned off in the app's settings (remoteTools)",
+                format!(
+                    "remote tools are turned off in {app} Settings (remoteTools)",
+                    app = crate::config::product()
+                ),
             ));
         }
         if !self.agent_browser {
             return Err(Refusal::new(
                 "feature_off",
-                "the agent's browser is turned off in the app's settings (agentBrowser)",
+                format!(
+                    "the agent's browser is turned off in {app} Settings (agentBrowser)",
+                    app = crate::config::product()
+                ),
             ));
         }
         Ok(())
@@ -831,13 +873,19 @@ impl Settings {
         if !self.enabled {
             return Err(Refusal::new(
                 "remote_off",
-                "remote tools are turned off in the app's settings (remoteTools)",
+                format!(
+                    "remote tools are turned off in {app} Settings (remoteTools)",
+                    app = crate::config::product()
+                ),
             ));
         }
         if !self.media {
             return Err(Refusal::new(
                 "media_off",
-                "media control is turned off in the app's settings (remoteMedia)",
+                format!(
+                    "media control is turned off in {app} Settings (remoteMedia)",
+                    app = crate::config::product()
+                ),
             ));
         }
         Ok(())
@@ -861,13 +909,19 @@ impl Settings {
         if !self.enabled {
             return Err(Refusal::new(
                 "remote_off",
-                "remote tools are turned off in the app's settings (remoteTools)",
+                format!(
+                    "remote tools are turned off in {app} Settings (remoteTools)",
+                    app = crate::config::product()
+                ),
             ));
         }
         if !self.assistant_google {
             return Err(Refusal::new(
                 "assistant_google_off",
-                "reading Google mail and calendar is turned off in the app's settings (assistantGoogle)",
+                format!(
+                    "reading Google mail and calendar is turned off in {app} Settings (assistantGoogle)",
+                    app = crate::config::product()
+                ),
             ));
         }
         Ok(())
@@ -883,7 +937,10 @@ impl Settings {
         if !self.assistant_google_write {
             return Err(Refusal::new(
                 "assistant_google_write_off",
-                "drafting, labelling, archiving and sending mail is turned off in the app's settings (assistantGoogleWrite)",
+                format!(
+                    "drafting, labelling, archiving and sending mail is turned off in {app} Settings (assistantGoogleWrite)",
+                    app = crate::config::product()
+                ),
             ));
         }
         Ok(())
@@ -897,7 +954,10 @@ impl Settings {
         if !self.assistant {
             return Err(Refusal::new(
                 "assistant_off",
-                "the noticing loop is turned off in the app's settings (assistant)",
+                format!(
+                    "the noticing loop is turned off in {app} Settings (assistant)",
+                    app = crate::config::product()
+                ),
             ));
         }
         self.require_assistant_google()
@@ -911,7 +971,10 @@ impl Settings {
         if !self.profile {
             return Err(Refusal::new(
                 "profile_off",
-                "the profile is turned off in the app's settings (profile)",
+                format!(
+                    "the profile is turned off in {app} Settings (profile)",
+                    app = crate::config::product()
+                ),
             ));
         }
         Ok(())
@@ -922,7 +985,10 @@ impl Settings {
         if !self.sync {
             return Err(Refusal::new(
                 "sync_off",
-                "sync is turned off in the app's settings (sync)",
+                format!(
+                    "sync is turned off in {app} Settings (sync)",
+                    app = crate::config::product()
+                ),
             ));
         }
         Ok(())
@@ -936,13 +1002,19 @@ impl Settings {
         if !self.enabled {
             return Err(Refusal::new(
                 "remote_off",
-                "remote tools are turned off in the app's settings (remoteTools)",
+                format!(
+                    "remote tools are turned off in {app} Settings (remoteTools)",
+                    app = crate::config::product()
+                ),
             ));
         }
         if !self.logins {
             return Err(Refusal::new(
                 "logins_off",
-                "saved logins are turned off in the app's settings (remoteFormFillLogins)",
+                format!(
+                    "saved logins are turned off in {app} Settings (remoteFormFillLogins)",
+                    app = crate::config::product()
+                ),
             ));
         }
         Ok(())
@@ -954,13 +1026,19 @@ impl Settings {
         if !self.enabled {
             return Err(Refusal::new(
                 "remote_off",
-                "remote tools are turned off in the app's settings (remoteTools)",
+                format!(
+                    "remote tools are turned off in {app} Settings (remoteTools)",
+                    app = crate::config::product()
+                ),
             ));
         }
         if !self.payments {
             return Err(Refusal::new(
                 "payments_off",
-                "saved cards are turned off in the app's settings (remoteFormFillPayments)",
+                format!(
+                    "saved cards are turned off in {app} Settings (remoteFormFillPayments)",
+                    app = crate::config::product()
+                ),
             ));
         }
         Ok(())
@@ -995,19 +1073,28 @@ impl Settings {
         if !self.enabled {
             return Err(Refusal::new(
                 "remote_off",
-                "remote tools are turned off in the app's settings (remoteTools)",
+                format!(
+                    "remote tools are turned off in {app} Settings (remoteTools)",
+                    app = crate::config::product()
+                ),
             ));
         }
         if !on {
             return Err(Refusal::new(
                 off_code,
-                format!("this screen tool is turned off in the app's settings ({key})"),
+                format!(
+                    "this screen tool is turned off in {app} Settings ({key})",
+                    app = crate::config::product()
+                ),
             ));
         }
         if !self.screen_disclosure {
             return Err(Refusal::new(
                 "screen_disclosure_missing",
-                "the screen disclosure grant is not given in the app's settings (remoteScreenDisclosure)",
+                format!(
+                    "the screen disclosure grant is not given in {app} Settings (remoteScreenDisclosure)",
+                    app = crate::config::product()
+                ),
             ));
         }
         Ok(())
@@ -1055,6 +1142,11 @@ fn text_list(value: &Value) -> Vec<String> {
 pub fn hard_floor(app_id: &str) -> bool {
     let id = app_id.trim().to_lowercase();
     let file = id.rsplit(['/', '\\']).next().unwrap_or(&id);
+    // A process the host has not set up yet protects every app: nothing is launched or controlled
+    // until the host has said which apps are its own.
+    if !super::config::is_configured() {
+        return true;
+    }
     let config = super::config::config();
     config
         .protected_app_prefixes

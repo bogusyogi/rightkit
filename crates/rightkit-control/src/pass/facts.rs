@@ -12,7 +12,18 @@ pub fn pass_path() -> Option<PathBuf> {
     Some(PathBuf::from(text?).join("RightKit").join("owner-pass"))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn pass_path() -> Option<PathBuf> {
+    Some(
+        account_home()?
+            .join("Library")
+            .join("Application Support")
+            .join("RightKit")
+            .join("owner-pass"),
+    )
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn pass_path() -> Option<PathBuf> {
     None
 }
@@ -31,7 +42,57 @@ pub fn machine_facts() -> Result<MachineFacts, PassError> {
     })
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub fn machine_facts() -> Result<MachineFacts, PassError> {
+    let mut uuid = [0u8; 16];
+    let wait = libc::timespec {
+        tv_sec: 5,
+        tv_nsec: 0,
+    };
+    if unsafe { libc::gethostuuid(uuid.as_mut_ptr(), &wait) } != 0 {
+        return Err(PassError::Missing);
+    }
+    let text = format!(
+        "{:02X}{:02X}{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}",
+        uuid[0], uuid[1], uuid[2], uuid[3], uuid[4], uuid[5], uuid[6], uuid[7], uuid[8], uuid[9],
+        uuid[10], uuid[11], uuid[12], uuid[13], uuid[14], uuid[15]
+    );
+    let digest = ring::digest::digest(&ring::digest::SHA256, text.as_bytes());
+    let mut machine_id_sha256 = [0u8; 32];
+    machine_id_sha256.copy_from_slice(digest.as_ref());
+    Ok(MachineFacts {
+        machine_id_sha256,
+        os_account_sid: unsafe { libc::getuid() }.to_string(),
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn account_home() -> Option<PathBuf> {
+    use std::ffi::{CStr, OsStr};
+    use std::os::unix::ffi::OsStrExt;
+    let mut buffer = vec![0u8; 16 * 1024];
+    let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut found: *mut libc::passwd = std::ptr::null_mut();
+    let status = unsafe {
+        libc::getpwuid_r(
+            libc::getuid(),
+            &mut entry,
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            &mut found,
+        )
+    };
+    if status != 0 || found.is_null() || entry.pw_dir.is_null() {
+        return None;
+    }
+    let home = unsafe { CStr::from_ptr(entry.pw_dir) }.to_bytes();
+    if home.first() != Some(&b'/') {
+        return None;
+    }
+    Some(PathBuf::from(OsStr::from_bytes(home)))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn machine_facts() -> Result<MachineFacts, PassError> {
     Err(PassError::Missing)
 }

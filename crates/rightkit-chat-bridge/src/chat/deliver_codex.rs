@@ -1229,9 +1229,9 @@ fn deliver_by_hook(session: &LocalSession, env: &Envelope) -> Option<Receipt> {
                     None => {}
                 }
             }
-            Some(shim::queued(
-                "Queued behind this Codex chat's running work: it is in the app's inbox and the chat reads it after its next tool call or when its run ends.",
-            ))
+            Some(shim::queued(&super::brand::branded(
+                "Queued behind this Codex chat's running work: it is in @product@'s inbox and the chat reads it after its next tool call or when its run ends.",
+            )))
         }
         ChatState::Stopped => {
             codex_hook::enqueue(thread, id, &text).ok()?;
@@ -1388,9 +1388,11 @@ fn start_turn(
 /// A wake that failed: the message goes to the hook inbox so it is not lost.
 fn wake_failed(thread: &str, id: &str, text: &str, why: &str) -> Receipt {
     let kept = if codex_hook::enqueue(thread, id, text).is_ok() {
-        "The message was left in the app's inbox for the chat's next hook run."
+        super::brand::branded(
+            "The message was left in @product@'s inbox for the chat's next hook run.",
+        )
     } else {
-        "The message could not be saved in the app's inbox either."
+        super::brand::branded("The message could not be saved in @product@'s inbox either.")
     };
     Receipt::refused(format!(
         "Couldn't start a turn in this idle Codex chat: {why} {kept}"
@@ -1485,9 +1487,9 @@ fn wake_idle(session: &LocalSession, id: &str, text: &str, to_queue: bool) -> Op
         .is_some_and(|at| spawned.saturating_sub(at) < WAKE_ONE_AT_A_TIME.as_secs());
     if under_way {
         codex_hook::enqueue(thread, id, text).ok()?;
-        return Some(shim::queued(
-            "A turn was started in this Codex chat moments ago; the message waits in the app and is read when that turn next runs a tool or ends.",
-        ));
+        return Some(shim::queued(&super::brand::branded(
+            "A turn was started in this Codex chat moments ago; the message waits in @product@ and is read when that turn next runs a tool or ends.",
+        )));
     }
     if rightkit_fs::atomic_write_with_options(
         &marker,
@@ -2058,9 +2060,9 @@ fn deliver_hidden(session: &LocalSession, env: &Envelope) -> Option<Receipt> {
         }));
     }
     if state != ChatState::Idle {
-        return Some(shim::queued(
-            "Queued behind this Codex chat's running work: a turn started meanwhile, so the message is in the app's inbox and the chat reads it through the app's hook after its next tool call or when its run ends.",
-        ));
+        return Some(shim::queued(&super::brand::branded(
+            "Queued behind this Codex chat's running work: a turn started meanwhile, so the message is in @product@'s inbox and the chat reads it through @product@'s hook after its next tool call or when its run ends.",
+        )));
     }
     let line = super::envelope::wake_line(&super::origin_of(env), id);
     let held = |why: &str| {
@@ -2077,7 +2079,9 @@ fn deliver_hidden(session: &LocalSession, env: &Envelope) -> Option<Receipt> {
             Some(binary) if !is_batch_file(&binary) => {
                 queue_wake_line(&binary, thread, id, &line, held)
             }
-            _ => held("A terminal Codex session holds this chat, and the app cannot queue there."),
+            _ => held(&super::brand::branded(
+                "A terminal Codex session holds this chat, and @product@ cannot queue there.",
+            )),
         });
     }
     match app_ipc::holder(thread) {
@@ -2086,9 +2090,9 @@ fn deliver_hidden(session: &LocalSession, env: &Envelope) -> Option<Receipt> {
             Some(binary) if !is_batch_file(&binary) => {
                 Some(queue_wake_line(&binary, thread, id, &line, held))
             }
-            _ => Some(held(
-                "The Codex app holds this chat, and the app cannot queue there.",
-            )),
+            _ => Some(held(&super::brand::branded(
+                "The Codex app holds this chat, and @product@ cannot queue there.",
+            ))),
         },
         // Nobody holds the chat: a headless turn, on `codexWakeIdle` (on by default).
         app_ipc::Holder::Nobody => {
@@ -2108,9 +2112,9 @@ fn deliver_hidden(session: &LocalSession, env: &Envelope) -> Option<Receipt> {
             Some(binary) if !is_batch_file(&binary) => {
                 Some(queue_wake_line(&binary, thread, id, &line, held))
             }
-            _ => Some(held(
-                "The app could not tell who holds this Codex chat and cannot queue there.",
-            )),
+            _ => Some(held(&super::brand::branded(
+                "@product@ could not tell who holds this Codex chat and cannot queue there.",
+            ))),
         },
     }
 }
@@ -2147,7 +2151,9 @@ fn wake_hidden_headless_inner(session: &LocalSession, id: &str, line: &str) -> R
     }
     let Some(dir) = wake_dir().filter(|dir| rightkit_fs::private_cached::ensure_dir(dir).is_ok())
     else {
-        return held("the app's wake folder could not be made, so the chat was not woken.");
+        return held(&super::brand::branded(
+            "@product@'s wake folder could not be made, so the chat was not woken.",
+        ));
     };
     let log_path = dir.join(format!("{id}.log"));
     if let Err(why) = start_turn(
@@ -2164,9 +2170,9 @@ fn wake_hidden_headless_inner(session: &LocalSession, id: &str, line: &str) -> R
         std::thread::sleep(CONSUME_POLL_GAP);
         match codex_hook::outcome(thread, id) {
             Some(codex_hook::HookOutcome::Sent) => {
-                return Receipt::delivered(
-                    "The app woke this Codex chat and its hook handed it the message (seen receipt); the Codex app shows the turn when the chat is opened.",
-                );
+                return Receipt::delivered(super::brand::branded(
+                    "@product@ woke this Codex chat and its hook handed it the message (seen receipt); the Codex app shows the turn when the chat is opened.",
+                ));
             }
             Some(codex_hook::HookOutcome::Refused) => {
                 return shim::refused(
@@ -2185,7 +2191,9 @@ fn wake_hidden_headless_inner(session: &LocalSession, id: &str, line: &str) -> R
             return held("Codex could not resume this chat headless.");
         }
     }
-    held("The app started this Codex chat but its hook did not pick the message up yet.")
+    held(&super::brand::branded(
+        "@product@ started this Codex chat but its hook did not pick the message up yet.",
+    ))
 }
 
 /// Queue the wake line for a chat the Codex app has loaded but no window follows: the app's
@@ -2238,9 +2246,9 @@ fn queue_wake_line_inner(
                 std::thread::sleep(CONSUME_POLL_GAP);
                 match codex_hook::outcome(thread, id) {
                     Some(codex_hook::HookOutcome::Sent) => {
-                        return Receipt::delivered(
-                            "The Codex hook handed the message to the chat (seen receipt); the turn was started by the app's queue line or was already running.",
-                        );
+                        return Receipt::delivered(super::brand::branded(
+                            "The Codex hook handed the message to the chat (seen receipt); the turn was started by @product@'s queue line or was already running.",
+                        ));
                     }
                     Some(codex_hook::HookOutcome::Refused) => {
                         return shim::refused(
@@ -2254,7 +2262,9 @@ fn queue_wake_line_inner(
                 "Handed to Codex's queue for this chat; no turn seen within 8 s: it starts when the session holding the chat is next idle, or with your next message; check `@cli@ chat receipts`.",
             ))
         }
-        _ => held("Codex did not take the app's queue line for this chat."),
+        _ => held(&super::brand::branded(
+            "Codex did not take @product@'s queue line for this chat.",
+        )),
     }
 }
 
@@ -2320,9 +2330,9 @@ pub fn deliver(
         let hook_live = codex_hook::hook_activity(thread)
             .is_some_and(|h| h.age_secs <= HOOK_SEEN_WITHIN.as_secs());
         if hook_live && codex_hook::enqueue(thread, shim::env_id(env), &text).is_ok() {
-            return Ok(Receipt::held(
-                "This Codex is a batch file, so the app cannot start a turn in the chat; the message waits in the app's inbox and the chat reads it at its next prompt or tool call. Install the Codex app, which ships codex.exe, to wake idle chats.",
-            ));
+            return Ok(Receipt::held(super::brand::branded(
+                "This Codex is a batch file, so @product@ cannot start a turn in the chat; the message waits in @product@'s inbox and the chat reads it at its next prompt or tool call. Install the Codex app, which ships codex.exe, to wake idle chats.",
+            )));
         }
         return Ok(shim::unsupported(
             "This Codex is a batch file, which can't safely take a message. Install \

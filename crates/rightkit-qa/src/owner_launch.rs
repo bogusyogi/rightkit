@@ -23,6 +23,7 @@ const REMOVED_SWITCHES: &[&str] = &[
 ];
 
 const TOKEN_FILE_NAME: &str = "owner-control.token";
+const HELD_DIR: &str = "held";
 
 #[derive(Debug, Clone)]
 pub struct OwnerLaunch {
@@ -37,6 +38,7 @@ pub struct OwnerLaunch {
     pub helper_processes: Vec<String>,
     pub startup_timeout: Duration,
     pub ready: Locator,
+    pub fresh_start: bool,
 }
 
 impl OwnerLaunch {
@@ -53,6 +55,7 @@ impl OwnerLaunch {
             helper_processes: Vec::new(),
             startup_timeout: Duration::from_secs(60),
             ready: Locator::css("body *"),
+            fresh_start: false,
         }
     }
 
@@ -95,6 +98,11 @@ impl OwnerLaunch {
 
     pub fn ready(mut self, locator: Locator) -> Self {
         self.ready = locator;
+        self
+    }
+
+    pub fn fresh_start(mut self, fresh: bool) -> Self {
+        self.fresh_start = fresh;
         self
     }
 
@@ -222,6 +230,120 @@ fn require_pass_files() -> Result<()> {
                 "no owner pass on this machine ({} is missing): run `right-ctl-pass mint --app <name> --days <n>`",
                 dir.join(name).display()
             ));
+        }
+    }
+    Ok(())
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    let meta = std::fs::symlink_metadata(from)?;
+    if meta.file_type().is_symlink() {
+        return err(format!(
+            "{} is a link; fresh_start will not move it",
+            from.display()
+        ));
+    }
+    if meta.is_dir() {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(from, to)?;
+        Ok(())
+    }
+}
+
+fn remove_tree(path: &Path) -> Result<()> {
+    if std::fs::symlink_metadata(path)?.is_dir() {
+        std::fs::remove_dir_all(path)?;
+    } else {
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+fn move_aside(from: &Path, to: &Path) -> Result<()> {
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    if let Err(e) = copy_tree(from, to) {
+        let _ = remove_tree(to);
+        return Err(e);
+    }
+    remove_tree(from)
+}
+
+fn clear_root(live: &Path, dest: &Path, exclude: &[String]) -> Result<()> {
+    move_aside(live, dest)?;
+    for rel in exclude {
+        let kept = dest.join(rel);
+        if std::fs::symlink_metadata(&kept).is_ok() {
+            move_aside(&kept, &live.join(rel))?;
+        }
+    }
+    Ok(())
+}
+
+fn hold_data_roots() -> Result<()> {
+    let marker_path = crate::snapshot::armed_marker_path()
+        .or_else(|| {
+            std::env::var(crate::snapshot::MARKER_ENV)
+                .ok()
+                .map(PathBuf::from)
+        })
+        .ok_or_else(|| {
+            Error("fresh_start needs an armed snapshot to hold the real data; none is armed".into())
+        })?;
+    let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(&marker_path)?)?;
+    if marker["state"].as_str() != Some("armed") {
+        return err("fresh_start needs an armed snapshot; the restore marker is not armed");
+    }
+    let holding = marker["snapshotDir"]
+        .as_str()
+        .map(|dir| Path::new(dir).join(HELD_DIR))
+        .ok_or_else(|| Error("the restore marker names no snapshot folder".into()))?;
+    let roots = marker["roots"]
+        .as_array()
+        .filter(|roots| !roots.is_empty())
+        .ok_or_else(|| {
+            Error("fresh_start has no data roots to hold: the snapshot lists none".into())
+        })?;
+    for root in roots {
+        let index = root["index"]
+            .as_u64()
+            .ok_or_else(|| Error("a snapshot root has no index".into()))?;
+        let live = root["livePath"]
+            .as_str()
+            .map(PathBuf::from)
+            .ok_or_else(|| Error("a snapshot root has no live path".into()))?;
+        let exclude: Vec<String> = root["exclude"]
+            .as_array()
+            .map(|paths| {
+                paths
+                    .iter()
+                    .filter_map(|p| p.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if std::fs::symlink_metadata(&live).is_err() {
+            continue;
+        }
+        let held = holding.join(index.to_string());
+        if held.exists() {
+            let discard = holding.join(format!("{index}-discard"));
+            if discard.exists() {
+                remove_tree(&discard)?;
+            }
+            clear_root(&live, &discard, &exclude)?;
+            remove_tree(&discard)?;
+        } else {
+            clear_root(&live, &held, &exclude)?;
         }
     }
     Ok(())
@@ -516,6 +638,9 @@ impl RunningApp {
         }
         std::fs::create_dir_all(&spec.run_dir)?;
         refuse_running(&spec)?;
+        if spec.fresh_start {
+            hold_data_roots()?;
+        }
         let token_file = spec.run_dir.join(TOKEN_FILE_NAME);
         let token = token::write_file(&token_file)?;
         let log_path = spec.run_dir.join(format!("app-{}.log", spec.app));

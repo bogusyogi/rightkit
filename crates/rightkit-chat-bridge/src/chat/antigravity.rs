@@ -289,8 +289,8 @@ pub fn deliver(session: &LocalSession, env: &Envelope) -> Result<Receipt, ChatEr
                 .unwrap_or_default();
             let why = super::envelope::plain_label(why.trim(), 200);
             let state = status.map_or_else(|| "no status".to_string(), |s| format!("status {s}"));
-            Ok(shim::refused(&format!(
-                "agy refused the message ({}, {state}): {why}",
+            Ok(shim::held(&format!(
+                "agy did not take the message ({}, {state}): {why}. It is kept in the chat inbox.",
                 done.status
             )))
         }

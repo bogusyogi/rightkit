@@ -58,7 +58,10 @@ pub fn launch(settings: &Settings, origin: Origin, args: &Value) -> Result<Value
     let blocked = || {
         Refusal::new(
             "app_blocked",
-            "that app is blocked: it is on the list of apps the app may not control (remoteBlockedApps) or the app never opens it",
+            format!(
+                "that app is blocked: it is on the list of apps {app} may not control (remoteBlockedApps) or {app} never opens it",
+                app = crate::config::product()
+            ),
         )
     };
     if hard_floor(app) || settings.app_blocked(app) {
@@ -311,7 +314,10 @@ mod imp {
             .ok_or_else(|| {
                 Refusal::new(
                     "app_not_found",
-                    "The app found no installed program with that exe name (no App Paths entry, no Start-menu shortcut); give its AppUserModelID or the full path of its exe",
+                    format!(
+                        "{app} found no installed program with that exe name (no App Paths entry, no Start-menu shortcut); give its AppUserModelID or the full path of its exe",
+                        app = crate::config::product()
+                    ),
                 )
             })
     }
@@ -422,9 +428,10 @@ mod imp {
                 // (IShellLinkW.GetPath), and a shortcut whose two readings differ is refused, so a
                 // harmless LinkInfo cannot hide a blocked program.
                 let Some((shell_target, shell_args)) = shell_link(id) else {
-                    return Err(refused(
-                        "The app could not read that shortcut the way Windows does, so it does not open it; use the app's AppUserModelID or exe path",
-                    ));
+                    return Err(refused(&format!(
+                        "{app} could not read that shortcut the way Windows does, so it does not open it; use the app's AppUserModelID or exe path",
+                        app = crate::config::product()
+                    )));
                 };
                 if !shell_args.trim().is_empty() {
                     return Err(refused(
@@ -439,9 +446,10 @@ mod imp {
                     ))
                 }
             }
-            _ => Err(refused(
-                "The app could not read where that shortcut leads, so it does not open it; use the app's AppUserModelID or exe path",
-            )),
+            _ => Err(refused(&format!(
+                "{app} could not read where that shortcut leads, so it does not open it; use the app's AppUserModelID or exe path",
+                app = crate::config::product()
+            ))),
         }
     }
 

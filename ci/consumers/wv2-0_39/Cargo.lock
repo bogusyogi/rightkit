@@ -3107,8 +3107,9 @@ dependencies = [
 
 [[package]]
 name = "rightkit-control"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
+ "libc",
  "ring",
  "serde",
  "serde_json",

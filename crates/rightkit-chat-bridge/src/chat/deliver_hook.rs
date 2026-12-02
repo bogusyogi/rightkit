@@ -78,11 +78,13 @@ pub fn deliver(session: &LocalSession, env: &Envelope) -> Result<Receipt, ChatEr
                 "Install it with `@cli@ chat install --{harness}` and approve it in {name}."
             ))
         } else {
-            format!("Install the app plugin in {name} and approve it there.")
+            super::brand::branded(&format!(
+                "Install the @product@ plugin in {name} and approve it there."
+            ))
         };
-        return Ok(shim::unsupported(&format!(
-            "the app's {name} plugin has not run on this computer, so nothing would read the message. {how}"
-        )));
+        return Ok(shim::unsupported(&super::brand::branded(&format!(
+            "@product@'s {name} plugin has not run on this computer, so nothing would read the message. {how}"
+        ))));
     }
     let state = state_of(harness, thread);
     codex_hook::enqueue_hook(harness, thread, id, &thread_text(env)).map_err(ChatError::Io)?;
@@ -91,14 +93,14 @@ pub fn deliver(session: &LocalSession, env: &Envelope) -> Result<Receipt, ChatEr
             for _ in 0..POLLS {
                 std::thread::sleep(POLL_GAP);
                 if !codex_hook::pending_hook(harness, thread, id) {
-                    return Ok(shim::delivered(&format!(
-                        "The {name} chat read the message through the app's {name} hook."
-                    )));
+                    return Ok(shim::delivered(&super::brand::branded(&format!(
+                        "The {name} chat read the message through @product@'s {name} hook."
+                    ))));
                 }
             }
-            shim::queued(&format!(
-                "Waiting in the app for this {name} chat; it reads the message after its next tool call or when its run ends."
-            ))
+            shim::queued(&super::brand::branded(&format!(
+                "Waiting in @product@ for this {name} chat; it reads the message after its next tool call or when its run ends."
+            )))
         }
         HookState::Idle => shim::held(&idle_note(harness, name)),
         HookState::Quiet | HookState::Unknown => shim::held(&format!(

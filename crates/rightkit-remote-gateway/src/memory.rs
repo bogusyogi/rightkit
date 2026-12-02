@@ -49,7 +49,10 @@ fn membrane(args: Vec<String>, stdin: &[u8]) -> Result<Value> {
     let Some(binary) = rightkit_chat_bridge::chat::codex_hook::membrane_binary() else {
         return Err(Refusal::new(
             "memory_unavailable",
-            "Membrane is not installed beside this app",
+            format!(
+                "Membrane is not installed beside {app}",
+                app = crate::config::product()
+            ),
         ));
     };
     let options = RunOptions::new(DEADLINE)

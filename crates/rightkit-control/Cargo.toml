@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-control"
-version = "0.5.1"
+version = "0.6.0"
 edition = "2021"
 rust-version = "1.98.0"
 license = "MIT OR Apache-2.0"
@@ -33,3 +33,6 @@ windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", 
 webview2_com_038 = { package = "webview2-com", version = "0.38", optional = true }
 windows_062 = { package = "windows", version = "0.62", optional = true }
 webview2_com_039 = { package = "webview2-com", version = "0.39", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"

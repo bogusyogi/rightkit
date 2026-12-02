@@ -278,9 +278,10 @@ fn family(app_id: &str) -> String {
 /// cannot rule out, and a front that cannot be named (a locked screen).
 fn safety(want: &Wanted) -> Result<()> {
     if hard_floor(want.app_id) {
-        return Err(refused(
-            "the app itself, System Settings and security prompts are never taken over",
-        ));
+        return Err(refused(&format!(
+            "{app} itself, System Settings and security prompts are never taken over",
+            app = crate::config::product()
+        )));
     }
     match probe_capture_safety(&Target::window(want.pid, want.window)).verdict {
         CaptureSafety::Safe => {}
@@ -290,13 +291,17 @@ fn safety(want: &Wanted) -> Result<()> {
             ));
         }
         _ => {
-            return Err(refused(
-                "the app cannot rule out a password field or secure input on this screen",
-            ));
+            return Err(refused(&format!(
+                "{app} cannot rule out a password field or secure input on this screen",
+                app = crate::config::product()
+            )));
         }
     }
     let front = rightkit_automation::foreign::foreground_window().ok_or_else(|| {
-        refused("the app cannot tell what is in front, which includes a locked screen")
+        refused(&format!(
+            "{app} cannot tell what is in front, which includes a locked screen",
+            app = crate::config::product()
+        ))
     })?;
     let owner = front.owner.to_lowercase();
     if ["loginwindow", "lockapp", "logonui", "screensaver"]
@@ -338,7 +343,10 @@ pub fn request(
         ));
     }
     let mark = Mark::now().ok_or_else(|| {
-        refused("the app cannot read the system's last-input counter, so it could not tell when you return")
+        refused(&format!(
+            "{app} cannot read the system's last-input counter, so it could not tell when you return",
+            app = crate::config::product()
+        ))
     })?;
     // `ask` means every lease: the grant that let this one start is spent.
     if settings.agent_foreground_mode == "ask" {

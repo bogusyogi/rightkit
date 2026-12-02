@@ -235,7 +235,7 @@ fn enqueue_for_inner(tool: Tool, thread: &str, message_id: &str, text: &str) -> 
     }
     let dir = tool
         .inbox_root()
-        .ok_or("the app's state folder can't be found")?
+        .ok_or_else(|| super::brand::branded("@product@'s state folder can't be found"))?
         .join(thread);
     // A message a hook run already claimed or handed to the chat (`claimed/<id>.<secs>.claimed`
     // or `.sent`) or that is already waiting is never queued a second time.
