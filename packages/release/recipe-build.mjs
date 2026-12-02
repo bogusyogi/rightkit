@@ -6,7 +6,7 @@ import { spawnSync as nodeSpawnSync } from "./background-process.mjs";
 import { buildLaunch } from "./build-launch.mjs";
 import { resolveTargetRoot as cargoResolveTargetRoot } from "./cargo-target.mjs";
 import { buildAndEmbedNativeHelpers, validateNativeHelpers } from "./native-helpers.mjs";
-import { nodeHostTriple } from "./stage-sidecar-command.mjs";
+import { nodeHostTriple } from "./node-host-triple.mjs";
 import { lockedTauriArgs } from "./tauri-locked.mjs";
 import { assertTargetDirUnchanged, removeFreshSources, stageArtifacts, verifySameContent } from "./managed-target-stage.mjs";
 

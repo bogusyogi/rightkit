@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { defaultReleaseConfigFile, importReleaseConfig } from "./release-config.mjs";
 import { planSidecarStaging, resolveTargetTriple, stageSidecars } from "./stage-sidecar.mjs";
 import { readSourceSplit } from "./source-split.mjs";
+import { nodeHostTriple } from "./node-host-triple.mjs";
 
 export function parseStageSidecarArgs(argv, cwd = process.cwd()) {
   const opts = { config: defaultReleaseConfigFile(cwd), target: undefined, json: false, check: false, ifStale: false };
@@ -22,15 +23,7 @@ export function parseStageSidecarArgs(argv, cwd = process.cwd()) {
   return opts;
 }
 
-const NODE_ARCH = { x64: "x86_64", arm64: "aarch64" };
-const NODE_OS = { darwin: "apple-darwin", win32: "pc-windows-msvc", linux: "unknown-linux-gnu" };
-
-export function nodeHostTriple(platform = process.platform, arch = process.arch) {
-  const cpu = NODE_ARCH[arch];
-  const system = NODE_OS[platform];
-  if (!cpu || !system) throw new Error(`cannot derive a target triple from ${platform}/${arch}; pass --target`);
-  return `${cpu}-${system}`;
-}
+export { nodeHostTriple };
 
 export function formatSidecarPlan(plan) {
   const lines = [`right-release stage-sidecar --check: target ${plan.target}, mode ${plan.mode}, stageDir ${plan.stageDir}${plan.wipeStageDir ? " (wipeStageDir)" : ""}`];
