@@ -7,7 +7,7 @@ import { readSourceSplit } from "./source-split.mjs";
 import { nodeHostTriple } from "./node-host-triple.mjs";
 
 export function parseStageSidecarArgs(argv, cwd = process.cwd()) {
-  const opts = { config: defaultReleaseConfigFile(cwd), target: undefined, json: false, check: false, ifStale: false };
+  const opts = { config: defaultReleaseConfigFile(cwd), target: undefined, json: false, check: false, ifStale: false, prebuildOnly: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--config" || arg === "--target") {
@@ -18,6 +18,7 @@ export function parseStageSidecarArgs(argv, cwd = process.cwd()) {
     } else if (arg === "--json") opts.json = true;
     else if (arg === "--check") opts.check = true;
     else if (arg === "--if-stale") opts.ifStale = true;
+    else if (arg === "--prebuild-only") opts.prebuildOnly = true;
     else throw new Error(`unknown stage-sidecar argument: ${arg}`);
   }
   return opts;
@@ -57,7 +58,12 @@ async function main() {
     wanted = mac && macPackageStagesSidecars(mac) ? macPackageTriple(mac) : undefined;
   }
   const target = resolveTargetTriple({ target: wanted, cwd: appRoot });
-  const result = await stageSidecars({ appRoot, manifest: config.sidecars, target, ifStale: opts.ifStale, ...(split ? { cacheRoot: split.checkoutAppRoot } : {}), deps: { warn: (line) => console.error(line) } });
+  const result = await stageSidecars({ appRoot, manifest: config.sidecars, target, ifStale: opts.ifStale, prebuildOnly: opts.prebuildOnly, ...(split ? { cacheRoot: split.checkoutAppRoot } : {}), deps: { warn: (line) => console.error(line) } });
+  if (result.prebuildOnly) {
+    console.log(opts.json ? JSON.stringify(result, null, 2) : `right-release stage-sidecar --prebuild-only: ${result.submitted} cargo-bin build(s) submitted, ${result.failed} failed; nothing was staged`);
+    if (result.failed > 0) process.exitCode = 1;
+    return;
+  }
   if (opts.json) console.log(JSON.stringify(result, null, 2));
   else {
     for (const file of result.files ?? []) console.log(`right-release stage-sidecar: staged ${typeof file === "string" ? file : file.path ?? JSON.stringify(file)}`);

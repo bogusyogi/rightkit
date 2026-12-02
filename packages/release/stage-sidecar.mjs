@@ -933,9 +933,9 @@ function cargoBuildPlan(entry, ctx, triple) {
 
 // Two or more cargo-bin entries of one target are submitted together, each a carried seam call on its own thread, so
 // the broker runs them back to back; each entry then stages from its own result exactly as a lone build would.
-async function prebuildCargoBins(plan, ctx) {
+async function prebuildCargoBins(plan, ctx, { min = 2 } = {}) {
   const entries = plan.entries.filter((entry) => !entry.skipped && entry.kind === "cargo-bin");
-  if (entries.length < 2 || ctx.target.arch === "universal" || !carriedCargoMapOf(ctx.env)?.map) return new Map();
+  if (entries.length < min || ctx.target.arch === "universal" || !carriedCargoMapOf(ctx.env)?.map) return new Map();
   const { runCargoOnThread } = await import("./cargo-thread.mjs");
   const results = await Promise.all(entries.map((entry) => {
     const { args, buildEnv } = cargoBuildPlan(entry, ctx, ctx.target.triple);
@@ -1896,7 +1896,7 @@ export function planSidecarStaging({ manifest, target, env = process.env } = {})
   return { target: t.triple, platform: t.platform, mode: resolveBuildMode(env), stageDir: plan.stageDir, receiptPath: plan.receiptPath, wipeStageDir: plan.wipeStageDir, nestedBrokerRisk: needsBroker(plan) && isNestedBrokerContext(env), entries };
 }
 
-export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifStale = false, deps = {} } = {}) {
+export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifStale = false, prebuildOnly = false, deps = {} } = {}) {
   if (typeof appRoot !== "string" || !path.isAbsolute(appRoot)) fail("STAGE_SIDECAR_CONFIG_INVALID", "appRoot must be an absolute path");
   if (cacheRoot !== undefined && (typeof cacheRoot !== "string" || !path.isAbsolute(cacheRoot))) fail("STAGE_SIDECAR_CONFIG_INVALID", "cacheRoot must be an absolute path");
   const env = deps.env ?? process.env;
@@ -1924,6 +1924,14 @@ export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifSt
     makeTempDir: deps.makeTempDir ?? (() => nodeFs.mkdtempSync(path.join(os.tmpdir(), "rightkit-stage-"))),
     removeDir: deps.removeDir ?? ((dir) => nodeFs.rmSync(dir, { recursive: true, force: true })),
   };
+  // GC-A35: submit this app's cargo-bin builds to the broker and stop. Nothing is claimed, cleaned, copied or written under the app or
+  // its cache root, so the gate can run it beside a local step that writes the snapshot; the real staging that follows finds the builds done.
+  if (prebuildOnly) {
+    assertNotNested(plan, env);
+    const prebuilt = deps.run ? new Map() : await prebuildCargoBins(plan, ctx, { min: 1 });
+    const failed = [...prebuilt.values()].filter((r) => r?.error || r?.status !== 0).length;
+    return { prebuildOnly: true, submitted: prebuilt.size, failed, files: [], externalBinNames: [] };
+  }
   ctx.strictProbeDigests = new Map();
   for (const entry of plan.entries.filter((item) => !item.skipped && item.kind === "ffmpeg" && isObject(item.probe))) {
     const loaded = await loadMediaCatalogOf(entry, ctx);

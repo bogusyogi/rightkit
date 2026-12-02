@@ -2025,10 +2025,16 @@ async function runStages(o, args, root, git, io) {
         o.out(`${tag} [compile] running non-sidecar clippy/doc checks before staging web assets and sidecars`);
         ok = (await main(["--all", "--commit", commit, "--snapshot", ds.path, ...appScope], { ...io, cwd: root, readStdin: () => "", snapshotLock: ds.lock, classAEarlier: true, preSidecarFastDiag: true, seamScope: appDir === "." ? null : [appDir], snapshotLedger: ds.ledger?.entries ?? [] })) === 0;
       }
+      // GC-A35: the sidecar cargo builds go to the broker first; web-build and windows-identity then run here while it works.
+      const sidecarWarm = ok && ds && sidecarConfigs.length > 0 && !o.runCompile ? await startSidecarWarmups({ o, ds, root, git, configs: sidecarConfigs, appDir, cli, commonDir, commit, tree, stage, executor }) : null;
+      let webAndIdentity = false;
+      try {
       if (ok && parkedPackage?.failure()) ok = false;
       if (ok && ds) ok = await stageWebBuildOnce({ o, ds, root, git, appDir, cli, commonDir, commit, tree, stage, executor });
       if (ok && parkedPackage?.failure()) ok = false;
       if (ok && ds) ok = await stageWindowsIdentityOnce({ o, ds, root, git, appDir, cli, commonDir, commit, tree, stage, executor });
+      webAndIdentity = true;
+      } finally { if (sidecarWarm) await sidecarWarm.settle({ stop: !webAndIdentity || !ok }); }
       if (ok && parkedPackage?.failure()) ok = false;
       if (ok && ds) ok = await stageSidecarsOnce({ o, ds, root, git, configs: sidecarConfigs, appDir, cli, commonDir, commit, tree, stage, executor });
       else for (const config of ok ? sidecarConfigs : []) if (!await rightRelease(stage, ["stage-sidecar", "--config", path.join(root, config)])) { ok = false; break; }
@@ -2602,6 +2608,83 @@ async function underStagingLock({ o, ds }, fn) {
   return await withSnapshotStagingLock(ds.path, fn);
 }
 export const stageSidecarsOnce = (args) => underStagingLock(args, () => stageSidecarsOnceUnlocked(args));
+
+// GC-A35: true when the sidecar staging recorded for this config still matches the commit's sources, so the staging step restores
+// it and builds nothing. The check is read-only; it mirrors the "unchanged" test of stageSidecarsOnceUnlocked up to the restore.
+export function sidecarStagingCurrent({ o, ds, git = null, commit, tree, config, key, mode = "release" }) {
+  try {
+    const prior = JSON.parse(fs.readFileSync(sidecarStateFile(ds.path, { config, target: key, mode }), "utf8"));
+    if (prior?.schema !== 2 || typeof prior.receipt !== "string" || typeof prior.key !== "string") return false;
+    const gateIdentity = sidecarGateIdentity(o.gatePackage);
+    let parts = null;
+    if (prior.scope === "tree") parts = /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(String(tree ?? "")) ? sidecarKeyParts({ config, target: key, mode, gateIdentity, env: o.env, toolchains: (o.rustupChannelManifests ?? rustupChannelManifests)(o.env), files: [["tree", tree]] }) : null;
+    else if (git && Array.isArray(prior.dirs)) parts = sidecarSourceKeyParts({ git, commit, config, target: key, mode, dirs: prior.dirs, env: o.env, gateIdentity });
+    if (!parts || createHash("sha256").update(JSON.stringify(parts)).digest("hex") !== prior.key) return false;
+    return Array.isArray(prior.kept) || fs.existsSync(path.join(ds.path, prior.receipt));
+  } catch { return false; }
+}
+
+// A background child whose output goes to files, never to pipes: the gate's own local steps block its event loop, and a child
+// writing to a full pipe would stall until they finish. Resolves { status, stdout, stderr, error }; kill() stops the child.
+export function launchBackground(cmd, args, opts = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-warm-"));
+  const outFile = path.join(dir, "out"); const errFile = path.join(dir, "err");
+  const outFd = fs.openSync(outFile, "w"); const errFd = fs.openSync(errFile, "w");
+  let child;
+  try { child = spawnBackground(cmd, args, { ...opts, shell: false, stdio: ["ignore", outFd, errFd] }); }
+  finally { fs.closeSync(outFd); fs.closeSync(errFd); }
+  const read = (file) => { try { return fs.readFileSync(file, "utf8"); } catch { return ""; } };
+  const done = new Promise((resolve) => {
+    let settled = false;
+    const finish = (status, error) => { if (settled) return; settled = true; const r = { status, stdout: read(outFile), stderr: read(errFile), ...(error ? { error } : {}) }; fs.rmSync(dir, { recursive: true, force: true }); resolve(r); };
+    child.once("error", (error) => finish(null, error));
+    child.once("close", (status) => finish(status));
+  });
+  return { done, kill: () => { try { child.kill(); } catch {  } } };
+}
+
+// GC-A35: the broker must hold queued work while the gate does local work. The sidecar cargo-bin builds do not read the web build's dist or
+// the identity package, so they are submitted first (stage-sidecar --prebuild-only: it writes nothing under the snapshot) and run on
+// the broker while web-build and windows-identity run here. settle() collects them; the staging that follows is authoritative and
+// stays where it was, so its ledger, attribution and failure codes are unchanged. A failed or stopped warm-up never fails the stage by itself.
+export async function startSidecarWarmups({ o, ds, root, git = null, configs, appDir, cli, commonDir, commit, tree, stage, executor = null, tag = "rightkit-gate:" }) {
+  const none = { started: 0, async settle() { return true; } };
+  if (!ds || executor?.kind !== "broker" || !configs.length) return none;
+  const key = concreteHostTarget(o);
+  const wanted = configs.filter((config) => !(o.sidecarStagingCurrent ?? sidecarStagingCurrent)({ o, ds, git, commit, tree, config, key }));
+  if (!wanted.length) { o.out(`${tag} [${stage}] sidecar warm-up: every sidecar staging is current for ${commit.slice(0, 8)}; no cargo build is submitted ahead`); return none; }
+  const source = sourceSplitOf({ root, ds, appDir });
+  const { TAURI_CONFIG: inherited, ...cleanEnv } = o.env; void inherited;
+  const launch = o.launchBackground ?? launchBackground;
+  const jobs = [];
+  for (const config of wanted) {
+    const carrier = await (o.carrierForChildren ?? carrierForChildren)({ o, ds, root, git, executor, stage, tag, appDir });
+    if (carrier.refusal) { o.out(`${tag} [${stage}] sidecar warm-up ${config} skipped (${carrier.refusal}); the staging step reports it`); continue; }
+    const run = startRun({ commonDir, commit, tree, stage, source });
+    let child = null;
+    try {
+      o.out(`${tag} [${stage}] right-release stage-sidecar --config ${path.join(ds.path, config)} --prebuild-only (cargo builds submitted to the broker ahead of web-build and windows-identity; nothing is written to the snapshot)`);
+      child = launch(process.execPath, [cli, "stage-sidecar", "--config", path.join(ds.path, config), "--prebuild-only", "--json"], { cwd: snapshotAppRootOf(ds.path, appDir), env: carriedEnv(carrier, { ...cleanEnv, ...run.env, RIGHTKIT_BUILD_MODE: "release" }) });
+    } catch (e) { o.out(`${tag} [${stage}] sidecar warm-up ${config} did not start (${e.message}); the staging step builds it`); }
+    if (!child) { endRun(run); await carrier.finish({ stage }); continue; }
+    jobs.push({ config, carrier, run, child });
+  }
+  return {
+    started: jobs.length,
+    async settle({ stop = false } = {}) {
+      for (const job of jobs) {
+        if (stop) job.child.kill();
+        const r = await job.child.done;
+        endRun(job.run);
+        await job.carrier.finish({ stage });
+        if (stop) o.out(`${tag} [${stage}] sidecar warm-up ${job.config} stopped: the stage is failing`);
+        else if (!r || r.status !== 0) o.out(`${tag} [${stage}] sidecar warm-up ${job.config} did not finish${r?.error ? ` (${r.error.message})` : ` (exit ${r?.status})`}; the staging step builds it and reports any failure${r?.stderr ? `\n${String(r.stderr).trimEnd().split(/\r?\n/).slice(-8).join("\n")}` : ""}`);
+        else o.out(`${tag} [${stage}] sidecar warm-up ${job.config}: its cargo builds are done on the broker`);
+      }
+      return true;
+    },
+  };
+}
 export const stageWebBuildOnce = (args) => underStagingLock(args, () => stageWebBuildOnceUnlocked(args));
 export const stageWindowsIdentityOnce = (args) => underStagingLock(args, () => stageWindowsIdentityOnceUnlocked(args));
 
