@@ -264,12 +264,16 @@ try {
   const cargoLock = nativeLayout?.lockPath;
   const cargoToml = nativeLayout?.manifestPath;
   const swiftPlan = isSwiftBuild ? planSwiftBuild({ appRoot, vaultRoot, platform, target, toolVersions }) : nativeIos ? planIosNativeBuild({ appRoot, vaultRoot, platform, toolVersions }) : null;
-  const managedCargoTarget = swiftPlan ? swiftPlan.managedCargoTarget : brokerManagedHost(process.env) ? resolveTargetRoot(cargoToml) : null;
+  // A build the gate started early learns the broker's Cargo target only when its barrier opens: the carrier map then
+  // names the output directory the compile stage proved. Until then nothing is resolved or created for it.
+  const targetDeferred = splitDeferred && !swiftPlan && brokerManagedHost(process.env);
+  let managedCargoTarget = swiftPlan ? swiftPlan.managedCargoTarget : brokerManagedHost(process.env) && !targetDeferred ? resolveTargetRoot(cargoToml) : null;
+  const brokerTarget = Boolean(managedCargoTarget) || targetDeferred;
   const cacheIdentity = swiftPlan ? swiftPlan.identity : resolveSharedCacheIdentity({ cargoLockPath: cargoLock, cargoTomlPath: cargoToml, rustcVerbose: toolVersions.rustc, targetTriple: target.cargoTarget ?? target.targetTriple ?? target.rustTarget ?? toolVersions.rustHost, profile: target.profile ?? "release" });
   const cacheKey = hashFileText(JSON.stringify({ cache: cacheIdentity.fingerprint, signingIdentity })).slice(0, 16);
   const cacheModeRequested = swiftPlan ? swiftPlan.cacheMode : resolveReleaseCacheMode({ requested: process.env.RIGHT_RELEASE_CACHE_MODE, platform, env: process.env });
-  const cacheMode = managedCargoTarget ? "broker" : cacheModeRequested;
-  if (managedCargoTarget && cacheModeRequested === "shared") {
+  const cacheMode = brokerTarget ? "broker" : cacheModeRequested;
+  if (brokerTarget && cacheModeRequested === "shared") {
     console.error("[right-release] broker-managed host: the build broker owns CARGO_TARGET_DIR; Cache V2 shared-cache lease/prune/floor checks skipped");
   }
   const sharedCacheRoot = cacheMode === "shared" ? resolveSharedCacheRoot({ platform, env: process.env }) : undefined;
@@ -303,12 +307,12 @@ try {
     RIGHT_RELEASE_ARTIFACT_DIR: resolveArtifactDir({ app: config.app, version: config.version, managedRoot: resolveManagedRoot({ env: process.env }) }),
   });
   const env = swiftPlan ? swiftPlan.sanitizeEnv(baseEnv) : baseEnv;
-  if (managedCargoTarget) {
+  if (brokerTarget) {
     for (const name of ["CARGO_HOME", "CARGO_TARGET_DIR", "RUSTC_WRAPPER", "SCCACHE_DIR", "SCCACHE_BASEDIRS", "SCCACHE_CACHE_SIZE", "RUSTFLAGS"]) {
       delete env[name];
     }
   }
-  if (splitSource && !managedCargoTarget) {
+  if (splitSource && !brokerTarget) {
     for (const name of ["CARGO_HOME", "RUSTC_WRAPPER", "SCCACHE_DIR", "SCCACHE_BASEDIRS", "SCCACHE_CACHE_SIZE", "SCCACHE_IGNORE_SERVER_IO_ERROR"]) {
       if (typeof process.env[name] === "string" && process.env[name] !== "") env[name] = process.env[name];
       else delete env[name];
@@ -337,7 +341,7 @@ try {
   beginArtifactLease({ app: config.app, version: config.version, managedRoot });
   env.RIGHTKIT_MANAGED_ROOT = managedRoot;
   env.RIGHT_RELEASE_ARTIFACT_DIR = managedArtifactDir;
-  const buildRoot = managedCargoTarget ? null : path.join(vaultRoot, "build", config.app, config.version, shortCommit, platformDir);
+  const buildRoot = brokerTarget ? null : path.join(vaultRoot, "build", config.app, config.version, shortCommit, platformDir);
   env.RIGHT_RELEASE_STATE_ROOT = stateRoot;
   mkdirSync(stateRoot, { recursive: true });
   const rightKitSnapshotFile = path.join(stateRoot, SNAPSHOT_FILE);
@@ -400,7 +404,8 @@ try {
     createdAt: new Date().toISOString(),
   };
   const targetLink = nativeLayout?.targetLink;
-  const targetBridge = swiftPlan ? swiftPlan.targetBridge : createTargetBridge({
+  // A split never bridges its target (prepare below); a deferred one has no target to name yet.
+  const targetBridge = swiftPlan ? swiftPlan.targetBridge : targetDeferred ? { run: (operation) => operation() } : createTargetBridge({
     link: targetLink,
     target: managedCargoTarget ?? env.CARGO_TARGET_DIR,
     ownedRoot: path.dirname(managedCargoTarget ?? env.CARGO_TARGET_DIR),
@@ -441,7 +446,7 @@ try {
       prepare: async () => {
         throwIfInterrupted();
         const cacheTarget = swiftPlan ? swiftPlan.buildDir : managedCargoTarget ?? env.CARGO_TARGET_DIR;
-        mkdirSync(cacheTarget, { recursive: true });
+        if (!targetDeferred) mkdirSync(cacheTarget, { recursive: true });
         if (swiftPlan) {  }
         else if (splitSource) {  }
         else if (cacheMode === "shared" || managedCargoTarget) targetBridge.ensure();
@@ -468,6 +473,10 @@ try {
           if (!answer.go) return null;
           Object.assign(process.env, answer.env);
           try {
+            if (targetDeferred) {
+              managedCargoTarget = resolveTargetRoot(cargoToml);
+              mkdirSync(managedCargoTarget, { recursive: true });
+            }
             artifactPaths = resolveSplitArtifacts();
             const planted = artifactPaths.boundTargets.map((bound) => path.join(appRoot, bound.prefix)).filter((dir) => { try { lstatSync(dir); return true; } catch { return false; } });
             if (planted.length) throw new Error(`RK_SPLIT_TARGET_PATH: ${planted.join(", ")} exists in the snapshot; a split binds its target outside it and nothing may sit there`);
@@ -482,7 +491,7 @@ try {
           [WORKER, "--config", configPath, "--platform", platform, "--no-upload", "--resume", ...(resumeFrom ? ["--resume-from", resumeFrom] : []), ...(skipChecks ? ["--skip-checks"] : [])],
           appRoot,
           env,
-          swiftPlan ? swiftPlan.watchDirs : [managedCargoTarget ?? env.CARGO_TARGET_DIR, path.join(appRoot, ".cache")],
+          swiftPlan ? swiftPlan.watchDirs : [managedCargoTarget ?? env.CARGO_TARGET_DIR, path.join(appRoot, ".cache")].filter(Boolean),
           path.join(stateRoot, "stall-build.log"),
           { livenessOwnerTimeoutMs: target.package?.livenessOwnerTimeoutMs ?? null },
         );

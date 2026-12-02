@@ -331,8 +331,10 @@ await check("target", [], () => {
   if (!expanded) throw new Error(`${config.app ?? "app"} has no ${opts.platform} release target`);
   target = expanded;
 });
+// A split's Cargo target is the one the gate's compile stage proved; a build the gate started early checks it once its barrier opens.
+const splitPathsAfterBarrier = Boolean(workerSource && startBarrierOf(process.env));
 await check("split-artifact-paths", ["target"], () => {
-  if (!workerSource) return;
+  if (!workerSource || splitPathsAfterBarrier) return;
   assertSplitCommandPaths(releaseCommandSteps({ target, config, root }), artifactContext());
 });
 const legalCheck = await check("legal-contract", [], () => (config.legal
@@ -619,6 +621,10 @@ if (opts.upload && !target.publish && !target.upload) {
 }
 
 await awaitStartBarrier();
+if (splitPathsAfterBarrier) {
+  try { assertSplitCommandPaths(releaseCommandSteps({ target, config, root }), artifactContext()); }
+  catch (error) { fail(error.message); }
+}
 const started = Date.now();
 console.log(`right-release ${VERSION}: ${config.app ?? path.basename(root)} ${opts.platform} ${mode} tier=${opts.tier ?? "neutral"}`);
 const macResumeAt = opts.platform === "mac" && opts.resumeFrom ? MAC_RESUME_PHASES.indexOf(opts.resumeFrom) : 0;
