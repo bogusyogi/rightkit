@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { admitAppAcceptanceResult, APP_ACCEPTANCE_VERDICT_SCHEMA, APP_JUDGE_FILES, RETIRED_TWELVE_LINE_SCHEMA, appJudgeFileHashes } from "./app-acceptance-admission.mjs";
+import { admitAppAcceptanceResult, APP_ACCEPTANCE_VERDICT_SCHEMA, APP_JUDGE_FILES, FULL_QUALIFICATION_TIER, HOST_PROMOTION_LINE_IDS, HOST_PROMOTION_TIER, RETIRED_TWELVE_LINE_SCHEMA, appJudgeFileHashes } from "./app-acceptance-admission.mjs";
 import { LINES as APP_LINES } from "./app-acceptance-lines.mjs";
 import { admitFromFiles, gateReleaseGuard, GATE_PACKAGE } from "./gate-release-admission.mjs";
 import { CONTRACT_FILE, archiveIdentity } from "./legacy-contract-receipt.mjs";
@@ -195,4 +195,45 @@ test("a twelve-line fixture result is refused by name, and a refused real-app ve
     fs.writeFileSync(receiptFile, JSON.stringify({ schema: APP_ACCEPTANCE_VERDICT_SCHEMA, host: "dell", commit: COMMIT, tree: TREE, gate: { path: "x", sealedSha256: SEALED }, judgeFiles: appJudgeFileHashes(), pass: false, jobClaims: "job-claims", gateSeal: "gate-seal", apps: [], lines, jobs: [] }));
     assert.throws(enter, /AA06 is "fail"/); assert.equal(publishes, 0, "no publish after a failed line");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("GC-A34 Tier 1 (host promotion): one app, eight lines, no limits needed; anything else is judged as Tier 2", () => {
+  const configBytes = fs.readFileSync(new URL("./app-acceptance.json", import.meta.url));
+  const config = JSON.parse(String(configBytes));
+  assert.equal(config.hostPromotion.app, "pulse", "Tier 1 runs on Pulse, the fast real app");
+  assert.deepEqual([...HOST_PROMOTION_LINE_IDS], ["AA01", "AA02", "AA06", "AA08", "AA09", "AA11", "AA12", "AA13"]);
+  const clause = contractText.slice(contractText.indexOf("[GC-A34]"));
+  assert.ok(contractText.includes("[GC-A34]"), "docs/GATE-CONTRACT.md carries GC-A34");
+  for (const id of HOST_PROMOTION_LINE_IDS) assert.ok(clause.slice(0, 4000).includes(`\`${id}\``), `GC-A34 names ${id}`);
+  const appJudgeFiles = appJudgeFileHashes();
+  const hex = (n) => n.toString(16).padStart(2, "0").repeat(20);
+  const pulse = { name: "pulse", base: hex(0x70), baseTree: hex(0x71), next: hex(0x72), nextTree: hex(0x73) };
+  const heard = { name: "heardright", base: hex(0x74), baseTree: hex(0x75), next: hex(0x76), nextTree: hex(0x77) };
+  const cPulse = claim(30, { commit: pulse.base, tree: pulse.baseTree });
+  const cHeard = claim(31, { commit: heard.base, tree: heard.baseTree });
+  const lines = (over = {}) => Object.fromEntries(APP_LINES.map((l) => [l.id, { status: over[l.id] ?? (HOST_PROMOTION_LINE_IDS.includes(l.id) ? "pass" : l.id === "AA03" ? "fail" : "not measured"), detail: "" }]));
+  const verdict = (over = {}, claims = [cPulse]) => {
+    const bundle = new Map(claims.map((c) => [c.jobId, c.bytes]));
+    const result = { schema: APP_ACCEPTANCE_VERDICT_SCHEMA, tier: HOST_PROMOTION_TIER, runId: RUN, host: "dell", commit: COMMIT, tree: TREE, gate: { path: "x", sealedSha256: SEALED },
+      judgeFiles: { ...appJudgeFiles }, judgeFilesAreRunners: true, pass: true, jobClaims: "job-claims", gateSeal: "gate-seal", apps: [{ ...pulse }], lines: lines(), jobs: claims.map((c) => c.entry), ...over };
+    return { result, readJob: (id) => { if (!bundle.has(id)) throw Object.assign(new Error("absent"), { code: "ENOENT" }); return bundle.get(id); } };
+  };
+  const admit = (f, over = {}) => admitAppAcceptanceResult({ result: f.result, readJob: f.readJob, archiveBytes, commit: COMMIT, tree: TREE, pipeline, appJudgeFiles, appConfigBytes: configBytes, manifestBytes, sourceBytes, ...over });
+  const ok = admit(verdict());
+  assert.deepEqual(ok.problems, [], "a Tier 1 verdict needs no time limits and none of the Tier 2 lines");
+  assert.equal(ok.facts.tier, HOST_PROMOTION_TIER);
+  refused(admit(verdict({ lines: lines({ AA11: "not measured" }) })), /AA11 is "not measured"/);
+  refused(admit(verdict({ lines: lines({ AA06: "fail" }) })), /AA06 is "fail"/);
+  refused(admit(verdict({ judgedAgain: true })), /judgedAgain=true/);
+  refused(admit(verdict({ apps: [{ ...pulse }, { ...heard }] }, [cPulse, cHeard])), /"heardright", which a Tier 1 verdict \(app-acceptance\.json hostPromotion\.app\) does not/);
+  refused(admit(verdict({ apps: [{ ...heard }] }, [cHeard])), /no run of pulse/);
+  refused(admit(verdict({}, [cHeard])), /job-31.*not one of the result's app commits/);
+  refused(admit(verdict(), { appConfigBytes: Buffer.from(JSON.stringify({ ...config, hostPromotion: undefined })) }), /names no hostPromotion\.app/);
+  refused(admit(verdict(), { appConfigBytes: Buffer.from(JSON.stringify({ ...config, hostPromotion: { app: "other" } })) }), /hostPromotion\.app "other" is not one of its apps/);
+  for (const tier of [undefined, 2, "1", true]) {
+    const asFull = admit(verdict({ tier }));
+    refused(asFull, /AA03 is "fail"/);
+    assert.equal(asFull.facts.tier, FULL_QUALIFICATION_TIER, `tier ${JSON.stringify(tier)} is judged as Tier 2`);
+    assert.match(asFull.problems.join(" | "), /no run of heardright/);
+  }
 });

@@ -33,6 +33,10 @@
     }
   ],
   "twiceApp": "heardright",
+  "hostPromotion": {
+    "about": "GATE-CONTRACT GC-A34 Two-Tier Promotion, Tier 1 (Adrian, 2 Dec 2026: 'why can't we promote it and then build pulse and get acceptance'). The one fast real app a candidate gate is accepted on before it replaces the older gate: launched twice at once in phase first, then repeated; judged on AA01, AA02, AA06, AA08, AA09, AA11, AA12 and AA13. The full three-app run (Tier 2) then runs on the promoted gate.",
+    "app": "pulse"
+  },
   "legitimateRepeats": [
     {
       "program": "git",

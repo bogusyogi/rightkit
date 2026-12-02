@@ -10,7 +10,7 @@ import { factsOfRun, groupOf } from "./acceptance-cases.mjs";
 import { programName, verifierArgv } from "./acceptance-lines.mjs";
 import { judge, LINES } from "./app-acceptance-lines.mjs";
 import { claimOf, sealedOfGatePath } from "./receipt-claim.mjs";
-import { APP_ACCEPTANCE_VERDICT_SCHEMA, appJudgeFileHashes } from "./app-acceptance-admission.mjs";
+import { APP_ACCEPTANCE_VERDICT_SCHEMA, FULL_QUALIFICATION_TIER, HOST_PROMOTION_LINE_IDS, HOST_PROMOTION_TIER, appJudgeFileHashes } from "./app-acceptance-admission.mjs";
 import { APP_CALLERS, judgeCallers, runGateFor } from "./acceptance-callers.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -316,16 +316,28 @@ async function main() {
   const all = (n) => argv.flatMap((a, i) => (a === n ? [argv[i + 1]] : []));
   const out = opt("--out"); const gate = opt("--gate"); const managed = opt("--managed");
   if (!out || !gate || !managed) {
-    console.error("usage: app-acceptance-run.mjs --out <dir> --gate <rightkit-gate.mjs> --managed <data root> [--repo-root <RightKit checkout>] [--commit <sha>] [--tree <sha>] [--config <file>] [--apps a,b] [--phases first,repeat,next] [--no-twice] [--gate-second <path>] [--no-probes] [--probes list] [--rustright <client>] [--env NAME=VALUE] [--path-first <dir>] [--broker-pid <pid>] [--plan]");
+    console.error("usage: app-acceptance-run.mjs --out <dir> --gate <rightkit-gate.mjs> --managed <data root> [--repo-root <RightKit checkout>] [--commit <sha>] [--tree <sha>] [--config <file>] [--tier 1|2] [--apps a,b] [--phases first,repeat,next] [--no-twice] [--gate-second <path>] [--no-probes] [--probes list] [--rustright <client>] [--env NAME=VALUE] [--path-first <dir>] [--broker-pid <pid>] [--plan]");
     process.exit(2);
   }
   const cfgFile = opt("--config") ?? path.join(here, "app-acceptance.json");
   const cfg = JSON.parse(fs.readFileSync(cfgFile, "utf8"));
-  const wantApps = opt("--apps")?.split(",") ?? null;
-  const phasesWanted = opt("--phases")?.split(",") ?? ["first", "repeat", "next"];
+  // GC-A34 Two-Tier Promotion. --tier 1 is the host promotion run: hostPromotion.app alone, launched twice at once in phase first, then repeated; no next
+  // commit and no probes. Its app, phases and probes are fixed, so nothing may narrow or widen them. Without --tier the run is Tier 2, the full qualification.
+  const tierOpt = opt("--tier");
+  if (tierOpt !== null && tierOpt !== "1" && tierOpt !== "2") { console.error(`app-acceptance-run: --tier is 1 (host promotion) or 2 (full qualification), not ${JSON.stringify(tierOpt)}`); process.exit(2); }
+  const tier = tierOpt === "1" ? HOST_PROMOTION_TIER : FULL_QUALIFICATION_TIER;
+  const hostApp = cfg.hostPromotion?.app ?? null;
+  if (tier === HOST_PROMOTION_TIER) {
+    const fixed = ["--apps", "--phases", "--no-twice", "--probes", "--no-probes"].filter((n) => argv.includes(n));
+    if (fixed.length) { console.error(`app-acceptance-run: --tier 1 fixes the app, the phases, the twice launch and the probes (GC-A34); ${fixed.join(", ")} cannot be passed with it`); process.exit(2); }
+    if (typeof hostApp !== "string" || !cfg.apps.some((a) => a.name === hostApp)) { console.error(`app-acceptance-run: ${cfgFile} names no hostPromotion.app among its apps, so there is no Tier 1 app`); process.exit(2); }
+  }
+  const wantApps = tier === HOST_PROMOTION_TIER ? [hostApp] : (opt("--apps")?.split(",") ?? null);
+  const phasesWanted = tier === HOST_PROMOTION_TIER ? ["first", "repeat"] : (opt("--phases")?.split(",") ?? ["first", "repeat", "next"]);
   const twiceWanted = !argv.includes("--no-twice") && phasesWanted.includes("first");
+  const twiceAppName = tier === HOST_PROMOTION_TIER ? hostApp : cfg.twiceApp;
   const noProbes = argv.includes("--no-probes");
-  const probesWanted = noProbes ? [] : (opt("--probes")?.split(",").filter(Boolean) ?? (phasesWanted.includes("first") ? [...ALL_PROBES] : []));
+  const probesWanted = tier === HOST_PROMOTION_TIER || noProbes ? [] : (opt("--probes")?.split(",").filter(Boolean) ?? (phasesWanted.includes("first") ? [...ALL_PROBES] : []));
   const explicitGateSecond = opt("--gate-second");
   const client = opt("--rustright") ?? defaultClient(managed);
   const judgeOnly = argv.includes("--judge-only");
@@ -358,7 +370,7 @@ async function main() {
   const runId = crypto.randomBytes(32).toString("hex");
   const host = process.platform === "win32" ? "dell" : process.platform === "darwin" ? "mac" : "linux";
   const hostTarget = process.platform === "win32" ? "x86_64-pc-windows-msvc" : process.platform === "darwin" ? (process.arch === "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin") : "x86_64-unknown-linux-gnu";
-  console.log(`app acceptance: gate ${gate}\n  managed ${managed}\n  stage ${cfg.stage}; phases ${phasesWanted.join(", ")}${twiceWanted ? `; ${cfg.twiceApp} launched twice in the first phase` : ""}; probes ${probesWanted.length ? probesWanted.join(", ") : "none"}${explicitGateSecond ? `; second gate ${explicitGateSecond}` : ""}`);
+  console.log(`app acceptance (tier ${tier}, ${tier === HOST_PROMOTION_TIER ? "host promotion" : "full qualification"}): gate ${gate}\n  managed ${managed}\n  stage ${cfg.stage}; phases ${phasesWanted.join(", ")}${twiceWanted ? `; ${twiceAppName} launched twice in the first phase` : ""}; probes ${probesWanted.length ? probesWanted.join(", ") : "none"}${explicitGateSecond ? `; second gate ${explicitGateSecond}` : ""}`);
   for (const a of apps) console.log(`  ${a.name}: ${a.repo} base ${a.base.slice(0, 12)} next ${a.next.slice(0, 12)}`);
   if (argv.includes("--plan")) { console.log("plan only; nothing launched"); return; }
   fs.mkdirSync(out, { recursive: true });
@@ -426,7 +438,7 @@ async function main() {
     const restoreFirst = [];
     if (!judgeOnly) for (const a of apps) restoreFirst.push(await setAsideStageReceipts(a.repo, a.base, path.join(out, "set-aside", "first-receipts")));
     try {
-      const twiceApp = twiceWanted ? apps.find((a) => a.name === cfg.twiceApp) : null;
+      const twiceApp = twiceWanted ? apps.find((a) => a.name === twiceAppName) : null;
       const second = twiceApp ? new Promise((r) => setTimeout(r, judgeOnly ? 0 : 3000)).then(() => one(twiceApp, "twice-2", twiceApp.base, { runEnv: firstEnv })) : null;
       phases.first = await Promise.all(apps.map((a) => one(a, "first", a.base, { runEnv: firstEnv })));
       if (second) phases.twice = { first: { ...phases.first.find((r) => r.app === twiceApp.name), phase: "twice-1" }, second: await second };
@@ -442,7 +454,7 @@ async function main() {
   }
 
   const resolvedGate = path.resolve(gate);
-  const probeApp = apps.find((a) => a.name === cfg.twiceApp) ?? apps[0];
+  const probeApp = apps.find((a) => a.name === twiceAppName) ?? apps[0];
 
   if (!stoppedEarly && probesWanted.includes("crossGate") && probeApp) {
     console.log("probe crossGate (AA21): same commit under second gate path and altered PKG_CONFIG_PATH");
@@ -611,10 +623,11 @@ const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, 
   const appsMissing = cfg.apps.map((a) => a.name).filter((name) => !apps.some((a) => a.name === name));
   const notAdmissible = [
     ...(judgeFilesAreRunners ? [] : [`the judge ran from ${here}, but the verdict names the files of ${judgeDir}, which are not the same bytes`]),
-    ...(appsMissing.length ? [`the run left out ${appsMissing.join(", ")} of the configured apps`] : []),
+    ...(tier !== HOST_PROMOTION_TIER && appsMissing.length ? [`the run left out ${appsMissing.join(", ")} of the configured apps`] : []),
   ];
   for (const why of notAdmissible) console.log(`not a pass: ${why}`);
-  const pass = notAdmissible.length === 0 && LINES.every((l) => verdict.lines[l.id]?.status === "pass");
+  const requiredLines = tier === HOST_PROMOTION_TIER ? [...HOST_PROMOTION_LINE_IDS] : LINES.map((l) => l.id);
+  const pass = notAdmissible.length === 0 && requiredLines.every((id) => verdict.lines[id]?.status === "pass");
   const lite = (r) => r && ({ app: r.app, phase: r.phase, dir: r.dir, commit: r.commit, exit: r.exit, killed: r.killed === true, durationMs: r.durationMs, jobs: (r.jobs ?? []).length, queuedMsMax: Math.max(0, ...(r.jobs ?? []).map((j) => j.queueMs ?? 0)), rebuiltUnits: (r.jobs ?? []).reduce((n, j) => n + (j.rebuilt ?? 0), 0), record: r.record?.status ?? null });
   const probes = {
     crossGate: phases.crossGate ? { secondGatePath: phases.crossGate.secondGatePath ?? null, differentGate: phases.crossGate.differentGate, alteredPkgConfig: phases.crossGate.alteredPkgConfig, run: lite(phases.crossGate) } : null,
@@ -623,7 +636,7 @@ const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, 
     callers: phases.callers ?? null,
   };
   const record = {
-    schema: APP_ACCEPTANCE_VERDICT_SCHEMA, runId, at: new Date().toISOString(), host, hostname: os.hostname(), platform: process.platform,
+    schema: APP_ACCEPTANCE_VERDICT_SCHEMA, tier, requiredLines, runId, at: new Date().toISOString(), host, hostname: os.hostname(), platform: process.platform,
     commit, tree, repoRoot, pass, notAdmissible, accepted: verdict.accepted,
     gate: { path: resolvedGate, sealedSha256 }, judgeFiles, judgeFilesFrom: judgeDir, judgeFilesAreRunners,
     broker: { enrolledDigest: pin?.brokerDigest ?? null, keyId: pin?.keyId ?? null, host: pin?.host ?? null, pins: path.join(managed, "pins", `broker-${process.platform}.json`) },
@@ -640,7 +653,7 @@ const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, 
   console.log("");
   for (const l of LINES) { const v = verdict.lines[l.id]; console.log(`${l.id} ${v.status.toUpperCase().padEnd(12)} ${l.line}${v.detail ? `\n     ${v.detail}` : ""}`); }
   const counts = Object.values(verdict.lines).reduce((c, v) => ({ ...c, [v.status]: (c[v.status] ?? 0) + 1 }), {});
-  console.log(`\n${record.pass ? "ACCEPTED" : "NOT ACCEPTED"}: ${counts.pass ?? 0} of ${LINES.length} pass, ${counts.fail ?? 0} fail, ${counts["not measured"] ?? 0} not measured (${verdictFile})`);
+  console.log(`\n${record.pass ? "ACCEPTED" : "NOT ACCEPTED"} (tier ${tier}; required ${requiredLines.length}: ${requiredLines.filter((id) => verdict.lines[id]?.status !== "pass").join(", ") || "all pass"}): ${counts.pass ?? 0} of ${LINES.length} pass, ${counts.fail ?? 0} fail, ${counts["not measured"] ?? 0} not measured (${verdictFile})`);
   process.exit(record.pass ? 0 : 1);
 }
 

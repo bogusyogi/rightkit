@@ -21,6 +21,22 @@ export function appJudgeFileHashes(dir = here) {
   return hashListedFiles(APP_JUDGE_FILES, dir);
 }
 
+// GATE-CONTRACT GC-A34, Two-Tier Promotion (Adrian, 2026-12-02: "i don't think promoting when clearly an older version has flaws is a good process. in fact its senseless").
+// Tier 1, host promotion: one fast real app (app-acceptance.json `hostPromotion.app`), phases first and repeat, and only these lines; it replaces the older gate.
+// Tier 2, full qualification: every app, every phase and probe, AA01 to AA21, run on the gate Tier 1 promoted; it admits nothing to promotion.
+// A verdict that does not say `tier: 1` is judged as Tier 2, so a missing or odd tier only ever asks for more.
+export const HOST_PROMOTION_TIER = 1;
+export const FULL_QUALIFICATION_TIER = 2;
+export const HOST_PROMOTION_LINE_IDS = Object.freeze(["AA01", "AA02", "AA06", "AA08", "AA09", "AA11", "AA12", "AA13"]);
+export const tierOf = (result) => (result?.tier === HOST_PROMOTION_TIER ? HOST_PROMOTION_TIER : FULL_QUALIFICATION_TIER);
+export function hostPromotionAppOf(appConfigBytes, configuredApps, problems) {
+  let name = null;
+  try { name = JSON.parse(String(appConfigBytes)).hostPromotion?.app ?? null; } catch { name = null; }
+  if (typeof name !== "string" || !name) { problems.push("app-acceptance.json names no hostPromotion.app, so the Tier 1 app (GC-A34) is not known"); return null; }
+  if (!configuredApps.includes(name)) { problems.push(`app-acceptance.json hostPromotion.app ${JSON.stringify(name)} is not one of its apps`); return null; }
+  return name;
+}
+
 const MIN_ACCEPTANCE_APPS = 3;
 function requiredAppNames(appConfigBytes, problems) {
   let names = null;
@@ -103,13 +119,14 @@ function verifyClaimBundle({ jobs, pins, readJob, problems, facts, onPayload }) 
 
 export function admitAppAcceptanceResult({ result, readJob, archiveBytes, commit = null, tree = null, pipeline, appJudgeFiles, appConfigBytes, manifestBytes = null, sourceBytes = null }) {
   const problems = [];
-  const facts = { host: result?.host ?? null, version: null, sealedSha256: result?.gate?.sealedSha256 ?? null, archiveSha256: null, jobsListed: 0, jobsVerified: 0, signedSteps: [], nnBasis: "app-acceptance-judge" };
+  const tier = tierOf(result);
+  const facts = { host: result?.host ?? null, tier, version: null, sealedSha256: result?.gate?.sealedSha256 ?? null, archiveSha256: null, jobsListed: 0, jobsVerified: 0, signedSteps: [], nnBasis: tier === HOST_PROMOTION_TIER ? "app-acceptance-judge (tier 1, host promotion)" : "app-acceptance-judge" };
   if (result?.schema !== APP_ACCEPTANCE_VERDICT_SCHEMA) {
     problems.push(`the record's schema is ${JSON.stringify(result?.schema ?? null)}, not ${APP_ACCEPTANCE_VERDICT_SCHEMA}`);
     return { ok: false, problems, facts };
   }
   const lines = result.lines && typeof result.lines === "object" ? result.lines : {};
-  for (const id of APP_LINE_IDS) {
+  for (const id of tier === HOST_PROMOTION_TIER ? HOST_PROMOTION_LINE_IDS : APP_LINE_IDS) {
     const st = lines[id]?.status ?? null;
     if (st !== "pass") problems.push(`${id} is ${JSON.stringify(st)}, not "pass"`);
   }
@@ -124,8 +141,10 @@ export function admitAppAcceptanceResult({ result, readJob, archiveBytes, commit
   if (tree && result.tree !== tree) problems.push(`the result's tree ${String(result.tree).slice(0, 12)} is not the release commit's tree ${tree.slice(0, 12)}`);
   const pins = verifyHostPins({ host: result.host, pipeline, problems });
   verifySealedArchive({ gate: result.gate, archiveBytes, manifestBytes, sourceBytes, problems, facts });
-  const requiredApps = requiredAppNames(appConfigBytes, problems);
-  verifyConfiguredLimits(appConfigBytes, requiredApps, problems);
+  const configuredApps = requiredAppNames(appConfigBytes, problems);
+  let requiredApps = configuredApps;
+  if (tier === HOST_PROMOTION_TIER) { const app = configuredApps.length ? hostPromotionAppOf(appConfigBytes, configuredApps, problems) : null; requiredApps = app ? [app] : []; }
+  else verifyConfiguredLimits(appConfigBytes, configuredApps, problems);
   const appOfTarget = new Map();
   const listed = Array.isArray(result.apps) ? result.apps : [];
   for (const app of listed) {
@@ -144,7 +163,7 @@ export function admitAppAcceptanceResult({ result, readJob, archiveBytes, commit
     if (times > 1) problems.push(`the result lists app ${name} ${times} times, each required app must appear exactly once`);
   }
   for (const name of requiredApps) if (!listedNames.includes(name)) problems.push(`the result has no run of ${name}, which app-acceptance.json requires`);
-  for (const name of new Set(listedNames)) if (!requiredApps.includes(name)) problems.push(`the result names ${JSON.stringify(name ?? null)}, which app-acceptance.json does not`);
+  for (const name of new Set(listedNames)) if (!requiredApps.includes(name)) problems.push(`the result names ${JSON.stringify(name ?? null)}, which ${tier === HOST_PROMOTION_TIER ? "a Tier 1 verdict (app-acceptance.json hostPromotion.app)" : "app-acceptance.json"} does not`);
   const appsSigned = new Set();
   verifyClaimBundle({
     jobs: result.jobs,
