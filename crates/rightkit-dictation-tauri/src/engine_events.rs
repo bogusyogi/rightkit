@@ -374,13 +374,42 @@ fn handle_transcript_final(
     crate::wake_lab::start_configured(shell.clone());
 }
 
+fn run_host_command(
+    session_id: &str,
+    command: rightkit_dictation_core::engine::HostCommand,
+) -> Result<String, String> {
+    match command {
+        rightkit_dictation_core::engine::HostCommand::TransformLastPaste {
+            delivery_id,
+            transform,
+        } => {
+            let transcript = {
+                let mut runtime = runtime_lock()?;
+                if !runtime.is_active_session(session_id) {
+                    return Err("session is no longer active".to_string());
+                }
+                runtime.pasted_transcript(&delivery_id)?
+            };
+            host().transform_last_paste(&transcript, transform)
+        }
+    }
+}
+
 fn handle_session_reset(
     shell: &Shell,
     session_id: String,
     command_dispatched: Option<String>,
     command_detail: Option<String>,
     command_failed: Option<String>,
+    host_command: Option<rightkit_dictation_core::engine::HostCommand>,
 ) {
+    let (command_dispatched, command_detail, command_failed) = match host_command {
+        Some(command) => match run_host_command(&session_id, command) {
+            Ok(detail) => (Some("last_paste_transform".to_string()), Some(detail), None),
+            Err(message) => (None, None, Some(message)),
+        },
+        None => (command_dispatched, command_detail, command_failed),
+    };
     let command_result = command_dispatched.is_some() || command_failed.is_some();
     let screenshot_command_result = command_dispatched.as_deref() == Some("screenshot")
         || command_failed.as_deref().is_some_and(|message| {
@@ -591,7 +620,7 @@ pub fn start_engine_event_consumer(shell: Shell) {
                         command_dispatched,
                         command_detail,
                         command_failed,
-                        ..
+                        host_command,
                     } => {
                         handle_session_reset(
                             &shell,
@@ -599,6 +628,7 @@ pub fn start_engine_event_consumer(shell: Shell) {
                             command_dispatched,
                             command_detail,
                             command_failed,
+                            host_command,
                         );
                     }
                 }

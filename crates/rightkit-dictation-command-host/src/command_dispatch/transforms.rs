@@ -145,14 +145,22 @@ fn toggle_always_on_top() -> Result<bool, DispatchError> {
 /// would undo whatever the user did since, so the caller gets a visible error.
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 fn verify_last_paste_before_undo(last_text: Option<&str>) -> Result<(), DispatchError> {
-    use rightkit_automation::desktop::{verify_last_paste_undoable, UndoVerdict};
     // No recorded paste: refuse before touching AX/UIA at all.
     let field = if last_text.map(str::trim).is_some_and(|t| !t.is_empty()) {
         crate::focus::focused_field_text_for_undo()
     } else {
         None
     };
-    match verify_last_paste_undoable(field.as_deref(), last_text, None) {
+    verify_field_ends_with_paste(field.as_deref(), last_text)
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn verify_field_ends_with_paste(
+    field: Option<&str>,
+    last_text: Option<&str>,
+) -> Result<(), DispatchError> {
+    use rightkit_automation::desktop::{verify_last_paste_undoable, UndoVerdict};
+    match verify_last_paste_undoable(field, last_text, None) {
         UndoVerdict::Safe => Ok(()),
         UndoVerdict::NoRecordedPaste => Err(DispatchError::new(
             "E_UNDO_NO_RECORDED_PASTE",
@@ -205,6 +213,81 @@ pub(super) fn dispatch_last_paste_transform(
         "E_DELIVERY_HOST_REQUIRED",
         "last-paste replacement requires host-bound delivery and recovery custody before Undo",
     ))
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub fn transform_last_paste(
+    host: &'static crate::paste_delivery::DeliveryHost,
+    last_text: &str,
+    transform: rightkit_dictation_core::engine::LastPasteCase,
+) -> DispatchResult {
+    let prev = last_text.trim();
+    let new_text = transform_last_text(prev, transform);
+    if new_text == prev {
+        return Ok(DispatchOutcome::new(
+            "last_paste_transform",
+            "text already in that case",
+        ));
+    }
+    let before = crate::focus::focused_field_text_for_undo();
+    verify_field_ends_with_paste(before.as_deref(), Some(prev))?;
+    send_undo()?;
+    if !field_changed_since(before.as_deref()) {
+        return Err(DispatchError::new(
+            "E_TRANSFORM_UNDO_UNCONFIRMED",
+            "Transform skipped: the undo could not be confirmed, nothing was pasted",
+        ));
+    }
+    crate::paste_delivery::paste_text(host, &new_text).map_err(|e| {
+        DispatchError::new(
+            "E_TRANSFORM_PASTE_FAILED",
+            format!(
+                "The replacement was not pasted ({}); the original text is in history",
+                e
+            ),
+        )
+    })?;
+    Ok(DispatchOutcome::new(
+        "last_paste_transform",
+        format!("transform={transform:?} chars={}", new_text.chars().count()),
+    ))
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub fn transform_last_paste(
+    _host: &'static crate::paste_delivery::DeliveryHost,
+    _last_text: &str,
+    _transform: rightkit_dictation_core::engine::LastPasteCase,
+) -> DispatchResult {
+    Err(DispatchError::new(
+        "E_UNSUPPORTED",
+        "last_paste_transform not implemented for this OS",
+    ))
+}
+
+#[cfg(target_os = "windows")]
+fn send_undo() -> Result<(), DispatchError> {
+    super::keys::send_chord("ctrl+z")
+        .map_err(|e| DispatchError::new("E_TRANSFORM_UNDO_FAILED", e.message))
+}
+
+#[cfg(target_os = "macos")]
+fn send_undo() -> Result<(), DispatchError> {
+    super::keys::send_chord_macos("ctrl+z")
+        .map_err(|e| DispatchError::new("E_TRANSFORM_UNDO_FAILED", e.message))
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn field_changed_since(before: Option<&str>) -> bool {
+    for _ in 0..6 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        if let Some(now) = crate::focus::focused_field_text_for_undo() {
+            if Some(now.as_str()) != before {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]

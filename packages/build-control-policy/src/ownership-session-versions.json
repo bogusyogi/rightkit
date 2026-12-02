@@ -652,15 +652,15 @@
     "rightkit-device-link-core": "0.1.1",
     "rightkit-device-link-types": "0.1.3",
     "rightkit-dictation-app-runtime": "0.3.3",
-    "rightkit-dictation-command-host": "0.3.4",
+    "rightkit-dictation-command-host": "0.3.5",
     "rightkit-dictation-core": "0.3.7",
     "rightkit-dictation-engine": "0.2.1",
     "rightkit-dictation-ffi": "0.2.1",
     "rightkit-dictation-inference": "0.2.5",
     "rightkit-dictation-models": "0.3.4",
     "rightkit-dictation-pill": "0.1.2",
-    "rightkit-dictation-runtime": "0.2.8",
-    "rightkit-dictation-tauri": "0.4.0",
+    "rightkit-dictation-runtime": "0.2.9",
+    "rightkit-dictation-tauri": "0.4.1",
     "rightkit-dictation-telemetry": "0.2.4",
     "rightkit-dictation-text-pipeline": "0.2.8",
     "rightkit-disk-cleanup": "0.2.4",
@@ -1379,7 +1379,8 @@
     "rightkit-dictation-command-host": [
       "0.3.0",
       "0.3.1",
-      "0.3.3"
+      "0.3.3",
+      "0.3.4"
     ],
     "rightkit-dictation-core": [
       "0.3.1",
@@ -1405,14 +1406,16 @@
     ],
     "rightkit-dictation-runtime": [
       "0.2.5",
-      "0.2.7"
+      "0.2.7",
+      "0.2.8"
     ],
     "rightkit-dictation-tauri": [
       "0.3.1",
       "0.3.3",
       "0.3.4",
       "0.3.5",
-      "0.3.6"
+      "0.3.6",
+      "0.4.0"
     ],
     "rightkit-dictation-telemetry": [
       "0.2.0",

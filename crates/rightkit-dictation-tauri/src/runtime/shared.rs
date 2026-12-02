@@ -310,6 +310,7 @@ struct ReleaseTrace {
     /// Capture of this press has begun: its warm-up reached a running engine, or its start is
     /// about to be sent to the engine.
     capture_begun: bool,
+    start_frame_sent: bool,
 }
 
 impl PendingStart {
@@ -380,6 +381,24 @@ impl PendingStart {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .capture_begun
+    }
+
+    pub fn stop_requested(&self) -> bool {
+        self.phase.load(Ordering::Acquire) == START_STOP_REQUESTED
+    }
+
+    pub fn note_start_frame_sent(&self) {
+        self.release
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .start_frame_sent = true;
+    }
+
+    pub fn start_frame_sent(&self) -> bool {
+        self.release
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .start_frame_sent
     }
 
     /// The unconfirmed release instant of this press, if any.
@@ -463,7 +482,7 @@ impl PendingStart {
         }
     }
 
-    fn cancel(&self) -> bool {
+    pub fn cancel(&self) -> bool {
         let won = [START_PENDING, START_STOP_REQUESTED]
             .into_iter()
             .any(|from| {
@@ -688,12 +707,12 @@ pub fn seal_capture_for_stop_at(released: OriginalReleaseMark) -> bool {
     };
     let status = send_capture_seal((attempt, target.1.clone()), released.clone());
     // `held` means the engine has no recording of this press yet and keeps the release for the
-    // start frame. That is only a confirmation when the start frame is on its way (capture
-    // begun); with no capture begun there is no audio of this press at all, so the press is
-    // treated like an unconfirmed release and its start refuses to record.
+    // start frame. That is only a confirmation when the start frame itself is on its way: a
+    // warm-up alone has no capture epoch the held edge could be applied to, so until the start
+    // frame is sent the release stays unconfirmed and is replayed once the press commits.
     let confirmed = match status.as_deref() {
         Some("sealed") | Some("noop") => true,
-        Some("held") => token.as_ref().is_none_or(|token| token.capture_begun()),
+        Some("held") => token.as_ref().is_none_or(|token| token.start_frame_sent()),
         _ => false,
     };
     // An unconfirmed seal never costs the user the recording. A pending attempt keeps the original

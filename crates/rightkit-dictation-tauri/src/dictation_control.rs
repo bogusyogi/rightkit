@@ -19,6 +19,7 @@ use crate::lifecycle::{
     emit_runtime_state, emit_state, observe_state, send_prepared_stop,
 };
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::runtime::{self, CancelSource};
 use crate::runtime_lock::{runtime_lock, with_backend_transition};
@@ -590,6 +591,7 @@ const START_CANCELLED: &str = "start cancelled before recording";
 /// before the session is allocated, before the backend send, while waiting for live capture, and
 /// at the `Recording` commit (a compare-exchange, so a cancel and the commit cannot both win).
 struct ProductionStart {
+    began: Instant,
     observed: Vec<AppState>,
     initial_target: TargetSnapshot,
     prepared: Option<runtime::PreparedStart>,
@@ -601,7 +603,27 @@ struct ProductionStart {
     token: Arc<runtime::PendingStart>,
 }
 
+const STOPPED_START_LIVE_GRACE: Duration = Duration::from_millis(750);
+const RELEASED_START_SEND_DEADLINE: Duration = Duration::from_millis(1_000);
+
 impl ProductionStart {
+    fn released_start_expired(&self, phase: &str) -> bool {
+        if self.token.stop_requested()
+            && self.began.elapsed() >= RELEASED_START_SEND_DEADLINE
+            && self.token.cancel()
+        {
+            telemetry::log_message(
+                "start_released_send_deadline",
+                &format!(
+                    "phase={phase} elapsed_ms={}",
+                    self.began.elapsed().as_millis()
+                ),
+            );
+            return true;
+        }
+        false
+    }
+
     /// The press was cancelled after the session was allocated and before anything was sent to
     /// the engine: release the session and return to Armed. The engine never saw it.
     fn abort_unsent(&mut self) -> String {
@@ -645,16 +667,26 @@ impl StartSteps for ProductionStart {
     fn allocate_interaction(&mut self) -> Result<(), String> {
         // Cancelled during the target observation or while queued on the gate: no session yet,
         // nothing to unwind.
-        if self.token.is_cancelled() {
+        if self.token.is_cancelled() || self.released_start_expired("before_prepare") {
             return Err(START_CANCELLED.to_string());
         }
+        let lock_began = Instant::now();
         let mut runtime = runtime_lock()?;
+        telemetry::log_message(
+            "start_runtime_lock_wait",
+            &format!("elapsed_ms={}", lock_began.elapsed().as_millis()),
+        );
+        let prepare_began = Instant::now();
         let observed = &mut self.observed;
         let prepared = runtime.prepare_start_dictation_for_attempt(
             self.initial_target.clone(),
             self.token.capture_attempt(),
             |state| observe_state(observed, state),
         )?;
+        telemetry::log_message(
+            "start_prepare",
+            &format!("elapsed_ms={}", prepare_began.elapsed().as_millis()),
+        );
         self.session_id = runtime.active_session_id();
         self.prepared = Some(prepared);
         Ok(())
@@ -664,7 +696,10 @@ impl StartSteps for ProductionStart {
         // Visual only: Recording look now, no spinner. The Recording STATE is committed by
         // `acknowledge_recording`; rejection falls to the Error visual in `start_dictation_inner`.
         // A press already cancelled, or released before any capture existed, shows nothing.
-        if self.token.is_cancelled() || self.token.refuse_if_released_before_capture() {
+        if self.token.is_cancelled()
+            || self.token.refuse_if_released_before_capture()
+            || self.token.stop_requested()
+        {
             return;
         }
         let host = host();
@@ -679,7 +714,7 @@ impl StartSteps for ProductionStart {
         // allocated unwinds here, and nothing reaches the engine. No warm-up is awaited: the
         // engine adopts this press's warm-up if it already got there, and otherwise this start
         // cold starts at once (a late warm-up is fenced by attempt id).
-        if self.token.is_cancelled() {
+        if self.token.is_cancelled() || self.released_start_expired("before_send") {
             return Err(self.abort_unsent());
         }
         // Capture begins with this send. A press released while no capture existed (no engine could
@@ -688,7 +723,18 @@ impl StartSteps for ProductionStart {
         if !self.token.begin_capture() {
             return Err(self.abort_unsent());
         }
-        match prepared.send() {
+        self.token.note_start_frame_sent();
+        let send_began = Instant::now();
+        let sent = prepared.send();
+        telemetry::log_message(
+            "start_backend_send",
+            &format!(
+                "elapsed_ms={} since_press_ms={}",
+                send_began.elapsed().as_millis(),
+                self.began.elapsed().as_millis()
+            ),
+        );
+        match sent {
             Ok(dispatched) => {
                 self.dispatched = Some(dispatched);
                 Ok(())
@@ -729,19 +775,43 @@ impl StartSteps for ProductionStart {
         };
         let session_id = session_id.clone();
         let token = Arc::clone(&self.token);
-        let Err(message) = await_capture_live(
+        let wait_began = Instant::now();
+        let mut stop_seen: Option<Instant> = None;
+        let outcome = await_capture_live(
             || {
                 // A cancel ends the wait at the next poll instead of after the whole window.
                 if token.is_cancelled() {
-                    CaptureLiveness::Failed(START_CANCELLED.to_string())
-                } else {
-                    capture_liveness(&session_id)
+                    return CaptureLiveness::Failed(START_CANCELLED.to_string());
                 }
+                let liveness = capture_liveness(&session_id);
+                if liveness == CaptureLiveness::Pending && token.stop_requested() {
+                    let seen = *stop_seen.get_or_insert_with(Instant::now);
+                    if seen.elapsed() >= STOPPED_START_LIVE_GRACE && token.cancel() {
+                        telemetry::log_message(
+                            "start_stopped_not_live",
+                            &format!(
+                                "session={session_id} grace_ms={}",
+                                seen.elapsed().as_millis()
+                            ),
+                        );
+                        return CaptureLiveness::Failed(START_CANCELLED.to_string());
+                    }
+                }
+                liveness
             },
             std::thread::sleep,
             CAPTURE_LIVE_WINDOW,
             CAPTURE_LIVE_POLL,
-        ) else {
+        );
+        telemetry::log_message(
+            "start_capture_live_wait",
+            &format!(
+                "session={session_id} elapsed_ms={} live={}",
+                wait_began.elapsed().as_millis(),
+                outcome.is_ok()
+            ),
+        );
+        let Err(message) = outcome else {
             return Ok(());
         };
         if message == START_CANCELLED {
@@ -965,6 +1035,7 @@ fn start_dictation_after_press(
     }
     telemetry::log_message("start_dictation_invoked", "phase=requested");
     let mut steps = ProductionStart {
+        began: Instant::now(),
         observed: Vec::new(),
         initial_target: TargetSnapshot::empty(),
         prepared: None,
@@ -979,7 +1050,16 @@ fn start_dictation_after_press(
     // step), keep it until a terminal state ends it.
     #[cfg(target_os = "macos")]
     host().focus_coverage_start_begin();
-    let result = run_start_sequence(&mut steps, |op| with_backend_transition(op));
+    let gate_began = Instant::now();
+    let result = run_start_sequence(&mut steps, |op| {
+        with_backend_transition(|| {
+            telemetry::log_message(
+                "start_gate_wait",
+                &format!("elapsed_ms={}", gate_began.elapsed().as_millis()),
+            );
+            op()
+        })
+    });
     // A press cancelled before it committed unwinds with an error of its own making (or with the
     // backend's, if the cancel overtook a failure). That is a cancel, not a failed start: report
     // the authoritative state, so the optimistic Recording look is repainted and no error pill

@@ -3601,11 +3601,11 @@
       "pkId": "PK141",
       "id": "ci/consumers/rightkit-dictation-command-host/src/main.rs",
       "files": {
-        "Cargo.toml": "115711f6c0f11f991b6ecf25be50cda69e81ff906d060ce6a46f18593e918357",
+        "Cargo.toml": "e756b4fcb5c94b73d5c6c5be6e086246ceeef7c70d3b2727b287c41cf95894f3",
         "README.md": "87bb5a18330267d23b7bacf026a37a70d5f5cb642dfb28ebd1ee1e89d8ea7f93",
         "src/main.rs": "bf1d1a83945e1844dc0a41762e23bb4a42794fcc0201041be7202d32a882f59d"
       },
-      "aggregateSha256": "3211889ef8f70f3d3b070ca10b3ba82720670ab3fc486c767082cd422abe25d7"
+      "aggregateSha256": "cae061d9c11d4d52afa675a79dcf0c1e19ed8fc0c9e5a79457fe4ebf59a708a5"
     },
     "rightkit-dictation-engine": {
       "pkId": "PK142",
@@ -3639,11 +3639,11 @@
       "pkId": "PK145",
       "id": "ci/consumers/rightkit-dictation-runtime/src/main.rs",
       "files": {
-        "Cargo.toml": "0d5f2886fcc802e82c1e24eaa5c1e5e93baf9d14f95a12f9f4e8f13bdcbf75e8",
+        "Cargo.toml": "26dd2c7b076b4df237ef6c7b4a2b6f996ea3fa1034c3f6f1c75f1696083a797e",
         "README.md": "5c5d15313087a1644b9180193a9ad68f0277b0445d710e5330ed40833cea7f6b",
         "src/main.rs": "a0034cee9bf7df975f1593bb7e83fc7b60ff0af3547e9391c5de79170179a493"
       },
-      "aggregateSha256": "c57e3b2ce7d04495b8557c2290dd553767b26f98bdce6b8c08372d50f6f40ae7"
+      "aggregateSha256": "68cf833a17d834a8a7d25e38bdb6326607ab0c3913bbc50ddeca1fc3b2972478"
     },
     "rightkit-dictation-telemetry": {
       "pkId": "PK146",
@@ -3991,11 +3991,11 @@
       "pkId": "PK181",
       "id": "ci/consumers/rightkit-dictation-tauri/src/main.rs",
       "files": {
-        "Cargo.toml": "af93222a1d7492a55c0f46d20fb59a12ce52cf9838a00e9afa5d3b1275a0e308",
-        "README.md": "3f49a4e649953c2e48e170fad962304a232a65b61ffe72ead19866cf73c286c3",
+        "Cargo.toml": "9c758a43f925c4709c5649171da19719838ab452e1bf95e119bce6289fbdfc1b",
+        "README.md": "b56fdcee291b952bd64e02163dd74d672d946e3aa87795323ed8a42f6c547e5a",
         "src/main.rs": "d08e3088050bd0e411a5c2fcf51e9a911ef55898d84d48016d8e2ed0dc7649d1"
       },
-      "aggregateSha256": "a573eef6fe1168a228fe5e94ac82f01d911a11baee981bf0174e73291efe9680"
+      "aggregateSha256": "e3f853d990f5ab1fe356f0d466d0b57ed45389a838de09c63c934663b96067ef"
     },
     "rightkit-evidence-application": {
       "pkId": "PK182",

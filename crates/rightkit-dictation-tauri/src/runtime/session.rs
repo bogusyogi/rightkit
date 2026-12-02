@@ -1041,6 +1041,21 @@ impl EngineRuntime {
         }
     }
 
+    pub fn pasted_transcript(&mut self, delivery_id: &str) -> Result<String, String> {
+        self.ensure_history_loaded()?;
+        self.history
+            .as_ref()
+            .and_then(|history| history.find(delivery_id))
+            .filter(|record| {
+                matches!(
+                    record.outcome,
+                    rightkit_transcript_library::delivery::DeliveryOutcome::Pasted
+                )
+            })
+            .map(|record| record.transcript)
+            .ok_or_else(|| "no confirmed paste to transform".to_string())
+    }
+
     pub fn copy_last_delivery_to_clipboard(&mut self) -> Result<String, String> {
         let last = self.manual_delivery_source()?;
         crate::delivery::copy_text(&last.transcript).map_err(|err| err.to_string())?;

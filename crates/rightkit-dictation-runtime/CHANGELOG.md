@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.9
+
+- A release held for a press that began before the session's capture epoch seals an empty clip instead of leaving the clip unsealed. `seal_exact` maps `CaptureCutError::EdgeBeforeEpoch` (the exact edge precedes the epoch: nothing of the clip was spoken before the release) to an empty clip, so the session ends as an empty press. Before, the worker kept the clip unsealed (`session_seal_failed`), stopped pumping, emitted no `RecordingLevel`, and the shell's live-capture wait never passed (HeardRight Windows push-to-talk stuck on recording). A session that starts with a held release now emits one `RecordingLevel` (level 0) so the shell's liveness gate is not starved by a sealed or unsealed worker that never pumps.
+- The idle wake diagnostic line (`wake_diagnostics_prefix`) is printed when its `code` changes and otherwise at most every 60 s with the latest values, not every second; the stderr log it fed was 98% of the lines.
+
 ## 0.2.8
 
 - A failed exact cut at the release no longer discards the recording. When `seal_exact` fails (a late device buffer on a busy machine, `precise capture timeout: no post-cut watermark`, or a lost epoch) or a held release cannot be taken at the start, the worker keeps the clip unsealed, as a failed drain already did: nothing more is pumped and the stop finalizes the buffer without the cut. Before, the worker cancelled the session and answered the stop with `Capture release could not be sealed; recording discarded.`, so the user lost everything they said. A second exact seal with a different edge keeps the first seal instead of discarding. `session_exact_failed` is removed.

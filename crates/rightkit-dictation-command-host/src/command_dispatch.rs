@@ -15,3 +15,4 @@ mod transforms;
 pub use entry::{
     dispatch, dispatch_with_last_text, DispatchError, DispatchOutcome, DispatchResult,
 };
+pub use transforms::transform_last_paste;

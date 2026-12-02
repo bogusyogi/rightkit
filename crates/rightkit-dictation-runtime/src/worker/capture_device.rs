@@ -375,7 +375,13 @@ impl CaptureDevice {
             .ok_or("precise capture epoch unavailable")?
             .as_ref()
             .map_err(Clone::clone)?;
-        let token = handle.cut_at(edge).map_err(|error| error.to_string())?;
+        let token = match handle.cut_at_exact(edge) {
+            Ok(token) => token,
+            Err(rightkit_audio::capture::CaptureCutError::EdgeBeforeEpoch) => {
+                return Ok(Vec::new());
+            }
+            Err(error) => return Err(error.to_string()),
+        };
         self.stream
             .as_mut()
             .ok_or("capture stream unavailable")?

@@ -536,6 +536,12 @@ impl RuntimeApp {
         }
     }
 
+    pub fn pasted_transcript(&mut self, delivery_id: &str) -> Result<String, String> {
+        match self {
+            Self::Engine(runtime) => runtime.pasted_transcript(delivery_id),
+        }
+    }
+
     pub fn copy_last_delivery_to_clipboard(&mut self) -> Result<String, String> {
         match self {
             Self::Engine(runtime) => runtime.copy_last_delivery_to_clipboard(),
