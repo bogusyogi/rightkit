@@ -236,6 +236,10 @@ export function scanCacheKey({ id, command, toolVersion, env = {}, inheritedEnv,
 export function classACacheMismatch(expected, observed, fingerprint) {
   if (observed.actual === expected.expected && (!expected.status || observed.status === expected.status)
     && (expected.expected !== "hit" || !expected.key || expected.key === observed.key)) return null;
+  // A pass stored under exactly this row's key, with no history row for it, is the result of a run killed after it wrote its results and
+  // before it recorded them (AA19, Dell 2026-12-02: the run guard stopped Pulse 802352a85 mid-check, and the next run refused 4 such rows).
+  // The key proves the same inputs, so it is a hit and is recorded; a failure, or any other key, is still a divergence.
+  if (expected.expected === "run" && observed.actual === "hit" && observed.status === "pass" && typeof fingerprint.key === "string" && observed.key === fingerprint.key) return null;
   return {
     id: fingerprint.id, expected: expected.expected, actual: observed.actual,
     reason: expected.unexpectedDrift ? `${expected.reason ?? "source inputs unchanged; unexpected non-input key drift"}: ${JSON.stringify(expected.unexpectedDrift)}` : (observed.reason ?? "validated lookup differs from forecast"),

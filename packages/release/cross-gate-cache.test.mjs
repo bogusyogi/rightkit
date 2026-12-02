@@ -302,3 +302,12 @@ test("forecast() returns expected:'hit' on non-input key drift (inheritedEnv or 
   ]);
   assert.equal(cmdChangedForecast.expected, "run");
 });
+
+test("a pass stored under exactly the row's key with no history row is taken as a hit; a failure or another key still diverges (AA19)", async () => {
+  const { classACacheMismatch } = await import("./deterministic-scans.mjs");
+  const row = { id: "pnpm-lockfile", key: "a".repeat(64), failureKey: "b".repeat(64) };
+  assert.equal(classACacheMismatch({ id: row.id, expected: "run" }, { id: row.id, actual: "hit", status: "pass", key: row.key }, row), null);
+  assert.ok(classACacheMismatch({ id: row.id, expected: "run" }, { id: row.id, actual: "hit", status: "fail", key: row.failureKey }, row));
+  assert.ok(classACacheMismatch({ id: row.id, expected: "run" }, { id: row.id, actual: "hit", status: "pass", key: "c".repeat(64) }, row));
+  assert.ok(classACacheMismatch({ id: row.id, expected: "hit", status: "pass", key: row.key }, { id: row.id, actual: "run", key: row.key }, row));
+});
