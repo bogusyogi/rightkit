@@ -3000,6 +3000,7 @@ dependencies = [
  "rightkit-crypto",
  "rightkit-fs",
  "rightkit-logs",
+ "rightkit-time",
  "serde",
  "serde_json",
  "windows-sys 0.61.2",
@@ -3168,6 +3169,10 @@ dependencies = [
  "webview2-com",
  "windows 0.61.3",
 ]
+
+[[package]]
+name = "rightkit-time"
+version = "0.1.5"
 
 [[package]]
 name = "ring"
