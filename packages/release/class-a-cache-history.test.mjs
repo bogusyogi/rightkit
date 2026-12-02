@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { openClassAHistory, openClassBHistory } from "./class-a-cache-history.mjs";
+import { coldRunApprovalFile, openClassAHistory, openClassBHistory } from "./class-a-cache-history.mjs";
 
 function location(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "class-a-history-"));
@@ -248,9 +248,12 @@ test("a store that replaces an earlier one carries over its Class A results and 
 
   const b = openClassBHistory({ historyRoot, storeDir });
   assert.throws(() => b.forecast([compile]), /has no history, and the store it replaced .* had 1 row\(s\): all 1 row\(s\) of this run would run cold .* Nothing was dispatched/);
+  // The only approval is Adrian's per-commit file; nothing written beside the history allows the run.
   const namespace = sha(process.platform === "win32" ? path.resolve(storeDir).toLowerCase() : path.resolve(storeDir));
-  fs.writeFileSync(path.join(historyRoot, namespace + ".cold-approved.json"), JSON.stringify({ approvedBy: "an agent", words: "go" }));
-  assert.throws(() => b.forecast([compile]), /would run cold/);
-  fs.writeFileSync(path.join(historyRoot, namespace + ".cold-approved.json"), JSON.stringify({ approvedBy: "Adrian", words: "one cold compile on the new store" }));
-  assert.deepEqual(openClassBHistory({ historyRoot, storeDir }).forecast([compile]).map((r) => r.expected), ["run"]);
+  fs.writeFileSync(path.join(historyRoot, namespace + ".cold-approved.json"), JSON.stringify({ approvedBy: "Adrian", words: "go" }));
+  const commit = "0".repeat(40);
+  assert.throws(() => b.forecast([compile], { commit, platform: "win32" }), /would run cold .* creating D:\\scratch\\gate-ready\\approvals\\0{40}\.txt himself/);
+  assert.throws(() => b.forecast([compile], { commit, platform: "linux" }), /would run cold/);
+  assert.equal(coldRunApprovalFile("not-a-commit", { platform: "win32" }), null);
+  assert.equal(coldRunApprovalFile(commit, { platform: "darwin" }), "/Volumes/D/scratch/gate-ready/approvals/" + commit + ".txt");
 });

@@ -4567,7 +4567,7 @@ export async function main(argv, io = {}) {
           const evidence = { stage, host: os.hostname(), commit: snapshotBCommit?.commit ?? snapshotCommitId?.commit ?? hostedCommitA?.commit ?? null, tree: snapshotBCommit?.tree ?? liveSnapshot, baseline: history.file };
           const forecasts = {};
           scanOptions[`class${cls}CacheForecast`] = (rows, { phase } = {}) => {
-            const forecast = history.forecast(rows);
+            const forecast = history.forecast(rows, { commit: evidence.commit, platform: o.platform });
             if (phase) forecasts[phase] = forecast;
             writeFileAtomic(decisionFile, JSON.stringify({ ...evidence, phase: "forecast", forecast, ...(phase ? { forecasts } : {}) }), { mode: 0o600 });
             return forecast;
