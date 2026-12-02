@@ -90,6 +90,8 @@ test("a staging of pinned libraries beside Cargo binaries is recorded for the co
   assert.equal(treeScopedStaging(mixed), true);
   assert.equal(treeScopedStaging({ files: [{ kind: "cargo-bin", package: "engine" }, { kind: "command" }] }), false);
   assert.equal(treeScopedStaging({ files: [{ kind: "remote" }] }), false);
+  assert.equal(treeScopedStaging({ files: [{ kind: "cargo-bin", package: "engine" }, { kind: "remote", archiveSha256: "a".repeat(64) }] }), true, "a remote pinned by its archive digest is fixed by the tree");
+  assert.equal(treeScopedStaging({ files: [{ kind: "remote", archiveSha256: "a".repeat(64), latest: { checkedAt: "x" } }] }), false, "a remote that follows a latest release is not");
   assert.equal(treeScopedStaging({ files: [{ kind: "something-new" }] }), false, "a kind this gate does not know is not assumed to be pinned");
   assert.equal(treeScopedStaging({ files: [] }), false); assert.equal(treeScopedStaging(null), false);
   const src = fs.readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");

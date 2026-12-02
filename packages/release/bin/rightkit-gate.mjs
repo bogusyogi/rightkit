@@ -2330,7 +2330,11 @@ function rustupChannelManifests(env) {
   try { return fs.readdirSync(path.join(home, "toolchains")).sort().map((n) => { try { const st = fs.statSync(path.join(home, "toolchains", n, "lib", "rustlib", "multirust-channel-manifest.toml")); return [n, st.size, Math.trunc(st.mtimeMs)]; } catch { return [n, null, null]; } }); } catch { return null; }
 }
 export const TREE_SCOPED_SIDECAR_KINDS = Object.freeze(new Set(["cargo-bin", "ffmpeg", "onnxruntime", "native-library", "resource", "cmake", "prebuilt", "runtime-manifest"]));
-export const treeScopedStaging = (result) => { const files = Array.isArray(result?.files) ? result.files : []; return files.length > 0 && files.every((f) => TREE_SCOPED_SIDECAR_KINDS.has(f?.kind)); };
+// A fetched file whose archive digest the config pins, and that follows no "latest" release, is fixed by the commit's tree like a prebuilt one:
+// the download is refused unless it hashes to that digest (stage-sidecar STAGE_SIDECAR_HASH_MISMATCH). Without this every Pulse run restaged
+// and rebuilt the hub on an unchanged commit (Dell 2026-12-02, 229 s; SSOT fix-list item 11).
+const pinnedRemote = (f) => f?.kind === "remote" && /^[0-9a-f]{64}$/.test(String(f.archiveSha256 ?? "")) && !f.latest;
+export const treeScopedStaging = (result) => { const files = Array.isArray(result?.files) ? result.files : []; return files.length > 0 && files.every((f) => TREE_SCOPED_SIDECAR_KINDS.has(f?.kind) || pinnedRemote(f)); };
 const sidecarStateFile = (snapshotPath, { config, target, mode }) => path.join(path.dirname(path.dirname(snapshotPath)), "sidecar-state", path.basename(snapshotPath), `${createHash("sha256").update(JSON.stringify([config, target, mode])).digest("hex").slice(0, 32)}.json`);
 const fileSha256 = (file) => { try { return createHash("sha256").update(fs.readFileSync(file)).digest("hex"); } catch { return null; } };
 export const stagedFilesDigest = (file) => { try { const r = JSON.parse(fs.readFileSync(file, "utf8")); if (!Array.isArray(r?.files)) return null; return createHash("sha256").update(JSON.stringify(r.files.map((x) => [x?.path ?? null, x?.sha256 ?? null]).sort())).digest("hex"); } catch { return null; } };
