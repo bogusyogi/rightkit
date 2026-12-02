@@ -528,16 +528,16 @@ test("G17: a test program past its time limit is asked to stop as a tree, is alw
   assert.deepEqual(asked, [4242]); assert.deepEqual(r.started, ["/t/a"]); assert.equal(unrecorded.counts.unreaped, 1);
   assert.match(unrecorded.byCrate.a.detail, /the child record cannot be written; it is not proven stopped/); assert.equal(unrecorded.byCrate.b.result, "unknown");
 
+  // The child closes because it was asked to stop, not on a timer that a loaded host could run before the time limit.
+  const closedOnStop = (signal, code = null) => (c) => { setImmediate(() => c.emit("close", code, signal)); return { ok: true, detail: "" }; };
   const d = fake();
-  const closing = (file, args, opts) => { const c = d.spawn(file, args, opts); setTimeout(() => c.emit("close", null, "SIGKILL"), 25); return c; };
-  const survivor = await runTests({ ...base, spawn: closing, stop: okStop, gone: () => false, platform: "linux" });
+  const survivor = await runTests({ ...base, spawn: d.spawn, stop: closedOnStop("SIGKILL"), gone: () => false, platform: "linux" });
   assert.equal(survivor.counts.unreaped, 1); assert.deepEqual(d.started, ["/t/a"]);
   assert.equal(survivor.byCrate.a.result, "failed"); assert.match(survivor.byCrate.a.detail, /not proven stopped \(its process group still answered/);
   assert.equal(survivor.byCrate.b.result, "unknown"); assert.match(survivor.byCrate.b.detail, /not run: an earlier test program is not proven stopped/);
 
   const w = fake();
-  const wClosing = (file, args, opts) => { const c = w.spawn(file, args, opts); setTimeout(() => c.emit("close", 1, null), 25); return c; };
-  const win = await runTests({ ...base, spawn: wClosing, stop: okStop, platform: "win32" });
+  const win = await runTests({ ...base, spawn: w.spawn, stop: closedOnStop(null, 1), platform: "win32" });
   assert.equal(w.options[0].detached, undefined); assert.equal(win.counts.unreaped, 1); assert.deepEqual(w.started, ["/t/a"]);
   assert.match(win.byCrate.a.detail, /Windows gives no proof for the processes it started/);
 
