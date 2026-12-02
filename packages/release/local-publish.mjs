@@ -775,7 +775,14 @@ async function* publishUnitStages(parsed, deps, batch) {
   const packageEnv = yield { stage: "compile", kind, name: unit, version, commit: head, brokerRequests: brokerRequests.splice(0), tests: { executed: verdict.executed, skipped: verdict.skipped, ignored: verdict.ignored, assetGated: Boolean(isAssetGated) } };
   if (packageEnv) Object.assign(env, testEnv({ env: packageEnv }, isAssetGated));
 
-  if (await (deps.registryHas ?? defaultRegistryHas)({ kind, name: unit, version })) refuse(`${unit}@${version} is already on the ${kind === "npm" ? "npm" : "crates.io"} registry; bump the version`);
+  // The registry question runs beside the pack (it writes only to scratch); its answer is read before the stage hands
+  // the artifact on, so a version already published still refuses and nothing waits on the network before the broker job.
+  const onRegistry = Promise.resolve().then(() => (deps.registryHas ?? defaultRegistryHas)({ kind, name: unit, version })).then((has) => ({ has }), (error) => ({ error }));
+  const registryAnswer = async () => {
+    const answer = await onRegistry;
+    if (answer.error) throw answer.error;
+    if (answer.has) refuse(`${unit}@${version} is already on the ${kind === "npm" ? "npm" : "crates.io"} registry; bump the version`);
+  };
 
   const scratchRoot = deps.tmpdir ?? (kind === "npm" ? hostScratchRoot(platform, deps.exists ?? fs.existsSync) : os.tmpdir());
   const scratch = fs.mkdtempSync(path.join(scratchRoot, "rk-local-publish-"));
@@ -819,6 +826,7 @@ async function* publishUnitStages(parsed, deps, batch) {
       artifactFile = path.join(targetDir, "package", `${unit}-${version}.crate`);
       if (!fs.existsSync(artifactFile)) refuse(`cargo package did not produce ${artifactFile}`);
     }
+    await registryAnswer();
     const artifactSha256 = sha256(fs.readFileSync(artifactFile));
     let contentSha256 = null, contentExcluded = [];
     if (parsed.qualifyOnly && (git(["rev-parse", "HEAD"], workspaceRoot) !== head || git(["status", "--porcelain", "--", ...guardedPaths], workspaceRoot) !== "")) refuse("qualification inputs changed while preparing the artifact; no bundle was created");
