@@ -28,7 +28,9 @@ fn argmax(values: &[f32]) -> usize {
 /// is emitted with its start and end in seconds (offset by the audio already consumed) and
 /// advances the predictor state; a positive duration skips that many frames; a blank, or
 /// `max_symbols_per_frame` symbols on one frame, advances one frame. The duration table is taken
-/// as the identity `[0, 1, 2, ..]`, as the supported exports use it.
+/// from `config.json` (`durations`, alias `tdt_durations`); when it is absent the identity
+/// `[0, 1, 2, ..]` is used. A table whose length differs from the joint's duration logits
+/// returns [`Error::Shape`].
 ///
 /// `sample_rate` and `hop_length` convert frames to seconds and chunk sizes; pass the model's
 /// feature-extractor values (16000 and 160 for Parakeet TDT). Returns [`Error::Shape`] when the
@@ -43,6 +45,7 @@ pub fn decode_greedy(
     let vocab = model.vocab_pieces().to_vec();
     let blank = model.blank_id();
     let frame_s = model.frame_seconds(sample_rate as usize, hop_length);
+    let duration_table = model.config().durations.clone();
 
     // Static-window graphs reject longer inputs: chunk to fit. Mel frames are about
     // samples / hop + 1, so leave a frame of margin.
@@ -72,7 +75,18 @@ pub fn decode_greedy(
                 let dur = if dur_logits.is_empty() {
                     0
                 } else {
-                    argmax(dur_logits)
+                    let index = argmax(dur_logits);
+                    match &duration_table {
+                        Some(table) if table.len() == dur_logits.len() => table[index],
+                        Some(table) => {
+                            return Err(Error::Shape(format!(
+                                "config durations has {} entries for {} duration logits",
+                                table.len(),
+                                dur_logits.len()
+                            )));
+                        }
+                        None => index,
+                    }
                 };
                 if tok != blank {
                     let piece = vocab

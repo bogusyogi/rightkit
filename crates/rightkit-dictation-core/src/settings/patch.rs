@@ -82,10 +82,8 @@ pub fn apply_patch_to(blob: &mut SettingsBlob, patch: &Value) -> Result<(), Stri
                     .ok_or("pill_visibility must be string")?
                     .to_string();
                 // Spec: two states — `always` (visible at rest) and
-                // `recording_only` (visible only while recording). The
-                // historical `during_dictation` alias is accepted so an older
-                // install that wrote that value still round-trips.
-                if !["always", "recording_only", "during_dictation"].contains(&s.as_str()) {
+                // `recording_only` (visible only while recording).
+                if !["always", "recording_only"].contains(&s.as_str()) {
                     return Err(format!("invalid pill_visibility: {s}"));
                 }
                 staged.pill_visibility = Some(s);

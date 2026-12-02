@@ -275,7 +275,7 @@ pub struct SettingsBlob {
 
 /// Current on-disk settings schema version. Bump when the blob shape changes in
 /// a way that needs a transform, and add a matching arm to [`migrate`].
-pub const CURRENT_SCHEMA_VERSION: u32 = 13;
+pub const CURRENT_SCHEMA_VERSION: u32 = 14;
 
 /// Current onboarding wizard generation. New completions stamp this value;
 /// existing completed users keep their completed state & can rerun recognition
@@ -383,6 +383,11 @@ pub fn migrate(blob: &mut SettingsBlob) -> bool {
     }
     // v12 -> v13: add explicit history retention. None intentionally resolves
     // to Forever; no synthetic destructive preference is written.
+    // v13 -> v14: the legacy `during_dictation` pill visibility becomes
+    // `recording_only`; readers and patches no longer accept the alias.
+    if from < 14 && blob.pill_visibility.as_deref() == Some("during_dictation") {
+        blob.pill_visibility = Some("recording_only".to_string());
+    }
     blob.schema_version = Some(CURRENT_SCHEMA_VERSION);
     true
 }

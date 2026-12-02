@@ -166,6 +166,14 @@ pub(crate) fn trace_recording_stop(
         "silence_for_ms": silence_for_ms,
         "send_enter": send_enter,
     });
+    tracing::info!(
+        event = "recording_stop",
+        session_id = session_id.unwrap_or(""),
+        reason,
+        total_samples,
+        heard_voice,
+        send_enter
+    );
     emit_command_probe(payload);
 }
 
@@ -176,6 +184,7 @@ pub(crate) fn trace_recording_start(session_id: &str, phase: &'static str, elaps
         "phase": phase,
         "elapsed_ms": elapsed_ms,
     });
+    tracing::info!(event = "recording_start", session_id, phase, elapsed_ms);
     emit_command_probe(payload);
 }
 

@@ -37,10 +37,11 @@ pub fn validate_close_behavior(value: &str) -> Result<(), String> {
 }
 
 /// Normalizes a stored pill-visibility string to the two values a renderer and the gating logic
-/// handle: `"recording_only"` (the legacy `"during_dictation"` alias maps here) or `"always"`.
+/// handle: `"recording_only"` or `"always"`. Stored `"during_dictation"` values are rewritten to
+/// `"recording_only"` by the schema migration, so no alias is read here.
 pub fn normalize_pill_visibility(stored: &str) -> &'static str {
     match stored {
-        "recording_only" | "during_dictation" => "recording_only",
+        "recording_only" => "recording_only",
         _ => "always",
     }
 }
@@ -227,6 +228,7 @@ impl SettingsBlob {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::migrate;
 
     #[test]
     fn defaults_and_audio_policy() {
@@ -242,8 +244,11 @@ mod tests {
     fn pill_visibility_and_positions() {
         let mut b = SettingsBlob {
             pill_visibility: Some("during_dictation".into()),
+            schema_version: Some(13),
             ..SettingsBlob::default()
         };
+        assert!(migrate(&mut b));
+        assert_eq!(b.pill_visibility.as_deref(), Some("recording_only"));
         assert_eq!(b.pill_visibility_normalized(), "recording_only");
         b.set_pill_position_for_monitor("p_", "m0", 1.0, 2.0);
         assert_eq!(b.pill_position_for_monitor("p_", "m0"), Some((1.0, 2.0)));

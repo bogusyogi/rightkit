@@ -34,6 +34,8 @@ pub struct OnnxAsrConfig {
     pub static_window: Option<usize>,
     #[serde(default)]
     pub model_type: String,
+    #[serde(default, alias = "tdt_durations")]
+    pub durations: Option<Vec<usize>>,
 }
 
 fn default_features_size() -> usize {
@@ -79,6 +81,9 @@ impl OnnxAsr {
                 .map_err(|e| Error::MissingArtifact(format!("{}: {e}", path.display())))?;
             serde_json::from_str(&raw).map_err(|e| Error::Malformed(format!("config.json: {e}")))?
         };
+        if config.durations.as_ref().is_some_and(Vec::is_empty) {
+            return Err(Error::Malformed("config.json: durations is empty".into()));
+        }
 
         let vocab = {
             let path = dir.join("vocab.txt");

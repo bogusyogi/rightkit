@@ -10719,7 +10719,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-asr"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "half",
  "hound",
@@ -11486,7 +11486,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-core"
-version = "0.3.7"
+version = "0.3.8"
 dependencies = [
  "rightkit-credentials",
  "rightkit-fs",
@@ -11606,7 +11606,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-runtime"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "anyhow",
  "libloading 0.9.0",

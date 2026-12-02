@@ -1,13 +1,17 @@
 # Changelog
 
-## 0.2.9
+## 0.2.11
 
-- A release held for a press that began before the session's capture epoch seals an empty clip instead of leaving the clip unsealed. `seal_exact` maps `CaptureCutError::EdgeBeforeEpoch` (the exact edge precedes the epoch: nothing of the clip was spoken before the release) to an empty clip, so the session ends as an empty press. Before, the worker kept the clip unsealed (`session_seal_failed`), stopped pumping, emitted no `RecordingLevel`, and the shell's live-capture wait never passed (HeardRight Windows push-to-talk stuck on recording). A session that starts with a held release now emits one `RecordingLevel` (level 0) so the shell's liveness gate is not starved by a sealed or unsealed worker that never pumps.
-- The idle wake diagnostic line (`wake_diagnostics_prefix`) is printed when its `code` changes and otherwise at most every 60 s with the latest values, not every second; the stderr log it fed was 98% of the lines.
+- The engine writes three content-free `tracing` lines that do not depend on diagnostics consent: `recording_start` (every phase, including `capture_resumed`), `recording_stop` (reason, total samples, heard voice, send enter; written once the recording ends) and `recording_progress` (captured sample count at each half second of captured audio). QA and hosts wait on these instead of fixed sleeps.
 
 ## 0.2.10
 
 - Probe-latency timing, no behaviour change. `asr_keep_warm` is logged at info instead of debug and, with `opening command main ASR decode complete`, carries `idle_before_ms` (how long the main ASR worker waited for this job, the time its GPU sat unused). The opening line also carries `samples`. A new `ASR reload stage timing` line splits each reload batch into the main ASR worker's wait (`main_ms`) and the KWS worker's wait (`probe_ms`).
+
+## 0.2.9
+
+- A release held for a press that began before the session's capture epoch seals an empty clip instead of leaving the clip unsealed. `seal_exact` maps `CaptureCutError::EdgeBeforeEpoch` (the exact edge precedes the epoch: nothing of the clip was spoken before the release) to an empty clip, so the session ends as an empty press. Before, the worker kept the clip unsealed (`session_seal_failed`), stopped pumping, emitted no `RecordingLevel`, and the shell's live-capture wait never passed (HeardRight Windows push-to-talk stuck on recording). A session that starts with a held release now emits one `RecordingLevel` (level 0) so the shell's liveness gate is not starved by a sealed or unsealed worker that never pumps.
+- The idle wake diagnostic line (`wake_diagnostics_prefix`) is printed when its `code` changes and otherwise at most every 60 s with the latest values, not every second; the stderr log it fed was 98% of the lines.
 
 ## 0.2.8
 

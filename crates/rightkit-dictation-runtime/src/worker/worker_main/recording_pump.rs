@@ -38,11 +38,20 @@ impl Worker {
                     return;
                 }
                 session.capture_zero_guard.observe(&chunk);
+                let samples_before = session.buffer.len();
                 session.voice_ema = session.voice_ema * 0.6 + chunk_level(&chunk) * 0.4;
                 let silence_burst =
                     session.ingest(&chunk, &mut self.speech_vad, self.decision_clock.now());
                 if silence_burst {
                     self.asr_executor.request_keep_warm_burst();
+                }
+                let progress_step = SAMPLE_RATE as usize / 2;
+                if session.buffer.len() / progress_step != samples_before / progress_step {
+                    tracing::info!(
+                        event = "recording_progress",
+                        session_id = %session.id,
+                        captured_samples = session.buffer.len()
+                    );
                 }
                 if session.last_level_emit.elapsed() >= Duration::from_millis(100) {
                     session.last_level_emit = Instant::now();

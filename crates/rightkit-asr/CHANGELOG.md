@@ -3,6 +3,10 @@
 All notable changes to `rightkit-asr`. Versions follow Cargo semver; while the
 version is `0.x`, a minor bump may carry breaking changes.
 
+## 0.5.4
+
+- `OnnxAsrConfig` gains an optional `durations` table (`config.json` key `durations`, alias `tdt_durations`). `decode_greedy` maps each duration logit through it, returns `Error::Shape` when its length differs from the joint's duration logits, and keeps the identity table `[0, 1, 2, ..]` when it is absent. An empty table is refused at load as `Error::Malformed`.
+
 ## 0.5.3
 
 - Add `onnx_tdt::decode_greedy` (feature `onnx-tdt`): greedy TDT decoding over `OnnxAsr` into `DecodedPiece`s, chunked for static-window graphs; the caller passes sample rate, hop length and the per-frame symbol cap. Additive.
