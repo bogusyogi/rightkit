@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { parse as parseToml } from "smol-toml";
+import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
 import { collectConfigCommands, formatFindings, validateConfigPipeline } from "./pipeline-config.mjs";
 import { loadGeneratorRegistry } from "./pipeline-generators.mjs";
 import { RIGHT_SUITE_APP_KEYS, RIGHT_SUITE_UPDATER_PUBLIC_KEYS } from "./suite-api.generated.mjs";
@@ -194,7 +194,7 @@ function expand(node, context, label) {
     if (!isObject(spec) || Object.keys(spec).some((key) => key !== "file" && key !== "path") || typeof spec.file !== "string" || typeof spec.path !== "string") fail("RELEASE_CONFIG_TEMPLATE", `${label}: $fromToml must be { file, path }`);
     const read = readInside(context.appRoot, spec.file, `${label} $fromToml`, context);
     let document;
-    try { document = parseToml(Buffer.from(read.bytes).toString("utf8")); } catch { fail("RELEASE_CONFIG_TEMPLATE", `${label}: ${spec.file} is not valid TOML`); }
+    try { document = loadTomlParse()(Buffer.from(read.bytes).toString("utf8")); } catch (error) { rethrowIfTomlLoadError(error); fail("RELEASE_CONFIG_TEMPLATE", `${label}: ${spec.file} is not valid TOML`); }
     context.inputs.set(read.relative, read.sha256);
     let current = document;
     for (const key of spec.path.split(".")) {
