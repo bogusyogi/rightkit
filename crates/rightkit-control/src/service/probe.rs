@@ -54,11 +54,10 @@ pub fn wait<R: Runtime>(
     request["op"] = json!("wait");
     let start = Instant::now();
     let elapsed = || start.elapsed().as_millis() as u64;
-    let mut error = Value::Null;
     loop {
         let slice = timeout_ms.saturating_sub(elapsed()).clamp(1, WAIT_SLICE_MS);
         request["sliceMs"] = json!(slice);
-        match native::wait_slice(
+        let error = match native::wait_slice(
             win,
             &compile(&request),
             Duration::from_millis(slice + 3_000),
@@ -73,10 +72,10 @@ pub fn wait<R: Runtime>(
                         "elapsedMs": elapsed(),
                     }));
                 }
-                error = reply["error"].clone();
+                reply["error"].clone()
             }
-            Err(e) => error = json!(e),
-        }
+            Err(e) => json!(e),
+        };
         if elapsed() >= timeout_ms {
             return Ok(json!({
                 "ok": true,
