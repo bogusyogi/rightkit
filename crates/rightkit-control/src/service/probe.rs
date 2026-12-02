@@ -18,7 +18,7 @@ fn control_error(message: impl Into<String>) -> ServiceError {
 
 fn compile(request: &Value) -> String {
     let literal = serde_json::to_string(&request.to_string()).unwrap_or_else(|_| "\"{}\"".into());
-    format!("({PAGE_PROBE_JS})(JSON.parse({literal}))")
+    format!("{}(JSON.parse({literal}))", PAGE_PROBE_JS.trim_end())
 }
 
 fn parse(raw: &str) -> Result<Value, ServiceError> {

@@ -1,4 +1,4 @@
-function (request) {
+(function (request) {
   'use strict';
   var NS = '__rk';
   var SECRET = typeof request.secret === 'string' ? request.secret : '';
@@ -427,4 +427,4 @@ function (request) {
     var code = (e && e.rkCode) || (e && e.name === 'SyntaxError' ? 'bad_selector' : 'probe_error');
     return JSON.stringify({ error: { code: code, message: String((e && e.message) || e) } });
   }
-}
+})
