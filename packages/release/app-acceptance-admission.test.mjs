@@ -247,27 +247,28 @@ test("GC-A34: a run served from the cache is proven by the signed receipts of th
     const hex = (n) => n.toString(16).padStart(2, "0").repeat(20);
     const pulse = { name: "pulse", base: hex(0x70), baseTree: hex(0x71), next: hex(0x72), nextTree: hex(0x73) };
     const k = (n) => n.toString(16).padStart(64, "0");
-    const receiptOf = (n) => {
-      const c = claim(n, { commit: pulse.base, tree: pulse.baseTree });
+    const receiptOf = (n, extra = {}) => {
+      const c = claim(n, { commit: pulse.base, tree: pulse.baseTree, extra });
       const doc = JSON.parse(String(c.bytes));
       const bytes = Buffer.from(JSON.stringify({ id: doc.id, provenance: { payload: { jobId: doc.id }, signature: "s" }, publication: doc.publication }));
       const file = path.join(receipts, `${doc.id}.json`); fs.writeFileSync(file, bytes);
       return { c, file, sha: sha(bytes), id: doc.id };
     };
     const stored = (key, r) => fs.writeFileSync(path.join(store, `${key}.json`), JSON.stringify({ key, row: { status: "pass", snapshotEvidence: { receiptPath: r.file, receiptSha256: r.sha, requestId: r.id } } }));
-    const r1 = receiptOf(40); const r2 = receiptOf(41); const r3 = receiptOf(42);
-    stored(k(1), r1); stored(k(3), r2); stored(k(5), r3);
+    const r1 = receiptOf(40); const r2 = receiptOf(41); const r3 = receiptOf(42); const r4 = receiptOf(43, { broker: { brokerDigest: "e".repeat(64), version: "rustright-old" } });
+    stored(k(1), r1); stored(k(3), r2); stored(k(5), r3); stored(k(6), r4);
     fs.appendFileSync(r3.file, " ");
     const decide = (name, doc) => fs.writeFileSync(path.join(decisionsDir, name), JSON.stringify(doc));
-    decide("a.json", { commit: pulse.base, retained: [{ status: "pass", key: k(1) }, { status: "pass", key: k(2), source: { key: k(3) } }, { status: "fail", key: k(4) }, { status: "pass", key: k(5) }] });
+    decide("a.json", { commit: pulse.base, retained: [{ status: "pass", key: k(1) }, { status: "pass", key: k(2), source: { key: k(3) } }, { status: "fail", key: k(4) }, { status: "pass", key: k(5) }, { status: "pass", key: k(6) }] });
     decide("other-commit.json", { commit: hex(0x99), retained: [{ status: "pass", key: k(1) }] });
     decide("old.json", { commit: pulse.base, retained: [{ status: "pass", key: k(1) }] });
     const now = Date.now();
     fs.utimesSync(path.join(decisionsDir, "old.json"), new Date(now - 3_600_000), new Date(now - 3_600_000));
-    const claims = reusedClaimsOf({ decisionsDir, storeDirs: [path.join(dir, "absent"), store], commit: pulse.base, fromMs: now - 60_000, toMs: now + 60_000 });
-    assert.deepEqual(claims.map((c) => c.id).sort(), [r1.id, r2.id].sort(), "the result itself and the invocation it came from; a failed row, a tampered receipt and other commits' records count for nothing");
+    const claims = reusedClaimsOf({ decisionsDir, storeDirs: [path.join(dir, "absent"), store], commit: pulse.base, fromMs: now - 60_000, toMs: now + 60_000, brokerDigest: BROKER });
+    assert.deepEqual(claims.map((c) => c.id).sort(), [r1.id, r2.id].sort(), "the result itself and the invocation it came from; a failed row, a tampered receipt, a receipt another broker runtime signed and other commits' records count for nothing");
+    assert.deepEqual(reusedClaimsOf({ decisionsDir, storeDirs: [store], commit: pulse.base, fromMs: now - 60_000, toMs: now + 60_000, brokerDigest: null }), [], "with no pinned broker nothing is listed");
     assert.ok(claims.every((c) => c.reused === true && c.sha256 === sha(c.bytes)));
-    assert.deepEqual(reusedClaimsOf({ decisionsDir, storeDirs: [store], commit: pulse.base, fromMs: now + 3_600_000, toMs: now + 7_200_000 }), [], "only records written during the run");
+    assert.deepEqual(reusedClaimsOf({ decisionsDir, storeDirs: [store], commit: pulse.base, fromMs: now + 3_600_000, toMs: now + 7_200_000, brokerDigest: BROKER }), [], "only records written during the run");
     const bundle = new Map(claims.map((c) => [c.id, c.bytes]));
     const result = { schema: APP_ACCEPTANCE_VERDICT_SCHEMA, tier: HOST_PROMOTION_TIER, runId: RUN, host: "dell", commit: COMMIT, tree: TREE, gate: { path: "x", sealedSha256: SEALED },
       judgeFiles: { ...appJudgeFileHashes() }, judgeFilesAreRunners: true, pass: true, jobClaims: "job-claims", gateSeal: "gate-seal", apps: [{ ...pulse }],

@@ -30,10 +30,12 @@ export function receiptsDirOf(managed, exists = fs.existsSync) {
 // GC-A34 / AA06: a run whose Class B results were all served from the cache sent nothing to the broker. Its proof that the work went through this
 // host's broker is the signed receipts of the jobs that produced the results it reused: each stored result names its receipt (snapshotEvidence), and
 // a receipt counts only while its bytes still hash to what the result recorded. `decisionsDir` holds the gate's Class B decision records; only those
-// written for `commit` during [fromMs, toMs] are read.
-export function reusedClaimsOf({ decisionsDir, storeDirs, commit, fromMs, toMs, readFile = fs.readFileSync, list = fs.readdirSync, stat = fs.statSync }) {
+// written for `commit` during [fromMs, toMs] are read. Only a receipt the pinned broker runtime signed (`brokerDigest`) counts: one signed by an
+// earlier broker is refused by both readers ("signed by another broker runtime"), so it is not listed.
+export function reusedClaimsOf({ decisionsDir, storeDirs, commit, fromMs, toMs, brokerDigest, readFile = fs.readFileSync, list = fs.readdirSync, stat = fs.statSync }) {
   const claims = new Map();
   const hex64 = /^[0-9a-f]{64}$/;
+  if (!hex64.test(String(brokerDigest ?? ""))) return [];
   let names = [];
   try { names = list(decisionsDir).filter((n) => n.endsWith(".json")); } catch { return []; }
   for (const name of names) {
@@ -52,7 +54,7 @@ export function reusedClaimsOf({ decisionsDir, storeDirs, commit, fromMs, toMs, 
         let bytes; try { bytes = readFile(ev.receiptPath); } catch { continue; }
         if (crypto.createHash("sha256").update(bytes).digest("hex") !== ev.receiptSha256) continue;
         let receipt; try { receipt = JSON.parse(String(bytes)); } catch { continue; }
-        if (receipt?.id !== ev.requestId) continue;
+        if (receipt?.id !== ev.requestId || receipt?.publication?.payload?.broker?.brokerDigest !== brokerDigest) continue;
         const c = claimOf(receipt);
         if (c && !claims.has(c.id)) claims.set(c.id, { ...c, reused: true });
       }
@@ -641,7 +643,7 @@ const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, 
   for (const r of [...phases.first, ...phases.next]) {
     const store = cacheStoreDir(r.repo);
     const storeDirs = store ? [store, store.replace(/-v4$/, "")] : [];
-    for (const c of reusedClaimsOf({ decisionsDir, storeDirs, commit: r.commit, fromMs: r.startMs, toMs: r.endMs })) if (!claimsById.has(c.id)) claimsById.set(c.id, c);
+    for (const c of reusedClaimsOf({ decisionsDir, storeDirs, commit: r.commit, fromMs: r.startMs, toMs: r.endMs, brokerDigest: pin?.brokerDigest })) if (!claimsById.has(c.id)) claimsById.set(c.id, c);
   }
   const claims = [...claimsById.values()];
   fs.mkdirSync(path.join(out, "job-claims"), { recursive: true });
