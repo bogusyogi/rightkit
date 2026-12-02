@@ -2136,6 +2136,11 @@ async function verifyDoorSnapshot(o, ds, root, { ledger, admitNew = false }) {
 
 export async function openSnapshotStage({ o, ds, root, stage, tag = "rightkit-gate:" }) {
   if (!ds.lock.held()) { o.err(`${tag} RK_CHECK_ERROR: [${stage}] the snapshot lock ${ds.lock.token} is no longer held`); return false; }
+  // The stage before this one closed by walking and verifying these same bytes, under the same held lock, with no job run since: a second
+  // walk of the same bytes is repeated work between two broker jobs (AA05, AA18; Dell 2026-12-02, about 5 s of an 11.4 s gap). A change made
+  // in between is still found, by this stage's close, which walks and verifies the whole snapshot again.
+  if (ds.closedClean && ds.closedClean.entries === ds.ledger?.entries && ds.closedClean.token === ds.lock.token) { ds.closedClean = null; return true; }
+  ds.closedClean = null;
   const { diffEntries, sameEntries } = await import("../stage-ledger.mjs");
   let walked;
   try { walked = await walkDoorSnapshot(o, ds, root); } catch (e) { o.err(`${tag} RK_CHECK_ERROR: [${stage}] ${e.message}`); return false; }
@@ -2236,6 +2241,7 @@ export async function closeSnapshotStage({ o, ds, root, stage, step = "stage", t
     }
   } catch (e) { o.err(`${tag} RK_CHECK_ERROR: [${stage}] ${e.message}`); return { ok: false, entries: ds.ledger?.entries ?? [] }; }
   ds.ledger = { entries };
+  ds.closedClean = { entries, token: ds.lock.token };
   return { ok: true, entries };
 }
 
