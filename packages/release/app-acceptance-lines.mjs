@@ -122,7 +122,8 @@ export function aa04(run, { slackMs = 2000 } = {}) {
   let any = false;
   for (const j of jobs) {
     if (any && !isStagingBuild(j) && Number.isFinite(lastEnd) && j.submitted > lastEnd + slackMs && !j.dependsOnEarlier) held.push(`${short(j)} was sent ${secs(j.submitted - lastEnd)} after the broker had finished everything sent before it`);
-    if (Number.isFinite(j.ended)) lastEnd = Math.max(lastEnd, j.ended); else lastEnd = Infinity;
+    const freedAt = Number.isFinite(j.exited) ? j.exited : j.ended;
+    if (Number.isFinite(freedAt)) lastEnd = Math.max(lastEnd, freedAt); else lastEnd = Infinity;
     any = true;
   }
   return held.length ? fail(held.join("; ")) : pass(`${jobs.filter((j) => !isStagingBuild(j)).length} request(s), none sent into an empty broker`);
@@ -139,10 +140,13 @@ export function aa05(run, { gapMs }) {
     const prev = jobs[i - 1];
     const next = jobs[i];
     const start = next.spawned ?? next.started;
-    if (!(Number.isFinite(next.submitted) && next.submitted <= prev.ended)) continue;
+    // A step that depends on the one before it (build, then test) is submitted only after it ends: AA04 exempts it, so its gap is
+    // judged here, from the previous job's end to its start, or no line would see the gate's own wait between dependent steps (GC-A33).
+    const dependent = next.dependsOnEarlier === true;
+    if (!dependent && !(Number.isFinite(next.submitted) && next.submitted <= prev.ended)) continue;
     const hostFull = (next.blockers ?? []).some((b) => /lane-cap|compile-budget|memory|quiet|toolchain|storage/i.test(String(b)));
     if (hostFull) continue;
-    const gap = start - prev.ended;
+    const gap = start - (Number.isFinite(prev.exited) ? prev.exited : prev.ended);
     measured++;
     gaps.push(gap);
     if (gap > gapMs) over.push(`${secs(gap)} between the end of ${short(prev)} and the start of ${short(next)}`);

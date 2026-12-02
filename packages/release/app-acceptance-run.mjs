@@ -232,7 +232,11 @@ export function receiptExtras(file) {
   const rebuiltList = d.attribution?.rebuilt;
   const rebuiltPackages = Array.isArray(rebuiltList?.packages) ? rebuiltList.packages.map((p) => (typeof p === "string" ? p : p?.package ? (p.version ? `${p.package}@${p.version}` : String(p.package)) : "")).filter(Boolean) : null;
   return {
-    spawned: time(d.scheduler?.spawnedAt), blockers, rebuilt: Number.isFinite(Number(d.attribution?.rebuilt?.count)) && d.attribution?.rebuilt ? Number(d.attribution.rebuilt.count) : null,
+    spawned: time(d.scheduler?.spawnedAt),
+    // The process's exit (start plus its run), which the broker's finish (snapshot check, receipt, persist) follows: the gate's next
+    // step may start from here (GC-A33), so AA04 and AA05 measure from it, not from the terminal state.
+    exited: Number.isFinite(time(d.scheduler?.spawnedAt)) && Number.isFinite(Number(d.timingsMs?.cargo)) && d.timingsMs?.cargo !== null ? time(d.scheduler.spawnedAt) + Number(d.timingsMs.cargo) : NaN,
+    blockers, rebuilt: Number.isFinite(Number(d.attribution?.rebuilt?.count)) && d.attribution?.rebuilt ? Number(d.attribution.rebuilt.count) : null,
     rebuiltPackages, rebuiltTruncated: rebuiltPackages ? rebuiltList.truncated !== false : null,
     cancelReason: d.cancelReason ?? cancellation?.cancelReason ?? null, cancelRequester: cancellation?.requester ?? null,
     adapter: d.stage?.source === "adapter" ? d.stage.name : d.request?.kind === "adapter" ? d.request.adapter ?? "adapter" : null, lane: d.lane ?? null,

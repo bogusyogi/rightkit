@@ -96,6 +96,12 @@ test("AA04: a request sent after the broker finished everything before it means 
   assert.equal(aa04(held).status, FAIL);
   const together = run("a", "first", [job("clippy", ["x"], { submitted: 0, ended: 10_000 }), job("doc", ["x"], { submitted: 500, spawned: 10_100, ended: 20_000 })]);
   assert.equal(aa04(together).status, PASS);
+  // GC-A33 (pack25, 2026-12-02): the next step came 0.65 s after the job's terminal state but 2.7 s after its process exited; the
+  // broker's finish in between is the gate's wait, so the line measures from the exit when the receipt gives it.
+  const afterFinish = run("a", "first", [job("build", ["x"], { submitted: 0, spawned: 100, exited: 8_000, ended: 10_050 }), job("test", ["x"], { submitted: 10_700, ended: 20_000 })]);
+  assert.equal(aa04(afterFinish).status, FAIL, "2.7 s after the process exit");
+  const atExit = run("a", "first", [job("build", ["x"], { submitted: 0, spawned: 100, exited: 8_000, ended: 10_050 }), job("test", ["x"], { submitted: 8_400, ended: 20_000 })]);
+  assert.equal(aa04(atExit).status, PASS);
 });
 
 test("AA05: a waiting request must start within the limit of the previous end, unless the broker says the host was full", () => {
@@ -107,6 +113,16 @@ test("AA05: a waiting request must start within the limit of the previous end, u
   const quick = run("a", "first", [job("clippy", ["x"], { submitted: 0, ended: 10_000 }), job("doc", ["x"], { submitted: 100, spawned: 10_400, ended: 30_000, blockers: ["exclusive:workspace:o/a#x"] })]);
   assert.equal(aa05(quick, { gapMs: 2000 }).status, PASS);
   assert.equal(aa05(quick, { gapMs: undefined }).status, NOT_MEASURED);
+});
+
+test("AA05 (GC-A33): a dependent step submitted after the previous job ended is judged too; AA04 exempts it, so nothing else would", () => {
+  const late = run("a", "first", [job("build", ["x"], { submitted: 0, ended: 10_000 }), job("test", ["x"], { submitted: 12_700, spawned: 12_800, ended: 20_000, dependsOnEarlier: true })]);
+  const r = aa05(late, { gapMs: 2000 });
+  assert.equal(r.status, FAIL, "2.8 s from the build's end to the test's start"); assert.match(r.detail, /2\.8 s between/);
+  const prompt = run("a", "first", [job("build", ["x"], { submitted: 0, ended: 10_000 }), job("test", ["x"], { submitted: 10_300, spawned: 10_400, ended: 20_000, dependsOnEarlier: true })]);
+  assert.equal(aa05(prompt, { gapMs: 2000 }).status, PASS);
+  const independent = run("a", "first", [job("clippy", ["x"], { submitted: 0, ended: 10_000 }), job("doc", ["x"], { submitted: 60_000, spawned: 60_100, ended: 70_000 })]);
+  assert.equal(aa05(independent, { gapMs: 2000 }).status, PASS, "a late independent request is AA04's failure, not AA05's");
 });
 
 test("AA06: a repeat that sends a request, runs a Class A program or stores a result fails", () => {
@@ -238,6 +254,9 @@ test("receiptExtras reads the rebuilt units a receipt names, and whether that li
     assert.equal(cut.rebuiltTruncated, true);
     const none = receiptExtras(write("c.json", { available: false }));
     assert.equal(none.rebuiltPackages, null); assert.equal(none.rebuiltTruncated, null);
+    const f = path.join(dir, "d.json"); fs.writeFileSync(f, JSON.stringify({ scheduler: { spawnedAt: "2026-12-02T04:46:46.652Z" }, timingsMs: { cargo: 2287 } }));
+    assert.equal(receiptExtras(f).exited, Date.parse("2026-12-02T04:46:46.652Z") + 2287, "the process exit is its start plus its run");
+    assert.ok(Number.isNaN(none.exited), "no exit time without both");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
