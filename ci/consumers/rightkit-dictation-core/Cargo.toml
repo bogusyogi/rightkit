@@ -7,5 +7,5 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-dictation-core = { version = "=0.3.7" }
+rightkit-dictation-core = { version = "=0.3.9" }
 serde_json = "1"

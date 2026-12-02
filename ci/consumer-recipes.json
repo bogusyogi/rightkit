@@ -2310,11 +2310,11 @@
       "pkId": "PK08",
       "id": "ci/consumers/rightkit-tauri-shell/src/main.rs",
       "files": {
-        "Cargo.toml": "6e81bfc63ddbdfa8ce6539f1d6989fcb9337d9099d3e04b4e461c8720b7c5f66",
+        "Cargo.toml": "30afe7905f988644b9a0af2a02ff398b16def6eabcdf5d31c9979bd73f27fa2f",
         "README.md": "a2282b07f9d914c51a800347320775a5ff75793554fcd33e84c429066ad37aa7",
         "src/main.rs": "4466993524e48ab50d8c4771cc6ad800763b9062217ac40773d1aa3fe6e6bee0"
       },
-      "aggregateSha256": "d5e26980546b4c67127dc6ff96705f07e6acee10ac58a23315047c9eb9904865"
+      "aggregateSha256": "264f15c900f7f545a4b0fccbcc0f5dad87a75bbab790846020cfd4d4b9d23fc7"
     },
     "rightkit-oauth": {
       "pkId": "PK06",
@@ -2425,7 +2425,7 @@
         "serde_json = \"1\""
       ],
       "files": {
-        "Cargo.toml": "d88b86450926a91bc0bfcd8cdc08035f9dd6886dbf13bd42e7e1bae5d8465181",
+        "Cargo.toml": "7fa7f73213236e0b3f8071137203bdc5df2a2a57df33e782d7d5a8068218c0c9",
         "README.md": "cf794cae74036976d4011253855e117dd4dab31147ac5608ce2b5303bc51fd3d",
         "src/main.rs": "41fbbf4cc53e4e38dd6326c207acf051f7b910572eb57654ed110f23e8f04b23"
       },
@@ -3202,11 +3202,11 @@
       "pkId": "PK91",
       "id": "ci/consumers/rightkit-dictation-core/src/main.rs",
       "files": {
-        "Cargo.toml": "b631d46644e292db874ebdecdaf1231d3b10e151c25f9e1e13160850554fa758",
+        "Cargo.toml": "94d48dbc54ba96097222dace61089f3b4ed745c9d3e5a6943ea8fad552d50bdb",
         "README.md": "d8bafb727a742ad45273efab4a6f466d74b0d6c2c6125212030818ef811f0195",
         "src/main.rs": "6c635537622a8598397ae3b0a963206a4745d9ec4fa0fdbbe0ff5725bbe9c7a9"
       },
-      "aggregateSha256": "f013c730b9bda64ab8bb7412ce4f7a1329b998555e07ff38e23e1b9ce6972a9e"
+      "aggregateSha256": "6e80e8f189199f3da6268c5c89fc4d602a2f673461d29e3e4cc76273bcdf5779"
     },
     "rightkit-disk-cleanup": {
       "pkId": "PK92",
@@ -3639,11 +3639,11 @@
       "pkId": "PK145",
       "id": "ci/consumers/rightkit-dictation-runtime/src/main.rs",
       "files": {
-        "Cargo.toml": "efb8f6e68c04bd51257acdd3fd95a1f7b8eb9373fba68d7878283da00084ce45",
+        "Cargo.toml": "a30e5597341f762d2defe33eabb01d4ebd64c37f2a859ec228a0d1c1a35566f2",
         "README.md": "5c5d15313087a1644b9180193a9ad68f0277b0445d710e5330ed40833cea7f6b",
         "src/main.rs": "a0034cee9bf7df975f1593bb7e83fc7b60ff0af3547e9391c5de79170179a493"
       },
-      "aggregateSha256": "d17b57071ad85d629516fd4d32df58f12e6a959e2bfa8057e80338f62f458ec7"
+      "aggregateSha256": "c114731901c106a78691a86577f5c2fbb6f00facb64b37b250a126e6a900432a"
     },
     "rightkit-dictation-telemetry": {
       "pkId": "PK146",
@@ -3991,11 +3991,11 @@
       "pkId": "PK181",
       "id": "ci/consumers/rightkit-dictation-tauri/src/main.rs",
       "files": {
-        "Cargo.toml": "9c758a43f925c4709c5649171da19719838ab452e1bf95e119bce6289fbdfc1b",
-        "README.md": "b56fdcee291b952bd64e02163dd74d672d946e3aa87795323ed8a42f6c547e5a",
+        "Cargo.toml": "4b3337e7e91be2cd40ed118cee25f6b8f19b8f97ab03cffe6c6d8551f396005a",
+        "README.md": "8661cfeda25868fcb2fa8fb45d287871c199938ee460067b6aa73f3bc8c43f8b",
         "src/main.rs": "d08e3088050bd0e411a5c2fcf51e9a911ef55898d84d48016d8e2ed0dc7649d1"
       },
-      "aggregateSha256": "e3f853d990f5ab1fe356f0d466d0b57ed45389a838de09c63c934663b96067ef"
+      "aggregateSha256": "5cdcf5c0957106baa214d75be444b4166654c2cbe01864fd7eaba4c3e269788e"
     },
     "rightkit-evidence-application": {
       "pkId": "PK182",
@@ -4325,7 +4325,7 @@
       "pkId": "PK252",
       "id": "ci/consumers/rightkit-media-control/src/main.rs",
       "files": {
-        "Cargo.toml": "87b801efc718e56aa709774df9526e8f578e70672eb1ac1cecb9d1619ae63e63",
+        "Cargo.toml": "6b76e796653bc09254a968bfd6da742abd01c69eba04c39c1ea5a774385081cf",
         "README.md": "c7c77417ac53960cf9c6c847e4f1be2dbbcb71c319cb60c002ad84e8236ed546",
         "src/main.rs": "661f734d85925fd55bc6a2c766c51ecb96db7937cd6c8a432137c4b089e9b533"
       }
@@ -4343,7 +4343,7 @@
       "pkId": "PK254",
       "id": "ci/consumers/rightkit-dictation-pill/src/main.rs",
       "files": {
-        "Cargo.toml": "b83173955ae6c7710ba7cc5c2021bbf2786d8dd78415d6164a94d4831ed2ccd0",
+        "Cargo.toml": "efdf5c359094e8dac4a16d1112f97c4c8bbfdd986cbb9b19793930617f77f97a",
         "README.md": "5b0c85deed90eb46194077a55871d9407ba6e18066e5bf97b642784cc2d94511",
         "src/main.rs": "b015d3f1bd808981646567ad1e5b60dcb8ce79218e340b8b34e0d28398d1c4e0"
       }
