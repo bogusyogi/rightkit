@@ -49,7 +49,7 @@ import { packageCommandOptional, requiredBuildExecutables, resolveProjectType, t
 import { buildPathPrefix, collectPreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
 import { acquireRunHeavySlot, heavyCommandEnvironment, summarizePreBrokerWaits, terminateProcessTree, withLocalHeavySlot } from "./heavy-command.mjs";
 import { processGroupCpuSeconds } from "./process-liveness.mjs";
-import { cancelAndReapManagedRequest, firstManagedRequestId, releaseProgressLimits } from "./progress-control.mjs";
+import { cancelAndReapManagedRequest, firstManagedRequestId, progressClock, releaseProgressLimits } from "./progress-control.mjs";
 import { beginArtifactLease, completeArtifactLease, materializeArtifacts, retainArtifacts, resolveArtifactDir, resolveManagedRoot } from "./artifact-storage.mjs";
 import { macosCodesignEnvironment } from "./codesign-environment.mjs";
 import { ANDROID_RECEIPT_NAME, androidSealEntry, validateAndroidTarget, verifyAndroidReceipt } from "./android-release.mjs";
@@ -884,7 +884,8 @@ function runLocalStep(run) {
 
 async function runProgress(cmd, runArgs, cwd, env, watchDir, diagnosticPath = null, { livenessOwnerTimeoutMs = null } = {}) {
   const { inactivityMs, absoluteMs } = releaseProgressLimits(env, { livenessOwnerTimeoutMs });
-  let lastProgress = Date.now();
+  const tickMs = Math.min(30_000, Math.max(250, Math.floor(inactivityMs / 4)));
+  const clock = progressClock({ inactivityMs, absoluteMs, tickMs });
   const watchDirs = Array.isArray(watchDir) ? watchDir : [watchDir];
   let lastMtime = Math.max(...watchDirs.map(newestMtime));
   const started = Date.now();
@@ -905,11 +906,11 @@ async function runProgress(cmd, runArgs, cwd, env, watchDir, diagnosticPath = nu
       reject(error);
       return;
     }
-    const closeWatchers = watchProgress(watchDirs, () => { lastProgress = Date.now(); });
+    const closeWatchers = watchProgress(watchDirs, () => { clock.progress(Date.now()); });
     let tail = "";
     for (const [stream, output] of [[child.stdout, process.stdout], [child.stderr, process.stderr]]) {
       stream.on("data", (chunk) => {
-        lastProgress = Date.now();
+        clock.output(chunk, Date.now());
         tail = `${tail}${chunk}`.slice(-64 * 1024);
         if (!managedRequestId) managedRequestId = firstManagedRequestId(tail);
         output.write(chunk);
@@ -918,13 +919,13 @@ async function runProgress(cmd, runArgs, cwd, env, watchDir, diagnosticPath = nu
     let lastCpu = processGroupCpuSeconds(child.pid);
     const monitor = setInterval(() => {
       const mtime = Math.max(...watchDirs.map(newestMtime));
-      if (mtime > lastMtime) { lastMtime = mtime; lastProgress = Date.now(); }
+      if (mtime > lastMtime) { lastMtime = mtime; clock.progress(Date.now()); }
       const cpu = processGroupCpuSeconds(child.pid);
-      if (cpu !== null && lastCpu !== null && cpu > lastCpu) lastProgress = Date.now();
+      if (cpu !== null && lastCpu !== null && cpu > lastCpu) clock.progress(Date.now());
       if (cpu !== null) lastCpu = cpu;
-      if (Date.now() - started > absoluteMs) void stop(`absolute limit exceeded (${Math.round(absoluteMs / 60000)}m)`, cpu);
-      else if (Date.now() - lastProgress > inactivityMs) void stop(`no output, file, or CPU progress for ${Math.round(inactivityMs / 60000)}m`, cpu);
-    }, Math.min(30_000, Math.max(250, Math.floor(inactivityMs / 4))));
+      const stalled = clock.tick(Date.now());
+      if (stalled) void stop(stalled, cpu);
+    }, tickMs);
     const cleanup = () => {
       clearInterval(monitor);
       closeWatchers();

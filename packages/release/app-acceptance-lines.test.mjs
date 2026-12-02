@@ -144,6 +144,8 @@ test("AA07: a request for a workspace the commit did not touch fails", () => {
 test("AA09: a QA runner, a test run or nextest as a broker job fails", () => {
   assert.equal(aa09(run("a", "first", [job("test", ["x"], { extra: ["--no-run"] }), job("clippy", ["x"])])).status, PASS);
   assert.equal(aa09(run("a", "first", [job("test", ["x"])])).status, FAIL);
+  const queued = job("test", ["x"], { started: NaN, spawned: NaN, status: "CANCELLED" });
+  assert.equal(aa09(run("a", "first", [queued])).status, PASS, "a test request the broker cancelled before it started ran nothing in the broker; the broker adds --no-run when it starts one");
   assert.equal(aa09(run("a", "first", [{ ...job("build", []), adapter: "rightkit-qa", argv: ["adapter", "rightkit-qa", "run"] }])).status, FAIL);
 });
 
@@ -300,6 +302,10 @@ test("AA08: unit test programs run once; an end-to-end crate's programs are buil
   assert.equal(early.status, FAIL); assert.match(early.detail, /a stage that does not run it/);
   assert.equal(aa08(run("a", "first", [unit, e2e], { ...base, starts: [] }), { stage: "compile" }).status, FAIL);
   assert.equal(aa08(run("a", "first", [unit, e2e], { ...base, imageNow: null }), { stage: "compile" }).status, NOT_MEASURED);
+  const cancelled = aa08(run("a", "first", [unit, e2e, job("test", ["win"], { started: NaN, spawned: NaN, status: "CANCELLED" })], base), { stage: "compile" });
+  assert.equal(cancelled.status, FAIL, "a test build the broker never started built no tests");
+  assert.match(cancelled.detail, /never started \(CANCELLED\): the broker built none of its tests/);
+  assert.doesNotMatch(cancelled.detail, /the broker ran the tests/);
   assert.equal(aa08(run("a", "first", [unit, e2e], { ...base, imageNow: { ...hashes, [key("core-0123456789abcdef")]: "cd".repeat(32) } }), { stage: "compile" }).status, FAIL);
 });
 

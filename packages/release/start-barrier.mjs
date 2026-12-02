@@ -8,6 +8,9 @@ import { readFileSync } from "node:fs";
 export const START_BARRIER_ENV = "RIGHT_RELEASE_START_BARRIER";
 export const START_BARRIER_PID_ENV = "RIGHT_RELEASE_START_BARRIER_PID";
 
+export const PARKED_LINE = "right-release: ready; parked until the gate's compile stage closes";
+export const RELEASED_LINE = "right-release: released; the gate's compile stage closed";
+
 export const startBarrierOf = (env = process.env) => env[START_BARRIER_ENV] || null;
 
 const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };

@@ -2842,7 +2842,7 @@ async function cargoOutputPinForScope(options) {
 
 export function seamLockFor({ o, root, snapshotsAt, commit, snap, tag }) {
   if (!/^[0-9a-f]{40}$/.test(String(commit))) return { lock: {}, body: null };
-  const identity = processIdentity(process.pid, { platform: o.platform, spawnSync: (c, a, opts) => o.spawn(c, a, opts) });
+  const identity = processIdentity(process.pid, { platform: o.platform, spawnSync: (c, a, opts) => o.spawn(c, a, opts), memoSelf: true });
   let executorKind = null; let client = null;
   try { const ex = (o.resolveExecutor ?? gateResolveExecutor)({ env: o.env, platform: o.platform, exists: o.exists, which: whichIn(o), readFile: o.readFile }); executorKind = ex?.kind ?? null; client = brokerClientOf(o, ex) ?? null; } catch { executorKind = null; client = null; }
   if (!identity && executorKind === "broker") return { refusal: `${tag} BLOCKED: RK_SEAM_IDENTITY: this process's birth identity could not be read (ps), so the snapshot lock the broker requires cannot be written; nothing ran` };

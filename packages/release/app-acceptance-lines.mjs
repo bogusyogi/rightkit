@@ -196,7 +196,7 @@ export function aa09(run) {
     const text = argv.join(" ");
     if (j.adapter && /qa|journey|test/i.test(String(j.adapter))) bad.push(`adapter ${j.adapter}`);
     if (/(^|[\\/\s])rightkit-qa(\.exe)?(\s|$)/.test(text)) bad.push(`the QA runner as a broker job: ${text.slice(0, 120)}`);
-    if (j.sub === "test" && !argv.includes("--no-run")) bad.push(`cargo test without --no-run: ${text.slice(0, 120)}`);
+    if (j.sub === "test" && !neverRan(j) && !argv.includes("--no-run")) bad.push(`cargo test without --no-run: ${text.slice(0, 120)}`);
     if (/\bnextest\b/.test(text) && /\brun\b/.test(text)) bad.push(`nextest run: ${text.slice(0, 120)}`);
   }
   return bad.length ? fail(bad.join("; ")) : pass(`${(run.jobs ?? []).length} broker job(s), all compiles`);

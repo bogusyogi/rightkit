@@ -1,5 +1,41 @@
 import { spawn, spawnSync } from "./background-process.mjs";
 import { brokerClientInvocation } from "./broker-client.mjs";
+import { PARKED_LINE, RELEASED_LINE } from "./start-barrier.mjs";
+
+// The stall watchdog's clock. Time the step spent parked at the gate's start barrier, and time the host was suspended
+// (a monitor tick that arrives far later than scheduled: Modern Standby froze every process, Dell 2026-12-02 18:50-19:14),
+// count toward neither limit: the step was not running, so it cannot have stalled.
+export function progressClock({ inactivityMs, absoluteMs, tickMs, now = Date.now() }) {
+  const lateTickMs = tickMs * 2 + 5000;
+  let started = now;
+  let lastProgress = now;
+  let lastTick = now;
+  let parked = false;
+  let pausedMs = 0;
+  return {
+    progress(at) { lastProgress = at; },
+    output(text, at) {
+      const value = String(text);
+      const parkedAt = value.lastIndexOf(PARKED_LINE);
+      const releasedAt = value.lastIndexOf(RELEASED_LINE);
+      if (parkedAt > releasedAt) parked = true;
+      else if (releasedAt > parkedAt) parked = false;
+      lastProgress = at;
+    },
+    tick(at) {
+      const gap = at - lastTick;
+      lastTick = at;
+      const frozen = gap > lateTickMs ? gap - tickMs : 0;
+      if (frozen > 0) { started += frozen; lastProgress += frozen; pausedMs += frozen; }
+      if (parked) { started += Math.max(0, gap - frozen); lastProgress = at; }
+      if (at - started > absoluteMs) return `absolute limit exceeded (${Math.round(absoluteMs / 60000)}m)`;
+      if (at - lastProgress > inactivityMs) return `no output, file, or CPU progress for ${Math.round(inactivityMs / 60000)}m`;
+      return null;
+    },
+    get parked() { return parked; },
+    get suspendedMs() { return pausedMs; },
+  };
+}
 
 const MANAGED_REQUEST_PATTERN = /\brightkit(?: managed-agent)?: request ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b/gi;
 export const RELEASE_LIVENESS_OWNER_MARGIN_MS = 5 * 60 * 1000;

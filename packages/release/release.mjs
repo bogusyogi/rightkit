@@ -68,7 +68,7 @@ import { runIosPackageRecipe } from "./ios-package-recipe.mjs";
 import { releaseSwitchInputs } from "./ios-build-context.mjs";
 import { productionBuildEnv, productionModeProblems } from "./production-mode.mjs";
 import { evaluatePrebuildGates } from "./prebuild-gates.mjs";
-import { START_BARRIER_ENV, START_BARRIER_PID_ENV, awaitStartBarrier as awaitStartBarrierFile, startBarrierOf } from "./start-barrier.mjs";
+import { PARKED_LINE, RELEASED_LINE, START_BARRIER_ENV, START_BARRIER_PID_ENV, awaitStartBarrier as awaitStartBarrierFile, startBarrierOf } from "./start-barrier.mjs";
 import { UNBOUND_ADVICE_CHECKS, UNBOUND_ADVICE_GATES, unboundRepository } from "./unbound-repository.mjs";
 import { defaultReleaseConfigFile, importReleaseConfig, releaseConfigFieldProblems } from "./release-config.mjs";
 import { describeRegistryError, formatNotRun, runAdmission } from "./admission.mjs";
@@ -1207,9 +1207,10 @@ function commandList(value) {
 // with the environment its compile stage produced. "stop", or the gate's process gone, ends this build before it built anything.
 async function awaitStartBarrier(env = process.env) {
   if (!startBarrierOf(env)) return;
-  console.log("right-release: ready; parked until the gate's compile stage closes");
+  console.log(PARKED_LINE);
   const answer = await awaitStartBarrierFile({ env });
   if (!answer.go) fail(answer.reason);
+  console.log(RELEASED_LINE);
   Object.assign(env, answer.env);
   delete env[START_BARRIER_ENV];
   delete env[START_BARRIER_PID_ENV];

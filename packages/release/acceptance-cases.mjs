@@ -60,8 +60,9 @@ export function testsBuiltByBrokerRunByGate(run, { notRunHere = () => false } = 
   const signed = new Map();
   for (const j of tests) {
     if (!j.verified) { fails.push(`${jobName(j)}: its receipt does not verify`); continue; }
+    if (neverRan(j)) { fails.push(`${jobName(j)} never started (${j.status ?? "no terminal status"}): the broker built none of its tests`); continue; }
     if (!(j.effectiveArgv ?? j.argv ?? []).includes("--no-run")) fails.push(`${jobName(j)} is a cargo test the broker ran without --no-run: the broker ran the tests`);
-    if (!Array.isArray(j.testExecutables)) { fails.push(`${jobName(j)} signs no list of test programs`); continue; }
+    if (!Array.isArray(j.testExecutables)) { fails.push(`${jobName(j)} signs no list of test programs${j.status && j.status !== "SUCCEEDED" ? ` (it ended ${j.status})` : ""}`); continue; }
     for (const exe of j.testExecutables) {
       const file = typeof exe === "string" ? exe : exe?.path; const digest = typeof exe === "object" ? exe?.sha256 : null;
       if (typeof file !== "string" || typeof digest !== "string") { fails.push(`${jobName(j)} lists a test program with no path or no hash`); continue; }
