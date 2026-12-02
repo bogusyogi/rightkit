@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5
+
+- Add `command_dispatch::transform_last_paste(host, last_text, transform)`: replace the last paste with its upper, lower, title or capitalized form. It refuses unless the focused field is readable and still ends with the text last pasted, sends Undo, refuses to paste unless the field changed, then pastes the replacement through the host's delivery policy. Before, the only last-paste transform path returned `E_DELIVERY_HOST_REQUIRED`. Additive: `dispatch_with_last_text` still refuses.
+
 ## 0.3.4
 
 - Add `app_launch::list_shortcuts`: the user's installed Shortcuts by name for a discovery list (macOS; always empty elsewhere). A probe that times out or exits unsuccessfully is an empty list.

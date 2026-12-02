@@ -182,6 +182,8 @@ jobs:
             packages/release/cargo-target-shim.mjs
             packages/release/committed-cargo-workspace.mjs
             packages/release/feature-coverage.mjs
+            packages/release/node-host-triple.mjs
+            packages/release/toml-parser.mjs
             packages/release/gate-seam.mjs
             packages/release/receipt-signature.mjs
             packages/release/seam-broker.mjs

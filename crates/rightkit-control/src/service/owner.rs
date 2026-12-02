@@ -1,0 +1,509 @@
+use super::native_window::{self, NativeTarget};
+use super::orders::{self, png_reply, Out, ViewportCtx};
+use super::session::{self, Opened};
+use super::token;
+use super::viewport::{PlacementGate, ViewportCfg, PLACEMENT_EVENT};
+use rightkit_automation::control::admission::{
+    CancelToken, EffectGate, EffectKind, EffectRequest, ExecError, SettleOutcome,
+};
+use rightkit_automation::control::lease::{
+    ControlSession, InputError, InputLease, InputOutcome, LeaseError, LeaseSnapshot,
+    UnacknowledgedInputDecision,
+};
+use rightkit_daemon::{host, Allowlist, CallContext, Emit, Handler, ServiceConfig, ServiceError};
+use rightkit_roots::Suite;
+use serde_json::{json, Value};
+use std::borrow::Cow;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+use tauri::{AppHandle, Listener, Manager, Runtime, WebviewWindow};
+
+const QA_APP: &str = "right-qa";
+const MAX_BATCH_STEPS: usize = 256;
+
+const OWNER_METHODS: &[&str] = &[
+    "click",
+    "move",
+    "drag",
+    "pointer",
+    "wheel",
+    "key",
+    "type",
+    "dom",
+    "wait",
+    "ax",
+    "screenshot",
+    "set_viewport",
+    "focus",
+    "batch",
+    "lease_acquire",
+    "lease_release",
+    "lease_reconcile",
+    "lease_status",
+];
+
+fn owner_orders() -> impl Iterator<Item = &'static str> {
+    OWNER_METHODS
+        .iter()
+        .copied()
+        .chain(std::iter::once("health"))
+}
+
+struct OwnerDoor {
+    token: String,
+    default_label: String,
+    shots: PathBuf,
+    shot_seq: AtomicU64,
+    lease: Arc<InputLease>,
+    gate: Arc<EffectGate>,
+    viewport: ViewportCtx,
+    allow: Allowlist,
+    natives: Arc<Vec<NativeTarget>>,
+}
+
+struct OwnerService<R: Runtime> {
+    app: &'static str,
+    version: String,
+    handle: AppHandle<R>,
+    owner: OwnerDoor,
+}
+
+fn configured_window_label(explicit: Option<&str>) -> Option<String> {
+    explicit
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+        .map(str::to_string)
+}
+
+fn created_window_labels<'a>(windows: impl IntoIterator<Item = (&'a str, bool)>) -> Vec<&'a str> {
+    windows
+        .into_iter()
+        .filter(|&(_, create)| create)
+        .map(|(label, _)| label)
+        .collect()
+}
+
+fn declared_window_label(configured: Option<&str>, declared: &[&str]) -> String {
+    if let Some(label) = configured {
+        return label.to_string();
+    }
+    if declared.contains(&"main") {
+        return "main".to_string();
+    }
+    declared.first().copied().unwrap_or("main").to_string()
+}
+
+fn gate_params(params: &Value) -> String {
+    let mut p = params.clone();
+    if let Some(text) = p.get("text").and_then(Value::as_str) {
+        let chars = text.chars().count();
+        p["text"] = json!({ "chars": chars });
+    }
+    p.to_string()
+}
+
+fn effect_kind(method: &str) -> Option<EffectKind> {
+    match method {
+        "click" | "move" | "drag" | "pointer" | "wheel" | "key" | "type" => Some(EffectKind::Input),
+        "wait" => Some(EffectKind::Script),
+        "screenshot" => Some(EffectKind::Capture),
+        "set_viewport" | "focus" => Some(EffectKind::Command),
+        _ => None,
+    }
+}
+
+fn u64_param(params: &Value, key: &str) -> Result<u64, ServiceError> {
+    params.get(key).and_then(Value::as_u64).ok_or_else(|| {
+        ServiceError::new("lease_required", format!("input requires integer '{key}'"))
+    })
+}
+
+fn with_ack(mut value: Value, epoch: u64, sequence: u64, duplicate: bool) -> Value {
+    if let Value::Object(map) = &mut value {
+        map.insert("leaseEpoch".into(), json!(epoch));
+        map.insert("ackedInputSequence".into(), json!(sequence));
+        map.insert("duplicate".into(), json!(duplicate));
+    }
+    value
+}
+
+fn snapshot_json(s: LeaseSnapshot) -> Value {
+    json!({
+        "ok": true,
+        "leaseEpoch": s.epoch,
+        "attached": s.attached,
+        "nextInputSequence": s.next_input_sequence,
+        "ackedInputSequence": s.acked_input_sequence,
+        "unacknowledgedInput": s.unacknowledged_input.map(|(a, b)| json!([a, b])),
+    })
+}
+
+fn lease_method(lease: &InputLease, method: &str, params: &Value) -> Result<Value, ServiceError> {
+    let decision = |k: &str| match params.get(k).and_then(Value::as_str) {
+        Some("delivered") => Ok(Some(UnacknowledgedInputDecision::ReconcileAsDelivered)),
+        Some("lost") => Ok(Some(UnacknowledgedInputDecision::ReconcileAsLost)),
+        None => Ok(None),
+        Some(other) => Err(ServiceError::new(
+            "bad_request",
+            format!("unknown decision '{other}'"),
+        )),
+    };
+    let lease_err =
+        |e: LeaseError| ServiceError::new(format!("lease_{}", e.label()), e.to_string());
+    match method {
+        "lease_status" => Ok(snapshot_json(lease.snapshot())),
+        "lease_acquire" => {
+            let grant = match decision("reconcile")? {
+                Some(d) => lease.try_acquire_reconciling(d).map_err(lease_err)?,
+                None => lease.acquire().map_err(lease_err)?,
+            };
+            Ok(
+                json!({"ok": true, "leaseEpoch": grant.epoch, "nextInputSequence": grant.next_input_sequence, "fencedEpoch": grant.fenced_epoch}),
+            )
+        }
+        "lease_release" => lease
+            .release(u64_param(params, "leaseEpoch")?)
+            .map(snapshot_json)
+            .map_err(lease_err),
+        "lease_reconcile" => {
+            let d = decision("decision")?
+                .ok_or_else(|| ServiceError::new("bad_request", "missing 'decision'"))?;
+            lease
+                .reconcile(u64_param(params, "leaseEpoch")?, d)
+                .map(snapshot_json)
+                .map_err(lease_err)
+        }
+        _ => Err(ServiceError::new(
+            "bad_request",
+            format!("unknown method {method}"),
+        )),
+    }
+}
+
+fn native_label<'a>(method: &str, params: &'a Value) -> Option<&'a str> {
+    if !matches!(method, "ax" | "screenshot") {
+        return None;
+    }
+    params
+        .get("target")
+        .and_then(Value::as_str)
+        .filter(|t| !t.is_empty() && *t != "webview")
+}
+
+fn inline_requested(params: &Value) -> bool {
+    params.get("inline").and_then(Value::as_bool) == Some(true)
+}
+
+impl<R: Runtime> Handler for OwnerService<R> {
+    fn call(
+        &self,
+        cx: &CallContext,
+        method: &str,
+        params: &Value,
+        _emit: &Emit,
+    ) -> Result<Value, ServiceError> {
+        if !self.owner.allow.permits(cx.app(), method) {
+            return Err(ServiceError::new(
+                "request_not_allowed",
+                format!("app '{}' may not call {method}", cx.app()),
+            ));
+        }
+        session::verify_pass(self.app)
+            .map_err(|reason| ServiceError::new(token::REFUSED_CODE, reason))?;
+        token::authorize(&self.owner.token, params)
+            .map_err(|r| ServiceError::new(token::REFUSED_CODE, r.message()))?;
+        let params = token::without_token(params);
+        if method == "health" {
+            return Ok(self.health());
+        }
+        self.dispatch(&self.owner, cx, method, &params)
+    }
+}
+
+impl<R: Runtime> OwnerService<R> {
+    fn health(&self) -> Value {
+        json!({
+            "ok": true,
+            "app": self.app,
+            "version": self.version,
+            "ownerSession": true,
+        })
+    }
+
+    fn window(&self, label: &str) -> Result<WebviewWindow<R>, ServiceError> {
+        self.handle.get_webview_window(label).ok_or_else(|| {
+            ServiceError::retryable(
+                "window_not_found",
+                format!("webview window '{label}' not created yet"),
+            )
+        })
+    }
+
+    fn dispatch(
+        &self,
+        owner: &OwnerDoor,
+        cx: &CallContext,
+        method: &str,
+        params: &Value,
+    ) -> Result<Value, ServiceError> {
+        if method == "batch" {
+            return self.batch(owner, cx, params);
+        }
+        if method.starts_with("lease_") {
+            return lease_method(&owner.lease, method, params);
+        }
+        if method == "set_viewport" {
+            orders::viewport_size(params).map_err(|e| ServiceError::new("bad_request", e))?;
+        }
+        let native = native_label(method, params);
+        let label = match params.get("window").and_then(Value::as_str) {
+            Some(l) if !l.trim().is_empty() => l.trim().to_string(),
+            _ => owner.default_label.clone(),
+        };
+        let win = match native {
+            Some(_) => None,
+            None => Some(self.window(&label)?),
+        };
+        let resolved: Cow<Value> = match (&win, method) {
+            (Some(w), "click") => Cow::Owned(orders::resolve_click(w, params)?),
+            _ => Cow::Borrowed(params),
+        };
+        let params = resolved.as_ref();
+        let Some(kind) = effect_kind(method) else {
+            return self.execute(owner, method, params, win.as_ref(), &label, native);
+        };
+        let gate_label = native.unwrap_or(&label);
+        let request = EffectRequest::new(kind, method, gate_label).with_params(gate_params(params));
+        let cancel = CancelToken::new();
+        let exec = |_: &CancelToken| {
+            self.execute(owner, method, params, win.as_ref(), &label, native)
+                .map_err(|e| {
+                    ExecError::Failed(if e.code == "control_error" {
+                        e.message
+                    } else {
+                        format!("{}: {}", e.code, e.message)
+                    })
+                })
+        };
+        if matches!(kind, EffectKind::Input) && owner.lease.snapshot().attached {
+            let epoch = u64_param(params, "leaseEpoch")?;
+            let seq = u64_param(params, "inputSequence")?;
+            let session = ControlSession::new(owner.lease.clone(), owner.gate.clone());
+            return match session.input(epoch, seq, request, &cancel, exec) {
+                Ok(InputOutcome::Applied { ack, value }) => {
+                    Ok(with_ack(value, ack.epoch, ack.sequence, false))
+                }
+                Ok(InputOutcome::Duplicate { ack }) => {
+                    Ok(with_ack(json!({"ok": true}), ack.epoch, ack.sequence, true))
+                }
+                Err(InputError::Lease(e)) => Err(ServiceError::new(
+                    format!("lease_{}", e.label()),
+                    e.to_string(),
+                )),
+                Err(InputError::NotDelivered { reason }) => Err(ServiceError::new(
+                    if reason.starts_with("denied") {
+                        "denied"
+                    } else {
+                        "not_delivered"
+                    },
+                    reason,
+                )),
+                Err(e @ InputError::Ambiguous { .. }) => {
+                    Err(ServiceError::new("input_unacknowledged", e.to_string()))
+                }
+            };
+        }
+        let effect = owner.gate.admit(request, &cancel, exec);
+        let st = &effect.settlement;
+        match st.outcome {
+            SettleOutcome::Ok => Ok(effect.value.unwrap_or(Value::Null)),
+            SettleOutcome::Denied => Err(ServiceError::new(
+                "denied",
+                st.reason.clone().unwrap_or_default(),
+            )),
+            SettleOutcome::Cancelled => Err(ServiceError::new(
+                "cancelled",
+                st.reason.clone().unwrap_or_default(),
+            )),
+            SettleOutcome::Failed => Err(ServiceError::new(
+                "control_error",
+                st.reason.clone().unwrap_or_default(),
+            )),
+        }
+    }
+
+    fn execute(
+        &self,
+        owner: &OwnerDoor,
+        method: &str,
+        params: &Value,
+        win: Option<&WebviewWindow<R>>,
+        label: &str,
+        native: Option<&str>,
+    ) -> Result<Value, ServiceError> {
+        let out = match (native, win) {
+            (Some(target), _) => {
+                let t = native_window::lookup(&owner.natives, target)?;
+                if method == "ax" {
+                    return native_window::ax(t);
+                }
+                let n = owner.shot_seq.fetch_add(1, Ordering::SeqCst);
+                let scratch = owner.shots.join(format!("native-{n}.png"));
+                let (png, masked) = native_window::screenshot(t, &scratch)?;
+                Out::Png(png, masked)
+            }
+            (None, Some(win)) => orders::route(method, params, win, label, &owner.viewport)?,
+            (None, None) => {
+                return Err(ServiceError::retryable(
+                    "window_not_found",
+                    "webview window not created yet",
+                ))
+            }
+        };
+        match out {
+            Out::Json(v) => Ok(v),
+            Out::Png(png, masked) if inline_requested(params) => Ok(png_reply(&png, masked)),
+            Out::Png(png, masked) => {
+                let n = owner.shot_seq.fetch_add(1, Ordering::SeqCst);
+                let path = owner.shots.join(format!("shot-{n}.png"));
+                std::fs::write(&path, &png).map_err(|e| ServiceError::new("io", e.to_string()))?;
+                Ok(
+                    json!({"ok": true, "path": path.to_string_lossy(), "bytes": png.len(), "masked": masked}),
+                )
+            }
+        }
+    }
+
+    fn batch(
+        &self,
+        owner: &OwnerDoor,
+        cx: &CallContext,
+        params: &Value,
+    ) -> Result<Value, ServiceError> {
+        let steps = params
+            .get("steps")
+            .and_then(Value::as_array)
+            .ok_or_else(|| ServiceError::new("bad_request", "batch needs a 'steps' array"))?;
+        if steps.len() > MAX_BATCH_STEPS {
+            return Err(ServiceError::new(
+                "bad_request",
+                format!("batch has {} steps; at most {MAX_BATCH_STEPS}", steps.len()),
+            ));
+        }
+        let mut plan = Vec::with_capacity(steps.len());
+        for (i, step) in steps.iter().enumerate() {
+            let m = step.get("method").and_then(Value::as_str).ok_or_else(|| {
+                ServiceError::new("bad_request", format!("step {i}: missing 'method'"))
+            })?;
+            if m == "batch" {
+                return Err(ServiceError::new(
+                    "bad_request",
+                    format!("step {i}: batch cannot nest"),
+                ));
+            }
+            if m != "health" && !OWNER_METHODS.contains(&m) {
+                return Err(ServiceError::new(
+                    "request_not_allowed",
+                    format!("step {i}: {m} is not an owner order"),
+                ));
+            }
+            if !owner.allow.permits(cx.app(), m) {
+                return Err(ServiceError::new(
+                    "request_not_allowed",
+                    format!("step {i}: app '{}' may not call {m}", cx.app()),
+                ));
+            }
+            let mut p = step.get("params").cloned().unwrap_or_else(|| json!({}));
+            if m == "screenshot" && p.get("inline").is_none() {
+                p["inline"] = json!(true);
+            }
+            plan.push((m.to_string(), p));
+        }
+        let (mut results, mut step_ms) = (
+            Vec::with_capacity(plan.len()),
+            Vec::with_capacity(plan.len()),
+        );
+        for (i, (m, p)) in plan.iter().enumerate() {
+            let t = Instant::now();
+            let reply = if m == "health" {
+                Ok(self.health())
+            } else {
+                self.dispatch(owner, cx, m, p)
+            };
+            match reply {
+                Ok(v) => {
+                    results.push(v);
+                    step_ms.push(t.elapsed().as_millis() as u64);
+                }
+                Err(e) => {
+                    return Ok(json!({
+                        "ok": false,
+                        "completed": i,
+                        "failedStep": i,
+                        "failedMethod": m,
+                        "errorCode": e.code,
+                        "error": format!("step {i} ({m}): {}: {}", e.code, e.message),
+                        "results": results,
+                        "stepMs": step_ms,
+                    }));
+                }
+            }
+        }
+        Ok(json!({"ok": true, "completed": results.len(), "results": results, "stepMs": step_ms}))
+    }
+}
+
+pub fn host_owner<R: Runtime>(
+    handle: &AppHandle<R>,
+    suite: &Suite,
+    app: &'static str,
+    version: &str,
+    opened: &'static Opened,
+    natives: Arc<Vec<NativeTarget>>,
+    placement: Arc<PlacementGate>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let service = format!("control-{app}-owner");
+    let gate_events = placement.clone();
+    handle.listen(PLACEMENT_EVENT, move |event| {
+        gate_events.on_event(event.payload());
+    });
+    let declared = created_window_labels(
+        handle
+            .config()
+            .app
+            .windows
+            .iter()
+            .map(|w| (w.label.as_str(), w.create)),
+    );
+    let default_label = declared_window_label(
+        configured_window_label(opened.window_label.as_deref()).as_deref(),
+        &declared,
+    );
+    let allow = Allowlist::new().allow(QA_APP, owner_orders());
+    let door = OwnerDoor {
+        token: opened.token.clone(),
+        default_label,
+        shots: suite.private_service_subdir(&service, "shots")?,
+        shot_seq: AtomicU64::new(0),
+        lease: Arc::new(InputLease::new(service.clone())),
+        gate: Arc::new(EffectGate::allow_all()),
+        viewport: ViewportCtx {
+            placement,
+            cfg: ViewportCfg::default(),
+        },
+        allow: allow.clone(),
+        natives,
+    };
+    let svc = OwnerService {
+        app,
+        version: version.to_string(),
+        handle: handle.clone(),
+        owner: door,
+    };
+    let cfg = ServiceConfig::new(&service, &format!("control:{app}:owner"), 0, version, allow);
+    let hosted = host(suite, cfg, Arc::new(svc))?;
+    std::mem::forget(hosted);
+    Ok(())
+}

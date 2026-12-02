@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::anim::Mode;
 use crate::look::{Metrics, Motion, Painters};
-use crate::regions::Activation;
+use crate::regions::{Activation, RegionId, Surface};
 use crate::text::Fonts;
 
 /// Structural bounds the crate applies to what a painter returns and to what the host sends. They
@@ -298,6 +298,16 @@ pub struct Callbacks {
     pub publish_window_frame: fn(x: f64, y: f64, scale: f64),
 }
 
+#[derive(Clone, Copy)]
+pub struct Accessibility {
+    pub idle: &'static str,
+    pub recording: &'static str,
+    pub processing: &'static str,
+    pub hint: &'static str,
+    pub clip: &'static str,
+    pub region_name: fn(Surface, RegionId) -> Option<String>,
+}
+
 // ---------------------------------------------------------------------------------------------
 // Config
 // ---------------------------------------------------------------------------------------------
@@ -319,6 +329,7 @@ pub struct Config {
     pub starting_mode: Mode,
     pub event_sink: fn(&str, &str),
     pub callbacks: Callbacks,
+    pub accessibility: Option<Accessibility>,
 }
 
 impl Config {
@@ -340,7 +351,13 @@ impl Config {
             starting_mode: host.starting_mode,
             event_sink: host.event_sink,
             callbacks,
+            accessibility: None,
         }
+    }
+
+    pub fn with_accessibility(mut self, accessibility: Accessibility) -> Config {
+        self.accessibility = Some(accessibility);
+        self
     }
 }
 
@@ -601,6 +618,17 @@ fn check_config(config: &Config) -> Result<(), InstallError> {
     ] {
         check!(text_ok(word, l.max_label_bytes, false), field);
     }
+    if let Some(a) = &config.accessibility {
+        for (word, field) in [
+            (a.idle, "accessibility.idle"),
+            (a.recording, "accessibility.recording"),
+            (a.processing, "accessibility.processing"),
+            (a.hint, "accessibility.hint"),
+            (a.clip, "accessibility.clip"),
+        ] {
+            check!(text_ok(word, l.max_label_bytes, false), field);
+        }
+    }
     check!(s.cancelled_aliases.len() <= 8, "status.cancelled_aliases");
     for alias in s.cancelled_aliases {
         check!(text_ok(alias, 64, false), "status.cancelled_aliases");
@@ -736,6 +764,10 @@ pub fn motion() -> &'static Motion {
 /// What a `Starting` event shows (`HostInputs::starting_mode`).
 pub fn starting_mode() -> Mode {
     get().starting_mode
+}
+
+pub fn accessibility() -> Option<&'static Accessibility> {
+    get().accessibility.as_ref()
 }
 
 pub fn status() -> &'static StatusLabels {

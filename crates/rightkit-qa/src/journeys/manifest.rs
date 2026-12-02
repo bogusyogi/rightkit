@@ -209,6 +209,8 @@ pub struct Journey {
     /// them. An unknown or repeated name is a check issue, never silently ignored.
     #[serde(default)]
     pub tokens: Vec<String>,
+    #[serde(default)]
+    pub inputs: Vec<String>,
 }
 
 /// A D8 tombstone approving a coverage reduction. Its shape is checked here; the approval itself

@@ -104,6 +104,7 @@ pub(crate) const MAX_RECORDING_SECONDS: u64 = 30 * 60;
 pub(crate) const MAX_RECORDING_SAMPLES: usize =
     MAX_RECORDING_SECONDS as usize * SAMPLE_RATE as usize;
 pub(crate) const WAKE_DIAGNOSTICS_INTERVAL: Duration = Duration::from_secs(1);
+pub(crate) const WAKE_DIAGNOSTICS_REPEAT: Duration = Duration::from_secs(60);
 
 /// Cross-lane wakeup used while the coordinator is otherwise idle.  The
 /// worker cannot select an std mpsc command receiver together with its result
@@ -157,6 +158,7 @@ impl WorkerWaitSignal {
 pub(crate) struct WakeDiagnostics {
     pub(crate) started_at: Instant,
     pub(crate) last_emit: Instant,
+    pub(crate) last_code: &'static str,
     pub(crate) threshold: f32,
     pub(crate) mic_opened: bool,
     pub(crate) audio_samples: usize,
@@ -176,6 +178,7 @@ impl WakeDiagnostics {
         Self {
             started_at: now,
             last_emit: now,
+            last_code: "",
             threshold,
             mic_opened,
             audio_samples: 0,
@@ -242,8 +245,8 @@ impl WakeDiagnostics {
     }
 
     pub(crate) fn emit_if_due(&mut self, phase: &'static str, result: &'static str) {
-        if self.last_emit.elapsed() >= WAKE_DIAGNOSTICS_INTERVAL {
-            let (severity, code) = self.observation_status();
+        let (severity, code) = self.observation_status();
+        if code != self.last_code || self.last_emit.elapsed() >= WAKE_DIAGNOSTICS_REPEAT {
             self.emit(phase, result, severity, code);
         }
     }
@@ -279,6 +282,7 @@ impl WakeDiagnostics {
             );
         }
         self.last_emit = Instant::now();
+        self.last_code = code;
     }
 
     pub(crate) fn payload(

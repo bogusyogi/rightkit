@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4
+
+- Add `Accessibility` and `Config::with_accessibility` (Windows UI Automation): when the host supplies it, the pill, hint and clip windows answer `WM_GETOBJECT` with a UI Automation provider. The pill is a Pane named for its state (the host's idle, recording and processing words, or the status or error label) with `LiveSetting` Polite (Assertive for an error) and a live-region event on every change; each clickable region the host names becomes a Button child whose `Invoke` goes through the same path as a click. The provider never takes focus and nothing is focusable. Additive: a config without it behaves as before.
+- Add the `windows` 0.62 dependency (Windows only; `Win32_UI_Accessibility`, `Win32_System_Com`, `Win32_System_Ole`, `Win32_System_Variant`, `Win32_Foundation`, `Win32_UI_WindowsAndMessaging`).
+- The clip card no longer covers the capsule and then jumps up. While the card is open, `target_size()` returns the expanded idle size that `set_clip_visible(true)` snapped the capsule to, so the card's anchor (`settled_scene().cap_h`) matches the drawn capsule in every mode (Status, Processing and Error were 32 px against a 44 px capsule). HeardRight report, 2 Dec 2026.
+
 ## 0.1.2
 
 - Add `session_policy::schedule_reveal_after_splash` (`RevealAfterSplash`): the reveal retry after the splash, over the host's poll, hide and reveal closures.

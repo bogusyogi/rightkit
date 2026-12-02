@@ -1,0 +1,1062 @@
+use crate::control::token;
+use crate::process::is_alive;
+use crate::util::{base64_decode, err, Error, Result};
+use rightkit_daemon::{Client, ServiceError};
+use rightkit_roots::Suite;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const CLIENT_APP: &str = "right-qa";
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_WAIT_MS: u64 = 600_000;
+
+pub fn owner_service(app: &str) -> String {
+    format!("control-{app}-owner")
+}
+
+pub fn app_name_ok(app: &str) -> bool {
+    !app.is_empty()
+        && app.len() <= 48
+        && app
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Locator {
+    Css(String),
+    Role { role: String, name: Option<String> },
+    Text(String),
+}
+
+impl Locator {
+    pub fn css(selector: impl Into<String>) -> Self {
+        Locator::Css(selector.into())
+    }
+
+    pub fn role(role: impl Into<String>, name: Option<&str>) -> Self {
+        Locator::Role {
+            role: role.into(),
+            name: name.map(str::to_string),
+        }
+    }
+
+    pub fn text(text: impl Into<String>) -> Self {
+        Locator::Text(text.into())
+    }
+
+    pub fn to_json(&self) -> Value {
+        match self {
+            Locator::Css(selector) => json!({ "selector": selector }),
+            Locator::Role { role, name: None } => json!({ "role": { "role": role } }),
+            Locator::Role {
+                role,
+                name: Some(name),
+            } => json!({ "role": { "role": role, "name": name } }),
+            Locator::Text(text) => json!({ "text": text }),
+        }
+    }
+
+    fn merge_into(&self, params: &mut Value) {
+        if let (Value::Object(target), Value::Object(own)) = (params, self.to_json()) {
+            target.extend(own);
+        }
+    }
+
+    pub fn describe(&self) -> String {
+        match self {
+            Locator::Css(s) => format!("css `{s}`"),
+            Locator::Role {
+                role,
+                name: Some(n),
+            } => format!("role {role} named `{n}`"),
+            Locator::Role { role, name: None } => format!("role {role}"),
+            Locator::Text(t) => format!("text `{t}`"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Button {
+    #[default]
+    Left,
+    Right,
+}
+
+impl Button {
+    fn as_str(self) -> &'static str {
+        match self {
+            Button::Left => "left",
+            Button::Right => "right",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Modifier {
+    Shift,
+    Cmd,
+    Alt,
+    Ctrl,
+}
+
+impl Modifier {
+    fn as_str(self) -> &'static str {
+        match self {
+            Modifier::Shift => "shift",
+            Modifier::Cmd => "cmd",
+            Modifier::Alt => "alt",
+            Modifier::Ctrl => "ctrl",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerPhase {
+    Down,
+    Drag,
+    Up,
+    Move,
+}
+
+impl PointerPhase {
+    fn as_str(self) -> &'static str {
+        match self {
+            PointerPhase::Down => "down",
+            PointerPhase::Drag => "drag",
+            PointerPhase::Up => "up",
+            PointerPhase::Move => "move",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ClickOpts {
+    pub button: Button,
+    pub count: u32,
+    pub modifiers: Vec<Modifier>,
+}
+
+impl Default for ClickOpts {
+    fn default() -> Self {
+        ClickOpts {
+            button: Button::Left,
+            count: 1,
+            modifiers: Vec::new(),
+        }
+    }
+}
+
+impl ClickOpts {
+    pub fn double() -> Self {
+        ClickOpts {
+            count: 2,
+            ..ClickOpts::default()
+        }
+    }
+
+    pub fn right() -> Self {
+        ClickOpts {
+            button: Button::Right,
+            ..ClickOpts::default()
+        }
+    }
+
+    fn apply(&self, params: &mut Value) {
+        params["button"] = json!(self.button.as_str());
+        params["count"] = json!(self.count);
+        if !self.modifiers.is_empty() {
+            params["modifiers"] = json!(self
+                .modifiers
+                .iter()
+                .map(|m| m.as_str())
+                .collect::<Vec<_>>());
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaitState {
+    Present,
+    Absent,
+    Visible,
+    Hidden,
+    Checked,
+    Enabled,
+    Open,
+    Value,
+    Text,
+    Attribute,
+}
+
+impl WaitState {
+    fn as_str(self) -> &'static str {
+        match self {
+            WaitState::Present => "present",
+            WaitState::Absent => "absent",
+            WaitState::Visible => "visible",
+            WaitState::Hidden => "hidden",
+            WaitState::Checked => "checked",
+            WaitState::Enabled => "enabled",
+            WaitState::Open => "open",
+            WaitState::Value => "value",
+            WaitState::Text => "text",
+            WaitState::Attribute => "attribute",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum WaitTarget {
+    One(Locator),
+    AnyOf(Vec<Locator>),
+}
+
+#[derive(Debug, Clone)]
+pub struct WaitSpec {
+    pub target: WaitTarget,
+    pub state: WaitState,
+    pub equals: Option<Value>,
+    pub name: Option<String>,
+    pub non_empty: bool,
+    pub timeout: Duration,
+    pub interval: Option<Duration>,
+    pub finish_hidden_animations: bool,
+}
+
+impl WaitSpec {
+    pub fn new(target: WaitTarget, state: WaitState) -> Self {
+        WaitSpec {
+            target,
+            state,
+            equals: None,
+            name: None,
+            non_empty: false,
+            timeout: Duration::from_secs(10),
+            interval: None,
+            finish_hidden_animations: false,
+        }
+    }
+
+    pub fn present(locator: Locator) -> Self {
+        Self::new(WaitTarget::One(locator), WaitState::Present)
+    }
+
+    pub fn absent(locator: Locator) -> Self {
+        Self::new(WaitTarget::One(locator), WaitState::Absent)
+    }
+
+    pub fn visible(locator: Locator) -> Self {
+        Self::new(WaitTarget::One(locator), WaitState::Visible)
+    }
+
+    pub fn hidden(locator: Locator) -> Self {
+        Self::new(WaitTarget::One(locator), WaitState::Hidden)
+    }
+
+    pub fn any_of(locators: Vec<Locator>, state: WaitState) -> Self {
+        Self::new(WaitTarget::AnyOf(locators), state)
+    }
+
+    pub fn attribute(locator: Locator, name: &str, equals: &str) -> Self {
+        let mut spec = Self::new(WaitTarget::One(locator), WaitState::Attribute);
+        spec.name = Some(name.to_string());
+        spec.equals = Some(json!(equals));
+        spec
+    }
+
+    pub fn text_equals(locator: Locator, equals: &str) -> Self {
+        let mut spec = Self::new(WaitTarget::One(locator), WaitState::Text);
+        spec.equals = Some(json!(equals));
+        spec
+    }
+
+    pub fn text_non_empty(locator: Locator) -> Self {
+        let mut spec = Self::new(WaitTarget::One(locator), WaitState::Text);
+        spec.non_empty = true;
+        spec
+    }
+
+    pub fn equals(mut self, value: Value) -> Self {
+        self.equals = Some(value);
+        self
+    }
+
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    pub fn interval(mut self, interval: Duration) -> Self {
+        self.interval = Some(interval);
+        self
+    }
+
+    pub fn finishing_hidden_animations(mut self) -> Self {
+        self.finish_hidden_animations = true;
+        self
+    }
+
+    pub fn describe(&self) -> String {
+        let what = match &self.target {
+            WaitTarget::One(l) => l.describe(),
+            WaitTarget::AnyOf(list) => list
+                .iter()
+                .map(Locator::describe)
+                .collect::<Vec<_>>()
+                .join(" or "),
+        };
+        format!("{what} to be {}", self.state.as_str())
+    }
+
+    fn timeout_ms(&self) -> u64 {
+        (self.timeout.as_millis() as u64).clamp(1, MAX_WAIT_MS)
+    }
+
+    fn to_params(&self, window: Option<&str>) -> Value {
+        let mut p = base(window);
+        p["state"] = json!(self.state.as_str());
+        p["timeoutMs"] = json!(self.timeout_ms());
+        if let Some(i) = self.interval {
+            p["intervalMs"] = json!((i.as_millis() as u64).clamp(1, 5_000));
+        }
+        if self.finish_hidden_animations {
+            p["finishHiddenAnimations"] = json!(true);
+        }
+        if let Some(v) = &self.equals {
+            p["equals"] = v.clone();
+        }
+        if let Some(n) = &self.name {
+            p["name"] = json!(n);
+        }
+        if self.non_empty {
+            p["nonEmpty"] = json!(true);
+        }
+        match &self.target {
+            WaitTarget::One(locator) => locator.merge_into(&mut p),
+            WaitTarget::AnyOf(list) => {
+                p["anyOf"] = Value::Array(list.iter().map(Locator::to_json).collect());
+            }
+        }
+        p
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WaitReply {
+    #[serde(default)]
+    pub matched: bool,
+    #[serde(default)]
+    pub which: i64,
+    #[serde(default, rename = "elapsedMs")]
+    pub elapsed_ms: u64,
+    #[serde(default)]
+    pub error: Value,
+}
+
+impl WaitReply {
+    pub fn require(self, what: &str) -> Result<WaitReply> {
+        if self.matched {
+            Ok(self)
+        } else {
+            err(format!(
+                "timeout after {}ms waiting for {what} (last: {})",
+                self.elapsed_ms, self.error
+            ))
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ElementState {
+    pub checked: Option<bool>,
+    pub disabled: Option<bool>,
+    pub value: Option<Value>,
+    pub open: Option<bool>,
+    pub focused: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct DomMatch {
+    pub text: String,
+    pub attrs: Value,
+    pub visible: bool,
+    #[serde(rename = "box")]
+    pub bounds: Value,
+    pub state: ElementState,
+    pub truncated: bool,
+}
+
+impl DomMatch {
+    pub fn attr(&self, name: &str) -> Option<&str> {
+        self.attrs.get(name).and_then(Value::as_str)
+    }
+
+    pub fn center(&self) -> Option<(f64, f64)> {
+        let b = &self.bounds;
+        let (x, y, w, h) = if let Some(a) = b.as_array() {
+            let n: Vec<f64> = a.iter().filter_map(Value::as_f64).collect();
+            if n.len() < 4 {
+                return None;
+            }
+            (n[0], n[1], n[2], n[3])
+        } else {
+            let f = |keys: &[&str]| keys.iter().find_map(|k| b.get(*k).and_then(Value::as_f64));
+            (
+                f(&["x", "left"])?,
+                f(&["y", "top"])?,
+                f(&["width", "w"])?,
+                f(&["height", "h"])?,
+            )
+        };
+        (w > 0.0 && h > 0.0).then_some((x + w / 2.0, y + h / 2.0))
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct DomReply {
+    pub count: u64,
+    pub matches: Vec<DomMatch>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct AxReply {
+    pub target: Option<String>,
+    pub nodes: Vec<Value>,
+    pub visible: Option<bool>,
+    pub frame: Value,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Health {
+    #[serde(default)]
+    pub app: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default, rename = "ownerSession")]
+    pub owner_session: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaseDecision {
+    Delivered,
+    Lost,
+}
+
+impl LeaseDecision {
+    fn as_str(self) -> &'static str {
+        match self {
+            LeaseDecision::Delivered => "delivered",
+            LeaseDecision::Lost => "lost",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LeaseGrant {
+    #[serde(rename = "leaseEpoch")]
+    pub epoch: u64,
+    #[serde(rename = "nextInputSequence")]
+    pub next_input_sequence: u64,
+    #[serde(default, rename = "fencedEpoch")]
+    pub fenced_epoch: Value,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LeaseStatus {
+    #[serde(rename = "leaseEpoch")]
+    pub epoch: u64,
+    pub attached: bool,
+    #[serde(default, rename = "nextInputSequence")]
+    pub next_input_sequence: u64,
+    #[serde(default, rename = "ackedInputSequence")]
+    pub acked_input_sequence: u64,
+    #[serde(default, rename = "unacknowledgedInput")]
+    pub unacknowledged_input: Value,
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+
+struct Worker {
+    jobs: std::sync::mpsc::Sender<Job>,
+}
+
+impl Worker {
+    fn spawn() -> Self {
+        let (jobs, rx) = std::sync::mpsc::channel::<Job>();
+        std::thread::spawn(move || {
+            for job in rx {
+                job();
+            }
+        });
+        Worker { jobs }
+    }
+}
+
+enum CallError {
+    TimedOut,
+    Service(ServiceError),
+}
+
+fn svc_err(e: ServiceError) -> Error {
+    Error(e.to_string())
+}
+
+fn bounded<T: Send + 'static>(
+    timeout: Duration,
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    rx.recv_timeout(timeout).ok()
+}
+
+fn call_bounded(
+    client: &Arc<Client>,
+    slot: &Mutex<Option<Worker>>,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> std::result::Result<Value, CallError> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (c, m) = (client.clone(), method.to_string());
+    let mut job: Option<Job> = Some(Box::new(move || {
+        let _ = tx.send(c.call(&m, params));
+    }));
+    {
+        let mut w = slot.lock().unwrap();
+        for _ in 0..2 {
+            let worker = w.get_or_insert_with(Worker::spawn);
+            match worker.jobs.send(job.take().unwrap()) {
+                Ok(()) => break,
+                Err(e) => {
+                    job = Some(e.0);
+                    *w = None;
+                }
+            }
+        }
+        if job.is_some() {
+            return Err(CallError::TimedOut);
+        }
+    }
+    match rx.recv_timeout(timeout) {
+        Ok(r) => r.map_err(CallError::Service),
+        Err(_) => {
+            client.abort();
+            *slot.lock().unwrap() = None;
+            Err(CallError::TimedOut)
+        }
+    }
+}
+
+fn base(window: Option<&str>) -> Value {
+    let mut p = json!({});
+    if let Some(w) = window.map(str::trim).filter(|w| !w.is_empty()) {
+        p["window"] = json!(w);
+    }
+    p
+}
+
+fn with(window: Option<&str>, extra: Value) -> Value {
+    let mut p = base(window);
+    if let (Value::Object(target), Value::Object(more)) = (&mut p, extra) {
+        target.extend(more);
+    }
+    p
+}
+
+fn is_input(method: &str) -> bool {
+    matches!(
+        method,
+        "click" | "move" | "drag" | "pointer" | "wheel" | "key" | "type"
+    )
+}
+
+fn settled_viewport_size(v: &Value) -> Result<(u32, u32)> {
+    if v.get("settled").and_then(Value::as_bool) != Some(true)
+        || v.get("placementTimedOut").and_then(Value::as_bool) != Some(false)
+    {
+        return err(format!("set_viewport did not settle after placement: {v}"));
+    }
+    let dimension = |key: &str| {
+        v.get(key)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n > 0)
+            .ok_or_else(|| Error(format!("set_viewport returned invalid {key}")))
+    };
+    Ok((dimension("innerWidth")?, dimension("innerHeight")?))
+}
+
+pub struct OwnerApp {
+    app: String,
+    service: String,
+    suite: Suite,
+    token: String,
+    client: Mutex<Option<Arc<Client>>>,
+    worker: Mutex<Option<Worker>>,
+    endpoint: Mutex<String>,
+    timeout: Duration,
+    pace_ms: u64,
+    pid: AtomicU32,
+    lease: Mutex<Option<(u64, u64)>>,
+}
+
+impl OwnerApp {
+    pub fn with_token(app: &str, token: String) -> Result<OwnerApp> {
+        if !app_name_ok(app) {
+            return err(format!(
+                "app name `{app}` must be lowercase letters, digits and dashes"
+            ));
+        }
+        let suite = Suite::per_user_default().map_err(|e| Error(e.to_string()))?;
+        Ok(OwnerApp {
+            app: app.to_string(),
+            service: owner_service(app),
+            suite,
+            token,
+            client: Mutex::new(None),
+            worker: Mutex::new(None),
+            endpoint: Mutex::new(String::new()),
+            timeout: DEFAULT_TIMEOUT,
+            pace_ms: std::env::var("RIGHTKIT_QA_PACE_MS")
+                .ok()
+                .and_then(|v| v.trim().parse().ok())
+                .unwrap_or(0),
+            pid: AtomicU32::new(0),
+            lease: Mutex::new(None),
+        })
+    }
+
+    pub fn connect(app: &str, token_file: &Path) -> Result<OwnerApp> {
+        let token = token::read_file(token_file)?;
+        let owner = Self::with_token(app, token)?;
+        owner.attach(Duration::from_secs(5))?;
+        Ok(owner)
+    }
+
+    pub fn try_connect(
+        app: &str,
+        token: &str,
+        timeout: Duration,
+    ) -> std::result::Result<OwnerApp, String> {
+        let owner = Self::with_token(app, token.to_string()).map_err(|e| e.0)?;
+        owner.attach(timeout).map_err(|e| e.0)?;
+        Ok(owner)
+    }
+
+    fn attach(&self, timeout: Duration) -> Result<()> {
+        let (suite, service, token) =
+            (self.suite.clone(), self.service.clone(), self.token.clone());
+        let reply = bounded(timeout, move || {
+            let c = Client::connect(&suite, &service, CLIENT_APP)
+                .map_err(|e| format!("connect: {e}"))?;
+            let h = c
+                .call("health", token::with_token(json!({}), Some(token.as_str())))
+                .map_err(|e| format!("health: {e}"))?;
+            Ok::<_, String>((Arc::new(c), h))
+        });
+        let (client, health) = match reply {
+            Some(Ok(pair)) => pair,
+            Some(Err(e)) => return err(e),
+            None => {
+                return err(format!(
+                    "connect/health did not finish within {}ms",
+                    timeout.as_millis()
+                ))
+            }
+        };
+        let health: Health = serde_json::from_value(health)?;
+        if !health.owner_session {
+            return err(format!(
+                "{} answers health with ownerSession false",
+                self.service
+            ));
+        }
+        *self.endpoint.lock().unwrap() = client.record().endpoint.clone();
+        *self.client.lock().unwrap() = Some(client);
+        Ok(())
+    }
+
+    pub fn app(&self) -> &str {
+        &self.app
+    }
+
+    pub fn service(&self) -> &str {
+        &self.service
+    }
+
+    pub fn endpoint(&self) -> String {
+        self.endpoint.lock().unwrap().clone()
+    }
+
+    pub fn set_pid(&self, pid: u32) {
+        self.pid.store(pid, Ordering::SeqCst);
+    }
+
+    pub fn set_request_timeout(&mut self, timeout: Duration) {
+        self.timeout = timeout;
+    }
+
+    pub fn set_pace_ms(&mut self, ms: u64) {
+        self.pace_ms = ms;
+    }
+
+    fn rpc(&self, method: &str, params: Value) -> Result<Value> {
+        self.rpc_within(method, params, self.timeout)
+    }
+
+    fn rpc_within(
+        &self,
+        method: &str,
+        mut params: Value,
+        request_timeout: Duration,
+    ) -> Result<Value> {
+        let pid = self.pid.load(Ordering::SeqCst);
+        if pid != 0 && !is_alive(pid) {
+            return err(format!(
+                "{method}: the app (pid {pid}) has exited; the order was not sent"
+            ));
+        }
+        let replayable = matches!(
+            method,
+            "health" | "dom" | "ax" | "screenshot" | "move" | "lease_status"
+        );
+        if is_input(method) {
+            if let Some((epoch, sequence)) = *self.lease.lock().unwrap() {
+                params["leaseEpoch"] = json!(epoch);
+                params["inputSequence"] = json!(sequence);
+            }
+        }
+        let wired = token::with_token(params, Some(self.token.as_str()));
+        let mut g = self.client.lock().unwrap();
+        for attempt in 0..2 {
+            let client = match g.as_ref() {
+                Some(c) => c.clone(),
+                None => {
+                    let (suite, service) = (self.suite.clone(), self.service.clone());
+                    let connected = bounded(request_timeout, move || {
+                        Client::connect(&suite, &service, CLIENT_APP)
+                    });
+                    let c = match connected {
+                        Some(r) => Arc::new(r.map_err(svc_err)?),
+                        None => {
+                            return err(format!(
+                                "connecting to {} did not finish within {}ms",
+                                self.service,
+                                request_timeout.as_millis()
+                            ))
+                        }
+                    };
+                    *g = Some(c.clone());
+                    c
+                }
+            };
+            match call_bounded(
+                &client,
+                &self.worker,
+                method,
+                wired.clone(),
+                request_timeout,
+            ) {
+                Ok(v) => {
+                    if is_input(method) {
+                        if let Some(cursor) = self.lease.lock().unwrap().as_mut() {
+                            cursor.1 += 1;
+                        }
+                    }
+                    return Ok(v);
+                }
+                Err(CallError::TimedOut) => {
+                    *g = None;
+                    return err(format!(
+                        "{method}: no reply within {}ms; connection aborted{}",
+                        request_timeout.as_millis(),
+                        if pid == 0 || is_alive(pid) {
+                            ""
+                        } else {
+                            "; the app has exited"
+                        }
+                    ));
+                }
+                Err(CallError::Service(e)) if e.retryable && replayable && attempt == 0 => {
+                    *g = None
+                }
+                Err(CallError::Service(e)) => {
+                    if e.retryable {
+                        *g = None;
+                    }
+                    let mut m = svc_err(e);
+                    if !replayable {
+                        m = Error(format!(
+                            "{} (not replayed: {method} has effects and the first attempt may have been applied)",
+                            m.0
+                        ));
+                    }
+                    return Err(m);
+                }
+            }
+        }
+        err("owner rpc failed")
+    }
+
+    fn json(&self, method: &str, params: Value) -> Result<Value> {
+        let v = self.rpc(method, params)?;
+        Self::ok_or_error(method, v)
+    }
+
+    fn ok_or_error(method: &str, v: Value) -> Result<Value> {
+        if v.get("ok") == Some(&Value::Bool(false)) {
+            return err(format!(
+                "{method}: {}",
+                v.get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown error")
+            ));
+        }
+        Ok(v)
+    }
+
+    fn paced(&self, mut p: Value) -> Value {
+        if self.pace_ms > 0 {
+            p["paceMs"] = json!(self.pace_ms);
+        }
+        p
+    }
+
+    pub fn health(&self, window: Option<&str>) -> Result<Health> {
+        let v = self.json("health", base(window))?;
+        Ok(serde_json::from_value(v)?)
+    }
+
+    pub fn dom(&self, locator: &Locator, all: bool, window: Option<&str>) -> Result<DomReply> {
+        let mut p = base(window);
+        locator.merge_into(&mut p);
+        p["all"] = json!(all);
+        let v = self.json("dom", p)?;
+        Ok(serde_json::from_value(v)?)
+    }
+
+    pub fn dom_one(&self, locator: &Locator, window: Option<&str>) -> Result<DomMatch> {
+        let reply = self.dom(locator, false, window)?;
+        match reply.count {
+            0 => err(format!("{} matched no element", locator.describe())),
+            1 => reply
+                .matches
+                .into_iter()
+                .next()
+                .ok_or_else(|| Error("dom reported one match and returned none".into())),
+            n => err(format!(
+                "{} matched {n} elements, not one",
+                locator.describe()
+            )),
+        }
+    }
+
+    pub fn wait(&self, spec: &WaitSpec, window: Option<&str>) -> Result<WaitReply> {
+        let budget = spec.timeout + self.timeout;
+        let v = self.rpc_within("wait", spec.to_params(window), budget)?;
+        let v = Self::ok_or_error("wait", v)?;
+        Ok(serde_json::from_value(v)?)
+    }
+
+    pub fn wait_for(&self, spec: &WaitSpec, window: Option<&str>) -> Result<WaitReply> {
+        self.wait(spec, window)?.require(&spec.describe())
+    }
+
+    pub fn click_at(&self, x: f64, y: f64, opts: &ClickOpts, window: Option<&str>) -> Result<()> {
+        let mut p = with(window, json!({"x": x, "y": y}));
+        opts.apply(&mut p);
+        self.json("click", self.paced(p)).map(|_| ())
+    }
+
+    pub fn click(&self, locator: &Locator, opts: &ClickOpts, window: Option<&str>) -> Result<()> {
+        let mut p = base(window);
+        locator.merge_into(&mut p);
+        opts.apply(&mut p);
+        self.json("click", self.paced(p)).map(|_| ())
+    }
+
+    pub fn key(&self, spec: &str, window: Option<&str>) -> Result<()> {
+        self.json("key", self.paced(with(window, json!({"key": spec}))))
+            .map(|_| ())
+    }
+
+    pub fn type_text(&self, text: &str, window: Option<&str>) -> Result<()> {
+        self.json("type", self.paced(with(window, json!({"text": text}))))
+            .map(|_| ())
+    }
+
+    pub fn move_to(&self, x: f64, y: f64, window: Option<&str>) -> Result<()> {
+        self.json("move", with(window, json!({"x": x, "y": y})))
+            .map(|_| ())
+    }
+
+    pub fn drag(
+        &self,
+        from: (f64, f64),
+        to: (f64, f64),
+        steps: u32,
+        window: Option<&str>,
+    ) -> Result<()> {
+        let p = with(
+            window,
+            json!({"x1": from.0, "y1": from.1, "x2": to.0, "y2": to.1, "steps": steps}),
+        );
+        self.json("drag", self.paced(p)).map(|_| ())
+    }
+
+    pub fn pointer(
+        &self,
+        phase: PointerPhase,
+        x: f64,
+        y: f64,
+        button: Button,
+        modifiers: &[Modifier],
+        window: Option<&str>,
+    ) -> Result<()> {
+        let p = with(
+            window,
+            json!({
+                "phase": phase.as_str(),
+                "x": x,
+                "y": y,
+                "button": button.as_str(),
+                "modifiers": modifiers.iter().map(|m| m.as_str()).collect::<Vec<_>>(),
+            }),
+        );
+        self.json("pointer", p).map(|_| ())
+    }
+
+    pub fn wheel(&self, x: f64, y: f64, dx: f64, dy: f64, window: Option<&str>) -> Result<()> {
+        self.json(
+            "wheel",
+            with(window, json!({"x": x, "y": y, "dx": dx, "dy": dy})),
+        )
+        .map(|_| ())
+    }
+
+    pub fn set_viewport(
+        &self,
+        width: u32,
+        height: u32,
+        window: Option<&str>,
+    ) -> Result<(u32, u32)> {
+        let v = self.json(
+            "set_viewport",
+            with(window, json!({"width": width, "height": height})),
+        )?;
+        settled_viewport_size(&v)
+    }
+
+    pub fn focus(&self, window: Option<&str>) -> Result<Value> {
+        self.json("focus", base(window))
+    }
+
+    pub fn ax(&self, target: Option<&str>, window: Option<&str>) -> Result<AxReply> {
+        let mut p = base(window);
+        if let Some(t) = target {
+            p["target"] = json!(t);
+        }
+        let v = self.json("ax", p)?;
+        Ok(serde_json::from_value(v)?)
+    }
+
+    pub fn screenshot(
+        &self,
+        target: Option<&str>,
+        mask: &[&str],
+        window: Option<&str>,
+    ) -> Result<Vec<u8>> {
+        let mut p = with(window, json!({"inline": true}));
+        if let Some(t) = target {
+            p["target"] = json!(t);
+        }
+        if !mask.is_empty() {
+            p["mask"] = json!(mask);
+        }
+        let v = self.json("screenshot", p)?;
+        if v.get("masked").and_then(Value::as_u64).is_none() {
+            return err("owner door does not redact screenshots; capture refused");
+        }
+        let data = v
+            .get("data")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error("screenshot returned no inline data".into()))?;
+        let body = base64_decode(data)
+            .ok_or_else(|| Error("screenshot data is not valid base64".into()))?;
+        if body.len() < 8 || &body[1..4] != b"PNG" {
+            return err("screenshot order did not return a PNG");
+        }
+        Ok(body)
+    }
+
+    pub fn screenshot_to(
+        &self,
+        path: &Path,
+        target: Option<&str>,
+        window: Option<&str>,
+    ) -> Result<PathBuf> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, self.screenshot(target, &[], window)?)?;
+        Ok(path.to_path_buf())
+    }
+
+    pub fn lease_acquire(
+        &self,
+        reconcile: Option<LeaseDecision>,
+        window: Option<&str>,
+    ) -> Result<LeaseGrant> {
+        let mut p = base(window);
+        if let Some(d) = reconcile {
+            p["reconcile"] = json!(d.as_str());
+        }
+        let grant: LeaseGrant = serde_json::from_value(self.json("lease_acquire", p)?)?;
+        *self.lease.lock().unwrap() = Some((grant.epoch, grant.next_input_sequence));
+        Ok(grant)
+    }
+
+    pub fn lease_release(&self, epoch: u64, window: Option<&str>) -> Result<LeaseStatus> {
+        let v = self.json("lease_release", with(window, json!({"leaseEpoch": epoch})))?;
+        *self.lease.lock().unwrap() = None;
+        Ok(serde_json::from_value(v)?)
+    }
+
+    pub fn lease_reconcile(
+        &self,
+        epoch: u64,
+        decision: LeaseDecision,
+        window: Option<&str>,
+    ) -> Result<LeaseStatus> {
+        let v = self.json(
+            "lease_reconcile",
+            with(
+                window,
+                json!({"leaseEpoch": epoch, "decision": decision.as_str()}),
+            ),
+        )?;
+        let status: LeaseStatus = serde_json::from_value(v)?;
+        if status.attached {
+            *self.lease.lock().unwrap() = Some((status.epoch, status.next_input_sequence));
+        }
+        Ok(status)
+    }
+
+    pub fn lease_status(&self, window: Option<&str>) -> Result<LeaseStatus> {
+        Ok(serde_json::from_value(
+            self.json("lease_status", base(window))?,
+        )?)
+    }
+}

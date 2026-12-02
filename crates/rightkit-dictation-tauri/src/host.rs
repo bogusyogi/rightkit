@@ -165,6 +165,13 @@ pub trait DictationHost: Send + Sync + 'static {
             .deliver("")
             .map_err(|err| err.to_string())
     }
+    fn transform_last_paste(
+        &self,
+        _transcript: &str,
+        _transform: rightkit_dictation_core::engine::LastPasteCase,
+    ) -> Result<String, String> {
+        Err("this host cannot replace the last paste".to_string())
+    }
     /// Insert the final transcript, choosing between the start and stop destinations.
     ///
     /// Without an explicit host policy, preserve clipboard & transcript for recovery. Hosts with

@@ -1235,7 +1235,9 @@ impl AsrExecutor {
 
                 let mut lease_unloaded = false;
                 loop {
+                    let idle_started = Instant::now();
                     let job = main_worker_mailbox.recv();
+                    let idle_before_ms = idle_started.elapsed().as_millis() as u64;
                     if matches!(job, MainAsrJob::LeaseYield) {
                         model = AsrRuntime::ProbeDisabled;
                         crate::speech_service::lease::release();
@@ -1435,7 +1437,8 @@ impl AsrExecutor {
                         MainAsrJob::KeepWarm => {
                             let started = Instant::now();
                             let result = keep_warm_main_asr(&mut model);
-                            tracing::debug!(
+                            tracing::info!(
+                                idle_before_ms,
                                 elapsed_ms = started.elapsed().as_millis() as u64,
                                 ok = result.is_ok(),
                                 "asr_keep_warm"
@@ -1449,6 +1452,8 @@ impl AsrExecutor {
                             tracing::info!(
                                 generation = request.generation,
                                 queue_ms,
+                                idle_before_ms,
+                                samples = request.audio.len(),
                                 decode_ms = measured_decode_duration.as_millis() as u64,
                                 "opening command main ASR decode complete"
                             );
@@ -2293,6 +2298,7 @@ fn reload_model_once(
     {
         return Err("ASR workers are not running".to_string());
     }
+    let main_started = Instant::now();
     let (main_reply_tx, main_reply_rx) = channel();
     main_mailbox.push_control(MainAsrControl::Reload {
         reply: main_reply_tx,
@@ -2303,7 +2309,9 @@ fn reload_model_once(
             RecvTimeoutError::Timeout => "main ASR reload timed out".to_string(),
             RecvTimeoutError::Disconnected => "main ASR reload reply dropped".to_string(),
         })??;
+    let main_ms = main_started.elapsed().as_millis() as u64;
     control_cleanup_supported.store(main_support, std::sync::atomic::Ordering::Release);
+    let probe_started = Instant::now();
     let (probe_reply_tx, probe_reply_rx) = channel();
     probe_mailbox.push_control(ProbeControl::Reload {
         reply: probe_reply_tx,
@@ -2314,6 +2322,13 @@ fn reload_model_once(
             RecvTimeoutError::Timeout => "KWS reload timed out".to_string(),
             RecvTimeoutError::Disconnected => "KWS reload reply dropped".to_string(),
         })??;
+    tracing::info!(
+        main_ms,
+        probe_ms = probe_started.elapsed().as_millis() as u64,
+        main_changed,
+        probe_changed,
+        "ASR reload stage timing"
+    );
     Ok((
         main_changed || probe_changed,
         reload_keys_converged(

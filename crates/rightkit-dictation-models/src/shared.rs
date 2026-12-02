@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 pub use rightkit_models::suite as store;
-/// Shared-store download transport: public-web address policy, no automatic retry, and a stalled
+/// Shared-store download transport: public-web address policy, two automatic retries, and a stalled
 /// transfer ends (30 s to connect, 60 s for headers, 120 s without a body byte, 6 h in all; see
 /// [`crate::resumable_download::streaming_download_client`]). The store itself caps the
 /// transfer at the catalog's pinned archive size and extracts within limits taken from the pinned

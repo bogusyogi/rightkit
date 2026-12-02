@@ -249,6 +249,8 @@ pub struct Receipt {
     /// key is refused, whatever its value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub explore: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reuse: Option<super::reuse::ReceiptReuse>,
 }
 
 /// Parse a receipt. A file that is not a receipt of this shape is an error, never a pass.

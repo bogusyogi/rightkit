@@ -32,6 +32,7 @@ pub mod lint;
 pub mod manifest;
 pub mod prebuilt;
 pub mod receipt;
+pub mod reuse;
 pub mod run;
 
 pub use manifest::{check, check_manifest, check_mapping, Checked, Manifest, Mapping};

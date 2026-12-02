@@ -157,6 +157,9 @@ impl PillModel {
     /// Size the capsule is heading for in its current mode (sanitised, see
     /// `config::capsule_size`).
     pub fn target_size(&self) -> (f32, f32) {
+        if self.clip_visible {
+            return config::capsule_size(Mode::Idle, false, true, "");
+        }
         // A visible hint keeps an idle capsule compact even while the pointer rests on it.
         let hovered = self.hovered && !(self.mode == Mode::Idle && self.hint_visible);
         config::capsule_size(self.mode, hovered, self.clip_visible, &self.label)

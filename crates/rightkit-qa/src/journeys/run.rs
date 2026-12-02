@@ -610,6 +610,7 @@ pub struct PrepareOptions {
 }
 
 /// What steps 1 to 3 produced. `run` is left open (not finished): launch and collect continue it.
+#[derive(Clone)]
 pub struct Prepared {
     pub run: ManagedRun,
     pub nonce: String,
@@ -901,6 +902,7 @@ pub struct JourneyRunOptions {
     /// The `rightkit-qa` executable started as `worker <world dir>` (normally `current_exe()`).
     pub exe: PathBuf,
     pub mode: RunMode,
+    pub no_reuse: bool,
 }
 
 /// The effects of a run, so fixtures stand in for each of them.
@@ -932,6 +934,15 @@ pub struct RunReport {
     /// Timings that were over budget inside the warn window.
     pub slow: Vec<String>,
     pub cleanup: CleanupReport,
+    pub reuse: super::reuse::Decision,
+}
+
+impl Prepared {
+    fn narrowed(&self, drop: &BTreeSet<String>) -> Prepared {
+        let mut p = self.clone();
+        p.selection.journeys.retain(|j| !drop.contains(&j.id));
+        p
+    }
 }
 
 impl RunReport {
@@ -970,6 +981,7 @@ impl RunReport {
         for s in &self.slow {
             out.push_str(&format!("slow (warning inside the window): {s}\n"));
         }
+        out.push_str(&self.reuse.describe());
         if let Some(p) = &self.receipt_path {
             out.push_str(&format!("receipt {}\n", p.display()));
         }
@@ -2520,6 +2532,7 @@ fn build_receipt(
         timing: Some(ReceiptTiming::from_samples(samples.iter())),
         budget,
         explore: None,
+        reuse: None,
     };
     r.counts = Counts::default();
     Ok(r)
@@ -2587,6 +2600,26 @@ pub fn run_with_owner(
         step.elapsed().as_secs_f64()
     );
     let cap = opts.prepare.store_cap;
+    let (prepared, decision) = match apply_reuse(opts, &prepared) {
+        Ok(x) => x,
+        Err(e) => {
+            let _ = finish_with_error(&prepared, cap, &e);
+            return Err(e);
+        }
+    };
+    eprint!("[qa] {}", decision.describe());
+    if decision.all_reused() {
+        let cleanup = finish_run(&prepared.run, RunOutcome::Passed, cap, true);
+        return Ok(RunReport {
+            run_id: prepared.run.marker.run_id.clone(),
+            run_dir: prepared.run.root.clone(),
+            verdict: Some(Verdict::Passed),
+            passed: true,
+            cleanup,
+            reuse: decision,
+            ..RunReport::default()
+        });
+    }
     let step = Instant::now();
     // The journeys run on the owner's real data (rightkit#1437, GC-A10): snapshot after the build and
     // before anything launches. `collect` restores and verifies it before the receipt is written;
@@ -2603,7 +2636,7 @@ pub fn run_with_owner(
         "[qa] step snapshot took {:.1} s",
         step.elapsed().as_secs_f64()
     );
-    let result = collect(opts, hooks, &prepared, &started_at, &mut armed);
+    let result = collect(opts, hooks, &prepared, &started_at, &mut armed, &decision);
     let result = match armed.take() {
         Some(left) => crate::snapshot::finish(left, result),
         None => result,
@@ -2651,12 +2684,48 @@ fn arm_snapshot(
     }
 }
 
+fn apply_reuse(
+    opts: &JourneyRunOptions,
+    prepared: &Prepared,
+) -> Result<(Prepared, super::reuse::Decision)> {
+    let app_root = canonical_plain(&opts.prepare.app_root).map_err(|e| {
+        Error(format!(
+            "cannot resolve {}: {e}",
+            opts.prepare.app_root.display()
+        ))
+    })?;
+    let managed_root = storage::managed_root(opts.prepare.managed_root.as_deref());
+    let bytes = std::fs::read(app_root.join(MANIFEST_FILE))
+        .map_err(|e| Error(format!("cannot read {MANIFEST_FILE}: {e}")))?;
+    let (m, _) = manifest::parse_manifest(&bytes)?;
+    let mut journeys = vec![];
+    for id in prepared.selection.ids() {
+        match manifest::find(&m, &id) {
+            Some(j) => journeys.push(j.clone()),
+            None => return err(format!("selected journey {id} is not in {MANIFEST_FILE}")),
+        }
+    }
+    let decision = super::reuse::decide(&super::reuse::DecideRequest {
+        app_root: &app_root,
+        managed_root: &managed_root,
+        run_id: &prepared.run.marker.run_id,
+        record: &prepared.record,
+        plan: &prepared.plan,
+        journeys: &journeys,
+        no_reuse: opts.no_reuse,
+    });
+    decision.write(&prepared.run.root, &prepared.run.marker.run_id)?;
+    let narrowed = prepared.narrowed(&decision.reused_ids());
+    Ok((narrowed, decision))
+}
+
 fn collect(
     opts: &JourneyRunOptions,
     hooks: &Hooks<'_>,
     prepared: &Prepared,
     started_at: &str,
     snapshot: &mut Option<crate::snapshot::Armed>,
+    decision: &super::reuse::Decision,
 ) -> Result<RunReport> {
     let app_root = canonical_plain(&opts.prepare.app_root).map_err(|e| {
         Error(format!(
@@ -2794,6 +2863,7 @@ fn collect(
         evidence_root: Some(run.root.as_path()),
         allow_dirty: false,
     };
+    receipt.reuse = decision.receipt_section(&prepared.selection.ids());
     settle_receipt(&mut receipt, &vo);
     let receipt_path = run.root.join(RECEIPT_FILE);
     receipt::write_receipt(&receipt_path, &receipt)?;
@@ -2847,5 +2917,6 @@ fn collect(
         counts: Some(v.counts),
         slow,
         cleanup,
+        reuse: decision.clone(),
     })
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.4
+
+- `doctor` reports `ready` for a readable store whose generation matches the source, and `degraded` only with a
+  named reason (`stale_graph` with the stale path count, or `status_unavailable`). It answered `degraded` with no
+  reason for every healthy graph (bogusyogi/pulse#775).
+
 ## 0.3.3
 
 - Released with the `rightkit-fs` 0.5 dependency already on main (the published previous version still required `rightkit-fs` ^0.4, so consumers carried two `rightkit-fs` versions; bogusyogi/pulse#643).

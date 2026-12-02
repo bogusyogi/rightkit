@@ -29,6 +29,7 @@
 //! rightkit-qa journeys validate-receipt <receipt.json> [--tree <40-hex>] [--manifest <path>]
 //!                     [--results <results.jsonl>] [--evidence-root <dir>] [--allow-dirty]
 //! rightkit-qa journeys run [--root <app root>] [--id J-001]... [--platform P] [--tier fast[,full,paid]]
+//!     [--no-reuse]
 //!                     [--run-store-cap-bytes N] [--prepare-only]
 //!                     [--credential-owner <absolute installed executable>]
 use rightkit_qa::config::QaConfig;
@@ -674,6 +675,7 @@ fn journeys_run(a: &Args) -> Result<i32> {
         prepare: options,
         exe: std::env::current_exe()?,
         mode: RunMode::Qualifying,
+        no_reuse: a.has("--no-reuse"),
     };
     let credential_owner = installed_credential_owner(a)?;
     let report = match &prebuilt {

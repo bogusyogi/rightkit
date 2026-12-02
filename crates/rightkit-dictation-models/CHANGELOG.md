@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5
+
+- Model downloads retry transient failures (connect, reset, timeout, HTTP 5xx, 408, 429): three attempts in all with 250 ms then 500 ms pauses. 401, 403, 404 and size or hash mismatches still fail at once; resume and verification are unchanged.
+
 ## 0.3.4
 
 - Add `shared::dispatch_unregister_flag` (run `unregister` when a process flag is present; fixed stderr line on failure; exit code 0/1) and `install_flow::ensure_active` (the onboarding activation: skip when not the shared backend or already verified, else `prepare_shared_model` plus `post_prepare_decision` over the host's `fallback_model_present`). Additive.

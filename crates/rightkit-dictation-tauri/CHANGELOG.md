@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- A press released while its start is still pending no longer leaves the pill on recording. `PendingStart::stop_requested` reports a pending stop; the start cancels the press as empty when capture is not live 750 ms after the stop (`start_stopped_not_live`), or when the start has not reached the engine start frame 1 s after the press (`start_released_send_deadline`), and does not paint the Recording pill for a press whose stop is already pending. `await_capture_live` measures `CAPTURE_LIVE_WINDOW` with a clock deadline instead of summed nominal sleeps (a Windows sleep runs 15.6 to 31 ms, so the bound was 4 to 8 s). A `held` seal reply is confirmed only once the start frame was sent (`PendingStart::note_start_frame_sent`), not on the warm-up alone. `PendingStart::cancel` is public. New telemetry lines: `start_gate_wait`, `start_runtime_lock_wait`, `start_prepare`, `start_backend_send`, `start_capture_live_wait`.
+- A `SessionReset` that carries `HostCommand::TransformLastPaste` is acted on: the shell looks up the confirmed paste by its delivery id, calls the new `DictationHost::transform_last_paste(transcript, transform)` and reports the result on the pill as a dispatched or failed command. Before, the host command was dropped and the legacy failure showed instead, so "uppercase that", "lowercase that", "title case that" and "capitalize that" always failed. The default of the new method refuses. Additive.
+
 ## 0.4.0
 
 - Removed `dev_seed_history_record` (the `Runtime` method and the engine runtime's): it wrote a made-up delivery into the real history. No fake data exists in QA (Adrian, 2026-11-03 "no dummy data ... real data. snapshot and restore"; 2026-11-30 "i have said multiple times that no fake data"). HeardRight's `seed_history` QA command, its only caller, is gone (heardright 3f195de6). Breaking: a caller dictates for real instead.

@@ -70,7 +70,7 @@ const FORMER_USER_AGENT: &str = "ureq/3.4.2";
 
 /// Vetted download transport matching the former `ureq` agents: public-web address policy,
 /// environment proxy, ten redirects, bundled (webpki) trust roots, the `ureq` user agent, one
-/// `total` budget for the whole call, and no automatic retry. Connect, header and idle limits
+/// `total` budget for the whole call, and two automatic retries of a transient failure. Connect, header and idle limits
 /// equal `total`, so nothing fails sooner than the single former budget.
 pub fn download_client(total: Duration) -> ModelHttp {
     client_with_limits(total, total, total, total)
@@ -112,7 +112,7 @@ fn client_with_limits(
         header_timeout: Some(header),
         read_timeout: Some(read),
         total_timeout: Some(total),
-        retries: 0,
+        retries: 2,
         ..Default::default()
     };
     http_client_with_options(with_dev_worker(options))

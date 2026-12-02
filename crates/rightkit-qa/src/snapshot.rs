@@ -56,7 +56,10 @@ const STATE_ARMED: &str = "armed";
 const STATE_RESTORING: &str = "restoring";
 
 mod coordinator;
+mod credman;
+mod keychain;
 mod owner;
+mod webview;
 pub use owner::OwnerConfig;
 
 /// Explicit credential wire protocol. Missing fields in old markers remain schema 1.
@@ -151,6 +154,14 @@ struct Marker {
     /// The Android package whose data dir the snapshot also holds (`[snapshot.android]`).
     #[serde(default)]
     android: Option<AndroidRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credman_prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credman_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    keychain_prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    keychain_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1199,7 +1210,7 @@ fn list_process_names() -> Result<Vec<String>> {
 }
 
 /// The running processes whose image name is one of `names`.
-fn running_processes(names: &[String]) -> Result<Vec<String>> {
+pub(crate) fn running_processes(names: &[String]) -> Result<Vec<String>> {
     let want: Vec<String> = names.iter().map(|n| norm_name(n)).collect();
     Ok(list_process_names()?
         .into_iter()
@@ -1312,6 +1323,11 @@ fn resolve_roots(cfg: &SnapshotConfig, managed: &Path) -> Result<Vec<(PathBuf, b
     }
     if cfg.suite_shared {
         paths.push((suite_shared_dir()?, false));
+    }
+    if let Some(identifier) = &cfg.app_identifier {
+        for p in webview::roots(identifier)? {
+            paths.push((p, false));
+        }
     }
     for p in &cfg.extra_paths {
         paths.push(extra_entry(p)?);
@@ -1605,6 +1621,18 @@ fn arm_with_protocol(
     if credential_owner.is_some() && cfg.credentials.is_empty() {
         return err("a credential owner requires snapshot credential sets");
     }
+    let credman_prefix = cfg.app_identifier.clone().filter(|_| cfg!(windows));
+    let keychain_prefix = cfg
+        .app_identifier
+        .clone()
+        .filter(|_| cfg!(target_os = "macos"));
+    if (credman_prefix.is_some() || keychain_prefix.is_some())
+        && (cfg.credential_owner_required
+            || credential_owner.is_some()
+            || credential_protocol == CredentialProtocol::Schema2)
+    {
+        return err("app_identifier covers the app's Credential Manager or Keychain items directly; it cannot be combined with a credential owner");
+    }
     if !single_component(app) {
         return err("snapshot app must be one normal path component");
     }
@@ -1675,6 +1703,10 @@ fn arm_with_protocol(
         owner_progress: OwnerProgress::default(),
         process_names: cfg.process_names.clone(),
         android: cfg.android.as_ref().map(AndroidRecord::from_config),
+        credman_prefix,
+        credman_sha256: None,
+        keychain_prefix,
+        keychain_sha256: None,
     };
     // The marker comes first: nothing is copied or read from the OS store before it exists.
     claim_marker(&marker_path, &marker)?;
@@ -1831,6 +1863,12 @@ fn build_snapshot(
         )?;
         Some(sha256_hex(&bytes))
     };
+    if let Some(prefix) = marker.credman_prefix.clone() {
+        marker.credman_sha256 = Some(credman::snapshot(snap_dir, &prefix)?);
+    }
+    if let Some(prefix) = marker.keychain_prefix.clone() {
+        marker.keychain_sha256 = Some(keychain::snapshot(snap_dir, &prefix)?);
+    }
     Ok((manifest_sha, cred_sha))
 }
 
@@ -1942,6 +1980,27 @@ fn restore_marker(marker_path: &Path, marker: &mut Marker) -> Result<RestoreRepo
         })?;
         Some(load_credentials(marker, &snap_dir, Some(want))?.0)
     };
+    let credman_snapshot = match &marker.credman_prefix {
+        None => None,
+        Some(prefix) => {
+            let want = marker.credman_sha256.as_deref().ok_or_else(|| {
+                Error("the Credential Manager snapshot has no recorded digest; live data was NOT touched".into())
+            })?;
+            Some(credman::load(&snap_dir, prefix, want)?)
+        }
+    };
+    let keychain_snapshot = match &marker.keychain_prefix {
+        None => None,
+        Some(prefix) => {
+            let want = marker.keychain_sha256.as_deref().ok_or_else(|| {
+                Error(
+                    "the Keychain snapshot has no recorded digest; live data was NOT touched"
+                        .into(),
+                )
+            })?;
+            Some(keychain::load(&snap_dir, prefix, want)?)
+        }
+    };
     for r in &marker.roots {
         check_root_sane(Path::new(&r.live_path), &managed, r.file)?;
         let Some(entries) = manifest.roots.get(&r.index.to_string()) else {
@@ -2006,6 +2065,12 @@ fn restore_marker(marker_path: &Path, marker: &mut Marker) -> Result<RestoreRepo
             report.credentials_restored = restore_credentials(&marker.credentials, file)?;
         }
     }
+    if let (Some(prefix), Some(file)) = (&marker.credman_prefix, &credman_snapshot) {
+        report.credentials_restored += credman::restore(prefix, file)?;
+    }
+    if let (Some(prefix), Some(file)) = (&marker.keychain_prefix, &keychain_snapshot) {
+        report.credentials_restored += keychain::restore(prefix, file)?;
+    }
     if let Some(rec) = &marker.android {
         crate::snapshot_android::restore(rec, &snap_dir)?;
         report.android_restored = true;
@@ -2013,6 +2078,8 @@ fn restore_marker(marker_path: &Path, marker: &mut Marker) -> Result<RestoreRepo
     // Everything is verified: the marker goes first, then the snapshot (and its credential file).
     ctx(fs::remove_file(marker_path), "cannot remove", marker_path)?;
     let _ = fs::remove_file(snap_dir.join(CREDENTIALS_FILE));
+    let _ = fs::remove_file(snap_dir.join(credman::FILE));
+    let _ = fs::remove_file(snap_dir.join(keychain::FILE));
     let _ = remove_tree(&snap_dir);
     Ok(report)
 }

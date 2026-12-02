@@ -2,7 +2,7 @@
 // lib.rs and app_lib.rs.
 use rightkit_dictation_core::state::AppState;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Bound on how long a start waits for the capture stream to report live
 /// frames (issue #156). Covers a Bluetooth settle plus one cold reopen in the
@@ -70,25 +70,24 @@ pub fn capture_not_live_message(window: Duration) -> String {
 }
 
 /// Poll `probe` until capture is live, an error is reported, or `window`
-/// elapses. `sleep` is injected so the bound is testable without a clock.
+/// elapses, measured by the clock. `sleep` is injected so a test can shorten the wait.
 pub fn await_capture_live(
     mut probe: impl FnMut() -> CaptureLiveness,
     mut sleep: impl FnMut(Duration),
     window: Duration,
     step: Duration,
 ) -> Result<(), String> {
-    let mut waited = Duration::ZERO;
+    let deadline = Instant::now() + window;
     loop {
         match probe() {
             CaptureLiveness::Live => return Ok(()),
             CaptureLiveness::Failed(message) => return Err(message),
             CaptureLiveness::Pending => {}
         }
-        if waited >= window {
+        if Instant::now() >= deadline {
             return Err(capture_not_live_message(window));
         }
         sleep(step);
-        waited += step;
     }
 }
 

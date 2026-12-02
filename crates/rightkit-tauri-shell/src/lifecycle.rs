@@ -20,6 +20,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 
 use tauri::{AppHandle, Emitter, Manager, RunEvent, Runtime, WindowEvent, Wry};
 
@@ -31,28 +32,18 @@ pub fn launched_in_background() -> bool {
     std::env::args().any(|a| a == crate::autostart::BACKGROUND_ARG)
 }
 
-/// QA-only launch policy. The harness sets this before the frontend exists so every
-/// shell-owned show/reopen path can preserve the user's foreground app. Compiled out of
-/// product releases: without the `qa-probes` feature the selector is not read at all and the answer
-/// is always `false`, so a shipped binary carries no QA hidden/background switch.
-#[cfg(feature = "qa-probes")]
+static OWNER_REVEAL: OnceLock<fn() -> (bool, bool)> = OnceLock::new();
+
+pub fn set_owner_reveal(f: fn() -> (bool, bool)) {
+    let _ = OWNER_REVEAL.set(f);
+}
+
 pub fn qa_hidden() -> bool {
-    std::env::var_os("RIGHTKIT_QA_HIDDEN").as_deref() == Some(std::ffi::OsStr::new("1"))
+    OWNER_REVEAL.get().is_some_and(|f| f().0)
 }
 
-#[cfg(not(feature = "qa-probes"))]
-pub fn qa_hidden() -> bool {
-    false
-}
-
-#[cfg(feature = "qa-probes")]
 pub fn qa_background() -> bool {
-    std::env::var_os("RIGHTKIT_QA_BACKGROUND").as_deref() == Some(std::ffi::OsStr::new("1"))
-}
-
-#[cfg(not(feature = "qa-probes"))]
-pub fn qa_background() -> bool {
-    false
+    OWNER_REVEAL.get().is_some_and(|f| f().1)
 }
 
 /// Why the shell is bringing a window up. Every source asks the same guard ([`reveal_mode`]).

@@ -144,10 +144,12 @@ impl Worker {
             Ok(Some(released_at)) => {
                 // Unsealed on failure: the recording continues to its stop and is kept.
                 self.seal_session(released_at);
+                self.announce_held_release_level(&session_id);
             }
             Ok(None) => {}
             Err(error) => {
                 self.keep_unsealed(error);
+                self.announce_held_release_level(&session_id);
             }
         }
         // Keep capture live while the fallback model check runs. The reload
@@ -163,6 +165,13 @@ impl Worker {
         session.capture_zero_guard.observe(&session.buffer);
         tracing::info!("worker recording started");
         Flow::Proceed
+    }
+
+    fn announce_held_release_level(&self, session_id: &str) {
+        let _ = self.event_tx.send(WorkerEvent::RecordingLevel {
+            session_id: session_id.to_string(),
+            level: 0.0,
+        });
     }
 
     pub(super) fn fail_recording_start(&mut self, session_id: &str, message: String) -> Flow {
