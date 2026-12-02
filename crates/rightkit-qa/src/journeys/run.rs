@@ -1960,6 +1960,7 @@ fn gather_scenarios(
             continue;
         }
         if let Ok(c) = record.verify_launch(&run.root, role, &cur_end) {
+            eprintln!("[qa] {role} ran against {} (sha256 {}, {} bytes)", c.path.display(), c.sha256, c.size);
             launched.insert(role.clone(), c);
         }
     }
@@ -2278,6 +2279,8 @@ fn gather_bridge(
                             empty = format!("binary {role} changed during the run: {e}");
                         } else {
                             if let Some(role) = &p.role {
+                                // SSOT 1.4 item 42: the log names the binary the journeys ran against, by path and the digest measured at launch.
+                                eprintln!("[qa] {role} ran against {} (sha256 {}, {} bytes)", c.path.display(), c.sha256, c.size);
                                 launched.insert(role.clone(), c.clone());
                             }
                             argv = vec![c.path.to_string_lossy().into_owned()];
