@@ -138,11 +138,17 @@ fn run(id: &str, choice: Choice, previous: isize) {
     if choice == Choice::CopyOnly || copy_mode || !window_ok {
         return;
     }
-    // Waits until the app is frontmost, as far as it will be: 300 ms, every 10 ms.
+    // Waits until the app is frontmost for up to 300 ms, every 10 ms; if it still is not, nothing
+    // is sent (Ctrl+V would go to whichever window is in front); the text stays on the clipboard.
     let started = Instant::now();
     // SAFETY: plain queries.
     while unsafe { GetForegroundWindow() } != front && started.elapsed() < FRONT_WAIT {
         std::thread::sleep(FRONT_STEP);
+    }
+    // SAFETY: a plain query.
+    if unsafe { GetForegroundWindow() } != front {
+        host::note("Copied. Press Ctrl V", false);
+        return;
     }
     let mut pid = 0u32;
     // SAFETY: a plain query on a handle that may have gone.

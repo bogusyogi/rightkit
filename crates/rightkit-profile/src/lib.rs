@@ -32,7 +32,10 @@ pub use entry::{
 };
 pub use interview::{Question, QuestionTemplate, Reason};
 pub use neutral::{export, import, ImportReport, Rejection, NEUTRAL_FORMAT};
-pub use profile::{proposal_id, EntryInput, ProfileState, Proposal, ProposeOutcome, SetOutcome};
+pub use profile::{
+    proposal_id, EntryInput, ProfileState, Proposal, ProposeOutcome, Rejected, SetOutcome,
+    MAX_REJECTED,
+};
 
 use std::fmt;
 

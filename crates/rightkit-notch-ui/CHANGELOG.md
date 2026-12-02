@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+- Added `card::Row::Session { name, status, busy }`: an agent session row with the Mac's `StatusRing` (a ring that turns while `busy`, a closed ring otherwise), the name and a quieter status at the right. A card with a busy session counts as animated. Additive: a host that matches `Row` exhaustively adds an arm. (bogusyogi/pulse#707)
+
 ## 0.2.3
 
 - Added `text::{visible_chars, visible_prefix, visible_suffix}`: how much of a string can be on screen at a font size and room, taken from the start (a left-aligned run) or the end (a right-aligned one), without an ellipsis, so drawn pixels inside the room are unchanged. The card renderer's one text path (`Pen::put`, `Pen::width`, `draw_text`, `text_width` and the pill widths of `button_spans`) shapes only that much, so a card whose title, subtitle, label or row text is never fitted (a message of 20,000 characters on a card without header buttons) costs what the canvas can show, not what the string holds (bogusyogi/pulse#558). Text that fits is drawn exactly as before. The 4096-pixel cap is `TextPainter`'s scratch width; the wrap, fit and measure owner stays `rightkit-win-ui`'s `TextPainter` and `text_layout`.

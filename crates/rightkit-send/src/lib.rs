@@ -28,9 +28,9 @@ pub mod wake;
 mod workers;
 
 pub use error::Error;
-pub use net::Identity;
+pub use net::{Identity, ZeroizingIdentity};
 pub use policy::Policy;
-pub use send::{Entry, Peer, SendItem};
+pub use send::{Entry, FailurePhase, Peer, SendFailure, SendItem};
 use trust::normalize;
 pub use trust::{Admission, TrustEntry, TrustState, TrustStore, TrustSubject};
 use workers::{Stopper, Worker};
@@ -328,6 +328,8 @@ pub(crate) struct Inner {
     pub park: Stopper,
     pub devices: Mutex<Vec<Seen>>,
     pub transfers: Mutex<Vec<Transfer>>,
+    /// The phase each failed send came from, newest last, at most `PHASES_KEPT`.
+    pub failure_phases: Mutex<std::collections::VecDeque<(String, send::FailurePhase)>>,
     pub pending: Mutex<HashMap<String, Arc<Pending>>>,
     pub sessions: Mutex<HashMap<String, Session>>,
     pub cancels: Mutex<HashMap<String, Arc<CancelHandle>>>,
@@ -350,6 +352,9 @@ pub(crate) struct Inner {
     #[cfg(all(feature = "bonjour", target_os = "macos"))]
     pub bonjour_names: Mutex<HashMap<String, String>>,
 }
+
+/// Failed sends whose phase [`Service::failure_phase`] still answers for.
+const PHASES_KEPT: usize = 256;
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -524,6 +529,16 @@ impl Inner {
         }
     }
 
+    /// Remember the phase a failed send came from, for [`Service::failure_phase`].
+    pub fn record_failure_phase(&self, id: &str, phase: send::FailurePhase) {
+        let mut phases = lock(&self.failure_phases);
+        phases.retain(|(known, _)| known != id);
+        phases.push_back((id.to_string(), phase));
+        while phases.len() > PHASES_KEPT {
+            phases.pop_front();
+        }
+    }
+
     /// Put a transfer in an end state, once.
     pub fn end_transfer(&self, id: &str, state: &str, error: Option<Error>) {
         let ended = {
@@ -590,7 +605,41 @@ impl Service {
         identity: Identity,
         on_event: Arc<dyn Fn(Event) + Send + Sync>,
     ) -> Result<Service, Error> {
-        let tls = net::server_config(&identity).map_err(|e| Error::Identity {
+        Service::start_with(
+            config,
+            &identity.cert_der,
+            &identity.key_der,
+            &identity.fingerprint,
+            on_event,
+        )
+    }
+
+    /// [`Service::start`] with an identity whose key is wiped on drop (Pulse issue #664). The
+    /// service keeps the key only in zeroizing buffers of this crate's own; the caller's
+    /// `identity` is wiped when it goes out of scope, so build it from a zeroizing buffer and
+    /// drop it as soon as this returns.
+    pub fn start_secret(
+        config: Config,
+        identity: &ZeroizingIdentity,
+        on_event: Arc<dyn Fn(Event) + Send + Sync>,
+    ) -> Result<Service, Error> {
+        Service::start_with(
+            config,
+            identity.cert_der(),
+            identity.key_der(),
+            identity.fingerprint(),
+            on_event,
+        )
+    }
+
+    fn start_with(
+        config: Config,
+        cert_der: &[u8],
+        key_der: &[u8],
+        fingerprint: &str,
+        on_event: Arc<dyn Fn(Event) + Send + Sync>,
+    ) -> Result<Service, Error> {
+        let tls = net::server_config_der(cert_der, key_der).map_err(|e| Error::Identity {
             detail: e.to_string(),
         })?;
         // Windows lets a second program bind a port another one holds in some
@@ -627,7 +676,7 @@ impl Service {
         let mut config = config;
         config.port = port;
 
-        net::set_client_identity(&identity);
+        net::set_client_identity_der(cert_der, key_der);
         net::set_user_agent(&config.user_agent);
         let trust = trust::TrustStore::load(&config.trust_path);
         let me = DeviceInfo {
@@ -635,7 +684,7 @@ impl Service {
             version: proto::VERSION.to_string(),
             device_model: Some(config.device_model.clone()),
             device_type: Some(config.device_type.clone()),
-            fingerprint: identity.fingerprint.clone(),
+            fingerprint: fingerprint.to_string(),
             port,
             protocol: "https".to_string(),
             download: false,
@@ -649,6 +698,7 @@ impl Service {
             park: Stopper::new(),
             devices: Mutex::new(Vec::new()),
             transfers: Mutex::new(Vec::new()),
+            failure_phases: Mutex::new(std::collections::VecDeque::new()),
             pending: Mutex::new(HashMap::new()),
             sessions: Mutex::new(HashMap::new()),
             cancels: Mutex::new(HashMap::new()),
@@ -685,7 +735,7 @@ impl Service {
             spawn_scanner(inner.clone());
         }
         #[cfg(all(feature = "bonjour", target_os = "macos"))]
-        let bonjour = start_bonjour(&inner, &config, &identity.fingerprint);
+        let bonjour = start_bonjour(&inner, &config, fingerprint);
         let service = Service {
             inner: inner.clone(),
             workers: Mutex::new(vec![acceptor]),
@@ -736,6 +786,20 @@ impl Service {
     /// on the list.
     pub fn peer_remove(&self, fingerprint: &str) -> bool {
         self.inner.remove_device(&normalize(fingerprint))
+    }
+
+    /// The phase a failed send came from (Pulse issue #682): [`FailurePhase::BeforeRequest`] means
+    /// the receiver's owner was provably not asked, so a host may send again by another route;
+    /// any other phase means the owner may have been asked, or said yes. Set before the transfer's
+    /// `Event::Finished`, so a host reads it there. `None` for a send that did not fail, a receive,
+    /// a cancelled send, an unknown id, or one of the oldest 256 failures once newer ones pushed it
+    /// out. [`Transfer::accepted`] answers only whether the owner said yes.
+    pub fn failure_phase(&self, transfer_id: &str) -> Option<FailurePhase> {
+        lock(&self.inner.failure_phases)
+            .iter()
+            .rev()
+            .find(|(id, _)| id == transfer_id)
+            .map(|(_, phase)| *phase)
     }
 
     /// Counts and process resource usage, read now. No polling thread runs for this.
@@ -1296,7 +1360,10 @@ fn run_send(
     };
     let entries = match send::expand(&items) {
         Ok(entries) => entries,
-        Err(message) => return finish("failed", Some(message)),
+        Err(message) => {
+            inner.record_failure_phase(&id, send::FailurePhase::BeforeRequest);
+            return finish("failed", Some(message));
+        }
     };
     inner.update_transfer(&id, true, |t| {
         t.files_total = entries.len();
@@ -1311,7 +1378,7 @@ fn run_send(
     // them to tell where a failure fell.
     let accepted_seen = std::cell::Cell::new(false);
     let sending_seen = std::cell::Cell::new(false);
-    let result = send::deliver(
+    let result = send::deliver_phased(
         &inner.me,
         &peer,
         &entries,
@@ -1348,7 +1415,10 @@ fn run_send(
         Ok(send::Outcome::Declined) => finish("declined", None),
         Ok(send::Outcome::Cancelled) => finish("cancelled", None),
         Err(_) if handle.flag.load(Ordering::Relaxed) => finish("cancelled", None),
-        Err(message) => finish("failed", Some(message)),
+        Err(failure) => {
+            inner.record_failure_phase(&id, failure.phase);
+            finish("failed", Some(failure.error));
+        }
     }
 }
 

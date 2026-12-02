@@ -80,6 +80,54 @@ pub(super) fn lines_rev_range(
     Ok(false)
 }
 
+/// Whether `path` is a Zstandard-compressed rollout (`*.jsonl.zst`).
+pub(super) fn is_zstd(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "zst")
+}
+
+/// The whole of a `.jsonl.zst` file, decompressed in memory; longer than `SCAN_CAP` is an error.
+pub(super) fn read_zstd(path: &Path) -> io::Result<Vec<u8>> {
+    let file = io::BufReader::new(File::open(path)?);
+    let mut decoder = ruzstd::decoding::StreamingDecoder::new(file)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+    let mut out = Vec::new();
+    decoder.by_ref().take(SCAN_CAP + 1).read_to_end(&mut out)?;
+    if out.len() as u64 > SCAN_CAP {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "decompressed rollout is over the size cap",
+        ));
+    }
+    Ok(out)
+}
+
+fn scan_zstd<T>(
+    path: &Path,
+    parse: &dyn Fn(&[u8]) -> Option<T>,
+    each: &mut dyn FnMut(&T) -> bool,
+) -> io::Result<bool> {
+    let bytes = read_zstd(path)?;
+    let mut end = bytes.len();
+    loop {
+        let start = bytes[..end]
+            .iter()
+            .rposition(|b| *b == b'
+')
+            .map_or(0, |at| at + 1);
+        let line = &bytes[start..end];
+        if !line.is_empty()
+            && let Some(value) = parse(line)
+            && !each(&value)
+        {
+            return Ok(false);
+        }
+        if start == 0 {
+            return Ok(false);
+        }
+        end = start - 1;
+    }
+}
+
 type FileId = (u64, u64);
 
 fn file_id(meta: &std::fs::Metadata) -> FileId {
@@ -165,6 +213,9 @@ pub(super) fn scan_rev<T>(
     weigh: &dyn Fn(&T) -> usize,
     each: &mut dyn FnMut(&T) -> bool,
 ) -> io::Result<bool> {
+    if is_zstd(path) {
+        return scan_zstd(path, parse, each);
+    }
     let mut file = File::open(path)?;
     let meta = file.metadata()?;
     let len = meta.len();

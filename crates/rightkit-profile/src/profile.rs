@@ -3,7 +3,8 @@
 //! [`ProfileState`] holds the entries (confirmed or stale) and the proposals waiting for a yes. A proposal
 //! can come from a repository, a mail or a memory and is only ever stored beside the entries; the way into
 //! `entries` is [`ProfileState::set_by_owner`] or [`ProfileState::confirm`], and both take an
-//! [`OwnerConfirmation`]. A changed value keeps the old one as history.
+//! [`OwnerConfirmation`]. A changed value keeps the old one as history. A proposal the owner rejects is
+//! remembered in [`ProfileState::rejected`], so the same suggestion is not stored again.
 
 use crate::area::Area;
 use crate::digest::digest;
@@ -25,6 +26,29 @@ pub struct ProfileState {
     /// Keyed by proposal id (see [`proposal_id`]); each value is an entry in state `Proposed`.
     #[serde(default)]
     pub proposals: BTreeMap<String, Entry>,
+    /// The proposals the owner said no to, keyed by proposal id (see [`proposal_id`]). A suggestion that
+    /// matches one is not stored again; at most [`MAX_REJECTED`] are kept, the oldest dropped first.
+    #[serde(default)]
+    pub rejected: BTreeMap<String, Rejected>,
+}
+
+/// Most rejected proposals a profile remembers.
+pub const MAX_REJECTED: usize = 1000;
+
+/// A proposal the owner rejected: what it suggested, and when the owner said no.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rejected {
+    /// The id of the entry the proposal targeted (`<area slug>/<key>`); see [`entry_id`].
+    pub id: String,
+    pub area: Area,
+    pub key: String,
+    /// The value the owner turned down.
+    pub value: String,
+    /// Unix milliseconds: the owner's confirmation time.
+    pub rejected_at: i64,
+    /// The owner's no, as the host proved it.
+    pub confirmation: OwnerConfirmation,
 }
 
 /// What the owner says directly (an interview answer, an edit).
@@ -62,7 +86,8 @@ pub enum ProposeOutcome {
     },
     /// The entry already holds this value.
     AlreadyKnown,
-    /// The same value is already waiting as a proposal.
+    /// The same value is already waiting as a proposal, or the owner already rejected it (see
+    /// [`ProfileState::is_rejected`]); nothing is stored and no entry turns stale.
     Duplicate,
 }
 
@@ -102,7 +127,15 @@ impl ProfileState {
         self.proposals.values().filter(|p| p.id == id).collect()
     }
 
-    /// Store a suggestion. It never changes an entry's value and never confirms anything.
+    /// Whether the owner rejected a proposal of `value` for `key` in `area`. `value` is compared as
+    /// [`propose`](Self::propose) stores it (trimmed).
+    pub fn is_rejected(&self, area: Area, key: &str, value: &str) -> bool {
+        let id = entry_id(area, key);
+        self.rejected.contains_key(&proposal_id(&id, value.trim()))
+    }
+
+    /// Store a suggestion. It never changes an entry's value and never confirms anything. A suggestion
+    /// the owner rejected before is not stored: it answers [`ProposeOutcome::Duplicate`].
     pub fn propose(
         &mut self,
         proposal: Proposal,
@@ -120,7 +153,7 @@ impl ProfileState {
             return Ok(ProposeOutcome::AlreadyKnown);
         }
         let pid = proposal_id(&id, &value);
-        if self.proposals.contains_key(&pid) {
+        if self.proposals.contains_key(&pid) || self.rejected.contains_key(&pid) {
             return Ok(ProposeOutcome::Duplicate);
         }
         let made_stale = match self.entries.get_mut(&id) {
@@ -215,19 +248,44 @@ impl ProfileState {
         ))
     }
 
-    /// The owner says no to a proposal; it is dropped. Whether a rejected proposal should be remembered so
-    /// it is not suggested again is an open point; today it can be proposed again. An entry that turned
-    /// stale because of it stays stale until the owner confirms it again.
+    /// The owner says no to a proposal. It leaves the waiting proposals and is remembered in
+    /// [`ProfileState::rejected`] (area, key, value and the owner's time), so [`propose`](Self::propose)
+    /// does not store the same suggestion again. The owner stating or confirming that value later lifts
+    /// the memory. An entry that turned stale because of the proposal stays stale until the owner
+    /// confirms it again.
     pub fn reject(
         &mut self,
         proposal_id: &str,
         owner: &OwnerConfirmation,
     ) -> Result<(), ProfileError> {
         owner.check()?;
-        self.proposals
+        let proposal = self
+            .proposals
             .remove(proposal_id)
-            .map(|_| ())
-            .ok_or(ProfileError::NoSuchProposal)
+            .ok_or(ProfileError::NoSuchProposal)?;
+        self.rejected.insert(
+            proposal_id.to_owned(),
+            Rejected {
+                id: proposal.id,
+                area: proposal.area,
+                key: proposal.key,
+                value: proposal.value,
+                rejected_at: owner.confirmed_at,
+                confirmation: owner.clone(),
+            },
+        );
+        while self.rejected.len() > MAX_REJECTED {
+            let oldest = self
+                .rejected
+                .iter()
+                .min_by_key(|(_, r)| r.rejected_at)
+                .map(|(k, _)| k.clone());
+            match oldest {
+                Some(k) => self.rejected.remove(&k),
+                None => break,
+            };
+        }
+        Ok(())
     }
 
     /// Turn every confirmed entry whose review date is `today` or earlier into a stale one. Returns their ids.
@@ -305,6 +363,8 @@ impl ProfileState {
         };
         self.proposals
             .retain(|_, p| !(p.id == id && p.value == value));
+        // The owner now states this value, so an earlier no to it no longer stands.
+        self.rejected.remove(&proposal_id(&id, &value));
         outcome
     }
 }

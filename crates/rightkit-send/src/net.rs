@@ -19,6 +19,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 /// Whether `fingerprint` is a SHA-256 in hex, the only thing a send is pinned to.
 pub fn valid_pin(fingerprint: &str) -> bool {
@@ -95,6 +96,97 @@ impl Identity {
         };
         server_config(&identity)?;
         Ok(identity)
+    }
+}
+
+/// [`Identity`] whose private key is wiped from memory when it is dropped (Pulse issue #664).
+///
+/// The key is held in a [`Zeroizing`] buffer and there is no `Clone`, so no copy is made that this
+/// crate does not also wipe. [`Service::start_secret`](crate::Service::start_secret) takes one and
+/// keeps the key only in zeroizing buffers of its own. Limit: the TLS library (rustls over ring)
+/// builds its own signing key from the bytes and does not wipe that. [`ZeroizingIdentity::to_identity`]
+/// makes a plain [`Identity`] copy, which does not wipe either.
+pub struct ZeroizingIdentity {
+    cert_der: Vec<u8>,
+    key_der: Zeroizing<Vec<u8>>,
+    fingerprint: String,
+}
+
+impl std::fmt::Debug for ZeroizingIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ZeroizingIdentity")
+            .field("fingerprint", &self.fingerprint)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ZeroizingIdentity {
+    /// A new identity, as [`Identity::generate`] makes one, with the key kept in a zeroizing
+    /// buffer. The host must store both parts and reuse them on every start.
+    pub fn generate(alias: &str) -> io::Result<ZeroizingIdentity> {
+        let key_pair = rcgen::KeyPair::generate().map_err(other)?;
+        let common_name: String = alias.chars().filter(|c| !c.is_control()).take(64).collect();
+        let mut params =
+            rcgen::CertificateParams::new(vec!["localsend".to_string()]).map_err(other)?;
+        params.distinguished_name.push(
+            rcgen::DnType::CommonName,
+            rcgen::DnValue::Utf8String(common_name),
+        );
+        let certificate = params.self_signed(&key_pair).map_err(other)?;
+        ZeroizingIdentity::load(
+            certificate.der().to_vec(),
+            Zeroizing::new(key_pair.serialize_der()),
+        )
+    }
+
+    /// The identity made from a stored certificate (DER) and its PKCS#8 private key (DER) in a
+    /// zeroizing buffer. Fails as [`Identity::load`] does: corrupt bytes, or a key that does not
+    /// belong to the certificate.
+    pub fn load(cert_der: Vec<u8>, key_der: Zeroizing<Vec<u8>>) -> io::Result<ZeroizingIdentity> {
+        let identity = ZeroizingIdentity {
+            fingerprint: sha256_hex(&cert_der),
+            cert_der,
+            key_der,
+        };
+        server_config_der(&identity.cert_der, &identity.key_der)?;
+        Ok(identity)
+    }
+
+    /// The certificate, DER.
+    pub fn cert_der(&self) -> &[u8] {
+        &self.cert_der
+    }
+
+    /// The PKCS#8 private key, DER. Copy it only into a zeroizing buffer.
+    pub fn key_der(&self) -> &[u8] {
+        &self.key_der
+    }
+
+    /// The SHA-256 of the certificate, as lowercase hex.
+    pub fn fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+
+    /// A plain [`Identity`] with a copy of the key that is not wiped on drop. For a caller that
+    /// still needs the old type; prefer [`Service::start_secret`](crate::Service::start_secret).
+    pub fn to_identity(&self) -> Identity {
+        Identity {
+            cert_der: self.cert_der.clone(),
+            key_der: self.key_der.to_vec(),
+            fingerprint: self.fingerprint.clone(),
+        }
+    }
+}
+
+impl From<Identity> for ZeroizingIdentity {
+    /// Moves the key into a zeroizing buffer. The plain `Vec` it came from is consumed, not wiped
+    /// by this crate: the hand-off should start from [`ZeroizingIdentity::load`].
+    fn from(identity: Identity) -> ZeroizingIdentity {
+        ZeroizingIdentity {
+            cert_der: identity.cert_der,
+            key_der: Zeroizing::new(identity.key_der),
+            fingerprint: identity.fingerprint,
+        }
     }
 }
 
@@ -184,18 +276,29 @@ impl ClientCertVerifier for OptionalClientCert {
 
 /// The certificate and key this process presents as a client, set by the
 /// running service so every connection it makes proves its identity.
-static CLIENT_IDENTITY: Mutex<Option<(Vec<u8>, Vec<u8>)>> = Mutex::new(None);
+static CLIENT_IDENTITY: Mutex<Option<(Vec<u8>, Zeroizing<Vec<u8>>)>> = Mutex::new(None);
 
 pub fn set_client_identity(identity: &Identity) {
+    set_client_identity_der(&identity.cert_der, &identity.key_der);
+}
+
+/// [`set_client_identity`] from the two DER blobs. The key is held in a zeroizing buffer, and
+/// replacing it wipes the one before.
+pub fn set_client_identity_der(cert_der: &[u8], key_der: &[u8]) {
     let mut slot = CLIENT_IDENTITY
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    *slot = Some((identity.cert_der.clone(), identity.key_der.clone()));
+    *slot = Some((cert_der.to_vec(), Zeroizing::new(key_der.to_vec())));
 }
 
 pub fn server_config(identity: &Identity) -> io::Result<Arc<ServerConfig>> {
-    let certificate = CertificateDer::from(identity.cert_der.clone());
-    let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(identity.key_der.clone()));
+    server_config_der(&identity.cert_der, &identity.key_der)
+}
+
+/// [`server_config`] from the two DER blobs.
+pub fn server_config_der(cert_der: &[u8], key_der: &[u8]) -> io::Result<Arc<ServerConfig>> {
+    let certificate = CertificateDer::from(cert_der.to_vec());
+    let key = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(key_der.to_vec()));
     let provider = provider();
     let verifier = OptionalClientCert {
         algorithms: provider.signature_verification_algorithms,
@@ -290,7 +393,7 @@ fn client_config(fingerprint: &str) -> io::Result<Arc<ClientConfig>> {
         Some((cert, key)) => builder
             .with_client_auth_cert(
                 vec![CertificateDer::from(cert)],
-                PrivateKeyDer::from(PrivatePkcs8KeyDer::from(key)),
+                PrivateKeyDer::from(PrivatePkcs8KeyDer::from(key.to_vec())),
             )
             .map_err(other)?,
         None => builder.with_no_client_auth(),

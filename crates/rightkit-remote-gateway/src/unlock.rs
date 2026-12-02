@@ -54,11 +54,12 @@
 //!   (`protected_store::mark_pin_set`), so deleting only the PIN's credential item makes the PIN lost
 //!   (`pin_lost`): it cannot be reset without the old one, except through an authenticated recovery
 //!   (`remote.security.recover`, `authorise_recovery`): the current PIN, or a signature of an
-//!   enrolled, proven approver key over an engine-issued, single-use challenge, the exact operation
-//!   (repair, and the new PIN's digest) and this engine process. The owner app's word that Touch ID or
-//!   Windows Hello accepted the owner is not a proof. The approver keys are proven only after the PIN
-//!   has been entered since the engine started, so a lost PIN after a restart, or a lost or replaced
-//!   key, cannot be recovered here: recovery is refused (`recovery_unavailable`) and nothing changes.
+//!   enrolled owner-check key (Windows Hello, Touch ID or the Mac login password key; no PIN needed,
+//!   before or after a restart) or of a proven approver key over an engine-issued, single-use
+//!   challenge (`remote.security.recover.challenge`), the exact operation (repair, and the new PIN's
+//!   digest) and this engine process. The owner app's word that Touch ID or Windows Hello accepted
+//!   the owner is not a proof. With no key the engine can trust (a lost or replaced key) recovery is
+//!   refused (`recovery_unavailable`) and nothing changes.
 //!   If the engine's item, its marker file and the PIN item are all
 //!   deleted, that is a first run and the PIN reads as unset (every gate is then off).
 //!   A change that makes a security setting less safe (`owner_settings.rs`) is confirmed by the
@@ -657,6 +658,16 @@ pub fn pin_is_set() -> Result<bool> {
     Ok(item || super::protected_store::pin_was_set()?)
 }
 
+/// Whether the PIN is lost: the engine recorded a PIN as set and its credential item is gone. Only
+/// an authenticated recovery resets it. Engine only.
+pub fn pin_is_lost() -> Result<bool> {
+    let item = pin_store()?
+        .get(PIN_ACCOUNT)
+        .map_err(|e| Refusal::new("pin_unavailable", e.to_string()))?
+        .is_some();
+    Ok(!item && super::protected_store::pin_was_set()?)
+}
+
 /// `(failures in a row, lock end in Unix seconds)` as the credential store keeps them, so a
 /// restart does not clear a lockout. An unreadable or damaged record counts as locked out for the
 /// base time (fail closed); only a record that is not there is a clean slate.
@@ -744,7 +755,7 @@ fn verify_pin(pin: &str) -> Result<()> {
             return Err(Refusal::new(
                 "pin_lost",
                 format!(
-                    "the {app} PIN was set but its stored hash is gone (deleted or reset from outside {app}), so no PIN can be checked; on a Mac, reset it from the notch (Lost PIN, signed with Touch ID by the notch's enrolled key); Windows Hello cannot prove a reset yet",
+                    "the {app} PIN was set but its stored hash is gone (deleted or reset from outside {app}), so no PIN can be checked; reset it from the notch (Lost PIN, signed with Windows Hello or Touch ID by the enrolled owner key)",
                     app = crate::config::product()
                 ),
             ));
@@ -805,8 +816,39 @@ fn verify_pin(pin: &str) -> Result<()> {
     }
 }
 
+/// Whether a PIN may answer an owner check now. `ownerCheck` `hello` refuses it
+/// (`pin_not_allowed`) while an owner-check key (Windows Hello or Touch ID) is enrolled. With no key
+/// enrolled, or an owner-check state that cannot be read (no signature could verify either), the
+/// PIN is always accepted, so the owner can never be locked out. `both` and `pin` accept it. The PIN
+/// management paths (`pin_set`, `authorise_recovery`) do not call this.
+fn pin_allowed(scope: &str) -> Result<()> {
+    if Settings::load().owner_check != "hello" {
+        return Ok(());
+    }
+    match super::approval_sig::owner_check_enrolled() {
+        Ok(true) => {
+            log_refused(scope, "pin_not_allowed");
+            Err(Refusal::new(
+                "pin_not_allowed",
+                format!(
+                    "{app} is set to confirm owner actions with Windows Hello or Touch ID only, so the PIN is not accepted; confirm with Windows Hello or Touch ID, or change \"How you confirm owner actions\" in {app} Settings",
+                    app = crate::config::product()
+                ),
+            ))
+        }
+        Ok(false) | Err(_) => Ok(()),
+    }
+}
+
 /// Checks the owner's PIN for a change that makes a gate less safe (`owner_settings.rs`).
 pub fn confirm_pin(pin: &str) -> Result<()> {
+    pin_allowed("pin")?;
+    verify_pin(pin)
+}
+
+/// Checks the PIN for an action that has no Windows Hello or Touch ID path (saving a login or a card
+/// in the secure box), so `ownerCheck` `hello` does not refuse it: refusing would remove the feature.
+pub fn confirm_pin_unrestricted(pin: &str) -> Result<()> {
     verify_pin(pin)
 }
 
@@ -942,13 +984,39 @@ pub struct Recovery {
     signed_for: Option<(bool, String)>,
 }
 
+/// Verifies a recovery signature: first against the enrolled owner-check keys (Windows Hello, or
+/// the Mac's Touch ID or login-password key), which need no PIN before or after a restart; when
+/// none of them made it, against the proven approver keys. Either way the kind is `recover`, the
+/// challenge single use, the action `recovery_action` and the client this engine process.
+fn verify_recovery_signature(
+    challenge: &str,
+    action: &str,
+    client: &str,
+    signed: &super::approval_sig::Signed,
+) -> Result<()> {
+    match super::approval_sig::verify_owner_check_kind("recover", challenge, action, client, signed)
+    {
+        Err(refusal)
+            if matches!(
+                refusal.code,
+                "approver_unknown" | "approver_registry_unavailable"
+            ) =>
+        {
+            super::approval_sig::verify("recover", challenge, action, client, signed)
+        }
+        other => other,
+    }
+}
+
 /// Authenticates one `remote.security.recover` on its own, before anything changes. `from_notch`
 /// (the engine verified the caller's executable) is required but proves nothing by itself. The
 /// proof is either the current PIN (`current_pin`, counted like every attempt), or `sig`: a
-/// signature of an enrolled, proven approver key (`approval_sig::verify`, kind `recover`) over
+/// signature of an enrolled owner-check key (Windows Hello, Touch ID or the Mac login password key:
+/// `approval_sig::verify_owner_check_kind`) or, failing that, a proven approver key
+/// (`approval_sig::verify`), kind `recover`, over
 /// `challenge` (from `recovery_challenge`, single use), `recovery_action(repair, new_pin)` and this
 /// engine process. The owner app's word that the system accepted the owner is no proof, and neither is
-/// Windows Hello until it signs with an enrolled key. With neither, or when no key this engine can
+/// Windows Hello unless its enrolled key signs. With neither, or when no key this engine can
 /// prove made the signature (a lost PIN after a restart, a lost or replaced key), the recovery is
 /// refused and nothing changes. Engine only.
 pub fn authorise_recovery(
@@ -980,7 +1048,7 @@ pub fn authorise_recovery(
         return Err(Refusal::new(
             "recovery_needs_proof",
             format!(
-                "recovering {app}'s security needs the owner's proof: the current {app} PIN, or on a Mac the notch's Touch ID signature of this recovery; the notch's word that the system accepted you is not enough, and Windows Hello cannot sign it yet",
+                "recovering {app}'s security needs the owner's proof: the current {app} PIN, or the notch's Windows Hello or Touch ID signature of this recovery; the notch's word that the system accepted you is not enough",
                 app = crate::config::product()
             ),
         ));
@@ -989,21 +1057,19 @@ pub fn authorise_recovery(
     let signed = super::approval_sig::Signed::from_value(sig)?;
     let client = recovery_client()?;
     let action = recovery_action(repair, new_pin);
-    super::approval_sig::verify("recover", challenge, &action, &client, &signed)
-    .map_err(|refusal| match refusal.code {
-        "approver_registry_unproven" | "approver_unknown" | "approver_registry_unavailable" => {
-            log_refused("recovery", "recovery_unavailable");
-            Refusal::new(
-                "recovery_unavailable",
-                format!(
-                    "no owner key this engine can trust signed this recovery (the keys count only after the {app} PIN was entered since {app} started, and a lost or replaced key proves nothing), so a lost PIN cannot be recovered here; nothing was changed",
-                    app = crate::config::product()
-                ),
-            )
-        }
-        _ => {
-            log_refused("recovery", refusal.code);
-            refusal
+    verify_recovery_signature(challenge, &action, &client, &signed).map_err(|refusal| {
+        match refusal.code {
+            "approver_registry_unproven" | "approver_unknown" | "approver_registry_unavailable" => {
+                log_refused("recovery", "recovery_unavailable");
+                Refusal::new(
+                    "recovery_unavailable",
+                    "no owner key this engine can trust signed this recovery (an enrolled Windows Hello, Touch ID or login-password key must sign it, and a lost or replaced key proves nothing), so a lost PIN cannot be recovered here; nothing was changed",
+                )
+            }
+            _ => {
+                log_refused("recovery", refusal.code);
+                refusal
+            }
         }
     })?;
     Ok(Recovery {
@@ -1283,6 +1349,7 @@ pub fn authorise_device_op_proof(
         return Err(Refusal::new("invalid_params", "unknown device operation"));
     }
     if let Some(pin) = pin.filter(|p| !p.is_empty()) {
+        pin_allowed("device")?;
         return verify_pin(pin).map(|_| None);
     }
     let challenge = challenge.filter(|c| !c.is_empty());
@@ -1532,7 +1599,10 @@ pub fn decide_signed(
                 ),
             ));
         }
-        Some("pin") => verify_pin(pin.unwrap_or(""))?,
+        Some("pin") => {
+            pin_allowed("unlock")?;
+            verify_pin(pin.unwrap_or(""))?
+        }
         _ => {
             log_refused("unlock", "unlock_needs_auth");
             return Err(Refusal::new(

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.4
+
+- Added `gmail::run_delta_sync_typed<A: IncrementalSyncApi>(g, start_history_id) -> Result<DeltaOutcome, GoogleError>` (additive; Pulse issue #657): `run_delta_sync` with the failure kept as the typed `GoogleError`, so a caller matches on `Auth`, `RateLimited`, `Http { status, .. }`, `Parse` or `Transient` instead of the text of its `Display`. `run_delta_sync` stays with its `Result<_, String>` signature and now calls it.
+- `discovery::discover` reads the delta through `run_delta_sync_typed`, so that failure is now `Fault::Google(error)`. `Fault::Text` stays so existing matches compile, and is no longer produced. Written, not compiled.
+
 ## 0.2.3
 
 - Dependency `rightkit-fs` now enables `fs` as well as `digest` (`send_limits` writes private files). Not compiled.

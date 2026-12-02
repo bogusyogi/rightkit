@@ -4,8 +4,10 @@
 //! anywhere else, and the dialog's buffers are overwritten as soon as they are read.
 //!
 //! Windows: `CredUIPromptForCredentialsW` (credui.dll) with generic credentials, no certificates and
-//! nothing persisted: two boxes, a visible one and a masked one. Raw declarations, so no `windows`
-//! crate version is added. Other systems answer an error: apps there ask with a native secure field.
+//! nothing persisted: two boxes, a visible one and a masked one. [`ask_locked`] fills the visible box
+//! with a name the caller chose and locks it (`CREDUI_FLAGS_KEEP_USERNAME`), so the owner is never
+//! asked to type a meaningless word there. Raw declarations, so no `windows` crate version is added.
+//! Other systems answer an error: apps there ask with a native secure field.
 
 use std::sync::OnceLock;
 
@@ -40,8 +42,36 @@ impl std::fmt::Debug for Entered {
 
 /// Open the system credential dialog titled `caption` with `message`; `target` names what the
 /// entry is for (shown by the system, never persisted). `Ok(None)` when the user cancels.
-#[cfg(windows)]
 pub fn ask(target: &str, caption: &str, message: &str) -> Result<Option<Entered>, String> {
+    prompt(target, caption, message, None)
+}
+
+/// [`ask`] with the visible box filled with `fixed_name` and locked: the owner cannot change it,
+/// and [`Entered::visible`] comes back as that name. For a prompt whose first box carries a
+/// meaning the caller already knows (the site a one-time code is for), so nothing is typed there.
+///
+/// Windows: the same `CredUIPromptForCredentialsW` call as [`ask`], with `CREDUI_FLAGS_KEEP_USERNAME`
+/// (`0x0010_0000`, `1048576` in the `windows` crate) added to the flags and `fixed_name` copied into
+/// the user buffer before the call. The Windows SDK's `wincred.h` documents the flag as "don't allow
+/// the user to change the supplied username". `fixed_name` must not be empty, hold a NUL or a control
+/// character, or be longer than 513 UTF-16 units (`CREDUI_MAX_USERNAME_LENGTH`); an unfit name is an
+/// `Err` before any dialog opens. Other systems answer the same error as [`ask`].
+pub fn ask_locked(
+    target: &str,
+    caption: &str,
+    message: &str,
+    fixed_name: &str,
+) -> Result<Option<Entered>, String> {
+    prompt(target, caption, message, Some(fixed_name))
+}
+
+#[cfg(windows)]
+fn prompt(
+    target: &str,
+    caption: &str,
+    message: &str,
+    fixed_name: Option<&str>,
+) -> Result<Option<Entered>, String> {
     use std::ffi::c_void;
     use std::ptr::{null_mut, write_volatile};
 
@@ -72,6 +102,8 @@ pub fn ask(target: &str, caption: &str, message: &str) -> Result<Option<Entered>
 
     // CREDUI_FLAGS_DO_NOT_PERSIST | EXCLUDE_CERTIFICATES | ALWAYS_SHOW_UI | GENERIC_CREDENTIALS
     const FLAGS: u32 = 0x2 | 0x8 | 0x80 | 0x40000;
+    // CREDUI_FLAGS_KEEP_USERNAME: wincred.h, "don't allow the user to change the supplied username".
+    const KEEP_USERNAME: u32 = 0x100000;
     const ERROR_CANCELLED: u32 = 1223;
     // CREDUI_MAX_USERNAME_LENGTH + 1 and CREDUI_MAX_PASSWORD_LENGTH + 1, in UTF-16 units.
     const USER_UNITS: usize = 514;
@@ -103,6 +135,20 @@ pub fn ask(target: &str, caption: &str, message: &str) -> Result<Option<Entered>
     };
     let mut user = vec![0u16; USER_UNITS];
     let mut pass = vec![0u16; PASS_UNITS];
+    let mut flags = FLAGS;
+    if let Some(name) = fixed_name {
+        const BAD_NAME: &str =
+            "The prompt's fixed name is empty, too long or has a control character.";
+        let units: Vec<u16> = name.encode_utf16().collect();
+        let fits = !units.is_empty()
+            && units.len() < USER_UNITS
+            && !name.chars().any(char::is_control);
+        if !fits {
+            return Err(BAD_NAME.to_string());
+        }
+        user[..units.len()].copy_from_slice(&units);
+        flags |= KEEP_USERNAME;
+    }
     // SAFETY: every pointer is valid for the call (NUL-terminated strings, buffers of the sizes
     // passed); `save` is null because no save box is requested.
     let code = unsafe {
@@ -116,7 +162,7 @@ pub fn ask(target: &str, caption: &str, message: &str) -> Result<Option<Entered>
             pass.as_mut_ptr(),
             PASS_UNITS as u32,
             null_mut(),
-            FLAGS,
+            flags,
         )
     };
     let out = match code {
@@ -132,9 +178,14 @@ pub fn ask(target: &str, caption: &str, message: &str) -> Result<Option<Entered>
     out
 }
 
-/// Open the system credential dialog (unsupported on this system).
+/// The system credential dialog (unsupported on this system).
 #[cfg(not(windows))]
-pub fn ask(_target: &str, _caption: &str, _message: &str) -> Result<Option<Entered>, String> {
+fn prompt(
+    _target: &str,
+    _caption: &str,
+    _message: &str,
+    _fixed_name: Option<&str>,
+) -> Result<Option<Entered>, String> {
     Err(UNSUPPORTED.get().cloned().unwrap_or_else(|| {
         "No native secret prompt on this system: ask with the platform's own secure field (for example a SwiftUI `SecureField`).".to_string()
     }))

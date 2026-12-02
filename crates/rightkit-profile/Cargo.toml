@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-profile"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The owner's profile for an assistant: entries in areas with source, true-from date, state and sensitivity, proposals only the owner confirms, history, due questions, the card a run receives behind health and money switches, and a neutral export. Pure logic, no network, no files, no model calls."

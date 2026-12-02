@@ -10,6 +10,8 @@ Status: `0.4.0` (unpublished). Rust API only: no C ABI is exported and no xcfram
 
 - `Service`: starts sharing, keeps the device list, receives after the owner answers, sends
   to a chosen device, and reports changes through the `Event` callback and `Service::snapshot`.
+- `ZeroizingIdentity`: the same pair with the private key in a buffer that is wiped on drop;
+  start the service with `Service::start_secret`. `Identity` keeps plain `Vec`s.
 - `Identity`: a certificate and private key. `Identity::generate(alias)` creates one;
   `Identity::load(cert_der, key_der)` restores a stored pair. The host stores both (for
   example in the Keychain) and passes the same pair on every start, so the fingerprint other
@@ -27,6 +29,9 @@ Status: `0.4.0` (unpublished). Rust API only: no C ABI is exported and no xcfram
 - Commands: `commands::invoke` is a JSON command surface over `Service` for a Tauri host (one registered command);
   the React side is `@rightkit/send-ui`.
 - Errors: `Error`, typed. Hosts map variants (or the serialized `code`) to their own words.
+  `Service::failure_phase(transfer_id)` says where a failed send stopped (`FailurePhase`): only
+  `BeforeRequest` means the receiver's owner was provably not asked, so only then may a host
+  try another route.
 - `Policy`: the unproven-sender limits, the 64 GiB single-file refusal, the message cap and
   the answer wait. `Policy::default()` is Pulse's current behaviour.
 

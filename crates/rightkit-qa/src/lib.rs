@@ -106,6 +106,8 @@ pub mod onboarding_qa;
 pub mod overlay_qa;
 pub mod owner;
 pub mod owner_launch;
+/// The `ui_*` scenario steps on the owner door: native windows, `text` and `all` selectors, attribute filters.
+pub mod owner_steps;
 pub mod page;
 /// Page-audit probes and helpers for visual journeys on a live app: layout measurement, footer and tooltip geometry, hover and theme helpers.
 pub mod page_audit;

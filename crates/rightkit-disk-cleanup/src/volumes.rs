@@ -91,10 +91,58 @@ fn report_workers_full(total: usize) {
     }
 }
 
+/// Mounts whose probe worker is still running, including ones whose answer came too late.
+static PENDING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Ends a mount's pending mark however its worker ends, or when the worker never started.
+struct Marked(String);
+
+impl Drop for Marked {
+    fn drop(&mut self) {
+        let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(at) = pending.iter().position(|k| *k == self.0) {
+            pending.swap_remove(at);
+        }
+    }
+}
+
+/// Mounts with a probe worker still running now.
+pub fn pending_probes() -> usize {
+    PENDING.lock().unwrap_or_else(|e| e.into_inner()).len()
+}
+
 /// Runs `query` on a worker thread and returns its answer if it comes within [`LIMIT`].
 /// `None` means no answer in time; the worker finishes later and its result is dropped. With
 /// `MAX_WORKERS` still running (hung shares) it is `None` at once and no thread is started.
 pub fn answer_in_time<T: Send + 'static>(query: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    run_in_time(None, query)
+}
+
+/// [`answer_in_time`] for one mount: at most one worker per `mount` runs at a time. While the
+/// last probe of `mount` is still running (its share is dead), the answer is `None` at once and no
+/// thread is started, so a dead mount holds one thread however often it is asked about.
+pub fn answer_in_time_for<T: Send + 'static>(
+    mount: &str,
+    query: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    run_in_time(Some(mount), query)
+}
+
+fn run_in_time<T: Send + 'static>(
+    mount: Option<&str>,
+    query: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let marked = match mount {
+        Some(mount) => {
+            let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+            if pending.iter().any(|k| k == mount) {
+                return None;
+            }
+            pending.push(mount.to_string());
+            Some(Marked(mount.to_string()))
+        }
+        None => None,
+    };
     let claimed = WORKERS
         .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
             (n < MAX_WORKERS).then_some(n + 1)
@@ -111,9 +159,10 @@ pub fn answer_in_time<T: Send + 'static>(query: impl FnOnce() -> T + Send + 'sta
         .name("rightkit-volume-query".into())
         .spawn(move || {
             let _running = running;
+            let _marked = marked;
             let _ = tx.send(query());
         });
-    // A thread that could not start dropped its closure, and with it the count.
+    // A thread that could not start dropped its closure, and with it the count and the mark.
     if spawned.is_err() {
         return None;
     }

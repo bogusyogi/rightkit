@@ -52,6 +52,9 @@ const ROUTE_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
 /// Reply route files kept at most, by count. Past it the least recently written go first. At the
 /// Mac's rate (about 410 a day) the 30-day TTL binds at about 12,000 files, so this only caps a burst.
 const ROUTE_MAX_FILES: usize = 10_000;
+/// Reply route bytes kept at most (file lengths summed). A route is about 1 KB, so this binds
+/// near the count cap and only bounds a burst of unusually large routes; the oldest go first.
+const ROUTE_MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// The reply-routes folder is scanned for expired routes at most this often.
 const ROUTE_PRUNE_EVERY: Duration = Duration::from_secs(10 * 60);
 /// Messages remembered per receiving chat in its delivery record (`begin_delivery`); the
@@ -1690,24 +1693,31 @@ impl Store {
             }
             *last = Some(std::time::Instant::now());
         }
-        let mut kept: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+        let mut kept: Vec<(std::time::SystemTime, PathBuf, u64)> = Vec::new();
         if let Ok(listing) = fs::read_dir(self.root.join("reply-routes")) {
             for entry in listing.flatten() {
-                let Ok(written) = entry.metadata().and_then(|m| m.modified()) else {
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if !meta.is_file() || entry.path().extension().is_none_or(|x| x != "json") {
+                    continue;
+                }
+                let Ok(written) = meta.modified() else {
                     continue;
                 };
                 let old = written.elapsed().is_ok_and(|age| age > ROUTE_TTL);
                 if old {
                     let _ = fs::remove_file(entry.path());
                 } else {
-                    kept.push((written, entry.path()));
+                    kept.push((written, entry.path(), meta.len()));
                 }
             }
         }
-        // Count cap: the newest routes always survive, so an active reply keeps its route.
-        if kept.len() > ROUTE_MAX_FILES {
-            kept.sort();
-            for (_, path) in kept.iter().take(kept.len() - ROUTE_MAX_FILES) {
+        kept.sort_by_key(|k| std::cmp::Reverse(k.0));
+        let mut total = 0u64;
+        for (i, (_, path, len)) in kept.iter().enumerate() {
+            total = total.saturating_add(*len);
+            if i > 0 && (i >= ROUTE_MAX_FILES || total > ROUTE_MAX_BYTES) {
                 let _ = fs::remove_file(path);
             }
         }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+- A rejected proposal is remembered (Pulse issue #658). `ProfileState` gains `rejected: BTreeMap<String, Rejected>` (`#[serde(default)]`, keyed by proposal id), and `Rejected { id, area, key, value, rejected_at, confirmation }` records what the owner turned down and when (the owner's confirmation time, Unix milliseconds). `ProfileState::reject` now moves the proposal there instead of dropping it, and `propose` answers `ProposeOutcome::Duplicate` for a suggestion that matches a rejected one, storing nothing and turning no entry stale; the new `ProfileState::is_rejected(area, key, value)` tells a rejected suggestion from a waiting one. `set_by_owner` or `confirm` of that value lifts the memory. At most `MAX_REJECTED` (1000) are kept, the oldest dropped first. `ProposeOutcome` gains no variant, so existing matches compile.
+- The memory travels. `neutral::export` writes one `rejection` line per rejected proposal after the proposals, and `import` reads it back (the record must carry the owner's confirmation). `sync_row::rows` adds rows of kind `rejection` (key: the proposal id; body `{"kind", "key", "rejection"}`, built by `sync_row::rejection_body`); `flow::apply_remote` lands one and drops the proposal waiting for the same value; `flow::remove_by_target` also removes rejection rows; new `flow::rejected_json`. A host on 0.1.0 skips a `rejection` sync row, and its `store::load` refuses a `profile.jsonl` that holds a `rejection` line, so every computer sharing a profile file or sync needs this version.
+- Written, not compiled.
+
 ## 0.1.0 (unreleased)
 
 - Dependency `rightkit-fs` now enables `fs` as well as `digest` (the `store` module writes private files). `publish = false` removed. Not compiled.

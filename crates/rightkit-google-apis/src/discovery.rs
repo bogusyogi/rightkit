@@ -35,7 +35,8 @@ pub const EVENT_PAGES: usize = 4;
 pub enum Fault {
     /// A typed library failure.
     Google(GoogleError),
-    /// A library failure that only arrives as text (`gmail::run_delta_sync`).
+    /// A library failure that arrived as text. No longer produced: `discover` reads the delta through
+    /// `gmail::run_delta_sync_typed`, so that failure is [`Fault::Google`]. Kept so existing matches compile.
     Text(String),
     /// Gmail no longer has that message (HTTP 404).
     NotFound,
@@ -98,9 +99,9 @@ pub async fn discover(
 ) -> Result<Discovery, Fault> {
     let mut reason = "cursor_too_old";
     if let Some(start) = cursor.as_deref() {
-        let delta = gmail::run_delta_sync(&g, start)
+        let delta = gmail::run_delta_sync_typed(&g, start)
             .await
-            .map_err(Fault::Text)?;
+            .map_err(Fault::Google)?;
         if !delta.stale {
             let matching: Vec<&FetchedMessage> = delta
                 .changed

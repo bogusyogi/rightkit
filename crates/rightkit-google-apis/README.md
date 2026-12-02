@@ -10,4 +10,6 @@ Feature `sealed-store` (off by default) adds `oauth::sealed_file_store(root, key
 
 Gmail's `&Google` functions (`gmail::list_message_page`, `gmail::fetch_sync_with`, `run_sync_pass`, and the rest) and Calendar's `list_calendars_with` and `list_events_with` take a client built either way. Calendar reads follow `nextPageToken` up to a caller-set `PageCap`, and report `truncated` when the cap stopped them.
 
+`gmail::run_delta_sync_typed` is `run_delta_sync` returning the typed `GoogleError` instead of its text, so a caller matches on `Auth`, `RateLimited`, `Http { status, .. }`, `Parse` or `Transient`; `discovery::discover` uses it, and its failure is `Fault::Google`.
+
 Moved into RightKit from MailRight (mailright src-tauri google, gmail, calendar, drive, people, tasks, meet, labels, filters, mail_settings, drafts, attachments, oauth) on 2026-11-01.

@@ -1025,6 +1025,52 @@ pub fn read_hex(text: &str, limits: &Limits) -> Result<Message> {
     Ok(msg)
 }
 
+/// One message as its binary frame, exactly the bytes [`write_message`] writes, in a buffer that
+/// is allocated once at its final size and zeroized when dropped. For a carrier that moves bytes
+/// (a length-prefixed local IPC frame) rather than text: the frame never passes through a `String`
+/// or a JSON value, whose buffers cannot be wiped. Validation and limits are those of
+/// [`write_message_with_limits`].
+pub fn write_frame(msg: &Message, limits: &Limits) -> Result<Zeroizing<Vec<u8>>> {
+    encode(msg, limits)
+}
+
+/// Read exactly one message from a binary frame held in memory, and nothing after it: a byte after
+/// the frame is [`HandoffError::TrailingBytes`], a frame cut short is [`HandoffError::Truncated`].
+/// The decoded scratch is zeroized on every path, including each error return. The caller wipes
+/// its own copy of `frame` (hold it in a [`Zeroizing`] buffer).
+pub fn read_frame(frame: &[u8], limits: &Limits) -> Result<Message> {
+    let mut rest: &[u8] = frame;
+    let msg = read_message(&mut rest, limits)?;
+    if !rest.is_empty() {
+        return Err(HandoffError::TrailingBytes);
+    }
+    Ok(msg)
+}
+
+/// [`receive_snapshot_delivery`] over a binary frame in memory: one Reply of any mode, with its id.
+pub fn receive_snapshot_delivery_frame(frame: &[u8], limits: &Limits) -> Result<SnapshotDelivery> {
+    match read_frame(frame, limits)? {
+        Message::Reply { id, snapshot, .. } => Ok(SnapshotDelivery { id, snapshot }),
+        _ => Err(HandoffError::UnexpectedKind),
+    }
+}
+
+/// [`receive_delivery`] over a binary frame in memory: one strict Reply with every entry Present.
+pub fn receive_delivery_frame(frame: &[u8], limits: &Limits) -> Result<Delivery> {
+    match read_frame(frame, limits)? {
+        Message::Reply {
+            id,
+            mode: Mode::Strict,
+            snapshot,
+        } => Ok(Delivery {
+            id,
+            bundle: snapshot.into_bundle()?,
+        }),
+        Message::Reply { .. } => Err(HandoffError::ModeMismatch),
+        _ => Err(HandoffError::UnexpectedKind),
+    }
+}
+
 /// [`receive_snapshot_delivery`] over hexadecimal text: one Reply of any mode, with its id.
 pub fn receive_snapshot_delivery_hex(text: &str, limits: &Limits) -> Result<SnapshotDelivery> {
     match read_hex(text, limits)? {

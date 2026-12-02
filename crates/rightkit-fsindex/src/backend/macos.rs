@@ -295,6 +295,17 @@ impl Backend for MacBackend {
         threads: usize,
         sink: &mut dyn FnMut(Listing),
     ) {
+        self.crawl_until(root, excludes, threads, &StopCheck::new(|| false), sink);
+    }
+
+    fn crawl_until(
+        &self,
+        root: &Path,
+        excludes: &Excludes,
+        threads: usize,
+        stop: &StopCheck,
+        sink: &mut dyn FnMut(Listing),
+    ) {
         raise_fd_limit();
         // Workers come from one process-wide budget (at most MAX_CRAWL_THREADS in total), so
         // concurrent crawls queue here instead of multiplying threads.
@@ -322,6 +333,11 @@ impl Backend for MacBackend {
                     let job = {
                         let mut g = q.0.lock().unwrap();
                         loop {
+                            // Once the host wants the crawl to stop, the directories still queued
+                            // are not listed; the ones already being listed finish.
+                            if stop.stopped() {
+                                g.stack.clear();
+                            }
                             if let Some(j) = g.stack.pop() {
                                 g.active += 1;
                                 break Some(j);

@@ -65,7 +65,7 @@
 //! * `audit`: one line per call in `remote-activity.jsonl`, which the hub's Activity page shows.
 //!
 //! The gate around the tools is the `rightkit-agent-gateway` core's: the door ([`Origin`]), the
-//! read-only door check, one activity row per call (best effort, `gate::conclude`), the
+//! read-only door check, one activity row per call (required, `gate::conclude`), the
 //! unverified-sender stamp and the secret redaction ([`redact`]) are its, re-exported here.
 //!
 //! `execute` is the one entry the CLI, the engine and the ChatGPT gateway
@@ -222,7 +222,7 @@ fn tool_changes_things(tool: &str) -> bool {
 }
 
 /// Runs one call: manifest check, settings, the tool, then the Activity record. The record is
-/// best-effort: a call whose record cannot be written still answers.
+/// required: a call whose record cannot be written answers `audit_failed` instead of its result.
 pub fn execute(call: &Call) -> Result<Value> {
     execute_args(call, &Value::Null)
 }
@@ -236,7 +236,7 @@ pub fn execute_args(call: &Call, args: &Value) -> Result<Value> {
     init();
     let result = run(call, args);
     let written = audit::record_args(call, args, &result);
-    gate::conclude(result, written, Logging::BestEffort, |e| {
+    gate::conclude(result, written, Logging::Required, |e| {
         Refusal::new("audit_failed", e)
     })
 }

@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.3
+- Add `profile_home::profile_folders`, `claude_config_dirs` and `claude_sessions_dirs` (feature `app-dirs`): the one list of Claude Code config and `sessions` folders of an account (`CLAUDE_CONFIG_DIR`, `~/.claude`, and `claude-config` or `.claude` in each folder under the profiles folder). Additive. (bogusyogi/pulse#704)
+
 ## 0.5.2
 - Add `app_dirs::roaming_app_data`: the account's Roaming AppData known folder (Windows, from the OS and never `%APPDATA%`; `None` elsewhere). Additive.
 

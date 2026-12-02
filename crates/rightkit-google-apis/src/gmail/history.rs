@@ -98,10 +98,24 @@ impl IncrementalSyncApi for Google {
 /// Run a History API delta from `start_history_id`, fetching changed messages in
 /// full. A 404 (cursor too old) returns `stale = true` so the caller falls back
 /// to a full sync.
+///
+/// The failure arrives as text; [`run_delta_sync_typed`] returns the typed [`GoogleError`].
 pub async fn run_delta_sync<A: IncrementalSyncApi>(
     g: &A,
     start_history_id: &str,
 ) -> Result<DeltaOutcome, String> {
+    run_delta_sync_typed(g, start_history_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// [`run_delta_sync`] with the failure kept as the typed [`GoogleError`], so a caller matches on
+/// the variant (`Auth`, `RateLimited`, `Http { status, .. }`, `Parse`, `Transient`) instead of on
+/// the text of its `Display`.
+pub async fn run_delta_sync_typed<A: IncrementalSyncApi>(
+    g: &A,
+    start_history_id: &str,
+) -> Result<DeltaOutcome, GoogleError> {
     let mut records: Vec<HistoryRecord> = Vec::new();
     let mut new_history_id: Option<String> = None;
     let mut page_token: Option<String> = None;
@@ -122,7 +136,7 @@ pub async fn run_delta_sync<A: IncrementalSyncApi>(
                     failed_ids: vec![],
                 });
             }
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(e),
         };
         records.extend(resp.history);
         if resp.history_id.is_some() {

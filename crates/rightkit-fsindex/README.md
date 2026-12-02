@@ -71,6 +71,13 @@ what remains and gives no signal for the gap; `Dropped` and `RootChanged` are th
 re-crawl. Events are delivered over an unbounded channel. A consumer that stops draining it grows
 its memory.
 
+## Stopping a crawl, holding a rescan, filtering by extension (0.6.5)
+
+* `Config::stop = Some(StopCheck::new(|| ...))` (or `StopCheck::flag(flag)`) ends any crawl between directories where the backend supports it (`Backend::crawl_until`): the first crawl fails with `Interrupted`, a full rescan is abandoned with the old store kept, a subtree re-list changes nothing.
+* `Config::rescan_gate = Some(RescanGate::new(|| ...))` is asked before a full rescan; `Some(wait)` holds it (reported as `RescanDeferral::Host`), `None` lets it run. Nothing blocks inside a crawl.
+* `Index::search_with_extensions(query, &opts, &["pdf".into()])` keeps only files with those extensions and applies `opts.limit` after the filter.
+* A listing that never arrived leaves its directory empty and flagged unreadable; it no longer indexes past the list.
+
 ## Write budget and footprint cap (0.5.0)
 
 `Config::write_budget = Some(WriteBudgetConfig::new(max_bytes_per_hour).with_max_footprint(bytes))` bounds what the index writes to `state_dir` and how large it may grow; `None` (default) enforces nothing.

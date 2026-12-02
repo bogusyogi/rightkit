@@ -206,6 +206,13 @@ pub(super) fn check_shape(key: &str, value: &Value) -> Result<Value> {
             .ok_or_else(|| invalid("chatUnlockMinutes is a whole number of minutes"))?;
         return Ok(Value::from(n.min(settings::HARD_CHAT_UNLOCK_MINUTES)));
     }
+    if key == settings::KEY_OWNER_CHECK {
+        let mode = value
+            .as_str()
+            .filter(|m| settings::OWNER_CHECK_MODES.contains(m))
+            .ok_or_else(|| invalid("ownerCheck is both, hello or pin"))?;
+        return Ok(Value::from(mode));
+    }
     if key == settings::KEY_AGENT_BROWSER_MINUTES {
         let n = stored_minutes(value).filter(|n| *n >= 1).ok_or_else(|| {
             invalid("agentBrowserSessionMinutes is a whole number of minutes, 1 or more")
@@ -308,6 +315,10 @@ pub(super) fn loosens(key: &str, new: &Value, current: Option<&Value>) -> bool {
         }
         settings::KEY_CHAT_UNLOCK => {
             new == &Value::Bool(false) && current != Some(&Value::Bool(false))
+        }
+        settings::KEY_OWNER_CHECK => {
+            let hello = Value::from("hello");
+            new != &hello && current.is_some_and(|c| c == &hello || c.as_str().is_none())
         }
         // On by default, so on is the default and only turning it back on from an explicit off
         // loosens; off tightens.
@@ -456,6 +467,35 @@ pub(super) fn loosens(key: &str, new: &Value, current: Option<&Value>) -> bool {
     }
 }
 
+/// Choosing `ownerCheck` `hello` is refused (`owner_key_missing`) while no owner-check key (Windows
+/// Hello or Touch ID) is enrolled, so the owner can never lock the PIN out with nothing to replace
+/// it. An owner-check state that cannot be read refuses too (the refusal of `owner_check_enrolled`).
+/// Choosing `pin` is refused (`pin_not_set`) while no PIN is set, for the same reason.
+fn require_owner_key(key: &str, new: &Value) -> Result<()> {
+    if key != settings::KEY_OWNER_CHECK {
+        return Ok(());
+    }
+    match new.as_str() {
+        Some("hello") => {
+            if super::approval_sig::owner_check_enrolled()? {
+                return Ok(());
+            }
+            Err(Refusal::new(
+                "owner_key_missing",
+                "Windows Hello or Touch ID is not set up yet, so it cannot be the only way to confirm owner actions; set it up first, or keep the PIN",
+            ))
+        }
+        Some("pin") => match unlock::pin_is_set() {
+            Ok(false) => Err(Refusal::new(
+                "pin_not_set",
+                "no PIN is set, so the PIN cannot be the only way to confirm owner actions; set a PIN first",
+            )),
+            _ => Ok(()),
+        },
+        _ => Ok(()),
+    }
+}
+
 /// The `approval_sig` kind of an owner-check signature of a protected-setting change.
 pub const SETTINGS_PROOF_KIND: &str = "settings";
 
@@ -485,6 +525,7 @@ pub fn challenge(key: &str, value: &Value) -> Result<Value> {
         return Err(invalid("that setting is not an owner-only setting"));
     }
     let new = check_shape(key, value)?;
+    require_owner_key(key, &new)?;
     let stored: Map<String, Value> = protected_store::all()?.into_iter().collect();
     let required = loosens(key, &new, stored.get(key));
     let optional = loosens(key, &new, None) && !protected_store::sealed_by_pin()?;
@@ -518,6 +559,7 @@ pub fn request(
         return Err(invalid("that setting is not an owner-only setting"));
     }
     let new = check_shape(key, value)?;
+    require_owner_key(key, &new)?;
     let _one_change_at_a_time = CHANGE.lock().unwrap_or_else(|e| e.into_inner());
     // The baseline is the engine's own copy; when that cannot be read nothing changes.
     let stored: Map<String, Value> = protected_store::all()?.into_iter().collect();

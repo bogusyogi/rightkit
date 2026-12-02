@@ -1,7 +1,8 @@
 //! The neutral form: one JSON line per entry or proposal, so a profile survives any change of layout
 //! (the contract amendment that exempts profile entries from "a store with another layout is replaced").
 //!
-//! Export writes every entry with its history, then every proposal. Import is additive: it never wipes and
+//! Export writes every entry with its history, then every proposal, then every rejected proposal (kind
+//! `rejection`, carrying the owner's confirmation record). Import is additive: it never wipes and
 //! never overwrites. A line whose entry is already present and identical changes nothing; a line whose id
 //! exists with a different content is rejected; anything malformed is rejected with a reason and the other
 //! lines still land. Import cannot confirm: an entry line must carry the owner's confirmation record, and a
@@ -11,7 +12,7 @@ use crate::entry::{
     check_date, check_key, check_reference, clean_value, entry_id, Entry, Source, State,
     MAX_HISTORY,
 };
-use crate::profile::{proposal_id, ProfileState};
+use crate::profile::{proposal_id, ProfileState, Rejected};
 use crate::ProfileError;
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +24,7 @@ pub const NEUTRAL_FORMAT: &str = "rightkit.profile.neutral.v1";
 enum Kind {
     Entry,
     Proposal,
+    Rejection,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -30,7 +32,12 @@ enum Kind {
 struct Line {
     format: String,
     kind: Kind,
-    entry: Entry,
+    /// Present on an `entry` or `proposal` line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    entry: Option<Entry>,
+    /// Present on a `rejection` line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rejected: Option<Rejected>,
 }
 
 /// A line that was not imported, and why.
@@ -48,18 +55,28 @@ pub struct ImportReport {
     pub rejected: Vec<Rejection>,
 }
 
-/// Every entry and proposal of `state`, one JSON line each.
+/// Every entry, proposal and rejected proposal of `state`, one JSON line each.
 pub fn export(state: &ProfileState) -> Result<String, ProfileError> {
     let entries = state.entries.values().map(|e| (Kind::Entry, e));
     let proposals = state.proposals.values().map(|e| (Kind::Proposal, e));
-    let mut out = String::new();
-    for (kind, entry) in entries.chain(proposals) {
-        let line = Line {
+    let mut lines: Vec<Line> = entries
+        .chain(proposals)
+        .map(|(kind, entry)| Line {
             format: NEUTRAL_FORMAT.to_owned(),
             kind,
-            entry: entry.clone(),
-        };
-        let text = serde_json::to_string(&line).map_err(|_| ProfileError::Encode)?;
+            entry: Some(entry.clone()),
+            rejected: None,
+        })
+        .collect();
+    lines.extend(state.rejected.values().map(|r| Line {
+        format: NEUTRAL_FORMAT.to_owned(),
+        kind: Kind::Rejection,
+        entry: None,
+        rejected: Some(r.clone()),
+    }));
+    let mut out = String::new();
+    for line in &lines {
+        let text = serde_json::to_string(line).map_err(|_| ProfileError::Encode)?;
         out.push_str(&text);
         out.push('\n');
     }
@@ -91,30 +108,78 @@ pub fn import(state: &mut ProfileState, text: &str) -> ImportReport {
             });
             continue;
         }
-        if let Err(reason) = check_line(parsed.kind, &parsed.entry) {
+        if parsed.kind == Kind::Rejection {
+            let Some(rejected) = parsed.rejected else {
+                report.rejected.push(Rejection {
+                    line,
+                    reason: "a rejection line needs its record",
+                });
+                continue;
+            };
+            if let Err(reason) = check_rejection(&rejected) {
+                report.rejected.push(Rejection { line, reason });
+                continue;
+            }
+            let key = proposal_id(&rejected.id, &rejected.value);
+            match state.rejected.get(&key) {
+                Some(existing) if *existing == rejected => report.already_present += 1,
+                Some(_) => report.rejected.push(Rejection {
+                    line,
+                    reason: "an item with this id holds different content",
+                }),
+                None => {
+                    state.rejected.insert(key, rejected);
+                    report.inserted += 1;
+                }
+            }
+            continue;
+        }
+        let Some(entry) = parsed.entry else {
+            report.rejected.push(Rejection {
+                line,
+                reason: "an entry or proposal line needs its entry",
+            });
+            continue;
+        };
+        if let Err(reason) = check_line(parsed.kind, &entry) {
             report.rejected.push(Rejection { line, reason });
             continue;
         }
         let (map, key) = match parsed.kind {
-            Kind::Entry => (&mut state.entries, parsed.entry.id.clone()),
-            Kind::Proposal => (
-                &mut state.proposals,
-                proposal_id(&parsed.entry.id, &parsed.entry.value),
-            ),
+            Kind::Proposal => (&mut state.proposals, proposal_id(&entry.id, &entry.value)),
+            _ => (&mut state.entries, entry.id.clone()),
         };
         match map.get(&key) {
-            Some(existing) if *existing == parsed.entry => report.already_present += 1,
+            Some(existing) if *existing == entry => report.already_present += 1,
             Some(_) => report.rejected.push(Rejection {
                 line,
                 reason: "an item with this id holds different content",
             }),
             None => {
-                map.insert(key, parsed.entry);
+                map.insert(key, entry);
                 report.inserted += 1;
             }
         }
     }
     report
+}
+
+/// Whether a rejection record is well formed: its id names its area and key, its value is clean and
+/// the owner's confirmation is present.
+pub(crate) fn check_rejection(rejected: &Rejected) -> Result<(), &'static str> {
+    if rejected.id != entry_id(rejected.area, &rejected.key) {
+        return Err("id does not match area and key");
+    }
+    if check_key(&rejected.key).is_err() {
+        return Err("bad key");
+    }
+    if clean_value(&rejected.value).ok().as_deref() != Some(rejected.value.as_str()) {
+        return Err("bad value");
+    }
+    if rejected.confirmation.check().is_err() {
+        return Err("a rejection needs the owner's confirmation");
+    }
+    Ok(())
 }
 
 fn check_line(kind: Kind, entry: &Entry) -> Result<(), &'static str> {
@@ -151,6 +216,7 @@ fn check_line(kind: Kind, entry: &Entry) -> Result<(), &'static str> {
                 _ => Err("an entry needs the owner's confirmation"),
             }
         }
+        Kind::Rejection => Err("not an entry or proposal"),
         Kind::Proposal => {
             if entry.state != State::Proposed
                 || entry.source == Source::Owner

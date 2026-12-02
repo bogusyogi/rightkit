@@ -918,6 +918,58 @@ impl NameIndex {
         true
     }
 
+    /// Add a folder the index does not hold, from `sub`, a scan of that folder (its row 0 is the
+    /// folder, named by its full path, as `scan_with_names` makes it). The folder becomes a new child
+    /// of the live folder at its parent's path, its size and modified time are added to every
+    /// ancestor, and its rows follow. Returns false, changing nothing, when `sub` is empty, the
+    /// parent is not a live folder row of this index, or the folder is already a live row (use
+    /// `replace_subtree` for that). Returns false, leaving the index unusable as `replace_subtree`
+    /// does, when the rows could not be appended.
+    pub fn add_subtree(&mut self, sub: &NameIndex) -> bool {
+        if sub.rows() == 0 {
+            return false;
+        }
+        let folder = Path::new(sub.name(0));
+        let (Some(parent_path), Some(name)) = (folder.parent(), folder.file_name()) else {
+            return false;
+        };
+        let Some(parent) = self.find_dir(parent_path) else {
+            return false;
+        };
+        if self.find_dir(folder).is_some() {
+            return false;
+        }
+        let Some(top) = self.push(
+            parent as u32,
+            &name.to_string_lossy(),
+            NAME_DIR,
+            sub.size[0],
+            sub.modified[0],
+        ) else {
+            return false;
+        };
+        self.add_to_ancestors(top as usize, i128::from(sub.size[0]));
+        self.raise_ancestors(top as usize, sub.modified[0]);
+        let mut map: Vec<u32> = Vec::with_capacity(sub.rows());
+        map.push(top);
+        for (at, &sub_parent) in sub.parent.iter().enumerate().skip(1) {
+            let Some(&parent) = map.get(sub_parent as usize) else {
+                return false;
+            };
+            let Some(id) = self.push(
+                parent,
+                sub.name(at),
+                sub.flags[at] & NAME_KIND,
+                sub.size[at],
+                sub.modified[at],
+            ) else {
+                return false;
+            };
+            map.push(id);
+        }
+        true
+    }
+
     /// Drop removed rows once they make up over half of the index.
     pub fn compact_if_sparse(&mut self) {
         if self.rows() > 2 * self.live_rows() + 1024 {

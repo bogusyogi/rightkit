@@ -426,13 +426,93 @@ pub struct DomReply {
     pub matches: Vec<DomMatch>,
 }
 
+/// The reply of `ax`. A webview answers with `nodes` (role, name, `rect`, `disabled`, `checked`);
+/// a native window (`target` a `native_window` label) answers with `tree`, the UI Automation
+/// tree: `id`, `role`, `name`, `description` (the HelpText), `identifier` (the AutomationId),
+/// `enabled`, `value`, `frame` and `children`. [`crate::owner_steps`] turns both into one list of
+/// elements.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct AxReply {
     pub target: Option<String>,
     pub nodes: Vec<Value>,
+    pub tree: Value,
+    pub truncated: bool,
     pub visible: Option<bool>,
     pub frame: Value,
+}
+
+/// What a `native_input` order points at: the AutomationId of an element of the native window,
+/// or a point.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NativePoint {
+    Id(String),
+    At(f64, f64),
+}
+
+impl NativePoint {
+    fn to_json(&self) -> Value {
+        match self {
+            NativePoint::Id(id) => json!(id),
+            NativePoint::At(x, y) => json!({"x": x, "y": y}),
+        }
+    }
+}
+
+/// The button of a click on a native window. The webview takes [`Button`], which has no middle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeButton {
+    Left,
+    Middle,
+    Right,
+}
+
+impl NativeButton {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NativeButton::Left => "left",
+            NativeButton::Middle => "middle",
+            NativeButton::Right => "right",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeAction {
+    Click,
+    Move,
+    Key,
+    Type,
+    Chord,
+}
+
+/// The reply to a native chord or a system-input click: it was sent, or the control refused it
+/// because the user is at the machine. A refusal is not a pass and not an error: nothing was sent.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ChordReply {
+    Sent(Value),
+    UserActive { idle_ms: u64, reason: String },
+}
+
+/// Prefix of the error a step returns for a chord the control did not send because the user is
+/// active. [`user_active_reason`] reads it back; it is the step's "skipped" state.
+pub const USER_ACTIVE_PREFIX: &str = "skipped: user active";
+
+/// The reason after [`USER_ACTIVE_PREFIX`] when `message` is a skipped-user-active error.
+pub fn user_active_reason(message: &str) -> Option<&str> {
+    message.strip_prefix(USER_ACTIVE_PREFIX)
+}
+
+impl NativeAction {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NativeAction::Click => "click",
+            NativeAction::Move => "move",
+            NativeAction::Key => "key",
+            NativeAction::Type => "type",
+            NativeAction::Chord => "chord",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -578,7 +658,7 @@ fn with(window: Option<&str>, extra: Value) -> Value {
 fn is_input(method: &str) -> bool {
     matches!(
         method,
-        "click" | "move" | "drag" | "pointer" | "wheel" | "key" | "type"
+        "click" | "move" | "drag" | "pointer" | "wheel" | "key" | "type" | "native_input"
     )
 }
 
@@ -944,6 +1024,105 @@ impl OwnerApp {
             with(window, json!({"x": x, "y": y, "dx": dx, "dy": dy})),
         )
         .map(|_| ())
+    }
+
+    /// Input to a native window of the app (`native_window` and `native_window_in` labels of
+    /// `rightkit-control`), the `native_input` order: `action` is click, move, key or type.
+    /// `target` is the AutomationId of an element or a point; key and type may leave it out.
+    /// `key` is a key spec as for [`OwnerApp::key`], `text` the text of a type.
+    pub fn native_input(
+        &self,
+        label: &str,
+        action: NativeAction,
+        target: Option<&NativePoint>,
+        text: Option<&str>,
+        key: Option<&str>,
+    ) -> Result<Value> {
+        let mut p = json!({"label": label, "action": action.as_str()});
+        if let Some(t) = target {
+            p["target"] = t.to_json();
+        }
+        if let Some(t) = text {
+            p["text"] = json!(t);
+        }
+        if let Some(k) = key {
+            p["key"] = json!(k);
+        }
+        self.json("native_input", self.paced(p))
+    }
+
+    /// A key chord (`alt+space`) to the app as real system input, the `native_input` order with
+    /// `action: "chord"` and `requires_idle: true`. The control sends it only when the user has
+    /// been idle and no full-screen app is in front; otherwise it answers `user_active` and sends
+    /// nothing, which is [`ChordReply::UserActive`], not an error.
+    pub fn native_chord(&self, label: &str, key: &str) -> Result<ChordReply> {
+        let p = json!({
+            "label": label,
+            "action": NativeAction::Chord.as_str(),
+            "key": key,
+            "requires_idle": true,
+        });
+        let v = self.rpc("native_input", self.paced(p))?;
+        Self::sent_or_user_active(v)
+    }
+
+    /// A click with a button on a native window, the `native_input` order with `action: "click"`
+    /// and `button`. Posted as window messages by default. With `system` the order carries
+    /// `requires_idle: true` and the control sends real system input (for a target behind a
+    /// low-level mouse hook, which a posted message never reaches) only while the user is idle;
+    /// otherwise it answers `user_active` and sends nothing, which is [`ChordReply::UserActive`].
+    pub fn native_click(
+        &self,
+        label: &str,
+        target: &NativePoint,
+        button: NativeButton,
+        system: bool,
+    ) -> Result<ChordReply> {
+        let mut p = json!({
+            "label": label,
+            "action": NativeAction::Click.as_str(),
+            "target": target.to_json(),
+            "button": button.as_str(),
+        });
+        if system {
+            p["requires_idle"] = json!(true);
+        }
+        let v = self.rpc("native_input", self.paced(p))?;
+        Self::sent_or_user_active(v)
+    }
+
+    fn sent_or_user_active(v: Value) -> Result<ChordReply> {
+        if v.get("code").and_then(Value::as_str) == Some("user_active") {
+            return Ok(ChordReply::UserActive {
+                idle_ms: v.get("idle_ms").and_then(Value::as_u64).unwrap_or(0),
+                reason: v
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("idle")
+                    .to_string(),
+            });
+        }
+        Self::ok_or_error("native_input", v).map(ChordReply::Sent)
+    }
+
+    /// Prove the door enforces the run token: a `health` order without one must be refused with
+    /// `unauthorized`. Returns the refusal code. An answer, or any other error, is an error.
+    pub fn probe_token_required(&self) -> Result<String> {
+        let (suite, service, timeout) = (self.suite.clone(), self.service.clone(), self.timeout);
+        let reply = bounded(timeout, move || {
+            let client = Client::connect(&suite, &service, CLIENT_APP)?;
+            client.call("health", json!({}))
+        });
+        match reply {
+            None => err(format!("token-less probe: no reply within {}ms", timeout.as_millis())),
+            Some(Ok(v)) => err(format!(
+                "the owner door answered a token-less order ({v}): the run token is not enforced"
+            )),
+            Some(Err(e)) if e.code == token::REFUSED_CODE => Ok(e.code),
+            Some(Err(e)) => err(format!(
+                "token-less probe failed for a reason other than refusal: {e}"
+            )),
+        }
     }
 
     pub fn set_viewport(

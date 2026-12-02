@@ -114,20 +114,19 @@ use super::link::{can_admit, revoke_record};
 use super::registry::{PairedDevice, PairedState, RedeemedPairing, Registry};
 use super::wire::{Enc, random, unhex};
 use super::{CLOCK_SKEW_MS, DEVICE_LINK_SCHEMA_VERSION, DeviceLink, LinkError, PAIRING_TTL_MS};
-use rightkit_crypto::sha256;
-use rightkit_device_link_types::DeviceRef;
 pub use rightkit_device_link_types::circle::{
     CheckKey, EndorsementBatch, EndorsementBody, GrantPair, KeyBinding, MEMBER_CLASS_GUEST,
     MEMBER_CLASS_MEMBER, OwnerSig, Redemption, TokenGrant, secret_hash,
 };
+use rightkit_device_link_types::list::{encode_batches, encode_member, encode_pairs};
+pub use rightkit_device_link_types::list::{
+    CircleMember, CircleRevoke, MemberList, circle_pairing_id,
+};
 use rightkit_fs::digest::hex;
 use rightkit_owner_approvals::approval_sig::{self, OwnerCheckProof};
 
-const MEMBERS_DOMAIN: &str = "pulse-link/circle-members/v1";
 const INTRODUCTION_DOMAIN: &str = "pulse-link/circle-introduction/v1";
-const REVOKE_DOMAIN: &str = "pulse-link/circle-revoke/v1";
 const CHECKKEY_DOMAIN: &str = "pulse-link/circle-check-key/v1";
-const PAIRING_DOMAIN: &str = "pulse-link/circle-pairing/v1";
 /// Version 2 of the redemption line (R06): the member class and the guest lease are inside the
 /// signed bytes. A signature over the version 1 bytes (`pulse-circle-redeem-v1`, no class, no
 /// lease) does not verify under this domain, so an old redemption fails closed instead of being
@@ -430,72 +429,6 @@ impl EndorsementBatchExt for EndorsementBatch {
     }
 }
 
-fn encode_check(enc: Enc, check: Option<&CheckKey>) -> Enc {
-    match check {
-        Some(c) => enc.u64(1).str(&c.device).str(&c.public_key),
-        None => enc.u64(0),
-    }
-}
-
-/// A batch's signed bytes in a message that carries one (an introduction, a member list).
-fn encode_batch(enc: Enc, batch: &EndorsementBatch) -> Enc {
-    let mut enc = enc.u64(batch.bodies.len() as u64);
-    for body in &batch.bodies {
-        enc = encode_check(
-            enc.str(&body.device_id).str(&body.public_key),
-            body.member_check.as_ref(),
-        )
-        .u64(u64::from(body.can_admit))
-        .u64(body.issued_at_ms);
-    }
-    let mut enc = enc.u64(batch.grants.len() as u64);
-    for grant in &batch.grants {
-        enc = enc
-            .str(&grant.admitter_device_id)
-            .str(&grant.pairing_id)
-            .str(&grant.secret_hash)
-            .u64(u64::from(grant.can_admit))
-            .u64(grant.issued_at_ms)
-            .u64(grant.expires_at_ms)
-            .str(&grant.member_class)
-            .u64(grant.lease_expires_at_ms);
-    }
-    let sig = &batch.sig;
-    encode_check(enc, Some(&sig.check))
-        .str(&sig.challenge)
-        .str(&sig.client)
-        .str(&sig.key_id)
-        .str(&sig.nonce)
-        .u64(sig.issued)
-        .u64(sig.expires)
-        .str(&sig.signature)
-}
-
-/// Grant pairs in a message that carries them: each pair's batch, then its redemption.
-fn encode_pairs(enc: Enc, pairs: &[GrantPair]) -> Enc {
-    let mut enc = enc.u64(pairs.len() as u64);
-    for pair in pairs {
-        let r = &pair.redemption;
-        enc = encode_batch(enc, &pair.batch)
-            .str(&r.pairing_id)
-            .str(&r.joiner_device_id)
-            .str(&r.joiner_public_key)
-            .u64(r.redeemed_at_ms)
-            .str(&r.member_class)
-            .u64(r.lease_expires_at_ms)
-            .str(&r.signature);
-    }
-    enc
-}
-
-fn encode_batches(enc: Enc, batches: &[EndorsementBatch]) -> Enc {
-    let mut enc = enc.u64(batches.len() as u64);
-    for batch in batches {
-        enc = encode_batch(enc, batch);
-    }
-    enc
-}
-
 pub(super) fn check_key_shape(check: &CheckKey) -> Result<(), LinkError> {
     let ok = matches!(
         check.device.as_str(),
@@ -513,75 +446,6 @@ pub(super) fn check_key_shape(check: &CheckKey) -> Result<(), LinkError> {
         Ok(())
     } else {
         Err(LinkError::Malformed("circle owner-check key"))
-    }
-}
-
-/// One member as another member describes it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CircleMember {
-    /// Id, platform and name. The id must derive from `public_key`.
-    pub device: DeviceRef,
-    /// Identity public key, 64 hex. It is also the device's mesh endpoint id.
-    pub public_key: String,
-    /// The relay URL this member is reached by, `https` only; a dial hint, never trusted.
-    pub relay: Option<String>,
-    /// A cloud agent of the owner: when its lease ends, in epoch ms. Every member that
-    /// records it from a signed list or introduction holds it to the same lease and the same
-    /// refusals as the computer that minted its link. Signed only when present, so the bytes of
-    /// every other member are unchanged (a build without it rejects a list naming an agent).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cloud_lease_ms: Option<u64>,
-}
-
-fn encode_member(enc: Enc, member: &CircleMember) -> Enc {
-    let enc = enc.device(&member.device).str(&member.public_key);
-    let enc = match &member.relay {
-        Some(relay) => enc.u64(1).str(relay),
-        None => enc.u64(0),
-    };
-    match member.cloud_lease_ms {
-        Some(lease) => enc.str("cloud").u64(lease),
-        None => enc,
-    }
-}
-
-/// A signed list of every member the issuer holds an endorsement for, for a device it just admitted
-/// (or a phone that asks for it).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MemberList {
-    pub schema_version: u32,
-    pub issuer_device_id: String,
-    /// The device the list is for; a list names its reader.
-    pub recipient_device_id: String,
-    /// The recipient's admission id (32 hex), chosen by its admitter.
-    pub introduction_id: String,
-    pub issued_at_ms: u64,
-    pub expires_at_ms: u64,
-    pub members: Vec<CircleMember>,
-    /// The endorsement batches that vouch for the listed members, and the chain of batches that
-    /// endorse their signers. A listed member without a verifiable chain is not added.
-    #[serde(default)]
-    pub endorsements: Vec<EndorsementBatch>,
-    /// The join-token endorsements (grant and redemption) of listed members that joined by token
-    /// or QR, with no batch of their own.
-    #[serde(default)]
-    pub grant_pairs: Vec<GrantPair>,
-    pub signature: String,
-}
-
-impl MemberList {
-    fn signing_input(&self) -> Vec<u8> {
-        let mut enc = Enc::new(MEMBERS_DOMAIN)
-            .str(&self.issuer_device_id)
-            .str(&self.recipient_device_id)
-            .str(&self.introduction_id)
-            .u64(self.issued_at_ms)
-            .u64(self.expires_at_ms)
-            .u64(self.members.len() as u64);
-        for member in &self.members {
-            enc = encode_member(enc, member);
-        }
-        encode_pairs(encode_batches(enc, &self.endorsements), &self.grant_pairs).finish()
     }
 }
 
@@ -621,30 +485,6 @@ impl Introduction {
     }
 }
 
-/// A signed removal of one circle member, sent to each other member.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CircleRevoke {
-    pub schema_version: u32,
-    pub issuer_device_id: String,
-    pub recipient_device_id: String,
-    pub target_device_id: String,
-    pub issued_at_ms: u64,
-    pub expires_at_ms: u64,
-    pub signature: String,
-}
-
-impl CircleRevoke {
-    fn signing_input(&self) -> Vec<u8> {
-        Enc::new(REVOKE_DOMAIN)
-            .str(&self.issuer_device_id)
-            .str(&self.recipient_device_id)
-            .str(&self.target_device_id)
-            .u64(self.issued_at_ms)
-            .u64(self.expires_at_ms)
-            .finish()
-    }
-}
-
 /// A computer's owner-check key binding, signed by its device key and sent over an authenticated
 /// direct link to a peer that holds the computer's record without a bound key (the key was enrolled
 /// or bound after the pairing). The peer stores the key on that record only when the binding names
@@ -680,14 +520,6 @@ impl CheckKeyUpdate {
         };
         enc.u64(self.issued_at_ms).u64(self.expires_at_ms).finish()
     }
-}
-
-/// The pairing id two circle members both store for each other (32 hex): SHA-256 over the two
-/// device ids in sorted order.
-pub fn circle_pairing_id(a: &str, b: &str) -> String {
-    let (low, high) = if a <= b { (a, b) } else { (b, a) };
-    let digest = sha256(&Enc::new(PAIRING_DOMAIN).str(low).str(high).finish());
-    hex(&digest[..16])
 }
 
 fn clean_name(name: &str) -> bool {

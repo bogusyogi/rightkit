@@ -923,6 +923,9 @@ fn after_last_newline(bytes: &[u8]) -> u64 {
 /// `earlier` read of a file that has only grown since, only the new lines are read.
 fn read_rollout_run_state(path: &Path, earlier: Option<Earlier>) -> (RunState, u64) {
     use std::io::{Seek, SeekFrom};
+    if super::tail::is_zstd(path) {
+        return zstd_rollout_run_state(path);
+    }
     let Ok(mut file) = std::fs::File::open(path) else {
         return (RunState::Unknown, 0);
     };
@@ -966,6 +969,23 @@ fn read_rollout_run_state(path: &Path, earlier: Option<Earlier>) -> (RunState, u
     (state, resume)
 }
 
+/// The run state of a `.jsonl.zst` rollout: decompressed in memory, the last
+/// `ROLLOUT_TAIL_BYTES` read like the tail of a `.jsonl`. It is never resumed (`resume` is 0).
+fn zstd_rollout_run_state(path: &Path) -> (RunState, u64) {
+    let Ok(bytes) = super::tail::read_zstd(path) else {
+        return (RunState::Unknown, 0);
+    };
+    let start = bytes
+        .len()
+        .saturating_sub(usize::try_from(ROLLOUT_TAIL_BYTES).unwrap_or(usize::MAX));
+    let state = match last_run_event(&String::from_utf8_lossy(&bytes[start..])) {
+        Some(state) => state,
+        None if start > 0 => RunState::Unknown,
+        None => RunState::Idle,
+    };
+    (state, 0)
+}
+
 /// The run state of a thread, found through its rollout path in the state database.
 fn thread_run_state(id: &str) -> RunState {
     match rollout_path_of(id) {
@@ -1006,6 +1026,18 @@ fn keep_rollout_path(home: &Path, id: &str, recorded: &str) -> PathBuf {
         home.join(recorded)
     } else {
         recorded
+    };
+    let path = if path.is_file() {
+        path
+    } else {
+        let mut archived = path.clone().into_os_string();
+        archived.push(".zst");
+        let archived = PathBuf::from(archived);
+        if archived.is_file() {
+            archived
+        } else {
+            path
+        }
     };
     let mut known = KNOWN_PATHS
         .lock()

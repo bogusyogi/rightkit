@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.4
+
+- The signed member list and removal (`list::MemberList`, `list::CircleMember`, `list::CircleRevoke`), the canonical
+  byte encoder (`wire::Enc`, `wire::platform_tag`) and the encoders of the records a message carries (`list::encode_*`)
+  move here from `rightkit-device-link-core`, which re-exports them under the same paths.
+- New `verify` module: the pure checks a phone makes on those records, with the time and the trusted devices passed
+  in (`verify::verify_list`, `verify::verify_revokes`, `verify::batch_valid`, `verify::check_bound`,
+  `verify::host_admit_check`, `verify::host_grant_check`, `verify::KnownDevice`). The phone library
+  (`rightkit-mesh-ffi` in Pulse) drops its hand-kept copy of the same code (pulse#669).
+
 ## 0.1.3
 
 - `PairedDevice::member_role` reads an unclassified record that holds `admit` (and not `admit_denied`) as `Computer`:

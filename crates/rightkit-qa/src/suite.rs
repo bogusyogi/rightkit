@@ -292,10 +292,12 @@ pub fn explicit_ui_binary(path: &Path) -> Result<PathBuf> {
 /// An explicitly named UI binary, launched from the fixed stash like every other source (macOS keys privacy
 /// grants to the launch path, so the path must not follow the file the caller happened to name). The
 /// control-marker check stays skipped for it, and an app bundle (`.app`) is staged at its fixed path by
-/// `control::launch`.
+/// `control::launch`. With `[ui] door = "owner"` the file is the installed app itself and is not
+/// copied: the owner door is driven on the installed package output, never on a copy of it.
 fn stashed_explicit_ui_binary(cfg: &QaConfig, path: &Path) -> Result<PathBuf> {
     let named = explicit_ui_binary(path)?;
-    if named.is_dir() || crate::binary::is_stashed(&named, &cfg.app_root) {
+    let owner_door = cfg.ui.door == "owner";
+    if owner_door || named.is_dir() || crate::binary::is_stashed(&named, &cfg.app_root) {
         return Ok(named);
     }
     crate::binary::stash_binary(&named, &cfg.app_root, None, false)
@@ -1521,11 +1523,13 @@ fn execute(
     }
     // The failure capture is a screenshot: only a visual scenario takes one.
     if failure.is_some() && ctx.kind == RunKind::Visual {
-        if let Some((c, _)) = &ctx.ui {
-            let p = ctx.log_dir.join("failure.png");
-            if c.screenshot_to(&p).is_ok() {
-                ctx.artifacts.push((format!("{name}/failure.png"), p));
-            }
+        let p = ctx.log_dir.join("failure.png");
+        let taken = match &ctx.ui {
+            Some((c, _)) => c.screenshot_to(&p).is_ok(),
+            None => ctx.owner_failure_shot(&p),
+        };
+        if taken {
+            ctx.artifacts.push((format!("{name}/failure.png"), p));
         }
     }
     let mut problems = vec![];
@@ -1545,7 +1549,9 @@ fn execute(
     let ui_launched = steps.iter().any(|s| s.kind == "ui_launch" && s.ok);
     let token_less_refused = match &ctx.ui {
         Some((c, _)) => Some(c.token_attached() && c.probe_token_required().is_ok()),
-        None => ui_launched.then_some(false),
+        None => ctx
+            .owner_token_less_refused()
+            .or_else(|| ui_launched.then_some(false)),
     };
     let mut launch_env = match &ctx.engine {
         Some(e) => e.env_for(&[]),
@@ -1558,11 +1564,15 @@ fn execute(
     };
     // N2: the receipt records the token file the app was actually handed (the launch picked it),
     // not the world's copy in the workspace environment. One value only.
-    if let Some((c, _)) = &ctx.ui {
+    let given_token_file = match &ctx.ui {
+        Some((c, _)) => Some(c.control_token_file().to_path_buf()),
+        None => ctx.owner_token_file(),
+    };
+    if let Some(file) = given_token_file {
         launch_env.retain(|(k, _)| k != crate::control::token::ENV_AUTH_FILE);
         launch_env.push((
             crate::control::token::ENV_AUTH_FILE.to_string(),
-            c.control_token_file().to_string_lossy().into_owned(),
+            file.to_string_lossy().into_owned(),
         ));
     }
     let engine_path = ctx.engine.as_ref().map(|e| e.binary.clone());
