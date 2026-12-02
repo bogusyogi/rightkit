@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.97
+
+- GC-A35: the compile stage starts the sidecar cargo builds on the broker before the local web build and the Windows identity step, so the broker is not idle while the gate works locally (HeardRight run 6 on 0.6.96 stopped on a 19.5 s JOB_GAP). `stage-sidecar --prebuild-only` warms them; the staging that follows stays authoritative and the Tauri build still waits for dist.
+- ADR-0005 gate step 4: an app's `rightkit-control` must come from a registry at a pinned version and checksum (`control-service.mjs`, `control-service-pin.json`, early check EC-08 `control-service-unpinned`); a no-fake-data scan; the dev-lane QA marker expectations, `qa-web-pairing.mjs` and the sidecar `devFeatures` key are deleted.
+- `app-acceptance-run` refuses to start on battery (a run on battery is suspended mid-build).
+- `ci/rk-pipeline.json` pins the Dell broker rustright-d09ce10 (`attestation.win32.brokerDigest` a34f17fd...).
+
 ## 0.6.95
 
 - The crates of one Cargo workspace compile together again. A run now sends the broker one request per Cargo workspace, stage (lint, docs, test build) and feature set, naming every crate of that workspace that has no stored pass. Before, the gate asked Cargo how each crate's shared dependencies resolve alone and in the group (`cargo tree`), and sent every crate that differed to the broker by itself; the broker runs one cargo call of an app at a time, so those ran one after another and rebuilt the same dependencies. Measured on the Dell on 29 Nov: CodeRight, 61 requests, 32 of them run one after another in 7,464 s and 29 cut at the two-hour queue deadline; Legion, 81 requests, 13 cut. Planned on the same commits with this release: Legion 3 requests, CodeRight 12, HeardRight 7, Pulse 31 (Pulse is seven separate Cargo workspaces). `feature-partition.mjs` and its tests are removed (GATE-CONTRACT GC-A18; bogusyogi/rightkit#1754).

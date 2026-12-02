@@ -125,7 +125,7 @@
         "reason": "ci/asset-gated.json: FFmpeg binary for the media cross-check (tests/media_ffmpeg.rs); its skip-handling tests also print SKIP markers by design; the publish workflow does not provision them, so those tests print SKIP markers recorded in the receipts and the crate's own compile, clippy, doc and remaining tests still qualify it. The crate refuses Linux (util::platform: macOS and Windows only), so its unit & integration tests are cfg-gated to macOS and Windows and the Linux direct-origin lane runs none, which a crate may do (zero tests qualify; publish.mjs takes allow_no_test for npm packages only); the macOS and Windows verify jobs run every test."
       },
       "@rightkit/release": {
-        "version": "0.6.96",
+        "version": "0.6.97",
         "allow": [
           "allow_missing_assets"
         ],
@@ -256,7 +256,7 @@
       "host": "BOGUS-DELL",
       "keyId": "5feb907f576bf36569e336f025623f6710759ee3571da9bd30e6af8be370a0c6",
       "publicKey": "04404cf79f43f03b8d0d442360f3561d2119c3783eeb6eb09ae566a29da15373ff2a461a50fe9d5317142ccf1305a8072beddecd12a20ce1301a45503fc383cf2e",
-      "brokerDigest": "ba17875ee74007dcfa28ffd0d3a33d199d87e480be680e23c3877f974bc24052",
+      "brokerDigest": "a34f17fdc707c7c6371dc50dfe6b00f9c89bd242c7253097337cb9fd2e3fd20e",
       "note": "Enrollment of the Dell's installed broker for receipt verification, read from its control root and runtime manifest by RightBoss D (2026-10-28); rotated to rustright-b1d0fae (2026-12-02).",
       "cargoSha256": "aa5b8980be3681899fde765ba47e2ed361463ae9dd8ee7cd1963c18d23743a0f",
       "cargoPath": "C:\\Users\\adrds\\.rustup\\toolchains\\1.99.1-x86_64-pc-windows-msvc\\bin\\cargo.exe",
