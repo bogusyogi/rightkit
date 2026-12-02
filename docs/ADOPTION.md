@@ -88,7 +88,7 @@ Status values compare each pin with the latest published version (registry-recor
 | `rightkit-captions` | crates.io | 0.1.1 | 0.1.1 | 1 | cutright | - |
 | `rightkit-catalog` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
 | `rightkit-channel-memory` | crates.io | 0.2.3 | 0.2.3 | 1 | postright | 1 vendored copy |
-| `rightkit-chat-bridge` | crates.io | 0.2.10 | 0.2.9 | 0 | none | - |
+| `rightkit-chat-bridge` | crates.io | 0.2.11 | 0.2.9 | 0 | none | - |
 | `rightkit-child-process` | crates.io | 0.5.17 | 0.5.17 | 9 | coderight, cutright, genright, heardright, legion, mailright, postright, scraperight, viewright | 10 stale |
 | `rightkit-clipboard` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
 | `rightkit-clipboard-history` | crates.io | 0.4.0 | 0.4.0 | 0 | none | - |
@@ -123,7 +123,7 @@ Status values compare each pin with the latest published version (registry-recor
 | `rightkit-device` | crates.io | 0.5.2 | 0.5.2 | 8 | coderight, cutright, genright, heardright, mailright, postright, scraperight, viewright | 7 stale |
 | `rightkit-device-link` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
 | `rightkit-device-link-core` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
-| `rightkit-device-link-types` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
+| `rightkit-device-link-types` | crates.io | 0.1.3 | 0.1.2 | 0 | none | - |
 | `rightkit-dictation-app-runtime` | crates.io | 0.3.3 | 0.3.3 | 1 | heardright | - |
 | `rightkit-dictation-command-host` | crates.io | 0.3.4 | 0.3.4 | 1 | heardright | - |
 | `rightkit-dictation-core` | crates.io | 0.3.7 | 0.3.7 | 1 | heardright | - |
