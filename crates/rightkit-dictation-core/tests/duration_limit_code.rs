@@ -1,6 +1,5 @@
 use rightkit_dictation_core::engine::{
-    check_duration_limit, is_duration_limit_message, ERROR_DURATION_LIMIT,
-    FREE_TRANSCRIBE_MAX_SECS,
+    check_duration_limit, is_duration_limit_message, ERROR_DURATION_LIMIT, FREE_TRANSCRIBE_MAX_SECS,
 };
 
 #[test]
@@ -21,7 +20,9 @@ fn the_sentence_stays_the_message() {
 
 #[test]
 fn other_errors_are_not_the_duration_limit() {
-    assert!(!is_duration_limit_message("ffmpeg could not read this file"));
+    assert!(!is_duration_limit_message(
+        "ffmpeg could not read this file"
+    ));
     assert!(!is_duration_limit_message(""));
 }
 
