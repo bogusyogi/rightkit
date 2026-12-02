@@ -1791,6 +1791,10 @@ impl Control {
 
     fn rpc_within(&self, method: &str, params: Value, request_timeout: Duration) -> Result<Value> {
         require_order_token(self.auth.as_deref(), method)?;
+        // SSOT 1.4 O4: an app that has died is reported at the next order, not after that order's whole request timeout.
+        if !is_alive(self.pid) {
+            return err(format!("{method}: the app (pid {}) has exited; the order was not sent", self.pid));
+        }
         let replayable = matches!(method, "health" | "dom" | "ax" | "screenshot" | "move");
         let mut g = self.client.lock().unwrap();
         for attempt in 0..2 {
@@ -1818,8 +1822,9 @@ impl Control {
                 Err(CallError::TimedOut) => {
                     *g = None;
                     return err(format!(
-                        "{method}: no reply within {}ms; connection aborted",
-                        request_timeout.as_millis()
+                        "{method}: no reply within {}ms; connection aborted{}",
+                        request_timeout.as_millis(),
+                        if is_alive(self.pid) { "" } else { "; the app has exited" }
                     ));
                 }
                 Err(CallError::Service(e)) if e.retryable && replayable && attempt == 0 => {
