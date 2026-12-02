@@ -2475,7 +2475,7 @@
       "files": {
         "Cargo.toml": "ce5bee406708ae8e36acf0b85a3df2c48bbb540c09455abae0668d4a27b02267",
         "README.md": "2a7c250cf674ea7a29db3b2f93367691102bb0e44ec155b50f6186e64f5be910",
-        "src/main.rs": "ec89757f6e854649383ac355a419d5977b51f236e7ee1a5767bfe00bd8a358eb"
+        "src/main.rs": "503b0fe3e42905699d8b65a6fde96ae3c5f93b8495b8b8a84520b808de741e06"
       },
       "aggregateSha256": "f1c6621c5d16d7b5c2b21b3bf3e0f9cd8cfecea13e917c96e8ed5ae0a0c732ea"
     },
