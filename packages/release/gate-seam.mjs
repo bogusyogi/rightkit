@@ -211,7 +211,7 @@ export function classifyToolDeath({ status, signal = null, platform = process.pl
   return null;
 }
 
-export function judgeSeamOutcome({ child, stderr, commit, tree, classA = null, expect = null, fsApi = fs }) {
+export function judgeSeamOutcome({ child, stderr, commit, tree, classA = null, expect = null, fsApi = fs, acceptPending = false }) {
   let result;
   try { result = parseResultLine(stderr); } catch (e) { return { status: "fail", code: e.code, detail: e.message, result: null, evidence: null }; }
   if (result.code) {
@@ -228,6 +228,9 @@ export function judgeSeamOutcome({ child, stderr, commit, tree, classA = null, e
   }
   // RUSTRIGHT_RETURN_AT_EXIT: the client left at the broker's EXITED event (process gone, tree reaped). Nothing is proved yet: the row stays
   // unsettled until its receipt is read by id (`rustright receipt <id>`, settleSeamReceipt) before the stage closes.
+  // Only a caller that asked for it (acceptPending) and settles the receipt later may see "pending"; to any other caller a pending line
+  // proves nothing and the row fails, so no Class B row or other seam caller can read it as a pass.
+  if (result.receiptPending === true && !acceptPending) return { status: "fail", code: "RECEIPT_PENDING", detail: `request ${result.requestId} returned before its receipt, which this caller did not ask for; the row proves nothing`, result, evidence: null, receiptRead: false };
   if (result.receiptPending === true) return { status: "pending", code: null, detail: `request ${result.requestId} exited ${result.exit}; its receipt is read by id before the stage closes`, result, evidence: null, receiptRead: false };
   if (result.exit === NOT_EXECUTED_EXIT && result.requestId === null) return { status: "fail", code: "RK_NOT_EXECUTED", detail: "the client reported exit 125 with no request admitted and no code", result, evidence: null };
   if (child && typeof child.signal === "string" && child.signal) return { status: "fail", code: "CLIENT_KILLED", detail: `the client was stopped by ${child.signal} before the row completed`, result, evidence: null };

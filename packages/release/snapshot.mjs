@@ -636,6 +636,7 @@ export function containLockHolder(lockFile, token, { ops = windowsJobOps, pid = 
   fs.writeFileSync(jobRecordOf(lockFile), JSON.stringify(record));
   return record;
 }
+export const RELEASE_COUNT_MS = 30_000;
 export function queryJobHolder(file, { job, timeoutMs = 5000, sleep = sleepMs } = {}) {
   if (typeof job !== "string" || !job) throw new Error("a fresh count needs the job it is about");
   const nonce = crypto.randomBytes(16).toString("hex"); const query = `${file}.query`; const ack = `${file}.ack`;
@@ -760,7 +761,11 @@ export function acquireSnapshotLock(lockFile, hooks = {}, { body: seamBody = nul
     process.env[LOCK_CHILDREN_ENV] = childrenDirOf(targetFile);
     const release = () => {
       if (!heldAt(targetFile)) return;
-      if (liveLockChildren(targetFile, { self: 1 }).length) return;
+      // A release is the one time the holder's count decides whether the lock goes, so a host under load (its job holder answering
+      // after the 5 s every other count allows) does not leave this process's own lock held (pack26, 2026-12-02: a 28 s test, then busy).
+      const patient = (file, o) => windowsJobLive(file, { ...o, query: (f, q) => queryJobHolder(f, { ...q, timeoutMs: RELEASE_COUNT_MS }) });
+      const live = liveLockChildren(targetFile, { self: 1, windowsJob: patient });
+      if (live.length) { release.kept = live.map(String); return; }
       try { fs.rmSync(childrenDirOf(targetFile), { recursive: true, force: true }); } catch {  }
       fs.rmSync(targetFile, { force: true });
       if (heldLockFile === targetFile) { heldLockFile = null; delete process.env[LOCK_CHILDREN_ENV]; }

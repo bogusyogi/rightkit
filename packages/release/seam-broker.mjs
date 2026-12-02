@@ -69,11 +69,11 @@ function runSeamCall(argv, { cwd, env, stdio = "pipe", client = "rustright", spa
   if (early) env[RETURN_AT_EXIT_ENV] = "1";
   const r = spawnSync(client, argv, { cwd, env, stdio: stdio === "inherit" ? ["ignore", "inherit", "pipe"] : "pipe", encoding: "utf8", maxBuffer, windowsHide: true });
   if (r.error) return { result: { status: 1, signal: null, stdout: "", stderr: String(r.error.message ?? r.error), error: r.error, refusal: { code: "SPAWN_ERROR", message: String(r.error.message ?? r.error) } }, ledger: { status: "unsettled", settled: false, code: "SPAWN_ERROR" } };
-  const judged = judgeSeamOutcome({ child: r, stderr: r.stderr ?? "", commit: env[GATE_COMMIT_ENV], tree: null, classA, expect });
+  const judged = judgeSeamOutcome({ child: r, stderr: r.stderr ?? "", commit: env[GATE_COMMIT_ENV], tree: null, classA, expect, acceptPending: early });
   if (judged.status === "pending") {
     const exit = judged.result.exit;
-    if (!early || (Number.isInteger(r.status) && r.status !== exit)) {
-      const message = !early ? `request ${judged.result.requestId} returned before its receipt although this call did not ask to` : `the client exited ${r.status} but its result line says ${exit}`;
+    if (Number.isInteger(r.status) && r.status !== exit) {
+      const message = `the client exited ${r.status} but its result line says ${exit}`;
       return { result: { status: 1, signal: r.signal ?? null, stdout: r.stdout ?? "", stderr: r.stderr ?? "", error: null, refusal: { code: "RESULT_EXIT_MISMATCH", message } }, ledger: { status: "unsettled", settled: false, code: "RESULT_EXIT_MISMATCH", message, requestId: judged.result.requestId } };
     }
     return {

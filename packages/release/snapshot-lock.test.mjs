@@ -66,6 +66,7 @@ test("a legacy lock whose holder is proven gone is reclaimed by the next taker, 
   assert.equal(JSON.parse(fs.readFileSync(f.lockFile, "utf8")).token, release.token);
   assert.equal(fs.existsSync(`${f.lockFile}.reclaim`), false, "the reclaim reservation never outlives the reclaim");
   release();
+  assert.equal(release.held(), false, `the taker's release frees the lock (kept for: ${JSON.stringify(release.kept ?? null)})`);
   const fresh = take(f); assert.equal(fresh.reclaimed, undefined, "a free snapshot reclaims nothing"); fresh();
 });
 

@@ -360,7 +360,9 @@ test("(A) a lost receipt leaves its row unsettled: the stage fails and keeps the
 });
 
 test("(A) a pending result line is well formed or refused, and judges pending, never pass", () => {
-  assert.equal(judgeSeamOutcome({ child: { status: 3 }, stderr: line({ exit: 3, outputDir: null, receipt: null, receiptPersisted: false, receiptPending: true }), commit, tree }).status, "pending");
-  assert.equal(seamSettled(judgeSeamOutcome({ child: { status: 0 }, stderr: pendingLine("q1"), commit, tree })), false);
+  assert.equal(judgeSeamOutcome({ child: { status: 3 }, stderr: line({ exit: 3, outputDir: null, receipt: null, receiptPersisted: false, receiptPending: true }), commit, tree, acceptPending: true }).status, "pending");
+  assert.equal(seamSettled(judgeSeamOutcome({ child: { status: 0 }, stderr: pendingLine("q1"), commit, tree, acceptPending: true })), false);
+  const unasked = judgeSeamOutcome({ child: { status: 0 }, stderr: pendingLine("q1"), commit, tree });
+  assert.equal(unasked.status, "fail", "a caller that did not ask to return at exit never reads a pending line as a pass (Class B rows)"); assert.equal(unasked.code, "RECEIPT_PENDING"); assert.equal(seamSettled(unasked), false);
   assert.equal(judgeSeamOutcome({ child: { status: 0 }, stderr: line({ receiptPending: true }), commit, tree }).code, "BAD_RESULT_LINE", "a pending line naming a receipt is malformed");
 });
