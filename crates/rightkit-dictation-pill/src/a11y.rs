@@ -158,18 +158,31 @@ impl IRawElementProviderSimple_Impl for Root_Impl {
 
     fn GetPropertyValue(&self, property: UIA_PROPERTY_ID) -> Result<VARIANT> {
         let tree = lock(&self.tree);
-        Ok(match property {
-            UIA_NamePropertyId => VARIANT::from(tree.name.as_str()),
-            UIA_ControlTypePropertyId => VARIANT::from(UIA_PaneControlTypeId.0),
-            UIA_LiveSettingPropertyId => VARIANT::from(tree.live.setting().0),
-            UIA_AutomationIdPropertyId => VARIANT::from(surface_key(self.surface)),
-            UIA_IsControlElementPropertyId
-            | UIA_IsContentElementPropertyId
-            | UIA_IsEnabledPropertyId => VARIANT::from(true),
-            UIA_IsKeyboardFocusablePropertyId | UIA_HasKeyboardFocusPropertyId => {
-                VARIANT::from(false)
-            }
-            _ => VARIANT::default(),
+        Ok(if property == UIA_NamePropertyId {
+            VARIANT::from(tree.name.as_str())
+        } else if property == UIA_ControlTypePropertyId {
+            VARIANT::from(UIA_PaneControlTypeId.0)
+        } else if property == UIA_LiveSettingPropertyId {
+            VARIANT::from(tree.live.setting().0)
+        } else if property == UIA_AutomationIdPropertyId {
+            VARIANT::from(surface_key(self.surface))
+        } else if [
+            UIA_IsControlElementPropertyId,
+            UIA_IsContentElementPropertyId,
+            UIA_IsEnabledPropertyId,
+        ]
+        .contains(&property)
+        {
+            VARIANT::from(true)
+        } else if [
+            UIA_IsKeyboardFocusablePropertyId,
+            UIA_HasKeyboardFocusPropertyId,
+        ]
+        .contains(&property)
+        {
+            VARIANT::from(false)
+        } else {
+            VARIANT::default()
         })
     }
 
@@ -182,12 +195,14 @@ impl IRawElementProviderFragment_Impl for Root_Impl {
     fn Navigate(&self, direction: NavigateDirection) -> Result<IRawElementProviderFragment> {
         let id = {
             let tree = lock(&self.tree);
-            match direction {
-                NavigateDirection_FirstChild => tree.children.first(),
-                NavigateDirection_LastChild => tree.children.last(),
-                _ => None,
-            }
-            .map(|entry| entry.id)
+            let child = if direction == NavigateDirection_FirstChild {
+                tree.children.first()
+            } else if direction == NavigateDirection_LastChild {
+                tree.children.last()
+            } else {
+                None
+            };
+            child.map(|entry| entry.id)
         };
         id.map(|id| self.child(id)).ok_or_else(Error::empty)
     }
@@ -279,19 +294,29 @@ impl IRawElementProviderSimple_Impl for Child_Impl {
             .iter()
             .find(|entry| entry.id == self.id)
             .ok_or_else(gone)?;
-        Ok(match property {
-            UIA_NamePropertyId => VARIANT::from(entry.name.as_str()),
-            UIA_ControlTypePropertyId => VARIANT::from(UIA_ButtonControlTypeId.0),
-            UIA_AutomationIdPropertyId => {
-                VARIANT::from(format!("{}-{}", surface_key(self.surface), self.id).as_str())
-            }
-            UIA_IsControlElementPropertyId
-            | UIA_IsContentElementPropertyId
-            | UIA_IsEnabledPropertyId => VARIANT::from(true),
-            UIA_IsKeyboardFocusablePropertyId | UIA_HasKeyboardFocusPropertyId => {
-                VARIANT::from(false)
-            }
-            _ => VARIANT::default(),
+        Ok(if property == UIA_NamePropertyId {
+            VARIANT::from(entry.name.as_str())
+        } else if property == UIA_ControlTypePropertyId {
+            VARIANT::from(UIA_ButtonControlTypeId.0)
+        } else if property == UIA_AutomationIdPropertyId {
+            VARIANT::from(format!("{}-{}", surface_key(self.surface), self.id).as_str())
+        } else if [
+            UIA_IsControlElementPropertyId,
+            UIA_IsContentElementPropertyId,
+            UIA_IsEnabledPropertyId,
+        ]
+        .contains(&property)
+        {
+            VARIANT::from(true)
+        } else if [
+            UIA_IsKeyboardFocusablePropertyId,
+            UIA_HasKeyboardFocusPropertyId,
+        ]
+        .contains(&property)
+        {
+            VARIANT::from(false)
+        } else {
+            VARIANT::default()
         })
     }
 
@@ -312,14 +337,14 @@ impl IRawElementProviderFragment_Impl for Child_Impl {
                 .iter()
                 .position(|entry| entry.id == self.id)
                 .ok_or_else(gone)?;
-            match direction {
-                NavigateDirection_NextSibling => tree.children.get(index + 1),
-                NavigateDirection_PreviousSibling => {
-                    index.checked_sub(1).and_then(|i| tree.children.get(i))
-                }
-                _ => None,
-            }
-            .map(|entry| entry.id)
+            let sibling = if direction == NavigateDirection_NextSibling {
+                tree.children.get(index + 1)
+            } else if direction == NavigateDirection_PreviousSibling {
+                index.checked_sub(1).and_then(|i| tree.children.get(i))
+            } else {
+                None
+            };
+            sibling.map(|entry| entry.id)
         };
         id.map(|id| self.sibling(id)).ok_or_else(Error::empty)
     }
