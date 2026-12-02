@@ -28,7 +28,29 @@ export function seamEnvPresent(env) {
   return Boolean(env && typeof env[GATE_COMMIT_ENV] === "string" && /^[0-9a-f]{40}$/.test(env[GATE_COMMIT_ENV]) && typeof env[CLASS_A_ENV] === "string" && path.isAbsolute(env[CLASS_A_ENV]));
 }
 
-function runSeamCall(argv, { cwd, env, stdio = "pipe", client = "rustright", spawnSync = nodeSpawnSync, maxBuffer = 1 << 28, fsApi = fs }) {
+export const RETURN_AT_EXIT_ENV = "RUSTRIGHT_RETURN_AT_EXIT";
+
+function seamLedgerOf(judged, childStatus) {
+  const pass = judged.status === "pass";
+  const preAdmissionRefusal = Boolean(judged.result) && !judged.evidence && judged.receiptRead !== true && judged.result.requestId === null;
+  const settled = seamSettled(judged);
+  const status = pass ? (childStatus ?? 0) : (Number.isInteger(childStatus) && childStatus !== 0 ? childStatus : (preAdmissionRefusal ? 125 : 1));
+  const evidence = judged.evidence ? { outputDir: judged.evidence.outputDir, targetTriple: judged.evidence.targetTriple, requestId: judged.evidence.requestId, receipt: judged.evidence.receiptPath, receiptSha256: judged.evidence.receiptSha256 } : {};
+  return { pass, status, evidence, ledger: { status: pass ? "verified" : !settled ? "unsettled" : preAdmissionRefusal ? "refused" : "failed", settled, ...(pass ? {} : { code: judged.code, message: String(judged.detail ?? "").slice(0, 2000) }), ...evidence } };
+}
+
+// Reads the receipt of a call that returned at exit, by its request id from the broker, and judges it exactly as a call that waited:
+// the same receipt, commit, verdict and argv checks, and the exit the client reported at exit must be the receipt's.
+export function settleSeamReceipt(row, { client = row?.client ?? "rustright", env = process.env, spawnSync = nodeSpawnSync, maxBuffer = 1 << 24, fsApi = fs } = {}) {
+  const { [RETURN_AT_EXIT_ENV]: _early, ...rest } = env ?? {}; void _early;
+  const r = spawnSync(client, ["receipt", row.requestId], { cwd: row.cwd, env: rest, stdio: "pipe", encoding: "utf8", maxBuffer, windowsHide: true });
+  if (r.error) return { status: "unsettled", settled: false, code: "RECEIPT_UNREAD", message: `the receipt of request ${row.requestId} cannot be read from the broker (${r.error.message ?? r.error})` };
+  const judged = judgeSeamOutcome({ child: { status: row.exit, signal: null }, stderr: r.stderr ?? "", commit: row.commit, tree: null, classA: row.classA ?? null, expect: { argv: row.argv, cwd: row.cwd, adapter: row.adapter ?? null }, fsApi });
+  if (judged.status === "pending") return { status: "unsettled", settled: false, code: "RECEIPT_UNREAD", message: `the broker answered request ${row.requestId} with no receipt` };
+  return seamLedgerOf(judged, row.exit).ledger;
+}
+
+function runSeamCall(argv, { cwd, env, stdio = "pipe", client = "rustright", spawnSync = nodeSpawnSync, maxBuffer = 1 << 28, fsApi = fs, returnAtExit = false }) {
   const isAdapter = argv[0] === "run";
   const expect = { argv: isAdapter ? argv.slice(3) : argv.slice(1), cwd, adapter: isAdapter ? argv[1] : null };
   if (!seamEnvPresent(env)) throw new TypeError("seam call: the environment carries no seam (RUSTRIGHT_GATE_COMMIT and RUSTRIGHT_CLASS_A)");
@@ -41,18 +63,29 @@ function runSeamCall(argv, { cwd, env, stdio = "pipe", client = "rustright", spa
   catch (error) { const message = `${error.message}; nothing was submitted`; return { result: { status: 125, signal: null, stdout: "", stderr: `rightkit-gate: RK_CONTRACT_RUN: ${message}\n`, error: null, refusal: { code: "RK_CONTRACT_RUN", message } }, ledger: { status: "refused", settled: true, code: "RK_CONTRACT_RUN", message } }; }
   delete env[RECEIPT_NONCE_ENV];
   if (tag) env[RECEIPT_NONCE_ENV] = tag.nonce;
+  // A contract-test run records each job with its receipt as the call returns, so it always waits for the receipt.
+  const early = returnAtExit === true && !tag;
+  delete env[RETURN_AT_EXIT_ENV];
+  if (early) env[RETURN_AT_EXIT_ENV] = "1";
   const r = spawnSync(client, argv, { cwd, env, stdio: stdio === "inherit" ? ["ignore", "inherit", "pipe"] : "pipe", encoding: "utf8", maxBuffer, windowsHide: true });
   if (r.error) return { result: { status: 1, signal: null, stdout: "", stderr: String(r.error.message ?? r.error), error: r.error, refusal: { code: "SPAWN_ERROR", message: String(r.error.message ?? r.error) } }, ledger: { status: "unsettled", settled: false, code: "SPAWN_ERROR" } };
   const judged = judgeSeamOutcome({ child: r, stderr: r.stderr ?? "", commit: env[GATE_COMMIT_ENV], tree: null, classA, expect });
-  const pass = judged.status === "pass";
-  const preAdmissionRefusal = Boolean(judged.result) && !judged.evidence && judged.receiptRead !== true && judged.result.requestId === null;
-  const settled = seamSettled(judged);
-  const status = pass ? (r.status ?? 0) : (Number.isInteger(r.status) && r.status !== 0 ? r.status : (preAdmissionRefusal ? 125 : 1));
-  const evidence = judged.evidence ? { outputDir: judged.evidence.outputDir, targetTriple: judged.evidence.targetTriple, requestId: judged.evidence.requestId, receipt: judged.evidence.receiptPath, receiptSha256: judged.evidence.receiptSha256 } : {};
+  if (judged.status === "pending") {
+    const exit = judged.result.exit;
+    if (!early || (Number.isInteger(r.status) && r.status !== exit)) {
+      const message = !early ? `request ${judged.result.requestId} returned before its receipt although this call did not ask to` : `the client exited ${r.status} but its result line says ${exit}`;
+      return { result: { status: 1, signal: r.signal ?? null, stdout: r.stdout ?? "", stderr: r.stderr ?? "", error: null, refusal: { code: "RESULT_EXIT_MISMATCH", message } }, ledger: { status: "unsettled", settled: false, code: "RESULT_EXIT_MISMATCH", message, requestId: judged.result.requestId } };
+    }
+    return {
+      result: { status: exit, signal: r.signal ?? null, stdout: r.stdout ?? "", stderr: r.stderr ?? "", error: null, requestId: judged.result.requestId, receiptPending: true },
+      ledger: { status: "pending-receipt", settled: false, requestId: judged.result.requestId, exit, commit: env[GATE_COMMIT_ENV], classA, client },
+    };
+  }
+  const { pass, status, evidence, ledger } = seamLedgerOf(judged, r.status);
   if (tag) { try { recordContractJob(tag, { argv, cwd, requestId: evidence.requestId ?? judged.result?.requestId ?? null, receipt: evidence.receipt ?? null, receiptSha256: evidence.receiptSha256 ?? null, status }, { fsApi }); } catch {  } }
   return {
     result: { status, signal: r.signal ?? null, stdout: r.stdout ?? "", stderr: r.stderr ?? "", error: null, ...evidence, ...(pass ? {} : { refusal: { code: judged.code, message: judged.detail } }) },
-    ledger: { status: pass ? "verified" : !settled ? "unsettled" : preAdmissionRefusal ? "refused" : "failed", settled, ...(pass ? {} : { code: judged.code, message: String(judged.detail ?? "").slice(0, 2000) }), ...evidence },
+    ledger,
   };
 }
 

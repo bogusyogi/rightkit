@@ -7,7 +7,7 @@ import { judgeSeamOutcome, seamSettled, receiptIsTerminalFor, classAVerdict, wri
 import { BUILD_CONTROL_PROTOCOL, verdictForCwd } from "./seam-broker.mjs";
 import { runShim, SHIM_MAP_SCHEMA } from "./cargo-target-shim.mjs";
 import { seamRunState } from "./deterministic-scans.mjs";
-import { runStageAdapter, runStageCargo, installStageCarrier, carriedOutputDir } from "./stage-seam.mjs";
+import { runStageAdapter, runStageCargo, installStageCarrier, carriedOutputDir, settlePendingSeam } from "./stage-seam.mjs";
 import { readLedgerDir, appendLedger } from "./cargo-ledger.mjs";
 import { runScans } from "./deterministic-scans.mjs";
 
@@ -309,4 +309,58 @@ test("a seam row names no target directory: the broker pins it, so CARGO_TARGET_
     assert.deepEqual(Object.keys(seen[0].env).filter((k) => /^(CARGO_TARGET_DIR|CARGO_BUILD_TARGET_DIR)$/i.test(k)), [], `no target directory reaches the client (${JSON.stringify(rowEnv)})`);
     assert.equal(fs.readdirSync(sentinelRoot).length, 0, "no sentinel directory is made for a seam row");
   }
+});
+
+// Pulse (A), 2026-12-02: an adapter call returns at the broker's EXITED event; its receipt is read by id before the stage closes.
+const pendingLine = (requestId) => line({ requestId, outputDir: null, receipt: null, receiptPersisted: false, receiptPending: true });
+function returnedAtExit() {
+  const s = stage(); const cwd = path.join(s.snap, "app"); const sent = [];
+  const submit = (cmd, args, opts) => { sent.push({ args, early: opts.env.RUSTRIGHT_RETURN_AT_EXIT }); return { status: 0, signal: null, stdout: "", stderr: pendingLine(args[4] === "build" ? "q1" : "q2") }; };
+  assert.equal(runStageAdapter("rightkit-pnpm", ["run", "build"], { cwd, env: s.env }, { map: s.map, spawn: submit }).status, 0);
+  assert.equal(runStageAdapter("rightkit-pnpm", ["run", "test"], { cwd, env: s.env }, { map: s.map, spawn: submit }).status, 0, "the dependent step runs on the exit status");
+  assert.deepEqual(sent.map((c) => c.early), ["1", "1"], "each adapter call asks to return at exit");
+  assert.deepEqual(readLedgerDir(s.map.ledgerDir).entries.map((e) => [e.requestId, e.status, e.settled]), [["q1", "pending-receipt", false], ["q2", "pending-receipt", false]]);
+  return { ...s, cwd };
+}
+
+test("(A) a receipt that fails verification after the dependent step ran fails the stage, names the job and that step, and hands nothing on", () => {
+  const { installed, map, cwd } = returnedAtExit();
+  const out = path.join(path.dirname(cwd), "out");
+  const asked = [];
+  const receipts = (cmd, args) => {
+    asked.push(args.join(" "));
+    const id = args[1];
+    const receipt = receiptFor(path.dirname(cwd), { jobId: id, argv: id === "q1" ? ["run", "build"] : ["run", "test"], workspace: cwd, gate: id === "q1" ? { snapshotUnchanged: false } : {} });
+    return { status: 0, signal: null, stdout: "", stderr: line({ requestId: id, outputDir: out, receipt }) };
+  };
+  assert.equal(settlePendingSeam(map.ledgerDir, { spawn: receipts }), 2);
+  assert.deepEqual(asked, ["receipt q1", "receipt q2"], "each receipt is read by its request id from the broker");
+  const rows = new Map(readLedgerDir(map.ledgerDir).entries.map((e) => [e.requestId, e]));
+  assert.equal(rows.get("q1").status, "failed"); assert.equal(rows.get("q1").code, "RK_SNAPSHOT_CHANGED");
+  assert.match(rows.get("q1").message, /request q1 \(rightkit-pnpm run build\).*the next step, rightkit-pnpm run test, had already run on its output/);
+  assert.equal(rows.get("q2").status, "verified");
+  assert.equal(settlePendingSeam(map.ledgerDir, { spawn: () => assert.fail("a settled row is not read again") }), 0);
+  return installed.problems().then((problems) => {
+    assert.equal(problems.length, 1, "the stage fails"); assert.match(problems[0], /q1/);
+    assert.equal(installed.outputDirs().length, 1, "only the verified call's output is handed on");
+  });
+});
+
+test("(A) a lost receipt leaves its row unsettled: the stage fails and keeps the door's lock", async () => {
+  const { installed, map } = returnedAtExit();
+  const lost = (cmd, args) => (args[1] === "q1"
+    ? { status: 125, signal: null, stdout: "", stderr: `rustright-result ${JSON.stringify({ requestId: "q1", exit: 125, signal: null, outputDir: null, receipt: null, receiptPersisted: false, code: "RK_CLIENT_ERROR", message: "request q1 is not known" })}\n` }
+    : { status: null, signal: null, stdout: "", stderr: "", error: new Error("spawn ENOENT") });
+  settlePendingSeam(map.ledgerDir, { spawn: lost });
+  const rows = new Map(readLedgerDir(map.ledgerDir).entries.map((e) => [e.requestId, e]));
+  for (const id of ["q1", "q2"]) { assert.equal(rows.get(id).status, "unsettled"); assert.equal(rows.get(id).settled, false); assert.match(rows.get(id).message, new RegExp(`request ${id}`)); }
+  assert.equal(installed.seamUnsettled(), 2);
+  assert.equal((await installed.problems()).length, 2);
+  assert.equal(installed.outputDirs().length, 0);
+});
+
+test("(A) a pending result line is well formed or refused, and judges pending, never pass", () => {
+  assert.equal(judgeSeamOutcome({ child: { status: 3 }, stderr: line({ exit: 3, outputDir: null, receipt: null, receiptPersisted: false, receiptPending: true }), commit, tree }).status, "pending");
+  assert.equal(seamSettled(judgeSeamOutcome({ child: { status: 0 }, stderr: pendingLine("q1"), commit, tree })), false);
+  assert.equal(judgeSeamOutcome({ child: { status: 0 }, stderr: line({ receiptPending: true }), commit, tree }).code, "BAD_RESULT_LINE", "a pending line naming a receipt is malformed");
 });

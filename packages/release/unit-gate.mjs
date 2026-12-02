@@ -13,7 +13,7 @@ import { SWAP_HELPER_ARCHIVE_BIN, exclusionsFor } from "./pack-digest.mjs";
 import { verifyQualificationReceipts } from "./qualification-verify.mjs";
 import { makeCiCompileProof, verifyCiCompileProof } from "./ci-compile-admission.mjs";
 import { assignJobs, describeCommand, directRowsNotRun, expectedStageCommands } from "./stage-commands.mjs";
-import { carriedCargoMapOf } from "./stage-seam.mjs";
+import { carriedCargoMapOf, settlePendingSeam } from "./stage-seam.mjs";
 import { UNSCOPED, readLedger, readLedgerDir } from "./cargo-ledger.mjs";
 import { resolveManagedRoots } from "./managed-roots.mjs";
 import { controlPlaneProblem } from "./control-plane.mjs";
@@ -327,6 +327,11 @@ export async function runUnitGate({ selector, to, root, commonDir, commit, tree,
   const collectReceipts = (stage, ids, before = new Set()) => {
     if (!attested || !ATTESTED_STAGES.includes(stage)) return;
     const dir = stageLedgerDir();
+    if (dir) {
+      settlePendingSeam(dir, { env: { ...env, ...envExtra } });
+      const bad = readLedgerDir(dir).entries.filter((e) => e.mode === "seam" && !before.has(e.id) && e.status !== "verified");
+      if (bad.length) throw new Error(`the ${stage} stage's broker call ${bad[0].adapter ?? "cargo"} ${(bad[0].argv ?? []).join(" ")} is ${bad[0].status}${bad[0].code ? ` (${bad[0].code})` : ""}: ${bad[0].message ?? "no receipt"} (${bad.length} call(s) not verified); the stage fails and nothing from it is kept`);
+    }
     const seamReceipts = dir ? readSeamStageReceipts(dir, before) : [];
     const fetched = [...[...new Set(ids ?? [])].filter((id) => !seamReceipts.some((r) => r.id === id)).map((id) => fetchReceipt(id)), ...seamReceipts];
     const rows = stageCommands({ unit, root, platform })[stage];

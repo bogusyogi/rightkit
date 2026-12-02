@@ -5,7 +5,7 @@ import { spawnSync } from "./background-process.mjs";
 import { CARGO_REFUSAL_STATUS, appendLedger, readLedger, readLedgerDir, SCAN_TOKEN_ENV } from "./cargo-ledger.mjs";
 import { SHIM_MAP_SCHEMA, directCargoShape, locateWorkspaceByWalk } from "./cargo-target-shim.mjs";
 import { directCargoPath } from "./managed-cargo.mjs";
-import { runSeamAdapterCall, runSeamCargoCall, seamEnvPresent } from "./seam-broker.mjs";
+import { runSeamAdapterCall, runSeamCargoCall, seamEnvPresent, settleSeamReceipt } from "./seam-broker.mjs";
 
 export const CARRIED_CARGO_MAP_ENV = "RIGHTKIT_CARRIED_CARGO_MAP";
 export const CARRIER_MISSING_CODE = "RK_CARGO_CARRIER_MISSING";
@@ -118,7 +118,8 @@ export function runStageAdapter(adapter, args, options = {}, { map, spawn = spaw
     const row = { id: `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`, mode: "seam", shim: "adapter", cwd, argv: args, adapter, workspaces: snaps.map((w) => map.workspaces[w]) };
     try { appendLedger(map.ledgerDir, token, { ...row, status: "pending", settled: false }); }
     catch (error) { const message = `the seam call cannot be filed for the parent before it is sent (${error.message}); nothing was submitted`; err(`rightkit-gate: RK_CARGO_LEDGER: ${message}`); return refused("RK_CARGO_LEDGER", message); }
-    const { result, ledger } = runSeamAdapterCall(adapter, args, { cwd, env, stdio: options.stdio === "inherit" ? "inherit" : "pipe", client: map?.broker?.client ?? "rustright", spawnSync: spawn });
+    // The call returns once its process tree is gone; its receipt is read by id before anything reads this ledger (settlePendingSeam).
+    const { result, ledger } = runSeamAdapterCall(adapter, args, { cwd, env, stdio: options.stdio === "inherit" ? "inherit" : "pipe", client: map?.broker?.client ?? "rustright", spawnSync: spawn, returnAtExit: true });
     try { appendLedger(map.ledgerDir, token, { ...row, ...ledger }); }
     catch (error) { return { ...result, status: result.status === 0 ? 1 : result.status, refusal: { code: "RK_CARGO_LEDGER", message: `the seam call's outcome could not be filed for the parent (${error.message})` } }; }
     return result;
@@ -160,19 +161,49 @@ function adapterSnapshotWorkspaces(workspaces, cwd) {
 }
 
 const outputsOf = (entry) => (typeof entry.outputDir === "string" ? [entry.outputDir] : []);
+const callText = (e) => `${e.adapter ?? "cargo"} ${(e.argv ?? []).join(" ")}`.trim();
+
+// Every call that returned at exit is followed to its receipt, by request id from the broker, and its row is settled: verified, or
+// failed naming the job and the step that already ran on its output. Readers of the ledger call this first, so no stage passes, no
+// output directory is handed on and no cache entry or seal is written while a receipt is still unread. A receipt the broker cannot
+// produce leaves the row unsettled, which fails the stage.
+export function settlePendingSeam(ledgerDir, { env = process.env, spawn = spawnSync, settle = settleSeamReceipt } = {}) {
+  let names = [];
+  try { names = fs.readdirSync(ledgerDir).filter((n) => n.endsWith(".jsonl")).sort(); } catch { return 0; }
+  let settled = 0;
+  for (const name of names) {
+    const token = name.slice(0, -".jsonl".length);
+    let entries;
+    try { ({ entries } = readLedger(ledgerDir, token)); } catch { continue; }
+    entries.forEach((e, i) => {
+      if (e.status !== "pending-receipt" || typeof e.requestId !== "string") return;
+      let fields;
+      try { fields = settle(e, { env, spawnSync: spawn }); }
+      catch (error) { fields = { status: "unsettled", settled: false, code: "RECEIPT_UNREAD", message: `the receipt of request ${e.requestId} cannot be read (${error.message})` }; }
+      if (fields.status !== "verified") {
+        const later = entries.slice(i + 1).find((x) => x.id !== e.id);
+        fields = { ...fields, message: `request ${e.requestId} (${callText(e)}) returned at exit ${e.exit} and its receipt then failed: ${fields.message ?? fields.code}; ${later ? `the next step, ${callText(later)}, had already run on its output` : "no later step of this stage ran on its output"}` };
+      }
+      appendLedger(ledgerDir, token, { id: e.id, ...fields });
+      settled += 1;
+    });
+  }
+  return settled;
+}
 
 function finish(ledgerDir, dir, workspaces = {}) {
   const checkoutRoots = Object.values(workspaces);
+  const read = () => { settlePendingSeam(ledgerDir); return readLedgerDir(ledgerDir); };
   return {
     async problems() {
-      const { problems } = readLedgerDir(ledgerDir);
+      const { problems } = read();
       return [...problems];
     },
-    seamUnsettled() { const { entries, malformed } = readLedgerDir(ledgerDir); return entries.filter((e) => e.mode === "seam" && e.settled !== true).length + malformed; },
-    outputDirs() { return readLedgerDir(ledgerDir).entries.filter((e) => e.status === "verified").flatMap(outputsOf); },
+    seamUnsettled() { const { entries, malformed } = read(); return entries.filter((e) => e.mode === "seam" && e.settled !== true).length + malformed; },
+    outputDirs() { return read().entries.filter((e) => e.status === "verified").flatMap(outputsOf); },
     outputsByWorkspace() {
       const out = new Map();
-      for (const e of readLedgerDir(ledgerDir).entries) {
+      for (const e of read().entries) {
         if (e.status !== "verified") continue;
         if (e.shim === "adapter" && e.mode === "seam") {
           for (const ws of Array.isArray(e.workspaces) ? e.workspaces : []) if (typeof e.outputDir === "string" && typeof ws === "string") out.set(ws, e.outputDir);
@@ -197,6 +228,7 @@ export function carriedLedgerIds(env = process.env) {
 export function carriedOutputDirsSince(env = process.env, before = new Set()) {
   const carried = carriedCargoMapOf(env);
   if (!carried?.map) return [];
+  settlePendingSeam(carried.map.ledgerDir, { env });
   let entries = [];
   try { entries = readLedger(carried.map.ledgerDir, env[SCAN_TOKEN_ENV]).entries; } catch { return []; }
   return [...new Set(entries.filter((e) => e.status === "verified" && !before.has(e.id)).flatMap(outputsOf))];
@@ -205,6 +237,7 @@ export function carriedOutputDirsSince(env = process.env, before = new Set()) {
 export function carriedAdapterOutputDir(env, adapter, before = new Set()) {
   const carried = carriedCargoMapOf(env);
   if (!carried?.map) return null;
+  settlePendingSeam(carried.map.ledgerDir, { env });
   let entries = [];
   try { entries = readLedger(carried.map.ledgerDir, env[SCAN_TOKEN_ENV]).entries; } catch { return null; }
   const mine = entries.filter((e) => e.status === "verified" && e.shim === "adapter" && e.adapter === adapter && !before.has(e.id) && typeof e.outputDir === "string");
@@ -221,6 +254,7 @@ export function carriedOutputDir(env, manifestPath, { preferNested = false } = {
     root = map.workspaces[fs.realpathSync.native(path.dirname(manifest))];
   } catch { return null; }
   if (!root) return null;
+  settlePendingSeam(map.ledgerDir, { env });
   let entries = [];
   try { entries = readLedger(map.ledgerDir, env[SCAN_TOKEN_ENV]).entries; } catch { entries = []; }
   const mine = []; const nested = [];

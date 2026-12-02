@@ -146,6 +146,7 @@ export function parseResultLine(stderr) {
   if (typeof r.receiptPersisted !== "boolean") bad.push("receiptPersisted");
   if (r.code !== undefined && (typeof r.code !== "string" || !BROKER_CODE.test(r.code))) bad.push("code");
   if (r.message !== undefined && typeof r.message !== "string") bad.push("message");
+  if (r.receiptPending !== undefined && (r.receiptPending !== true || typeof r.requestId !== "string" || !r.requestId || !Number.isInteger(r.exit) || r.receiptPersisted !== false || r.receipt !== null)) bad.push("receiptPending");
   if (bad.length) throw new SeamError("BAD_RESULT_LINE", `the rustright-result line has invalid field(s): ${bad.join(", ")}`);
   return r;
 }
@@ -225,6 +226,9 @@ export function judgeSeamOutcome({ child, stderr, commit, tree, classA = null, e
     }
     return { status: "fail", code: result.code, detail: `the client failed after request ${result.requestId} was admitted (${result.message ?? result.code}); the job's state in the broker is unknown`, result, evidence: null };
   }
+  // RUSTRIGHT_RETURN_AT_EXIT: the client left at the broker's EXITED event (process gone, tree reaped). Nothing is proved yet: the row stays
+  // unsettled until its receipt is read by id (`rustright receipt <id>`, settleSeamReceipt) before the stage closes.
+  if (result.receiptPending === true) return { status: "pending", code: null, detail: `request ${result.requestId} exited ${result.exit}; its receipt is read by id before the stage closes`, result, evidence: null, receiptRead: false };
   if (result.exit === NOT_EXECUTED_EXIT && result.requestId === null) return { status: "fail", code: "RK_NOT_EXECUTED", detail: "the client reported exit 125 with no request admitted and no code", result, evidence: null };
   if (child && typeof child.signal === "string" && child.signal) return { status: "fail", code: "CLIENT_KILLED", detail: `the client was stopped by ${child.signal} before the row completed`, result, evidence: null };
   if (!result.receiptPersisted || typeof result.receipt !== "string") return { status: "fail", code: "RECEIPT_MISSING", detail: "the broker left no durable receipt for this request; without it the row proves nothing", result, evidence: null };
