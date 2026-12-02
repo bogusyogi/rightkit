@@ -276,7 +276,9 @@ impl ClientCertVerifier for OptionalClientCert {
 
 /// The certificate and key this process presents as a client, set by the
 /// running service so every connection it makes proves its identity.
-static CLIENT_IDENTITY: Mutex<Option<(Vec<u8>, Zeroizing<Vec<u8>>)>> = Mutex::new(None);
+type ClientIdentity = (Vec<u8>, Zeroizing<Vec<u8>>);
+
+static CLIENT_IDENTITY: Mutex<Option<ClientIdentity>> = Mutex::new(None);
 
 pub fn set_client_identity(identity: &Identity) {
     set_client_identity_der(&identity.cert_der, &identity.key_der);

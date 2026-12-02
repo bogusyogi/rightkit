@@ -109,8 +109,8 @@ fn digest(record: &[u8]) -> [u8; 32] {
 mod chip {
     use super::{digest, FALLBACK, KEY_NAME, PROVIDER_NAME};
     use crate::util::{err, Error, Result};
-    use windows::core::{w, PCWSTR};
-    use windows::Win32::Security::Cryptography::{
+    use windows_061::core::{w, PCWSTR};
+    use windows_061::Win32::Security::Cryptography::{
         NCryptFreeObject, NCryptOpenKey, NCryptOpenStorageProvider, NCryptSignHash, CERT_KEY_SPEC,
         NCRYPT_FLAGS, NCRYPT_HANDLE, NCRYPT_KEY_HANDLE, NCRYPT_PROV_HANDLE,
     };
@@ -126,7 +126,7 @@ mod chip {
         }
     }
 
-    fn refused(step: &str, e: windows::core::Error) -> Error {
+    fn refused(step: &str, e: windows_061::core::Error) -> Error {
         Error(format!(
             "the {PROVIDER_NAME} refused {step} for key {KEY_NAME}: {e}. Fallback: {FALLBACK}"
         ))
