@@ -1323,7 +1323,7 @@ export function syncSnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), ma
   }
 }
 
-export function verifySnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), dir, managedRoot = hostManagedRootFor(root), device, environment, ledger, admitNew, resident = serveRequest } = {}) {
+export function verifySnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), dir, managedRoot = hostManagedRootFor(root), device, environment, ledger, admitNew, resident = serveRequest, changeProof = null } = {}) {
   const repo = repositoryOf(checkout);
   const { commit, tree } = resolveCommit(repo.checkout, rev);
   if (managedRoot) requireManagedRoot(managedRoot, { device });
@@ -1336,6 +1336,14 @@ export function verifySnapshot({ checkout, rev = "HEAD", root = snapshotRoot(), 
   if (nothingAdmitted && c?.clean === true) { SNAPSHOT_PROOF_COUNTS.residentProofs += 1; return { schema: SNAPSHOT_SCHEMA, path: at, repoKey: repo.key, commit, tree, ...(ledger !== undefined || admitNew ? { ledger: [] } : {}) }; }
   if (Number.isInteger(c?.generation)) residentGeneration = c.generation;
   const entries = treeEntries(repo.checkout, commit);
+  // A stage close that rebuilt its ledger from the watcher's change list (`changeProof.generation`, the generation it read) needs no full walk
+  // here: when nothing changed since that generation and the tracked paths stand after those changes, the ledger it hands in is the snapshot's
+  // untracked content. Anything else (another generation, no change list, an environment check) takes the full walk below.
+  if (changeProof && Number.isInteger(changeProof.generation) && c?.generation === changeProof.generation && Array.isArray(ledger) && environment === undefined
+    && treeProvenByChanges({ reply: c, dir: at, tree, entries })) {
+    resident({ op: "tree-record", dir: at, tree, generation: c.generation });
+    return { schema: SNAPSHOT_SCHEMA, path: at, repoKey: repo.key, commit, tree, ledger };
+  }
   const inspected = snapshotProblem({ dir: at, entries, checkout: repo.checkout, commit, ledger, admitNew });
   const extra = ledger !== undefined || admitNew ? inspected.problem : inspected;
   if (extra) throw new SnapshotError("mismatch", `the snapshot at ${at} is not exactly commit ${commit}${ledger !== undefined || admitNew ? " plus its stage-output ledger" : ""}: ${extra}`);

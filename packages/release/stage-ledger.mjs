@@ -31,8 +31,20 @@ export function neutralIgnored({ dir, paths, run = spawnSync, env = process.env 
   } finally { fs.rmSync(bare, { recursive: true, force: true }); }
 }
 
-export function walkSnapshot({ dir, tracked, dependencyRoots = new Set(), run = spawnSync, env = process.env, platform = process.platform }) {
+// Whether a repository path lies in a walk scope ({ exact, roots }), folded as walkSnapshot folds it.
+export function inWalkScope(scope, rel, platform = process.platform) {
+  const f = fold(platform); const key = f(rel);
+  return [...(scope?.exact ?? [])].some((p) => f(p) === key) || [...(scope?.roots ?? [])].some((p) => { const r = f(p); return key === r || key.startsWith(`${r}/`); });
+}
+
+// `scope` ({ exact, roots }, repository paths): walk only these files and the subtrees under these roots, applying every rule below to what is
+// walked; the caller keeps its prior ledger for everything else. It is used only when the resident watcher proves nothing else changed.
+export function walkSnapshot({ dir, tracked, dependencyRoots = new Set(), run = spawnSync, env = process.env, platform = process.platform, scope = null }) {
   const f = fold(platform);
+  const scopeExact = scope ? new Set([...(scope.exact ?? [])].map((p) => f(p))) : null;
+  const scopeRoots = scope ? [...(scope.roots ?? [])].map((p) => f(p)) : null;
+  const inScope = (key) => !scope || scopeExact.has(key) || scopeRoots.some((r) => key === r || key.startsWith(`${r}/`));
+  const towardScope = (key) => !scope || inScope(key) || [...scopeExact, ...scopeRoots].some((p) => p.startsWith(`${key}/`));
   const trackedFolded = new Set([...tracked].map(f));
   const trackedDirs = new Set();
   for (const p of tracked) { const parts = f(p).split("/"); for (let i = 1; i < parts.length; i++) trackedDirs.add(parts.slice(0, i).join("/")); }
@@ -50,6 +62,7 @@ export function walkSnapshot({ dir, tracked, dependencyRoots = new Set(), run = 
       const p = path.join(abs, d.name);
       if (deps.has(key)) continue;
       any = true;
+      if (!towardScope(key)) continue;
       if (key === ".git" && rel === "") {
         let inner = [];
         try { inner = fs.readdirSync(p); } catch {  }
@@ -65,9 +78,11 @@ export function walkSnapshot({ dir, tracked, dependencyRoots = new Set(), run = 
         if (bad) { problems.push(`${r} is under the reserved path segment ${JSON.stringify(bad)} (a stage output is never written there)`); continue; }
         const before = candidates.length + problems.length + emptyDirs.length;
         walk(p, r);
-        if (candidates.length + problems.length + emptyDirs.length === before) emptyDirs.push(r);
+        // An ancestor walked only to reach the scope holds things outside it: it is not empty.
+        if (candidates.length + problems.length + emptyDirs.length === before && inScope(key)) emptyDirs.push(r);
         continue;
       }
+      if (!inScope(key)) continue;
       if (!st.isFile()) { problems.push(`${r} is neither a regular file nor a directory`); continue; }
       if (trackedFolded.has(key)) continue;
       const bad = reserved(r);

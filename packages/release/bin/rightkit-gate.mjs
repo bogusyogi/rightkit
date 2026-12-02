@@ -2122,7 +2122,7 @@ function stageForPublisher(o, args, root, git) {
   } finally { fs.rmSync(work, { recursive: true, force: true }); }
 }
 
-async function walkDoorSnapshot(o, ds, root) {
+async function walkDoorSnapshot(o, ds, root, { scope = null } = {}) {
   const snap = await import("../snapshot.mjs");
   const cacheKey = `${root}\0${ds.commit}\0${o.platform}`;
   if (!ds._walkMeta || ds._walkMeta.key !== cacheKey) {
@@ -2130,12 +2130,32 @@ async function walkDoorSnapshot(o, ds, root) {
     ds._walkMeta = { key: cacheKey, tracked: new Set(entries.map((e) => e.path)), dependencyRoots: (o.dependencyDirs ?? snap.dependencyDirs)(entries, o.platform) };
   }
   const { walkSnapshot } = await import("../stage-ledger.mjs");
-  return (o.walkSnapshot ?? walkSnapshot)({ dir: ds.path, tracked: ds._walkMeta.tracked, dependencyRoots: ds._walkMeta.dependencyRoots, env: o.env, platform: o.platform });
+  return (o.walkSnapshot ?? walkSnapshot)({ dir: ds.path, tracked: ds._walkMeta.tracked, dependencyRoots: ds._walkMeta.dependencyRoots, env: o.env, platform: o.platform, ...(scope ? { scope } : {}) });
 }
 
-async function verifyDoorSnapshot(o, ds, root, { ledger, admitNew = false }) {
+async function verifyDoorSnapshot(o, ds, root, { ledger, admitNew = false, changeProof = null }) {
   const verify = o.verifySnapshot ?? (await import("../snapshot.mjs")).verifySnapshot;
-  return verify({ checkout: root, rev: ds.commit, root: ds.root, dir: ds.path, ledger, admitNew });
+  return verify({ checkout: root, rev: ds.commit, root: ds.root, dir: ds.path, ledger, admitNew, ...(changeProof ? { changeProof } : {}) });
+}
+
+// What the resident watcher says changed in the snapshot since the gate last proved it (AA05: a stage close must not walk 14k files between
+// two broker jobs). A scope only when the watcher is current, its change list is complete and based on this snapshot's tree; otherwise the
+// reason the close walks everything. Tests that inject their own walk or verify always take the full walk.
+export async function snapshotChangeScope(o, ds) {
+  if (o.walkSnapshot || o.verifySnapshot) return { reason: "a test walk is injected" };
+  if (!ds?.tree || !ds?.path) return { reason: "no snapshot tree to compare" };
+  // The kept ledger entries are only as good as the last proof: this run must have walked and verified the whole snapshot before.
+  if (ds.fullyProven !== true) return { reason: "no full walk of this snapshot earlier in this run" };
+  let reply;
+  try { reply = (o.residentAsk ?? (await import("../gate-serve.mjs")).serveRequest)({ op: "check", dir: ds.path, tree: ds.tree }, { env: o.env, root: path.dirname(path.resolve(ds.path)) }); }
+  catch (e) { return { reason: `the resident watcher could not be asked (${e.message})` }; }
+  if (!reply?.ok) return { reason: `the resident watcher did not answer (${reply?.why ?? "no reply"})` };
+  if (!Number.isInteger(reply.generation)) return { reason: "the resident watcher gave no generation" };
+  const base = reply.base;
+  if (!base) return { reason: "the resident watcher has no change list for this snapshot (overflow, restart or no earlier proof)" };
+  if (base.tree !== ds.tree) return { reason: `the watcher's change list is based on tree ${String(base.tree).slice(0, 12)}, not ${String(ds.tree).slice(0, 12)}` };
+  if (!Array.isArray(base.changed) || !Array.isArray(base.renamed)) return { reason: "the watcher's change list is malformed" };
+  return { scope: { exact: base.changed, roots: base.renamed }, generation: reply.generation };
 }
 
 export async function openSnapshotStage({ o, ds, root, stage, tag = "rightkit-gate:" }) {
@@ -2156,6 +2176,7 @@ export async function openSnapshotStage({ o, ds, root, stage, tag = "rightkit-ga
     return false;
   }
   try { await verifyDoorSnapshot(o, ds, root, { ledger: prior }); } catch (e) { o.err(`${tag} RK_CHECK_ERROR: [${stage}] before the stage: ${e.message}`); return false; }
+  ds.fullyProven = true;
   return true;
 }
 
@@ -2195,9 +2216,21 @@ export function packageSignedInPlace({ ds, receipt, readFile = (f) => fs.readFil
 
 export async function closeSnapshotStage({ o, ds, root, stage, step = "stage", tag = "rightkit-gate:", signedInPlace = new Map() }) {
   if (!ds.lock.held()) { o.err(`${tag} RK_CHECK_ERROR: [${stage}] the snapshot lock ${ds.lock.token} is no longer held`); return { ok: false, entries: ds.ledger?.entries ?? [] }; }
-  const { entryKey } = await import("../stage-ledger.mjs");
+  const { entryKey, inWalkScope } = await import("../stage-ledger.mjs");
+  const change = await snapshotChangeScope(o, ds);
   let walked;
-  try { walked = await walkDoorSnapshot(o, ds, root); } catch (e) { o.err(`${tag} RK_CHECK_ERROR: [${stage}] ${e.message}`); return { ok: false, entries: ds.ledger?.entries ?? [] }; }
+  try {
+    if (change.scope) {
+      // Only what the watcher says changed is walked; every other entry of the ledger stands as the last proof left it.
+      const scoped = await walkDoorSnapshot(o, ds, root, { scope: change.scope });
+      const kept = (ds.ledger?.entries ?? []).filter((e) => !inWalkScope(change.scope, e.path, o.platform)).map(({ kind, producer, ...e }) => { void kind; void producer; return e; });
+      walked = { entries: [...kept, ...scoped.entries].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)), problems: scoped.problems };
+      o.out(`${tag} [${stage}] snapshot close: ${change.scope.exact.length + change.scope.roots.length} changed path(s) proven from the watcher`);
+    } else {
+      o.out(`${tag} [${stage}] snapshot close: full walk (${change.reason})`);
+      walked = await walkDoorSnapshot(o, ds, root);
+    }
+  } catch (e) { o.err(`${tag} RK_CHECK_ERROR: [${stage}] ${e.message}`); return { ok: false, entries: ds.ledger?.entries ?? [] }; }
   const prior = new Map((ds.ledger?.entries ?? []).map((e) => [e.path, e]));
   const now = new Map(walked.entries.map((e) => [e.path, e]));
   const problems = [...walked.problems];
@@ -2237,7 +2270,7 @@ export async function closeSnapshotStage({ o, ds, root, stage, step = "stage", t
     return { ...e, kind: "generated", producer: was && entryKey(was) === entryKey(e) ? was.producer : { stage, step } };
   });
   try {
-    const verified = await verifyDoorSnapshot(o, ds, root, { ledger: entries, admitNew: true });
+    const verified = await verifyDoorSnapshot(o, ds, root, { ledger: entries, admitNew: true, ...(change.scope ? { changeProof: { generation: change.generation } } : {}) });
     if (Array.isArray(verified?.ledger)) {
       const { admittedMismatch } = await import("../stage-ledger.mjs");
       const bad = admittedMismatch(verified.ledger, entries);
@@ -2245,6 +2278,7 @@ export async function closeSnapshotStage({ o, ds, root, stage, step = "stage", t
     }
   } catch (e) { o.err(`${tag} RK_CHECK_ERROR: [${stage}] ${e.message}`); return { ok: false, entries: ds.ledger?.entries ?? [] }; }
   ds.ledger = { entries };
+  ds.fullyProven = true;
   ds.closedClean = { entries, token: ds.lock.token };
   return { ok: true, entries };
 }

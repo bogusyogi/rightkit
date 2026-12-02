@@ -110,3 +110,38 @@ test("the web-build cache names what the web build produced; a cache written bef
   assert.equal(webBuildCacheList(dir, ["app/other"]), null, "an output the commit no longer declares is not restored");
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("a scoped snapshot walk reads only the watcher's changed paths, applies the same rules to them, and reports no empty ancestor", async (t) => {
+  const { walkSnapshot, inWalkScope } = await import("./stage-ledger.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-scoped-walk-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const [rel, text] of [["src/a.rs", "a"], ["dist/old.bin", "old"], ["dist/new/out.bin", "new"], ["other/keep.bin", "keep"]]) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text);
+  }
+  // The commit's ignore rules cover every file here and no directory named "empty".
+  const ignoreAll = (cmd, args, opts) => (args.includes("check-ignore") ? { status: 0, stdout: String(opts.input).split("\0").filter((p) => p && !p.endsWith("empty")).map((p) => `${p}\0`).join("") } : { status: 0, stdout: "" });
+  const tracked = new Set(["src/a.rs"]);
+  const full = walkSnapshot({ dir, tracked, run: ignoreAll, platform: "linux" });
+  assert.deepEqual(full.entries.map((e) => e.path), ["dist/new/out.bin", "dist/old.bin", "other/keep.bin"]);
+  const scope = { exact: ["dist/old.bin"], roots: ["dist/new"] };
+  const scoped = walkSnapshot({ dir, tracked, run: ignoreAll, platform: "linux", scope });
+  assert.deepEqual(scoped.entries.map((e) => e.path), ["dist/new/out.bin", "dist/old.bin"], "other/keep.bin is outside the scope and is not read");
+  assert.deepEqual(scoped.problems, [], "dist is walked only to reach the scope; it is not an empty directory");
+  fs.mkdirSync(path.join(dir, "dist", "new", "empty"));
+  assert.match(walkSnapshot({ dir, tracked, run: ignoreAll, platform: "linux", scope }).problems.join("\n"), /dist\/new\/empty is an empty directory/, "an empty directory inside the scope is still refused");
+  assert.equal(inWalkScope(scope, "dist/new/out.bin", "linux"), true);
+  assert.equal(inWalkScope(scope, "DIST/OLD.BIN", "win32"), true, "folded on Windows as the walk folds");
+  assert.equal(inWalkScope(scope, "dist/newer.bin", "linux"), false, "a root is a folder, not a prefix of a name");
+});
+
+test("the stage close walks only what the watcher proves changed, and says why when it walks everything", async () => {
+  const { snapshotChangeScope } = await import("./bin/rightkit-gate.mjs");
+  const ds = { path: "/snap/abc", tree: "t".repeat(40), fullyProven: true };
+  const ask = (reply) => ({ residentAsk: () => reply, env: {} });
+  assert.deepEqual(await snapshotChangeScope(ask({ ok: true, generation: 7, base: { tree: ds.tree, changed: ["a"], renamed: ["b"] } }), ds), { scope: { exact: ["a"], roots: ["b"] }, generation: 7 });
+  assert.match((await snapshotChangeScope(ask({ ok: true, generation: 7 }), ds)).reason, /no change list/);
+  assert.match((await snapshotChangeScope(ask({ ok: false, why: "watcher not current" }), ds)).reason, /watcher not current/);
+  assert.match((await snapshotChangeScope(ask({ ok: true, generation: 7, base: { tree: "x".repeat(40), changed: [], renamed: [] } }), ds)).reason, /based on tree/);
+  assert.match((await snapshotChangeScope(ask({ ok: true, generation: 7, base: { tree: ds.tree, changed: [], renamed: [] } }), { ...ds, fullyProven: false })).reason, /no full walk/);
+  assert.match((await snapshotChangeScope({ walkSnapshot: () => ({}), residentAsk: () => ({}) }, ds)).reason, /test walk/);
+});
