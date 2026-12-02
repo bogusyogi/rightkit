@@ -40,7 +40,7 @@ import { requestSigningAgent } from "../signing-agent-client.mjs";
 import { detectMacSigningSession } from "../macos-signing-session.mjs";
 import { requireMacGuiSession } from "../signing-agent-install.mjs";
 import { bindingOf, builtBinsOfRun, compileOutputsRecord, compileReuseProblem, compileStageReuse, endRun, readReceipt, RECEIPT_SCHEMA, receiptKey, sameBinding, sameSource, sealedFor, stagesTo, startRun, STAGES, STAGE_SOURCES, writeReceipt } from "../gate-stages.mjs";
-import { spawnSync as spawnInherit } from "../background-process.mjs";
+import { spawn as spawnBackground, spawnSync as spawnInherit } from "../background-process.mjs";
 let stampChildLines = false;
 const STAMP_RELAY = fileURLToPath(new URL("../stamp-relay.mjs", import.meta.url));
 const inheritLaunch = (cmd, a, opts) => (stampChildLines
@@ -1789,6 +1789,56 @@ async function runStages(o, args, root, git, io) {
     const carriedOk = await carrier.finish({ stage });
     return childOk && carriedOk;
   };
+  // The package stage's `right-release build` starts once the compile stage's registry admission passed. It runs its own
+  // admission, preflight and prebuild gates while the compile runs and parks at its start barrier; the gate releases it
+  // when the compile stage closed, so only the close's proof and the release sit between the compile's last broker job
+  // and the package's first (GATE-CONTRACT AA05). Any other way out stops it before it builds anything.
+  let parkedPackage = null;
+  const parkPackageBuild = async (extraEnv) => {
+    const cliArgs = ["build", "--platform", platform];
+    const carrier = await carrierForChildren({ o, ds, root, git, executor, stage: "package", tag, appDir });
+    if (carrier.refusal) { o.out(`${tag} [compile] the package build is not started early (${carrier.refusal}); it starts when the package stage opens`); return null; }
+    const run = startRun({ commonDir, commit, tree, stage: "package", ...(sourceOf ? { source: sourceOf } : {}) });
+    const barrierDir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-package-barrier-"));
+    const barrier = path.join(barrierDir, "start.json");
+    const cwd = sourceOf ? snapshotAppRootOf(ds.path, appDir) : appRoot;
+    const env = carriedEnv(carrier, { ...o.env, ...run.env, ...(ds?.stagedEnv ?? {}) }, { ...extraEnv, RIGHT_RELEASE_START_BARRIER: barrier, RIGHT_RELEASE_START_BARRIER_PID: String(process.pid) });
+    let child;
+    try {
+      child = stampChildLines
+        ? spawnBackground(process.execPath, [STAMP_RELAY, process.execPath, cli, ...cliArgs], { cwd, env, stdio: "inherit" })
+        : spawnBackground(process.execPath, [cli, ...cliArgs], { cwd, env, stdio: "inherit" });
+    } catch (error) {
+      endRun(run); await carrier.finish({ stage: "package" }); fs.rmSync(barrierDir, { recursive: true, force: true });
+      o.out(`${tag} [compile] the package build is not started early (${error.message}); it starts when the package stage opens`);
+      return null;
+    }
+    o.out(`${tag} [package] right-release ${cliArgs.join(" ")} started early${sourceOf ? ` (from the snapshot ${ds.path})` : ""}; it parks at its start barrier until the compile stage closes`);
+    const exited = new Promise((resolve) => { child.once("exit", (code) => resolve(code)); child.once("error", () => resolve(null)); });
+    const say = (message) => writeFileAtomic(barrier, `${JSON.stringify(message)}\n`);
+    let settled = false;
+    const settle = async () => { endRun(run); fs.rmSync(barrierDir, { recursive: true, force: true }); return carrier.finish({ stage: "package" }); };
+    return {
+      async release() {
+        settled = true;
+        carrier.know(Object.fromEntries(ds.carriedOutputs ?? []));
+        say({ go: true, env: { ...(ds?.stagedEnv ?? {}) } });
+        o.out(`${tag} [package] the parked right-release ${cliArgs.join(" ")} is released`);
+        const code = await exited;
+        const carriedOk = await settle();
+        return code === 0 && carriedOk;
+      },
+      async stop(reason) {
+        if (settled) return;
+        settled = true;
+        try { say({ stop: reason }); } catch {  }
+        const kill = setTimeout(() => { try { child.kill(); } catch {  } }, 60000);
+        await exited;
+        clearTimeout(kill);
+        await settle();
+      },
+    };
+  };
 
   o.out(`${tag} --to ${to} for ${commit.slice(0, 12)}${appDir === "." ? "" : ` (app ${appDir})`}: ${stages.join(" -> ")}; executor ${executor.kind}`);
   const sidecarConfigsOf = () => committedSidecarConfigs({ o, git, commit, appDir, base: ds ? ds.path : root });
@@ -1914,6 +1964,9 @@ async function runStages(o, args, root, git, io) {
         if (await rightRelease(stage, ["build", "--platform", admitPlatform, "--registry-admission-out", file])) doorRegistryAdmissionFile = file;
         else { o.err(`${tag} BLOCKED: [compile] the registry admission (pin freshness against the registries; signing secrets in the environment) refused ${admitPlatform}; nothing compiled`); ok = false; }
       }
+      if (ok && doorRegistryAdmissionFile && stages.includes("package") && platform === admitPlatform && !existingSealed && !o.spawnInherit) {
+        parkedPackage = await parkPackageBuild({ ...buildNumberOf({ o, git, commit, tag }), RK_DOOR_REGISTRY_ADMISSION: doorRegistryAdmissionFile });
+      }
       // Phase 1 also covers an app with no sidecar config whose Tauri crate binds a frontendDist: its web assets must exist before any compile.
       const frontendDistBound = () => {
         if (!ds) return false;
@@ -1992,8 +2045,12 @@ async function runStages(o, args, root, git, io) {
         else if (packageMulti.note) o.out(`${tag} [package] ${packageMulti.note}`);
       }
       const packageEnv = packagePin.dir ? { CARGO_TARGET_DIR: packagePin.dir } : (packageMulti?.env ?? {});
-      const packageBuildNumber = ok && ds ? buildNumberOf({ o, git, commit, tag }) : {};
-      ok = ok && await rightRelease(stage, ["build", "--platform", platform], { ...packageEnv, ...packageBuildNumber, ...(doorRegistryAdmissionFile ? { RK_DOOR_REGISTRY_ADMISSION: doorRegistryAdmissionFile } : {}) });
+      const packageBuildNumber = ok && ds && !parkedPackage ? buildNumberOf({ o, git, commit, tag }) : {};
+      if (parkedPackage) {
+        const parked = parkedPackage; parkedPackage = null;
+        if (ok) ok = await parked.release();
+        else await parked.stop("the package stage refused before its build");
+      } else ok = ok && await rightRelease(stage, ["build", "--platform", platform], { ...packageEnv, ...packageBuildNumber, ...(doorRegistryAdmissionFile ? { RK_DOOR_REGISTRY_ADMISSION: doorRegistryAdmissionFile } : {}) });
       const sealed = ok ? (o.sealedFor ?? sealedFor)({ root: releaseRoot, commit, platform }) : null;
       if (ok && !sealed) { o.err(`${tag} [package] the build reported success but sealed nothing for ${commit.slice(0, 8)} on ${platform}`); ok = false; }
       if (sealed) extra = { platform, sealed: sealed.id, manifestSha256: sealed.digest };
@@ -2062,8 +2119,11 @@ async function runStages(o, args, root, git, io) {
       return 1;
     }
   }
-  } finally { if (overrunTimer) clearInterval(overrunTimer); }
-  o.out(`${tag} --to ${to} passed: ${stages.join(", ")}; phase timings: ${phaseTimings.join(", ") || "none ran"}`);
+  } finally {
+    if (overrunTimer) clearInterval(overrunTimer);
+    if (parkedPackage) { const parked = parkedPackage; parkedPackage = null; await parked.stop("the gate run ended before the package stage released it"); }
+  }
+  o.out(`${tag} --to ${to} passed:${stages.join(", ")}; phase timings: ${phaseTimings.join(", ") || "none ran"}`);
   return 0;
 }
 
@@ -3294,6 +3354,13 @@ async function carrierForChildren({ o, ds, root, git, executor, stage, tag = "ri
     seamRunState.open += 1;
     return {
       env: { ...installed.env, ...seamStageEnvOf({ ds, executor, appDir }) }, carried: true, refusal: null, cleanup,
+      // A carrier installed before the compile stage ran learns the output directories that stage proved before its child goes on.
+      know(known) {
+        if (!installed.mapFile) return;
+        const map = JSON.parse(fs.readFileSync(installed.mapFile, "utf8"));
+        if (Object.keys(known).length) map.knownOutputDirs = known; else delete map.knownOutputDirs;
+        writeFileAtomic(installed.mapFile, `${JSON.stringify(map, null, 2)}\n`, { mode: 0o644 });
+      },
       async finish({ stage: at = stage } = {}) {
         if (finished) return true;
         finished = true;

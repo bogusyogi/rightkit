@@ -445,7 +445,10 @@ try {
           if (linked.action === "moved-aside") console.error(`[right-release] hosted CI: moved existing ${targetLink} aside to ${linked.aside}`);
         }
         const needsNodeInstall = nativeIos ? hasPackageJson : resolveProjectType({ appRoot, config, target }) !== "swiftpm" || config.packageManager;
-        if (needsNodeInstall && splitSource) {
+        if (needsNodeInstall && splitSource && process.env.RIGHT_RELEASE_START_BARRIER) {
+          // Started early by the gate: its compile stage installs node_modules while this build is parked, so the worker checks them when released.
+          env.RIGHT_RELEASE_NODE_MODULES_OWED = appRoot;
+        } else if (needsNodeInstall && splitSource) {
           if (!existsSync(path.join(appRoot, "node_modules"))) fail(`the gate's snapshot at ${appRoot} has no node_modules: the gate installs them before the package stage; nothing is installed here (rightkit#1443)`);
           console.error(`[right-release] node_modules already installed by the gate in the snapshot; no second install (rightkit#1443)`);
         } else if (needsNodeInstall) await runLocalStep(() => runProgress(config.packageManager ?? "pnpm", ["install", "--frozen-lockfile"], appRoot, heavyDecisionOfRun?.localSteps ? { ...env, RIGHTSUITE_HEAVY_WORK_OWNER: "1" } : env, cacheTarget, path.join(stateRoot, "stall-install.log")));
