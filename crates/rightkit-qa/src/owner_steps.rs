@@ -1,7 +1,7 @@
 //! The scenario steps on the owner door of `rightkit-control` (ADR-0005).
 //!
 //! `ui_launch` with `door = "owner"` (or `[ui] door = "owner"`) starts the installed app through
-//! [`RunningApp`] and keeps it in `Ctx::owner`; the `ui_*` steps then go through [`OwnerApp`]
+//! `RunningApp` and keeps it in `Ctx::owner`; the `ui_*` steps then go through `OwnerApp`
 //! instead of the in-app control service. A step addresses one of two surfaces with `target`:
 //! the app's webview (absent, or `"webview"`) or a native window the app declared with
 //! `native_window` or `native_window_in` (`target = "<label>"`).
