@@ -1895,10 +1895,14 @@ async function runStages(o, args, root, git, io) {
   // The compile stage's registry admission reads only the commit and the registries, so it runs beside the check stage;
   // the compile stage takes its verdict (and stops on its refusal) instead of starting it then.
   let earlyAdmission = null;
+  // A release admission reads the app's release config: a commit without one (a library or tool repository) has none to admit.
+  const releaseConfigCommitted = ["right-release.config.mjs", "right-release.config.json"].some((name) => !failed(git("cat-file", "-e", `${commit}:${appDir === "." ? "" : `${appDir}/`}${name}`)));
   {
     const admitPlatform = platform ?? (o.platform === "win32" ? "win" : o.platform === "darwin" ? "mac" : null);
-    const compileRuns = stages.includes("check") && stages.includes("compile") && !receipt.stages.compile?.ok && !(existingSealed && sealedIntact);
-    if (compileRuns && ds && executor.kind === "broker" && !o.spawnInherit && !o.runCompile && shouldRunPackageAdmission({ stages, mobile, platform: admitPlatform })) {
+    // The compile stage below runs (and asks for the admission) unless the sealed set or an intact earlier compile stands in for it.
+    const compileSkipped = (existingSealed && sealedIntact) || (receipt.stages.compile?.ok && compileStageReuse({ outputsProblem: (o.compileReuseProblem ?? compileReuseProblem)(receipt.stages.compile, { env: o.env }), executorKind: executor.kind, stages, sealedIntact: sealedIntact || Boolean(existingSealed) }) === "skip");
+    const compileRuns = stages.includes("check") && stages.includes("compile") && !compileSkipped;
+    if (compileRuns && releaseConfigCommitted && ds && executor.kind === "broker" && !o.spawnInherit && !o.runCompile && shouldRunPackageAdmission({ stages, mobile, platform: admitPlatform })) {
       const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "rk-door-registry-")), "admission.json");
       earlyAdmission = { file, platform: admitPlatform, done: rightReleaseAsync("compile", ["build", "--platform", admitPlatform, "--registry-admission-out", file]) };
     }
@@ -1985,7 +1989,7 @@ async function runStages(o, args, root, git, io) {
       ok = true;
       // Registry pin checks run on --to compile too: without --platform the host's own platform is admitted.
       const admitPlatform = platform ?? (o.platform === "win32" ? "win" : o.platform === "darwin" ? "mac" : null);
-      const wantsAdmission = shouldRunPackageAdmission({ stages, mobile, platform: admitPlatform });
+      const wantsAdmission = releaseConfigCommitted && shouldRunPackageAdmission({ stages, mobile, platform: admitPlatform });
       const admissionDryRun = async (when) => {
         o.out(`${tag} [compile] release admission dry-run for ${admitPlatform} ${when} (right-release build --platform ${admitPlatform} --dry-run)`);
         if (!await rightRelease(stage, ["build", "--platform", admitPlatform, "--dry-run"])) { o.err(`${tag} BLOCKED: [compile] the release admission (pin freshness, host tools, credentials, signing hosts) refused ${admitPlatform}; nothing compiled`); return false; }

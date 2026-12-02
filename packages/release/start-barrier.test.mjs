@@ -31,6 +31,15 @@ test("start barrier: build-release and the worker resolve, create and check the 
   assert.ok(parked > 0 && checkedAfter > parked, "the worker checks the split paths after its barrier");
 });
 
+// 2026-12-02 RustRight c6a66a4e on dacd0563: --to compile with no --platform ran the registry admission for the host's
+// platform, which loads right-release.config.mjs; RustRight has none, so the compile refused before compiling.
+test("the registry admission runs only for a commit that holds a release config, beside the check stage and in the compile stage alike", () => {
+  const gate = fs.readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
+  assert.match(gate, /const releaseConfigCommitted = \["right-release\.config\.mjs", "right-release\.config\.json"\]\.some/);
+  assert.match(gate, /if \(compileRuns && releaseConfigCommitted && ds && executor\.kind === "broker"/);
+  assert.match(gate, /const wantsAdmission = releaseConfigCommitted && shouldRunPackageAdmission\(/);
+});
+
 test("start barrier: go hands over the gate's string environment; stop, a gone gate and cancel end the wait", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-start-barrier-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
