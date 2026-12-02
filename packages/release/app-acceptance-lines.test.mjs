@@ -315,11 +315,17 @@ test("AA13: a run with no end, or a cancel recorded as UNKNOWN or without a requ
   assert.equal(aa13([full]).status, PASS);
 });
 
-test("AA14: the whole wall clock is judged, and a run without a limit is not measured", () => {
+test("AA14: the whole wall clock is judged against explicit limits or the gate's printed forecast, and a run with neither is not measured", () => {
   const r = run("coderight", "first", [], { durationMs: 2_700_000 });
   assert.equal(aa14([r], { limitsMs: { coderight: { first: 600_000 } } }).status, FAIL, "45 minutes against a 10 minute limit fails: broker time is not subtracted");
   assert.equal(aa14([r], { limitsMs: { coderight: { first: 3_000_000 } } }).status, PASS);
   assert.equal(aa14([r], { limitsMs: {} }).status, NOT_MEASURED);
+  const okForecast = run("heardright", "first", [], { durationMs: 400_000, log: "rightkit-gate: expected: check~300000ms compile~1800000ms package~600000ms\n" });
+  assert.equal(aa14([okForecast], { limitsMs: { heardright: { first: null } } }).status, PASS);
+  const overForecast = run("heardright", "first", [], { durationMs: 3_000_000, log: "rightkit-gate: expected: check~300000ms compile~1800000ms package~600000ms\n" });
+  assert.equal(aa14([overForecast], { limitsMs: { heardright: { first: null } } }).status, FAIL);
+  const overrunLine = run("heardright", "first", [], { durationMs: 400_000, log: "rightkit-gate: expected: check~300000ms compile~1800000ms\nrightkit-gate: [check] OVERRUN at end: 72s past expected\n" });
+  assert.equal(aa14([overrunLine], { limitsMs: { heardright: { first: null } } }).status, FAIL);
 });
 
 test("AA15: processor use above the cap for more than the allowed share of samples fails", () => {

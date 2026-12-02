@@ -80,18 +80,19 @@ function recipeBuildCommand({ extras, build, env, cleanup, stability, stage, tim
 const DEFAULT_WIN_TIMEOUT_MS = 20 * 60 * 1000;
 const positiveInt = (value) => Number.isInteger(value) && value > 0;
 
-function targetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label, managedRoots = defaultManagedRoots(env) }) {
+function targetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label, managedRoots = defaultManagedRoots(env), deferSplitTarget = false }) {
   const staged = new Map();
-  const mapper = buildTargetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label, managedRoots, staged });
+  const mapper = buildTargetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label, managedRoots, staged, deferSplitTarget });
   mapper.staged = staged;
   mapper.sourceOf = (declared) => staged.get(declared);
   mapper.resolve = () => staged.resolve;
   return mapper;
 }
 
-function buildTargetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label, managedRoots, staged }) {
+function buildTargetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label, managedRoots, staged, deferSplitTarget = false }) {
   const explicit = spec.cargoTargetRoot;
   if (explicit !== undefined && explicit !== true && explicit !== false && typeof explicit !== "string") fail(`${label}.cargoTargetRoot must be true or an app-relative Cargo.toml path`);
+  if (deferSplitTarget && isSplitArtifactEnv(env)) { const mapper = (declared) => declared; mapper.bound = []; return mapper; }
   if (isSplitArtifactEnv(env)) return splitTargetRootMapper({ spec, appRoot, cwd, resolveTargetRoot, label });
   const envDir = typeof env.CARGO_TARGET_DIR === "string" && env.CARGO_TARGET_DIR.trim() !== "";
   if (explicit === false || (!explicit && !envDir)) return (declared) => declared;
@@ -148,7 +149,7 @@ function winPrePackage({ extras, cwd, appRoot, triple, jobs, timeoutMs, cleanup,
   return recipeBuildCommand({ extras, build: { cmd: "pnpm", args, cwd }, env: QUIET_TAURI_ENV, cleanup, stability, stage, timeoutMs, boundTargets, requiredFiles });
 }
 
-export function expandWinPackageTarget(target, { appRoot, config = {}, env = process.env, resolveTargetRoot = cargoResolveTargetRoot, managedRoots }) {
+export function expandWinPackageTarget(target, { appRoot, config = {}, env = process.env, resolveTargetRoot = cargoResolveTargetRoot, managedRoots, deferSplitTarget = false }) {
   if (!target?.winPackage) return withoutRecipe(target);
   if (target.prePackage !== undefined) fail("targets.win.winPackage replaces prePackage; remove the prePackage script");
   if (target.winPackage.sidecars !== undefined) fail("targets.win.winPackage.sidecars is not supported in a right-release target: declare sidecars through externalBin or mediaSidecar, which release.mjs signs with the raw EXE");
@@ -169,7 +170,7 @@ export function expandWinPackageTarget(target, { appRoot, config = {}, env = pro
   if (target.signingContract !== undefined && target.signingContract !== "windows-raw-exe-authenticode-before-nsis-v1") fail(`targets.win.winPackage builds an NSIS installer; signingContract must be windows-raw-exe-authenticode-before-nsis-v1, got ${target.signingContract}`);
   const cwd = rel(plan.appRoot, plan.tauriCwd) || ".";
   const override = { bundle: { createUpdaterArtifacts: false, windows: { nsis: { installMode: plan.perMachine ? "perMachine" : "currentUser" } } } };
-  const mapPath = targetRootMapper({ spec: target.winPackage, appRoot: plan.appRoot, cwd, env, resolveTargetRoot, label: "targets.win.winPackage", ...(managedRoots ? { managedRoots } : {}) });
+  const mapPath = targetRootMapper({ spec: target.winPackage, appRoot: plan.appRoot, cwd, env, resolveTargetRoot, label: "targets.win.winPackage", deferSplitTarget, ...(managedRoots ? { managedRoots } : {}) });
   const managedCopy = (absolute) => {
     if (isSplitArtifactEnv(env)) return absolute;
     const to = path.posix.join(cwd === "." ? "" : cwd, "src-tauri", "target", "rightkit-managed", path.basename(absolute));
@@ -244,7 +245,7 @@ export function macPackageStagesSidecars(spec) {
   return spec.stageSidecars !== undefined && spec.stageSidecars !== false;
 }
 
-export function expandMacPackageTarget(target, { appRoot, config = {}, env = process.env, resolveTargetRoot = cargoResolveTargetRoot, managedRoots }) {
+export function expandMacPackageTarget(target, { appRoot, config = {}, env = process.env, resolveTargetRoot = cargoResolveTargetRoot, managedRoots, deferSplitTarget = false }) {
   if (!target?.macPackage) return withoutRecipe(target);
   const spec = target.macPackage;
   if (!isObject(spec)) fail("targets.mac.macPackage must be an object");
@@ -297,7 +298,7 @@ export function expandMacPackageTarget(target, { appRoot, config = {}, env = pro
   const args = ["exec", "tauri", "build", "--target", triple, "--bundles", "app", "--no-sign", ...configArgs(extras, appRoot, cwd), "--config", JSON.stringify(override)];
   if (spec.features?.length) args.push("--features", spec.features.join(","));
   args.push(...buildCargoArgs(extras));
-  const mapPath = targetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label: "targets.mac.macPackage", ...(managedRoots ? { managedRoots } : {}) });
+  const mapPath = targetRootMapper({ spec, appRoot, cwd, env, resolveTargetRoot, label: "targets.mac.macPackage", deferSplitTarget, ...(managedRoots ? { managedRoots } : {}) });
   const app = mapPath(target.notarize.app);
   const entryFile = (entry) => (typeof entry === "string" ? entry : entry?.file);
   const declaredFiles = target.sign?.prePackageFiles ?? [target.notarize.app];
@@ -369,8 +370,8 @@ export function expandIosPackageTarget(target, { appRoot: _appRoot } = {}) {
   return { ...rest, signingContract: IOS_SIGNING_CONTRACT, recipe: { kind: "iosPackage", spec } };
 }
 
-export function expandPackageRecipeTarget(target, { platform, appRoot, config, env, resolveTargetRoot, managedRoots }) {
-  const injected = { ...(env ? { env } : {}), ...(resolveTargetRoot ? { resolveTargetRoot } : {}), ...(managedRoots ? { managedRoots } : {}) };
+export function expandPackageRecipeTarget(target, { platform, appRoot, config, env, resolveTargetRoot, managedRoots, deferSplitTarget = false }) {
+  const injected = { ...(deferSplitTarget ? { deferSplitTarget } : {}), ...(env ? { env } : {}), ...(resolveTargetRoot ? { resolveTargetRoot } : {}), ...(managedRoots ? { managedRoots } : {}) };
   if (platform === "win") return expandWinPackageTarget(target, { appRoot, config, ...injected });
   if (platform === "mac") return expandMacPackageTarget(target, { appRoot, config, ...injected });
   if (platform === "ios") return expandIosPackageTarget(target, { appRoot });

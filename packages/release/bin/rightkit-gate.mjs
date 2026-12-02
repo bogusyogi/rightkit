@@ -1900,7 +1900,7 @@ async function runStages(o, args, root, git, io) {
   {
     const admitPlatform = platform ?? (o.platform === "win32" ? "win" : o.platform === "darwin" ? "mac" : null);
     // The compile stage below runs (and asks for the admission) unless the sealed set or an intact earlier compile stands in for it.
-    const compileSkipped = (existingSealed && sealedIntact) || (receipt.stages.compile?.ok && compileStageReuse({ outputsProblem: (o.compileReuseProblem ?? compileReuseProblem)(receipt.stages.compile, { env: o.env }), executorKind: executor.kind, stages, sealedIntact: sealedIntact || Boolean(existingSealed) }) === "skip");
+    const compileSkipped = (existingSealed && sealedIntact) || (!ignoreSealed && receipt.stages.compile?.ok && compileStageReuse({ outputsProblem: (o.compileReuseProblem ?? compileReuseProblem)(receipt.stages.compile, { env: o.env }), executorKind: executor.kind, stages, sealedIntact: sealedIntact || Boolean(existingSealed) }) === "skip");
     const compileRuns = stages.includes("check") && stages.includes("compile") && !compileSkipped;
     if (compileRuns && releaseConfigCommitted && ds && executor.kind === "broker" && !o.spawnInherit && !o.runCompile && shouldRunPackageAdmission({ stages, mobile, platform: admitPlatform })) {
       const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "rk-door-registry-")), "admission.json");
@@ -1910,7 +1910,7 @@ async function runStages(o, args, root, git, io) {
   try {
   for (const stage of stages) {
     if (stage === "compile" && existingSealed && sealedIntact) { o.out(`${tag} [compile] already passed for the sealed set ${existingSealed.id} (manifest ${existingSealed.digest.slice(0, 12)}); no rows are read again`); continue; }
-    if (stage === "compile" && receipt.stages.compile?.ok) {
+    if (stage === "compile" && !ignoreSealed && receipt.stages.compile?.ok) {
       const outputsProblem = (o.compileReuseProblem ?? compileReuseProblem)(receipt.stages.compile, { env: o.env });
       const reuse = compileStageReuse({ outputsProblem, executorKind: executor.kind, stages, sealedIntact: sealedIntact || Boolean(existingSealed) });
       if (reuse === "rows") o.out(`${tag} [${stage}] already passed for this exact input and its outputs are intact; its rows are read again from the cache so the package stage knows each workspace's Cargo target`);
@@ -2025,8 +2025,11 @@ async function runStages(o, args, root, git, io) {
         o.out(`${tag} [compile] running non-sidecar clippy/doc checks before staging web assets and sidecars`);
         ok = (await main(["--all", "--commit", commit, "--snapshot", ds.path, ...appScope], { ...io, cwd: root, readStdin: () => "", snapshotLock: ds.lock, classAEarlier: true, preSidecarFastDiag: true, seamScope: appDir === "." ? null : [appDir], snapshotLedger: ds.ledger?.entries ?? [] })) === 0;
       }
+      if (ok && parkedPackage?.failure()) ok = false;
       if (ok && ds) ok = await stageWebBuildOnce({ o, ds, root, git, appDir, cli, commonDir, commit, tree, stage, executor });
+      if (ok && parkedPackage?.failure()) ok = false;
       if (ok && ds) ok = await stageWindowsIdentityOnce({ o, ds, root, git, appDir, cli, commonDir, commit, tree, stage, executor });
+      if (ok && parkedPackage?.failure()) ok = false;
       if (ok && ds) ok = await stageSidecarsOnce({ o, ds, root, git, configs: sidecarConfigs, appDir, cli, commonDir, commit, tree, stage, executor });
       else for (const config of ok ? sidecarConfigs : []) if (!await rightRelease(stage, ["stage-sidecar", "--config", path.join(root, config)])) { ok = false; break; }
       if (ok && parkedPackage?.failure()) ok = false;
@@ -2104,7 +2107,7 @@ async function runStages(o, args, root, git, io) {
         try {
           const stateBase = path.join(releaseRoot, ".right-release", "state");
           const ids = sealed ? [sealed.id] : fs.readdirSync(stateBase).filter((id) => id.endsWith(`-${commit.slice(0, 8)}`)).sort();
-          for (const id of ids) for (const [k, v] of packageSignedInPlace({ ds, receipt: path.join(stateBase, id, "windows", "external-bin.json") })) packageSigned.set(k, v);
+          for (const id of ids) for (const receiptName of ["external-bin.json", "package-hook-signed.json"]) for (const [k, v] of packageSignedInPlace({ ds, receipt: path.join(stateBase, id, "windows", receiptName) })) packageSigned.set(k, v);
           await assertSignedInPlaceSigned(o, ds.path, packageSigned);
         } catch (e) { if (ok) o.err(`${tag} RK_CHECK_ERROR: [package] ${e.message}`); ok = false; packageSigned = new Map(); }
       }

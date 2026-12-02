@@ -7,6 +7,7 @@ import { resolveProjectType } from "./project-type.mjs";
 import { RightKitRegistryError } from "./rightkit-registry-resolver.mjs";
 import { FILES_ROWS } from "./admission-files.mjs";
 import { HOST_ROWS } from "./admission-host.mjs";
+import { startBarrierOf } from "./start-barrier.mjs";
 
 export const TIERS = Object.freeze(["files", "host", "network"]);
 
@@ -49,7 +50,7 @@ export async function runAdmission({
   if (!target) {
     const app = config?.app ?? "app";
     try {
-      target = expandPackageRecipeTarget(config?.targets?.[platform], { platform, appRoot: root, config });
+      target = expandPackageRecipeTarget(config?.targets?.[platform], { platform, appRoot: root, config, env, deferSplitTarget: Boolean(startBarrierOf(env)) });
       if (!target) targetProblem = `${app} has no ${platform} release target`;
     } catch (error) {
       targetProblem = `${app} ${platform} ${error.message}`;

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { expandPackageRecipeTarget } from "./package-recipe-targets.mjs";
+import { packageHookBinaries, writePackageHookSignedReceipt } from "./package-hook-signed.mjs";
 import { winPackageUpdaterDisabled } from "./win-package-recipe.mjs";
 import { access, readFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -327,7 +328,7 @@ await check("qa-adoption", [], () => assertQaAdoption({ appRoot: root, app: conf
 let target = config.targets?.[opts.platform];
 await check("target", [], () => {
   let expanded;
-  try { expanded = expandPackageRecipeTarget(target, { platform: opts.platform, appRoot: root, config }); } catch (error) { throw new Error(`${config.app ?? "app"} ${opts.platform} ${error.message}`); }
+  try { expanded = expandPackageRecipeTarget(target, { platform: opts.platform, appRoot: root, config, deferSplitTarget: Boolean(startBarrierOf(process.env)) }); } catch (error) { throw new Error(`${config.app ?? "app"} ${opts.platform} ${error.message}`); }
   if (!expanded) throw new Error(`${config.app ?? "app"} has no ${opts.platform} release target`);
   target = expanded;
 });
@@ -344,6 +345,12 @@ await check("security-policy", [], () => (config.security ? assertSecurityPolicy
 const legalContract = legalCheck.ok ? legalCheck.value : null;
 let runtimeManifests = [];
 let macSigning;
+const macSigningOf = (app) => {
+  const macSignConfig = mediaSidecarConfig || externalBinConfig
+    ? { ...target.sign, nestedCode: { ...(mediaSidecarConfig ? mediaSidecarNestedCode(mediaSidecarConfig) : {}), ...(externalBinConfig ? externalBinNestedCode(externalBinConfig) : {}), ...(target.sign.nestedCode ?? {}) } }
+    : target.sign;
+  try { return validateMacSigningConfig(macSignConfig, { root }); } catch (error) { throw new Error(`${app} mac ${error.message}`); }
+};
 let mediaSidecarConfig = null;
 let externalBinConfig = null;
 let androidTarget;
@@ -411,10 +418,7 @@ if (!rejectBlocked("target-checks", ["target"], "the target checks (signed, medi
     if (!target.sign?.prePackageFiles?.length) reject("mac-sign-prepackage-files", `${app} mac must declare at least one sign.prePackageFiles`);
     else if (!rejectBlocked("mac-signing", ["media-sidecar", "external-bin"], `${app} mac signing config validation (it reads the sidecar and externalBin configs)`)) {
       await check("mac-signing", [], () => {
-        const macSignConfig = mediaSidecarConfig || externalBinConfig
-          ? { ...target.sign, nestedCode: { ...(mediaSidecarConfig ? mediaSidecarNestedCode(mediaSidecarConfig) : {}), ...(externalBinConfig ? externalBinNestedCode(externalBinConfig) : {}), ...(target.sign.nestedCode ?? {}) } }
-          : target.sign;
-        try { macSigning = validateMacSigningConfig(macSignConfig, { root }); } catch (error) { throw new Error(`${app} mac ${error.message}`); }
+        macSigning = macSigningOf(app);
       });
     }
     if (!target.notarize?.file) reject("mac-notarize-file", `${app} mac must declare notarize.file`);
@@ -614,13 +618,20 @@ const lockDir = (() => {
 })();
 const releaseLock = acquireReleaseLock(lockRoot, config.app ?? path.basename(root), opts.platform, opts.tier, lockDir);
 const mode = "package";
-const command = target.package;
+let command = target.package;
 if (!command && opts.platform !== "android" && opts.platform !== "ios" && !packageCommandOptional(target, resolveProjectType({ appRoot: root, config, target }), { expanded: true })) fail(`${config.app ?? "app"} has no ${opts.platform} ${mode} command`);
 if (opts.upload && !target.publish && !target.upload) {
   fail(`${config.app ?? "app"} has no ${opts.platform} upload config`);
 }
 
+const barrierDeferredTarget = Boolean(startBarrierOf(process.env));
 await awaitStartBarrier();
+if (barrierDeferredTarget) {
+  // The barrier deferred the split Cargo-target binding; bind it strictly now that the gate's compile stage has proved the target.
+  try { target = expandPackageRecipeTarget(config.targets[opts.platform], { platform: opts.platform, appRoot: root, config }); } catch (error) { fail(`${config.app ?? "app"} ${opts.platform} ${error.message}`); }
+  command = target.package;
+  if (opts.platform === "mac" && macSigning) { try { macSigning = macSigningOf(config.app ?? path.basename(root)); } catch (error) { fail(error.message); } }
+}
 if (splitPathsAfterBarrier) {
   try { assertSplitCommandPaths(releaseCommandSteps({ target, config, root }), artifactContext()); }
   catch (error) { fail(error.message); }
@@ -682,7 +693,9 @@ if (opts.platform === "win" && target.signingContract === MSIX_SIGNING_CONTRACT)
     windowsExternalBins = { arch: externalPlan.config.arch, files: externalPre };
   }
   if (nativeAssembly?.packageHook && !hasNativeTargetSpecificPrePackage(target, nativeAssembly.packageHook)) {
+    const hookBinaries = packageHookBinaries(nativeAssembly.packageHook, root);
     await runCommand(nativeAssembly.packageHook, root);
+    if (!opts.dryRun) writePackageHookSignedReceipt(root, hookBinaries);
   }
   if (nativeFinalizer) {
     nativeFinalization = await runNativeFinalizer({

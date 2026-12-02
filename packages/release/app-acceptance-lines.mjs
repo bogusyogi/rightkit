@@ -255,6 +255,18 @@ export function aa13(runs) {
   return problems.length ? fail(problems.join("; ")) : pass(`${records} run record(s) ended${cancelled ? `; ${cancelled} cancelled request(s), each with reason and requester` : "; nothing was cancelled"}`);
 }
 
+function forecastMsOf(log) {
+  const line = /rightkit-gate:\s+expected:\s+([^\r\n]+)/.exec(String(log ?? ""))?.[1];
+  if (!line) return null;
+  let total = 0;
+  let found = 0;
+  for (const m of line.matchAll(/\b(?:check|compile|package)~(\d+)ms\b/g)) {
+    total += Number(m[1]);
+    found += 1;
+  }
+  return found > 0 && Number.isFinite(total) && total > 0 ? total : null;
+}
+
 export function aa14(runs, { limitsMs }) {
   const over = [];
   const missing = [];
@@ -262,9 +274,20 @@ export function aa14(runs, { limitsMs }) {
   for (const r of runs) {
     const limit = limitsMs?.[r.app]?.[r.phase];
     if (!Number.isFinite(r.durationMs)) { missing.push(`${r.app} ${r.phase}: no duration`); continue; }
-    seen.push(`${r.app} ${r.phase} ${secs(r.durationMs)}`);
-    if (!Number.isFinite(limit)) { missing.push(`${r.app} ${r.phase}: no limit yet (took ${secs(r.durationMs)})`); continue; }
-    if (r.durationMs > limit) over.push(`${r.app} ${r.phase} took ${secs(r.durationMs)}, limit ${secs(limit)}`);
+    if (Number.isFinite(limit)) {
+      seen.push(`${r.app} ${r.phase} ${secs(r.durationMs)}`);
+      if (r.durationMs > limit) over.push(`${r.app} ${r.phase} took ${secs(r.durationMs)}, limit ${secs(limit)}`);
+      continue;
+    }
+    const forecast = forecastMsOf(r.log);
+    if (!Number.isFinite(forecast)) {
+      missing.push(`${r.app} ${r.phase}: no limit or gate forecast yet (took ${secs(r.durationMs)})`);
+      continue;
+    }
+    seen.push(`${r.app} ${r.phase} ${secs(r.durationMs)}/${secs(forecast)}`);
+    const overrun = /rightkit-gate:\s+\[(?:check|compile|package)\]\s+OVERRUN[^\r\n]*/.exec(String(r.log ?? ""))?.[0];
+    if (overrun) over.push(`${r.app} ${r.phase}: ${overrun}`);
+    else if (r.durationMs > forecast) over.push(`${r.app} ${r.phase} took ${secs(r.durationMs)}, forecast ${secs(forecast)}`);
   }
   if (over.length) return fail(over.join("; "));
   if (missing.length) return unmeasured(missing.join("; "));

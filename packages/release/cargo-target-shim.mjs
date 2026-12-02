@@ -170,7 +170,14 @@ export function installCargoShim({ base, snapshotRoot, targetDirs, broker = null
     if (trampoline) {
       const answer = probe(broker.section.client);
       if (answer !== TRAMPOLINE_SCHEMA) throw Object.assign(new Error(`the RustRight client ${broker.section.client} has no gate-trampoline mode (trampoline-capability answered ${JSON.stringify(answer)}, not ${TRAMPOLINE_SCHEMA}); install a RustRight runtime with rustright#215`), { code: "RK_CARGO_SHIM_UNSUPPORTED" });
-      copyFile(broker.section.client, shim);
+      let alreadyInstalled = false;
+      try { alreadyInstalled = fs.existsSync(shim) && hashFile(shim) === clientSha256; } catch {}
+      if (!alreadyInstalled) {
+        try { fs.chmodSync(shim, 0o666); } catch {}
+        try { fs.rmSync(shim, { force: true }); } catch {}
+        copyFile(broker.section.client, shim);
+        try { fs.chmodSync(shim, 0o755); } catch {}
+      }
       const copied = hashFile(shim);
       if (copied !== clientSha256) throw Object.assign(new Error(`the copy ${shim} hashes to ${copied}, not the client's ${clientSha256}`), { code: "RK_CARGO_SHIM_UNSUPPORTED" });
       const pin = (file) => ({ path: file, sha256: hashFile(file) });

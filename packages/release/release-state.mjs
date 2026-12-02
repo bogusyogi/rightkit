@@ -147,6 +147,7 @@ export async function runBuildStateMachine({
   inputHashes,
   cacheKey,
   ops,
+  ignoreSealed = false,
 }) {
   const releaseId = `${app}-${version}-${commit.slice(0, 8)}`;
   const platformDir = platformDirOf(platform);
@@ -169,7 +170,7 @@ export async function runBuildStateMachine({
       }
     }
   }
-  if (existsSync(path.join(sealedDir, "release-manifest.json"))) {
+  if (!ignoreSealed && existsSync(path.join(sealedDir, "release-manifest.json"))) {
     const sealed = verifySealedRelease(sealedDir);
     if (sealed.manifest.app !== app || sealed.manifest.version !== version || sealed.manifest.commit !== commit) {
       throw new Error(`sealed release identity mismatch: ${releaseId}`);

@@ -58,6 +58,9 @@ import { expandIosPackageTarget } from "./package-recipe-targets.mjs";
 import { assertUpdaterKeyId, assertUpdaterSignature, isSuiteUpdaterApp, resolveUpdaterTrust } from "./github-updater-release.mjs";
 import { platformDirOf } from "./platform-dir.mjs";
 
+// The gate's rebuild of a commit (RK_GATE_IGNORE_SEALED=1) must not reuse an earlier seal of the same release id.
+const ignoreSealed = process.env.RK_GATE_IGNORE_SEALED === "1";
+
 const IOS_PIPELINE_FINGERPRINT = createHash("sha256")
   .update(["ios-package-recipe.mjs", "ios-host.mjs"].map((file) => `${file}:${createHash("sha256").update(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), file))).digest("hex")}`).join("\n"))
   .digest("hex")
@@ -347,7 +350,7 @@ try {
   const rightKitSnapshotFile = path.join(stateRoot, SNAPSHOT_FILE);
   const admissionIdentity = { releaseId, commit, platform };
   const sealedManifestPath = path.join(repoRoot, ".right-release", "sealed", releaseId, platformDir, "release-manifest.json");
-  const sealedExists = existsSync(sealedManifestPath);
+  const sealedExists = !ignoreSealed && existsSync(sealedManifestPath);
   const rightKitReuse = Boolean(resumeFrom) || sealedExists;
   let boundSnapshot = null;
   let legacySealed = false;
@@ -413,6 +416,7 @@ try {
   });
 
   const result = await targetBridge.run(async () => runBuildStateMachine({
+    ignoreSealed,
     root: repoRoot,
     app: config.app,
     version: config.version,
@@ -516,6 +520,11 @@ try {
         });
       },
       seal: async ({ sealedDir }) => {
+        if (ignoreSealed && existsSync(sealedDir)) {
+          const aside = path.join(repoRoot, ".right-release", "superseded", releaseId, `${platformDir}-${Date.now()}`);
+          mkdirSync(path.dirname(aside), { recursive: true });
+          renameSync(sealedDir, aside);
+        }
         sealRelease({ configRoot: appRoot, managedCargoTarget, artifactPaths, androidTarget, iosSpec, nativeLayout, sealedDir, releaseId, config, target, platform, commit, inputHashes, toolVersions, cacheKey, signingIdentity, ownershipEvidence, managedRoot, stateRoot, rightkitRegistryFields: rightKitResolution ? registryManifestFields(rightKitResolution.snapshot, RELEASE_TOOL_VERSION) : undefined, splitSealSource: splitSource ? { commit: releaseSource.commit, tree: releaseSource.tree, snapshotAppRoot: appRoot, checkoutAppRoot: releaseSource.checkoutAppRoot } : null });
         verifySealedRelease(sealedDir);
         if (cacheMode === "shared") markCacheEntrySuccessful({ layout: sharedLayout });
@@ -599,7 +608,7 @@ async function admit() {
     throw error;
   }
   const platformName = platformDirOf(platform);
-  const sealed = config?.app && config?.version
+  const sealed = !ignoreSealed && config?.app && config?.version
     && existsSync(path.join(repoRoot, ".right-release", "sealed", `${config.app}-${config.version}-${commit.slice(0, 8)}`, platformName, "release-manifest.json"));
   const reuse = Boolean(resumeFrom) || Boolean(sealed);
   const result = await runAdmission({
