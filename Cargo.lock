@@ -11258,6 +11258,18 @@ name = "rightkit-contrast"
 version = "0.1.0"
 
 [[package]]
+name = "rightkit-control"
+version = "0.1.0"
+dependencies = [
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "windows 0.61.3",
+ "windows-registry",
+]
+
+[[package]]
 name = "rightkit-crash"
 version = "0.4.4"
 dependencies = [
