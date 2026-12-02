@@ -203,3 +203,23 @@ test("the upload entry reads an admission record: required for the gate package,
   assert.match(check(record({ version: "0.6.57" })), /is for @rightkit\/release@0\.6\.57, the sealed unit is @rightkit\/release@0\.6\.58/);
   assert.match(check(record({ commit: "d".repeat(40) })), /is for commit d{40}, the sealed commit is c{40}/);
 });
+
+test("admitFromFiles hands the checkout's app-acceptance.json to the app admission and returns its refusals unchanged (null limitsMs, judgedAgain)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-adm-limits-"));
+  try {
+    const repoRoot = path.join(dir, "checkout"); const releaseDir = path.join(repoRoot, "packages", "release");
+    fs.mkdirSync(releaseDir, { recursive: true });
+    fs.writeFileSync(path.join(releaseDir, "app-acceptance.json"), JSON.stringify({ apps: ["heardright", "coderight", "pulse"].map((name) => ({ name })), twiceApp: "heardright", limitsMs: { heardright: { first: null, repeat: null, next: null, "twice-1": null, "twice-2": null }, coderight: { first: null, repeat: null, next: null }, pulse: { first: null, repeat: null, next: null } } }));
+    fs.mkdirSync(path.join(dir, "job-claims"));
+    const archiveFile = path.join(dir, "pkg.tgz"); fs.writeFileSync(archiveFile, archiveBytes);
+    const pipelineFile = path.join(dir, "rk-pipeline.json"); fs.writeFileSync(pipelineFile, JSON.stringify(pipeline));
+    const receiptFile = path.join(dir, "app-verdict.json");
+    const lines = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [`AA${String(i + 1).padStart(2, "0")}`, { status: "pass" }]));
+    fs.writeFileSync(receiptFile, JSON.stringify({ schema: "rightkit.app-acceptance-verdict/1", host: "dell", commit: COMMIT, tree: "9".repeat(40), gate: { sealedSha256: SEALED }, judgeFiles: {}, pass: true, judgedAgain: true, jobClaims: "job-claims", gateSeal: "gate-seal", apps: [], lines, jobs: [] }));
+    const r = admitFromFiles({ receiptFile, archiveFile, commit: COMMIT, pipelineFile, treeOf: () => "9".repeat(40), repoRoot });
+    assert.equal(r.ok, false);
+    const text = r.problems.join(" | ");
+    assert.match(text, /limitsMs leaves 11 limit\(s\) unset.*AA14 \/ GC-A27/, "a null limit is refused even though every line says pass");
+    assert.match(text, /--judge-only \(judgedAgain=true\)/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

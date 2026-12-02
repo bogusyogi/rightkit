@@ -32,6 +32,28 @@ function requiredAppNames(appConfigBytes, problems) {
   return names;
 }
 
+// GATE-CONTRACT GC-A27 / AA14: every limit the config declares must be a positive finite number. A null limit is "not measured" and can never admit a release, whatever the verdict's AA14 line says.
+const REQUIRED_LIMIT_PHASES = Object.freeze(["first", "repeat", "next"]);
+const validLimit = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
+function verifyConfiguredLimits(appConfigBytes, requiredApps, problems) {
+  let cfg = null;
+  try { cfg = JSON.parse(String(appConfigBytes)); } catch { cfg = null; }
+  const limits = cfg?.limitsMs;
+  if (!limits || typeof limits !== "object" || Array.isArray(limits)) {
+    problems.push("app-acceptance.json has no limitsMs object, so the time limits (AA14, GC-A27) are not set");
+    return;
+  }
+  const unset = [];
+  for (const app of requiredApps) {
+    const phases = limits[app];
+    if (!phases || typeof phases !== "object" || Array.isArray(phases)) { unset.push(`${app} (no limits at all)`); continue; }
+    const need = new Set([...REQUIRED_LIMIT_PHASES, ...Object.keys(phases)]);
+    if (cfg.twiceApp === app) { need.add("twice-1"); need.add("twice-2"); }
+    for (const phase of need) if (!validLimit(phases[phase])) unset.push(`${app}/${phase}`);
+  }
+  if (unset.length) problems.push(`app-acceptance.json limitsMs leaves ${unset.length} limit(s) unset or not a positive finite number (${unset.join(", ")}): AA14 / GC-A27 cannot be judged, a null limit is "not measured"`);
+}
+
 function verifyHostPins({ host, pipeline, problems }) {
   const platform = PLATFORM_OF[host];
   const pins = platform ? pipeline?.attestation?.[platform] : null;
@@ -92,6 +114,7 @@ export function admitAppAcceptanceResult({ result, readJob, archiveBytes, commit
     if (st !== "pass") problems.push(`${id} is ${JSON.stringify(st)}, not "pass"`);
   }
   if (result.pass !== true) problems.push(`the result's pass is ${JSON.stringify(result.pass ?? null)}, not true`);
+  if (result.judgedAgain === true) problems.push("the verdict was produced with --judge-only (judgedAgain=true) and cannot admit a gate release: only an original run can");
   for (const name of APP_JUDGE_FILES) {
     const have = result.judgeFiles?.[name]; const mine = appJudgeFiles?.[name] ?? null;
     if (typeof have !== "string" || mine === null || have !== mine) problems.push(`judge file ${name} is ${have ?? "absent"} in the result, this checkout's is ${mine ?? "absent"}`);
@@ -102,6 +125,7 @@ export function admitAppAcceptanceResult({ result, readJob, archiveBytes, commit
   const pins = verifyHostPins({ host: result.host, pipeline, problems });
   verifySealedArchive({ gate: result.gate, archiveBytes, manifestBytes, sourceBytes, problems, facts });
   const requiredApps = requiredAppNames(appConfigBytes, problems);
+  verifyConfiguredLimits(appConfigBytes, requiredApps, problems);
   const appOfTarget = new Map();
   const listed = Array.isArray(result.apps) ? result.apps : [];
   for (const app of listed) {
@@ -112,8 +136,15 @@ export function admitAppAcceptanceResult({ result, readJob, archiveBytes, commit
     }
   }
   const listedNames = listed.map((a) => a?.name);
+  // Exact distinct multiplicity, as trusted_gate.rs: every entry named, no name twice, sorted names equal the required sorted names.
+  const namedListed = listedNames.filter((n) => typeof n === "string" && n);
+  if (namedListed.length !== listedNames.length) problems.push("the result lists an app with no name");
+  for (const name of new Set(namedListed)) {
+    const times = namedListed.filter((n) => n === name).length;
+    if (times > 1) problems.push(`the result lists app ${name} ${times} times, each required app must appear exactly once`);
+  }
   for (const name of requiredApps) if (!listedNames.includes(name)) problems.push(`the result has no run of ${name}, which app-acceptance.json requires`);
-  for (const name of listedNames) if (!requiredApps.includes(name)) problems.push(`the result names ${JSON.stringify(name ?? null)}, which app-acceptance.json does not`);
+  for (const name of new Set(listedNames)) if (!requiredApps.includes(name)) problems.push(`the result names ${JSON.stringify(name ?? null)}, which app-acceptance.json does not`);
   const appsSigned = new Set();
   verifyClaimBundle({
     jobs: result.jobs,

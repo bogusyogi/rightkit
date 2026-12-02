@@ -7,11 +7,11 @@ import test from "node:test";
 
 import { CLASS_B_JUDGE_SCHEMA, classBJudgeFiles } from "./bin/rightkit-gate.mjs";
 
-// 2026-12-02 (Pulse (A), return at exit): judgeSeamOutcome reads a pending result line only for a caller that asked (acceptPending);
-// every other caller, Class B rows included, fails it. A stored pass still means the same, so the schema numbers stay.
+// 2026-12-02: cargo-target-shim.mjs clears Windows ReadOnly on leftover cargo.exe before copy and still verifies clientSha256.
+// A stored pass still means the same, so the schema numbers stay.
 const RECORDED = {
-  seam: { schema: "seam/1", digest: "0d68edf6bbffe63ccea26d3bc0d8e937f8db3de32d74220c7be114f438e760ac" },
-  direct: { schema: "direct/1", digest: "312f2acca560ad6720d83db35f0d9c5d9bd58e389cc32dcb76e24dd9737307e1" },
+  seam: { schema: "seam/1", digest: "a503444b60f2dcc840c54377a4caf9f0274acc0a68e344e7121ea426564cec42" },
+  direct: { schema: "direct/1", digest: "62e564f840e5672f331d3336bb582b1aa65fb85b3d8a2708745efd503523804b" },
 };
 
 const here = path.dirname(fileURLToPath(import.meta.url));

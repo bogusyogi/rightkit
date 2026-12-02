@@ -315,24 +315,43 @@ test("AA13: a run with no end, or a cancel recorded as UNKNOWN or without a requ
   assert.equal(aa13([full]).status, PASS);
 });
 
-test("AA14: the whole wall clock is judged against explicit limits or the gate's printed forecast, and a run with neither is not measured", () => {
+test("AA14: the whole wall clock is judged only against configured limits; a null, missing or invalid limit is not measured and a gate forecast never substitutes", () => {
   const r = run("coderight", "first", [], { durationMs: 2_700_000 });
   assert.equal(aa14([r], { limitsMs: { coderight: { first: 600_000 } } }).status, FAIL, "45 minutes against a 10 minute limit fails: broker time is not subtracted");
+  assert.match(aa14([r], { limitsMs: { coderight: { first: 600_000 } } }).detail, /coderight first.*2700000 ms.*600000 ms/);
   assert.equal(aa14([r], { limitsMs: { coderight: { first: 3_000_000 } } }).status, PASS);
   assert.equal(aa14([r], { limitsMs: {} }).status, NOT_MEASURED);
-  const okForecast = run("heardright", "first", [], { durationMs: 400_000, log: "rightkit-gate: expected: check~300000ms compile~1800000ms package~600000ms\n" });
-  assert.equal(aa14([okForecast], { limitsMs: { heardright: { first: null } } }).status, PASS);
-  const overForecast = run("heardright", "first", [], { durationMs: 3_000_000, log: "rightkit-gate: expected: check~300000ms compile~1800000ms package~600000ms\n" });
-  assert.equal(aa14([overForecast], { limitsMs: { heardright: { first: null } } }).status, FAIL);
-  const overrunLine = run("heardright", "first", [], { durationMs: 400_000, log: "rightkit-gate: expected: check~300000ms compile~1800000ms\nrightkit-gate: [check] OVERRUN at end: 72s past expected\n" });
-  assert.equal(aa14([overrunLine], { limitsMs: { heardright: { first: null } } }).status, FAIL);
+  assert.equal(aa14([r], {}).status, NOT_MEASURED);
+  const forecastLog = "rightkit-gate: expected: check~300000ms compile~1800000ms package~600000ms\nrightkit-gate: [check] OVERRUN at end: 72s past expected\n";
+  const hrNull = { first: null, repeat: null, next: null, "twice-1": null, "twice-2": null };
+  const hrRuns = ["first", "repeat", "next", "twice-1", "twice-2"].map((p) => run("heardright", p, [], { durationMs: 400_000, log: forecastLog }));
+  const nulls = aa14(hrRuns, { limitsMs: { heardright: hrNull } });
+  assert.equal(nulls.status, NOT_MEASURED, "a gate forecast never replaces a null limit");
+  assert.match(nulls.detail, /heardright twice-1/); assert.match(nulls.detail, /heardright twice-2/);
+  const allSet = { first: 600_000, repeat: 600_000, next: 600_000, "twice-1": 600_000, "twice-2": 600_000 };
+  assert.equal(aa14(hrRuns, { limitsMs: { heardright: allSet } }).status, PASS);
+  assert.equal(aa14(hrRuns, { limitsMs: { heardright: { ...allSet, "twice-2": null } } }).status, NOT_MEASURED);
+  assert.equal(aa14(hrRuns, { limitsMs: { heardright: { ...allSet, "twice-2": 0 } } }).status, NOT_MEASURED);
+  assert.equal(aa14(hrRuns, { limitsMs: { heardright: { ...allSet, "twice-2": "600000" } } }).status, NOT_MEASURED);
+  const slow = hrRuns.map((x) => (x.phase === "twice-2" ? { ...x, durationMs: 700_000 } : x));
+  const failed = aa14(slow, { limitsMs: { heardright: allSet } });
+  assert.equal(failed.status, FAIL); assert.match(failed.detail, /heardright twice-2.*700000 ms.*600000 ms/);
+  assert.equal(aa14(hrRuns.slice(0, 4), { limitsMs: { heardright: allSet } }).status, NOT_MEASURED, "a limit with no run is not measured");
+  assert.equal(aa14(hrRuns.map((x) => (x.phase === "next" ? { ...x, durationMs: undefined } : x)), { limitsMs: { heardright: allSet } }).status, NOT_MEASURED);
 });
 
 test("AA15: processor use above the cap for more than the allowed share of samples fails", () => {
   const calm = { samples: Array.from({ length: 100 }, (_, i) => (i < 3 ? 95 : 70)) };
   const hot = { samples: Array.from({ length: 100 }, (_, i) => (i < 40 ? 99 : 70)) };
   const cfg = { capPercent: 80, tolerancePercent: 5, overShare: 0.05 };
-  assert.equal(aa15(calm, cfg).status, PASS); assert.equal(aa15(hot, cfg).status, FAIL); assert.equal(aa15({ samples: [1, 2] }, cfg).status, NOT_MEASURED);
+  const active = [run("a", "first", [job("clippy", ["x"])])];
+  assert.equal(aa15(calm, cfg, active).status, PASS); assert.equal(aa15(hot, cfg, active).status, FAIL); assert.equal(aa15({ samples: [1, 2] }, cfg, active).status, NOT_MEASURED);
+  const idle = [run("a", "first", []), run("a", "next", [])];
+  assert.equal(aa15(calm, cfg, idle).status, NOT_MEASURED, "no broker jobs: an idle host cannot prove the cap");
+  assert.match(aa15(calm, cfg, idle).detail, /no broker work ran during CPU sampling/);
+  assert.equal(aa15(hot, cfg, idle).status, NOT_MEASURED);
+  assert.equal(aa15(calm, cfg).status, NOT_MEASURED, "no runs passed");
+  assert.equal(aa15(calm, cfg, [run("a", "first", []), run("a", "next", [job("clippy", ["x"])])]).status, PASS, "jobs in any judged run count");
 });
 
 test("AA16: Class A starts ready independent work in parallel whenever an eligible lane is free", () => {

@@ -362,6 +362,21 @@ async function main() {
   for (const a of apps) console.log(`  ${a.name}: ${a.repo} base ${a.base.slice(0, 12)} next ${a.next.slice(0, 12)}`);
   if (argv.includes("--plan")) { console.log("plan only; nothing launched"); return; }
   fs.mkdirSync(out, { recursive: true });
+  if (judgeOnly) {
+    // --judge-only re-reads a finished run; it must be the run of this same --gate. The cross-gate probe legitimately launched a second gate, so its directory is exempt.
+    const norm = (p) => { const r = path.resolve(String(p)); return process.platform === "win32" ? r.toLowerCase() : r; };
+    const requestedGate = norm(gate);
+    for (const entry of fs.readdirSync(out, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name.endsWith("-cross-gate")) continue;
+      const launchFile = path.join(out, entry.name, "launch.json");
+      if (!fs.existsSync(launchFile)) continue;
+      const recorded = json(launchFile)?.gate?.path;
+      if (typeof recorded !== "string" || !recorded || norm(recorded) !== requestedGate) {
+        console.error(`app-acceptance-run: --judge-only refuses ${path.join(out, entry.name)}: it was run with gate ${typeof recorded === "string" && recorded ? recorded : "(none recorded in launch.json)"}, but --gate is ${path.resolve(gate)}`);
+        process.exit(2);
+      }
+    }
+  }
   const pin = json(path.join(managed, "pins", `broker-${process.platform}.json`));
   const verify = (body) => {
     if (!pin) return { ok: false, problems: [`no broker pin at ${path.join(managed, "pins")}`] };

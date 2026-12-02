@@ -1,6 +1,6 @@
 {
   "schema": "rightkit.app-acceptance/1",
-  "about": "The acceptance run on real apps (Adrian, 30 Nov 2026: 'acceptance should be based on a combination of HR, CR and pulse actual apps being built'). Three apps are launched together at one commit, launched again at the same commit, then at the next commit; one of them is launched twice at once. The fifteen lines AA01 to AA15 (app-acceptance-lines.mjs) are judged from those runs' own records. `base` and `next` are resolved to full commit ids when the run starts and written into the verdict. An app may name `appDir` (a repository-relative folder): the gate is then launched with --app-dir <appDir>; without it the runner uses the one folder holding right-release.config when that is not the root.",
+  "about": "The acceptance run on real apps (Adrian, 30 Nov 2026: 'acceptance should be based on a combination of HR, CR and pulse actual apps being built'). Three apps are launched together at one commit, launched again at the same commit, then at the next commit; one of them is launched twice at once. The twenty-one lines AA01 to AA21(app-acceptance-lines.mjs) are judged from those runs' own records. `base` and `next` are resolved to full commit ids when the run starts and written into the verdict. An app may name `appDir` (a repository-relative folder): the gate is then launched with --app-dir <appDir>; without it the runner uses the one folder holding right-release.config when that is not the root.",
   "stage": "package",
   "apps": [
     {
@@ -9,8 +9,8 @@
         "win32": "D:\\Claude\\heardright",
         "darwin": "/Volumes/D/claude/heardright"
       },
-      "base": "HEAD~1",
-      "next": "HEAD"
+      "base": "efb7c2b421eabb648fa9cdef2472d91e418b1c73",
+      "next": "6bb6a8be81c114da6e494c56aa13e910ce00e2c8"
     },
     {
       "name": "coderight",
@@ -19,8 +19,8 @@
         "darwin": "/Volumes/D/claude/coderight"
       },
       "appDir": "apps/coderight-tauri",
-      "base": "HEAD~1",
-      "next": "HEAD"
+      "base": "7c12cbc372d7f12d3526eb585a526499c74a38fa",
+      "next": "599b3e540af7a76cb59ea23a6c30c7a5ee1e0051"
     },
     {
       "name": "pulse",

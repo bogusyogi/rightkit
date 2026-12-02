@@ -84,9 +84,16 @@ test("the contract's GC-A27 table is the twenty-one real-app lines, word for wor
 });
 
 test("real-app acceptance verdict admission accepts valid full and baseline runs and refuses violations", () => {
-  const appJudgeFiles = appJudgeFileHashes();
-  for (const f of APP_JUDGE_FILES) assert.match(String(appJudgeFiles[f]), /^[0-9a-f]{64}$/, f);
-  const appConfigBytes = fs.readFileSync(new URL("./app-acceptance.json", import.meta.url));
+  // The live app-acceptance.json may carry null limits (not yet measured); a release is admitted only on positive finite limits, so the positive fixture uses synthetic config bytes and their own hash.
+  const liveConfigBytes = fs.readFileSync(new URL("./app-acceptance.json", import.meta.url));
+  const liveConfig = JSON.parse(String(liveConfigBytes));
+  const withLimits = (limitsMs) => Buffer.from(JSON.stringify({ ...liveConfig, limitsMs }));
+  const positiveLimits = Object.fromEntries(Object.entries(liveConfig.limitsMs).map(([app, phases]) => [app, Object.fromEntries(Object.keys(phases).map((p, i) => [p, 60000 + i]))]));
+  assert.ok("twice-1" in positiveLimits.heardright && "twice-2" in positiveLimits.heardright, "heardright's limits cover both twice launches");
+  const appConfigBytes = withLimits(positiveLimits);
+  const liveHashes = appJudgeFileHashes();
+  for (const f of APP_JUDGE_FILES) assert.match(String(liveHashes[f]), /^[0-9a-f]{64}$/, f);
+  const appJudgeFiles = { ...liveHashes, "app-acceptance.json": sha(appConfigBytes) };
   const APP_NAMES = JSON.parse(String(appConfigBytes)).apps.map((a) => a.name);
   assert.deepEqual(APP_NAMES, ["heardright", "coderight", "pulse"], "GC-A27 names the three apps");
   const hex = (n) => n.toString(16).padStart(2, "0").repeat(20);
@@ -110,7 +117,26 @@ test("real-app acceptance verdict admission accepts valid full and baseline runs
     return { result, readJob, bundle };
   };
   const admitApp = (f, over = {}) => admitAppAcceptanceResult({ result: f.result, readJob: f.readJob, archiveBytes, commit: COMMIT, tree: TREE, pipeline, appJudgeFiles, appConfigBytes, manifestBytes, sourceBytes, ...over });
+  assert.deepEqual(admitApp(appFixture()).problems, []);
   assert.equal(admitApp(appFixture()).ok, true);
+  assert.equal(admitApp(appFixture({ judgedAgain: false })).ok, true, "an original run passes");
+  // GC-A27 / AA14: null or unset limits are refused even when the verdict claims AA14 passed.
+  const nulledLimits = (mutate) => { const l = JSON.parse(JSON.stringify(positiveLimits)); mutate(l); return withLimits(l); };
+  refused(admitApp(appFixture({ lines: makeLines({ AA14: "pass" }) }), { appConfigBytes: withLimits(Object.fromEntries(Object.entries(positiveLimits).map(([a, p]) => [a, Object.fromEntries(Object.keys(p).map((k) => [k, null]))]))) }), /limitsMs leaves 11 limit\(s\) unset.*heardright\/twice-1/);
+  refused(admitApp(appFixture(), { appConfigBytes: nulledLimits((l) => { l.heardright["twice-2"] = null; }) }), /heardright\/twice-2/);
+  refused(admitApp(appFixture(), { appConfigBytes: nulledLimits((l) => { delete l.heardright["twice-1"]; }) }), /heardright\/twice-1/);
+  refused(admitApp(appFixture(), { appConfigBytes: nulledLimits((l) => { l.pulse.next = 0; }) }), /pulse\/next/);
+  refused(admitApp(appFixture(), { appConfigBytes: nulledLimits((l) => { l.coderight.first = -5; }) }), /coderight\/first/);
+  refused(admitApp(appFixture(), { appConfigBytes: nulledLimits((l) => { l.coderight.repeat = "60000"; }) }), /coderight\/repeat/);
+  refused(admitApp(appFixture(), { appConfigBytes: nulledLimits((l) => { delete l.pulse; }) }), /pulse \(no limits at all\)/);
+  refused(admitApp(appFixture(), { appConfigBytes: nulledLimits((l) => { l.pulse = {}; }) }), /pulse\/first, pulse\/repeat, pulse\/next/);
+  refused(admitApp(appFixture(), { appConfigBytes: Buffer.from(JSON.stringify({ ...liveConfig, limitsMs: undefined })) }), /no limitsMs object/);
+  // --judge-only verdicts can never admit a release.
+  refused(admitApp(appFixture({ judgedAgain: true })), /--judge-only \(judgedAgain=true\)/);
+  // Exact distinct app multiplicity.
+  refused(admitApp(appFixture({ apps: [...APPS, { ...APPS[0] }] })), /lists app heardright 2 times/);
+  refused(admitApp(appFixture({ apps: [...APPS, { ...APPS[0], base: hex(0x60), baseTree: hex(0x61), next: hex(0x62), nextTree: hex(0x63) }] })), /lists app heardright 2 times/);
+  refused(admitApp(appFixture({ apps: [...APPS, { base: hex(0x60), baseTree: hex(0x61), next: hex(0x62), nextTree: hex(0x63) }] })), /lists an app with no name/);
   refused(admitApp(appFixture({ lines: makeLines({ AA14: "not measured" }), baselineUnmeasured: true })), /AA14 is "not measured"/);
   refused(admitApp(appFixture({ lines: makeLines({ AA11: "not measured" }) })), /AA11/);
   refused(admitApp(appFixture({ judgeFilesAreRunners: false })), /judgeFilesAreRunners/);
@@ -139,13 +165,15 @@ test("real-app acceptance verdict admission accepts valid full and baseline runs
     fs.writeFileSync(path.join(dir, "gate-seal", "trusted-gate-source.json"), sourceBytes);
     const archiveFile = path.join(dir, "pkg.tgz"); fs.writeFileSync(archiveFile, archiveBytes);
     const pipelineFile = path.join(dir, "pipeline.json"); fs.writeFileSync(pipelineFile, JSON.stringify(pipeline));
-    const ok = admitFromFiles({ receiptFile: path.join(dir, "app-verdict.json"), archiveFile, commit: COMMIT, pipelineFile, treeOf: () => TREE });
-    assert.deepEqual(ok.problems, []); assert.equal(ok.ok, true);
     const repoRoot = path.join(dir, "checkout"); const releaseDir = path.join(repoRoot, "packages", "release");
     fs.mkdirSync(releaseDir, { recursive: true });
     for (const name of APP_JUDGE_FILES) fs.copyFileSync(new URL(`./${name}`, import.meta.url), path.join(releaseDir, name));
+    fs.writeFileSync(path.join(releaseDir, "app-acceptance.json"), appConfigBytes);
     const viaRoot = admitFromFiles({ receiptFile: path.join(dir, "app-verdict.json"), archiveFile, commit: COMMIT, pipelineFile, treeOf: () => TREE, repoRoot });
     assert.deepEqual(viaRoot.problems, []); assert.equal(viaRoot.ok, true, "the judge files are read from the named checkout's packages/release");
+    fs.writeFileSync(path.join(releaseDir, "app-acceptance.json"), withLimits(Object.fromEntries(Object.entries(positiveLimits).map(([a, p]) => [a, Object.fromEntries(Object.keys(p).map((k) => [k, null]))]))));
+    refused(admitFromFiles({ receiptFile: path.join(dir, "app-verdict.json"), archiveFile, commit: COMMIT, pipelineFile, treeOf: () => TREE, repoRoot }), /limitsMs leaves 11 limit\(s\) unset/);
+    fs.writeFileSync(path.join(releaseDir, "app-acceptance.json"), appConfigBytes);
     fs.appendFileSync(path.join(releaseDir, "app-acceptance-lines.mjs"), "\n// edited\n");
     refused(admitFromFiles({ receiptFile: path.join(dir, "app-verdict.json"), archiveFile, commit: COMMIT, pipelineFile, treeOf: () => TREE, repoRoot }), /judge file app-acceptance-lines\.mjs/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

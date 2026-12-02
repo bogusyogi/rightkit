@@ -255,46 +255,40 @@ export function aa13(runs) {
   return problems.length ? fail(problems.join("; ")) : pass(`${records} run record(s) ended${cancelled ? `; ${cancelled} cancelled request(s), each with reason and requester` : "; nothing was cancelled"}`);
 }
 
-function forecastMsOf(log) {
-  const line = /rightkit-gate:\s+expected:\s+([^\r\n]+)/.exec(String(log ?? ""))?.[1];
-  if (!line) return null;
-  let total = 0;
-  let found = 0;
-  for (const m of line.matchAll(/\b(?:check|compile|package)~(\d+)ms\b/g)) {
-    total += Number(m[1]);
-    found += 1;
-  }
-  return found > 0 && Number.isFinite(total) && total > 0 ? total : null;
-}
+const validLimit = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
 
-export function aa14(runs, { limitsMs }) {
-  const over = [];
+// Only the configured limits judge a run. The gate's printed `expected:` / OVERRUN lines are diagnostic and never stand in for a limit.
+export function aa14(runs, { limitsMs } = {}) {
+  const apps = Object.entries(limitsMs ?? {}).filter(([, phases]) => phases && typeof phases === "object");
+  const required = apps.flatMap(([app, phases]) => Object.keys(phases).map((phase) => ({ app, phase, limit: phases[phase] })));
+  if (!required.length) return unmeasured("no limits are configured in app-acceptance.json");
   const missing = [];
+  const over = [];
   const seen = [];
-  for (const r of runs) {
-    const limit = limitsMs?.[r.app]?.[r.phase];
-    if (!Number.isFinite(r.durationMs)) { missing.push(`${r.app} ${r.phase}: no duration`); continue; }
-    if (Number.isFinite(limit)) {
-      seen.push(`${r.app} ${r.phase} ${secs(r.durationMs)}`);
-      if (r.durationMs > limit) over.push(`${r.app} ${r.phase} took ${secs(r.durationMs)}, limit ${secs(limit)}`);
-      continue;
+  for (const q of required) if (!validLimit(q.limit)) missing.push(`${q.app} ${q.phase}: limit is ${q.limit === undefined ? "missing" : String(q.limit)}`);
+  const list = runs ?? [];
+  for (const r of list) {
+    if (!required.some((q) => q.app === r.app && q.phase === r.phase)) missing.push(`${r.app} ${r.phase}: no limit configured`);
+  }
+  for (const q of required) {
+    const mine = list.filter((r) => r.app === q.app && r.phase === q.phase);
+    if (!mine.length) { missing.push(`${q.app} ${q.phase}: no run`); continue; }
+    for (const r of mine) {
+      if (typeof r.durationMs !== "number" || !Number.isFinite(r.durationMs)) { missing.push(`${q.app} ${q.phase}: no duration`); continue; }
+      if (!validLimit(q.limit)) continue;
+      seen.push(`${q.app} ${q.phase} ${secs(r.durationMs)}/${secs(q.limit)}`);
+      if (r.durationMs > q.limit) over.push(`${q.app} ${q.phase} took ${secs(r.durationMs)} (${r.durationMs} ms), limit ${secs(q.limit)} (${q.limit} ms)`);
     }
-    const forecast = forecastMsOf(r.log);
-    if (!Number.isFinite(forecast)) {
-      missing.push(`${r.app} ${r.phase}: no limit or gate forecast yet (took ${secs(r.durationMs)})`);
-      continue;
-    }
-    seen.push(`${r.app} ${r.phase} ${secs(r.durationMs)}/${secs(forecast)}`);
-    const overrun = /rightkit-gate:\s+\[(?:check|compile|package)\]\s+OVERRUN[^\r\n]*/.exec(String(r.log ?? ""))?.[0];
-    if (overrun) over.push(`${r.app} ${r.phase}: ${overrun}`);
-    else if (r.durationMs > forecast) over.push(`${r.app} ${r.phase} took ${secs(r.durationMs)}, forecast ${secs(forecast)}`);
   }
   if (over.length) return fail(over.join("; "));
-  if (missing.length) return unmeasured(missing.join("; "));
+  if (missing.length) return unmeasured([...new Set(missing)].join("; "));
   return pass(seen.join("; "));
 }
 
-export function aa15(cpu, { capPercent, tolerancePercent, overShare }) {
+export function aa15(cpu, { capPercent, tolerancePercent, overShare }, runs = null) {
+  if (!Array.isArray(runs)) return unmeasured("no first or next runs were passed, so the broker work during processor sampling is unknown");
+  const brokerJobs = runs.reduce((n, r) => n + (r?.jobs?.length ?? 0), 0);
+  if (brokerJobs === 0) return unmeasured("no broker work ran during CPU sampling (idle host cannot prove processor cap)");
   const s = (cpu?.samples ?? []).filter(Number.isFinite);
   if (s.length < 30) return unmeasured(`${s.length} processor sample(s); 30 are needed`);
   const limit = capPercent + tolerancePercent;
@@ -498,7 +492,7 @@ export function judge({ phases, cfg, host }) {
     AA12: aa12(host.windows, { ours: host.ours }),
     AA13: aa13([...timed, ...extraRuns]),
     AA14: aa14(timed, { limitsMs: cfg.limitsMs }),
-    AA15: aa15(host.cpu, cfg.cpu ?? {}),
+    AA15: aa15(host.cpu, cfg.cpu ?? {}, building),
     AA16: each(building, (r) => aa16(r, { slackMs: cfg.limits?.classASlackMs })),
     AA17: aa17(phases.cacheTamper ?? null),
     AA18: each([...(phases.first ?? []), ...(phases.repeat ?? []), ...(phases.next ?? []), ...extraRuns], (r) => aa18(r, { legitimateRepeats: cfg.legitimateRepeats ?? [] })),
