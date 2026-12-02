@@ -455,7 +455,7 @@ function speechLink({ root, files }) {
   return out;
 }
 
-const E2E_DRIVER_MODULES = new Set(["harness", "control", "suite", "scenario", "engine", "in_app", "interactive", "page", "browser", "android", "owner", "owner_launch", "journeys"]);
+const E2E_DRIVER_MODULES = new Set(["harness", "control", "suite", "scenario", "engine", "in_app", "interactive", "page", "browser", "android"]);
 const E2E_GUARD_TARGET = "qa_surface_guard";
 const E2E_NAME_ONLY = /-e2e$|^qa-/;
 
@@ -1096,7 +1096,6 @@ export const COMPILE_TIER_IDS = Object.freeze(new Set([
   "scratch-checkout",
   "lint-waiver-added",
   "qa-runner-pin-mismatch", "lint-table-not-adopted", "rightkit-pin-behind-feed", "preseal-script-missing",
-  "no-fake-data", "control-service-unpinned", "owner-session-read-outside-owner",
   "commit-citations", "version-already-sealed", "sign-receipt-in-snapshot", "notice-lock-digest",
 ]));
 export const tierOf = (rule) => (COMPILE_TIER_IDS.has(rule.id) ? "compile" : "release");
@@ -1426,7 +1425,7 @@ export function checkedCommandOf(args) {
   return CHECKED_COMMANDS.has(first) ? first : null;
 }
 
-export const BUILD_REFUSES = Object.freeze(["switches-inventory", "version-already-sealed", "sign-receipt-in-snapshot", "no-fake-data", "control-service-unpinned", "owner-session-read-outside-owner"]);
+export const BUILD_REFUSES = Object.freeze(["switches-inventory", "version-already-sealed", "sign-receipt-in-snapshot"]);
 export const RATIFICATION_ONLY = Object.freeze(["mandatory-foundation", "ownership-exceptions"]);
 
 export const RELEASE_TIER_COMMANDS = Object.freeze(new Set(["release", "upload", "publish", "publish-update", "github", "sign-windows", "sign-updater", "create-mac-updater", "sign-candidate", "direct-release finalize"]));

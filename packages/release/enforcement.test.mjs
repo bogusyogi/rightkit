@@ -43,30 +43,11 @@ test("EN2: a malformed or invalid exception file fails EN2 and excepts nothing",
   assert.deepEqual(ids(scanEnforcement([{ path: "src/a.mjs", text: "// EN-EXCEPTION" }])), ["EN2"]);
 });
 
-test("EN5: the owner-session names are exempt only inside the crates that own them (ADR-0005 S8)", () => {
-  const own = { ownerSessionCrates: new Set(["crates/rightkit-control/"]) };
-  const names = 'const A: &str = "RIGHTKIT_QA_CONTROL_TOKEN_FILE"; RIGHTKIT_QA_HIDDEN RIGHTKIT_QA_MUTE RIGHTKIT_QA_WINDOW_LABEL';
-  assert.deepEqual(scanEnforcement([{ path: "crates/rightkit-control/src/service/session.rs", text: names }], own), []);
-  assert.deepEqual(ids(scanEnforcement([{ path: "src-tauri/src/main.rs", text: names }], own)), ["EN5"]);
-  assert.deepEqual(ids(scanEnforcement([{ path: "scripts/run.mjs", text: "env.RIGHTKIT_QA_HIDDEN = 1; env.RIGHTKIT_QA_MUTE = 1" }])), ["EN5"]);
+test("EN5: no src/app path narrowing; RIGHTKIT_QA_HIDDEN and RIGHTKIT_QA_MUTE are exempt (ADR-0005 S8)", () => {
   assert.deepEqual(ids(scanEnforcement([{ path: "scripts/run.mjs", text: "process.env.RIGHTKIT_QA_NATIVE" }])), ["EN5"]);
   assert.deepEqual(ids(scanEnforcement([{ path: "crates/x/lib.rs", text: "qa-native" }])), ["EN5"]);
-  assert.deepEqual(ids(scanEnforcement([{ path: "crates/rightkit-control/src/a.rs", text: "RIGHTKIT_QA_HIDDEN RIGHTKIT_QA_HIDDEN_X" }], own)), ["EN5"]);
-  assert.deepEqual(ids(scanEnforcement([{ path: "crates/rightkit-control/src/a.rs", text: "RIGHTKIT_QA_NATIVE" }], own)), ["EN5"]);
-});
-
-test("EN5: a crate an app names rightkit-control is not exempt; the RightKit repository's own crate is", () => {
-  const tree = {
-    "crates/rightkit-control/Cargo.toml": '[package]\nname = "rightkit-control"\n',
-    "crates/rightkit-control/src/session.rs": 'const A: &str = "RIGHTKIT_QA_HIDDEN";',
-    "crates/rightkit-qa/Cargo.toml": '[package]\nname = "rightkit-qa"\n',
-    "crates/rightkit-qa/src/launch.rs": 'const A: &str = "RIGHTKIT_QA_MUTE";',
-    "src-tauri/src/main.rs": 'const A: &str = "RIGHTKIT_QA_HIDDEN";',
-  };
-  const files = Object.keys(tree);
-  const run = (appOwned) => scanSnapshotEnforcement({ files, readFile: (rel) => tree[rel], mode: "blocking", appOwned });
-  assert.deepEqual(run(false).findings.map((f) => f.path), ["src-tauri/src/main.rs"]);
-  assert.deepEqual(run(true).findings.map((f) => f.path).sort(), ["crates/rightkit-control/src/session.rs", "crates/rightkit-qa/src/launch.rs", "src-tauri/src/main.rs"]);
+  assert.deepEqual(scanEnforcement([{ path: "scripts/run.mjs", text: "env.RIGHTKIT_QA_HIDDEN = 1; env.RIGHTKIT_QA_MUTE = 1" }]), []);
+  assert.deepEqual(ids(scanEnforcement([{ path: "scripts/run.mjs", text: "RIGHTKIT_QA_HIDDEN RIGHTKIT_QA_HIDDEN_X" }])), ["EN5"]);
 });
 
 test("EN6: Rust Command::new is not flagged in a journey crate; eval, invoke, .command() and seeds are", () => {

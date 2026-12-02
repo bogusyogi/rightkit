@@ -6,7 +6,6 @@
 // blocking at Step 3 (the `mode` parameter).
 import fs from "node:fs";
 import path from "node:path";
-import { CONTROL_CRATE, OWNER_SESSION_LAUNCHERS, crateDirsNamed, stripOwnerSessionNames } from "./control-service.mjs";
 
 export const EN_RULES = Object.freeze([
   { id: "EN1", name: "no unapproved unit tests outside journey crates" },
@@ -25,6 +24,9 @@ export const EN_EXCEPTABLE = Object.freeze(["EN1", "EN3", "EN5", "EN6"]);
 const FAKE = /\b(seed_|mock_|fake_|Mock|Fake|Stub|dummy[_ ]?data|fixture)/;
 const ZERO_HIT = /remote-debugging-port|WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS/;
 const SWITCH = /PULSE_QA_|RIGHTKIT_QA_|__RIGHTKIT_QA__|qa-native|test-mode/;
+// ADR-0005 class S8 (owner-session options): RIGHTKIT_QA_HIDDEN and RIGHTKIT_QA_MUTE are the sanctioned launch
+// options, not an unapproved switch. Who may read them is the release-switch scan's job (S8 source layer).
+const S8_EXEMPT = /RIGHTKIT_QA_(?:HIDDEN|MUTE)\b/g;
 // A journey crate drives the app like a person: no script evaluation, no invoke, no typed QA command order, no
 // seeded data. The patterns name those call forms; Rust's `Command::new` (process spawning) and the plain word
 // "command" in prose or identifiers are not them.
@@ -56,18 +58,17 @@ export function parseEnforcementExceptions(text) {
 
 const excepted = (entries, finding) => entries.some((x) => x.rule === finding.id && (x.path.endsWith("/") ? norm(finding.path).startsWith(x.path) : norm(finding.path) === x.path));
 
-export function scanEnforcement(files = [], { journeyCrates = new Set(), ownerSessionCrates = new Set(), approvedTests = new Set(), exceptionFile = ENFORCEMENT_EXCEPTION_FILE } = {}) {
+export function scanEnforcement(files = [], { journeyCrates = new Set(), approvedTests = new Set(), exceptionFile = ENFORCEMENT_EXCEPTION_FILE } = {}) {
   const fails = [];
   const isExceptionFile = (p) => norm(p).split("/").pop() === exceptionFile;
   const inJourney = (p) => [...journeyCrates].some((j) => p.includes(j));
-  const inOwnerSession = (p) => [...ownerSessionCrates].some((c) => norm(p).startsWith(c));
   for (const f of files) {
     const p = String(f.path ?? ""), t = String(f.text ?? "");
     const isTest = /(\.test\.|\/tests?\/|#\[test\]|#\[cfg\(test\)\])/.test(p + "\n" + t);
     if (isTest && !approvedTests.has(p) && !inJourney(p)) fails.push({ id: "EN1", path: p, detail: "unapproved unit test outside journey crates" });
     if (FAKE.test(t) && !isExceptionFile(p)) fails.push({ id: "EN3", path: p, detail: "mock/fake/seed data" });
     if (ZERO_HIT.test(t)) fails.push({ id: "EN4", path: p, detail: "zero-hit literal" });
-    if (SWITCH.test(inOwnerSession(p) ? stripOwnerSessionNames(t) : t)) fails.push({ id: "EN5", path: p, detail: "unapproved QA/test switch" });
+    if (SWITCH.test(t.replace(S8_EXEMPT, ""))) fails.push({ id: "EN5", path: p, detail: "unapproved QA/test switch" });
     if (inJourney(p) && JOURNEY_BAD.test(t)) fails.push({ id: "EN6", path: p, detail: "journey crate uses eval/invoke/command order/seed/fixture" });
     if (JUDGE.test(p) && f.appOwned) fails.push({ id: "EN7", path: p, detail: "app edits judge file" });
   }
@@ -123,10 +124,6 @@ export function detectJourneyCrates(files, readFile) {
  *   mode            "advisory" (Step 1: findings reported, never fail) or "blocking" (Step 3: any finding, or a
  *                   listed file that cannot be read, fails). Anything else throws.
  *   journeyCrates   Set of path prefixes (e.g. "crates/postright-e2e/"); default: detected from Cargo.toml names.
- *   ownerSessionCrates Set of path prefixes of the crates that own the owner-session variables (rightkit-control reads
- *                   them, rightkit-qa sets them); EN5 ignores those names there and flags them everywhere else. Default:
- *                   detected by Cargo.toml name, and never inside an app-owned path (an app cannot name its own crate
- *                   rightkit-control to be exempt).
  *   approvedTests   Set of repository-relative test paths approved for EN1.
  *   appOwned        boolean or (path) => boolean: true when the snapshot's files are an app's own, so touching a
  *                   judge/acceptance file (EN7) is a finding. Default false.
@@ -136,7 +133,7 @@ export function detectJourneyCrates(files, readFile) {
  */
 export function scanSnapshotEnforcement({
   root, files = null, mode = "advisory", journeyCrates = null, approvedTests = new Set(),
-  ownerSessionCrates = null, appOwned = false, exceptionFile = ENFORCEMENT_EXCEPTION_FILE, readFile = null, maxBytes = MAX_BYTES,
+  appOwned = false, exceptionFile = ENFORCEMENT_EXCEPTION_FILE, readFile = null, maxBytes = MAX_BYTES,
 } = {}) {
   if (mode !== "advisory" && mode !== "blocking") throw new Error(`scanSnapshotEnforcement: mode must be "advisory" or "blocking" (got ${JSON.stringify(mode)})`);
   if (!readFile && !root) throw new Error("scanSnapshotEnforcement: root is required (or pass readFile and files)");
@@ -144,7 +141,6 @@ export function scanSnapshotEnforcement({
   const list = (files ?? walk(root)).map(norm).filter((f) => f && !IGNORED_TREE.test(f) && !LOCKFILE.test(f));
   const isApp = typeof appOwned === "function" ? appOwned : () => appOwned === true;
   const crates = journeyCrates ?? detectJourneyCrates(list, read);
-  const ownerCrates = ownerSessionCrates ?? new Set([...crateDirsNamed(list, read, [CONTROL_CRATE, ...OWNER_SESSION_LAUNCHERS])].filter((dir) => !isApp(dir)));
   const scanFiles = [], skipped = [], unreadable = [], extra = [];
   for (const rel of list) {
     if (!SOURCE_EXT.test(rel) && !path.posix.basename(rel).endsWith(exceptionFile)) {
@@ -159,7 +155,7 @@ export function scanSnapshotEnforcement({
     if (bytes.length > maxBytes || bytes.includes(0)) { skipped.push(rel); continue; }
     scanFiles.push({ path: rel, text: bytes.toString("utf8"), appOwned: isApp(rel) });
   }
-  const findings = [...scanEnforcement(scanFiles, { journeyCrates: crates, ownerSessionCrates: ownerCrates, approvedTests, exceptionFile }), ...extra];
+  const findings = [...scanEnforcement(scanFiles, { journeyCrates: crates, approvedTests, exceptionFile }), ...extra];
   const lines = findings.map((f) => `${f.id} ${f.path}: ${f.detail}`);
   const ok = mode === "advisory" || (findings.length === 0 && unreadable.length === 0);
   return { mode, ok, scanned: scanFiles.length, skipped: skipped.length, unreadable, findings, lines };

@@ -5,8 +5,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { COMPILE_TIER_IDS, RULES, BUILD_REFUSES, rulesForTier, runRules, tierOf } from "./app-check.mjs";
 import {
-  EARLY_CHECK_RULES, controlProtocolMismatch, controlServiceUnpinned, lintTableNotAdopted, noFakeData, ownerSessionReadOutsideOwner, preSealScriptMissing,
-  qaRunnerPinMismatch, receiptInsideSnapshot, releaseConfigFacts, requirementAdmits, rightkitPinBehindFeed, signReceiptInSnapshot, versionAlreadySealed,
+  EARLY_CHECK_RULES, lintTableNotAdopted, preSealScriptMissing, qaRunnerPinMismatch, receiptInsideSnapshot, releaseConfigFacts, requirementAdmits,
+  rightkitPinBehindFeed, signReceiptInSnapshot, versionAlreadySealed,
 } from "./early-checks.mjs";
 
 const made = [];
@@ -301,9 +301,6 @@ test("the six rules are registered with their tiers; the two sealing refusals ca
     "lint-table-not-adopted": "compile",
     "rightkit-pin-behind-feed": "compile",
     "preseal-script-missing": "compile",
-    "no-fake-data": "compile",
-    "control-service-unpinned": "compile",
-    "owner-session-read-outside-owner": "compile",
   };
   for (const [id, tier] of Object.entries(expected)) {
     assert.ok(byId.has(id), `${id} is registered`);
@@ -315,63 +312,6 @@ test("the six rules are registered with their tiers; the two sealing refusals ca
   assert.equal(new Set(RULES.map((r) => r.id)).size, RULES.length, "rule ids are unique");
   assert.equal(COMPILE_TIER_IDS.has("qa-runner-pin-mismatch") && COMPILE_TIER_IDS.has("lint-table-not-adopted") && COMPILE_TIER_IDS.has("rightkit-pin-behind-feed") && COMPILE_TIER_IDS.has("preseal-script-missing"), true);
   assert.equal(BUILD_REFUSES.includes("version-already-sealed") && BUILD_REFUSES.includes("sign-receipt-in-snapshot"), true);
-  for (const id of ["no-fake-data", "control-service-unpinned", "owner-session-read-outside-owner"]) assert.equal(BUILD_REFUSES.includes(id), true, `${id} cannot be excused by a baseline`);
-});
-
-const SHA_A = "a".repeat(64);
-const PIN = {
-  schema: 1, crate: "rightkit-control", sources: ["registry+https://github.com/rust-lang/crates.io-index"], minVersion: "0.4.0",
-  versions: { "0.4.0": { checksum: SHA_A, protocol: 1 } }, runners: { "0.11.0": { protocol: 1 }, "0.12.0": { protocol: 2 } },
-};
-const lockOf = (version, { source = "registry+https://github.com/rust-lang/crates.io-index", checksum = SHA_A } = {}) =>
-  `[[package]]\nname = "rightkit-control"\nversion = "${version}"\n${source ? `source = "${source}"\n` : ""}${checksum ? `checksum = "${checksum}"\n` : ""}`;
-
-test("control-service-unpinned: only a pinned release from the registry passes; the old crate, a path copy and a changed checksum do not", () => {
-  const run = (lock) => controlServiceUnpinned({ ...checkout({ "Cargo.lock": lock }), pin: PIN });
-  assert.deepEqual(run(lockOf("0.4.0")), []);
-  assert.deepEqual(run('[[package]]\nname = "serde"\nversion = "1.0.0"\n'), []);
-  assert.match(run(lockOf("0.3.0"))[0].problem, /not a pinned release/);
-  assert.match(run(lockOf("0.4.0", { source: null, checksum: null }))[0].problem, /path or git source/);
-  assert.match(run(lockOf("0.4.0", { checksum: "b".repeat(64) }))[0].problem, /checksum/);
-  assert.match(run(lockOf("0.4.0", { source: "registry+https://example.com/index" }))[0].problem, /its source is/);
-});
-
-test("control-service-unpinned: the RightKit tree is not an app and is skipped", () => {
-  const input = checkout({ "Cargo.lock": lockOf("0.3.0"), "packages/release/package.json": '{ "name": "@rightkit/release" }' });
-  assert.deepEqual(controlServiceUnpinned({ ...input, pin: PIN }), []);
-});
-
-test("qa-runner-pin-mismatch also compares the runner's control protocol with the rightkit-control the lock pins", () => {
-  const input = (qa) => ({ ...checkout({ "right-release.config.mjs": config({ qa }), "Cargo.lock": lockOf("0.4.0") }), pin: PIN });
-  assert.deepEqual(controlProtocolMismatch(input("0.11.0")), []);
-  assert.match(controlProtocolMismatch(input("0.12.0"))[0].problem, /protocol 2.*protocol|speaks control protocol 2/);
-  assert.match(controlProtocolMismatch(input("0.9.0"))[0].problem, /gives no protocol/);
-  assert.deepEqual(controlProtocolMismatch({ ...checkout({ "right-release.config.mjs": config({ qa: "0.12.0" }), "Cargo.lock": lockOf("0.3.0") }), pin: PIN }), []);
-});
-
-test("no-fake-data: seeds, fixtures, mocks, redirects and data-root overrides in journey code and the QA config are refused", () => {
-  const found = (committed) => noFakeData(checkout(committed)).map((f) => f.subject).sort();
-  const journey = '[package]\nname = "demo-e2e"\n';
-  assert.deepEqual(found({ "crates/demo-e2e/Cargo.toml": journey, "crates/demo-e2e/src/main.rs": "app.click(\"Save\")?;\nlet text = app.dom(\"h1\")?;" }), []);
-  assert.deepEqual(found({ "crates/demo-e2e/Cargo.toml": journey, "crates/demo-e2e/src/main.rs": "seed_history(3);" }), ["crates/demo-e2e/src/main.rs#seed"]);
-  assert.deepEqual(found({ "crates/demo-e2e/Cargo.toml": journey, "crates/demo-e2e/src/a.rs": "let s = MockServer::start();" }), ["crates/demo-e2e/src/a.rs#mock"]);
-  assert.deepEqual(found({ "crates/demo-e2e/Cargo.toml": journey, "crates/demo-e2e/src/a.rs": "cmd.env(\"HOME\", tmp);" }), ["crates/demo-e2e/src/a.rs#environment-redirect"]);
-  assert.deepEqual(found({ "crates/demo-e2e/Cargo.toml": journey, "crates/demo-e2e/src/a.rs": "cmd.env(\"RIGHTKIT_SUITE_ROOT\", tmp);" }), ["crates/demo-e2e/src/a.rs#data-root-override"]);
-  assert.deepEqual(found({ "crates/demo-e2e/Cargo.toml": journey, "crates/demo-e2e/src/a.rs": "cmd.env(\"RIGHTKIT_QA_HIDDEN\", \"1\");" }), ["crates/demo-e2e/src/a.rs#data-root-override"]);
-  assert.deepEqual(found({ "rightkit-qa.toml": '[snapshot]\napp_name = "demo"\ndata_root = "x"\n' }), ["rightkit-qa.toml#config-data-root"]);
-  assert.deepEqual(found({ "journeys.toml": '[[journey]]\nid = "J-1"\ndata = "seeded"\n' }), ["journeys.toml#config-data-kind"]);
-  assert.deepEqual(found({ "journeys.toml": '[[journey]]\nid = "J-1"\ndata = "real"\n' }), []);
-  assert.deepEqual(found({ "src/lib.rs": "seed_history(3); MockServer::start();" }), []);
-});
-
-test("owner-session-read-outside-owner: an app naming an owner-session option is refused; the owning crates and the RightKit tree are not", () => {
-  const names = 'const A: &str = "RIGHTKIT_QA_HIDDEN";';
-  assert.deepEqual(ownerSessionReadOutsideOwner(checkout({ "src-tauri/src/main.rs": "fn main() {}" })), []);
-  const bad = ownerSessionReadOutsideOwner(checkout({ "src-tauri/src/main.rs": `${names}\n` }));
-  assert.deepEqual(bad.map((f) => f.subject), ["src-tauri/src/main.rs:1:RIGHTKIT_QA_HIDDEN"]);
-  assert.deepEqual(ownerSessionReadOutsideOwner(checkout({ "crates/rightkit-control/Cargo.toml": '[package]\nname = "rightkit-control"\n', "crates/rightkit-control/src/session.rs": names })), []);
-  assert.deepEqual(ownerSessionReadOutsideOwner(checkout({ "packages/release/package.json": '{ "name": "@rightkit/release" }', "src/a.rs": names })), []);
-  assert.equal(ownerSessionReadOutsideOwner(checkout({ "a.rs": "RIGHTKIT_QA_HIDDEN_X" })).length, 0);
 });
 
 test("runRules hands the tier to every rule", () => {

@@ -3,6 +3,61 @@ import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { breakingBump, loadRightkitVersions } from "./rightkit-drift.mjs";
 
+export function validateQaBackdoorContract(root, packageScripts = {}) {
+  if (!existsSync(path.join(root, "right-qa.config.mjs"))) return [];
+
+  const issues = [];
+  const cargoPath = path.join(root, "src-tauri", "Cargo.toml");
+  if (!existsSync(cargoPath)) return ["right-qa.config.mjs requires src-tauri/Cargo.toml"];
+
+  const cargoToml = readFileSync(cargoPath, "utf8");
+  const dependency = cargoToml.match(/tauri-plugin-wdio-webdriver\s*=\s*\{([^}]*)\}/s)?.[1] ?? "";
+  if (!dependency) issues.push("Cargo.toml must declare tauri-plugin-wdio-webdriver");
+  else if (!/optional\s*=\s*true/.test(dependency)) issues.push("tauri-plugin-wdio-webdriver must be optional");
+
+  const qaFeature = cargoToml.match(/qa-native\s*=\s*\[([^\]]*)\]/s)?.[1] ?? "";
+  if (!/dep:tauri-plugin-wdio-webdriver/.test(qaFeature)) {
+    issues.push("qa-native must enable dep:tauri-plugin-wdio-webdriver");
+  }
+
+  const rustSource = readRustSources(path.join(root, "src-tauri", "src")).replace(/\s+/g, " ");
+  if (!/cfg\s*\([^"]{0,120}feature\s*=\s*"qa-native"/.test(rustSource)
+      || !/tauri_plugin_wdio_webdriver::init/.test(rustSource)) {
+    issues.push("WebDriver registration must be behind the qa-native feature");
+  }
+  if (!/RIGHTKIT_QA_NATIVE/.test(rustSource)) {
+    issues.push("WebDriver registration must also require RIGHTKIT_QA_NATIVE");
+  }
+
+  for (const [name, command] of Object.entries(packageScripts)) {
+    if (!/qa-native|RIGHTKIT_QA_NATIVE/.test(command)) continue;
+    if (/^(qa|test|dev)(:|$)/.test(name)) continue;
+    if (/(release|publish|build|dmg|installer|package)/i.test(name) || /\btauri\s+build\b/.test(command)) {
+      issues.push(`package script ${name} must not enable native QA`);
+    }
+  }
+  return issues;
+}
+
+export function assertQaBackdoorContract(root, packageScripts = {}) {
+  const issues = validateQaBackdoorContract(root, packageScripts);
+  if (issues.length) throw new Error(`production QA backdoor contract failed:\n- ${issues.join("\n- ")}`);
+}
+
+function readRustSources(root) {
+  if (!existsSync(root)) return "";
+  const files = [];
+  const visit = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const absolute = path.join(dir, entry.name);
+      if (entry.isDirectory()) visit(absolute);
+      else if (entry.isFile() && entry.name.endsWith(".rs")) files.push(absolute);
+    }
+  };
+  visit(root);
+  return files.sort().map((file) => readFileSync(file, "utf8")).join("\n");
+}
+
 export const QA_EXEMPTIONS_FILE = "qa-adoption-exemptions.json";
 const NPM_QA = "@rightkit/qa";
 const NPM_QA_CHROME = "@rightkit/qa-chrome";
@@ -157,11 +212,11 @@ export function evaluateQaAdoption({ appRoot, repoRoot, app }, deps = {}) {
   const label = app ?? "this app";
   const adopted = [...new Set(pins.filter((pin) => pin.name === NPM_QA || pin.name === CARGO_QA).map((pin) => pin.name))];
   const nativeApple = deps.nativeAppleLanes ?? nativeAppleUiTestLanes(appRoot, deps);
-  const lane = [...nativeApple, ...adopted];
+  const lane = [...(exists(path.join(appRoot, "right-qa.config.mjs")) ? ["native wdio lane (right-qa.config.mjs)"] : []), ...nativeApple, ...adopted];
   const refusals = [];
   const warnings = [];
   if (lane.length === 0) {
-    refusals.push(`RightKit QA is mandatory for every Orthic Labs app, and ${label} has no QA lane: no XCUITest target, no ${NPM_QA} in a package.json, no ${CARGO_QA} in a Cargo.toml${unreadable.length ? ` (unreadable: ${unreadable.join("; ")})` : ""}. Adopt it: add ${NPM_QA} to devDependencies (plus ${NPM_QA_CHROME} for a web UI) and/or ${CARGO_QA} to Cargo.toml [dev-dependencies], add the rightkit-qa floor run (smoke.launch, journey), see docs/ADOPTION.md, then run: node rightkit-drift.mjs --apply. Only a repository that is not an app is exempt (${QA_EXEMPTIONS_FILE}); an app cannot opt out`);
+    refusals.push(`RightKit QA is mandatory for every Orthic Labs app, and ${label} has no QA lane: no right-qa.config.mjs, no XCUITest target, no ${NPM_QA} in a package.json, no ${CARGO_QA} in a Cargo.toml${unreadable.length ? ` (unreadable: ${unreadable.join("; ")})` : ""}. Adopt it: add ${NPM_QA} to devDependencies (plus ${NPM_QA_CHROME} for a web UI) and/or ${CARGO_QA} to Cargo.toml [dev-dependencies], add the rightkit-qa floor run (smoke.launch, journey), see docs/ADOPTION.md, then run: node rightkit-drift.mjs --apply. Only a repository that is not an app is exempt (${QA_EXEMPTIONS_FILE}); an app cannot opt out`);
   }
   const lagging = pins
     .map((pin) => ({ ...pin, latest: pin.version && latestFor(versions, pin.ecosystem, pin.name) }))

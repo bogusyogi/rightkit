@@ -21,10 +21,16 @@ without a new written decision from Adrian.
 ## Dev loop
 
 **There is no separate hot-reload loop.** GATE-CONTRACT GC-A07 (Adrian, 2026-11-02): "Dev is the installed app; there is no debug copy; QA journeys
-run after the build." Amended 2026-12-02 (ADR-0005): there is one build, so there is no development loop in the release tooling and no `right-release dev`.
-QA runs against an install of the sealed package output, driven through the owner door of `rightkit-control`, with the journey binary the compile stage
-recorded. The release tooling does not start a Vite dev server, does not hand a `TAURI_CONFIG` to `build.rs`, and does not watch files; an app's own
-`pnpm dev` is the app's, outside the gate, and proves nothing about a build, QA or a release.
+run after the build." The development loop is `right-release dev --platform <mac|win>`: the release Cargo profile plus `qa-native`, built through the
+gate, signed with the product identity and installed over the previous copy at the same path and id. QA runs against that installed copy, never a
+dev server. So the release tooling does not start a Vite dev server, does not hand a `TAURI_CONFIG` to `build.rs`, and does not watch files; an
+app's own `pnpm dev` is the app's, outside the gate, and proves nothing about a build, QA or a release.
 
-The release lane refuses the old `rightkit-qa` embedded control server (marker `RIGHTKIT-QA-CONTROL-SERVER-PRESENT`), the web QA marker `RIGHTKIT-QA-WEB-COMPILED`,
-`__RIGHTKIT_QA__` and the retired per-app QA flags, and admits `rightkit-control` only as the pinned published crate (`control-service-pin.json`).
+What the dev lane proves about itself after the install (rightkit#397, #1480; see `packages/release/README.md`, "Release switch scan"):
+
+1. the installed dev binary carries the QA control marker (and any `releaseSwitches.devSelfCheck.expectPresent` name), so the release scan's deny
+   strings are proven visible (`dev-expect-absent`);
+2. the web bundle and the native binary agree about the QA surface: `__RIGHTKIT_QA__` (true only when `RIGHTKIT_BUILD_MODE=dev`) and `qa-native`
+   are built together (`web-qa-missing`, `web-qa-unpaired`).
+
+The release lane refuses both halves: no QA control marker, no `RIGHTKIT-QA-WEB-COMPILED`, no `__RIGHTKIT_QA__`, no retired per-app QA flag.

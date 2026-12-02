@@ -65,10 +65,10 @@ export const hiddenSpawnOptions = (o = {}) => ({ ...o, windowsHide: true });
 import { createHash } from "node:crypto";
 export function journeyReceiptEntries(binaries = []) {
   return binaries.map((b) => {
-    const p = typeof b === "string" ? b : b.path ?? b.executable;
+    const p = typeof b === "string" ? b : b.path;
     let sha256 = null;
     try { sha256 = createHash("sha256").update(fs.readFileSync(p)).digest("hex"); } catch { /* missing binary: recorded with null hash, stage fails elsewhere */ }
-    return { path: p, sha256, ran: false, ...(typeof b?.package === "string" && b.package ? { package: b.package } : {}), ...(typeof b?.target === "string" && b.target ? { target: b.target } : {}) };
+    return { path: p, sha256, ran: false };
   });
 }
 // GC-I10 tail: a `compile` receipt that carries journey binaries fails the stage unless the list is non-empty and

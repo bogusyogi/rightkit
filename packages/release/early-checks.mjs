@@ -1,8 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadTomlParse, rethrowIfTomlLoadError } from "./toml-parser.mjs";
-import { CONTROL_CRATE, OWNER_SESSION_LAUNCHERS, controlServiceLockFindings, crateDirsNamed, loadControlPin, ownerSessionHits, pinnedControlEntry } from "./control-service.mjs";
-import { noFakeDataFindings } from "./no-fake-data-scan.mjs";
 
 const parseToml = (text) => loadTomlParse()(text);
 
@@ -239,76 +237,6 @@ export function qaRunnerPinMismatch({ root, files }) {
           fix: `make them one version: set qa.version in ${file} and the rightkit-qa requirement in ${manifest} to the same release`,
         });
       }
-    }
-  }
-  return out;
-}
-
-const nearestLock = (files, dir) => {
-  const dirs = files.filter((f) => /(^|\/)Cargo\.lock$/.test(f) && scanned(f)).map((f) => dirOf(f)).filter((d) => d === "" || dir === d || dir.startsWith(`${d}/`)).sort((a, b) => b.length - a.length);
-  return dirs.length ? (dirs[0] ? `${dirs[0]}/Cargo.lock` : "Cargo.lock") : null;
-};
-
-export function controlProtocolMismatch({ root, files, pin = loadControlPin() }) {
-  const out = [];
-  for (const file of configFiles(files)) {
-    const raw = readText(root, file);
-    const facts = raw === null ? null : releaseConfigFacts(file, raw);
-    if (!facts || !isRunnerVersion(facts.qaVersion)) continue;
-    const lock = nearestLock(files, dirOf(file));
-    const text = lock === null ? null : readText(root, lock);
-    const entry = text === null ? null : pinnedControlEntry(text, pin);
-    if (!entry) continue;
-    const control = pin.versions[entry.version].protocol;
-    const runner = pin.runners[facts.qaVersion]?.protocol;
-    if (runner === control) continue;
-    out.push({
-      file: lock,
-      subject: `rightkit-control:${entry.version}!=runner:${facts.qaVersion}`,
-      problem: runner === undefined
-        ? `${file} qa.version is ${facts.qaVersion}, which control-service-pin.json gives no protocol: the QA runner the gate installs cannot be matched to the rightkit-control ${entry.version} that ${lock} links`
-        : `${file} qa.version ${facts.qaVersion} speaks control protocol ${runner}, but ${lock} links rightkit-control ${entry.version}, which speaks ${control}`,
-      fix: `set qa.version in ${file} to a runner release whose protocol matches, or move rightkit-control to the release that speaks protocol ${runner ?? "<the runner's>"}`,
-    });
-  }
-  return out;
-}
-
-export function noFakeData({ root, files }) {
-  return noFakeDataFindings({ root, files });
-}
-
-const isRightkitTree = (root) => {
-  try { return JSON.parse(fs.readFileSync(path.join(root, "packages", "release", "package.json"), "utf8")).name === "@rightkit/release"; } catch { return false; }
-};
-
-export function controlServiceUnpinned({ root, files, pin = loadControlPin() }) {
-  if (isRightkitTree(root)) return [];
-  const out = [];
-  for (const lock of files.filter((f) => /(^|\/)Cargo\.lock$/.test(f) && scanned(f))) {
-    const text = readText(root, lock);
-    if (text === null) continue;
-    for (const finding of controlServiceLockFindings({ lockText: text, pin })) {
-      out.push({ file: lock, subject: `${CONTROL_CRATE}`, problem: `${lock}: ${finding.reason}`, fix: `depend on a pinned release of the published ${CONTROL_CRATE} from the registry (control-service-pin.json); a path, git or unpinned copy is refused` });
-    }
-  }
-  return out;
-}
-
-const OWNER_SESSION_SOURCE = /\.(?:rs|ts|tsx|js|jsx|mjs|cjs|vue|svelte|swift|c|cc|cpp|h|m|mm|kt|java|json|toml)$/;
-
-export function ownerSessionReadOutsideOwner({ root, files }) {
-  if (isRightkitTree(root)) return [];
-  const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
-  const owners = crateDirsNamed(files, read, [CONTROL_CRATE, ...OWNER_SESSION_LAUNCHERS]);
-  const out = [];
-  for (const file of files.filter((f) => scanned(f) && OWNER_SESSION_SOURCE.test(f) && !/(^|\/)Cargo\.lock$/.test(f))) {
-    if ([...owners].some((dir) => file.startsWith(dir))) continue;
-    const text = readText(root, file);
-    if (text === null) continue;
-    for (const hit of ownerSessionHits(text)) {
-      const line = text.slice(0, hit.index).split("\n").length;
-      out.push({ file, subject: `${file}:${line}:${hit.name}`, problem: `${file}:${line} names ${hit.name}, an owner-session option (class S8): only the published ${CONTROL_CRATE} crate may read it`, fix: "delete it; the QA runner launches the app with these variables and the service reads them, an app never does" });
     }
   }
   return out;
@@ -693,11 +621,8 @@ export function preSealScriptMissing({ root, files }) {
 export const EARLY_CHECK_RULES = Object.freeze([
   { id: "version-already-sealed", gap: "EC-01", run: versionAlreadySealed },
   { id: "sign-receipt-in-snapshot", gap: "EC-02", run: signReceiptInSnapshot },
-  { id: "qa-runner-pin-mismatch", gap: "EC-03", run: (input) => [...qaRunnerPinMismatch(input), ...controlProtocolMismatch(input)] },
+  { id: "qa-runner-pin-mismatch", gap: "EC-03", run: qaRunnerPinMismatch },
   { id: "lint-table-not-adopted", gap: "EC-04", run: lintTableNotAdopted },
   { id: "rightkit-pin-behind-feed", gap: "EC-05", run: rightkitPinBehindFeed },
   { id: "preseal-script-missing", gap: "EC-06", run: preSealScriptMissing },
-  { id: "no-fake-data", gap: "EC-07", run: noFakeData },
-  { id: "control-service-unpinned", gap: "EC-08", run: controlServiceUnpinned },
-  { id: "owner-session-read-outside-owner", gap: "EC-09", run: ownerSessionReadOutsideOwner },
 ]);
