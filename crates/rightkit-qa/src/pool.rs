@@ -316,11 +316,49 @@ const MAX_UNIX_SOCKET_PATH: usize = 103;
 
 /// Last port a world may be given: the top of the registered range, below the dynamic ports.
 pub const MAX_WORLD_PORT: u16 = 49151;
+
+/// The first port of a block of `need` ports from DEFAULT_PORT_BASE up, where every port of the block is free now. The search
+/// starts at a block chosen from `run_id`, so two runs started together rarely probe the same block first, and wraps once. With
+/// no free block (or `need` 0, or a block that cannot fit) it returns DEFAULT_PORT_BASE and the plan's own fit check decides.
+pub fn free_port_base(run_id: &str, need: u64, free: &dyn Fn(u16) -> bool) -> u16 {
+    let span = u64::from(MAX_WORLD_PORT) - u64::from(DEFAULT_PORT_BASE) + 1;
+    if need == 0 || need > span {
+        return DEFAULT_PORT_BASE;
+    }
+    let blocks = span / need;
+    let seed = run_id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    for step in 0..blocks {
+        let block = (seed + step) % blocks;
+        let base = u64::from(DEFAULT_PORT_BASE) + block * need;
+        if (base..base + need).all(|port| free(port as u16)) {
+            return base as u16;
+        }
+    }
+    DEFAULT_PORT_BASE
+}
+
+#[cfg(test)]
+mod free_port_base_tests {
+    use super::{free_port_base, DEFAULT_PORT_BASE, MAX_WORLD_PORT};
+
+    #[test]
+    fn a_run_skips_a_block_someone_listens_on_and_two_runs_differ() {
+        let all_free = |_: u16| true;
+        let a = free_port_base("run-a", 32, &all_free);
+        assert!(a >= DEFAULT_PORT_BASE && u32::from(a) + 31 <= u32::from(MAX_WORLD_PORT));
+        assert_eq!((a - DEFAULT_PORT_BASE) % 32, 0, "blocks are aligned");
+        let taken = move |port: u16| !(a..a + 32).contains(&port);
+        let b = free_port_base("run-a", 32, &taken);
+        assert!(b + 31 < a || b > a + 31, "the block in use is skipped");
+        assert_eq!(free_port_base("run-a", 0, &all_free), DEFAULT_PORT_BASE);
+        assert_eq!(free_port_base("run-a", 32, &|_| false), DEFAULT_PORT_BASE, "no free block: the default, and the plan's fit check decides");
+    }
+}
 /// Teardown deadline recorded in a spec until the budgets of W2-G say otherwise.
 pub const DEFAULT_TEARDOWN_MS: u64 = 60_000;
 
-/// Where the worlds of one run live and how ports are handed out. Pure: it builds [`World`] values and
-/// touches no disk; [`create_world_dirs`] does that.
+/// Where the worlds of one run live and how ports are handed out. It builds [`World`] values and touches no disk
+/// ([`create_world_dirs`] does that); with no `[host] port_base` it probes the loopback ports once to pick a free block.
 #[derive(Debug, Clone)]
 pub struct WorldPlan {
     run_id: String,
@@ -339,9 +377,14 @@ impl WorldPlan {
     /// `jobs` ranges of `ports_per_world` ports starting at `port_base` do not fit below
     /// [`MAX_WORLD_PORT`], so no two worlds ever have to share a port.
     pub fn new(run_id: String, run_root: PathBuf, host: &HostConfig, jobs: usize) -> Result<Self> {
-        let port_base = host.port_base.unwrap_or(DEFAULT_PORT_BASE);
         let ports_per_world = host.ports_per_world.unwrap_or(DEFAULT_PORTS_PER_WORLD);
         let need = jobs as u64 * u64::from(ports_per_world);
+        // SSOT 1.4 H2: two apps' QA runs on one host each started at DEFAULT_PORT_BASE, so the second run's worlds were given the first
+        // run's ports. With no `[host] port_base` set, a run takes a block no one is listening on, starting at a slot of its own run id.
+        let port_base = match host.port_base {
+            Some(base) => base,
+            None => free_port_base(&run_id, need, &|port| std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()),
+        };
         if need > 0 && u64::from(port_base) + need - 1 > u64::from(MAX_WORLD_PORT) {
             return err(format!(
                 "{jobs} scenario worlds of {ports_per_world} ports from {port_base} do not fit below {MAX_WORLD_PORT}; lower [host] ports_per_world or port_base"
