@@ -75,6 +75,7 @@ pub fn handles(kind: &str) -> bool {
                 | "ui_screenshot"
                 | "ui_wait"
                 | "ui_command"
+                | "ui_timing"
         )
 }
 
@@ -90,8 +91,8 @@ pub fn door_is_owner(ctx: &Ctx, p: &Map<String, Value>) -> Result<bool> {
 
 /// What the in-app control service cannot do: a step that needs the owner door.
 pub fn refuse_without_owner(kind: &str, p: &Map<String, Value>) -> Result<()> {
-    if kind == "ui_wait" {
-        return err("ui_wait needs the owner door (door = \"owner\")");
+    if matches!(kind, "ui_wait" | "ui_timing") {
+        return err(format!("{kind} needs the owner door (door = \"owner\")"));
     }
     if let Some(label) = native_label(p) {
         return err(format!(
@@ -306,6 +307,7 @@ pub fn exec(ctx: &mut Ctx, kind: &str, p: &Map<String, Value>) -> Result<Value> 
         }
         "ui_wait" => wait(app, p, window),
         "ui_command" => command(app, p, window),
+        "ui_timing" => app.timing(window),
         other => err(format!("{other} is not a step of the owner door")),
     }
 }
@@ -515,7 +517,7 @@ fn native_elements(reply: &AxReply) -> Vec<Value> {
 }
 
 fn web_dom_element(m: &DomMatch) -> Value {
-    json!({
+    let mut element = json!({
         "id": m.attr("id").unwrap_or_default(),
         "text": m.text,
         "visible": m.visible,
@@ -529,7 +531,11 @@ fn web_dom_element(m: &DomMatch) -> Value {
             "focused": m.state.focused,
         },
         "truncated": m.truncated,
-    })
+    });
+    if !m.style.is_null() {
+        element["style"] = m.style.clone();
+    }
+    element
 }
 
 fn web_ax_element(n: &Value) -> Value {
@@ -615,17 +621,37 @@ fn ax_elements(app: &OwnerApp, p: &Map<String, Value>, window: Option<&str>) -> 
 
 // ---------------------------------------------------------------------- reads
 
+fn style_names(p: &Map<String, Value>) -> Result<Vec<String>> {
+    let Some(v) = pv(p, "styles") else {
+        return Ok(Vec::new());
+    };
+    v.as_array()
+        .and_then(|list| {
+            list.iter()
+                .map(|n| n.as_str().map(String::from))
+                .collect::<Option<Vec<String>>>()
+        })
+        .ok_or_else(|| Error("ui_dom `styles` must be a list of CSS property names".into()))
+}
+
 fn dom(app: &OwnerApp, p: &Map<String, Value>, window: Option<&str>) -> Result<Value> {
     let pick =
         pick_of(p)?.ok_or_else(|| Error("ui_dom needs `selector`, `text` or `role`".into()))?;
     let all = pb(p, "all");
     match native_label(p) {
         None => {
-            let reply = app.dom(&web_locator(&pick), all, window)?;
+            let styles = style_names(p)?;
+            let names: Vec<&str> = styles.iter().map(String::as_str).collect();
+            let reply = app.dom_styled(&web_locator(&pick), all, &names, window)?;
             let elements: Vec<Value> = reply.matches.iter().map(web_dom_element).collect();
             Ok(json!({"target": "webview", "count": reply.count, "elements": elements}))
         }
         Some(label) => {
+            if pv(p, "styles").is_some() {
+                return err(
+                    "ui_dom `styles` reads the webview's computed style; a native window has none",
+                );
+            }
             let reply = app.ax(Some(&label), None)?;
             let hits: Vec<Value> = native_elements(&reply)
                 .into_iter()

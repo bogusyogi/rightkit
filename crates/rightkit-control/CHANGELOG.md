@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2
+
+- `rightkit_control::PROTOCOL` (1): the control protocol number, exported for the gate's control-service pin and reported as `protocol` in both doors' `health` reply. The first release that exports it.
+- Owner-door order `timing` (read-only): the page's navigation entry and paint entries (`first-paint`, `first-contentful-paint`) from `performance.getEntriesByType`, computed in `page_probe.js`.
+- `dom` takes `styles`, a list of CSS properties from `outline-style`, `outline-width`, `outline-color`, `color`, `background-color`, `box-shadow`, `opacity`, `visibility`, `display`; each match returns their computed values in `style`. Any other name is `bad_request`.
+
 ## 0.6.1
 
 - Add the owner-door order `native_input` for a window registered with `native_window_in`: `{label, action: "click"|"move"|"key"|"type", target: "<automation id>" | {x, y}, text?, key?}`. Windows only, owner door only, behind the owner pass and the run token like every owner order; the public door never offers it, and it is refused for a `native_window` (own-process) label.

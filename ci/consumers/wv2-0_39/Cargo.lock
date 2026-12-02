@@ -3107,7 +3107,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-control"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "libc",
  "ring",
@@ -3223,7 +3223,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.10.20"
+version = "0.10.21"
 dependencies = [
  "getrandom 0.4.3",
  "png",

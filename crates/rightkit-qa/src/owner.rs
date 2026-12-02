@@ -391,6 +391,7 @@ pub struct DomMatch {
     pub bounds: Value,
     pub state: ElementState,
     pub truncated: bool,
+    pub style: Value,
 }
 
 impl DomMatch {
@@ -523,6 +524,8 @@ pub struct Health {
     pub version: String,
     #[serde(default, rename = "ownerSession")]
     pub owner_session: bool,
+    #[serde(default)]
+    pub protocol: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -810,7 +813,7 @@ impl OwnerApp {
         }
         let replayable = matches!(
             method,
-            "health" | "dom" | "ax" | "screenshot" | "move" | "lease_status"
+            "health" | "dom" | "timing" | "ax" | "screenshot" | "move" | "lease_status"
         );
         if is_input(method) {
             if let Some((epoch, sequence)) = *self.lease.lock().unwrap() {
@@ -916,15 +919,42 @@ impl OwnerApp {
 
     pub fn health(&self, window: Option<&str>) -> Result<Health> {
         let v = self.json("health", base(window))?;
-        Ok(serde_json::from_value(v)?)
+        let health: Health = serde_json::from_value(v)?;
+        if health.protocol != Some(rightkit_control::PROTOCOL) {
+            return Err(Error(format!(
+                "the app's control service speaks protocol {}, this runner speaks {}: pin the same rightkit-control release in the app and the runner",
+                health
+                    .protocol
+                    .map_or_else(|| "none (older than 0.6.2)".to_owned(), |p| p.to_string()),
+                rightkit_control::PROTOCOL
+            )));
+        }
+        Ok(health)
     }
 
     pub fn dom(&self, locator: &Locator, all: bool, window: Option<&str>) -> Result<DomReply> {
+        self.dom_styled(locator, all, &[], window)
+    }
+
+    pub fn dom_styled(
+        &self,
+        locator: &Locator,
+        all: bool,
+        styles: &[&str],
+        window: Option<&str>,
+    ) -> Result<DomReply> {
         let mut p = base(window);
         locator.merge_into(&mut p);
         p["all"] = json!(all);
+        if !styles.is_empty() {
+            p["styles"] = json!(styles);
+        }
         let v = self.json("dom", p)?;
         Ok(serde_json::from_value(v)?)
+    }
+
+    pub fn timing(&self, window: Option<&str>) -> Result<Value> {
+        self.json("timing", base(window))
     }
 
     pub fn dom_one(&self, locator: &Locator, window: Option<&str>) -> Result<DomMatch> {

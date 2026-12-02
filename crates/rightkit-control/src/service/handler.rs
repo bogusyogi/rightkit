@@ -158,6 +158,7 @@ impl<R: Runtime> PublicDoor<R> {
             "app": self.app,
             "version": self.version,
             "ownerSession": self.owner_session,
+            "protocol": crate::PROTOCOL,
         })
     }
 
