@@ -223,3 +223,34 @@ test("NN-14: a schema-3 history written under the old tool-version key is left a
   const moved = { ...row, key: createHash("sha256").update("new key shape").digest("hex"), toolVersion: "cargo 1.99.1 + broker-protocol:rustright.build-control.client.v2" };
   assert.equal(next.forecast([moved])[0].expected, "run", "no prior row, so a miss is expected and nothing stops");
 });
+
+test("a store that replaces an earlier one carries over its Class A results and stops a cold Class B until Adrian approves it", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "class-a-history-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const historyRoot = path.join(root, "history");
+  const earlierStore = path.join(root, "rightkit-gate-cache");
+  const storeDir = earlierStore + "-v4";
+  const sha = (v) => createHash("sha256").update(v).digest("hex");
+  const scan = fingerprint("license", "source-a");
+  const compile = { ...fingerprint("clippy:rust:app", "source-a"), invocationId: "clippy:rust:app" };
+  fs.mkdirSync(earlierStore, { recursive: true });
+  fs.mkdirSync(historyRoot, { recursive: true });
+  fs.writeFileSync(path.join(earlierStore, scan.key + ".json"), JSON.stringify({ key: scan.key, row: { id: scan.id, status: "pass" } }));
+  const earlierNamespace = sha(process.platform === "win32" ? path.resolve(earlierStore).toLowerCase() : path.resolve(earlierStore));
+  const last = (f) => ({ key: f.key, inputs: f.inputs, toolVersion: f.toolVersion, inherited: f.environment });
+  const body = JSON.stringify({ schema: 3, namespace: earlierNamespace, stages: { A: [[scan.id, { passes: [scan.key], failures: [], last: last(scan) }]], B: [[compile.id, { passes: [compile.key], failures: [], last: { ...last(compile), invocationId: compile.id } }]] } });
+  fs.writeFileSync(path.join(historyRoot, earlierNamespace + ".schema3.json"), JSON.stringify({ sha256: sha(body), body }));
+
+  const a = openClassAHistory({ historyRoot, storeDir });
+  assert.deepEqual(a.forecast([scan]).map((r) => [r.expected, r.status]), [["hit", "pass"]]);
+  assert.ok(fs.existsSync(path.join(storeDir, scan.key + ".json")), "the result file the row names is in the new store");
+  assert.deepEqual(a.forecast([fingerprint("license", "source-b")]).map((r) => r.expected), ["run"]);
+
+  const b = openClassBHistory({ historyRoot, storeDir });
+  assert.throws(() => b.forecast([compile]), /has no history, and the store it replaced .* had 1 row\(s\): all 1 row\(s\) of this run would run cold .* Nothing was dispatched/);
+  const namespace = sha(process.platform === "win32" ? path.resolve(storeDir).toLowerCase() : path.resolve(storeDir));
+  fs.writeFileSync(path.join(historyRoot, namespace + ".cold-approved.json"), JSON.stringify({ approvedBy: "an agent", words: "go" }));
+  assert.throws(() => b.forecast([compile]), /would run cold/);
+  fs.writeFileSync(path.join(historyRoot, namespace + ".cold-approved.json"), JSON.stringify({ approvedBy: "Adrian", words: "one cold compile on the new store" }));
+  assert.deepEqual(openClassBHistory({ historyRoot, storeDir }).forecast([compile]).map((r) => r.expected), ["run"]);
+});

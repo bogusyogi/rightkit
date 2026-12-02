@@ -9,10 +9,14 @@ const hash = (value) => createHash("sha256").update(value).digest("hex");
 const digest = /^[0-9a-f]{64}$/;
 // Schema 4: compile rows are keyed on cargo version + broker protocol, no broker digest (NN-14), and live in a sibling result store
 // (`rightkit-gate-cache-v4`) with its own `.schema4.json` history file. 0.6.94 keeps `rightkit-gate-cache` + `.json` untouched, and this gate
-// starts cold in `rightkit-gate-cache-v4` without sharing 0.6.94's entries or weakening RK_CACHE_DIVERGENCE (L3/NN-12, AA17).
+// reads what the store before it proved: Class A keys did not change, so their history and result files are carried over and those rows
+// hit (NN23). Compile-row keys did change, so Class B starts with no history, and a stage with no history whose earlier store had some
+// stops before dispatch until Adrian's approval file names that cold run (SSOT D15: "if cash misses, it should stop, and I need to know why").
 const HISTORY_SCHEMA = 4;
 const SCHEMA_FILE = ".schema4.json";
 const EARLIER_SCHEMA_FILES = [".schema3.json", ".json"];
+const STORE_SUFFIX = "-v4";
+export const COLD_APPROVAL_SUFFIX = ".cold-approved.json";
 
 export function openClassAHistory(options) {
   return openHistory(options, "A");
@@ -38,6 +42,45 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
   const namespace = hash(process.platform === "win32" ? store.toLowerCase() : store);
   const file = path.join(historyRoot, namespace + SCHEMA_FILE);
   const earlierHistory = () => EARLIER_SCHEMA_FILES.some((suffix) => fs.existsSync(path.join(historyRoot, namespace + suffix)));
+  // The store this one replaced: the sibling folder without the schema suffix, with its own history file.
+  const earlierStore = path.basename(store).endsWith(STORE_SUFFIX) ? store.slice(0, -STORE_SUFFIX.length) : null;
+  const earlierDocument = () => {
+    if (!earlierStore) return null;
+    const earlierNamespace = hash(process.platform === "win32" ? earlierStore.toLowerCase() : earlierStore);
+    for (const suffix of EARLIER_SCHEMA_FILES) {
+      let envelope;
+      try { envelope = JSON.parse(fs.readFileSync(path.join(historyRoot, earlierNamespace + suffix), "utf8")); }
+      catch (error) { if (error.code === "ENOENT") continue; throw error; }
+      if (typeof envelope.body !== "string" || hash(envelope.body) !== envelope.sha256) throw new Error("invalid earlier " + label + " cache history checksum for " + earlierStore);
+      const body = JSON.parse(envelope.body);
+      if (body.namespace !== earlierNamespace) throw new Error("invalid earlier " + label + " cache history for " + earlierStore);
+      if (body.schema === 3 && body.stages && Array.isArray(body.stages.A) && Array.isArray(body.stages.B)) return body;
+    }
+    return null;
+  };
+  // First open of a new store: carry over the Class A rows and the result files they name. A result file is content-addressed by its key,
+  // so a copy proves exactly what the original did; a row whose key is absent from the earlier store is carried without that key.
+  const firstDocument = () => {
+    const earlier = earlierDocument();
+    const rows = [];
+    for (const [id, entry] of earlier?.stages.A ?? []) {
+      const kept = (keys) => (keys ?? []).filter((key) => {
+        if (!digest.test(key)) return false;
+        const to = path.join(store, key + ".json");
+        if (fs.existsSync(to)) return true;
+        try { fs.copyFileSync(path.join(earlierStore, key + ".json"), to); return true; } catch (error) { if (error.code === "ENOENT") return false; throw error; }
+      });
+      const passes = kept(entry.passes); const failures = kept(entry.failures);
+      if (entry.last && (passes.length || failures.length)) rows.push([id, { passes, failures, last: entry.last }]);
+    }
+    return { schema: HISTORY_SCHEMA, namespace, stages: { A: rows, B: [] }, ...(earlier ? { carriedFrom: { store: earlierStore, classA: rows.length, classBLeftCold: earlier.stages.B.length } } : {}) };
+  };
+  const coldApproval = () => {
+    try {
+      const approval = JSON.parse(fs.readFileSync(path.join(historyRoot, namespace + COLD_APPROVAL_SUFFIX), "utf8"));
+      return approval && approval.approvedBy === "Adrian" && typeof approval.words === "string" && approval.words.trim() ? approval : null;
+    } catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  };
   const save = (document) => {
     const body = JSON.stringify(document);
     writeFileAtomic(file, JSON.stringify({ sha256: hash(body), body }), { mode: 0o600 });
@@ -94,18 +137,33 @@ function openHistory({ historyRoot, storeDir, onRestart = null }, stage) {
           existing = true;
         }
         if (existing && earlierHistory()) {
-          baseline = new Map();
-          save({ schema: HISTORY_SCHEMA, namespace, stages: { A: [], B: [] } });
+          const first = firstDocument();
+          save(first);
+          baseline = rowsFor(first);
         } else if (existing) baseline = restart("it has no history");
         else {
-          baseline = new Map();
-          save({ schema: HISTORY_SCHEMA, namespace, stages: { A: [], B: [] } });
+          const first = firstDocument();
+          save(first);
+          baseline = rowsFor(first);
         }
       }
     } finally { lock.release(); }
   }
 
+  // A stage with no history at all, in a store that replaced one which had rows for it, would run every row cold. That is a miss the
+  // inputs do not explain: it stops here, before lookup and dispatch, unless Adrian's approval file for this store is present.
+  function coldStoreProblem(fingerprints) {
+    if (baseline.size > 0 || fingerprints.length === 0) return null;
+    let carried;
+    try { carried = read().carriedFrom ?? null; } catch { carried = null; }
+    const earlierRows = stage === "A" ? (earlierDocument()?.stages.A.length ?? 0) : (carried?.classBLeftCold ?? earlierDocument()?.stages.B.length ?? 0);
+    if (!earlierRows || coldApproval()) return null;
+    return label + " cache store " + store + " has no history, and the store it replaced (" + earlierStore + ") had " + earlierRows + " row(s): all " + fingerprints.length + " row(s) of this run would run cold because the gate's key for them changed, not their inputs. Nothing was dispatched. To allow this one cold run Adrian approves it in " + path.join(historyRoot, namespace + COLD_APPROVAL_SUFFIX) + ' ({"approvedBy":"Adrian","words":"<his words>"})';
+  }
+
   function forecast(fingerprints) {
+    const cold = coldStoreProblem(fingerprints);
+    if (cold) throw new Error(cold);
     return fingerprints.map(({ id, key, failureKey, command, inputs, toolVersion, environment, invocationId, retainedSourceEligible, featureContext, problem, uncacheableReason }) => {
       const prior = baseline.get(id);
       if (problem) throw new Error(id + ": " + problem);
