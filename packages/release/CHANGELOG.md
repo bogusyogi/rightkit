@@ -3,7 +3,7 @@
 ## 0.6.97
 
 - GC-A35: the compile stage starts the sidecar cargo builds on the broker before the local web build and the Windows identity step, so the broker is not idle while the gate works locally (HeardRight run 6 on 0.6.96 stopped on a 19.5 s JOB_GAP). `stage-sidecar --prebuild-only` warms them; the staging that follows stays authoritative and the Tauri build still waits for dist.
-- ADR-0005 gate step 4: an app's `rightkit-control` must come from a registry at a pinned version and checksum (`control-service.mjs`, `control-service-pin.json`, early check EC-08 `control-service-unpinned`); a no-fake-data scan; the dev-lane QA marker expectations, `qa-web-pairing.mjs` and the sidecar `devFeatures` key are deleted.
+- ADR-0005 gate step 4 is not in 0.6.97: its control-service pin is empty until a published `rightkit-control` release and its protocol are pinned, and an empty pin refuses every app (reverted in f26f147b4; lands again in 0.6.98).
 - `app-acceptance-run` refuses to start on battery (a run on battery is suspended mid-build).
 - `ci/rk-pipeline.json` pins the Dell broker rustright-d09ce10 (`attestation.win32.brokerDigest` a34f17fd...).
 
