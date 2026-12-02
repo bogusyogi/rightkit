@@ -35,7 +35,7 @@ import { MSIX_SIGNING_CONTRACT, assertValidMsixTarget } from "./msix-config.mjs"
 import { buildMsix } from "./msix-build.mjs";
 import { msixBuildOptions } from "./msix-target.mjs";
 import { rightKitVersionAllowed } from "./rightkit-version-policy.mjs";
-import { RightKitRegistryError, SNAPSHOT_ENV, loadAdmittedSnapshot, prepareRightKitResolution, rightKitLockInventory } from "./rightkit-registry-resolver.mjs";
+import { RightKitRegistryError, SNAPSHOT_ENV, loadAdmittedSnapshot, prepareRightKitResolution, rightKitLockInventory, summarizeSnapshot, verifiedVersionMaps } from "./rightkit-registry-resolver.mjs";
 import { collectPreflight, formatPreflight, preflightFailures } from "./preflight.mjs";
 import { patchTauriBundleType } from "./tauri-bundle-marker.mjs";
 import { verifyNsisEmbeddedBinary } from "./nsis-payload.mjs";
@@ -275,28 +275,31 @@ try {
       return rightKitLockInventory({ nativeLayout, config, root });
     }
   };
-  let boundSnapshot = null;
   if (!opts.doctor) {
+    // `right-release build` admitted this snapshot, checked it against the locks and printed its
+    // freshness; the worker only loads the admitted record (identity, digest, lock payload) and uses
+    // it, so the registry pass is not repeated (GATE-CONTRACT AA18).
     if (!rightKitSnapshotFile) throw new RightKitRegistryError("no-admission", "no admitted RightKit registry snapshot was handed to the release worker; run it through `right-release build`, which admits the release");
     const stateRoot = process.env.RIGHT_RELEASE_STATE_ROOT;
     if (!stateRoot) throw new RightKitRegistryError("no-admission", "RIGHT_RELEASE_STATE_ROOT is not set; the admitted RightKit registry snapshot cannot be located");
     const commit = workerSource ? workerSource.commit : git(root, ["rev-parse", "HEAD"]);
-    boundSnapshot = loadAdmittedSnapshot(stateRoot, { releaseId: `${config.app}-${config.version}-${commit.slice(0, 8)}`, commit, platform: opts.platform, snapshotFile: rightKitSnapshotFile });
+    const boundSnapshot = loadAdmittedSnapshot(stateRoot, { releaseId: `${config.app}-${config.version}-${commit.slice(0, 8)}`, commit, platform: opts.platform, snapshotFile: rightKitSnapshotFile });
+    rightKitResolution = { snapshot: boundSnapshot, source: "bound", freshness: null, verified: verifiedVersionMaps(boundSnapshot), summary: summarizeSnapshot(boundSnapshot, "bound") };
+  } else {
+    rightKitResolution = await prepareRightKitResolution({
+      root,
+      extraLocks: lockInventory(),
+      versions: RIGHTKIT_VERSIONS,
+      ownership: RIGHTKIT_OWNERSHIP,
+      releaseVersion: VERSION,
+      admission: !opts.inspect,
+    });
   }
-  rightKitResolution = await prepareRightKitResolution({
-    root,
-    extraLocks: lockInventory(),
-    versions: RIGHTKIT_VERSIONS,
-    ownership: RIGHTKIT_OWNERSHIP,
-    releaseVersion: VERSION,
-    boundSnapshot,
-    admission: opts.doctor && !opts.inspect,
-  });
 } catch (error) {
   rightKitResolution = null;
   reject("rightkit-registry", describeRegistryError(error, config.app ?? path.basename(root)));
 }
-if (rightKitResolution) {
+if (rightKitResolution?.freshness) {
   const { newer, tasks, warnings, notes } = rightKitResolution.freshness;
   const out = opts.doctor ? console.log : console.error;
   for (const line of newer) out(`right-release: newer RightKit version (informational): ${line}`);
