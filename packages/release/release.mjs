@@ -804,14 +804,11 @@ if (target.postSign && opts.platform !== "win" && (opts.platform !== "mac" || ru
   await runCommands(target.postSign, root);
 }
 
-if (opts.platform === "mac") {
-  runMacPreSealBeforeNotarize(root);
-  const archive = resolveReleaseArtifactPath(root, target.notarize.file);
-  await mustExist(archive, `missing macOS notarization archive: ${archive}`);
-  await notarizeMacos(archive, root);
-}
-
-if (opts.platform !== "mac" || runMacPhase("harden")) {
+// SSOT 1.4 item 41: a release that the hardening scan will fail is not sent to Apple's notary first. On a Mac run that also
+// hardens, the scan runs before notarizing (stapling adds only the ticket, which the scan does not read), and not again after.
+let hardened = false;
+async function runHardening() {
+  hardened = true;
   const scanTargets = target.hardening ?? target.artifacts ?? [];
   if (scanTargets.length) {
     let hardeningEvidence = null;
@@ -830,6 +827,16 @@ if (opts.platform !== "mac" || runMacPhase("harden")) {
     ], root);
   }
 }
+
+if (opts.platform === "mac") {
+  runMacPreSealBeforeNotarize(root);
+  if (runMacPhase("harden")) await runHardening();
+  const archive = resolveReleaseArtifactPath(root, target.notarize.file);
+  await mustExist(archive, `missing macOS notarization archive: ${archive}`);
+  await notarizeMacos(archive, root);
+}
+
+if (!hardened && (opts.platform !== "mac" || runMacPhase("harden"))) await runHardening();
 
 if (opts.upload && target.publish) {
   await runCommand(target.publish, root);
