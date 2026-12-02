@@ -5,7 +5,7 @@ import { spawnSync } from "./background-process.mjs";
 import { CARGO_REFUSAL_STATUS, appendLedger, readLedger, readLedgerDir, SCAN_TOKEN_ENV } from "./cargo-ledger.mjs";
 import { SHIM_MAP_SCHEMA, directCargoShape, locateWorkspaceByWalk } from "./cargo-target-shim.mjs";
 import { directCargoPath } from "./managed-cargo.mjs";
-import { runSeamAdapterCall, runSeamCargoCall, seamEnvPresent, settleSeamReceipt } from "./seam-broker.mjs";
+import { runSeamAdapterCall, runSeamCargoCall, runSeamCargoCallAsync, seamEnvPresent, settleSeamReceipt } from "./seam-broker.mjs";
 
 export const CARRIED_CARGO_MAP_ENV = "RIGHTKIT_CARRIED_CARGO_MAP";
 export const CARRIER_MISSING_CODE = "RK_CARGO_CARRIER_MISSING";
@@ -59,6 +59,17 @@ const refused = (code, message) => {
 };
 
 export function runStageCargo(args, options = {}, { map, spawn = spawnSync, err = (m) => process.stderr.write(`${m}\n`) } = {}) {
+  return stageCargo(args, options, { map, spawn, err }, runSeamCargoCall);
+}
+
+// The same call, but a seam call that captures its output does not block the gate while the broker runs it, so a stage can keep
+// its next broker job queued (GC-A35). Refusals, direct reads and inherited output answer exactly as runStageCargo does.
+export async function runStageCargoAsync(args, options = {}, { map, spawn = spawnSync, spawnAsync, err = (m) => process.stderr.write(`${m}\n`) } = {}) {
+  const send = options.stdio === "inherit" || typeof spawnAsync !== "function" ? runSeamCargoCall : (words, callOptions) => runSeamCargoCallAsync(words, { ...callOptions, spawnAsync });
+  return stageCargo(args, options, { map, spawn, err }, send);
+}
+
+function stageCargo(args, options, { map, spawn, err }, send) {
   const env = options.env ?? process.env;
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const token = env[SCAN_TOKEN_ENV];
@@ -100,11 +111,14 @@ export function runStageCargo(args, options = {}, { map, spawn = spawnSync, err 
   if (seamEnvPresent(env)) {
     try { record({ ...base, mode: "seam", workspace: map.workspaces[workspace], status: "pending", settled: false }); }
     catch (error) { return refuse("RK_CARGO_LEDGER", `the seam call cannot be filed for the parent before it is sent (${error.message}); nothing was submitted`); }
-    const { result, ledger } = runSeamCargoCall(words, { cwd: from, env, stdio: capture === "inherit" ? "inherit" : "pipe", client: map?.broker?.client ?? "rustright", spawnSync: spawn });
-    try { record({ ...base, mode: "seam", workspace: map.workspaces[workspace], ...ledger }); }
-    catch (error) { return { ...result, status: result.status === 0 ? 1 : result.status, error: null, refusal: { code: "RK_CARGO_LEDGER", message: `the seam call's outcome could not be filed for the parent (${error.message})` } }; }
-    if (result.refusal) err(`rightkit-gate: ${result.refusal.code}: ${result.refusal.message}`);
-    return result;
+    const sent = send(words, { cwd: from, env, stdio: capture === "inherit" ? "inherit" : "pipe", client: map?.broker?.client ?? "rustright", spawnSync: spawn });
+    const file = ({ result, ledger }) => {
+      try { record({ ...base, mode: "seam", workspace: map.workspaces[workspace], ...ledger }); }
+      catch (error) { return { ...result, status: result.status === 0 ? 1 : result.status, error: null, refusal: { code: "RK_CARGO_LEDGER", message: `the seam call's outcome could not be filed for the parent (${error.message})` } }; }
+      if (result.refusal) err(`rightkit-gate: ${result.refusal.code}: ${result.refusal.message}`);
+      return result;
+    };
+    return typeof sent?.then === "function" ? sent.then(file) : file(sent);
   }
   return refuse("RK_STAGE_NO_SEAM", `\`cargo ${words.join(" ")}\` compiles, and this stage child does not carry the seam variables; nothing was sent`);
 }

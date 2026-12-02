@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "./background-process.mjs";
 import { locateBrokerClient, spawnBrokerClient } from "./broker-client.mjs";
-import { runCargoAsync, runCargoSync, spawnCollect } from "./managed-cargo.mjs";
+import { cargoSeamCarried, runCargoAsync, runCargoSync, spawnCollect } from "./managed-cargo.mjs";
 import { localBuildGranted, LOCAL_BUILD_FILE } from "./execution-policy.mjs";
 import { GATE_SCHEMA, MAX_CARGO_JOBS, defaultEvidencePath, enforcePublicationGate, publishGatedTarball } from "./publication-gate.mjs";
 import { runCargoPublish, runCargoReadOnly, scanCrateForSecrets } from "./publish-cargo.mjs";
@@ -74,6 +74,21 @@ export class LocalPublishError extends Error {
 const refuse = (message) => { throw new LocalPublishError(message); };
 
 export const STEP_FAILURE_LINES = 400;
+
+// GC-A35: start every cargo step of a unit's plan at once, in plan order, and return the pending results by step index. Each
+// result is marked handled here, so a step that fails while an earlier one is still being read is reported when it is read (or
+// drained), never as an unhandled rejection.
+export function submitCargoStepsAhead(steps, launch) {
+  const submitted = new Map();
+  for (const [index, step] of steps.entries()) {
+    if (step.command !== "cargo") continue;
+    let pending;
+    try { pending = Promise.resolve(launch(step)); } catch (error) { pending = Promise.reject(error); }
+    pending.catch(() => {});
+    submitted.set(index, pending);
+  }
+  return submitted;
+}
 
 export function stepFailureOutput(text, limit = STEP_FAILURE_LINES) {
   const lines = [];
@@ -667,12 +682,13 @@ async function* publishUnitStages(parsed, deps, batch) {
   const readJson = deps.readJson ?? defaultReadJson;
   const brokerRequests = [];
   const noteBrokerRequests = (result) => { for (const [, id] of `${result?.stdout ?? ""}\n${result?.stderr ?? ""}`.matchAll(/^rustright: request ([0-9a-f-]{36})/gm)) if (!brokerRequests.includes(id)) brokerRequests.push(id); return result; };
-  const launch = deps.run ?? (batch ? defaultRunAsync : defaultRun);
-  const run = (command, args, options) => {
+  const runWith = (launch) => (command, args, options) => {
     const target = command === "pnpm" ? buildLaunch(command, args, { env: options?.env ?? process.env, platform: deps.platform ?? process.platform, exists: fs.existsSync }) : { command, args };
     const result = launch(target.command, target.args, options);
     return typeof result?.then === "function" ? result.then(noteBrokerRequests) : noteBrokerRequests(result);
   };
+  const run = runWith(deps.run ?? (batch ? defaultRunAsync : defaultRun));
+  const runAhead = runWith(deps.run ?? defaultRunAsync);
 
 
   const platform = assertLocalHost(deps, workspaceRoot, kind, { qualifyOnly: parsed.qualifyOnly, unit: parsed.unit });
@@ -740,34 +756,46 @@ async function* publishUnitStages(parsed, deps, batch) {
   const configReason = kind === "cargo" && typeof gateConfig?.rust?.[unit]?.allowIgnored === "string" ? gateConfig.rust[unit].allowIgnored.trim() : "";
   const ignoredAllowed = Boolean(allowIgnored || parsed.allowIgnoredUnits?.includes(unit) || configReason);
   const steps = parsed.qualifyOnly && kind === "cargo" ? [{ command: `scanCrateForSecrets ${dir}`, ok: true }] : [];
-  for (const step of plan.steps) {
-    const commandText = `${step.command} ${step.args.join(" ")}`;
-    log(`[right-release] ${plan.id}: ${commandText}`);
-    const stepCwd = kind === "cargo" && step.command === "cargo" && !step.args.includes("--manifest-path") ? unitPath : workspaceRoot;
-    const result = await run(step.command, step.command === "cargo" ? oneOutput(withCargoJobs(step.args, parsed.jobs), { platform }) : step.args, { cwd: stepCwd, env: step.env ? { ...env, ...step.env } : env });
-    const row = { command: commandText, ok: false, isTest: step.test && TEST_COMMAND.test(commandText) };
-    if (result.error || result.status !== 0) {
+  const stepCwdOf = (step) => (kind === "cargo" && step.command === "cargo" && !step.args.includes("--manifest-path") ? unitPath : workspaceRoot);
+  const launchStep = (launch, step) => launch(step.command, step.command === "cargo" ? oneOutput(withCargoJobs(step.args, parsed.jobs), { platform }) : step.args, { cwd: stepCwdOf(step), env: step.env ? { ...env, ...step.env } : env });
+  // GC-A35: in a snapshot stage on a broker host, every cargo step goes to the broker up front, so the broker always holds the
+  // unit's next job while the gate reads one's output or runs its compiled tests. Results are still read and judged in plan
+  // order; local steps still run one at a time in their place. Nothing is left running: a failing step waits for the rest.
+  const ahead = !batch && (deps.submitAhead ?? ((stepEnv) => cargoSeamCarried(stepEnv, platform)))(env);
+  const submitted = ahead ? submitCargoStepsAhead(plan.steps, (step) => launchStep(runAhead, step)) : new Map();
+  if (submitted.size > 1) log(`[right-release] ${plan.id}: ${submitted.size} cargo steps submitted to the broker together; results are read in plan order (GC-A35)`);
+  try {
+    for (const [index, step] of plan.steps.entries()) {
+      const commandText = `${step.command} ${step.args.join(" ")}`;
+      log(`[right-release] ${plan.id}: ${commandText}`);
+      const stepCwd = stepCwdOf(step);
+      const result = await (submitted.get(index) ?? launchStep(run, step));
+      const row = { command: commandText, ok: false, isTest: step.test && TEST_COMMAND.test(commandText) };
+      if (result.error || result.status !== 0) {
+        steps.push(row);
+        refuse(`${plan.id} step failed (${result.error?.message ?? `exit ${result.status}`}): ${commandText}\nstdout:\n${stepFailureOutput(result.stdout)}\nstderr:\n${stepFailureOutput(result.stderr)}`);
+      }
+      row.ok = true;
+      if (row.isTest && step.command === "cargo" && BROKER_COMPILED_ONLY.test(`${result.stderr ?? ""}\n${result.stdout ?? ""}`)) {
+        const ran = await (deps.runCompiledTests ?? runCompiledTests)({ unit, step, result, cwd: stepCwd, env: step.env ? { ...env, ...step.env } : env });
+        if (ran.status !== "pass") { steps.push(row); refuse(`${plan.id} tests not run or failed (${ran.code}): ${ran.detail}`); }
+        if ((ran.outputs ?? []).some((o) => o?.truncated === true)) { steps.push(row); refuse(`${plan.id}: a test executable's output exceeded the kept tail, so its SKIP markers cannot be counted`); }
+        const marks = new ResultScanner(); for (const o of ran.outputs ?? []) { marks.push(`${o?.stdout ?? ""}\n`); marks.push(`${o?.stderr ?? ""}\n`); }
+        const scanned = marks.finish();
+        Object.assign(row, { executed: ran.results.pass, failed: ran.results.fail, ignored: ran.results.skipped, skipped: scanned.skipped, binaries: ran.results.binaries });
+        steps.push(row);
+        continue;
+      }
+      if (row.isTest) {
+        const out = new ResultScanner(); const err = new ResultScanner();
+        out.push(result.stdout ?? ""); err.push(result.stderr ?? "");
+        const a = out.finish(); const b = err.finish();
+        Object.assign(row, { executed: a.executed + b.executed, failed: a.failed + b.failed, ignored: a.ignored + b.ignored, skipped: a.skipped + b.skipped, binaries: a.binaries + b.binaries });
+      }
       steps.push(row);
-      refuse(`${plan.id} step failed (${result.error?.message ?? `exit ${result.status}`}): ${commandText}\nstdout:\n${stepFailureOutput(result.stdout)}\nstderr:\n${stepFailureOutput(result.stderr)}`);
     }
-    row.ok = true;
-    if (row.isTest && step.command === "cargo" && BROKER_COMPILED_ONLY.test(`${result.stderr ?? ""}\n${result.stdout ?? ""}`)) {
-      const ran = await (deps.runCompiledTests ?? runCompiledTests)({ unit, step, result, cwd: stepCwd, env: step.env ? { ...env, ...step.env } : env });
-      if (ran.status !== "pass") { steps.push(row); refuse(`${plan.id} tests not run or failed (${ran.code}): ${ran.detail}`); }
-      if ((ran.outputs ?? []).some((o) => o?.truncated === true)) { steps.push(row); refuse(`${plan.id}: a test executable's output exceeded the kept tail, so its SKIP markers cannot be counted`); }
-      const marks = new ResultScanner(); for (const o of ran.outputs ?? []) { marks.push(`${o?.stdout ?? ""}\n`); marks.push(`${o?.stderr ?? ""}\n`); }
-      const scanned = marks.finish();
-      Object.assign(row, { executed: ran.results.pass, failed: ran.results.fail, ignored: ran.results.skipped, skipped: scanned.skipped, binaries: ran.results.binaries });
-      steps.push(row);
-      continue;
-    }
-    if (row.isTest) {
-      const out = new ResultScanner(); const err = new ResultScanner();
-      out.push(result.stdout ?? ""); err.push(result.stderr ?? "");
-      const a = out.finish(); const b = err.finish();
-      Object.assign(row, { executed: a.executed + b.executed, failed: a.failed + b.failed, ignored: a.ignored + b.ignored, skipped: a.skipped + b.skipped, binaries: a.binaries + b.binaries });
-    }
-    steps.push(row);
+  } finally {
+    if (submitted.size) await Promise.allSettled(submitted.values());
   }
   const verdict = judgeUnit({ name: unit, steps: steps.map((s) => ({ ...s, unit: plan.id })), allowNoTests: true, allowIgnored: ignoredAllowed ? [unit] : [], allowMissingAssets: isAssetGated ? [unit] : [] });
   if (verdict.status === "fail" || steps.some((s) => s.failed > 0)) refuse(`${plan.id} not qualified: ${verdict.problems.join("; ") || "failed tests reported"}`);

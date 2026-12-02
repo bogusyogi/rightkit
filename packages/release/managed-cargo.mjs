@@ -4,7 +4,7 @@ import { homedir, userInfo } from "node:os";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { spawn as spawnProcess, spawnSync } from "./background-process.mjs";
-import { CARRIER_MISSING_CODE, carriedCargoMapOf, runStageCargo } from "./stage-seam.mjs";
+import { CARRIER_MISSING_CODE, carriedCargoMapOf, runStageCargo, runStageCargoAsync } from "./stage-seam.mjs";
 
 export const directPlatform = (platform = process.platform) => platform !== "darwin" && platform !== "win32";
 
@@ -253,10 +253,18 @@ export function spawnCollect(command, args, options = {}, { spawnAsync = spawnPr
 }
 
 const carriedSeamActive = (args, options, { platform = process.platform } = {}) => !directHost(platform, options.env ?? process.env) && Boolean(carriedCargoMapOf(options.env ?? process.env));
+// Whether a cargo call made with this environment goes to the broker through a snapshot stage's carried seam.
+export const cargoSeamCarried = (env, platform = process.platform) => carriedSeamActive([], { env }, { platform });
 
 export async function runCargoAsync(args, options = {}, deps = {}) {
   const { spawnAsync = spawnCollect, ...syncDeps } = deps;
-  if (carriedSeamActive(args, options, syncDeps)) return runCargoSync(args, options, syncDeps);
+  if (carriedSeamActive(args, options, syncDeps)) {
+    // A compiling call in a snapshot stage goes to the broker without blocking the gate, so the stage can queue its next job
+    // (GC-A35). Non-compiling reads and an unreadable carrier answer exactly as the synchronous call does.
+    const carried = carriedCargoMapOf(options.env ?? process.env);
+    if (NON_COMPILING_CARGO.has(args[0]) || !carried || carried.error) return runCargoSync(args, options, syncDeps);
+    return runStageCargoAsync(args, options, { map: carried.map, ...(syncDeps.spawn ? { spawn: syncDeps.spawn } : {}), spawnAsync });
+  }
   let chosen;
   const probe = runCargoSync(args, options, { ...syncDeps, spawn: (command, commandArgs, commandOptions) => { chosen = { command, args: commandArgs, options: commandOptions }; return { status: 0, stdout: "", stderr: "" }; } });
   if (!chosen) return probe;

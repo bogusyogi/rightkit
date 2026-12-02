@@ -8,9 +8,11 @@ import test from "node:test";
 import { CLASS_B_JUDGE_SCHEMA, classBJudgeFiles } from "./bin/rightkit-gate.mjs";
 
 // 2026-12-02: cargo-target-shim.mjs clears Windows ReadOnly on leftover cargo.exe before copy and still verifies clientSha256.
+// 2026-12-03: seam-broker.mjs splits a seam call into prepare and finish so an asynchronous call (GC-A35 submit-ahead) shares
+// the synchronous call's verdict naming, contract tag and judging unchanged.
 // A stored pass still means the same, so the schema numbers stay.
 const RECORDED = {
-  seam: { schema: "seam/1", digest: "a503444b60f2dcc840c54377a4caf9f0274acc0a68e344e7121ea426564cec42" },
+  seam: { schema: "seam/1", digest: "339293e1dec9d0a10989b237a1a2a3cbdba4cf5047649ee38b38709c913d775d" },
   direct: { schema: "direct/1", digest: "62e564f840e5672f331d3336bb582b1aa65fb85b3d8a2708745efd503523804b" },
 };
 

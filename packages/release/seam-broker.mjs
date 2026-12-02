@@ -50,24 +50,46 @@ export function settleSeamReceipt(row, { client = row?.client ?? "rustright", en
   return seamLedgerOf(judged, row.exit).ledger;
 }
 
-function runSeamCall(argv, { cwd, env, stdio = "pipe", client = "rustright", spawnSync = nodeSpawnSync, maxBuffer = 1 << 28, fsApi = fs, returnAtExit = false }) {
+// Everything a seam call decides before it sends: the Class A verdict it names, the contract-run tag and the return-at-exit
+// switch. A refusal here means nothing was submitted.
+function prepareSeamCall(argv, { cwd, env, fsApi = fs, returnAtExit = false }) {
   const isAdapter = argv[0] === "run";
   const expect = { argv: isAdapter ? argv.slice(3) : argv.slice(1), cwd, adapter: isAdapter ? argv[1] : null };
   if (!seamEnvPresent(env)) throw new TypeError("seam call: the environment carries no seam (RUSTRIGHT_GATE_COMMIT and RUSTRIGHT_CLASS_A)");
   let classA;
   try { classA = verdictForCwd(env, cwd, { fsApi }); }
-  catch (error) { const message = `the Class A verdict for ${cwd} cannot be named (${error.message}); nothing was submitted`; return { result: { status: 125, signal: null, stdout: "", stderr: `rightkit-gate: RK_SEAM_VERDICT: ${message}\n`, error: null, refusal: { code: "RK_SEAM_VERDICT", message } }, ledger: { status: "refused", settled: true, code: "RK_SEAM_VERDICT", message } }; }
+  catch (error) { const message = `the Class A verdict for ${cwd} cannot be named (${error.message}); nothing was submitted`; return { done: { result: { status: 125, signal: null, stdout: "", stderr: `rightkit-gate: RK_SEAM_VERDICT: ${message}\n`, error: null, refusal: { code: "RK_SEAM_VERDICT", message } }, ledger: { status: "refused", settled: true, code: "RK_SEAM_VERDICT", message } } }; }
   env = { ...env, [CLASS_A_ENV]: classA };
   let tag = null;
   try { tag = contractJobTag(env); }
-  catch (error) { const message = `${error.message}; nothing was submitted`; return { result: { status: 125, signal: null, stdout: "", stderr: `rightkit-gate: RK_CONTRACT_RUN: ${message}\n`, error: null, refusal: { code: "RK_CONTRACT_RUN", message } }, ledger: { status: "refused", settled: true, code: "RK_CONTRACT_RUN", message } }; }
+  catch (error) { const message = `${error.message}; nothing was submitted`; return { done: { result: { status: 125, signal: null, stdout: "", stderr: `rightkit-gate: RK_CONTRACT_RUN: ${message}\n`, error: null, refusal: { code: "RK_CONTRACT_RUN", message } }, ledger: { status: "refused", settled: true, code: "RK_CONTRACT_RUN", message } } }; }
   delete env[RECEIPT_NONCE_ENV];
   if (tag) env[RECEIPT_NONCE_ENV] = tag.nonce;
   // A contract-test run records each job with its receipt as the call returns, so it always waits for the receipt.
   const early = returnAtExit === true && !tag;
   delete env[RETURN_AT_EXIT_ENV];
   if (early) env[RETURN_AT_EXIT_ENV] = "1";
-  const r = spawnSync(client, argv, { cwd, env, stdio: stdio === "inherit" ? ["ignore", "inherit", "pipe"] : "pipe", encoding: "utf8", maxBuffer, windowsHide: true });
+  return { env, classA, tag, early, expect };
+}
+
+function runSeamCall(argv, { cwd, env, stdio = "pipe", client = "rustright", spawnSync = nodeSpawnSync, maxBuffer = 1 << 28, fsApi = fs, returnAtExit = false }) {
+  const prepared = prepareSeamCall(argv, { cwd, env, fsApi, returnAtExit });
+  if (prepared.done) return prepared.done;
+  const r = spawnSync(client, argv, { cwd, env: prepared.env, stdio: stdio === "inherit" ? ["ignore", "inherit", "pipe"] : "pipe", encoding: "utf8", maxBuffer, windowsHide: true });
+  return finishSeamCall(argv, r, prepared, { client, fsApi });
+}
+
+// The same call without blocking the gate: the client runs as a child process and the call resolves when it has exited, so a
+// stage can keep its next broker job queued while it reads this one's output (GC-A35). Output is always captured.
+async function runSeamCallAsync(argv, { cwd, env, client = "rustright", spawnAsync, maxBuffer = 1 << 28, fsApi = fs, returnAtExit = false }) {
+  if (typeof spawnAsync !== "function") throw new TypeError("seam call: spawnAsync is required for an asynchronous seam call");
+  const prepared = prepareSeamCall(argv, { cwd, env, fsApi, returnAtExit });
+  if (prepared.done) return prepared.done;
+  const r = await spawnAsync(client, argv, { cwd, env: prepared.env, encoding: "utf8", maxBuffer, windowsHide: true });
+  return finishSeamCall(argv, r, prepared, { client, fsApi });
+}
+
+function finishSeamCall(argv, r, { env, classA, tag, early, expect }, { client, fsApi }) {
   if (r.error) return { result: { status: 1, signal: null, stdout: "", stderr: String(r.error.message ?? r.error), error: r.error, refusal: { code: "SPAWN_ERROR", message: String(r.error.message ?? r.error) } }, ledger: { status: "unsettled", settled: false, code: "SPAWN_ERROR" } };
   const judged = judgeSeamOutcome({ child: r, stderr: r.stderr ?? "", commit: env[GATE_COMMIT_ENV], tree: null, classA, expect, acceptPending: early });
   if (judged.status === "pending") {
@@ -82,7 +104,7 @@ function runSeamCall(argv, { cwd, env, stdio = "pipe", client = "rustright", spa
     };
   }
   const { pass, status, evidence, ledger } = seamLedgerOf(judged, r.status);
-  if (tag) { try { recordContractJob(tag, { argv, cwd, requestId: evidence.requestId ?? judged.result?.requestId ?? null, receipt: evidence.receipt ?? null, receiptSha256: evidence.receiptSha256 ?? null, status }, { fsApi }); } catch {  } }
+  if (tag) { try { recordContractJob(tag, { argv, cwd: expect.cwd, requestId: evidence.requestId ?? judged.result?.requestId ?? null, receipt: evidence.receipt ?? null, receiptSha256: evidence.receiptSha256 ?? null, status }, { fsApi }); } catch {  } }
   return {
     result: { status, signal: r.signal ?? null, stdout: r.stdout ?? "", stderr: r.stderr ?? "", error: null, ...evidence, ...(pass ? {} : { refusal: { code: judged.code, message: judged.detail } }) },
     ledger,
@@ -112,6 +134,7 @@ export function runSeamAdapterCall(adapter, args, options = {}) {
   return runSeamCall(["run", adapter, "--", ...args], options);
 }
 export function runSeamCargoCall(words, options = {}) { return runSeamCall(["cargo", ...words], options); }
+export function runSeamCargoCallAsync(words, options = {}) { return runSeamCallAsync(["cargo", ...words], options); }
 
 export function runSeamAdapter(adapter, args, options = {}) {
   if (!seamEnvPresent(options.env ?? process.env)) throw new TypeError("runSeamAdapter: the environment carries no seam (RUSTRIGHT_GATE_COMMIT and RUSTRIGHT_CLASS_A)");
