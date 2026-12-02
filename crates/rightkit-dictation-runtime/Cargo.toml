@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-dictation-runtime"
-version = "0.2.11"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Dictation engine runtime: the JSON-RPC sidecar worker (recording, finalize, polish, delivery decisions), speech service, IPC, crash capture and engine paths for a push-to-talk dictation engine."
@@ -14,7 +14,7 @@ name = "rightkit_dictation_runtime"
 path = "src/lib.rs"
 
 [dependencies]
-rightkit-dictation-core = { version = "0.3.6", path = "../rightkit-dictation-core" }
+rightkit-dictation-core = { version = "0.3.9", path = "../rightkit-dictation-core" }
 rightkit-text-polish = { version = "0.1.0", path = "../rightkit-text-polish" }
 rightkit-voice-commands = { version = "0.1.0", path = "../rightkit-voice-commands" }
 rightkit-transcript-library = { version = "0.1.0", path = "../rightkit-transcript-library" }

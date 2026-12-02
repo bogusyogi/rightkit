@@ -24,6 +24,8 @@ pub struct SharedState {
     /// terminal-error expiry timer is bound to the generation it observed, so
     /// an expiry from an older Error can never reset a newer interaction.
     error_generation: Arc<std::sync::atomic::AtomicU64>,
+    /// Woken after every `set`, so a waiter sleeps until the state changes instead of polling.
+    changed: Arc<(StdMutex<()>, std::sync::Condvar)>,
 }
 
 impl SharedState {
@@ -31,6 +33,29 @@ impl SharedState {
         Self {
             inner: Arc::new(RwLock::new(state)),
             error_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            changed: Arc::new((StdMutex::new(()), std::sync::Condvar::new())),
+        }
+    }
+
+    /// Block until `done` accepts the state, or `budget` passes. True when `done` accepted it.
+    /// `done` runs on a snapshot, never under the state lock. A `set` that lands between the
+    /// check and the sleep cannot be missed: `set` takes the same mutex before it notifies.
+    pub fn wait_until(&self, mut done: impl FnMut(&AppState) -> bool, budget: Duration) -> bool {
+        let deadline = Instant::now() + budget;
+        let (lock, changed) = &*self.changed;
+        let mut held = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        loop {
+            if done(&self.get()) {
+                return true;
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            held = changed
+                .wait_timeout(held, left)
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .0;
         }
     }
 
@@ -69,6 +94,10 @@ impl SharedState {
                 .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         }
         *guard = state;
+        drop(guard);
+        let (lock, changed) = &*self.changed;
+        let _held = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        changed.notify_all();
     }
 
     /// Emission-authority decision: `candidate` may emit only while it is
@@ -893,6 +922,15 @@ fn send_warmup_frame(attempt: u64, revoke: bool) {
 /// been opened yet) — callers fall back to `runtime_lock()?.app_state()`.
 pub fn app_state_lock_free() -> Option<AppState> {
     engine_sidecar().map(|sidecar| sidecar.state.get())
+}
+
+/// Wait up to `budget` for the sidecar runtime's state to satisfy `done`, woken by each state
+/// change. `None` when the runtime has not been opened yet (there is no state to wait on).
+pub fn wait_for_state_lock_free(
+    done: impl FnMut(&AppState) -> bool,
+    budget: Duration,
+) -> Option<bool> {
+    engine_sidecar().map(|sidecar| sidecar.state.wait_until(done, budget))
 }
 
 /// `true` while `state` is still the authoritative runtime state. With no

@@ -64,3 +64,7 @@
 .rk-onboarding__dot.is-done { background: var(--rk-ok, #1e7f3c); }
 .rk-onboarding__dot.is-active { width: 42px; background: var(--rk-accent, #7040c4); }
 .rk-onboarding__dot:disabled { cursor: not-allowed; }
+.rk-onboarding--eyebrow { display: flex; flex-direction: column; align-items: stretch; }
+.rk-onboarding--eyebrow .rk-onboarding__main--eyebrow { flex: 1; align-self: center; max-width: 720px; padding-top: 56px; }
+.rk-onboarding--eyebrow .rk-onboarding__content { flex: 1; }
+.rk-onboarding--eyebrow.rk-onboarding--compact .rk-onboarding__main--eyebrow { padding-top: 18px; }

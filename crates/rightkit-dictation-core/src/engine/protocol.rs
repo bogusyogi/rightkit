@@ -54,11 +54,22 @@ pub const FREE_TRANSCRIBE_MAX_SECS: u32 = 600; // 10 minutes
 pub fn check_duration_limit(secs: u32, is_pro: bool) -> Result<(), String> {
     if !is_pro && secs > FREE_TRANSCRIBE_MAX_SECS {
         return Err(format!(
-            "Free transcription is limited to {} minutes per file. Upgrade to Pro for unlimited file length.",
+            "{DURATION_LIMIT_PREFIX}{} minutes per file. Upgrade to Pro for unlimited file length.",
             FREE_TRANSCRIBE_MAX_SECS / 60
         ));
     }
     Ok(())
+}
+
+/// Error code a host puts on the wire when [`check_duration_limit`] refuses a file.
+pub const ERROR_DURATION_LIMIT: &str = "E_DURATION_LIMIT";
+
+const DURATION_LIMIT_PREFIX: &str = "Free transcription is limited to ";
+
+/// Whether `message` is the refusal [`check_duration_limit`] returns. Hosts read it at the point
+/// where a file error becomes a wire error, so the code is set from the one place the sentence is built.
+pub fn is_duration_limit_message(message: &str) -> bool {
+    message.starts_with(DURATION_LIMIT_PREFIX)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -91,6 +91,9 @@ pub struct Overlay {
     pub is_visible: fn() -> bool,
     pub reassert_topmost: fn(),
     pub reveal: fn(bool),
+    /// Like `reveal`, but the owner decides at the moment it handles the command: the swell and
+    /// bloom play only if the pill is shown then, and nothing is shown by this call.
+    pub reveal_if_shown: fn(bool),
 }
 
 /// The native-panel surface: the host's bridge to a view another framework draws.
@@ -315,44 +318,17 @@ pub fn reveal_preserving_active_overlay(policy: &Policy, overlay: &Overlay) {
 }
 
 /// Reveal after the splash has completed its hand-off, then play the launch bloom and swell once.
-/// `settle` is how long the reveal settles on the driver thread before the bloom is decided; the
-/// bloom plays only if the pill really is up (a hidden resting pill must stay silent). `thread_name`
-/// names the short-lived thread.
-pub fn reveal_with_intro_overlay(
-    policy: &'static Policy,
-    overlay: &'static Overlay,
-    settle: Duration,
-    thread_name: &str,
-) {
+/// The bloom is decided on the driver thread, after the show queued by the reveal has been applied
+/// (`Overlay::reveal_if_shown`): it plays only if the pill really is up (a hidden resting pill must
+/// stay silent). Nothing waits and no thread is started.
+pub fn reveal_with_intro_overlay(policy: &'static Policy, overlay: &'static Overlay) {
     if (policy.facts.splash_present)() {
         (policy.schedule_reveal_after_splash)("intro_handoff", true);
         return;
     }
     reveal_preserving_active_overlay(policy, overlay);
-    let delay_ms = settle.as_millis();
-    let spawned = std::thread::Builder::new()
-        .name(thread_name.to_string())
-        .spawn(move || {
-            std::thread::sleep(settle);
-            if (overlay.is_visible)() {
-                (policy.log)(
-                    "pill_intro_emit",
-                    &format!("delay_ms={delay_ms} path=native"),
-                );
-                (overlay.reveal)(true);
-            } else {
-                (policy.log)(
-                    "pill_intro_skipped",
-                    "reason=pill_not_visible_after_handoff",
-                );
-            }
-        });
-    if let Err(error) = spawned {
-        (policy.log)(
-            "pill_intro_skipped",
-            &format!("reason=thread_spawn_error error={error}"),
-        );
-    }
+    (policy.log)("pill_intro_queued", "path=native");
+    (overlay.reveal_if_shown)(true);
 }
 
 /// Enforce the product invariant at the overlay boundary: once onboarding is complete an active

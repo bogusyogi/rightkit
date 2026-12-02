@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Source-breaking for library callers: `cli::TranscribeArgs.file` becomes `files` (several inputs) plus `list`, so this is 0.3.0.
+- A Free-tier file over the duration limit fails with the code `E_DURATION_LIMIT` (`rightkit_dictation_core::engine::ERROR_DURATION_LIMIT`) on both the engine IPC and the speech service, instead of `E_ENGINE`. The sentence stays the message. Needs `rightkit-dictation-core` 0.3.8.
+- CLI: `rightkit-dictation-runtime` file mode takes several inputs in one invocation (see the CLI notes).
+
 ## 0.2.11
 
 - The engine writes three content-free `tracing` lines that do not depend on diagnostics consent: `recording_start` (every phase, including `capture_resumed`), `recording_stop` (reason, total samples, heard voice, send enter; written once the recording ends) and `recording_progress` (captured sample count at each half second of captured audio). QA and hosts wait on these instead of fixed sleeps.

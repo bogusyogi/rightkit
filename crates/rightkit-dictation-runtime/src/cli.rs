@@ -54,17 +54,27 @@ fn usage_text() -> String {
     format!(
         "\
 Usage:
-  {program} transcribe <file> [--format txt|srt|vtt|json] [--out <path>]
+  {program} transcribe <file>... [--list <path>] [--format txt|srt|vtt|json] [--out <path>]
   {program} help [transcribe]
   {program} --version
 
-transcribe sends <file> to the {product} speech service (the running app, or a headless host it
-starts) and prints the transcript. It queues behind dictation and never loads a model itself.
+transcribe sends each <file> to the {product} speech service (the running app, or a headless host
+it starts) and prints the transcript. It queues behind dictation and never loads a model itself.
+Several files are processed one after another in one invocation.
 
 Options:
   --format <f>   txt (default), srt, vtt, or json. srt, vtt and json need word timings, which
                  only the Parakeet model provides.
-  --out <path>   Write the transcript to <path> atomically; stdout stays empty.
+  --list <path>  Read more input files from <path>, one per line (blank lines ignored). May be
+                 combined with files on the command line.
+  --out <path>   One file: write the transcript to <path> atomically; stdout stays empty.
+                 Several files: <path> is an existing directory and each transcript is written
+                 to <path>/<input name>.<format>.
+
+Several files without --out need --format json: stdout is then one JSON array with an entry per
+file, each carrying `file`, `text`, `words` (per-word timings), `srt`, `vtt`, `engine` and
+`language`, or `file` and `error` when that file failed. A failed file does not stop the others;
+the exit code is that of the first failure.
 
 Exit codes: 0 ok, 1 other error, 2 usage, 3 input missing or unreadable, 4 no model installed,
 5 speech service busy, unavailable or timed out, 130 cancelled.",
@@ -96,11 +106,21 @@ impl Format {
     pub fn needs_word_timings(self) -> bool {
         !matches!(self, Self::Txt)
     }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Txt => "txt",
+            Self::Srt => "srt",
+            Self::Vtt => "vtt",
+            Self::Json => "json",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TranscribeArgs {
-    pub file: PathBuf,
+    pub files: Vec<PathBuf>,
+    pub list: Option<PathBuf>,
     pub format: Format,
     pub out: Option<PathBuf>,
 }
@@ -145,6 +165,17 @@ impl CliError {
             Self::Cancelled => "cancelled".to_string(),
         }
     }
+
+    fn with_message(&self, message: String) -> Self {
+        match self {
+            Self::Usage(_) => Self::Usage(message),
+            Self::Input(_) => Self::Input(message),
+            Self::NoModel(_) => Self::NoModel(message),
+            Self::Service(_) => Self::Service(message),
+            Self::Cancelled => Self::Cancelled,
+            Self::Other(_) => Self::Other(message),
+        }
+    }
 }
 
 pub fn usage() -> String {
@@ -165,7 +196,8 @@ pub fn parse(args: &[OsString]) -> Option<Result<Command, CliError>> {
 
 fn parse_transcribe(args: &[OsString]) -> Result<Command, CliError> {
     let usage = |message: String| CliError::Usage(format!("{message}\n\n{}", usage_text()));
-    let mut file: Option<PathBuf> = None;
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut list: Option<PathBuf> = None;
     let mut format = Format::Txt;
     let mut out: Option<PathBuf> = None;
     let mut iter = args.iter();
@@ -193,6 +225,20 @@ fn parse_transcribe(args: &[OsString]) -> Result<Command, CliError> {
                     return Err(usage("--out given twice".into()));
                 }
             }
+            Some("--list") => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| usage("--list needs a path".into()))?;
+                if list.replace(PathBuf::from(value)).is_some() {
+                    return Err(usage("--list given twice".into()));
+                }
+            }
+            Some(flag) if flag.starts_with("--list=") => {
+                let value = flag.strip_prefix("--list=").unwrap_or_default();
+                if list.replace(PathBuf::from(value)).is_some() {
+                    return Err(usage("--list given twice".into()));
+                }
+            }
             Some(flag) if flag.starts_with("--format=") => {
                 let value = flag.strip_prefix("--format=").unwrap_or_default();
                 format = Format::parse(value).ok_or_else(|| {
@@ -210,18 +256,24 @@ fn parse_transcribe(args: &[OsString]) -> Result<Command, CliError> {
             Some(flag) if flag.starts_with('-') && flag.len() > 1 => {
                 return Err(usage(format!("unknown option `{flag}`")));
             }
-            _ => {
-                if file.replace(PathBuf::from(arg)).is_some() {
-                    return Err(usage("only one input file is accepted".into()));
-                }
-            }
+            _ => files.push(PathBuf::from(arg)),
         }
     }
-    let file = file.ok_or_else(|| usage("transcribe needs an input file".into()))?;
+    if files.is_empty() && list.is_none() {
+        return Err(usage("transcribe needs an input file".into()));
+    }
     if out.as_ref().is_some_and(|o| o.as_os_str().is_empty()) {
         return Err(usage("--out needs a non-empty path".into()));
     }
-    Ok(Command::Transcribe(TranscribeArgs { file, format, out }))
+    if list.as_ref().is_some_and(|l| l.as_os_str().is_empty()) {
+        return Err(usage("--list needs a non-empty path".into()));
+    }
+    Ok(Command::Transcribe(TranscribeArgs {
+        files,
+        list,
+        format,
+        out,
+    }))
 }
 
 /// Sort a speech-client error into its exit-code class.
@@ -266,6 +318,34 @@ pub fn classify(error: &ClientError) -> CliError {
 /// `srt`/`vtt`/`json` require Parakeet word timings: a host serving Whisper (its result label
 /// names it) or returning no words for non-empty text refuses with a service error.
 pub fn render(result: &FileTranscriptResult, format: Format) -> Result<String, CliError> {
+    check_word_timings(result, format)?;
+    let transcript = &result.transcript;
+    Ok(match format {
+        Format::Txt => format!("{}\n", transcript.text.trim_end()),
+        Format::Srt => transcript.srt.clone(),
+        Format::Vtt => transcript.vtt.clone(),
+        Format::Json => {
+            let mut text = serde_json::to_string_pretty(&json_value(result))
+                .map_err(|error| CliError::Other(format!("encode json: {error}")))?;
+            text.push('\n');
+            text
+        }
+    })
+}
+
+fn json_value(result: &FileTranscriptResult) -> serde_json::Value {
+    let transcript = &result.transcript;
+    serde_json::json!({
+        "text": transcript.text,
+        "words": transcript.words,
+        "srt": transcript.srt,
+        "vtt": transcript.vtt,
+        "engine": result.engine,
+        "language": result.language,
+    })
+}
+
+fn check_word_timings(result: &FileTranscriptResult, format: Format) -> Result<(), CliError> {
     if format.needs_word_timings() {
         let whisper = result
             .engine
@@ -285,25 +365,7 @@ pub fn render(result: &FileTranscriptResult, format: Format) -> Result<String, C
             ));
         }
     }
-    let transcript = &result.transcript;
-    Ok(match format {
-        Format::Txt => format!("{}\n", transcript.text.trim_end()),
-        Format::Srt => transcript.srt.clone(),
-        Format::Vtt => transcript.vtt.clone(),
-        Format::Json => {
-            let mut text = serde_json::to_string_pretty(&serde_json::json!({
-                "text": transcript.text,
-                "words": transcript.words,
-                "srt": transcript.srt,
-                "vtt": transcript.vtt,
-                "engine": result.engine,
-                "language": result.language,
-            }))
-            .map_err(|error| CliError::Other(format!("encode json: {error}")))?;
-            text.push('\n');
-            text
-        }
-    })
+    Ok(())
 }
 
 /// Run argv. `None`: not a CLI invocation. `Some(code)`: the process exit code.
@@ -353,26 +415,98 @@ fn absolute_input(file: &Path) -> Result<PathBuf, CliError> {
         .map_err(|error| CliError::Input(format!("cannot resolve {}: {error}", file.display())))
 }
 
-fn run_transcribe(args: &TranscribeArgs) -> Result<(), CliError> {
-    let input = absolute_input(&args.file)?;
+fn read_list(list: &Path) -> Result<Vec<PathBuf>, CliError> {
+    let text = std::fs::read_to_string(list).map_err(|error| {
+        CliError::Input(format!("cannot read list {}: {error}", list.display()))
+    })?;
+    Ok(text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(PathBuf::from)
+        .collect())
+}
+
+fn collect_inputs(args: &TranscribeArgs) -> Result<Vec<PathBuf>, CliError> {
+    let mut inputs = args.files.clone();
+    if let Some(list) = &args.list {
+        let listed = read_list(list)?;
+        if listed.is_empty() && inputs.is_empty() {
+            return Err(CliError::Usage(format!(
+                "the list {} names no files",
+                list.display()
+            )));
+        }
+        inputs.extend(listed);
+    }
+    Ok(inputs)
+}
+
+/// Where each input's transcript goes: `None` is stdout. Checked before any service work, so a
+/// bad `--out` or a name clash fails before a long run, not after.
+fn plan_outputs(
+    args: &TranscribeArgs,
+    inputs: &[PathBuf],
+) -> Result<Vec<Option<PathBuf>>, CliError> {
+    if inputs.len() == 1 {
+        if let Some(out) = &args.out {
+            check_out_dir(out)?;
+        }
+        return Ok(vec![args.out.clone()]);
+    }
+    let Some(dir) = &args.out else {
+        if args.format == Format::Json {
+            return Ok(vec![None; inputs.len()]);
+        }
+        return Err(CliError::Usage(
+            "several input files need --out <directory> or --format json".into(),
+        ));
+    };
+    if !dir.is_dir() {
+        return Err(CliError::Usage(format!(
+            "with several input files --out must be an existing directory: {}",
+            dir.display()
+        )));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut targets = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        let stem = input
+            .file_stem()
+            .ok_or_else(|| CliError::Usage(format!("no file name in {}", input.display())))?;
+        let mut name = stem.to_owned();
+        name.push(".");
+        name.push(args.format.extension());
+        if !seen.insert(name.clone()) {
+            return Err(CliError::Usage(format!(
+                "two inputs would write {}; rename one",
+                Path::new(&name).display()
+            )));
+        }
+        targets.push(Some(dir.join(name)));
+    }
+    Ok(targets)
+}
+
+fn transcribe_one(
+    suite_root: &Path,
+    file: &Path,
+    format: Format,
+) -> Result<FileTranscriptResult, CliError> {
+    let input = absolute_input(file)?;
     // Read one byte in THIS process: a denied or missing file is exit 3 before any service work.
     rightkit_dictation_inference::file_transcribe::preflight_read(&input)
         .map_err(CliError::Input)?;
-    // Fail on an unwritable --out before a long transcription, not after.
-    if let Some(out) = &args.out {
-        check_out_dir(out)?;
-    }
-
-    let suite_root = rightkit_dictation_models::shared::store::paths::suite_root();
     let mut options = TranscribeOptions::new(STALL_NON_QUEUE).on_progress(progress_reporter());
-    if args.format.needs_word_timings() {
+    if format.needs_word_timings() {
         // The service ignores the selector today (it serves its launch backend); `render` checks
         // the result label, so a Whisper host still ends in exit 5.
         options = options.engine(EngineSelector::parakeet());
     }
     let submit = |options: &mut TranscribeOptions| {
         transcribe_via_service_policy(
-            &suite_root,
+            suite_root,
             HostRole::HeardRightHeadless,
             &input,
             options,
@@ -382,12 +516,15 @@ fn run_transcribe(args: &TranscribeArgs) -> Result<(), CliError> {
     };
     let mut result = submit(&mut options);
     if matches!(result, Err(ClientError::NoLiveHost)) {
-        start_own_host(&suite_root)?;
+        start_own_host(suite_root)?;
         // Same request id, so a resubmit is the same job.
         result = submit(&mut options);
     }
-    let rendered = render(&result.map_err(|error| classify(&error))?, args.format)?;
-    match &args.out {
+    result.map_err(|error| classify(&error))
+}
+
+fn emit(rendered: &str, target: Option<&Path>) -> Result<(), CliError> {
+    match target {
         Some(out) => write_atomic(out, rendered.as_bytes()),
         None => {
             let mut stdout = std::io::stdout().lock();
@@ -396,6 +533,75 @@ fn run_transcribe(args: &TranscribeArgs) -> Result<(), CliError> {
             let _ = stdout.flush();
             Ok(())
         }
+    }
+}
+
+fn run_transcribe(args: &TranscribeArgs) -> Result<(), CliError> {
+    let inputs = collect_inputs(args)?;
+    let targets = plan_outputs(args, &inputs)?;
+    let suite_root = rightkit_dictation_models::shared::store::paths::suite_root();
+    if inputs.len() == 1 {
+        let result = transcribe_one(&suite_root, &inputs[0], args.format)?;
+        return emit(&render(&result, args.format)?, targets[0].as_deref());
+    }
+
+    let total = inputs.len();
+    let to_stdout = args.out.is_none();
+    let mut entries: Vec<serde_json::Value> = Vec::new();
+    let mut first_failure: Option<CliError> = None;
+    let mut failed = 0usize;
+    for (index, (input, target)) in inputs.iter().zip(&targets).enumerate() {
+        let _ = writeln!(
+            std::io::stderr(),
+            "{}: [{}/{}] {}",
+            cli().message_prefix,
+            index + 1,
+            total,
+            input.display()
+        );
+        let outcome = transcribe_one(&suite_root, input, args.format).and_then(|result| {
+            check_word_timings(&result, args.format)?;
+            if to_stdout {
+                let mut value = json_value(&result);
+                if let Some(object) = value.as_object_mut() {
+                    object.insert("file".into(), input.display().to_string().into());
+                }
+                entries.push(value);
+                Ok(())
+            } else {
+                emit(&render(&result, args.format)?, target.as_deref())
+            }
+        });
+        if let Err(error) = outcome {
+            if matches!(error, CliError::Cancelled) {
+                return Err(error);
+            }
+            let _ = writeln!(
+                std::io::stderr(),
+                "{}: {}: {}",
+                cli().message_prefix,
+                input.display(),
+                error.message()
+            );
+            if to_stdout {
+                entries.push(serde_json::json!({
+                    "file": input.display().to_string(),
+                    "error": error.message(),
+                }));
+            }
+            failed += 1;
+            first_failure.get_or_insert(error);
+        }
+    }
+    if to_stdout {
+        let mut text = serde_json::to_string_pretty(&entries)
+            .map_err(|error| CliError::Other(format!("encode json: {error}")))?;
+        text.push('\n');
+        emit(&text, None)?;
+    }
+    match first_failure {
+        Some(error) => Err(error.with_message(format!("{failed} of {total} files failed"))),
+        None => Ok(()),
     }
 }
 
@@ -528,3 +734,93 @@ fn attach_parent_console() {
 
 #[cfg(not(windows))]
 fn attach_parent_console() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn argv(items: &[&str]) -> Vec<OsString> {
+        items.iter().map(OsString::from).collect()
+    }
+
+    fn transcribe(items: &[&str]) -> Result<TranscribeArgs, CliError> {
+        match parse(&argv(items)) {
+            Some(Ok(Command::Transcribe(args))) => Ok(args),
+            Some(Err(error)) => Err(error),
+            other => panic!("not a transcribe command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn one_file_parses_as_before() {
+        let args = transcribe(&["transcribe", "a.wav"]).unwrap();
+        assert_eq!(args.files, vec![PathBuf::from("a.wav")]);
+        assert_eq!(args.list, None);
+        assert_eq!(args.format, Format::Txt);
+    }
+
+    #[test]
+    fn several_files_and_a_list_parse() {
+        let args = transcribe(&[
+            "transcribe",
+            "a.wav",
+            "b.wav",
+            "--list",
+            "more.txt",
+            "--format=json",
+            "--out",
+            "dir",
+        ])
+        .unwrap();
+        assert_eq!(
+            args.files,
+            vec![PathBuf::from("a.wav"), PathBuf::from("b.wav")]
+        );
+        assert_eq!(args.list, Some(PathBuf::from("more.txt")));
+        assert_eq!(args.format, Format::Json);
+        assert_eq!(args.out, Some(PathBuf::from("dir")));
+    }
+
+    #[test]
+    fn a_list_alone_is_enough() {
+        let args = transcribe(&["transcribe", "--list=all.txt"]).unwrap();
+        assert!(args.files.is_empty());
+        assert_eq!(args.list, Some(PathBuf::from("all.txt")));
+    }
+
+    #[test]
+    fn no_input_is_a_usage_error() {
+        assert!(matches!(
+            transcribe(&["transcribe", "--format", "json"]),
+            Err(CliError::Usage(_))
+        ));
+    }
+
+    #[test]
+    fn several_files_without_out_need_json() {
+        let args = transcribe(&["transcribe", "a.wav", "b.wav"]).unwrap();
+        let inputs = collect_inputs(&args).unwrap();
+        assert!(matches!(
+            plan_outputs(&args, &inputs),
+            Err(CliError::Usage(_))
+        ));
+        let json = transcribe(&["transcribe", "a.wav", "b.wav", "--format", "json"]).unwrap();
+        assert_eq!(plan_outputs(&json, &inputs).unwrap(), vec![None, None]);
+    }
+
+    #[test]
+    fn clashing_output_names_are_refused() {
+        let dir = std::env::temp_dir();
+        let args = TranscribeArgs {
+            files: vec![PathBuf::from("x/a.wav"), PathBuf::from("y/a.mp3")],
+            list: None,
+            format: Format::Srt,
+            out: Some(dir),
+        };
+        let inputs = collect_inputs(&args).unwrap();
+        assert!(matches!(
+            plan_outputs(&args, &inputs),
+            Err(CliError::Usage(_))
+        ));
+    }
+}

@@ -167,6 +167,9 @@ pub(crate) enum Cmd {
     Reveal {
         intro: bool,
     },
+    RevealIfShown {
+        intro: bool,
+    },
     Overlay(Surf, gfx::OverlayEvent),
     ShowHint {
         content: HintContent,
@@ -767,6 +770,13 @@ pub fn set_visibility(vis: Visibility) {
 /// `PillModel.reveal()`: show with the spring entrance, and the one-time bloom when `intro`.
 pub fn reveal(intro: bool) {
     send(Cmd::Reveal { intro });
+}
+
+/// `reveal`, decided on the owner thread: the entrance and the bloom run only if the pill window is
+/// shown when the command is handled, which is after every show queued before it. A hidden pill
+/// stays hidden and silent.
+pub fn reveal_if_shown(intro: bool) {
+    send(Cmd::RevealIfShown { intro });
 }
 
 fn shown_flag(read: impl FnOnce(&Published) -> &AtomicBool) -> bool {
@@ -1566,6 +1576,15 @@ impl Core {
                 let effects = self.with_visual(|v| v.pill.reveal(now, intro));
                 self.run_effects(effects, now);
                 self.after_change(now);
+            }
+            Cmd::RevealIfShown { intro } => {
+                if self.shown[Surf::Pill as usize] {
+                    let effects = self.with_visual(|v| v.pill.reveal(now, intro));
+                    self.run_effects(effects, now);
+                    self.after_change(now);
+                } else {
+                    config::report("pill_intro_skipped", "reason=pill_not_shown");
+                }
             }
             Cmd::Overlay(surf, event) => return self.on_overlay(surf, event, now),
             Cmd::ShowHint { content } => self.show_hint(content, now),

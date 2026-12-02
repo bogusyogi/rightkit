@@ -24,7 +24,7 @@ rightkit-transcript-library = { version = "0.1.0", path = "../rightkit-transcrip
 rightkit-dictation-text-pipeline = { version = "0.2.7", path = "../rightkit-dictation-text-pipeline" }
 rightkit-dictation-inference = { version = "0.2.3", path = "../rightkit-dictation-inference" }
 rightkit-dictation-command-host = { version = "0.3.0", path = "../rightkit-dictation-command-host" }
-rightkit-dictation-runtime = { version = "0.2.4", path = "../rightkit-dictation-runtime" }
+rightkit-dictation-runtime = { version = "0.3.0", path = "../rightkit-dictation-runtime" }
 rightkit-daemon = { version = "0.9.0", default-features = false, path = "../rightkit-daemon" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }

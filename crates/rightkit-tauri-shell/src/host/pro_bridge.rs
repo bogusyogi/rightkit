@@ -238,8 +238,8 @@ pub trait ProBridgeHost: Send + Sync + 'static {
     fn license_client(&self) -> Option<LicenseClient>;
     /// Whether this device holds a Pro entitlement right now (verified offline).
     fn has_pro(&self) -> bool;
-    /// Whether the user already made an explicit local choice in the app's other sync setting; the
-    /// account consent marker is then never adopted. Default: no such setting.
+    /// No longer read: the bridge never adopts the account consent marker. Kept so existing hosts
+    /// still compile. Default: no such setting.
     fn has_local_sync_choice(&self) -> bool {
         false
     }
@@ -499,20 +499,6 @@ impl ProBridge {
             .map_err(|err| format!("Could not publish Apple sync consent: {err}"))
     }
 
-    /// Reads the account-scoped marker only when this Mac has no prior local decision in either
-    /// Apple-sync state machine. A synchronized marker is historical account state, not local
-    /// consent (it may be stale after a reset), so it never enables anything: always `Ok(false)`.
-    /// The read is kept for its failure report.
-    fn adopt_account_sync_consent_if_unset(&self) -> Result<bool, String> {
-        if self.config.state_file.exists() || self.host.has_local_sync_choice() {
-            return Ok(false);
-        }
-        self.helper()?
-            .read(Scope::Synced, ACCOUNT_SYNC_CONSENT)
-            .map_err(|err| format!("Could not read Apple sync consent: {err}"))?;
-        Ok(false)
-    }
-
     // ---- publish / consume ------------------------------------------------------------
 
     /// Publish this Mac's existing activation as a bridge, if it is Pro. The licence client never
@@ -592,12 +578,8 @@ impl ProBridge {
         }
     }
 
-    /// The launch step: read the consent marker for its failure report, then run the algorithm.
-    /// Blocking; call it off the main thread, once, from setup.
+    /// The launch step: run the algorithm. Blocking; call it off the main thread, once, from setup.
     pub fn run_launch(&self) {
-        if let Err(err) = self.adopt_account_sync_consent_if_unset() {
-            self.host.log("apple_sync_consent_adopt_failed", &err);
-        }
         self.run_launch_algorithm();
     }
 

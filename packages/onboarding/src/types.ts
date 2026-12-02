@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import type { LegalGateDocument, LegalGateProps, LegalGateTheme } from "@rightkit/legal-ui";
 
 export type SettingsValues = Record<string, unknown>;
@@ -270,9 +270,21 @@ export interface OnboardingProps {
   /**
    * Setup chrome. `rail` (default): a left step rail with a "Step n of N" eyebrow. `card`: one centred card with the app
    * name on top and a dot pager, no rail (the HeardRight v5 onboarding mock). Applies to the setup steps only; the legal
-   * gate keeps its own layout.
+   * gate keeps its own layout. `eyebrow`: one centred column with a "Step n of N" eyebrow above the title and Back and
+   * Continue in the footer, no rail and no pager.
    */
-  frame?: "rail" | "card";
+  frame?: "rail" | "card" | "eyebrow";
+  /**
+   * Sets `data-theme` on the setup root only, so an app can draw setup in one theme without changing the global theme.
+   * Token rules keyed on `[data-theme="light"]` (not `:root`) then apply to the setup subtree. Default: not set.
+   */
+  theme?: "light" | "dark";
+  /**
+   * Ref to the setup root element (`main`), for an app that scopes its own tokens or measures the surface. It is set once a
+   * setup step shows and stays null while setup loads, after a load error and behind the legal gate, so read it from a
+   * callback ref or an effect that runs again, not from a mount-only effect.
+   */
+  rootRef?: Ref<HTMLElement>;
   /** Vertical density of the setup steps. `compact` (rail frame): main padding 18px top, content 8px, rail 188px wide. Default `default`. */
   density?: "default" | "compact";
   /**

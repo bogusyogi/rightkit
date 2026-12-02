@@ -139,12 +139,10 @@ pub fn launch_at_login_spec(
     })
 }
 
-/// One-time carry-over of the entry `tauri-plugin-autostart` wrote in earlier builds, so an
-/// upgraded user keeps their login-at-start choice and never has two login items. An enabled entry
-/// is rewritten with this installed path, so one left behind by an instance that ran elsewhere (a
-/// build folder, an older install location) points here again. Both platforms: the Windows Run key
-/// and the macOS LaunchAgent plist each store the executable path.
-pub fn migrate_launch_at_login_entry(app: &tauri::AppHandle, login: &LoginLaunch<'_>) {
+/// Carry-over of the entry `tauri-plugin-autostart` wrote in earlier builds, so an upgraded user
+/// keeps their login-at-start choice and never has two login items. It has an end: once no
+/// supported install can hold such an entry, a host stops calling it and nothing else changes.
+pub fn migrate_legacy_launch_at_login_entry(app: &tauri::AppHandle, login: &LoginLaunch<'_>) {
     let Some(spec) = launch_at_login_spec(app, login) else {
         return;
     };
@@ -153,11 +151,27 @@ pub fn migrate_launch_at_login_entry(app: &tauri::AppHandle, login: &LoginLaunch
         Ok(_) => {}
         Err(err) => (login.sink)("launch_at_login_migrate_failed", &err),
     }
+}
+
+/// An enabled entry is rewritten with this installed path, so one left behind by an instance that
+/// ran elsewhere (a build folder, an older install location) points here again. Both platforms:
+/// the Windows Run key and the macOS LaunchAgent plist each store the executable path. This is
+/// ongoing repair, not migration, and stays.
+pub fn repair_launch_at_login_entry(app: &tauri::AppHandle, login: &LoginLaunch<'_>) {
+    let Some(spec) = launch_at_login_spec(app, login) else {
+        return;
+    };
     if crate::autostart::status(&spec).enabled {
         if let Err(err) = crate::autostart::set_enabled(&spec, true) {
             (login.sink)("launch_at_login_repair_failed", &err);
         }
     }
+}
+
+/// The carry-over, then the repair: the launch step as it was before the two were split.
+pub fn migrate_launch_at_login_entry(app: &tauri::AppHandle, login: &LoginLaunch<'_>) {
+    migrate_legacy_launch_at_login_entry(app, login);
+    repair_launch_at_login_entry(app, login);
 }
 
 /// Enable or disable launch at login. Blocking registry/plist IO: call off the main thread.

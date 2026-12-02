@@ -10,6 +10,7 @@ enum Command {
     Begin(String),
     Restore(String, String),
     RestoreAny(String),
+    RestoreAnyAcknowledged(String, Sender<()>),
 }
 
 struct Worker {
@@ -34,6 +35,11 @@ impl Worker {
                             crate::event("media_restore_any", &reason);
                             lifecycle.restore_any();
                         }
+                        Command::RestoreAnyAcknowledged(reason, done) => {
+                            crate::event("media_restore_any", &reason);
+                            lifecycle.restore_any();
+                            let _ = done.send(());
+                        }
                     }
                 }
             });
@@ -45,9 +51,10 @@ impl Worker {
         Worker { tx: Mutex::new(tx) }
     }
 
-    fn send(&self, command: Command) {
-        if let Ok(tx) = self.tx.lock() {
-            let _ = tx.send(command);
+    fn send(&self, command: Command) -> bool {
+        match self.tx.lock() {
+            Ok(tx) => tx.send(command).is_ok(),
+            Err(_) => false,
         }
     }
 }
@@ -101,4 +108,19 @@ pub fn restore_any(reason: &str) {
     if let Some(worker) = worker() {
         worker.send(Command::RestoreAny(reason.to_string()));
     }
+}
+
+/// Like [`restore_any`], but waits up to `timeout` until the worker has processed the command and
+/// every earlier one. Returns true when it has; false when there is no backend, the worker is gone
+/// or the bound passed first. For the quit path, where the process would otherwise exit before the
+/// worker runs.
+pub fn restore_any_blocking(reason: &str, timeout: std::time::Duration) -> bool {
+    let Some(worker) = worker() else {
+        return false;
+    };
+    let (done, processed) = mpsc::channel::<()>();
+    if !worker.send(Command::RestoreAnyAcknowledged(reason.to_string(), done)) {
+        return false;
+    }
+    processed.recv_timeout(timeout).is_ok()
 }

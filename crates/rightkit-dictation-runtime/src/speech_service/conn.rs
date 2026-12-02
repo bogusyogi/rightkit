@@ -8,6 +8,7 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
+use rightkit_dictation_core::engine::{is_duration_limit_message, ERROR_DURATION_LIMIT};
 use rightkit_sidecar::{
     encode_json_line, read_line_bytes_observed, write_encoded_line_flush, FrameError, LimitCounts,
     ReadLimits, ReadOptions, ReceivedLine, Terminator,
@@ -139,6 +140,8 @@ fn file_error_code(message: &str) -> &'static str {
         "E_PERMISSION"
     } else if message.contains(ERROR_HOST_HANDOFF) {
         ERROR_HOST_HANDOFF
+    } else if is_duration_limit_message(message) {
+        ERROR_DURATION_LIMIT
     } else {
         "E_ENGINE"
     }

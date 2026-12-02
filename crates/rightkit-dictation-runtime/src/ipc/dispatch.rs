@@ -687,7 +687,12 @@ pub(crate) fn error_frame(
         trace_id,
         None,
         Some(EngineErrorPayload {
-            code: "E_ENGINE".into(),
+            code: if rightkit_dictation_core::engine::is_duration_limit_message(message) {
+                rightkit_dictation_core::engine::ERROR_DURATION_LIMIT
+            } else {
+                "E_ENGINE"
+            }
+            .into(),
             message: message.to_string(),
             retryable: false,
             diagnostics: None,

@@ -26,7 +26,9 @@ mod win;
 pub mod mac;
 
 pub use backend::{classify_post_observation, Backend, CommandOutcome, Observation, Observed};
-pub use worker::{begin_for_session, install_backend, restore_any, restore_for_session};
+pub use worker::{
+    begin_for_session, install_backend, restore_any, restore_any_blocking, restore_for_session,
+};
 
 #[cfg(target_os = "macos")]
 pub use mac::{MacBackend, MacPlayer};

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Add `sidecar::wait_for_dictation_idle(budget)`: waits for no dictation to be recording, transcribing or pasting, woken by each state change (`SharedState::set` notifies a condition variable) instead of a poll. `runtime::wait_for_state_lock_free` is the generic form. A host that polled `dictation_idle` on an interval can call it (HeardRight #527). Additive.
+
 ## 0.4.1
 
 - A press released while its start is still pending no longer leaves the pill on recording. `PendingStart::stop_requested` reports a pending stop; the start cancels the press as empty when capture is not live 750 ms after the stop (`start_stopped_not_live`), or when the start has not reached the engine start frame 1 s after the press (`start_released_send_deadline`), and does not paint the Recording pill for a press whose stop is already pending. `await_capture_live` measures `CAPTURE_LIVE_WINDOW` with a clock deadline instead of summed nominal sleeps (a Windows sleep runs 15.6 to 31 ms, so the bound was 4 to 8 s). A `held` seal reply is confirmed only once the start frame was sent (`PendingStart::note_start_frame_sent`), not on the warm-up alone. `PendingStart::cancel` is public. New telemetry lines: `start_gate_wait`, `start_runtime_lock_wait`, `start_prepare`, `start_backend_send`, `start_capture_live_wait`.

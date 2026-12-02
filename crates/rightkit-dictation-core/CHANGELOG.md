@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.9
+
+- Add `engine::ERROR_DURATION_LIMIT` (`"E_DURATION_LIMIT"`) and `engine::is_duration_limit_message`: the code a host sets on the wire error when `check_duration_limit` refuses a Free-tier file. The sentence is unchanged and stays the error message. Additive.
+
 ## 0.3.8
 
 - Settings schema 14: a stored `pill_visibility` of `during_dictation` migrates to `recording_only`. `normalize_pill_visibility` and `apply_patch_to` no longer accept the `during_dictation` alias; hosts drop their own mapping.

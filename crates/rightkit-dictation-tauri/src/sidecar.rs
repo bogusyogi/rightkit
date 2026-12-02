@@ -77,6 +77,16 @@ pub fn dictation_idle() -> bool {
     }
 }
 
+/// Wait up to `budget` for [`dictation_idle`], woken by each state change instead of polling.
+/// Before the runtime is opened nothing can be busy, so the answer is the single check.
+pub fn wait_for_dictation_idle(budget: std::time::Duration) -> bool {
+    crate::runtime::wait_for_state_lock_free(
+        |state| !crate::state_decisions::session_busy(state),
+        budget,
+    )
+    .unwrap_or_else(dictation_idle)
+}
+
 /// Log-safe variant label. Deliberately not the `Debug` impl: `Pasting`, `Pasted` and
 /// `CopiedFallback` embed the dictated transcript, and the logs are a support-bundle target.
 fn state_label(state: &AppState) -> &'static str {

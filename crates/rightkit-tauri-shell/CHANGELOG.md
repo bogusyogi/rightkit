@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.14
+
+- Remove the launch-time read of the Apple sync consent marker (`adopt_account_sync_consent_if_unset`): it always resolved to `false` and only reported a read failure. `run_launch` no longer reads the marker or logs `apple_sync_consent_adopt_failed`. `ProBridgeHost::has_local_sync_choice` is no longer called and is kept only so existing hosts compile (HeardRight #97).
+- Split `install_location::migrate_launch_at_login_entry` into `migrate_legacy_launch_at_login_entry` (carry-over of the `tauri-plugin-autostart` entry, which a host stops calling when no supported install can hold one) and `repair_launch_at_login_entry` (rewrite of an enabled entry to the installed path, which stays). `migrate_launch_at_login_entry` calls both, so existing hosts are unchanged (HeardRight #490). Additive.
+
 ## 0.8.13
 
 - Add `lifecycle::set_owner_reveal(f)`: an app installs `fn() -> (hidden, background)` once (from `rightkit_control::owner_session()`), and `lifecycle::qa_hidden()` / `qa_background()` answer from it. Both answers are no longer gated on `qa-probes` (the feature is gone from product builds), so a hidden QA run reveals in the background again instead of stealing focus (bogusyogi/rightkit#1822). Without an installed function both answer `false`; the `RIGHTKIT_QA_HIDDEN` and `RIGHTKIT_QA_BACKGROUND` variables are no longer read.

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.12
+
+- Added `frame="eyebrow"`: one centred column with the "Step n of N" eyebrow above the title and Back and Continue in the footer, with no rail and no pager. Additive.
+- Added `theme?: "light" | "dark"` and `rootRef?: Ref<HTMLElement>`. `theme` sets `data-theme` on the setup root only, so an app draws setup in one theme without forcing the global theme; the legal gate is unchanged. Additive.
+
 ## 0.6.11
 
 - Added `bounded` on `Onboarding`: the setup surface is exactly the viewport tall, a step taller than the window scrolls inside its content area and the footer (Back, Continue) stays on screen. `layout="window"` only sets a minimum height, which pushes the footer below the window on a tall step. Additive; `.rk-onboarding--bounded`.

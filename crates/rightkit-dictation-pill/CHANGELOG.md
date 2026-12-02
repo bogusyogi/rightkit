@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- The launch bloom is decided by the driver, not by a timer. Add `reveal_if_shown(intro)` (Windows) and `Overlay::reveal_if_shown`: the owner thread runs the entrance and bloom only if the pill window is shown when it handles the command, which is after the show queued by the reveal. `session_policy::reveal_with_intro_overlay` drops its `settle` and `thread_name` parameters and starts no thread (HeardRight #516). Breaking for a host that builds `Overlay` or calls `reveal_with_intro_overlay`: add the new field and drop the two arguments.
+
 ## 0.1.4
 
 - Add `Accessibility` and `Config::with_accessibility` (Windows UI Automation): when the host supplies it, the pill, hint and clip windows answer `WM_GETOBJECT` with a UI Automation provider. The pill is a Pane named for its state (the host's idle, recording and processing words, or the status or error label) with `LiveSetting` Polite (Assertive for an error) and a live-region event on every change; each clickable region the host names becomes a Button child whose `Invoke` goes through the same path as a click. The provider never takes focus and nothing is focusable. Additive: a config without it behaves as before.
