@@ -19,6 +19,15 @@ test("the agent door trusts only the gate entry the launcher would run", () => {
   assert.equal(agentDoorViolation(`node ${OTHER} --to compile`, options), "untrusted-gate", "another gate entry is not");
 });
 
+test("a gate started through the run guard is judged as that gate: the wrapper hides nothing", () => {
+  const options = host(() => GATE);
+  const guard = 'py -3.11 "C:/Users/a/.claude/hooks/gate-guard.py" --out D:/scratch/run --';
+  assert.equal(agentDoorViolation(`${guard} node ${GATE} --to package`, options), null, "the launcher's gate, guarded");
+  assert.equal(agentDoorViolation(`${guard} rightkit-host-gate --to package`, options), null, "the host gate, guarded");
+  assert.equal(agentDoorViolation(`${guard} node ${OTHER} --to package`, options), "untrusted-gate", "another gate entry stays refused");
+  assert.equal(agentDoorViolation(`${guard} cargo build`, options), "cargo", "a build tool behind the guard stays refused");
+});
+
 test("with no usable installed gate the door still enforces: no gate entry is trusted", () => {
   for (const gateEntry of [() => null, () => { throw new Error("gate pointer install is missing"); }]) {
     const options = host(gateEntry);

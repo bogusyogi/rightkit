@@ -411,12 +411,22 @@ function repoHasDoor(cwd) {
 
 const installedGateEntry = ({ platform }) => newestInstalledGate({ platform })?.entry ?? null;
 
+const RUN_GUARD_SCRIPT = /(?:^|[\\/])gate-guard\.py$/i;
+function guardedGateArgv(argv) {
+  if (!['py', 'python', 'python3'].includes(basename(argv[0] ?? '').replace(/\.exe$/i, ''))) return null;
+  const split = argv.indexOf('--');
+  if (split < 0 || !argv.slice(1, split).some((arg) => RUN_GUARD_SCRIPT.test(arg))) return null;
+  return argv.slice(split + 1);
+}
+
 export function agentDoorViolation(command, { platform = process.platform, cwd = process.cwd(), realpath = realpathSync, hasDoor = repoHasDoor, gateEntry = installedGateEntry, candidateEntry = sealedCandidateEntry } = {}) {
   if (typeof command !== 'string') throw new TypeError('command must be a string');
   if (!['darwin', 'win32'].includes(platform) || !hasDoor(cwd)) return null;
   let pin = null;
   try { const entry = gateEntry({ platform }); pin = entry ? realpath(entry) : null; } catch {  }
-  for (const { argv } of executableInvocations(command)) {
+  for (const invocation of executableInvocations(command)) {
+    // The run guard starts the gate it is given after `--`: the door judges that gate, not the wrapper.
+    const argv = guardedGateArgv(invocation.argv) ?? invocation.argv;
     const name = basename(argv[0] ?? '');
     if (name === 'rightkit-host-gate' || name === 'rustright') continue;
     if (['pnpm', 'npm', 'npx', 'yarn'].includes(name)) {
