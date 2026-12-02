@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { recordLockChild } from "./snapshot.mjs";
+import { skipFromSpec } from "./path-skip.mjs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -2218,33 +2219,22 @@ async function defaultScanSecrets() {
   return (await import("./secret-scan.mjs")).scanCrateForSecrets;
 }
 
-export async function ignoredPathSkip(ctx) {
+export async function ignoredPathSkipSpec(ctx) {
   const git = async (args) => { try { return await ctx.deps.spawn("git", args, { cwd: ctx.contentRoot, encoding: "utf8", env: ctx.deps.env }); } catch { return null; } };
   const top = Array.isArray(ctx.trackedFiles) ? null : await git(["rev-parse", "--show-toplevel"]);
   const same = (a, b) => { try { return fs.realpathSync(a) === fs.realpathSync(b); } catch { return path.resolve(a) === path.resolve(b); } };
   if (!top || top.status !== 0 || !same(String(top.stdout ?? "").trim(), ctx.contentRoot)) {
     if (!Array.isArray(ctx.trackedFiles)) return null;
-    const trackedSet = new Set(ctx.trackedFiles);
-    const parents = new Set();
-    for (const f of trackedSet) for (let i = f.indexOf("/"); i !== -1; i = f.indexOf("/", i + 1)) parents.add(f.slice(0, i));
-    const base = ctx.contentRoot;
-    return (absolute) => {
-      const rel = path.relative(base, absolute).replaceAll("\\", "/");
-      if (!rel || rel.startsWith("..")) return false;
-      return !trackedSet.has(rel) && !parents.has(rel);
-    };
+    return { kind: "tracked", base: ctx.contentRoot, tracked: [...ctx.trackedFiles] };
   }
   const listed = await git(["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"]);
   if (!listed || listed.status !== 0) return null;
   const entries = String(listed.stdout ?? "").split("\0").filter(Boolean);
-  const dirs = entries.filter((e) => e.endsWith("/"));
-  const files = new Set(entries.filter((e) => !e.endsWith("/")));
-  const root = ctx.contentRoot;
-  return (absolute) => {
-    const rel = path.relative(root, absolute).replaceAll("\\", "/");
-    if (!rel || rel.startsWith("..")) return false;
-    return files.has(rel) || dirs.some((d) => rel === d.slice(0, -1) || rel.startsWith(d));
-  };
+  return { kind: "ignored", root: ctx.contentRoot, dirs: entries.filter((e) => e.endsWith("/")), files: entries.filter((e) => !e.endsWith("/")) };
+}
+
+export async function ignoredPathSkip(ctx) {
+  return skipFromSpec(await ignoredPathSkipSpec(ctx));
 }
 
 export function cargoEditions(text) {
@@ -2444,13 +2434,20 @@ const INTERNAL = {
     return bad;
   },
   "secret-scan": async (s, ctx) => {
-    const scan = await ctx.deps.scanSecrets();
-    const skip = await ignoredPathSkip(ctx);
+    // The repository-wide read is synchronous file I/O (seconds on a large tree): the default scanner runs on a worker
+    // thread so the gate's event loop keeps serving other rows, seam I/O and broker answers meanwhile.
+    const threaded = ctx.deps.scanSecrets === defaultScanSecrets;
+    const scan = threaded ? null : await ctx.deps.scanSecrets();
+    const skipSpec = await ignoredPathSkipSpec(ctx);
+    const skip = threaded ? null : skipFromSpec(skipSpec);
     const bad = new Set();
     for (const dir of s.dirs) {
       const abs = path.join(ctx.contentRoot, dir);
       if (!ctx.deps.exists(abs)) { bad.add(`${dir}: directory not found`); continue; }
-      for (const v of scan(abs, { envTemplates: true, repoRoot: ctx.contentRoot, skip })) bad.add(v);
+      const found = threaded
+        ? await (await import("./secret-scan-thread.mjs")).scanSecretsOnThread(abs, { envTemplates: true, repoRoot: ctx.contentRoot, skipSpec })
+        : scan(abs, { envTemplates: true, repoRoot: ctx.contentRoot, skip });
+      for (const v of found) bad.add(v);
     }
     return [...bad];
   },
