@@ -12,7 +12,7 @@ Flagged mismatches: 1.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (236)
+## Rust crates (237)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -79,7 +79,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-captions` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | video-captions | Captions for Right Suite video apps: caption styles, per-language caption sets, cue layout and placement, font measurement, and swatch rendering through rightkit-typeset. |
 | `rightkit-catalog` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | One localisation catalog source (a folder of JSON string catalogs, English as the reference) generated to TypeScript, Rust and Swift tables, with a completeness check: missing keys, extra keys, empty strings, placeholder mismatches. |
 | `rightkit-channel-memory` | crates.io | 0.2.3 | 0.2.3 | 0.2.3 | ok | channel-memory | Channel memory for the content pipeline: the channel-memory.v1 schema with serde types, validation, version gate, proof citation rules, and scope checks for PostRight P3 and GenRight G7. |
-| `rightkit-chat-bridge` | crates.io | 0.2.10 | 0.2.9 | 0.2.10 | staged, not yet published | chat-bridge | Chat between AI chats: envelopes, linked computers and the device link, native delivery into running Claude and Codex chats (hooks, desktop), receipts, the chat skill and hook installer. The host app supplies its brand and state folder. |
+| `rightkit-chat-bridge` | crates.io | 0.2.10 | 0.2.10 | 0.2.10 | ok | chat-bridge | Chat between AI chats: envelopes, linked computers and the device link, native delivery into running Claude and Codex chats (hooks, desktop), receipts, the chat skill and hook installer. The host app supplies its brand and state folder. |
 | `rightkit-child-process` | crates.io | 0.5.17 | 0.5.17 | 0.5.17 | ok | owned-processes | Ownership-safe child lifecycle, restart, and health primitives for Right Suite apps. |
 | `rightkit-clipboard` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | Rich clipboard without Tauri: text, HTML, PNG, file lists and app-defined formats in one transaction on macOS (NSPasteboard) and Windows (Win32), private named pasteboards, and snapshot reads with platform fallbacks. |
 | `rightkit-clipboard-history` | crates.io | 0.4.0 | 0.4.0 | 0.4.0 | ok |  | Clipboard history logic: classify copied text (colour, link, code, plain) and spot whole-text secrets. |
@@ -102,6 +102,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-context-runtime` | crates.io | 0.1.5 | 0.1.5 | 0.1.5 | ok | context-runtime | Context runtime: pull/push context packets, durable memory service, ledger, freshness, planning, background review and the resident service. |
 | `rightkit-contracts` | crates.io | 0.1.11 | 0.1.11 | 0.1.11 | ok | content-contracts | Versioned content-pipeline contracts for the Right Suite: content brief, delivery envelope, record session and event, demo plan and daemon API. JSON Schema validation, serde types, and major-version negotiation. |
 | `rightkit-contrast` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | Colour contrast owner: WCAG relative luminance, contrast ratio and readable ink on a background for sRGB colours, std only. |
+| `rightkit-control` | crates.io | 0.4.0 | 0.3.0 | 0.4.0 | staged, not yet published |  | One control service in every Right app: a public door for product commands and an owner door for QA, opened only by an owner pass signed in this computer's security chip. 0.4.0 is the owner pass: its record and its offline check. |
 | `rightkit-crash` | crates.io | 0.4.4 | 0.4.4 | 0.4.4 | ok | crash-reporting | Privacy-first panic capture, redacted crash reports, native dumps and support bundles for Right Suite apps. |
 | `rightkit-credentials` | crates.io | 0.5.11 | 0.5.11 | 0.5.11 | ok | os-credential-store | Per-app OS credential storage for Right Suite apps: Keychain / Credential Manager / Linux Secret Service / Android Keystore, passive presence checks, non-interactive mode, guards that deny, DB-key provisioning, and migration. |
 | `rightkit-crypto` | crates.io | 0.1.4 | 0.1.4 | 0.1.4 | ok | crypto-primitives | Neutral crypto primitives: SHA-256, HMAC, constant-time compare, base64/base64url, hex, BLAKE3, canonical JSON, approval tokens, Ed25519, ECDSA/RSA verify, AES-GCM and ChaCha20-Poly1305, HKDF, PBKDF2, TOTP, RNG and a wiped secret. |
@@ -312,4 +313,4 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 
 ## Version records without a manifest
 
-rightkit-control (cargo), rightkit-framed-sidecar (cargo), rightkit-jobs (cargo), rightkit-media (cargo), rightkit-ort (cargo), rightkit-process (cargo), rightkit-qts (cargo), rightkit-qts-ggml (cargo), rightkit-qts-ggml-sys (cargo), rightkit-secrets (cargo), rightkit-service (cargo), rightkit-settings (cargo), rightkit-shell (cargo), rightkit-tauri (cargo), rightkit-watch (cargo), @rightkit/app-shell (npm), @rightkit/git (npm), @rightkit/shell (npm), @rightkit/updates (npm).
+rightkit-framed-sidecar (cargo), rightkit-jobs (cargo), rightkit-media (cargo), rightkit-ort (cargo), rightkit-process (cargo), rightkit-qts (cargo), rightkit-qts-ggml (cargo), rightkit-qts-ggml-sys (cargo), rightkit-secrets (cargo), rightkit-service (cargo), rightkit-settings (cargo), rightkit-shell (cargo), rightkit-tauri (cargo), rightkit-watch (cargo), @rightkit/app-shell (npm), @rightkit/git (npm), @rightkit/shell (npm), @rightkit/updates (npm).
