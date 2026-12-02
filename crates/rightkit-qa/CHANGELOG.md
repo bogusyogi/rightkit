@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.11.0
+## 0.10.19
 
 - The owner-door runner of ADR-0005 revision 6. `owner::OwnerApp` is a client for every owner order of `rightkit-control` (`control-<app>-owner`): viewport, focus, pointer, key, type, wait, dom, ax, screenshot and the lease orders. No order carries script.
 - `owner_launch`: starts the installed app with a per-run token, hidden; a restart keeps the token; it refuses to start while the app or one of its named helper processes is running.

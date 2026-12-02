@@ -2473,11 +2473,11 @@
       "gateEvidence": "no assets needed; in-memory values only; screenshot argument validation without native capture",
       "consumes": "PK14-4 named QA glue consumers per 01-packages.md: MailRight tauri_run.rs:109 QA registration, HeardRight and ScrapeRight journey runners; exercised modules: scenario, config, settings, check, storage, util (crates/rightkit-qa/src/lib.rs)",
       "files": {
-        "Cargo.toml": "59a0c311c12585cbc85e0b29c9feeb6813b69b48e7ec60d6a0dca61fd49818c4",
+        "Cargo.toml": "5c41fcacce0285c615d3fbbebf4b2aa61536ba72bd03dc7e528cf1dca3c0cd35",
         "README.md": "2a7c250cf674ea7a29db3b2f93367691102bb0e44ec155b50f6186e64f5be910",
         "src/main.rs": "ec89757f6e854649383ac355a419d5977b51f236e7ee1a5767bfe00bd8a358eb"
       },
-      "aggregateSha256": "7af113ecea6631288c915ac93bbe2d9ae2f2a4a7b309daa3b85f8701629921e7"
+      "aggregateSha256": "f1c6621c5d16d7b5c2b21b3bf3e0f9cd8cfecea13e917c96e8ed5ae0a0c732ea"
     },
     "rightkit-sandbox": {
       "pkId": "PK12",

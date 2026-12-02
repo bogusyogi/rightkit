@@ -3222,7 +3222,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.11.0"
+version = "0.10.19"
 dependencies = [
  "getrandom 0.4.3",
  "png",
