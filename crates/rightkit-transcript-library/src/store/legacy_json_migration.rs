@@ -1,6 +1,6 @@
 //! One-time migration from `FileHistoryStore`'s `history.json` into the
-//! SQLCipher-backed `delivery_history` table. Plaintext cleanup remains pending
-//! until a safe identity-bound cleanup protocol is available.
+//! SQLCipher-backed `delivery_history` table. A verified import shreds the
+//! plaintext source; an unreadable or mismatching source is renamed aside.
 
 use super::queries::sqlite_i64_ms;
 use super::{outcome_kind_str, EventSink};
@@ -9,7 +9,9 @@ use crate::history::{history_target_label, migration_verified, HistoryError};
 use rightkit_db::rusqlite;
 use std::collections::HashSet;
 use std::fs;
+use std::io::Write;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// One-time migration from FileHistoryStore JSON if present + no rows.
 ///
@@ -50,21 +52,22 @@ pub(super) fn migrate_legacy_json_if_present(
         return Ok(());
     }
 
-    let raw = fs::read_to_string(legacy_json).map_err(|e| {
+    let raw = fs::read(legacy_json).map_err(|e| {
         HistoryError::new(format!(
             "read legacy history {}: {e}",
             legacy_json.display()
         ))
     })?;
-    let records = serde_json::from_str::<Vec<DeliveryRecord>>(&raw).map_err(|e| {
-        HistoryError::new(format!(
-            "parse legacy history {}: {e}",
-            legacy_json.display()
-        ))
-    })?;
+    let records = match serde_json::from_slice::<Vec<DeliveryRecord>>(&raw) {
+        Ok(records) => records,
+        Err(error) => {
+            quarantine_legacy_json(legacy_json, events, &format!("parse failed: {error}"));
+            return Ok(());
+        }
+    };
 
     let mut inserted = 0usize;
-    with_full_synchronous_commit(conn, |conn| {
+    let verified = with_full_synchronous_commit(conn, |conn| {
         let tx = rightkit_db::write_txn(conn)
             .map_err(|e| HistoryError::new(format!("begin migration tx: {e}")))?;
         let mut seen_ids = HashSet::with_capacity(records.len());
@@ -105,33 +108,84 @@ pub(super) fn migrate_legacy_json_if_present(
             events(
                 "history_migration_row_mismatch",
                 &format!(
-                    "json_records={} db_rows={} inserted_this_run={} rolling back and preserving source {}",
+                    "json_records={} db_rows={} inserted_this_run={} rolling back {}",
                     records.len(),
                     row_count,
                     inserted,
                     legacy_json.display()
                 ),
             );
-            return Err(HistoryError::new(format!(
-                "legacy history row mismatch: {} distinct records, {row_count} database rows; source preserved",
-                seen_ids.len()
-            )));
+            return Ok(false);
         }
         tx.commit()
             .map_err(|e| HistoryError::new(format!("commit migration tx: {e}")))?;
-        Ok(row_count)
+        Ok(true)
     })?;
 
-    // Cleanup stays pending until the host provides an identity-bound, durable
-    // cleanup protocol. Never overwrite a path that may have been replaced.
-    events(
-        "history_migration_cleanup_pending",
-        &format!(
-            "migrated legacy history; preserving plaintext at {}",
-            legacy_json.display()
+    if !verified {
+        quarantine_legacy_json(legacy_json, events, "row count mismatch");
+        return Ok(());
+    }
+
+    match shred_and_remove(legacy_json) {
+        Ok(()) => events(
+            "history_migration_shredded",
+            &format!(
+                "migrated legacy history; shredded {}",
+                legacy_json.display()
+            ),
         ),
-    );
+        Err(error) => events(
+            "history_migration_shred_failed",
+            &format!(
+                "migrated legacy history; could not shred {}: {error}",
+                legacy_json.display()
+            ),
+        ),
+    }
     Ok(())
+}
+
+fn quarantine_legacy_json(legacy_json: &Path, events: EventSink, reason: &str) {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis());
+    let mut name = legacy_json.as_os_str().to_owned();
+    name.push(format!(".bak-{stamp}"));
+    let backup = Path::new(&name);
+    match fs::rename(legacy_json, backup) {
+        Ok(()) => events(
+            "history_migration_quarantined",
+            &format!(
+                "legacy history {reason}; moved {} to {}",
+                legacy_json.display(),
+                backup.display()
+            ),
+        ),
+        Err(error) => events(
+            "history_migration_quarantine_failed",
+            &format!(
+                "legacy history {reason}; could not move {}: {error}",
+                legacy_json.display()
+            ),
+        ),
+    }
+}
+
+fn shred_and_remove(path: &Path) -> std::io::Result<()> {
+    let length = fs::metadata(path)?.len();
+    let mut file = fs::OpenOptions::new().write(true).open(path)?;
+    let zeros = [0u8; 8192];
+    let mut remaining = length;
+    while remaining > 0 {
+        let chunk = remaining.min(zeros.len() as u64) as usize;
+        file.write_all(&zeros[..chunk])?;
+        remaining -= chunk as u64;
+    }
+    file.flush()?;
+    file.sync_all()?;
+    drop(file);
+    fs::remove_file(path)
 }
 
 fn with_full_synchronous_commit<T>(
@@ -170,7 +224,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    static CLEANUP_PENDING: AtomicBool = AtomicBool::new(false);
+    static SHREDDED: AtomicBool = AtomicBool::new(false);
 
     struct TempDir(PathBuf);
 
@@ -200,8 +254,8 @@ mod tests {
     }
 
     fn event_sink(name: &str, _detail: &str) {
-        if name == "history_migration_cleanup_pending" {
-            CLEANUP_PENDING.store(true, Ordering::SeqCst);
+        if name == "history_migration_shredded" {
+            SHREDDED.store(true, Ordering::SeqCst);
         }
     }
 
@@ -220,13 +274,26 @@ mod tests {
         )
     }
 
+    fn quarantined(dir: &Path) -> Vec<Vec<u8>> {
+        fs::read_dir(dir)
+            .expect("list test directory")
+            .map(|entry| entry.expect("read directory entry").path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("history.json.bak-"))
+            })
+            .map(|path| fs::read(path).expect("read quarantined file"))
+            .collect()
+    }
+
     fn synchronous(conn: &rusqlite::Connection) -> i64 {
         conn.query_row("PRAGMA synchronous", [], |row| row.get(0))
             .expect("read synchronous mode")
     }
 
     #[test]
-    fn malformed_legacy_json_is_reported_and_preserved() {
+    fn malformed_legacy_json_is_renamed_aside_and_open_continues() {
         let temp = TempDir::new();
         let legacy = temp.path().join("history.json");
         let bytes = b"not valid history JSON";
@@ -235,8 +302,9 @@ mod tests {
 
         let result = migrate_legacy_json_if_present(&mut conn, &legacy, event_sink);
 
-        assert!(result.is_err());
-        assert_eq!(fs::read(&legacy).expect("read preserved source"), bytes);
+        assert!(result.is_ok());
+        assert!(!legacy.exists());
+        assert_eq!(quarantined(temp.path()), vec![bytes.to_vec()]);
     }
 
     #[test]
@@ -283,8 +351,8 @@ mod tests {
     }
 
     #[test]
-    fn verified_migration_keeps_plaintext_and_reports_pending_cleanup() {
-        CLEANUP_PENDING.store(false, Ordering::SeqCst);
+    fn verified_migration_shreds_plaintext_and_reports_it() {
+        SHREDDED.store(false, Ordering::SeqCst);
         let temp = TempDir::new();
         let legacy = temp.path().join("history.json");
         let bytes = serde_json::to_vec(&vec![record("one")]).expect("serialize test record");
@@ -298,8 +366,8 @@ mod tests {
             .expect("migrate test record");
 
         assert_eq!(synchronous(&conn), previous_sync);
-        assert!(CLEANUP_PENDING.load(Ordering::SeqCst));
-        assert_eq!(fs::read(&legacy).expect("read retained plaintext"), bytes);
+        assert!(SHREDDED.load(Ordering::SeqCst));
+        assert!(!legacy.exists());
         let row_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM delivery_history", [], |row| {
                 row.get(0)
@@ -309,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn mismatch_keeps_source_and_does_not_touch_existing_backup_path() {
+    fn mismatch_renames_source_aside_and_does_not_touch_existing_backup_path() {
         let temp = TempDir::new();
         let legacy = temp.path().join("history.json");
         let backup = temp.path().join("history.json.bak");
@@ -327,11 +395,9 @@ mod tests {
 
         let result = migrate_legacy_json_if_present(&mut conn, &legacy, event_sink);
 
-        assert!(result.is_err());
-        assert_eq!(
-            fs::read(&legacy).expect("read preserved source"),
-            source_bytes
-        );
+        assert!(result.is_ok());
+        assert!(!legacy.exists());
+        assert_eq!(quarantined(temp.path()), vec![source_bytes]);
         assert_eq!(
             fs::read(&backup).expect("read untouched backup"),
             backup_bytes

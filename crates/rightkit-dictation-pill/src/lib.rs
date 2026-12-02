@@ -113,6 +113,8 @@ pub mod visibility;
 pub mod visibility_policy;
 
 #[cfg(target_os = "windows")]
+mod a11y;
+#[cfg(target_os = "windows")]
 mod driver;
 #[cfg(target_os = "windows")]
 pub mod fullscreen_win;
@@ -132,8 +134,8 @@ mod guardian_mac;
 
 pub use clipboard::ClipRefusal;
 pub use config::{
-    install, ActionOutcome, Callbacks, CardOrder, Config, HostInputs, InstallError, IntroSound,
-    Limits, PayloadPolicy, PayloadSide, PlacementPolicy, StatusLabels, Timings,
+    install, Accessibility, ActionOutcome, Callbacks, CardOrder, Config, HostInputs, InstallError,
+    IntroSound, Limits, PayloadPolicy, PayloadSide, PlacementPolicy, StatusLabels, Timings,
 };
 pub use guardian::{EdgeTolerance, GuardianTimings};
 pub use guardian_worker::{GuardianHandle, GuardianNames, GuardianSlot, GuardianStartError};

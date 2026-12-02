@@ -19,7 +19,7 @@ mod token;
 mod viewport;
 
 #[cfg(windows)]
-use native_window::NativeTarget;
+use native_window::{Finder, NativeTarget};
 use rightkit_daemon::PeerPolicy;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -105,12 +105,37 @@ impl<R: Runtime> Control<R> {
 
     #[cfg(windows)]
     pub fn native_window(mut self, label: &'static str, find: fn() -> Option<isize>) -> Self {
-        self.natives.push(NativeTarget { label, find });
+        self.natives.push(NativeTarget {
+            label,
+            find: Finder::Own(find),
+        });
         self
     }
 
     #[cfg(not(windows))]
     pub fn native_window(self, _label: &'static str, _find: fn() -> Option<isize>) -> Self {
+        self
+    }
+
+    #[cfg(windows)]
+    pub fn native_window_in(
+        mut self,
+        label: &'static str,
+        find: fn() -> Option<(u32, isize)>,
+    ) -> Self {
+        self.natives.push(NativeTarget {
+            label,
+            find: Finder::Other(find),
+        });
+        self
+    }
+
+    #[cfg(not(windows))]
+    pub fn native_window_in(
+        self,
+        _label: &'static str,
+        _find: fn() -> Option<(u32, isize)>,
+    ) -> Self {
         self
     }
 

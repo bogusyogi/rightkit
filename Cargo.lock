@@ -11259,7 +11259,7 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-control"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "rightkit-agent-tools",
  "rightkit-automation",
@@ -11569,7 +11569,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-models"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "dirs",
  "rightkit-child-process",
@@ -11587,7 +11587,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-pill"
-version = "0.1.2"
+version = "0.1.4"
 dependencies = [
  "core-foundation 0.10.1",
  "core-graphics",
@@ -11599,6 +11599,7 @@ dependencies = [
  "rightkit-overlay",
  "rightkit-overlay-win",
  "serde_json",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
 
@@ -13244,7 +13245,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.12"
+version = "0.8.13"
 dependencies = [
  "block2",
  "libc 0.2.191",
@@ -13366,7 +13367,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-transcript-library"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "http",
  "rightkit-db",

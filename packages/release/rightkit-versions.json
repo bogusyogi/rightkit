@@ -637,7 +637,7 @@
     "rightkit-context-runtime": "0.1.5",
     "rightkit-contracts": "0.1.11",
     "rightkit-contrast": "0.1.0",
-    "rightkit-control": "0.5.0",
+    "rightkit-control": "0.5.1",
     "rightkit-crash": "0.4.4",
     "rightkit-credentials": "0.5.11",
     "rightkit-crypto": "0.1.4",
@@ -657,8 +657,8 @@
     "rightkit-dictation-engine": "0.2.1",
     "rightkit-dictation-ffi": "0.2.1",
     "rightkit-dictation-inference": "0.2.5",
-    "rightkit-dictation-models": "0.3.4",
-    "rightkit-dictation-pill": "0.1.2",
+    "rightkit-dictation-models": "0.3.5",
+    "rightkit-dictation-pill": "0.1.4",
     "rightkit-dictation-runtime": "0.2.9",
     "rightkit-dictation-tauri": "0.4.1",
     "rightkit-dictation-telemetry": "0.2.4",
@@ -766,14 +766,14 @@
     "rightkit-sync-keys": "0.1.0",
     "rightkit-sysmem": "0.1.0",
     "rightkit-system-monitor": "0.3.3",
-    "rightkit-tauri-shell": "0.8.12",
+    "rightkit-tauri-shell": "0.8.13",
     "rightkit-terminal-ui": "0.2.0",
     "rightkit-text-polish": "0.1.4",
     "rightkit-theme": "0.1.1",
     "rightkit-time": "0.1.5",
     "rightkit-timeline": "0.1.2",
     "rightkit-transcript": "0.4.2",
-    "rightkit-transcript-library": "0.1.8",
+    "rightkit-transcript-library": "0.1.9",
     "rightkit-tts": "0.3.2",
     "rightkit-tts-qwen": "0.3.0",
     "rightkit-tts-qwen-sys": "0.1.5",
@@ -908,8 +908,8 @@
       "rightkit-dictation-inference": "0.2.5",
       "rightkit-dictation-models": "0.3.4",
       "rightkit-dictation-pill": "0.1.2",
-      "rightkit-dictation-runtime": "0.2.8",
-      "rightkit-dictation-tauri": "0.4.0",
+      "rightkit-dictation-runtime": "0.2.9",
+      "rightkit-dictation-tauri": "0.4.1",
       "rightkit-dictation-telemetry": "0.2.4",
       "rightkit-dictation-text-pipeline": "0.2.8",
       "rightkit-disk-cleanup": "0.2.4",
@@ -1304,7 +1304,8 @@
       "0.1.10",
       "0.1.11",
       "0.3.0",
-      "0.4.0"
+      "0.4.0",
+      "0.5.0"
     ],
     "rightkit-crash": [
       "0.1.0",
@@ -1398,11 +1399,13 @@
     "rightkit-dictation-models": [
       "0.3.0",
       "0.3.1",
-      "0.3.3"
+      "0.3.3",
+      "0.3.4"
     ],
     "rightkit-dictation-pill": [
       "0.1.0",
-      "0.1.1"
+      "0.1.1",
+      "0.1.2"
     ],
     "rightkit-dictation-runtime": [
       "0.2.5",
@@ -1892,7 +1895,8 @@
       "0.8.7",
       "0.8.9",
       "0.8.10",
-      "0.8.11"
+      "0.8.11",
+      "0.8.12"
     ],
     "rightkit-text-polish": [
       "0.1.1",
@@ -1914,7 +1918,8 @@
     "rightkit-transcript-library": [
       "0.1.2",
       "0.1.4",
-      "0.1.7"
+      "0.1.7",
+      "0.1.8"
     ],
     "rightkit-tts": [
       "0.1.0",

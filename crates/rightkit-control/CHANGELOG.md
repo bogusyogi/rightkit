@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- Add `Control::native_window_in(label, find)`: `find` returns the `(pid, hwnd)` of a window in another process of the same app (a separate Win32 process such as a notch). The owner door's `ax` and `screenshot` for that label look the window up under the given pid. Read-only and owner door only, exactly like `native_window`, which is unchanged; no input order reaches a native window.
+
 ## 0.5.0
 
 - The control service (ADR-0005 revision 6): `builder`, `Control::product_command`, `Control::allow_signed_app` (another app on the public door, by code signature checked on every call), `Control::native_window`, `Control::build` (a Tauri plugin), `owner_session`, `OwnerSession`, `CommandError`.

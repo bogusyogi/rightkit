@@ -1,4 +1,4 @@
-// rightkit-control 0.5.0 consumed by exact registry pin with its default features, outside the workspace.
+// rightkit-control 0.5.1 consumed by exact registry pin with its default features, outside the workspace.
 //
 // Proves, through the public API only, with a record signed once by a throwaway P-256 key whose private half was
 // discarded (its public half is KEY below; no machine or account in the record is real):
@@ -182,5 +182,5 @@ fn main() {
         assert_eq!(pass_path(), None);
     }
     assert!(rightkit_control::owner_session().is_none());
-    println!("rightkit-control 0.5.0 consumer: ok");
+    println!("rightkit-control 0.5.1 consumer: ok");
 }

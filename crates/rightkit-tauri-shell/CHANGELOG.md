@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.13
+
+- Add `lifecycle::set_owner_reveal(f)`: an app installs `fn() -> (hidden, background)` once (from `rightkit_control::owner_session()`), and `lifecycle::qa_hidden()` / `qa_background()` answer from it. Both answers are no longer gated on `qa-probes` (the feature is gone from product builds), so a hidden QA run reveals in the background again instead of stealing focus (bogusyogi/rightkit#1822). Without an installed function both answer `false`; the `RIGHTKIT_QA_HIDDEN` and `RIGHTKIT_QA_BACKGROUND` variables are no longer read.
+
 ## 0.8.12
 
 - Add `launch_handoff::SplashTokens` (`reserve`, `settle`, `snapshot_accepted`, `consume_close`): the splash token machine for a host with several native show paths, so a close of a replaced splash never retires a newer one. Additive only.

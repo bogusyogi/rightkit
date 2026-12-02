@@ -1,6 +1,6 @@
-# rightkit-control 0.5.0 registry consumer
+# rightkit-control 0.5.1 registry consumer
 
-Standalone consumer, outside the workspace, pinning `rightkit-control =0.5.0` exactly, with its default features. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed assertion.
+Standalone consumer, outside the workspace, pinning `rightkit-control =0.5.1` exactly, with its default features. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed assertion.
 
 The record it checks was signed once by a throwaway P-256 key whose private half was discarded. Its machine id and account are made up; no real computer is named.
 

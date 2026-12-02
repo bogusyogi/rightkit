@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9
+
+- Legacy `history.json` import: a verified import now shreds the plaintext source (overwrite, flush, delete) and logs `history_migration_shredded`. An unparseable source or a row-count mismatch renames it to `history.json.bak-<unix-ms>`, logs `history_migration_quarantined`, and the store still opens.
+
 ## 0.1.8
 
 - Add `KeyRotation` and `DeliveryHistoryStore::open_managed_with_rotation`: a managed store opened with a key-mint closure and the host's two event names implements `HistoryStore::rotate_encryption_key` itself (mint, settle, rotate, event, in that order). `open_managed` is unchanged and still answers that the store is not encrypted for rotation.

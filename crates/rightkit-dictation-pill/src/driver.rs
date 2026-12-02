@@ -66,6 +66,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_MONITOR,
 };
 
+use crate::a11y;
 use crate::anim::{AuxPose, Mode};
 use crate::clipboard::{self, ClipItem, ClipRefusal, ClipState};
 use crate::clock::{after, after_duration};
@@ -1350,6 +1351,24 @@ pub fn reassert_on(event: &PillEvent, pill_shown: bool) -> bool {
         )
 }
 
+fn install_a11y(handles: &[gfx::Handle; 3], tx: &CmdTx) -> [Option<a11y::Provider>; 3] {
+    [Surf::Pill, Surf::Hint, Surf::Clip].map(|surf| {
+        let access = config::accessibility()?;
+        let queue = Arc::clone(tx);
+        let invoke: a11y::Invoke = Arc::new(move |id| {
+            let _ = queue.push(Cmd::Overlay(surf, gfx::OverlayEvent::Click(id)));
+        });
+        let provider = a11y::install(handles[surf as usize].hwnd(), surf, invoke)?;
+        let (name, live) = match surf {
+            Surf::Pill => (access.idle, a11y::Live::Polite),
+            Surf::Hint => (access.hint, a11y::Live::Off),
+            Surf::Clip => (access.clip, a11y::Live::Off),
+        };
+        provider.set_state(name, live, false);
+        Some(provider)
+    })
+}
+
 /// Run a host callback on the calling thread, catching a panic. The panic is reported by the
 /// callback's name and the payload's type (never its text) and never propagated. This guards the
 /// `Callbacks` the crate calls; calls into the host's look (`Painters`) on the owner thread are not
@@ -1409,6 +1428,7 @@ struct Core {
     shown: [bool; 3],
     frames: [Option<Frame>; 3],
     regions: [Vec<Region>; 3],
+    a11y: [Option<a11y::Provider>; 3],
     /// Tag of the secondary action under the pointer on the pill, polled for the right button.
     rwatch_region: Option<Region>,
     placement: Placement,
@@ -1460,6 +1480,7 @@ impl Drop for WorkerSlot {
 
 impl Core {
     fn new(shared: Arc<Shared>, handles: [gfx::Handle; 3], tx: CmdTx) -> Core {
+        let a11y = install_a11y(&handles, &tx);
         let (placement, monitor) = compute_placement();
         *lock(&shared.published.monitor) = monitor;
         {
@@ -1475,6 +1496,7 @@ impl Core {
             shown: [false; 3],
             frames: [None, None, None],
             regions: [Vec::new(), Vec::new(), Vec::new()],
+            a11y,
             rwatch_region: None,
             placement,
             capsule_phys: None,
@@ -1734,6 +1756,9 @@ impl Core {
 
     fn set_frame(&mut self, surf: Surf, rect: Frame) {
         let index = surf as usize;
+        if let Some(provider) = &self.a11y[index] {
+            provider.set_frame(rect.0, rect.1, self.placement.scale);
+        }
         if self.frames[index] == Some(rect) {
             return;
         }
@@ -1772,6 +1797,7 @@ impl Core {
         let converted: Vec<_> = regions.iter().map(gfx::region).collect();
         self.regions[index] = regions;
         self.handles[index].set_hit_regions(converted);
+        self.publish_a11y_regions(surf);
     }
 
     /// Recompute every frame and hit region from the settled state (no animation values). The
@@ -1955,6 +1981,58 @@ impl Core {
             _ => {}
         }
         Flow::Continue
+    }
+
+    fn publish_a11y_regions(&self, surf: Surf) {
+        let Some(provider) = &self.a11y[surf as usize] else {
+            return;
+        };
+        let Some(access) = config::accessibility() else {
+            return;
+        };
+        let max = config::limits().max_label_bytes;
+        let regions = &self.regions[surf as usize];
+        let body = regions
+            .iter()
+            .find(|region| region.hover == HoverRole::Body && region.id != RegionId::VISUAL)
+            .map(Region::rect);
+        let children = regions
+            .iter()
+            .filter(|region| {
+                !region.id.is_reserved()
+                    && region.hover == HoverRole::Control
+                    && region.action != Action::None
+            })
+            .filter_map(|region| {
+                let name = host("accessibility_name", || {
+                    (access.region_name)(surf, region.id)
+                })??;
+                (!name.is_empty() && name.len() <= max).then(|| a11y::Entry {
+                    id: region.id.0,
+                    name,
+                    rect: region.rect(),
+                })
+            })
+            .collect();
+        provider.set_children(body, children);
+    }
+
+    fn publish_a11y_state(&self) {
+        let Some(provider) = &self.a11y[Surf::Pill as usize] else {
+            return;
+        };
+        let Some(access) = config::accessibility() else {
+            return;
+        };
+        let (mode, label) = self.with_visual(|v| (v.pill.mode, v.pill.label.clone()));
+        let (name, live) = match mode {
+            Mode::Idle => (access.idle, a11y::Live::Polite),
+            Mode::Recording => (access.recording, a11y::Live::Polite),
+            Mode::Processing => (access.processing, a11y::Live::Polite),
+            Mode::Status => (label.as_str(), a11y::Live::Polite),
+            Mode::Error => (label.as_str(), a11y::Live::Assertive),
+        };
+        provider.set_state(name, live, true);
     }
 
     fn region_of(&self, surf: Surf, id: RegionId) -> Option<Region> {
@@ -2587,6 +2665,7 @@ impl Core {
         if self.reconcile_pointer(now) {
             self.layout_all(now);
         }
+        self.publish_a11y_state();
         self.kick(now);
         // The hovered recording dock re-lays out as the timer digits change width.
         let refresh = self

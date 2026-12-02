@@ -4,9 +4,15 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 #[derive(Clone, Copy)]
+pub enum Finder {
+    Own(fn() -> Option<isize>),
+    Other(fn() -> Option<(u32, isize)>),
+}
+
+#[derive(Clone, Copy)]
 pub struct NativeTarget {
     pub label: &'static str,
-    pub find: fn() -> Option<isize>,
+    pub find: Finder,
 }
 
 fn failed(message: impl Into<String>) -> ServiceError {
@@ -52,13 +58,19 @@ struct Opened {
 }
 
 fn open(t: &NativeTarget) -> Result<Opened, ServiceError> {
-    let hwnd = (t.find)().ok_or_else(|| {
+    let not_found = || {
         ServiceError::retryable(
             "window_not_found",
             format!("native window '{}' not found", t.label),
         )
-    })?;
-    let pid = std::process::id() as i32;
+    };
+    let (pid, hwnd) = match t.find {
+        Finder::Own(find) => (std::process::id() as i32, find().ok_or_else(not_found)?),
+        Finder::Other(find) => {
+            let (pid, hwnd) = find().ok_or_else(not_found)?;
+            (pid as i32, hwnd)
+        }
+    };
     let automation = native(Policy::new(Vec::<String>::new()));
     let app = automation
         .apps()

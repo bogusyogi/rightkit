@@ -19,8 +19,8 @@ Moved into RightKit from HeardRight (`heardright_core`: `delivery`, `history`, `
 
 The optional `store` feature provides `store::DeliveryHistoryStore` over a keyed SQLite
 connection. It owns the `delivery_history` schema, queries, in-memory mirror and legacy JSON import
-with verification. A verified import preserves the plaintext source and emits a pending-cleanup
-event; safe identity-bound cleanup is not implemented. The host opens and keys the connection and
+with verification. A verified import shreds the plaintext source; an unparseable or mismatching source is
+renamed to `history.json.bak-<unix-ms>` and the store still opens. The host opens and keys the connection and
 retains key custody, rotation and recovery.
 
 With the `managed-store` feature (which enables `rightkit-db/encrypted-lifecycle`; the host chooses the

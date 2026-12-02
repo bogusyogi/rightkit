@@ -1787,8 +1787,8 @@ const DOWNLOAD_CLIENT_BUDGET: Duration = Duration::from_secs(3600);
 /// (4) every HTTP request: `Request::timeout` from the deadline at the moment the request is
 /// built (redirect hops inside `rightkit-http` subtract elapsed attempt time from that
 /// timeout); (5) every body wait: `min(idle, time left)`
-/// from the deadline when the wait starts; (6) the pauses between attempts (none with the
-/// client's `retries: 0`): clipped to the time left; (7) the extraction and install: not
+/// from the deadline when the wait starts; (6) the pauses between attempts (250 ms, then 500 ms, with the
+/// client's two retries): clipped to the time left; (7) the extraction and install: not
 /// interruptible (at most [`crate::archive_install::MAX_ARCHIVE_ENTRIES`] members and
 /// [`WHISPER_INSTALLED_MAX_BYTES`] bytes; `rightkit_models::archive_core` has no cancel hook),
 /// checked before it starts and after it ends; a deadline passed by the extraction returns
