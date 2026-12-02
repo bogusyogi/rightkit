@@ -3,7 +3,7 @@ import { expandPackageRecipeTarget } from "./package-recipe-targets.mjs";
 import { winPackageUpdaterDisabled } from "./win-package-recipe.mjs";
 import { access, readFile, readdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { buildLaunch, createNativeRunner } from "./build-launch.mjs";
 import { NATIVE_SIGNING_FILE_ENV, nativeToolOf } from "./native-adapters.mjs";
 import { createRequire } from "node:module";
@@ -598,7 +598,15 @@ const lockRoot = (() => {
   if (relative.startsWith("..") || path.isAbsolute(relative)) fail(`the release config directory ${root} is not inside the door snapshot ${sourceRootOf(workerSource)}; the release lock has no checkout counterpart`);
   return path.join(gitRootOf(workerSource), relative);
 })();
-const releaseLock = acquireReleaseLock(lockRoot, config.app ?? path.basename(root), opts.platform, opts.tier);
+// A door run builds from the snapshot and writes nothing into the checkout (a build is made from a commit): its lock lives in the
+// checkout's git folder, one folder per release config directory, where it never shows in `git status`.
+const lockDir = (() => {
+  if (!workerSource || !isSnapshotSource(workerSource)) return null;
+  const gitDir = path.join(gitRootOf(workerSource), ".git");
+  if (!existsSync(gitDir) || !statSync(gitDir).isDirectory()) return null;
+  return path.join(gitDir, "right-release", path.relative(gitRootOf(workerSource), lockRoot) || ".");
+})();
+const releaseLock = acquireReleaseLock(lockRoot, config.app ?? path.basename(root), opts.platform, opts.tier, lockDir);
 const mode = "package";
 const command = target.package;
 if (!command && opts.platform !== "android" && opts.platform !== "ios" && !packageCommandOptional(target, resolveProjectType({ appRoot: root, config, target }), { expanded: true })) fail(`${config.app ?? "app"} has no ${opts.platform} ${mode} command`);
@@ -1965,8 +1973,8 @@ function run(cmd, runArgs, cwd, env = {}, options = {}) {
   });
 }
 
-function acquireReleaseLock(root, app, platform, tier) {
-  const lockDir = path.join(root, ".cache", "right-release");
+function acquireReleaseLock(root, app, platform, tier, lockDirOverride = null) {
+  const lockDir = lockDirOverride ?? path.join(root, ".cache", "right-release");
   const lockPath = path.join(lockDir, `${platform}.lock.json`);
   mkdirSync(lockDir, { recursive: true });
   const existing = readLock(lockPath);
