@@ -904,17 +904,18 @@ pub fn ocr_spec() -> ModelSpec {
 /// The ggml model file inside the `whisper-turbo` entry dir.
 pub const WHISPER_GGML_FILE: &str = "whisper_turbo_q5_k.bin";
 
-/// SHA-256 of the whole `whisper-win.tar.gz` archive (HeardRight
-/// `whisper_model.rs:78-89`). The archive is the download trust anchor and the
-/// entry's version tag.
+/// SHA-256 of the whole `whisper-win.tar.gz` archive: one top-level `whisper-win/`
+/// dir holding [`WHISPER_GGML_FILE`], 543,689,243 bytes, stored at
+/// `rightsites-updates/heardright/whisper/windows/multi.tar.gz`. The archive is the
+/// download trust anchor and the entry's version tag.
 pub const WHISPER_GGML_ARCHIVE_SHA256: &str =
-    "e4fa834a3b6000ca51b71ac42799277b33496e2f86c43e95b3da57b170f76f9f";
+    "7ae8e622b5774d55b09864d87986daba04bdf9cca7ad5b7a6fd801d2ef8c773f";
 
 /// SHA-256 of `whisper_turbo_q5_k.bin` itself. Pinned so the installed file is
 /// proven, not only the archive that carried it. Recorded in
-/// `heardright/model_registry/FINAL_MANIFEST_SHA256.csv` (`final\asr\`) and
-/// matched by the local ScrapeRight copy; the archive was not reachable to
-/// confirm it against `WHISPER_GGML_ARCHIVE_SHA256` (see CHANGELOG 0.2.9).
+/// `heardright/model_registry/FINAL_MANIFEST_SHA256.csv` (`final\asr\`) , matched
+/// by the local ScrapeRight copy and by the file inside the archive pinned by
+/// [`WHISPER_GGML_ARCHIVE_SHA256`].
 pub const WHISPER_GGML_FILE_SHA256: &str =
     "fcacbe37c8ddd49a137b3ef7cccd2743bea1f9a9dd20d2b9755978972a02bb0b";
 

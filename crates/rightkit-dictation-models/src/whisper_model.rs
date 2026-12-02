@@ -98,20 +98,18 @@ const WHISPER_ARCHIVE_MAX_BYTES: u64 = 4 << 30;
 #[cfg(target_os = "macos")]
 const WHISPER_INSTALLED_MAX_BYTES: u64 = 8 << 30;
 
-/// Windows whisper.cpp GGML archive — the decided ship model
-/// `whisper_turbo_q5_k.bin` (large-v3-turbo, q5_k) from
-/// `model_registry/final/asr/`, packaged as a single top-level `whisper-win/`
-/// dir. Uploaded to the private R2 bucket `rightapps-updates` at
-/// `heardright/whisper-win.tar.gz` (2026-07-03) and served Pro-gated through the
-/// same Worker as the macOS CoreML archive.
+/// Windows whisper.cpp GGML archive: one top-level `whisper-win/` dir holding
+/// [`rightkit_models::suite::catalog::WHISPER_GGML_FILE`]. Stored in the private R2
+/// bucket `rightsites-updates` at `heardright/whisper/windows/multi.tar.gz` and served
+/// Pro-gated through the same Worker as the macOS CoreML archive. The digest is the
+/// catalog's, so the store and this download pin the same archive.
 #[cfg(not(target_os = "macos"))]
 const WHISPER_ARCHIVE_URL: &str =
     "https://heardright-models.adrdsouza.workers.dev/whisper-win.tar.gz";
 #[cfg(not(target_os = "macos"))]
-const WHISPER_ARCHIVE_SHA256: &str =
-    "e4fa834a3b6000ca51b71ac42799277b33496e2f86c43e95b3da57b170f76f9f";
+const WHISPER_ARCHIVE_SHA256: &str = rightkit_models::suite::catalog::WHISPER_GGML_ARCHIVE_SHA256;
 /// Largest archive the download accepts, and the most it may unpack to. Ceilings above the real
-/// archive (one GGUF file), not its measured size: the archive carries no pinned size.
+/// archive (one ggml file), not its measured size: the archive carries no pinned size.
 #[cfg(not(target_os = "macos"))]
 const WHISPER_ARCHIVE_MAX_BYTES: u64 = 2 << 30;
 #[cfg(not(target_os = "macos"))]
@@ -174,20 +172,14 @@ fn installed() -> bool {
     d.join("AudioEncoder.mlmodelc").exists() && d.join("TextDecoder.mlmodelc").exists()
 }
 
-/// Windows: "installed" means at least one `.gguf` file landed in the whisper
-/// dir (the archive contains exactly one; `whisper_win::resolve_whisper_model`
-/// picks it up by extension, not a fixed name, so this mirrors that lookup).
+/// Windows: "installed" means the pinned ggml file
+/// [`rightkit_models::suite::catalog::WHISPER_GGML_FILE`] landed in the whisper dir.
 #[cfg(not(target_os = "macos"))]
 fn installed() -> bool {
     recover_orphaned_install();
-    let d = whisper_dir();
-    let Ok(entries) = fs::read_dir(&d) else {
-        return false;
-    };
-    entries
-        .filter_map(|e| e.ok())
-        .take(MAX_DIR_SCAN)
-        .any(|e| e.path().extension().and_then(|s| s.to_str()) == Some("gguf"))
+    whisper_dir()
+        .join(rightkit_models::suite::catalog::WHISPER_GGML_FILE)
+        .is_file()
 }
 
 /// Marker written after the one-time ANE compile (the ~3-6 min "Preparing"
@@ -230,9 +222,6 @@ fn prepared_marker_now(host: &dyn WhisperHost) -> Result<PreparedMarker, String>
 
 /// Largest prepared-marker file read: a few short fields.
 const MAX_MARKER_BYTES: u64 = 64 * 1024;
-/// Most directory entries scanned when looking for the model file (Windows).
-#[cfg(not(target_os = "macos"))]
-const MAX_DIR_SCAN: usize = 1024;
 
 fn prepared(host: &dyn WhisperHost) -> bool {
     let Ok(Some(raw)) =
@@ -282,28 +271,14 @@ fn model_fingerprint() -> Result<String, String> {
     ))
 }
 
-/// Windows has no ANE-compile step, so `prepared_marker_now`/`marker_matches`
-/// are dead weight there (`prepare_whisper` below just writes the marker
-/// unconditionally) — but `prepared_marker_now()` still calls this to build
-/// the struct, so it needs a cheap real implementation: fingerprint the one
-/// `.gguf` file's size + mtime instead of a fixed CoreML file list.
+/// Windows has no ANE-compile step; the marker fingerprints the one pinned ggml
+/// file's name, size and mtime.
 #[cfg(not(target_os = "macos"))]
 fn model_fingerprint() -> Result<String, String> {
-    let d = whisper_dir();
-    let entries = fs::read_dir(&d).map_err(|e| format!("read {}: {e}", d.display()))?;
-    let gguf = entries
-        .filter_map(|e| e.ok())
-        .take(MAX_DIR_SCAN)
-        .map(|e| e.path())
-        .find(|p| p.extension().and_then(|s| s.to_str()) == Some("gguf"))
-        .ok_or_else(|| format!("no .gguf file in {}", d.display()))?;
-    let meta = fs::metadata(&gguf).map_err(|e| format!("stat {}: {e}", gguf.display()))?;
-    let part = format!(
-        "{}:{}:{}",
-        gguf.file_name().and_then(|n| n.to_str()).unwrap_or(""),
-        meta.len(),
-        modified_s(&meta)
-    );
+    let name = rightkit_models::suite::catalog::WHISPER_GGML_FILE;
+    let path = whisper_dir().join(name);
+    let meta = fs::metadata(&path).map_err(|e| format!("stat {}: {e}", path.display()))?;
+    let part = format!("{name}:{}:{}", meta.len(), modified_s(&meta));
     Ok(rightkit_fs::digest::sha256_bytes(part.as_bytes()))
 }
 

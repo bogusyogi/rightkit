@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.4
+
+- `catalog::WHISPER_GGML_ARCHIVE_SHA256` is the archive now stored at `rightsites-updates/heardright/whisper/windows/multi.tar.gz`: SHA-256 `7ae8e622b5774d55b09864d87986daba04bdf9cca7ad5b7a6fd801d2ef8c773f`, 543,689,243 bytes, one top-level `whisper-win/` dir holding `whisper_turbo_q5_k.bin` (the pinned `fcacbe37...` file). The old `e4fa834a...` archive is no longer stored anywhere. No API change.
+
 ## 0.7.3
 
 - Release the `rightkit-roots` 0.3.0 requirement. The published 0.7.2 requires `rightkit-roots` 0.2, so a consumer of 0.7.2 beside `rightkit-daemon` 0.9.2 or later carried two versions of `rightkit-roots`. No code change.

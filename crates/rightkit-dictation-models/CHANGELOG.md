@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.6
+
+- Windows Whisper: the download pins `rightkit_models::suite::catalog::WHISPER_GGML_ARCHIVE_SHA256` (rightkit-models 0.7.4) instead of its own copy of the digest, and "installed" means the pinned `whisper_turbo_q5_k.bin` exists in the whisper dir. Before, only a `.gguf` file counted, so the shipped `.bin` archive installed and then failed with "Model archive did not contain the expected files". The prepared-marker fingerprint reads the same file.
+
 ## 0.3.5
 
 - Model downloads retry transient failures (connect, reset, timeout, HTTP 5xx, 408, 429): three attempts in all with 250 ms then 500 ms pauses. 401, 403, 404 and size or hash mismatches still fail at once; resume and verification are unchanged.

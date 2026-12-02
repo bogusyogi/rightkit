@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+- The optional `models` feature pins `rightkit-models` `=0.7.4` (the Windows Whisper archive digest moved to the stored archive). No code change.
+
 ## 0.3.3
 
 - The optional `models` bridge requires `rightkit-models` =0.7.3 (the release that uses `rightkit-roots` 0.3.0). No code change.

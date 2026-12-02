@@ -205,16 +205,18 @@ let model_file = ensure_whisper_model(WhisperKind::Ggml, "heardright", Some(&ent
   the other Whisper artifacts are separate entries and do not appear in this
   directory. `resolve_whisper_model(WhisperKind::CoreMl)` returns `NotFound`:
   the macOS and iOS `whisper-multi` bundles are pinned by archive digest only.
-- **Pins.** The archive (`whisper-win.tar.gz`, SHA-256 `e4fa834a...`) is the
+- **Pins.** The archive (`whisper-win.tar.gz`, SHA-256 `7ae8e622...`, one top-level
+  `whisper-win/` dir holding the `.bin`) is the
   download trust anchor, and the `.bin` file is pinned by SHA-256 and size
   (`fcacbe37...`, 574,041,195 bytes), so an installed copy is proven on its own.
   Install and repair fail closed on any mismatch.
 - **Access.** The archive is Pro-gated (`requires_auth`). The grant route for
   this model has not been exercised, so `GrantConfig::model` for it is unverified.
-- **Availability.** On 2026-10-11 the worker answered 404 for
-  `/whisper-win.tar.gz`, so `ensure_whisper_model` cannot install this entry
-  until the route serves the archive. `resolve_whisper_model` returns `NotFound`
-  until then.
+- **Availability.** The archive is stored at
+  `rightsites-updates/heardright/whisper/windows/multi.tar.gz` (3 Dec 2026). The
+  worker serves `/whisper-win.tar.gz` once rightsites deploys the Pro route
+  (bogusyogi/rightsites#96); until then it answers 404 and
+  `resolve_whisper_model` returns `NotFound`.
 
 ## EmbeddingGemma 2 Q4 (route not yet served: adopt a local copy)
 
