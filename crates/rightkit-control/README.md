@@ -2,7 +2,9 @@
 
 One control service in every Right app (ADR-0005, `docs/design/ADR-0005-one-control-service-in-every-app.md`): a public door for the app's declared product commands and an owner door for QA. The owner door exists only on a computer that holds an owner pass.
 
-Version 0.1.0 is the owner pass alone. The two doors are not in this version.
+Version 0.4.0 is the owner pass alone. The two doors are not in this version.
+
+The name was used before: `rightkit-control` 0.1.1 to 0.3.0 on crates.io (October 2026) was the desktop input crate that became `rightkit-qa-driver` and then `rightkit-automation`. 0.4.0 shares nothing with it but the name.
 
 ## The owner pass
 
