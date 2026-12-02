@@ -5,6 +5,7 @@
 - GC-A35: the compile stage starts the sidecar cargo builds on the broker before the local web build and the Windows identity step, so the broker is not idle while the gate works locally (HeardRight run 6 on 0.6.96 stopped on a 19.5 s JOB_GAP). `stage-sidecar --prebuild-only` warms them; the staging that follows stays authoritative and the Tauri build still waits for dist.
 - ADR-0005 gate step 4 is not in 0.6.97: its control-service pin is empty until a published `rightkit-control` release and its protocol are pinned, and an empty pin refuses every app (reverted in f26f147b4; lands again in 0.6.98).
 - GC-A35 for a unit's compile stage: on a broker host every cargo step of the plan (fmt, test, clippy, check, doc, consumer rows) goes to the broker up front as an asynchronous seam call (`runStageCargoAsync`), and results are read in plan order, so the broker holds the next job while the gate reads a receipt or runs compiled tests (verification compile on broker rustright-d09ce10 stopped on a 2.3 s JOB_GAP between test and clippy).
+- `right-release rustright-stage` runs RustRight's own stage scripts (`xps-stage.ps1` with RightKit's signer, `mac-local-stage.sh`) and then, with `--cutover`, the cutover script they wrote. Its copy of their steps needed the removed `gate-output.mjs` and staged no watchdog (#1993).
 - `app-acceptance-run` refuses to start on battery (a run on battery is suspended mid-build).
 - `ci/rk-pipeline.json` pins the Dell broker rustright-d09ce10 (`attestation.win32.brokerDigest` a34f17fd...).
 

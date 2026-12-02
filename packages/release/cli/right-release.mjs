@@ -245,7 +245,7 @@ Commands:
   install-channels --facts <facts.json> --out <dir> [--check]  Generate install.sh, install.ps1, the Homebrew cask and the winget manifests from the verified release facts
   linux-publish publish --app <slug> --out-dir <dir> --approve <manifest sha256> [--dry-run] | presign --app <slug> --version <v> --arch <x86_64|aarch64> [--expires <s>]  Private Linux R2 publication and one-artifact presigned URLs
   plugin-install --app <slug> --plugin-dir <installed plugin folder> [--version <v>] [--claude-root <dir>]...  Register the installed app's Claude plugin in every Claude config root and read the version back
-  rustright-stage [--repo <rustright checkout>] [--scratch <dir>] [--cutover [--apply] [--config-next <file>]]  Stage the gate-compiled RustRight broker build (sign, stage, approve, write the cutover); rustright-install cutover only for the swap
+  rustright-stage [--repo <rustright checkout>] [--scratch <dir>] [--split-control-root] [--cutover [--apply] [--config-next <file>]]  Run RustRight's own stage script (xps-stage.ps1 / mac-local-stage.sh: gate-output proof, sign, stage, approve, write the cutover); with --cutover, run that cutover script
   session-run [--state-dir <dir>] [--timeout-ms <n>] -- <command> [args...]  Windows: run one command in the signing user's interactive logon session (one-shot task, hidden)
   nsis-pack --script <installer.nsi> --payload <dir> --output <Setup.exe> [--define NAME=VALUE]...  Pack a signed multi-exe payload with makensis (signingContract windows-payload-authenticode-before-nsis-v1)
   nsis-template --from <Tauri stock installer.nsi> --out <template.nsi>  Derive the in-place-upgrade NSIS template the Windows release contract requires
