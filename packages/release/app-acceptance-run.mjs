@@ -27,6 +27,39 @@ export function receiptsDirOf(managed, exists = fs.existsSync) {
   const legacy = path.join(managed, "rightkit-build-control", "receipts");
   return exists(current) ? current : exists(legacy) ? legacy : current;
 }
+// GC-A34 / AA06: a run whose Class B results were all served from the cache sent nothing to the broker. Its proof that the work went through this
+// host's broker is the signed receipts of the jobs that produced the results it reused: each stored result names its receipt (snapshotEvidence), and
+// a receipt counts only while its bytes still hash to what the result recorded. `decisionsDir` holds the gate's Class B decision records; only those
+// written for `commit` during [fromMs, toMs] are read.
+export function reusedClaimsOf({ decisionsDir, storeDirs, commit, fromMs, toMs, readFile = fs.readFileSync, list = fs.readdirSync, stat = fs.statSync }) {
+  const claims = new Map();
+  const hex64 = /^[0-9a-f]{64}$/;
+  let names = [];
+  try { names = list(decisionsDir).filter((n) => n.endsWith(".json")); } catch { return []; }
+  for (const name of names) {
+    const file = path.join(decisionsDir, name);
+    let st; try { st = stat(file); } catch { continue; }
+    if (!(st.mtimeMs >= fromMs - 1000 && st.mtimeMs <= toMs + 5000)) continue;
+    let doc; try { doc = JSON.parse(String(readFile(file))); } catch { continue; }
+    if (!commit || doc?.commit !== commit) continue;
+    for (const kept of Array.isArray(doc.retained) ? doc.retained : []) {
+      if (kept?.status !== "pass") continue;
+      for (const key of new Set([kept.key, kept.source?.key].filter((k) => hex64.test(String(k))))) {
+        let row = null;
+        for (const dir of storeDirs) { try { row = JSON.parse(String(readFile(path.join(dir, `${key}.json`)))).row ?? null; break; } catch { row = null; } }
+        const ev = row?.snapshotEvidence;
+        if (typeof ev?.receiptPath !== "string" || !hex64.test(String(ev.receiptSha256 ?? ""))) continue;
+        let bytes; try { bytes = readFile(ev.receiptPath); } catch { continue; }
+        if (crypto.createHash("sha256").update(bytes).digest("hex") !== ev.receiptSha256) continue;
+        let receipt; try { receipt = JSON.parse(String(bytes)); } catch { continue; }
+        if (receipt?.id !== ev.requestId) continue;
+        const c = claimOf(receipt);
+        if (c && !claims.has(c.id)) claims.set(c.id, { ...c, reused: true });
+      }
+    }
+  }
+  return [...claims.values()];
+}
 export function appDirOf(app) {
   const raw = app?.appDir;
   if (raw === undefined || raw === null) return null;
@@ -603,6 +636,13 @@ const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, 
     const doc = json(j.file); const c = doc ? claimOf(doc) : null;
     if (c && !claimsById.has(c.id)) claimsById.set(c.id, { ...c, killRecover: killRecoverIds.has(c.id) });
   }
+  // A building run served from the cache sent nothing to the broker: its proof is the signed receipts of the jobs whose results it reused (GC-A34).
+  const decisionsDir = path.join(managed, "runs", "rightkit-class-b-decisions");
+  for (const r of [...phases.first, ...phases.next]) {
+    const store = cacheStoreDir(r.repo);
+    const storeDirs = store ? [store, store.replace(/-v4$/, "")] : [];
+    for (const c of reusedClaimsOf({ decisionsDir, storeDirs, commit: r.commit, fromMs: r.startMs, toMs: r.endMs })) if (!claimsById.has(c.id)) claimsById.set(c.id, c);
+  }
   const claims = [...claimsById.values()];
   fs.mkdirSync(path.join(out, "job-claims"), { recursive: true });
   for (const c of claims) fs.writeFileSync(path.join(out, "job-claims", `${c.id}.json`), c.bytes);
@@ -624,6 +664,7 @@ const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, 
   const notAdmissible = [
     ...(judgeFilesAreRunners ? [] : [`the judge ran from ${here}, but the verdict names the files of ${judgeDir}, which are not the same bytes`]),
     ...(tier !== HOST_PROMOTION_TIER && appsMissing.length ? [`the run left out ${appsMissing.join(", ")} of the configured apps`] : []),
+    ...(claims.length ? [] : ["no broker job ran and no reused result names a signed broker receipt, so nothing proves the work went through this host's broker"]),
   ];
   for (const why of notAdmissible) console.log(`not a pass: ${why}`);
   const requiredLines = tier === HOST_PROMOTION_TIER ? [...HOST_PROMOTION_LINE_IDS] : LINES.map((l) => l.id);
@@ -642,7 +683,7 @@ const verdict = judge({ phases, cfg, host: { hostTarget, windows: windowRecord, 
     broker: { enrolledDigest: pin?.brokerDigest ?? null, keyId: pin?.keyId ?? null, host: pin?.host ?? null, pins: path.join(managed, "pins", `broker-${process.platform}.json`) },
     phaseEnv: { first: { [IGNORE_SEALED_ENV]: "1" } },
     jobClaims: "job-claims", gateSeal: "gate-seal",
-    jobs: claims.map((c) => ({ requestId: c.id, claimSha256: c.sha256, ...(c.killRecover ? { killRecover: true } : {}) })),
+    jobs: claims.map((c) => ({ requestId: c.id, claimSha256: c.sha256, ...(c.killRecover ? { killRecover: true } : {}), ...(c.reused ? { reused: true } : {}) })),
     managed: path.resolve(managed), client, env: envSet, pathFirst: pathFirst ?? null, config: path.resolve(cfgFile), stage: cfg.stage,
     apps: apps.map((a) => ({ ...a })), lines: Object.fromEntries(LINES.map((l) => [l.id, { line: l.line, words: l.words, ...verdict.lines[l.id] }])),
     runs: allRuns.map(lite), probes,
