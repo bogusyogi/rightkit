@@ -258,7 +258,10 @@ function dynamicInvocation(argv) {
       if (option === '--check') return null;
       if (option === '-m' && name.startsWith('python')) return dynamicOperation.test(argv[index] ?? '') ? argv[index] : null;
       if (['-e', '--eval', '-p', '--print', '-c'].includes(option) || /^--(?:eval|print)=|^-[epc].+/.test(option)) return null;
-      if (option === '--test') return 'test';
+      // Adrian, 2026-10-23 (Ra61ffdde, SSOT ask 18): "Do tests outside of the broker. Do not hold up the broker". Node's test runner
+      // compiles nothing, so `node --test` runs directly in the checkout; a Cargo test still compiles and still goes through the gate.
+      // 2026-12-02: the door had sent it through a full gate run, so no unit test of a night's commits ran before a pack.
+      if (option === '--test') return null;
       if (option === '--') break;
       if (['--require', '-r', '--import', '--loader'].includes(option)) index += 1;
     }
