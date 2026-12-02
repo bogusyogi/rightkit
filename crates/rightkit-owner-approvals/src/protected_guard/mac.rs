@@ -346,7 +346,11 @@ fn judge(tokens: &[String]) -> Result<(), String> {
     if tokens.iter().all(|t| *t == own) {
         return Ok(());
     }
-    Err("the keychain item was not created by the app's own signed code (its partition list differs), so it is not trusted".into())
+    Err(format!(
+        "the keychain item was not created by {}'s own signed code (its partition list differs), \
+         so it is not trusted",
+        rightkit_app_host::host().product_name()
+    ))
 }
 
 /// Every partition entry of `item` judged as above.

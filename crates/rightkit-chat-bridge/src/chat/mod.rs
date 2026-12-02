@@ -112,7 +112,7 @@ pub enum ChatError {
     /// Not possible here (for example delivery into Claude on Windows).
     #[error("{0}")]
     Unsupported(String),
-    #[error("no chat matches \"{0}\"; list the chats with the chat peers command")]
+    #[error("{}", not_found_text(.0))]
     NotFound(String),
     #[error("{0}")]
     Invalid(String),
@@ -136,6 +136,13 @@ pub enum ChatError {
     /// The chat turned the connection away.
     #[error("{0}")]
     AuthRejected(String),
+}
+
+/// What `ChatError::NotFound` says: the name, and the host's command that lists the chats.
+fn not_found_text(name: &str) -> String {
+    brand::branded(&format!(
+        "no chat matches \"{name}\"; see `@cli@ chat peers`"
+    ))
 }
 
 impl From<std::io::Error> for ChatError {
@@ -541,13 +548,13 @@ fn deliver_once(
                 Ok(_) => {
                     // Recorded as held, so a resend of this id is answered from the record.
                     store.record_inbox_delivery(session, env);
-                    Receipt::unknown(
-                        "The app could not record the message for this chat; it is kept in the chat inbox. Check inbox before resending.",
-                    )
+                    Receipt::unknown(brand::branded(
+                        "@product@ could not record the message for this chat; it is kept in the chat inbox. Check inbox before resending.",
+                    ))
                 }
-                Err(e) => Receipt::unknown(format!(
-                    "The app could not record or store the message for this chat ({e}); send it again."
-                )),
+                Err(e) => Receipt::unknown(brand::branded(&format!(
+                    "@product@ could not record or store the message for this chat ({e}); send it again."
+                ))),
             };
         }
     }
@@ -571,7 +578,9 @@ pub(crate) fn keep_unanswered(store: &Store, session: &str, env: &Envelope) {
                 Receipt {
                     msg_id: env.id.clone(),
                     session: session.to_string(),
-                    ..Receipt::held("The app stopped before delivering it; kept in the chat inbox.")
+                    ..Receipt::held(brand::branded(
+                        "@product@ stopped before delivering it; kept in the chat inbox.",
+                    ))
                 },
                 true,
             ),
@@ -672,9 +681,13 @@ fn deliver_local_push(
             // One true sentence per case: the wake's own text says "kept in the chat inbox",
             // which is false once the message is in the hook inbox, so it is not repeated.
             let detail = if hook_claimed {
-                "The idle wake did not report delivery, but the chat's hook of the host app has claimed the message and hands it over to the chat. Its one copy is with the hook; none is kept in the chat inbox.".to_string()
+                brand::branded(
+                    "The idle wake did not report delivery, but the chat's @product@ hook has claimed the message and hands it over to the chat. Its one copy is with the hook; none is kept in the chat inbox.",
+                )
             } else if hook_waiting {
-                "The idle wake did not deliver the message. Its one copy waits in the chat's hook inbox of the host app, which hands it over at the chat's next prompt, tool call or end of turn; none is kept in the chat inbox.".to_string()
+                brand::branded(
+                    "The idle wake did not deliver the message. Its one copy waits in the chat's @product@ hook inbox, which hands it over at the chat's next prompt, tool call or end of turn; none is kept in the chat inbox.",
+                )
             } else {
                 format!("{detail} (kept in the chat inbox)")
             };
@@ -1080,8 +1093,9 @@ fn registry_chat(
             .filter(|e| e.starts_with(brand::brand().entrypoint_prefix.as_str()) || e == "cc-post")
         {
             notes.push(format!(
-                "{}: registry file is the app's own (entrypoint {entry}), not a chat",
-                dir.display()
+                "{}: registry file is {}'s own (entrypoint {entry}), not a chat",
+                dir.display(),
+                brand::product()
             ));
             continue;
         }
@@ -1190,10 +1204,10 @@ pub fn prove_caller(
             .filter(|v| !v.is_empty())
     };
     let refuse = |name: &str, value: &str, why: &str| {
-        ChatError::Invalid(format!(
-            "{name} names the chat \"{value}\", but {why}. The app takes the sender from the \
+        ChatError::Invalid(brand::branded(&format!(
+            "{name} names the chat \"{value}\", but {why}. @product@ takes the sender from the \
              calling process, not from the environment, so nothing was sent as that chat"
-        ))
+        )))
     };
     let mut claims: Vec<String> = [
         "CLAUDE_CODE_MESSAGING_SOCKET",
@@ -1528,8 +1542,7 @@ fn deliver_here_by_route(
                 ReceiptState::Unknown,
                 reply["error"]
                     .as_str()
-                    .unwrap_or("The app refused")
-                    .to_string(),
+                    .map_or_else(|| brand::branded("@product@ refused"), str::to_string),
             ),
             // The hub took the request and is still pushing it (an idle Desktop chat being
             // woken, a slow chat): the hub delivers it once and, if that fails or it stops
@@ -1567,11 +1580,11 @@ fn deliver_here_by_route(
             }
             let how_read = if wanted {
                 brand::branded(
-                    "The app isn't running here and the chat's hook did not claim the message in time (or could not take it). Kept in the chat inbox: read it with `@cli@ chat inbox`, answer with `@cli@ chat reply <id>`.",
+                    "@product@ isn't running here and the chat's hook did not claim the message in time (or could not take it). Kept in the chat inbox: read it with `@cli@ chat inbox`, answer with `@cli@ chat reply <id>`.",
                 )
             } else {
                 brand::branded(
-                    "The app isn't running here, and a Claude chat takes a message through its hook of the host app only while a turn is running (hook delivery on, hook seen in the last 6 hours). Kept in the chat inbox: read it with `@cli@ chat inbox`.",
+                    "@product@ isn't running here, and a Claude chat takes a message through its @product@ hook only while a turn is running (hook delivery on, hook seen in the last 6 hours). Kept in the chat inbox: read it with `@cli@ chat inbox`.",
                 )
             };
             // A held message is read with `<cli> chat inbox` and answered with `<cli> chat
@@ -1884,6 +1897,85 @@ fn placeholder(label: &str, alias: &str) -> Peer {
     }
 }
 
+/// The reserved session id of this computer's QA inbox (`send --self`, `inbox --self`). It is
+/// no chat: no roster lists it, and its inbox is kept in the same folder as every chat inbox.
+pub const SELF_SESSION: &str = "qa-self";
+
+/// The kind of the QA inbox's peer; no chat has it.
+pub const SELF_KIND: &str = "qa-self";
+
+/// The QA inbox as the recipient of a send.
+fn self_peer(alias: &str) -> Peer {
+    Peer {
+        id: SELF_SESSION.to_string(),
+        session: SELF_SESSION.to_string(),
+        kind: SELF_KIND.to_string(),
+        status: "idle".to_string(),
+        liveness: "live".to_string(),
+        ..placeholder(&format!("QA inbox on {alias}"), alias)
+    }
+}
+
+fn is_self_peer(peer: &Peer) -> bool {
+    peer.local && peer.session == SELF_SESSION && peer.kind == SELF_KIND
+}
+
+/// The last hand-off of a send to the QA inbox: the message is written to it, once per id, and
+/// the receipt is `delivered` only when that write succeeded. No chat receives it.
+fn deliver_self(store: &Store, env: &Envelope) -> Receipt {
+    deliver_once(store, SELF_SESSION, env, || {
+        match store.append_inbox(SELF_SESSION, env) {
+            Ok(_) => (
+                Receipt {
+                    msg_id: env.id.clone(),
+                    session: SELF_SESSION.to_string(),
+                    ..Receipt::delivered(brand::branded(
+                        "Written to this computer's QA inbox; no chat received it. Read it with `@cli@ chat inbox --self`.",
+                    ))
+                },
+                true,
+            ),
+            Err(e) => (
+                Receipt::unknown(format!("could not store the message in the QA inbox: {e}")),
+                false,
+            ),
+        }
+    })
+}
+
+/// `send --self`: the send path of `send_text_routed` with the QA inbox as the one recipient.
+/// The envelope is built, limited, stamped, traced and receipted as for a chat; only the final
+/// hand-off differs (`deliver_self`). Refused while Chat is off here.
+pub fn send_self_traced(
+    store: &Store,
+    me: &Identity,
+    from: &Caller,
+    text: &str,
+    id: &str,
+) -> Result<SendOutcome, ChatError> {
+    trace::begin(store, id);
+    let sending = trace::start(store, id, "sender.send");
+    let result = (|| -> Result<SendOutcome, ChatError> {
+        let peer = self_peer(&me.alias);
+        if let Some(off) = chat_off(store, "", "") {
+            return Ok(SendOutcome {
+                msg_id: id.to_string(),
+                to: peer,
+                status: off.state.as_str().to_string(),
+                detail: off.detail,
+            });
+        }
+        send_to_peer(store, me, from, peer, None, text, None, id)
+    })();
+    sending.finish(match &result {
+        Ok(outcome) => ReceiptState::parse(&outcome.status)
+            .unwrap_or(ReceiptState::Unknown)
+            .as_str(),
+        Err(error) => trace_error_code(error),
+    });
+    result
+}
+
 /// The receipt for a send that never reached its chat (the target did not resolve, or the
 /// delivery failed before a receipt came back).
 pub fn failed_traced(label: &str, alias: &str, error: &ChatError, id: &str) -> SendOutcome {
@@ -2084,8 +2176,16 @@ fn send_text_routed(
             } else {
                 " Its process is alive; it has only been idle that long."
             };
+            let recent = peer
+                .updated_ms
+                .is_some_and(|at| roster::within_terminal_window(at, now));
+            let why = if recent {
+                "no running process is confirmed for it"
+            } else {
+                "more than 6 hours is stale"
+            };
             return Err(ChatError::Stale(brand::branded(&format!(
-                "{} is stale (liveness {}, last active {}; more than 6 hours is stale).{alive_note} \
+                "{} is stale (liveness {}, last active {}; {why}).{alive_note} \
                  Nothing was sent. Run `@cli@ chat peers`, pick a live chat, or pass --even-if-stale \
                  to send anyway",
                 peer.display,
@@ -2308,11 +2408,11 @@ pub fn send_with_files_traced(
         let link = links::find(store, &peer.device)
             .ok_or_else(|| ChatError::NotFound(format!("no link named {}", peer.device)))?;
         let Some(device_id) = mesh::mesh_id(&link).map(str::to_string) else {
-            return Err(ChatError::Invalid(format!(
+            return Err(ChatError::Invalid(brand::branded(&format!(
                 "--file needs the device link to {}; that computer is linked over ssh only (pair it \
-                in the app's device settings)",
+                in @product@'s device settings)",
                 peer.device
-            )));
+            ))));
         };
         let (paths, bytes) =
             trace_result(store, id, "files.selection", || attachment_paths(files))?;
@@ -2451,13 +2551,13 @@ pub fn attachment_note(env: &Envelope) -> String {
         )
     };
     if env.mesh.is_empty() || env.mesh != env.from.device_id {
-        return failed(
-            "the message did not come over the device link, so the app could not match it to a \
+        return failed(&brand::branded(
+            "the message did not come over the device link, so @product@ could not match it to a \
             received send; ask the sender",
-        );
+        ));
     }
     let Some(root) = rightkit_app_host::state_root() else {
-        return failed("The app could not read its state folder");
+        return failed(&brand::branded("@product@ could not read its state folder"));
     };
     let record: Option<serde_json::Value> = std::fs::read(
         root.join("agent-files")
@@ -2677,6 +2777,17 @@ fn send_to_peer(
         env
     };
     env.verified = from.detected;
+    if is_self_peer(&peer) {
+        let delivery = trace::start(store, id, "delivery.local");
+        let receipt = deliver_self(store, &env);
+        delivery.finish(receipt.state.as_str());
+        return Ok(SendOutcome {
+            msg_id: env.id,
+            to: peer,
+            status: receipt.state.as_str().to_string(),
+            detail: receipt.detail,
+        });
+    }
     if peer.local {
         let session = match known {
             Some(session) => session,
@@ -2892,9 +3003,9 @@ fn receive_inner(store: &Store, env: &Envelope, repeat: &mut bool) -> Receipt {
         // The message could not be recorded, so it was not accepted: sending the same id again is safe.
         // It is `unknown` (exit 3, one resend allowed), not `refused` (exit 2, "do not retry").
         store::Seen::Unavailable => {
-            return Receipt::unknown(
-                "The app could not record the message on this computer, so it was not delivered; send it again.",
-            );
+            return Receipt::unknown(brand::branded(
+                "@product@ could not record the message on this computer, so it was not delivered; send it again.",
+            ));
         }
     }
     let delivery = trace::start(store, &env.id, "receiver.delivery");

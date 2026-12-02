@@ -795,11 +795,12 @@ impl Store {
 
     /// The store in the host app's default state directory.
     pub fn open_default() -> io::Result<Store> {
-        let store = Store::new(&rightkit_app_host::state_directory()?);
-        // Temporary files a killed writer left behind; RightKit removes only its own generated
-        // names, and only when their writer is confirmed gone.
-        let _ = rightkit_fs::sweep_stale_temps(&store.root, std::time::Duration::from_secs(3600));
-        Ok(store)
+        // No temp sweep here. `rightkit_fs::sweep_stale_temps` removes nothing (it returns 0 and
+        // keeps every name: "generic discovery proves no ownership") and its result was discarded,
+        // but on Windows it takes one full process snapshot for every dead-writer temp name in the
+        // folder, on every open: every chat scan, status write and peer request (#449: the
+        // engine's steady idle CPU).
+        Ok(Store::new(&rightkit_app_host::state_directory()?))
     }
 
     pub fn with_inbox_cap(mut self, bytes: u64) -> Store {

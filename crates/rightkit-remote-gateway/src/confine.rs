@@ -149,6 +149,16 @@ fn protected_dirs() -> &'static [(PathBuf, Option<PathBuf>)] {
         // store and the owner key (`runtime/membrane/provenance.key`) that makes a memory the
         // owner's. No file tool may read it, so the key cannot be copied into a note's text.
         dirs.extend(membrane_dirs());
+        // Folders a host relocates through an environment variable it names (for example a
+        // pinned Membrane state folder). The crate never spells such a name itself, so a release
+        // binary carries none the host did not choose to carry.
+        if let Some(config) = crate::config::installed() {
+            for key in &config.protected_folder_env_vars {
+                if let Some(dir) = rightkit_app_host::env_var(key).filter(|d| !d.is_empty()) {
+                    dirs.push(PathBuf::from(dir));
+                }
+            }
+        }
         dirs.into_iter()
             .map(|dir| {
                 let canonical = std::fs::canonicalize(&dir).ok();
@@ -250,13 +260,19 @@ pub fn approved_roots(settings: &Settings) -> Result<Vec<Root>> {
     if !settings.enabled {
         return Err(Refusal::new(
             "remote_off",
-            "remote tools are turned off in the app's settings (remoteTools)",
+            format!(
+                "remote tools are turned off in {app} Settings (remoteTools)",
+                app = crate::config::product()
+            ),
         ));
     }
     if settings.roots.is_empty() {
         return Err(Refusal::new(
             "no_roots",
-            "no folder is approved; add one in the app's settings (remoteRoots)",
+            format!(
+                "no folder is approved; add one in {app} Settings (remoteRoots)",
+                app = crate::config::product()
+            ),
         ));
     }
     let mut roots = Vec::new();
@@ -369,7 +385,10 @@ pub fn resolve(roots: &[Root], requested: &str) -> Result<Resolved> {
     if sensitive(&relative) || protected(&anchor) {
         return Err(Refusal::new(
             "sensitive_path",
-            "that path is a credential or private folder (.ssh, .gnupg, .aws, .claude, .codex, the app's and Membrane's own folders, ...) that remote tools never read",
+            format!(
+                "that path is a credential or private folder (.ssh, .gnupg, .aws, .claude, .codex, {app}'s and Membrane's own folders, ...) that remote tools never read",
+                app = crate::config::product()
+            ),
         ));
     }
     if missing > 0 {

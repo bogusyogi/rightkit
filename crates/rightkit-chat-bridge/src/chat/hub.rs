@@ -854,9 +854,9 @@ pub fn on_local_reply(reply: ReplyMessage) {
     }
     let sessions = local_chats(store, Duration::from_secs(10));
     let Some(from) = sessions.iter().find(|s| is_chat(s, &reply.from_session_id)) else {
-        return note(
-            "A reply came from a chat the app does not list here; it was not relayed.".to_string(),
-        );
+        return note(super::brand::branded(
+            "A reply came from a chat @product@ does not list here; it was not relayed.",
+        ));
     };
     let routed = [reply.in_reply_to.as_deref(), Some(reply.msg_id.as_str())]
         .into_iter()
@@ -892,7 +892,7 @@ pub fn on_local_reply(reply: ReplyMessage) {
                     _ => {
                         return note(super::brand::branded(
                             "A reply could not be matched to one chat (it names no message \
-                             the app delivered, and more than one chat wrote to this one); \
+                             @product@ delivered, and more than one chat wrote to this one); \
                              it was not relayed. Use `@cli@ chat reply <message-id>`.",
                         ));
                     }

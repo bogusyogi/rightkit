@@ -5,6 +5,7 @@
 //! ```text
 //! peers [--local] [--json]           every chat that can be messaged, here and on linked computers
 //! send `<chat>` [`<text>`…] [--file PATH]… [--from CHAT] [--stdin] [--json] [--]   everything after `--` is text
+//! send --self [`<text>`…] [--from CHAT] [--stdin] [--json] [--]   to this computer's own QA inbox, no chat
 //! reply `<message-id>` [`<text>`…] [--file PATH]… [--stdin] [--json] [--]           answer a received message
 //!   `--file` (repeatable, #592): the files go first through @product@ Send over the device link to
 //!   the chat's computer, then the message, whose header there says where they were saved.
@@ -16,7 +17,7 @@
 //! install|uninstall [--claude] [--codex] [--muse] [--dry-run]   the @product@ skill for Claude and Codex, the plugin for Muse
 //! hook-delivery on|off|auto [--json]   how messages reach a busy Claude chat (chatClaudeHookDelivery)
 //! policy [list|get <key>|set <key> on|off] [--json]   the chat switches the notch does not publish
-//! inbox [--from CHAT|--session ID] [--all] [--ack] [--json]   messages kept for a chat
+//! inbox [--from CHAT|--session ID|--self] [--all] [--ack] [--json]   messages kept for a chat, or for the QA inbox
 //! post `<base64 envelope>`             (run over ssh by a linked computer) deliver one message here
 //!
 //! `said` exits 2 when it cannot show the sender's transcript (no route, no transcript, Chat off).
@@ -270,11 +271,14 @@ fn dispatch(mut args: Vec<String>, machine: bool) -> Result<(), String> {
             let p = Parsed::new(
                 args,
                 &["--from", "--session", "--refuse", "--reason"],
-                &["--all", "--ack", "--json"],
+                &["--all", "--ack", "--json", "--self"],
             )?;
             let machine = machine || p.flag("--json");
             if !p.positional.is_empty() {
                 return Err("inbox takes options only".into());
+            }
+            if p.flag("--self") && (p.value("--from").is_some() || p.value("--session").is_some()) {
+                return Err("--self is the QA inbox: give no --from or --session".into());
             }
             inbox(&p, machine)
         }
@@ -307,7 +311,7 @@ const HELP: &str = "@cli@ chat: messages between agent chats on this computer an
 
 Commands (@cli@ chat <command> --help shows one):
   peers      list the chats you can message, here and on linked computers
-  send       send text to one chat, or to several at once (--to, --all, --device, --kind)
+  send       send text to one chat, to several at once (--to, --all, --device, --kind), or to this computer's QA inbox (--self)
   reply      answer a message you received
   said       read what the user typed in the sender's chat
   confirm    ask the user's iPhone before a reserved action a guest or server asked for
@@ -321,7 +325,7 @@ Commands (@cli@ chat <command> --help shows one):
   hook-delivery  deliver to busy Claude chats through the plugin's hook: on, off or auto
   policy     read or set the chat switches the notch does not publish: @cli@ chat policy
   plugins    find the harnesses here and install @product@'s integration where it is missing
-  inbox     show messages kept for a chat, and receipts for them
+  inbox     show messages kept for a chat (or the QA inbox, --self), and receipts for them
   receipts   what happened to messages this chat sent (seen, picked up, released, ...)
   receipt    one message's receipt state and reason: @cli@ chat receipt <message-id>
 
@@ -384,6 +388,7 @@ example: @cli@ chat peers"
         "send" => {
             "usage: @cli@ chat send <chat> [<text>...] [--file PATH]... [--from CHAT] [--even-if-stale] [--stdin] [--json] [--]
        @cli@ chat send --to <chat> [--to <chat>...] [--device NAME] [--kind claude|codex|muse] [--all] [<text>...] [--from CHAT] [--stdin] [--json] [--]
+       @cli@ chat send --self [<text>...] [--from CHAT] [--stdin] [--json] [--]
 
 Send text to a chat and print the receipt. Write agent to agent, machine-minimal: facts, ids, paths, commands, results; no greetings, recaps or human-style explanation.
 <chat> is \"<chat> on <device>\"
@@ -397,6 +402,13 @@ The receipt names the chat it went to (name, machine, id, harness, liveness, las
   --device NAME  every chat on that computer (a link's name, or this one's)
   --kind KIND    every chat of that kind (claude, codex or muse)
   --all          every chat on every linked computer and here
+  --self         this computer's own QA inbox, for QA that must send a real message and reach no
+                 chat. It is the only recipient: no chat, --to, --device, --kind, --all, --file or
+                 --even-if-stale with it, and every word is text. The send takes the path a send to
+                 a chat takes (limits, sender proof and stamp, receipt, trace, Chat off refuses);
+                 only the last step differs: the message is written to the QA inbox, the receipt is
+                 `delivered`, and `@cli@ chat inbox --self` reads it. `--all` never reaches it and
+                 `peers` never lists it.
   Selectors count only before the chat or the first word of text; after that they
   are text (`send \"<chat>\" use --all here` sends that text to one chat).
   Groups skip stale chats and this chat. Each chat gets its own message id and
@@ -418,6 +430,7 @@ since a resend is a new message). Several chats: 2 if any refused
 or unsupported, else 3 if any unknown, else 0.
 
 examples: @cli@ chat send \"build on mac-mini\" please rerun the tests
+          @cli@ chat send --self QA probe
           @cli@ chat send --to \"planner on mac\" --to \"reviewer on dell\" ship it
           @cli@ chat send --kind codex --device dell status please
           @cli@ chat send \"build on dell\" --file report.pdf --file shot.png review these"
@@ -575,13 +588,15 @@ named). The Windows @launcher@ in the Claude Code plugin is removed only with --
 example: @cli@ chat uninstall --dry-run"
         }
         "inbox" => {
-            "usage: @cli@ chat inbox [--from CHAT|--session ID] [--all] [--ack] [--refuse ID [--reason TEXT]] [--json]
+            "usage: @cli@ chat inbox [--from CHAT|--session ID|--self] [--all] [--ack] [--refuse ID [--reason TEXT]] [--json]
 
 Show messages kept for a chat, and receipts for messages it sent. Unread ones only,
 without marking them read. Acknowledged messages are released: their senders get a
 receipt. Receipt lines are shown too (see `@cli@ chat receipts`).
   --from CHAT    the chat whose inbox to show
   --session ID   an exact session id (also for chats no longer listed)
+  --self         this computer's QA inbox, where `@cli@ chat send --self` delivers; not with
+                 --from or --session; the output has the same shape
   --all          include read messages
   --ack          mark what was printed as read (and the receipts shown as read)
   --refuse ID    refuse one held message: it is no longer shown, and its sender
@@ -621,7 +636,8 @@ example: @cli@ chat receipt 7f3a9c"
 }
 
 const SEND_USAGE: &str = "send needs <chat> and text: @cli@ chat send <chat> [<text>…] \
-     [--from CHAT] [--even-if-stale] [--stdin] [--json] [--]; or --to/--device/--kind/--all with text";
+     [--from CHAT] [--even-if-stale] [--stdin] [--json] [--]; or --to/--device/--kind/--all with text; \
+     or --self with text";
 const CONFIRM_USAGE: &str =
     "confirm needs: @cli@ chat confirm <message-id> --summary \"<exact intended action>\" [--json]";
 const SAID_USAGE: &str = "said needs one <message-id|chat>: @cli@ chat said <message-id|chat> \
@@ -1105,6 +1121,28 @@ fn refuse_routing_traced(error: &chat::ChatError, machine: bool, id: &str) -> Re
     std::process::exit(2);
 }
 
+/// `send --self`: the text goes to this computer's QA inbox by the path a send to a chat takes.
+fn send_self(text: &str, from: Option<&str>, machine: bool) -> Result<(), String> {
+    let (store, me) = open()?;
+    let id = chat::new_trace_id();
+    chat::trace::begin(&store, &id);
+    let sessions = chat::trace_result(&store, &id, "sender.discovery", || {
+        Ok::<_, String>(roster::local_sessions(&store))
+    })?;
+    let from = chat::trace_result(&store, &id, "sender.identify", || {
+        sender_from_sessions(&sessions, from)
+    })
+    .map_err(|e| trace_cli_error(&e, &id, machine))?;
+    match chat::send_self_traced(&store, &me, &from, text, &id) {
+        Ok(outcome) => finish(&outcome, machine),
+        Err(e @ chat::ChatError::Invalid(_)) => finish(
+            &chat::failed_traced("the QA inbox", &me.alias, &e, &id),
+            machine,
+        ),
+        Err(e) => Err(trace_cli_error(&e, &id, machine)),
+    }
+}
+
 /// `send`: one chat as before, or several when a selector is given (see `parse_send`).
 fn send_command(args: Vec<String>, machine: bool) -> Result<(), String> {
     let (picks, mut p) = parse_send(args)?;
@@ -1112,6 +1150,21 @@ fn send_command(args: Vec<String>, machine: bool) -> Result<(), String> {
     let from = p.value("--from");
     let even_if_stale = p.flag("--even-if-stale");
     let files = p.files();
+    if p.flag("--self") {
+        if !picks.is_empty() {
+            return Err(
+                "--self is the only recipient: give no --to, --device, --kind or --all".to_string(),
+            );
+        }
+        if !files.is_empty() {
+            return Err("--self takes text only: --file goes to a chat".to_string());
+        }
+        if even_if_stale {
+            return Err("--self is never stale: drop --even-if-stale".to_string());
+        }
+        let text = p.text()?;
+        return send_self(&text, from.as_deref(), machine);
+    }
     if !files.is_empty() {
         // One chat only (#592): a positional chat or a single --to.
         let to = match picks.as_slice() {
@@ -1182,6 +1235,10 @@ fn parse_send(args: Vec<String>) -> Result<(Vec<Pick>, Parsed), String> {
         if arg == "--" {
             p.literal = words.collect();
             break;
+        }
+        if leading && arg == "--self" {
+            p.flags.push(arg);
+            continue;
         }
         let selector = matches!(arg.as_str(), "--to" | "--device" | "--kind" | "--all");
         if leading && selector {
@@ -2374,9 +2431,13 @@ fn status(machine: bool) -> Result<(), String> {
 
 fn inbox(p: &Parsed, machine: bool) -> Result<(), String> {
     let store = Store::open_default().map_err(|e| e.to_string())?;
-    let session = match p.value("--session") {
-        Some(id) => id,
-        None => caller(&store, p.value("--from").as_deref())?.id,
+    let session = if p.flag("--self") {
+        chat::SELF_SESSION.to_string()
+    } else {
+        match p.value("--session") {
+            Some(id) => id,
+            None => caller(&store, p.value("--from").as_deref())?.id,
+        }
     };
     if let Some(id) = p.value("--refuse") {
         return refuse_held(

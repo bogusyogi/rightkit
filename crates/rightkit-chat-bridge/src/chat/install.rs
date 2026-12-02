@@ -279,10 +279,9 @@ fn retire_legacy(t: &Target) {
 
 fn install_one(t: &Target, dry: bool) -> Result<(&'static str, String), String> {
     if skill().is_empty() {
-        return Err(
-            "the host app supplied no chat skill (Brand::skill_markdown), so there is nothing to install"
-                .to_string(),
-        );
+        return Err(super::brand::branded(
+            "@product@ supplied no chat skill (Brand::skill_markdown), so there is nothing to install",
+        ));
     }
     if !t.root.is_dir() {
         return Ok(("skipped", format!("{} isn't set up here", t.root.display())));
@@ -332,7 +331,10 @@ fn install_one(t: &Target, dry: bool) -> Result<(&'static str, String), String> 
 
 fn uninstall_one(t: &Target, dry: bool) -> Result<(&'static str, String), String> {
     let Some(existing) = std::fs::read_to_string(&t.skill).ok() else {
-        return Ok(("absent", "the app skill isn't installed".into()));
+        return Ok((
+            "absent",
+            super::brand::branded("the @product@ skill isn't installed"),
+        ));
     };
     let h = hash(&existing);
     let owned = match recorded_hash(t) {
@@ -356,7 +358,11 @@ fn uninstall_one(t: &Target, dry: bool) -> Result<(&'static str, String), String
 const HOOK_SUFFIX: &str = " chat codex-hook";
 const HOOK_EVENTS: [&str; 3] = ["PostToolUse", "Stop", "UserPromptSubmit"];
 /// Said after every Codex hook install.
-pub const TRUST_NOTE: &str = "Codex runs a new hook only after you trust it: open Codex, run /hooks, and trust the app's three hooks.";
+pub fn trust_note() -> String {
+    super::brand::branded(
+        "Codex runs a new hook only after you trust it: open Codex, run /hooks, and trust @product@'s three hooks.",
+    )
+}
 
 fn hooks_path() -> PathBuf {
     codex_home().join("hooks.json")
@@ -501,11 +507,10 @@ fn hooks_one(uninstall: bool, dry: bool) -> Result<(&'static str, String), Strin
         return Ok((
             "unchanged",
             if uninstall {
-                "no the app hooks"
+                super::brand::branded("no @product@ hooks")
             } else {
-                "already installed"
-            }
-            .into(),
+                "already installed".to_string()
+            },
         ));
     }
     if dry {
@@ -532,9 +537,9 @@ fn hooks_one(uninstall: bool, dry: bool) -> Result<(&'static str, String), Strin
     Ok((
         "changed",
         if uninstall {
-            "removed the app's hooks".into()
+            super::brand::branded("removed @product@'s hooks")
         } else {
-            TRUST_NOTE.into()
+            trust_note()
         },
     ))
 }
@@ -577,9 +582,9 @@ fn line_key(line: &str) -> String {
 fn enable_hooks_feature(text: &str) -> Result<Option<String>, String> {
     let manual = "add `hooks = true` under [features] in config.toml yourself";
     if text.contains("\"\"\"") || text.contains("'''") {
-        return Err(format!(
-            "config.toml has multi-line strings the app won't edit; {manual}"
-        ));
+        return Err(super::brand::branded(&format!(
+            "config.toml has multi-line strings @product@ won't edit; {manual}"
+        )));
     }
     let mut section: Option<String> = None;
     let mut features_at = None;
@@ -601,9 +606,9 @@ fn enable_hooks_feature(text: &str) -> Result<Option<String>, String> {
         if t.starts_with('[') {
             // An array value continuing over lines, or a header the host app doesn't read.
             if section.as_deref() == Some("features") || section.is_none() {
-                return Err(format!(
-                    "config.toml has a layout the app won't edit; {manual}"
-                ));
+                return Err(super::brand::branded(&format!(
+                    "config.toml has a layout @product@ won't edit; {manual}"
+                )));
             }
             continue;
         }
@@ -626,9 +631,9 @@ fn enable_hooks_feature(text: &str) -> Result<Option<String>, String> {
             return if value == "true" {
                 Ok(None)
             } else {
-                Err(format!(
-                    "config.toml sets hooks = {value} under [features]; left as you set it, so the app's hooks won't run"
-                ))
+                Err(super::brand::branded(&format!(
+                    "config.toml sets hooks = {value} under [features]; left as you set it, so @product@'s hooks won't run"
+                )))
             };
         }
     }
@@ -767,12 +772,18 @@ fn muse_one(uninstall: bool, dry: bool) -> (&'static str, String, PathBuf) {
         let (ok, text) = muse_run(&muse, &["plugins", "remove", muse_plugin(), "--json"]);
         let gone = text.to_lowercase();
         return if ok {
-            done("changed", "removed the app plugin from Muse".into())
+            done(
+                "changed",
+                super::brand::branded("removed the @product@ plugin from Muse"),
+            )
         } else if gone.contains("not found")
             || gone.contains("not installed")
             || gone.contains("no such")
         {
-            done("absent", "the app plugin isn't installed in Muse".into())
+            done(
+                "absent",
+                super::brand::branded("the @product@ plugin isn't installed in Muse"),
+            )
         } else {
             done("failed", format!("muse plugins remove failed: {text}"))
         };
@@ -783,8 +794,9 @@ fn muse_one(uninstall: bool, dry: bool) -> (&'static str, String, PathBuf) {
     let Some(folder) = muse_plugin_dir() else {
         return done(
             "failed",
-            "the app plugin for Muse is missing from this install (plugins/muse/<plugin>); reinstall the app"
-                .into(),
+            super::brand::branded(
+                "the @product@ plugin for Muse is missing from this install (plugins/muse/<plugin>); reinstall @product@",
+            ),
         );
     };
     if dry {
@@ -1225,7 +1237,7 @@ fn launcher_changes(config: &Path, uninstall: bool, dry: bool) -> Vec<Change> {
         return vec![change(
             &installed_plugins_path(config),
             "skipped",
-            "the app plugin isn't installed in Claude Code".into(),
+            super::brand::branded("the @product@ plugin isn't installed in Claude Code"),
         )];
     }
     let source = launcher_source();
@@ -1247,9 +1259,10 @@ fn launcher_changes(config: &Path, uninstall: bool, dry: bool) -> Vec<Change> {
                     &dest,
                     "failed",
                     format!(
-                        "{} is missing beside {}.exe; reinstall the app",
+                        "{} is missing beside {}.exe; reinstall {}",
                         launcher(),
-                        brand().cli
+                        brand().cli,
+                        brand().product
                     ),
                 );
             };
@@ -1414,7 +1427,8 @@ fn read_discovery() -> serde_json::Value {
 }
 
 fn write_discovery(state: &serde_json::Value) -> Result<(), String> {
-    let path = discovery_path().ok_or("no the app state folder")?;
+    let path =
+        discovery_path().ok_or_else(|| super::brand::branded("no @product@ state folder"))?;
     rightkit_fs::atomic_write_with(
         &path,
         rightkit_fs::AtomicOptions {
@@ -1759,10 +1773,16 @@ pub fn run_plugins(args: Vec<String>, machine: bool) -> Result<(), String> {
 /// What `install --claude` and `status` say about messages to a busy Claude chat (`chatClaudeHookDelivery`).
 pub fn claude_hook_delivery_line(store: &super::store::Store) -> String {
     match store.claude_hook_delivery_mode() {
-        "on" => "Claude hook delivery: on (chatClaudeHookDelivery on); messages to a busy Claude chat go through the app plugin's hook.".to_string(),
+        "on" => super::brand::branded(
+            "Claude hook delivery: on (chatClaudeHookDelivery on); messages to a busy Claude chat go through the @product@ plugin's hook.",
+        ),
         "off" => "Claude hook delivery: off (chatClaudeHookDelivery off); messages to a busy Claude chat use the session socket.".to_string(),
-        _ if store.claude_plugin_hook_recent() => "Claude hook delivery: automatic, in use (the app plugin's hook ran here within 7 days).".to_string(),
-        _ => "Claude hook delivery: automatic; it will be used once the app plugin's hook runs in a Claude chat on this computer.".to_string(),
+        _ if store.claude_plugin_hook_recent() => super::brand::branded(
+            "Claude hook delivery: automatic, in use (the @product@ plugin's hook ran here within 7 days).",
+        ),
+        _ => super::brand::branded(
+            "Claude hook delivery: automatic; it will be used once the @product@ plugin's hook runs in a Claude chat on this computer.",
+        ),
     }
 }
 
@@ -1791,7 +1811,7 @@ pub fn run(subcommand: &str, args: Vec<String>, machine: bool) -> Result<(), Str
             .iter()
             .any(|c| c.target == "codex-hooks" && c.action == "changed");
         if subcommand != "uninstall" && hooks_changed && !report.dry_run {
-            println!("{TRUST_NOTE}");
+            println!("{}", trust_note());
         }
         if subcommand != "uninstall"
             && options.claude

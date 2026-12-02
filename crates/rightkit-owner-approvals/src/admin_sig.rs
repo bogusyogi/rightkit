@@ -32,6 +32,23 @@ use serde_json::{Value, json};
 
 use crate::PhoneError;
 
+fn enrol_refusal_text() -> String {
+    let command = match crate::cli_command() {
+        Some(cli) => format!("run `{cli} admin enrol` here"),
+        None => "run the admin enrol command here".to_string(),
+    };
+    format!(
+        "this phone's approval key is not enrolled at this computer (or was revoked); {command}"
+    )
+}
+
+fn switched_off_text(what: &str) -> String {
+    format!(
+        "{what} was switched off here; turn it on again in {} and enrol",
+        rightkit_app_host::host().product_name()
+    )
+}
+
 pub const APPROVE_TAG: &str = "pulse-admin-approve-1";
 /// How long one challenge can be answered.
 pub const CHALLENGE_TTL_MS: u64 = 60_000;
@@ -383,12 +400,7 @@ fn lookup(root: &Path, device_id: &str, key_id: &str) -> Result<PhoneKey, PhoneE
                 .into_iter()
                 .find(|k| k.key_id == key_id && k.device_id == device_id && live(k, &revoked))
         })
-        .ok_or_else(|| {
-            PhoneError::new(
-                "key_not_enrolled",
-                "this phone's approval key is not enrolled at this computer (or was revoked); run the admin enrol command here",
-            )
-        })
+        .ok_or_else(|| PhoneError::new("key_not_enrolled", enrol_refusal_text()))
 }
 
 /// The key file as the owner's own command edits it (Unix): the current root-owned file, or an
@@ -733,7 +745,7 @@ pub fn check(
     if locally_revoked_now(root, phone_id) {
         return Err(PhoneError::new(
             "key_not_enrolled",
-            "this phone's admin access was switched off here; turn it on again in the app and enrol",
+            switched_off_text("this phone's admin access"),
         ));
     }
     let (sig, nonce, key) = (
@@ -915,7 +927,7 @@ pub fn check_browser(
     if locally_revoked_now(root, device_id) {
         return Err(PhoneError::new(
             "key_not_enrolled",
-            "this device's approval access was switched off here; turn it on again in the app and enrol",
+            switched_off_text("this device's approval access"),
         ));
     }
     let (sig, nonce, key) = (
@@ -1277,7 +1289,7 @@ fn check_tagged(
     if locally_revoked_now(root, phone_id) {
         return Err(PhoneError::new(
             "key_not_enrolled",
-            "this phone's admin access was switched off here; turn it on again in the app and enrol",
+            switched_off_text("this phone's admin access"),
         ));
     }
     let (sig, nonce, key) = (
@@ -1322,10 +1334,7 @@ fn check_tagged(
             .iter()
             .any(|(k, d)| *k == key && d == phone_id)
         {
-            return Err(PhoneError::new(
-                "key_not_enrolled",
-                "this phone's approval key is not enrolled at this computer (or was revoked); run the admin enrol command here",
-            ));
+            return Err(PhoneError::new("key_not_enrolled", enrol_refusal_text()));
         }
         let expires = nonces.take(request_id, phone_id, &nonce, now)?;
         let message = signed_message(

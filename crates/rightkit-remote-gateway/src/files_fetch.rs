@@ -154,7 +154,10 @@ fn trusted_authority(url: &str) -> Option<&str> {
 fn host_refused() -> Refusal {
     Refusal::new(
         "host_not_allowed",
-        "that download URL is not on a ChatGPT file host the app accepts; files.fetch saves only files ChatGPT itself hands over",
+        format!(
+            "that download URL is not on a ChatGPT file host {app} accepts; files.fetch saves only files ChatGPT itself hands over",
+            app = crate::config::product()
+        ),
     )
 }
 
@@ -185,12 +188,18 @@ fn refusal_for(error: HttpError) -> Refusal {
         // A `Location` that is not an http(s) URL (redirect.rs `resolve_location`).
         HttpError::InvalidRequest(message) if message.contains("redirect") => Refusal::new(
             "download_failed",
-            "the download host sent a redirect the app does not follow",
+            format!(
+                "the download host sent a redirect {app} does not follow",
+                app = crate::config::product()
+            ),
         ),
         // The other typed redirect guards (userinfo, scheme, malformed target).
         HttpError::RedirectRefused { .. } => Refusal::new(
             "download_failed",
-            "the download host sent a redirect the app does not follow",
+            format!(
+                "the download host sent a redirect {app} does not follow",
+                app = crate::config::product()
+            ),
         ),
         _ => download_failed("the download host could not be reached"),
     }

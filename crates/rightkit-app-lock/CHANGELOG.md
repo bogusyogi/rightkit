@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Additive (pulse#774 UL-01): `pin_window::pin_dialog_reporting`, which reports a failed `RegisterClassW` or `CreateWindowExW` (operation name and the Windows error) to a caller-supplied function, so a PIN prompt that never appears leaves a trace. `pin_dialog` is unchanged and reports nothing.
+
 ## 0.1.1
 
 - Released with the `rightkit-fs` 0.5 dependency already on main (the published previous version still required `rightkit-fs` ^0.4, so consumers carried two `rightkit-fs` versions; bogusyogi/pulse#643).

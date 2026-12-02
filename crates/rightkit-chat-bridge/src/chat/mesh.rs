@@ -120,13 +120,13 @@ impl PeersState {
     pub fn note(&self) -> Option<String> {
         let error = self.error.as_ref()?;
         Some(match self.list_age_ms {
-            Some(age) => format!(
-                "device link: could not ask the app for the paired computers ({error}); using the list saved {} ago",
+            Some(age) => super::brand::branded(&format!(
+                "device link: could not ask @product@ for the paired computers ({error}); using the list saved {} ago",
                 age_words(age)
-            ),
-            None => format!(
-                "device link: could not ask the app for the paired computers ({error}); no saved list, so only ssh links are used"
-            ),
+            )),
+            None => super::brand::branded(&format!(
+                "device link: could not ask @product@ for the paired computers ({error}); no saved list, so only ssh links are used"
+            )),
         })
     }
 }
@@ -220,7 +220,9 @@ pub fn call(link: &Link, method: &str, params: Value) -> Result<Value, MeshFailu
     let provider = provider().ok_or_else(|| {
         MeshFailure::new(
             "mesh_off",
-            "the device link is not reachable from here (is the app running?)",
+            super::brand::branded(
+                "the device link is not reachable from here (is @product@ running?)",
+            ),
             false,
         )
     })?;
@@ -239,7 +241,9 @@ pub fn call_within(
     let provider = provider().ok_or_else(|| {
         MeshFailure::new(
             "mesh_off",
-            "the device link is not reachable from here (is the app running?)",
+            super::brand::branded(
+                "the device link is not reachable from here (is @product@ running?)",
+            ),
             false,
         )
     })?;

@@ -55,7 +55,10 @@ fn unreadable(why: &str) -> Refusal {
 pub fn no_browser() -> Refusal {
     Refusal::new(
         "no_browser",
-        "the front app is not a browser the app can read the page address from (Chrome, Edge, Brave or Firefox on Windows); bring the page to the front",
+        format!(
+            "the front app is not a browser {app} can read the page address from (Chrome, Edge, Brave or Firefox on Windows); bring the page to the front",
+            app = crate::config::product()
+        ),
     )
 }
 
@@ -102,9 +105,10 @@ fn find_parts(p: &NativePlatform, front: &FrontApp, family: Family) -> Result<Pa
     while let Some((el, depth)) = queue.pop_front() {
         seen += 1;
         if seen > MAX_NODES || started.elapsed() > BUDGET {
-            return Err(unreadable(
-                "the browser window is too large to read within the time the app allows (or its tree is still building: try again)",
-            ));
+            return Err(unreadable(&format!(
+                "the browser window is too large to read within the time {app} allows (or its tree is still building: try again)",
+                app = crate::config::product()
+            )));
         }
         let Some(raw) = p.read(&el) else { continue };
         if raw.native_role == "UIA_Document" {
@@ -159,9 +163,10 @@ pub fn read(front: &FrontApp) -> Result<Address> {
     let (doc, doc_raw) = match docs.len() {
         1 => docs.remove(0),
         0 => {
-            return Err(unreadable(
-                "The app could not find the page the browser shows (the browser may still be starting its accessibility tree: try again)",
-            ));
+            return Err(unreadable(&format!(
+                "{app} could not find the page the browser shows (the browser may still be starting its accessibility tree: try again)",
+                app = crate::config::product()
+            )));
         }
         _ => {
             return Err(unreadable(
@@ -170,9 +175,10 @@ pub fn read(front: &FrontApp) -> Result<Address> {
         }
     };
     if front.window_id.is_some() && p.window_of(&doc) != front.window_id {
-        return Err(unreadable(
-            "the page document is not in the browser window the app checked",
-        ));
+        return Err(unreadable(&format!(
+            "the page document is not in the browser window {app} checked",
+            app = crate::config::product()
+        )));
     }
     let url = doc_raw
         .value
@@ -181,16 +187,18 @@ pub fn read(front: &FrontApp) -> Result<Address> {
         .ok_or_else(|| unreadable("the browser did not give the page's own address"))?;
     // Never infer a scheme: the document's address must say it (`host_of` then requires https).
     let page_host = super::agent_secrets::host_of(&url).ok_or_else(|| {
-        unreadable(
-            "the page is not an https address the app will type into (https, default port, no user-info)",
-        )
+        unreadable(&format!(
+            "the page is not an https address {app} will type into (https, default port, no user-info)",
+            app = crate::config::product()
+        ))
     })?;
     if let Some((_, raw)) = &bar {
         let text = raw.value.as_deref().map(str::trim).unwrap_or("");
         if text.is_empty() {
-            return Err(unreadable(
-                "the browser's address bar has no text the app can read",
-            ));
+            return Err(unreadable(&format!(
+                "the browser's address bar has no text {app} can read",
+                app = crate::config::product()
+            )));
         }
         let same = bar_host(text)
             .is_some_and(|h| h == page_host.strip_prefix("www.").unwrap_or(&page_host));
@@ -221,7 +229,10 @@ pub fn guard_field(window: Option<u64>, doc: &El, el: &El) -> Result<()> {
     if window.is_some() && p.window_of(el) != window {
         return Err(field(
             "field_mismatch",
-            "the focused field is not in the browser window the app checked",
+            &format!(
+                "the focused field is not in the browser window {app} checked",
+                app = crate::config::product()
+            ),
         ));
     }
     let raw = p
@@ -252,9 +263,10 @@ fn in_frame(why: &str) -> Refusal {
 /// Anything unproven (no field found, budget spent) refuses; nothing is typed.
 fn in_top_document(p: &NativePlatform, doc: &El, field: &El) -> Result<()> {
     let unproven = || {
-        in_frame(
-            "The app could not prove the focused field is in the page itself and not in an embedded frame, so it types nothing; click a field of the page and try again",
-        )
+        in_frame(&format!(
+            "{app} could not prove the focused field is in the page itself and not in an embedded frame, so it types nothing; click a field of the page and try again",
+            app = crate::config::product()
+        ))
     };
     if p.read(doc).is_none() {
         return Err(unproven());

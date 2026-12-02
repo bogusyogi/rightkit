@@ -97,12 +97,13 @@ fn waiting(id: &str, what: &str) -> Refusal {
     Refusal::new(
         "approval_required",
         format!(
-            "{what} needs your approval on this computer (request {id}). Approve it in the app, then repeat the call{}",
+            "{what} needs your approval on this computer (request {id}). Approve it in {app}, then repeat the call{}",
             if what.ends_with(" session") {
                 "."
             } else {
                 " with approval set to that id."
-            }
+            },
+            app = crate::config::product()
         ),
     )
 }
@@ -294,14 +295,20 @@ pub(super) fn unlock_request_client(id: &str) -> Option<String> {
 fn not_engine() -> Refusal {
     Refusal::new(
         "approval_unavailable",
-        "the app's approval record is held by the engine, and this process is not the engine",
+        format!(
+            "{app}'s approval record is held by the engine, and this process is not the engine",
+            app = crate::config::product()
+        ),
     )
 }
 
 fn engine_unreachable() -> Refusal {
     Refusal::new(
         "approval_unavailable",
-        "the app's engine is not running, so this approval cannot be asked for or checked and nothing was done; start the app, then repeat the call",
+        format!(
+            "{app}'s engine is not running, so this approval cannot be asked for or checked and nothing was done; start {app}, then repeat the call",
+            app = crate::config::product()
+        ),
     )
 }
 
@@ -496,8 +503,10 @@ pub fn call_engine_tool(
 ) -> std::result::Result<Value, (String, String)> {
     let unreachable = || {
         (
-            "the app's engine is not running, so this tool cannot run; open the app and try again"
-                .to_string(),
+            format!(
+                "{app}'s engine is not running, so this tool cannot run; open {app} and try again",
+                app = crate::config::product()
+            ),
             "engine_unavailable".to_string(),
         )
     };
@@ -577,7 +586,8 @@ pub fn request_unlock_held(origin: Origin, summary: &str) -> Refusal {
         Ok(id) => Refusal::new(
             "chat_locked",
             format!(
-                "this chat is locked. The app asked the owner on this computer to unlock it (request {id}): Touch ID on a Mac, or the PIN. Repeat the call after they did; do not look for another way"
+                "this chat is locked. {app} asked the owner on this computer to unlock it (request {id}): Touch ID on a Mac, or the {app} PIN. Repeat the call after they did; do not look for another way",
+                app = crate::config::product()
             ),
         ),
         Err(refusal) => refusal,
@@ -723,7 +733,10 @@ pub fn decide_signed(
         }
         Some("os") => Err(Refusal::new(
             "unlock_needs_auth",
-            "an approval needs the owner's signed approval (Touch ID on a Mac) or the PIN; a caller's word that the system accepted the owner is not enough, and on Windows Hello cannot sign yet, so use the PIN",
+            format!(
+                "an approval needs the owner's signed approval (Touch ID on a Mac) or the {app} PIN; a caller's word that the system accepted the owner is not enough, and on Windows Hello cannot sign yet, so use the {app} PIN",
+                app = crate::config::product()
+            ),
         )),
         Some("pin") => {
             super::unlock::confirm_pin(pin.unwrap_or(""))?;
@@ -784,7 +797,10 @@ fn decide_inner(
     if is_unlock && !unlock && approve {
         return Err(Refusal::new(
             "unlock_needs_auth",
-            "an unlock is approved only with Touch ID (Mac) or the PIN, from the notch or the hub's PIN field",
+            format!(
+                "an unlock is approved only with Touch ID (Mac) or the {app} PIN, from the notch or the hub's PIN field",
+                app = crate::config::product()
+            ),
         ));
     }
     let decision = Decision {

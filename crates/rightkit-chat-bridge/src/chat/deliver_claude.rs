@@ -915,9 +915,9 @@ fn open_session(pid: u32, expected: &Expected) -> Result<Result<SessionFiles, St
     }
     let protocol = info["peerProtocol"].as_u64().unwrap_or(0);
     if protocol != PEER_PROTOCOL {
-        return Ok(Err(format!(
-            "This chat speaks messaging protocol {protocol}; the app speaks {PEER_PROTOCOL}."
-        )));
+        return Ok(Err(super::brand::branded(&format!(
+            "This chat speaks messaging protocol {protocol}; @product@ speaks {PEER_PROTOCOL}."
+        ))));
     }
     let socket = info["messagingSocketPath"]
         .as_str()
@@ -1486,9 +1486,9 @@ pub(super) fn deliver_by_hook(session: &LocalSession, env: &Envelope) -> Option<
     for _ in 0..HOOK_POLLS {
         std::thread::sleep(HOOK_POLL_GAP);
         if !codex_hook::pending_claude(&session.id, id) {
-            return Some(shim::delivered(
-                "The Claude chat read the message through the app's Claude plugin hook.",
-            ));
+            return Some(shim::delivered(&super::brand::branded(
+                "The Claude chat read the message through @product@'s Claude plugin hook.",
+            )));
         }
     }
     // Not claimed in the window: the chat's status can say `busy` after its turn ended (Claude
@@ -1499,13 +1499,13 @@ pub(super) fn deliver_by_hook(session: &LocalSession, env: &Envelope) -> Option<
         return None;
     }
     if codex_hook::pending_claude(&session.id, id) {
-        return Some(shim::queued(
-            "Waiting in the app for this Claude chat; it reads the message after its next tool call, when its turn ends, or with its next prompt.",
-        ));
+        return Some(shim::queued(&super::brand::branded(
+            "Waiting in @product@ for this Claude chat; it reads the message after its next tool call, when its turn ends, or with its next prompt.",
+        )));
     }
-    Some(shim::delivered(
-        "The Claude chat read the message through the app's Claude plugin hook.",
-    ))
+    Some(shim::delivered(&super::brand::branded(
+        "The Claude chat read the message through @product@'s Claude plugin hook.",
+    )))
 }
 
 /// How long a woken Desktop chat has to start its CLI (Desktop starts it with `--resume` when the
@@ -1834,7 +1834,9 @@ fn deliver_via_inner(
                     if writing.fired() {
                         shim::io(&format!("The chat did not take the message: {e}"))
                     } else {
-                        shim::gone("The chat closed the connection while the app was sending.")
+                        shim::gone(&super::brand::branded(
+                            "The chat closed the connection while @product@ was sending.",
+                        ))
                     }
                 })?;
         }
@@ -1883,7 +1885,7 @@ fn deliver_via_inner(
         }
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
-            return Ok(finish(shim::sent(unconfirmed(reply_socket))));
+            return Ok(finish(shim::sent(&unconfirmed(reply_socket))));
         }
         match rx.recv_timeout(left.min(STATUS_POLL)) {
             Ok(frame) => {
@@ -1915,7 +1917,7 @@ fn deliver_via_inner(
                     std::thread::sleep(STATUS_POLL);
                 }
                 return if heard_anything || !cfg!(windows) {
-                    Ok(finish(shim::sent(unconfirmed(reply_socket))))
+                    Ok(finish(shim::sent(&unconfirmed(reply_socket))))
                 } else {
                     Err(shim::auth_rejected(
                         "The chat closed the connection right after the handshake.",
@@ -1929,11 +1931,14 @@ fn deliver_via_inner(
 /// Why a `sent` receipt is not a confirmation. With the sending chat's own socket as the
 /// reply address, Claude's hold / refuse notice goes to that chat, not to the host app, so a held
 /// message looks the same as a taken one here.
-fn unconfirmed(reply_socket: Option<&str>) -> &'static str {
+fn unconfirmed(reply_socket: Option<&str>) -> String {
     if reply_socket.is_some() {
-        "Sent; delivery is not confirmed. Claude reports a hold or refusal to the sending chat, not to the app, so a message the receiving chat holds for its user's approval (for example in another permission mode) looks the same as one it took."
+        super::brand::branded(
+            "Sent; delivery is not confirmed. Claude reports a hold or refusal to the sending chat, not to @product@, so a message the receiving chat holds for its user's approval (for example in another permission mode) looks the same as one it took.",
+        )
     } else {
         "Sent; the chat gave no verdict (silence is normal), so delivery is not confirmed."
+            .to_string()
     }
 }
 

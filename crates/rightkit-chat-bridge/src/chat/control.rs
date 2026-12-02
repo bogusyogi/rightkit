@@ -212,7 +212,7 @@ fn trace_message_id(args: &Value) -> Option<String> {
 /// `is_unknown_outcome` means the request may still have been carried out.
 pub fn call(store: &Store, op: &str, args: Value, wait: Duration) -> Result<Value, String> {
     if !hub_running(store) {
-        return Err("Start the app and try again.".to_string());
+        return Err(super::brand::branded("Start @product@ and try again."));
     }
     let id = format!(
         "{}-{:x}-{}",
@@ -258,11 +258,11 @@ pub fn call(store: &Store, op: &str, args: Value, wait: Duration) -> Result<Valu
         if elapsed >= wait {
             // Never claimed: withdraw it. Claimed: the hub has it and is still working on it.
             if fs::remove_file(&request).is_ok() {
-                return Err(format!(
-                    "{UNKNOWN_OUTCOME}: The app did not answer within {} s; the request was \
+                return Err(super::brand::branded(&format!(
+                    "{UNKNOWN_OUTCOME}: @product@ did not answer within {} s; the request was \
                      withdrawn before the hub took it.",
                     wait.as_secs()
-                ));
+                )));
             }
             // The answer may have landed between the last look and the withdrawal.
             if let Ok(bytes) = fs::read(&reply)
@@ -276,12 +276,12 @@ pub fn call(store: &Store, op: &str, args: Value, wait: Duration) -> Result<Valu
                 // message accepted, and the hub keeps it in the chat's inbox should its
                 // delivery then fail) or the hub (it is answering, so the CLI reports that).
                 if settle(store, &id) {
-                    return Err(format!(
-                        "{ACCEPTED}: The app here has the message and is still delivering it (no \
+                    return Err(super::brand::branded(&format!(
+                        "{ACCEPTED}: @product@ here has the message and is still delivering it (no \
                          verdict from the chat within {} s); it reaches the chat once, or is \
                          kept in the chat's inbox.",
                         wait.as_secs()
-                    ));
+                    )));
                 }
                 let grace = Instant::now();
                 while grace.elapsed() < SETTLE_GRACE {
@@ -294,11 +294,11 @@ pub fn call(store: &Store, op: &str, args: Value, wait: Duration) -> Result<Valu
                     std::thread::sleep(Duration::from_millis(100));
                 }
             }
-            return Err(format!(
-                "{UNKNOWN_OUTCOME}: The app did not answer within {} s; the request may still be \
+            return Err(super::brand::branded(&format!(
+                "{UNKNOWN_OUTCOME}: @product@ did not answer within {} s; the request may still be \
                  carried out.",
                 wait.as_secs()
-            ));
+            )));
         }
         if elapsed >= CLAIM_WITHIN && request.exists() {
             let withdrawn = fs::remove_file(&request).is_ok();
@@ -317,8 +317,8 @@ pub fn call(store: &Store, op: &str, args: Value, wait: Duration) -> Result<Valu
                 }),
             );
             if let Some(silent) = silent_ms.filter(|s| *s >= READER_FRESH_MS) {
-                return Err(format!(
-                    "{UNKNOWN_OUTCOME}: the app hub is running but its request reader has \
+                return Err(super::brand::branded(&format!(
+                    "{UNKNOWN_OUTCOME}: the @product@ hub is running but its request reader has \
                      not answered for {} s, so it is not picking up requests ({}).",
                     silent / 1000,
                     if withdrawn {
@@ -326,17 +326,17 @@ pub fn call(store: &Store, op: &str, args: Value, wait: Duration) -> Result<Valu
                     } else {
                         "the hub took it at the last moment and may still carry it out"
                     }
-                ));
+                )));
             }
-            return Err(format!(
-                "{UNKNOWN_OUTCOME}: the app hub did not pick the request up within {} s ({}).",
+            return Err(super::brand::branded(&format!(
+                "{UNKNOWN_OUTCOME}: the @product@ hub did not pick the request up within {} s ({}).",
                 CLAIM_WITHIN.as_secs(),
                 if withdrawn {
                     "it was withdrawn, so nothing was done"
                 } else {
                     "the hub took it at the last moment and may still carry it out"
                 }
-            ));
+            )));
         }
         // A reply usually lands within a second (a local delivery); a slow one (ssh) is awaited
         // with longer and longer pauses, so a long wait is not a busy one.

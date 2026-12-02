@@ -139,7 +139,8 @@ fn unavailable(why: impl std::fmt::Display) -> Refusal {
     Refusal::new(
         "settings_unavailable",
         format!(
-            "the app's own copy of the security settings cannot be read ({why}), so every protected gate stays off until it can"
+            "{app}'s own copy of the security settings cannot be read ({why}), so every protected gate stays off until it can",
+            app = crate::config::product()
         ),
     )
 }
@@ -355,7 +356,10 @@ fn parse(text: &str) -> std::result::Result<Stored, String> {
     let value: Value = serde_json::from_str(text).map_err(|_| DAMAGED.to_string())?;
     // Version 2 (no owner checks) still loads; every write is version 3.
     if !matches!(value["v"].as_u64(), Some(2 | 3)) {
-        return Err("the stored settings are a version this the app does not know".into());
+        return Err(format!(
+            "the stored settings are a version this {app} does not know",
+            app = crate::config::product()
+        ));
     }
     let mut values = read_values(&value["values"])?;
     let pin_set = value["pinSet"].as_bool() == Some(true);

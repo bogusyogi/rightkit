@@ -10,8 +10,7 @@ use rightkit_agent_gateway::audit::{AuditSink, Entry};
 use serde_json::{Map, Value, json};
 
 pub use rightkit_owner_approvals::audit::{
-    FILE, SECURITY_FILE, append_activity, client, extension, record_secret, record_security,
-    short_id,
+    FILE, SECURITY_FILE, append_activity, client, extension, record_security, short_id,
 };
 
 /// The Activity file as the core gate's audit sink: one JSON line per row, `at` in seconds.
@@ -22,6 +21,7 @@ impl AuditSink for ActivityFile {
     fn record(&self, entry: &Entry<'_>) -> std::result::Result<(), String> {
         let mut line = json!({
             "v": 1,
+            "event_id": rightkit_logs::identity::random_uuid(),
             "at": entry.at_ms().max(0) / 1000,
             "client": entry.agent_name.unwrap_or_default(),
             "origin": entry.origin.unwrap_or_default().as_str(),
@@ -36,6 +36,71 @@ impl AuditSink for ActivityFile {
         append_activity(&line);
         Ok(())
     }
+}
+
+/// The record of one saved-login or saved-card step (`agent_secrets.rs`): the tool, the client's
+/// short name, the site host the host app itself verified, the field's NAME, the outcome and, for a
+/// payment, the amount in cents and the card's last four digits. The owner asked for amount and
+/// merchant in the audit; never a value, a label of the saved item or anything the agent wrote.
+/// Best effort. Carries an `event_id` like every other Activity line the gateway writes.
+pub fn record_secret(
+    client_key: &str,
+    tool: &str,
+    host: &str,
+    field: &str,
+    outcome: &str,
+    amount_cents: Option<u64>,
+    last4: Option<&str>,
+) {
+    let kind: String = client_key
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(16)
+        .collect();
+    let short: String = client_key
+        .split_once(':')
+        .map(|(_, id)| id)
+        .unwrap_or("")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(8)
+        .collect();
+    let clean = |text: &str, max: usize| -> String {
+        text.chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            .take(max)
+            .collect()
+    };
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let mut record = json!({
+        "v": 1,
+        "event_id": rightkit_logs::identity::random_uuid(),
+        "at": at,
+        "client": "engine",
+        "origin": "local",
+        "tool": clean(tool, 32),
+        "chatKind": kind,
+        "chatId": short,
+        "host": clean(host, 253),
+        "field": clean(field, 16),
+        "outcome": clean(outcome, 32),
+    });
+    if let Some(fields) = record.as_object_mut() {
+        if let Some(cents) = amount_cents {
+            fields.insert("amountCents".into(), json!(cents));
+        }
+        if let Some(last4) = last4 {
+            let digits: String = last4.chars().filter(char::is_ascii_digit).take(4).collect();
+            fields.insert("cardLast4".into(), json!(digits));
+        }
+    }
+    append_activity(&record);
 }
 
 /// Writes the record of one finished call. Best effort: failures are ignored.

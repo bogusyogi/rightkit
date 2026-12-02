@@ -123,7 +123,10 @@ pub fn check(bytes: &[u8]) -> Result<Summary> {
         if flags & 1 != 0 {
             return Err(Refusal::new(
                 "encrypted",
-                "the document package is encrypted; the app does not open protected documents",
+                format!(
+                    "the document package is encrypted; {app} does not open protected documents",
+                    app = crate::config::product()
+                ),
             ));
         }
         if packed == 0xFFFF_FFFF || unpacked == 0xFFFF_FFFF {
@@ -142,7 +145,10 @@ pub fn check(bytes: &[u8]) -> Result<Summary> {
         if let Some(kind) = active_content(&name) {
             return Err(Refusal::new(
                 "active_content",
-                format!("the document carries {kind}, which the app does not open or write"),
+                format!(
+                    "the document carries {kind}, which {app} does not open or write",
+                    app = crate::config::product()
+                ),
             ));
         }
         if unpacked > MAX_ENTRY_BYTES {

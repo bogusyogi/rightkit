@@ -30,7 +30,7 @@
 //! scrubbed environment, and anything on Windows.
 
 mod imp {
-    use super::super::gptchat::{PROMPT_MAX, STAMP, invalid, need_enabled, need_gateway, text_of};
+    use super::super::gptchat::{PROMPT_MAX, invalid, need_enabled, need_gateway, stamp, text_of};
     use super::super::settings::Settings;
     use super::super::{Origin, Refusal, Result, approvals, confine, files_write, term};
     use rightkit_child_process::OwnedCommand;
@@ -219,8 +219,15 @@ mod imp {
             ));
         }
 
-        let state = rightkit_app_host::state_directory()
-            .map_err(|_| Refusal::new("spawn_failed", "the app's state folder is not available"))?;
+        let state = rightkit_app_host::state_directory().map_err(|_| {
+            Refusal::new(
+                "spawn_failed",
+                format!(
+                    "{app}'s state folder is not available",
+                    app = crate::config::product()
+                ),
+            )
+        })?;
         let dir = state.join("chat-start");
         let _ = rightkit_fs::ensure_private_dir(&dir);
         let id: String = approvals::bind_of(&[
@@ -232,7 +239,7 @@ mod imp {
         let stdin_path = dir.join(format!("{id}.in"));
         let log_path = dir.join(format!("{id}.log"));
         let full = rightkit_agent_gateway::content::stamped(
-            STAMP,
+            &stamp(),
             &format!(
                 "When you have finished, report the result to ChatGPT with: {} chat send ChatGPT \"<short summary>\" (it reads that with chat_inbox).\n\n{prompt}",
                 app_command()

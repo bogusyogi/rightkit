@@ -406,7 +406,15 @@ fn spot_run(
 ) -> Result<&'static str> {
     use std::io::Write;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
-    let unavailable = || Refusal::new("read_failed", "the app's state folder is not available");
+    let unavailable = || {
+        Refusal::new(
+            "read_failed",
+            format!(
+                "{app}'s state folder is not available",
+                app = crate::config::product()
+            ),
+        )
+    };
     let path = spot_path().ok_or_else(unavailable)?;
     if let Some(dir) = path.parent() {
         let _ = rightkit_fs::ensure_private_dir(dir);
@@ -816,7 +824,10 @@ mod imp {
             if rightkit_automation::InputWatch::count(&watch).is_none() {
                 return Err(Refusal::new(
                     "lease_refused",
-                    "the foreground lease was not given: the app cannot watch for your keyboard and pointer, so it could not tell when you return",
+                    format!(
+                        "the foreground lease was not given: {app} cannot watch for your keyboard and pointer, so it could not tell when you return",
+                        app = crate::config::product()
+                    ),
                 ));
             }
             auto.set_input_watch(Some(Arc::new(watch)));
@@ -943,7 +954,10 @@ mod imp {
                         "accessibility",
                         "Accessibility (always-on agent)",
                         word(status.accessibility),
-                        "Lets the always-on agent read and drive app windows (except the apps you block). macOS grants it to the engine, not to the notch.",
+                        &format!(
+                            "Lets the always-on agent read and drive app windows (except the apps you block). macOS grants it to the engine ({engine}), not to the notch.",
+                            engine = crate::config::config().engine_executable
+                        ),
                     ),
                     grant_row(
                         "screenRecording",
@@ -955,7 +969,10 @@ mod imp {
                         "automation",
                         "Automation (always-on agent)",
                         word(apple_events::granted()),
-                        "Lets the always-on agent script System Events and Finder (press keys and menu items in them). macOS asks once per app, for the engine, not the notch.",
+                        &format!(
+                            "Lets the always-on agent script System Events and Finder (press keys and menu items in them). macOS asks once per app, for the engine ({engine}), not the notch.",
+                            engine = crate::config::config().engine_executable
+                        ),
                     ),
                 ],
             )
@@ -1163,8 +1180,9 @@ mod imp {
         Err(Refusal::new(
             "permission_missing",
             format!(
-                "The app does not have the {} permission on this computer; grant it in System Settings (Privacy & Security). A remote call never asks for it; the owner presses Allow in the app's Permissions.",
-                missing.join(" and ")
+                "{app} does not have the {} permission on this computer; grant it in System Settings (Privacy & Security). A remote call never asks for it; the owner presses Allow in {app}'s Permissions.",
+                missing.join(" and "),
+                app = crate::config::product()
             ),
         ))
     }
@@ -1408,8 +1426,15 @@ mod imp {
         win: &Win,
         cap: u64,
     ) -> Result<(Vec<u8>, rightkit_automation::ShotReport)> {
-        let dir = rightkit_app_host::state_directory()
-            .map_err(|_| Refusal::new("read_failed", "the app's state folder is not available"))?;
+        let dir = rightkit_app_host::state_directory().map_err(|_| {
+            Refusal::new(
+                "read_failed",
+                format!(
+                    "{app}'s state folder is not available",
+                    app = crate::config::product()
+                ),
+            )
+        })?;
         let _ = rightkit_fs::ensure_private_dir(&dir);
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1437,7 +1462,10 @@ mod imp {
         if bytes.len() as u64 > cap {
             return Err(Refusal::new(
                 "too_large",
-                "the screenshot is larger than the image cap in the app's settings (remoteImageMaxBytes)",
+                format!(
+                    "the screenshot is larger than the image cap in {app} Settings (remoteImageMaxBytes)",
+                    app = crate::config::product()
+                ),
             ));
         }
         Ok(bytes)
@@ -1584,7 +1612,10 @@ mod imp {
         if !settings.spot_takeover {
             return Err(Refusal::new(
                 "takeover_off",
-                "handing the user part of the screen is turned off in the app's settings (remoteScreenSpotTakeover)",
+                format!(
+                    "handing the user part of the screen is turned off in {app} Settings (remoteScreenSpotTakeover)",
+                    app = crate::config::product()
+                ),
             ));
         }
 
@@ -1626,7 +1657,10 @@ mod imp {
         if blocked(settings, &app) {
             return Err(Refusal::new(
                 "window_not_approved",
-                "that app is blocked in the app's settings (remoteBlockedApps)",
+                format!(
+                    "that app is blocked in {app} Settings (remoteBlockedApps)",
+                    app = crate::config::product()
+                ),
             ));
         }
         // The region: the element's frame cut to its window. No frame, or nothing left on screen,
@@ -1653,10 +1687,11 @@ mod imp {
             format!("{role} \"{name}\"")
         };
         let summary = format!(
-            "hand control to you: show only {shown} in {} window \"{}\" and dim the rest of the screen, for up to {} min. The app reads and captures nothing meanwhile; you act there, then press Done",
+            "hand control to you: show only {shown} in {} window \"{}\" and dim the rest of the screen, for up to {} min. {app} reads and captures nothing meanwhile; you act there, then press Done",
             issued.app_name,
             masked(&window.title),
             secs.div_ceil(60),
+            app = crate::config::product()
         );
         let started = issued.started.unwrap_or(0).to_be_bytes();
         let pid = issued.pid.to_be_bytes();
@@ -1834,7 +1869,10 @@ mod imp {
         if blocked(settings, &app) {
             return Err(Refusal::new(
                 "window_not_approved",
-                "that app is blocked in the app's settings (remoteBlockedApps)",
+                format!(
+                    "that app is blocked in {app} Settings (remoteBlockedApps)",
+                    app = crate::config::product()
+                ),
             ));
         }
         if let Action::Click {
@@ -1977,9 +2015,10 @@ mod imp {
             summary.push_str(&format!(" (risky: {})", class.label()));
         }
         if unidentified {
-            summary.push_str(
-                " (submits: The app could not tell what this control is, so it may send, buy or delete)",
-            );
+            summary.push_str(&format!(
+                " (submits: {app} could not tell what this control is, so it may send, buy or delete)",
+                app = crate::config::product()
+            ));
         } else if submits {
             summary.push_str(" (submits: this may send, buy or publish)");
         }
@@ -2227,7 +2266,10 @@ mod imp {
     fn sensitive_input() -> Refusal {
         Refusal::new(
             "sensitive_input",
-            "The app does not type a password, card number, bank detail or government ID for an agent; the user types it, or uses their password manager or the system's autofill and confirms each one",
+            format!(
+                "{app} does not type a password, card number, bank detail or government ID for an agent; the user types it, or uses their password manager or the system's autofill and confirms each one",
+                app = crate::config::product()
+            ),
         )
     }
 
@@ -2263,7 +2305,10 @@ mod imp {
                 if !settings.form_fill {
                     return Err(Refusal::new(
                         "form_fill_off",
-                        "form fill is turned off in the app's settings (remoteFormFill)",
+                        format!(
+                            "form fill is turned off in {app} Settings (remoteFormFill)",
+                            app = crate::config::product()
+                        ),
                     ));
                 }
                 if !spec["text"].is_null() {
@@ -2276,7 +2321,10 @@ mod imp {
                     .ok_or_else(|| {
                         Refusal::new(
                             "profile_missing",
-                            "that detail is not in the profile in the app's settings (remoteFormFillProfile)",
+                            format!(
+                                "that detail is not in the profile in {app} Settings (remoteFormFillProfile)",
+                                app = crate::config::product()
+                            ),
                         )
                     })?;
                 let mut copy = spec.clone();

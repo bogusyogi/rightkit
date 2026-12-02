@@ -75,12 +75,16 @@ pub trait ApprovalHooks: Send + Sync {
     fn is_engine_process(&self) -> bool;
 }
 
-/// The hooks used before [`set_hooks`]: no PIN, nothing to void, not the engine.
+/// The hooks used before [`set_hooks`]: no PIN service is installed, so a PIN check cannot be
+/// answered and every path that needs "no PIN is set" refuses; nothing to void, not the engine.
 struct NoHooks;
 
 impl ApprovalHooks for NoHooks {
     fn pin_is_set(&self) -> Result<bool> {
-        Ok(false)
+        Err(Refusal::new(
+            "pin_unavailable",
+            "no PIN service is installed in this process",
+        ))
     }
     fn confirm_pin(&self, _pin: &str) -> Result<()> {
         Err(Refusal::new(
@@ -197,6 +201,19 @@ pub(crate) fn verify_phone_signature(
             "the elevated service is not available",
         )),
     }
+}
+
+static CLI_COMMAND: OnceLock<&'static str> = OnceLock::new();
+
+/// Sets the host's command-line name (for example `pulse`), which refusals the phone shows use to
+/// say which command to run again. Only the first call takes effect; returns `false` otherwise.
+/// Without it the refusals say "the admin enrol command" instead.
+pub fn set_cli_command(name: &'static str) -> bool {
+    CLI_COMMAND.set(name).is_ok()
+}
+
+pub(crate) fn cli_command() -> Option<&'static str> {
+    CLI_COMMAND.get().copied()
 }
 
 static ADMIN_KEY_FILE: OnceLock<String> = OnceLock::new();

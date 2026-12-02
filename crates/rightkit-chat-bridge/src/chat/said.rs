@@ -721,9 +721,9 @@ pub fn read_local(
         Some("muse") => &["muse"],
         None => &["claude", "codex", "muse"],
         Some(other) if super::codex_hook::valid_hook_harness(other) => {
-            return Err(SaidError::Refused(format!(
-                "The app has no reader for {other} chats' history, so it cannot show what the user typed there"
-            )));
+            return Err(SaidError::Refused(super::brand::branded(&format!(
+                "@product@ has no reader for {other} chats' history, so it cannot show what the user typed there"
+            ))));
         }
         Some(other) => {
             return Err(SaidError::Refused(format!(

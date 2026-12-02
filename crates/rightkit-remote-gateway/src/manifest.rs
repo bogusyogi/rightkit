@@ -48,11 +48,17 @@ pub fn require(name: &str) -> Result<Tool> {
     match tools().into_iter().find(|tool| tool.name == name) {
         None => Err(Refusal::new(
             "unknown_tool",
-            format!("{name} is not in the app's remote tool manifest"),
+            format!(
+                "{name} is not in {app}'s remote tool manifest",
+                app = crate::config::product()
+            ),
         )),
         Some(tool) if !tool.built || !tool.gated => Err(Refusal::new(
             "not_built",
-            format!("{name} is not built into this the app yet"),
+            format!(
+                "{name} is not built into this {app} yet",
+                app = crate::config::product()
+            ),
         )),
         Some(tool) => Ok(tool),
     }

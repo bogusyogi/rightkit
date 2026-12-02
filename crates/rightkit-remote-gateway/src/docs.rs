@@ -192,7 +192,10 @@ pub fn read(
         Format::LegacyOffice if package::ole_encrypted(&bytes) => {
             return Err(Refusal::new(
                 "encrypted",
-                "the Office file is password protected; the app does not open protected documents",
+                format!(
+                    "the Office file is password protected; {app} does not open protected documents",
+                    app = crate::config::product()
+                ),
             ));
         }
         _ => {}
@@ -214,9 +217,15 @@ pub fn read(
         return Err(Refusal::new(
             "unreadable",
             if kind == "pdf" {
-                "the PDF has no text on any page (a scan); the app does not run OCR"
+                format!(
+                    "the PDF has no text on any page (a scan); {app} does not run OCR",
+                    app = crate::config::product()
+                )
             } else {
-                "the document has no text; the app does not run OCR"
+                format!(
+                    "the document has no text; {app} does not run OCR",
+                    app = crate::config::product()
+                )
             },
         ));
     }
@@ -424,7 +433,10 @@ fn extract(bytes: Vec<u8>) -> Result<(&'static str, Vec<String>)> {
         Ok(Ok(Err(error))) => Err(refusal(error)),
         Ok(Err(_)) | Err(mpsc::RecvTimeoutError::Disconnected) => Err(Refusal::new(
             "unreadable",
-            "the document could not be read (it is damaged or not a document the app can read)",
+            format!(
+                "the document could not be read (it is damaged or not a document {app} can read)",
+                app = crate::config::product()
+            ),
         )),
         Err(mpsc::RecvTimeoutError::Timeout) => Err(Refusal::new(
             "timed_out",
@@ -470,23 +482,36 @@ pub(super) fn refusal(error: DocsError) -> Refusal {
     match error {
         DocsError::Encrypted => Refusal::new(
             "encrypted",
-            "the document is encrypted; the app does not open protected documents",
+            format!(
+                "the document is encrypted; {app} does not open protected documents",
+                app = crate::config::product()
+            ),
         ),
         DocsError::MacroEnabled(_) => Refusal::new(
             "active_content",
-            "the document carries macros, which the app does not open or write",
+            format!(
+                "the document carries macros, which {app} does not open or write",
+                app = crate::config::product()
+            ),
         ),
         DocsError::UnsupportedFormat(_) => Refusal::new(
             "unsupported_format",
             "docs.read reads PDF, DOCX and XLSX; this file is none of those",
         ),
-        DocsError::TooLarge { .. } | DocsError::ArchiveLimit(_) => {
-            Refusal::new("too_large", "the document is larger than the app reads")
-        }
+        DocsError::TooLarge { .. } | DocsError::ArchiveLimit(_) => Refusal::new(
+            "too_large",
+            format!(
+                "the document is larger than {app} reads",
+                app = crate::config::product()
+            ),
+        ),
         DocsError::Io(_) => Refusal::new("read_failed", "could not read the document"),
         _ => Refusal::new(
             "unreadable",
-            "the document could not be read (it is damaged or not a document the app can read)",
+            format!(
+                "the document could not be read (it is damaged or not a document {app} can read)",
+                app = crate::config::product()
+            ),
         ),
     }
 }

@@ -148,7 +148,10 @@ pub fn stop(settings: &Settings, origin: Origin, args: &Value) -> Result<Value> 
     if pid == me || my_parent == Some(pid) {
         return Err(Refusal::new(
             "refused",
-            "The app does not stop itself or the program that started it",
+            format!(
+                "{app} does not stop itself or the program that started it",
+                app = crate::config::product()
+            ),
         ));
     }
     let checked = |why: &str| -> Result<()> {

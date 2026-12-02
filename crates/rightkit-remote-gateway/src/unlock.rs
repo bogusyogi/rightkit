@@ -210,7 +210,11 @@ pub fn require(settings: &Settings, call: &Call) -> Result<()> {
 fn unidentified() -> Refusal {
     Refusal::new(
         "chat_unidentified",
-        "The app cannot tell which chat is asking, so it cannot ask the owner to unlock it. Pass this chat's session id as fromChat (CLAUDE_CODE_SESSION_ID for Claude Code, CODEX_THREAD_ID for Codex), or run the tool through `pulse act`",
+        format!(
+            "{app} cannot tell which chat is asking, so it cannot ask the owner to unlock it. Pass this chat's session id as fromChat (CLAUDE_CODE_SESSION_ID for Claude Code, CODEX_THREAD_ID for Codex), or run the tool through `{cli} act`",
+            app = crate::config::product(),
+            cli = rightkit_chat_bridge::chat::brand::brand().cli
+        ),
     )
 }
 
@@ -234,7 +238,10 @@ fn verify_chat(id: &str, caller: Caller) -> Result<Chat> {
     let Some(chat) = chat_info(id) else {
         return Err(Refusal::new(
             "chat_unknown",
-            "The app does not list a live chat with that session id on this computer, so it cannot ask the owner to unlock it",
+            format!(
+                "{app} does not list a live chat with that session id on this computer, so it cannot ask the owner to unlock it",
+                app = crate::config::product()
+            ),
         ));
     };
     // The id is a claim. Where the chat's own process is known (Claude), the caller must be that
@@ -305,7 +312,12 @@ pub fn require_submitter(settings: &Settings, requester: &Requester) -> Result<(
         Requester::Chat(id) | Requester::AgentFor(id) => {
             let chat = verify_chat(id, Caller::Verified)?;
             let _client = approvals::set_client(&format!("chat:{id}"));
-            unlocked_or_ask(settings, id, &chat, "through the app's own acting agent")
+            unlocked_or_ask(
+                settings,
+                id,
+                &chat,
+                &format!("through {}'s own acting agent", crate::config::product()),
+            )
         }
     }
 }
@@ -520,7 +532,10 @@ fn pin_store() -> Result<rightkit_credentials::Store> {
     let unavailable = |why: String| {
         Refusal::new(
             "pin_unavailable",
-            format!("the OS credential store cannot hold the PIN: {why}"),
+            format!(
+                "the OS credential store cannot hold the {app} PIN: {why}",
+                app = crate::config::product()
+            ),
         )
     };
     let namespace = rightkit_credentials::Namespace::new(PIN_SERVICE.to_string())
@@ -594,7 +609,13 @@ fn pin_matches(stored: &str, pin: &str) -> bool {
 /// verify), no control characters.
 fn checkable_pin(pin: &str) -> Result<()> {
     if pin.is_empty() || pin.chars().count() > PIN_MAX || pin.chars().any(char::is_control) {
-        return Err(Refusal::new("pin_invalid", "that is not a valid PIN"));
+        return Err(Refusal::new(
+            "pin_invalid",
+            format!(
+                "that is not a valid {app} PIN",
+                app = crate::config::product()
+            ),
+        ));
     }
     Ok(())
 }
@@ -605,7 +626,10 @@ fn valid_pin(pin: &str) -> Result<()> {
     if !(PIN_MIN..=PIN_MAX).contains(&n) || pin.chars().any(char::is_control) {
         return Err(Refusal::new(
             "pin_invalid",
-            format!("a PIN is {PIN_MIN} to {PIN_MAX} characters with no control characters"),
+            format!(
+                "a {app} PIN is {PIN_MIN} to {PIN_MAX} characters with no control characters",
+                app = crate::config::product()
+            ),
         ));
     }
     Ok(())
@@ -719,14 +743,20 @@ fn verify_pin(pin: &str) -> Result<()> {
             log_refused("pin", "pin_lost");
             return Err(Refusal::new(
                 "pin_lost",
-                "the PIN was set but its stored hash is gone (deleted or reset from outside the app), so no PIN can be checked; on a Mac, reset it from the notch (Lost PIN, signed with Touch ID by the notch's enrolled key); Windows Hello cannot prove a reset yet",
+                format!(
+                    "the {app} PIN was set but its stored hash is gone (deleted or reset from outside {app}), so no PIN can be checked; on a Mac, reset it from the notch (Lost PIN, signed with Touch ID by the notch's enrolled key); Windows Hello cannot prove a reset yet",
+                    app = crate::config::product()
+                ),
             ));
         }
         None => {
             log_refused("pin", "pin_not_set");
             return Err(Refusal::new(
                 "pin_not_set",
-                "no PIN is set; set one in the app settings, or on a Mac unlock with Touch ID in the notch",
+                format!(
+                    "no {app} PIN is set; set one in {app} settings, or on a Mac unlock with Touch ID in the notch",
+                    app = crate::config::product()
+                ),
             ));
         }
     };
@@ -784,9 +814,15 @@ pub fn confirm_pin(pin: &str) -> Result<()> {
 pub fn pin_set(pin: &str, current: Option<&str>) -> Result<()> {
     valid_pin(pin)?;
     if pin_is_set()? {
-        let current = current
-            .filter(|c| !c.is_empty())
-            .ok_or_else(|| Refusal::new("pin_wrong", "the current PIN is needed to change it"))?;
+        let current = current.filter(|c| !c.is_empty()).ok_or_else(|| {
+            Refusal::new(
+                "pin_wrong",
+                format!(
+                    "the current {app} PIN is needed to change it",
+                    app = crate::config::product()
+                ),
+            )
+        })?;
         verify_pin(current)?;
     }
     let hashed = hash_pin(pin)?;
@@ -927,7 +963,10 @@ pub fn authorise_recovery(
         log_refused("recovery", "unlock_needs_auth");
         return Err(Refusal::new(
             "unlock_needs_auth",
-            "recovery runs in the app notch on this computer, never from another program",
+            format!(
+                "recovery runs in the {app} notch on this computer, never from another program",
+                app = crate::config::product()
+            ),
         ));
     }
     if let Some(current) = current_pin.filter(|p| !p.is_empty()) {
@@ -940,7 +979,10 @@ pub fn authorise_recovery(
         log_refused("recovery", "recovery_needs_proof");
         return Err(Refusal::new(
             "recovery_needs_proof",
-            "recovering the app's security needs the owner's proof: the current PIN, or on a Mac the notch's Touch ID signature of this recovery; the notch's word that the system accepted you is not enough, and Windows Hello cannot sign it yet",
+            format!(
+                "recovering {app}'s security needs the owner's proof: the current {app} PIN, or on a Mac the notch's Touch ID signature of this recovery; the notch's word that the system accepted you is not enough, and Windows Hello cannot sign it yet",
+                app = crate::config::product()
+            ),
         ));
     };
     take_challenge(challenge)?;
@@ -953,7 +995,10 @@ pub fn authorise_recovery(
             log_refused("recovery", "recovery_unavailable");
             Refusal::new(
                 "recovery_unavailable",
-                "no owner key this engine can trust signed this recovery (the keys count only after the PIN was entered since the app started, and a lost or replaced key proves nothing), so a lost PIN cannot be recovered here; nothing was changed",
+                format!(
+                    "no owner key this engine can trust signed this recovery (the keys count only after the {app} PIN was entered since {app} started, and a lost or replaced key proves nothing), so a lost PIN cannot be recovered here; nothing was changed",
+                    app = crate::config::product()
+                ),
             )
         }
         _ => {
@@ -1246,7 +1291,10 @@ pub fn authorise_device_op_proof(
         log_refused("device", "unlock_needs_auth");
         return Err(Refusal::new(
             "unlock_needs_auth",
-            "adding or approving a device needs you: enter your PIN, or confirm with Touch ID (Mac) or Windows Hello",
+            format!(
+                "adding or approving a device needs you: enter your {app} PIN, or confirm with Touch ID (Mac) or Windows Hello",
+                app = crate::config::product()
+            ),
         ));
     };
     // A challenge is used up by its first answer, right or wrong, and only answers its own op.
@@ -1283,7 +1331,10 @@ pub fn authorise_device_op_proof(
         .map_err(|refusal| match refusal.code {
             "approver_unknown" => Refusal::new(
                 "unlock_needs_auth",
-                "no enrolled owner-check key made this signature; confirm with Touch ID again or enter your PIN",
+                format!(
+                    "no enrolled owner-check key made this signature; confirm with Touch ID again or enter your {app} PIN",
+                    app = crate::config::product()
+                ),
             ),
             _ => refusal,
         })
@@ -1352,8 +1403,9 @@ pub fn authorise_settings(
         Refusal::new(
             "unlock_needs_auth",
             format!(
-                "the system check did not confirm this change ({}); confirm again, or enter your PIN",
-                refusal.message
+                "the system check did not confirm this change ({}); confirm again, or enter your {app} PIN",
+                refusal.message,
+                app = crate::config::product()
             ),
         )
     })
@@ -1474,7 +1526,10 @@ pub fn decide_signed(
             log_refused("unlock", "unlock_needs_auth");
             return Err(Refusal::new(
                 "unlock_needs_auth",
-                "an unlock needs the owner's signed approval (Touch ID in the notch on a Mac) or the PIN; the notch's word that the system accepted the owner is not enough, and on Windows Hello cannot sign yet, so use the PIN",
+                format!(
+                    "an unlock needs the owner's signed approval (Touch ID in the notch on a Mac) or the {app} PIN; the notch's word that the system accepted the owner is not enough, and on Windows Hello cannot sign yet, so use the {app} PIN",
+                    app = crate::config::product()
+                ),
             ));
         }
         Some("pin") => verify_pin(pin.unwrap_or(""))?,

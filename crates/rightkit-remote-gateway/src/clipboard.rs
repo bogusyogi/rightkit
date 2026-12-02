@@ -57,7 +57,10 @@ pub fn read(settings: &Settings, origin: Origin, args: &Value) -> Result<Value> 
     if super::sensitive::sensitive_value(&text).is_some() {
         return Err(Refusal::new(
             "sensitive_content",
-            "the clipboard holds what looks like a card number, bank detail or government ID; the app does not hand that to an agent",
+            format!(
+                "the clipboard holds what looks like a card number, bank detail or government ID; {app} does not hand that to an agent",
+                app = crate::config::product()
+            ),
         ));
     }
     let chars = text.chars().count();

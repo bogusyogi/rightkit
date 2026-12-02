@@ -121,7 +121,10 @@ fn invalid(why: impl Into<String>) -> Refusal {
 fn unavailable(why: impl std::fmt::Display) -> Refusal {
     Refusal::new(
         "secrets_unavailable",
-        format!("the app's secure box cannot be used ({why}); nothing was typed"),
+        format!(
+            "{app}'s secure box cannot be used ({why}); nothing was typed",
+            app = crate::config::product()
+        ),
     )
 }
 
@@ -544,7 +547,10 @@ fn session_page_of(via: Via) -> Result<Page> {
     .address(&via.session)
     .map_err(|message| Refusal::new("not_approved", message))?;
     let host = host_of(&url).ok_or_else(|| {
-        unreadable("the page is not an https address the app will type into (https, default port, no user-info)")
+        unreadable(&format!(
+            "the page is not an https address {app} will type into (https, default port, no user-info)",
+            app = crate::config::product()
+        ))
     })?;
     Ok(Page {
         pid: 0,
@@ -569,7 +575,10 @@ fn session_page_of(_via: Via) -> Result<Page> {
 fn no_browser() -> Refusal {
     Refusal::new(
         "no_browser",
-        "the front app is not a browser the app can read the page address from (Safari, Chrome, Brave or Edge on a Mac); bring the page to the front",
+        format!(
+            "the front app is not a browser {app} can read the page address from (Safari, Chrome, Brave or Edge on a Mac); bring the page to the front",
+            app = crate::config::product()
+        ),
     )
 }
 
@@ -612,7 +621,10 @@ fn read_page() -> Result<Page> {
         if stderr.contains("-1743") || stderr.contains("-1744") {
             return Err(Refusal::new(
                 "permission_missing",
-                "The app is not allowed to ask the browser for its page address; allow it in System Settings, Privacy & Security, Automation",
+                format!(
+                    "{app} is not allowed to ask the browser for its page address; allow it in System Settings, Privacy & Security, Automation",
+                    app = crate::config::product()
+                ),
             ));
         }
         return Err(unreadable("the browser did not give its page address"));
@@ -621,7 +633,10 @@ fn read_page() -> Result<Page> {
         .trim()
         .to_string();
     let host = host_of(&url).ok_or_else(|| {
-        unreadable("the page is not an https address the app will type into (https, default port, no user-info)")
+        unreadable(&format!(
+            "the page is not an https address {app} will type into (https, default port, no user-info)",
+            app = crate::config::product()
+        ))
     })?;
     Ok(Page {
         pid: front.pid,
@@ -646,7 +661,10 @@ fn read_page() -> Result<Page> {
     let host = host_of(&url).ok_or_else(|| {
         Refusal::new(
             "origin_unreadable",
-            "the page is not an https address the app will type into (https, default port, no user-info)",
+            format!(
+                "the page is not an https address {app} will type into (https, default port, no user-info)",
+                app = crate::config::product()
+            ),
         )
     })?;
     Ok(Page {
@@ -666,13 +684,19 @@ fn read_page() -> Result<Page> {
     let url = agent_browser_opt().and_then(|b| b.page_url()).ok_or_else(|| {
         Refusal::new(
             "no_browser",
-            "there is no open agent browser session; on this computer the app reads the page address from it, and types nothing otherwise",
+            format!(
+                "there is no open agent browser session; on this computer {app} reads the page address from it, and types nothing otherwise",
+                app = crate::config::product()
+            ),
         )
     })?;
     let host = host_of(&url).ok_or_else(|| {
         Refusal::new(
             "origin_unreadable",
-            "the page is not an https address the app will type into (https, default port, no user-info)",
+            format!(
+                "the page is not an https address {app} will type into (https, default port, no user-info)",
+                app = crate::config::product()
+            ),
         )
     })?;
     Ok(Page {
@@ -802,7 +826,10 @@ mod inject {
             Err(rightkit_automation::Error::Unsupported(_)) => {
                 return Err(Failed::untyped(failed(
                     "needs_user",
-                    "this page's field cannot be filled by the app; type it yourself",
+                    &format!(
+                        "this page's field cannot be filled by {app}; type it yourself",
+                        app = crate::config::product()
+                    ),
                 )));
             }
             Err(_) => {
@@ -833,9 +860,10 @@ mod inject {
         let platform = NativePlatform::new();
         let refuse = |why: &str| failed("field_in_frame", why);
         let unproven = || {
-            refuse(
-                "The app could not prove the focused field is in the page itself and not in an embedded frame, so it types nothing; click a field of the page and try again",
-            )
+            refuse(&format!(
+                "{app} could not prove the focused field is in the page itself and not in an embedded frame, so it types nothing; click a field of the page and try again",
+                app = crate::config::product()
+            ))
         };
         let front = platform
             .root(&Target {
@@ -848,7 +876,10 @@ mod inject {
         if platform.window_of(el) != Some(front) {
             return Err(failed(
                 "field_mismatch",
-                "the focused field is not in the browser window the app checked",
+                &format!(
+                    "the focused field is not in the browser window {app} checked",
+                    app = crate::config::product()
+                ),
             ));
         }
         let mut cur = el.clone();
@@ -1307,7 +1338,7 @@ enum Gate {
     Auto,
     /// Above it: the owner confirms this purchase.
     Ask,
-    Refuse(&'static str, &'static str),
+    Refuse(&'static str, String),
 }
 
 /// The owner's global caps (`Settings`), which clamp what any card item says.
@@ -1329,17 +1360,20 @@ fn spend_gate(max: u64, auto: u64, month: u64, spent: u64, amount: u64, caps: &C
     if caps.used_all.saturating_add(amount) > caps.month {
         Gate::Refuse(
             "over_global_month_limit",
-            "this would take all cards past the monthly total you set for agent payments in the app's settings",
+            format!(
+                "this would take all cards past the monthly total you set for agent payments in {app} Settings",
+                app = crate::config::product()
+            ),
         )
     } else if amount == 0 || amount > max {
         Gate::Refuse(
             "over_purchase_limit",
-            "this is more than the limit you set for one purchase on this card",
+            "this is more than the limit you set for one purchase on this card".to_string(),
         )
     } else if spent.saturating_add(amount) > month {
         Gate::Refuse(
             "over_month_limit",
-            "this would take the card past the limit you set for the month",
+            "this would take the card past the limit you set for the month".to_string(),
         )
     } else if amount <= auto {
         Gate::Auto
@@ -1393,7 +1427,10 @@ pub fn put(params: &Value) -> Result<Value> {
         .ok_or_else(|| {
             Refusal::new(
                 "unlock_needs_auth",
-                "saving a login or a card needs your PIN (set one in Settings > Remote first)",
+                format!(
+                    "saving a login or a card needs your {app} PIN (set one in Settings > Remote first)",
+                    app = crate::config::product()
+                ),
             )
         })?;
     unlock::confirm_pin(pin)?;
@@ -1615,7 +1652,7 @@ fn who() -> String {
         }
         Some(("chat", id)) => format!("The chat {}", id.chars().take(8).collect::<String>()),
         Some(("local", name)) => format!("The program {name}"),
-        _ if client == "agent" => "the app's own agent".to_string(),
+        _ if client == "agent" => format!("{}'s own agent", crate::config::product()),
         _ => "An agent".to_string(),
     }
 }
@@ -1658,7 +1695,10 @@ fn resolve(
     match found.as_slice() {
         [] => Err(Refusal::new(
             none,
-            format!("The app has nothing saved for {host}; add it in the app's secure box first"),
+            format!(
+                "{app} has nothing saved for {host}; add it in {app}'s secure box first",
+                app = crate::config::product()
+            ),
         )),
         [one] => Ok((*one).clone()),
         many => {
@@ -1733,7 +1773,10 @@ fn same_page(before: &Page) -> Result<()> {
     } else {
         Err(Refusal::new(
             "origin_changed",
-            "the page changed while the app was working, so it typed nothing more",
+            format!(
+                "the page changed while {app} was working, so it typed nothing more",
+                app = crate::config::product()
+            ),
         ))
     }
 }
@@ -1803,23 +1846,35 @@ fn agent_browser_fill(
     if secure == Some(false) {
         return Err(Failed::untyped(Refusal::new(
             "unsupported_field",
-            "The app types only password and card fields into the agent browser; type the username or email with the browser's own typing",
+            format!(
+                "{app} types only password and card fields into the agent browser; type the username or email with the browser's own typing",
+                app = crate::config::product()
+            ),
         )));
     }
     let browser = agent_browser(&Refusal::new(
         "no_browser",
-        "there is no agent browser on this computer, so the app typed nothing",
+        format!(
+            "there is no agent browser on this computer, so {app} typed nothing",
+            app = crate::config::product()
+        ),
     ))
     .map_err(Failed::untyped)?;
     match browser.fill_secret(target, secret, origin, true) {
         Ok(()) => Ok(Landed { confirmed: false }),
         Err(SecretFillError::OriginMismatch) => Err(Failed::untyped(Refusal::new(
             "origin_changed",
-            "the browser page is not the site the app checked, so it typed nothing",
+            format!(
+                "the browser page is not the site {app} checked, so it typed nothing",
+                app = crate::config::product()
+            ),
         ))),
         Err(SecretFillError::NotCredentialField) => Err(Failed::untyped(Refusal::new(
             "field_mismatch",
-            "the named element is not a password or card field, so the app typed nothing",
+            format!(
+                "the named element is not a password or card field, so {app} typed nothing",
+                app = crate::config::product()
+            ),
         ))),
         Err(SecretFillError::Untyped { code, message }) => {
             let code = match code.as_str() {
@@ -1887,7 +1942,10 @@ pub fn login_fill(settings: &Settings, origin: Origin, args: &Value) -> Result<V
             .ok_or_else(|| {
                 Refusal::new(
                     "manager_off",
-                    "that password manager is not listed in the app's settings (remoteFormFillLoginManagers); the owner opts in to each one",
+                    format!(
+                        "that password manager is not listed in {app} Settings (remoteFormFillLoginManagers); the owner opts in to each one",
+                        app = crate::config::product()
+                    ),
                 )
             })?;
         let bind = bind_for(&[
@@ -1897,10 +1955,11 @@ pub fn login_fill(settings: &Settings, origin: Origin, args: &Value) -> Result<V
             &name.to_ascii_lowercase(),
         ]);
         let summary = format!(
-            "{} wants the app to start {name} on {}. The app checked that the page is {}; {name} asks for its own unlock and the app never sees what it fills.",
+            "{} wants {app} to start {name} on {}. {app} checked that the page is {}; {name} asks for its own unlock and {app} never sees what it fills.",
             who(),
             page.host,
-            page.host
+            page.host,
+            app = crate::config::product()
         );
         authorize(
             origin,
@@ -1930,7 +1989,10 @@ pub fn login_fill(settings: &Settings, origin: Origin, args: &Value) -> Result<V
         if field == "totp" && item["totp"].as_bool() != Some(true) {
             return Err(Refusal::new(
                 "no_totp",
-                "the saved login has no one-time code secret; add it in the app's secure box first",
+                format!(
+                    "the saved login has no one-time code secret; add it in {app}'s secure box first",
+                    app = crate::config::product()
+                ),
             ));
         }
         let id = item["id"].as_str().unwrap_or_default().to_string();
@@ -1942,10 +2004,11 @@ pub fn login_fill(settings: &Settings, origin: Origin, args: &Value) -> Result<V
             ""
         };
         let summary = format!(
-            "{} wants the app to type the saved login \"{label}\"{code_note} into {}. The app checked that the page is {}; the agent never sees the password.",
+            "{} wants {app} to type the saved login \"{label}\"{code_note} into {}. {app} checked that the page is {}; the agent never sees the password.",
             who(),
             page.host,
-            page.host
+            page.host,
+            app = crate::config::product()
         );
         authorize(
             origin,
@@ -2044,7 +2107,10 @@ pub fn payment_fill(settings: &Settings, origin: Origin, args: &Value) -> Result
     if args["currency"].as_str().unwrap_or(CURRENCY) != CURRENCY {
         return Err(Refusal::new(
             "currency_not_supported",
-            "The app pays in US dollars only",
+            format!(
+                "{app} pays in US dollars only",
+                app = crate::config::product()
+            ),
         ));
     }
     let merchant = claim(args, "merchant", 80).unwrap_or_else(|| "(no name given)".to_string());
@@ -2149,7 +2215,10 @@ pub fn payment_fill(settings: &Settings, origin: Origin, args: &Value) -> Result
                         Gate::Auto => {}
                         Gate::Ask => {
                             let why = if unknown {
-                                "An earlier payment with this card on this site ended without the app knowing whether it went through, so this one is yours to confirm.".to_string()
+                                format!(
+                                    "An earlier payment with this card on this site ended without {app} knowing whether it went through, so this one is yours to confirm.",
+                                    app = crate::config::product()
+                                )
                             } else {
                                 format!(
                                     "Above your {} no-question limit, so this one is yours to confirm.",
@@ -2157,7 +2226,7 @@ pub fn payment_fill(settings: &Settings, origin: Origin, args: &Value) -> Result
                                 )
                             };
                             let summary = format!(
-                                "{} wants the app to pay {} {CURRENCY} at {} with your virtual card \"{label}\" ending {last4}, typing {} on this page only. The app checked that the page is {}; the amount and the shop's name are the agent's own words, which the app has not checked against the page. {why} Used {} of {} this month. The agent never sees the card.",
+                                "{} wants {app} to pay {} {CURRENCY} at {} with your virtual card \"{label}\" ending {last4}, typing {} on this page only. {app} checked that the page is {}; the amount and the shop's name are the agent's own words, which {app} has not checked against the page. {why} Used {} of {} this month. The agent never sees the card.",
                                 who(),
                                 dollars(amount),
                                 merchant,
@@ -2165,6 +2234,7 @@ pub fn payment_fill(settings: &Settings, origin: Origin, args: &Value) -> Result
                                 page.host,
                                 dollars(spent),
                                 dollars(month),
+                                app = crate::config::product()
                             );
                             match approval {
                                 Some(approval_id) => approvals::take_act_held(
