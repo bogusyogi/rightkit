@@ -1960,7 +1960,12 @@ fn gather_scenarios(
             continue;
         }
         if let Ok(c) = record.verify_launch(&run.root, role, &cur_end) {
-            eprintln!("[qa] {role} ran against {} (sha256 {}, {} bytes)", c.path.display(), c.sha256, c.size);
+            eprintln!(
+                "[qa] {role} ran against {} (sha256 {}, {} bytes)",
+                c.path.display(),
+                c.sha256,
+                c.size
+            );
             launched.insert(role.clone(), c);
         }
     }
@@ -2280,7 +2285,12 @@ fn gather_bridge(
                         } else {
                             if let Some(role) = &p.role {
                                 // SSOT 1.4 item 42: the log names the binary the journeys ran against, by path and the digest measured at launch.
-                                eprintln!("[qa] {role} ran against {} (sha256 {}, {} bytes)", c.path.display(), c.sha256, c.size);
+                                eprintln!(
+                                    "[qa] {role} ran against {} (sha256 {}, {} bytes)",
+                                    c.path.display(),
+                                    c.sha256,
+                                    c.size
+                                );
                                 launched.insert(role.clone(), c.clone());
                             }
                             argv = vec![c.path.to_string_lossy().into_owned()];
@@ -2572,7 +2582,10 @@ pub fn run_with_owner(
     // SSOT 1.4 item 27: each QA step's wall time is in the log (prepare and install, snapshot, journeys, restore).
     let step = Instant::now();
     let prepared = prepare_with(&opts.prepare, hooks.broker)?;
-    eprintln!("[qa] step prepare took {:.1} s", step.elapsed().as_secs_f64());
+    eprintln!(
+        "[qa] step prepare took {:.1} s",
+        step.elapsed().as_secs_f64()
+    );
     let cap = opts.prepare.store_cap;
     let step = Instant::now();
     // The journeys run on the owner's real data (rightkit#1437, GC-A10): snapshot after the build and
@@ -2586,7 +2599,10 @@ pub fn run_with_owner(
             return Err(e);
         }
     };
-    eprintln!("[qa] step snapshot took {:.1} s", step.elapsed().as_secs_f64());
+    eprintln!(
+        "[qa] step snapshot took {:.1} s",
+        step.elapsed().as_secs_f64()
+    );
     let result = collect(opts, hooks, &prepared, &started_at, &mut armed);
     let result = match armed.take() {
         Some(left) => crate::snapshot::finish(left, result),
@@ -2711,7 +2727,10 @@ fn collect(
             &managed_root,
         )?
     };
-    eprintln!("[qa] step journeys took {:.1} s", journeys_step.elapsed().as_secs_f64());
+    eprintln!(
+        "[qa] step journeys took {:.1} s",
+        journeys_step.elapsed().as_secs_f64()
+    );
     for p in &g.problems {
         eprintln!("[qa] {p}");
     }
@@ -2723,7 +2742,10 @@ fn collect(
     };
     let restore_step = Instant::now();
     let restored = armed.restore()?;
-    eprintln!("[qa] step restore took {:.1} s", restore_step.elapsed().as_secs_f64());
+    eprintln!(
+        "[qa] step restore took {:.1} s",
+        restore_step.elapsed().as_secs_f64()
+    );
     eprintln!("[qa] {}", restored.describe());
     let snap = ReceiptSnapshot {
         snapshot_id: restored.snapshot_id.clone(),

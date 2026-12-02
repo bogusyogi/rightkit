@@ -326,7 +326,9 @@ pub fn free_port_base(run_id: &str, need: u64, free: &dyn Fn(u16) -> bool) -> u1
         return DEFAULT_PORT_BASE;
     }
     let blocks = span / need;
-    let seed = run_id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    let seed = run_id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
     for step in 0..blocks {
         let block = (seed + step) % blocks;
         let base = u64::from(DEFAULT_PORT_BASE) + block * need;
@@ -351,7 +353,11 @@ mod free_port_base_tests {
         let b = free_port_base("run-a", 32, &taken);
         assert!(b + 31 < a || b > a + 31, "the block in use is skipped");
         assert_eq!(free_port_base("run-a", 0, &all_free), DEFAULT_PORT_BASE);
-        assert_eq!(free_port_base("run-a", 32, &|_| false), DEFAULT_PORT_BASE, "no free block: the default, and the plan's fit check decides");
+        assert_eq!(
+            free_port_base("run-a", 32, &|_| false),
+            DEFAULT_PORT_BASE,
+            "no free block: the default, and the plan's fit check decides"
+        );
     }
 }
 /// Teardown deadline recorded in a spec until the budgets of W2-G say otherwise.
@@ -383,7 +389,9 @@ impl WorldPlan {
         // run's ports. With no `[host] port_base` set, a run takes a block no one is listening on, starting at a slot of its own run id.
         let port_base = match host.port_base {
             Some(base) => base,
-            None => free_port_base(&run_id, need, &|port| std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()),
+            None => free_port_base(&run_id, need, &|port| {
+                std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+            }),
         };
         if need > 0 && u64::from(port_base) + need - 1 > u64::from(MAX_WORLD_PORT) {
             return err(format!(

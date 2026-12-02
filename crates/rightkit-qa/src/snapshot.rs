@@ -580,7 +580,9 @@ fn store_key(sha256: &str, mode: Option<u32>) -> String {
 
 /// Drop every store entry the latest snapshot does not use, so the store holds one snapshot's content.
 fn prune_store(store: &Path, keep: &std::collections::BTreeSet<String>) {
-    let Ok(read) = fs::read_dir(store) else { return };
+    let Ok(read) = fs::read_dir(store) else {
+        return;
+    };
     for entry in read.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if !keep.contains(&name) {
@@ -597,7 +599,11 @@ fn copy_tree(src: &Path, dst: &Path, entries: &[Entry], store: Option<&Path>) ->
         match e.kind.as_str() {
             "dir" => ctx(fs::create_dir_all(&to), "cannot create", &to)?,
             "file" => match (store, e.sha256.as_deref()) {
-                (Some(store), Some(sha)) if sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()) => store_file(store, &from, &store_key(sha, e.mode), &to)?,
+                (Some(store), Some(sha))
+                    if sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()) =>
+                {
+                    store_file(store, &from, &store_key(sha, e.mode), &to)?
+                }
                 _ => {
                     ctx(fs::copy(&from, &to), "cannot copy", &from)?;
                 }
@@ -2198,24 +2204,49 @@ mod exclude_tests {
     }
 
     #[test]
-    fn a_second_snapshot_links_unchanged_content_from_the_store_and_restore_never_shares_a_file_with_it() {
-        let tmp = std::env::temp_dir().join(format!("rkqa-store-{}-{}", std::process::id(), new_id()));
+    fn a_second_snapshot_links_unchanged_content_from_the_store_and_restore_never_shares_a_file_with_it(
+    ) {
+        let tmp =
+            std::env::temp_dir().join(format!("rkqa-store-{}-{}", std::process::id(), new_id()));
         let (live, store) = (tmp.join("live"), tmp.join("store"));
         fs::create_dir_all(&live).unwrap();
         fs::write(live.join("big.bin"), b"payload").unwrap();
         let entries = scan(&live).unwrap();
         copy_tree(&live, &tmp.join("snap1"), &entries, Some(&store)).unwrap();
         copy_tree(&live, &tmp.join("snap2"), &entries, Some(&store)).unwrap();
-        assert_eq!(fs::read_dir(&store).unwrap().count(), 1, "one store entry for one content");
-        assert_eq!(fs::read(tmp.join("snap2").join("big.bin")).unwrap(), b"payload");
-        assert!(diff(&entries, &scan(&tmp.join("snap2")).unwrap(), false).is_empty(), "the linked copy matches the manifest");
+        assert_eq!(
+            fs::read_dir(&store).unwrap().count(),
+            1,
+            "one store entry for one content"
+        );
+        assert_eq!(
+            fs::read(tmp.join("snap2").join("big.bin")).unwrap(),
+            b"payload"
+        );
+        assert!(
+            diff(&entries, &scan(&tmp.join("snap2")).unwrap(), false).is_empty(),
+            "the linked copy matches the manifest"
+        );
         // The run rewrites the live file; restore puts the snapshot's bytes back and the store keeps its own.
         fs::write(live.join("big.bin"), b"changed").unwrap();
         restore_root(&live, &tmp.join("snap2"), true, &entries, &[]).unwrap();
         assert_eq!(fs::read(live.join("big.bin")).unwrap(), b"payload");
         fs::write(live.join("big.bin"), b"changed again").unwrap();
-        let key = store_key(entries.iter().find(|e| e.kind == "file").unwrap().sha256.as_deref().unwrap(), entries.iter().find(|e| e.kind == "file").unwrap().mode);
-        assert_eq!(fs::read(store.join(&key)).unwrap(), b"payload", "a write to the live data never reaches the store");
+        let key = store_key(
+            entries
+                .iter()
+                .find(|e| e.kind == "file")
+                .unwrap()
+                .sha256
+                .as_deref()
+                .unwrap(),
+            entries.iter().find(|e| e.kind == "file").unwrap().mode,
+        );
+        assert_eq!(
+            fs::read(store.join(&key)).unwrap(),
+            b"payload",
+            "a write to the live data never reaches the store"
+        );
         prune_store(&store, &std::collections::BTreeSet::new());
         assert_eq!(fs::read_dir(&store).unwrap().count(), 0);
         let _ = fs::remove_dir_all(&tmp);
