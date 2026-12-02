@@ -549,16 +549,59 @@ fn diff(expected: &[Entry], actual: &[Entry], modes: bool) -> Vec<String> {
     out
 }
 
-fn copy_tree(src: &Path, dst: &Path, entries: &[Entry]) -> Result<()> {
+/// The app's content store: one file per sha256 of a snapshotted file, kept between runs.
+const STORE_DIR: &str = "store";
+
+/// SSOT 1.4 O3: a snapshot hard-links each file whose content the app's store already holds (by the sha256 the manifest
+/// measured), and copies into the store only content it has not seen, so an unchanged multi-gigabyte data folder is not
+/// copied again on every run. The copy is still hashed against the manifest after (`scan` and `diff`); restore always
+/// copies out of the snapshot, never links, so the live data never shares a file with the store.
+fn store_file(store: &Path, from: &Path, key: &str, to: &Path) -> Result<()> {
+    let stored = store.join(key);
+    if !stored.is_file() {
+        ctx(fs::create_dir_all(store), "cannot create", store)?;
+        let tmp = store.join(format!("{key}.{}.tmp", std::process::id()));
+        ctx(fs::copy(from, &tmp), "cannot copy", from)?;
+        ctx(fs::rename(&tmp, &stored), "cannot store", &stored)?;
+    }
+    if fs::hard_link(&stored, to).is_err() {
+        ctx(fs::copy(&stored, to), "cannot copy", &stored)?;
+    }
+    Ok(())
+}
+
+/// A store entry's name: the content's sha256, and its Unix mode where it has one (a hard link shares the mode).
+fn store_key(sha256: &str, mode: Option<u32>) -> String {
+    match mode {
+        Some(mode) => format!("{sha256}-{mode:o}"),
+        None => sha256.to_owned(),
+    }
+}
+
+/// Drop every store entry the latest snapshot does not use, so the store holds one snapshot's content.
+fn prune_store(store: &Path, keep: &std::collections::BTreeSet<String>) {
+    let Ok(read) = fs::read_dir(store) else { return };
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !keep.contains(&name) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+fn copy_tree(src: &Path, dst: &Path, entries: &[Entry], store: Option<&Path>) -> Result<()> {
     ctx(fs::create_dir_all(dst), "cannot create", dst)?;
     for e in entries {
         let from = src.join(rel_path(&e.rel));
         let to = dst.join(rel_path(&e.rel));
         match e.kind.as_str() {
             "dir" => ctx(fs::create_dir_all(&to), "cannot create", &to)?,
-            "file" => {
-                ctx(fs::copy(&from, &to), "cannot copy", &from)?;
-            }
+            "file" => match (store, e.sha256.as_deref()) {
+                (Some(store), Some(sha)) if sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit()) => store_file(store, &from, &store_key(sha, e.mode), &to)?,
+                _ => {
+                    ctx(fs::copy(&from, &to), "cannot copy", &from)?;
+                }
+            },
             "symlink" => make_symlink(e.target.as_deref().unwrap_or(""), &to)?,
             _ => {}
         }
@@ -1672,6 +1715,9 @@ fn build_snapshot(
         roots: BTreeMap::new(),
         android: None,
     };
+    // SSOT 1.4 O3: the app's content store sits beside its snapshots (`<snapshots>/<app>/store`), kept between runs.
+    let store: Option<PathBuf> = snap_dir.parent().map(|app_dir| app_dir.join(STORE_DIR));
+    let mut kept = std::collections::BTreeSet::new();
     for r in &marker.roots {
         let live = Path::new(&r.live_path);
         let mut entries = Vec::new();
@@ -1701,10 +1747,20 @@ fn build_snapshot(
         } else if r.existed {
             entries = scan_excluding(live, &r.exclude)?;
             let dst = snap_dir.join(ROOTS_DIR).join(r.index.to_string());
-            copy_tree(live, &dst, &entries)?;
+            copy_tree(live, &dst, &entries, store.as_deref())?;
+            for e in entries.iter().filter(|e| e.kind == "file") {
+                if let Some(sha) = e.sha256.as_deref() {
+                    kept.insert(store_key(sha, e.mode));
+                }
+            }
             let copied = scan(&dst)?;
             let bad = diff(&entries, &copied, false);
             if !bad.is_empty() {
+                // A store entry whose bytes are not its name (a disk fault, a hand edit) would fail every run: drop the store,
+                // so the next run fills it again from the live data, and fail this one.
+                if let Some(store) = store.as_deref() {
+                    let _ = fs::remove_dir_all(store);
+                }
                 return err(format!(
                     "the copy of {} does not match its source: {}",
                     live.display(),
@@ -1723,6 +1779,9 @@ fn build_snapshot(
             }
         }
         manifest.roots.insert(r.index.to_string(), entries);
+    }
+    if let Some(store) = store.as_deref() {
+        prune_store(store, &kept);
     }
     if let Some(rec) = marker.android.as_mut() {
         crate::snapshot_android::snapshot(rec, snap_dir)?;
@@ -2122,7 +2181,7 @@ mod exclude_tests {
         let ex = vec!["chat".to_string()];
         let entries = scan_excluding(&live, &ex).unwrap();
         assert!(entries.iter().all(|e| !e.rel.starts_with("chat")));
-        copy_tree(&live, &snap, &entries).unwrap();
+        copy_tree(&live, &snap, &entries, None).unwrap();
         // The run changes owned data; another process rewrites and removes chat files meanwhile.
         fs::write(live.join("settings.json"), b"after").unwrap();
         fs::write(live.join("added.txt"), b"x").unwrap();
@@ -2135,6 +2194,30 @@ mod exclude_tests {
             fs::read(live.join("chat").join("route2.json")).unwrap(),
             b"r2"
         );
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_second_snapshot_links_unchanged_content_from_the_store_and_restore_never_shares_a_file_with_it() {
+        let tmp = std::env::temp_dir().join(format!("rkqa-store-{}-{}", std::process::id(), new_id()));
+        let (live, store) = (tmp.join("live"), tmp.join("store"));
+        fs::create_dir_all(&live).unwrap();
+        fs::write(live.join("big.bin"), b"payload").unwrap();
+        let entries = scan(&live).unwrap();
+        copy_tree(&live, &tmp.join("snap1"), &entries, Some(&store)).unwrap();
+        copy_tree(&live, &tmp.join("snap2"), &entries, Some(&store)).unwrap();
+        assert_eq!(fs::read_dir(&store).unwrap().count(), 1, "one store entry for one content");
+        assert_eq!(fs::read(tmp.join("snap2").join("big.bin")).unwrap(), b"payload");
+        assert!(diff(&entries, &scan(&tmp.join("snap2")).unwrap(), false).is_empty(), "the linked copy matches the manifest");
+        // The run rewrites the live file; restore puts the snapshot's bytes back and the store keeps its own.
+        fs::write(live.join("big.bin"), b"changed").unwrap();
+        restore_root(&live, &tmp.join("snap2"), true, &entries, &[]).unwrap();
+        assert_eq!(fs::read(live.join("big.bin")).unwrap(), b"payload");
+        fs::write(live.join("big.bin"), b"changed again").unwrap();
+        let key = store_key(entries.iter().find(|e| e.kind == "file").unwrap().sha256.as_deref().unwrap(), entries.iter().find(|e| e.kind == "file").unwrap().mode);
+        assert_eq!(fs::read(store.join(&key)).unwrap(), b"payload", "a write to the live data never reaches the store");
+        prune_store(&store, &std::collections::BTreeSet::new());
+        assert_eq!(fs::read_dir(&store).unwrap().count(), 0);
         let _ = fs::remove_dir_all(&tmp);
     }
 }
