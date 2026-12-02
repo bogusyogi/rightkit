@@ -322,6 +322,7 @@ pub fn start(alias: &str) {
         }
         let beat = begun.elapsed().as_millis();
         restore_reply_listeners(store);
+        let restored = begun.elapsed().as_millis();
         super::receipts::prune(store);
         // A slow start leaves chats' replies refused for that long: log where it went. A timing
         // record, not a problem: `note` is the user-facing error slot, which an app shows as an
@@ -335,6 +336,8 @@ pub fn start(alias: &str) {
                     "doneMs": u64::try_from(done).unwrap_or(u64::MAX),
                     "registeredMs": u64::try_from(registered).unwrap_or(u64::MAX),
                     "heartbeatMs": u64::try_from(beat).unwrap_or(u64::MAX),
+                    "restoreMs": u64::try_from(restored.saturating_sub(beat)).unwrap_or(u64::MAX),
+                    "pruneMs": u64::try_from(done.saturating_sub(restored)).unwrap_or(u64::MAX),
                 }),
             );
         }

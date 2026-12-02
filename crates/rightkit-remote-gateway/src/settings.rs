@@ -183,6 +183,12 @@ pub const KEY_SPOT_TAKEOVER: &str = "remoteScreenSpotTakeover";
 pub const KEY_CHAT_UNLOCK: &str = "chatUnlock";
 /// How long an unlock lasts, in minutes; 0 (the default) is until the chat ends.
 pub const KEY_CHAT_UNLOCK_MINUTES: &str = "chatUnlockMinutes";
+/// How the owner confirms owner actions: `both` (the default: Windows Hello or Touch ID, with the
+/// PIN as a fallback), `hello` (Windows Hello or Touch ID only, the PIN is refused while an
+/// owner-check key is enrolled) or `pin` (the PIN only is offered; a signed owner-check still
+/// verifies). Owner-only. See `unlock::pin_allowed`.
+pub const KEY_OWNER_CHECK: &str = "ownerCheck";
+pub const OWNER_CHECK_MODES: [&str; 3] = ["both", "hello", "pin"];
 /// The agent the engine starts may answer `agent.request` and `agent.ask` (a phone's ask). Off by
 /// default, owner-only: the engine reads it from its own protected store, never from
 /// `owner app-state.json`.
@@ -221,6 +227,7 @@ pub const HARD_AGENT_BROWSER_MINUTES: u64 = 240;
 pub const PROTECTED_KEYS: &[&str] = &[
     KEY_CHAT_UNLOCK,
     KEY_CHAT_UNLOCK_MINUTES,
+    KEY_OWNER_CHECK,
     KEY_AGENT_REQUESTS,
     KEY_BLOCKED_APPS,
     KEY_AGENT_ACTIONS,
@@ -393,6 +400,8 @@ pub struct Settings {
     pub chat_unlock: bool,
     /// `chatUnlockMinutes`: how long an unlock lasts; 0 is until the chat ends.
     pub chat_unlock_minutes: u64,
+    /// `ownerCheck`: one of `OWNER_CHECK_MODES`; `both` when unreadable.
+    pub owner_check: String,
     /// `agentRequests`: the agent the engine starts may answer `agent.request` and `agent.ask`. Off
     /// by default.
     pub agent_requests: bool,
@@ -497,6 +506,7 @@ impl Default for Settings {
             spot_takeover: false,
             chat_unlock: true,
             chat_unlock_minutes: 0,
+            owner_check: "both".to_string(),
             agent_requests: false,
             agent_actions: false,
             agent_memory: false,
@@ -659,6 +669,11 @@ impl Settings {
                         .map(|f| f as u64)
                 })
                 .map_or(0, |n| n.min(HARD_CHAT_UNLOCK_MINUTES)),
+            owner_check: published[KEY_OWNER_CHECK]
+                .as_str()
+                .filter(|m| OWNER_CHECK_MODES.contains(m))
+                .unwrap_or("both")
+                .to_string(),
         }
     }
 }

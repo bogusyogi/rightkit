@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.12
+
+- Fix (bogusyogi/pulse#729): the `agy` turn that carries a message no longer inherits the sender's chat variables (`CLAUDE*`, `CODEX_THREAD_ID`, the hook harnesses' `<KIND>_SESSION_ID`); they made a command run by that turn take the sender's chat for its own. The call runs through `rightkit_child_process::run_command` with those variables removed.
+- Additive (bogusyogi/pulse#693): `chat.receive` with `state: refused` carries `reason`, a fixed word: `chat_off`, `expired`, `own_sender`, `chat_gone`, `id_conflict`, or `delivery` (the chat's own delivery refused it). Before, the log could not say why a refused message was refused.
+- Additive (bogusyogi/pulse#693): a roster sweep (`roster::local_sessions`) that takes 2 s or more logs `chat.roster.slow` with the time of each source (`processesMs`, `claudeMs`, `desktopMs`, `codexMs`, `harnessMs`, `antigravityMs`), so a stall of the hub's `local_chats` stage names its slow source.
+- Additive (bogusyogi/pulse#615): a Codex rollout stored as `rollout-*.jsonl.zst` is read like a `.jsonl`: `chat read`, `chat said` and the roster's busy/idle check decompress it in memory (`ruzstd`, a pure-Rust decoder) up to 64 MiB; a rollout recorded as `<name>.jsonl` that exists only as `<name>.jsonl.zst` is found.
+- Additive (bogusyogi/pulse#644): `chat.hub.slow_start` also records `restoreMs` (`restore_reply_listeners`) and `pruneMs` (`receipts::prune`), so a slow start names the call to fix.
+- Fix (bogusyogi/pulse#447): the hook-seen folders are also capped at 4 MiB of files (with the 1000-file and 14-day caps), and reply routes at 32 MiB (with the 10,000-file and 30-day caps); oldest go first, the newest always stays, and only Pulse's own `*.json` routes are removed. Not compiled.
+
 ## 0.2.11
 
 - Fix: a Claude Code chat started as a background job (`kind: "bg"` in its session file) is listed and can be messaged; a spare job with no chat in it (`spare: true`) stays unlisted. Before, only `kind: "interactive"` terminal chats were listed, so such a chat could send and never receive (bogusyogi/rightkit#1975).

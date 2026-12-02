@@ -394,6 +394,9 @@ const SEEN_MAX_AGE: Duration = Duration::from_secs(14 * 24 * 3600);
 /// it the least recently written go first, so the newest always survive. The folder is bounded
 /// by this cap, so every entry is read each write.
 const SEEN_MAX_FILES: usize = 1000;
+/// Heartbeat bytes kept at most (file lengths summed). A heartbeat is a few bytes, so this only
+/// bounds a folder that someone else filled; the least recently written go first.
+const SEEN_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Remove heartbeat files older than `SEEN_MAX_AGE` (by modified time), then the least recently
 /// written beyond `SEEN_MAX_FILES`. Every entry is read, so no live heartbeat is missed by a
@@ -403,7 +406,7 @@ fn prune_seen(seen: &Path) {
     let Ok(listing) = std::fs::read_dir(seen) else {
         return;
     };
-    let mut kept: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    let mut kept: Vec<(std::time::SystemTime, PathBuf, u64)> = Vec::new();
     for entry in listing.flatten() {
         let Ok(meta) = entry.metadata() else {
             continue;
@@ -418,13 +421,17 @@ fn prune_seen(seen: &Path) {
         if old {
             let _ = std::fs::remove_file(entry.path());
         } else {
-            kept.push((written, entry.path()));
+            kept.push((written, entry.path(), meta.len()));
         }
     }
     // Newest first: everything past the cap is removed, oldest last.
     kept.sort_by_key(|a| std::cmp::Reverse(a.0));
-    for (_, path) in kept.iter().skip(SEEN_MAX_FILES) {
-        let _ = std::fs::remove_file(path);
+    let mut total = 0u64;
+    for (i, (_, path, len)) in kept.iter().enumerate() {
+        total = total.saturating_add(*len);
+        if i > 0 && (i >= SEEN_MAX_FILES || total > SEEN_MAX_BYTES) {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 

@@ -2,7 +2,7 @@
 
 One control service in every Right app (ADR-0005, `docs/design/ADR-0005-one-control-service-in-every-app.md`): a public door for the app's declared product commands and an owner door for QA. The owner door exists only on a computer that holds an owner pass.
 
-Version 0.5.0 adds the service with its two doors. Version 0.4.0 was the owner pass alone.
+Version 0.5.0 adds the service with its two doors. Version 0.5.2 adds `native_input` (see "Input on a native window"). Version 0.4.0 was the owner pass alone.
 
 ## The two doors
 
@@ -20,6 +20,31 @@ The owner door has no order that runs caller-supplied code. Without a valid pass
 The owner door is built on Windows only in this version. On macOS and Linux the crate builds the public door alone and `owner_session()` is `None`. The service sits behind the default feature `service`. A tool that only checks or mints passes depends on the crate with `default-features = false` and links no Tauri. On Windows the service needs one WebView2 binding feature: `wv2-0_39` (Tauri 2.12 and later, a default) or `wv2-0_38` (Tauri 2.11, with `default-features = false`).
 
 The name was used before: `rightkit-control` 0.1.1 to 0.3.0 on crates.io (October 2026) was the desktop input crate that became `rightkit-qa-driver` and then `rightkit-automation`. 0.4.0 and later share nothing with it but the name.
+
+## Input on a native window
+
+`native_window_in(label, find)` registers a window of another process of the same app. Besides `ax` and `screenshot`, the owner door's `native_input` drives it:
+
+```json
+{"method": "native_input", "params": {"label": "notch", "action": "click", "target": "notch.handle"}}
+```
+
+| Field | Meaning |
+|---|---|
+| `label` | the label given to `native_window_in` |
+| `action` | `click`, `move`, `key`, `type` or `chord` |
+| `target` | for `click` and `move`: an automation id, or `{"x": n, "y": n}` in screen pixels (the space of `ax` frames) |
+| `key` | for `key`: one key such as `enter`, `escape`, `tab`, `up`, `f5` or `a`; no chords. For `chord`: modifiers and a key, such as `alt+space` or `ctrl+alt+v` |
+| `button` | for `click`: `left` (default), `middle` or `right` |
+| `requires_idle` | for `chord`: must be `true`. For `click`: `true` sends the click as system input instead of a posted message (see below) |
+| `settle_ms` | for `chord`: how long to wait for the chord's effect before restoring focus and cursor (default 250, at most 2000) |
+| `text` | for `type`: the text, at most 4096 UTF-16 units |
+
+Except for `chord` and a `click` with `requires_idle: true`, input is posted to the window as messages (`WM_MOUSEMOVE`, `WM_LBUTTONDOWN`/`WM_LBUTTONUP`, or `WM_MBUTTON*` or `WM_RBUTTON*` for `button` middle or right, `WM_KEYDOWN`, `WM_KEYUP`, `WM_CHAR`). That never uses `SendInput`, so a background run does not move the user's cursor or take focus.
+
+A posted click never reaches a low-level mouse hook (`WH_MOUSE_LL`), as a tool wheel opened by a middle press uses. For such a target send `click` with `button` and `requires_idle: true`: it moves the cursor to the point, sends the button as `SendInput`, under the same idle and full-screen guards and the same `user_active` answer as `chord`, and restores the cursor and the foreground window. An app whose hook drops injected events (`LLMHF_INJECTED`) ignores that click too.
+
+`chord` exists for an app's global hotkeys (`RegisterHotKey`, low-level hooks), which a posted message never triggers. It sends real system input with `SendInput`, so it is guarded: it runs only when `requires_idle` is `true`, the user has been idle for at least 30 seconds (`GetLastInputInfo`) and no full-screen app is in front. Otherwise nothing is sent and the reply is `{"ok": false, "code": "user_active", "idle_ms": n, "reason": "idle" | "fullscreen", "required_idle_ms": 30000}`; the caller treats that as not run, never as a pass, and may retry when the user is idle. On success the foreground window and the cursor are put back after `settle_ms`, and the reply's `restored` says which were. The caller waits for the expected UI with its own step. The reply's `mechanism` says what was used. The order is refused when the window is hidden, minimised or off screen, when it does not belong to the process the finder named, when the point is outside the window, and for a window registered with `native_window`. It needs the owner pass and the run's token like every owner order, and the public door never offers it.
 
 ## The owner pass
 

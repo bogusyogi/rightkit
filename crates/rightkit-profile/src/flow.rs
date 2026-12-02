@@ -6,7 +6,8 @@
 use crate::area::Area;
 use crate::entry::{entry_id, Entry, Source, State};
 use crate::interview::{QuestionTemplate, Reason};
-use crate::profile::{proposal_id, ProfileState, SetOutcome};
+use crate::neutral::check_rejection;
+use crate::profile::{proposal_id, ProfileState, Rejected, SetOutcome};
 use crate::sync_row::entry_json;
 use rightkit_time::civil_from_days;
 use serde_json::{json, Value};
@@ -77,6 +78,23 @@ pub fn set_outcome_name(outcome: SetOutcome) -> &'static str {
         SetOutcome::Changed => "changed",
         SetOutcome::Reconfirmed => "reconfirmed",
     }
+}
+
+/// Every rejected proposal as JSON: area, key, value, `rejectedAt` and its `proposalId`.
+pub fn rejected_json(state: &ProfileState) -> Vec<Value> {
+    state
+        .rejected
+        .iter()
+        .map(|(id, r)| {
+            json!({
+                "proposalId": id,
+                "area": r.area.slug(),
+                "key": r.key,
+                "value": r.value,
+                "rejectedAt": r.rejected_at,
+            })
+        })
+        .collect()
 }
 
 /// How many entries are stale.
@@ -170,6 +188,26 @@ pub fn apply_remote(state: &mut ProfileState, rows: &[Vec<u8>]) -> bool {
         let (Some(kind), Some(key)) = (value["kind"].as_str(), value["key"].as_str()) else {
             continue;
         };
+        if kind == "rejection" {
+            let Ok(rejected) = serde_json::from_value::<Rejected>(value["rejection"].clone())
+            else {
+                continue;
+            };
+            if check_rejection(&rejected).is_err()
+                || key != proposal_id(&rejected.id, &rejected.value)
+            {
+                continue;
+            }
+            // A no that landed answers the proposal waiting for the same value.
+            if state.proposals.remove(key).is_some() {
+                changed = true;
+            }
+            if !state.rejected.contains_key(key) {
+                state.rejected.insert(key.to_owned(), rejected);
+                changed = true;
+            }
+            continue;
+        }
         let Ok(entry) = serde_json::from_value::<Entry>(value["entry"].clone()) else {
             continue;
         };
@@ -213,12 +251,15 @@ pub fn remove_by_target(
     derive: &dyn Fn(&str, &str) -> String,
     target: &str,
 ) -> bool {
-    let before = state.entries.len() + state.proposals.len();
+    let before = state.entries.len() + state.proposals.len() + state.rejected.len();
     state
         .entries
         .retain(|key, _| derive("entry", key) != target);
     state
         .proposals
         .retain(|key, _| derive("proposal", key) != target);
-    state.entries.len() + state.proposals.len() != before
+    state
+        .rejected
+        .retain(|key, _| derive("rejection", key) != target);
+    state.entries.len() + state.proposals.len() + state.rejected.len() != before
 }

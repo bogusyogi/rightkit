@@ -146,6 +146,8 @@ pub enum RescanDeferral {
         headroom_bytes: u64,
         retry_in: Duration,
     },
+    /// The host's `Config::rescan_gate` holds the rescan back. It is asked again in `retry_in`.
+    Host { retry_in: Duration },
 }
 
 /// What the index has written to its state files and how large it is. See
@@ -543,16 +545,19 @@ fn replacement_deferral(store: &Store, ls: &[Listing]) -> Option<RescanDeferral>
     })
 }
 
+/// Applies the listings of a crawl under `parent`. Listings are found by their id, never by their
+/// position: a crawl that was stopped, or a backend that skipped a directory, leaves ids that no
+/// listing carries (Pulse issue #681). Such a directory is kept, left empty and flagged unreadable.
 fn apply_listings(store: &mut Store, parent: u32, ls: &[Listing]) -> std::io::Result<()> {
-    if ls.is_empty() {
+    let by_id: HashMap<u32, &Listing> = ls.iter().map(|l| (l.id, l)).collect();
+    let Some(root) = by_id.get(&0).copied() else {
         return Ok(());
-    }
-    if ls[0].error.is_some() {
+    };
+    if root.error.is_some() {
         store.set_flag(parent, FLAG_UNREADABLE);
     }
-    let mut stack = vec![(0usize, parent)];
-    while let Some((li, slot)) = stack.pop() {
-        let l = &ls[li];
+    let mut stack = vec![(root, parent)];
+    while let Some((l, slot)) = stack.pop() {
         for e in &l.ents {
             let s = match store.add_child(slot, l.name(e), e.data) {
                 Ok(s) => s,
@@ -561,11 +566,15 @@ fn apply_listings(store: &mut Store, parent: u32, ls: &[Listing]) -> std::io::Re
                 Err(err) => return Err(err),
             };
             if e.child != NONE {
-                let ci = e.child as usize;
-                if ls.get(ci).is_some_and(|c| c.error.is_some()) {
-                    store.set_flag(s, FLAG_UNREADABLE);
+                match by_id.get(&e.child).copied() {
+                    Some(c) => {
+                        if c.error.is_some() {
+                            store.set_flag(s, FLAG_UNREADABLE);
+                        }
+                        stack.push((c, s));
+                    }
+                    None => store.set_flag(s, FLAG_UNREADABLE),
                 }
-                stack.push((ci, s));
             }
         }
     }
@@ -821,7 +830,14 @@ impl Index {
                 fill_synthetic(&mut store, &roots[0], n)?;
             } else {
                 for r in &roots {
-                    crawl_root(&*backend, &excludes, cfg.crawl_threads, &mut store, r)?;
+                    crawl_root(
+                        &*backend,
+                        &excludes,
+                        cfg.crawl_threads,
+                        cfg.stop.as_ref(),
+                        &mut store,
+                        r,
+                    )?;
                 }
             }
             store.commit(start_id)?;
@@ -1009,6 +1025,20 @@ impl Index {
     }
 
     pub fn search_with(&self, query: &str, opts: &SearchOptions) -> Result<Vec<Hit>> {
+        self.search_with_extensions(query, opts, &[])
+    }
+
+    /// [`search_with`](Index::search_with) that keeps only files whose name ends in one of
+    /// `extensions` (lowercase, no dot, compared ignoring ASCII case; a bare dot-file has none),
+    /// and no folders. The filter runs before `opts.limit` is applied, so a filtered search returns
+    /// up to `limit` matching files, not what is left of the first `limit` hits (Pulse issue #681).
+    /// An empty `extensions` filters nothing.
+    pub fn search_with_extensions(
+        &self,
+        query: &str,
+        opts: &SearchOptions,
+        extensions: &[String],
+    ) -> Result<Vec<Hit>> {
         let q = Query::parse(query)?;
         let store = rd(&self.shared);
         let limit = opts.limit.max(1);
@@ -1024,6 +1054,15 @@ impl Index {
             }
             let sc = cache[nid];
             if sc != MISS {
+                if !extensions.is_empty()
+                    && (store.kind_flags(s).0 == KIND_DIR
+                        || !crate::policy::extension_is(
+                            &String::from_utf8_lossy(store.name_of(s)),
+                            extensions,
+                        ))
+                {
+                    return;
+                }
                 heap.push(std::cmp::Reverse((sc, std::cmp::Reverse(s))));
                 if heap.len() > limit {
                     heap.pop();
@@ -1303,18 +1342,35 @@ fn fresh_store_sized(
     }
 }
 
+/// A crawl of `root` that ends early when `stop` answers true, where the backend can.
+fn crawl_with(
+    backend: &dyn Backend,
+    root: &Path,
+    excludes: &Excludes,
+    threads: usize,
+    stop: Option<&StopCheck>,
+    sink: &mut dyn FnMut(Listing),
+) {
+    match stop {
+        Some(stop) => backend.crawl_until(root, excludes, threads, stop, sink),
+        None => backend.crawl(root, excludes, threads, sink),
+    }
+}
+
 /// Stream a crawl of `root` straight into the store under `parent`, never holding more than the in-flight listings.
+/// A crawl that `stop` ended is an `Interrupted` error: what it found is partial.
 fn crawl_into(
     backend: &dyn Backend,
     root: &Path,
     excludes: &Excludes,
     threads: usize,
+    stop: Option<&StopCheck>,
     store: &mut Store,
     parent: u32,
 ) -> std::io::Result<()> {
     let mut slots: HashMap<u32, u32> = HashMap::from([(0, parent)]);
     let mut err: Option<std::io::Error> = None;
-    backend.crawl(root, excludes, threads, &mut |l| {
+    crawl_with(backend, root, excludes, threads, stop, &mut |l| {
         if err.is_some() {
             return;
         }
@@ -1340,6 +1396,12 @@ fn crawl_into(
             }
         }
     });
+    if stop.is_some_and(StopCheck::stopped) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Interrupted,
+            "the crawl was stopped",
+        ));
+    }
     err.map_or(Ok(()), Err)
 }
 
@@ -1347,6 +1409,7 @@ fn crawl_root(
     backend: &dyn Backend,
     excludes: &Excludes,
     threads: usize,
+    stop: Option<&StopCheck>,
     store: &mut Store,
     root: &Path,
 ) -> Result<()> {
@@ -1359,7 +1422,7 @@ fn crawl_root(
                 store.set_flag(slot, FLAG_EXCLUDED);
                 return Ok(());
             }
-            crawl_into(backend, root, excludes, threads, store, slot)?;
+            crawl_into(backend, root, excludes, threads, stop, store, slot)?;
         }
         Ok(d) => {
             let slot = store.add_root(rb, d)?;
@@ -1648,7 +1711,10 @@ impl Worker {
     /// Runs the coalesced full rescan if one is wanted and its cooldown has passed. Returns
     /// whether it ran. Subtree re-lists waiting for budget are covered by it and cleared.
     fn run_full_rescan_if_ready(&mut self, now: Instant) -> bool {
-        if !self.rescans.can_begin(now) || self.rescan_waits_for_budget(now) {
+        if !self.rescans.can_begin(now)
+            || self.rescan_waits_for_budget(now)
+            || self.rescan_held_by_host(now)
+        {
             return false;
         }
         if !self.rescans.try_begin(now) {
@@ -1690,6 +1756,37 @@ impl Worker {
             retry_in: at.saturating_duration_since(now),
         }));
         true
+    }
+
+    /// Asks `Config::rescan_gate` whether the host holds a wanted full rescan back. A hold keeps the
+    /// request pending, leaves the cooldown untouched and is reported as `RescanDeferral::Host`.
+    /// Returns whether the rescan must wait.
+    fn rescan_held_by_host(&mut self, now: Instant) -> bool {
+        let Some(gate) = self.shared.cfg.rescan_gate.clone() else {
+            return false;
+        };
+        match gate.hold() {
+            Some(wait) => {
+                let wait = wait.max(Duration::from_millis(100));
+                self.rescans.defer_until(now + wait);
+                self.set_rescan_deferral(Some(RescanDeferral::Host { retry_in: wait }));
+                true
+            }
+            None => {
+                let held = matches!(
+                    self.shared
+                        .status
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .rescan_deferred,
+                    Some(RescanDeferral::Host { .. })
+                );
+                if held {
+                    self.set_rescan_deferral(None);
+                }
+                false
+            }
+        }
     }
 
     /// Publishes the deferral in `Status`; the first one of an episode also goes out as a batch.
@@ -1925,7 +2022,9 @@ impl Worker {
             }
             return;
         };
-        let ls = sh.collect_listings(path);
+        let Some(ls) = sh.collect_listings(path) else {
+            return;
+        };
         let mut store = wr(&sh);
         if store.lookup(path) != Some(slot) {
             return;
@@ -2011,7 +2110,9 @@ impl Worker {
             }
         }
         for (slot, p) in new_dirs {
-            let ls = sh.collect_listings(&p);
+            let Some(ls) = sh.collect_listings(&p) else {
+                return;
+            };
             let mut store = wr(&sh);
             if store.is_live(slot) && store.lookup(&p) == Some(slot) {
                 let _ = apply_listings(&mut store, slot, &ls);
@@ -2314,9 +2415,18 @@ impl Shared {
                 &*self.backend,
                 &self.excludes,
                 self.cfg.crawl_threads,
+                self.cfg.stop.as_ref(),
                 &mut fresh,
                 r,
             );
+        }
+        // A crawl the host stopped is incomplete too: the original store stays.
+        if self.stopped() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Interrupted,
+                "rebuild stopped; original store retained",
+            )
+            .into());
         }
         // A capped crawl is incomplete. Never publish it over the existing tree.
         if fresh.refused_adds() != 0 {
@@ -2368,19 +2478,30 @@ impl Shared {
         Ok(())
     }
 
-    fn collect_listings(&self, path: &[u8]) -> Vec<Listing> {
+    /// Whether the host's `Config::stop` says the crawls should end.
+    fn stopped(&self) -> bool {
+        self.cfg.stop.as_ref().is_some_and(StopCheck::stopped)
+    }
+
+    /// The listings of a crawl of `path`, or `None` when the host stopped it (they are partial).
+    fn collect_listings(&self, path: &[u8]) -> Option<Vec<Listing>> {
         let mut v = Vec::new();
-        self.backend.crawl(
+        crawl_with(
+            &*self.backend,
             &os(path),
             &self.excludes,
             self.cfg.crawl_threads,
+            self.cfg.stop.as_ref(),
             &mut |l| v.push(l),
         );
+        if self.stopped() {
+            return None;
+        }
         self.reads
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .record(Instant::now(), v.len() as u64);
         v.sort_by_key(|l| l.id);
-        v
+        Some(v)
     }
 }

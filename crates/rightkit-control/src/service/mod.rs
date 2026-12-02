@@ -4,6 +4,8 @@ mod input;
 #[cfg(any(windows, target_os = "macos"))]
 mod native;
 #[cfg(windows)]
+mod native_input;
+#[cfg(windows)]
 mod native_window;
 #[cfg(target_os = "macos")]
 #[path = "native_window_other.rs"]

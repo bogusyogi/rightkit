@@ -2,7 +2,8 @@
 //!
 //! A scenario is a tier, optional requirements, and an ordered list of steps.
 //! Steps drive the engine (CLI and framed sidecar), the real app through
-//! the in-app control server, paid-provider mocks, media validators, and (feature
+//! the in-app control server or, with `door = "owner"`, the owner door of `rightkit-control`
+//! ([`crate::owner_steps`]), paid-provider mocks, media validators, and (feature
 //! `browser`) Chrome. Each step may `save` its JSON result under a name for
 //! later `${name.path}` interpolation and carries `[[step.expect]]` assertions.
 use crate::a11y;
@@ -14,6 +15,7 @@ use crate::engine::{
     ParityReport, Route as EngineRoute, Sidecar, TargetHost, COLD_REASONS,
 };
 use crate::mock::{MockServer, Route};
+use crate::owner_steps;
 use crate::page;
 use crate::process::Tracker;
 use crate::storage::RunKind;
@@ -540,6 +542,9 @@ pub struct Ctx<'a> {
     pub engine_session: EngineSession,
     pub mocks: BTreeMap<String, MockServer>,
     pub ui: Option<(Control, Mode)>,
+    /// The app started through the owner door (`ui_launch` with `door = "owner"`); `ui` and this
+    /// are never both set.
+    pub owner: Option<owner_steps::OwnerRun>,
     #[cfg(feature = "browser")]
     pub browser: Option<crate::browser::BrowserTarget>,
     /// The scenario's run kind. [`Ctx::new`] starts `Functional`; the suite sets the kind in
@@ -623,6 +628,7 @@ impl<'a> Ctx<'a> {
             engine_session,
             mocks: BTreeMap::new(),
             ui: None,
+            owner: None,
             #[cfg(feature = "browser")]
             browser: None,
             kind: RunKind::Functional,
@@ -727,6 +733,12 @@ impl<'a> Ctx<'a> {
         #[cfg(feature = "browser")]
         if let Some(mut b) = self.browser.take() {
             b.stop();
+        }
+        if let Some(run) = self.owner.take() {
+            match owner_steps::stop(run) {
+                Ok((_, stop_problems)) => problems.extend(stop_problems),
+                Err(e) => problems.push(e.0),
+            }
         }
         if let Some((mut c, mode)) = self.ui.take() {
             let focused = c.focus_requested();
@@ -1017,14 +1029,22 @@ pub fn run_step(ctx: &mut Ctx, step: &Step) -> Result<Value> {
 
 fn resolve_expect(e: &Expect, vars: &BTreeMap<String, Value>) -> Result<Expect> {
     let mut out = e.clone();
-    if let Some(v) = &e.eq {
-        out.eq = Some(interpolate(v, vars)?);
-    }
-    if let Some(v) = &e.ne {
-        out.ne = Some(interpolate(v, vars)?);
-    }
-    if let Some(v) = &e.contains {
-        out.contains = Some(interpolate(v, vars)?);
+    for (slot, value) in [
+        (&mut out.eq, &e.eq),
+        (&mut out.ne, &e.ne),
+        (&mut out.gte, &e.gte),
+        (&mut out.lte, &e.lte),
+        (&mut out.contains, &e.contains),
+        (&mut out.not_contains, &e.not_contains),
+        (&mut out.len_gte, &e.len_gte),
+        (&mut out.len_lte, &e.len_lte),
+        (&mut out.len_eq, &e.len_eq),
+        (&mut out.box_inside, &e.box_inside),
+        (&mut out.box_disjoint, &e.box_disjoint),
+    ] {
+        if let Some(v) = value {
+            *slot = Some(interpolate(v, vars)?);
+        }
     }
     Ok(out)
 }
@@ -1260,6 +1280,14 @@ fn exec(
     if let Some(handler) = ctx.handlers.get(kind) {
         return handler(ctx, p);
     }
+    // With the app on the owner door, every `ui_*` step goes there; on the in-app service, the
+    // steps only the owner door has are refused by name.
+    if owner_steps::handles(kind) {
+        if ctx.owner.is_some() {
+            return owner_steps::exec(ctx, kind, p);
+        }
+        owner_steps::refuse_without_owner(kind, p)?;
+    }
     match kind {
         // ------------------------------------------------------------ engine
         // Served by the scenario's `--stdio` sidecar for the step's `env` set. `lifecycle = "cold"` with
@@ -1318,7 +1346,7 @@ fn exec(
         // against the scenario's data dir, the one `ui_launch` then hands the app. A `ui` scenario
         // needs the engine binary only when it uses this step.
         "engine_seed" => {
-            if ctx.ui.is_some() {
+            if ctx.ui.is_some() || ctx.owner.is_some() {
                 return err("engine_seed must run before ui_launch: the app is already running and may hold the state it would seed");
             }
             let commands = seed_commands(p)?;
@@ -1456,13 +1484,9 @@ fn exec(
         }
         // ------------------------------------------------------------- UI app
         "ui_launch" => {
-            if ctx.ui.is_some() {
+            if ctx.ui.is_some() || ctx.owner.is_some() {
                 return err("a UI app is already running in this scenario");
             }
-            let binary = match ps_opt(p, "binary") {
-                Some(b) => ctx.cfg.app_root.join(b),
-                None => ctx.ui_binary.clone().ok_or_else(|| Error("no UI binary configured: set [ui].binaries, pass --ui-binary, or `binary` on the step".into()))?,
-            };
             let mode = Mode::parse(&ps_opt(p, "mode").unwrap_or_else(|| ctx.cfg.ui.mode.clone()))?;
             let env = ui_launch_env(ctx.cfg, inputs, env_pairs(p));
             let focus = pv(p, "focus")
@@ -1472,6 +1496,14 @@ fn exec(
             if focus {
                 ctx.require_token(Token::Focus, "ui_launch with focus")?;
             }
+            // `door = "owner"`: the installed app, attached through rightkit-control's owner door.
+            if owner_steps::door_is_owner(ctx, p)? {
+                return owner_steps::launch(ctx, p, env, mode, focus);
+            }
+            let binary = match ps_opt(p, "binary") {
+                Some(b) => ctx.cfg.app_root.join(b),
+                None => ctx.ui_binary.clone().ok_or_else(|| Error("no UI binary configured: set [ui].binaries, pass --ui-binary, or `binary` on the step".into()))?,
+            };
             let spec = LaunchSpec {
                 binary,
                 mode,
@@ -1488,6 +1520,9 @@ fn exec(
             Ok(out)
         }
         "ui_stop" => {
+            if let Some(run) = ctx.owner.take() {
+                return owner_steps::ui_stop(run);
+            }
             let (mut c, mode) = ctx
                 .ui
                 .take()

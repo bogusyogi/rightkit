@@ -572,7 +572,18 @@ impl Backend for WindowsSearchBackend {
         &self,
         root: &Path,
         excludes: &Excludes,
+        threads: usize,
+        sink: &mut dyn FnMut(Listing),
+    ) {
+        self.crawl_until(root, excludes, threads, &StopCheck::new(|| false), sink);
+    }
+
+    fn crawl_until(
+        &self,
+        root: &Path,
+        excludes: &Excludes,
         _threads: usize,
+        stop: &StopCheck,
         sink: &mut dyn FnMut(Listing),
     ) {
         let fail = |id: u32, sink: &mut dyn FnMut(Listing), k: std::io::ErrorKind| {
@@ -594,6 +605,9 @@ impl Backend for WindowsSearchBackend {
         queue.push_back((0, root.to_string()));
         // Breadth first: a parent's listing is always delivered before its subdirectories.
         while let Some((id, dir)) = queue.pop_front() {
+            if stop.stopped() {
+                break;
+            }
             let mut l = Listing {
                 id,
                 ..Listing::default()

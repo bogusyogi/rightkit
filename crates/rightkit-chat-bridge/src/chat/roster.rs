@@ -1357,19 +1357,47 @@ pub(super) fn iso_epoch(text: &str) -> Option<u64> {
 /// `local_sessions_in` for this computer's real folders, plus the most recent
 /// Codex threads from `~/.codex/session_index.jsonl`.
 pub fn local_sessions(store: &Store) -> Vec<LocalSession> {
+    let began = Instant::now();
     let alive = live_pids();
+    let alive_ms = began.elapsed();
     let claude = claude_sessions_all(&alive, store.terminal_chats());
     let mut sessions = with_registered(store, claude, &alive);
+    let claude_ms = began.elapsed();
     add_idle_desktop(&mut sessions, store.claude_profiles());
+    let desktop_ms = began.elapsed();
     add_codex_threads(
         &mut sessions,
         list_threads(CODEX_THREAD_LIMIT),
         store.terminal_chats(),
     );
+    let codex_ms = began.elapsed();
     add_hook_harness_sessions(&mut sessions, store, store.terminal_chats());
+    let harness_ms = began.elapsed();
     super::antigravity::add_sessions(&mut sessions, store.terminal_chats());
+    let total = began.elapsed();
+    if total >= SLOW_SWEEP {
+        let ms = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+        super::sendlog::event(
+            rightkit_logs::Level::Info,
+            "chat.roster.slow",
+            serde_json::json!({
+                "totalMs": ms(total),
+                "processesMs": ms(alive_ms),
+                "claudeMs": ms(claude_ms.saturating_sub(alive_ms)),
+                "desktopMs": ms(desktop_ms.saturating_sub(claude_ms)),
+                "codexMs": ms(codex_ms.saturating_sub(desktop_ms)),
+                "harnessMs": ms(harness_ms.saturating_sub(codex_ms)),
+                "antigravityMs": ms(total.saturating_sub(harness_ms)),
+                "sessions": sessions.len(),
+            }),
+        );
+    }
     sessions
 }
+
+/// A roster sweep this slow is logged with the time each source took (`chat.roster.slow`), so a
+/// stall of the hub's `local_chats` stage names its slow source (bogusyogi/pulse#693).
+const SLOW_SWEEP: Duration = Duration::from_secs(2);
 
 /// Every chat on this computer including the terminal chats, whether or not "List terminal chats"
 /// is on. For identity checks (the per-chat unlock), which must find a CLI chat the roster hides.

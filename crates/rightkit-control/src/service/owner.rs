@@ -1,3 +1,4 @@
+use super::native_input;
 use super::native_window::{self, NativeTarget};
 use super::orders::{self, png_reply, Out, ViewportCtx};
 use super::session::{self, Opened};
@@ -35,6 +36,7 @@ const OWNER_METHODS: &[&str] = &[
     "wait",
     "ax",
     "screenshot",
+    "native_input",
     "set_viewport",
     "focus",
     "batch",
@@ -106,7 +108,9 @@ fn gate_params(params: &Value) -> String {
 
 fn effect_kind(method: &str) -> Option<EffectKind> {
     match method {
-        "click" | "move" | "drag" | "pointer" | "wheel" | "key" | "type" => Some(EffectKind::Input),
+        "click" | "move" | "drag" | "pointer" | "wheel" | "key" | "type" | "native_input" => {
+            Some(EffectKind::Input)
+        }
         "wait" => Some(EffectKind::Script),
         "screenshot" => Some(EffectKind::Capture),
         "set_viewport" | "focus" => Some(EffectKind::Command),
@@ -183,6 +187,12 @@ fn lease_method(lease: &InputLease, method: &str, params: &Value) -> Result<Valu
 }
 
 fn native_label<'a>(method: &str, params: &'a Value) -> Option<&'a str> {
+    if method == "native_input" {
+        return params
+            .get("label")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty());
+    }
     if !matches!(method, "ax" | "screenshot") {
         return None;
     }
@@ -348,6 +358,9 @@ impl<R: Runtime> OwnerService<R> {
                 let t = native_window::lookup(&owner.natives, target)?;
                 if method == "ax" {
                     return native_window::ax(t);
+                }
+                if method == "native_input" {
+                    return native_input::run(t, params);
                 }
                 let n = owner.shot_seq.fetch_add(1, Ordering::SeqCst);
                 let scratch = owner.shots.join(format!("native-{n}.png"));

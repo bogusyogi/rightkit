@@ -2872,7 +2872,8 @@ pub fn receive(store: &Store, env: &Envelope) -> Receipt {
         }
     }
     let acceptance = trace::start(store, &env.id, "receiver.accept");
-    let receipt = receive_inner(store, env, &mut repeat);
+    let mut reason = "";
+    let receipt = receive_inner(store, env, &mut repeat, &mut reason);
     acceptance.finish(receipt.state.as_str());
     let took_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     // The sender stops waiting 15 s after its first attempt and, after a redial, 45 s in all, and
@@ -2895,6 +2896,7 @@ pub fn receive(store: &Store, env: &Envelope) -> Receipt {
         "chat.receive",
         json!({
             "state": receipt.state.as_str(),
+            "reason": (receipt.state == ReceiptState::Refused).then_some(reason),
             "repeat": repeat,
             "durationMs": took_ms,
             "lateReceipt": late
@@ -2948,19 +2950,28 @@ fn settled_delivery(
     }
 }
 
-fn receive_inner(store: &Store, env: &Envelope, repeat: &mut bool) -> Receipt {
+fn receive_inner(
+    store: &Store,
+    env: &Envelope,
+    repeat: &mut bool,
+    reason: &mut &'static str,
+) -> Receipt {
     let refuse = |detail: &str| Receipt {
         msg_id: env.id.clone(),
         session: env.to.session.clone(),
         ..Receipt::refused(detail)
     };
+    *reason = "delivery";
     if let Some(off) = chat_off(store, &env.id, &env.to.session) {
+        *reason = "chat_off";
         return off;
     }
     if envelope::now_ms().saturating_sub(env.ts) > ENVELOPE_MAX_AGE_MS {
+        *reason = "expired";
         return refuse("expired");
     }
     if claims_this_computer(store, env) {
+        *reason = "own_sender";
         return refuse(&brand::branded(
             "a post names this computer as its sender; posts come only from linked computers \
              (use `@cli@ chat send` here)",
@@ -2981,6 +2992,7 @@ fn receive_inner(store: &Store, env: &Envelope, repeat: &mut bool) -> Receipt {
         "not_found"
     });
     let Some(session) = sessions.iter().find(|s| s.id == env.to.session) else {
+        *reason = "chat_gone";
         return refuse("That chat isn't open on this computer any more.");
     };
     let repeat_until = std::time::Instant::now() + REPEAT_WAIT;
@@ -2999,7 +3011,10 @@ fn receive_inner(store: &Store, env: &Envelope, repeat: &mut bool) -> Receipt {
                 seen => return repeat_receipt(env, &session.id, seen),
             }
         }
-        store::Seen::Conflict => return refuse("message id reused with different content"),
+        store::Seen::Conflict => {
+            *reason = "id_conflict";
+            return refuse("message id reused with different content");
+        }
         // The message could not be recorded, so it was not accepted: sending the same id again is safe.
         // It is `unknown` (exit 3, one resend allowed), not `refused` (exit 2, "do not retry").
         store::Seen::Unavailable => {

@@ -73,3 +73,48 @@ pub fn profile_aware_env_var(key: &str, profiles_dir: &str) -> Option<OsString> 
     let _ = profiles_dir;
     value
 }
+
+/// The folders directly under `<home>/<profiles_dir>`, sorted; none when that folder is missing.
+pub fn profile_folders(home: &Path, profiles_dir: &str) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(home.join(profiles_dir))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    found.sort();
+    found
+}
+
+/// Every Claude Code config folder of an account, each once and absolute: `CLAUDE_CONFIG_DIR` when
+/// set, `<home>/.claude`, and `claude-config` or `.claude` inside each folder of
+/// [`profile_folders`]. A folder is listed whether or not it exists.
+pub fn claude_config_dirs(home: &Path, profiles_dir: &str) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut add = |dir: PathBuf| {
+        if dir.is_absolute() && !out.contains(&dir) {
+            out.push(dir);
+        }
+    };
+    if let Some(config) = std::env::var_os("CLAUDE_CONFIG_DIR") {
+        add(PathBuf::from(config));
+    }
+    add(home.join(".claude"));
+    for profile in profile_folders(home, profiles_dir) {
+        for sub in ["claude-config", ".claude"] {
+            add(profile.join(sub));
+        }
+    }
+    out
+}
+
+/// The `sessions` folder of each [`claude_config_dirs`] entry that has one: a file appears there
+/// while a Claude Code session runs.
+pub fn claude_sessions_dirs(home: &Path, profiles_dir: &str) -> Vec<PathBuf> {
+    claude_config_dirs(home, profiles_dir)
+        .into_iter()
+        .map(|dir| dir.join("sessions"))
+        .filter(|dir| dir.is_dir())
+        .collect()
+}

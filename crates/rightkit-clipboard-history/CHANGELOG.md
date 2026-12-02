@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- Fix (bogusyogi/pulse#743): a paste whose target window has not taken the foreground within the 300 ms wait no longer sends Ctrl+V (it went to whichever window was in front); the item stays on the clipboard and the host's note says "Copied. Press Ctrl V".
+
 ## 0.4.0
 
 - Disabling default features leaves only the portable detection API. Enable `history` if a consumer disables defaults and uses the persisted model, search, host or native modules. Existing default-feature consumers keep the full API.

@@ -6,6 +6,7 @@
 //! TODO). `UnsupportedBackend` remains for other platforms. Everything above this trait is
 //! platform-neutral.
 
+use crate::config::StopCheck;
 use crate::error::Result;
 use std::path::Path;
 use std::sync::mpsc::Sender;
@@ -244,6 +245,26 @@ pub trait Backend: Send + Sync {
         threads: usize,
         sink: &mut dyn FnMut(Listing),
     );
+    /// [`crawl`](Backend::crawl) that stops early once `stop` answers true (Pulse issue #681): no
+    /// further directory is listed, and a directory whose listing was never delivered is left out
+    /// of the sink's view (its entry has a `child` id that no listing carries). The macOS and
+    /// Windows Search backends stop between directories. The default calls `crawl`, which cannot be
+    /// interrupted, and only withholds the listings that arrive after `stop` is true, so a
+    /// backend of a host that wants the crawl itself to end overrides this.
+    fn crawl_until(
+        &self,
+        root: &Path,
+        excludes: &Excludes,
+        threads: usize,
+        stop: &StopCheck,
+        sink: &mut dyn FnMut(Listing),
+    ) {
+        self.crawl(root, excludes, threads, &mut |listing| {
+            if !stop.stopped() {
+                sink(listing);
+            }
+        });
+    }
     /// One directory, no recursion; subdirectories have `child == NONE`.
     fn list_dir(&self, dir: &Path, excludes: &Excludes) -> std::io::Result<Listing>;
     /// Start the change feed. `since`: resume from this event id (None: from now).

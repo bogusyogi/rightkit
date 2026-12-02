@@ -1433,7 +1433,7 @@ pub fn put(params: &Value) -> Result<Value> {
                 ),
             )
         })?;
-    unlock::confirm_pin(pin)?;
+    unlock::confirm_pin_unrestricted(pin)?;
     let kind = params["kind"].as_str().unwrap_or_default();
     // Only a one-time code for a login already saved: the password is not sent again.
     if kind == "login"

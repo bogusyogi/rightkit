@@ -1,7 +1,7 @@
 //! Assertions over a step's JSON result: a small path syntax (`a.b[0].c`,
 //! `list[*].name`) plus value predicates, and `${...}` interpolation of saved
 //! results into later steps.
-use crate::util::{err, Result};
+use crate::util::{err, Error, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -78,24 +78,77 @@ fn split_path(path: &str) -> Vec<String> {
 }
 
 /// One assertion. `path` empty/absent targets the whole result.
+///
+/// Every bound and operand below may be written as `"${name.path}"`; the scenario executor
+/// interpolates them before [`check`] runs (`scenario::resolve_expect`), so a number saved by an
+/// earlier step can be the bound. A bound is a number, or a string that holds one.
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct Expect {
     pub path: Option<String>,
     pub eq: Option<Value>,
     pub ne: Option<Value>,
-    pub gte: Option<f64>,
-    pub lte: Option<f64>,
+    /// The value, as a number, is at least this.
+    pub gte: Option<Value>,
+    /// The value, as a number, is at most this.
+    pub lte: Option<Value>,
     /// String contains substring, or array contains element.
     pub contains: Option<Value>,
+    /// String does not contain the substring, or array does not contain the element.
+    pub not_contains: Option<Value>,
     pub exists: Option<bool>,
-    pub len_gte: Option<usize>,
-    pub len_eq: Option<usize>,
+    /// The array, string (bytes) or object (keys) holds at least this many entries.
+    pub len_gte: Option<Value>,
+    /// ... and at most this many.
+    pub len_lte: Option<Value>,
+    pub len_eq: Option<Value>,
     pub not_empty: Option<bool>,
+    /// The value is a box (`{x, y, width, height}`, `[x, y, w, h]`, or an element that has a
+    /// `box`) that lies inside this box, given in the same shapes, to within half a pixel.
+    pub box_inside: Option<Value>,
+    /// The value is a box (same shapes) that does not intersect this box: they are apart on the
+    /// x axis or on the y axis. Edges that only touch are disjoint, and an overlap of half a pixel
+    /// or less is forgiven, as for `box_inside`.
+    pub box_disjoint: Option<Value>,
 }
 
 fn to_f64(v: &Value) -> Option<f64> {
     v.as_f64()
-        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+}
+
+fn to_usize(v: &Value) -> Option<usize> {
+    let n = to_f64(v)?;
+    (n >= 0.0 && n.fract() == 0.0 && n <= usize::MAX as f64).then_some(n as usize)
+}
+
+/// Slack for `box_inside` and `box_disjoint`: layout rounds to fractions of a pixel.
+const BOX_SLACK: f64 = 0.5;
+
+/// A box as `(x, y, width, height)`: an object with `x`, `y`, `width`, `height` (`left`, `top`,
+/// `w`, `h` also read), an array of four numbers, or an element object that carries one as `box`.
+pub fn parse_box(v: &Value) -> Option<(f64, f64, f64, f64)> {
+    if let Some(inner) = v.get("box").filter(|b| !b.is_null()) {
+        return parse_box(inner);
+    }
+    if let Some(a) = v.as_array() {
+        let n: Vec<f64> = a.iter().filter_map(to_f64).collect();
+        return (a.len() == 4 && n.len() == 4).then(|| (n[0], n[1], n[2], n[3]));
+    }
+    let f = |keys: &[&str]| keys.iter().find_map(|k| v.get(*k).and_then(to_f64));
+    Some((
+        f(&["x", "left"])?,
+        f(&["y", "top"])?,
+        f(&["width", "w"])?,
+        f(&["height", "h"])?,
+    ))
+}
+
+fn bound_number(label: &str, op: &str, v: &Value) -> Result<f64> {
+    to_f64(v).ok_or_else(|| Error(format!("{label}: {op} needs a number, got {v}")))
+}
+
+fn bound_count(label: &str, op: &str, v: &Value) -> Result<usize> {
+    to_usize(v).ok_or_else(|| Error(format!("{label}: {op} needs a count, got {v}")))
 }
 
 fn declared_beyond_exists(e: &Expect) -> bool {
@@ -104,9 +157,13 @@ fn declared_beyond_exists(e: &Expect) -> bool {
         || e.gte.is_some()
         || e.lte.is_some()
         || e.contains.is_some()
+        || e.not_contains.is_some()
         || e.len_gte.is_some()
+        || e.len_lte.is_some()
         || e.len_eq.is_some()
         || e.not_empty.is_some()
+        || e.box_inside.is_some()
+        || e.box_disjoint.is_some()
 }
 
 pub fn check(result: &Value, e: &Expect) -> Result<()> {
@@ -120,10 +177,14 @@ pub fn check(result: &Value, e: &Expect) -> Result<()> {
         || e.gte.is_some()
         || e.lte.is_some()
         || e.contains.is_some()
+        || e.not_contains.is_some()
         || e.exists.is_some()
         || e.len_gte.is_some()
+        || e.len_lte.is_some()
         || e.len_eq.is_some()
-        || e.not_empty.is_some();
+        || e.not_empty.is_some()
+        || e.box_inside.is_some()
+        || e.box_disjoint.is_some();
     if !declared {
         return err(format!(
             "{label}: expectation declares no constraint (a bare path asserts nothing)"
@@ -160,13 +221,15 @@ pub fn check(result: &Value, e: &Expect) -> Result<()> {
             return err(format!("{label}: expected not {v}"));
         }
     }
-    if let Some(min) = e.gte {
+    if let Some(bound) = &e.gte {
+        let min = bound_number(&label, "gte", bound)?;
         match to_f64(&got) {
             Some(n) if n >= min => {}
             _ => return err(format!("{label}: expected >= {min}, got {got}")),
         }
     }
-    if let Some(max) = e.lte {
+    if let Some(bound) = &e.lte {
+        let max = bound_number(&label, "lte", bound)?;
         match to_f64(&got) {
             Some(n) if n <= max => {}
             _ => return err(format!("{label}: expected <= {max}, got {got}")),
@@ -185,18 +248,44 @@ pub fn check(result: &Value, e: &Expect) -> Result<()> {
             ));
         }
     }
+    if let Some(needle) = &e.not_contains {
+        let found = match (&got, needle) {
+            (Value::String(s), Value::String(n)) => s.contains(n.as_str()),
+            (Value::Array(a), n) => a.contains(n),
+            _ => {
+                return err(format!(
+                    "{label}: not_contains needs a string and a string, or an array, got {}",
+                    crate::util::tail(&got.to_string(), 400)
+                ))
+            }
+        };
+        if found {
+            return err(format!(
+                "{label}: expected not to contain {needle}, got {}",
+                crate::util::tail(&got.to_string(), 400)
+            ));
+        }
+    }
     let len = match &got {
         Value::Array(a) => Some(a.len()),
         Value::String(s) => Some(s.len()),
         Value::Object(o) => Some(o.len()),
         _ => None,
     };
-    if let Some(n) = e.len_gte {
+    if let Some(bound) = &e.len_gte {
+        let n = bound_count(&label, "len_gte", bound)?;
         if len.map(|l| l >= n) != Some(true) {
             return err(format!("{label}: expected length >= {n}, got {len:?}"));
         }
     }
-    if let Some(n) = e.len_eq {
+    if let Some(bound) = &e.len_lte {
+        let n = bound_count(&label, "len_lte", bound)?;
+        if len.map(|l| l <= n) != Some(true) {
+            return err(format!("{label}: expected length <= {n}, got {len:?}"));
+        }
+    }
+    if let Some(bound) = &e.len_eq {
+        let n = bound_count(&label, "len_eq", bound)?;
         if len != Some(n) {
             return err(format!("{label}: expected length {n}, got {len:?}"));
         }
@@ -206,6 +295,44 @@ pub fn check(result: &Value, e: &Expect) -> Result<()> {
     }
     if e.not_empty == Some(true) && (len == Some(0) || got.is_null()) {
         return err(format!("{label}: expected non-empty"));
+    }
+    if let Some(outer) = &e.box_inside {
+        let (ox, oy, ow, oh) = parse_box(outer)
+            .ok_or_else(|| Error(format!("{label}: box_inside needs a box, got {outer}")))?;
+        let (x, y, w, h) = parse_box(&got).ok_or_else(|| {
+            Error(format!(
+                "{label}: box_inside needs a box to test, got {}",
+                crate::util::tail(&got.to_string(), 400)
+            ))
+        })?;
+        let inside = x >= ox - BOX_SLACK
+            && y >= oy - BOX_SLACK
+            && x + w <= ox + ow + BOX_SLACK
+            && y + h <= oy + oh + BOX_SLACK;
+        if !inside {
+            return err(format!(
+                "{label}: box [{x}, {y}, {w}, {h}] is not inside [{ox}, {oy}, {ow}, {oh}]"
+            ));
+        }
+    }
+    if let Some(other) = &e.box_disjoint {
+        let (ox, oy, ow, oh) = parse_box(other)
+            .ok_or_else(|| Error(format!("{label}: box_disjoint needs a box, got {other}")))?;
+        let (x, y, w, h) = parse_box(&got).ok_or_else(|| {
+            Error(format!(
+                "{label}: box_disjoint needs a box to test, got {}",
+                crate::util::tail(&got.to_string(), 400)
+            ))
+        })?;
+        let apart = x + w <= ox + BOX_SLACK
+            || ox + ow <= x + BOX_SLACK
+            || y + h <= oy + BOX_SLACK
+            || oy + oh <= y + BOX_SLACK;
+        if !apart {
+            return err(format!(
+                "{label}: box [{x}, {y}, {w}, {h}] intersects [{ox}, {oy}, {ow}, {oh}]"
+            ));
+        }
     }
     Ok(())
 }

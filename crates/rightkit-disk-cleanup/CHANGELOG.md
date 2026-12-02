@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.5
+
+- `scan::NameIndex::add_subtree(&mut self, sub: &NameIndex) -> bool` (additive; Pulse issue #684): adds a folder the index does not hold, from `sub`, a scan of that folder (`scan_with_names`; its row 0 is the folder, named by its full path). The folder becomes a new child of the live folder at its parent's path, its size and modified time are added to every ancestor, and its rows follow, so a name search finds what is below a folder a live refresh added without waiting for the next scan. `false`, changing nothing, when `sub` is empty, the parent is not a live folder row, or the folder is already a live row (`replace_subtree` is for that). Before, `NameIndex` could only replace the rows below a folder it held, so a host that added a folder to its sizes had to leave the name rows behind. Written, not compiled.
+- `volumes::answer_in_time_for(mount, query)` (additive; Pulse issue #447): one probe per mount at a time; a mount whose last probe is still running answers `None` at once and starts no thread. `answer_in_time` is unchanged. Not compiled.
+
 ## 0.2.4
 
 - `storage_search`: search of a saved storage scan by name, moved from Pulse's `scanner.rs` (bogusyogi/pulse#643). `Search::new` normalises a query (trimmed, lower-cased; extensions without dot or case; limit default 100, clamped 1..=1000), `Search::in_names(&scan::NameIndex)` matches over the name rows largest first with an extension, size (`min_bytes`) and modified-range (`Changed`) bound and counts matches left out for having no date, `Search::in_folders(&folder_index::Index)` does the same over the folder view when a scan kept no name rows, and `Search::fetch` is how many hits a ranked source should be asked for before the size bound. Additive; nothing existing changed.

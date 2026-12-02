@@ -14,7 +14,7 @@ Not published (`publish = false`, 0.1.0, unreleased). Written, not yet compiled.
 |---|---|
 | `area` | The ten areas (identity, work, jobs, now, people, health, money, home and travel, routines, writing), their slugs, the sensitivity floor of health and money, and `Area::CARD` |
 | `entry` | `Entry` (value, source, `true_from`, state, sensitivity, optional `review_by`, history, the owner's confirmation), the checks on keys, values, references and dates |
-| `profile` | `ProfileState` and the only ways it changes: `propose`, `set_by_owner`, `confirm`, `reject`, `mark_stale` |
+| `profile` | `ProfileState` and the only ways it changes: `propose`, `set_by_owner`, `confirm`, `reject`, `mark_stale`; `reject` remembers the proposal in `rejected` |
 | `interview` | `questions`: stale entries first, then unanswered template questions, at most a limit |
 | `card` | `card`: confirmed entries of the chosen areas that the health and money `Switches` allow |
 | `neutral` | `export` and `import`: one JSON line per entry or proposal, format `rightkit.profile.neutral.v1` |
@@ -33,7 +33,7 @@ Not published (`publish = false`, 0.1.0, unreleased). Written, not yet compiled.
 |---|---|
 | The on-disk form and location of the area files (2) | Not built. No file is read or written. The neutral export is a JSON-lines export, not the human-editable file form. A file adapter replaces nothing here; it reads and writes `ProfileState` |
 | Sensitivity scale and the review date field (3) | `Sensitivity` is `Ordinary`, `Health`, `Money` and non-exhaustive. `review_by` is an optional stored date; a host that derives it passes the derived date in |
-| A `retired` state, rejected proposals (4) | No `retired`; history covers it. A rejected proposal is dropped and can be proposed again |
+| A `retired` state, rejected proposals (4) | No `retired`; history covers it. A rejected proposal is remembered (`ProfileState::rejected`, up to 1000, in the export and in sync as `rejection` rows) and the same suggestion is not stored again; the owner stating or confirming that value lifts it |
 | Untrusted proposals, confirmation from a paired device (5) | Every proposal is stored. `OwnerConfirmation::reference` names the proof, including a device id, and nothing distinguishes the channel |
 | Task kind to areas (6) | The host passes the area list to `card`; only the identity card's areas are named (`Area::CARD`) |
 | Switch defaults and scope (7) | `Switches::default()` is both off; the host owns the settings |

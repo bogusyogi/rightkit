@@ -51,13 +51,14 @@ fn node_json(n: &Node) -> Value {
     v
 }
 
-struct Opened {
-    automation: rightkit_automation::Automation<rightkit_automation::NativePlatform>,
-    target: Target,
-    window: u64,
+pub(super) struct Opened {
+    pub(super) automation: rightkit_automation::Automation<rightkit_automation::NativePlatform>,
+    pub(super) target: Target,
+    pub(super) window: u64,
+    pub(super) pid: i32,
 }
 
-fn open(t: &NativeTarget) -> Result<Opened, ServiceError> {
+pub(super) fn open(t: &NativeTarget) -> Result<Opened, ServiceError> {
     let not_found = || {
         ServiceError::retryable(
             "window_not_found",
@@ -83,6 +84,7 @@ fn open(t: &NativeTarget) -> Result<Opened, ServiceError> {
         automation,
         target: Target::window(pid, window),
         window,
+        pid,
     })
 }
 

@@ -1,6 +1,8 @@
 //! Index configuration.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Extensions treated as packages (bundles shown as one item by Finder).
@@ -124,6 +126,62 @@ impl WriteBudgetConfig {
     }
 }
 
+/// A check the index polls to learn that its host wants it to stop crawling (Pulse issue #681).
+/// It runs on crawl worker threads, often, so it must be cheap and must not block. Built with
+/// [`StopCheck::new`] from any function, or [`StopCheck::flag`] from a flag the host sets.
+#[derive(Clone)]
+pub struct StopCheck(Arc<dyn Fn() -> bool + Send + Sync>);
+
+impl StopCheck {
+    /// A check that answers with `stopped()`.
+    pub fn new(stopped: impl Fn() -> bool + Send + Sync + 'static) -> StopCheck {
+        StopCheck(Arc::new(stopped))
+    }
+
+    /// A check that is true once `flag` is set.
+    pub fn flag(flag: Arc<AtomicBool>) -> StopCheck {
+        StopCheck::new(move || flag.load(Ordering::Relaxed))
+    }
+
+    /// Whether the host wants the crawl to stop.
+    pub fn stopped(&self) -> bool {
+        (self.0)()
+    }
+}
+
+impl std::fmt::Debug for StopCheck {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StopCheck")
+    }
+}
+
+/// A check the index runs on its worker thread before a full rescan begins (Pulse issue #681),
+/// so the host can hold the rescan back without blocking anything inside a crawl. It answers
+/// `None` to let the rescan run, or `Some(wait)` to hold it for at least `wait`; the index asks
+/// again when the wait is over. While held, `Status::rescan_deferred` is
+/// `Some(RescanDeferral::Host { .. })` and the wanted rescan stays pending. It must be cheap and
+/// must not block.
+#[derive(Clone)]
+pub struct RescanGate(Arc<dyn Fn() -> Option<Duration> + Send + Sync>);
+
+impl RescanGate {
+    /// A gate that answers with `check()`.
+    pub fn new(check: impl Fn() -> Option<Duration> + Send + Sync + 'static) -> RescanGate {
+        RescanGate(Arc::new(check))
+    }
+
+    /// How long the host wants the rescan held back, if at all.
+    pub fn hold(&self) -> Option<Duration> {
+        (self.0)()
+    }
+}
+
+impl std::fmt::Debug for RescanGate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RescanGate")
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     /// Roots to index (usually `/`). Missing or unreadable roots are reported in `Status`, not fatal.
@@ -181,6 +239,14 @@ pub struct Config {
     /// Cap on the bytes written to `state_dir` per hour and on the store's footprint. `None`
     /// (the default) enforces nothing; writes are still counted for `Index::write_budget_status`.
     pub write_budget: Option<WriteBudgetConfig>,
+    /// Polled during every crawl (the first one, a full rescan, a subtree re-list). Once it
+    /// answers true the crawl lists no further directory and the index discards what the crawl
+    /// found: `Index::open` fails with an `Interrupted` I/O error, a full rescan is abandoned
+    /// (the existing store stays and the rescan is retried after its cooldown), and a subtree
+    /// re-list leaves its folder as it was. `None` (the default): a crawl always runs to the end.
+    pub stop: Option<StopCheck>,
+    /// Asked before a full rescan begins; see [`RescanGate`]. `None` (the default): no hold.
+    pub rescan_gate: Option<RescanGate>,
     #[cfg(feature = "content")]
     pub content: ContentConfig,
 }
@@ -210,6 +276,8 @@ impl Config {
             crawl_threads: cpus.clamp(2, 8),
             snapshot_max_age: Duration::from_secs(3 * 24 * 3600),
             write_budget: None,
+            stop: None,
+            rescan_gate: None,
             #[cfg(feature = "content")]
             content: ContentConfig::default(),
         }

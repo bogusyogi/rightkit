@@ -1454,6 +1454,7 @@ const BAR_TO_USED: f32 = 6.7;
 const BAR_HEIGHT: f32 = 3.95;
 const STATUS_DOT: f32 = 6.4;
 const STATUS_GAP: f32 = 4.1;
+const STATUS_RING_STROKE: f32 = 1.3;
 const PAUSE_DISC: f32 = 6.15;
 const PAUSE_BAR: f32 = 0.78;
 const PAUSE_BAR_HEIGHT: f32 = 2.4;
@@ -1856,7 +1857,7 @@ fn flow_row(
             Vec::new(),
             bar_spans((CARD_PAD, CARD_PAD + room)),
         ),
-        Row::Pair { .. } => (m.line, Vec::new(), Vec::new()),
+        Row::Pair { .. } | Row::Session { .. } => (m.line, Vec::new(), Vec::new()),
         Row::Meter {
             fraction, trailing, ..
         } => (meter_height(*fraction, trailing, m), Vec::new(), Vec::new()),
@@ -2361,7 +2362,7 @@ pub fn animated(content: &CardContent) -> bool {
         || content.spinner
         || content.head.contains(&Head::Scanning)
         || content.rows.iter().any(|row| match row {
-            Row::Progress(None) | Row::Waiting(_) => true,
+            Row::Progress(None) | Row::Waiting(_) | Row::Session { busy: true, .. } => true,
             Row::Buttons { buttons, .. } => buttons.iter().any(|button| button.busy),
             _ => false,
         })
@@ -3611,6 +3612,36 @@ impl Pen<'_> {
                     let label = self.fit(label, primary, total - value_width - apart);
                     self.put(&label, left, base(0.0), primary, false);
                     self.put(&value, right, base(0.0), quiet, true);
+                }
+                Row::Session { name, status, busy } => {
+                    let (primary, quiet) = (body(TIP_INK), body(TIP_INK_SECONDARY));
+                    let stroke = STATUS_RING_STROKE * s;
+                    let radius = (STATUS_DOT - STATUS_RING_STROKE) / 2.0 * s;
+                    let centre = (left + STATUS_DOT / 2.0 * s, y + DRAWN.line / 2.0 * s);
+                    if *busy {
+                        self.spinner_ring(centre, radius, stroke);
+                    } else {
+                        self.canvas.stroke_arc(
+                            centre.0,
+                            centre.1,
+                            radius,
+                            stroke,
+                            1.0,
+                            TIP_INK_SECONDARY,
+                            1.0,
+                        );
+                    }
+                    let indent = left + (STATUS_DOT + STATUS_GAP) * s;
+                    let total = (right - indent) as i32;
+                    let gap = (VALUE_GAP * s) as i32;
+                    let name_width = self.width(name, primary);
+                    let status_room = (total - name_width - gap).max(total / 2);
+                    let status = self.fit(status, quiet, status_room);
+                    let status_width = self.width(&status, quiet);
+                    let apart = if status.is_empty() { 0 } else { gap };
+                    let name = self.fit(name, primary, total - status_width - apart);
+                    self.put(&name, indent, base(0.0), primary, false);
+                    self.put(&status, right, base(0.0), quiet, true);
                 }
                 Row::Meter { .. } => self.meter(columns, y, row),
                 Row::Group { title, rows } => {

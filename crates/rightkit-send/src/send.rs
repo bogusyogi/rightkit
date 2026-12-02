@@ -5,6 +5,7 @@ use super::net::{self, Wire};
 use super::proto::{
     self, DeviceInfo, FileMeta, PrepareUploadRequest, PrepareUploadResponse, PulseExtra,
 };
+use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -96,6 +97,47 @@ pub enum Outcome {
     Done,
     Declined,
     Cancelled,
+}
+
+/// Where a failed send stopped, as far as the receiver's owner is concerned (Pulse issue #682).
+/// Ordered: a later phase means everything before it happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailurePhase {
+    /// Nothing reached the receiver's owner: the send was refused here (no TLS, no valid
+    /// identity, nothing to send), the connection could not be made, the request did not go out
+    /// whole, or the receiver answered it without asking its owner (PIN, busy, too large, rate
+    /// limited). Another route may be tried without asking that owner twice.
+    BeforeRequest,
+    /// The whole `/prepare-upload` request went out and no usable answer came (the connection
+    /// broke, timed out, or the receiver answered with an unexpected status). The owner may have
+    /// been asked and may have answered.
+    AwaitingAnswer,
+    /// The receiver answered `/prepare-upload` with 200 or 204, so its owner said yes, and the
+    /// answer could not be used (it could not be read).
+    AfterAcceptance,
+    /// The owner said yes and files were being uploaded: a connection, a file or a reply failed.
+    Upload,
+}
+
+impl FailurePhase {
+    /// Whether the receiver's owner may have been asked. False only for
+    /// [`FailurePhase::BeforeRequest`].
+    pub fn owner_may_have_been_asked(self) -> bool {
+        self != FailurePhase::BeforeRequest
+    }
+
+    /// Whether the receiver accepted (its owner said yes).
+    pub fn receiver_accepted(self) -> bool {
+        self >= FailurePhase::AfterAcceptance
+    }
+}
+
+/// A failed [`deliver_phased`]: the error and the phase it came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SendFailure {
+    pub error: Error,
+    pub phase: FailurePhase,
 }
 
 const MAX_ENTRIES: usize = 20_000;
@@ -251,6 +293,36 @@ pub fn deliver(
     register: &dyn Fn(Option<TcpStream>),
     on: &mut dyn FnMut(Progress),
 ) -> Result<Outcome, Error> {
+    deliver_phased(me, peer, entries, clipboard, cancel, register, on).map_err(|f| f.error)
+}
+
+/// [`deliver`] with the failure's phase (Pulse issue #682): the same send, and an error that
+/// says whether the receiver's owner was asked ([`FailurePhase`]).
+pub fn deliver_phased(
+    me: &DeviceInfo,
+    peer: &Peer,
+    entries: &[Entry],
+    clipboard: bool,
+    cancel: &AtomicBool,
+    register: &dyn Fn(Option<TcpStream>),
+    on: &mut dyn FnMut(Progress),
+) -> Result<Outcome, SendFailure> {
+    let mut phase = FailurePhase::BeforeRequest;
+    deliver_in(me, peer, entries, clipboard, cancel, register, on, &mut phase)
+        .map_err(|error| SendFailure { error, phase })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn deliver_in(
+    me: &DeviceInfo,
+    peer: &Peer,
+    entries: &[Entry],
+    clipboard: bool,
+    cancel: &AtomicBool,
+    register: &dyn Fn(Option<TcpStream>),
+    on: &mut dyn FnMut(Progress),
+    phase: &mut FailurePhase,
+) -> Result<Outcome, Error> {
     // Sends go only over a verified TLS connection to a pinned identity.
     if !peer.https {
         return Err(Error::PeerPlaintext {
@@ -308,13 +380,14 @@ pub fn deliver(
         Some(&body),
         Duration::from_secs(190),
         register,
-        &mut || {},
+        &mut || *phase = FailurePhase::AwaitingAnswer,
     );
     if cancel.load(Ordering::Relaxed) {
         return Ok(Outcome::Cancelled);
     }
     let reply = reply?;
     if matches!(reply.status, 200 | 204) {
+        *phase = FailurePhase::AfterAcceptance;
         // The receiver's owner has said yes. Say so before anything else can fail, so a host
         // never asks that owner a second time by another route.
         progress.accepted = true;
@@ -329,21 +402,25 @@ pub fn deliver(
         204 => return Ok(Outcome::Done),
         403 => return Ok(Outcome::Declined),
         401 => {
+            *phase = FailurePhase::BeforeRequest;
             return Err(Error::PeerNeedsPin {
                 peer: peer.alias.clone(),
             });
         }
         409 => {
+            *phase = FailurePhase::BeforeRequest;
             return Err(Error::PeerBusy {
                 peer: peer.alias.clone(),
             });
         }
         413 => {
+            *phase = FailurePhase::BeforeRequest;
             return Err(Error::PeerTooLarge {
                 peer: peer.alias.clone(),
             });
         }
         429 => {
+            *phase = FailurePhase::BeforeRequest;
             return Err(Error::PeerRateLimited {
                 peer: peer.alias.clone(),
             });
@@ -367,6 +444,7 @@ pub fn deliver(
         .sum();
     progress.phase = Phase::Sending;
     on(progress.clone());
+    *phase = FailurePhase::Upload;
 
     for entry in entries {
         let Some(token) = session.files.get(&entry.id) else {

@@ -136,6 +136,12 @@ pub struct UiConfig {
     /// ([`QaConfig::installed_product_dirs`]); an explicit list, even an empty one, replaces it.
     #[serde(default)]
     pub installed_dirs: Option<Vec<String>>,
+    /// How `ui_launch` reaches the app: `service` (default) starts it with the in-app control
+    /// service `control-<id>`; `owner` starts the installed app and attaches through the owner
+    /// door of `rightkit-control` (`control-<app>-owner`, ADR-0005; Windows). A `ui_launch` step
+    /// may override it with its own `door`.
+    #[serde(default = "default_door")]
+    pub door: String,
 }
 
 impl Default for UiConfig {
@@ -159,8 +165,13 @@ impl Default for UiConfig {
             binary_env: None,
             env_keys: vec![],
             installed_dirs: None,
+            door: default_door(),
         }
     }
+}
+
+fn default_door() -> String {
+    "service".into()
 }
 
 fn default_label() -> String {

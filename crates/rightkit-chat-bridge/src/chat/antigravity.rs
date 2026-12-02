@@ -21,7 +21,7 @@
 use super::deliver_claude::shim;
 use super::deliver_codex::thread_text;
 use super::{ChatError, Envelope, LocalSession, Receipt};
-use rightkit_child_process::RunOptions;
+use rightkit_child_process::{OwnedCommand, RunOptions};
 use rightkit_db::{DbOptions, rusqlite};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -241,6 +241,22 @@ fn agy_verdict(stdout: &[u8]) -> (Option<String>, Option<String>) {
     (text("status"), text("error").or_else(|| text("message")))
 }
 
+/// The variables other chats' harnesses set for the commands they run. The agy turn is a chat of
+/// its own, so a sender's `CLAUDE_*`, Codex or hook-harness variable must not reach it: a command
+/// the turn runs would otherwise take the sender's chat for its own.
+fn foreign_chat_variables() -> Vec<std::ffi::OsString> {
+    let mut names: Vec<std::ffi::OsString> = std::env::vars_os()
+        .map(|(name, _)| name)
+        .filter(|name| name.to_string_lossy().starts_with("CLAUDE"))
+        .collect();
+    names.extend(
+        std::iter::once(&"codex")
+            .chain(super::codex_hook::HOOK_HARNESSES)
+            .map(|kind| std::ffi::OsString::from(super::harness_variable(kind))),
+    );
+    names
+}
+
 /// Post `env` into the conversation through `agy --conversation <id> --print`.
 pub fn deliver(session: &LocalSession, env: &Envelope) -> Result<Receipt, ChatError> {
     if !valid_id(&session.id) {
@@ -264,7 +280,12 @@ pub fn deliver(session: &LocalSession, env: &Envelope) -> Result<Receipt, ChatEr
     let options = RunOptions::new(SEND_TIMEOUT)
         .stdout_cap(CAPTURE_CAP)
         .stderr_cap(CAPTURE_CAP);
-    match rightkit_child_process::run(&agy, &args, &options) {
+    let mut command = OwnedCommand::new(&agy);
+    command.command_mut().args(&args);
+    for name in foreign_chat_variables() {
+        command.command_mut().env_remove(name);
+    }
+    match rightkit_child_process::run_command(command, None, &options) {
         Ok(done) if done.timed_out => Ok(shim::unknown(&format!(
             "agy didn't answer within {} seconds; the message may or may not have reached the chat.",
             SEND_TIMEOUT.as_secs()

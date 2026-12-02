@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.8
+
+- Added (bogusyogi/pulse#701): the owner-only setting `ownerCheck` (`both` default, `hello`, `pin`; `settings::KEY_OWNER_CHECK`, in `PROTECTED_KEYS`). With `hello`, a PIN answer to an unlock, a device approval, an approval or a protected-setting change is refused `pin_not_allowed` while an owner-check key (Windows Hello or Touch ID) is enrolled; with no key enrolled, or an unreadable owner-check state, the PIN still works, so the owner is never locked out. Choosing `hello` with no key enrolled is refused `owner_key_missing`, and choosing `pin` with no PIN set is refused `pin_not_set`. Saving a login or card (`agent_secrets::put`) keeps accepting the PIN in every mode (`unlock::confirm_pin_unrestricted`), because it has no Hello path. Leaving `hello` loosens (needs the owner check). With `pin` a signed owner check still verifies. `Settings` gains `owner_check`. PIN management (`pin_set`, `authorise_recovery`) is unchanged.
+- Added (bogusyogi/pulse#701): `unlock::pin_is_lost`, true when the engine recorded a PIN as set and its credential item is gone, so a host can show the lost state before any PIN call.
+- Fixed (bogusyogi/pulse#701): a lost PIN can be reset with an enrolled owner-check key. `remote.security.recover` (`authorise_recovery`) now verifies its `recover` signature first against the enrolled owner-check keys (Windows Hello, or the Mac's Touch ID or login-password key; no PIN needed, before or after a restart) and falls back to the proven approver keys. The challenge, the signed action (`pulse.recover.v1`, the new PIN's digest) and the engine-process client are unchanged, so the Mac notch's existing signature still works. The `pin_lost` and `recovery_needs_proof` texts no longer say Windows Hello cannot sign a reset. `rightkit-owner-approvals` is unchanged (0.1.4).
+- Fixed (bogusyogi/pulse#654): a call whose Activity record cannot be written answers `audit_failed` instead of its result (`Logging::Required`); it used to answer unrecorded.
+
 ## 0.1.7
 
 Closes the gaps against the pre-port Pulse code (bogusyogi/pulse#774).

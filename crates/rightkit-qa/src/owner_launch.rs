@@ -25,6 +25,19 @@ const REMOVED_SWITCHES: &[&str] = &[
 const TOKEN_FILE_NAME: &str = "owner-control.token";
 const HELD_DIR: &str = "held";
 
+/// Names the launch sets or removes itself; a caller's environment may not carry them.
+const RESERVED_ENV: &[&str] = &[
+    token::ENV_AUTH_FILE,
+    ENV_HIDDEN,
+    ENV_MUTE,
+    ENV_WINDOW_LABEL,
+    "RIGHTKIT_SUITE_ROOT",
+    "RIGHTKIT_CONTROL_SERVICE",
+    "RIGHTKIT_QA_FOCUS",
+    "RIGHTKIT_QA_BACKGROUND",
+    "RIGHTKIT_QA_NATIVE",
+];
+
 #[derive(Debug, Clone)]
 pub struct OwnerLaunch {
     pub app: String,
@@ -38,6 +51,17 @@ pub struct OwnerLaunch {
     pub helper_processes: Vec<String>,
     pub startup_timeout: Duration,
     pub ready: Locator,
+    /// Environment the app is started with besides the run's own variables: the config's
+    /// `[ui] env`, the scenario's `inputs`, the step's `env`. A key the runner or the control
+    /// service owns, or one that names a credential, is refused at launch.
+    pub env: Vec<(String, String)>,
+    /// The app's own non-secret keys a macOS launch may carry besides `RIGHTKIT_*`
+    /// (`[ui] env_keys`).
+    pub env_keys: Vec<String>,
+    /// The token file the run is bound to when something else made it (the scenario world's
+    /// `control.token`). The file is read, never written or removed. `None`: the launch mints a
+    /// token into `run_dir` and removes it when the run ends.
+    pub token_file: Option<PathBuf>,
     pub fresh_start: bool,
 }
 
@@ -55,6 +79,9 @@ impl OwnerLaunch {
             helper_processes: Vec::new(),
             startup_timeout: Duration::from_secs(60),
             ready: Locator::css("body *"),
+            env: Vec::new(),
+            env_keys: Vec::new(),
+            token_file: None,
             fresh_start: false,
         }
     }
@@ -98,6 +125,17 @@ impl OwnerLaunch {
 
     pub fn ready(mut self, locator: Locator) -> Self {
         self.ready = locator;
+        self
+    }
+
+    pub fn env(mut self, env: Vec<(String, String)>, declared_keys: Vec<String>) -> Self {
+        self.env = env;
+        self.env_keys = declared_keys;
+        self
+    }
+
+    pub fn token_file(mut self, path: PathBuf) -> Self {
+        self.token_file = Some(path);
         self
     }
 
@@ -230,6 +268,21 @@ fn require_pass_files() -> Result<()> {
                 "no owner pass on this machine ({} is missing): run `right-ctl-pass mint --app <name> --days <n>`",
                 dir.join(name).display()
             ));
+        }
+    }
+    Ok(())
+}
+
+fn check_env(spec: &OwnerLaunch) -> Result<()> {
+    for (key, value) in &spec.env {
+        if RESERVED_ENV.contains(&key.as_str()) {
+            return err(format!(
+                "environment key {key} is set by the owner-door launch itself and cannot be passed"
+            ));
+        }
+        crate::control::env_key_allowed(key, &spec.env_keys, cfg!(target_os = "macos"))?;
+        if key.is_empty() || key.contains(['=', '\0']) || value.contains('\0') {
+            return err(format!("environment entry {key:?} cannot be passed to a process"));
         }
     }
     Ok(())
@@ -383,6 +436,7 @@ pub struct RunningApp {
     pid: u32,
     token: String,
     token_file: PathBuf,
+    owns_token: bool,
     log_path: PathBuf,
     tracker: Tracker,
     focus: Option<FocusWatch>,
@@ -420,6 +474,9 @@ fn spawn(
         .stderr(Stdio::from(log_err));
     for name in REMOVED_SWITCHES {
         cmd.env_remove(name);
+    }
+    for (key, value) in &spec.env {
+        cmd.env(key, value);
     }
     cmd.env(token::ENV_AUTH_FILE, token_file);
     for (name, on) in [(ENV_HIDDEN, spec.hidden), (ENV_MUTE, spec.mute)] {
@@ -511,7 +568,12 @@ fn spawn(
     let token_text = token_file
         .to_str()
         .ok_or_else(|| Error("the token file path is not valid UTF-8".into()))?;
-    let mut env: Vec<(&str, String)> = vec![(token::ENV_AUTH_FILE, token_text.to_string())];
+    let mut env: Vec<(&str, String)> = spec
+        .env
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.clone()))
+        .collect();
+    env.push((token::ENV_AUTH_FILE, token_text.to_string()));
     for (name, on) in [(ENV_HIDDEN, spec.hidden), (ENV_MUTE, spec.mute)] {
         if on {
             env.push((name, "1".to_string()));
@@ -528,7 +590,7 @@ fn spawn(
         cmd.arg("-n");
     }
     for (name, value) in &env {
-        crate::control::env_key_allowed(name, &[], true)?;
+        crate::control::env_key_allowed(name, &spec.env_keys, true)?;
         cmd.arg("--env").arg(format!("{name}={value}"));
     }
     cmd.arg("--stdout")
@@ -637,12 +699,19 @@ impl RunningApp {
             ));
         }
         std::fs::create_dir_all(&spec.run_dir)?;
+        check_env(&spec)?;
         refuse_running(&spec)?;
         if spec.fresh_start {
             hold_data_roots()?;
         }
-        let token_file = spec.run_dir.join(TOKEN_FILE_NAME);
-        let token = token::write_file(&token_file)?;
+        let (token_file, token, owns_token) = match &spec.token_file {
+            Some(path) => (path.clone(), token::read_file(path)?, false),
+            None => {
+                let path = spec.run_dir.join(TOKEN_FILE_NAME);
+                let token = token::write_file(&path)?;
+                (path, token, true)
+            }
+        };
         let log_path = spec.run_dir.join(format!("app-{}.log", spec.app));
         let focus = spec.hidden.then(|| FocusWatch::start(true));
         let started = match RunningApp::start(
@@ -655,7 +724,9 @@ impl RunningApp {
         ) {
             Ok(started) => started,
             Err(e) => {
-                let _ = std::fs::remove_file(&token_file);
+                if owns_token {
+                    let _ = std::fs::remove_file(&token_file);
+                }
                 return Err(e);
             }
         };
@@ -666,6 +737,7 @@ impl RunningApp {
             pid: started.pid,
             token,
             token_file,
+            owns_token,
             log_path,
             tracker: tracker.clone(),
             focus,
@@ -807,7 +879,9 @@ impl RunningApp {
             self.tracker.forget(self.pid);
         }
         let endpoint_closed = endpoint.is_empty() || !rightkit_daemon::probe_endpoint(&endpoint);
-        let _ = std::fs::remove_file(&self.token_file);
+        if self.owns_token {
+            let _ = std::fs::remove_file(&self.token_file);
+        }
         let helpers_running = if self.spec.helper_processes.is_empty() {
             Vec::new()
         } else {
