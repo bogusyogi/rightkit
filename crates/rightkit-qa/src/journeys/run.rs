@@ -2569,8 +2569,12 @@ pub fn run_with_owner(
         ));
     }
     let started_at = now_iso();
+    // SSOT 1.4 item 27: each QA step's wall time is in the log (prepare and install, snapshot, journeys, restore).
+    let step = Instant::now();
     let prepared = prepare_with(&opts.prepare, hooks.broker)?;
+    eprintln!("[qa] step prepare took {:.1} s", step.elapsed().as_secs_f64());
     let cap = opts.prepare.store_cap;
+    let step = Instant::now();
     // The journeys run on the owner's real data (rightkit#1437, GC-A10): snapshot after the build and
     // before anything launches. `collect` restores and verifies it before the receipt is written;
     // an error on the way restores here. A kill leaves the marker, and the next `rightkit-qa` start
@@ -2582,6 +2586,7 @@ pub fn run_with_owner(
             return Err(e);
         }
     };
+    eprintln!("[qa] step snapshot took {:.1} s", step.elapsed().as_secs_f64());
     let result = collect(opts, hooks, &prepared, &started_at, &mut armed);
     let result = match armed.take() {
         Some(left) => crate::snapshot::finish(left, result),
@@ -2679,6 +2684,7 @@ fn collect(
             .join("; "));
     }
     let adapter_run = journeys.iter().any(|j| j.runner == "adapter");
+    let journeys_step = Instant::now();
     let g = if adapter_run {
         gather_bridge(
             prepared,
@@ -2705,6 +2711,7 @@ fn collect(
             &managed_root,
         )?
     };
+    eprintln!("[qa] step journeys took {:.1} s", journeys_step.elapsed().as_secs_f64());
     for p in &g.problems {
         eprintln!("[qa] {p}");
     }
@@ -2714,7 +2721,9 @@ fn collect(
     let Some(armed) = snapshot.take() else {
         return err("internal: the journeys reached the receipt with no snapshot armed");
     };
+    let restore_step = Instant::now();
     let restored = armed.restore()?;
+    eprintln!("[qa] step restore took {:.1} s", restore_step.elapsed().as_secs_f64());
     eprintln!("[qa] {}", restored.describe());
     let snap = ReceiptSnapshot {
         snapshot_id: restored.snapshot_id.clone(),
