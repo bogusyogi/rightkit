@@ -26,6 +26,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Map, Value};
 
 use super::{ProviderContext, ProviderOutput};
+use crate::evidence_authority::{
+    FACT_PROVENANCE_AUTHORITATIVE_SEMANTIC, FACT_PROVENANCE_UNRESOLVED,
+};
 use crate::model::{GraphEdge, GraphNode};
 
 /// Embedded copy of `blueprint/src/providers/manifests/scip-python.json`.
@@ -534,6 +537,21 @@ fn symbol_labels(symbol: &str) -> Vec<&'static str> {
     }
 }
 
+/// Port of `compilerSemanticFact`: the fact carries its provenance class and no confidence, since
+/// a compiler-resolved fact is not a probability. An unresolved fact is UNRESOLVED, not authoritative.
+fn compiler_semantic_fact(mut fact: Value, resolved: bool) -> Value {
+    if let Some(object) = fact.as_object_mut() {
+        let provenance = if resolved {
+            FACT_PROVENANCE_AUTHORITATIVE_SEMANTIC
+        } else {
+            FACT_PROVENANCE_UNRESOLVED
+        };
+        object.insert("provenance".to_owned(), json!(provenance));
+        object.insert("confidence".to_owned(), Value::Null);
+    }
+    fact
+}
+
 fn occurrence_evidence(occurrence: &ScipOccurrence) -> Vec<Value> {
     vec![scip_occurrence_evidence(occurrence)]
 }
@@ -569,7 +587,7 @@ fn definition_node(occurrence: &ScipOccurrence, info: Option<&ScipSymbolInformat
             }
         }
     }
-    node
+    compiler_semantic_fact(node, true)
 }
 
 fn reference_edge(
@@ -608,18 +626,21 @@ fn reference_edge(
             .clone()
             .unwrap_or_else(|| format!("unresolved:{evidence_symbol}"))
     );
-    json!({
-        "id": id,
-        "kind": kind,
-        "source": source_id,
-        "target": target_id,
-        "confidenceTier": tier,
-        "provider": PROVIDER_ID,
-        "precisionTier": "COMPILER",
-        "resolved": resolved,
-        "reason": reason,
-        "evidence": evidence,
-    })
+    compiler_semantic_fact(
+        json!({
+            "id": id,
+            "kind": kind,
+            "source": source_id,
+            "target": target_id,
+            "confidenceTier": tier,
+            "provider": PROVIDER_ID,
+            "precisionTier": "COMPILER",
+            "resolved": resolved,
+            "reason": reason,
+            "evidence": evidence,
+        }),
+        resolved,
+    )
 }
 
 fn included_occurrence(occurrence: &ScipOccurrence) -> bool {
@@ -647,17 +668,20 @@ fn build_from_index(index: &ScipIndex) -> BuiltGraph {
             .and_then(|s| s.to_str())
             .unwrap_or(path.as_str())
             .to_string();
-        nodes.push(json!({
-            "id": format!("file:{path}"),
-            "kind": "file",
-            "labels": ["File"],
-            "name": file_name,
-            "qualifiedName": path,
-            "path": path,
-            "precisionTier": "COMPILER",
-            "provider": PROVIDER_ID,
-            "evidence": [{"path": path, "startLine": 1, "endLine": 1}],
-        }));
+        nodes.push(compiler_semantic_fact(
+            json!({
+                "id": format!("file:{path}"),
+                "kind": "file",
+                "labels": ["File"],
+                "name": file_name,
+                "qualifiedName": path,
+                "path": path,
+                "precisionTier": "COMPILER",
+                "provider": PROVIDER_ID,
+                "evidence": [{"path": path, "startLine": 1, "endLine": 1}],
+            }),
+            true,
+        ));
         for occurrence in &doc.occurrences {
             if !included_occurrence(occurrence) {
                 continue;
@@ -1023,6 +1047,45 @@ pub fn collect(context: &ScipContext) -> CollectResult {
 /// Convert rich SCIP facts to the native closed graph shapes used by the
 /// registry. Rich compiler metadata remains lossless under evidence; no
 /// unknown fields are placed on GraphNode/GraphEdge themselves.
+/// The first evidence entry of a registry fact: the compiler metadata the ranking reads (the
+/// provenance class, precision and confidence tiers, resolved state, labels and qualified name)
+/// next to the lossless rich fact, so authority ordering sees an unresolved edge as unresolved.
+fn registry_evidence(value: &Value, path: &str) -> Value {
+    let mut evidence = json!({
+        "path": path,
+        "provider": PROVIDER_ID,
+        "providerVersion": ADAPTER_VERSION,
+        "scipFact": value,
+    });
+    if let Some(object) = evidence.as_object_mut() {
+        for key in [
+            "labels",
+            "qualifiedName",
+            "symbol",
+            "provenance",
+            "confidence",
+            "precisionTier",
+            "confidenceTier",
+            "resolved",
+            "reason",
+        ] {
+            if let Some(found) = value.get(key) {
+                object.insert(key.to_owned(), found.clone());
+            }
+        }
+        let first = value
+            .get("evidence")
+            .and_then(Value::as_array)
+            .and_then(|items| items.first());
+        for key in ["startLine", "endLine"] {
+            if let Some(found) = first.and_then(|item| item.get(key)) {
+                object.insert(key.to_owned(), found.clone());
+            }
+        }
+    }
+    evidence
+}
+
 fn closed_node(value: &Value) -> Option<GraphNode> {
     let obj = value.as_object()?;
     let id = obj.get("id")?.as_str()?.to_string();
@@ -1036,9 +1099,7 @@ fn closed_node(value: &Value) -> Option<GraphNode> {
         path,
         name,
         generation_id: String::new(),
-        evidence: vec![
-            json!({"path": evidence_path, "provider": PROVIDER_ID, "providerVersion": ADAPTER_VERSION, "scipFact": value}),
-        ],
+        evidence: vec![registry_evidence(value, &evidence_path)],
     })
 }
 
@@ -1061,9 +1122,7 @@ fn closed_edge(value: &Value) -> Option<GraphEdge> {
         source,
         target,
         generation_id: String::new(),
-        evidence: vec![
-            json!({"path": evidence_path, "provider": PROVIDER_ID, "providerVersion": ADAPTER_VERSION, "scipFact": value}),
-        ],
+        evidence: vec![registry_evidence(value, evidence_path)],
     })
 }
 

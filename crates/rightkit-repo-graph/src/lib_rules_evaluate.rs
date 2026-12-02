@@ -75,12 +75,27 @@ pub fn path_matches(pattern: Option<&str>, path: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Mirrors `evaluateRules({ rules, edges, nodes, providerVersions, generationId })`.
+/// Mirrors `evaluateRules({ rules, edges, nodes, providerVersions, generationId })`, with the
+/// exceptions each rule carries applied at the current time: a finding a valid exception covers
+/// keeps its place with `state: "suppressed"` instead of `"violation"`.
 pub fn evaluate_rules(
     rules: &[Rule],
     edges: &[GraphEdge],
     provider_versions: &HashMap<String, String>,
     generation_id: Option<&str>,
+) -> Vec<RuleFinding> {
+    let now_ms = crate::iso_time::parse_iso_ms(&crate::iso_time::iso_now()).unwrap_or(0);
+    evaluate_rules_with_exceptions(rules, edges, provider_versions, generation_id, &[], now_ms)
+}
+
+/// [`evaluate_rules`] at `now_ms` with `extra_exceptions` beside the ones each rule carries.
+pub fn evaluate_rules_with_exceptions(
+    rules: &[Rule],
+    edges: &[GraphEdge],
+    provider_versions: &HashMap<String, String>,
+    generation_id: Option<&str>,
+    extra_exceptions: &[serde_json::Value],
+    now_ms: i64,
 ) -> Vec<RuleFinding> {
     let mut findings = Vec::new();
     for rule in rules {
@@ -111,10 +126,26 @@ pub fn evaluate_rules(
                 .as_bytes(),
             )[..16]
                 .to_string();
+            let suppressed = crate::lib_rules_exceptions::suppressed_by_exception(
+                &rule.id,
+                &edge.source,
+                &rule.exceptions,
+                now_ms,
+            ) || crate::lib_rules_exceptions::suppressed_by_exception(
+                &rule.id,
+                &edge.source,
+                extra_exceptions,
+                now_ms,
+            );
             findings.push(RuleFinding {
                 rule_id: rule.id.clone(),
                 rule_version: rule_version.clone(),
-                state: "violation".to_string(),
+                state: if suppressed {
+                    "suppressed"
+                } else {
+                    "violation"
+                }
+                .to_string(),
                 severity: rule.severity.clone(),
                 fingerprint,
                 source: edge.source.clone(),

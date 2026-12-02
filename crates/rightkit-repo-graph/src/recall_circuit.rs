@@ -891,10 +891,11 @@ pub fn recall_circuit_to_candidate_set(
 // rather than SQL against `files`/`symbols`/`symbol_terms` tables. Lane
 // ordering (explicit id, source address, qualified name, exact name,
 // bounded lexical) and ambiguity/allow-many semantics are ported
-// field-for-field; per-symbol *authority ranking* within a lane (legacy's
-// `symbolAuthorityOrder` SQL expression) has no native counterpart and is
-// replaced with a stable `id` sort — recorded as a scoping note in the
-// lane receipt, not a silent behavior claim.
+// field-for-field; per-symbol *authority ranking* within a lane is legacy's
+// `symbolAuthorityOrder` key, computed from the node's first evidence entry
+// by `graph::symbol_authority_order` (authority rank, then id), and the
+// source-address lane keeps the requested address order.
+use crate::graph::symbol_authority_order::compare_symbol_authority_by_id;
 use crate::model::{GraphEdge, GraphNode};
 
 /// Mirrors `terms(task)` in `seed-resolver.mjs`: camelCase-split, lowercase,
@@ -1152,21 +1153,20 @@ pub fn resolve_seeds_native_task_ranked(
             .map(|raw| raw.strip_prefix("file:").unwrap_or(raw).replace('\\', "/"))
             .collect();
         let mut matched: Vec<&GraphNode> = Vec::new();
-        for node in nodes {
-            // Source addresses resolve the owner's file records, as the
-            // original `files` table lookup did. Symbols share that path.
-            if node.kind != "file" {
-                continue;
-            }
-            let Some(path) = node.path.as_deref() else {
-                continue;
-            };
-            let normalized_path = path.replace('\\', "/");
-            if normalized.iter().any(|a| a == &normalized_path) {
-                matched.push(node);
-            }
+        for address in &normalized {
+            let mut found: Vec<&GraphNode> = nodes
+                .iter()
+                .filter(|node| {
+                    node.kind == "file"
+                        && node
+                            .path
+                            .as_deref()
+                            .is_some_and(|path| path.replace('\\', "/") == *address)
+                })
+                .collect();
+            found.sort_by(|a, b| a.id.cmp(&b.id));
+            matched.extend(found);
         }
-        matched.sort_by(|a, b| a.id.cmp(&b.id));
         if let Some(result) = decide_lane(
             "source_address",
             addresses.len(),
@@ -1199,7 +1199,7 @@ pub fn resolve_seeds_native_task_ranked(
             }
         }
     }
-    qualified.sort_by(|a, b| a.id.cmp(&b.id));
+    qualified.sort_by(|a, b| compare_symbol_authority_by_id(a, b));
     if let Some(result) = decide_lane(
         "qualified_symbol",
         terms.len(),
@@ -1234,7 +1234,7 @@ pub fn resolve_seeds_native_task_ranked(
             }
         }
     }
-    exact.sort_by(|a, b| a.id.cmp(&b.id));
+    exact.sort_by(|a, b| compare_symbol_authority_by_id(a, b));
     if let Some(result) = decide_lane(
         "exact_term",
         terms.len(),
@@ -1268,7 +1268,7 @@ pub fn resolve_seeds_native_task_ranked(
             }
         }
     }
-    lexical.sort_by(|a, b| a.id.cmp(&b.id));
+    lexical.sort_by(|a, b| compare_symbol_authority_by_id(a, b));
     if let Some(result) = decide_lane(
         "bounded_lexical",
         terms.len(),

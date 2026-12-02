@@ -77,7 +77,11 @@ pub fn execute_document_truth(
     let mut grounded = Vec::new();
     let mut counts: BTreeMap<&str, u64> =
         GROUNDING_STATES.iter().map(|state| (*state, 0)).collect();
-    for claim in claims.iter().take(limit) {
+    let mut returned_claims: Vec<Value> = Vec::new();
+    let mut stale_claims: Vec<Value> = Vec::new();
+    let mut matching_claims = 0usize;
+    let mut stale_total = 0u64;
+    for claim in claims.iter() {
         let claim_id = claim.get("id").and_then(Value::as_str).unwrap_or("");
         if let Some(want) = claim_id_filter {
             if claim_id != want {
@@ -87,6 +91,23 @@ pub fn execute_document_truth(
         let claim_edges = edges_by_claim.get(claim_id).cloned().unwrap_or_default();
         let state = grounding_state(&claim_edges, &freshness);
         *counts.entry(state).or_insert(0) += 1;
+        matching_claims += 1;
+        let stale_status = claim.get("status").and_then(Value::as_str) == Some("stale");
+        if stale_status || state == "contradicted" || state == "stale" {
+            stale_total += 1;
+        }
+        if stale_status && stale_claims.len() < limit {
+            stale_claims.push(json!({
+                "claimId": claim.get("id").cloned().unwrap_or(Value::Null),
+                "source": claim.get("source").cloned().unwrap_or(Value::Null),
+                "line": claim.get("line").cloned().unwrap_or(Value::Null),
+                "text": claim.get("text").cloned().unwrap_or(Value::Null),
+            }));
+        }
+        if grounded.len() >= limit {
+            continue;
+        }
+        returned_claims.push(claim.clone());
 
         let mut citations = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
@@ -164,15 +185,67 @@ pub fn execute_document_truth(
         })
         .collect();
 
+    let mut missing_total = 0usize;
+    let mut missing_references: Vec<Value> = Vec::new();
+    for edge in &edges {
+        if edge.get("kind").and_then(Value::as_str) != Some("missing_reference") {
+            continue;
+        }
+        if let Some(want) = claim_id_filter {
+            if edge.get("claimId").and_then(Value::as_str) != Some(want) {
+                continue;
+            }
+        }
+        missing_total += 1;
+        if missing_references.len() < limit {
+            missing_references.push(json!({
+                "claimId": edge.get("claimId").cloned().unwrap_or(Value::Null),
+                "source": edge.pointer("/evidence/docRef/path").cloned().unwrap_or(Value::Null),
+                "line": edge.pointer("/evidence/docRef/line").cloned().unwrap_or(Value::Null),
+                "path": edge.pointer("/evidence/codeRef/path").cloned().unwrap_or(Value::Null),
+                "reason": edge.get("reason").cloned().unwrap_or(Value::Null),
+            }));
+        }
+    }
+    let invalid_markers: Vec<Value> = supersedes
+        .iter()
+        .filter(|row| row.get("sourceKind").and_then(Value::as_str) == Some("invalid_marker"))
+        .take(limit)
+        .cloned()
+        .collect();
+    let count = |state: &str| counts.get(state).copied().unwrap_or(0);
+    let summary = json!({
+        "claims": matching_claims,
+        "matched": count("direct") + count("indirect"),
+        "stale": stale_total,
+        "missing": missing_total,
+        "unsupported": count("unsupported"),
+        "ambiguous": count("ambiguous"),
+    });
+    let truncated = matching_claims > returned_claims.len();
+    let omissions = if truncated {
+        json!([{
+            "reason": "limit",
+            "limit": limit,
+            "omitted": matching_claims - returned_claims.len(),
+        }])
+    } else {
+        json!([])
+    };
+
     Ok(json!({
         "schemaVersion": 1,
         "generationId": generation_id,
-        "claims": claims.into_iter().take(limit).collect::<Vec<_>>(),
+        "claims": returned_claims,
         "grounding": grounded,
         "groundingCounts": Value::Object(counts_value),
+        "summary": summary,
+        "missingReferences": missing_references,
+        "staleClaims": stale_claims,
+        "invalidSupersessionMarkers": invalid_markers,
         "supersedes": supersedes,
-        "omissions": [],
-        "truncated": false,
+        "omissions": omissions,
+        "truncated": truncated,
     }))
 }
 
@@ -188,22 +261,37 @@ fn public_confidence(edge: &Value) -> Value {
     }
 }
 
+/// The first present of a nested `evidence` pointer (what the store loads) and a flat field
+/// (the legacy row shape).
+fn evidence_field(edge: &Value, pointer: &str, flat: &str) -> Value {
+    edge.pointer(pointer)
+        .filter(|value| !value.is_null())
+        .or_else(|| edge.get(flat))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
 fn citations_for(edge: &Value) -> Vec<Value> {
     let mut out = Vec::new();
-    if let Some(path) = edge.get("evidenceDocPath").and_then(Value::as_str) {
+    if let Some(path) = evidence_field(edge, "/evidence/docRef/path", "evidenceDocPath").as_str() {
         out.push(json!({
             "kind": "document",
             "path": path,
-            "line": edge.get("evidenceDocLine").cloned().unwrap_or(Value::Null),
-            "contentHash": edge.get("evidenceDocSha1").cloned().unwrap_or(Value::Null),
+            "line": evidence_field(edge, "/evidence/docRef/line", "evidenceDocLine"),
+            "contentHash": evidence_field(edge, "/evidence/docRef/sha1", "evidenceDocSha1"),
         }));
     }
-    if let Some(path) = edge.get("evidenceCodePath").and_then(Value::as_str) {
+    if let Some(path) = evidence_field(edge, "/evidence/codeRef/path", "evidenceCodePath").as_str()
+    {
         out.push(json!({
             "kind": "code",
             "path": path,
-            "nodeId": edge.get("evidenceCodeNodeId").cloned().unwrap_or(Value::Null),
-            "contentHash": edge.get("evidenceCodeContentHash").cloned().unwrap_or(Value::Null),
+            "nodeId": evidence_field(edge, "/evidence/codeNode/id", "evidenceCodeNodeId"),
+            "contentHash": evidence_field(
+                edge,
+                "/evidence/codeNode/contentHash",
+                "evidenceCodeContentHash",
+            ),
         }));
     }
     out

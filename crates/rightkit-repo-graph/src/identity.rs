@@ -1,6 +1,6 @@
 //! Repository/worktree identity and stable generation fingerprints.
 
-use crate::git_command::run_git;
+use crate::git_command::{plain_path, run_git};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{ffi::OsStr, fs, path::Path};
@@ -206,11 +206,12 @@ pub fn compute_manifest_digest_value(
 }
 
 fn read_origin(root: &Path) -> Option<String> {
+    let plain_root = plain_path(root);
     let command_origin = run_git(
         None,
         [
             OsStr::new("-C"),
-            root.as_os_str(),
+            plain_root.as_os_str(),
             OsStr::new("config"),
             OsStr::new("--get"),
             OsStr::new("remote.origin.url"),

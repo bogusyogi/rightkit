@@ -67,6 +67,9 @@ pub enum Operation {
     FindingsBaselineCapture,
     FindingsBaselineList,
     FindingsSarif,
+    Neighborhood,
+    Traverse,
+    FreshnessOverlay,
 }
 
 impl Serialize for Operation {
@@ -126,6 +129,9 @@ impl Operation {
             Self::FindingsBaselineCapture => "findings.baseline.capture",
             Self::FindingsBaselineList => "findings.baseline.list",
             Self::FindingsSarif => "findings.sarif",
+            Self::Neighborhood => "neighborhood",
+            Self::Traverse => "traverse",
+            Self::FreshnessOverlay => "freshness_overlay",
         }
     }
 
@@ -165,6 +171,9 @@ impl Operation {
             "findings.baseline.capture" => Some(Self::FindingsBaselineCapture),
             "findings.baseline.list" => Some(Self::FindingsBaselineList),
             "findings.sarif" => Some(Self::FindingsSarif),
+            "neighborhood" => Some(Self::Neighborhood),
+            "traverse" => Some(Self::Traverse),
+            "freshness_overlay" => Some(Self::FreshnessOverlay),
             _ => None,
         }
     }

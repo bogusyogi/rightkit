@@ -17,10 +17,27 @@ pub mod bridges;
 pub mod frameworks;
 pub mod iac_terraform;
 pub mod scip;
+pub mod sql;
 
 use crate::graph::FileRecord;
 use crate::model::{GraphEdge, GraphNode};
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+static UNSAFE_ID_RUN: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"[^A-Za-z0-9_.-]+").expect("id sanitizer pattern"));
+
+/// Port of the legacy `safeId`: runs of characters outside `[A-Za-z0-9_.-]` become one `-`, the
+/// ends lose `-`, at most 100 characters are kept, and an empty result is `fact`.
+pub(crate) fn safe_id(value: &str) -> String {
+    let replaced = UNSAFE_ID_RUN.replace_all(value, "-");
+    let trimmed: String = replaced.trim_matches('-').chars().take(100).collect();
+    if trimmed.is_empty() {
+        "fact".to_owned()
+    } else {
+        trimmed
+    }
+}
 
 /// Shared read-only context handed to every provider run. Mirrors the
 /// `(generation, files, root, options)` argument shape threaded through
@@ -90,6 +107,10 @@ pub fn registry() -> Vec<ProviderDescriptor> {
         ProviderDescriptor {
             id: "blueprint-frameworks",
             run: frameworks::run,
+        },
+        ProviderDescriptor {
+            id: "blueprint-sql",
+            run: sql::run,
         },
         ProviderDescriptor {
             id: "blueprint-terraform",

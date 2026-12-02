@@ -798,6 +798,31 @@ fn git_treeish_changes(
     Ok(changes)
 }
 
+/// Refuse a `changes` request that names no reference, before any store or graph work. The rule is
+/// the one `changes_since_reference` ends on: a `snapshot`, a `sinceGeneration`, or a `treeish`
+/// (a base string, or an object with a `base` or `from`) must be present. The engine calls this
+/// ahead of opening the store so a request with no reference answers at once.
+pub fn require_change_reference(input: &Value) -> Result<(), BlueprintError> {
+    let named = |key: &str| input.get(key).and_then(Value::as_str).is_some();
+    let treeish = match input.get("treeish") {
+        Some(Value::String(_)) => true,
+        Some(Value::Object(map)) => map
+            .get("base")
+            .or_else(|| map.get("from"))
+            .and_then(Value::as_str)
+            .is_some(),
+        _ => false,
+    };
+    if named("snapshot") || named("sinceGeneration") || treeish {
+        Ok(())
+    } else {
+        Err(fail(
+            "change_reference_required",
+            "one of snapshot, sinceGeneration, or treeish is required",
+        ))
+    }
+}
+
 /// Native port of `changesSinceReference`. Supports `snapshot`, `generation`,
 /// and `treeish` reference kinds, all three now with a real `semanticDelta`.
 pub fn changes_since_reference(

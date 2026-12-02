@@ -269,7 +269,8 @@ fn source_bound_candidate(node: &GraphNode) -> Result<BlueprintCandidateV1, Valu
         overlay_digest: None,
         freshness_class: Some("current".into()),
         snapshot_id: None,
-        estimated_tokens: 0,
+        estimated_tokens: crate::token_budget::slice_tokens(node.evidence.first())
+            .min(u64::from(u32::MAX)) as u32,
         protected: false,
         exact: true,
         recoverable: true,
@@ -397,6 +398,45 @@ fn resolve(
         String::new(),
         json!({"state":"unresolved","resolutionTier":"unresolved","requested":query,"resolved":Value::Null,"candidates":[],"candidateCount":0,"ambiguous":false,"omissions":[omission("no_match",None)]}),
     ))
+}
+
+/// Anchor an architecture request given as a sentence. The whole sentence names no node, so each
+/// word of at least four characters (at most eight) is resolved on its own, exact tiers only. The
+/// request anchors only when the words that resolve all resolve to the same one node; two
+/// different nodes, or none, leave the request unanchored rather than guessed.
+fn resolve_by_terms(
+    generation: &GraphGeneration,
+    task: &str,
+    limits: Limits,
+    context: &RequestContext,
+) -> Result<Option<(String, Value)>, BlueprintError> {
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut hits: Vec<(String, String, Value)> = Vec::new();
+    let words = task
+        .split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | ':')))
+        .filter(|word| word.len() >= 4 && seen.insert((*word).to_owned()))
+        .take(8);
+    for word in words {
+        let (id, resolution) = resolve(generation, word, limits, context)?;
+        let tier = resolution
+            .get("resolutionTier")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !id.is_empty() && tier != "fuzzy" {
+            hits.push((word.to_owned(), id, resolution));
+        }
+    }
+    let distinct: BTreeSet<&str> = hits.iter().map(|(_, id, _)| id.as_str()).collect();
+    if distinct.len() != 1 {
+        return Ok(None);
+    }
+    let (word, id, mut resolution) = hits.remove(0);
+    if let Value::Object(map) = &mut resolution {
+        map.insert("requested".into(), json!(task));
+        map.insert("matchedTerm".into(), json!(word));
+        map.insert("resolutionBasis".into(), json!("task_term"));
+    }
+    Ok(Some((id, resolution)))
 }
 
 fn adjacent<'a>(
@@ -1646,6 +1686,37 @@ fn search(
             ("omissions".into(), json!(omissions)),
         ]),
     );
+    if let Some(pattern) = request
+        .input
+        .get("astPattern")
+        .filter(|pattern| pattern.is_object())
+    {
+        let structural = crate::ast_structural_search::search_ast_structure(
+            generation,
+            pattern,
+            request
+                .input
+                .get("limit")
+                .or_else(|| request.input.get("maxCandidates"))
+                .and_then(Value::as_u64),
+        );
+        if let Some(object) = result.as_object_mut() {
+            let extra = structural
+                .get("omissions")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            if !extra.is_empty() {
+                if let Some(list) = object.get_mut("omissions").and_then(Value::as_array_mut) {
+                    list.extend(extra);
+                }
+                if object.get("state").and_then(Value::as_str) == Some("complete") {
+                    object.insert("state".into(), json!("partial"));
+                }
+            }
+            object.insert("structural".into(), structural);
+        }
+    }
     fit_envelope_bytes(&mut result, limits.bytes, request);
     Ok(result)
 }
@@ -1912,6 +1983,30 @@ fn execute_query_impl(
             Ok(envelope(request, &generation.generation_id, &state, fields))
         }
         Operation::Recall => recall_op(generation, request, context, limits, dense),
+        Operation::Neighborhood => {
+            let mut result = crate::neighborhood::execute(generation, &request.input)?;
+            if let Value::Object(object) = &mut result {
+                object.insert("state".into(), json!("complete"));
+            }
+            Ok(result)
+        }
+        Operation::Traverse => {
+            let freshness = crate::traverse_store::TraversalFreshness {
+                source_state: request
+                    .input
+                    .get("sourceState")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown")
+                    .to_owned(),
+                dirty_file_count: request
+                    .input
+                    .get("dirtyFileCount")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+                generation_id: Some(generation.generation_id.clone()),
+            };
+            crate::traverse_store::execute(generation, &request.input, freshness)
+        }
         Operation::Expand | Operation::Impact => {
             let raw = request
                 .input
@@ -2304,6 +2399,17 @@ fn execute_query_impl(
                     )
                 } else {
                     let (id, resolution) = resolve(generation, task, limits, context)?;
+                    let sentence = task.split_whitespace().nth(1).is_some();
+                    let unresolved =
+                        resolution.get("state").and_then(Value::as_str) == Some("unresolved");
+                    let (id, resolution) = if id.is_empty() && unresolved && sentence {
+                        match resolve_by_terms(generation, task, limits, context)? {
+                            Some(found) => found,
+                            None => (id, resolution),
+                        }
+                    } else {
+                        (id, resolution)
+                    };
                     // Preserve ambiguous alternatives, confidence/basis
                     // (resolutionTier), same-name decoys and low-confidence
                     // results exactly as `resolve` reports them.
@@ -2407,11 +2513,11 @@ fn execute_query_impl(
                     )
                 };
 
-            // Sections this native Architecture orientation does not yet
-            // populate (ownership metadata, config surfaces,
-            // governing claims/constraints) are reported as genuinely
-            // `not_evaluated` -- never rendered as an unimplemented
-            // empty-complete section.
+            // Placeholders for the sections the engine fills from the repository
+            // and the document projection (`orientation_sections`: owner,
+            // component, config, governing claims, derived constraints). A
+            // caller that runs this query without the engine receives them as
+            // `not_evaluated` -- never as an empty-complete section.
             let not_implemented =
                 |reason: &str| orient(OrientationSectionV1::not_evaluated(reason));
 

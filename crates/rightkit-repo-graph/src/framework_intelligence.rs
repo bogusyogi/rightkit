@@ -6,15 +6,17 @@
 // This port operates on a minimal, self-contained generation shape
 // (`FiGeneration`) rather than the crate's full `Generation`/store types,
 // since the legacy module itself only depends on a plain `{ nodes, edges }`
-// bag plus exact-symbol resolution — the latter is stubbed here via
-// `resolve_scoped_symbol`, a faithful port of the JS module's use of
-// `resolveScopedSymbol` restricted to same-file exact-name matches, which is
-// the only case the legacy fixtures exercise.
+// bag plus exact-symbol resolution. Symbol binding goes through `ScopeIndex`, a
+// port of `resolveScopedSymbol` (same file, then imported files, then a globally
+// unique name; a tie stops at a frontier).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::OnceLock;
 
 use regex::Regex;
 use serde::Serialize;
+
+use crate::graph::ConfidenceTier;
 
 pub const FRAMEWORK_INTELLIGENCE_PROVIDER_ID: &str = "blueprint-framework-intelligence";
 pub const FRAMEWORK_INTELLIGENCE_PROVIDER_VERSION: &str = "bindings-contracts-ui-v1";
@@ -70,6 +72,9 @@ pub const MAX_NODE_EVIDENCE: usize = 64;
 pub struct FiGeneration {
     pub nodes: Vec<FiNode>,
     pub edges: Vec<FiEdge>,
+    /// Importing file path -> paths of the files its resolved IMPORTS edges reach. The scope
+    /// resolver reads it for the import tier (`structural-intelligence.mjs` `importedPaths`).
+    pub imported_paths: HashMap<String, BTreeSet<String>>,
     // Lookup tables kept beside `nodes` and `edges` (both are only ever appended to here), so a
     // node or edge is found without a scan of every node: id -> first index, and the edge ids.
     node_index: HashMap<String, usize>,
@@ -136,6 +141,12 @@ pub struct FrameworkIntelligenceSummary {
     pub config: u64,
     pub rpc: u64,
     pub ui: u64,
+    /// Tauri `#[tauri::command]` definitions and `invoke("name")` calls.
+    pub tauri: u64,
+    /// Next.js file-system routes (app router `page`/`route`, pages router).
+    pub routes: u64,
+    /// JSX uses of a component defined in an imported file.
+    pub react: u64,
     pub frontiers: Vec<Frontier>,
 }
 
@@ -196,6 +207,9 @@ fn ensure_domain(
         {
             node.evidence.push(found);
         }
+        if opts.entry_point {
+            node.entry_point = Some(true);
+        }
         if let Some(role) = opts.contract_role {
             let mut roles: BTreeSet<String> = node.contract_roles.iter().cloned().collect();
             roles.insert(role.to_string());
@@ -231,6 +245,28 @@ fn add_edge(
     file: &FiFile<'_>,
     line: i64,
 ) -> bool {
+    add_edge_tiered(
+        generation,
+        kind,
+        source,
+        target,
+        file,
+        line,
+        ConfidenceTier::ExactResolution,
+    )
+}
+
+/// `add_edge` with an explicit tier: the cross-file rules below bind by name or by a string
+/// literal, which the legacy framework providers rated `CROSS_FILE_HEURISTIC`.
+fn add_edge_tiered(
+    generation: &mut FiGeneration,
+    kind: &str,
+    source: &str,
+    target: &str,
+    file: &FiFile<'_>,
+    line: i64,
+    tier: ConfidenceTier,
+) -> bool {
     let id = format!("edge:{kind}:{source}->{target}:{FRAMEWORK_INTELLIGENCE_PROVIDER_ID}:{line}");
     if generation.has_edge(&id) {
         return false;
@@ -240,8 +276,8 @@ fn add_edge(
         kind: kind.to_string(),
         source: source.to_string(),
         target: target.to_string(),
-        confidence: 1.0,
-        confidence_tier: "EXACT_RESOLUTION".to_string(),
+        confidence: tier.score(),
+        confidence_tier: tier.as_str().to_string(),
         resolved: true,
         evidence: evidence(file, line),
     });
@@ -253,6 +289,7 @@ fn frontier(
     line: i64,
     relation: &str,
     target_name: &str,
+    outcome: &ScopeOutcome,
     reason: &str,
 ) -> Frontier {
     fn safe(value: &str) -> String {
@@ -276,26 +313,165 @@ fn frontier(
         line,
         relation: relation.to_string(),
         target_name: target_name.to_string(),
-        state: "unresolved".to_string(),
+        state: outcome.state.to_string(),
         reason: reason.to_string(),
-        candidates: Vec::new(),
+        candidates: outcome.candidates.clone(),
         evidence: evidence(file, line),
     }
 }
 
-/// Faithful (same-file, exact-name) subset of `resolveScopedSymbol`: this is
-/// the only resolution behavior the legacy fixtures exercise for DI/RPC/UI
-/// handler binding.
-fn resolve_scoped_symbol(generation: &FiGeneration, from_path: &str, name: &str) -> Option<String> {
-    generation
-        .nodes
-        .iter()
-        .find(|n| {
-            n.kind == "symbol"
-                && n.path.as_deref() == Some(from_path)
-                && (n.qualified_name == name || n.name == name)
-        })
-        .map(|n| n.id.clone())
+/// One symbol the scope resolver can bind to.
+#[derive(Debug)]
+struct ScopeRow {
+    id: String,
+    name: String,
+    qualified_name: String,
+}
+
+/// Where `ScopeIndex::resolve` stopped: `state` is `resolved`, `ambiguous` or `unresolved`;
+/// `tier` is `same_file`, `import`, `global_unique`, `global` or `none`.
+#[derive(Debug)]
+struct ScopeOutcome {
+    state: &'static str,
+    tier: &'static str,
+    symbol: Option<String>,
+    candidates: Vec<String>,
+}
+
+impl ScopeOutcome {
+    fn resolved(tier: &'static str, id: &str) -> Self {
+        Self {
+            state: "resolved",
+            tier,
+            symbol: Some(id.to_string()),
+            candidates: vec![id.to_string()],
+        }
+    }
+    fn ambiguous(tier: &'static str, ids: &BTreeSet<&str>) -> Self {
+        Self {
+            state: "ambiguous",
+            tier,
+            symbol: None,
+            candidates: ids.iter().map(|id| (*id).to_string()).collect(),
+        }
+    }
+    fn unresolved() -> Self {
+        Self {
+            state: "unresolved",
+            tier: "none",
+            symbol: None,
+            candidates: Vec::new(),
+        }
+    }
+}
+
+/// The only id of a set, when it has exactly one.
+fn only_id<'a>(ids: &BTreeSet<&'a str>) -> Option<&'a str> {
+    if ids.len() == 1 {
+        ids.iter().next().copied()
+    } else {
+        None
+    }
+}
+
+/// Port of `resolveScopedSymbol` of `structural-intelligence.mjs` (`indexes` and
+/// `resolveScopedSymbolFromIndexes`): exact-first lexical resolution. A unique same-file name
+/// wins, then a unique exact name in a file the source file imports, then a repository-wide name
+/// only when it is globally unique; a tie at a tier stops with its candidates, and nothing found
+/// is `unresolved`. The earlier port of this module stopped at the same-file tier.
+#[derive(Debug, Default)]
+struct ScopeIndex {
+    by_path: HashMap<String, Vec<ScopeRow>>,
+    by_name: HashMap<String, BTreeSet<String>>,
+    imported: HashMap<String, BTreeSet<String>>,
+}
+
+impl ScopeIndex {
+    fn new(generation: &FiGeneration) -> Self {
+        let mut index = Self::default();
+        for node in &generation.nodes {
+            let Some(path) = node.path.as_deref() else {
+                continue;
+            };
+            let symbol_like = node.kind == "symbol"
+                || node.kind == "class"
+                || node.labels.iter().any(|label| {
+                    matches!(
+                        label.as_str(),
+                        "Class" | "Interface" | "Trait" | "Struct" | "Method" | "Function" | "Test"
+                    )
+                });
+            if !symbol_like {
+                continue;
+            }
+            let row = ScopeRow {
+                id: node.id.clone(),
+                name: node.name.clone(),
+                qualified_name: node.qualified_name.clone(),
+            };
+            index
+                .by_path
+                .entry(normalize_path(path))
+                .or_default()
+                .push(row);
+            index
+                .by_name
+                .entry(node.name.clone())
+                .or_default()
+                .insert(node.id.clone());
+        }
+        for (from, targets) in &generation.imported_paths {
+            let targets = targets.iter().map(|t| normalize_path(t)).collect();
+            index.imported.insert(normalize_path(from), targets);
+        }
+        index
+    }
+
+    fn resolve(&self, from_path: &str, name: &str) -> ScopeOutcome {
+        let path = normalize_path(from_path);
+        let local: BTreeSet<&str> = self
+            .by_path
+            .get(&path)
+            .into_iter()
+            .flatten()
+            .filter(|row| row.name == name || row.qualified_name == name)
+            .map(|row| row.id.as_str())
+            .collect();
+        if let Some(id) = only_id(&local) {
+            return ScopeOutcome::resolved("same_file", id);
+        }
+        if local.len() > 1 {
+            return ScopeOutcome::ambiguous("same_file", &local);
+        }
+        let mut imported: BTreeSet<&str> = BTreeSet::new();
+        for target in self.imported.get(&path).into_iter().flatten() {
+            for row in self.by_path.get(target).into_iter().flatten() {
+                if row.name == name {
+                    imported.insert(row.id.as_str());
+                }
+            }
+        }
+        if let Some(id) = only_id(&imported) {
+            return ScopeOutcome::resolved("import", id);
+        }
+        if imported.len() > 1 {
+            return ScopeOutcome::ambiguous("import", &imported);
+        }
+        let global: BTreeSet<&str> = self
+            .by_name
+            .get(name)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        if let Some(id) = only_id(&global) {
+            return ScopeOutcome::resolved("global_unique", id);
+        }
+        if global.len() > 1 {
+            return ScopeOutcome::ambiguous("global", &global);
+        }
+        ScopeOutcome::unresolved()
+    }
 }
 
 fn parse_config(
@@ -458,6 +634,7 @@ fn parse_orm(
 
 fn parse_di(
     generation: &mut FiGeneration,
+    scope: &ScopeIndex,
     file: &FiFile<'_>,
     summary: &mut FrameworkIntelligenceSummary,
     frontiers: &mut Vec<Frontier>,
@@ -493,13 +670,14 @@ fn parse_di(
         }
         for cap in depends_re.captures_iter(line) {
             let target_name = cap.get(1).unwrap().as_str();
-            match resolve_scoped_symbol(generation, &file.path, target_name) {
+            let outcome = scope.resolve(&file.path, target_name);
+            match outcome.symbol.as_deref() {
                 Some(symbol_id) => {
                     add_edge(
                         generation,
                         "USES",
                         &format!("file:{}", file.path),
-                        &symbol_id,
+                        symbol_id,
                         file,
                         line_no,
                     );
@@ -510,6 +688,7 @@ fn parse_di(
                     line_no,
                     "USES",
                     target_name,
+                    &outcome,
                     "dependency_binding_unresolved",
                 )),
             }
@@ -519,6 +698,7 @@ fn parse_di(
 
 fn parse_rpc(
     generation: &mut FiGeneration,
+    scope: &ScopeIndex,
     file: &FiFile<'_>,
     summary: &mut FrameworkIntelligenceSummary,
     frontiers: &mut Vec<Frontier>,
@@ -547,13 +727,14 @@ fn parse_rpc(
                     entry_point: false,
                 },
             );
-            match resolve_scoped_symbol(generation, &file.path, handler_name) {
+            let outcome = scope.resolve(&file.path, handler_name);
+            match outcome.symbol.as_deref() {
                 Some(handler_id) => {
                     add_edge(
                         generation,
                         "HANDLES",
                         &contract_id,
-                        &handler_id,
+                        handler_id,
                         file,
                         line_no,
                     );
@@ -563,6 +744,7 @@ fn parse_rpc(
                     line_no,
                     "HANDLES",
                     handler_name,
+                    &outcome,
                     "tool_handler_unresolved",
                 )),
             }
@@ -597,6 +779,7 @@ fn parse_rpc(
 
 fn parse_ui(
     generation: &mut FiGeneration,
+    scope: &ScopeIndex,
     file: &FiFile<'_>,
     summary: &mut FrameworkIntelligenceSummary,
     frontiers: &mut Vec<Frontier>,
@@ -626,21 +809,23 @@ fn parse_ui(
                 entry_point: true,
             },
         );
-        match resolve_scoped_symbol(generation, &file.path, screen_name) {
+        let outcome = scope.resolve(&file.path, screen_name);
+        match outcome.symbol.as_deref() {
             Some(screen_id) => {
-                if let Some(node) = generation.node_mut(&screen_id) {
+                if let Some(node) = generation.node_mut(screen_id) {
                     if !node.labels.iter().any(|l| l == "Screen") {
                         node.labels.push("Screen".to_string());
                     }
                     node.entry_point = Some(true);
                 }
-                add_edge(generation, "ROUTES_TO", &route_id, &screen_id, file, line);
+                add_edge(generation, "ROUTES_TO", &route_id, screen_id, file, line);
             }
             None => frontiers.push(frontier(
                 file,
                 line,
                 "ROUTES_TO",
                 screen_name,
+                &outcome,
                 "ui_screen_unresolved",
             )),
         }
@@ -674,7 +859,524 @@ fn parse_ui(
     }
 }
 
-/// Faithful port of `augmentFrameworkIntelligence`.
+// Cross-file framework links: Tauri commands, Next.js routes and React components.
+//
+// The three rules below have no shipped legacy implementation. The old Blueprint named them in
+// its target architecture (Cortex `plans/cortex/02-cortex-target-product-and-architecture.md`
+// section 8: "React/Next.js ... components, routes", "Tauri/Axum/Actix ... command/route -> Rust
+// handler; front-end invoke edges") and its own audit recorded them as absent
+// (`2026-07-15-blueprint-rightcontext-spec-vs-shipped.md` rows B3 and B3.5: "No Tauri
+// command<->invoke() pairing"). They are new, built to that table, and follow the legacy
+// discipline: gated on proof that the framework is present, exact only where the source proves
+// the binding, and a frontier (never a guessed edge) where a name does not bind to one symbol.
+
+/// Byte offset -> 1-based line, for the scans that match across lines.
+struct LineIndex {
+    starts: Vec<usize>,
+}
+
+impl LineIndex {
+    fn new(text: &str) -> Self {
+        let mut starts = vec![0];
+        for (offset, byte) in text.bytes().enumerate() {
+            if byte == b'\n' {
+                starts.push(offset + 1);
+            }
+        }
+        Self { starts }
+    }
+
+    fn line(&self, offset: usize) -> i64 {
+        self.starts.partition_point(|start| *start <= offset) as i64
+    }
+}
+
+fn file_ext(path: &str) -> String {
+    path.rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+fn is_js_family(ext: &str) -> bool {
+    matches!(
+        ext,
+        "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts"
+    )
+}
+
+fn add_label(generation: &mut FiGeneration, id: &str, label: &str) {
+    if let Some(node) = generation.node_mut(id) {
+        if !node.labels.iter().any(|existing| existing == label) {
+            node.labels.push(label.to_string());
+        }
+    }
+}
+
+fn tauri_command_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(concat!(
+            r"#\[(?:tauri::)?command(?:\([^\]]*\))?\]",
+            r"(?:\s*(?:#\[[^\]]*\]|//[^\n]*))*\s*",
+            r"(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_]\w*)",
+        ))
+        .unwrap()
+    })
+}
+
+fn tauri_invoke_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(concat!(
+            r#"\binvoke\s*(?:<[^>()]*>)?\s*\(\s*"#,
+            r#"["'`]([A-Za-z_][A-Za-z0-9_]*)["'`]"#,
+        ))
+        .unwrap()
+    })
+}
+
+/// Tauri IPC: a Rust `#[tauri::command]` function is a `TauriCommand` contract (provider) that
+/// HANDLES to the function; a front-end `invoke("name")` is the same contract (consumer) that
+/// the calling file USES. Both sides share one domain node, so a path exists from the call site
+/// to the Rust handler. The Rust side needs `tauri` in the file, the front-end side an
+/// `@tauri-apps/` import or `__TAURI` global, so an unrelated `invoke(` is never read.
+fn parse_tauri(
+    generation: &mut FiGeneration,
+    scope: &ScopeIndex,
+    file: &FiFile<'_>,
+    summary: &mut FrameworkIntelligenceSummary,
+    frontiers: &mut Vec<Frontier>,
+) {
+    let text = file.text;
+    let ext = file_ext(&file.path);
+    if ext == "rs" {
+        if !text.contains("tauri") {
+            return;
+        }
+        let lines = LineIndex::new(text);
+        for cap in tauri_command_re().captures_iter(text) {
+            let (Some(whole), Some(name)) = (cap.get(0), cap.get(1)) else {
+                continue;
+            };
+            let name = name.as_str();
+            let line = lines.line(whole.start());
+            let contract_id = ensure_domain(
+                generation,
+                "TauriCommand",
+                name,
+                file,
+                line,
+                EnsureDomainOpts {
+                    contract_kind: Some("tauri_command"),
+                    contract_role: Some("provider"),
+                    entry_point: true,
+                },
+            );
+            let outcome = scope.resolve(&file.path, name);
+            match outcome.symbol.as_deref() {
+                Some(handler_id) if outcome.tier == "same_file" => {
+                    add_edge_tiered(
+                        generation,
+                        "HANDLES",
+                        &contract_id,
+                        handler_id,
+                        file,
+                        line,
+                        ConfidenceTier::SameFileLexical,
+                    );
+                }
+                _ => frontiers.push(frontier(
+                    file,
+                    line,
+                    "HANDLES",
+                    name,
+                    &outcome,
+                    "tauri_command_handler_unresolved",
+                )),
+            }
+            summary.tauri += 1;
+        }
+    } else if is_js_family(&ext) || ext == "vue" || ext == "svelte" {
+        if !(text.contains("@tauri-apps/") || text.contains("__TAURI")) {
+            return;
+        }
+        let lines = LineIndex::new(text);
+        for cap in tauri_invoke_re().captures_iter(text) {
+            let (Some(whole), Some(name)) = (cap.get(0), cap.get(1)) else {
+                continue;
+            };
+            let line = lines.line(whole.start());
+            let contract_id = ensure_domain(
+                generation,
+                "TauriCommand",
+                name.as_str(),
+                file,
+                line,
+                EnsureDomainOpts {
+                    contract_kind: Some("tauri_command"),
+                    contract_role: Some("consumer"),
+                    entry_point: false,
+                },
+            );
+            add_edge_tiered(
+                generation,
+                "USES",
+                &format!("file:{}", file.path),
+                &contract_id,
+                file,
+                line,
+                ConfidenceTier::CrossFileHeuristic,
+            );
+            summary.tauri += 1;
+        }
+    }
+}
+
+/// A route Next.js derives from where a file sits under `app/` or `pages/`.
+struct NextRoute {
+    /// The URL path as the file tree spells it: `/blog/[slug]`, `/docs/[...slug]`.
+    path: String,
+    /// An API handler (`route.ts`, `pages/api/**`) rather than a page.
+    api: bool,
+    /// App router (`app/`) rather than pages router (`pages/`).
+    app_router: bool,
+}
+
+/// True when a `package.json` lists `next` as a dependency.
+fn declares_next(manifest: &str) -> bool {
+    if !manifest.contains("\"next\"") {
+        return false;
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(manifest) else {
+        return false;
+    };
+    ["dependencies", "devDependencies", "peerDependencies"]
+        .iter()
+        .any(|key| value[*key].get("next").is_some())
+}
+
+/// Directories (`""` is the root) of the `package.json` files that declare `next`: file-system
+/// routing is read only under those.
+fn next_project_roots(files: &[FiFile<'_>]) -> Vec<String> {
+    let mut roots = Vec::new();
+    for file in files {
+        let path = normalize_path(&file.path);
+        if path != "package.json" && !path.ends_with("/package.json") {
+            continue;
+        }
+        if declares_next(file.text) {
+            let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+            roots.push(dir.to_string());
+        }
+    }
+    roots
+}
+
+/// App router: `page.*` is a page and `route.{ts,js}` an API handler. Route groups `(group)` do
+/// not appear in the URL; parallel slots (`@slot`), private folders (`_folder`) and intercepting
+/// segments (`(.)x`) are not routes of their own.
+fn next_app_route(rest: &str) -> Option<NextRoute> {
+    let (dirs, file) = rest.rsplit_once('/').unwrap_or(("", rest));
+    let (stem, ext) = file.rsplit_once('.')?;
+    let api = match (stem, ext) {
+        ("page", "tsx" | "ts" | "jsx" | "js" | "mdx") => false,
+        ("route", "ts" | "js") => true,
+        _ => return None,
+    };
+    let mut segments: Vec<&str> = Vec::new();
+    for segment in dirs.split('/').filter(|segment| !segment.is_empty()) {
+        if segment.starts_with('@') || segment.starts_with('_') || segment.starts_with("(.") {
+            return None;
+        }
+        if segment.starts_with('(') && segment.ends_with(')') {
+            continue;
+        }
+        segments.push(segment);
+    }
+    Some(NextRoute {
+        path: format!("/{}", segments.join("/")),
+        api,
+        app_router: true,
+    })
+}
+
+/// Pages router: every `pages/**` module is a page, `index` is its directory, `pages/api/**` is
+/// an API handler, and `_app`, `_document`, `_error` and test files are not routes.
+fn next_pages_route(rest: &str) -> Option<NextRoute> {
+    let (without_ext, ext) = rest.rsplit_once('.')?;
+    if !matches!(ext, "tsx" | "ts" | "jsx" | "js") || without_ext.ends_with(".d") {
+        return None;
+    }
+    let mut segments: Vec<&str> = without_ext.split('/').collect();
+    let stem = segments.pop().unwrap_or("");
+    let special = matches!(stem, "_app" | "_document" | "_error" | "_middleware");
+    if special || stem.ends_with(".test") || stem.ends_with(".spec") {
+        return None;
+    }
+    if stem != "index" {
+        segments.push(stem);
+    }
+    let api = segments.first() == Some(&"api");
+    Some(NextRoute {
+        path: format!("/{}", segments.join("/")),
+        api,
+        app_router: false,
+    })
+}
+
+/// The Next.js route of a repository path, under the nearest project root that declares `next`.
+fn next_route_for(path: &str, roots: &[String]) -> Option<NextRoute> {
+    let root = roots
+        .iter()
+        .filter(|root| {
+            root.is_empty()
+                || path
+                    .strip_prefix(root.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .max_by_key(|root| root.len())?;
+    let relative = if root.is_empty() {
+        path
+    } else {
+        &path[root.len() + 1..]
+    };
+    let relative = relative.strip_prefix("src/").unwrap_or(relative);
+    if let Some(rest) = relative.strip_prefix("app/") {
+        return next_app_route(rest);
+    }
+    relative.strip_prefix("pages/").and_then(next_pages_route)
+}
+
+fn next_method_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(concat!(
+            r"export\s+(?:async\s+function|function|const|let|var)\s+",
+            r"(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b",
+        ))
+        .unwrap()
+    })
+}
+
+/// The name a module default-exports (`export default function Page`, `export default Page;`)
+/// and the byte offset of that statement.
+fn default_export_name(text: &str) -> Option<(&str, usize)> {
+    static NAMED: OnceLock<Regex> = OnceLock::new();
+    static BARE: OnceLock<Regex> = OnceLock::new();
+    let named = NAMED.get_or_init(|| {
+        Regex::new(concat!(
+            r"export\s+default\s+(?:async\s+)?(?:function\s*\*?\s*|class\s+)",
+            r"([A-Za-z_$][\w$]*)",
+        ))
+        .unwrap()
+    });
+    if let Some(cap) = named.captures(text) {
+        if let (Some(whole), Some(name)) = (cap.get(0), cap.get(1)) {
+            return Some((name.as_str(), whole.start()));
+        }
+    }
+    let bare = BARE.get_or_init(|| {
+        Regex::new(r"(?m)^\s*export\s+default\s+([A-Za-z_$][\w$]*)\s*;?\s*$").unwrap()
+    });
+    for cap in bare.captures_iter(text) {
+        if let (Some(whole), Some(name)) = (cap.get(0), cap.get(1)) {
+            if !matches!(name.as_str(), "function" | "class" | "async") {
+                return Some((name.as_str(), whole.start()));
+            }
+        }
+    }
+    None
+}
+
+/// ROUTES_TO from a route contract to its handler: the same-file symbol the module exports
+/// under that name, else the file itself (a file-system route is exact by path convention, so
+/// the file is always a correct target). A page component is also marked a `Screen`.
+fn bind_route_handler(
+    generation: &mut FiGeneration,
+    scope: &ScopeIndex,
+    file: &FiFile<'_>,
+    route_id: &str,
+    handler: Option<&str>,
+    screen: bool,
+    line: i64,
+) {
+    let symbol = handler
+        .map(|name| scope.resolve(&file.path, name))
+        .filter(|outcome| outcome.tier == "same_file")
+        .and_then(|outcome| outcome.symbol);
+    match symbol {
+        Some(symbol_id) => {
+            if screen {
+                add_label(generation, &symbol_id, "Screen");
+                if let Some(node) = generation.node_mut(&symbol_id) {
+                    node.entry_point = Some(true);
+                }
+            }
+            add_edge(generation, "ROUTES_TO", route_id, &symbol_id, file, line);
+        }
+        None => {
+            let file_id = format!("file:{}", file.path);
+            add_edge(generation, "ROUTES_TO", route_id, &file_id, file, line);
+        }
+    }
+}
+
+/// Next.js file-system routes. A page is a `UiRoute` (the kind react-router `<Route>` already
+/// uses) and an API handler an `HttpRoute` named `METHOD /path` (`ANY` for a pages-router
+/// handler, which serves every method); each ROUTES_TO its handler. Old source for the
+/// `export default` handler and the `METHOD /path` naming: `frameworks/http/index.mjs`
+/// (`next-express`); the file-system rules are new.
+fn parse_next_routes(
+    generation: &mut FiGeneration,
+    scope: &ScopeIndex,
+    file: &FiFile<'_>,
+    roots: &[String],
+    summary: &mut FrameworkIntelligenceSummary,
+) {
+    let Some(route) = next_route_for(&file.path, roots) else {
+        return;
+    };
+    let text = file.text;
+    let lines = LineIndex::new(text);
+    let label = if route.app_router {
+        "NextAppRoute"
+    } else {
+        "NextPagesRoute"
+    };
+    if route.api && route.app_router {
+        let mut seen: BTreeSet<&str> = BTreeSet::new();
+        for cap in next_method_re().captures_iter(text) {
+            let (Some(whole), Some(method)) = (cap.get(0), cap.get(1)) else {
+                continue;
+            };
+            let method = method.as_str();
+            if !seen.insert(method) {
+                continue;
+            }
+            let line = lines.line(whole.start());
+            let route_id = ensure_domain(
+                generation,
+                "HttpRoute",
+                &format!("{method} {}", route.path),
+                file,
+                line,
+                EnsureDomainOpts {
+                    contract_kind: Some("http_route"),
+                    contract_role: Some("provider"),
+                    entry_point: true,
+                },
+            );
+            add_label(generation, &route_id, label);
+            bind_route_handler(
+                generation,
+                scope,
+                file,
+                &route_id,
+                Some(method),
+                false,
+                line,
+            );
+            summary.routes += 1;
+        }
+        return;
+    }
+    let exported = default_export_name(text);
+    let line = lines.line(exported.map_or(0, |(_, offset)| offset));
+    let (kind, address, contract_kind) = if route.api {
+        ("HttpRoute", format!("ANY {}", route.path), "http_route")
+    } else {
+        ("UiRoute", route.path.clone(), "ui_route")
+    };
+    let route_id = ensure_domain(
+        generation,
+        kind,
+        &address,
+        file,
+        line,
+        EnsureDomainOpts {
+            contract_kind: Some(contract_kind),
+            contract_role: Some("provider"),
+            entry_point: true,
+        },
+    );
+    add_label(generation, &route_id, label);
+    let handler = exported.map(|(name, _)| name);
+    bind_route_handler(
+        generation, scope, file, &route_id, handler, !route.api, line,
+    );
+    summary.routes += 1;
+}
+
+fn jsx_tag_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?:^|[^\w$.)\]])<([A-Z][A-Za-z0-9_$]*)").unwrap())
+}
+
+/// React component use across files: `<Name` in a JSX file REFERENCES the component symbol the
+/// file imports under that name (the `import` tier of the scope resolver, exact because it goes
+/// through the file's own resolved IMPORTS edge). A name that is defined in the same file, found
+/// in no imported file, or only globally is not linked: the first is not a cross-file use and
+/// the others would be guesses (a library component shares its name with repository symbols).
+/// Two imported files defining the name stop at a frontier.
+fn parse_react(
+    generation: &mut FiGeneration,
+    scope: &ScopeIndex,
+    file: &FiFile<'_>,
+    summary: &mut FrameworkIntelligenceSummary,
+    frontiers: &mut Vec<Frontier>,
+) {
+    let ext = file_ext(&file.path);
+    if !matches!(ext.as_str(), "jsx" | "tsx" | "js" | "mjs" | "cjs") {
+        return;
+    }
+    let text = file.text;
+    if ext != "jsx" && ext != "tsx" && !text.contains("react") {
+        return;
+    }
+    let lines = LineIndex::new(text);
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for cap in jsx_tag_re().captures_iter(text) {
+        let Some(name) = cap.get(1) else {
+            continue;
+        };
+        let opens_tag = matches!(
+            text.as_bytes().get(name.end()),
+            Some(b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>' | b'.')
+        );
+        if !opens_tag || !seen.insert(name.as_str()) {
+            continue;
+        }
+        let line = lines.line(name.start());
+        let outcome = scope.resolve(&file.path, name.as_str());
+        if outcome.tier != "import" {
+            continue;
+        }
+        match outcome.symbol.as_deref() {
+            Some(component_id) => {
+                add_edge(
+                    generation,
+                    "REFERENCES",
+                    &format!("file:{}", file.path),
+                    component_id,
+                    file,
+                    line,
+                );
+                summary.react += 1;
+            }
+            None => frontiers.push(frontier(
+                file,
+                line,
+                "REFERENCES",
+                name.as_str(),
+                &outcome,
+                "react_component_ambiguous",
+            )),
+        }
+    }
+}
+
+/// Faithful port of `augmentFrameworkIntelligence`, plus the cross-file scope resolution
+/// (`FiGeneration::imported_paths`) and the Tauri, Next.js and React links above.
 pub fn augment_framework_intelligence(
     generation: &mut FiGeneration,
     files: &[FiFile<'_>],
@@ -684,6 +1386,8 @@ pub fn augment_framework_intelligence(
         ..Default::default()
     };
     let mut frontiers = Vec::new();
+    let scope = ScopeIndex::new(generation);
+    let next_roots = next_project_roots(files);
     for file in files {
         let normalized = FiFile {
             path: normalize_path(&file.path),
@@ -692,9 +1396,42 @@ pub fn augment_framework_intelligence(
         };
         parse_config(generation, &normalized, &mut summary);
         parse_orm(generation, &normalized, &mut summary);
-        parse_di(generation, &normalized, &mut summary, &mut frontiers);
-        parse_rpc(generation, &normalized, &mut summary, &mut frontiers);
-        parse_ui(generation, &normalized, &mut summary, &mut frontiers);
+        parse_di(
+            generation,
+            &scope,
+            &normalized,
+            &mut summary,
+            &mut frontiers,
+        );
+        parse_rpc(
+            generation,
+            &scope,
+            &normalized,
+            &mut summary,
+            &mut frontiers,
+        );
+        parse_ui(
+            generation,
+            &scope,
+            &normalized,
+            &mut summary,
+            &mut frontiers,
+        );
+        parse_tauri(
+            generation,
+            &scope,
+            &normalized,
+            &mut summary,
+            &mut frontiers,
+        );
+        parse_next_routes(generation, &scope, &normalized, &next_roots, &mut summary);
+        parse_react(
+            generation,
+            &scope,
+            &normalized,
+            &mut summary,
+            &mut frontiers,
+        );
     }
     frontiers.sort_by(|a, b| a.id.cmp(&b.id));
     summary.frontiers = frontiers;
@@ -710,6 +1447,24 @@ pub fn augment_graph_generation(
     generation: &mut crate::graph::GraphGeneration,
     files: &[crate::graph::FileRecord],
 ) -> FrameworkIntelligenceSummary {
+    let mut imported_paths: HashMap<String, BTreeSet<String>> = HashMap::new();
+    for edge in &generation.edges {
+        if edge.kind != "IMPORTS" {
+            continue;
+        }
+        let Some(target) = edge.target.as_deref() else {
+            continue;
+        };
+        if let (Some(from), Some(to)) = (
+            edge.source.strip_prefix("file:"),
+            target.strip_prefix("file:"),
+        ) {
+            imported_paths
+                .entry(from.to_string())
+                .or_default()
+                .insert(to.to_string());
+        }
+    }
     let mut fi = FiGeneration {
         nodes: generation
             .nodes
@@ -745,6 +1500,7 @@ pub fn augment_graph_generation(
             })
             .collect(),
         edges: Vec::new(),
+        imported_paths,
         ..Default::default()
     };
     let fi_files = files
@@ -794,7 +1550,7 @@ pub fn augment_graph_generation(
             continue;
         }
         index.insert(node.id.clone(), generation.nodes.len());
-        let node_evidence = serde_json::json!({
+        let mut node_evidence = serde_json::json!({
             "path": node.path.clone(),
             "startLine": node.evidence.first().map(|e| e.start_line).unwrap_or(1),
             "endLine": node.evidence.first().map(|e| e.end_line).unwrap_or(1),
@@ -805,6 +1561,26 @@ pub fn augment_graph_generation(
             "qualifiedName": node.qualified_name.clone(),
             "frameworkEvidence": node.evidence.clone(),
         });
+        if let Some(object) = node_evidence.as_object_mut() {
+            if node.kind == "domain" {
+                object.insert(
+                    "domainIdentity".into(),
+                    serde_json::json!({"kind": node.labels.first(), "address": node.name.clone()}),
+                );
+            }
+            if let Some(kind) = &node.contract_kind {
+                object.insert("contractKind".into(), serde_json::json!(kind));
+            }
+            if !node.contract_roles.is_empty() {
+                object.insert(
+                    "contractRoles".into(),
+                    serde_json::json!(node.contract_roles.clone()),
+                );
+            }
+            if node.entry_point == Some(true) {
+                object.insert("entryPoint".into(), serde_json::json!(true));
+            }
+        }
         generation.nodes.push(crate::model::GraphNode {
             id: node.id.clone(),
             kind: node.kind.clone(),

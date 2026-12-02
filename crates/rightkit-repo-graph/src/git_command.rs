@@ -2,10 +2,20 @@
 //! stdout kept to a byte cap and the wall clock bounded.
 
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rightkit_child_process::{run_command_capture, CaptureOptions, OwnedCommand};
+
+/// `path` without the Windows verbatim drive prefix. `git -C` refuses a verbatim path and
+/// `Path::canonicalize` returns one on Windows, so every `-C` argument goes through here. A
+/// verbatim UNC path and every non-Windows path come back unchanged.
+pub(crate) fn plain_path(path: &Path) -> PathBuf {
+    path.to_str()
+        .and_then(|text| text.strip_prefix(r"\\?\"))
+        .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
+        .map_or_else(|| path.to_path_buf(), PathBuf::from)
+}
 
 /// Why a bounded git run produced no output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

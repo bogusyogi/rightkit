@@ -16,6 +16,14 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use tree_sitter::{Node, Parser};
 
+pub mod ast_walker;
+pub mod language_extractors;
+pub mod language_tables;
+pub mod path_order;
+pub mod precision_tiers;
+pub mod ranking_types;
+pub mod symbol_authority_order;
+
 pub const GRAPH_SCHEMA_VERSION: u32 = 1;
 pub const PROVIDER_VERSION: &str = "native-rust-1";
 pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
@@ -619,10 +627,13 @@ pub fn build_generation_from_files_with_cancellation(
     let mut reports = Vec::new();
     let file_map: BTreeMap<String, &FileRecord> =
         scan.files.iter().map(|f| (f.path.clone(), f)).collect();
+    // One bare-specifier resolver per build: it caches the parsed tsconfig/package.json files.
+    let js_modules = crate::module_resolution::JsModuleIndex::for_files(&file_map);
     // Compute resolver-config identity once per build. It is retained on
     // config-file evidence so dependency/projection consumers can invalidate
     // against the exact same candidate set as the legacy build pass.
     let config_digest = crate::static_provider::build_config_digest_for_files(&scan.files);
+    let mut surfaces: Vec<Value> = Vec::with_capacity(scan.files.len());
     for file in &scan.files {
         if cancellation.is_cancelled() {
             return Err(GraphError::Cancelled);
@@ -631,11 +642,14 @@ pub fn build_generation_from_files_with_cancellation(
         let file_node = file_node(file, &surface);
         lexical.push(file_node.clone());
         if let Some(text) = &file.text {
-            let (mut nodes, mut edges, report) = lexical_facts(file, text, &file_map, &surface);
+            let (mut nodes, mut edges, report) =
+                lexical_facts(file, text, &file_map, &js_modules, &surface);
             lexical.append(&mut nodes);
             lexical_edges.append(&mut edges);
             reports.push(report);
+            surfaces.push(surface);
         } else {
+            surfaces.push(Value::Null);
             reports.push(FileReport {
                 path: file.path.clone(),
                 language: language_for_path(&file.path).map(str::to_owned),
@@ -661,13 +675,14 @@ pub fn build_generation_from_files_with_cancellation(
     }
     let mut ast_nodes = Vec::new();
     let mut ast_edges = Vec::new();
-    for file in &scan.files {
+    let ast_context = ast_walker::AstContext::new(&file_map);
+    for (file, surface) in scan.files.iter().zip(surfaces.iter()) {
         if cancellation.is_cancelled() {
             return Err(GraphError::Cancelled);
         }
         if let Some(text) = &file.text {
             if let Some(language) = parser_language(file.extension()) {
-                let ast = ast_facts(file, text, language, cancellation)?;
+                let ast = ast_facts(file, text, language, &ast_context, surface, cancellation)?;
                 if ast.report.parse_status != "failed" && ast.report.parse_status != "partial" {
                     ast_nodes.extend(ast.nodes);
                     ast_edges.extend(ast.edges);
@@ -688,6 +703,8 @@ pub fn build_generation_from_files_with_cancellation(
         options.compiler.clone(),
     );
     edges = resolve_edges(edges, &nodes, &[]);
+    bind_ambiguous_calls_to_imports(&mut edges, &nodes);
+    edges.extend(crate::schema_extractors::reference_edges(&nodes, &file_map));
     // Provider registry is the single build-pass admission point. Framework,
     // IaC, SCIP, and bridge providers all contribute through this ordered
     // pass; framework intelligence remains its documented post-pass.
@@ -715,10 +732,12 @@ pub fn build_generation_from_files_with_cancellation(
         files: reports,
         truncation_reasons: scan.truncation_reasons,
     };
+    crate::structural_intelligence::augment_graph_generation(&mut generation, &scan.files);
     // Framework intelligence owns its graph-shape adapter so generated
     // domain bindings, edge evidence, and entry-point marks stay consistent
     // with direct callers of the provider module.
     crate::framework_intelligence::augment_graph_generation(&mut generation, &scan.files);
+    crate::portable_identity::attach_portable_identities(&mut generation, None);
     let (nodes_json, edges_json) = generation_identity_bodies(&generation.nodes, &generation.edges);
     let generation_id = compute_generation_id(&nodes_json, &edges_json, Some(&source_hash));
     generation.generation_id = generation_id.clone();
@@ -834,13 +853,15 @@ pub fn build_file_facts_from_scan(
         .collect::<BTreeMap<String, &FileRecord>>();
     file_map.insert(file.path.clone(), &file);
     let file_map = file_map;
+    let js_modules = crate::module_resolution::JsModuleIndex::for_files(&file_map);
     let (lexical_nodes, lexical_edges, lexical_report) =
-        lexical_facts(&file, &text, &file_map, &surface);
+        lexical_facts(&file, &text, &file_map, &js_modules, &surface);
     let mut ast_nodes = Vec::new();
     let mut ast_edges = Vec::new();
     let mut report = lexical_report;
+    let ast_context = ast_walker::AstContext::new(&file_map);
     if let Some(language) = parser_language(file.extension()) {
-        let ast = ast_facts(&file, &text, language, cancellation)?;
+        let ast = ast_facts(&file, &text, language, &ast_context, &surface, cancellation)?;
         if ast.report.parse_status != "failed" && ast.report.parse_status != "partial" {
             ast_nodes = ast.nodes;
             ast_edges = ast.edges;
@@ -895,6 +916,19 @@ pub fn resolve_file_facts_edges(
     facts: &mut FileFacts,
     functions: &HashMap<String, Vec<&GraphNode>>,
 ) {
+    resolve_file_facts_edges_with_modules(facts, functions, None);
+}
+
+/// [`resolve_file_facts_edges`] with the bare-specifier resolver of the full build. A stored
+/// unresolved JS/TS import that is not relative (`pkg`, `@/lib/x`, `#internal`, a workspace
+/// package) is resolved with `modules` against the post-change path set, so it lands on a file
+/// that appeared after the import was first seen; its `moduleResolution` claim is refreshed
+/// either way.
+pub fn resolve_file_facts_edges_with_modules(
+    facts: &mut FileFacts,
+    functions: &HashMap<String, Vec<&GraphNode>>,
+    modules: Option<&crate::module_resolution::JsPathIndex<'_>>,
+) {
     // The incremental resolver index also carries file identity. Stored
     // unresolved IMPORTS facts have no source bytes left to rebuild, so use
     // their original specifier/path evidence against that post-change file
@@ -912,6 +946,7 @@ pub fn resolve_file_facts_edges(
                     .or_else(|| evidence.get("callName"))
             })
             .and_then(Value::as_str)
+            .map(str::to_owned)
         else {
             continue;
         };
@@ -920,14 +955,37 @@ pub fn resolve_file_facts_edges(
             .first()
             .and_then(|evidence| evidence.get("path"))
             .and_then(Value::as_str)
+            .map(str::to_owned)
         else {
             continue;
         };
-        let Some(target) =
-            crate::module_resolution::resolve_import_with(source, specifier, |path| {
-                functions.contains_key(&format!("{FILE_INDEX_PREFIX}{path}"))
-            })
-        else {
+        let in_index = |path: &str| functions.contains_key(&format!("{FILE_INDEX_PREFIX}{path}"));
+        let mut target =
+            crate::module_resolution::resolve_import_with(&source, &specifier, in_index);
+        let mut claim = None;
+        if target.is_none()
+            && crate::module_resolution::is_js_family_path(&source)
+            && !specifier.starts_with('.')
+            && !specifier.starts_with('/')
+        {
+            if let Some(modules) = modules {
+                let bare = modules.resolve_bare(&source, &specifier);
+                if bare.status == crate::module_resolution::JsStatus::Resolved {
+                    if let Some(found) = bare.resolved.clone() {
+                        if in_index(&found) {
+                            target = Some(found);
+                        }
+                    }
+                }
+                claim = Some(bare.evidence(&specifier, target.is_some()));
+            }
+        }
+        if let Some(claim) = claim {
+            if let Some(evidence) = edge.evidence.first_mut().and_then(Value::as_object_mut) {
+                evidence.insert("moduleResolution".into(), claim);
+            }
+        }
+        let Some(target) = target else {
             continue;
         };
         edge.target = Some(format!("file:{target}"));
@@ -946,7 +1004,7 @@ pub fn resolve_file_facts_edges(
         });
     }
     for edge in &mut facts.edges {
-        if edge.kind == "CALLS" {
+        if edge.kind == "CALLS" || (edge.kind == "TESTS" && carries_call_name(edge)) {
             edge.target = None;
             edge.evidence.retain(|evidence| {
                 evidence.get("confidenceTier").and_then(Value::as_str)
@@ -1312,17 +1370,73 @@ fn lexical_facts(
     file: &FileRecord,
     text: &str,
     files: &BTreeMap<String, &FileRecord>,
+    js_modules: &crate::module_resolution::JsModuleIndex<'_, '_>,
     module_surface: &Value,
 ) -> (Vec<GraphNode>, Vec<GraphEdge>, FileReport) {
     let ext = file.extension().to_ascii_lowercase();
-    let language = language_for_path(&file.path).unwrap_or("unknown");
+    let language = language_for_path(&file.path)
+        .or_else(|| language_extractors::lexical_language(&ext))
+        .unwrap_or("unknown");
     let mut nodes = Vec::new();
     let mut edges = Vec::new();
+    if crate::schema_extractors::is_schema_path(&file.path) {
+        for symbol in crate::schema_extractors::extract_schema_symbols(&file.path, text) {
+            nodes.push(symbol_node(
+                file,
+                "symbol",
+                &symbol.name,
+                &symbol.name,
+                symbol.start_line,
+                symbol.end_line,
+                &[symbol.label.clone()],
+                "LEXICAL",
+                ConfidenceTier::ExactResolution,
+            ));
+        }
+        let file_id = format!("file:{}", file.path);
+        for node in &nodes {
+            edges.push(contains_edge(
+                &file_id,
+                &node.id,
+                file,
+                ConfidenceTier::ExactResolution,
+            ));
+        }
+        let report = FileReport {
+            path: file.path.clone(),
+            language: Some(crate::schema_extractors::schema_language(&file.path).into()),
+            provider: "lexical".into(),
+            precision: PrecisionTier::Lexical,
+            parse_status: "ok".into(),
+            error_node_count: 0,
+            error: None,
+        };
+        return (nodes, edges, report);
+    }
     let lines: Vec<&str> = text.lines().collect();
     let mut class_stack: Vec<(String, usize, usize)> = Vec::new();
     let mut impl_stack: Vec<(String, usize)> = Vec::new();
     let mut symbols_by_line: Vec<(String, String, usize, String)> = Vec::new();
-    for (index, line) in lines.iter().enumerate() {
+    let handled = language_extractors::handles(&ext);
+    if handled {
+        for found in language_extractors::extract_symbols(&ext, &lines) {
+            nodes.push(symbol_node(
+                file,
+                found.kind,
+                &found.name,
+                &found.qualified,
+                found.start,
+                found.end,
+                &found.labels,
+                "LEXICAL",
+                ConfidenceTier::ExactResolution,
+            ));
+            let label = found.labels.last().cloned().unwrap_or_default();
+            symbols_by_line.push((found.name, found.qualified, found.start, label));
+        }
+    }
+    let generic_lines: &[&str] = if handled { &[] } else { &lines };
+    for (index, line) in generic_lines.iter().enumerate() {
         let line_no = index + 1;
         while class_stack.last().is_some_and(|(_, end, _)| line_no > *end) {
             class_stack.pop();
@@ -1495,16 +1609,60 @@ fn lexical_facts(
             ConfidenceTier::ExactResolution,
         ));
     }
-    for import in import_specifiers(&ext, text) {
-        let target = resolve_import(&file.path, &import, files);
+    let js_family = matches!(
+        ext.as_str(),
+        "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "mts" | "cts"
+    );
+    let relative_specifiers = language_extractors::import_specifiers(&ext, &lines);
+    if let Some(specifiers) = &relative_specifiers {
+        for import in specifiers {
+            let target = language_extractors::resolve_relative_file(&file.path, import, files);
+            let target_id = target.as_ref().map(|path| format!("file:{path}"));
+            let edge = import_edge(&file_id, target_id.as_deref(), import, file, module_surface);
+            if !edges.iter().any(|seen| seen.id == edge.id) {
+                edges.push(edge);
+            }
+        }
+    }
+    let generic_specifiers = if relative_specifiers.is_none() {
+        import_specifiers(&ext, text)
+    } else {
+        Vec::new()
+    };
+    for import in generic_specifiers {
+        let mut target = resolve_import(&file.path, &import, files);
+        // A JS/TS specifier that is neither relative nor absolute is a package, a tsconfig
+        // path alias or a package.json `imports` entry: resolve it as the legacy module
+        // provider did and keep its claim (status, reason, candidates) on the edge.
+        let mut resolution = None;
+        if target.is_none() && js_family && !import.starts_with('.') && !import.starts_with('/') {
+            let bare = js_modules.resolve_bare(&file.path, &import);
+            if bare.status == crate::module_resolution::JsStatus::Resolved {
+                let found = bare.resolved.clone().unwrap_or_default();
+                if files.contains_key(found.as_str()) {
+                    target = Some(found);
+                }
+            }
+            resolution = Some(bare.evidence(&import, target.is_some()));
+        }
         let target_id = target.as_ref().map(|path| format!("file:{path}"));
-        edges.push(import_edge(
+        let mut edge = import_edge(
             &file_id,
             target_id.as_deref(),
             &import,
             file,
             module_surface,
-        ));
+        );
+        if let Some(claim) = resolution {
+            if let Some(evidence) = edge.evidence.first_mut().and_then(Value::as_object_mut) {
+                evidence.insert("moduleResolution".into(), claim);
+            }
+            // An alias and a relative path can name the same file; keep one edge for it.
+            if target_id.is_some() && edges.iter().any(|seen| seen.id == edge.id) {
+                continue;
+            }
+        }
+        edges.push(edge);
     }
     for (name, qualified, start, _label) in symbols_by_line
         .iter()
@@ -1577,6 +1735,8 @@ fn ast_facts(
     file: &FileRecord,
     text: &str,
     language: &str,
+    context: &ast_walker::AstContext<'_, '_>,
+    module_surface: &Value,
     cancellation: &CancellationToken,
 ) -> Result<AstResult, GraphError> {
     if cancellation.is_cancelled() {
@@ -1632,10 +1792,13 @@ fn ast_facts(
     let error_count = count_error_nodes(root, cancellation)?;
     let partial = root.has_error();
     let mut nodes = Vec::new();
-    let mut edges = Vec::new();
+    let mut derived = Vec::new();
     if !partial {
-        walk_ast(root, text, file, &mut nodes, None, language, cancellation)?;
+        let walked = ast_walker::walk(root, text, file, language, cancellation)?;
+        derived = ast_walker::derive_edges(&walked, text, file, language, context, module_surface);
+        nodes = walked.nodes;
     }
+    let mut edges = Vec::with_capacity(nodes.len() + derived.len());
     for node in &nodes {
         edges.push(contains_edge(
             &format!("file:{}", file.path),
@@ -1644,6 +1807,7 @@ fn ast_facts(
             ConfidenceTier::ExactResolution,
         ));
     }
+    edges.extend(derived);
     Ok(AstResult {
         nodes,
         edges,
@@ -1684,147 +1848,6 @@ impl AstResult {
             },
         }
     }
-}
-
-fn walk_ast(
-    node: Node<'_>,
-    source: &str,
-    file: &FileRecord,
-    nodes: &mut Vec<GraphNode>,
-    scope: Option<String>,
-    language: &str,
-    cancellation: &CancellationToken,
-) -> Result<(), GraphError> {
-    if cancellation.is_cancelled() {
-        return Err(GraphError::Cancelled);
-    }
-    let kind = node.kind();
-    let declaration = matches!(
-        kind,
-        "function_declaration"
-            | "function_definition"
-            | "function_item"
-            | "function_signature"
-            | "method_definition"
-            | "method_declaration"
-            | "class_declaration"
-            | "class_definition"
-            | "class"
-            | "struct_item"
-            | "enum_item"
-            | "trait_item"
-            | "interface_declaration"
-            | "type_alias_declaration"
-            | "type_spec"
-            | "struct_specifier"
-            | "enum_specifier"
-            | "union_specifier"
-            | "namespace_definition"
-            | "interface_body"
-            | "module"
-            | "singleton_method"
-            | "method"
-            | "function_definition_statement"
-            | "object_declaration"
-            | "protocol_declaration"
-            | "typealias_declaration"
-            | "object_definition"
-            | "trait_definition"
-            | "enum_definition"
-            | "val_definition"
-            | "var_definition"
-            | "enum_declaration"
-            | "mixin_declaration"
-            | "extension_declaration"
-            | "typedef"
-            | "class_interface"
-            | "class_implementation"
-            | "value_definition"
-            | "module_definition"
-            | "struct_declaration"
-            | "union_declaration"
-            | "error_set_declaration"
-            | "test_declaration"
-            | "opaque_declaration"
-            | "type_declaration"
-            | "value_declaration"
-            | "macro_definition"
-            | "type_binding"
-            | "module_binding"
-            | "component_named_def"
-            | "operator_definition"
-            | "contract_declaration"
-            | "rule_set"
-            | "keyframes_statement"
-            | "element"
-            | "pair"
-            | "block_mapping_pair"
-    );
-    let name = node
-        .child_by_field_name("name")
-        .and_then(|n| n.utf8_text(source.as_bytes()).ok())
-        .map(str::to_owned)
-        .or_else(|| {
-            if matches!(kind, "function_definition" | "declaration") {
-                declarator_name(node, source)
-            } else {
-                None
-            }
-        })
-        .or_else(|| fallback_declaration_name(language, kind, node, source));
-    let mut next_scope = scope.clone();
-    if declaration {
-        if let Some(raw) = name {
-            let qualified = scope
-                .as_ref()
-                .map(|s| format!("{s}.{raw}"))
-                .unwrap_or_else(|| raw.clone());
-            let class = kind.contains("class")
-                || kind.contains("struct")
-                || kind.contains("enum")
-                || kind.contains("trait")
-                || kind.contains("interface")
-                || kind.contains("contract")
-                || matches!(
-                    kind,
-                    "type_spec"
-                        | "namespace_definition"
-                        | "module"
-                        | "type_binding"
-                        | "component_named_def"
-                );
-            let label = if class {
-                "Class"
-            } else if scope.is_some() || kind == "method_definition" {
-                "Method"
-            } else {
-                "Function"
-            };
-            let n = ast_symbol(
-                file,
-                if class { "class" } else { "symbol" },
-                &raw,
-                &qualified,
-                node,
-                label,
-            );
-            next_scope = Some(qualified);
-            nodes.push(n);
-        }
-    }
-    let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor) {
-        walk_ast(
-            child,
-            source,
-            file,
-            nodes,
-            next_scope.clone(),
-            language,
-            cancellation,
-        )?;
-    }
-    Ok(())
 }
 
 /// Grammars for markup/data/declarative-selector languages (css, html,
@@ -1919,13 +1942,67 @@ fn declarator_name(node: Node<'_>, source: &str) -> Option<String> {
     }
 }
 
+fn import_key(edge: &GraphEdge) -> Option<(String, String)> {
+    if edge.kind != "IMPORTS" {
+        return None;
+    }
+    let evidence = edge.evidence.first()?;
+    let specifier = evidence
+        .get("specifier")
+        .or_else(|| evidence.get("callName"))
+        .and_then(Value::as_str)?;
+    Some((edge.source.clone(), specifier.to_owned()))
+}
+
+/// One import statement can reach the graph from both layers. Where both name the same edge the
+/// lexical edge stays (it carries the module surface and the bare-specifier claim); where only
+/// one resolved the specifier its edge replaces the unresolved one of the other layer.
+fn reconcile_imports(lexical: &mut Vec<GraphEdge>, ast: &mut Vec<GraphEdge>) {
+    let ast_index: HashMap<(String, String), usize> = ast
+        .iter()
+        .enumerate()
+        .filter_map(|(index, edge)| import_key(edge).map(|key| (key, index)))
+        .collect();
+    if ast_index.is_empty() {
+        return;
+    }
+    let mut drop_ast: HashSet<usize> = HashSet::new();
+    let mut drop_lexical: HashSet<usize> = HashSet::new();
+    for (index, edge) in lexical.iter().enumerate() {
+        let Some(position) = import_key(edge).and_then(|key| ast_index.get(&key).copied()) else {
+            continue;
+        };
+        let counterpart = &ast[position];
+        if edge.id == counterpart.id {
+            drop_ast.insert(position);
+        } else if edge.target.is_none() && counterpart.target.is_some() {
+            drop_lexical.insert(index);
+        } else if edge.target.is_some() && counterpart.target.is_none() {
+            drop_ast.insert(position);
+        }
+    }
+    let mut position = 0usize;
+    lexical.retain(|_| {
+        let keep = !drop_lexical.contains(&position);
+        position += 1;
+        keep
+    });
+    let mut position = 0usize;
+    ast.retain(|_| {
+        let keep = !drop_ast.contains(&position);
+        position += 1;
+        keep
+    });
+}
+
 fn merge_facts(
     lex_nodes: Vec<GraphNode>,
-    lex_edges: Vec<GraphEdge>,
+    mut lex_edges: Vec<GraphEdge>,
     ast_nodes: Vec<GraphNode>,
-    ast_edges: Vec<GraphEdge>,
+    mut ast_edges: Vec<GraphEdge>,
     compiler: Option<CompilerFacts>,
 ) -> (Vec<GraphNode>, Vec<GraphEdge>) {
+    reconcile_imports(&mut lex_edges, &mut ast_edges);
     let mut nodes: BTreeMap<String, (u8, GraphNode)> = BTreeMap::new();
     let mut edges: BTreeMap<String, (u8, GraphEdge)> = BTreeMap::new();
     let insert_node = |map: &mut BTreeMap<String, (u8, GraphNode)>, rank: u8, node: GraphNode| {
@@ -1992,12 +2069,124 @@ where
 
 const FILE_INDEX_PREFIX: &str = "\0file:";
 
+fn carries_call_name(edge: &GraphEdge) -> bool {
+    edge.evidence
+        .first()
+        .and_then(|evidence| evidence.get("callName"))
+        .and_then(Value::as_str)
+        .is_some()
+}
+
+/// A call left ambiguous by name alone is bound to the candidates its own file imports, as the
+/// legacy resolver preferred an imported-file match to a repository-wide one. Each bound edge
+/// keeps the call name and carries the cross-file heuristic tier.
+fn bind_ambiguous_calls_to_imports(edges: &mut Vec<GraphEdge>, nodes: &[GraphNode]) {
+    let mut imported: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for edge in edges.iter() {
+        if edge.kind != "IMPORTS" {
+            continue;
+        }
+        let Some(target) = edge.target.as_deref() else {
+            continue;
+        };
+        if let (Some(from), Some(to)) = (
+            edge.source.strip_prefix("file:"),
+            target.strip_prefix("file:"),
+        ) {
+            imported.entry(from).or_default().insert(to);
+        }
+    }
+    if imported.is_empty() {
+        return;
+    }
+    let mut by_name: HashMap<&str, Vec<&GraphNode>> = HashMap::new();
+    for node in nodes.iter().filter(|node| node.kind == "symbol") {
+        let callable = node
+            .evidence
+            .first()
+            .and_then(|evidence| evidence.get("labels"))
+            .and_then(Value::as_array)
+            .is_some_and(|labels| {
+                labels
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|label| label == "Function" || label == "Method")
+            });
+        if let (true, Some(name)) = (callable, node.name.as_deref()) {
+            by_name.entry(name).or_default().push(node);
+        }
+    }
+    let mut bound: Vec<GraphEdge> = Vec::new();
+    let mut replaced: HashSet<usize> = HashSet::new();
+    for (index, edge) in edges.iter().enumerate() {
+        if !matches!(edge.kind.as_str(), "CALLS" | "TESTS") || edge.target.is_some() {
+            continue;
+        }
+        let ambiguous = edge.evidence.iter().any(|evidence| {
+            evidence.get("reason").and_then(Value::as_str) == Some("ambiguous call")
+        });
+        let Some(first) = edge.evidence.first() else {
+            continue;
+        };
+        let (Some(name), Some(path)) = (
+            first.get("callName").and_then(Value::as_str),
+            first.get("path").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let (true, Some(imports), Some(candidates)) =
+            (ambiguous, imported.get(path), by_name.get(name))
+        else {
+            continue;
+        };
+        let targets: Vec<&GraphNode> = candidates
+            .iter()
+            .copied()
+            .filter(|node| {
+                node.id != edge.source
+                    && node
+                        .path
+                        .as_deref()
+                        .is_some_and(|candidate| imports.contains(candidate))
+            })
+            .collect();
+        if targets.is_empty() {
+            continue;
+        }
+        replaced.insert(index);
+        for target in targets {
+            let mut rebound = edge.clone();
+            rebound.id = format!("edge:{}:{}->{}", rebound.kind, rebound.source, target.id);
+            rebound.target = Some(target.id.clone());
+            rebound.evidence.retain(|evidence| {
+                evidence.get("reason").and_then(Value::as_str) != Some("ambiguous call")
+            });
+            if let Some(object) = rebound.evidence.first_mut().and_then(Value::as_object_mut) {
+                object.insert("resolved".into(), Value::Bool(true));
+            }
+            rebound.evidence.push(json!({"confidenceTier":"CROSS_FILE_HEURISTIC","confidence":ConfidenceTier::CrossFileHeuristic.score()}));
+            bound.push(rebound);
+        }
+    }
+    drop(imported);
+    if replaced.is_empty() {
+        return;
+    }
+    let mut position = 0usize;
+    edges.retain(|_| {
+        let keep = !replaced.contains(&position);
+        position += 1;
+        keep
+    });
+    edges.extend(bound);
+}
+
 fn resolve_edges_with_index(
     mut edges: Vec<GraphEdge>,
     functions: &HashMap<String, Vec<&GraphNode>>,
 ) -> Vec<GraphEdge> {
     for edge in &mut edges {
-        if edge.kind != "CALLS" || edge.target.is_some() {
+        if !matches!(edge.kind.as_str(), "CALLS" | "TESTS") || edge.target.is_some() {
             continue;
         }
         let name = edge
@@ -2057,26 +2246,6 @@ fn symbol_node(
         ],
     }
 }
-fn ast_symbol(
-    file: &FileRecord,
-    kind: &str,
-    name: &str,
-    qualified: &str,
-    node: Node<'_>,
-    label: &str,
-) -> GraphNode {
-    symbol_node(
-        file,
-        kind,
-        name,
-        qualified,
-        node.start_position().row + 1,
-        node.end_position().row + 1,
-        &[label.into()],
-        "tree-sitter",
-        ConfidenceTier::ExactResolution,
-    )
-}
 fn contains_edge(source: &str, target: &str, file: &FileRecord, tier: ConfidenceTier) -> GraphEdge {
     edge_record("CONTAINS", source, Some(target), tier, file, true, None)
 }
@@ -2126,6 +2295,62 @@ fn import_edge(
         evidence.insert("moduleSurface".into(), module_surface.clone());
     }
     edge
+}
+
+/// Node properties the legacy graph kept on the node itself and this crate keeps in
+/// `evidence[0]`. Projections, the contract registry and the store read them at the top level.
+const HOISTED_NODE_KEYS: &[&str] = &[
+    "labels",
+    "qualifiedName",
+    "confidence",
+    "signature",
+    "entryPoint",
+    "entityKind",
+    "testFramework",
+    "domainIdentity",
+    "portableId",
+    "method",
+    "routePath",
+    "handler",
+    "stack",
+    "contractKind",
+    "contractRoles",
+    "contractSchema",
+    "declaringType",
+    "parentSymbol",
+    "rawDeclaredType",
+];
+
+/// A node as the store and the `Value`-shaped projections take it: the serialized node plus the
+/// properties of `HOISTED_NODE_KEYS` found in its first evidence entry, at the top level. A file
+/// node always carries `labels` (`File`) and `qualifiedName` (its path), as in the identity body.
+/// A property already on the serialized node is never replaced; reading a node back drops every
+/// key but the closed set of [`GraphNode`].
+pub fn node_store_value(node: &GraphNode) -> Value {
+    let mut value = serde_json::to_value(node).unwrap_or_else(|_| json!({"id": node.id}));
+    let Some(object) = value.as_object_mut() else {
+        return value;
+    };
+    if let Some(evidence) = node.evidence.first().and_then(Value::as_object) {
+        for key in HOISTED_NODE_KEYS {
+            if let Some(found) = evidence.get(*key) {
+                object
+                    .entry((*key).to_owned())
+                    .or_insert_with(|| found.clone());
+            }
+        }
+    }
+    if node.kind == "file" {
+        object
+            .entry("labels".to_owned())
+            .or_insert_with(|| json!(["File"]));
+        if let Some(path) = &node.path {
+            object
+                .entry("qualifiedName".to_owned())
+                .or_insert_with(|| json!(path));
+        }
+    }
+    value
 }
 
 fn parser_language(ext: &str) -> Option<&'static str> {
@@ -2186,15 +2411,23 @@ fn is_file_only(name: &str) -> bool {
             | "css"
             | "svg"
             | "sql"
+            | "graphql"
+            | "gql"
             | "csv"
             | "tsv"
+    ) || language_extractors::is_lexical_only(
+        &name
+            .rsplit_once('.')
+            .map(|(_, e)| e)
+            .unwrap_or("")
+            .to_ascii_lowercase(),
     )
 }
 pub(crate) fn normalize_path(path: &str) -> String {
     path.replace('\\', "/").trim_start_matches("./").to_owned()
 }
 fn compare_paths(a: &str, b: &str) -> std::cmp::Ordering {
-    a.as_bytes().cmp(b.as_bytes())
+    path_order::compare_repo_paths(a, b)
 }
 fn line_count(text: &str) -> usize {
     text.lines().count().max(1)
@@ -2470,6 +2703,9 @@ const NON_CALL_KEYWORDS: [&str; 24] = [
 ];
 
 fn call_names(ext: &str, body: &str) -> Vec<String> {
+    if let Some(names) = language_extractors::call_names(ext, body) {
+        return names;
+    }
     let mut out = BTreeSet::new();
     for c in CALL_NAMES_REGEX.captures_iter(body) {
         if let Some(v) = c.get(1) {
@@ -2514,6 +2750,12 @@ fn count_error_nodes(
 
 pub fn registered_relationship_kinds() -> &'static [&'static str] {
     &[
+        "INHERITS",
+        "IMPLEMENTS",
+        "OVERRIDES",
+        "MIXES_IN",
+        "TYPED",
+        "USES",
         "COVERS",
         "GENERATES",
         "IMPORTS",

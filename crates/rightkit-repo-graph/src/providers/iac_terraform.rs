@@ -135,22 +135,7 @@ pub const PROVIDER_ID: &str = "blueprint-terraform";
 pub const PROVIDER_VERSION: &str = "resource-facts-v1";
 
 fn safe_name(value: &str) -> String {
-    let mut out: String = value
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    out.truncate(100);
-    if out.is_empty() {
-        "fact".into()
-    } else {
-        out
-    }
+    super::safe_id(value)
 }
 
 /// Registry entry for IaC facts. The closed graph model has no extensible
@@ -172,7 +157,7 @@ pub fn run(ctx: &ProviderContext<'_>) -> ProviderOutput {
                         safe_name(&name),
                         fact.line
                     );
-                    let evidence = json!({"path": file.path, "startLine": fact.line, "endLine": fact.line, "contentHash": file.content_hash, "provider": PROVIDER_ID, "providerVersion": PROVIDER_VERSION, "resourceType": fact.resource_type, "resourceName": fact.name, "confidenceTier": "EXACT_RESOLUTION"});
+                    let evidence = json!({"path": file.path, "startLine": fact.line, "endLine": fact.line, "contentHash": file.content_hash, "provider": PROVIDER_ID, "providerVersion": PROVIDER_VERSION, "resourceType": fact.resource_type, "resourceName": fact.name, "confidenceTier": "EXACT_RESOLUTION", "confidence": 1.0, "labels": ["TerraformResource"], "qualifiedName": format!("{}:TerraformResource:{}", file.path, name)});
                     output.nodes.push(GraphNode {
                         id: id.clone(),
                         kind: "domain".into(),
