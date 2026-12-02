@@ -35,7 +35,8 @@ fn blocked(state: &str, error: String, code: &str, message: &str) -> DoctorDiagn
 }
 
 /// Native store readiness: `missing` when the store or its generation is absent, `corrupt`
-/// when it cannot be opened or read, `degraded` otherwise.
+/// when it cannot be opened or read, `ready` otherwise. Freshness against the source is the
+/// CLI doctor's to add (`cli::doctor`), as `degraded` with a `stale_graph` reason.
 pub fn collect_store_diagnostics(db_path: &Path) -> DoctorDiagnostics {
     if !db_path.exists() {
         return blocked(
@@ -49,7 +50,7 @@ pub fn collect_store_diagnostics(db_path: &Path) -> DoctorDiagnostics {
         Ok(connection) => match crate::store::load_generation(&connection) {
             Ok(Some(_generation)) => DoctorDiagnostics {
                 schema_version: 1,
-                state: "degraded".to_string(),
+                state: "ready".to_string(),
                 errors: vec![],
                 warnings: vec![],
                 reasons: vec![],
