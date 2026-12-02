@@ -62,6 +62,24 @@ export function reusedClaimsOf({ decisionsDir, storeDirs, commit, fromMs, toMs, 
   }
   return [...claims.values()];
 }
+// A run on battery is suspended by Modern Standby (Windows) or sleep (macOS) mid-build: Tier 1 m1 on the Dell, 2 Dec 2026, froze in a
+// signing step and its verdict was lost. The runner refuses to start a run unless the host draws mains power; unknown (a desktop with no
+// battery, or a probe that fails) does not refuse.
+export function powerSourceOf(platform, output) {
+  const text = String(output ?? "");
+  if (platform === "win32") { const line = text.trim().split(/\r?\n/).pop()?.trim(); return line === "Online" ? "ac" : line === "Offline" ? "battery" : "unknown"; }
+  if (platform === "darwin") return /'AC Power'/.test(text) ? "ac" : /'Battery Power'/.test(text) ? "battery" : "unknown";
+  return "unknown";
+}
+
+export function powerSourceNow(platform = process.platform, run = execFileSync) {
+  try {
+    if (platform === "win32") return powerSourceOf(platform, run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus"], { encoding: "utf8", windowsHide: true, timeout: 20000 }));
+    if (platform === "darwin") return powerSourceOf(platform, run("pmset", ["-g", "batt"], { encoding: "utf8", timeout: 20000 }));
+  } catch {  }
+  return "unknown";
+}
+
 export function appDirOf(app) {
   const raw = app?.appDir;
   if (raw === undefined || raw === null) return null;
@@ -352,6 +370,10 @@ async function main() {
   const out = opt("--out"); const gate = opt("--gate"); const managed = opt("--managed");
   if (!out || !gate || !managed) {
     console.error("usage: app-acceptance-run.mjs --out <dir> --gate <rightkit-gate.mjs> --managed <data root> [--repo-root <RightKit checkout>] [--commit <sha>] [--tree <sha>] [--config <file>] [--tier 1|2] [--apps a,b] [--phases first,repeat,next] [--no-twice] [--gate-second <path>] [--no-probes] [--probes list] [--rustright <client>] [--env NAME=VALUE] [--path-first <dir>] [--broker-pid <pid>] [--plan]");
+    process.exit(2);
+  }
+  if (!argv.includes("--judge-only") && powerSourceNow() === "battery") {
+    console.error("app-acceptance-run: this host is on battery. Plug it in: a run on battery is suspended by the OS mid-build and its verdict is lost (Tier 1 m1, 2 Dec 2026)");
     process.exit(2);
   }
   const cfgFile = opt("--config") ?? path.join(here, "app-acceptance.json");
