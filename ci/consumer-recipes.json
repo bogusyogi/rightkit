@@ -3639,11 +3639,11 @@
       "pkId": "PK145",
       "id": "ci/consumers/rightkit-dictation-runtime/src/main.rs",
       "files": {
-        "Cargo.toml": "26dd2c7b076b4df237ef6c7b4a2b6f996ea3fa1034c3f6f1c75f1696083a797e",
+        "Cargo.toml": "efb8f6e68c04bd51257acdd3fd95a1f7b8eb9373fba68d7878283da00084ce45",
         "README.md": "5c5d15313087a1644b9180193a9ad68f0277b0445d710e5330ed40833cea7f6b",
         "src/main.rs": "a0034cee9bf7df975f1593bb7e83fc7b60ff0af3547e9391c5de79170179a493"
       },
-      "aggregateSha256": "68cf833a17d834a8a7d25e38bdb6326607ab0c3913bbc50ddeca1fc3b2972478"
+      "aggregateSha256": "d17b57071ad85d629516fd4d32df58f12e6a959e2bfa8057e80338f62f458ec7"
     },
     "rightkit-dictation-telemetry": {
       "pkId": "PK146",

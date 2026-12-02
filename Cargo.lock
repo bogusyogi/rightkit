@@ -11606,7 +11606,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-runtime"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "anyhow",
  "libloading 0.9.0",
