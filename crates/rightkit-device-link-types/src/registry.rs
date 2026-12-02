@@ -124,7 +124,7 @@ pub struct PairedDevice {
     #[serde(default)]
     pub guest: Option<GuestPass>,
     /// What this member is to the owner: their own `Computer` (Mac, Windows, phone), the
-    /// hosted `Server`, or a leased `Guest` cloud agent. Only the owner sets it, locally (the device role command); a record without it reads as `Unclassified`. A guest record is a guest whatever
+    /// hosted `Server`, or a leased `Guest` cloud agent. Only the owner sets it, locally (the device role command); a record without it reads as `Computer` when it holds `admit`, else `Unclassified`. A guest record is a guest whatever
     /// this says (`PairedDevice::member_role`). `Server` and `Guest` requests for a reserved action
     /// need the owner's phone (`chat::confirm`).
     #[serde(default)]
@@ -288,10 +288,15 @@ impl PairedDevice {
         self.guest.is_some()
     }
 
-    /// The role: `Guest` for a guest record, else the stored one.
+    /// The role: `Guest` for a guest record; `Computer` for an unclassified record that holds
+    /// `admit` (a Mac or Windows computer the owner check paired, never a phone, a headless server
+    /// or a PIN-only pairing) and was not denied it; else the stored one. An explicit `Server`
+    /// stays a server.
     pub fn member_role(&self) -> MemberRole {
         if self.is_guest() {
             MemberRole::Guest
+        } else if self.role == MemberRole::Unclassified && self.admit && !self.admit_denied {
+            MemberRole::Computer
         } else {
             self.role
         }

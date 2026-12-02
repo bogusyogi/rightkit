@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.3
+
+- `PairedDevice::member_role` reads an unclassified record that holds `admit` (and not `admit_denied`) as `Computer`:
+  a Mac or Windows computer the owner check paired is the owner's own computer without a separate role step. An
+  explicit `Server` stays a server; a guest stays a guest. Fixes `chat.said` refusing the owner's own computers
+  (rightkit#1977, pulse#771).
+
 ## 0.1.2 (unpublished)
 
 - One home for the device reference, effect classes and principals: the `device`, `effect` and `principal` modules
