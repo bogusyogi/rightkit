@@ -141,7 +141,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         &result,
         &Expect {
             path: Some("items".into()),
-            len_eq: Some(2),
+            len_eq: Some(json!(2)),
             ..Default::default()
         },
     )?;
@@ -150,7 +150,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             &result,
             &Expect {
                 path: Some("count".into()),
-                gte: Some(4.0),
+                gte: Some(json!(4.0)),
                 ..Default::default()
             },
         )
