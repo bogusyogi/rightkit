@@ -236,10 +236,6 @@ export function scanCacheKey({ id, command, toolVersion, env = {}, inheritedEnv,
 export function classACacheMismatch(expected, observed, fingerprint) {
   if (observed.actual === expected.expected && (!expected.status || observed.status === expected.status)
     && (expected.expected !== "hit" || !expected.key || expected.key === observed.key)) return null;
-  // A pass stored under exactly this row's key, with no history row for it, is the result of a run killed after it wrote its results and
-  // before it recorded them (AA19, Dell 2026-12-02: the run guard stopped Pulse 802352a85 mid-check, and the next run refused 4 such rows).
-  // The key proves the same inputs, so it is a hit and is recorded; a failure, or any other key, is still a divergence.
-  if (expected.expected === "run" && observed.actual === "hit" && observed.status === "pass" && typeof fingerprint.key === "string" && observed.key === fingerprint.key) return null;
   return {
     id: fingerprint.id, expected: expected.expected, actual: observed.actual,
     reason: expected.unexpectedDrift ? `${expected.reason ?? "source inputs unchanged; unexpected non-input key drift"}: ${JSON.stringify(expected.unexpectedDrift)}` : (observed.reason ?? "validated lookup differs from forecast"),
@@ -3237,6 +3233,11 @@ export async function runScans(plan, options = {}) {
             decision.retained.push(entry);
             if (decision === classBCacheDecision && admitted.stored && !row.cached) {
               try { options.onClassBStored?.({ decision, entry }); } catch {  }
+            }
+            // Class A records each stored row as it is stored too: a run killed between storing a result and the end of its stage would
+            // otherwise leave a pass the next run's forecast does not know, and that run stops on it (AA19; Dell 2026-12-02, Pulse 802352a85).
+            if (decision === classACacheDecision && admitted.stored && !row.cached) {
+              try { options.onClassAStored?.({ decision, entry }); } catch {  }
             }
           }
         }

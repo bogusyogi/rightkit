@@ -4584,6 +4584,7 @@ export async function main(argv, io = {}) {
           };
         }
         if (historyByClass.B) scanOptions.onClassBStored = ({ decision, entry }) => historyByClass.B.record({ fingerprints: decision.fingerprints, retained: [entry], mismatches: [] });
+        if (historyByClass.A) scanOptions.onClassAStored = ({ decision, entry }) => historyByClass.A.record({ fingerprints: decision.fingerprints, retained: [entry], mismatches: [] });
         scanResult = await runScans(plan, scanOptions);
         let blocked = false;
         for (const cls of activeHistories) {
