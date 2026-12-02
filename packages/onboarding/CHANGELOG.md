@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.11
+
+- Added `bounded` on `Onboarding`: the setup surface is exactly the viewport tall, a step taller than the window scrolls inside its content area and the footer (Back, Continue) stays on screen. `layout="window"` only sets a minimum height, which pushes the footer below the window on a tall step. Additive; `.rk-onboarding--bounded`.
+- Added `stateBadge(state)` on `modelsStep` options: the text of a model row's state badge, or `null` for no badge. Without it the badge shows the raw state, as before. Additive.
+- Added `subscribe(onChange)` on `AccessibilityWatchPort`: a native trust-change event source. With it, `useAccessibilityWatch` re-checks on each event and no longer polls while access is absent (`pollMs` is then unused). Without it, behaviour is unchanged. Additive.
+
 ## 0.6.10
 
 - `SettingsBackend` and `SettingsSnapshot` take a revision type parameter (default `number`) and positions that receive a revision accept `number | string`, so a backend with string revisions can drive onboarding. Code that does arithmetic on a received revision must narrow it first.

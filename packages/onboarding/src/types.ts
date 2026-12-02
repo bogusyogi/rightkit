@@ -265,6 +265,8 @@ export type LegalMode = "gate" | "notice" | "none";
 export interface OnboardingProps {
   /** Window-sized by default; use `contained` when the host sizes the setup surface. */
   layout?: "window" | "contained";
+  /** The setup surface is exactly the viewport tall: a step taller than the window scrolls inside its content area and the footer stays on screen. Applies to the setup steps only. Default false. */
+  bounded?: boolean;
   /**
    * Setup chrome. `rail` (default): a left step rail with a "Step n of N" eyebrow. `card`: one centred card with the app
    * name on top and a dot pager, no rail (the HeardRight v5 onboarding mock). Applies to the setup steps only; the legal

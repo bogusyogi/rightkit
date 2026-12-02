@@ -150,6 +150,7 @@ Each defaults to the value shown, so nothing changes unless it is set.
 
 | Property | Default | Applies to |
 |---|---|---|
+| `--rk-settings-section-max-width` | `760px` | width cap of a section, the search bar and the search results |
 | `--rk-sg-margin` | `22px` | bottom margin of a group |
 | `--rk-sg-background` | `var(--rk-panel)` | rows container background |
 | `--rk-sg-border-radius` | `var(--rk-radius)` | rows container corner radius |

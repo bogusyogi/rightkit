@@ -22,7 +22,7 @@
 .rk-settings__badge { flex: none; padding: 1px 7px; border-radius: 999px; background: var(--rk-fill); color: var(--rk-ink-2); font-size: 10.5px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; }
 .rk-settings__none { margin: 10px; color: var(--rk-ink-2); }
 .rk-settings__body { position: relative; min-width: 0; overflow-y: auto; padding: var(--rk-settings-padding, 24px 32px 40px); }
-.rk-settings__section { max-width: 760px; }
+.rk-settings__section { max-width: var(--rk-settings-section-max-width, 760px); }
 .rk-settings__h1 { margin: 0 0 18px; font-size: 22px; line-height: 1.2; font-weight: 650; letter-spacing: -.012em; }
 .rk-settings__loading { color: var(--rk-ink-2); }
 .rk-settings__error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; padding: 9px 12px; border-radius: 10px; background: var(--rk-bad-soft); color: var(--rk-bad); }
@@ -63,9 +63,9 @@
 }
 
 /* Search (0.4.0): all-sections results, highlight, live region, search bar without the nav. None of these appear in default output. */
-.rk-settings__searchbar { margin-bottom: 14px; max-width: 760px; }
+.rk-settings__searchbar { margin-bottom: 14px; max-width: var(--rk-settings-section-max-width, 760px); }
 .rk-settings__searchbar .rk-settings__search { margin-bottom: 0; }
-.rk-settings__results { max-width: 760px; }
+.rk-settings__results { max-width: var(--rk-settings-section-max-width, 760px); }
 .rk-settings__result { margin-bottom: 22px; }
 .rk-settings__result-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .rk-settings__result-title { margin: 0; font-size: 16px; line-height: 1.25; font-weight: 650; letter-spacing: -.008em; }

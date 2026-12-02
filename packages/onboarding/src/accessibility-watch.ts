@@ -8,12 +8,17 @@ export interface AccessibilityWatchPort {
   status(): Promise<boolean>;
   /** Called once each time access turns granted (again after a revoke). A failure re-arms the next check. */
   activateShortcuts?(): Promise<unknown>;
+  /**
+   * Subscribes to the native trust-change event and returns the unsubscribe. With it, the watch re-checks on each event
+   * and no longer polls while access is absent.
+   */
+  subscribe?(onChange: () => void): () => void;
 }
 
 export interface UseAccessibilityWatchOptions {
   /** Watch only when true (e.g. on macOS); otherwise `granted` stays true and nothing is checked. */
   enabled: boolean;
-  /** Poll interval while access is absent. Default 2000. */
+  /** Poll interval while access is absent, used only when the port has no `subscribe`. Default 2000. */
   pollMs?: number;
 }
 
@@ -52,13 +57,15 @@ export function useAccessibilityWatch(port: AccessibilityWatchPort, options: Use
         })
         .catch(() => undefined);
     void check();
-    const id = granted ? undefined : window.setInterval(check, pollMs);
+    const unsubscribe = portRef.current.subscribe?.(() => void check());
+    const id = granted || unsubscribe ? undefined : window.setInterval(check, pollMs);
     const onFocus = () => void check();
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onFocus);
     return () => {
       alive = false;
       if (id !== undefined) window.clearInterval(id);
+      unsubscribe?.();
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onFocus);
     };

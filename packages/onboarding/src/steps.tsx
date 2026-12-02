@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Input, Badge } from "@rightkit/react-shell/react";
-import type { SignInBackend, SignInProvider, LicenseBackend, ModelEntry, ModelsAutoStart, ModelsStepEnterContext, LicenseState, ModelsBackend, OnboardingStep, OnboardingStepContext, PermissionStatus, PermissionsBackend } from "./types.js";
+import type { SignInBackend, SignInProvider, LicenseBackend, ModelEntry, ModelState, ModelsAutoStart, ModelsStepEnterContext, LicenseState, ModelsBackend, OnboardingStep, OnboardingStepContext, PermissionStatus, PermissionsBackend } from "./types.js";
 import { nextEntryProgress, trackModelInstall } from "./model-progress.js";
 
 function ProgressBar({ value, label }: { value: number; label: string }) {
@@ -66,10 +66,14 @@ export interface ModelsStepView {
 
 interface ModelsBodyProps extends ModelsAutoStart {
   backend: ModelsBackend; onReady?: (ready: boolean) => void; intro?: ReactNode; startGuard?: { current: boolean };
-  context?: OnboardingStepContext; onInstalledInSession?: ModelsStepOptions["onInstalledInSession"]; installedDelayMs?: number; extras?: ModelsStepOptions["extras"];
+  context?: OnboardingStepContext; onInstalledInSession?: ModelsStepOptions["onInstalledInSession"]; installedDelayMs?: number; extras?: ModelsStepOptions["extras"]; stateBadge?: ModelsStepOptions["stateBadge"];
 }
 
-function ModelsBody({ backend, onReady, autoStartDownload, shouldAutoStart, onModelsStepEnter, intro, startGuard, context, onInstalledInSession, installedDelayMs = 900, extras }: ModelsBodyProps) {
+function badgeLabel(state: ModelState, stateBadge: ModelsStepOptions["stateBadge"]): string | null {
+  return stateBadge ? stateBadge(state) : state;
+}
+
+function ModelsBody({ backend, onReady, autoStartDownload, shouldAutoStart, onModelsStepEnter, intro, startGuard, context, onInstalledInSession, installedDelayMs = 900, extras, stateBadge }: ModelsBodyProps) {
   const [models, setModels] = useState<ModelEntry[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -158,7 +162,7 @@ function ModelsBody({ backend, onReady, autoStartDownload, shouldAutoStart, onMo
         const cancel = backend.cancel;
         return <div className="rk-onboarding__row" key={model.id} data-model-id={model.id}>
           <div className="rk-onboarding__grow"><strong>{model.label}</strong><p>{model.description ?? ""}{model.sizeBytes ? ` · ${formatBytes(model.sizeBytes)}` : ""}</p>{active ? <ProgressBar value={progress} label={`${model.label} download`} /> : null}</div>
-          <div className="rk-onboarding__row-actions"><Badge tone={model.state === "installed" ? "ok" : model.state === "error" ? "bad" : "neutral"}>{model.state}</Badge>
+          <div className="rk-onboarding__row-actions">{badgeLabel(model.state, stateBadge) === null ? null : <Badge tone={model.state === "installed" ? "ok" : model.state === "error" ? "bad" : "neutral"}>{badgeLabel(model.state, stateBadge)}</Badge>}
             {model.state === "installed" ? null
               : model.state === "error" ? <Button size="sm" variant="secondary" disabled={busy === model.id} onClick={() => run(model.id, backend.install(model.id))}>Retry</Button>
               : active ? (cancel ? <Button size="sm" variant="secondary" disabled={busy === model.id} onClick={() => run(model.id, cancel.call(backend, model.id))}>Pause</Button> : null)
@@ -196,6 +200,8 @@ export interface ModelsStepOptions extends ModelsAutoStart {
   installedDelayMs?: number;
   /** App content under the model card (a feature reel while nothing is installed, a licence credit). Receives the step's model state. */
   extras?: (view: ModelsStepView) => ReactNode;
+  /** Text of a model row's state badge. Return `null` to show no badge for that state. Default: the raw state. */
+  stateBadge?: (state: ModelState) => string | null;
 }
 
 export function modelsStep(backend: ModelsBackend, options: ModelsStepOptions = {}): OnboardingStep {
@@ -203,7 +209,7 @@ export function modelsStep(backend: ModelsBackend, options: ModelsStepOptions = 
     id: "models", label: options.label ?? "Models", title: options.title ?? "Choose local models", description: options.description ?? "Downloads are verified before a model is activated.", skippable: true,
     canContinue: options.required ? (ctx) => ctx.ready.models === true : undefined,
     blockedHint: options.required ? "Download a model to continue." : undefined,
-    render: (ctx) => <ModelsBody backend={backend} onReady={ctx.setReady} autoStartDownload={options.autoStartDownload} shouldAutoStart={options.shouldAutoStart} onModelsStepEnter={options.onModelsStepEnter} intro={options.intro} startGuard={options.startGuard} context={ctx} onInstalledInSession={options.onInstalledInSession} installedDelayMs={options.installedDelayMs} extras={options.extras} />,
+    render: (ctx) => <ModelsBody backend={backend} onReady={ctx.setReady} autoStartDownload={options.autoStartDownload} shouldAutoStart={options.shouldAutoStart} onModelsStepEnter={options.onModelsStepEnter} intro={options.intro} startGuard={options.startGuard} context={ctx} onInstalledInSession={options.onInstalledInSession} installedDelayMs={options.installedDelayMs} extras={options.extras} stateBadge={options.stateBadge} />,
   };
 }
 

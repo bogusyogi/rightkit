@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.9
+Additive; the default width is unchanged.
+
+- `--rk-settings-section-max-width` (default `760px`) sets the width cap of a settings section, the search bar and the search results (`.rk-settings__section`, `.rk-settings__searchbar`, `.rk-settings__results`). An app that wants the content to fill the panel sets the token instead of overriding the section rule.
+
 ## 0.7.8
 Additive; no existing export, signature or behaviour changes.
 
