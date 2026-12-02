@@ -10,6 +10,7 @@
 - `action: "click"` takes `button: "left" | "middle" | "right"` (default left). Posted, it sends `WM_MBUTTONDOWN`/`WM_MBUTTONUP` with `MK_MBUTTON` for middle and `WM_RBUTTONDOWN`/`WM_RBUTTONUP` with `MK_RBUTTON` for right, after the `WM_MOUSEMOVE`, as left does; the reply names the `button`. A posted message never reaches a low-level mouse hook (`WH_MOUSE_LL`), so a click that must be seen by one adds `requires_idle: true`: it then goes through system input (`SetCursorPos`, then `SendInput` of the button down and up at the point), under the same guards as `chord` (idle at least 30 s, no full-screen app in front, otherwise `user_active` and nothing is sent), and the foreground window and the cursor are restored after 250 ms; the reply's `mechanism` and `restored` say so. A system-input click lands on whatever window is on top at that point.
 - No chords on `key`: a posted message cannot set modifier state, so `key` takes one key (a letter, digit, `enter`, `escape`, `tab`, `space`, `backspace`, `delete`, `insert`, an arrow, `home`, `end`, `pageup`, `pagedown`, `f1` to `f12`).
 - The Windows dependency gains the `Win32_Graphics_Gdi`, `Win32_System_SystemInformation`, `Win32_UI_Input_KeyboardAndMouse` and `Win32_UI_WindowsAndMessaging` features.
+- macOS builds again: `native_input` is a Windows module, and the owner door (macOS since 0.6.0) named it on every platform; on macOS it is now an empty stub over the uninhabited `NativeTarget`, like `native_window` (found by publish 46965596624, xcode verify).
 
 ## 0.6.0
 
