@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+- The control service (ADR-0005 revision 6): `builder`, `Control::product_command`, `Control::allow_signed_app` (another app on the public door, by code signature checked on every call), `Control::native_window`, `Control::build` (a Tauri plugin), `owner_session`, `OwnerSession`, `CommandError`.
+- Two endpoints: the public door `control-<app>` (`health`, `command`) and, on Windows only, the owner door `control-<app>-owner`, hosted only after the owner pass verifies and the run's token file is read. The pass is verified again on every owner order; the pass is checked before the token file is opened.
+- No `eval` order: `dom` and `wait` send their request to the page as data. No fixtures, seed, mock or data-root override.
+- Features: `service` (default) holds the service and its Tauri dependency, so `default-features = false` gives the pass module alone; `wv2-0_39` (default) and `wv2-0_38` select the WebView2 binding on Windows.
+- macOS and Linux build the public door only.
+
 ## 0.4.0
 
 - A new crate under an old name. Versions 0.1.1 to 0.3.0 were the desktop input crate, since moved to `rightkit-qa-driver` and `rightkit-automation`; none of that code is here.

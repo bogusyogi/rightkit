@@ -1,1 +1,8 @@
 pub mod pass;
+#[cfg(feature = "service")]
+mod service;
+
+#[cfg(feature = "service")]
+pub use rightkit_daemon::{PeerPolicy, SigningIdentity};
+#[cfg(feature = "service")]
+pub use service::{builder, owner_session, CommandError, Control, OwnerSession};

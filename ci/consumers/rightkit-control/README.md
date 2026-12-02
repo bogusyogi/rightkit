@@ -1,6 +1,6 @@
-# rightkit-control 0.4.0 registry consumer
+# rightkit-control 0.5.0 registry consumer
 
-Standalone consumer, outside the workspace, pinning `rightkit-control =0.4.0` exactly. The crate has no features. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed assertion.
+Standalone consumer, outside the workspace, pinning `rightkit-control =0.5.0` exactly, with its default features. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed assertion.
 
 The record it checks was signed once by a throwaway P-256 key whose private half was discarded. Its machine id and account are made up; no real computer is named.
 
@@ -15,5 +15,5 @@ The record it checks was signed once by a throwaway P-256 key whose private half
 ## What it deliberately does not prove
 
 - A pass signed by a real security chip: the private key never leaves the Dell.
-- The control service and its two doors, which are not in 0.4.0.
+- The control service hosting either door inside a running app. It checks only that `owner_session()` is `None` in a process the QA runner did not launch.
 - That an app refuses to open the owner door without a pass.

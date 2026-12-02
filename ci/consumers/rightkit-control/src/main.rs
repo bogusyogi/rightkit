@@ -1,4 +1,4 @@
-// rightkit-control 0.4.0 consumed by exact registry pin (the crate has no features), outside the workspace.
+// rightkit-control 0.5.0 consumed by exact registry pin with its default features, outside the workspace.
 //
 // Proves, through the public API only, with a record signed once by a throwaway P-256 key whose private half was
 // discarded (its public half is KEY below; no machine or account in the record is real):
@@ -14,7 +14,8 @@
 // - on Windows, pass::machine_facts returns a 32-byte machine id and an account SID that starts with "S-1-", and
 //   pass::pass_path ends in RightKit\owner-pass; elsewhere they return Missing and None.
 // Does not prove: a pass signed by a real security chip (the private key never leaves the Dell), the control
-// service or its two doors (not in 0.4.0), or that an app refuses to open the owner door without a pass.
+// service hosting either door inside a running app, or that an app refuses to open the owner door without a
+// pass. It checks only that no owner session exists in a process the QA runner did not launch.
 // State: none. No file, no network, no process spawn, no real user data.
 use rightkit_control::pass::{
     machine_facts, pass_path, verify, verify_with_keys, MachineFacts, PassError, PassRecord,
@@ -180,5 +181,6 @@ fn main() {
         assert_eq!(machine_facts(), Err(PassError::Missing));
         assert_eq!(pass_path(), None);
     }
-    println!("rightkit-control 0.4.0 consumer: ok");
+    assert!(rightkit_control::owner_session().is_none());
+    println!("rightkit-control 0.5.0 consumer: ok");
 }

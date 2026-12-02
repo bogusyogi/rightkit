@@ -1,0 +1,120 @@
+use rightkit_automation::{native, Limits, Node, Policy, Target};
+use rightkit_daemon::ServiceError;
+use serde_json::{json, Value};
+use std::path::Path;
+
+#[derive(Clone, Copy)]
+pub struct NativeTarget {
+    pub label: &'static str,
+    pub find: fn() -> Option<isize>,
+}
+
+fn failed(message: impl Into<String>) -> ServiceError {
+    ServiceError::new("control_error", message)
+}
+
+pub fn lookup<'a>(
+    targets: &'a [NativeTarget],
+    label: &str,
+) -> Result<&'a NativeTarget, ServiceError> {
+    targets
+        .iter()
+        .find(|t| t.label == label)
+        .ok_or_else(|| ServiceError::new("no_such_target", format!("no native window '{label}'")))
+}
+
+fn node_json(n: &Node) -> Value {
+    let mut v = json!({
+        "id": n.id,
+        "role": n.role,
+        "nativeRole": n.native_role,
+        "name": n.name,
+        "description": n.description,
+        "identifier": n.identifier,
+        "enabled": n.enabled,
+        "secure": n.secure,
+        "caps": n.caps,
+        "children": n.children.iter().map(node_json).collect::<Vec<_>>(),
+    });
+    if !n.secure {
+        v["value"] = json!(n.value);
+    }
+    if let Some(f) = &n.frame {
+        v["frame"] = json!({"x": f.x, "y": f.y, "width": f.w, "height": f.h});
+    }
+    v
+}
+
+struct Opened {
+    automation: rightkit_automation::Automation<rightkit_automation::NativePlatform>,
+    target: Target,
+    window: u64,
+}
+
+fn open(t: &NativeTarget) -> Result<Opened, ServiceError> {
+    let hwnd = (t.find)().ok_or_else(|| {
+        ServiceError::retryable(
+            "window_not_found",
+            format!("native window '{}' not found", t.label),
+        )
+    })?;
+    let pid = std::process::id() as i32;
+    let automation = native(Policy::new(Vec::<String>::new()));
+    let app = automation
+        .apps()
+        .into_iter()
+        .find(|a| a.pid == pid)
+        .ok_or_else(|| failed("this process is not visible to the accessibility backend"))?;
+    automation.policy().allow(&app.app_id);
+    let window = hwnd as u64;
+    Ok(Opened {
+        automation,
+        target: Target::window(pid, window),
+        window,
+    })
+}
+
+pub fn ax(t: &NativeTarget) -> Result<Value, ServiceError> {
+    let o = open(t)?;
+    let snap = o
+        .automation
+        .snapshot(
+            o.target.clone(),
+            Limits {
+                max_depth: 40,
+                max_nodes: 6000,
+            },
+        )
+        .map_err(|e| failed(e.to_string()))?;
+    let info = o
+        .automation
+        .windows(false)
+        .into_iter()
+        .find(|w| w.window_id == o.window);
+    let visible = info.as_ref().map(|w| w.on_screen).unwrap_or(false);
+    let frame = info
+        .map(|w| json!({"x": w.bounds.x, "y": w.bounds.y, "width": w.bounds.w, "height": w.bounds.h}))
+        .unwrap_or(Value::Null);
+    Ok(json!({
+        "ok": true,
+        "target": t.label,
+        "visible": visible,
+        "frame": frame,
+        "truncated": snap.truncated,
+        "tree": node_json(&snap.root),
+    }))
+}
+
+pub fn screenshot(t: &NativeTarget, scratch: &Path) -> Result<(Vec<u8>, u64), ServiceError> {
+    let o = open(t)?;
+    let report = o
+        .automation
+        .screenshot_report(&o.target, scratch)
+        .map_err(|e| {
+            let _ = std::fs::remove_file(scratch);
+            failed(e.to_string())
+        })?;
+    let bytes = std::fs::read(scratch).map_err(|e| failed(e.to_string()));
+    let _ = std::fs::remove_file(scratch);
+    Ok((bytes?, report.masked as u64))
+}

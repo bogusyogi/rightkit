@@ -1,0 +1,418 @@
+use super::input::{
+    key_char, keys_settled, mouse_settled, pace_ms, pointer_button, pointer_flags, pointer_phase,
+    Button, KeyEv, Mouse, MouseEv,
+};
+use super::native;
+use super::probe::{self, MAX_WAIT_MS, SECRET_SELECTORS};
+use super::viewport::{self, PlacementGate, ViewportCfg, ViewportWindow};
+use rightkit_automation::json::base64_encode;
+use rightkit_automation::keys::appkit as keys;
+use rightkit_daemon::ServiceError;
+use serde_json::{json, Map, Value};
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::{Runtime, WebviewWindow};
+
+#[derive(Clone)]
+pub struct ViewportCtx {
+    pub placement: Arc<PlacementGate>,
+    pub cfg: ViewportCfg,
+}
+
+pub enum Out {
+    Json(Value),
+    Png(Vec<u8>, u64),
+}
+
+pub fn png_reply(png: &[u8], masked: u64) -> Value {
+    json!({
+        "ok": true,
+        "bytes": png.len(),
+        "masked": masked,
+        "encoding": "base64",
+        "data": base64_encode(png),
+    })
+}
+
+fn failed(message: impl Into<String>) -> ServiceError {
+    ServiceError::new("control_error", message)
+}
+
+fn bad(message: impl Into<String>) -> ServiceError {
+    ServiceError::new("bad_request", message)
+}
+
+fn ok() -> Result<Out, ServiceError> {
+    Ok(Out::Json(json!({"ok": true})))
+}
+
+struct NativeWindow<'a, R: Runtime>(&'a WebviewWindow<R>);
+
+impl<R: Runtime> ViewportWindow for NativeWindow<'_, R> {
+    fn apply(&self, width: u32, height: u32) -> Result<(), String> {
+        native::apply_viewport(self.0, width, height)
+    }
+    fn read(&self, timeout: Duration) -> Result<(f64, f64), String> {
+        native::read_viewport(self.0, timeout)
+    }
+    fn requires_exact_size(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+}
+
+pub fn viewport_size(params: &Value) -> Result<(u32, u32), String> {
+    let dimension = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_u64)
+            .filter(|n| (1..=16384).contains(n))
+            .map(|n| n as u32)
+            .ok_or_else(|| format!("'{key}' must be an integer in 1..=16384 CSS pixels"))
+    };
+    Ok((dimension("width")?, dimension("height")?))
+}
+
+fn bounded_ms(params: &Value, key: &str, default: u64, min: u64, max: u64) -> Result<u64, String> {
+    match params.get(key) {
+        None | Some(Value::Null) => Ok(default),
+        Some(v) => v
+            .as_u64()
+            .filter(|n| (min..=max).contains(n))
+            .ok_or_else(|| format!("'{key}' must be an integer in {min}..={max}")),
+    }
+}
+
+pub fn locator_of(params: &Value) -> Option<Value> {
+    let mut m = Map::new();
+    for key in ["selector", "role", "text"] {
+        if let Some(v) = params.get(key).filter(|v| !v.is_null()) {
+            m.insert(key.into(), v.clone());
+        }
+    }
+    (!m.is_empty()).then_some(Value::Object(m))
+}
+
+pub fn resolve_click<R: Runtime>(
+    win: &WebviewWindow<R>,
+    params: &Value,
+) -> Result<Value, ServiceError> {
+    let Some(locator) = locator_of(params) else {
+        return Ok(params.clone());
+    };
+    if params.get("x").is_some() || params.get("y").is_some() {
+        return Err(bad(
+            "click takes x and y, or a selector, role or text, not both",
+        ));
+    }
+    let reply = probe::run(win, json!({"op": "locate", "locator": locator}))?;
+    match reply["count"].as_u64().unwrap_or(0) {
+        0 => return Err(ServiceError::new("no_match", "nothing matches the locator")),
+        1 => {}
+        n => {
+            return Err(ServiceError::new(
+                "ambiguous",
+                format!("{n} elements match the locator; a click needs exactly one"),
+            ))
+        }
+    }
+    let (cx, cy) = (
+        reply["center"]["x"].as_f64().unwrap_or(f64::NAN),
+        reply["center"]["y"].as_f64().unwrap_or(f64::NAN),
+    );
+    let (vw, vh) = (
+        reply["viewport"]["width"].as_f64().unwrap_or(0.0),
+        reply["viewport"]["height"].as_f64().unwrap_or(0.0),
+    );
+    let inside = cx.is_finite() && cy.is_finite() && cx >= 0.0 && cy >= 0.0 && cx < vw && cy < vh;
+    if reply["visible"] != json!(true) || !inside {
+        return Err(ServiceError::new(
+            "not_visible",
+            "the single match has no visible centre inside the viewport",
+        ));
+    }
+    let mut resolved = params.clone();
+    resolved["x"] = json!(cx);
+    resolved["y"] = json!(cy);
+    Ok(resolved)
+}
+
+const WAIT_STATES: &[&str] = &[
+    "present",
+    "absent",
+    "visible",
+    "hidden",
+    "checked",
+    "enabled",
+    "open",
+    "value",
+    "text",
+    "attribute",
+];
+
+fn wait_order<R: Runtime>(win: &WebviewWindow<R>, params: &Value) -> Result<Out, ServiceError> {
+    let state = params
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("present");
+    if !WAIT_STATES.contains(&state) {
+        return Err(bad(format!("unknown wait state '{state}'")));
+    }
+    let timeout = bounded_ms(params, "timeoutMs", 10_000, 1, MAX_WAIT_MS).map_err(bad)?;
+    let interval = bounded_ms(params, "intervalMs", 20, 1, 5_000).map_err(bad)?;
+    let mut request = Map::new();
+    request.insert("state".into(), json!(state));
+    request.insert("intervalMs".into(), json!(interval));
+    request.insert(
+        "finishAnimations".into(),
+        json!(
+            params
+                .get("finishHiddenAnimations")
+                .and_then(Value::as_bool)
+                == Some(true)
+        ),
+    );
+    for key in ["equals", "name", "nonEmpty"] {
+        if let Some(v) = params.get(key) {
+            request.insert(key.into(), v.clone());
+        }
+    }
+    match (params.get("anyOf"), locator_of(params)) {
+        (Some(any), None) if any.is_array() => {
+            request.insert("anyOf".into(), any.clone());
+        }
+        (None, Some(locator)) => {
+            request.insert("locator".into(), locator);
+        }
+        _ => {
+            return Err(bad(
+                "wait takes one of selector, role, text or anyOf (a list of locators)",
+            ))
+        }
+    }
+    Ok(Out::Json(probe::wait(
+        win,
+        Value::Object(request),
+        timeout,
+    )?))
+}
+
+fn dom_order<R: Runtime>(win: &WebviewWindow<R>, params: &Value) -> Result<Out, ServiceError> {
+    let locator =
+        locator_of(params).ok_or_else(|| bad("dom takes one of selector, role or text"))?;
+    let all = params.get("all").and_then(Value::as_bool) == Some(true);
+    let mut reply = probe::run(win, json!({"op": "dom", "locator": locator, "all": all}))?;
+    probe::cap_matches(&mut reply);
+    Ok(Out::Json(reply))
+}
+
+pub fn webview_ax<R: Runtime>(win: &WebviewWindow<R>) -> Result<Value, ServiceError> {
+    let mut reply = probe::run(win, json!({"op": "ax"}))?;
+    reply["target"] = json!("webview");
+    reply["visible"] = json!(win.is_visible().unwrap_or(false));
+    reply["frame"] = match (win.outer_position(), win.outer_size()) {
+        (Ok(p), Ok(s)) => json!({"x": p.x, "y": p.y, "width": s.width, "height": s.height}),
+        _ => Value::Null,
+    };
+    Ok(reply)
+}
+
+fn screenshot_order<R: Runtime>(
+    win: &WebviewWindow<R>,
+    params: &Value,
+) -> Result<Out, ServiceError> {
+    let extra: Vec<String> = params
+        .get("mask")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let selectors = [SECRET_SELECTORS.to_string()]
+        .into_iter()
+        .chain(extra)
+        .collect::<Vec<_>>()
+        .join(",");
+    let hide = probe::script(json!({"op": "mask_hide", "selectors": selectors}));
+    let restore = probe::script(json!({"op": "mask_restore"}));
+    let (png, masked) = native::screenshot_masked(win, &hide, &restore).map_err(failed)?;
+    Ok(Out::Png(png, masked))
+}
+
+pub fn route<R: Runtime>(
+    method: &str,
+    params: &Value,
+    win: &WebviewWindow<R>,
+    label: &str,
+    vp: &ViewportCtx,
+) -> Result<Out, ServiceError> {
+    let num = |k: &str| {
+        params
+            .get(k)
+            .and_then(Value::as_f64)
+            .ok_or_else(|| failed(format!("missing number '{k}'")))
+    };
+    let opt_num = |k: &str| params.get(k).and_then(Value::as_f64);
+    let pace = || pace_ms(params).map_err(failed);
+    let flags = || pointer_flags(params).map_err(failed);
+    let button = || pointer_button(params).map_err(failed);
+    match method {
+        "set_viewport" => {
+            let (width, height) = viewport_size(params).map_err(failed)?;
+            let mut cfg = vp.cfg;
+            if let Some(ms) = params.get("settleMs") {
+                let ms = ms
+                    .as_u64()
+                    .filter(|n| (1..=viewport::MAX_SETTLE.as_millis() as u64).contains(n))
+                    .ok_or_else(|| failed("'settleMs' must be an integer in 1..=10000"))?;
+                cfg.settle = Duration::from_millis(ms);
+            }
+            let outcome = viewport::set_viewport(
+                &NativeWindow(win),
+                &vp.placement,
+                label,
+                width,
+                height,
+                &cfg,
+            )
+            .map_err(failed)?;
+            Ok(Out::Json(outcome.to_json()))
+        }
+        "focus" => {
+            let how = native::focus_window(win).map_err(failed)?;
+            Ok(Out::Json(json!({"ok": true, "focused": true, "how": how})))
+        }
+        "move" => {
+            let ev = MouseEv {
+                kind: Mouse::Move,
+                button: Button::Left,
+                x: num("x")?,
+                y: num("y")?,
+                clicks: 0,
+                flags: flags()?,
+            };
+            mouse_settled(win, &[ev], pace()?).map_err(failed)?;
+            ok()
+        }
+        "pointer" => {
+            let phase = pointer_phase(params).map_err(failed)?;
+            let ev = MouseEv {
+                kind: phase,
+                button: button()?,
+                x: num("x")?,
+                y: num("y")?,
+                clicks: if phase == Mouse::Move { 0 } else { 1 },
+                flags: flags()?,
+            };
+            mouse_settled(win, &[ev], pace()?).map_err(failed)?;
+            ok()
+        }
+        "click" => {
+            let (x, y) = (num("x")?, num("y")?);
+            let btn = button()?;
+            let count = opt_num("count").unwrap_or(1.0).max(1.0) as i64;
+            let flags = flags()?;
+            let ev = |kind, button, clicks| MouseEv {
+                kind,
+                button,
+                x,
+                y,
+                clicks,
+                flags,
+            };
+            let mut evs = vec![ev(Mouse::Move, Button::Left, 0)];
+            for c in 1..=count {
+                evs.push(ev(Mouse::Down, btn, c));
+                evs.push(ev(Mouse::Up, btn, c));
+            }
+            mouse_settled(win, &evs, pace()?).map_err(failed)?;
+            ok()
+        }
+        "drag" => {
+            let (x1, y1, x2, y2) = (num("x1")?, num("y1")?, num("x2")?, num("y2")?);
+            let steps = opt_num("steps").unwrap_or(12.0).clamp(1.0, 200.0) as u32;
+            let btn = button()?;
+            let flags = flags()?;
+            let ev = |kind, button, x, y| MouseEv {
+                kind,
+                button,
+                x,
+                y,
+                clicks: if kind == Mouse::Move { 0 } else { 1 },
+                flags,
+            };
+            let mut evs = vec![
+                ev(Mouse::Move, Button::Left, x1, y1),
+                ev(Mouse::Down, btn, x1, y1),
+            ];
+            for i in 1..=steps {
+                let t = i as f64 / steps as f64;
+                evs.push(ev(Mouse::Drag, btn, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t));
+            }
+            evs.push(ev(Mouse::Up, btn, x2, y2));
+            mouse_settled(win, &evs, pace()?).map_err(failed)?;
+            ok()
+        }
+        "wheel" => {
+            let (x, y) = (num("x")?, num("y")?);
+            let (dx, dy) = (opt_num("dx").unwrap_or(0.0), opt_num("dy").unwrap_or(0.0));
+            native::wheel(win, x, y, dx, dy).map_err(failed)?;
+            ok()
+        }
+        "key" => {
+            let spec = params
+                .get("key")
+                .and_then(Value::as_str)
+                .ok_or_else(|| failed("missing 'key'"))?;
+            let (code, flags) =
+                keys::chord(spec).ok_or_else(|| failed(format!("unknown key '{spec}'")))?;
+            let last = match spec.rsplit('+').next().unwrap_or("") {
+                "" => "+",
+                l => l,
+            };
+            let mut ch = if flags & (keys::FLAG_CMD | keys::FLAG_CTRL) == 0 {
+                key_char(last)
+            } else {
+                String::new()
+            };
+            if ch.is_empty() {
+                if let Some(c) = keys::named_char(last) {
+                    ch = c.to_string();
+                } else if last.chars().count() == 1 {
+                    ch = last.to_string();
+                }
+            }
+            let evs = [
+                KeyEv::Key {
+                    down: true,
+                    code,
+                    chars: ch.clone(),
+                    flags,
+                },
+                KeyEv::Key {
+                    down: false,
+                    code,
+                    chars: ch,
+                    flags,
+                },
+            ];
+            keys_settled(win, &evs, pace()?).map_err(failed)?;
+            ok()
+        }
+        "type" => {
+            let text = params
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or_else(|| failed("missing 'text'"))?;
+            let evs: Vec<KeyEv> = text.chars().flat_map(super::input::type_events).collect();
+            keys_settled(win, &evs, pace()?).map_err(failed)?;
+            ok()
+        }
+        "wait" => wait_order(win, params),
+        "dom" => dom_order(win, params),
+        "ax" => Ok(Out::Json(webview_ax(win)?)),
+        "screenshot" => screenshot_order(win, params),
+        _ => Err(failed(format!("unknown method {method}"))),
+    }
+}
