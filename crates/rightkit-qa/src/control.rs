@@ -245,8 +245,58 @@ pub mod token {
         Ok(t)
     }
 
-    /// Read the token from `path`. Fails closed: a relative path, a path with `.` or `..`, a file
-    /// that is not owner-only and owned by this user, or content that is not a 64-hex token.
+    /// Write the owner door's launch file at `path`: the token on the first line, then `hidden`,
+    /// `mute` and, when given, `label` (rightkit-control protocol 2 reads the launch options here,
+    /// never from the environment). `token` reuses a caller's token; `None` mints one. Owner-only
+    /// like [`write_file`]. Returns the token.
+    pub fn write_launch_file(
+        path: &Path,
+        token: Option<&str>,
+        hidden: bool,
+        mute: bool,
+        label: Option<&str>,
+    ) -> Result<String> {
+        let t = match token {
+            Some(t) if well_formed(t) => t.to_string(),
+            Some(_) => {
+                return err(format!(
+                    "the caller's control token is not a {HEX_LEN}-character lowercase hex token"
+                ))
+            }
+            None => mint()?,
+        };
+        let mut text = format!(
+            "{t}\nhidden={}\nmute={}\n",
+            u8::from(hidden),
+            u8::from(mute)
+        );
+        if let Some(label) = label {
+            let label = label.trim();
+            if label.is_empty() || label.contains(['\n', '\r', '=']) {
+                return err(format!(
+                    "the window label {label:?} cannot be written to the launch file"
+                ));
+            }
+            text.push_str(&format!("label={label}\n"));
+        }
+        rightkit_fs::private::write_private_file(path, text.as_bytes()).map_err(|e| {
+            Error(format!(
+                "cannot write the control token file {}: {e}",
+                path.display()
+            ))
+        })?;
+        rightkit_fs::private::verify_owner_only(path).map_err(|e| {
+            Error(format!(
+                "the control token file {} is not owner-only after writing: {e}",
+                path.display()
+            ))
+        })?;
+        Ok(t)
+    }
+
+    /// Read the token from `path`: the first non-empty line, so a launch file's option lines
+    /// after it are allowed. Fails closed: a relative path, a path with `.` or `..`, a file that is
+    /// not owner-only and owned by this user, or a first line that is not a 64-hex token.
     pub fn read_file(path: &Path) -> Result<String> {
         if !path.is_absolute()
             || path.components().any(|c| {
@@ -273,7 +323,11 @@ pub mod token {
                 path.display()
             ))
         })?;
-        let t = text.trim();
+        let t = text
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("");
         if !well_formed(t) {
             return err(format!(
                 "the control token file {} does not hold a {HEX_LEN}-character lowercase hex token",

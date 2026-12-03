@@ -481,17 +481,9 @@ fn spawn(
         cmd.env(key, value);
     }
     cmd.env(token::ENV_AUTH_FILE, token_file);
-    for (name, on) in [(ENV_HIDDEN, spec.hidden), (ENV_MUTE, spec.mute)] {
-        if on {
-            cmd.env(name, "1");
-        } else {
-            cmd.env_remove(name);
-        }
+    for name in [ENV_HIDDEN, ENV_MUTE, ENV_WINDOW_LABEL] {
+        cmd.env_remove(name);
     }
-    match &spec.window_label {
-        Some(label) => cmd.env(ENV_WINDOW_LABEL, label),
-        None => cmd.env_remove(ENV_WINDOW_LABEL),
-    };
     let mut owned = OwnedCommand::from_command(cmd);
     if spec.hidden {
         owned.windows_hide();
@@ -585,14 +577,6 @@ fn spawn(
         .map(|(k, v)| (k.as_str(), v.clone()))
         .collect();
     env.push((token::ENV_AUTH_FILE, token_text.to_string()));
-    for (name, on) in [(ENV_HIDDEN, spec.hidden), (ENV_MUTE, spec.mute)] {
-        if on {
-            env.push((name, "1".to_string()));
-        }
-    }
-    if let Some(label) = &spec.window_label {
-        env.push((ENV_WINDOW_LABEL, label.clone()));
-    }
     let mut cmd = Command::new("open");
     cmd.current_dir(&spec.run_dir);
     if spec.hidden {
@@ -715,14 +699,19 @@ impl RunningApp {
         if spec.fresh_start {
             hold_data_roots()?;
         }
-        let (token_file, token, owns_token) = match &spec.token_file {
-            Some(path) => (path.clone(), token::read_file(path)?, false),
-            None => {
-                let path = spec.run_dir.join(TOKEN_FILE_NAME);
-                let token = token::write_file(&path)?;
-                (path, token, true)
-            }
+        let given = match &spec.token_file {
+            Some(path) => Some(token::read_file(path)?),
+            None => None,
         };
+        let token_file = spec.run_dir.join(TOKEN_FILE_NAME);
+        let token = token::write_launch_file(
+            &token_file,
+            given.as_deref(),
+            spec.hidden,
+            spec.mute,
+            spec.window_label.as_deref(),
+        )?;
+        let owns_token = true;
         let log_path = spec.run_dir.join(format!("app-{}.log", spec.app));
         let focus = spec.hidden.then(|| FocusWatch::start(true));
         let started = match RunningApp::start(

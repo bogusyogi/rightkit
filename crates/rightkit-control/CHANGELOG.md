@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.3
+
+- Release code reads no QA option variable (rightkit#2003). Gate 0.6.97 Tier 1 t8 refused pulse-hub.exe because the binary held the deny-listed selector name `RIGHTKIT_QA_HIDDEN`. The owner session now takes hidden, mute and the window label from the per-run control token file it already reads: the first line is the token, then optional `hidden=0|1`, `mute=0|1` and `label=<window>` lines. Any other line refuses the door. `RIGHTKIT_QA_HIDDEN`, `RIGHTKIT_QA_MUTE` and `RIGHTKIT_QA_WINDOW_LABEL` are gone; `RIGHTKIT_QA_CONTROL_TOKEN_FILE` alone names the file. `token::parse` and `token::Launch` are public, and `token::load` returns `Option<Launch>`.
+- `PROTOCOL` is 2: a runner older than rightkit-qa 0.10.22 (env options) is refused on `health`, instead of launching a visible, unmuted app.
+
 ## 0.6.2
 
 - `rightkit_control::PROTOCOL` (1): the control protocol number, exported for the gate's control-service pin and reported as `protocol` in both doors' `health` reply. The first release that exports it.

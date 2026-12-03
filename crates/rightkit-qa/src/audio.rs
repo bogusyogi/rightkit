@@ -1,4 +1,4 @@
-//! Audio is always muted during QA. Apps are told through `RIGHTKIT_QA_MUTE=1`
+//! Audio is always muted during QA. Apps are told through the owner launch file (`mute=1`)
 //! and Chrome gets `--mute-audio`; on macOS the system output can additionally
 //! be muted for the run and restored afterwards (opt-in, restored on drop).
 //! Playback is asserted from DOM/engine state, never from sound.

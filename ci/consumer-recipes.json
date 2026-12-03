@@ -2473,7 +2473,7 @@
       "gateEvidence": "no assets needed; in-memory values only; screenshot argument validation without native capture",
       "consumes": "PK14-4 named QA glue consumers per 01-packages.md: MailRight tauri_run.rs:109 QA registration, HeardRight and ScrapeRight journey runners; exercised modules: scenario, config, settings, check, storage, util (crates/rightkit-qa/src/lib.rs)",
       "files": {
-        "Cargo.toml": "ce5bee406708ae8e36acf0b85a3df2c48bbb540c09455abae0668d4a27b02267",
+        "Cargo.toml": "989a28a4290457c33112b7381564f8ef11247b129a759c5abc9f768adba12a55",
         "README.md": "2a7c250cf674ea7a29db3b2f93367691102bb0e44ec155b50f6186e64f5be910",
         "src/main.rs": "503b0fe3e42905699d8b65a6fde96ae3c5f93b8495b8b8a84520b808de741e06"
       },
@@ -4118,7 +4118,7 @@
       "pkId": "PK262",
       "id": "ci/consumers/rightkit-control/src/main.rs",
       "files": {
-        "Cargo.toml": "e518f6b003ad932acdde6bfb7edd29f20f8705c9535c14454c2ac886bb66f350",
+        "Cargo.toml": "12fea4b6c56d82936accd9bd0eeda2f7cedd2ce063bd93420351ae6fcd4cfb1c",
         "README.md": "ea6d9a8f497b939b9a080f80e59715cd2fbf78685b0b9e74b9d994719333f0db",
         "src/main.rs": "0aa08909aa5749a37f6881bb51d4c2e8b82685aba66c1964681d34936344d575"
       }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.22
+
+- The owner door's launch options travel in the launch file, not the environment (rightkit#2003; needs `rightkit-control` 0.6.3, protocol 2). `OwnerLaunch` always writes `owner-control.token` in its run directory: the token (the caller's, from `token_file`, or a minted one), then `hidden`, `mute` and `label`. The app is handed only `RIGHTKIT_QA_CONTROL_TOKEN_FILE`; on Windows `RIGHTKIT_QA_HIDDEN`, `RIGHTKIT_QA_MUTE` and `RIGHTKIT_QA_WINDOW_LABEL` are removed from the child's environment, and on macOS they are no longer passed. `token::write_launch_file` is new. `token::read_file` takes the token from the first non-empty line, so it reads a launch file too.
+- Pins `rightkit-control` 0.6.3.
+
 ## 0.10.21
 
 - The runner checks the app's control protocol on `health`: a control service whose `protocol` differs from `rightkit_control::PROTOCOL` (or reports none) is refused with both numbers named.

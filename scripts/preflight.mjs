@@ -64,6 +64,7 @@ import { npmRecipePolicy } from "./ci/rk-npm-preflight.mjs";
 import { consumerRecipePolicy } from "./ci/rk-preflight.mjs";
 import { versionPinProblems } from "./ci/release-version-pins.mjs";
 import { frozenManifestProblems } from "./ci/published-manifest.mjs";
+import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
 
 // What scripts that call preflight, and its tests, take from it (scripts/retire-rightkit-alias.mjs).
 export { RETIRED_ALIAS_EXEMPT, applyBaseline, baselineKnown, cargoTestTargets, isGeneratedFile, retireAliasText } from "../packages/release/app-check.mjs";
@@ -587,6 +588,15 @@ function publishedManifestFrozen({ repo = REPO, commit = "HEAD" }) {
     .map((p) => ({ subject: p.crate, problem: `${p.dir}/Cargo.toml: ${p.crate} ${p.version} is published, and this push changes its RightKit requirements at that version (${p.changed.join("; ")}); crates.io keeps ${p.version}'s old manifest, so consumers would lock the old requirements`, fix: `raise ${p.crate}'s version (a patch is enough) in the same push, and stage it in packages/release/rightkit-versions.json stagedCargo` }));
 }
 
+// G32: no crate an app ships reads a release-switch selector in non-test source (scripts/ci/release-switch-reads.mjs). Gate 0.6.97 Tier 1
+// t8 refused pulse-hub.exe at package for rightkit-control's RIGHTKIT_QA_HIDDEN read (bogusyogi/rightkit#2003); only the built binary showed it.
+function releaseSwitchReads({ root, files }) {
+  if (!files.includes(RIGHTKIT_TREE)) return [];
+  const registry = readJson(root, "packages/release/release-switch-registry.json");
+  return releaseSwitchReadProblems({ files, read: (file) => readText(root, file) ?? "", registry })
+    .map((p) => ({ subject: p.subject, problem: p.problem, fix: "take the option from the owner session or the per-run launch file, never from a deny-listed environment name; QA-only code goes behind #[cfg(test)] or into rightkit-qa" }));
+}
+
 const appRule = (id) => APP_RULES.find((rule) => rule.id === id) ?? (() => { throw new Error(`packages/release/app-check.mjs has no rule ${id}`); })();
 const APP_RULES_FIRST = ["eol-policy", "file-url", "retired-alias"];
 
@@ -605,6 +615,7 @@ export const RULES = Object.freeze([
   { id: "generated-docs", gap: "G10", run: generatedDocs },
   { id: "shared-behavior-presentation", run: sharedBehaviorPresentation },
   { id: "tmpdir-realpath", gap: "G26", run: tmpdirRealpath },
+  { id: "release-switch-reads", gap: "G32", run: releaseSwitchReads },
   appRule("retired-alias"),
   // G13-G22, the app defects, in app-check's order.
   ...APP_RULES.filter((rule) => !APP_RULES_FIRST.includes(rule.id)),

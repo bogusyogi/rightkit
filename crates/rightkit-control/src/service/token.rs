@@ -34,7 +34,60 @@ fn eq_constant_time(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-fn read_file(path: &Path) -> Result<String, String> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launch {
+    pub token: String,
+    pub hidden: bool,
+    pub mute: bool,
+    pub window_label: Option<String>,
+}
+
+fn switch(key: &str, value: &str) -> Result<bool, String> {
+    match value {
+        "1" => Ok(true),
+        "0" => Ok(false),
+        _ => Err(format!(
+            "the control token file sets {key}={value}; only 0 and 1 are accepted"
+        )),
+    }
+}
+
+pub fn parse(text: &str) -> Result<Launch, String> {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let token = lines.next().unwrap_or("");
+    if !well_formed(token) {
+        return Err(format!(
+            "the control token file's first line is not a {HEX_LEN}-character lowercase hex token"
+        ));
+    }
+    let mut launch = Launch {
+        token: token.to_string(),
+        hidden: false,
+        mute: false,
+        window_label: None,
+    };
+    for line in lines {
+        let (key, value) = line.split_once('=').ok_or_else(|| {
+            format!("the control token file has a line that is not key=value: {line:?}")
+        })?;
+        match key {
+            "hidden" => launch.hidden = switch(key, value)?,
+            "mute" => launch.mute = switch(key, value)?,
+            "label" if value.is_empty() => {
+                return Err("the control token file sets an empty window label".to_string())
+            }
+            "label" => launch.window_label = Some(value.to_string()),
+            _ => {
+                return Err(format!(
+                    "the control token file sets an unknown launch option {key:?}"
+                ))
+            }
+        }
+    }
+    Ok(launch)
+}
+
+fn read_file(path: &Path) -> Result<Launch, String> {
     if !path.is_absolute()
         || path.components().any(|c| {
             matches!(
@@ -56,17 +109,10 @@ fn read_file(path: &Path) -> Result<String, String> {
     })?;
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("cannot read the control token file {}: {e}", path.display()))?;
-    let t = text.trim();
-    if !well_formed(t) {
-        return Err(format!(
-            "the control token file {} does not hold a {HEX_LEN}-character lowercase hex token",
-            path.display()
-        ));
-    }
-    Ok(t.to_string())
+    parse(&text).map_err(|e| format!("{e} ({})", path.display()))
 }
 
-pub fn load(env_value: Option<&str>) -> Result<Option<String>, String> {
+pub fn load(env_value: Option<&str>) -> Result<Option<Launch>, String> {
     match env_value.map(str::trim).filter(|v| !v.is_empty()) {
         None => Ok(None),
         Some(p) => read_file(Path::new(p)).map(Some),
