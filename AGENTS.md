@@ -102,6 +102,12 @@ RightKit owns shared packages, crates, QA, licensing, logging, & release tooling
 - Upload no unsigned or test artifact.
 - Apply identical qualification requirements across distribution providers; see `../../docs/rules/release-signing.md`.
 
+## Cross-approval (GATE-CONTRACT GC-A36)
+- Start no gate or broker work that costs build time (pack, stage, Tier 1 or 2 run, RustRight compile or cutover, qualify or publish dispatch, push of gate or broker commits) without the HeardRight lead's `GO` in `D:\scratch\gate-coordination\signoff
+ightkit-<sha7>.md` for that exact commit; the packet and the reviewer's re-run are defined in GC-A36.
+- Review CodeRight's packets on the same terms: re-run its zero-build checks yourself, never read pasted output as a re-run.
+- After any failure, add the static check that would have found it to every repo's packet before the next packet; never fix and rerun.
+
 ## Verification
 - Run focused package tests before the release contract suite.
 - Verify versions & standalone-install portability across all five desktop apps.
