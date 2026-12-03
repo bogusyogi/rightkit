@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.23
+
+- Journeys can be declared before their feature is built (additive; every earlier `journeys.toml` keeps its meaning). `Journey` gains `state` (`"runnable"`, the default, or `"declared"`) and `class` (optional, `"core"` or `"gate:<name>"`, lowercase letters, digits and `-`; the runner does not interpret it). `entry` is optional in the file when `state = "declared"` (the Rust field stays a `String`, empty when absent); a runnable journey still needs an `entry` that exists, and `journeys check` says so by name.
+- A declared journey is part of the catalogue and is checked for id, title, platforms, surface, tier, tokens and class, but it is never selected by a run, never counted in `required_by_platform`, and refused by name if given as `journeys run <id>` ("declared but not runnable"), so it can never be a pass. A declared journey cannot be `release_critical`. `Journey::is_runnable()` and `JourneyState` are new.
+- A journey may declare platform `ios` and surface `phone` (`JOURNEY_PLATFORMS`, `JOURNEY_SURFACES`, new). `PLATFORMS` (the host platforms a run can start on and a receipt names) and `SURFACES` are unchanged, so no `ios` journey is ever selected on a desktop host.
+
 ## 0.10.22
 
 - The owner door's launch options travel in the launch file, not the environment (rightkit#2003; needs `rightkit-control` 0.6.3, protocol 2). `OwnerLaunch` always writes `owner-control.token` in its run directory: the token (the caller's, from `token_file`, or a minted one), then `hidden`, `mute` and `label`. The app is handed only `RIGHTKIT_QA_CONTROL_TOKEN_FILE`; on Windows `RIGHTKIT_QA_HIDDEN`, `RIGHTKIT_QA_MUTE` and `RIGHTKIT_QA_WINDOW_LABEL` are removed from the child's environment, and on macOS they are no longer passed. `token::write_launch_file` is new. `token::read_file` takes the token from the first non-empty line, so it reads a launch file too.

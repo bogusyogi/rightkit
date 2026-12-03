@@ -223,7 +223,7 @@ pub fn select_journeys(m: &Manifest, req: &SelectionRequest, host: &str) -> Resu
     let journeys: Vec<Journey> = if req.ids.is_empty() {
         m.journey
             .iter()
-            .filter(|j| declares(j) && tiers.contains(&j.tier))
+            .filter(|j| j.is_runnable() && declares(j) && tiers.contains(&j.tier))
             .cloned()
             .collect()
     } else {
@@ -232,6 +232,11 @@ pub fn select_journeys(m: &Manifest, req: &SelectionRequest, host: &str) -> Resu
             let Some(j) = manifest::find(m, id) else {
                 return err(format!("journey {id} is not in {MANIFEST_FILE}"));
             };
+            if !j.is_runnable() {
+                return err(format!(
+                    "journey {id} is declared but not runnable (state = \"declared\"): its feature is not built, so it cannot run and is never a pass"
+                ));
+            }
             if !declares(j) {
                 return err(format!(
                     "journey {id} does not declare platform {platform}; skipping is not a way to meet a platform requirement"
@@ -271,7 +276,7 @@ pub fn required_by_platform(m: &Manifest) -> BTreeMap<String, Vec<String>> {
                 p.to_string(),
                 m.journey
                     .iter()
-                    .filter(|j| j.platforms.iter().any(|x| x.as_str() == *p))
+                    .filter(|j| j.is_runnable() && j.platforms.iter().any(|x| x.as_str() == *p))
                     .map(|j| j.id.clone())
                     .collect(),
             )
