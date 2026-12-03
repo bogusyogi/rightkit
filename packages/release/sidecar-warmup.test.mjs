@@ -149,11 +149,11 @@ test("GC-A35: the compile stage orders warm-up, web-build, identity, settle, sid
   const warm = at("await startSidecarWarmups(");
   const web = at("ok = await stageWebBuildOnce(");
   const identity = at("ok = await stageWindowsIdentityOnce(");
-  const settle = at("await sidecarWarm.settle(");
+  const settle = at("finally { if (sidecarWarm) await sidecarWarm.settle(");
   const sidecars = at("ok = await stageSidecarsOnce(");
   const compile = at("if (ok) ok = (await (o.runCompile ??");
   assert.ok(warm < web && web < identity && identity < settle && settle < sidecars && sidecars < compile, "warm-up < web-build < identity < settle < sidecar staging < app compile");
-  assert.match(body.slice(settle - 80, settle + 80), /finally \{ if \(sidecarWarm\) await sidecarWarm\.settle\(\{ stop: !webAndIdentity \|\| !ok \|\| earlyFailed\(\) \}\); \}/, "the warm-up is settled on every path, killed when the stage or the early app compile fails");
+  assert.match(body.slice(settle - 80, settle + 160), /finally \{ if \(sidecarWarm\) await sidecarWarm\.settle\(\{ stop: !webAndIdentity \|\| !ok \|\| earlyFailed\(\) \}\); \}/, "the warm-up is settled on every path, killed when the stage or the early app compile fails");
   // On a broker host the app compile pass starts right after web-build, plans and looks up its rows beside identity, the
   // warm-up and the staging, and sends only when its gate opens after the staging (AA04, JOB_GAP).
   const early = at("early = startEarlyCompile();");
@@ -161,6 +161,27 @@ test("GC-A35: the compile stage orders warm-up, web-build, identity, settle, sid
   assert.ok(web < early && early < identity && sidecars < release && release < compile, "web-build < early app compile start < identity; staging < gate release");
   assert.match(body, /dispatchGate: gate/, "the early pass gets the gate");
   assert.ok(body.slice(identity, sidecars).includes("if (ok && parkedPackage?.failure()) ok = false;"), "the parked-build guard still sits between identity and sidecar staging");
+});
+
+test("AA04: a clippy/doc pass first starts the warm-up parked beside it and releases it as the pass's last broker job is sent", () => {
+  // Pulse Tier 1 t8 (gate 0.6.97 c098aecd3): the warm-up started only after that pass returned; its startup, preflight and five
+  // serial metadata calls left the broker idle 9.0 s before pulse-windows was sent.
+  const gate = read("./bin/rightkit-gate.mjs");
+  const stageAt = gate.indexOf('else if (stage === "compile") {');
+  const body = gate.slice(stageAt, gate.indexOf('else if (stage === "package") {', stageAt));
+  const parked = body.indexOf("parked: true }");
+  const prePass = body.indexOf("preSidecarFastDiag: true");
+  assert.ok(parked > 0 && prePass > 0 && parked < prePass, "the parked warm-up starts before the clippy/doc pass");
+  assert.match(body.slice(prePass, prePass + 400), /onClassBSent: \(\) => sidecarWarm\.open\(\)/, "the pass opens the barrier from its all-sent hook");
+  assert.match(gate, /\.\.\.\(o\.onClassBSent \? \{ onClassBSent: o\.onClassBSent \} : \{\}\)/, "the hook reaches the scan pass");
+  const warm = gate.slice(gate.indexOf("export async function startSidecarWarmups("), gate.indexOf("export const stageWebBuildOnce"));
+  assert.match(warm, /\.\.\.cleanEnv, \.\.\.run\.env, \.\.\.barrierEnv,/, "the warm-up child gets the barrier");
+  assert.match(warm, /settle\(\{ stop = false \} = \{\}\) \{\n\s+if \(barrier\) sayBarrier\(stop \? \{ stop:/, "settle answers the barrier before waiting, so a parked child never hangs");
+  const sidecar = read("./stage-sidecar.mjs");
+  const groups = sidecar.indexOf("const groups = cargoBinGroups(entries, ctx);");
+  const wait = sidecar.indexOf("await (ctx.awaitBarrier ?? awaitStartBarrier)", groups);
+  const send = sidecar.indexOf("runCargoOnThread(call.slice(1)", groups);
+  assert.ok(groups > 0 && wait > groups && send > wait, "stage-sidecar plans its groups, then parks, then sends");
 });
 
 test("GC-A35: stage-sidecar takes --prebuild-only, and prebuild mode returns before any claim or write", () => {
@@ -172,7 +193,7 @@ test("GC-A35: stage-sidecar takes --prebuild-only, and prebuild mode returns bef
   for (const writer of ["claimNativeOutputs(plan, ctx)", "claimRuntimeNotices(plan, ctx)", "const loaded = await loadMediaCatalogOf", "stageCargoBin(entry, ctx)", "fs.writeFileSync(receiptFile"]) {
     assert.ok(src.indexOf(writer, early) > early, `${writer} comes after the prebuild-only return`);
   }
-  assert.match(src.slice(early, early + 400), /return \{ prebuildOnly: true/);
+  assert.match(src.slice(early, early + 900), /return \{ prebuildOnly: true/);
 });
 
 test("GC-A35: sidecarStagingCurrent is false with no recorded staging and with an unrelated state file", () => {

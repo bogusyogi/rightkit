@@ -5,7 +5,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import * as viewModule from "./snapshot-git-view.mjs";
 import { cleanGitEnv, seatSnapshotGitView } from "./snapshot-git-view.mjs";
+const forgetSeatedSnapshotGitViews = () => viewModule.forgetSeatedSnapshotGitViews?.();
 
 const env = cleanGitEnv({ ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" });
 const git = (cwd, args, extra = {}) => {
@@ -69,4 +71,30 @@ test("a short or unknown commit is refused, and inherited git variables never re
   assert.deepEqual(Object.keys(cleanGitEnv({ GIT_DIR: "x", git_work_tree: "y", GIT_INDEX_FILE: "z", GIT_AUTHOR_NAME: "a", PATH: "p" })).sort(), ["GIT_AUTHOR_NAME", "PATH"]);
   const view = seatSnapshotGitView({ checkout: f.checkout, snapshot: f.snapshot, commit: f.second, viewRoot: f.viewRoot, env: { ...env, GIT_DIR: path.join(f.root, "elsewhere") } });
   assert.equal(view.files, 4);
+});
+
+test("AA18: a second pass in the same gate process gets the seated view back and runs no git command", () => {
+  // Pulse Tier 1 t8: the clippy/doc pass and the early app compile pass each seated the view, so config remote.origin,
+  // update-ref --no-deref, update-index -q --refresh and ls-files -z each started twice.
+  forgetSeatedSnapshotGitViews();
+  const f = fixture();
+  const calls = [];
+  const spawn = (cmd, args, opts) => { calls.push(args.join(" ")); return spawnSync(cmd, args, opts); };
+  let originAsked = 0;
+  const originUrl = () => { originAsked += 1; return "https://example.invalid/demo.git"; };
+  const one = seatSnapshotGitView({ checkout: f.checkout, snapshot: f.snapshot, commit: f.second, viewRoot: f.viewRoot, originUrl, spawn, env });
+  const first = calls.length;
+  assert.ok(first > 0);
+  assert.equal(one.reused, false);
+  const two = seatSnapshotGitView({ checkout: f.checkout, snapshot: f.snapshot, commit: f.second, viewRoot: f.viewRoot, originUrl, spawn, env });
+  assert.equal(calls.length, first, `no git command the second time: ${calls.slice(first).join("; ")}`);
+  assert.equal(originAsked, 1, "the origin is asked once");
+  assert.equal(two.reused, true);
+  assert.deepEqual(two.env, one.env);
+  assert.equal(two.files, one.files);
+  // Another commit is seated anew.
+  const back = seatSnapshotGitView({ checkout: f.checkout, snapshot: f.snapshot, commit: f.first, viewRoot: f.viewRoot, spawn, env });
+  assert.equal(back.reused, false);
+  assert.ok(calls.length > first);
+  forgetSeatedSnapshotGitViews();
 });

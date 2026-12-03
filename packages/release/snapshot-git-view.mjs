@@ -24,14 +24,32 @@ export function cleanGitEnv(env = process.env) {
   return Object.fromEntries(Object.entries(env).filter(([key]) => !GIT_ENV_KEYS.test(key)));
 }
 
+// One gate process seats a view once. The gate's passes (the clippy/doc pass, the early app compile pass of GC-A35) each
+// reach the seating, and Pulse Tier 1 t8 ran its git commands twice (AA18: config remote.origin, update-ref, update-index
+// --refresh, ls-files). A later pass for the same snapshot, commit and view directory gets the seated view back while the
+// view's HEAD still names that commit; the snapshot is read-only and verified, so the view cannot have gone stale.
+const seated = new Map();
+
+/** Forget the views this process seated (tests). */
+export function forgetSeatedSnapshotGitViews() { seated.clear(); }
+
 /**
- * Seat (or refresh) the view of `commit` for `snapshot`. Returns { dir, env, files, ms } where env is what a scan adds.
- * Throws when git refuses a step; the caller reports it and runs the scans without a view.
+ * Seat (or refresh) the view of `commit` for `snapshot`. Returns { dir, env, files, ms, reused } where env is what a scan adds.
+ * `originUrl` may be a function, asked only when the view is seated. Throws when git refuses a step; the caller reports it and
+ * runs the scans without a view.
  */
 export function seatSnapshotGitView({ checkout, snapshot, commit, viewRoot, originUrl = "", spawn = defaultSpawn, env = process.env, now = Date.now }) {
   if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(String(commit ?? ""))) throw new Error(`snapshot git view: ${commit} is not a full commit id`);
   const started = now();
   const dir = path.join(viewRoot, path.basename(snapshot));
+  const key = [path.resolve(dir), path.resolve(snapshot), commit].join("|");
+  const prior = seated.get(key);
+  if (prior) {
+    let head = "";
+    try { head = fs.readFileSync(path.join(dir, "HEAD"), "utf8").trim(); } catch { head = ""; }
+    if (head === commit && fs.existsSync(prior.env.GIT_INDEX_FILE)) return { ...prior, env: { ...prior.env }, ms: now() - started, reused: true };
+    seated.delete(key);
+  }
   const base = cleanGitEnv(env);
   const git = (args, { cwd, extraEnv = {}, allow = [0] } = {}) => {
     const r = spawn("git", args, { cwd, encoding: "utf8", windowsHide: true, env: { ...base, ...extraEnv }, maxBuffer: 256 * 1024 * 1024 });
@@ -51,7 +69,8 @@ export function seatSnapshotGitView({ checkout, snapshot, commit, viewRoot, orig
   const alternates = path.join(dir, "objects", "info", "alternates");
   const wanted = `${objects.replace(/\\/g, "/")}\n`;
   if (!fs.existsSync(alternates) || fs.readFileSync(alternates, "utf8") !== wanted) fs.writeFileSync(alternates, wanted);
-  if (originUrl) git(["--git-dir", dir, "config", "remote.origin.url", originUrl]);
+  const origin = typeof originUrl === "function" ? String(originUrl() ?? "") : originUrl;
+  if (origin) git(["--git-dir", dir, "config", "remote.origin.url", origin]);
   git(["--git-dir", dir, "update-ref", "--no-deref", "HEAD", commit]);
   const index = path.join(dir, "index");
   const view = { GIT_DIR: dir, GIT_WORK_TREE: snapshot, GIT_INDEX_FILE: index };
@@ -62,5 +81,7 @@ export function seatSnapshotGitView({ checkout, snapshot, commit, viewRoot, orig
   // sees the same answer git would give, so it is not an error here.
   git(["update-index", "-q", "--refresh"], { cwd: snapshot, extraEnv: view, allow: [0, 1] });
   const files = git(["ls-files", "-z"], { cwd: snapshot, extraEnv: view }).split("\0").filter(Boolean).length;
-  return { dir, env: view, files, ms: now() - started };
+  const result = { dir, env: view, files };
+  seated.set(key, result);
+  return { ...result, env: { ...view }, ms: now() - started, reused: false };
 }

@@ -10,6 +10,7 @@ import { BUILD_LAUNCH_REFUSED, buildLaunch } from "./build-launch.mjs";
 import { directCargoPath, directHost, managedHost, nonCompilingCargoEnv, runCargoSync } from "./managed-cargo.mjs";
 import { snapshotCargoMetadata } from "./gate-serve.mjs";
 import { snapshotRoot } from "./snapshot.mjs";
+import { awaitStartBarrier, startBarrierOf } from "./start-barrier.mjs";
 
 function sidecarCargoMetadata(cwd, args, env) {
   const cargoEnv = nonCompilingCargoEnv(env);
@@ -1006,7 +1007,9 @@ export function cargoBinGroups(entries, ctx) {
         const differs = [...alone.get(entry.index)].filter(([id, features]) => group.resolved.get(id) !== features);
         if (differs.length) {
           const [id, features] = differs[0];
-          ctx.warn(`stage-sidecar: NN09 split: ${entry.name} (${entry.package}) builds alone; ${id} resolves to [${features}] alone and [${group.resolved.get(id) ?? "absent"}] in the group${differs.length > 1 ? ` (+${differs.length - 1} more)` : ""}`);
+          const reason = `${id} resolves to [${features}] alone and [${group.resolved.get(id) ?? "absent"}] in the group${differs.length > 1 ? ` (+${differs.length - 1} more)` : ""}`;
+          ctx.warn(`stage-sidecar: NN09 split: ${entry.name} (${entry.package}) builds alone; ${reason}`);
+          (ctx.splits ??= new Map()).set(entry.index, { name: entry.name, package: entry.package, reason: `feature unification: ${reason}` });
           split.push(entry);
         }
       }
@@ -1016,6 +1019,7 @@ export function cargoBinGroups(entries, ctx) {
     }
     if (failed) {
       ctx.warn(`stage-sidecar: NN09 split: the dependency feature check could not run (${failed}); ${members.length} sidecar build(s) run alone`);
+      for (const entry of members) (ctx.splits ??= new Map()).set(entry.index, { name: entry.name, package: entry.package, reason: `the dependency feature check could not run (${failed})` });
       for (const entry of members) groups.push([entry]);
       continue;
     }
@@ -1081,14 +1085,24 @@ export function reusablePrebuiltResults(plan, ctx) {
 
 // Cargo-bin entries of one target are submitted together as carried seam calls, one per compatible group (NN09); a group's
 // cargo builds its programs in parallel in the one warm target directory, and each entry stages from the group's result.
-async function prebuildCargoBins(plan, ctx, { min = 2, skip = new Map() } = {}) {
+async function prebuildCargoBins(plan, ctx, { min = 2, skip = new Map(), barrier = false } = {}) {
   const entries = plan.entries.filter((entry) => !entry.skipped && entry.kind === "cargo-bin" && !skip.has(entry.index));
   if (entries.length < min || ctx.target.arch === "universal" || !carriedCargoMapOf(ctx.env)?.map) return new Map();
   const { runCargoOnThread } = await import("./cargo-thread.mjs");
   const groups = cargoBinGroups(entries, ctx);
+  // AA04 (Pulse Tier 1 t8, pulse-windows sent 9.0 s after the broker went idle): the gate starts the warm-up beside its clippy/doc
+  // pass with a start barrier. Startup, the plan and the metadata the groups need run now; the builds are sent when the gate opens the
+  // barrier, as that pass's last broker job is under way, so they queue behind it and never ahead of it.
+  if (barrier && startBarrierOf(ctx.env)) {
+    ctx.log("stage-sidecar: ready; parked until the gate's clippy/doc pass has sent its last broker job");
+    const answer = await (ctx.awaitBarrier ?? awaitStartBarrier)({ env: ctx.env, log: ctx.log });
+    if (!answer.go) { ctx.log(`stage-sidecar: not sent (${answer.reason}); the staging step builds them`); return new Map(); }
+  }
   const results = await Promise.all(groups.map((group) => {
     const { args, buildEnv } = cargoBuildPlan(group[0], ctx, ctx.target.triple);
     const call = group.length === 1 ? args : withSelection(args, group);
+    const split = group.length === 1 ? ctx.splits?.get(group[0].index) : null;
+    if (split) split.argv = call.slice(1);
     ctx.log(`stage-sidecar: rightkit ${call.join(" ")} (${group.length} program(s); ${groups.length} call(s) for ${entries.length} sidecar build(s))`);
     return runCargoOnThread(call.slice(1), { cwd: ctx.appRoot, env: buildEnv, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, shell: false, windowsHide: true, stdio: ["inherit", "pipe", "inherit"] });
   }));
@@ -2073,15 +2087,19 @@ export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifSt
     loadNativeCatalog: deps.loadNativeCatalog ?? (() => undefined),
     makeTempDir: deps.makeTempDir ?? (() => nodeFs.mkdtempSync(path.join(os.tmpdir(), "rightkit-stage-"))),
     removeDir: deps.removeDir ?? ((dir) => nodeFs.rmSync(dir, { recursive: true, force: true })),
+    ...(deps.awaitBarrier ? { awaitBarrier: deps.awaitBarrier } : {}),
   };
   // GC-A35: submit this app's cargo-bin builds to the broker and stop. Nothing is claimed, cleaned, copied or written under the app or
   // its cache root, so the gate can run it beside a local step that writes the snapshot; the real staging that follows finds the builds done.
   if (prebuildOnly) {
     assertNotNested(plan, env);
-    const prebuilt = deps.run ? new Map() : await prebuildCargoBins(plan, ctx, { min: 1 });
+    const prebuilt = deps.run ? new Map() : await prebuildCargoBins(plan, ctx, { min: 1, barrier: true });
     const failed = [...prebuilt.values()].filter((r) => r?.error || r?.status !== 0).length;
     const kept = savePrebuiltResults(plan, ctx, prebuilt);
-    return { prebuildOnly: true, submitted: prebuilt.size, failed, kept, files: [], externalBinNames: [] };
+    // NN09: every split is returned with its reason and the cargo argv it was sent as, so the gate records it for the run (Pulse t8:
+    // run-pulse built alone because pulse-sys resolves without windows-api alone; the reason was only on the warm-up's stderr).
+    const splits = [...(ctx.splits?.values() ?? [])].filter((s) => Array.isArray(s.argv));
+    return { prebuildOnly: true, submitted: prebuilt.size, failed, kept, splits, files: [], externalBinNames: [] };
   }
   ctx.strictProbeDigests = new Map();
   for (const entry of plan.entries.filter((item) => !item.skipped && item.kind === "ffmpeg" && isObject(item.probe))) {

@@ -2025,12 +2025,20 @@ async function runStages(o, args, root, git, io) {
           return [...confDirs].some((dir) => sidecarBoundCrate({ dir: path.join(ds.path, ...(dir === "." ? [] : dir.split("/"))), exists: o.exists, readFile: o.readFile }).bound);
         } catch { return false; }
       };
-      if (ok && ds && (sidecarConfigs.length > 0 || frontendDistBound()) && !o.runCompile) {
-        o.out(`${tag} [compile] running non-sidecar clippy/doc checks before staging web assets and sidecars`);
-        ok = (await main(["--all", "--commit", commit, "--snapshot", ds.path, ...appScope], { ...io, cwd: root, readStdin: () => "", snapshotLock: ds.lock, classAEarlier: true, preSidecarFastDiag: true, seamScope: appDir === "." ? null : [appDir], snapshotLedger: ds.ledger?.entries ?? [] })) === 0;
-      }
       // GC-A35: the sidecar cargo builds go to the broker first; web-build and windows-identity then run here while it works.
-      const sidecarWarm = ok && ds && sidecarConfigs.length > 0 && !o.runCompile ? await startSidecarWarmups({ o, ds, root, git, configs: sidecarConfigs, appDir, cli, commonDir, commit, tree, stage, executor }) : null;
+      // AA04: when a clippy/doc pass runs first, the warm-up starts beside it, parked, and is released as that pass's last broker job
+      // is under way, so the broker never waits on the warm-up's startup (Pulse Tier 1 t8: pulse-windows 9.0 s after idle).
+      const prePass = ok && ds && (sidecarConfigs.length > 0 || frontendDistBound()) && !o.runCompile;
+      const warmable = ok && ds && sidecarConfigs.length > 0 && !o.runCompile;
+      let sidecarWarm = warmable && prePass ? await startSidecarWarmups({ o, ds, root, git, configs: sidecarConfigs, appDir, cli, commonDir, commit, tree, stage, executor, parked: true }) : null;
+      if (prePass) {
+        o.out(`${tag} [compile] running non-sidecar clippy/doc checks before staging web assets and sidecars`);
+        try {
+          ok = (await main(["--all", "--commit", commit, "--snapshot", ds.path, ...appScope], { ...io, cwd: root, readStdin: () => "", snapshotLock: ds.lock, classAEarlier: true, preSidecarFastDiag: true, seamScope: appDir === "." ? null : [appDir], snapshotLedger: ds.ledger?.entries ?? [], ...(sidecarWarm ? { onClassBSent: () => sidecarWarm.open() } : {}) })) === 0;
+        } catch (error) { if (sidecarWarm) await sidecarWarm.settle({ stop: true }); throw error; }
+        if (sidecarWarm) { if (ok) sidecarWarm.open(); else { await sidecarWarm.settle({ stop: true }); sidecarWarm = null; } }
+      }
+      if (!sidecarWarm && warmable && ok) sidecarWarm = await startSidecarWarmups({ o, ds, root, git, configs: sidecarConfigs, appDir, cli, commonDir, commit, tree, stage, executor });
       const journeyOwed = { planned: [], binaries: [] };
       let compiledDirs = []; let compiledBins = null; let qualifyOwed = []; let limitedEvidence = [];
       const reportOutputs = (dirs, bins = null, byCargoDir = []) => {
@@ -2088,7 +2096,9 @@ async function runStages(o, args, root, git, io) {
       if (directReceipt) extra = { ...extra, direct: directReceipt };
       if (qualifyOwed.length) extra = { ...extra, qualifyOwed };
       if (limitedEvidence.length) extra = { ...extra, limitedEvidence };
-      if (ok) extra = { ...extra, outputs: compileOutputsRecord({ dirs: compiledDirs, env: o.env, builtBins: compiledBins }) };
+      // AA04: on a broker host that goes on to package, the census decides nothing and would hold the broker idle (gate-stages.mjs).
+      const censusSkip = executor.kind === "broker" && stages.includes("package") ? "a broker host whose run goes on to the package stage: the census decides nothing there" : null;
+      if (ok) extra = { ...extra, outputs: compileOutputsRecord({ dirs: compiledDirs, env: o.env, builtBins: compiledBins, skip: censusSkip }) };
       if (ok && journeyOwed.planned.length) {
         // GC-I10: the receipt records the e2e/journey test executables this compile actually produced (path + SHA-256), not the app's own bins.
         const entries = journeyReceiptEntries(journeyOwed.binaries.map((x) => x.executable));
@@ -2678,8 +2688,25 @@ export function launchBackground(cmd, args, opts = {}) {
 // the identity package, so they are submitted first (stage-sidecar --prebuild-only: it writes nothing under the snapshot) and run on
 // the broker while web-build and windows-identity run here. settle() collects them; the staging that follows is authoritative and
 // stays where it was, so its ledger, attribution and failure codes are unchanged. A failed or stopped warm-up never fails the stage by itself.
-export async function startSidecarWarmups({ o, ds, root, git = null, configs, appDir, cli, commonDir, commit, tree, stage, executor = null, tag = "rightkit-gate:" }) {
-  const none = { started: 0, async settle() { return true; } };
+// NN09: a sidecar build sent alone because combining it would change its dependencies' features is a reasoned split, not a missed
+// merge. The warm-up returns each split (stage-sidecar --prebuild-only --json `splits`); the gate prints it and appends it to
+// <runs>/rightkit-nn09-splits/splits.jsonl ({at, commit, config, argv, reason}), where the contract measurement reads the reason.
+export function recordSidecarSplits({ o, stage, tag = "rightkit-gate:", config, commit, stdout, now = () => new Date().toISOString() }) {
+  let splits = [];
+  try { const doc = JSON.parse(String(stdout ?? "")); splits = Array.isArray(doc?.splits) ? doc.splits.filter((s) => Array.isArray(s?.argv) && typeof s?.reason === "string") : []; } catch { return []; }
+  if (!splits.length) return [];
+  const lines = splits.map((s) => JSON.stringify({ at: now(), commit, config, name: s.name ?? null, argv: s.argv, reason: s.reason }));
+  for (const s of splits) o.out(`${tag} [${stage}] NN09 split (reasoned): ${s.name ?? s.package} builds alone: ${s.reason}; cargo ${s.argv.join(" ")}`);
+  try {
+    const dir = path.join(gateRunsRoot({ env: o.env, platform: o.platform }), "rightkit-nn09-splits");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, "splits.jsonl"), `${lines.join("\n")}\n`);
+  } catch (e) { o.out(`${tag} [${stage}] NN09 split record not written (${e.message})`); }
+  return splits;
+}
+
+export async function startSidecarWarmups({ o, ds, root, git = null, configs, appDir, cli, commonDir, commit, tree, stage, executor = null, parked = false, tag = "rightkit-gate:" }) {
+  const none = { started: 0, open() {}, async settle() { return true; } };
   if (!ds || executor?.kind !== "broker" || !configs.length) return none;
   const key = concreteHostTarget(o);
   const wanted = configs.filter((config) => !(o.sidecarStagingCurrent ?? sidecarStagingCurrent)({ o, ds, git, commit, tree, config, key }));
@@ -2690,21 +2717,33 @@ export async function startSidecarWarmups({ o, ds, root, git = null, configs, ap
   const jobs = [];
   // AA18: the warm-up writes each finished build's result here and the staging that follows reuses it, so no build is sent twice.
   try { ds.sidecarPrebuiltDir ??= fs.mkdtempSync(path.join(os.tmpdir(), "rk-sidecar-prebuilt-")); } catch (e) { o.out(`${tag} [${stage}] sidecar warm-up: no results folder (${e.message}); the staging step builds again`); }
+  // AA04: a parked warm-up starts beside the clippy/doc pass: its startup, plan and metadata run now, and its builds wait at a start
+  // barrier (start-barrier.mjs) that open() writes once that pass has sent its last broker job.
+  let barrier = null;
+  if (parked) {
+    try { const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-sidecar-barrier-")); barrier = { dir, file: path.join(dir, "start.json"), said: false }; }
+    catch (e) { o.out(`${tag} [${stage}] sidecar warm-up: no start barrier (${e.message}); it starts after the clippy/doc pass instead`); return none; }
+  }
+  const sayBarrier = (message) => { if (!barrier || barrier.said) return; barrier.said = true; try { writeFileAtomic(barrier.file, `${JSON.stringify(message)}\n`); } catch {  } };
+  const barrierEnv = barrier ? { RIGHT_RELEASE_START_BARRIER: barrier.file, RIGHT_RELEASE_START_BARRIER_PID: String(process.pid) } : {};
   for (const config of wanted) {
     const carrier = await (o.carrierForChildren ?? carrierForChildren)({ o, ds, root, git, executor, stage, tag, appDir });
     if (carrier.refusal) { o.out(`${tag} [${stage}] sidecar warm-up ${config} skipped (${carrier.refusal}); the staging step reports it`); continue; }
     const run = startRun({ commonDir, commit, tree, stage, source });
     let child = null;
     try {
-      o.out(`${tag} [${stage}] right-release stage-sidecar --config ${path.join(ds.path, config)} --prebuild-only (cargo builds submitted to the broker ahead of web-build and windows-identity; nothing is written to the snapshot)`);
-      child = launch(process.execPath, [cli, "stage-sidecar", "--config", path.join(ds.path, config), "--prebuild-only", "--json"], { cwd: snapshotAppRootOf(ds.path, appDir), env: carriedEnv(carrier, { ...cleanEnv, ...run.env, ...(ds.sidecarPrebuiltDir ? { [SIDECAR_PREBUILT_ENV]: ds.sidecarPrebuiltDir } : {}), RIGHTKIT_BUILD_MODE: "release" }) });
+      o.out(`${tag} [${stage}] right-release stage-sidecar --config ${path.join(ds.path, config)} --prebuild-only (cargo builds submitted to the broker ahead of web-build and windows-identity; nothing is written to the snapshot)${barrier ? "; parked until the clippy/doc pass has sent its last broker job" : ""}`);
+      child = launch(process.execPath, [cli, "stage-sidecar", "--config", path.join(ds.path, config), "--prebuild-only", "--json"], { cwd: snapshotAppRootOf(ds.path, appDir), env: carriedEnv(carrier, { ...cleanEnv, ...run.env, ...barrierEnv, ...(ds.sidecarPrebuiltDir ? { [SIDECAR_PREBUILT_ENV]: ds.sidecarPrebuiltDir } : {}), RIGHTKIT_BUILD_MODE: "release" }) });
     } catch (e) { o.out(`${tag} [${stage}] sidecar warm-up ${config} did not start (${e.message}); the staging step builds it`); }
     if (!child) { endRun(run); await carrier.finish({ stage }); continue; }
     jobs.push({ config, carrier, run, child });
   }
+  if (!jobs.length && barrier) fs.rmSync(barrier.dir, { recursive: true, force: true });
   return {
     started: jobs.length,
+    open() { if (barrier && jobs.length && !barrier.said) { sayBarrier({ go: true, env: {} }); o.out(`${tag} [${stage}] sidecar warm-up: released; the clippy/doc pass has sent its last broker job`); } },
     async settle({ stop = false } = {}) {
+      if (barrier) sayBarrier(stop ? { stop: "the stage is failing" } : { go: true, env: {} });
       for (const job of jobs) {
         if (stop) job.child.kill();
         const r = await job.child.done;
@@ -2712,8 +2751,12 @@ export async function startSidecarWarmups({ o, ds, root, git = null, configs, ap
         await job.carrier.finish({ stage });
         if (stop) o.out(`${tag} [${stage}] sidecar warm-up ${job.config} stopped: the stage is failing`);
         else if (!r || r.status !== 0) o.out(`${tag} [${stage}] sidecar warm-up ${job.config} did not finish${r?.error ? ` (${r.error.message})` : ` (exit ${r?.status})`}; the staging step builds it and reports any failure${r?.stderr ? `\n${String(r.stderr).trimEnd().split(/\r?\n/).slice(-8).join("\n")}` : ""}`);
-        else o.out(`${tag} [${stage}] sidecar warm-up ${job.config}: its cargo builds are done on the broker`);
+        else {
+          o.out(`${tag} [${stage}] sidecar warm-up ${job.config}: its cargo builds are done on the broker`);
+          recordSidecarSplits({ o, stage, tag, config: job.config, commit, stdout: r.stdout });
+        }
       }
+      if (barrier) fs.rmSync(barrier.dir, { recursive: true, force: true });
       return true;
     },
   };
@@ -4322,9 +4365,9 @@ export async function main(argv, io = {}) {
         // gate-owned view of exactly this commit, outside the snapshot (snapshot-git-view.mjs; Pulse Tier 1 t7, test:npm:pulse).
         try {
           const { seatSnapshotGitView } = await import("../snapshot-git-view.mjs");
-          const origin = o.spawn("git", ["config", "--get", "remote.origin.url"], { cwd: root });
-          snapshotGitView = seatSnapshotGitView({ checkout, snapshot: snapshotB, commit: snapshotBCommit.commit, viewRoot: path.join(path.dirname(path.dirname(path.resolve(snapshotB))), "snapshot-git"), originUrl: failed(origin) ? "" : text(origin).trim(), env: o.env });
-          o.out(`${tag} snapshot git view for local scans: GIT_DIR ${snapshotGitView.dir}, HEAD ${snapshotBCommit.commit.slice(0, 12)}, ${snapshotGitView.files} tracked file(s), ${snapshotGitView.ms} ms`);
+          const originUrl = () => { const origin = o.spawn("git", ["config", "--get", "remote.origin.url"], { cwd: root }); return failed(origin) ? "" : text(origin).trim(); };
+          snapshotGitView = seatSnapshotGitView({ checkout, snapshot: snapshotB, commit: snapshotBCommit.commit, viewRoot: path.join(path.dirname(path.dirname(path.resolve(snapshotB))), "snapshot-git"), originUrl, env: o.env });
+          o.out(`${tag} snapshot git view for local scans: GIT_DIR ${snapshotGitView.dir}, HEAD ${snapshotBCommit.commit.slice(0, 12)}, ${snapshotGitView.files} tracked file(s), ${snapshotGitView.reused ? "seated earlier in this gate process, no git command" : `${snapshotGitView.ms} ms`}`);
         } catch (e) { o.err(`${tag} note: no snapshot git view (${e.message}); a local scan that reads git sees no repository`); }
         {
           const inputsModule = await import("../compile-inputs.mjs");
@@ -4816,6 +4859,7 @@ export async function main(argv, io = {}) {
     const scanOptions = {
       tier: option("--rule-tier") ?? (fullA ? "release" : "compile"),
       ...(o.dispatchGate ? { dispatchGate: o.dispatchGate } : {}),
+      ...(o.onClassBSent ? { onClassBSent: o.onClassBSent } : {}),
       ...(snapshotGitView ? { snapshotGitEnv: snapshotGitView.env } : {}),
       ...(signingAgentHealth ? { signingAgentHealth } : {}),
       ...(brokerAdmissionProbe ? { brokerAdmissionProbe } : {}),

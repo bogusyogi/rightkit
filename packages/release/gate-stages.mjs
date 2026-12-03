@@ -230,7 +230,12 @@ export function builtBinsOfRun({ rows = [], unitOf, placeOf, keyOf = () => null,
   return built;
 }
 
-export function compileOutputsRecord({ dirs = [], env = {}, builtBins = null, census = outputCensus, binaries = compiledBinaries }) {
+// AA04 (Pulse Tier 1 t8): `skip` names why no census is taken. On a broker host whose run goes on to the package stage the census
+// decides nothing (compileStageReuse answers "rows" or "rerun", and both run the compile stage), yet walking the shared Cargo target
+// (153,613 files) and hashing the built programs (244 MB) took 3.9 s while the broker sat idle before the package's first request. A
+// record without a census never lets a later compile-only run skip: compileReuseProblem names it and the stage runs again.
+export function compileOutputsRecord({ dirs = [], env = {}, builtBins = null, census = outputCensus, binaries = compiledBinaries, skip = null }) {
+  if (typeof skip === "string" && skip) return { dirs: [...new Set(dirs.filter((d) => typeof d === "string" && d))].sort(), census: "skipped", skipped: skip, key: compileKeyOf(env) };
   const c = census(dirs);
   const known = builtBins && typeof builtBins === "object" ? Object.fromEntries(Object.entries(builtBins).filter(([dir]) => c.dirs.includes(dir))) : null;
   return { dirs: c.dirs, entries: c.entries, digest: c.digest, truncated: c.truncated, ...(known ? { binaries: binaries(known), binariesOf: BUILT_BINARIES_SCHEMA } : {}), key: compileKeyOf(env) };
@@ -238,6 +243,7 @@ export function compileOutputsRecord({ dirs = [], env = {}, builtBins = null, ce
 
 export function compileReuseProblem(recorded, { env = {}, census = outputCensus } = {}) {
   const out = recorded?.outputs;
+  if (out && typeof out === "object" && out.census === "skipped") return `the compile outputs were not censused (${out.skipped ?? "no reason recorded"})`;
   if (!out || typeof out !== "object" || !Array.isArray(out.dirs) || typeof out.digest !== "string") return "the compile result records no outputs";
   if (out.truncated) return "the recorded output census was incomplete";
   if (out.key !== compileKeyOf(env)) return "the compile environment (profile, target or flags) differs from the recorded one";

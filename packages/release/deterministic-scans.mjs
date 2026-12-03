@@ -2154,7 +2154,7 @@ export function classBChainKey(scan, carried) {
   return carried ? (dir ?? ".") : `local:${dir ?? scan?.id ?? "."}`;
 }
 
-export async function scheduleBrokerHostClassB({ scans, lanes, carried, localJobs, run, pipeline = 1, stopBeforeTests = null }) {
+export async function scheduleBrokerHostClassB({ scans, lanes, carried, localJobs, run, pipeline = 1, stopBeforeTests = null, onAllStarted = null, startedGraceMs = 1000 }) {
   const chains = new Map();
   const fastDiagRow = new Set([...(lanes.compile ?? []), ...(lanes.doc ?? [])]);
   for (const lane of ["compile", "doc", "tests"]) {
@@ -2168,7 +2168,21 @@ export async function scheduleBrokerHostClassB({ scans, lanes, carried, localJob
   // A chain's tests are submitted behind its clippy and doc rows, not after their receipts: the broker queues them on
   // the workspace and starts the next the moment the last ends (AA05). A test row not yet submitted when a fast row
   // has failed is skipped; one already queued runs.
-  const gated = typeof stopBeforeTests === "function" ? (i) => (fastDiagRow.has(i) || !stopBeforeTests() ? run(i) : undefined) : run;
+  const gatedRun = typeof stopBeforeTests === "function" ? (i) => (fastDiagRow.has(i) || !stopBeforeTests() ? run(i) : undefined) : run;
+  // AA04: `onAllStarted` is told once, `startedGraceMs` after the last row of the pass started (its seam client has submitted
+  // by then; the send happens in that child, which reports no submit event) or as soon as every row has settled, whichever is
+  // first. Work parked behind this pass (the sidecar warm-up at its start barrier) is then sent while the pass's last broker
+  // job still runs, never before it and never after the pass has returned.
+  const total = [...chains.values()].reduce((n, chain) => n + chain.length, 0);
+  let started = 0; let settled = 0; let told = false; let timer = null;
+  const tell = () => { if (told || typeof onAllStarted !== "function") return; told = true; if (timer) clearTimeout(timer); try { onAllStarted(); } catch {  } };
+  const gated = (i) => {
+    const r = Promise.resolve(gatedRun(i));
+    started += 1;
+    if (started >= total && !told) { timer = setTimeout(tell, Math.max(0, Number(startedGraceMs) || 0)); timer.unref?.(); }
+    return r.finally(() => { settled += 1; if (settled >= total) tell(); });
+  };
+  if (total === 0) tell();
   const runGated = async (chain) => {
     const flight = new Set();
     for (const i of chain) {
@@ -2186,6 +2200,7 @@ export async function scheduleBrokerHostClassB({ scans, lanes, carried, localJob
     await Promise.all(flight);
   };
   await Promise.all([...chains.values()].map((chain) => runGated(chain)));
+  tell();
 }
 
 export function laneOf(scan) {
@@ -3059,7 +3074,7 @@ export async function runScans(plan, options = {}) {
     } else if (brokerHost) {
       await scheduleBrokerHostClassB({
         scans: bScans, lanes, localJobs: bJobs, carried: (scan) => isBrokerScheduledScan(scan, carriedCtx), pipeline: options.classBPipeline ?? 1,
-        stopBeforeTests: fastDiagFailed,
+        stopBeforeTests: fastDiagFailed, onAllStarted: options.onClassBSent ?? null,
         run: async (i) => { try { slots[i] = await runB(i); } catch (error) { slots[i] = failedRow(i, error); } },
       });
       if (fastDiagFailed()) skipTestsAfterFastDiag();
