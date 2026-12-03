@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// The `schemaVersion` of the execution-observation payload this crate writes. A wire format
@@ -152,6 +152,10 @@ const MIN_PERSIST_INTERVAL: std::time::Duration = std::time::Duration::from_secs
 /// The store file never exceeds 1 MiB. The oldest spans and observations are
 /// dropped from memory and file until the serialized snapshot fits.
 const MAX_STORE_BYTES: usize = 1024 * 1024;
+/// With the journal on (`with_journal`), records are appended to `<store>.journal` and the
+/// snapshot is rewritten only when the journal passes a quarter of the store cap, so a record
+/// costs one append, not a whole-file rewrite.
+const MAX_JOURNAL_BYTES: usize = MAX_STORE_BYTES / 4;
 /// A span can carry arbitrarily rich execution detail. The durable execution
 /// observation is a compact contract projection, never a second unbounded copy
 /// of that detail.
@@ -171,6 +175,25 @@ pub struct RuntimeMiddlewareRegistry {
     pending_enabled: BTreeMap<String, bool>,
     /// Set when this registry replaced the local plugin middleware since its last write.
     plugins_replaced: bool,
+    /// Insertion order of the retained spans and observations: eviction pops the front, so a
+    /// record never sorts the store.
+    span_order: VecDeque<String>,
+    observation_order: VecDeque<String>,
+    /// Off by default: records then rewrite the whole snapshot as before. On: they append to
+    /// `<store>.journal` (see `with_journal`).
+    journal_enabled: bool,
+    /// Journal lines recorded and not yet appended to the journal file.
+    pending_journal: Vec<String>,
+    /// Bytes in the journal file since the last snapshot rewrite.
+    journal_bytes: usize,
+}
+
+/// One journal line: a span or an observation recorded since the last snapshot rewrite.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum JournalEntry {
+    Span(RuntimeSpan),
+    Observation(RuntimeObservation),
 }
 
 impl Default for RuntimeMiddlewareRegistry {
@@ -190,6 +213,11 @@ impl RuntimeMiddlewareRegistry {
             dirty: false,
             pending_enabled: BTreeMap::new(),
             plugins_replaced: false,
+            span_order: VecDeque::new(),
+            observation_order: VecDeque::new(),
+            journal_enabled: false,
+            pending_journal: Vec::new(),
+            journal_bytes: 0,
         };
         for definition in builtin_middleware() {
             registry
@@ -205,6 +233,77 @@ impl RuntimeMiddlewareRegistry {
         registry.store_path = Some(path);
         registry.persist();
         registry
+    }
+
+    /// Record spans and observations by appending to `<store>.journal` instead of rewriting the
+    /// whole store file on each write. The snapshot is rewritten, folding the journal in, only
+    /// when the journal passes a quarter of the store cap, on `set_enabled`, on a plugin
+    /// replacement and on a registry opened with a store path. A journal left by an earlier run
+    /// is read at open whatever this switch says. Off by default.
+    pub fn with_journal(mut self, enabled: bool) -> Self {
+        self.journal_enabled = enabled;
+        self.span_order.clear();
+        self.observation_order.clear();
+        if enabled {
+            // Seed the insertion order from the rows already loaded, oldest first.
+            let mut spans: Vec<_> = self.spans.values().collect();
+            spans.sort_by(|a, b| {
+                a.started_at
+                    .cmp(&b.started_at)
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+            self.span_order = spans.into_iter().map(|s| s.id.clone()).collect();
+            let mut rows: Vec<_> = self.observations.values().collect();
+            rows.sort_by(|a, b| {
+                a.created_at
+                    .cmp(&b.created_at)
+                    .then_with(|| a.id.cmp(&b.id))
+            });
+            self.observation_order = rows.into_iter().map(|o| o.id.clone()).collect();
+        }
+        self
+    }
+
+    /// Journal off: the original eviction, sorted by `started_at`. Journal on: pop the
+    /// insertion-order queue, so a record never sorts the store.
+    fn trim_spans(&mut self, cap: usize) {
+        if self.journal_enabled {
+            Self::evict_front(&mut self.spans, &mut self.span_order, cap);
+        } else {
+            Self::evict_oldest(&mut self.spans, cap, |s| s.started_at.clone());
+        }
+    }
+
+    fn trim_observations(&mut self, cap: usize) {
+        if self.journal_enabled {
+            Self::evict_front(&mut self.observations, &mut self.observation_order, cap);
+        } else {
+            Self::evict_oldest(&mut self.observations, cap, |o| o.created_at.clone());
+        }
+    }
+
+    fn journal_path(path: &Path) -> PathBuf {
+        let mut journal = path.to_path_buf().into_os_string();
+        journal.push(".journal");
+        PathBuf::from(journal)
+    }
+
+    fn insert_span(&mut self, span: RuntimeSpan) {
+        let id = span.id.clone();
+        if self.spans.insert(id.clone(), span).is_none() {
+            if self.journal_enabled {
+                self.span_order.push_back(id);
+            }
+        }
+    }
+
+    fn insert_observation(&mut self, observation: RuntimeObservation) {
+        let id = observation.id.clone();
+        if self.observations.insert(id.clone(), observation).is_none() {
+            if self.journal_enabled {
+                self.observation_order.push_back(id);
+            }
+        }
     }
 
     fn load_from_path(path: &Path) -> Self {
@@ -223,13 +322,28 @@ impl RuntimeMiddlewareRegistry {
             }
         }
         for span in snapshot.spans {
-            registry.spans.insert(span.id.clone(), span);
+            registry.insert_span(span);
         }
         for observation in snapshot.observations {
-            registry
-                .observations
-                .insert(observation.id.clone(), observation);
+            registry.insert_observation(observation);
         }
+        // Records journalled after the snapshot was written; a later line replaces an earlier
+        // one with the same id.
+        let journal = Self::journal_path(path);
+        if let Ok(raw) = std::fs::read_to_string(&journal) {
+            registry.journal_bytes = raw.len();
+            for line in raw.lines() {
+                match serde_json::from_str::<JournalEntry>(line) {
+                    Ok(JournalEntry::Span(span)) => registry.insert_span(span),
+                    Ok(JournalEntry::Observation(observation)) => {
+                        registry.insert_observation(observation)
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        registry.trim_spans(MAX_RETAINED_SPANS);
+        registry.trim_observations(MAX_RETAINED_OBSERVATIONS);
         registry
     }
 
@@ -267,19 +381,94 @@ impl RuntimeMiddlewareRegistry {
             }
         }
         for span in disk.spans {
-            self.spans.entry(span.id.clone()).or_insert(span);
+            if !self.spans.contains_key(&span.id) {
+                self.insert_span(span);
+            }
         }
         for observation in disk.observations {
-            self.observations
-                .entry(observation.id.clone())
-                .or_insert(observation);
+            if !self.observations.contains_key(&observation.id) {
+                self.insert_observation(observation);
+            }
         }
-        Self::evict_oldest(&mut self.spans, MAX_RETAINED_SPANS, |s| {
-            s.started_at.clone()
-        });
-        Self::evict_oldest(&mut self.observations, MAX_RETAINED_OBSERVATIONS, |o| {
-            o.created_at.clone()
-        });
+        self.trim_spans(MAX_RETAINED_SPANS);
+        self.trim_observations(MAX_RETAINED_OBSERVATIONS);
+    }
+
+    /// Merge the journal other processes appended since the snapshot was written. As with the
+    /// snapshot, this registry's own rows win over the file's.
+    fn merge_journal_from_disk(&mut self, path: &Path) {
+        let Ok(raw) = std::fs::read_to_string(Self::journal_path(path)) else {
+            return;
+        };
+        for line in raw.lines() {
+            match serde_json::from_str::<JournalEntry>(line) {
+                Ok(JournalEntry::Span(span)) => {
+                    if !self.spans.contains_key(&span.id) {
+                        self.insert_span(span);
+                    }
+                }
+                Ok(JournalEntry::Observation(observation)) => {
+                    if !self.observations.contains_key(&observation.id) {
+                        self.insert_observation(observation);
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+        self.trim_spans(MAX_RETAINED_SPANS);
+        self.trim_observations(MAX_RETAINED_OBSERVATIONS);
+    }
+
+    /// Append the journal lines recorded since the last append. Under the store lock, so a
+    /// snapshot rewrite in another process cannot fold and delete the journal between the
+    /// open and the write. A lock that cannot be taken, or a failed write, leaves the lines
+    /// pending for the next attempt; replay is by id, so a retried line is harmless.
+    fn append_pending_journal(&mut self) {
+        let Some(path) = self.store_path.clone() else {
+            self.pending_journal.clear();
+            return;
+        };
+        if self.pending_journal.is_empty() {
+            return;
+        }
+        let mut body = String::new();
+        for line in &self.pending_journal {
+            body.push_str(line);
+            body.push('\n');
+        }
+        {
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let mut lock_path = path.clone().into_os_string();
+            lock_path.push(".lock");
+            let Ok(_lock) = rightkit_fs::FileLock::acquire(
+                Path::new(&lock_path),
+                &rightkit_fs::LockOptions::wait(std::time::Duration::from_secs(5)),
+            ) else {
+                self.dirty = true;
+                return;
+            };
+            let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(Self::journal_path(&path))
+            else {
+                self.dirty = true;
+                return;
+            };
+            if std::io::Write::write_all(&mut file, body.as_bytes()).is_err() {
+                self.dirty = true;
+                return;
+            }
+        }
+        self.journal_bytes += body.len();
+        self.pending_journal.clear();
+        self.last_persisted_at = Some(std::time::Instant::now());
+        self.dirty = false;
+        if self.journal_bytes > MAX_JOURNAL_BYTES {
+            self.persist();
+        }
     }
 
     /// Write the store now, within the size cap. Several processes of one account share the
@@ -303,6 +492,7 @@ impl RuntimeMiddlewareRegistry {
             return;
         };
         self.merge_from_disk(&path);
+        self.merge_journal_from_disk(&path);
         let body = loop {
             let snapshot = PersistedRuntimeMiddleware {
                 middleware: self.middleware(),
@@ -320,18 +510,12 @@ impl RuntimeMiddlewareRegistry {
             // Over the cap: drop the oldest tenth of each map and measure again.
             let spans = self.spans.len();
             let observations = self.observations.len();
-            Self::evict_oldest(&mut self.spans, spans - spans.div_ceil(10), |s| {
-                s.started_at.clone()
-            });
-            Self::evict_oldest(
-                &mut self.observations,
-                observations - observations.div_ceil(10),
-                |o| o.created_at.clone(),
-            );
+            self.trim_spans(spans - spans.div_ceil(10));
+            self.trim_observations(observations - observations.div_ceil(10));
         };
         // Atomic replace (`rightkit-fs`): a crash leaves the previous snapshot, not a torn
         // file.
-        let _ = rightkit_fs::atomic_write_with(
+        let written = rightkit_fs::atomic_write_with(
             &path,
             rightkit_fs::AtomicOptions {
                 create_parents: true,
@@ -339,6 +523,12 @@ impl RuntimeMiddlewareRegistry {
             },
             |file| std::io::Write::write_all(file, body.as_bytes()),
         );
+        if written.is_ok() {
+            // The snapshot now holds every journalled record (merged above, under the lock).
+            let _ = std::fs::remove_file(Self::journal_path(&path));
+            self.pending_journal.clear();
+            self.journal_bytes = 0;
+        }
         self.last_persisted_at = Some(std::time::Instant::now());
         self.dirty = false;
         self.pending_enabled.clear();
@@ -354,14 +544,23 @@ impl RuntimeMiddlewareRegistry {
             .last_persisted_at
             .is_none_or(|at| at.elapsed() >= MIN_PERSIST_INTERVAL);
         if due {
-            self.persist();
+            if self.journal_enabled {
+                self.append_pending_journal();
+            } else {
+                self.persist();
+            }
         }
     }
 
     /// Write any records still held back by the once-per-second limit.
     pub fn flush(&mut self) {
         if self.dirty {
-            self.persist();
+            if self.journal_enabled {
+                self.append_pending_journal();
+            }
+            if self.dirty {
+                self.persist();
+            }
         }
     }
 
@@ -411,33 +610,34 @@ impl RuntimeMiddlewareRegistry {
 
     pub fn record_span(&mut self, span: RuntimeSpan) {
         let observation = execution_observation(&span);
-        self.spans.insert(span.id.clone(), span);
-        Self::evict_oldest(&mut self.spans, MAX_RETAINED_SPANS, |s| {
-            s.started_at.clone()
-        });
-        self.observations
-            .insert(observation.id.clone(), observation);
-        Self::evict_oldest(&mut self.observations, MAX_RETAINED_OBSERVATIONS, |o| {
-            o.created_at.clone()
-        });
+        if self.journal_enabled {
+            self.queue_journal(JournalEntry::Span(span.clone()));
+            self.queue_journal(JournalEntry::Observation(observation.clone()));
+        }
+        self.insert_span(span);
+        self.trim_spans(MAX_RETAINED_SPANS);
+        self.insert_observation(observation);
+        self.trim_observations(MAX_RETAINED_OBSERVATIONS);
         self.persist_throttled();
     }
 
     pub fn record_observation(&mut self, observation: RuntimeObservation) {
-        self.observations
-            .insert(observation.id.clone(), observation);
-        Self::evict_oldest(&mut self.observations, MAX_RETAINED_OBSERVATIONS, |o| {
-            o.created_at.clone()
-        });
+        if self.journal_enabled {
+            self.queue_journal(JournalEntry::Observation(observation.clone()));
+        }
+        self.insert_observation(observation);
+        self.trim_observations(MAX_RETAINED_OBSERVATIONS);
         self.persist_throttled();
     }
 
-    /// Drop the oldest entries once `map` exceeds `cap`.
-    ///
-    /// Every record rewrites the whole store file, so an uncapped map is an O(n)
-    /// write against unbounded n — the file reached 6.4 MB on one machine with
-    /// no mechanism that would ever shrink it. The event log has a 30-day prune;
-    /// this store had nothing.
+    fn queue_journal(&mut self, entry: JournalEntry) {
+        if let Ok(line) = serde_json::to_string(&entry) {
+            self.pending_journal.push(line);
+        }
+    }
+
+    /// Drop the oldest entries once `map` exceeds `cap`, sorted by the key (journal off; the
+    /// original behaviour).
     fn evict_oldest<T, F>(map: &mut BTreeMap<String, T>, cap: usize, key: F)
     where
         F: Fn(&T) -> String,
@@ -458,6 +658,30 @@ impl RuntimeMiddlewareRegistry {
             dropped = excess,
             "runtime middleware store saturated; dropped oldest entries"
         );
+    }
+
+    /// Journal on: drop the oldest entries, in insertion order, once `map` exceeds `cap`.
+    ///
+    /// An uncapped map was an O(n) write against unbounded n (the file reached 6.4 MB on one
+    /// machine). Eviction pops the front of the insertion-order queue, so a record never sorts
+    /// the store. Records arrive in time order, so insertion order is age order.
+    fn evict_front<T>(map: &mut BTreeMap<String, T>, order: &mut VecDeque<String>, cap: usize) {
+        let mut dropped = 0usize;
+        while map.len() > cap {
+            let Some(id) = order.pop_front() else {
+                break;
+            };
+            if map.remove(&id).is_some() {
+                dropped += 1;
+            }
+        }
+        if dropped > 0 {
+            tracing::warn!(
+                cap,
+                dropped,
+                "runtime middleware store saturated; dropped oldest entries"
+            );
+        }
     }
 
     pub fn spans(&self, session_id: Option<&str>) -> Vec<RuntimeSpan> {

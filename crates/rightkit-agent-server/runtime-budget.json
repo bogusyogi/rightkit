@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "crate": "rightkit-agent-server",
+  "ceilings": {
+    "residentMemoryBytes": 31457280,
+    "idleCpuPercent": null,
+    "wakeupsPerSecond": null,
+    "diskOpsPerSecond": null
+  },
+  "ceilingSources": {
+    "residentMemoryBytes": "CodeRight QUALIFICATION.md line 18: idle daemon, one session, 30 MB or less, practical local profile. A target, not a measurement: MSR-0 rows S0 and S1 from GET /runtime/resource-metrics set the final figure and replace this value if they disagree",
+    "idleCpuPercent": "null: QUALIFICATION.md line 21 says only near zero CPU; no figure stated, MSR-0 sets it",
+    "wakeupsPerSecond": "null: QUALIFICATION.md line 21 names a wake-up ceiling without a figure; MSR-0 (60 s of wake-ups and process count) sets it",
+    "diskOpsPerSecond": "null: no figure stated; MSR-0 sets it"
+  },
+  "requiredScale": {
+    "unit": "sessions",
+    "minCount": 1,
+    "source": "CodeRight QUALIFICATION.md line 18 (idle daemon, one session); soak scales S10, S50, S100, S500 are separate scenarios"
+  },
+  "status": {
+    "api": "daemon_rss_bytes",
+    "file": "src/api_runtime/resource_metrics.rs",
+    "exposes": [
+      "residentMemoryBytes"
+    ],
+    "note": "GET /runtime/resource-metrics returns rssBytes (daemon_rss_bytes) in each retained sample and the idle eviction counters (api_clients::idle_resource_metrics). Wake-ups come from rightkit_agent_telemetry::record_wakeup. daemon_rss_bytes must be made pub for the gate resolver (owner of resource_metrics.rs)."
+  },
+  "measurements": []
+}
