@@ -2787,9 +2787,9 @@
       "pkId": "PK41",
       "id": "ci/consumers/rightkit-send/src/main.rs",
       "files": {
-        "Cargo.toml": "2d3fbd2c74478121c3f32943befab1652df1b2afe3a8a96b574f68ee3a19eccb",
+        "Cargo.toml": "539394eae1df601936161a58593de769152cc19848790033cf4ff6731ffd94b6",
         "README.md": "41fdf302090f38c13374ba1ec456698fd86515c5564bd11113eeafb9c992b988",
-        "src/main.rs": "860359fc3cbfe1bdbe831d28841a32ac4c04b950bd0e5391875d8baa20462c58"
+        "src/main.rs": "3286b1eff5790e6385b24da7513476906fd460c87b829644e960afdeddddf0d4"
       }
     },
     "rightkit-sync": {
