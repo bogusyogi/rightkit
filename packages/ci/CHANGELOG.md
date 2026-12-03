@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.8
+
+- **The `check` job of the `ci` lane names the pull request base (bogusyogi/rightkit#2021).** A pull request checkout holds the merge commit and its parents and no branch ref, so the gate's `lint-waiver-added` rule (G30) failed every pull request with `Not a valid object name origin/main` (bogusyogi/rightpass run 47223112279). On a pull request the job now points `refs/remotes/origin/<defaultBranch>` at the merge commit's first parent before the gate runs.
+
 ## 0.3.7
 
 - **Hashes are read from stdin.** GNU `sha256sum` escapes a file name that holds a backslash and prefixes the line with `\`, so on every Windows runner (`$RUNNER_TEMP` is `D:\a\_temp`) the pinned actionlint archive failed its checksum (Orthic-Labs/legion run 46301914944). The actionlint install and the scan-tool enrol step now hash `< file`.
