@@ -21,7 +21,9 @@ export const ENFORCEMENT_EXCEPTION_FILE = "enforcement-exceptions.json";
 // the boundary the exceptions are measured against.
 export const EN_EXCEPTABLE = Object.freeze(["EN1", "EN3", "EN5", "EN6"]);
 
-const FAKE = /\b(seed_|mock_|fake_|Mock|Fake|Stub|dummy[_ ]?data|fixture)/;
+// `seed_` only counts when it names seeded data (seed_users, seed_data, seed_rows ...); seed_ids, seed_32 and
+// seed_attempts are traversal starts, key material and in-memory loads of real data, not fake data.
+const FAKE = /(?:\bseed_(?:data|rows?|db|database|records?|users?|accounts?|history|items?|entries)\b|\b(?:mock_|fake_|Mock|Fake|Stub|dummy[_ ]?data|fixture))/;
 const ZERO_HIT = /remote-debugging-port|WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS/;
 const SWITCH = /PULSE_QA_|RIGHTKIT_QA_|__RIGHTKIT_QA__|qa-native|test-mode/;
 // ADR-0005 class S8 (owner-session options): RIGHTKIT_QA_HIDDEN and RIGHTKIT_QA_MUTE are the sanctioned launch
@@ -31,7 +33,52 @@ const S8_EXEMPT = /RIGHTKIT_QA_(?:HIDDEN|MUTE)\b/g;
 // seeded data. The patterns name those call forms; Rust's `Command::new` (process spawning) and the plain word
 // "command" in prose or identifiers are not them.
 const JOURNEY_BAD = /(?<![\w])(?:eval|eval_with|invoke)\s*\(|\.command\s*\(|\bseed_\w+|\bseed\s*\(|\bfixtures?\b/;
-const JUDGE = /(^|\/)(app-acceptance|acceptance-|judge|GATE-CONTRACT)/;
+const JUDGE = /(^|\/)(app-acceptance|acceptance-|judge(?!-receipts?\b)|GATE-CONTRACT)/; // judge-receipts.jsonl records an LLM grading a model run; it is not a gate judge file
+
+// A negation names what is absent ("no fixture, mock or redirected folder", "minus its fixtures"); it is not fake data.
+const NEGATED = /\b(?:no|without|minus|never|not|zero)\s+(?:(?:its|any|a|an|the|real|[\w-]+,)\s+)*(?:fixtures?|mocks?|fakes?|stubs?|seed(?:s|ed)?|dummy[_ ]?data|mock_\w+|fake_\w+)\b/gi;
+// The gate's own secret-scan record schema requires the literal `"kind": "fixture"` (RECORD_KINDS).
+const SECRET_RECORD_KIND = /"kind"\s*:\s*"fixture"/g;
+// The fake-data linter must spell the words it bans: only its BANNED_* declarations and its banned-name regex literals.
+const LINT_DEFINITION_FILE = /(^|\/)scripts\/lint\/no-fake-data\.mjs$/;
+const LINT_BAN_LINE = /\bBANNED_[A-Z_]+\b|\/\^?\(\??(?:fixtures?|mocks?|fakes?|stubs?)[|?)]/;
+const DOCS_DATA = /(^|\/)docs\/.+\.(?:json|ya?ml|toml)$/i; // documentation records ship no data and read no switch
+const HISTORY_PROSE = /\b(?:dropped from|removed|deleted|gone|retired|no longer)\b/i; // a sentence recording that something was removed
+const SWITCH_GUARD_FILE = /(^|\/)check-release-refuses-[\w-]+\.m?js$/; // the guard that proves a release carries no switch must name them
+const SWITCH_GUARD_LINE = /^\s*\/[^/].*\/[a-z]*,?\s*$|^\s*["'][\w.-]+["'],?\s*$|Forbidden\w*\s*=|\bfail\(/;
+const SLASH_COMMENT_EXT = /\.(?:rs|ts|tsx|js|jsx|mjs|cjs|swift|kt|kts|java)$/i;
+const HASH_COMMENT_EXT = /\.(?:toml|py|sh|ps1|ya?ml)$/i;
+
+// Remove comments (and JSON `_comment` fields) so the code rules judge code, not prose that records a deletion.
+export function stripComments(p, text) {
+  let t = String(text ?? "");
+  if (/\.json$/i.test(p)) {
+    try {
+      const drop = (v) => typeof v === "string" ? (/\s/.test(v) && HISTORY_PROSE.test(v) ? "" : v) : Array.isArray(v) ? v.map(drop) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== "_comment").map(([k, x]) => [k, drop(x)])) : v;
+      return JSON.stringify(drop(JSON.parse(t.replace(/^﻿/, ""))), null, 1);
+    } catch { return t; }
+  }
+  const slash = SLASH_COMMENT_EXT.test(p), hash = HASH_COMMENT_EXT.test(p);
+  if (!slash && !hash) return t;
+  const rust = /\.rs$/i.test(p);
+  if (/\.py$/i.test(p)) t = t.replace(/^[ \t]*[rRuU]?("""|''')[\s\S]*?\1/gm, ""); // line-start docstrings are prose
+  let out = "", i = 0, quote = null;
+  while (i < t.length) {
+    const c = t[i], n = t[i + 1];
+    if (quote) {
+      out += c;
+      if (c === "\\") { out += n ?? ""; i += 2; continue; }
+      if (c === quote) quote = null;
+      i++; continue;
+    }
+    if (c === '"' || (!rust && (c === "'" || (slash && c === "`")))) { quote = c; out += c; i++; continue; }
+    if (slash && c === "/" && n === "/") { while (i < t.length && t[i] !== "\n") i++; continue; }
+    if (slash && c === "/" && n === "*") { const e = t.indexOf("*/", i + 2); out += " "; i = e < 0 ? t.length : e + 2; continue; }
+    if (hash && c === "#") { while (i < t.length && t[i] !== "\n") i++; continue; }
+    out += c; i++;
+  }
+  return out;
+}
 
 const norm = (s) => String(s ?? "").replaceAll("\\", "/");
 
@@ -64,12 +111,25 @@ export function scanEnforcement(files = [], { journeyCrates = new Set(), approve
   const inJourney = (p) => [...journeyCrates].some((j) => p.includes(j));
   for (const f of files) {
     const p = String(f.path ?? ""), t = String(f.text ?? "");
-    const isTest = /(\.test\.|\/tests?\/|#\[test\]|#\[cfg\(test\)\])/.test(p + "\n" + t);
+    const code = stripComments(p, t);
+    // EN1 reads the path (a `.test.` file or a tests/ directory) and, in Rust, the test attributes in code; prose or
+    // JSON that merely names a test path, and the JS method `x.test.test(...)`, are not tests.
+    const isTest = /(\.test\.|(^|\/)tests?\/(?!.*\.(?:toml|json|md|ya?ml|txt)$))/.test(norm(p)) || (/\.rs$/i.test(p) && /#\[test\]|#\[cfg\(test\)\]/.test(code));
     if (isTest && !approvedTests.has(p) && !inJourney(p)) fails.push({ id: "EN1", path: p, detail: "unapproved unit test outside journey crates" });
-    if (FAKE.test(t) && !isExceptionFile(p)) fails.push({ id: "EN3", path: p, detail: "mock/fake/seed data" });
+    let fakeText = code.replace(NEGATED, " ");
+    if (/(^|\/)secret-scan-records\.json$/.test(norm(p))) fakeText = fakeText.replace(SECRET_RECORD_KIND, " ");
+    if (LINT_DEFINITION_FILE.test(norm(p))) fakeText = fakeText.split("\n").filter((l) => !LINT_BAN_LINE.test(l)).join("\n");
+    // A TOML label/title/description is prose shown to a reader (a journey step's caption), not data the app loads.
+    if (/\.toml$/i.test(p)) fakeText = fakeText.split("\n").map((l) => /^\s*(?:label|title|description|summary)\s*=/.test(l) ? l.replace(/\bfixtures?\b/gi, " ") : l).join("\n");
+    if (DOCS_DATA.test(norm(p))) fakeText = ""; // documentation inventories name files and capabilities; they ship no data
+    if (FAKE.test(fakeText) && !isExceptionFile(p)) fails.push({ id: "EN3", path: p, detail: "mock/fake/seed data" });
     if (ZERO_HIT.test(t)) fails.push({ id: "EN4", path: p, detail: "zero-hit literal" });
-    if (SWITCH.test(t.replace(S8_EXEMPT, ""))) fails.push({ id: "EN5", path: p, detail: "unapproved QA/test switch" });
-    if (inJourney(p) && JOURNEY_BAD.test(t)) fails.push({ id: "EN6", path: p, detail: "journey crate uses eval/invoke/command order/seed/fixture" });
+    let switchText = code.replace(S8_EXEMPT, "");
+    if (inJourney(p)) switchText = switchText.replace(/RIGHTKIT_QA_\w+/g, ""); // the journey runner reads rightkit-qa's own environment
+    if (SWITCH_GUARD_FILE.test(norm(p))) switchText = switchText.split("\n").filter((l) => !SWITCH_GUARD_LINE.test(l)).join("\n");
+    if (DOCS_DATA.test(norm(p))) switchText = "";
+    if (SWITCH.test(switchText)) fails.push({ id: "EN5", path: p, detail: "unapproved QA/test switch" });
+    if (inJourney(p) && JOURNEY_BAD.test(t.replace(NEGATED, " "))) fails.push({ id: "EN6", path: p, detail: "journey crate uses eval/invoke/command order/seed/fixture" });
     if (JUDGE.test(p) && f.appOwned) fails.push({ id: "EN7", path: p, detail: "app edits judge file" });
   }
   // EN2: an exception may only be declared in the exception file, and that file must parse and carry valid entries.
@@ -113,6 +173,18 @@ export function detectJourneyCrates(files, readFile) {
     try { text = String(readFile(f)); } catch { continue; }
     const name = /\[package\][^\[]*?^\s*name\s*=\s*"([^"]+)"/ms.exec(text)?.[1];
     if (name && /(?:^|-)(?:e2e|journeys?)$/.test(name)) out.add(dir);
+  }
+  // A journey adapter crate need not be named -e2e: the app's journeys.toml declares it as an [[adapter]] whose
+  // build names its manifest (`"--manifest-path", "hub/qa-e2e/Cargo.toml"`), and ci/gate.config.json qa.journeys may name another manifest.
+  const manifests = new Set(files.filter((x) => /(^|\/)journeys\.toml$/.test(x)));
+  try { const m = JSON.parse(String(readFile("ci/gate.config.json"))).qa?.journeys?.manifest; if (typeof m === "string" && files.includes(norm(m))) manifests.add(norm(m)); } catch { /* no config */ }
+  for (const mf of manifests) {
+    let text;
+    try { text = String(readFile(mf)); } catch { continue; }
+    for (const block of text.split(/^\s*\[\[adapter\]\]/m).slice(1)) {
+      const body = block.split(/^\s*\[\[/m)[0];
+      for (const m of body.matchAll(/"--manifest-path"\s*,\s*"([^"]+)\/Cargo\.toml"/g)) { const d = norm(m[1]).replace(/^\.\//, ""); if (d && d !== ".") out.add(`${d}/`); }
+    }
   }
   return out;
 }
