@@ -2,6 +2,12 @@
 
 ## 0.6.97
 
+- AA04 at the compile->package boundary (bogusyogi/rightkit#2005, HeardRight's GC-A36 review of t8):
+  - The sidecar staging runs beside the warm-up's builds, from the end of windows-identity. The warm-up keeps each group's result the moment it lands and writes a done file at its end. The staging stages each sidecar as its result lands, and builds itself only what the warm-up did not land.
+  - The staging child runs in the background, so the early app compile pass keeps planning.
+  - Its attribution walk takes the resident watcher's change scope, as the stage close does.
+  - The copy kept for the next run is written in the background, and the close waits for it.
+  - In t8 the broker's last build was followed by 3.4 s of staging, 2.5 s of early-pass tail and 3.9 s of census before the package's first request.
 - Pulse Tier 1 t8 (bogusyogi/rightkit#2003, #2004, #2005), four fixes:
   - AA18: the snapshot git view is seated once per gate process. The clippy/doc pass and the early app compile pass each seated it, so `config remote.origin.url`, `update-ref --no-deref`, `update-index -q --refresh` and `ls-files -z` ran twice per run.
   - AA04: when a clippy/doc pass runs first, the sidecar warm-up starts beside it, parked at a start barrier after its startup, plan and metadata. The pass releases it 1 s after its last row started, or once every row settled, so the builds queue behind that pass's last job and are never sent after the broker went idle (pulse-windows was sent 9.0 s late).

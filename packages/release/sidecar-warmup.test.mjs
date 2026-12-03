@@ -150,9 +150,12 @@ test("GC-A35: the compile stage orders warm-up, web-build, identity, settle, sid
   const web = at("ok = await stageWebBuildOnce(");
   const identity = at("ok = await stageWindowsIdentityOnce(");
   const settle = at("finally { if (sidecarWarm) await sidecarWarm.settle(");
-  const sidecars = at("ok = await stageSidecarsOnce(");
+  // AA04 (Pulse Tier 1 t8): beside a running warm-up the staging comes before the settle and stages each sidecar as it lands; without
+  // one (no warm-up started) it stays after the settle.
+  const beside = at("ok = await stageSidecarsOnce({ o, ds, root, git, configs: sidecarConfigs, appDir, cli, commonDir, commit, tree, stage, executor, warmPids: sidecarWarm.pids });");
+  const sidecars = body.indexOf("ok = await stageSidecarsOnce(", settle);
   const compile = at("if (ok) ok = (await (o.runCompile ??");
-  assert.ok(warm < web && web < identity && identity < settle && settle < sidecars && sidecars < compile, "warm-up < web-build < identity < settle < sidecar staging < app compile");
+  assert.ok(warm < web && web < identity && identity < beside && beside < settle && settle < sidecars && sidecars < compile, "warm-up < web-build < identity < staging beside the warm-up < settle < staging without one < app compile");
   assert.match(body.slice(settle - 80, settle + 160), /finally \{ if \(sidecarWarm\) await sidecarWarm\.settle\(\{ stop: !webAndIdentity \|\| !ok \|\| earlyFailed\(\) \}\); \}/, "the warm-up is settled on every path, killed when the stage or the early app compile fails");
   // On a broker host the app compile pass starts right after web-build, plans and looks up its rows beside identity, the
   // warm-up and the staging, and sends only when its gate opens after the staging (AA04, JOB_GAP).
@@ -160,7 +163,7 @@ test("GC-A35: the compile stage orders warm-up, web-build, identity, settle, sid
   const release = at("early.release(ok);");
   assert.ok(web < early && early < identity && sidecars < release && release < compile, "web-build < early app compile start < identity; staging < gate release");
   assert.match(body, /dispatchGate: gate/, "the early pass gets the gate");
-  assert.ok(body.slice(identity, sidecars).includes("if (ok && parkedPackage?.failure()) ok = false;"), "the parked-build guard still sits between identity and sidecar staging");
+  assert.ok(body.slice(identity, beside).includes("if (ok && parkedPackage?.failure()) ok = false;"), "the parked-build guard still sits between identity and sidecar staging");
 });
 
 test("AA04: a clippy/doc pass first starts the warm-up parked beside it and releases it as the pass's last broker job is sent", () => {
@@ -193,7 +196,7 @@ test("GC-A35: stage-sidecar takes --prebuild-only, and prebuild mode returns bef
   for (const writer of ["claimNativeOutputs(plan, ctx)", "claimRuntimeNotices(plan, ctx)", "const loaded = await loadMediaCatalogOf", "stageCargoBin(entry, ctx)", "fs.writeFileSync(receiptFile"]) {
     assert.ok(src.indexOf(writer, early) > early, `${writer} comes after the prebuild-only return`);
   }
-  assert.match(src.slice(early, early + 900), /return \{ prebuildOnly: true/);
+  assert.match(src.slice(early, early + 1800), /return \{ prebuildOnly: true/);
 });
 
 test("GC-A35: sidecarStagingCurrent is false with no recorded staging and with an unrelated state file", () => {

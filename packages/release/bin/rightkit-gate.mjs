@@ -2068,6 +2068,7 @@ async function runStages(o, args, root, git, io) {
       };
       const earlyFailed = () => Boolean(early?.ended && early.code !== 0);
       let webAndIdentity = false;
+      let stagedBeside = false;
       try {
       try {
       if (ok && parkedPackage?.failure()) ok = false;
@@ -2076,11 +2077,18 @@ async function runStages(o, args, root, git, io) {
       if (ok && parkedPackage?.failure()) ok = false;
       if (ok && ds) ok = await stageWindowsIdentityOnce({ o, ds, root, git, appDir, cli, commonDir, commit, tree, stage, executor });
       webAndIdentity = true;
+      // AA04 (Pulse Tier 1 t8): the staging starts here, beside the warm-up's builds still running, and stages each sidecar as its
+      // build lands, so the broker's last build is followed by one sidecar's staging, not all of them (3.4 s in t8).
+      if (ok && earlyFailed()) ok = false;
+      if (ok && parkedPackage?.failure()) ok = false;
+      if (ok && ds && sidecarWarm?.pids?.size) { ok = await stageSidecarsOnce({ o, ds, root, git, configs: sidecarConfigs, appDir, cli, commonDir, commit, tree, stage, executor, warmPids: sidecarWarm.pids }); stagedBeside = true; }
       } finally { if (sidecarWarm) await sidecarWarm.settle({ stop: !webAndIdentity || !ok || earlyFailed() }); }
       if (ok && earlyFailed()) ok = false;
       if (ok && parkedPackage?.failure()) ok = false;
-      if (ok && ds) ok = await stageSidecarsOnce({ o, ds, root, git, configs: sidecarConfigs, appDir, cli, commonDir, commit, tree, stage, executor });
-      else for (const config of ok ? sidecarConfigs : []) if (!await rightRelease(stage, ["stage-sidecar", "--config", path.join(root, config)])) { ok = false; break; }
+      if (!stagedBeside) {
+        if (ok && ds) ok = await stageSidecarsOnce({ o, ds, root, git, configs: sidecarConfigs, appDir, cli, commonDir, commit, tree, stage, executor });
+        else for (const config of ok ? sidecarConfigs : []) if (!await rightRelease(stage, ["stage-sidecar", "--config", path.join(root, config)])) { ok = false; break; }
+      }
       if (ok && parkedPackage?.failure()) ok = false;
       if (ok && admissionAfterStaging) {
         let appWorkspaces = [];
@@ -2310,6 +2318,18 @@ export async function snapshotChangeScope(o, ds) {
   return { scope: { exact: base.changed, roots: base.renamed }, generation: reply.generation };
 }
 
+// AA04 (Pulse Tier 1 t8): the sidecar staging's attribution walk ran over the whole snapshot between the last broker job and the package's
+// first request. With a current resident watcher only what it says changed is walked; every other entry stands as the last proof left it.
+// The close still walks and verifies what changed, so nothing is admitted on this walk alone.
+export async function scopedDoorWalk(o, ds, root, before) {
+  const change = await snapshotChangeScope(o, ds);
+  if (!change.scope) return walkDoorSnapshot(o, ds, root);
+  const { inWalkScope } = await import("../stage-ledger.mjs");
+  const scoped = await walkDoorSnapshot(o, ds, root, { scope: change.scope });
+  const kept = (before ?? []).filter((e) => !inWalkScope(change.scope, e.path, o.platform)).map(({ kind, producer, ...e }) => { void kind; void producer; return e; });
+  return { entries: [...kept, ...scoped.entries].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)), problems: scoped.problems, scoped: true };
+}
+
 export async function openSnapshotStage({ o, ds, root, stage, tag = "rightkit-gate:" }) {
   if (!ds.lock.held()) { o.err(`${tag} RK_CHECK_ERROR: [${stage}] the snapshot lock ${ds.lock.token} is no longer held`); return false; }
   // The stage before this one closed by walking and verifying these same bytes, under the same held lock, with no job run since: a second
@@ -2367,6 +2387,7 @@ export function packageSignedInPlace({ ds, receipt, readFile = (f) => fs.readFil
 }
 
 export async function closeSnapshotStage({ o, ds, root, stage, step = "stage", tag = "rightkit-gate:", signedInPlace = new Map() }) {
+  if (ds.sidecarKeeps?.length) await Promise.all(ds.sidecarKeeps.splice(0));
   if (!ds.lock.held()) { o.err(`${tag} RK_CHECK_ERROR: [${stage}] the snapshot lock ${ds.lock.token} is no longer held`); return { ok: false, entries: ds.ledger?.entries ?? [] }; }
   const { entryKey, inWalkScope } = await import("../stage-ledger.mjs");
   const change = await snapshotChangeScope(o, ds);
@@ -2530,7 +2551,7 @@ export function concreteHostTarget(o = {}) {
   try { return hostTarget(o.platform ?? process.platform, o.arch ?? process.arch); } catch { return "host"; }
 }
 
-async function stageSidecarsOnceUnlocked({ o, ds, root, git = null, configs, appDir, cli, commonDir, commit, tree, stage, executor = null, tag = "rightkit-gate:", target = null }) {
+async function stageSidecarsOnceUnlocked({ o, ds, root, git = null, configs, appDir, cli, commonDir, commit, tree, stage, executor = null, tag = "rightkit-gate:", target = null, warmPids = null }) {
   const staged = ds.sidecarsStaged instanceof Set ? ds.sidecarsStaged : (ds.sidecarsStaged = new Set());
   const key = target ?? concreteHostTarget(o);
   const markStaged = () => { const e = (ds.stagedEnv ??= {}); e.RK_GATE_SIDECARS_STAGED = snapshotAppRootOf(ds.path, appDir); e.RK_GATE_SIDECARS_TARGET = key; };
@@ -2562,7 +2583,13 @@ async function stageSidecarsOnceUnlocked({ o, ds, root, git = null, configs, app
     let r;
     try {
       o.out(`${tag} [${stage}] right-release stage-sidecar --config ${path.join(ds.path, config)}${target ? ` --target ${target}` : ""}${unchanged ? " --if-stale (its sources are those of the last staging: the staged files are checked, nothing is built)" : ""} (from the snapshot ${ds.path})`);
-      r = (o.spawnCapture ?? ((cmd, a, opts) => spawnInherit(cmd, a, { ...opts, encoding: "utf8", maxBuffer: 1 << 26 })))(process.execPath, [cli, "stage-sidecar", "--config", path.join(ds.path, config), ...(target ? ["--target", target] : []), ...(unchanged ? ["--if-stale"] : []), "--json"], { cwd: snapshotAppRootOf(ds.path, appDir), env: carriedEnv(carrier, { ...cleanEnv, ...run.env, ...(ds.sidecarPrebuiltDir ? { [SIDECAR_PREBUILT_ENV]: ds.sidecarPrebuiltDir } : {}), RIGHTKIT_BUILD_MODE: "release" }) });
+      // AA04: beside a live warm-up the staging names its process and runs in the background, so this event loop (the early app
+      // compile pass's planning) keeps running while the staging waits for builds to land; it stages each as it lands.
+      const warmPid = warmPids?.get(config) ?? null;
+      const stageArgs = [cli, "stage-sidecar", "--config", path.join(ds.path, config), ...(target ? ["--target", target] : []), ...(unchanged ? ["--if-stale"] : []), "--json"];
+      const stageOpts = { cwd: snapshotAppRootOf(ds.path, appDir), env: carriedEnv(carrier, { ...cleanEnv, ...run.env, ...(ds.sidecarPrebuiltDir ? { [SIDECAR_PREBUILT_ENV]: ds.sidecarPrebuiltDir } : {}), ...(warmPid && ds.sidecarPrebuiltDir ? { [SIDECAR_WARMUP_PID_ENV]: String(warmPid) } : {}), RIGHTKIT_BUILD_MODE: "release" }) };
+      if (warmPid && ds.sidecarPrebuiltDir && !o.spawnCapture) { o.out(`${tag} [${stage}] stage-sidecar ${config}: staged beside the warm-up (pid ${warmPid}); each sidecar is staged as its build lands`); r = await (o.launchBackground ?? launchBackground)(process.execPath, stageArgs, stageOpts).done; }
+      else r = (o.spawnCapture ?? ((cmd, a, opts) => spawnInherit(cmd, a, { ...opts, encoding: "utf8", maxBuffer: 1 << 26 })))(process.execPath, stageArgs, stageOpts);
     } finally { endRun(run); }
     const carriedOk = await carrier.finish({ stage });
     if (r?.stderr) o.err(String(r.stderr).trimEnd());
@@ -2571,7 +2598,7 @@ async function stageSidecarsOnceUnlocked({ o, ds, root, git = null, configs, app
     let result;
     try { result = JSON.parse(String(r.stdout ?? "").trim()); } catch { o.err(`${tag} RK_CHECK_ERROR: [${stage}] stage-sidecar --json for ${config} did not print its result; its writes cannot be attributed`); return false; }
     let walked;
-    try { walked = await walkDoorSnapshot(o, ds, root); } catch (e) { o.err(`${tag} RK_CHECK_ERROR: [${stage}] ${e.message}`); return false; }
+    try { walked = await scopedDoorWalk(o, ds, root, before); } catch (e) { o.err(`${tag} RK_CHECK_ERROR: [${stage}] ${e.message}`); return false; }
     const configDir = path.posix.dirname(String(config).replaceAll("\\", "/"));
     const underApp = (rel) => (configDir === "." ? rel : `${configDir}/${rel}`).replaceAll("\\", "/");
     const receiptAbs = typeof result.receiptPath === "string" ? path.relative(ds.path, result.receiptPath).split(path.sep).join("/") : null;
@@ -2581,16 +2608,20 @@ async function stageSidecarsOnceUnlocked({ o, ds, root, git = null, configs, app
     const priorByPath = new Map(before.map((e) => [e.path, e]));
     ds.ledger = { entries: walked.entries.map((e) => (priorPaths.has(e.path) && priorByPath.get(e.path).sha256 === e.sha256 ? priorByPath.get(e.path) : { ...e, kind: "staged", producer: { stage: "sidecar", step: config } })) };
     if (receiptAbs) { try { (ds.stagedReceipts ??= new Map()).set(receiptAbs, fs.readFileSync(path.join(ds.path, receiptAbs), "utf8")); } catch {  } }
-    try {
+    // AA04 (Pulse Tier 1 t8): the copy kept for the next run (244 MB of programs) is no input of this run. Beside a warm-up it is
+    // written in the background, beside the app compile pass's tail, and the stage close waits for it (ds.sidecarKeeps).
+    const keepState = async () => { try {
       const dirs = git ? sidecarSourceDirs({ git, commit, result }) : null;
       const byTree = !dirs && treeScopedStaging(result);
       const recorded = dirs ? partsNow(dirs) : byTree ? treeParts() : null;
       const k = keyOf(recorded); const sha = receiptAbs ? stagedFilesDigest(path.join(ds.path, receiptAbs)) : null;
       let kept = null;
-      if (k && sha) { try { const files = [...new Set([receiptAbs, ...[...reportedPaths(result)].map(underApp)])]; fs.rmSync(keptDir, { recursive: true, force: true }); for (const rel of files) { const from = path.join(ds.path, ...rel.split("/")); const to = path.join(keptDir, ...rel.split("/")); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); const st = fs.statSync(from); fs.utimesSync(to, st.atime, st.mtime); } kept = files; } catch (e) { kept = null; o.out(tag + " [" + stage + "] stage-sidecar " + config + ": the staging was not kept (" + e.message + "); the next run builds again"); } }
+      if (k && sha) { try { const files = [...new Set([receiptAbs, ...[...reportedPaths(result)].map(underApp)])]; await fs.promises.rm(keptDir, { recursive: true, force: true }); for (const rel of files) { const from = path.join(ds.path, ...rel.split("/")); const to = path.join(keptDir, ...rel.split("/")); await fs.promises.mkdir(path.dirname(to), { recursive: true }); await fs.promises.copyFile(from, to); const st = await fs.promises.stat(from); await fs.promises.utimes(to, st.atime, st.mtime); } kept = files; } catch (e) { kept = null; o.out(tag + " [" + stage + "] stage-sidecar " + config + ": the staging was not kept (" + e.message + "); the next run builds again"); } }
       if (k && sha) { fs.mkdirSync(path.dirname(stateFile), { recursive: true }); const tmp = `${stateFile}.${process.pid}.tmp`; fs.writeFileSync(tmp, `${JSON.stringify({ schema: 2, key: k, parts: recorded, dirs, ...(byTree ? { scope: "tree" } : {}), receipt: receiptAbs, receiptSha256: sha, ...(kept ? { kept } : {}) })}\n`); fs.renameSync(tmp, stateFile); }
       else fs.rmSync(stateFile, { force: true });
-    } catch (e) { o.out(`${tag} [${stage}] stage-sidecar ${config}: the staging state was not recorded (${e.message}); the next run stages again`); }
+    } catch (e) { o.out(`${tag} [${stage}] stage-sidecar ${config}: the staging state was not recorded (${e.message}); the next run stages again`); } };
+    if (warmPids?.get(config)) (ds.sidecarKeeps ??= []).push(keepState());
+    else await keepState();
   }
   markStaged();
   return true;
@@ -2643,11 +2674,19 @@ async function underStagingLock({ o, ds }, fn) {
   const { withSnapshotStagingLock } = await import("../snapshot.mjs");
   return await withSnapshotStagingLock(ds.path, fn);
 }
-// The warm-up's results serve only the staging of the same run; the folder goes when that staging ends.
+// The warm-up's results serve only the staging of the same run; the folder goes when that staging ends, or, when the staging ran beside
+// the warm-up (AA04), when the warm-up is settled. RK_SIDECAR_WARMUP_PID names the warm-up's process to that staging (stage-sidecar.mjs).
 export const SIDECAR_PREBUILT_ENV = "RK_SIDECAR_PREBUILT_DIR";
+export const SIDECAR_WARMUP_PID_ENV = "RK_SIDECAR_WARMUP_PID";
 export const stageSidecarsOnce = (args) => underStagingLock(args, async () => {
+  const beside = Boolean(args.warmPids?.size);
+  if (beside && args.ds) args.ds.sidecarStagingPending = true;
   try { return await stageSidecarsOnceUnlocked(args); }
-  finally { const dir = args.ds?.sidecarPrebuiltDir; if (dir) { args.ds.sidecarPrebuiltDir = null; try { fs.rmSync(dir, { recursive: true, force: true }); } catch {  } } }
+  finally {
+    if (args.ds) args.ds.sidecarStagingPending = false;
+    const dir = args.ds?.sidecarPrebuiltDir;
+    if (dir && !beside) { args.ds.sidecarPrebuiltDir = null; try { fs.rmSync(dir, { recursive: true, force: true }); } catch {  } }
+  }
 });
 
 // GC-A35: true when the sidecar staging recorded for this config still matches the commit's sources, so the staging step restores
@@ -2681,13 +2720,9 @@ export function launchBackground(cmd, args, opts = {}) {
     child.once("error", (error) => finish(null, error));
     child.once("close", (status) => finish(status));
   });
-  return { done, kill: () => { try { child.kill(); } catch {  } } };
+  return { done, pid: child.pid ?? null, kill: () => { try { child.kill(); } catch {  } } };
 }
 
-// GC-A35: the broker must hold queued work while the gate does local work. The sidecar cargo-bin builds do not read the web build's dist or
-// the identity package, so they are submitted first (stage-sidecar --prebuild-only: it writes nothing under the snapshot) and run on
-// the broker while web-build and windows-identity run here. settle() collects them; the staging that follows is authoritative and
-// stays where it was, so its ledger, attribution and failure codes are unchanged. A failed or stopped warm-up never fails the stage by itself.
 // NN09: a sidecar build sent alone because combining it would change its dependencies' features is a reasoned split, not a missed
 // merge. The warm-up returns each split (stage-sidecar --prebuild-only --json `splits`); the gate prints it and appends it to
 // <runs>/rightkit-nn09-splits/splits.jsonl ({at, commit, config, argv, reason}), where the contract measurement reads the reason.
@@ -2705,6 +2740,10 @@ export function recordSidecarSplits({ o, stage, tag = "rightkit-gate:", config, 
   return splits;
 }
 
+// GC-A35: the broker must hold queued work while the gate does local work. The sidecar cargo-bin builds do not read the web build's dist or
+// the identity package, so they are submitted first (stage-sidecar --prebuild-only: it writes nothing under the snapshot) and run on
+// the broker while web-build and windows-identity run here. settle() collects them; the staging that follows is authoritative and
+// stays where it was, so its ledger, attribution and failure codes are unchanged. A failed or stopped warm-up never fails the stage by itself.
 export async function startSidecarWarmups({ o, ds, root, git = null, configs, appDir, cli, commonDir, commit, tree, stage, executor = null, parked = false, tag = "rightkit-gate:" }) {
   const none = { started: 0, open() {}, async settle() { return true; } };
   if (!ds || executor?.kind !== "broker" || !configs.length) return none;
@@ -2741,6 +2780,7 @@ export async function startSidecarWarmups({ o, ds, root, git = null, configs, ap
   if (!jobs.length && barrier) fs.rmSync(barrier.dir, { recursive: true, force: true });
   return {
     started: jobs.length,
+    pids: new Map(jobs.filter((job) => Number.isInteger(job.child.pid)).map((job) => [job.config, job.child.pid])),
     open() { if (barrier && jobs.length && !barrier.said) { sayBarrier({ go: true, env: {} }); o.out(`${tag} [${stage}] sidecar warm-up: released; the clippy/doc pass has sent its last broker job`); } },
     async settle({ stop = false } = {}) {
       if (barrier) sayBarrier(stop ? { stop: "the stage is failing" } : { go: true, env: {} });
@@ -2757,6 +2797,7 @@ export async function startSidecarWarmups({ o, ds, root, git = null, configs, ap
         }
       }
       if (barrier) fs.rmSync(barrier.dir, { recursive: true, force: true });
+      if (ds.sidecarPrebuiltDir && !ds.sidecarStagingPending) { const dir = ds.sidecarPrebuiltDir; ds.sidecarPrebuiltDir = null; try { fs.rmSync(dir, { recursive: true, force: true }); } catch {  } }
       return true;
     },
   };

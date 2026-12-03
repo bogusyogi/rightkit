@@ -1033,6 +1033,18 @@ export function cargoBinGroups(entries, ctx) {
 // removes it when the staging ends). The staging reuses a result whose program still has the sha256 recorded when its build finished,
 // and builds everything else itself (Pulse t7: each of seven sidecar release builds was sent twice).
 export const SIDECAR_PREBUILT_ENV = "RK_SIDECAR_PREBUILT_DIR";
+// AA04 (Pulse Tier 1 t8): the staging runs beside the warm-up's builds, not after them. The gate names the warm-up's process here; the
+// staging stages each sidecar as its result lands in the folder, and treats the warm-up as over once it wrote its done file or its
+// process is gone. A sidecar the warm-up did not land is built by the staging itself, as before.
+export const SIDECAR_WARMUP_PID_ENV = "RK_SIDECAR_WARMUP_PID";
+export const warmupDoneFile = (dir, pid) => path.join(dir, `warmup-done-${pid}.json`);
+const processAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };
+function liveWarmupOf(ctx) {
+  const dir = ctx.env?.[SIDECAR_PREBUILT_ENV]; const pid = Number(ctx.env?.[SIDECAR_WARMUP_PID_ENV]);
+  if (!dir || !Number.isInteger(pid) || pid <= 0) return null;
+  const fs = ctx.fs ?? nodeFs; const alive = ctx.processAlive ?? processAlive;
+  return { dir, pid, over: () => fs.existsSync(warmupDoneFile(dir, pid)) || !alive(pid) };
+}
 function prebuiltFile(dir, entry, ctx) {
   const { manifestFile, args, buildEnv } = cargoBuildPlan(entry, ctx, ctx.target.triple);
   return path.join(dir, `${sha256Of(Buffer.from(JSON.stringify([path.resolve(ctx.appRoot), manifestFile ?? null, args, buildEnv.CARGO_TARGET_DIR ?? null])))}.json`);
@@ -1044,25 +1056,28 @@ function builtProgramOf(entry, ctx, result) {
   if (typeof result?.outputDir !== "string" || !path.isAbsolute(result.outputDir)) return null;
   return builtBinaryCandidates({ targetDir: result.outputDir, targetDirs: [], triple: ctx.target.triple, profile: "release", bin: entry.bin, windows: ctx.windows }).find((file) => fs.existsSync(file)) ?? null;
 }
-export function savePrebuiltResults(plan, ctx, results) {
+export function savePrebuiltResults(plan, ctx, results, only = null) {
   const dir = ctx.env?.[SIDECAR_PREBUILT_ENV];
   const fs = ctx.fs ?? nodeFs;
   let kept = 0;
   if (!dir) return kept;
-  for (const entry of plan.entries.filter((e) => !e.skipped && e.kind === "cargo-bin")) {
+  for (const entry of plan.entries.filter((e) => !e.skipped && e.kind === "cargo-bin" && (!only || only.has(e.index)))) {
     const r = results.get(entry.index);
     if (!r || r.error || r.status !== 0) continue;
     const program = builtProgramOf(entry, ctx, r);
     if (!program) continue;
     try {
       fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(prebuiltFile(dir, entry, ctx), JSON.stringify({ bin: entry.bin, stdout: String(r.stdout ?? ""), ...(typeof r.outputDir === "string" ? { outputDir: r.outputDir } : {}), program, sha256: sha256Of(fs.readFileSync(program)) }));
+      // Written whole, then renamed: the staging may read the folder while the warm-up still lands builds (AA04).
+      const file = prebuiltFile(dir, entry, ctx); const tmp = `${file}.${ctx.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ bin: entry.bin, stdout: String(r.stdout ?? ""), ...(typeof r.outputDir === "string" ? { outputDir: r.outputDir } : {}), program, sha256: sha256Of(fs.readFileSync(program)) }));
+      fs.renameSync(tmp, file);
       kept += 1;
     } catch (error) { ctx.log(`stage-sidecar: the warm-up result of ${entry.bin} was not kept (${error.message}); the staging builds it`); }
   }
   return kept;
 }
-export function reusablePrebuiltResults(plan, ctx) {
+export function reusablePrebuiltResults(plan, ctx, { quiet = false } = {}) {
   const dir = ctx.env?.[SIDECAR_PREBUILT_ENV];
   const fs = ctx.fs ?? nodeFs;
   const out = new Map();
@@ -1074,7 +1089,7 @@ export function reusablePrebuiltResults(plan, ctx) {
     let now = null;
     try { now = sha256Of(fs.readFileSync(kept.program)); } catch {  }
     if (kept.bin !== entry.bin || typeof kept.sha256 !== "string" || now !== kept.sha256 || builtProgramOf(entry, ctx, result) !== kept.program) {
-      ctx.log(`stage-sidecar: the warm-up result of ${entry.bin} does not match its program now; the staging builds it`);
+      if (!quiet) ctx.log(`stage-sidecar: the warm-up result of ${entry.bin} does not match its program now; the staging builds it`);
       continue;
     }
     ctx.log(`stage-sidecar: ${entry.bin} comes from this run's warm-up build (sha256 ${kept.sha256.slice(0, 12)}); it is not sent to the broker again (AA18)`);
@@ -1085,7 +1100,26 @@ export function reusablePrebuiltResults(plan, ctx) {
 
 // Cargo-bin entries of one target are submitted together as carried seam calls, one per compatible group (NN09); a group's
 // cargo builds its programs in parallel in the one warm target directory, and each entry stages from the group's result.
-async function prebuildCargoBins(plan, ctx, { min = 2, skip = new Map(), barrier = false } = {}) {
+/**
+ * AA04: stage each pending cargo-bin entry as its warm-up result lands. `over()` is true once the warm-up wrote its done file or its
+ * process is gone; then whatever did not land is built here (`buildRest`, the staging's own sends) and staged. Entries are staged in
+ * the order their results land; the caller puts the staged files back in manifest order.
+ */
+export async function stageAsLanded({ pending, over, landedOf, buildRest, stage, sleep, pollMs = 50 }) {
+  const left = [...pending];
+  while (left.length) {
+    const ended = over();
+    const landed = landedOf(left, !ended);
+    for (const entry of left.filter((e) => landed.has(e.index))) { await stage(entry, landed.get(entry.index)); left.splice(left.indexOf(entry), 1); }
+    if (ended && left.length) {
+      const built = await buildRest([...left]);
+      for (const entry of [...left]) { await stage(entry, built.get(entry.index) ?? null); left.splice(left.indexOf(entry), 1); }
+    }
+    if (left.length) await sleep(pollMs);
+  }
+}
+
+async function prebuildCargoBins(plan, ctx, { min = 2, skip = new Map(), barrier = false, onLanded = null } = {}) {
   const entries = plan.entries.filter((entry) => !entry.skipped && entry.kind === "cargo-bin" && !skip.has(entry.index));
   if (entries.length < min || ctx.target.arch === "universal" || !carriedCargoMapOf(ctx.env)?.map) return new Map();
   const { runCargoOnThread } = await import("./cargo-thread.mjs");
@@ -1104,7 +1138,8 @@ async function prebuildCargoBins(plan, ctx, { min = 2, skip = new Map(), barrier
     const split = group.length === 1 ? ctx.splits?.get(group[0].index) : null;
     if (split) split.argv = call.slice(1);
     ctx.log(`stage-sidecar: rightkit ${call.join(" ")} (${group.length} program(s); ${groups.length} call(s) for ${entries.length} sidecar build(s))`);
-    return runCargoOnThread(call.slice(1), { cwd: ctx.appRoot, env: buildEnv, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, shell: false, windowsHide: true, stdio: ["inherit", "pipe", "inherit"] });
+    const sent = runCargoOnThread(call.slice(1), { cwd: ctx.appRoot, env: buildEnv, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, shell: false, windowsHide: true, stdio: ["inherit", "pipe", "inherit"] });
+    return onLanded ? Promise.resolve(sent).then((r) => { try { onLanded(group, r); } catch {  } return r; }) : sent;
   }));
   return new Map(groups.flatMap((group, i) => group.map((entry) => [entry.index, results[i]])));
 }
@@ -2088,14 +2123,21 @@ export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifSt
     makeTempDir: deps.makeTempDir ?? (() => nodeFs.mkdtempSync(path.join(os.tmpdir(), "rightkit-stage-"))),
     removeDir: deps.removeDir ?? ((dir) => nodeFs.rmSync(dir, { recursive: true, force: true })),
     ...(deps.awaitBarrier ? { awaitBarrier: deps.awaitBarrier } : {}),
+    ...(deps.processAlive ? { processAlive: deps.processAlive } : {}),
   };
   // GC-A35: submit this app's cargo-bin builds to the broker and stop. Nothing is claimed, cleaned, copied or written under the app or
   // its cache root, so the gate can run it beside a local step that writes the snapshot; the real staging that follows finds the builds done.
   if (prebuildOnly) {
     assertNotNested(plan, env);
-    const prebuilt = deps.run ? new Map() : await prebuildCargoBins(plan, ctx, { min: 1, barrier: true });
+    // AA04: each group's result is kept the moment it lands, so the staging beside it can stage that sidecar at once.
+    let kept = 0; let prebuilt = new Map();
+    const land = (group, r) => { kept += savePrebuiltResults(plan, ctx, new Map(group.map((entry) => [entry.index, r])), new Set(group.map((entry) => entry.index))); };
+    try { prebuilt = deps.run ? new Map() : await prebuildCargoBins(plan, ctx, { min: 1, barrier: true, onLanded: land }); }
+    finally {
+      const dir = env[SIDECAR_PREBUILT_ENV];
+      if (dir) { try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(warmupDoneFile(dir, ctx.pid), `${JSON.stringify({ pid: ctx.pid, kept })}\n`); } catch {  } }
+    }
     const failed = [...prebuilt.values()].filter((r) => r?.error || r?.status !== 0).length;
-    const kept = savePrebuiltResults(plan, ctx, prebuilt);
     // NN09: every split is returned with its reason and the cargo argv it was sent as, so the gate records it for the run (Pulse t8:
     // run-pulse built alone because pulse-sys resolves without windows-api alone; the reason was only on the warm-up's stderr).
     const splits = [...(ctx.splits?.values() ?? [])].filter((s) => Array.isArray(s.argv));
@@ -2134,25 +2176,45 @@ export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifSt
   if (current) return { receipt: current, receiptPath: path.resolve(appRoot, plan.receiptPath), files: current.files, externalBinNames: current.files.filter((file) => file.externalBin).map((file) => file.name), unchanged: true };
   assertNotNested(plan, env);
   if (!runtimeRows.size) await claimNativeOutputs(plan, ctx);
+  // AA04: beside a live warm-up the staging takes each landed result at once and waits only for the builds still running. A runtime
+  // manifest reads the files staged before it, so a plan with one waits for the whole warm-up and stages in order, as before.
+  let live = deps.run ? null : liveWarmupOf(ctx);
+  const pollMs = deps.pollMs ?? 50;
+  const sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  if (live && plan.entries.some((entry) => !entry.skipped && entry.kind === "runtime-manifest")) { while (!live.over()) await sleep(pollMs); live = null; }
   if (!deps.run) {
-    const reused = reusablePrebuiltResults(plan, ctx);
-    ctx.prebuilt = new Map([...reused, ...(await prebuildCargoBins(plan, ctx, { skip: reused }))]);
+    const reused = reusablePrebuiltResults(plan, ctx, { quiet: Boolean(live) });
+    ctx.prebuilt = new Map([...reused, ...(live ? [] : await prebuildCargoBins(plan, ctx, { skip: reused }))]);
   }
   const files = [];
   const skipped = [];
+  const stageEntry = async (entry) => (entry.kind === "runtime-manifest" ? stageRuntimeManifest(entry, ctx, plan, files, runtimeRows.get(entry.index))
+    : entry.kind === "cargo-bin" ? stageCargoBin(entry, ctx)
+    : entry.kind === "ffmpeg" ? await stageFfmpeg(entry, ctx)
+      : entry.kind === "onnxruntime" || entry.kind === "native-library" ? await stageNativeLibrary(entry, ctx)
+        : entry.kind === "command" ? stageCommand(entry, ctx)
+          : entry.kind === "remote" ? await stageRemote(entry, ctx)
+            : entry.kind === "cmake" ? stageCmake(entry, ctx)
+              : entry.kind === "prebuilt" ? await stagePrebuilt(entry, ctx)
+                : stageResource(entry, ctx));
+  const slots = new Map();
+  const pending = [];
   for (const entry of plan.entries) {
     if (entry.skipped) { skipped.push({ kind: entry.kind, index: entry.index, platforms: entry.platforms }); continue; }
-    const staged = entry.kind === "runtime-manifest" ? stageRuntimeManifest(entry, ctx, plan, files, runtimeRows.get(entry.index))
-      : entry.kind === "cargo-bin" ? stageCargoBin(entry, ctx)
-      : entry.kind === "ffmpeg" ? await stageFfmpeg(entry, ctx)
-        : entry.kind === "onnxruntime" || entry.kind === "native-library" ? await stageNativeLibrary(entry, ctx)
-          : entry.kind === "command" ? stageCommand(entry, ctx)
-            : entry.kind === "remote" ? await stageRemote(entry, ctx)
-              : entry.kind === "cmake" ? stageCmake(entry, ctx)
-                : entry.kind === "prebuilt" ? await stagePrebuilt(entry, ctx)
-                  : stageResource(entry, ctx);
+    if (live && entry.kind === "cargo-bin" && !ctx.prebuilt?.has(entry.index)) { pending.push(entry); continue; }
+    const staged = await stageEntry(entry);
+    slots.set(entry.index, staged);
     files.push(...staged);
   }
+  if (pending.length) {
+    await stageAsLanded({
+      pending, over: live.over, sleep, pollMs,
+      landedOf: (entries, quiet) => reusablePrebuiltResults({ entries }, ctx, { quiet }),
+      buildRest: (entries) => prebuildCargoBins({ entries }, ctx),
+      stage: async (entry, result) => { if (result) ctx.prebuilt.set(entry.index, result); slots.set(entry.index, await stageEntry(entry)); },
+    });
+  }
+  if (live) files.splice(0, files.length, ...[...slots.keys()].sort((a, b) => a - b).flatMap((index) => slots.get(index)));
   if (runtimeRows.size) checkRuntimeBundleOutput(appRoot, plan.stageDir, fs);
   const wiped = plan.wipeStageDir ? wipeStaleStageDir(ctx, plan, files.map((file) => path.resolve(appRoot, file.path))) : [];
   const receipt = {
