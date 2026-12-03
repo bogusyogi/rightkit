@@ -88,6 +88,14 @@ impl Tool for UndoEditTool {
             ));
         }
 
+        // EFX-2: refuse while another session or worker holds a lease on an overlapping folder.
+        // Nothing has been read or written yet, so the files are untouched.
+        if let Err(refusal) =
+            crate::effect_receipt_store::check_rewind_allowed(&ctx.workspace_root, &ctx.session_id)
+        {
+            return ToolResult::error(refusal.message());
+        }
+
         // ENG-18: bounded undo — when the caller names the specific receipt
         // it wants unwound, refuse if some later mutation has already
         // touched this path. Without a target id (the common "just undo my

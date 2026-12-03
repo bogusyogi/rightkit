@@ -41,6 +41,55 @@ pub struct ToolInvocationCancellationRow {
     pub created_at: String,
 }
 
+/// One durable effect receipt: a mutation attempt the undo conflict ledger must still know after a
+/// restart. `id` is monotonic within the session; `paths_json` is a JSON array of path strings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectReceiptStoreRow {
+    pub session_id: String,
+    pub id: i64,
+    pub paths_json: String,
+    pub summary: String,
+    /// `success` or `error`.
+    pub result_kind: String,
+    pub result_error: Option<String>,
+    /// Nanoseconds since the Unix epoch, as decimal text (a u128 does not fit an integer column).
+    pub recorded_at_ns: String,
+}
+
+/// A live capability lease that another session holds on a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceLeaseHolder {
+    pub lease_id: String,
+    pub session_id: String,
+    pub canonical_workspace: String,
+    pub expires_at: String,
+}
+
+/// Lower-cased, `/`-separated, no trailing separator: the form two folders are compared in.
+fn normalized_folder(path: &str) -> String {
+    let mut folder = path.replace('\\', "/");
+    while folder.len() > 1 && folder.ends_with('/') {
+        folder.pop();
+    }
+    if cfg!(any(windows, target_os = "macos")) {
+        folder = folder.to_lowercase();
+    }
+    folder
+}
+
+/// True when one folder is the other or lies inside it (on a path-component boundary).
+fn folders_overlap(a: &str, b: &str) -> bool {
+    let (a, b) = (normalized_folder(a), normalized_folder(b));
+    let inside = |outer: &str, inner: &str| {
+        inner == outer
+            || outer == "/"
+            || inner
+                .strip_prefix(outer)
+                .is_some_and(|rest| rest.starts_with('/'))
+    };
+    inside(&a, &b) || inside(&b, &a)
+}
+
 impl Storage {
     pub fn upsert_tool_invocation(&self, row: &ToolInvocationStoreRow) -> Result<()> {
         self.conn.execute(
@@ -183,6 +232,134 @@ impl Storage {
             out.push(row?);
         }
         Ok(out)
+    }
+
+    /// Store one effect receipt and keep only the newest `keep` receipts of the session. The ledger
+    /// is bounded as the in-memory one was; the prune runs in the same call.
+    pub fn append_effect_receipt(&self, row: &EffectReceiptStoreRow, keep: usize) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO effect_receipts \
+             (session_id, id, paths_json, summary, result_kind, result_error, recorded_at_ns) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                row.session_id,
+                row.id,
+                row.paths_json,
+                row.summary,
+                row.result_kind,
+                row.result_error,
+                row.recorded_at_ns,
+            ],
+        )?;
+        self.conn.execute(
+            "DELETE FROM effect_receipts WHERE session_id = ?1 AND id <= \
+             (SELECT id FROM effect_receipts WHERE session_id = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)",
+            params![row.session_id, keep as i64],
+        )?;
+        Ok(())
+    }
+
+    /// The newest `limit` effect receipts of a session, oldest first.
+    pub fn list_effect_receipts_for_session(
+        &self,
+        session_id: &str,
+        limit: usize,
+    ) -> Result<Vec<EffectReceiptStoreRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT session_id, id, paths_json, summary, result_kind, result_error, recorded_at_ns \
+             FROM effect_receipts WHERE session_id = ?1 ORDER BY id DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![session_id, limit as i64], |row| {
+            Ok(EffectReceiptStoreRow {
+                session_id: row.get(0)?,
+                id: row.get(1)?,
+                paths_json: row.get(2)?,
+                summary: row.get(3)?,
+                result_kind: row.get(4)?,
+                result_error: row.get(5)?,
+                recorded_at_ns: row.get(6)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        out.reverse();
+        Ok(out)
+    }
+
+    /// Drop every effect receipt of a session. Returns how many rows went.
+    pub fn delete_effect_receipts_for_session(&self, session_id: &str) -> Result<usize> {
+        Ok(self.conn.execute(
+            "DELETE FROM effect_receipts WHERE session_id = ?1",
+            [session_id],
+        )?)
+    }
+
+    /// Unrevoked, unexpired capability leases held by sessions other than `except_session` on a
+    /// folder that is `workspace`, contains it or lies inside it. `now` is in the same text form as
+    /// `expires_at`. A rewind of `workspace` is refused while this list is not empty.
+    pub fn list_workspace_leases_overlapping(
+        &self,
+        workspace: &str,
+        except_session: &str,
+        now: &str,
+    ) -> Result<Vec<WorkspaceLeaseHolder>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, session_id, canonical_workspace, expires_at FROM session_capability_leases \
+             WHERE session_id <> ?1 AND revoked_at IS NULL AND expires_at > ?2 \
+             ORDER BY created_at ASC, id ASC",
+        )?;
+        let rows = stmt.query_map(params![except_session, now], |row| {
+            Ok(WorkspaceLeaseHolder {
+                lease_id: row.get(0)?,
+                session_id: row.get(1)?,
+                canonical_workspace: row.get(2)?,
+                expires_at: row.get(3)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let holder = row?;
+            if folders_overlap(&holder.canonical_workspace, workspace) {
+                out.push(holder);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Invocations of a session whose outcome is unknown (the process died inside the tool's
+    /// dispatch window). A client shows each as unknown; nothing retries one.
+    pub fn list_interrupted_unknown_tool_invocations(
+        &self,
+        session_id: &str,
+    ) -> Result<Vec<ToolInvocationStoreRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, session_id, turn_id, tool_name, schema_version, args_hash, args_redacted_json, \
+                    lifecycle_state, policy_verdict_id, approval_id, process_id, started_at, completed_at, \
+                    output_hash, artifact_ids_json, error_class, updated_at \
+             FROM tool_invocations WHERE session_id = ?1 AND lifecycle_state = 'interrupted_unknown' \
+             ORDER BY updated_at ASC, id ASC",
+        )?;
+        let rows = stmt.query_map([session_id], Self::map_tool_invocation)?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Event retention for the invocation journal: delete the journal events of invocations that
+    /// settled (have `completed_at`) and whose event is older than `before` (same text form as
+    /// `created_at`). The invocation rows, unknown outcomes and `effect_receipts` are never touched.
+    /// Returns how many events went.
+    pub fn prune_settled_tool_invocation_events(&self, before: &str) -> Result<usize> {
+        Ok(self.conn.execute(
+            "DELETE FROM tool_invocation_events WHERE created_at < ?1 AND invocation_id IN \
+             (SELECT id FROM tool_invocations WHERE completed_at IS NOT NULL \
+                AND lifecycle_state <> 'interrupted_unknown')",
+            [before],
+        )?)
     }
 
     fn map_tool_invocation(row: &rusqlite::Row<'_>) -> rusqlite::Result<ToolInvocationStoreRow> {

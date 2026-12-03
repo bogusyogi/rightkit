@@ -247,13 +247,406 @@ fn argv0(command: &str) -> &str {
     base.strip_suffix(".exe").unwrap_or(base)
 }
 
-/// Per-command noise rule. Compiled-in; one arm per command worth special-casing.
+/// Once-per-process host option: the command-aware rules for cargo, pytest and unittest, jest,
+/// vitest and tsc, npm and pnpm install, git log, diff and push, and pip. `false` (the default)
+/// leaves those commands to the generic head and tail cap exactly as before; only the older
+/// `git status` rule stays on. The first call decides; later calls change nothing and return
+/// `false`. A host sets it at start-up, before the first tool call.
+static COMMAND_AWARE_RULES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Choose whether the command-aware rules run. Returns `false` when a choice was already made.
+pub fn set_command_aware_rules(on: bool) -> bool {
+    COMMAND_AWARE_RULES.set(on).is_ok()
+}
+
+/// Whether the command-aware rules run (`false` until the host turns them on).
+pub fn command_aware_rules() -> bool {
+    COMMAND_AWARE_RULES.get().copied().unwrap_or(false)
+}
+
+/// Commands the rule table knows. One variant per rule function.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CommandKind {
+    GitStatus,
+    Cargo,
+    Pytest,
+    Unittest,
+    Jest,
+    Tsc,
+    PackageInstall,
+    GitLog,
+    GitDiff,
+    GitPush,
+    Pip,
+}
+
+/// Basename of one word, quotes and a `.exe` or `.cmd` suffix removed, lowercased.
+fn word_base(word: &str) -> String {
+    let word = word.trim_matches(|c| c == '"' || c == '\'');
+    let base = word.rsplit(['/', '\\']).next().unwrap_or(word);
+    let lower = base.to_ascii_lowercase();
+    for suffix in [".exe", ".cmd"] {
+        if let Some(stripped) = lower.strip_suffix(suffix) {
+            return stripped.to_string();
+        }
+    }
+    lower
+}
+
+/// Split a command line at `&&`, `||`, `;` and `|` into simple commands, so `cd app && pnpm test`
+/// is read as the `pnpm test` it runs.
+fn command_segments(command: &str) -> Vec<&str> {
+    command
+        .split(['&', '|', ';'])
+        .map(str::trim)
+        .filter(|segment| !segment.is_empty())
+        .collect()
+}
+
+/// Name the rule for one simple command, or `None`.
+fn classify_segment(segment: &str) -> Option<CommandKind> {
+    let words: Vec<String> = segment.split_whitespace().map(word_base).collect();
+    let first = words.first()?.as_str();
+    let rest: Vec<&str> = words.iter().skip(1).map(String::as_str).collect();
+    let has = |names: &[&str]| rest.iter().any(|w| names.contains(w));
+    // A launcher passes the real tool as an argument: `npx jest`, `pnpm exec vitest`,
+    // `python -m pytest`, `uv run pytest`.
+    let launcher = matches!(
+        first,
+        "npx" | "pnpx" | "bunx" | "pnpm" | "npm" | "yarn" | "python" | "python3" | "py" | "uv"
+    );
+    match first {
+        "git" => {
+            let sub = rest.iter().find(|w| !w.starts_with('-'))?;
+            match *sub {
+                "status" => Some(CommandKind::GitStatus),
+                "log" => Some(CommandKind::GitLog),
+                "diff" => Some(CommandKind::GitDiff),
+                "push" => Some(CommandKind::GitPush),
+                _ => None,
+            }
+        }
+        "cargo" => {
+            let sub = rest
+                .iter()
+                .find(|w| !w.starts_with('-') && !w.starts_with('+'))?;
+            matches!(
+                *sub,
+                "build" | "b" | "check" | "c" | "test" | "t" | "clippy" | "nextest" | "bench"
+            )
+            .then_some(CommandKind::Cargo)
+        }
+        "pytest" | "py.test" => Some(CommandKind::Pytest),
+        "jest" | "vitest" => Some(CommandKind::Jest),
+        "tsc" => Some(CommandKind::Tsc),
+        "pip" | "pip3" => has(&["install", "download", "uninstall"]).then_some(CommandKind::Pip),
+        _ if launcher => {
+            if has(&["pytest", "py.test"]) {
+                Some(CommandKind::Pytest)
+            } else if has(&["unittest"]) {
+                Some(CommandKind::Unittest)
+            } else if has(&["jest", "vitest"]) {
+                Some(CommandKind::Jest)
+            } else if has(&["tsc"]) {
+                Some(CommandKind::Tsc)
+            } else if has(&["pip", "pip3"]) && has(&["install", "download", "uninstall"]) {
+                Some(CommandKind::Pip)
+            } else if matches!(first, "npm" | "pnpm" | "yarn")
+                && rest
+                    .iter()
+                    .find(|w| !w.starts_with('-'))
+                    .is_some_and(|w| matches!(*w, "install" | "i" | "add" | "ci" | "update"))
+            {
+                Some(CommandKind::PackageInstall)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Name the rule for a command line. The first simple command that has a rule decides.
+fn classify_command(command: &str) -> Option<CommandKind> {
+    command_segments(command)
+        .into_iter()
+        .find_map(classify_segment)
+}
+
+/// Per-command noise rule. Compiled-in; one arm per command worth special-casing. The `git status`
+/// rule always runs; every other rule runs only once the host has turned on
+/// [`set_command_aware_rules`]. No rule removes a line that names a failure: failing test names,
+/// error and warning locations and result summaries pass through unchanged, and a line carrying
+/// `FAILED` or `panicked` is never dropped. The process exit status is not part of the text; the
+/// caller reports it. The handle of the full output is appended by the caller whenever a rule
+/// dropped or collapsed anything.
 fn apply_command_rule(s: &str, command: &str) -> String {
     let lower = command.to_ascii_lowercase();
     if argv0(command) == "git" && lower.contains(" status") {
         return git_status_reduce(s);
     }
-    s.to_string()
+    if !command_aware_rules() {
+        return s.to_string();
+    }
+    let reduced = match classify_command(command) {
+        Some(CommandKind::GitStatus) => git_status_reduce(s),
+        Some(CommandKind::Cargo) => drop_lines(s, "build and passing-test", cargo_noise),
+        Some(CommandKind::Pytest) => drop_lines(s, "progress", pytest_noise),
+        Some(CommandKind::Unittest) => drop_lines(s, "progress", unittest_noise),
+        Some(CommandKind::Jest) => drop_lines(s, "passing-test", jest_noise),
+        Some(CommandKind::Tsc) => s.to_string(),
+        Some(CommandKind::PackageInstall) => drop_lines(s, "install progress", install_noise),
+        Some(CommandKind::GitLog) => git_log_reduce(s),
+        Some(CommandKind::GitDiff) => drop_lines(s, "index", git_diff_noise),
+        Some(CommandKind::GitPush) => drop_lines(s, "transfer progress", git_push_noise),
+        Some(CommandKind::Pip) => drop_lines(s, "download and build progress", pip_noise),
+        None => return s.to_string(),
+    };
+    collapse_repeats(&reduced)
+}
+
+/// Drop every line `noise` names (never one that carries `FAILED` or `panicked`) and say how many
+/// went, at the top of the result. Lines outside the predicate pass through byte for byte.
+fn drop_lines(s: &str, label: &str, noise: fn(&str) -> bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut dropped = 0usize;
+    for line in s.lines() {
+        if noise(line) && !line.contains("FAILED") && !line.contains("panicked") {
+            dropped += 1;
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    if dropped == 0 {
+        return out;
+    }
+    format!("[{dropped} {label} lines omitted]\n{out}")
+}
+
+/// Fold a run of three or more identical non-blank lines into the line and a count.
+fn collapse_repeats(s: &str) -> String {
+    let lines: Vec<&str> = s.lines().collect();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < lines.len() {
+        let mut j = i + 1;
+        while j < lines.len() && lines[j] == lines[i] {
+            j += 1;
+        }
+        let run = j - i;
+        out.push_str(lines[i]);
+        if run >= 3 && !lines[i].trim().is_empty() {
+            out.push_str(&format!("  [repeated {run} times]\n"));
+        } else {
+            out.push('\n');
+            for line in &lines[i + 1..j] {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
+        i = j;
+    }
+    out
+}
+
+/// cargo build, check, test, clippy: per-crate progress and one line per passing test. Warnings,
+/// errors, `-->` locations, `FAILED` tests and the result summary all stay.
+fn cargo_noise(line: &str) -> bool {
+    let t = line.trim_start();
+    const PROGRESS: &[&str] = &[
+        "Compiling ",
+        "Checking ",
+        "Downloading ",
+        "Downloaded ",
+        "Fresh ",
+        "Updating ",
+        "Locking ",
+        "Blocking ",
+        "Adding ",
+        "Documenting ",
+        "Unpacking ",
+    ];
+    PROGRESS.iter().any(|p| t.starts_with(p)) || (t.starts_with("test ") && t.ends_with(" ... ok"))
+}
+
+/// True for a word made only of pytest result marks (`.`, `s`, `x`, `X`).
+fn is_pytest_marks(word: &str) -> bool {
+    !word.is_empty() && word.chars().all(|c| matches!(c, '.' | 's' | 'x' | 'X'))
+}
+
+/// True for a `[ 10%]` percentage, which split on spaces is `[` and `10%]` or one word `[10%]`.
+fn is_pytest_percent(word: &str) -> bool {
+    word == "["
+        || word
+            .strip_suffix("%]")
+            .map(|rest| {
+                rest.trim_start_matches('[')
+                    .chars()
+                    .all(|c| c.is_ascii_digit())
+            })
+            .unwrap_or(false)
+}
+
+/// pytest: the session header, and progress lines holding only passes, skips and expected
+/// failures (`tests/a.py ....  [ 40%]`). A line with an `F` or `E` mark is not noise, and neither
+/// is a line that gives a test name with a non-passing verdict.
+fn pytest_noise(line: &str) -> bool {
+    let t = line.trim_start();
+    const HEADER: &[&str] = &[
+        "platform ",
+        "rootdir:",
+        "plugins:",
+        "cachedir:",
+        "configfile:",
+        "collecting ",
+        "hypothesis profile",
+    ];
+    if HEADER.iter().any(|p| t.starts_with(p)) {
+        return true;
+    }
+    // `-v`: `tests/a.py::test_x PASSED  [ 5%]`.
+    let trimmed = t.trim_end();
+    let verdict = match trimmed.rfind('[') {
+        Some(at) if trimmed.ends_with("%]") => trimmed[..at].trim_end(),
+        _ => trimmed,
+    };
+    if t.contains("::") && verdict.ends_with(" PASSED") {
+        return true;
+    }
+    let mut words = t.split_whitespace();
+    let Some(first) = words.next() else {
+        return false;
+    };
+    let mut marks = is_pytest_marks(first);
+    if !marks && !(first.contains(".py") && !first.contains("::")) {
+        return false;
+    }
+    for word in words {
+        if is_pytest_marks(word) {
+            marks = true;
+        } else if !is_pytest_percent(word) {
+            return false;
+        }
+    }
+    marks
+}
+
+/// unittest: a line of nothing but dots (one per passing test).
+fn unittest_noise(line: &str) -> bool {
+    let t = line.trim();
+    !t.is_empty() && t.chars().all(|c| c == '.')
+}
+
+/// jest and vitest: a passing suite (`PASS file`) or passing test (a check mark, then the name).
+/// `FAIL`, `●`, `✕` and `×` lines, the diff under them and the totals stay.
+fn jest_noise(line: &str) -> bool {
+    let t = line.trim_start();
+    t.starts_with("PASS ")
+        || t.starts_with('\u{2713}')
+        || t.starts_with('\u{2714}')
+        || t.starts_with('\u{221a}')
+}
+
+/// npm and pnpm install: progress counters and fetch chatter. Added counts, audit lines and every
+/// `WARN` or `ERR` line stay.
+fn install_noise(line: &str) -> bool {
+    let t = line.trim_start();
+    if t.starts_with("Progress:")
+        || t.starts_with("Packages: +")
+        || t.starts_with("npm http fetch")
+        || t.starts_with("npm http cache")
+        || t.starts_with("npm timing")
+        || t.starts_with("Downloading ")
+    {
+        return true;
+    }
+    // pnpm's `++++----` bar.
+    t.len() >= 3 && t.chars().all(|c| c == '+' || c == '-')
+}
+
+/// git diff: the `index <old>..<new> <mode>` line of each file. File headers, hunks and changed
+/// lines all stay.
+fn git_diff_noise(line: &str) -> bool {
+    line.starts_with("index ") && line.contains("..")
+}
+
+/// git push: object-transfer counters. The ref update lines, `rejected`, `error:` and `hint:` stay.
+fn git_push_noise(line: &str) -> bool {
+    let t = line.trim_start();
+    const PROGRESS: &[&str] = &[
+        "Enumerating objects:",
+        "Counting objects:",
+        "Compressing objects:",
+        "Writing objects:",
+        "Delta compression using",
+        "Total ",
+        "Resolving deltas:",
+        "remote: Enumerating objects:",
+        "remote: Counting objects:",
+        "remote: Compressing objects:",
+        "remote: Total ",
+        "remote: Resolving deltas:",
+    ];
+    PROGRESS.iter().any(|p| t.starts_with(p))
+}
+
+/// pip: collection, download and build chatter and progress bars. `ERROR`, `WARNING`, resolver
+/// conflicts and `Successfully installed` stay.
+fn pip_noise(line: &str) -> bool {
+    let t = line.trim_start();
+    const PROGRESS: &[&str] = &[
+        "Collecting ",
+        "Downloading ",
+        "Using cached ",
+        "Obtaining ",
+        "Preparing metadata",
+        "Installing build dependencies",
+        "Getting requirements to build",
+        "Building wheel",
+        "Created wheel",
+        "Stored in directory",
+        "Installing collected packages",
+        "Requirement already satisfied",
+    ];
+    PROGRESS.iter().any(|p| t.starts_with(p)) || t.contains('\u{2501}') || t.contains('\u{2588}')
+}
+
+/// git log: shorten each 40-character commit id to 12 and drop the `Date:` line. Author, merge,
+/// subject and body lines stay, and runs of blank lines fold to one.
+fn git_log_reduce(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut blank_run = false;
+    for line in s.lines() {
+        if line.starts_with("Date:") {
+            continue;
+        }
+        if line.trim().is_empty() {
+            if !blank_run {
+                out.push('\n');
+            }
+            blank_run = true;
+            continue;
+        }
+        blank_run = false;
+        match line.strip_prefix("commit ") {
+            Some(rest) => {
+                let id_len = rest
+                    .find(|c: char| !c.is_ascii_hexdigit())
+                    .unwrap_or(rest.len());
+                if id_len >= 40 {
+                    out.push_str("commit ");
+                    out.push_str(&rest[..12]);
+                    out.push_str(&rest[id_len..]);
+                } else {
+                    out.push_str(line);
+                }
+            }
+            None => out.push_str(line),
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// Drop `git status` advice + branch-tracking boilerplate; keep the file lines.

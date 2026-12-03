@@ -1328,6 +1328,23 @@ CREATE TABLE IF NOT EXISTS adapt_observation_cursors (
 );
 "#;
 
+/// Durable undo conflict ledger (EFX-2). One row per mutation attempt, keyed by session and a
+/// per-session monotonic id, so an undo after a restart still sees a later edit to the same path.
+/// Bounded per session by the writer (`Storage::append_effect_receipt`); not part of the event log,
+/// so event retention never removes a receipt.
+const EFFECT_RECEIPTS_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS effect_receipts (
+    session_id      TEXT NOT NULL,
+    id              INTEGER NOT NULL,
+    paths_json      TEXT NOT NULL,
+    summary         TEXT NOT NULL,
+    result_kind     TEXT NOT NULL,
+    result_error    TEXT,
+    recorded_at_ns  TEXT NOT NULL,
+    PRIMARY KEY (session_id, id)
+);
+"#;
+
 /// Registered migrations, in ascending version order. `version` values must
 /// be unique and contiguous starting at 1.
 fn all_migrations() -> Vec<Migration> {
@@ -1538,6 +1555,12 @@ fn all_migrations() -> Vec<Migration> {
             // The v3 triggers (every payload indexed) restore the earlier behaviour.
             down_sql: Some(EVENTS_FTS_TRIGGERS_SQL),
         },
+        Migration {
+            version: 35,
+            name: "EFX-2 durable effect receipts (undo conflict ledger)",
+            sql: EFFECT_RECEIPTS_SQL,
+            down_sql: Some("DROP TABLE IF EXISTS effect_receipts;"),
+        },
     ]
 }
 
@@ -1608,7 +1631,42 @@ fn migrate_options(db_path: Option<&Path>) -> rightkit_db::MigrateOptions {
         forward_compatible: Some(forward_schema_is_compatible),
         // Rule 29 (B59): keep the newest 2 `pre-v*.bak` pre-migration backups.
         backup_retention: Some(BACKUP_RETENTION),
+        verify_backup: if backup_verification() {
+            Some(std::sync::Arc::new(verify_backup_file))
+        } else {
+            None
+        },
         ..rightkit_db::MigrateOptions::default()
+    }
+}
+
+/// Once-per-process host option (EFX-2): check each pre-migration backup before the first
+/// migration step runs, and stop the migration if the copy is unreadable. `false` (the default)
+/// keeps today's behaviour: the backup is taken and kept, never checked. The first call decides;
+/// later calls change nothing and return `false`. A host sets it before the first store opens.
+static BACKUP_VERIFICATION: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Choose whether pre-migration backups are verified. Returns `false` when already chosen.
+pub fn set_backup_verification(on: bool) -> bool {
+    BACKUP_VERIFICATION.set(on).is_ok()
+}
+
+/// Whether pre-migration backups are verified (`false` until the host turns it on).
+pub fn backup_verification() -> bool {
+    BACKUP_VERIFICATION.get().copied().unwrap_or(false)
+}
+
+/// Open the backup read-only and run SQLite's `quick_check`; `Err` carries the reason.
+fn verify_backup_file(path: &Path) -> std::result::Result<(), String> {
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| format!("backup {} cannot be opened: {error}", path.display()))?;
+    let verdict: String = conn
+        .query_row("PRAGMA quick_check", [], |row| row.get(0))
+        .map_err(|error| format!("backup {} cannot be checked: {error}", path.display()))?;
+    if verdict == "ok" {
+        Ok(())
+    } else {
+        Err(format!("backup {} failed quick_check: {verdict}", path.display()))
     }
 }
 
