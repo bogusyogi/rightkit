@@ -341,69 +341,6 @@ pub fn update_dependent_repairs(
     Ok(())
 }
 
-#[cfg(test)]
-mod dependent_repairs_tests {
-    use super::*;
-
-    fn paths(values: &[&str]) -> Vec<String> {
-        values.iter().map(|value| (*value).to_owned()).collect()
-    }
-
-    #[test]
-    fn a_store_without_watch_state_has_no_pending_repairs() {
-        let conn = Connection::open_in_memory().unwrap();
-        assert!(read_dependent_repairs(&conn).unwrap().is_empty());
-    }
-
-    #[test]
-    fn repairs_merge_clear_by_path_and_delete_the_key_when_done() {
-        let mut conn = Connection::open_in_memory().unwrap();
-        let tx = conn.transaction().unwrap();
-        update_dependent_repairs(
-            &tx,
-            &DependentRepairsUpdate {
-                add: DependentRepairs {
-                    paths: paths(&["b.rs", "a.rs"]),
-                    vanished: paths(&["sym:x"]),
-                },
-                done: Vec::new(),
-            },
-        )
-        .unwrap();
-        update_dependent_repairs(
-            &tx,
-            &DependentRepairsUpdate {
-                add: DependentRepairs {
-                    paths: paths(&["c.rs"]),
-                    vanished: paths(&["sym:y"]),
-                },
-                done: paths(&["a.rs"]),
-            },
-        )
-        .unwrap();
-        let pending = read_dependent_repairs(&tx).unwrap();
-        assert_eq!(pending.paths, paths(&["b.rs", "c.rs"]));
-        assert_eq!(pending.vanished, paths(&["sym:x", "sym:y"]));
-        update_dependent_repairs(
-            &tx,
-            &DependentRepairsUpdate {
-                add: DependentRepairs::default(),
-                done: paths(&["b.rs", "c.rs"]),
-            },
-        )
-        .unwrap();
-        assert!(read_dependent_repairs(&tx).unwrap().is_empty());
-        let rows: i64 = tx
-            .query_row(
-                "SELECT COUNT(*) FROM watch_state WHERE key = ?1",
-                params![DEPENDENT_REPAIRS_KEY],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(rows, 0);
-    }
-}
-
 // ---------------------------------------------------------------------
 // dependency_index
 // ---------------------------------------------------------------------
@@ -984,4 +921,67 @@ pub fn acknowledge_journal(
         params![applied_clock, journal_seq],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod dependent_repairs_tests {
+    use super::*;
+
+    fn paths(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_store_without_watch_state_has_no_pending_repairs() {
+        let conn = Connection::open_in_memory().unwrap();
+        assert!(read_dependent_repairs(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn repairs_merge_clear_by_path_and_delete_the_key_when_done() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let tx = conn.transaction().unwrap();
+        update_dependent_repairs(
+            &tx,
+            &DependentRepairsUpdate {
+                add: DependentRepairs {
+                    paths: paths(&["b.rs", "a.rs"]),
+                    vanished: paths(&["sym:x"]),
+                },
+                done: Vec::new(),
+            },
+        )
+        .unwrap();
+        update_dependent_repairs(
+            &tx,
+            &DependentRepairsUpdate {
+                add: DependentRepairs {
+                    paths: paths(&["c.rs"]),
+                    vanished: paths(&["sym:y"]),
+                },
+                done: paths(&["a.rs"]),
+            },
+        )
+        .unwrap();
+        let pending = read_dependent_repairs(&tx).unwrap();
+        assert_eq!(pending.paths, paths(&["b.rs", "c.rs"]));
+        assert_eq!(pending.vanished, paths(&["sym:x", "sym:y"]));
+        update_dependent_repairs(
+            &tx,
+            &DependentRepairsUpdate {
+                add: DependentRepairs::default(),
+                done: paths(&["b.rs", "c.rs"]),
+            },
+        )
+        .unwrap();
+        assert!(read_dependent_repairs(&tx).unwrap().is_empty());
+        let rows: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM watch_state WHERE key = ?1",
+                params![DEPENDENT_REPAIRS_KEY],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
 }

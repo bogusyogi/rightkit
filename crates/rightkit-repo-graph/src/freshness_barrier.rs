@@ -113,26 +113,6 @@ fn now_ms() -> u64 {
     engine::now_unix_ms()
 }
 
-#[cfg(test)]
-mod dependent_repair_tests {
-    use super::WatchState;
-
-    #[test]
-    fn pending_dependent_repairs_keep_the_graph_from_reading_caught_up() {
-        let mut state = WatchState {
-            source_clock: 7,
-            applied_clock: 7,
-            event_gap: false,
-            pending_domains: Vec::new(),
-            pending_events: 0,
-            pending_dependent_repairs: 3,
-        };
-        assert!(!state.clocks_caught_up());
-        state.pending_dependent_repairs = 0;
-        assert!(state.clocks_caught_up());
-    }
-}
-
 /// A random version-4 UUID text.
 pub(crate) fn random_uuid() -> String {
     let mut bytes = [0u8; 16];
@@ -550,5 +530,25 @@ pub(crate) fn execute(
             "unsupported_operation",
             format!("{} is not a freshness operation", other.as_str()),
         )),
+    }
+}
+
+#[cfg(test)]
+mod dependent_repair_tests {
+    use super::WatchState;
+
+    #[test]
+    fn pending_dependent_repairs_keep_the_graph_from_reading_caught_up() {
+        let mut state = WatchState {
+            source_clock: 7,
+            applied_clock: 7,
+            event_gap: false,
+            pending_domains: Vec::new(),
+            pending_events: 0,
+            pending_dependent_repairs: 3,
+        };
+        assert!(!state.clocks_caught_up());
+        state.pending_dependent_repairs = 0;
+        assert!(state.clocks_caught_up());
     }
 }
