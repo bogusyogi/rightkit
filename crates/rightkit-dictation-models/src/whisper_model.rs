@@ -89,8 +89,7 @@ pub trait WhisperHost: Send + Sync {
 const WHISPER_ARCHIVE_URL: &str =
     "https://heardright-models.adrdsouza.workers.dev/whisper-multi.tar.gz";
 #[cfg(target_os = "macos")]
-const WHISPER_ARCHIVE_SHA256: &str =
-    "046ce2aea772e2b102a31bfb52143b58b8ab97637dadc661d4723e4fd5a7f1d7";
+const WHISPER_ARCHIVE_SHA256: &str = rightkit_models::suite::catalog::WHISPER_COREML_ARCHIVE.sha256;
 /// Largest archive the download accepts, and the most it may unpack to. Ceilings above the real
 /// archive (a CoreML bundle), not its measured size: the archive carries no pinned size.
 #[cfg(target_os = "macos")]

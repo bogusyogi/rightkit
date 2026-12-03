@@ -971,11 +971,12 @@ pub struct WhisperArchivePin {
     pub required_entries: &'static [&'static str],
 }
 
-/// macOS CoreML `whisper-multi` bundle (HeardRight `whisper_model.rs:72-76`).
+/// macOS CoreML `whisper-multi` bundle: 467,395,015 bytes, one top-level `whisper-multi/`
+/// dir, stored at `rightsites-updates/heardright/whisper/macos/multi.tar.gz`.
 pub const WHISPER_COREML_ARCHIVE: WhisperArchivePin = WhisperArchivePin {
     platform: "macos",
     url: "https://heardright-models.adrdsouza.workers.dev/whisper-multi.tar.gz",
-    sha256: "046ce2aea772e2b102a31bfb52143b58b8ab97637dadc661d4723e4fd5a7f1d7",
+    sha256: "ce29ffadc19470f5056b4bf49cc14f029daee6ec095662708d338f54f12e7e5c",
     directory_name: "whisper-multi",
     required_entries: &[
         "AudioEncoder.mlmodelc",
