@@ -434,3 +434,59 @@ host_option!(
     membrane_background_review,
     default = true
 );
+
+host_option!(
+    /// A context pull that Membrane cut to fit the budget leaves a visible marker with the
+    /// pull's own reason and detail (CTX-2, D9), carried in the per-request context receipt.
+    /// Default `false`.
+    MEMBRANE_CONTEXT_DROP_MARKER,
+    set_membrane_context_drop_marker,
+    membrane_context_drop_marker,
+    default = false
+);
+
+host_option!(
+    /// A turn that went out with context off (Pulse absent, refused, over budget) leaves a
+    /// durable context-off receipt that names the typed reason (CTX-2, D23). Default `false`.
+    MEMBRANE_CONTEXT_OFF_RECEIPT,
+    set_membrane_context_off_receipt,
+    membrane_context_off_receipt,
+    default = false
+);
+
+static MEMBRANE_PROFILE_SHARE_PERMILLE: OnceLock<u32> = OnceLock::new();
+
+/// The share of the remaining model window, in thousandths, that the practical local profile
+/// asks Membrane for (CTX-2, RL8). It only lowers the ceiling `turn_context_budget` computes
+/// (OD-4); the expanded profile asks for the whole remaining window. The number needs MSR-0, so
+/// it has no default: until a host sets it the profile asks for the ceiling. Zero and values
+/// above 1000 are refused.
+pub fn set_membrane_profile_share_permille(permille: u32) -> bool {
+    (1..=1000).contains(&permille) && MEMBRANE_PROFILE_SHARE_PERMILLE.set(permille).is_ok()
+}
+
+/// The practical profile's share in thousandths, or `None` when no host set one.
+pub fn membrane_profile_share_permille() -> Option<u32> {
+    MEMBRANE_PROFILE_SHARE_PERMILLE.get().copied()
+}
+
+host_option!(
+    /// The daemon joins the device link: ServiceHost opens a mesh endpoint whose trust comes from
+    /// the device circle (`PeerTrust`) and whose method table is the link contract's (LNK-2).
+    /// The loopback listener and bearer stay for local clients. Default `false`.
+    /// MARKER: the endpoint itself waits on Prana CW2a/CW2b (`rightkit-mesh` republish); this
+    /// option is read by nothing until it lands.
+    DEVICE_LINK_ENDPOINT,
+    set_device_link_endpoint,
+    device_link_endpoint,
+    default = false
+);
+
+host_option!(
+    /// Membrane binding decisions are made once per runtime epoch and every request leaves a
+    /// binding receipt (MBR-3). Default `false`.
+    MEMBRANE_BINDING_RECEIPTS,
+    set_membrane_binding_receipts,
+    membrane_binding_receipts,
+    default = false
+);

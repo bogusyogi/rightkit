@@ -566,6 +566,51 @@ impl MembraneCli {
     }
 }
 
+/// Typed reason Membrane context is not in use (R21). Additive: [`OFF_REASON`] and the
+/// [`MembraneError`] variants stay as they are; this is derived from them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MembraneOutcome {
+    /// Turned off by the person or the host.
+    Disabled,
+    /// No binary or endpoint was found.
+    Absent,
+    /// Found, but its protocol or schema major is not one this adapter speaks.
+    Incompatible,
+    /// Found, but owner, artifact or protocol did not verify.
+    Untrusted,
+    /// Verified, but it did not answer.
+    Unavailable,
+}
+
+impl MembraneError {
+    /// The typed outcome of this error. MARKER (R20, Pulse P1): `Untrusted` is produced once the
+    /// neutral locator verifies owner, artifact and protocol; until then no error maps to it.
+    pub fn outcome(&self) -> MembraneOutcome {
+        match self {
+            Self::Unavailable(_) => MembraneOutcome::Absent,
+            Self::UnsupportedSchema { .. } => MembraneOutcome::Incompatible,
+            Self::NotAvailable(_)
+            | Self::Spawn(_)
+            | Self::Timeout(_)
+            | Self::Internal(_)
+            | Self::Usage(_)
+            | Self::ResidentUnreachable(_)
+            | Self::Exit { .. }
+            | Self::Parse(_) => MembraneOutcome::Unavailable,
+        }
+    }
+}
+
+/// Typed outcome for the `off_reason` text of a [`ContextPull`]: [`OFF_REASON`] is absent, any
+/// other reason is unavailable.
+pub fn off_reason_outcome(reason: &str) -> MembraneOutcome {
+    if reason == OFF_REASON {
+        MembraneOutcome::Absent
+    } else {
+        MembraneOutcome::Unavailable
+    }
+}
+
 /// Exit code to error (README "Exit codes"); stderr is one `membrane: <reason>` line.
 pub fn map_exit(code: Option<i32>, stderr: &str) -> MembraneError {
     let trimmed = stderr.trim();

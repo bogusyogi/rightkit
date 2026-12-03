@@ -8,6 +8,7 @@
 
 use crate::api::lock_recover;
 use crate::api::EngineConfig;
+use crate::membrane_binding::{ContextDropMarkerV1, ContextReceiptV1, MembraneOutcomeV1};
 use crate::observation::{provider_turn_evidence_observation, HostObservationProvenanceV1};
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -230,12 +231,48 @@ impl HostRequestAuthority {
     /// Make the reason a request carries no Membrane context visible in the
     /// session instead of only logging it.
     fn record_context_off(&self, identity: &ProviderRequestIdentityV1, reason: &str) {
-        self.record_context_observation(
+        self.record_context_off_typed(identity, reason, MembraneOutcomeV1::Unavailable, None);
+    }
+
+    /// As [`Self::record_context_off`], with the typed reason and, when the pull was left out
+    /// for size, the drop marker. With `membrane_context_off_receipt` on, the observation also
+    /// carries a durable `ContextReceiptV1` (CTX-2, D23); with `membrane_context_drop_marker`
+    /// on, the marker's text and body ride in it too (D9).
+    fn record_context_off_typed(
+        &self,
+        identity: &ProviderRequestIdentityV1,
+        reason: &str,
+        outcome: MembraneOutcomeV1,
+        marker: Option<ContextDropMarkerV1>,
+    ) {
+        let marker = marker.filter(|_| crate::host_options::membrane_context_drop_marker());
+        let receipt = crate::host_options::membrane_context_off_receipt().then(|| {
+            let mut receipt = ContextReceiptV1::context_off(
+                identity.session_id.clone(),
+                identity.request_id.clone(),
+                // MARKER: the runtime epoch comes from MBR-3's binding decision once it is
+                // wired; until then every receipt names epoch 0.
+                0,
+                outcome,
+                Some(reason.to_string()),
+            );
+            receipt.drop_marker = marker.clone();
+            receipt
+        });
+        let summary = match marker.as_ref() {
+            Some(marker) => format!(
+                "Context off for this request: {reason} ({})",
+                marker.summary()
+            ),
+            None => format!("Context off for this request: {reason}"),
+        };
+        self.record_context_observation_with_receipt(
             identity,
             "context_degraded",
-            &format!("Context off for this request: {reason}"),
+            &summary,
             reason,
             None,
+            receipt.as_ref(),
         );
     }
 
@@ -250,6 +287,22 @@ impl HostRequestAuthority {
         reason: &str,
         membrane: Option<(&Option<String>, &serde_json::Value)>,
     ) {
+        self.record_context_observation_with_receipt(
+            identity, kind, summary, reason, membrane, None,
+        );
+    }
+
+    /// As [`Self::record_context_observation`]; a receipt rides in the `context_receipt` field
+    /// as JSON text.
+    fn record_context_observation_with_receipt(
+        &self,
+        identity: &ProviderRequestIdentityV1,
+        kind: &str,
+        summary: &str,
+        reason: &str,
+        membrane: Option<(&Option<String>, &serde_json::Value)>,
+        receipt: Option<&ContextReceiptV1>,
+    ) {
         if kind == "context_degraded" {
             tracing::warn!(
                 session_id = %identity.session_id,
@@ -263,6 +316,11 @@ impl HostRequestAuthority {
             let now = rightkit_agent_engine_protocol::time::now_iso();
             let mut fields = std::collections::HashMap::new();
             fields.insert("reason".to_string(), reason.to_string());
+            if let Some(receipt) = receipt {
+                if let Ok(text) = serde_json::to_string(receipt) {
+                    fields.insert("context_receipt".to_string(), text);
+                }
+            }
             if let Some((membrane_reason, membrane_detail)) = membrane {
                 if let Some(membrane_reason) = membrane_reason.as_deref() {
                     fields.insert("membrane_reason".to_string(), membrane_reason.to_string());
@@ -385,7 +443,12 @@ impl HostRequestAuthority {
         let first_pull = match backend.context_pull(root, task, pull_budget, Some(root)) {
             Ok(pull) => pull,
             Err(error) => {
-                self.record_context_off(&input.identity, &error.to_string());
+                self.record_context_off_typed(
+                    &input.identity,
+                    &error.to_string(),
+                    error.outcome().into(),
+                    None,
+                );
                 return Ok(None);
             }
         };
@@ -414,7 +477,12 @@ impl HostRequestAuthority {
         let pulled_text = first_pull.text.trim().to_string();
         if pulled_text.is_empty() && memory.is_none() {
             if let Some(reason) = first_pull.off_reason.as_deref() {
-                self.record_context_off(&input.identity, reason);
+                self.record_context_off_typed(
+                    &input.identity,
+                    reason,
+                    rightkit_memory_client::membrane::off_reason_outcome(reason).into(),
+                    None,
+                );
             } else if fill_window {
                 // Membrane answered with nothing to inject: say why, in its own words.
                 self.record_context_observation(
@@ -428,6 +496,7 @@ impl HostRequestAuthority {
             return Ok(None);
         }
         let mut envelope = envelope_of(&pulled_text);
+        let mut drop_marker: Option<ContextDropMarkerV1> = None;
         // Rule 11: the injected text is measured; one that does not fit the budget is not cut
         // (rule 10: the host never trims Membrane's selection). Membrane is asked once more for a
         // smaller reduction; if that still does not fit, this request goes out with context off,
@@ -442,17 +511,34 @@ impl HostRequestAuthority {
                     .map(|pull| envelope_of(pull.text.trim()))
                     .filter(|retried| measure(retried).is_some_and(|t| t <= budget));
                 match retry {
-                    Some(retried) => envelope = retried,
+                    Some(retried) => {
+                        drop_marker = Some(ContextDropMarkerV1 {
+                            requested_tokens: pull_budget.unwrap_or(budget) as u64,
+                            measured_tokens: measured.map(|tokens| tokens as u64),
+                            left_out: false,
+                            reason: first_pull.reason.clone(),
+                            detail: first_pull.detail.clone(),
+                        });
+                        envelope = retried;
+                    }
                     None => {
                         let size = measured.map_or_else(
                             || "more than the window holds".to_string(),
                             |tokens| format!("about {tokens} tokens"),
                         );
-                        self.record_context_off(
+                        self.record_context_off_typed(
                             &input.identity,
                             &format!(
                                 "Membrane returned {size} for a budget of {budget} tokens, even after a smaller request; the context was left out of this request"
                             ),
+                            MembraneOutcomeV1::Unavailable,
+                            Some(ContextDropMarkerV1 {
+                                requested_tokens: pull_budget.unwrap_or(budget) as u64,
+                                measured_tokens: measured.map(|tokens| tokens as u64),
+                                left_out: true,
+                                reason: first_pull.reason.clone(),
+                                detail: first_pull.detail.clone(),
+                            }),
                         );
                         return Ok(None);
                     }
@@ -460,12 +546,31 @@ impl HostRequestAuthority {
             }
         }
         if fill_window {
-            self.record_context_observation(
+            let drop_marker =
+                drop_marker.filter(|_| crate::host_options::membrane_context_drop_marker());
+            let receipt = (drop_marker.is_some()
+                || crate::host_options::membrane_context_off_receipt())
+            .then(|| {
+                ContextReceiptV1::delivered(
+                    input.identity.session_id.clone(),
+                    input.identity.request_id.clone(),
+                    // MARKER: epoch 0 until MBR-3's binding decision is wired.
+                    0,
+                    context_envelope_digest(&envelope),
+                    drop_marker.clone(),
+                )
+            });
+            let summary = match drop_marker.as_ref() {
+                Some(marker) => format!("Context pulled from Membrane ({})", marker.summary()),
+                None => "Context pulled from Membrane".to_string(),
+            };
+            self.record_context_observation_with_receipt(
                 &input.identity,
                 "context_pulled",
-                "Context pulled from Membrane",
+                &summary,
                 "pulled",
                 Some((&first_pull.reason, &first_pull.detail)),
+                receipt.as_ref(),
             );
         }
         Ok(Some(envelope))
@@ -655,11 +760,11 @@ pub(crate) fn turn_context_budget(window: u64, reserve: u64, observed: u64) -> O
         .and_then(|raw| raw.trim().parse::<u64>().ok())
         .filter(|tokens| *tokens > 0);
     if crate::host_options::membrane_context_fills_window() {
-        return Some(compute_window_fill_budget(
-            window,
-            reserve,
-            observed,
-            override_tokens,
+        // OD-4 stays the ceiling; a profile share (RL8) only asks for less. Unset: the ceiling.
+        let ceiling = compute_window_fill_budget(window, reserve, observed, override_tokens);
+        return Some(crate::membrane_binding::profile_requested_budget(
+            ceiling,
+            crate::host_options::membrane_profile_share_permille(),
         ));
     }
     Some(compute_context_budget(
