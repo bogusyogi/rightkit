@@ -76,7 +76,7 @@ const NATIVE_OTHER_ROUTE = Object.freeze({ ffmpeg: "has its own kind: use { kind
 const NATIVE_VERSION = /^[A-Za-z0-9][A-Za-z0-9._+/-]{0,63}$/;
 const KEYS = Object.freeze({
   "runtime-manifest": ["kind", "dir", "onnxruntime", "platforms"],
-  "cargo-bin": ["kind", "package", "bin", "name", "profile", "features", "devFeatures", "manifestPath", "sha256", "dest", "clean", "platforms"],
+  "cargo-bin": ["kind", "package", "bin", "name", "profile", "features", "devFeatures", "manifestPath", "sha256", "dest", "clean", "platforms", "unifyFeatures"],
   ffmpeg: ["kind", "variant", "variants", "tools", "notices", "catalog", "stage", "bundleDir", "resourceDir", "sources", "probe", "platforms"],
   onnxruntime: ["kind", "version", "catalog", "resourceDir", "as", "licenseDir", "cacheDir", "companions", "platforms"],
   "native-library": ["kind", "library", "version", "catalog", "resourceDir", "licenseDir", "cacheDir", "as", "files", "companions", "source", "platforms"],
@@ -343,11 +343,14 @@ export function validateSidecarManifest(raw, { target, mode = "release" } = {}) 
       if (badList(devFeatures)) errors.push(`${where}: devFeatures must be a list of feature names (package/feature allowed)`);
       const features = [...(item.features ?? []), ...(mode === "dev" && Array.isArray(devFeatures) ? devFeatures : [])];
       const manifestPath = item.manifestPath === undefined ? undefined : manifestPathOf(item.manifestPath, `${where}: manifestPath`, errors);
+      // NN09: `unifyFeatures: true` is the app's statement that this program may build in one cargo call with its compatible siblings
+      // even where that call resolves its dependencies with more features than it would alone (Pulse run-pulse, t8).
+      if (item.unifyFeatures !== undefined && item.unifyFeatures !== true) errors.push(`${where}: unifyFeatures, when given, must be true`);
       sha(item.sha256, "sha256");
       const dest = destOf(item.dest);
       const clean = cleanOf();
       if (!skipped) { if (dest) claim(dest, where); else if (typeof name === "string" && stageDir) claim(stagedClaim(name), where); }
-      Object.assign(entry, { package: item.package, bin, name, profile, features: [...features], ...(manifestPath ? { manifestPath } : {}), ...(item.sha256 ? { sha256: item.sha256 } : {}), ...(dest ? { dest } : {}), ...(clean ? { clean } : {}) });
+      Object.assign(entry, { package: item.package, bin, name, profile, features: [...features], ...(item.unifyFeatures === true ? { unifyFeatures: true } : {}), ...(manifestPath ? { manifestPath } : {}), ...(item.sha256 ? { sha256: item.sha256 } : {}), ...(dest ? { dest } : {}), ...(clean ? { clean } : {}) });
     } else if (item.kind === "ffmpeg") {
       const { kind: _kind, platforms: _platforms, catalog: rawCatalog, sources: rawSources, probe: rawProbe, resourceDir: rawResourceDir, ...rest } = item;
       if (rest.stage !== undefined && isObject(rest.stage) && rest.stage.cmd === "cargo") errors.push(`${where}: stage.cmd must not be bare cargo; use { cmd: "rustright", args: ["cargo", ...] }`);
@@ -1004,6 +1007,12 @@ export function cargoBinGroups(entries, ctx) {
       if (group.error) { failed = `group: ${group.error}`; break; }
       const split = [];
       for (const entry of together) {
+        // An entry whose app accepts feature unification stays in the call; it is recorded, so the measurement sees why it was not split.
+        if (entry.unifyFeatures === true) {
+          const differs = [...alone.get(entry.index)].filter(([id, features]) => group.resolved.get(id) !== features);
+          if (differs.length) (ctx.unified ??= new Map()).set(entry.index, { name: entry.name, package: entry.package, reason: `unifyFeatures: ${differs[0][0]} resolves to [${differs[0][1]}] alone and [${group.resolved.get(differs[0][0]) ?? "absent"}] in the group${differs.length > 1 ? ` (+${differs.length - 1} more)` : ""}; the app accepts it` });
+          continue;
+        }
         const differs = [...alone.get(entry.index)].filter(([id, features]) => group.resolved.get(id) !== features);
         if (differs.length) {
           const [id, features] = differs[0];
