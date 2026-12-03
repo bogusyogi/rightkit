@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Breaking for dependents: dependency requirement `rightkit-dictation-runtime` 0.2 -> 0.3. 4ba45d868 raised the requirement to 0.3.0 without a version bump, so the published 0.2.1 still requires `^0.2.4` and an app on runtime 0.3.0 resolved both runtimes (HeardRight, 3 Dec). No source change in this crate since 0.2.1.
+
 ## 0.2.1
 
 - Re-export the shared `kws_cascade` API for native engine consumers.
