@@ -153,7 +153,13 @@ test("GC-A35: the compile stage orders warm-up, web-build, identity, settle, sid
   const sidecars = at("ok = await stageSidecarsOnce(");
   const compile = at("if (ok) ok = (await (o.runCompile ??");
   assert.ok(warm < web && web < identity && identity < settle && settle < sidecars && sidecars < compile, "warm-up < web-build < identity < settle < sidecar staging < app compile");
-  assert.match(body.slice(settle - 80, settle + 80), /finally \{ if \(sidecarWarm\) await sidecarWarm\.settle\(\{ stop: !webAndIdentity \|\| !ok \}\); \}/, "the warm-up is settled on every path, killed when the stage fails");
+  assert.match(body.slice(settle - 80, settle + 80), /finally \{ if \(sidecarWarm\) await sidecarWarm\.settle\(\{ stop: !webAndIdentity \|\| !ok \|\| earlyFailed\(\) \}\); \}/, "the warm-up is settled on every path, killed when the stage or the early app compile fails");
+  // On a broker host the app compile pass starts right after web-build, plans and looks up its rows beside identity, the
+  // warm-up and the staging, and sends only when its gate opens after the staging (AA04, JOB_GAP).
+  const early = at("early = startEarlyCompile();");
+  const release = at("early.release(ok);");
+  assert.ok(web < early && early < identity && sidecars < release && release < compile, "web-build < early app compile start < identity; staging < gate release");
+  assert.match(body, /dispatchGate: gate/, "the early pass gets the gate");
   assert.ok(body.slice(identity, sidecars).includes("if (ok && parkedPackage?.failure()) ok = false;"), "the parked-build guard still sits between identity and sidecar staging");
 });
 

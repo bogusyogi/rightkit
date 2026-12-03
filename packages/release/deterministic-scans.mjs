@@ -2882,6 +2882,10 @@ export async function runScans(plan, options = {}) {
         running.add(job);
       }
     };
+    // GC-A35: `options.dispatchGate` (a promise of true or false) holds this pass's sends until the compile stage's local steps
+    // (sidecar builds, web-build, windows-identity, staging) end, so the pass plans and looks up its rows while they run.
+    let dispatchGateResult = null;
+    const dispatchGate = () => (dispatchGateResult ??= options.dispatchGate ? Promise.resolve(options.dispatchGate).then((go) => go !== false, () => false) : Promise.resolve(true));
     const bPreparedGroups = new Map();
     if (classBCacheDecision && !classAFailed && !classBBlocked && !signal?.aborted) {
       await admitClassBCache();
@@ -2989,6 +2993,9 @@ export async function runScans(plan, options = {}) {
         }
       }
       for (const entry of decision.forecast) if (!ids.has(entry.id)) mismatch(entry.id, entry.expected, null, "unexpected forecast row");
+      // GC-A35: the keys come from the commit's tree, so the decision above was made while the compile stage's local steps ran;
+      // the checks below compare the store and the tools with what was looked up, so they run once those steps are done.
+      await dispatchGate();
       if (!decision.mismatches.length) for (const item of staged) for (const [key, observed] of item.observed) {
         const current = cacheReadOutcome(key);
         if (cacheEntryIdentity(current.entry) !== observed.identity || current.issue !== observed.issue) mismatch(item.fingerprint.id, null, "blocked", "cache entry changed between lookup and dispatch", { key, storeIssue: current.issue });
@@ -3014,7 +3021,10 @@ export async function runScans(plan, options = {}) {
         if (!slots[i]) slots[i] = { id: bScans[i].id, class: bScans[i].class, command: bScans[i].command, tool: bScans[i].tool ?? null, toolVersion: null, status: "not-run", code: "SKIPPED_FAST_DIAG_FAILED", detail: "skipped because clippy/doc failed" };
       }
     };
-    if (classBCacheDecision?.mismatches.length) {
+    const stepsBefore = await dispatchGate();
+    if (!stepsBefore) {
+      bScans.forEach((scan, i) => { slots[i] = { id: scan.id, class: scan.class, command: scan.command, status: "not-run", code: "STEPS_BEFORE_COMPILE_FAILED", detail: "the compile stage's steps before the app compile (sidecar builds, web-build, windows-identity, staging) did not succeed; nothing in this pass was sent" }; });
+    } else if (classBCacheDecision?.mismatches.length) {
       bScans.forEach((scan, i) => { slots[i] = { id: scan.id, class: scan.class, command: scan.command, status: "not-run", code: "CLASS_B_CACHE_DISAGREEMENT", detail: "Class B cache admission refused before dispatch" }; });
     } else if (brokerHost) {
       await scheduleBrokerHostClassB({
@@ -3031,6 +3041,7 @@ export async function runScans(plan, options = {}) {
     }
     if (lanes.quiet.length) {
       for (const i of lanes.quiet) {
+        if (!stepsBefore) continue;
         if (classAFailed || classBBlocked || fastDiagFailed() || classBCacheDecision?.mismatches.length || signal?.aborted) {
           slots[i] = { id: bScans[i].id, class: bScans[i].class, command: bScans[i].command, tool: bScans[i].tool ?? null, toolVersion: null, status: "not-run", ...(fastDiagFailed() ? { code: "SKIPPED_FAST_DIAG_FAILED" } : {}), detail: signal?.aborted ? "cancelled" : classAFailed ? "class A is red; nothing in class B starts" : fastDiagFailed() ? "skipped because clippy/doc failed" : "class B is blocked" };
           continue;

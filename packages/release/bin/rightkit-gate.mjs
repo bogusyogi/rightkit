@@ -2027,25 +2027,6 @@ async function runStages(o, args, root, git, io) {
       }
       // GC-A35: the sidecar cargo builds go to the broker first; web-build and windows-identity then run here while it works.
       const sidecarWarm = ok && ds && sidecarConfigs.length > 0 && !o.runCompile ? await startSidecarWarmups({ o, ds, root, git, configs: sidecarConfigs, appDir, cli, commonDir, commit, tree, stage, executor }) : null;
-      let webAndIdentity = false;
-      try {
-      if (ok && parkedPackage?.failure()) ok = false;
-      if (ok && ds) ok = await stageWebBuildOnce({ o, ds, root, git, appDir, cli, commonDir, commit, tree, stage, executor });
-      if (ok && parkedPackage?.failure()) ok = false;
-      if (ok && ds) ok = await stageWindowsIdentityOnce({ o, ds, root, git, appDir, cli, commonDir, commit, tree, stage, executor });
-      webAndIdentity = true;
-      } finally { if (sidecarWarm) await sidecarWarm.settle({ stop: !webAndIdentity || !ok }); }
-      if (ok && parkedPackage?.failure()) ok = false;
-      if (ok && ds) ok = await stageSidecarsOnce({ o, ds, root, git, configs: sidecarConfigs, appDir, cli, commonDir, commit, tree, stage, executor });
-      else for (const config of ok ? sidecarConfigs : []) if (!await rightRelease(stage, ["stage-sidecar", "--config", path.join(root, config)])) { ok = false; break; }
-      if (ok && parkedPackage?.failure()) ok = false;
-      if (ok && admissionAfterStaging) {
-        let appWorkspaces = [];
-        try { appWorkspaces = Object.entries(await snapshotCargoWorkspaces({ git, ds, root })).filter(([dir]) => appDir === "." || dir === appDir || dir.startsWith(`${appDir}/`)).map(([, checkout]) => checkout); } catch { appWorkspaces = []; }
-        const uncovered = appWorkspaces.filter((w) => !ds.carriedOutputs?.has(w));
-        if (ds.carriedOutputs?.size && uncovered.length === 0) ok = await admissionDryRun("after the sidecars were staged, before the app compiles");
-        else o.out(`${tag} [compile] release admission dry-run skipped here: no broker receipt names the Cargo target of ${uncovered.length ? uncovered.map((w) => path.relative(root, w).replaceAll("\\", "/") || ".").join(", ") : "the app"} yet; the package stage's build runs the same admission rows at its start`);
-      }
       const journeyOwed = { planned: [], binaries: [] };
       let compiledDirs = []; let compiledBins = null; let qualifyOwed = []; let limitedEvidence = [];
       const reportOutputs = (dirs, bins = null, byCargoDir = []) => {
@@ -2057,7 +2038,48 @@ async function runStages(o, args, root, git, io) {
           if (!ds.carriedOutputs?.has(key)) (ds.carriedOutputs ??= new Map()).set(key, dir);
         }
       };
-      if (ok) ok = (await (o.runCompile ?? (() => main(ds ? ["--all", "--commit", commit, "--snapshot", ds.path, ...appScope] : ["--all"], { ...io, cwd: root, readStdin: () => "", ...(ds ? { snapshotLock: ds.lock, classAEarlier: true, seamScope: appDir === "." ? null : [appDir], snapshotLedger: ds.ledger?.entries ?? [], onCompileLedger: (entries) => { ds.compileAdmitted = entries; }, onDirectReceipt: (r) => { directReceipt = r; }, onCompileOutputs: reportOutputs, onJourneyBinaries: (v) => { journeyOwed.planned = v.planned; journeyOwed.binaries = v.binaries; }, onDependenciesInstalled: (installedAt) => { (ds.stagedEnv ??= {}).RK_GATE_DEPS_INSTALLED = installedAt; }, onQualifyOwed: (list) => { qualifyOwed = list; }, onLimitedEvidence: (list) => { limitedEvidence = list; } } : {}) })))({ reportOutputs })) === 0;
+      const compileArgv = ds ? ["--all", "--commit", commit, "--snapshot", ds.path, ...appScope] : ["--all"];
+      const compileIo = (extra = {}) => ({ ...io, cwd: root, readStdin: () => "", ...(ds ? { snapshotLock: ds.lock, classAEarlier: true, seamScope: appDir === "." ? null : [appDir], snapshotLedger: ds.ledger?.entries ?? [], onCompileLedger: (entries) => { ds.compileAdmitted = entries; }, onDirectReceipt: (r) => { directReceipt = r; }, onCompileOutputs: reportOutputs, onJourneyBinaries: (v) => { journeyOwed.planned = v.planned; journeyOwed.binaries = v.binaries; }, onDependenciesInstalled: (installedAt) => { (ds.stagedEnv ??= {}).RK_GATE_DEPS_INSTALLED = installedAt; }, onQualifyOwed: (list) => { qualifyOwed = list; }, onLimitedEvidence: (list) => { limitedEvidence = list; } } : {}), ...extra });
+      // GC-A35: on a broker host the app compile pass starts as soon as the web build is done. It plans, checks the snapshot,
+      // prepares dependencies and looks up its rows while windows-identity, the sidecar builds and the staging run, and sends
+      // nothing until they end (`dispatchGate`); its lines are held and printed after the staging's, so the evidence keeps its order.
+      let early = null;
+      const startEarlyCompile = () => {
+        let open; const gate = new Promise((resolve) => { open = resolve; });
+        const held = []; let flushed = false;
+        const say = (kind) => (line) => { if (flushed) (kind === "err" ? o.err : o.out)(line); else held.push([kind, line]); };
+        const state = { ended: false, code: null };
+        state.run = main(compileArgv, compileIo({ out: say("out"), err: say("err"), dispatchGate: gate }));
+        state.run.then((code) => { state.ended = true; state.code = code; }, () => { state.ended = true; state.code = 1; });
+        state.release = (go) => { open(go); if (!flushed) { flushed = true; for (const [kind, line] of held.splice(0)) (kind === "err" ? o.err : o.out)(line); } };
+        return state;
+      };
+      const earlyFailed = () => Boolean(early?.ended && early.code !== 0);
+      let webAndIdentity = false;
+      try {
+      try {
+      if (ok && parkedPackage?.failure()) ok = false;
+      if (ok && ds) ok = await stageWebBuildOnce({ o, ds, root, git, appDir, cli, commonDir, commit, tree, stage, executor });
+      if (ok && ds && !o.runCompile && executor.kind === "broker") early = startEarlyCompile();
+      if (ok && parkedPackage?.failure()) ok = false;
+      if (ok && ds) ok = await stageWindowsIdentityOnce({ o, ds, root, git, appDir, cli, commonDir, commit, tree, stage, executor });
+      webAndIdentity = true;
+      } finally { if (sidecarWarm) await sidecarWarm.settle({ stop: !webAndIdentity || !ok || earlyFailed() }); }
+      if (ok && earlyFailed()) ok = false;
+      if (ok && parkedPackage?.failure()) ok = false;
+      if (ok && ds) ok = await stageSidecarsOnce({ o, ds, root, git, configs: sidecarConfigs, appDir, cli, commonDir, commit, tree, stage, executor });
+      else for (const config of ok ? sidecarConfigs : []) if (!await rightRelease(stage, ["stage-sidecar", "--config", path.join(root, config)])) { ok = false; break; }
+      if (ok && parkedPackage?.failure()) ok = false;
+      if (ok && admissionAfterStaging) {
+        let appWorkspaces = [];
+        try { appWorkspaces = Object.entries(await snapshotCargoWorkspaces({ git, ds, root })).filter(([dir]) => appDir === "." || dir === appDir || dir.startsWith(`${appDir}/`)).map(([, checkout]) => checkout); } catch { appWorkspaces = []; }
+        const uncovered = appWorkspaces.filter((w) => !ds.carriedOutputs?.has(w));
+        if (ds.carriedOutputs?.size && uncovered.length === 0) ok = await admissionDryRun("after the sidecars were staged, before the app compiles");
+        else o.out(`${tag} [compile] release admission dry-run skipped here: no broker receipt names the Cargo target of ${uncovered.length ? uncovered.map((w) => path.relative(root, w).replaceAll("\\", "/") || ".").join(", ") : "the app"} yet; the package stage's build runs the same admission rows at its start`);
+      }
+      } catch (error) { if (early) { early.release(false); await early.run.catch(() => 1); } throw error; }
+      if (early) { early.release(ok); const code = await early.run; ok = ok && code === 0; }
+      else if (ok) ok = (await (o.runCompile ?? (() => main(compileArgv, compileIo())))({ reportOutputs })) === 0;
       if (ok && parkedPackage?.failure()) ok = false;
       if (directReceipt) extra = { ...extra, direct: directReceipt };
       if (qualifyOwed.length) extra = { ...extra, qualifyOwed };
@@ -4789,6 +4811,7 @@ export async function main(argv, io = {}) {
     });
     const scanOptions = {
       tier: option("--rule-tier") ?? (fullA ? "release" : "compile"),
+      ...(o.dispatchGate ? { dispatchGate: o.dispatchGate } : {}),
       ...(snapshotGitView ? { snapshotGitEnv: snapshotGitView.env } : {}),
       ...(signingAgentHealth ? { signingAgentHealth } : {}),
       ...(brokerAdmissionProbe ? { brokerAdmissionProbe } : {}),
