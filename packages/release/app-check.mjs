@@ -1016,6 +1016,14 @@ function e2eUnderCargoTest({ root, files }) {
   return out;
 }
 
+// The trunk the merge-base rules compare with: the default branch the repository declares in .rightgit.json, "main" without one.
+function trunkRef(repo) {
+  let top = repo;
+  try { top = gitLookup(["rev-parse", "--show-toplevel"], { cwd: repo }).trim() || repo; } catch { top = repo; }
+  const branch = readJson(top, ".rightgit.json")?.defaultBranch;
+  return "origin/" + (typeof branch === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(branch) && !branch.includes("..") ? branch : "main");
+}
+
 const CITES_ISSUE = /#\d+\b|github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+/;
 const CONTRACT_LINE = /^Contract:[ \t]*(\S+?)#(\S.*?)[ \t]*$/m;
 const ISSUE_REFS = /((?:[\w.-]+\/)?[\w.-]*)#(\d+)\b/g;
@@ -1027,7 +1035,7 @@ function pendingCommits(repo, commit, env = process.env) {
     const named = String(env.RK_PUSH_BEFORE ?? "").trim();
     let base = null;
     if (/^[0-9a-f]{40,64}$/.test(named) && !/^0+$/.test(named)) { try { git(["cat-file", "-e", `${named}^{commit}`], { cwd: repo }); base = named; } catch { base = null; } }
-    base ??= gitLookup(["merge-base", commit, "origin/main"], { cwd: repo }).trim();
+    base ??= gitLookup(["merge-base", commit, trunkRef(repo)], { cwd: repo }).trim();
     if (!base) return [];
     return git(["rev-list", "--no-merges", "--reverse", `${base}..${commit}`], { cwd: repo }).split("\n").filter(Boolean);
   } catch { return []; }
@@ -1172,17 +1180,18 @@ function qaStashIgnored({ root, files }) {
 
 const waiverFiles = (files) => files.filter((f) => scanned(f) && waiverKindOf(f));
 function waiverAnchor(repo, commit) {
+  const trunk = trunkRef(repo);
   try {
     const tip = gitLookup(["cat-file", "-t", commit], { cwd: repo }).trim() === "commit" ? commit : git(["rev-parse", "HEAD"], { cwd: repo }).trim();
-    const base = gitLookup(["merge-base", tip, "origin/main"], { cwd: repo }).trim();
-    if (!base) return { anchor: null, why: "git merge-base with origin/main printed nothing" };
-    if (base !== tip) return { anchor: base, how: "the merge-base with origin/main" };
-    try { return { anchor: gitLookup(["rev-parse", tip + "^1"], { cwd: repo }).trim(), how: "its first parent (the commit is already on origin/main)" }; } catch { return { anchor: null, why: "the commit is on origin/main and has no parent" }; }
-  } catch (error) { return { anchor: null, why: String(error.message).split("\n")[0] }; }
+    const base = gitLookup(["merge-base", tip, trunk], { cwd: repo }).trim();
+    if (!base) return { anchor: null, trunk, why: "git merge-base with " + trunk + " printed nothing" };
+    if (base !== tip) return { anchor: base, trunk, how: "the merge-base with " + trunk };
+    try { return { anchor: gitLookup(["rev-parse", tip + "^1"], { cwd: repo }).trim(), trunk, how: "its first parent (the commit is already on " + trunk + ")" }; } catch { return { anchor: null, trunk, why: "the commit is on " + trunk + " and has no parent" }; }
+  } catch (error) { return { anchor: null, trunk, why: String(error.message).split("\n")[0] }; }
 }
 function lintWaiversAdded({ root, commit, files, repo }) {
   const at = waiverAnchor(repo, commit);
-  if (!at.anchor) return [{ subject: "anchor", problem: "cannot tell which lint waivers this commit adds: " + at.why, fix: "fetch origin/main into this repository, then check again" }];
+  if (!at.anchor) return [{ subject: "anchor", problem: "cannot tell which lint waivers this commit adds: " + at.why, fix: "fetch " + at.trunk + " into this repository, then check again" }];
   const out = [];
   for (const file of waiverFiles(files)) {
     const now = waiversIn(readText(root, file) ?? "", waiverKindOf(file));
@@ -1361,7 +1370,7 @@ export const BASELINE_GROWTH_RULE = "a baseline entry added since the merge-base
 export function baselineAtMergeBase(dir, rev, file) {
   try {
     const tip = gitLookup(["cat-file", "-t", rev], { cwd: dir }).trim() === "commit" ? rev : "HEAD";
-    const anchor = gitLookup(["merge-base", tip, "origin/main"], { cwd: dir }).trim();
+    const anchor = gitLookup(["merge-base", tip, trunkRef(dir)], { cwd: dir }).trim();
     if (!anchor) return { anchor: null, why: "git merge-base printed nothing" };
     let text = null;
     try { text = git(["cat-file", "blob", `${anchor}:${file}`], { cwd: dir }); } catch { text = null; }
