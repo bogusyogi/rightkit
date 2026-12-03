@@ -248,7 +248,8 @@ test("an unreadable child-record directory counts as a live group: a dead holder
 
 const jobOfScript = (script) => /\$name = '([^']+)'/.exec(fs.readFileSync(script, "utf8"))[1];
 const recordOf = (lockFile) => JSON.parse(fs.readFileSync(path.join(`${lockFile}.children`, "job.json"), "utf8"));
-const drainFake = (lockFile) => { const rec = recordOf(lockFile); fs.writeFileSync(path.join(`${lockFile}.children`, rec.holder), JSON.stringify({ schema: WINDOWS_JOB_SCHEMA, job: rec.job, state: "drained" })); };
+// Off Windows the lock starts no job holder, so there is no record to drain.
+const drainFake = (lockFile) => { if (!fs.existsSync(path.join(`${lockFile}.children`, "job.json"))) return; const rec = recordOf(lockFile); fs.writeFileSync(path.join(`${lockFile}.children`, rec.holder), JSON.stringify({ schema: WINDOWS_JOB_SCHEMA, job: rec.job, state: "drained" })); };
 const fakeWindowsOps = ({ state = "holding", why = "", check = "IN" } = {}) => ({
   startHolder(script) { const file = script.slice(0, -".ps1".length); assert.ok(fs.existsSync(script), "the holder script is written before the launch"); fs.writeFileSync(file, JSON.stringify({ schema: WINDOWS_JOB_SCHEMA, state, why, job: jobOfScript(script) })); },
   selfCheck: () => check, sleep: () => {},
@@ -371,7 +372,7 @@ test("GC-A29: takeSnapshotLockForRun and lock wait loops are absent from snapsho
 
 test("GC-A29: same-kind and different-commit overlaps refuse immediately naming holder; different-kind same-commit co-holds without waiting", () => {
   const f = fixture();
-  fs.mkdirSync(f.root, { recursive: true });
+  fs.mkdirSync(f.root, { recursive: true, mode: 0o700 });
   const winFake = { windowsOps: fakeWindowsOps() };
   const first = acquireSnapshotLock(f.lockFile, {}, { run: { kind: "compile", commit: f.commit }, ...winFake });
   const holder = lockHolderRun(f.lockFile);
@@ -431,7 +432,7 @@ test("GC-A29: same-kind and different-commit overlaps refuse immediately naming 
 
 test("GC-A29: a holder with unknown kind refuses immediately with RK_RUN_LOCK_BUSY", () => {
   const f = fixture();
-  fs.mkdirSync(f.root, { recursive: true });
+  fs.mkdirSync(f.root, { recursive: true, mode: 0o700 });
   const winFake = { windowsOps: fakeWindowsOps() };
   const old = acquireSnapshotLock(f.lockFile, {}, winFake);
   assert.equal(lockHolderRun(f.lockFile).kind, null);
@@ -494,7 +495,7 @@ test("same-commit sync does not preserve staged output directories (Step 1C: sta
 
 test("L5/NN-28: a co-holder arriving mid-sync waits for the primary's sync, then proves the finished snapshot", () => {
   const f = fixture();
-  fs.mkdirSync(f.root, { recursive: true });
+  fs.mkdirSync(f.root, { recursive: true, mode: 0o700 });
   const winFake = { windowsOps: fakeWindowsOps() };
   const first = acquireSnapshotLock(f.lockFile, {}, { run: { kind: "compile", commit: f.commit }, ...winFake });
   const second = acquireSnapshotLock(f.lockFile, {}, { run: { kind: "clippy", commit: f.commit }, ...winFake });
@@ -520,7 +521,7 @@ test("L5/NN-28: a co-holder arriving mid-sync waits for the primary's sync, then
 
 test("L5/NN-28: a stale sync marker (its primary is gone) is ignored; an unsynced snapshot is a clean mismatch", () => {
   const f = fixture();
-  fs.mkdirSync(f.root, { recursive: true });
+  fs.mkdirSync(f.root, { recursive: true, mode: 0o700 });
   const winFake = { windowsOps: fakeWindowsOps() };
   const first = acquireSnapshotLock(f.lockFile, {}, { run: { kind: "compile", commit: f.commit }, ...winFake });
   const second = acquireSnapshotLock(f.lockFile, {}, { run: { kind: "clippy", commit: f.commit }, ...winFake });
@@ -537,7 +538,7 @@ test("L5/NN-28: a stale sync marker (its primary is gone) is ignored; an unsynce
 
 test("L5/NN-28: the snapshot staging lock is re-entrant, recovers a dead holder and refuses a live one", async () => {
   const f = fixture();
-  fs.mkdirSync(f.root, { recursive: true });
+  fs.mkdirSync(f.root, { recursive: true, mode: 0o700 });
   const snap = path.join(f.root, "snap");
   const lockFile = snapshotStagingLockFile(snap);
   assert.equal(lockFile, `${path.resolve(snap)}.staging.lck`);

@@ -2272,6 +2272,14 @@ export function checkJob(manifest, lane = "ci") {
     // Depth 2: the gate's lint-waiver-added rule (G30) compares a commit already on main with its first parent (rightkit#1865).
     "          fetch-depth: 2",
     "          persist-credentials: false",
+    // A pull request checkout holds the merge commit and its parents, and no branch ref. The gate's merge-base rules need
+    // the default branch as a remote ref: the merge commit's first parent is the base the pull request merges into.
+    ...(lane === "ci" ? [
+      "      - name: Name the pull request base for the gate's merge-base rules",
+      "        if: github.event_name == 'pull_request'",
+      "        shell: bash",
+      `        run: git update-ref "refs/remotes/origin/${manifest.defaultBranch ?? "main"}" "$(git rev-parse --verify 'HEAD^1^{commit}')"`,
+    ] : []),
     `      - uses: ${pins.setupNode}`,
     "        with:",
     `          node-version: ${JSON.stringify(String(manifest.matrix.node[0]))}`,

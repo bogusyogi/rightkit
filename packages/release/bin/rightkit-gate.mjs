@@ -3734,10 +3734,10 @@ export function callerRefusal({ args, env = {}, platform = process.platform, exi
   if (args.includes("--receipt-in") && !github) return "--receipt-in is refused outside the publisher's GitHub run: a stage receipt is not taken from a caller on this host";
   return null;
 }
-export function ignoredCallerVariable(name, platform = process.platform) {
+export function ignoredCallerVariable(name, platform = process.platform, github = false) {
   const n = String(name).toUpperCase();
   if (n === "RIGHTKIT_SCRATCH_ROOT" || n === "RIGHTKIT_STAGE_SIDECAR_ALLOW_NESTED" || n === "RUSTRIGHT_OPERATION_DEADLINE_MS") return true;
-  return (platform === "win32" || platform === "darwin") && /^(RUSTRIGHT|RIGHTKIT)_(DATA_ROOT|MANAGED_ROOT|EXTERNAL_ROOT|GATE_ROOT|CONTROL_ROOT|RUNTIME_ROOT)$/.test(n);
+  return !github && (platform === "win32" || platform === "darwin") && /^(RUSTRIGHT|RIGHTKIT)_(DATA_ROOT|MANAGED_ROOT|EXTERNAL_ROOT|GATE_ROOT|CONTROL_ROOT|RUNTIME_ROOT)$/.test(n);
 }
 export const QUIET_NOTICE_MS = 10_000;
 const quietClock = { last: 0 };
@@ -3762,8 +3762,9 @@ export async function main(argv, io = {}) {
   {
     const refused = callerRefusal({ args, env: o.env, platform: o.platform, exists: o.exists, selfCall });
     if (refused) { o.err(`rightkit-gate: ${refused}`); return 2; }
-    const dropped = Object.keys(o.env ?? {}).filter((k) => ignoredCallerVariable(k, o.platform));
-    if (dropped.length) { o.env = Object.fromEntries(Object.entries(o.env).filter(([k]) => !ignoredCallerVariable(k, o.platform))); if (!selfCall) o.err(`rightkit-gate: note: ignored from the environment: ${dropped.join(", ")} (the gate's roots and guards are fixed on this host)`); }
+    const github = genuineGithubRun({ env: o.env, platform: o.platform, exists: o.exists });
+    const dropped = Object.keys(o.env ?? {}).filter((k) => ignoredCallerVariable(k, o.platform, github));
+    if (dropped.length) { o.env = Object.fromEntries(Object.entries(o.env).filter(([k]) => !ignoredCallerVariable(k, o.platform, github))); if (!selfCall) o.err(`rightkit-gate: note: ignored from the environment: ${dropped.join(", ")} (the gate's roots and guards are fixed on this host)`); }
   }
   if (args.includes("--ci-proof-out")) {
     try {

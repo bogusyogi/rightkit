@@ -94,7 +94,18 @@ export async function capturePostClassADiagnostics({ checkout, snapshot, commit,
   } catch {  }
 }
 
-export function windowsPnpmIdentity(env, { exists = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }, readFile = (f) => fs.readFileSync(f), execPath = process.execPath, pathsOnly = false } = {}) {
+export function windowsPnpmIdentity(env, options = {}) {
+  const explained = explainWindowsPnpm(env, options);
+  return explained.components;
+}
+
+const CMD_SHIM_RUN = [
+  /^\s*@?"%~dp0\\?([^"%]+)"\s+%\*\s*$/,
+  /^\s*@?"%dp0%\\?([^"%]+)"\s+%\*\s*$/,
+  /^\s*@?"([A-Za-z]:\\[^"%]+)"\s+%\*\s*$/,
+];
+
+export function explainWindowsPnpm(env, { exists = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } }, readFile = (f) => fs.readFileSync(f), execPath = process.execPath, pathsOnly = false } = {}) {
   const w = path.win32;
   const pathKey = Object.keys(env ?? {}).find((k) => k.toLowerCase() === 'path');
   const exts = String(env?.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((e) => e.toLowerCase());
@@ -104,24 +115,28 @@ export function windowsPnpmIdentity(env, { exists = (f) => { try { return fs.sta
     for (const ext of exts) { const f = w.join(dir, `pnpm${ext}`); if (exists(f)) { found = f; break; } }
     if (found) break;
   }
-  if (!found) return null;
+  const none = (why, extra = {}) => ({ components: null, found, why, ...extra });
+  if (!found) return none('no pnpm on an absolute PATH entry');
   const named = pathsOnly ? (f) => [f, ''] : (f) => [f, hash(readFile(f))];
-  if (/\.(exe|com)$/i.test(found)) return [named(found)];
-  if (!/\.(cmd|bat)$/i.test(found)) return null;
+  if (/\.(exe|com)$/i.test(found)) return { components: [named(found)], found, why: null };
+  if (!/\.(cmd|bat)$/i.test(found)) return none(`${w.extname(found) || 'no extension'} is not a program or a cmd shim`);
   const text = readFile(found).toString('utf8');
   const runs = text.split(/\r?\n/).filter((l) => l.includes('%*'));
-  if (runs.length !== 1) return null;
-  const m = /^\s*@?"%~dp0\\?([^"%]+)"\s+%\*\s*$/.exec(runs[0]);
-  if (!m) return null;
+  if (runs.length !== 1) return none(`the shim has ${runs.length} lines that pass arguments, not one`, { run: runs.slice(0, 3).map((l) => l.trim().slice(0, 200)) });
+  const run = runs[0].trim().slice(0, 200);
+  const m = CMD_SHIM_RUN.map((re) => re.exec(runs[0])).find(Boolean);
+  if (!m) return none('the shim line names no program by its own path', { run });
   const target = w.resolve(w.dirname(found), m[1]);
-  if (/\.(m?js|cjs)$/i.test(target)) return exists(target) ? [named(found), named(target), named(execPath)] : null;
-  if (w.extname(target)) return null;
-  for (const ext of ['.exe', '.com']) {
-    if (!exists(target + ext)) continue;
-    const bytes = readFile(target + ext);
-    return bytes.subarray(0, 2).toString('latin1') === 'MZ' ? [named(found), pathsOnly ? [target + ext, ''] : [target + ext, hash(bytes)]] : null;
+  if (/\.(m?js|cjs)$/i.test(target)) return exists(target) ? { components: [named(found), named(target), named(execPath)], found, why: null } : none(`${target} does not exist`, { run });
+  const candidates = /\.(exe|com)$/i.test(target) ? [target] : w.extname(target) ? [] : ['.exe', '.com'].map((ext) => target + ext);
+  if (!candidates.length) return none(`${target} is neither a program nor a script`, { run });
+  for (const file of candidates) {
+    if (!exists(file)) continue;
+    const bytes = readFile(file);
+    if (bytes.subarray(0, 2).toString('latin1') !== 'MZ') return none(`${file} is not a Windows program`, { run });
+    return { components: [named(found), pathsOnly ? [file, ''] : [file, hash(bytes)]], found, why: null };
   }
-  return null;
+  return none(`${candidates.join(' or ')} does not exist`, { run });
 }
 
 function pnpmIdentity(env) {
