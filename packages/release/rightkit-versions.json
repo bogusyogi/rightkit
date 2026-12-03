@@ -595,7 +595,7 @@
     "rightkit-agents": "0.3.0",
     "rightkit-ai-accounts": "0.1.6",
     "rightkit-ai-keys": "0.1.1",
-    "rightkit-android": "0.3.3",
+    "rightkit-android": "0.3.4",
     "rightkit-app-host": "0.1.3",
     "rightkit-app-icon": "0.1.1",
     "rightkit-app-lock": "0.1.2",
@@ -660,7 +660,7 @@
     "rightkit-dictation-engine": "0.2.1",
     "rightkit-dictation-ffi": "0.2.1",
     "rightkit-dictation-inference": "0.2.5",
-    "rightkit-dictation-models": "0.3.5",
+    "rightkit-dictation-models": "0.3.6",
     "rightkit-dictation-pill": "0.2.0",
     "rightkit-dictation-runtime": "0.3.0",
     "rightkit-dictation-tauri": "0.4.2",
@@ -719,7 +719,7 @@
     "rightkit-memory-core": "0.2.1",
     "rightkit-memory-store": "0.2.2",
     "rightkit-mesh": "0.2.3",
-    "rightkit-models": "0.7.3",
+    "rightkit-models": "0.7.4",
     "rightkit-motion": "0.4.1",
     "rightkit-notch-ui": "0.2.4",
     "rightkit-notifications": "0.1.2",
@@ -1170,7 +1170,8 @@
       "0.2.0",
       "0.3.0",
       "0.3.1",
-      "0.3.2"
+      "0.3.2",
+      "0.3.3"
     ],
     "rightkit-app-manager": [
       "0.2.2",
@@ -1411,7 +1412,8 @@
       "0.3.0",
       "0.3.1",
       "0.3.3",
-      "0.3.4"
+      "0.3.4",
+      "0.3.5"
     ],
     "rightkit-dictation-pill": [
       "0.1.0",
@@ -1650,7 +1652,8 @@
       "0.3.2",
       "0.4.4",
       "0.5.1",
-      "0.7.2"
+      "0.7.2",
+      "0.7.3"
     ],
     "rightkit-motion": [
       "0.1.0",
