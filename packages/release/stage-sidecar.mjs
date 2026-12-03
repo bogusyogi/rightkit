@@ -931,18 +931,113 @@ function cargoBuildPlan(entry, ctx, triple) {
   return { manifestFile, args, buildEnv, carried };
 }
 
-// Two or more cargo-bin entries of one target are submitted together, each a carried seam call on its own thread, so
-// the broker runs them back to back; each entry then stages from its own result exactly as a lone build would.
+const SELECTION_FLAGS = new Set(["-p", "--package", "--bin", "--features"]);
+
+function withoutSelection(args) {
+  const out = [];
+  for (let i = 0; i < args.length; i += 1) {
+    if (SELECTION_FLAGS.has(args[i])) { i += 1; continue; }
+    out.push(args[i]);
+  }
+  return out;
+}
+
+const qualifiedFeatures = (group) => group.flatMap((entry) => entry.features.map((feature) => `${entry.package}/${feature}`));
+
+function withSelection(args, group) {
+  const out = withoutSelection(args);
+  const features = qualifiedFeatures(group);
+  out.splice(out.indexOf("build") + 1, 0, ...group.flatMap((entry) => ["-p", entry.package, "--bin", entry.bin]), ...(features.length ? ["--features", features.join(",")] : []));
+  return out;
+}
+
+function sidecarCargoTree(cwd, args, env) {
+  const cargoEnv = nonCompilingCargoEnv(env);
+  const pathKey = process.platform === "win32" ? (Object.keys(cargoEnv).find((k) => k.toUpperCase() === "PATH") ?? "Path") : "PATH";
+  const cargo = directCargoPath({ env: { ...cargoEnv, PATH: cargoEnv[pathKey] }, platform: process.platform }).cargo;
+  const r = nodeSpawnSync(cargo ?? "cargo", ["tree", ...args], { cwd, env: cargoEnv, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
+  return { status: r.status, stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? ""), error: r.error };
+}
+
+function resolvedFeatures(group, ctx, manifestFile, buildEnv) {
+  const features = qualifiedFeatures(group);
+  const args = ["--locked", ...(manifestFile ? ["--manifest-path", manifestFile] : []), ...group.flatMap((entry) => ["-p", entry.package]),
+    "--target", ctx.target.triple, ...(features.length ? ["--features", features.join(",")] : []),
+    "-e", "normal,build", "--prefix", "none", "--format", "{p}|{f}"];
+  const tree = (ctx.cargoTree ?? sidecarCargoTree)(ctx.appRoot, args, buildEnv);
+  if (tree?.error || tree?.status !== 0) return { error: tree?.error?.message ?? `cargo tree exit ${tree?.status}: ${tail(tree?.stderr)}` };
+  const resolved = new Map();
+  for (const line of String(tree.stdout).split("\n")) {
+    const bar = line.lastIndexOf("|");
+    if (bar < 0) continue;
+    const id = line.slice(0, bar).replace(/ \(\*\)$/, "").trim();
+    resolved.set(id, line.slice(bar + 1).replace(/ \(\*\)$/, "").trim().split(",").filter(Boolean).sort().join(","));
+  }
+  return { resolved };
+}
+
+// NN09: compatible cargo-bin entries (same manifest, target, profile, feature flags and output directory) build as one cargo call.
+// A group stays together only while each entry's dependencies resolve to the same features alone as in the group; an entry
+// that differs, or every entry when the check cannot run, builds alone, and each split is reported with its reason.
+export function cargoBinGroups(entries, ctx) {
+  const keyed = new Map();
+  for (const entry of entries) {
+    const { manifestFile, args, buildEnv } = cargoBuildPlan(entry, ctx, ctx.target.triple);
+    const key = JSON.stringify([manifestFile ?? null, withoutSelection(args), [...entry.features].sort(), buildEnv.CARGO_TARGET_DIR ?? null]);
+    if (!keyed.has(key)) keyed.set(key, { manifestFile, buildEnv, entries: [] });
+    keyed.get(key).entries.push(entry);
+  }
+  const groups = [];
+  for (const { manifestFile, buildEnv, entries: members } of keyed.values()) {
+    if (members.length < 2) { groups.push(members); continue; }
+    const alone = new Map();
+    let failed = null;
+    for (const entry of members) {
+      const one = resolvedFeatures([entry], ctx, manifestFile, buildEnv);
+      if (one.error) { failed = `${entry.package}: ${one.error}`; break; }
+      alone.set(entry.index, one.resolved);
+    }
+    let together = members;
+    while (!failed && together.length > 1) {
+      const group = resolvedFeatures(together, ctx, manifestFile, buildEnv);
+      if (group.error) { failed = `group: ${group.error}`; break; }
+      const split = [];
+      for (const entry of together) {
+        const differs = [...alone.get(entry.index)].filter(([id, features]) => group.resolved.get(id) !== features);
+        if (differs.length) {
+          const [id, features] = differs[0];
+          ctx.warn(`stage-sidecar: NN09 split: ${entry.name} (${entry.package}) builds alone; ${id} resolves to [${features}] alone and [${group.resolved.get(id) ?? "absent"}] in the group${differs.length > 1 ? ` (+${differs.length - 1} more)` : ""}`);
+          split.push(entry);
+        }
+      }
+      if (!split.length) break;
+      for (const entry of split) groups.push([entry]);
+      together = together.filter((entry) => !split.includes(entry));
+    }
+    if (failed) {
+      ctx.warn(`stage-sidecar: NN09 split: the dependency feature check could not run (${failed}); ${members.length} sidecar build(s) run alone`);
+      for (const entry of members) groups.push([entry]);
+      continue;
+    }
+    if (together.length) groups.push(together);
+  }
+  return groups;
+}
+
+// Cargo-bin entries of one target are submitted together as carried seam calls, one per compatible group (NN09); a group's
+// cargo builds its programs in parallel in the one warm target directory, and each entry stages from the group's result.
 async function prebuildCargoBins(plan, ctx, { min = 2 } = {}) {
   const entries = plan.entries.filter((entry) => !entry.skipped && entry.kind === "cargo-bin");
   if (entries.length < min || ctx.target.arch === "universal" || !carriedCargoMapOf(ctx.env)?.map) return new Map();
   const { runCargoOnThread } = await import("./cargo-thread.mjs");
-  const results = await Promise.all(entries.map((entry) => {
-    const { args, buildEnv } = cargoBuildPlan(entry, ctx, ctx.target.triple);
-    ctx.log(`stage-sidecar: rightkit ${args.join(" ")} (submitted with ${entries.length - 1} other sidecar build(s))`);
-    return runCargoOnThread(args.slice(1), { cwd: ctx.appRoot, env: buildEnv, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, shell: false, windowsHide: true, stdio: ["inherit", "pipe", "inherit"] });
+  const groups = cargoBinGroups(entries, ctx);
+  const results = await Promise.all(groups.map((group) => {
+    const { args, buildEnv } = cargoBuildPlan(group[0], ctx, ctx.target.triple);
+    const call = group.length === 1 ? args : withSelection(args, group);
+    ctx.log(`stage-sidecar: rightkit ${call.join(" ")} (${group.length} program(s); ${groups.length} call(s) for ${entries.length} sidecar build(s))`);
+    return runCargoOnThread(call.slice(1), { cwd: ctx.appRoot, env: buildEnv, encoding: "utf8", maxBuffer: 512 * 1024 * 1024, shell: false, windowsHide: true, stdio: ["inherit", "pipe", "inherit"] });
   }));
-  return new Map(entries.map((entry, i) => [entry.index, results[i]]));
+  return new Map(groups.flatMap((group, i) => group.map((entry) => [entry.index, results[i]])));
 }
 
 function stageCargoBuild(entry, ctx, triple, prebuilt = null) {
