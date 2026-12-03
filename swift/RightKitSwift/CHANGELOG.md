@@ -1,5 +1,12 @@
 # RightKitSwift changelog
 
+## 0.9.8 - 2026-12-04
+
+Additive. No existing target, signature or dependency changes.
+
+- New target and product `RightKitDesign` (iOS 17, macOS 14; the colour helper falls back to the light set elsewhere): the page-body design tokens and the liquid form. `PorcelainPalette` (`light`, `dark`, `resolved(_:)`: page, sidebar-grade, card, ink and its two lighter steps, hairline, OK, warning and its background, the liquid and amber stops), `PorcelainColor` (the same as appearance-following `Color`s), `PorcelainShape` (page title 32, section title 15, card radius 16, button radius 10, 44 floor), `Color(porcelainHex:)` and `Color.porcelain(light:dark:)`. `LiquidState` (`resting`, `working`, `needsYou(Int)`, `listening`, `done`), `LiquidMark` (the form drawn in code, steady under Reduce Motion) and `LiquidFormView` (form plus the host's label as one accessibility element). Values match `@rightkit/theme` 0.3.5 `porcelain.css` and `rightkit-theme` 0.1.2 `porcelain`. Written, not compiled, not run on a Mac.
+- Why a new target and not `RightKitUI`: `RightKitUI` states that product colours and radii stay app-local and is built around the glass surface and pointer regions; the tokens and the liquid form are a design system shared by Mac and iOS apps, with no AppKit-only code. Page body only: `RightKitHub`'s `HubShell` and `HubSidebar` and the shell's tokens are untouched.
+
 ## 0.9.7 - 2026-11-29
 
 - RightKitSystem: `RightKitRuntime.xctestEnvironmentKeys` is empty in a release build, so a shipped app carries no XCTest environment variable names (the release switch scan refused `XCTestBundlePath` and the others in Pulse.app). Debug builds and tests keep the three names; a release build still recognises an XCTest host by its `XCTestCase` class and loaded `.xctest` bundle.

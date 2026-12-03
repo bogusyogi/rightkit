@@ -704,6 +704,7 @@
       "surface": [
         ".",
         "./node",
+        "./porcelain.css",
         "./wordmark.css"
       ],
       "closure": {
@@ -712,7 +713,7 @@
       },
       "files": {
         "ci/consumers/npm/theme/README.md": "828bb128917f3dca82ad7ceab9c3bec34dffb80d3da2682b19f4054cf47be633",
-        "ci/consumers/npm/theme/consumer.mjs": "726026caab970adfe1e9bc1512eb75fa076d304f62fb5fe8b9e06f98f787ff8e",
+        "ci/consumers/npm/theme/consumer.mjs": "fe83c80ec23c0812101c16d280f6de3dce73e2b69af07fe487ca95f4f78a9be1",
         "ci/consumers/npm/theme/package.json": "86a3220ce2b1dd113baa3251251c104850683dd751941cd1dbdfabd4d0c6ef30",
         "ci/consumers/npm/theme/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
@@ -2473,7 +2474,7 @@
       "gateEvidence": "no assets needed; in-memory values only; screenshot argument validation without native capture",
       "consumes": "PK14-4 named QA glue consumers per 01-packages.md: MailRight tauri_run.rs:109 QA registration, HeardRight and ScrapeRight journey runners; exercised modules: scenario, config, settings, check, storage, util (crates/rightkit-qa/src/lib.rs)",
       "files": {
-        "Cargo.toml": "989a28a4290457c33112b7381564f8ef11247b129a759c5abc9f768adba12a55",
+        "Cargo.toml": "1eac615ec77c8c93c9e67a13e4fc8035b3bd98dbb4974f27ba12e658d59b3e33",
         "README.md": "2a7c250cf674ea7a29db3b2f93367691102bb0e44ec155b50f6186e64f5be910",
         "src/main.rs": "503b0fe3e42905699d8b65a6fde96ae3c5f93b8495b8b8a84520b808de741e06"
       },
@@ -4046,7 +4047,7 @@
       "pkId": "PK186",
       "id": "ci/consumers/rightkit-notch-ui/src/main.rs",
       "files": {
-        "Cargo.toml": "528328dfb72f86d4a2ddc825a131f970f623c39b28e2001571f4d3995fb41cdc",
+        "Cargo.toml": "e34dcc981873d8312b4fa22793150f517dcde39e611fc1a022a4f8545d376479",
         "README.md": "0ae91da2643716eb844823762dbbb00adf34651a34fb7aea72dad820e542080f",
         "src/main.rs": "f0dfdf2f6e892ec4cbff475c62de1cb294d1aac8f6c14c09902a1d0df4726493"
       }
@@ -4271,7 +4272,7 @@
       "pkId": "PK210",
       "id": "ci/consumers/rightkit-theme/src/main.rs",
       "files": {
-        "Cargo.toml": "d61d1192b3fe6bd3b32f5fde8536ce8268e9c4b86e227641b4ecc6defdb0318c",
+        "Cargo.toml": "8f636505f87826240549601324552504ee662be6df46be3ef26a6b5d4ae8b55c",
         "README.md": "fe8d2b3013c6e6e5e38b445dca24e3bd2a1e809f69d45ce327041f2ea1d9373b",
         "src/main.rs": "2fb25a1a647705b5d2759c50f03259f0cf7414c0cd5bd528ee887bb5ead728f1"
       }

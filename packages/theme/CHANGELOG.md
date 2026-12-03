@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.5
+
+Additive. No existing export, token or default changes, and no `--rk-*` shell token is touched.
+
+- Porcelain page-body design system. `@rightkit/theme/porcelain.css` carries the page-body tokens (`--rk-porcelain-*`: page, sidebar-grade, card, ink and its two lighter steps, hairline, OK, warning and its background, the liquid form's three stops and amber, the ring colours, the type scale, the card radius 16, the button radius 10 and its 44 px floor) scoped to `.rk-porcelain`, light and dark, and the liquid form `.rk-liquid` drawn in CSS with its five states (`--working`, `--listening`, `--needs-you`, `--done`, resting by default). Reduced motion removes every animation. The scope is the page body: the app shell (`@rightkit/react-shell`: sidebar, titlebar, nav, the fused selected row) and its tokens are not restyled and `.rk-porcelain` must not be put on the chrome.
+- `PORCELAIN`, `PORCELAIN_SHAPE`, `LIQUID_STATES`, `LiquidState`, `liquidClassName(state)` and `liquidNeedsCount(state)` in the root export: the same values as data, for hosts that set them from script. The Rust (`rightkit-theme` 0.1.2 `porcelain`) and Swift (`RightKitDesign`) surfaces carry the same hex values; there is no generated drift check yet.
+
 ## 0.3.4
 
 - `rgbChannels(value, { fallback })` and `applyTokens(..., { rgbCompanions, rgbFallback })`: an opt-in tolerant path for colours that may not be hex. A non-hex value is read as comma-separated `rgb(r, g, b)` / `rgba(r, g, b, a)` (integer channels), and anything else gives the fallback string (for example `"0 0 0"`) instead of throwing, so a persisted custom colour cannot break `applyTokens`. Without the option nothing changes: non-hex still throws.

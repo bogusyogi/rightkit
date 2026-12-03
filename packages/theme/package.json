@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/theme",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "Brand file to CSS tokens generator for Right Suite apps: light/dark/system, derived dark accent, WCAG contrast and hard-coded-colour checks, runtime brand application.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -29,13 +29,15 @@
       "types": "./dist/node.d.ts",
       "import": "./dist/node.js"
     },
-    "./wordmark.css": "./wordmark.css"
+    "./wordmark.css": "./wordmark.css",
+    "./porcelain.css": "./porcelain.css"
   },
   "files": [
     "dist",
     "bin",
     "fonts",
     "wordmark.css",
+    "porcelain.css",
     "README.md",
     "LICENSE-MIT",
     "LICENSE-APACHE",

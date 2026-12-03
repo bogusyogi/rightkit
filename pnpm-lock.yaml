@@ -566,8 +566,8 @@ importers:
         specifier: ^4.0.4
         version: 4.0.4
       dompurify:
-        specifier: ^3.4.17
-        version: 3.4.17
+        specifier: ^3.4.18
+        version: 3.5.1
       github-slugger:
         specifier: ^2.0.0
         version: 2.0.0
@@ -860,8 +860,8 @@ importers:
         specifier: workspace:^
         version: link:../react-shell
       dompurify:
-        specifier: ^3.4.17
-        version: 3.4.17
+        specifier: ^3.4.18
+        version: 3.5.1
       parse5:
         specifier: 8.0.1
         version: 8.0.1
@@ -1108,8 +1108,8 @@ importers:
         specifier: ^3.32.0
         version: 3.32.2
       dompurify:
-        specifier: ^3.4.17
-        version: 3.4.17
+        specifier: ^3.4.18
+        version: 3.5.1
       tailwindcss:
         specifier: 4.3.3
         version: 4.3.3
@@ -1175,8 +1175,8 @@ importers:
         specifier: ^2.12.2
         version: 2.12.4
       dompurify:
-        specifier: ^3.4.17
-        version: 3.4.17
+        specifier: ^3.4.18
+        version: 3.5.1
       github-slugger:
         specifier: ^2.0.0
         version: 2.0.0
@@ -3408,8 +3408,8 @@ packages:
     resolution: {integrity: sha512-lXX1FNYwwe/md6WYmNE/1MRjbGN3h0SFdVxKQ3fiIRFvKp0TqgJinylu144iWwPJeALa36jmgGKxk54bGx7bSA==}
     engines: {node: '>=0.10'}
 
-  dompurify@3.4.17:
-    resolution: {integrity: sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==}
+  dompurify@3.5.1:
+    resolution: {integrity: sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==}
 
   elkjs@0.9.3:
     resolution: {integrity: sha512-f/ZeWvW/BCXbhGEf1Ujp29EASo/lk1FDnETgNKwJrsVvGZhUWCZyg3xLJjAsxfOmt8KjswHmI5EwCQcPMpOYhQ==}
@@ -4753,7 +4753,7 @@ snapshots:
   '@eigenpal/docx-editor-core@1.9.0(prosemirror-commands@1.7.2)(prosemirror-dropcursor@1.8.4)(prosemirror-history@1.5.1)(prosemirror-keymap@1.2.3)(prosemirror-model@1.25.12)(prosemirror-state@1.4.4)(prosemirror-tables@1.8.5)(prosemirror-transform@1.12.4)(prosemirror-view@1.42.8)':
     dependencies:
       docxtemplater: 3.71.1
-      dompurify: 3.4.17
+      dompurify: 3.5.1
       jszip: 3.10.2
       pizzip: 3.3.0
       prosemirror-commands: 1.7.2
@@ -6142,7 +6142,7 @@ snapshots:
     dependencies:
       '@xmldom/xmldom': 0.9.12
 
-  dompurify@3.4.17:
+  dompurify@3.5.1:
     optionalDependencies:
       '@types/trusted-types': 2.0.7
 
@@ -6739,7 +6739,7 @@ snapshots:
       d3-sankey: 0.12.3
       dagre-d3-es: 7.0.14
       dayjs: 1.11.23
-      dompurify: 3.4.17
+      dompurify: 3.5.1
       elkjs: 0.9.3
       es-toolkit: 1.53.1
       katex: 0.18.11

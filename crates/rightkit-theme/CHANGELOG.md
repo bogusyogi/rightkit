@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2
+
+Additive.
+
+- Added `porcelain`: the page-body design tokens as `0xRRGGBB` integers (`Palette`, `LIGHT`, `DARK`, `Palette::for_dark`, `Hairline`) with the liquid form's rest and amber stops, and the type and shape values (page title 32 / 600 / -0.03 em, section title 15 / 600, card radius 16, button radius 10 and its 44 floor). The same values as `@rightkit/theme` 0.3.5 `porcelain.css` and `PORCELAIN`. Page body only: no value describes an app shell's chrome.
+
 ## 0.1.1
 
 - Added `color::Lab`, `color::srgb_to_lab` and `color::delta_e76` (CIE76 perceptual distance, sRGB to CIELAB under D65) for native UIs.

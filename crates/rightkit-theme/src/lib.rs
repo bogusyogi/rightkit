@@ -11,6 +11,7 @@
 
 pub mod brand;
 pub mod color;
+pub mod porcelain;
 
 use std::collections::BTreeMap;
 

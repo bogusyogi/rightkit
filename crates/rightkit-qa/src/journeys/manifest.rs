@@ -18,6 +18,11 @@ pub const MAPPING_FILE: &str = "journeys-map.toml";
 /// Platforms a journey may declare (receipt `host.os` uses the same words).
 pub const PLATFORMS: [&str; 3] = ["macos", "windows", "linux"];
 pub const SURFACES: [&str; 5] = ["native-ui", "web", "engine", "cli", "installed"];
+/// Platforms a journey may declare: the host platforms plus `ios`. `ios` is never a host a run can
+/// start on, so an `ios` journey is declared and checked but never selected by `journeys run`.
+pub const JOURNEY_PLATFORMS: [&str; 4] = ["macos", "windows", "linux", "ios"];
+/// Surfaces a journey may declare: [`SURFACES`] plus `phone` (an installed app on a real phone).
+pub const JOURNEY_SURFACES: [&str; 6] = ["native-ui", "web", "engine", "cli", "installed", "phone"];
 pub const RUNNERS: [&str; 2] = ["scenario", "adapter"];
 pub const TIERS: [&str; 3] = ["fast", "full", "paid"];
 /// The only value a journey's optional `data` key may carry. Every journey runs on the owner's real data
@@ -187,6 +192,15 @@ pub struct AdapterDecl {
     pub sources: Vec<String>,
 }
 
+/// A journey's `state` key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JourneyState {
+    #[default]
+    Runnable,
+    Declared,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Journey {
@@ -197,8 +211,20 @@ pub struct Journey {
     pub runner: String,
     #[serde(default)]
     pub adapter: Option<String>,
+    /// The scenario file or adapter test target. May be empty (absent) only when `state` is
+    /// `declared`; a `runnable` journey needs it and it must exist on disk.
+    #[serde(default)]
     pub entry: String,
     pub tier: String,
+    /// Optional grouping the app reads for its own gating: `core`, or `gate:<name>` with a lowercase
+    /// name of letters, digits and '-'. The runner does not interpret it.
+    #[serde(default)]
+    pub class: Option<String>,
+    /// `runnable` (the default, so every earlier manifest keeps its meaning) or `declared`: the
+    /// journey is part of the catalogue but its feature is not built, so it has no entry yet, is
+    /// never selected or required by a run, and is refused if named to `journeys run`.
+    #[serde(default)]
+    pub state: JourneyState,
     /// Optional and redundant: the data is always the owner's real data. See [`DATA`].
     #[serde(default)]
     pub data: Option<String>,
@@ -439,15 +465,15 @@ pub fn check_manifest(m: &Manifest, root: &Path) -> Vec<String> {
         }
         let mut seen = BTreeSet::new();
         for p in &j.platforms {
-            if !PLATFORMS.contains(&p.as_str()) {
+            if !JOURNEY_PLATFORMS.contains(&p.as_str()) {
                 issues.push(format!(
-                    "{what}: unknown platform {p:?} (macos, windows, linux)"
+                    "{what}: unknown platform {p:?} (macos, windows, linux, ios)"
                 ));
             } else if !seen.insert(p.as_str()) {
                 issues.push(format!("{what}: platform {p:?} listed twice"));
             }
         }
-        if !SURFACES.contains(&j.surface.as_str()) {
+        if !JOURNEY_SURFACES.contains(&j.surface.as_str()) {
             issues.push(format!("{what}: unknown surface {:?}", j.surface));
         }
         if !TIERS.contains(&j.tier.as_str()) {
@@ -509,13 +535,32 @@ pub fn check_manifest(m: &Manifest, root: &Path) -> Vec<String> {
                 "{what}: unknown runner {other:?} (scenario, adapter)"
             )),
         }
-        // Entry: relative, inside the app root, and present (a glob needs its fixed prefix directory).
-        if !is_safe_relative(&j.entry) {
+        if let Some(c) = &j.class {
+            if !class_ok(c) {
+                issues.push(format!(
+                    "{what}: class {c:?} must be \"core\" or \"gate:<name>\" (lowercase letters, digits and '-')"
+                ));
+            }
+        }
+        if !j.is_runnable() && j.release_critical {
+            issues.push(format!(
+                "{what}: a declared journey cannot be release_critical; it has no entry to run"
+            ));
+        }
+        // Entry: relative, inside the app root, and present (a glob needs its fixed prefix
+        // directory). A declared journey may have none; a runnable one needs it.
+        if j.entry.is_empty() {
+            if j.is_runnable() {
+                issues.push(format!(
+                    "{what}: entry is required unless state = \"declared\""
+                ));
+            }
+        } else if !is_safe_relative(&j.entry) {
             issues.push(format!(
                 "{what}: entry {:?} must be a relative path inside the app root",
                 j.entry
             ));
-        } else if has_glob(&j.entry) {
+        } else if j.is_runnable() && has_glob(&j.entry) {
             let prefix: Vec<&str> = j
                 .entry
                 .split(['/', '\\'])
@@ -529,7 +574,7 @@ pub fn check_manifest(m: &Manifest, root: &Path) -> Vec<String> {
                     dir.display()
                 ));
             }
-        } else if !root.join(&j.entry).exists() {
+        } else if j.is_runnable() && !root.join(&j.entry).exists() {
             issues.push(format!(
                 "{what}: entry {:?} does not exist under {}",
                 j.entry,
@@ -934,7 +979,11 @@ fn scenario_declarations(
     issues: &mut Vec<String>,
 ) -> Vec<lint::ScenarioTokens> {
     let mut out = Vec::new();
-    for j in m.journey.iter().filter(|j| j.runner == "scenario") {
+    for j in m
+        .journey
+        .iter()
+        .filter(|j| j.runner == "scenario" && j.is_runnable())
+    {
         let what = format!("journey {:?}", j.id);
         for rel in scenario_files(root, &j.entry, &what, issues) {
             let text = match std::fs::read_to_string(root.join(&rel)) {
@@ -1024,6 +1073,27 @@ fn wild_match(pat: &[u8], s: &[u8]) -> bool {
 }
 
 /// Look up a journey by id.
+impl Journey {
+    /// `false` for a journey declared but not yet built (`state = "declared"`).
+    pub fn is_runnable(&self) -> bool {
+        self.state == JourneyState::Runnable
+    }
+}
+
+fn class_ok(c: &str) -> bool {
+    if c == "core" {
+        return true;
+    }
+    match c.strip_prefix("gate:") {
+        Some(n) => {
+            !n.is_empty()
+                && n.chars()
+                    .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
+        }
+        None => false,
+    }
+}
+
 pub fn find<'a>(m: &'a Manifest, id: &str) -> Option<&'a Journey> {
     m.journey.iter().find(|j| j.id == id)
 }

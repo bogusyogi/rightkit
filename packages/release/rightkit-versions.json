@@ -58,7 +58,7 @@
     "@rightkit/tauri": "0.4.7",
     "@rightkit/tauri-shell": "0.1.4",
     "@rightkit/terminal-ui": "0.1.0",
-    "@rightkit/theme": "0.3.4",
+    "@rightkit/theme": "0.3.5",
     "@rightkit/video-ui": "0.2.2",
     "@rightkit/waitlist-worker": "0.1.0",
     "@rightkit/workspace-ui": "0.2.1"
@@ -524,7 +524,8 @@
       "0.2.3",
       "0.2.4",
       "0.3.0",
-      "0.3.1"
+      "0.3.1",
+      "0.3.4"
     ],
     "@rightkit/updates": [
       "0.2.4"
@@ -721,7 +722,7 @@
     "rightkit-mesh": "0.2.3",
     "rightkit-models": "0.7.4",
     "rightkit-motion": "0.4.1",
-    "rightkit-notch-ui": "0.2.4",
+    "rightkit-notch-ui": "0.2.5",
     "rightkit-notifications": "0.1.2",
     "rightkit-now-playing": "0.1.0",
     "rightkit-oauth": "0.11.1",
@@ -744,7 +745,7 @@
     "rightkit-profile": "0.1.1",
     "rightkit-prompt-recipes": "0.2.1",
     "rightkit-pty": "0.1.3",
-    "rightkit-qa": "0.10.22",
+    "rightkit-qa": "0.10.23",
     "rightkit-record": "0.4.1",
     "rightkit-reframe": "0.2.1",
     "rightkit-remote-compute": "0.2.2",
@@ -773,7 +774,7 @@
     "rightkit-tauri-shell": "0.8.14",
     "rightkit-terminal-ui": "0.2.0",
     "rightkit-text-polish": "0.1.4",
-    "rightkit-theme": "0.1.1",
+    "rightkit-theme": "0.1.2",
     "rightkit-time": "0.1.5",
     "rightkit-timeline": "0.1.2",
     "rightkit-transcript": "0.4.2",
@@ -800,7 +801,7 @@
   "stagedSwift": {
     "rightkit-swift": {
       "url": "https://github.com/Orthic-Labs/rightkit",
-      "version": "0.9.6"
+      "version": "0.9.8"
     }
   },
   "registry": {
@@ -1669,7 +1670,8 @@
     "rightkit-notch-ui": [
       "0.2.1",
       "0.2.2",
-      "0.2.3"
+      "0.2.3",
+      "0.2.4"
     ],
     "rightkit-notifications": [
       "0.1.0",
@@ -1785,7 +1787,8 @@
       "0.10.17",
       "0.10.18",
       "0.10.19",
-      "0.10.21"
+      "0.10.21",
+      "0.10.22"
     ],
     "rightkit-qa-driver": [
       "0.3.0",
@@ -1939,7 +1942,8 @@
       "0.1.3"
     ],
     "rightkit-theme": [
-      "0.1.0"
+      "0.1.0",
+      "0.1.1"
     ],
     "rightkit-time": [
       "0.1.0",
