@@ -1,0 +1,13 @@
+[package]
+name = "rightkit-password-vault-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+rightkit-password-vault = { version = "=0.1.0", features = ["engine"] }
+
+serde_json = "1"
+zeroize = "1.9"

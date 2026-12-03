@@ -731,6 +731,7 @@
     "rightkit-overlay-win": "0.1.7",
     "rightkit-owner-approvals": "0.1.4",
     "rightkit-ownership": "0.4.7",
+    "rightkit-password-vault": "0.1.0",
     "rightkit-passkeys": "0.1.0",
     "rightkit-pdf": "0.3.6",
     "rightkit-pipeline": "0.2.0",

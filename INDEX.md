@@ -12,7 +12,7 @@ Flagged mismatches: 1.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (237)
+## Rust crates (238)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -195,6 +195,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-owner-approvals` | crates.io | 0.1.4 | 0.1.4 | 0.1.4 | ok | owner-approvals | Signed owner approvals for privileged and reserved actions: owner-check and approver keys, key bindings and the security audit trail. |
 | `rightkit-ownership` | crates.io | 0.4.7 | 0.4.7 | 0.4.7 | ok | appkit-autorelease-pool, ownership-scanner | RightKit ownership scanner, verdict and admission: the single Rust implementation the RustRight broker links. |
 | `rightkit-passkeys` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok |  | Passkey authenticator adapter over passkey-rs for Right Suite apps: a CredentialStore trait the consumer implements, request normalisation, and truthful user-presence and user-verification flags. |
+| `rightkit-password-vault` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | Local encrypted credential vault for Right Suite apps: password plus device Secret Key unlock (Argon2id, HKDF), a key per collection and per item revision (XChaCha20-Poly1305), exact-origin matching, a pure agent policy decision and a password generator. |
 | `rightkit-pdf` | crates.io | 0.3.6 | 0.3.6 | 0.3.6 | ok | pdf, pdf-engine | Product-neutral PDF engine: inspect, compose (source-text replace / add text / OCR correction), font subsetting, staged atomic save, plus optional page merge/select and text extraction |
 | `rightkit-pipeline` | crates.io | 0.2.0 | 0.2.0 | 0.2.0 | ok | generation-pipeline | Deprecated: renamed rightkit-media-gen-client (the generation engine client). Re-exports it for one release. |
 | `rightkit-platform-rules` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | platform-rules | Versioned catalog of per-platform limits and rules with a stable rule-revision hash and a check of planned values against sourced rules. |
