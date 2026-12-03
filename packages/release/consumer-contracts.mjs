@@ -443,7 +443,10 @@ function snapshotHashFiles(root, set, notice) {
     try {
       const config = JSON.parse(readText(root, configFile));
       const output = config?.notices?.path && path.posix.normalize(join(dir, join(config.legalDir ?? "legal", config.notices.path)));
-      if (output !== notice) return [];
+      // notices.copies: further renderings of the same notice (a site's public bundle, its src/legal copy), relative to the
+      // config's directory, judged against the same hashes. Each copy is named; nothing else under the directory is covered.
+      const copies = Array.isArray(config?.notices?.copies) ? config.notices.copies.filter((f) => typeof f === "string").map((f) => path.posix.normalize(join(dir, f))) : [];
+      if (output !== notice && !copies.includes(notice)) return [];
       return Object.values(config.notices.hashes ?? {}).filter((f) => typeof f === "string").map((f) => path.posix.normalize(join(dir, f)));
     } catch { return []; }
   }

@@ -6,6 +6,7 @@
 - ADR-0005 gate step 4 is not in 0.6.97: its control-service pin is empty until a published `rightkit-control` release and its protocol are pinned, and an empty pin refuses every app (reverted in f26f147b4; lands again in 0.6.98).
 - GC-A35 for a unit's compile stage: on a broker host every cargo step of the plan (fmt, test, clippy, check, doc, consumer rows) goes to the broker up front as an asynchronous seam call (`runStageCargoAsync`), and results are read in plan order, so the broker holds the next job while the gate reads a receipt or runs compiled tests (verification compile on broker rustright-d09ce10 stopped on a 2.3 s JOB_GAP between test and clippy).
 - `right-release rustright-stage` runs RustRight's own stage scripts (`xps-stage.ps1` with RightKit's signer, `mac-local-stage.sh`) and then, with `--cutover`, the cutover script they wrote. Its copy of their steps needed the removed `gate-output.mjs` and staged no watchdog (#1993).
+- CA-14 `notice-lock-digest`: a legal-snapshot config's `notices.copies` (paths relative to the config's directory) names further copies of the notice, such as a site's public bundle and its src/legal copy, which are judged against the same `notices.hashes` (rightsites#97). Before, only `notices.path` was covered, so the lock copies had to sit inside the deployed tree.
 - `app-acceptance-run` refuses to start on battery (a run on battery is suspended mid-build).
 - `ci/rk-pipeline.json` pins the Dell broker rustright-d09ce10 (`attestation.win32.brokerDigest` a34f17fd...).
 
