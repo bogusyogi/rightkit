@@ -4,6 +4,27 @@
 
 use rightkit_cache::prefix::fnv1a_64;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Whether reads that ran concurrently in one batch share this cache (B-34). Off until its
+/// journey passes: the host turns it on once with [`set_concurrent_sharing`]. Process-wide because
+/// the cache lives in each engine but the switch is a host option.
+static CONCURRENT_SHARING: AtomicBool = AtomicBool::new(false);
+
+/// Turn on (or off) the shared read cache for concurrent reads.
+pub fn set_concurrent_sharing(enabled: bool) {
+    CONCURRENT_SHARING.store(enabled, Ordering::Relaxed);
+}
+
+/// Whether concurrent reads share the read cache.
+pub fn concurrent_sharing_enabled() -> bool {
+    CONCURRENT_SHARING.load(Ordering::Relaxed)
+}
+
+/// The short reference that replaces an unchanged repeat read.
+pub fn elided_read_notice(path: &str) -> String {
+    format!("[file '{path}' unchanged since earlier read this session — contents elided to save context]")
+}
 
 #[derive(Default)]
 pub struct ReadCache {

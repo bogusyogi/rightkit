@@ -191,6 +191,9 @@ pub struct AnthropicCompatClient {
     /// Operator thinking/effort settings; shaped per model at request time.
     thinking: crate::agent_providers::anthropic_thinking::ThinkingSettings,
     cache_retention: CacheRetention,
+    /// When `true` and the retention is `Long`, the stable breakpoints (tools, system) take the
+    /// long lifetime and the moving message breakpoints keep the short one. Off by default.
+    split_lifetimes: bool,
     deferred_tools: Vec<Value>,
     retry_notifier: rightkit_agent_engine_protocol::RetryNotifier,
     /// Opt-in thinking-block binding (`None`: nothing is sent, nothing is dropped).
@@ -220,6 +223,7 @@ impl AnthropicCompatClient {
             semantic_progress_limit: None,
             thinking: Default::default(),
             cache_retention: CacheRetention::default(),
+            split_lifetimes: false,
             deferred_tools: Vec::new(),
             retry_notifier: Default::default(),
             thinking_binding: None,
@@ -249,6 +253,7 @@ impl AnthropicCompatClient {
             semantic_progress_limit: None,
             thinking: Default::default(),
             cache_retention: CacheRetention::default(),
+            split_lifetimes: false,
             deferred_tools: Vec::new(),
             retry_notifier: Default::default(),
             thinking_binding: None,
@@ -286,6 +291,16 @@ impl AnthropicCompatClient {
     /// [`CacheRetention::Short`], the 5-minute `ephemeral` marker every request carried before.
     pub fn with_cache_retention(mut self, retention: CacheRetention) -> Self {
         self.cache_retention = retention;
+        self
+    }
+
+    /// Let the stable breakpoints (tools, system) take the long lifetime while the moving message
+    /// breakpoints keep the short one. Only has an effect under [`CacheRetention::Long`]. Anthropic
+    /// requires longer lifetimes to come first in render order (tools, system, messages), which is
+    /// the order this builder marks them in. Off by default; a host turns it on per route once its
+    /// journey passes.
+    pub fn with_split_lifetimes(mut self, split: bool) -> Self {
+        self.split_lifetimes = split;
         self
     }
 
@@ -511,6 +526,13 @@ impl AnthropicCompatClient {
         // Previously only the last tool was marked, which left the system
         // prompt and all history uncached on Anthropic routes.
         let marker = cache_control_marker(self.cache_retention);
+        // The moving (message) breakpoints: the short marker when lifetimes are split.
+        let moving_marker = if self.split_lifetimes && self.cache_retention == CacheRetention::Long
+        {
+            cache_control_marker(CacheRetention::Short)
+        } else {
+            marker.clone()
+        };
         if let (Some(last), Some(marker)) = (tools.last_mut(), &marker) {
             last["cache_control"] = marker.clone();
         }
@@ -552,7 +574,7 @@ impl AnthropicCompatClient {
                     .collect(),
             );
         }
-        if let Some(marker) = &marker {
+        if let Some(marker) = &moving_marker {
             if options.anthropic_request_hygiene {
                 // The API allows four markers in all; spend a spare one on a second message
                 // breakpoint.

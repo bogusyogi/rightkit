@@ -2463,6 +2463,10 @@ impl SessionState {
                 rightkit_terminal_ui::observability_pane::parse_cache_miss_notice(text)
             {
                 self.panes.obs.set_last_cache_miss(reason, tokens);
+            } else if let Some((reason, tokens)) =
+                rightkit_terminal_ui::observability_pane::parse_expected_cache_break_notice(text)
+            {
+                self.panes.obs.set_last_expected_cache_break(reason, tokens);
             }
         }
         if let DaemonEvent::ToolUpdated {

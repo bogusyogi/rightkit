@@ -15,6 +15,49 @@ fn is_volatile_tail(message: &TranscriptMessage) -> bool {
     matches!(message, TranscriptMessage::System { id, .. } if id == GOAL_REMINDER_ID)
 }
 
+/// What the prompt-size estimate is made of. Every estimate the engine records or logs names this
+/// basis, and is compared with the provider's receipt once the response arrives.
+pub(crate) const COVERAGE_ESTIMATE_BASIS: &str =
+    "bytes/4 over visible message text and tool schemas; not a tokenizer";
+
+/// The estimate sent with each session's latest request, kept until that response's receipt
+/// arrives. Bounded: a session whose response never arrives leaves one entry, and the map is
+/// cleared if it ever grows past `MAX_PENDING_ESTIMATES`.
+static PENDING_ESTIMATES: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, u64>>,
+> = std::sync::OnceLock::new();
+const MAX_PENDING_ESTIMATES: usize = 256;
+
+fn pending_estimates() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, u64>> {
+    PENDING_ESTIMATES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Whether sending one request first and waiting for its first token pays before parallel workers
+/// share a prefix. The thresholds are measured figures (MSR-0), so neither has a default: a field
+/// left `None` means the policy is not configured and the answer is always no.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WarmStartPolicy {
+    /// Smallest shared prefix, in tokens, worth warming.
+    pub min_prefix_tokens: Option<u64>,
+    /// Fewest parallel workers that make warming worth the wait.
+    pub min_workers: Option<usize>,
+}
+
+impl WarmStartPolicy {
+    /// Warm only when both thresholds are set and both are met.
+    pub fn pays(&self, prefix_tokens: u64, workers: usize) -> bool {
+        match (self.min_prefix_tokens, self.min_workers) {
+            (Some(min_prefix), Some(min_workers)) => {
+                prefix_tokens >= min_prefix && workers >= min_workers
+            }
+            _ => false,
+        }
+    }
+}
+
 pub(super) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -83,6 +126,14 @@ impl SessionEngine {
             })
             .unwrap_or_default();
         let cache_eligible = provider_cache_eligible(&model);
+        let coverage_estimate = provider_cache_coverage_tokens(&visible, tool_defs);
+        if let Some(estimate) = coverage_estimate {
+            let mut pending = pending_estimates();
+            if pending.len() >= MAX_PENDING_ESTIMATES {
+                pending.clear();
+            }
+            pending.insert(self.session_id.clone(), estimate);
+        }
 
         let input = PromptStateInput::new(model)
             .with_system(&system)
@@ -93,10 +144,7 @@ impl SessionEngine {
             .with_cache_control_hash(placement.finish())
             .with_compaction_epoch(self.compaction_epoch)
             .with_tool_promotion_hash(promotion.finish())
-            .with_cache_coverage(
-                cache_eligible,
-                provider_cache_coverage_tokens(&visible, tool_defs),
-            );
+            .with_cache_coverage(cache_eligible, coverage_estimate);
         // The lifetime this request asks for, as the request loop chose it; none for `None`.
         match super::engine_loop::cache_retention_for(
             self.subagent_role.is_some(),
@@ -124,6 +172,22 @@ impl SessionEngine {
         cache_read_tokens: u32,
         cache_creation_tokens: u32,
     ) {
+        // Check the estimate against the provider's receipt (its input size is the sum of all three).
+        let receipt_tokens = u64::from(prompt_tokens)
+            .saturating_add(u64::from(cache_read_tokens))
+            .saturating_add(u64::from(cache_creation_tokens));
+        if let Some(estimate) = pending_estimates().remove(sid) {
+            if receipt_tokens > 0 {
+                tracing::debug!(
+                    session_id = %sid,
+                    estimate_tokens = estimate,
+                    receipt_tokens,
+                    estimate_permille_of_receipt = estimate.saturating_mul(1000) / receipt_tokens,
+                    basis = COVERAGE_ESTIMATE_BASIS,
+                    "[PROMPT SIZE] estimate vs provider receipt"
+                );
+            }
+        }
         let Some(found) = self.prompt_cache_break.check_response(ResponseCacheUsage {
             input_tokens: u64::from(prompt_tokens),
             cache_read_tokens: u64::from(cache_read_tokens),

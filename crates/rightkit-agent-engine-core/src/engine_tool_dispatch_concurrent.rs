@@ -17,6 +17,33 @@ pub(in crate::engine) type StreamingToolFuture =
     Pin<Box<dyn Future<Output = (ToolCall, rightkit_agent_coding_tools::ToolResult)> + Send>>;
 
 impl SessionEngine {
+    /// B-34: the read cache's verdict for a `read_file` result that came back from a concurrent
+    /// batch. `Some(notice)` when the identical content was already sent and the result should be
+    /// elided to that notice; `None` to send the content as it is. Inert unless the host turned
+    /// concurrent sharing on (`read_cache::set_concurrent_sharing`). Results are recorded in call
+    /// order, so of two duplicate reads in one batch the first sends the content and the second is
+    /// elided.
+    fn concurrent_read_elision(
+        &mut self,
+        call: &ToolCall,
+        result: &rightkit_agent_coding_tools::ToolResult,
+    ) -> Option<String> {
+        if !crate::read_cache::concurrent_sharing_enabled()
+            || call.name != "read_file"
+            || result.is_error
+            || self.internal_composition_call_ids.contains(&call.id)
+        {
+            return None;
+        }
+        let args = serde_json::from_str::<serde_json::Value>(&call.arguments_json).ok()?;
+        let path = args.get("path")?.as_str()?;
+        if self.read_cache.record(path, &result.content) {
+            None
+        } else {
+            Some(crate::read_cache::elided_read_notice(path))
+        }
+    }
+
     /// Record result only after every earlier queued call has been recorded.
     /// This is shared by streaming drain & existing batch semantics.
     pub(in crate::engine) async fn record_streaming_concurrent_result(
@@ -62,8 +89,14 @@ impl SessionEngine {
                 "contentBytes": result.content.len(),
             }),
         );
-        let (summary, output, store_failed) =
-            self.store_tool_output(&call.name, &result.content, result.media_type.as_deref());
+        let (summary, output, store_failed) = match self.concurrent_read_elision(&call, &result) {
+            Some(notice) => {
+                self.store_tool_output("read_file", &notice, Some("text/plain; charset=utf-8"))
+            }
+            None => {
+                self.store_tool_output(&call.name, &result.content, result.media_type.as_deref())
+            }
+        };
         // A failed archive is a typed failure, not a clean observation.
         let is_error = result.is_error || store_failed;
         self.transcript
@@ -674,8 +707,17 @@ impl SessionEngine {
                     "contentBytes": result.content.len(),
                 }),
             );
-            let (summary, output, store_failed) =
-                self.store_tool_output(&call.name, &result.content, result.media_type.as_deref());
+            let (summary, output, store_failed) = match self.concurrent_read_elision(&call, &result)
+            {
+                Some(notice) => {
+                    self.store_tool_output("read_file", &notice, Some("text/plain; charset=utf-8"))
+                }
+                None => self.store_tool_output(
+                    &call.name,
+                    &result.content,
+                    result.media_type.as_deref(),
+                ),
+            };
             // A failed archive is a typed failure, not a clean observation.
             let is_error = result.is_error || store_failed;
             self.transcript.push_tool_result_with_output(

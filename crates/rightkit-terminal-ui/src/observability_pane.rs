@@ -64,14 +64,38 @@ pub struct ObservabilityPane {
     rate_limit: Option<(ProviderRateLimit, Instant)>,
     /// Milliseconds the prompt cache lifetime had left when it was last observed, and when.
     cache_ttl: Option<(u64, Instant)>,
-    /// The cause and size of the latest unexpected prompt-cache miss.
-    last_cache_miss: Option<(String, u64)>,
+    /// The cause, size and expectedness of the latest prompt-cache break.
+    last_cache_break: Option<CacheBreakNote>,
+}
+
+/// One prompt-cache break as the detector recorded it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CacheBreakNote {
+    reason: String,
+    tokens: u64,
+    /// A deliberate change (model switch, instruction change) rather than a surprise.
+    expected: bool,
 }
 
 /// `(reason, tokens)` from the transcript notice the host prints for an unexpected cache miss,
 /// `Prompt cache miss (serverSide): 4000 tokens re-billed, ...`.
 pub fn parse_cache_miss_notice(text: &str) -> Option<(String, u64)> {
     let rest = text.strip_prefix("Prompt cache miss (")?;
+    let (reason, rest) = rest.split_once("): ")?;
+    let tokens = rest
+        .split_once(" tokens re-billed")?
+        .0
+        .trim()
+        .parse()
+        .ok()?;
+    Some((reason.to_string(), tokens))
+}
+
+/// `(reason, tokens)` from the transcript notice for an EXPECTED cache break,
+/// `Prompt cache break expected (modelSwitch): 4000 tokens re-billed, ...`. The host prints it
+/// beside the unexpected-miss notice so the meter can explain a deliberate break too.
+pub fn parse_expected_cache_break_notice(text: &str) -> Option<(String, u64)> {
+    let rest = text.strip_prefix("Prompt cache break expected (")?;
     let (reason, rest) = rest.split_once("): ")?;
     let tokens = rest
         .split_once(" tokens re-billed")?
@@ -126,7 +150,42 @@ impl ObservabilityPane {
 
     /// Keep the cause of the latest unexpected cache miss for the `last cache miss` row.
     pub fn set_last_cache_miss(&mut self, reason: String, tokens: u64) {
-        self.last_cache_miss = Some((reason, tokens));
+        self.last_cache_break = Some(CacheBreakNote {
+            reason,
+            tokens,
+            expected: false,
+        });
+    }
+
+    /// Keep the cause of the latest expected cache break (a model switch or an instruction change),
+    /// shown on the same row, marked expected.
+    pub fn set_last_expected_cache_break(&mut self, reason: String, tokens: u64) {
+        self.last_cache_break = Some(CacheBreakNote {
+            reason,
+            tokens,
+            expected: true,
+        });
+    }
+
+    /// The cache meter in one line: the share of this session's input served from the cache and,
+    /// after a break, the reason the detector recorded. None before the first response reports input.
+    pub fn cache_meter_line(&self) -> Option<String> {
+        if self.usage.input_tokens == 0 {
+            return None;
+        }
+        let mut line = format!(
+            "cache: {}% of input cached this session",
+            self.cache_hit_pct()
+        );
+        if let Some(note) = &self.last_cache_break {
+            let kind = if note.expected {
+                "expected break"
+            } else {
+                "miss"
+            };
+            line.push_str(&format!(" | last {kind}: {}", note.reason));
+        }
+        Some(line)
     }
 
     /// `cache expires in 287 s` (counting down) or `cache expired`; None when no lifetime applies.
@@ -197,9 +256,15 @@ impl ObservabilityPane {
         if let Some(line) = self.rate_limit_line() {
             out.push(Line::from(line));
         }
-        if let Some((reason, tokens)) = &self.last_cache_miss {
+        if let Some(note) = &self.last_cache_break {
+            let kind = if note.expected {
+                "last cache break (expected)"
+            } else {
+                "last cache miss"
+            };
             out.push(Line::from(format!(
-                "last cache miss: {reason}, {tokens} tokens re-billed"
+                "{kind}: {}, {} tokens re-billed",
+                note.reason, note.tokens
             )));
         }
         if !self.tools.is_empty() {

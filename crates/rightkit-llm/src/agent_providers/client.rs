@@ -865,6 +865,9 @@ pub struct OpenAiCompatClient {
     /// Test seam for the semantic-progress deadline; `None` uses the default.
     semantic_progress_limit: Option<std::time::Duration>,
     compat: RouteCompat,
+    /// OpenAI's `prompt_cache_retention` value (`in_memory` or `24h`), sent only on the first-party
+    /// OpenAI route where it is documented. `None` (the default) sends nothing.
+    prompt_cache_retention: Option<String>,
 }
 
 /// Encrypted reasoning items of Responses turns, for replay with the turn's tool calls.
@@ -1057,6 +1060,7 @@ impl OpenAiCompatClient {
             direct_dispatch: false,
             semantic_progress_limit: None,
             compat: RouteCompat::default(),
+            prompt_cache_retention: None,
         }
     }
 
@@ -1118,6 +1122,7 @@ impl OpenAiCompatClient {
             direct_dispatch: false,
             semantic_progress_limit: None,
             compat: RouteCompat::default(),
+            prompt_cache_retention: None,
         }
     }
 
@@ -1165,6 +1170,24 @@ impl OpenAiCompatClient {
     pub fn with_compat(mut self, compat: RouteCompat) -> Self {
         self.compat = compat;
         self
+    }
+
+    /// Name OpenAI's prompt-cache lifetime for this client (`in_memory` or `24h`; blank clears it).
+    /// The value is a host option with no built-in default: whether the longer lifetime pays on a
+    /// route is a measured figure (MSR-0).
+    pub fn with_prompt_cache_retention(mut self, retention: Option<String>) -> Self {
+        self.prompt_cache_retention = retention
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        self
+    }
+
+    /// The `prompt_cache_retention` field to send, or `None` when none is set or the route does not
+    /// document the field (only api.openai.com does; every other route would reject or ignore it).
+    pub fn prompt_cache_retention_for_route(&self) -> Option<&str> {
+        self.prompt_cache_retention
+            .as_deref()
+            .filter(|_| self.is_official_openai_api() && !self.is_codex_responses_route())
     }
 
     fn build_chat_request(

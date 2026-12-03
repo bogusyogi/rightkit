@@ -2442,3 +2442,59 @@ pub(crate) fn cache_retention_for(
         crate::llm::CacheRetention::Short
     }
 }
+
+/// Framing for a `/btw` side question, appended after the shared prefix.
+const SIDE_QUESTION_PREAMBLE: &str = "[Side question] Answer the question below from the conversation so far, in plain text. Do not call tools, edit files or change anything; the answer is shown to the person and then discarded.
+
+";
+
+impl SessionEngine {
+    /// `/btw`: answer one side question on the session's own request prefix, read-only. The
+    /// request is the wire projection the next turn would send (system tier, history and host
+    /// projections, so the provider's cached prefix is shared) with the question as its last
+    /// message. Nothing is written back: the transcript, usage, cache-break detector, workspace and
+    /// memory are untouched, and any tool call in the reply is ignored, never run. The host calls
+    /// it while the session is idle; mid-turn there is a tool call without its result, which the
+    /// provider would reject.
+    pub async fn answer_side_question(&self, question: &str) -> Result<String, String> {
+        let question = question.trim();
+        if question.is_empty() {
+            return Err("side question is empty".into());
+        }
+        let mut messages = self.wire_projection.project_with_window(
+            self.transcript.messages(),
+            self.compaction_policy.context_window_tokens,
+        );
+        messages.retain(|message| message.is_provider_visible());
+        let call_in_flight = matches!(
+            messages.last(),
+            Some(TranscriptMessage::Assistant { tool_calls, .. }) if !tool_calls.is_empty()
+        );
+        if call_in_flight {
+            return Err("a turn is in flight; ask the side question when it finishes".into());
+        }
+        self.provider_boundary_projection
+            .inject_into_budgeted(&mut messages, None);
+        messages.push(TranscriptMessage::User {
+            id: "side-question".into(),
+            created_at: now_iso(),
+            content: format!("{SIDE_QUESTION_PREAMBLE}{question}"),
+            trust: None,
+            pinned: false,
+            attachments: Vec::new(),
+        });
+        let metadata = LlmRequestMetadata {
+            cache_retention: Some(crate::llm::CacheRetention::Short),
+            ..LlmRequestMetadata::default()
+        };
+        let response = self
+            .llm
+            .complete_with_metadata(&messages, &metadata)
+            .await?;
+        let text = response.text.trim();
+        if text.is_empty() {
+            return Err("the model gave no text answer to the side question".into());
+        }
+        Ok(text.to_string())
+    }
+}
