@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.5
+
+Additive.
+
+- Added `liquid` (Windows): the liquid form drawn on `rightkit_win_ui::canvas::Canvas`. `LiquidState` (`Resting`, `Working`, `NeedsYou(count)`, `Listening`, `Done`), `FORM_SIZE` and `paint(canvas, center, size, state, palette, elapsed, reduce_motion)`. Reduced motion draws a steady form at time zero. Colours come from `rightkit_theme::porcelain::Palette`, so the crate now depends on `rightkit-theme` 0.1.2 (Windows targets only). Moved from Pulse's `windows/src/card.rs`.
+
 ## 0.2.4
 
 - Added `card::Row::Session { name, status, busy }`: an agent session row with the Mac's `StatusRing` (a ring that turns while `busy`, a closed ring otherwise), the name and a quieter status at the right. A card with a busy session counts as animated. Additive: a host that matches `Row` exhaustively adds an arm. (bogusyogi/pulse#707)

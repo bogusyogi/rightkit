@@ -1,0 +1,180 @@
+/*
+ * Porcelain: the page-body design tokens and the liquid form, drawn in CSS.
+ *
+ * Scope. Every variable lives on `.rk-porcelain`, so nothing here reaches the app shell. The shell's sidebar,
+ * titlebar, navigation, fuse and its `--rk-*` tokens are owned by `@rightkit/react-shell`; put `.rk-porcelain`
+ * on the page body only. Do not put it on the chrome.
+ *
+ * Mode. The light set is the default. The dark set applies when the root carries `data-theme="dark"` or when the
+ * element itself carries `data-theme="dark"`; `data-theme="light"` on the element wins over a dark root.
+ *
+ * Source of truth for the values: `src/porcelain.ts`. The Rust (`rightkit-theme` `porcelain`) and Swift
+ * (`RightKitDesign` `PorcelainPalette`) copies carry the same hex values.
+ */
+.rk-porcelain,
+.rk-porcelain[data-theme="light"] {
+  --rk-porcelain-bg: #f7f6f2;
+  --rk-porcelain-side: #f2f0ea;
+  --rk-porcelain-card: #ffffff;
+  --rk-porcelain-ink: #181715;
+  --rk-porcelain-ink-2: #57534e;
+  --rk-porcelain-ink-3: #6f6962;
+  --rk-porcelain-hair: rgba(24, 23, 21, 0.11);
+  --rk-porcelain-ok: #2f6b4f;
+  --rk-porcelain-warn: #8a4b08;
+  --rk-porcelain-warn-bg: #fbf1de;
+  --rk-porcelain-liquid-1: #fbfaf6;
+  --rk-porcelain-liquid-2: #b9d6c8;
+  --rk-porcelain-liquid-3: #d9c29b;
+  --rk-porcelain-amber-1: #fff6e2;
+  --rk-porcelain-amber-2: #e9b872;
+  --rk-porcelain-amber-3: #c2772b;
+  --rk-porcelain-ring: rgba(95, 133, 118, 0.45);
+  --rk-porcelain-ring-0: rgba(95, 133, 118, 0);
+  --rk-porcelain-font: system-ui, sans-serif;
+  --rk-porcelain-title-size: 32px;
+  --rk-porcelain-title-weight: 600;
+  --rk-porcelain-title-tracking: -0.03em;
+  --rk-porcelain-section-size: 15px;
+  --rk-porcelain-section-weight: 600;
+  --rk-porcelain-card-radius: 16px;
+  --rk-porcelain-button-radius: 10px;
+  --rk-porcelain-button-min-height: 44px;
+  color: var(--rk-porcelain-ink);
+  font-family: var(--rk-porcelain-font);
+}
+
+.rk-porcelain[data-theme="dark"],
+:root[data-theme="dark"] .rk-porcelain:not([data-theme="light"]) {
+  --rk-porcelain-bg: #0f0f10;
+  --rk-porcelain-side: #141415;
+  --rk-porcelain-card: #1a1a1c;
+  --rk-porcelain-ink: #f3f1ec;
+  --rk-porcelain-ink-2: #b5b0a8;
+  --rk-porcelain-ink-3: #948f87;
+  --rk-porcelain-hair: rgba(255, 255, 255, 0.11);
+  --rk-porcelain-ok: #7fc4a2;
+  --rk-porcelain-warn: #e9b872;
+  --rk-porcelain-warn-bg: #2b2217;
+  --rk-porcelain-liquid-1: #f3f1ec;
+  --rk-porcelain-liquid-2: #6fa892;
+  --rk-porcelain-liquid-3: #b4996a;
+  --rk-porcelain-ring: rgba(111, 168, 146, 0.45);
+  --rk-porcelain-ring-0: rgba(111, 168, 146, 0);
+}
+
+.rk-porcelain__title {
+  margin: 0;
+  font-size: var(--rk-porcelain-title-size);
+  font-weight: var(--rk-porcelain-title-weight);
+  letter-spacing: var(--rk-porcelain-title-tracking);
+}
+
+.rk-porcelain__section-title {
+  margin: 0;
+  font-size: var(--rk-porcelain-section-size);
+  font-weight: var(--rk-porcelain-section-weight);
+}
+
+.rk-porcelain__card {
+  padding: 20px;
+  border: 1px solid var(--rk-porcelain-hair);
+  border-radius: var(--rk-porcelain-card-radius);
+  background: var(--rk-porcelain-card);
+}
+
+.rk-porcelain__button {
+  min-height: var(--rk-porcelain-button-min-height);
+  border-radius: var(--rk-porcelain-button-radius);
+}
+
+/*
+ * The liquid form. One element, five states, no image and no video.
+ *   resting   slow and still (default)
+ *   listening a soft ring
+ *   working   quicker, turning over
+ *   needs-you warm amber; the host always draws a count and a label beside it
+ *   done      a brief settle, then resting
+ * Reduced motion removes every animation: the form is steady and the host's label carries the state.
+ */
+.rk-liquid {
+  display: inline-block;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 58% 42% 47% 53% / 52% 44% 56% 48%;
+  background: radial-gradient(
+    circle at 35% 30%,
+    var(--rk-porcelain-liquid-1),
+    var(--rk-porcelain-liquid-2) 55%,
+    var(--rk-porcelain-liquid-3)
+  );
+  animation: rk-liquid-morph 8s ease-in-out infinite;
+}
+.rk-liquid--working {
+  animation: rk-liquid-morph 1.8s ease-in-out infinite, rk-liquid-turn 6s linear infinite;
+}
+.rk-liquid--listening {
+  animation: rk-liquid-morph 3s ease-in-out infinite, rk-liquid-ring 1.4s ease-out infinite;
+}
+.rk-liquid--needs-you {
+  background: radial-gradient(
+    circle at 35% 30%,
+    var(--rk-porcelain-amber-1),
+    var(--rk-porcelain-amber-2) 55%,
+    var(--rk-porcelain-amber-3)
+  );
+  animation: rk-liquid-morph 5s ease-in-out infinite, rk-liquid-nudge 1.6s ease-in-out infinite;
+}
+.rk-liquid--done {
+  animation: rk-liquid-settle 1s ease-out both;
+}
+
+@keyframes rk-liquid-morph {
+  0%,
+  100% {
+    border-radius: 58% 42% 47% 53% / 52% 44% 56% 48%;
+  }
+  33% {
+    border-radius: 44% 56% 55% 45% / 46% 58% 42% 54%;
+  }
+  66% {
+    border-radius: 52% 48% 40% 60% / 58% 42% 58% 42%;
+  }
+}
+@keyframes rk-liquid-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes rk-liquid-ring {
+  from {
+    box-shadow: 0 0 0 0 var(--rk-porcelain-ring);
+  }
+  to {
+    box-shadow: 0 0 0 14px var(--rk-porcelain-ring-0);
+  }
+}
+@keyframes rk-liquid-nudge {
+  50% {
+    transform: scale(1.08);
+  }
+}
+@keyframes rk-liquid-settle {
+  from {
+    transform: scale(1.08);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rk-liquid,
+  .rk-liquid--working,
+  .rk-liquid--listening,
+  .rk-liquid--needs-you,
+  .rk-liquid--done {
+    animation: none;
+  }
+}

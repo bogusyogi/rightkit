@@ -16,6 +16,7 @@ Brand file to CSS-token generator for Right Suite apps. It handles light, dark a
 | `@rightkit/theme` | Browser-safe modules, including the token helpers `applyTokens`, `aliasTokens`, `SUITE_ALIASES`, `presetTokens`, `fontTokens` (see Token helpers below): colour helpers (`parseHex`, `contrastRatio`, `readableOn`, `ensureContrast`), brand (`parseBrand`, `resolveBrand`, `SUITE_DEFAULTS`), CSS (`generateCss`, `modeVars`), checks (`checkBrandContrast`, `scanHardcodedColors`, `checkGeneratedCss`), runtime (`applyBrand`, `brandFromAccent`, `themeBootScript`, `prefersDark`, `onPrefersDarkChange`) |
 | `@rightkit/theme/node` | Node-only: `readBrand`, `generateFile`, `checkBrandFile`, `checkLogo`, `scanFiles`, and a re-export of `checkGeneratedCss`. Uses `node:fs` and `node:path`. Do not import it in a browser bundle. |
 | `rightkit-theme` (bin) | `generate <brand.json> --out <file.css> [--format suite\|tailwind\|both] [--check] [--allow-contrast-failures]`, `contrast <brand.json>`, `tokens <file...>` (hard-coded colour scan) |
+| `@rightkit/theme/porcelain.css` | Page-body tokens (`--rk-porcelain-*`) on `.rk-porcelain`, light and dark, and the liquid form `.rk-liquid` with five states and reduced motion. Page body only; never the app shell chrome. The same values are exported as `PORCELAIN`, `PORCELAIN_SHAPE`, `LIQUID_STATES` and `liquidClassName` from the root. |
 
 Peer dependencies: none.
 

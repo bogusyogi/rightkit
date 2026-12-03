@@ -4,6 +4,8 @@ Resolved theme tokens for UIs that are not web views. `@rightkit/theme` resolves
 
 Catalog capability: `theme-tokens`. Not yet published (0.1.0, unreleased). Rightkit#960.
 
+`porcelain` holds the page-body design tokens (`Palette`, `LIGHT`, `DARK`) for native hosts: the same values as `@rightkit/theme`'s `porcelain.css`. `rightkit-notch-ui`'s `liquid` module draws the liquid form from them.
+
 ## Command
 
 ```sh
