@@ -23,7 +23,7 @@ import { OutdatedUnavailableError, resolveOutdatedBin } from "./outdated-command
 import { SCAN_TOKEN_ENV, readLedger, scanTokenOf, unclaimedLedgers } from "./cargo-ledger.mjs";
 import { ADMISSION_POLL_MS, CARRIED_CANCEL_GRACE_MS, createRunClock, createStatusPoller, watchBrokerAdmission } from "./broker-admission.mjs";
 import { CANCEL_WAIT_ENV, operationDeadlineEnv } from "./broker-admission.mjs";
-import { pnpmVersionAnswerAsync, windowsPnpmIdentity } from "./snapshot-dependency-reuse.mjs";
+import { explainWindowsPnpm, pnpmVersionAnswerAsync } from "./snapshot-dependency-reuse.mjs";
 import { crateFeatureContextDigest, stripSelectors } from "./cargo-selection.mjs";
 import { brokerAdmissionProbeOutcome, hasMacReleaseTarget, qaRunnerVersionProblems, rightkitFeedAndLintTableProblems, signingReadinessOutcome, signingReceiptInSnapshotProblems } from "./f7-class-a-checks.mjs";
 import { BUILD_CONTROL_PROTOCOL } from "./seam-broker.mjs";
@@ -2608,7 +2608,7 @@ export async function runScans(plan, options = {}) {
   const pnpmToolFiles = new Map();
   let pnpmIdentity = null;
   const currentPnpmIdentity = () => {
-    const components = windowsPnpmIdentity(deps.env, { execPath: deps.execPath, readFile: (file) => {
+    const explained = explainWindowsPnpm(deps.env, { execPath: deps.execPath, readFile: (file) => {
       const stat = commandStat(file);
       const prior = pnpmToolFiles.get(file);
       if (prior?.stat === stat) return prior.bytes;
@@ -2617,7 +2617,8 @@ export async function runScans(plan, options = {}) {
       pnpmToolFiles.set(file, { stat, bytes });
       return bytes;
     } });
-    if (!components) throw new Error("actual pnpm executable cannot be bound to Windows launcher bytes");
+    const components = explained.components;
+    if (!components) throw new Error(`actual pnpm executable cannot be bound to Windows launcher bytes: ${explained.why}${explained.found ? ` (found ${explained.found})` : ""}${explained.run ? `; shim line ${JSON.stringify(explained.run)}` : ""}`);
     return { digest: sha256(canonicalJson(components)), program: components.find(([file]) => !/\.(cmd|bat)$/i.test(file))?.[0] ?? null };
   };
   const probeFlight = singleFlightProbe(async (tool, scanDir = null) => {

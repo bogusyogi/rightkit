@@ -2,6 +2,10 @@
 
 ## 0.6.97
 
+- bogusyogi/rightkit#1873: the gate runs `--to compile` on GitHub-hosted runners again.
+  - In a genuine GitHub-hosted run (`genuineGithubRun`: GitHub's variables set and no managed broker on the host), the gate now keeps `RIGHTKIT_DATA_ROOT` and the other root variables. Before, it dropped them on every Mac and Windows host, so a hosted Mac runner fell back to `/Volumes/D/.rightkit-managed` and stopped on EACCES. A broker host still ignores them.
+  - The Windows pnpm identity also binds npm's `"%dp0%\..."` shim, a shim that names an absolute program, and a target that names its own `.exe`.
+  - When no binding is found, the error now says why, which shim it found and the shim's line.
 - NN09: a cargo-bin sidecar entry may say `unifyFeatures: true`. The app accepts that the program builds in one cargo call with its compatible siblings, even where that call resolves its dependencies with more features than the program alone would. The entry stays in the group, and the difference is recorded on the warm-up's context. The other members are still split when the group changes their features. Pulse's run-pulse opts in (Pulse lead, 3 Dec: it calls only `pulse_sys::win::known_folder`, and `windows-api` gates one module it never uses). In t8 it queued 398 s behind the core+gateway call on the one shared target (bogusyogi/rightkit#2003).
 - AA04 at the compile->package boundary (bogusyogi/rightkit#2005, HeardRight's GC-A36 review of t8):
   - The sidecar staging runs beside the warm-up's builds, from the end of windows-identity. The warm-up keeps each group's result the moment it lands and writes a done file at its end. The staging stages each sidecar as its result lands, and builds itself only what the warm-up did not land.

@@ -33,6 +33,16 @@ test("F1 and step F: roots are dropped on Mac and Windows, the scratch root and 
   for (const n of ["RIGHTKIT_SCRATCH_ROOT", "RIGHTKIT_STAGE_SIDECAR_ALLOW_NESTED", "RUSTRIGHT_OPERATION_DEADLINE_MS"]) assert.equal(ignoredCallerVariable(n, "linux"), true, n);
   assert.equal(ignoredCallerVariable("RIGHTKIT_BUILD_BROKER_SOCKET", "win32"), false);
 });
+test("bogusyogi/rightkit#1873: a genuine GitHub-hosted run keeps its root variables, a broker host never does", () => {
+  for (const n of ["RIGHTKIT_DATA_ROOT", "RUSTRIGHT_DATA_ROOT", "RIGHTKIT_GATE_ROOT"]) {
+    assert.equal(ignoredCallerVariable(n, "darwin", true), false, n); assert.equal(ignoredCallerVariable(n, "win32", true), false, n);
+    assert.equal(ignoredCallerVariable(n, "darwin", false), true, n);
+  }
+  for (const n of ["RIGHTKIT_SCRATCH_ROOT", "RIGHTKIT_STAGE_SIDECAR_ALLOW_NESTED", "RUSTRIGHT_OPERATION_DEADLINE_MS"]) assert.equal(ignoredCallerVariable(n, "darwin", true), true, n);
+  const github = genuineGithubRun({ env: gh, platform: "darwin", exists: none });
+  assert.equal(github, true);
+  assert.equal(ignoredCallerVariable("RIGHTKIT_DATA_ROOT", "darwin", genuineGithubRun({ env: gh, platform: "darwin", exists: broker })), true, "a host with the managed broker keeps fixed roots even with GitHub's variables set");
+});
 test("F2: exception records are read from the protected branch, never from the selected commit", () => {
   const gate = fs.readFileSync(path.join(here, "bin", "rightkit-gate.mjs"), "utf8");
   assert.equal(PROTECTED_RECORD_REF, "refs/remotes/origin/main");

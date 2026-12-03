@@ -43,3 +43,25 @@ test("NN12: with no HOME and pnpm's userconfig undefined, Windows takes ~/.npmrc
   assert.equal(typeof pnpmConfigIdentity({ dir: ".", env, spawn }), "string");
   assert.throws(() => pnpmConfigIdentity({ dir: ".", env: {}, spawn }), /config-path-unknown/);
 });
+
+test("bogusyogi/rightkit#1873: npm's %dp0% shim, an absolute target and a target with its .exe are bound to the program they start", async () => {
+  const { explainWindowsPnpm } = await import("./snapshot-dependency-reuse.mjs");
+  const bin = "C:\\Users\\runneradmin\\setup-pnpm\\node_modules\\.bin";
+  const env = { Path: bin, PATHEXT: ".COM;.EXE;.BAT;.CMD" };
+  const exe = "C:\\Users\\runneradmin\\setup-pnpm\\node_modules\\pnpm\\pnpm.exe";
+  const npmShim = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\"%dp0%\\..\\pnpm\\pnpm.exe\"   %*\r\n";
+  assert.deepEqual(windowsPnpmIdentity(env, files({ [`${bin}\\pnpm.cmd`]: npmShim, [exe]: "MZ native" })).map(([f]) => f), [`${bin}\\pnpm.cmd`, exe]);
+  const noExt = npmShim.replace("pnpm.exe", "pnpm");
+  assert.deepEqual(windowsPnpmIdentity(env, files({ [`${bin}\\pnpm.cmd`]: noExt, [exe]: "MZ native" })).map(([f]) => f), [`${bin}\\pnpm.cmd`, exe]);
+  const absolute = `@SETLOCAL\r\n@"${exe}"   %*\r\n`;
+  assert.deepEqual(windowsPnpmIdentity(env, files({ [`${bin}\\pnpm.cmd`]: absolute, [exe]: "MZ native" })).map(([f]) => f), [`${bin}\\pnpm.cmd`, exe]);
+  assert.equal(windowsPnpmIdentity(env, files({ [`${bin}\\pnpm.cmd`]: npmShim, [exe]: "#!/bin/sh" })), null);
+  assert.equal(windowsPnpmIdentity(env, files({ [`${bin}\\pnpm.cmd`]: npmShim.replace("pnpm.exe", "pnpm.ps1") })), null);
+  const why = explainWindowsPnpm(env, files({ [`${bin}\\pnpm.cmd`]: npmShim }));
+  assert.equal(why.components, null);
+  assert.equal(why.found, `${bin}\\pnpm.cmd`);
+  assert.match(why.why, /pnpm\.exe does not exist/);
+  assert.match(why.run, /%dp0%/);
+  assert.match(explainWindowsPnpm({ Path: bin }, files({})).why, /no pnpm/);
+  assert.match(explainWindowsPnpm(env, files({ [`${bin}\\pnpm.cmd`]: '@"%~dp0\\a" %*\r\n@"%~dp0\\b" %*' })).why, /2 lines/);
+});
