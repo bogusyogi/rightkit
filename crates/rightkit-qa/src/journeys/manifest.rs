@@ -22,14 +22,7 @@ pub const SURFACES: [&str; 5] = ["native-ui", "web", "engine", "cli", "installed
 /// start on, so an `ios` journey is declared and checked but never selected by `journeys run`.
 pub const JOURNEY_PLATFORMS: [&str; 4] = ["macos", "windows", "linux", "ios"];
 /// Surfaces a journey may declare: [`SURFACES`] plus `phone` (an installed app on a real phone).
-pub const JOURNEY_SURFACES: [&str; 6] = [
-    "native-ui",
-    "web",
-    "engine",
-    "cli",
-    "installed",
-    "phone",
-];
+pub const JOURNEY_SURFACES: [&str; 6] = ["native-ui", "web", "engine", "cli", "installed", "phone"];
 pub const RUNNERS: [&str; 2] = ["scenario", "adapter"];
 pub const TIERS: [&str; 3] = ["fast", "full", "paid"];
 /// The only value a journey's optional `data` key may carry. Every journey runs on the owner's real data
@@ -986,7 +979,8 @@ fn scenario_declarations(
     issues: &mut Vec<String>,
 ) -> Vec<lint::ScenarioTokens> {
     let mut out = Vec::new();
-    for j in m.journey
+    for j in m
+        .journey
         .iter()
         .filter(|j| j.runner == "scenario" && j.is_runnable())
     {
