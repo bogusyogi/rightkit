@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-qa"
-version = "0.10.20"
+version = "0.10.21"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Rust QA harness for Right Suite apps: engine black-box scenarios, hidden native UI driving (the in-app control server is the dev-only `control` feature), Rust-test scenario wrapper, dynamic paid-provider mocks, loudness/WAV/PNG/frame validators, run lock, orphan sweep, hashed evidence."
@@ -40,7 +40,7 @@ wv2-0_38 = ["dep:webview2_com_038"]
 wv2-0_39 = ["dep:windows_062", "dep:webview2_com_039"]
 
 [dependencies]
-rightkit-control = { version = "0.6.1", path = "../rightkit-control", default-features = false }
+rightkit-control = { version = "0.6.2", path = "../rightkit-control", default-features = false }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["digest", "fs", "app-dirs"] }
 # The real OS credential store, read and written by the snapshot and restore (`snapshot` module).
 rightkit-credentials = { version = "0.5.11", path = "../rightkit-credentials" }

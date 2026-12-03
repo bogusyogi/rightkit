@@ -5,6 +5,9 @@ mod input;
 mod native;
 #[cfg(windows)]
 mod native_input;
+#[cfg(target_os = "macos")]
+#[path = "native_input_other.rs"]
+mod native_input;
 #[cfg(windows)]
 mod native_window;
 #[cfg(target_os = "macos")]
