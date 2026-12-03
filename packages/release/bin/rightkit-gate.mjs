@@ -3779,6 +3779,11 @@ export async function main(argv, io = {}) {
     const withoutScope = args.slice(1).filter((a, i, list) => a !== "--scope" && list[i - 1] !== "--scope");
     const appArgs = stripSnapshot(withoutScope.filter((a) => a !== "--full-a"));
     if (fullAdmission && !appArgs.includes("--rule-tier")) appArgs.push("--rule-tier", requestedTier);
+    // The release tier holds the app this run builds to the package's source switch inventory (app-check G31), so it names
+    // that app: the --scope directories a package run passes, or the repository root.
+    if (appArgs.includes("--rule-tier") && appArgs[appArgs.indexOf("--rule-tier") + 1] === "release" && !appArgs.includes("--release-app")) {
+      for (const dir of scopeForward.length ? scopeForward.filter((_, i) => i % 2 === 1) : ["."]) appArgs.push("--release-app", dir);
+    }
     let history;
     if (fullAdmission && snapshotDir && !o.runScans && o.classA !== false) {
       try {

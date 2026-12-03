@@ -105,6 +105,7 @@ App rules (`packages/release/app-check.mjs` `RULES`) and RightKit's own prefligh
 | `qa-dev-server` | A (app, compile tier) | G18 |
 | `ffmpeg-release-escape` | A (app, compile tier) | G19 |
 | `switches-inventory` | A (app, compile tier) | G20 |
+| `source-switch-inventory` | A (app, release tier) | G31 |
 | `speech-link` | A (app, compile tier) | G21 |
 | `e2e-under-cargo-test` | A (app, compile tier) | G22 |
 | `scratch-checkout` | A (app, compile tier) | G23 |

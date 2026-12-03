@@ -16,6 +16,7 @@ import { CONSUMER_POLICY_RULES } from "./consumer-policy.mjs";
 import { engineRecordStore, suiteKeyLiteral, suiteUpdaterKey } from "./suite-trust-roots.mjs";
 import { EARLY_CHECK_RULES } from "./early-checks.mjs";
 import { guardVerdict } from "./guard-verdict.mjs";
+import { sourceSwitchFindings } from "./release-switch-scan.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const readText = (root, rel) => { try { return fs.readFileSync(path.join(root, rel), "utf8"); } catch { return null; } };
@@ -438,6 +439,143 @@ function switchesInventory({ root, files }) {
     const inventory = path.posix.normalize(path.posix.join(dir, named ?? "switches.json"));
     if (fs.existsSync(path.join(root, inventory))) continue;
     out.push({ file, subject: dir, problem: `${file}:${block ? lineOf(text, block.index) : 1} has no switches inventory (${inventory} does not exist)`, fix: named ? `commit ${inventory} or point releaseSwitches.inventory at the app's inventory` : `add ${path.posix.join(dir, "switches.json")} listing the app's QA and dev switches (see packages/release/fixtures/release-switches/app/switches.json)` });
+  }
+  return out;
+}
+
+// A JavaScript object or array literal read as data, never run: strings, numbers, booleans, null, plain or quoted keys,
+// nested objects and arrays, comments and trailing commas. Any other value (a name, a call, a spread, a template with ${})
+// reads as UNREADABLE in its place, and an object with an entry it cannot read carries [UNREADABLE]: true.
+export const UNREADABLE = Symbol("unreadable");
+export function readJsLiteral(text, start) {
+  let i = start;
+  const space = () => {
+    for (;;) {
+      while (i < text.length && /\s/.test(text[i])) i += 1;
+      if (text.startsWith("//", i)) { const n = text.indexOf("\n", i); i = n < 0 ? text.length : n; }
+      else if (text.startsWith("/*", i)) { const n = text.indexOf("*/", i + 2); i = n < 0 ? text.length : n + 2; }
+      else return;
+    }
+  };
+  const quoted = () => {
+    const q = text[i];
+    let out = "";
+    let plain = true;
+    for (i += 1; i < text.length; i += 1) {
+      const ch = text[i];
+      if (ch === q) { i += 1; return plain ? out : UNREADABLE; }
+      if (ch === "\\") { i += 1; out += { n: "\n", t: "\t", r: "\r" }[text[i]] ?? text[i]; continue; }
+      if (q === "`" && ch === "$" && text[i + 1] === "{") plain = false;
+      if (ch === "\n" && q !== "`") plain = false;
+      out += ch;
+    }
+    return UNREADABLE;
+  };
+  const skip = () => {
+    let depth = 0;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === '"' || ch === "'" || ch === "`") { quoted(); continue; }
+      if (text.startsWith("//", i) || text.startsWith("/*", i)) { space(); continue; }
+      if ("([{".includes(ch)) depth += 1;
+      else if (")]}".includes(ch)) { if (depth === 0) return; depth -= 1; }
+      else if (ch === "," && depth === 0) return;
+      i += 1;
+    }
+  };
+  const ends = () => { space(); return i >= text.length || text[i] === "," || text[i] === "]" || text[i] === "}"; };
+  const value = () => {
+    space();
+    const ch = text[i];
+    if (ch === "{" || ch === "[") {
+      const object = ch === "{";
+      const out = object ? {} : [];
+      const close = object ? "}" : "]";
+      i += 1;
+      for (;;) {
+        space();
+        if (i >= text.length) return UNREADABLE;
+        if (text[i] === close) { i += 1; return out; }
+        if (object) {
+          let name;
+          if (text[i] === '"' || text[i] === "'") name = quoted();
+          else { name = /^[A-Za-z_$][\w$]*/.exec(text.slice(i, i + 256))?.[0]; if (name) i += name.length; }
+          space();
+          if (typeof name !== "string" || text[i] !== ":") { skip(); out[UNREADABLE] = true; }
+          else { i += 1; out[name] = value(); }
+        } else if (text.startsWith("...", i)) { skip(); out.push(UNREADABLE); }
+        else out.push(value());
+        space();
+        if (text[i] === ",") i += 1;
+        else if (text[i] !== close) return UNREADABLE;
+      }
+    }
+    if (ch === '"' || ch === "'" || ch === "`") { const s = quoted(); if (ends()) return s; skip(); return UNREADABLE; }
+    const word = /^(?:true|false|null|-?\d+(?:\.\d+)?)(?![\w$.])/.exec(text.slice(i, i + 64))?.[0];
+    if (word) { i += word.length; if (ends()) return JSON.parse(word); }
+    skip();
+    return UNREADABLE;
+  };
+  return value();
+}
+
+// The release settings the source switch scan reads: releaseSwitches and the target names. A JSON config is parsed; a
+// legacy .mjs config is read as a literal, never imported. null: the config cannot be read.
+function releaseSwitchSettings(file, raw) {
+  if (isJsonConfig(file)) {
+    try { const config = JSON.parse(raw.replace(/^﻿/, "")); return { switches: config?.releaseSwitches, targets: config?.targets }; } catch { return null; }
+  }
+  const located = blankComments(raw);
+  const at = (key) => { const m = new RegExp(`\\b${key}\\s*:\\s*\\{`).exec(located); return m ? readJsLiteral(raw, m.index + m[0].length - 1) : undefined; };
+  return { switches: at("releaseSwitches"), targets: at("targets") };
+}
+
+// G31: the package's source switch inventory, run on the committed tree so its findings stop the check, not the early
+// release build after the compile stage (Pulse Tier 1 t6 compiled 156 s, then stopped on two of them; rightkit#1514).
+// Same sourceSwitchFindings, inventory, nonShipped skip roots, forbid names and envHelpers as prebuild-gates'
+// release-switches gate for a non-iOS target. A releaseSwitches, inventory or nonShipped it cannot read as a literal skips
+// the app (a lost skip root would add findings the package does not make); an unreadable forbid or envHelpers is left out,
+// which only drops findings. The package scan stays the authority; this rule only moves its findings into the check.
+// releaseApps (--release-app <dir>, which the gate passes at the release tier for the app a package run builds): the configs it
+// scans. None named, no app is built (a unit run, RightKit's own preflight), so nothing is scanned.
+function sourceSwitchInventory({ root, files, releaseApps = null }) {
+  const out = [];
+  if (!releaseApps?.length) return out;
+  for (const file of configFiles(files)) {
+    if (!releaseApps.includes(dirOf(file))) continue;
+    const raw = readText(root, file);
+    if (raw === null) continue;
+    const settings = releaseSwitchSettings(file, raw);
+    if (!settings) continue;
+    const { targets } = settings;
+    const names = targets && typeof targets === "object" && !Array.isArray(targets) ? Object.keys(targets) : [];
+    if (names.length && names.every((name) => name === "ios")) continue;
+    const s = settings.switches ?? {};
+    if (s === UNREADABLE || typeof s !== "object" || Array.isArray(s) || s[UNREADABLE]) continue;
+    if (s.inventory !== undefined && typeof s.inventory !== "string") continue;
+    if (s.nonShipped !== undefined && !(Array.isArray(s.nonShipped) && s.nonShipped.every((e) => e && typeof e === "object" && typeof e.dir === "string"))) continue;
+    const dir = dirOf(file) === "." ? "" : dirOf(file);
+    const inventory = path.posix.normalize(path.posix.join(dir, s.inventory ?? "switches.json"));
+    const inventoryText = readText(root, inventory);
+    if (inventoryText === null) continue;
+    const findings = sourceSwitchFindings({
+      sourceRoot: path.join(root, dir),
+      inventoryText,
+      inventoryLabel: path.posix.relative(dir || ".", inventory),
+      skipRoots: (s.nonShipped ?? []).map((entry) => entry.dir),
+      extraDeny: Array.isArray(s.forbid) ? s.forbid.filter((n) => typeof n === "string" || typeof n?.name === "string") : [],
+      envHelpers: Array.isArray(s.envHelpers) && s.envHelpers.every((n) => typeof n === "string") ? s.envHelpers : undefined,
+    });
+    for (const finding of findings) {
+      const where = String(finding.file ?? "").replace(/\\/g, "/");
+      const shown = dir ? path.posix.join(dir, where) : where;
+      out.push({
+        file: shown.replace(/:\d+$/, "") || inventory,
+        subject: `${dir || "."}:${finding.rule}:${where}`,
+        problem: `${shown}: ${finding.reason} (the release build's source switch inventory refuses this at package, after the compile stage)`,
+        fix: `register the read in ${inventory} or take it out of release code; a handoff switch is removed from the environment at its clearedAt anchor (packages/release/README.md, "switches.json")`,
+      });
+    }
   }
   return out;
 }
@@ -1070,6 +1208,7 @@ export const RULES = Object.freeze([
   { id: "qa-dev-server", gap: "G18", run: qaDevServer },
   { id: "ffmpeg-release-escape", gap: "G19", run: ffmpegReleaseEscape },
   { id: "switches-inventory", gap: "G20", run: switchesInventory },
+  { id: "source-switch-inventory", gap: "G31", run: sourceSwitchInventory },
   { id: "speech-link", gap: "G21", run: speechLink },
   { id: "e2e-under-cargo-test", gap: "G22", run: e2eUnderCargoTest },
   { id: "scratch-checkout", gap: "G23", run: scratchCheckout },
@@ -1187,14 +1326,14 @@ export function resolveCommit(repo, rev) {
   return object;
 }
 
-export function runRules({ root, commit, files, repo = process.cwd(), only = null, rules = RULES, now = new Date(), tier = null }) {
+export function runRules({ root, commit, files, repo = process.cwd(), only = null, rules = RULES, now = new Date(), tier = null, releaseApps = null }) {
   const failures = [];
   const timings = [];
   for (const rule of rules) {
     if (only && !only.includes(rule.id)) continue;
     const started = Date.now();
     let found;
-    try { found = rule.run({ root, commit, files, repo, now, tier }); }
+    try { found = rule.run({ root, commit, files, repo, now, tier, releaseApps }); }
     catch (error) { found = [{ problem: `the rule itself failed: ${error.message}` }]; }
     timings.push({ rule: rule.id, ms: Date.now() - started, failures: found.length });
     for (const f of found) failures.push({ rule: rule.id, gap: rule.gap, ...f, ...(f.file && f.subject !== undefined ? { identity: `${rule.id}|${f.file}|${f.subject}` } : {}) });
@@ -1323,7 +1462,7 @@ function loadBaseline({ explicit, root, central, repoKey, today }) {
   } catch (error) { throw Object.assign(new Error(error.message), { file }); }
 }
 
-export function runAppCheck({ repo, mode = "commit", commit, only = null, baseline, printBaseline = false, rules = RULES, tier = null, label = "check", repoKey, central = rightkitCheckout(), now = new Date(), refuse = [], snapshot = null } = {}) {
+export function runAppCheck({ repo, mode = "commit", commit, only = null, baseline, printBaseline = false, rules = RULES, tier = null, label = "check", repoKey, central = rightkitCheckout(), now = new Date(), refuse = [], snapshot = null, releaseApps = null } = {}) {
   const lines = [];
   const errLines = [];
   refuse = [...new Set([...refuse, ...RATIFICATION_ONLY])];
@@ -1358,7 +1497,7 @@ export function runAppCheck({ repo, mode = "commit", commit, only = null, baseli
     return finish(2);
   }
   try {
-    const { failures: found } = runRules({ root, commit: checked, files, repo, only, rules, now, tier: tiered ? (tier ?? "compile") : tier });
+    const { failures: found } = runRules({ root, commit: checked, files, repo, only, rules, now, tier: tiered ? (tier ?? "compile") : tier, releaseApps });
     if (printBaseline) {
       lines.push(JSON.stringify([...new Set(found.map((f) => f.identity).filter(Boolean))].sort(), null, 2));
       const unkeyed = found.filter((f) => !f.identity).length;
@@ -1539,6 +1678,7 @@ export async function main(argv, { out = (s) => process.stdout.write(`${s}\n`), 
     only: arg("--only")?.split(",").filter(Boolean) ?? null,
     baseline: arg("--baseline"),
     printBaseline: argv.includes("--print-baseline"),
+    releaseApps: argv.includes("--release-app") ? argv.flatMap((a, i) => (a === "--release-app" && argv[i + 1] ? [argv[i + 1]] : [])) : null,
     rules, tier, label, ...(central === undefined ? {} : { central }), ...(now ? { now } : {}), ...(snapshot ? { snapshot } : {}),
   });
   for (const line of result.lines) out(line);
