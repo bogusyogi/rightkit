@@ -1024,10 +1024,65 @@ export function cargoBinGroups(entries, ctx) {
   return groups;
 }
 
+// AA18: a build the gate's warm-up already ran in this run is not sent to the broker again. The warm-up (--prebuild-only) writes
+// each finished cargo-bin result to the run's folder (SIDECAR_PREBUILT_ENV; the gate sets it for one run's warm-up and staging only and
+// removes it when the staging ends). The staging reuses a result whose program still has the sha256 recorded when its build finished,
+// and builds everything else itself (Pulse t7: each of seven sidecar release builds was sent twice).
+export const SIDECAR_PREBUILT_ENV = "RK_SIDECAR_PREBUILT_DIR";
+function prebuiltFile(dir, entry, ctx) {
+  const { manifestFile, args, buildEnv } = cargoBuildPlan(entry, ctx, ctx.target.triple);
+  return path.join(dir, `${sha256Of(Buffer.from(JSON.stringify([path.resolve(ctx.appRoot), manifestFile ?? null, args, buildEnv.CARGO_TARGET_DIR ?? null])))}.json`);
+}
+function builtProgramOf(entry, ctx, result) {
+  const fs = ctx.fs ?? nodeFs;
+  const streamed = artifactFromStream(result?.stdout, entry.bin);
+  if (streamed && fs.existsSync(streamed)) return streamed;
+  if (typeof result?.outputDir !== "string" || !path.isAbsolute(result.outputDir)) return null;
+  return builtBinaryCandidates({ targetDir: result.outputDir, targetDirs: [], triple: ctx.target.triple, profile: "release", bin: entry.bin, windows: ctx.windows }).find((file) => fs.existsSync(file)) ?? null;
+}
+export function savePrebuiltResults(plan, ctx, results) {
+  const dir = ctx.env?.[SIDECAR_PREBUILT_ENV];
+  const fs = ctx.fs ?? nodeFs;
+  let kept = 0;
+  if (!dir) return kept;
+  for (const entry of plan.entries.filter((e) => !e.skipped && e.kind === "cargo-bin")) {
+    const r = results.get(entry.index);
+    if (!r || r.error || r.status !== 0) continue;
+    const program = builtProgramOf(entry, ctx, r);
+    if (!program) continue;
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(prebuiltFile(dir, entry, ctx), JSON.stringify({ bin: entry.bin, stdout: String(r.stdout ?? ""), ...(typeof r.outputDir === "string" ? { outputDir: r.outputDir } : {}), program, sha256: sha256Of(fs.readFileSync(program)) }));
+      kept += 1;
+    } catch (error) { ctx.log(`stage-sidecar: the warm-up result of ${entry.bin} was not kept (${error.message}); the staging builds it`); }
+  }
+  return kept;
+}
+export function reusablePrebuiltResults(plan, ctx) {
+  const dir = ctx.env?.[SIDECAR_PREBUILT_ENV];
+  const fs = ctx.fs ?? nodeFs;
+  const out = new Map();
+  if (!dir) return out;
+  for (const entry of plan.entries.filter((e) => !e.skipped && e.kind === "cargo-bin")) {
+    let kept;
+    try { kept = JSON.parse(fs.readFileSync(prebuiltFile(dir, entry, ctx), "utf8")); } catch { continue; }
+    const result = { status: 0, stdout: kept.stdout, ...(kept.outputDir ? { outputDir: kept.outputDir } : {}) };
+    let now = null;
+    try { now = sha256Of(fs.readFileSync(kept.program)); } catch {  }
+    if (kept.bin !== entry.bin || typeof kept.sha256 !== "string" || now !== kept.sha256 || builtProgramOf(entry, ctx, result) !== kept.program) {
+      ctx.log(`stage-sidecar: the warm-up result of ${entry.bin} does not match its program now; the staging builds it`);
+      continue;
+    }
+    ctx.log(`stage-sidecar: ${entry.bin} comes from this run's warm-up build (sha256 ${kept.sha256.slice(0, 12)}); it is not sent to the broker again (AA18)`);
+    out.set(entry.index, result);
+  }
+  return out;
+}
+
 // Cargo-bin entries of one target are submitted together as carried seam calls, one per compatible group (NN09); a group's
 // cargo builds its programs in parallel in the one warm target directory, and each entry stages from the group's result.
-async function prebuildCargoBins(plan, ctx, { min = 2 } = {}) {
-  const entries = plan.entries.filter((entry) => !entry.skipped && entry.kind === "cargo-bin");
+async function prebuildCargoBins(plan, ctx, { min = 2, skip = new Map() } = {}) {
+  const entries = plan.entries.filter((entry) => !entry.skipped && entry.kind === "cargo-bin" && !skip.has(entry.index));
   if (entries.length < min || ctx.target.arch === "universal" || !carriedCargoMapOf(ctx.env)?.map) return new Map();
   const { runCargoOnThread } = await import("./cargo-thread.mjs");
   const groups = cargoBinGroups(entries, ctx);
@@ -2025,7 +2080,8 @@ export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifSt
     assertNotNested(plan, env);
     const prebuilt = deps.run ? new Map() : await prebuildCargoBins(plan, ctx, { min: 1 });
     const failed = [...prebuilt.values()].filter((r) => r?.error || r?.status !== 0).length;
-    return { prebuildOnly: true, submitted: prebuilt.size, failed, files: [], externalBinNames: [] };
+    const kept = savePrebuiltResults(plan, ctx, prebuilt);
+    return { prebuildOnly: true, submitted: prebuilt.size, failed, kept, files: [], externalBinNames: [] };
   }
   ctx.strictProbeDigests = new Map();
   for (const entry of plan.entries.filter((item) => !item.skipped && item.kind === "ffmpeg" && isObject(item.probe))) {
@@ -2060,7 +2116,10 @@ export async function stageSidecars({ appRoot, manifest, target, cacheRoot, ifSt
   if (current) return { receipt: current, receiptPath: path.resolve(appRoot, plan.receiptPath), files: current.files, externalBinNames: current.files.filter((file) => file.externalBin).map((file) => file.name), unchanged: true };
   assertNotNested(plan, env);
   if (!runtimeRows.size) await claimNativeOutputs(plan, ctx);
-  if (!deps.run) ctx.prebuilt = await prebuildCargoBins(plan, ctx);
+  if (!deps.run) {
+    const reused = reusablePrebuiltResults(plan, ctx);
+    ctx.prebuilt = new Map([...reused, ...(await prebuildCargoBins(plan, ctx, { skip: reused }))]);
+  }
   const files = [];
   const skipped = [];
   for (const entry of plan.entries) {

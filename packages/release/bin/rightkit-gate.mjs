@@ -2526,7 +2526,7 @@ async function stageSidecarsOnceUnlocked({ o, ds, root, git = null, configs, app
     let r;
     try {
       o.out(`${tag} [${stage}] right-release stage-sidecar --config ${path.join(ds.path, config)}${target ? ` --target ${target}` : ""}${unchanged ? " --if-stale (its sources are those of the last staging: the staged files are checked, nothing is built)" : ""} (from the snapshot ${ds.path})`);
-      r = (o.spawnCapture ?? ((cmd, a, opts) => spawnInherit(cmd, a, { ...opts, encoding: "utf8", maxBuffer: 1 << 26 })))(process.execPath, [cli, "stage-sidecar", "--config", path.join(ds.path, config), ...(target ? ["--target", target] : []), ...(unchanged ? ["--if-stale"] : []), "--json"], { cwd: snapshotAppRootOf(ds.path, appDir), env: carriedEnv(carrier, { ...cleanEnv, ...run.env, RIGHTKIT_BUILD_MODE: "release" }) });
+      r = (o.spawnCapture ?? ((cmd, a, opts) => spawnInherit(cmd, a, { ...opts, encoding: "utf8", maxBuffer: 1 << 26 })))(process.execPath, [cli, "stage-sidecar", "--config", path.join(ds.path, config), ...(target ? ["--target", target] : []), ...(unchanged ? ["--if-stale"] : []), "--json"], { cwd: snapshotAppRootOf(ds.path, appDir), env: carriedEnv(carrier, { ...cleanEnv, ...run.env, RIGHTKIT_BUILD_MODE: "release", ...(ds.sidecarPrebuiltDir ? { [SIDECAR_PREBUILT_ENV]: ds.sidecarPrebuiltDir } : {}) }) });
     } finally { endRun(run); }
     const carriedOk = await carrier.finish({ stage });
     if (r?.stderr) o.err(String(r.stderr).trimEnd());
@@ -2607,7 +2607,12 @@ async function underStagingLock({ o, ds }, fn) {
   const { withSnapshotStagingLock } = await import("../snapshot.mjs");
   return await withSnapshotStagingLock(ds.path, fn);
 }
-export const stageSidecarsOnce = (args) => underStagingLock(args, () => stageSidecarsOnceUnlocked(args));
+// The warm-up's results serve only the staging of the same run; the folder goes when that staging ends.
+export const SIDECAR_PREBUILT_ENV = "RK_SIDECAR_PREBUILT_DIR";
+export const stageSidecarsOnce = (args) => underStagingLock(args, async () => {
+  try { return await stageSidecarsOnceUnlocked(args); }
+  finally { const dir = args.ds?.sidecarPrebuiltDir; if (dir) { args.ds.sidecarPrebuiltDir = null; try { fs.rmSync(dir, { recursive: true, force: true }); } catch {  } } }
+});
 
 // GC-A35: true when the sidecar staging recorded for this config still matches the commit's sources, so the staging step restores
 // it and builds nothing. The check is read-only; it mirrors the "unchanged" test of stageSidecarsOnceUnlocked up to the restore.
@@ -2657,6 +2662,8 @@ export async function startSidecarWarmups({ o, ds, root, git = null, configs, ap
   const { TAURI_CONFIG: inherited, ...cleanEnv } = o.env; void inherited;
   const launch = o.launchBackground ?? launchBackground;
   const jobs = [];
+  // AA18: the warm-up writes each finished build's result here and the staging that follows reuses it, so no build is sent twice.
+  try { ds.sidecarPrebuiltDir ??= fs.mkdtempSync(path.join(os.tmpdir(), "rk-sidecar-prebuilt-")); } catch (e) { o.out(`${tag} [${stage}] sidecar warm-up: no results folder (${e.message}); the staging step builds again`); }
   for (const config of wanted) {
     const carrier = await (o.carrierForChildren ?? carrierForChildren)({ o, ds, root, git, executor, stage, tag, appDir });
     if (carrier.refusal) { o.out(`${tag} [${stage}] sidecar warm-up ${config} skipped (${carrier.refusal}); the staging step reports it`); continue; }
@@ -2664,7 +2671,7 @@ export async function startSidecarWarmups({ o, ds, root, git = null, configs, ap
     let child = null;
     try {
       o.out(`${tag} [${stage}] right-release stage-sidecar --config ${path.join(ds.path, config)} --prebuild-only (cargo builds submitted to the broker ahead of web-build and windows-identity; nothing is written to the snapshot)`);
-      child = launch(process.execPath, [cli, "stage-sidecar", "--config", path.join(ds.path, config), "--prebuild-only", "--json"], { cwd: snapshotAppRootOf(ds.path, appDir), env: carriedEnv(carrier, { ...cleanEnv, ...run.env, RIGHTKIT_BUILD_MODE: "release" }) });
+      child = launch(process.execPath, [cli, "stage-sidecar", "--config", path.join(ds.path, config), "--prebuild-only", "--json"], { cwd: snapshotAppRootOf(ds.path, appDir), env: carriedEnv(carrier, { ...cleanEnv, ...run.env, RIGHTKIT_BUILD_MODE: "release", ...(ds.sidecarPrebuiltDir ? { [SIDECAR_PREBUILT_ENV]: ds.sidecarPrebuiltDir } : {}) }) });
     } catch (e) { o.out(`${tag} [${stage}] sidecar warm-up ${config} did not start (${e.message}); the staging step builds it`); }
     if (!child) { endRun(run); await carrier.finish({ stage }); continue; }
     jobs.push({ config, carrier, run, child });
