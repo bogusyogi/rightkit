@@ -11,7 +11,7 @@ const recipeId = 'theme-brand-tokens-cli-consumer';
 const result = { recipeId, schemaVersion: 1, ok: false, host: { platform: process.platform, arch: process.arch, node: process.version }, artifact: null, scenarios: [], errors: [], nativeHostQualified: false };
 const failure = error => ({ name: error?.name ?? 'Error', message: String(error?.message ?? error) });
 const required = name => { assert(process.env[name], `${name} is required`); return process.env[name]; };
-const rootSurface = ['BrandError', 'DEFAULT_APPROVED_CONTEXTS', 'DEFAULT_APPROVED_VALUES', 'OVERRIDABLE_TOKENS', 'SUITE_ALIASES', 'SUITE_DEFAULTS', 'SUITE_MOTION', 'aliasCss', 'aliasTokens', 'applyBrand', 'applyThemeAttribute', 'applyTokens', 'assertCustomProperty', 'brandFromAccent', 'checkBrandContrast', 'checkGeneratedCss', 'checkSuiteDefaults', 'contrastRatio', 'createPresetStore', 'deriveLineSecond', 'ensureContrast', 'fontTokens', 'generateCss', 'isHex', 'luminance', 'mix', 'modeVars', 'onPrefersDarkChange', 'parseBrand', 'parseHex', 'prefersDark', 'presetCss', 'presetOptions', 'presetTokens', 'readableOn', 'requiredVars', 'resolveBrand', 'rgbChannels', 'scanHardcodedColors', 'shade', 'tailwindThemeCss', 'themeAttributeValue', 'themeBootScript', 'toHex'];
+const rootSurface = ['BrandError', 'DEFAULT_APPROVED_CONTEXTS', 'DEFAULT_APPROVED_VALUES', 'LIQUID_STATES', 'OVERRIDABLE_TOKENS', 'PORCELAIN', 'PORCELAIN_SHAPE', 'SUITE_ALIASES', 'SUITE_DEFAULTS', 'SUITE_MOTION', 'aliasCss', 'aliasTokens', 'applyBrand', 'applyThemeAttribute', 'applyTokens', 'assertCustomProperty', 'brandFromAccent', 'checkBrandContrast', 'checkGeneratedCss', 'checkSuiteDefaults', 'contrastRatio', 'createPresetStore', 'deriveLineSecond', 'ensureContrast', 'fontTokens', 'generateCss', 'isHex', 'liquidClassName', 'liquidNeedsCount', 'luminance', 'mix', 'modeVars', 'onPrefersDarkChange', 'parseBrand', 'parseHex', 'prefersDark', 'presetCss', 'presetOptions', 'presetTokens', 'readableOn', 'requiredVars', 'resolveBrand', 'rgbChannels', 'scanHardcodedColors', 'shade', 'tailwindThemeCss', 'themeAttributeValue', 'themeBootScript', 'toHex'];
 const nodeSurface = ['checkBrandFile', 'checkGeneratedCss', 'checkLogo', 'checkSuiteDefaults', 'checkSuiteDefaultsFile', 'generateFile', 'readBrand', 'scanFiles'];
 
 // A synthetic brand: invented name, colours and font; nothing here is a real product.
@@ -63,7 +63,7 @@ try {
   await run('export-surface-exact-and-bin-declared', async () => {
     assert.deepEqual(Object.keys(theme).sort(), rootSurface);
     assert.deepEqual(Object.keys(node).sort(), nodeSurface);
-    assert.deepEqual(Object.keys(manifest.exports), ['.', './node', './wordmark.css']);
+    assert.deepEqual(Object.keys(manifest.exports), ['.', './node', './wordmark.css', './porcelain.css']);
     assert.deepEqual(manifest.bin, { 'rightkit-theme': 'bin/rightkit-theme.mjs' });
     assert.equal(manifest.sideEffects, false);
     assert.equal(manifest.peerDependencies, undefined);
