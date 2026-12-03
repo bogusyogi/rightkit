@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-03T22:25:37Z",
-  "rightkitHead": "2d03a3bda8ac61287efdc3e060b4e6b1aef8dbef",
+  "generatedAt": "2026-12-03T22:41:28Z",
+  "rightkitHead": "6080ceb8702e3ff0d00e5fe307b157532e4f09db",
   "legend": [
     {
       "state": "current",
@@ -3601,9 +3601,9 @@
         "theme-ui"
       ],
       "private": false,
-      "source": "0.3.4",
+      "source": "0.3.5",
       "registry": "0.3.4",
-      "staged": "0.3.4",
+      "staged": "0.3.5",
       "dir": "packages/theme",
       "toMoveFrom": {},
       "cells": {
@@ -3869,9 +3869,9 @@
         "os-credential-store"
       ],
       "private": false,
-      "source": "0.9.7",
+      "source": "0.9.8",
       "registry": "0.9.0",
-      "staged": "0.9.6",
+      "staged": "0.9.8",
       "dir": "swift/RightKitSwift",
       "products": [
         "RightKitAccessibility",
@@ -3886,6 +3886,7 @@
         "RightKitCredentials",
         "RightKitDB",
         "RightKitDaemonClient",
+        "RightKitDesign",
         "RightKitDiagnostics",
         "RightKitDictationPill",
         "RightKitEngine",
@@ -15180,9 +15181,9 @@
       "pendingRows": [],
       "capabilities": [],
       "private": false,
-      "source": "0.2.4",
+      "source": "0.2.5",
       "registry": "0.2.4",
-      "staged": "0.2.4",
+      "staged": "0.2.5",
       "dir": "crates/rightkit-notch-ui",
       "toMoveFrom": {},
       "cells": {
@@ -16710,9 +16711,9 @@
         "desktop-qa"
       ],
       "private": false,
-      "source": "0.10.22",
+      "source": "0.10.23",
       "registry": "0.10.22",
-      "staged": "0.10.22",
+      "staged": "0.10.23",
       "dir": "crates/rightkit-qa",
       "toMoveFrom": {},
       "cells": {
@@ -18716,9 +18717,9 @@
       "pendingRows": [],
       "capabilities": [],
       "private": false,
-      "source": "0.1.1",
+      "source": "0.1.2",
       "registry": "0.1.1",
-      "staged": "0.1.1",
+      "staged": "0.1.2",
       "dir": "crates/rightkit-theme",
       "toMoveFrom": {},
       "cells": {
