@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -406,4 +407,16 @@ test("real independent history & producer cache compose across cold/warm group &
   assert.ok(third.classBCacheDecision.mismatches.some(({ expected, actual }) => expected === "hit" && actual === "run"));
   assert.deepEqual(third.classBCacheDecision.dispatchedRows, []);
   assert.equal(f.dispatches(), 1);
+});
+
+test("a member served from a retained group invocation keeps its own row index, so a later change is reported as changed, never as new", async (t) => {
+  const f = await independentGroupFixture(t);
+  const index = (id) => f.cache.read(createHash("sha256").update(`rk-row-index/1 ${id}`).digest("hex"))?.row ?? null;
+  const first = await f.run();
+  assert.equal(first.ok, true, JSON.stringify(first));
+  const warm = await f.run();
+  assert.equal(warm.ok, true, JSON.stringify(warm));
+  assert.deepEqual(warm.classBCacheDecision.dispatchedRows, []);
+  assert.notEqual(index("check:core"), null, "check:core was served from the retained group invocation and has a row index");
+  assert.notEqual(index("check:edited"), null);
 });

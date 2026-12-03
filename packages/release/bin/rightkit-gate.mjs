@@ -743,7 +743,7 @@ const within = (dir, p) => dir === "." || p === dir || p.startsWith(`${dir}/`);
 
 const TEST_LEAVES_CRATE = /CARGO_WORKSPACE_DIR|workspace_root|(?<![A-Za-z0-9_])current_dir\s*\(|(?<![=!]=\s{0,4})(?<!\b(?:starts_with|ends_with|contains|strip_prefix|strip_suffix)\s{0,2}\(\s{0,4})"\.\.(?:[\\/]{1,2}\.\.)*(?:[\\/]{1,2})?"|CARGO_MANIFEST_DIR[^;\n]{0,120}\.(?:parent|ancestors)\s*\(/;
 
-export function externalInputs({ dir, files, readBlob, exists, includeRuntimePaths = true }) {
+export function externalInputs({ dir, files, readBlob, exists, includeRuntimePaths = true, libOnly = false }) {
   const paths = new Set(); let unresolved = null; let leavesCrate = null;
   const stop = (why) => { unresolved ??= why; };
   const consider = (from, bases, rel) => {
@@ -797,7 +797,9 @@ export function externalInputs({ dir, files, readBlob, exists, includeRuntimePat
       if (testText && TEST_LEAVES_CRATE.test(testText.replace(/\/\/[^\n]*/g, ""))) leavesCrate = file;
     }
   };
-  for (const file of files) if (file.endsWith(".rs")) enqueue(file, { build: path.posix.basename(file) === "build.rs" && path.posix.dirname(file) === dir });
+  const relOf = (f) => (dir === "." ? f : path.posix.relative(dir, f));
+  const nonLib = libOnly && files.some((f) => relOf(f) === "src/lib.rs") ? /^(?:src\/main\.rs|src\/bin\/|tests\/|benches\/|examples\/)/ : null;
+  for (const file of files) if (file.endsWith(".rs") && !(nonLib && nonLib.test(relOf(file)))) enqueue(file, { build: path.posix.basename(file) === "build.rs" && path.posix.dirname(file) === dir });
   while (queue.length) { const [file, options] = queue.pop(); scan(file, options); }
   return { paths: [...paths].sort(), unresolved, leavesCrate };
 }
@@ -899,11 +901,12 @@ export function buildCacheDigest({ objectId, headTree, rustUnits = [], npmUnits 
   const byCrate = new Map(rustUnits.map((u) => [`${wsOf(u)}\0${crateOf(u)}`, u]));
   const siblingByCrate = new Map(rustUnits.filter((u) => wsOf(u) === `crates/${crateOf(u)}`).map((u) => [crateOf(u), u]));
   const whole = () => canonicalJson({ kind: "tree", tree: headTree });
-  const externalOf = (member) => {
-    if (!externalMemo.has(member.dir)) {
-      externalMemo.set(member.dir, externalInputs({ dir: member.dir, files: listFiles(member.dir), readBlob, exists: (p) => { const id = idOf(p); return id !== null && id !== undefined; } }));
+  const externalOf = (member, libOnly = false) => {
+    const memoKey = `${member.dir}\0${libOnly ? "lib" : "all"}`;
+    if (!externalMemo.has(memoKey)) {
+      externalMemo.set(memoKey, externalInputs({ dir: member.dir, files: listFiles(member.dir), readBlob, libOnly, exists: (p) => { const id = idOf(p); return id !== null && id !== undefined; } }));
     }
-    return externalMemo.get(member.dir);
+    return externalMemo.get(memoKey);
   };
   const liveScan = (id) => /^(cargo-deny|cargo-audit|pnpm-audit|pnpm-lockfile|advisory-exceptions|signing-notary-readiness|broker-admission-probe)(:|$)/.test(id);
   const ADVISORY_SCAN = /^(cargo-deny|cargo-audit|pnpm-audit|pnpm-lockfile|ghsa-audit|advisory-exceptions)(:|$)/;
@@ -1124,7 +1127,7 @@ export function buildCacheDigest({ objectId, headTree, rustUnits = [], npmUnits 
     } catch (error) { onKeyError?.(scan, error); return null; }
   };
   function rustUnitKey(unit, scan) {
-    const memoKey = `${unit}\0${/^test:(?:rust(?:-serial)?|batch):/.test(scan.id) || scan.publisherPhase === "test" ? "test" : "compile"}`;
+    const memoKey = `${unit}\0${/^test:(?:rust(?:-serial)?|batch):/.test(scan.id) || scan.publisherPhase === "test" ? "test" : "compile"}${Array.isArray(scan.args) && scan.args.includes("--lib") ? "\0lib" : ""}`;
     if (unitKeyMemo.has(memoKey)) return unitKeyMemo.get(memoKey);
     const keyed = rustUnitKeyOf(unit, scan);
     unitKeyMemo.set(memoKey, keyed);
@@ -1149,7 +1152,8 @@ export function buildCacheDigest({ objectId, headTree, rustUnits = [], npmUnits 
       const closure = [...new Set([head, ...reached.map((n) => byCrate.get(`${ws}\0${n}`) ?? siblingByCrate.get(n)).filter(Boolean)])].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
       const extra = new Set(testInputs);
       for (const member of closure) {
-        const found = externalOf(member);
+        // Cargo builds only the lib of a dependency, and a --lib scan of the head builds only its lib: a file only src/main.rs, src/bin, tests, benches or examples read is no input of those rows.
+        const found = externalOf(member, !testScan && (member !== head || (Array.isArray(scan.args) && scan.args.includes("--lib"))));
         if (found.unresolved) return undefined;
         if (testScan && !declaredInputs && found.leavesCrate && member === head) return undefined;
         for (const p of found.paths) extra.add(p);

@@ -1574,7 +1574,7 @@ export function planScans({
           cargoTarget = targetDirs[workspaces[0]];
         }
       }
-      add({ id: `test:npm:${name}`, class: inClassA ? A : B, kind: "test", executes: true, classReason: inClassA ? `class A on recorded evidence (${classAEvidence}); run under the launch guard` : brokerCall ? "its test script reaches the broker (compiles); it runs with the compile scans" : laterReason ?? "test scripts execute project code and run after class A", ...(own.quietTests === true ? { quiet: true } : {}), ...(brokerCall ? { brokerCall } : {}), tool: "pnpm", args: ["--dir", npmDir(name), "run", "test"], env: { ...PNPM_RUN_ENV, ...(isolatedCheckout ? { RIGHTKIT_ISOLATED_CHECKOUT: "1" } : {}), ...(cargoTarget ? { CARGO_TARGET_DIR: cargoTarget } : {}) } });
+      add({ id: `test:npm:${name}`, class: inClassA ? A : B, kind: "test", executes: true, classReason: inClassA ? `class A on recorded evidence (${classAEvidence}); run under the launch guard` : brokerCall ? "its test script reaches the broker (compiles); it runs with the compile scans" : laterReason ?? "test scripts execute project code and run after class A", ...(own.quietTests === true ? { quiet: true } : {}), ...(brokerCall ? { brokerCall } : {}), ...(testScriptIsChecksOnly(manifest.scripts) ? { checksOnly: true } : {}), tool: "pnpm", args: ["--dir", npmDir(name), "run", "test"], env: { ...PNPM_RUN_ENV, ...(isolatedCheckout ? { RIGHTKIT_ISOLATED_CHECKOUT: "1" } : {}), ...(cargoTarget ? { CARGO_TARGET_DIR: cargoTarget } : {}) } });
     }
     if (deferredToCi.length) notes.push(`${deferredToCi.length} quiet test scan(s) left to the CI shards (one crate per runner), not run here: ${deferredToCi.join(", ")}`);
   }
@@ -1833,11 +1833,41 @@ export function stripTomlComments(text) {
 
 export function testResultsProblem(results) {
   if (!results) return { code: "NO_TEST_SUMMARY", detail: "no test counts recorded" };
+  if (results.runner === "checks") return null;
   if (["libtest", "node:test", "vitest"].includes(results.runner) && !(results.tests > 0) && !(results.fail > 0)) return null;
   if (!(results.tests > 0)) return { code: "NO_TESTS", detail: "the test scan executed no test" };
   if (results.fail > 0) return { code: "SUMMARY_FAILED", detail: `the test runner exited 0 but its summary reports ${results.fail} failed test(s)` };
   if (!(results.pass > 0)) return { code: "ALL_SKIPPED", detail: `the test scan passed no test: ${results.skipped ?? 0} skipped, ${results.todo ?? 0} todo of ${results.tests}` };
   return null;
+}
+
+// A package's `test` script that names no test runner anywhere in its command chain (repo checks: comment ratchet, protected keys, ...) is judged
+// on its exit code. Any runner word, a *.test/*.spec file, or a script this cannot resolve counts as a runner, which must still print a summary.
+const TEST_RUNNER_SEGMENT = /(?:^|[\s;&|(])(?:vitest|jest|mocha|ava|tap|playwright|cypress|karma|jasmine|uvu|rightkit-host-gate)(?=$|[\s;&|)])|\b(?:bun|deno|yarn|npm|pnpm)\s+(?:run\s+)?test\b|\bcargo\s+(?:nextest|test)\b|--test\b|\S\.(?:test|spec)\.[cm]?[jt]sx?\b/;
+export function testScriptIsChecksOnly(scripts, name = "test", seen = new Set(), depth = 0) {
+  const text = scripts?.[name];
+  if (typeof text !== "string" || text.trim() === "" || seen.has(name) || depth > 4) return false;
+  seen.add(name);
+  for (const raw of text.split(/&&|\|\||;|\|/)) {
+    const seg = raw.trim();
+    if (!seg) continue;
+    if (TEST_RUNNER_SEGMENT.test(seg)) return false;
+    const via = /^(?:pnpm|npm|yarn)\s+(?:run\s+)?([\w:.-]+)\s*$/.exec(seg);
+    if (via) { if (!testScriptIsChecksOnly(scripts, via[1], seen, depth + 1)) return false; continue; }
+    if (/^(?:pnpm|npm|yarn)\b/.test(seg)) return false;
+  }
+  return true;
+}
+
+// Registry or DNS unreachable, or the registry answered with an error (a bad audit response, a 5xx): the tool never reached a verdict
+// (SSOT item 16). A real finding (vulnerability table, severity, GHSA id) wins over a coincidental network word.
+const NETWORK_DOWN = /ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ESOCKETTIMEDOUT|EHOSTUNREACH|ENETUNREACH|No such host is known|getaddrinfo|socket hang up|network (?:is )?unreachable|UND_ERR_(?:CONNECT_TIMEOUT|SOCKET)|ERR_PNPM_AUDIT_BAD_RESPONSE|responded with 5\d\d/i;
+const REAL_FINDING = /\d+\s+vulnerabilit(?:y|ies)\s+found|^\s*[│|]\s*(?:low|moderate|high|critical)\b|Severity:\s*(?:low|moderate|high|critical)|GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}/im;
+export function classifyNetworkUnavailable(text) {
+  const t = String(text ?? "");
+  if (REAL_FINDING.test(t)) return null;
+  const hit = NETWORK_DOWN.exec(t);
+  return hit ? { code: "NETWORK_UNAVAILABLE", detail: `the registry or DNS was unreachable or answered with an error (${hit[0]})` } : null;
 }
 
 export function parseTestSummary(text) {
@@ -3397,6 +3427,7 @@ export async function runScans(plan, options = {}) {
             const observation = valid ? { id: s.id, actual: "hit", status: "pass", key: source.key } : { id: s.id, actual: "run", key: source.key, reason: "retained invocation evidence absent or invalid; removal cause unknown" };
             yield observation;
             if (!valid) return { ...row, status: "not-run", code: "CLASS_B_CACHE_DISAGREEMENT", detail: observation.reason };
+            if (cache && keyParts && !signal?.aborted) { try { cache.write(sha256(`rk-row-index/1\0${s.id}`), { id: s.id, inputs: keyParts.inputs, env: keyParts.env, raw: keyParts.raw, at: new Date().toISOString() }); } catch {  } }
             const member = hit.row.memberRuns?.[s.id];
             cacheHits.push(s.id);
             return { ...row, status: "pass", cached: true, batchedWith: { id: source.scan.id, units: source.scan.batch.units }, batchCommand: source.scan.command, ...(hit.row.snapshotEvidence ? { snapshotEvidence: hit.row.snapshotEvidence } : {}), ...(member ? { results: member.results, testRun: member.testRun, executableProof: member.executableProof ?? hit.row.executableProof } : hit.row.executableProof ? { executableProof: hit.row.executableProof } : {}), ...(row.seam ? { seamSettled: true } : {}), detail: `retained ${source.scan.id} (${source.key})` };
@@ -3620,6 +3651,10 @@ export async function runScans(plan, options = {}) {
           else if (r.status !== 0 || r.signal) {
             const death = classifyToolDeath({ status: r.status, signal: r.signal, platform: deps.platform ?? process.platform });
             if (death) { status = "fail"; code = death.code; detail = `${s.id}: the tool ${death.detail}; this is a tool failure, not a verdict, and is not stored${tail(r) ? `\n${tail(r)}` : ""}`; }
+            else if (!signal?.aborted && (isLiveScan(s.id) || isRegistryScan(s.id)) && classifyNetworkUnavailable(`${r.stdout ?? ""}\n${r.stderr ?? ""}`)) {
+              const down = classifyNetworkUnavailable(`${r.stdout ?? ""}\n${r.stderr ?? ""}`);
+              return { ...row, status: "not-run", code: down.code, detail: `${s.id}: ${down.detail}; this is not a verdict, is not stored, and runs again next time${tail(r) ? `\n${tail(r)}` : ""}` };
+            }
             else { status = "fail"; code = "EXIT"; detail = tail(r) || `exit ${r.status}`; }
           }
           if (sentinel) {
@@ -3769,6 +3804,7 @@ export async function runScans(plan, options = {}) {
           if (s.kind === "test" && r && !r.error && r.status === 0) {
             const counts = parseTestSummary(`${r.stdout ?? ""}\n${r.stderr ?? ""}`);
             if (counts) row.results = counts;
+            else if (status === "pass" && s.checksOnly === true) row.results = { runner: "checks", tests: 0, pass: 0, fail: 0, skipped: 0, todo: 0 };
             else if (status === "pass") { status = "fail"; code = "NO_TEST_SUMMARY"; detail = "the test scan passed but printed no recognisable summary (node:test or vitest); its coverage cannot be recorded"; }
             else row.results = null;
             const problem = status === "pass" && row.results ? testResultsProblem(row.results) : null;
