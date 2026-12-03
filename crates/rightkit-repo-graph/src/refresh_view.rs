@@ -55,6 +55,13 @@ impl RefreshView {
         Ok(Self { conn })
     }
 
+    /// Dependents a batched refresh left for later repair (bogusyogi/rightkit#2014).
+    pub(crate) fn dependent_repairs(
+        &self,
+    ) -> Result<crate::store_delta::DependentRepairs, BlueprintError> {
+        db(crate::store_delta::read_dependent_repairs(&self.conn))
+    }
+
     pub(crate) fn envelope(&self) -> Result<StoredEnvelope, BlueprintError> {
         let envelope = store::read_generation_envelope(&self.conn)
             .map_err(store_error)?

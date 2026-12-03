@@ -526,6 +526,9 @@ impl Default for FileDelta {
 pub struct ApplyOptions {
     pub defer_journal_ack: bool,
     pub cancellation: Option<crate::api::CancellationToken>,
+    /// Pending dependent repairs to record or clear in the same transaction as the deltas
+    /// (bogusyogi/rightkit#2014). Only `apply_file_deltas` writes it.
+    pub dependent_repairs: Option<crate::store_delta::DependentRepairsUpdate>,
 }
 
 /// Mirrors `applyFileDelta`'s return shape.
@@ -639,6 +642,9 @@ pub fn apply_file_deltas(
                AND NOT EXISTS (SELECT 1 FROM files WHERE path = substr(edges.target, 6))",
         )?
         .execute(params![path])?;
+    }
+    if let Some(update) = options.dependent_repairs.as_ref() {
+        crate::store_delta::update_dependent_repairs(&tx, update)?;
     }
     if !deltas.is_empty() {
         refresh_batch_manifest_counts(&tx)?;

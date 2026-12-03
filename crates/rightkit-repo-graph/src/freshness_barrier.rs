@@ -37,6 +37,8 @@ pub struct WatchState {
     pub event_gap: bool,
     pub pending_domains: Vec<String>,
     pub pending_events: u64,
+    /// Dependents a batched refresh has not repaired yet (bogusyogi/rightkit#2014).
+    pub pending_dependent_repairs: u64,
 }
 
 impl WatchState {
@@ -49,7 +51,10 @@ impl WatchState {
 
     /// The clocks and the journal agree and no gap is latched.
     pub fn clocks_caught_up(&self) -> bool {
-        !self.event_gap && self.applied_clock >= self.source_clock && self.pending_events == 0
+        !self.event_gap
+            && self.applied_clock >= self.source_clock
+            && self.pending_events == 0
+            && self.pending_dependent_repairs == 0
     }
 }
 
@@ -91,11 +96,41 @@ pub fn read_watch_state(connection: &Connection) -> Result<WatchState, Blueprint
         .domains()
         .to_vec(),
         pending_events: pending_events.max(0) as u64,
+        pending_dependent_repairs: values
+            .get(crate::store_delta::DEPENDENT_REPAIRS_KEY)
+            .and_then(|text| {
+                serde_json::from_str::<crate::store_delta::DependentRepairs>(text).ok()
+            })
+            // A value that does not parse still means repairs are pending.
+            .map_or_else(
+                || u64::from(values.contains_key(crate::store_delta::DEPENDENT_REPAIRS_KEY)),
+                |pending| pending.paths.len() as u64,
+            ),
     })
 }
 
 fn now_ms() -> u64 {
     engine::now_unix_ms()
+}
+
+#[cfg(test)]
+mod dependent_repair_tests {
+    use super::WatchState;
+
+    #[test]
+    fn pending_dependent_repairs_keep_the_graph_from_reading_caught_up() {
+        let mut state = WatchState {
+            source_clock: 7,
+            applied_clock: 7,
+            event_gap: false,
+            pending_domains: Vec::new(),
+            pending_events: 0,
+            pending_dependent_repairs: 3,
+        };
+        assert!(!state.clocks_caught_up());
+        state.pending_dependent_repairs = 0;
+        assert!(state.clocks_caught_up());
+    }
 }
 
 /// A random version-4 UUID text.

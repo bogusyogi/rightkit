@@ -222,6 +222,155 @@ pub fn set_clock(tx: &Transaction<'_>, key: &str, value: i64) -> rusqlite::Resul
     Ok(())
 }
 
+/// `watch_state` key holding the dependents a refresh left for later repair batches
+/// (bogusyogi/rightkit#2014).
+pub const DEPENDENT_REPAIRS_KEY: &str = "dependent_repairs_pending";
+
+/// Dependents whose edges still need their repair rewrite. A refresh whose late dependents exceed
+/// the partial-refresh budget, over a graph too large for a full build, commits the changed files
+/// and their referrers and records the dependents here. `vanished` holds every node id the
+/// triggering deltas removed, so a later batch resets edges to them exactly as the
+/// one-transaction path does.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DependentRepairs {
+    pub paths: Vec<String>,
+    pub vanished: Vec<String>,
+}
+
+impl DependentRepairs {
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty()
+    }
+}
+
+/// A change to the pending dependent repairs, written in the same transaction as the deltas it
+/// belongs to: `add` is merged in, then every path in `done` is removed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DependentRepairsUpdate {
+    pub add: DependentRepairs,
+    pub done: Vec<String>,
+}
+
+/// The pending dependent repairs. A store without the table or the key has none.
+pub fn read_dependent_repairs(conn: &Connection) -> rusqlite::Result<DependentRepairs> {
+    let table: Option<String> = conn
+        .query_row(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'watch_state'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if table.is_none() {
+        return Ok(DependentRepairs::default());
+    }
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM watch_state WHERE key = ?1",
+            params![DEPENDENT_REPAIRS_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match value {
+        None => Ok(DependentRepairs::default()),
+        Some(text) => serde_json::from_str(&text)
+            .map_err(|error| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))),
+    }
+}
+
+/// Apply `update` to the pending dependent repairs inside the caller's transaction. When no path
+/// is left the key is deleted, and the vanished ids go with it.
+pub fn update_dependent_repairs(
+    tx: &Transaction<'_>,
+    update: &DependentRepairsUpdate,
+) -> rusqlite::Result<()> {
+    ensure_watch_state(tx)?;
+    let current = read_dependent_repairs(tx)?;
+    let done: std::collections::HashSet<&str> = update.done.iter().map(String::as_str).collect();
+    let paths: std::collections::BTreeSet<String> = current
+        .paths
+        .into_iter()
+        .chain(update.add.paths.iter().cloned())
+        .filter(|path| !done.contains(path.as_str()))
+        .collect();
+    if paths.is_empty() {
+        tx.execute(
+            "DELETE FROM watch_state WHERE key = ?1",
+            params![DEPENDENT_REPAIRS_KEY],
+        )?;
+        return Ok(());
+    }
+    let vanished: std::collections::BTreeSet<String> = current
+        .vanished
+        .into_iter()
+        .chain(update.add.vanished.iter().cloned())
+        .collect();
+    let next = DependentRepairs {
+        paths: paths.into_iter().collect(),
+        vanished: vanished.into_iter().collect(),
+    };
+    let text = serde_json::to_string(&next)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+    tx.execute(
+        "INSERT INTO watch_state(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        params![DEPENDENT_REPAIRS_KEY, text],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod dependent_repairs_tests {
+    use super::*;
+
+    fn paths(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_store_without_watch_state_has_no_pending_repairs() {
+        let conn = Connection::open_in_memory().unwrap();
+        assert!(read_dependent_repairs(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn repairs_merge_clear_by_path_and_delete_the_key_when_done() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let tx = conn.transaction().unwrap();
+        update_dependent_repairs(
+            &tx,
+            &DependentRepairsUpdate {
+                add: DependentRepairs { paths: paths(&["b.rs", "a.rs"]), vanished: paths(&["sym:x"]) },
+                done: Vec::new(),
+            },
+        )
+        .unwrap();
+        update_dependent_repairs(
+            &tx,
+            &DependentRepairsUpdate {
+                add: DependentRepairs { paths: paths(&["c.rs"]), vanished: paths(&["sym:y"]) },
+                done: paths(&["a.rs"]),
+            },
+        )
+        .unwrap();
+        let pending = read_dependent_repairs(&tx).unwrap();
+        assert_eq!(pending.paths, paths(&["b.rs", "c.rs"]));
+        assert_eq!(pending.vanished, paths(&["sym:x", "sym:y"]));
+        update_dependent_repairs(
+            &tx,
+            &DependentRepairsUpdate { add: DependentRepairs::default(), done: paths(&["b.rs", "c.rs"]) },
+        )
+        .unwrap();
+        assert!(read_dependent_repairs(&tx).unwrap().is_empty());
+        let rows: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM watch_state WHERE key = ?1",
+                params![DEPENDENT_REPAIRS_KEY],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
+}
+
 // ---------------------------------------------------------------------
 // dependency_index
 // ---------------------------------------------------------------------
