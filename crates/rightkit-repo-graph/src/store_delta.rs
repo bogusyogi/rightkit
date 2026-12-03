@@ -251,8 +251,7 @@ pub struct DependentRepairsUpdate {
     pub done: Vec<String>,
 }
 
-/// The pending dependent repairs. A store without the table or the key has none.
-pub fn read_dependent_repairs(conn: &Connection) -> rusqlite::Result<DependentRepairs> {
+fn has_watch_state(conn: &Connection) -> rusqlite::Result<bool> {
     let table: Option<String> = conn
         .query_row(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'watch_state'",
@@ -260,7 +259,27 @@ pub fn read_dependent_repairs(conn: &Connection) -> rusqlite::Result<DependentRe
             |row| row.get(0),
         )
         .optional()?;
-    if table.is_none() {
+    Ok(table.is_some())
+}
+
+/// The stored `applied_clock`, read without a transaction (0 when none is recorded).
+pub fn read_applied_clock(conn: &Connection) -> rusqlite::Result<i64> {
+    if !has_watch_state(conn)? {
+        return Ok(0);
+    }
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM watch_state WHERE key = 'applied_clock'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(value.and_then(|v| v.parse::<i64>().ok()).unwrap_or(0))
+}
+
+/// The pending dependent repairs. A store without the table or the key has none.
+pub fn read_dependent_repairs(conn: &Connection) -> rusqlite::Result<DependentRepairs> {
+    if !has_watch_state(conn)? {
         return Ok(DependentRepairs::default());
     }
     let value: Option<String> = conn

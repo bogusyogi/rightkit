@@ -62,6 +62,11 @@ impl RefreshView {
         db(crate::store_delta::read_dependent_repairs(&self.conn))
     }
 
+    /// The store's applied source clock (0 when none is recorded).
+    pub(crate) fn applied_clock(&self) -> Result<i64, BlueprintError> {
+        db(crate::store_delta::read_applied_clock(&self.conn))
+    }
+
     pub(crate) fn envelope(&self) -> Result<StoredEnvelope, BlueprintError> {
         let envelope = store::read_generation_envelope(&self.conn)
             .map_err(store_error)?

@@ -663,7 +663,7 @@ fn incremental_refresh_with_repair(
     // Dependents an earlier batched refresh left pending are repaired before anything new is
     // applied, so an interrupted run finishes what it committed (bogusyogi/rightkit#2014).
     if db_path.exists() {
-        repair_pending_dependents(request, context, root, db_path)?;
+        repair_pending_dependents(request, context, root, db_path, RepairStamp::Stored)?;
     }
     let view = RefreshView::open(db_path)?;
     let stored = view.envelope()?;
@@ -852,6 +852,16 @@ fn incremental_batches(
     Ok(last)
 }
 
+/// Largest number of dependents one repair batch rewrites (bogusyogi/rightkit#2014).
+const DEPENDENT_REPAIR_BATCH_MAX_FILES: usize = 256;
+
+/// Whose source clock and observation a repair batch writes; see `repair_pending_dependents`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RepairStamp {
+    Request,
+    Stored,
+}
+
 /// Repair the dependents a refresh recorded as pending, in bounded batches (bogusyogi/rightkit#2014).
 ///
 /// A refresh whose late dependents exceed `PARTIAL_REFRESH_BYTE_BUDGET`, over a graph too large
@@ -862,14 +872,22 @@ fn incremental_batches(
 /// deltas and removes the batch from the pending set. Progress persists batch by batch, so a
 /// deadline or cancel leaves the rest recorded and the next refresh resumes here.
 /// Returns how many dependents stay pending: 0 when all are repaired.
+///
+/// `stamp` says whose source clock and observation the repair deltas carry. Right after the
+/// triggering delta it is the request's (`RepairStamp::Request`). A resume before a new request's
+/// changes are applied keeps the store's own (`RepairStamp::Stored`), so a store whose repairs
+/// finish but whose new changes then fail never reads as caught up to that request.
 fn repair_pending_dependents(
     request: &BlueprintRequest,
     context: &RequestContext,
     root: &Path,
     db_path: &Path,
+    stamp: RepairStamp,
 ) -> Result<u64, BlueprintError> {
+    // Smaller than a partial refresh's batches: a repair batch is one transaction, and one that
+    // cannot finish inside a request deadline would roll back on every attempt. Unmeasured.
     let budget_rows =
-        crate::memory::PARTIAL_REFRESH_BYTE_BUDGET / crate::memory::ESTIMATED_BYTES_PER_ROW / 2;
+        crate::memory::PARTIAL_REFRESH_BYTE_BUDGET / crate::memory::ESTIMATED_BYTES_PER_ROW / 8;
     let log = PhaseLog::new(request);
     loop {
         context.check()?;
@@ -891,12 +909,16 @@ fn repair_pending_dependents(
                 continue;
             }
             let cost = view.rows_for_path(path)?.max(1);
-            if !batch.is_empty() && rows.saturating_add(cost) > budget_rows {
+            if !batch.is_empty()
+                && (rows.saturating_add(cost) > budget_rows
+                    || batch.len() >= DEPENDENT_REPAIR_BATCH_MAX_FILES)
+            {
                 break;
             }
             rows = rows.saturating_add(cost);
             batch.push(path.clone());
         }
+        let stored_clock = view.applied_clock()?;
         let vanished: HashSet<&str> = pending.vanished.iter().map(String::as_str).collect();
         let mut facts_by_path: HashMap<String, graph::FileFacts> = HashMap::new();
         for path in &batch {
@@ -913,6 +935,13 @@ fn repair_pending_dependents(
                     }
                 }
                 facts_by_path.insert(path.clone(), facts);
+            } else {
+                // The one-transaction path refuses here; a pending repair that refused would block
+                // every later refresh, so it is recorded and dropped instead.
+                stderr_line!(
+                    "{}",
+                    json!({"event":"blueprint_dependent_repair_skipped","path":path,"reason":"stored source facts unavailable"})
+                );
             }
             done.push(path.clone());
         }
@@ -962,7 +991,10 @@ fn repair_pending_dependents(
         let config_digest = crate::static_provider::build_config_digest_for_files(&source_files);
         let observation =
             crate::git_source_observation::git_source_observation(&root.to_string_lossy());
-        let source_clock = request_source_clock(request);
+        let source_clock = match stamp {
+            RepairStamp::Request => request_source_clock(request),
+            RepairStamp::Stored => stored_clock,
+        };
         let source_files_by_path: HashMap<&str, &graph::FileRecord> = source_files
             .iter()
             .map(|file| (file.path.as_str(), file))
@@ -972,7 +1004,7 @@ fn repair_pending_dependents(
         let mut deltas = Vec::with_capacity(repaired.len());
         for path in &repaired {
             context.check()?;
-            deltas.push(file_delta_from_graph(
+            let mut delta = file_delta_from_graph(
                 path,
                 EventKind::Repair,
                 facts_by_path.remove(path),
@@ -983,7 +1015,12 @@ fn repair_pending_dependents(
                 config_digest.clone(),
                 observation.clone(),
                 request,
-            )?);
+            )?;
+            if stamp == RepairStamp::Stored {
+                // Keep the stored observation: the apply falls back to it when a delta carries none.
+                delta.source_observation = None;
+            }
+            deltas.push(delta);
         }
         let mut connection = open_store(db_path)?;
         delta_store::apply_file_deltas(
@@ -1271,12 +1308,34 @@ fn incremental_partial(
         && (ordered.len() as u64).saturating_mul(100)
             > (after_paths.len() as u64)
                 .saturating_mul(crate::memory::PARTIAL_REFRESH_MAX_FILE_PERCENT);
-    let over_budget = if batched {
+    let mut over_budget = if batched {
         // A batch has no share rule; only its own row budget bounds it.
         !crate::memory::partial_refresh_fits(affected_rows)
     } else {
         share_exceeded || !crate::memory::partial_refresh_fits(affected_rows)
     };
+    // Dependents left for the durable repair batches (#2014): referrers here, late dependents below.
+    let mut deferred_dependents: Vec<String> = Vec::new();
+    if over_budget && !crate::memory::full_graph_fits(stored_rows) {
+        // A referrer is a repair, not a rebuild. Over a graph too large for a full build, rebuild
+        // the changed files alone when they fit and send their referrers to the pending set,
+        // rather than deferring the whole refresh forever (#2014).
+        let changed_only: HashSet<&str> = changed_paths.iter().map(String::as_str).collect();
+        let mut changed_rows = 0u64;
+        for path in &changed_paths {
+            changed_rows = changed_rows.saturating_add(view.rows_for_path(path)?);
+        }
+        if crate::memory::partial_refresh_fits(changed_rows) {
+            deferred_dependents = ordered
+                .iter()
+                .filter(|path| !changed_only.contains(path.as_str()))
+                .cloned()
+                .collect();
+            ordered.retain(|path| changed_only.contains(path.as_str()));
+            affected_rows = changed_rows;
+            over_budget = false;
+        }
+    }
     if over_budget && discovered && !batched && !crate::memory::full_graph_fits(stored_rows) {
         // The stored graph is too large for a full build, so deferring would repeat forever.
         // Apply the delta in bounded batches, each its own transaction (#635).
@@ -1408,6 +1467,7 @@ fn incremental_partial(
         .collect();
     let mut late_dependents = Vec::new();
     let module_index = crate::module_resolution::JsPathIndex::new(root, &after_paths);
+    let already_deferred: HashSet<String> = deferred_dependents.iter().cloned().collect();
     for dependent in view.reference_dependents(
         &transition_names,
         &created,
@@ -1415,6 +1475,7 @@ fn incremental_partial(
         Some(&module_index),
     )? {
         if target_events.contains_key(&dependent)
+            || already_deferred.contains(&dependent)
             || !before_paths.contains(&dependent)
             || !after_paths.contains(&dependent)
         {
@@ -1423,7 +1484,6 @@ fn incremental_partial(
         affected_rows = affected_rows.saturating_add(view.rows_for_path(&dependent)?);
         late_dependents.push(dependent);
     }
-    let mut deferred_dependents: Vec<String> = Vec::new();
     if !crate::memory::partial_refresh_fits(affected_rows) {
         if crate::memory::full_graph_fits(stored_rows) {
             drop(view);
@@ -1441,9 +1501,10 @@ fn incremental_partial(
         // The graph is too large for a full build, so deferring would repeat forever (#2014).
         // Apply the changed files and their referrers now, and record the late dependents in the
         // same transaction; bounded repair batches clear them after the commit.
-        deferred_dependents = std::mem::take(&mut late_dependents);
-        deferred_dependents.sort();
+        deferred_dependents.append(&mut late_dependents);
     }
+    deferred_dependents.sort();
+    deferred_dependents.dedup();
     for dependent in late_dependents {
         context.check()?;
         target_events.insert(dependent.clone(), EventKind::Repair);
@@ -1626,7 +1687,7 @@ fn incremental_partial(
         // The delta is committed. A deadline or cancel during the repairs leaves the rest
         // recorded for the next refresh, so it is reported, not returned as a failure of the
         // committed delta. Any other error is returned.
-        match repair_pending_dependents(request, context, root, db_path) {
+        match repair_pending_dependents(request, context, root, db_path, RepairStamp::Request) {
             Ok(remaining) => remaining,
             Err(error)
                 if error.code == BlueprintError::deadline().code
