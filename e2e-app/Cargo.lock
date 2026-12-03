@@ -6137,7 +6137,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-android"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "jni 0.22.4",
  "rightkit-credentials",
@@ -6157,7 +6157,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-asr"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "half",
  "hound",
@@ -6294,6 +6294,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-control"
+version = "0.6.3"
+dependencies = [
+ "libc",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "windows 0.61.3",
+ "windows-registry",
+]
+
+[[package]]
 name = "rightkit-crash"
 version = "0.4.4"
 dependencies = [
@@ -6308,7 +6321,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-credentials"
-version = "0.5.11"
+version = "0.5.12"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-child-process",
@@ -6430,7 +6443,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fs"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "libc",
  "sha2 0.11.1",
@@ -6440,7 +6453,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-fsindex"
-version = "0.6.4"
+version = "0.6.5"
 dependencies = [
  "libc",
  "memchr",
@@ -6561,7 +6574,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-models"
-version = "0.7.3"
+version = "0.7.4"
 dependencies = [
  "dirs",
  "flate2",
@@ -6734,12 +6747,13 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.10.18"
+version = "0.10.23"
 dependencies = [
  "getrandom 0.4.3",
  "png",
  "rightkit-automation",
  "rightkit-child-process",
+ "rightkit-control",
  "rightkit-credentials",
  "rightkit-daemon",
  "rightkit-fs",
@@ -6750,6 +6764,7 @@ dependencies = [
  "tauri",
  "toml 1.1.8+spec-1.1.0",
  "webview2-com",
+ "windows 0.61.3",
  "windows 0.62.2",
  "windows-sys 0.61.2",
 ]
@@ -6814,7 +6829,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-send"
-version = "0.4.2"
+version = "0.5.0"
 dependencies = [
  "libc",
  "rcgen",
@@ -6823,6 +6838,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "zeroize",
 ]
 
 [[package]]
@@ -6890,7 +6906,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-tauri-shell"
-version = "0.8.12"
+version = "0.8.14"
 dependencies = [
  "block2",
  "libc",

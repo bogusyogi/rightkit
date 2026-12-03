@@ -1,0 +1,41 @@
+//! Errors. No variant carries key material or item content; messages are safe to log.
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// An argument was rejected before any work was done.
+    #[error("invalid {what}: {reason}")]
+    Invalid {
+        what: &'static str,
+        reason: &'static str,
+    },
+    /// The password or the Secret Key is wrong, or the vault file was altered. The three are
+    /// deliberately indistinguishable.
+    #[error("the vault could not be unlocked")]
+    UnlockFailed,
+    /// The operation needs an unlocked vault.
+    #[error("the vault is locked")]
+    Locked,
+    /// A vault file already exists where a new one was asked for.
+    #[error("a vault already exists at this path")]
+    AlreadyExists,
+    /// No vault file at the path.
+    #[error("no vault at this path")]
+    NotFound,
+    /// The file is not a vault this version reads (unknown format, malformed, or out-of-range parameters).
+    #[error("the vault file is not readable: {0}")]
+    Format(&'static str),
+    /// A sealed record failed authentication: it was altered, moved or belongs elsewhere.
+    #[error("a vault record failed authentication")]
+    Authentication,
+    /// No item or collection with that id.
+    #[error("no such {0}")]
+    Unknown(&'static str),
+    /// The OS random source failed.
+    #[error("random source failed")]
+    Random,
+    /// Reading or writing the vault file failed.
+    #[error("vault file: {0}")]
+    Io(String),
+}

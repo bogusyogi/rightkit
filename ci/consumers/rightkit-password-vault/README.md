@@ -1,0 +1,26 @@
+# rightkit-password-vault 0.1.0 registry consumer
+
+Standalone consumer, outside the workspace, pinning `rightkit-password-vault =0.1.0` exactly with feature `engine`. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed assertion.
+
+## What it proves
+
+- `Vault::create` refuses a short password and never overwrites; a new vault is unlocked.
+- `save`, `list`, `get`, `reveal`: a summary names secret fields without their values, an update is a new revision, an unknown collection or secret field is an error.
+- The vault file contains none of the titles, user names, origins, collection names or secrets written to it.
+- `lock` stops `list` and `reveal`. `unlock` fails the same way for a wrong password and a wrong Secret Key, and succeeds with the Secret Key typed back from its kit form.
+- `matches_for`: the exact origin matches; a look-alike host, a suffix host, a subdomain, another port and a non-https page do not.
+- `change_password`, `delete`, and that a sealed record moved to another item id fails authentication.
+- A file asking for too little key-derivation work is refused.
+- `Origin::parse` refusals, `generate_password` classes and bounds, and that a secret does not print.
+- `policy::authorize`: allow on a matching standing grant; approval for no, expired, spent or fresh-every-use grants and for another host, method or path; deny for an incomplete call, a revoked or mismatched principal, a passed deadline, and the three operations an agent may never hold. `path_matches` refusals.
+
+- Feature `engine`: `VaultCommands` over an in-memory Secret Key store: create returns the kit string once, summaries and lists carry no secret value, reveal, matches, dry run, lock, the refusal codes (`no_vault`, `locked`, `unlock_failed`, `secret_key_needed`, `invalid`, `unknown_method`), and a second device that unlocks only after the Secret Key is typed from the kit.
+
+## What it deliberately does not prove
+- The `os-keystore` feature.
+
+- Any OS credential store, sync or network path.
+- The format against an independent cryptographic review.
+- Anything about a particular OS.
+
+State: one vault file in a fresh directory under the OS temporary directory, removed at the end; no network, no process, no user data.

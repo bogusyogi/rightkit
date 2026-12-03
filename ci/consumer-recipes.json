@@ -2621,6 +2621,15 @@
       },
       "aggregateSha256": "e70ebc57d3259d6719a2dc31f636cf1c2b5b289366503a0101930188f8b77432"
     },
+    "rightkit-password-vault": {
+      "pkId": "PK263",
+      "id": "ci/consumers/rightkit-password-vault/src/main.rs",
+      "files": {
+        "Cargo.toml": "b927229925bc120ecd1326256a1ef76da6a328d7376301c3bc869baea5112d1c",
+        "README.md": "30f3925630bfc29656f876ecc5f0109d6189b1079c0887ad61f5dbd2788441b4",
+        "src/main.rs": "b9ce8fbdf053e97a3f0ac68c6e01fdcc1e3b356715e44c6f7561529db4112b28"
+      }
+    },
     "rightkit-sync-keys": {
       "pkId": "PK256",
       "id": "ci/consumers/rightkit-sync-keys/src/main.rs",

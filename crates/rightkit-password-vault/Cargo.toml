@@ -1,0 +1,39 @@
+[package]
+name = "rightkit-password-vault"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Local encrypted credential vault for Right Suite apps: password plus device Secret Key unlock (Argon2id, HKDF), a key per collection and per item revision (XChaCha20-Poly1305), exact-origin matching, a pure agent policy decision and a password generator."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["password-manager", "vault", "e2ee", "argon2", "xchacha20poly1305"]
+categories = ["cryptography", "authentication"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[features]
+default = []
+# `engine::VaultCommands`: the vault as a `rightkit-job-queue` command set (`vault.*` methods) for an app's engine
+# process. The host supplies where the device Secret Key is kept through `engine::SecretKeyStore`.
+engine = ["dep:rightkit-job-queue"]
+# `engine::OsKeyStore`: `SecretKeyStore` over the OS credential store (`rightkit-credentials`).
+os-keystore = ["engine", "dep:rightkit-credentials"]
+
+[dependencies]
+rightkit-job-queue = { version = "0.6.2", path = "../rightkit-job-queue", default-features = false, features = ["serve"], optional = true }
+rightkit-credentials = { version = "0.5.12", path = "../rightkit-credentials", optional = true }
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
+thiserror = "2"
+getrandom = "0.4"
+zeroize = "1.9"
+sha2 = "0.11"
+hkdf = "0.13"
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "none: no thread, task, sleep, timer, listener, watcher or resident static of this crate; every call is synchronous and bounded, and key material lives only in values the caller holds and is zeroed on drop or lock (reviewed 2026-12-03)"
+

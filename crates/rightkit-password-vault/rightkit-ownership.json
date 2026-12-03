@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-password-vault",
+  "capabilities": [
+    {
+      "capability": "password-vault",
+      "summary": "Local encrypted credential vault: password plus device Secret Key unlock, per-collection and per-item-revision keys, exact-origin matching, pure agent policy decision and password generator; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}
