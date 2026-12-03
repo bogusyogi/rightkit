@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+Breaking: `net::request_json` takes the peer as one `net::Endpoint` (bogusyogi/pulse G2 packet review by CodeRight, 3 Dec 2026).
+
+- Added `net::Endpoint<'a> { ip: IpAddr, port: u16, https: bool, fingerprint: &'a str }` (`Clone`, `Copy`, `Debug`).
+- `net::request_json(to: Endpoint<'_>, method, target, json, timeout)` replaces the eight-argument form, so the crate carries no `#[allow(clippy::too_many_arguments)]`. Wire behaviour is unchanged. A caller builds the endpoint from the fields it passed before: `request_json(Endpoint { ip, port, https, fingerprint: &fp }, "GET", &target, None, timeout)`.
+- Callers moved: `lib.rs` register and the alive check, `send.rs` cancel, and the registry consumer. Written, not compiled.
+
 ## 0.4.3
 
 - A zeroizing identity (Pulse issue #664, rightkit#886). New `ZeroizingIdentity` (re-exported at the crate root) holds the certificate DER and the PKCS#8 key DER in a `zeroize::Zeroizing<Vec<u8>>` that is wiped on drop; it has no `Clone` and its `Debug` shows only the fingerprint. API: `ZeroizingIdentity::load(cert_der: Vec<u8>, key_der: Zeroizing<Vec<u8>>) -> io::Result<Self>`, `generate(alias)`, `cert_der()`, `key_der()`, `fingerprint()`, `to_identity()` (a plain `Identity` copy that is not wiped) and `From<Identity>`. `Service::start_secret(config, &ZeroizingIdentity, on_event)` starts the service from one; `Service::start` and `Identity` are unchanged, and `start` now shares its body with `start_secret`. The process-wide client identity held by `net::set_client_identity` is now kept in a `Zeroizing` buffer as well (new `net::set_client_identity_der` and `net::server_config_der` take the two DER blobs). Limit: rustls (over ring) builds its own signing key from the bytes and does not wipe it. New dependency `zeroize = "1.9"` (already in RightKit's lock at 1.9.1, and a dependency of sibling crates). Written, not compiled.

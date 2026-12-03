@@ -776,18 +776,30 @@ pub fn call(
     Ok(Reply { status, body })
 }
 
+/// The peer a request goes to: its address, whether it speaks TLS, and the
+/// certificate fingerprint pinned for it.
+#[derive(Clone, Copy, Debug)]
+pub struct Endpoint<'a> {
+    pub ip: IpAddr,
+    pub port: u16,
+    pub https: bool,
+    pub fingerprint: &'a str,
+}
+
 /// One small request with an optional JSON body, on a fresh connection.
-#[allow(clippy::too_many_arguments)]
 pub fn request_json(
-    ip: IpAddr,
-    port: u16,
-    https: bool,
-    fingerprint: &str,
+    to: Endpoint<'_>,
     method: &str,
     target: &str,
     json: Option<&[u8]>,
     timeout: Duration,
 ) -> io::Result<Reply> {
+    let Endpoint {
+        ip,
+        port,
+        https,
+        fingerprint,
+    } = to;
     let mut wire = connect(ip, port, https, fingerprint, timeout)?;
     let payload = json.unwrap_or(&[]);
     let host = format!("{ip}:{port}");

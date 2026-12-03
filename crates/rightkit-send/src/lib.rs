@@ -1213,10 +1213,12 @@ fn answer_announcement(inner: &Arc<Inner>, heard: &discovery::Heard) {
     me.announce = None;
     let registered = serde_json::to_vec(&me).ok().is_some_and(|body| {
         net::request_json(
-            heard.ip,
-            heard.info.port,
-            heard.info.protocol == "https",
-            &heard.info.fingerprint,
+            net::Endpoint {
+                ip: heard.ip,
+                port: heard.info.port,
+                https: heard.info.protocol == "https",
+                fingerprint: &heard.info.fingerprint,
+            },
             "POST",
             &format!("{}/register", proto::API),
             Some(&body),
@@ -1304,10 +1306,12 @@ fn liveness_loop(inner: &Arc<Inner>) {
             thread::spawn(move || {
                 let alive = device.ip.parse::<IpAddr>().ok().is_some_and(|ip| {
                     net::request_json(
-                        ip,
-                        device.port,
-                        device.protocol == "https",
-                        &device.fingerprint,
+                        net::Endpoint {
+                            ip,
+                            port: device.port,
+                            https: device.protocol == "https",
+                            fingerprint: &device.fingerprint,
+                        },
                         "GET",
                         &format!("{}/info", proto::API),
                         None,

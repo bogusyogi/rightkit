@@ -662,10 +662,12 @@ fn service_state_and_trust(scratch: &Scratch) {
 
     // The service answers a plain protocol request: /info over pinned TLS.
     let reply = net::request_json(
-        loopback(),
-        port,
-        true,
-        &identity.fingerprint,
+        net::Endpoint {
+            ip: loopback(),
+            port,
+            https: true,
+            fingerprint: &identity.fingerprint,
+        },
         "GET",
         &format!("{}/info", proto::API),
         None,
@@ -907,10 +909,12 @@ fn stop_restart_and_port_in_use(scratch: &Scratch) {
             .unwrap_or_else(|e| panic!("round {round}: the port is not free after stop: {e:?}"));
         assert_eq!(service.bound_port(), port);
         let reply = net::request_json(
-            loopback(),
-            port,
-            true,
-            "",
+            net::Endpoint {
+                ip: loopback(),
+                port,
+                https: true,
+                fingerprint: "",
+            },
             "GET",
             &format!("{}/info", proto::API),
             None,

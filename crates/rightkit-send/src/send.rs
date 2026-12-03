@@ -583,10 +583,12 @@ fn send_cancel(peer: &Peer, session: &str) {
         proto::url_encode(session)
     );
     let _ = net::request_json(
-        peer.ip,
-        peer.port,
-        peer.https,
-        &peer.fingerprint,
+        net::Endpoint {
+            ip: peer.ip,
+            port: peer.port,
+            https: peer.https,
+            fingerprint: &peer.fingerprint,
+        },
         "POST",
         &target,
         None,
