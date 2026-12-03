@@ -39,6 +39,7 @@ rightkit-sandbox = { version = "0.7.0", path = "../rightkit-sandbox", features =
 rightkit-agent-coding-tools = { version = "0.2.0", path = "../rightkit-agent-coding-tools", optional = true }
 rightkit-db = { version = "0.5.3", path = "../rightkit-db", features = ["bundled", "statement-cache"], optional = true }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", features = ["fs", "lock", "json", "digest", "transaction"], optional = true }
+rightkit-spend = { version = "0.2.4", path = "../rightkit-spend", optional = true }
 
 [features]
 default = []
@@ -66,6 +67,7 @@ coding-core = [
     "dep:rightkit-fs",
 ]
 coding-repo-graph = ["coding-core", "dep:rightkit-repo-graph"]
+spend = ["dep:rightkit-spend"]
 coding-tools = ["coding-core", "dep:rightkit-agent-coding-tools", "dep:rightkit-sandbox"]
 coding-host = ["coding", "coding-os-keyring", "rightkit-agent-coding-tools/host"]
 # The OS credential store for the providers, the router and the MCP and provider secrets of the coding tools. Off by default: a host

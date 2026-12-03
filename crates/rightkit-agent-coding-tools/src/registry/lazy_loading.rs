@@ -64,6 +64,56 @@ pub const FIXED_V1_TOOL_NAMES: &[&str] = &[
     "exec",
 ];
 
+// ── Per-route default interface (host option, off until the host installs it) ──
+
+static ROUTE_MODEL_INTERFACES: std::sync::OnceLock<
+    std::collections::HashMap<String, ModelToolInterface>,
+> = std::sync::OnceLock::new();
+
+fn route_key(route: &str) -> String {
+    route.trim().to_ascii_lowercase()
+}
+
+/// Install, once per process and before the first session is built, the tool interface a route
+/// uses when its config names none. A route is a provider id (or any key the host passes to
+/// [`route_model_interface`]), matched without regard to case or surrounding spaces. Returns
+/// `false`, changing nothing, when a table was already installed. Until it is called every route
+/// has no default and keeps the interface it was configured with, as before.
+///
+/// `ModelToolInterface::FixedV1` sends the same tool block on every request of a session (a
+/// small fixed set plus `tool_search` and `exec`), so a provider that caches by tool-array
+/// bytes keeps its cache across turns; `LegacyPromoted` adds a promoted tool to the block (and
+/// ages the oldest out), which changes those bytes. Leave a route that already holds its block
+/// still (Anthropic inline tool additions) out of the table.
+pub fn set_route_model_interfaces(
+    routes: impl IntoIterator<Item = (String, ModelToolInterface)>,
+) -> bool {
+    let table = routes
+        .into_iter()
+        .map(|(route, interface)| (route_key(&route), interface))
+        .collect();
+    ROUTE_MODEL_INTERFACES.set(table).is_ok()
+}
+
+/// The host's default interface for `route`, if it installed one.
+pub fn route_model_interface(route: &str) -> Option<ModelToolInterface> {
+    ROUTE_MODEL_INTERFACES
+        .get()?
+        .get(&route_key(route))
+        .copied()
+}
+
+/// The interface a session on `route` uses: the one its config names, else the host's default
+/// for the route, else `LegacyPromoted`.
+pub fn effective_model_interface(
+    route: &str,
+    configured: Option<ModelToolInterface>,
+) -> ModelToolInterface {
+    configured
+        .or_else(|| route_model_interface(route))
+        .unwrap_or_default()
+}
+
 // ── P0-C 2a: monotonic promotion ────────────────────────────────────────────
 
 /// Per-call cap on the number of deferred/promoted tool schemas serialized

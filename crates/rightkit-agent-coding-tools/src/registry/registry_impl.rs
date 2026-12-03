@@ -164,6 +164,18 @@ impl ToolRegistry {
         self.model_interface
     }
 
+    /// [`Self::with_model_interface`] with the interface chosen by
+    /// [`super::lazy_loading::effective_model_interface`]: the configured one, else the host's
+    /// default for `route`, else `LegacyPromoted`.
+    pub fn with_route_model_interface(
+        self,
+        route: &str,
+        configured: Option<ModelToolInterface>,
+    ) -> Self {
+        let interface = super::lazy_loading::effective_model_interface(route, configured);
+        self.with_model_interface(interface)
+    }
+
     pub fn capability_descriptor(&self, name: &str) -> Option<CapabilityDescriptor> {
         self.get(name).map(descriptor_for_tool)
     }

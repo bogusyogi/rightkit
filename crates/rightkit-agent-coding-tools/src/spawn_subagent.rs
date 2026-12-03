@@ -42,6 +42,75 @@ fn observation_now_unix_ms() -> u64 {
         .unwrap_or(0)
 }
 
+host_option!(
+    /// A blocking `spawn_subagent` returns the child's id with its answer, as
+    /// `{"agentId": ..., "status": "completed", "response": ...}`, and a failure names the id,
+    /// so a caller can address the child (`wait_for_subagents`, `interrupt_subagent`, the
+    /// session list) after the call returns. The id is allocated before the spawn and handed to
+    /// the host through `SubagentSpawnOptions::child_session_id`. `false` (the default) returns
+    /// the child's final response as plain text, as before. A `background: true` spawn always
+    /// returns the id.
+    SPAWN_SUBAGENT_RETURNS_CHILD_ID,
+    set_spawn_subagent_returns_child_id,
+    spawn_subagent_returns_child_id
+);
+
+/// The tools a role may and may not use, enforced when `spawn_subagent` starts a child of that
+/// role. `allowed_tools` empty means no allow list; `disallowed_tools` always refuses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoleToolProfile {
+    pub allowed_tools: Vec<String>,
+    pub disallowed_tools: Vec<String>,
+}
+
+static ROLE_TOOL_PROFILES: std::sync::OnceLock<std::collections::HashMap<String, RoleToolProfile>> =
+    std::sync::OnceLock::new();
+
+fn role_profile_key(role: &str) -> String {
+    role.trim().to_ascii_lowercase()
+}
+
+/// Install the per-role tool profiles once per process, before the first spawn (a host sets it
+/// at start-up, like the options in `tool_options`). Returns `false`, changing nothing, when
+/// profiles were already installed. Until it is called no role has a profile and a spawn passes
+/// no tool restriction beyond the parent's, as before. A role is matched without regard to case
+/// or surrounding spaces.
+pub fn set_role_tool_profiles(
+    profiles: impl IntoIterator<Item = (String, RoleToolProfile)>,
+) -> bool {
+    let table = profiles
+        .into_iter()
+        .map(|(role, profile)| (role_profile_key(&role), profile))
+        .collect();
+    ROLE_TOOL_PROFILES.set(table).is_ok()
+}
+
+/// The installed profile for `role`, if the host gave it one.
+pub fn role_tool_profile(role: &str) -> Option<&'static RoleToolProfile> {
+    ROLE_TOOL_PROFILES.get()?.get(&role_profile_key(role))
+}
+
+/// Put `role`'s tool profile on the spawn options so the host enforces it on the child (the
+/// child's allow and deny lists are intersected with the parent's, never widened). Fails closed
+/// with a typed refusal when the profile cannot be enforced: a vendor CLI builds its own tool
+/// set, so a role with a profile may not run there.
+fn apply_role_tool_profile(role: &str, options: &mut SubagentSpawnOptions) -> Result<(), String> {
+    let Some(profile) = role_tool_profile(role) else {
+        return Ok(());
+    };
+    if matches!(
+        options.runtime,
+        Some(SpawnRuntimeKind::AuthenticatedCli { .. })
+    ) {
+        return Err(format!(
+            "spawn_subagent: role_tool_profile_unenforceable: role '{role}' has a tool profile that a vendor CLI runtime cannot enforce"
+        ));
+    }
+    options.allowed_tools = profile.allowed_tools.clone();
+    options.disallowed_tools = profile.disallowed_tools.clone();
+    Ok(())
+}
+
 #[async_trait::async_trait]
 impl Tool for SpawnSubagentTool {
     fn name(&self) -> &str {
@@ -219,6 +288,11 @@ impl Tool for SpawnSubagentTool {
         // `SubagentSpawnOptions::child_session_id`, which the host uses
         // verbatim instead of minting its own.
         let mut options = options;
+        // Role tool profile (TSB-2): enforced here, on the one path every spawn takes, never from
+        // model-controlled JSON.
+        if let Err(denial) = apply_role_tool_profile(role, &mut options) {
+            return ToolResult::error(denial);
+        }
         let extended = crate::tool_options::spawn_subagent_extended();
         if extended {
             options.tool_call_id = Some(ctx.tool_call_id.clone()).filter(|id| !id.is_empty());
@@ -246,6 +320,11 @@ impl Tool for SpawnSubagentTool {
                 };
             }
         }
+        // Child id for the caller (ORC-3), behind `spawn_subagent_returns_child_id`: allocated
+        // here so it is known before the spawn future resolves.
+        if spawn_subagent_returns_child_id() && options.child_session_id.is_none() {
+            options.child_session_id = Some(child_session_id_for_visible_spawn());
+        }
         let visible_window = if options.visible {
             let child_session_id = options
                 .child_session_id
@@ -264,6 +343,11 @@ impl Tool for SpawnSubagentTool {
             None
         };
 
+        let reported_child_id = if spawn_subagent_returns_child_id() {
+            options.child_session_id.clone()
+        } else {
+            None
+        };
         let spawned_at_unix_ms = observation_now_unix_ms();
         let result = match &ctx.spawner {
             Some(spawner) => match spawner.spawn(role, task, &ctx.session_id, options).await {
@@ -275,7 +359,13 @@ impl Tool for SpawnSubagentTool {
                         observation_now_unix_ms(),
                         rightkit_agent_telemetry::agent_observability::AgentOutcome::Completed,
                     ));
-                    ToolResult::ok(result)
+                    match &reported_child_id {
+                        Some(child_id) => ToolResult::ok(
+                            json!({"agentId": child_id, "status": "completed", "response": result})
+                                .to_string(),
+                        ),
+                        None => ToolResult::ok(result),
+                    }
                 }
                 Err(e) => {
                     // A failed spawn IS a genuine terminal outcome — the child
@@ -288,7 +378,12 @@ impl Tool for SpawnSubagentTool {
                         observation_now_unix_ms(),
                         e.clone(),
                     ));
-                    ToolResult::error(format!("sub-agent failed: {e}"))
+                    match &reported_child_id {
+                        Some(child_id) => ToolResult::error(format!(
+                            "sub-agent failed: {e} (agentId: {child_id})"
+                        )),
+                        None => ToolResult::error(format!("sub-agent failed: {e}")),
+                    }
                 }
             },
             None => ToolResult::error(

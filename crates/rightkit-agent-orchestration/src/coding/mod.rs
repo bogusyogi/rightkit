@@ -65,6 +65,8 @@ pub mod sibling_hold;
 pub mod skill_agent;
 pub mod small_model_utility;
 pub mod spawn;
+#[cfg(feature = "spend")]
+pub mod spend_gate;
 pub mod subagent_routing;
 #[cfg(feature = "coding-host")]
 pub mod supervision;
