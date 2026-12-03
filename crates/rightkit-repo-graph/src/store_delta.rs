@@ -291,8 +291,13 @@ pub fn read_dependent_repairs(conn: &Connection) -> rusqlite::Result<DependentRe
         .optional()?;
     match value {
         None => Ok(DependentRepairs::default()),
-        Some(text) => serde_json::from_str(&text)
-            .map_err(|error| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(error))),
+        Some(text) => serde_json::from_str(&text).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        }),
     }
 }
 
@@ -357,7 +362,10 @@ mod dependent_repairs_tests {
         update_dependent_repairs(
             &tx,
             &DependentRepairsUpdate {
-                add: DependentRepairs { paths: paths(&["b.rs", "a.rs"]), vanished: paths(&["sym:x"]) },
+                add: DependentRepairs {
+                    paths: paths(&["b.rs", "a.rs"]),
+                    vanished: paths(&["sym:x"]),
+                },
                 done: Vec::new(),
             },
         )
@@ -365,7 +373,10 @@ mod dependent_repairs_tests {
         update_dependent_repairs(
             &tx,
             &DependentRepairsUpdate {
-                add: DependentRepairs { paths: paths(&["c.rs"]), vanished: paths(&["sym:y"]) },
+                add: DependentRepairs {
+                    paths: paths(&["c.rs"]),
+                    vanished: paths(&["sym:y"]),
+                },
                 done: paths(&["a.rs"]),
             },
         )
@@ -375,7 +386,10 @@ mod dependent_repairs_tests {
         assert_eq!(pending.vanished, paths(&["sym:x", "sym:y"]));
         update_dependent_repairs(
             &tx,
-            &DependentRepairsUpdate { add: DependentRepairs::default(), done: paths(&["b.rs", "c.rs"]) },
+            &DependentRepairsUpdate {
+                add: DependentRepairs::default(),
+                done: paths(&["b.rs", "c.rs"]),
+            },
         )
         .unwrap();
         assert!(read_dependent_repairs(&tx).unwrap().is_empty());
