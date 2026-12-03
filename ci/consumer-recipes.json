@@ -704,8 +704,8 @@
       "surface": [
         ".",
         "./node",
-        "./wordmark.css",
-        "./porcelain.css"
+        "./porcelain.css",
+        "./wordmark.css"
       ],
       "closure": {
         "install": {},
