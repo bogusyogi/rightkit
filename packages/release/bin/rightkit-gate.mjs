@@ -4111,6 +4111,7 @@ export async function main(argv, io = {}) {
   try {
     let repo = root;
     let snapshotBCommit = null;
+    let snapshotGitView = null;
     let snapshotSpawn = withDeclaredClient((c, a, opts) => o.spawn(c, a, opts));
     let discoveryBroker = null;
     let scanSpawn = null;
@@ -4284,6 +4285,14 @@ export async function main(argv, io = {}) {
         snapshotBCommit = sc.commitOf(checkout, String(snapshot), o.spawn);
         sc.verifySnapshotDir({ checkout, dir: snapshotB, ...snapshotBCommit, when: "before the compile", ...(o.snapshotLedger ? { ledger: o.snapshotLedger } : {}) });
         directTiming.bindEnd = Date.now();
+        // App test scripts read git (ls-files, show HEAD:) as in a checkout; the snapshot holds no repository, so local scans get a
+        // gate-owned view of exactly this commit, outside the snapshot (snapshot-git-view.mjs; Pulse Tier 1 t7, test:npm:pulse).
+        try {
+          const { seatSnapshotGitView } = await import("../snapshot-git-view.mjs");
+          const origin = o.spawn("git", ["config", "--get", "remote.origin.url"], { cwd: root });
+          snapshotGitView = seatSnapshotGitView({ checkout, snapshot: snapshotB, commit: snapshotBCommit.commit, viewRoot: path.join(path.dirname(path.dirname(path.resolve(snapshotB))), "snapshot-git"), originUrl: failed(origin) ? "" : text(origin).trim(), env: o.env });
+          o.out(`${tag} snapshot git view for local scans: GIT_DIR ${snapshotGitView.dir}, HEAD ${snapshotBCommit.commit.slice(0, 12)}, ${snapshotGitView.files} tracked file(s), ${snapshotGitView.ms} ms`);
+        } catch (e) { o.err(`${tag} note: no snapshot git view (${e.message}); a local scan that reads git sees no repository`); }
         {
           const inputsModule = await import("../compile-inputs.mjs");
           const judged = inputsModule.judgeCompileInputs(snapshotB);
@@ -4773,6 +4782,7 @@ export async function main(argv, io = {}) {
     });
     const scanOptions = {
       tier: option("--rule-tier") ?? (fullA ? "release" : "compile"),
+      ...(snapshotGitView ? { snapshotGitEnv: snapshotGitView.env } : {}),
       ...(signingAgentHealth ? { signingAgentHealth } : {}),
       ...(brokerAdmissionProbe ? { brokerAdmissionProbe } : {}),
       ...(authenticateCargoWorkspace ? { cargoWorkspaceFactsFor: authenticateCargoWorkspace } : {}),
