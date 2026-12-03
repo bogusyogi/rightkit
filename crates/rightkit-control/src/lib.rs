@@ -1,4 +1,6 @@
 pub mod pass;
+
+pub const PROTOCOL: u32 = 1;
 #[cfg(feature = "service")]
 mod service;
 

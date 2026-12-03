@@ -35,6 +35,7 @@ const OWNER_METHODS: &[&str] = &[
     "dom",
     "wait",
     "ax",
+    "timing",
     "screenshot",
     "native_input",
     "set_viewport",
@@ -239,6 +240,7 @@ impl<R: Runtime> OwnerService<R> {
             "app": self.app,
             "version": self.version,
             "ownerSession": true,
+            "protocol": crate::PROTOCOL,
         })
     }
 

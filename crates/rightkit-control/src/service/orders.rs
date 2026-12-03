@@ -203,11 +203,50 @@ fn wait_order<R: Runtime>(win: &WebviewWindow<R>, params: &Value) -> Result<Out,
     )?))
 }
 
+const STYLE_PROPERTIES: &[&str] = &[
+    "outline-style",
+    "outline-width",
+    "outline-color",
+    "color",
+    "background-color",
+    "box-shadow",
+    "opacity",
+    "visibility",
+    "display",
+];
+
+fn style_request(params: &Value) -> Result<Option<Vec<String>>, ServiceError> {
+    let Some(styles) = params.get("styles").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let list = styles
+        .as_array()
+        .ok_or_else(|| bad("'styles' must be a list of CSS property names"))?;
+    let mut names = Vec::with_capacity(list.len());
+    for item in list {
+        let name = item
+            .as_str()
+            .filter(|n| STYLE_PROPERTIES.contains(n))
+            .ok_or_else(|| {
+                bad(format!(
+                    "'styles' takes only: {}",
+                    STYLE_PROPERTIES.join(", ")
+                ))
+            })?;
+        names.push(name.to_string());
+    }
+    Ok(Some(names))
+}
+
 fn dom_order<R: Runtime>(win: &WebviewWindow<R>, params: &Value) -> Result<Out, ServiceError> {
     let locator =
         locator_of(params).ok_or_else(|| bad("dom takes one of selector, role or text"))?;
     let all = params.get("all").and_then(Value::as_bool) == Some(true);
-    let mut reply = probe::run(win, json!({"op": "dom", "locator": locator, "all": all}))?;
+    let mut request = json!({"op": "dom", "locator": locator, "all": all});
+    if let Some(styles) = style_request(params)? {
+        request["styles"] = json!(styles);
+    }
+    let mut reply = probe::run(win, request)?;
     probe::cap_matches(&mut reply);
     Ok(Out::Json(reply))
 }
@@ -418,6 +457,7 @@ pub fn route<R: Runtime>(
         }
         "wait" => wait_order(win, params),
         "dom" => dom_order(win, params),
+        "timing" => Ok(Out::Json(probe::run(win, json!({"op": "timing"}))?)),
         "ax" => Ok(Out::Json(webview_ax(win)?)),
         "screenshot" => screenshot_order(win, params),
         _ => Err(failed(format!("unknown method {method}"))),

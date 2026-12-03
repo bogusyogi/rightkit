@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2
+
+- `rightkit_control::PROTOCOL` (1): the control protocol number, exported for the gate's control-service pin and reported as `protocol` in both doors' `health` reply. The first release that exports it.
+- Owner-door order `timing` (read-only): the page's navigation entry and paint entries (`first-paint`, `first-contentful-paint`) from `performance.getEntriesByType`, computed in `page_probe.js`.
+- `dom` takes `styles`, a list of CSS properties from `outline-style`, `outline-width`, `outline-color`, `color`, `background-color`, `box-shadow`, `opacity`, `visibility`, `display`; each match returns their computed values in `style`. Any other name is `bad_request`.
+
 ## 0.6.1
 
 - Add the owner-door order `native_input` for a window registered with `native_window_in`: `{label, action: "click"|"move"|"key"|"type", target: "<automation id>" | {x, y}, text?, key?}`. Windows only, owner door only, behind the owner pass and the run token like every owner order; the public door never offers it, and it is refused for a `native_window` (own-process) label.
@@ -10,6 +16,7 @@
 - `action: "click"` takes `button: "left" | "middle" | "right"` (default left). Posted, it sends `WM_MBUTTONDOWN`/`WM_MBUTTONUP` with `MK_MBUTTON` for middle and `WM_RBUTTONDOWN`/`WM_RBUTTONUP` with `MK_RBUTTON` for right, after the `WM_MOUSEMOVE`, as left does; the reply names the `button`. A posted message never reaches a low-level mouse hook (`WH_MOUSE_LL`), so a click that must be seen by one adds `requires_idle: true`: it then goes through system input (`SetCursorPos`, then `SendInput` of the button down and up at the point), under the same guards as `chord` (idle at least 30 s, no full-screen app in front, otherwise `user_active` and nothing is sent), and the foreground window and the cursor are restored after 250 ms; the reply's `mechanism` and `restored` say so. A system-input click lands on whatever window is on top at that point.
 - No chords on `key`: a posted message cannot set modifier state, so `key` takes one key (a letter, digit, `enter`, `escape`, `tab`, `space`, `backspace`, `delete`, `insert`, an arrow, `home`, `end`, `pageup`, `pagedown`, `f1` to `f12`).
 - The Windows dependency gains the `Win32_Graphics_Gdi`, `Win32_System_SystemInformation`, `Win32_UI_Input_KeyboardAndMouse` and `Win32_UI_WindowsAndMessaging` features.
+- macOS builds again: `native_input` is a Windows module, and the owner door (macOS since 0.6.0) named it on every platform; on macOS it is now an empty stub over the uninhabited `NativeTarget`, like `native_window` (found by publish 46965596624, xcode verify).
 
 ## 0.6.0
 

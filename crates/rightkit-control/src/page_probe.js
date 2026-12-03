@@ -198,6 +198,48 @@
     return { checked: checked, disabled: disabled, value: value, open: open, focused: el === document.activeElement };
   }
 
+  var STYLE_PROPS = ['outline-style', 'outline-width', 'outline-color', 'color', 'background-color', 'box-shadow', 'opacity', 'visibility', 'display'];
+
+  function stylesOf(el) {
+    var want = Array.isArray(request.styles) ? request.styles : [];
+    var cs = getComputedStyle(el);
+    var out = {};
+    for (var i = 0; i < want.length; i++) {
+      if (STYLE_PROPS.indexOf(want[i]) < 0) fail('bad_request', 'style property ' + want[i] + ' is not allowed');
+      out[want[i]] = cs.getPropertyValue(want[i]);
+    }
+    return out;
+  }
+
+  function entryOf(e) {
+    return { name: e.name, type: e.entryType, startTime: e.startTime, duration: e.duration };
+  }
+
+  function timing() {
+    var nav = performance.getEntriesByType('navigation')[0];
+    var navigation = null;
+    if (nav) {
+      navigation = entryOf(nav);
+      ['domainLookupStart', 'domainLookupEnd', 'connectStart', 'connectEnd', 'requestStart', 'responseStart', 'responseEnd', 'domInteractive', 'domContentLoadedEventStart', 'domContentLoadedEventEnd', 'domComplete', 'loadEventStart', 'loadEventEnd', 'transferSize', 'encodedBodySize', 'decodedBodySize'].forEach(function (k) {
+        navigation[k] = nav[k];
+      });
+      navigation.navType = nav.type;
+    }
+    var paints = performance.getEntriesByType('paint').map(entryOf);
+    var byName = function (n) {
+      for (var i = 0; i < paints.length; i++) if (paints[i].name === n) return paints[i].startTime;
+      return null;
+    };
+    return {
+      ok: true,
+      navigation: navigation,
+      paint: paints,
+      firstPaint: byName('first-paint'),
+      firstContentfulPaint: byName('first-contentful-paint'),
+      now: performance.now()
+    };
+  }
+
   function describe(el) {
     var r = el.getBoundingClientRect();
     var secret = isSecret(el);
@@ -213,7 +255,7 @@
       if (secret && list[i].name === 'value') continue;
       attrs[list[i].name] = clip(list[i].value, MAX_ATTR);
     }
-    return {
+    var described = {
       tag: el.tagName.toLowerCase(),
       text: text,
       truncated: truncated,
@@ -222,6 +264,8 @@
       box: boxOf(r),
       state: stateOf(el, secret)
     };
+    if (Array.isArray(request.styles)) described.style = stylesOf(el);
+    return described;
   }
 
   function finishAnimations() {
@@ -367,6 +411,7 @@
       var shown = els.slice(0, request.all ? 200 : 1).map(describe);
       return JSON.stringify({ ok: true, count: els.length, matches: shown });
     }
+    if (op === 'timing') return JSON.stringify(timing());
     if (op === 'locate') {
       var found = resolve(request.locator);
       if (found.length !== 1) return JSON.stringify({ ok: true, count: found.length });

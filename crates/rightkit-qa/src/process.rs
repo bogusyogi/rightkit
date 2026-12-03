@@ -471,7 +471,7 @@ fn children_of(pid: u32) -> Vec<u32> {
 /// Every descendant of `pid` that is running now, as `(pid, image name)`. Best effort: a helper that
 /// cannot answer in time gives an empty list, and the kill goes ahead regardless.
 #[cfg(unix)]
-fn descendant_images(pid: u32) -> Vec<(u32, String)> {
+pub(crate) fn descendant_images(pid: u32) -> Vec<(u32, String)> {
     let mut found: Vec<u32> = Vec::new();
     let mut frontier = vec![pid];
     while let Some(p) = frontier.pop() {
@@ -500,11 +500,13 @@ fn descendant_images(pid: u32) -> Vec<(u32, String)> {
 }
 
 #[cfg(windows)]
-fn descendant_images(pid: u32) -> Vec<(u32, String)> {
+pub(crate) fn descendant_images(pid: u32) -> Vec<(u32, String)> {
     let script = format!(
-        "$p = Get-CimInstance Win32_Process; $q = New-Object System.Collections.Queue; $q.Enqueue({pid}); \
-         while ($q.Count) {{ $c = $q.Dequeue(); foreach ($x in $p) {{ if ($x.ParentProcessId -eq $c) {{ \
-         \"$($x.ProcessId),$($x.Name)\"; $q.Enqueue($x.ProcessId) }} }} }}"
+        "$p = Get-CimInstance Win32_Process; $t = @{{}}; foreach ($x in $p) {{ $t[[int]$x.ProcessId] = $x.CreationDate }}; \
+         $s = @{{}}; $s[[int]{pid}] = 1; $q = New-Object System.Collections.Queue; $q.Enqueue([int]{pid}); \
+         while ($q.Count) {{ $c = $q.Dequeue(); foreach ($x in $p) {{ \
+         if ($x.ParentProcessId -eq $c -and -not $s.ContainsKey([int]$x.ProcessId) -and $x.CreationDate -gt $t[[int]$c]) {{ \
+         $s[[int]$x.ProcessId] = 1; \"$($x.ProcessId),$($x.Name)\"; $q.Enqueue([int]$x.ProcessId) }} }} }}"
     );
     let out = output_bounded(
         hidden(Command::new("powershell.exe").args([

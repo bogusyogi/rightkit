@@ -28,7 +28,7 @@
 //! `baseUrl`, then workspace packages (`package.json` `workspaces`, and
 //! `pnpm-workspace.yaml`, which the legacy resolver did not read) through their
 //! `exports`, `module`/`main` or subpath, and last an external package. The
-//! bare rules run over a [`JsFs`] so one implementation serves both the disk
+//! bare rules run over a `JsFs` so one implementation serves both the disk
 //! (`resolve_js_module`) and the build pass's in-memory file map
 //! ([`JsModuleIndex`], used by `graph.rs`).
 //!
@@ -724,7 +724,7 @@ pub struct JsResolveInput<'a> {
 }
 
 /// Mirrors `resolveModuleSpecifier`: absolute and relative specifiers first, then the bare rules
-/// of [`JsProject`] (a bare specifier needs `repo_root`, else it is `Unsupported`).
+/// of `JsProject` (a bare specifier needs `repo_root`, else it is `Unsupported`).
 pub fn resolve_js_module(input: JsResolveInput) -> JsResolution {
     if input.specifier.is_empty() || input.from_file.is_empty() {
         return JsResolution::Unresolved {

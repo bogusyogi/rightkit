@@ -561,6 +561,15 @@ fn spawn(
 ) -> Result<(u32, Option<OwnedChild>)> {
     use std::process::Command;
     let bundle = std::fs::canonicalize(bundle_of(&std::fs::canonicalize(&spec.binary)?)?)?;
+    if let Some(configured) = crate::snapshot::armed_webview_identifier() {
+        let launched = crate::desktop_mac::read_bundle_id(&bundle);
+        if configured != launched {
+            return err(format!(
+                "[snapshot] app_identifier {configured:?} is not the CFBundleIdentifier {launched:?} of {}; the webview snapshot would hold another app's data",
+                bundle.display()
+            ));
+        }
+    }
     let needle = format!("{}/Contents/MacOS/", bundle.display());
     if let (Some(watch), Some(executable)) =
         (focus, crate::control::resolve_bundle_executable(&bundle))
@@ -896,6 +905,95 @@ impl RunningApp {
             helpers_running,
             focus,
         })
+    }
+}
+
+fn image_stem(image: &str) -> String {
+    let base = image.rsplit(['/', '\\']).next().unwrap_or(image).trim();
+    let lower = base.to_ascii_lowercase();
+    match lower.strip_suffix(".exe") {
+        Some(stem) => stem.to_string(),
+        None => lower,
+    }
+}
+
+fn kill_pid(pid: u32) -> Result<()> {
+    use std::process::Command;
+    #[cfg(windows)]
+    let mut helper = {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("taskkill.exe");
+        c.args(["/PID", &pid.to_string(), "/F"])
+            .creation_flags(0x0800_0000);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut helper = {
+        let mut c = Command::new("kill");
+        c.args(["-KILL", &pid.to_string()]);
+        c
+    };
+    if let Some(note) = crate::process::kill_with_fallback(
+        &mut helper,
+        pid,
+        crate::process::KILL_HELPER_TIMEOUT,
+        |_| false,
+    ) {
+        return err(note);
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while is_alive(pid) {
+        if Instant::now() >= deadline {
+            return err(format!(
+                "child pid {pid} is still running 5 s after the kill"
+            ));
+        }
+        sleep_ms(25);
+    }
+    Ok(())
+}
+
+impl RunningApp {
+    pub fn kill_child(&self, name: &str) -> Result<u32> {
+        if self.stopped {
+            return err("the app was quit; there is no child to kill");
+        }
+        let want = image_stem(name);
+        if name.trim().is_empty() || name.contains(['/', '\\']) || want.is_empty() {
+            return err(format!(
+                "child name {name:?} must be an executable name, not a path"
+            ));
+        }
+        if !is_alive(self.pid) {
+            return err(format!(
+                "the app (pid {}) is not running; it has no child to kill",
+                self.pid
+            ));
+        }
+        let matches: Vec<(u32, String)> = crate::process::descendant_images(self.pid)
+            .into_iter()
+            .filter(|(_, image)| image_stem(image) == want)
+            .collect();
+        match matches.as_slice() {
+            [] => err(format!(
+                "{} (pid {}) has no running child named {name}",
+                self.spec.app, self.pid
+            )),
+            [(pid, _)] => {
+                kill_pid(*pid)?;
+                Ok(*pid)
+            }
+            many => err(format!(
+                "{} (pid {}) has {} children named {name} (pids {}); refusing to pick one",
+                self.spec.app,
+                self.pid,
+                many.len(),
+                many.iter()
+                    .map(|(p, _)| p.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        }
     }
 }
 

@@ -161,6 +161,8 @@ struct Marker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     keychain_prefix: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    webview_identifier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     keychain_sha256: Option<String>,
 }
 
@@ -274,6 +276,13 @@ pub fn armed_marker_path() -> Option<PathBuf> {
 /// (`RIGHTKIT_JOURNEYS_SNAPSHOT_ID`).
 pub fn armed_snapshot_id() -> Option<String> {
     armed_list().first().map(|(_, id)| id.clone())
+}
+
+/// The app identifier whose WebKit data the armed snapshot holds (macOS), if any.
+#[cfg(target_os = "macos")]
+pub fn armed_webview_identifier() -> Option<String> {
+    let path = armed_marker_path().or_else(|| std::env::var(MARKER_ENV).ok().map(PathBuf::from))?;
+    read_marker(&path).ok()?.webview_identifier
 }
 
 /// Refuse a launch of an app or its engine on the owner's real data unless a verified snapshot is
@@ -1325,9 +1334,7 @@ fn resolve_roots(cfg: &SnapshotConfig, managed: &Path) -> Result<Vec<(PathBuf, b
         paths.push((suite_shared_dir()?, false));
     }
     if let Some(identifier) = &cfg.app_identifier {
-        for p in webview::roots(identifier)? {
-            paths.push((p, false));
-        }
+        paths.extend(webview::roots(identifier)?);
     }
     for p in &cfg.extra_paths {
         paths.push(extra_entry(p)?);
@@ -1707,6 +1714,11 @@ fn arm_with_protocol(
         credman_sha256: None,
         keychain_prefix,
         keychain_sha256: None,
+        webview_identifier: cfg
+            .app_identifier
+            .as_ref()
+            .map(|id| id.trim().to_string())
+            .filter(|_| cfg!(target_os = "macos")),
     };
     // The marker comes first: nothing is copied or read from the OS store before it exists.
     claim_marker(&marker_path, &marker)?;
