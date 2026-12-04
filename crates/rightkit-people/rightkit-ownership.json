@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-people",
+  "capabilities": [
+    {
+      "capability": "people-households",
+      "summary": "People and households for an assistant: person, human principal, household, membership, delegation, emergency-access and share-grant records, the authentication context every read and write takes, and the checks that decide them; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: dependency declarations do not verify integration.",
+        "Unpublished (publish = false); listed so the catalog and the inventory hygiene check agree."
+      ]
+    }
+  ]
+}
