@@ -34,11 +34,11 @@ Dell stages from a CI run (`--from-run`).
 
 ### Who does what
 
-- **Adrian** approves each release in chat: package, version and commit. He types nothing in a terminal; the npm token's 2FA bypass is what
-  makes that possible. A plain `npm publish` under his own npm login needs his one-time code (his account requires 2FA for writes), so it
-  is not the route.
-- **The agent** builds the release commit, runs preflight and Class A on it, asks for approval with that output, pushes with `[skip ci]`,
-  then runs the publisher.
+- **Adrian** has given standing approval for RightKit publishing and is not asked per release. He types nothing in a terminal; the npm
+  token's 2FA bypass is what makes that possible. A plain `npm publish` under his own npm login needs his one-time code (his account
+  requires 2FA for writes), so it is not the route.
+- **The agent** builds the release commit, runs preflight and Class A on it, pushes with `[skip ci]`, runs the publisher, and reports
+  package, version and commit afterwards.
 
 ### npm, step by step
 
@@ -58,8 +58,8 @@ node packages/release/cli/right-release.mjs publish npm --check-auth
 
 The crates.io token is in place, and the local cargo route comes next (`publish-local cargo`, same steps: pushed commit, gate on that
 commit, then `cargo publish` in dependency order, then a registry read-back), on either local host. On the Mac it reads the token from
-the Keychain itself; on the Dell cargo's `wincred` provider must hold it (not verified, rightkit#1559). Each publication needs Adrian's
-approval.
+the Keychain itself; on the Dell cargo's `wincred` provider must hold it (not verified, rightkit#1559). The standing approval above
+covers it.
 
 ## The CI route (not in use since 2026-11-03)
 
