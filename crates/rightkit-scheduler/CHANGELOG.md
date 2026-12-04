@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2
+
+Written, not compiled, not installed, no journey run. Additive; no unit tests (end-to-end journeys only). Prana package AST-2, binding delta C15. Adds dependency `rightkit-agent-task-contract` 0.1.3 (default features). The lock file is not updated: that needs a cargo run.
+
+- `model`: `occurrence_id(schedule_id, minute)` (the contract's `schedule:<id>:<minute>`), `runs_under(ResponsibilityState)`, `ScheduleLifecycleReceipt::for_minute` (keyed on the occurrence id) and `caught_up(missed)`.
+- `runner`: `Claim::missed` (the one catch-up under `MisfirePolicy::Coalesce` says how many minutes it covers), `Claim::occurrence_id`, `Claim::task_claim` (the unconfirmed circle claim for the same occurrence), `hold_schedule` (a paused schedule's cursor moves, nothing is claimed), `RunOutcome`, `record_outcome`, `interrupt_unfinished`, and the `schedule_outcomes` table made by `init_claim_tables`. Breaking only for a host that builds a `runner::Claim` by struct literal (none in this repository; `Claim` is made only by the runner). `RunnerSchedule` is unchanged. `schedule_claims` is unchanged.
+
 ## 0.3.1
 
 - Dependency `rightkit-fs` 0.5.0 (`digest` only) added, for the sha256 digest of the service's rows (`service` module, source in the same change). Not compiled.

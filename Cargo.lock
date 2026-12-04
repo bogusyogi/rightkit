@@ -10784,9 +10784,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-assist"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rightkit-agent-engine-attention",
+ "rightkit-agent-task-contract",
  "rightkit-fs",
  "rightkit-time",
  "serde",
@@ -13124,10 +13125,11 @@ dependencies = [
 
 [[package]]
 name = "rightkit-scheduler"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "jiff",
  "rightkit-agent-engine-protocol",
+ "rightkit-agent-task-contract",
  "rightkit-db",
  "rightkit-fs",
  "rightkit-time",

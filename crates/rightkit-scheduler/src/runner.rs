@@ -13,14 +13,28 @@
 //! * Nothing is scheduled until the host confirms it: a schedule with `confirmed == false` is
 //!   never claimed and its cursor never moves.
 //!
+//! * A claim's key is the occurrence id of the task contract (`schedule:<id>:<minute>`, [`Claim::occurrence_id`]),
+//!   so a circle claim another computer writes for the same minute is the same record ([`Claim::task_claim`]).
+//!   The unconfirmed circle claim permits no effect that cannot be undone; confirming it is the host's.
+//! * `Coalesce` is the one catch-up: everything missed runs once, on the latest minute, and the claim says how
+//!   many minutes it stands in for ([`Claim::missed`]).
+//! * A paused schedule is held ([`hold_schedule`]): its cursor moves, nothing is claimed, so resuming does not
+//!   replay the pause.
+//! * A claim that never got an outcome is interrupted, not replayed ([`interrupt_unfinished`]); outcomes are
+//!   recorded with [`record_outcome`].
+//!
 //! Zone offsets come from `rightkit_time::zones::offset_at`, whose tables are limited (see the
 //! README). A zone or year outside them is an error for that schedule, never a guess.
 
 use std::fmt;
 
+use rightkit_agent_task_contract::claim::CLAIM_SCHEMA_VERSION;
+use rightkit_agent_task_contract::{
+    Claim as TaskClaim, ClaimBasis, ClaimHolder, ClaimTerm, PersonScope,
+};
 use rightkit_db::rusqlite::{params, Connection, OptionalExtension};
 
-use crate::model::ScheduleSpec;
+use crate::model::{occurrence_id, ScheduleSpec};
 use crate::profile::MisfirePolicy;
 use crate::time::cron_matches_local_minute;
 use crate::timezone::{normalize_time_zone, time_zone_offset_minutes_at};
@@ -53,6 +67,67 @@ pub struct Claim {
     pub schedule_id: String,
     /// UTC minutes since the epoch.
     pub minute: i64,
+    /// How many earlier due minutes this claim stands in for: the one catch-up of `MisfirePolicy::Coalesce`
+    /// for everything missed. Zero for an on-time minute and under the other policies.
+    pub missed: u32,
+}
+
+impl Claim {
+    /// The occurrence id of this minute (`schedule:<id>:<minute>`), the key of the claim record. `None` for a
+    /// minute before the epoch.
+    pub fn occurrence_id(&self) -> Option<String> {
+        occurrence_id(&self.schedule_id, self.minute)
+    }
+
+    /// The circle claim for this minute, not yet confirmed: the same occurrence id on every computer, so
+    /// competing claims collide on one record. A claim on background work is confirmed when every present agent
+    /// computer acknowledged it or one sync round showed no competitor (`TaskClaim::confirm`); until then it
+    /// permits no effect of class asks-once, mandate or scheduled send (`TaskClaim::permits`).
+    pub fn task_claim(
+        &self,
+        task_id: impl Into<String>,
+        scope: PersonScope,
+        holder: ClaimHolder,
+        term: ClaimTerm,
+    ) -> Option<TaskClaim> {
+        Some(TaskClaim {
+            schema_version: CLAIM_SCHEMA_VERSION,
+            task_id: task_id.into(),
+            occurrence_id: Some(self.occurrence_id()?),
+            scope,
+            holder_device_id: holder.device_id,
+            holder_always_on: holder.always_on,
+            generation: term.generation,
+            membership_revision: term.membership_revision,
+            granted_at_ms: term.now_ms,
+            expires_at_ms: term.now_ms.saturating_add(term.ttl_ms),
+            confirmed: false,
+            basis: ClaimBasis::Unconfirmed,
+        })
+    }
+}
+
+/// How a claimed minute ended. `uncertain` and `interrupted` may later be replaced by what the outside
+/// service shows ([`record_outcome`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunOutcome {
+    Done,
+    Failed,
+    /// The effect may or may not have happened. It is held until the outside service is read again.
+    Uncertain,
+    /// The claim never got a result (a restart, a lost run). Never replayed.
+    Interrupted,
+}
+
+impl RunOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::Failed => "failed",
+            Self::Uncertain => "uncertain",
+            Self::Interrupted => "interrupted",
+        }
+    }
 }
 
 /// What one tick over several schedules produced. A schedule that fails (bad expression, a zone
@@ -95,7 +170,7 @@ impl From<rightkit_db::rusqlite::Error> for RunnerError {
     }
 }
 
-/// Create the runner's two tables if they are missing. Idempotent; the host may call it at every
+/// Create the runner's three tables if they are missing. Idempotent; the host may call it at every
 /// start or fold the statements into its own migrations.
 pub fn init_claim_tables(conn: &Connection) -> Result<(), RunnerError> {
     conn.execute_batch(
@@ -109,6 +184,13 @@ pub fn init_claim_tables(conn: &Connection) -> Result<(), RunnerError> {
          CREATE TABLE IF NOT EXISTS schedule_cursor (
              schedule_id    TEXT NOT NULL PRIMARY KEY,
              through_minute INTEGER NOT NULL
+         ) WITHOUT ROWID;
+         CREATE TABLE IF NOT EXISTS schedule_outcomes (
+             schedule_id    TEXT NOT NULL,
+             minute         INTEGER NOT NULL,
+             outcome        TEXT NOT NULL CHECK (outcome IN ('done', 'failed', 'uncertain', 'interrupted')),
+             recorded_at_ms INTEGER NOT NULL,
+             PRIMARY KEY (schedule_id, minute)
          ) WITHOUT ROWID;",
     )?;
     Ok(())
@@ -171,6 +253,7 @@ pub fn claim_schedule(
     let on_time_from = now_minute.saturating_sub(ON_TIME_GRACE_MINUTES);
     let missed = due.iter().any(|m| *m < on_time_from);
     let mut claimed = Vec::new();
+    let mut coalesced = 0u32;
     let insert = |minute: i64, outcome: &str| -> Result<bool, RunnerError> {
         let changed = tx.execute(
             "INSERT OR IGNORE INTO schedule_claims (schedule_id, minute, outcome, claimed_at_ms)
@@ -207,8 +290,8 @@ pub fn claim_schedule(
                     if insert(*minute, "claimed")? {
                         claimed.push(*minute);
                     }
-                } else {
-                    insert(*minute, "coalesced")?;
+                } else if insert(*minute, "coalesced")? {
+                    coalesced = coalesced.saturating_add(1);
                 }
             }
         }
@@ -223,6 +306,90 @@ pub fn claim_schedule(
         .map(|minute| Claim {
             schedule_id: schedule.id.clone(),
             minute,
+            missed: if due.last() == Some(&minute) {
+                coalesced
+            } else {
+                0
+            },
+        })
+        .collect())
+}
+
+/// Holds a paused schedule: moves its cursor to the minute of `now_ms` and claims nothing, so that resuming
+/// does not replay what came due while it was paused. A cursor only moves forward; a schedule with no cursor
+/// yet gets one at `now_ms`, as its first tick would.
+pub fn hold_schedule(
+    conn: &mut Connection,
+    schedule_id: &str,
+    now_ms: i64,
+) -> Result<(), RunnerError> {
+    let tx = rightkit_db::write_txn(conn)?;
+    tx.execute(
+        "INSERT INTO schedule_cursor (schedule_id, through_minute) VALUES (?1, ?2)
+         ON CONFLICT(schedule_id) DO UPDATE
+             SET through_minute = MAX(through_minute, excluded.through_minute)",
+        params![schedule_id, now_ms.div_euclid(60_000)],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Records how a claimed minute ended. The first outcome stands, except that `uncertain` and `interrupted` are
+/// replaced by a later one (the outside service was read again). True when a row was written.
+pub fn record_outcome(
+    conn: &Connection,
+    schedule_id: &str,
+    minute: i64,
+    outcome: RunOutcome,
+    now_ms: i64,
+) -> Result<bool, RunnerError> {
+    let changed = conn.execute(
+        "INSERT INTO schedule_outcomes (schedule_id, minute, outcome, recorded_at_ms)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(schedule_id, minute) DO UPDATE
+             SET outcome = excluded.outcome, recorded_at_ms = excluded.recorded_at_ms
+             WHERE schedule_outcomes.outcome IN ('uncertain', 'interrupted')",
+        params![schedule_id, minute, outcome.as_str(), now_ms],
+    )?;
+    Ok(changed == 1)
+}
+
+/// Marks every claim of `schedule_id` that was taken before `older_than_ms` and has no outcome as interrupted,
+/// and returns them. They are not replayed: a run with no result may have had its effect, so it is held until
+/// the outside service is read again (then record the result with [`record_outcome`]).
+pub fn interrupt_unfinished(
+    conn: &mut Connection,
+    schedule_id: &str,
+    older_than_ms: i64,
+    now_ms: i64,
+) -> Result<Vec<Claim>, RunnerError> {
+    let tx = rightkit_db::write_txn(conn)?;
+    let minutes: Vec<i64> = {
+        let mut statement = tx.prepare(
+            "SELECT c.minute FROM schedule_claims c
+             LEFT JOIN schedule_outcomes o
+                    ON o.schedule_id = c.schedule_id AND o.minute = c.minute
+             WHERE c.schedule_id = ?1 AND c.outcome = 'claimed' AND o.minute IS NULL
+               AND c.claimed_at_ms < ?2
+             ORDER BY c.minute",
+        )?;
+        let rows = statement.query_map(params![schedule_id, older_than_ms], |row| row.get(0))?;
+        rows.collect::<Result<Vec<i64>, _>>()?
+    };
+    for minute in &minutes {
+        tx.execute(
+            "INSERT OR IGNORE INTO schedule_outcomes (schedule_id, minute, outcome, recorded_at_ms)
+             VALUES (?1, ?2, 'interrupted', ?3)",
+            params![schedule_id, minute, now_ms],
+        )?;
+    }
+    tx.commit()?;
+    Ok(minutes
+        .into_iter()
+        .map(|minute| Claim {
+            schedule_id: schedule_id.to_string(),
+            minute,
+            missed: 0,
         })
         .collect())
 }

@@ -7,4 +7,4 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-assist = { version = "=0.1.1" }
+rightkit-assist = { version = "=0.1.2" }

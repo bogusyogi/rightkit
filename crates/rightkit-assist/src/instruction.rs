@@ -9,11 +9,24 @@
 //! A firing is an occurrence. Its key is a digest of the instruction, its revision and the trigger, so the same
 //! firing twice is one occurrence. A firing while another occurrence of the same instruction is still open is
 //! queued once or skipped, never overlapped. The host runs each occurrence as a `rightkit-job-queue` task.
+//!
+//! Two ids serve two jobs. The occurrence key above is the id of one instruction's firing. The claim id
+//! ([`mail_claim_id`], [`schedule_claim_id`]) is the task contract's id of the event itself, so two computers
+//! claiming one mail or one schedule minute write the same claim record.
+//!
+//! A standing instruction is the engine rule a contract [`Responsibility`] names: its trigger carries the
+//! instruction's id and revision ([`StandingInstruction::responsibility_trigger`]). The responsibility's life
+//! (proposed, active, paused, retired, with each occurrence's outcome) is kept in a [`ResponsibilityLedger`],
+//! held by the host beside the assist state.
 
 use crate::digest;
 use crate::facts::{FactBody, Provenance};
 use crate::signal::{Signal, Source};
 use crate::sort::Category;
+use rightkit_agent_task_contract::{
+    mail_occurrence_id, schedule_occurrence_id, EngineTrigger, IntentSource, Responsibility,
+    ResponsibilityError, ResponsibilityState, ResponsibilityTrigger,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -42,6 +55,7 @@ pub enum FactKind {
     Commitment,
     Money,
     Event,
+    Bill,
 }
 
 impl FactKind {
@@ -52,6 +66,7 @@ impl FactKind {
             FactBody::Commitment(_) => FactKind::Commitment,
             FactBody::Money(_) => FactKind::Money,
             FactBody::Event(_) => FactKind::Event,
+            FactBody::Bill(_) => FactKind::Bill,
         }
     }
 }
@@ -170,6 +185,37 @@ impl StandingInstruction {
         self.approval = None;
     }
 
+    /// The intent source of a run this instruction's firing starts: an engine source naming this rule at this
+    /// revision and the occurrence key, so the same firing twice is one task. A schedule trigger is
+    /// [`EngineTrigger::Schedule`]; a mail or a check's finding is [`EngineTrigger::Signal`].
+    pub fn engine_source(&self, occurrence_key: &str) -> IntentSource {
+        IntentSource::Engine {
+            trigger: match self.trigger {
+                Trigger::Schedule { .. } => EngineTrigger::Schedule,
+                Trigger::Mail { .. } | Trigger::Check { .. } => EngineTrigger::Signal,
+            },
+            rule_id: self.id.clone(),
+            rule_revision: u64::from(self.revision),
+            occurrence_key: occurrence_key.to_string(),
+        }
+    }
+
+    /// The trigger a [`Responsibility`] carries to name this instruction: its id at its current revision.
+    pub fn responsibility_trigger(&self) -> ResponsibilityTrigger {
+        let rule_id = self.id.clone();
+        let rule_revision = u64::from(self.revision);
+        match self.trigger {
+            Trigger::Schedule { .. } => ResponsibilityTrigger::Schedule {
+                rule_id,
+                rule_revision,
+            },
+            Trigger::Mail { .. } | Trigger::Check { .. } => ResponsibilityTrigger::Signal {
+                rule_id,
+                rule_revision,
+            },
+        }
+    }
+
     /// Whether this instruction's trigger matches a mail signal, given the sender's address.
     pub fn matches_mail(&self, signal: &Signal, sender_address: &str) -> bool {
         if signal.source != Source::Mail {
@@ -222,6 +268,19 @@ pub fn mail_trigger_key(signal: &Signal) -> String {
 /// The trigger key for a schedule firing: the schedule and the minute, so a minute fires at most once.
 pub fn schedule_trigger_key(schedule_id: &str, unix_seconds: i64) -> String {
     format!("schedule:{}@{}", schedule_id, unix_seconds.div_euclid(60))
+}
+
+/// The claim id of one mail: the task contract's `mail:<message id>`. Two computers claiming the same mail
+/// write the same record.
+pub fn mail_claim_id(message_id: &str) -> String {
+    mail_occurrence_id(message_id)
+}
+
+/// The claim id of one schedule minute: the task contract's `schedule:<schedule id>:<minute>`. A time before
+/// the epoch counts as the epoch.
+pub fn schedule_claim_id(schedule_id: &str, unix_seconds: i64) -> String {
+    let seconds = u64::try_from(unix_seconds).unwrap_or(0);
+    schedule_occurrence_id(schedule_id, seconds.saturating_mul(1000))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -349,4 +408,162 @@ pub fn finish(
         o.state = OccurrenceState::Ready;
     }
     Some(next)
+}
+
+// ---- a responsibility's life ----------------------------------------------------------------------------------
+
+/// How one occurrence of a responsibility ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResponsibilityOutcome {
+    pub responsibility_id: String,
+    /// The responsibility's revision when the outcome was recorded.
+    pub revision: u64,
+    pub occurrence_key: String,
+    /// A finished state (`done`, `uncertain` or `skipped`), never an open one.
+    pub state: OccurrenceState,
+    pub recorded_at_ms: u64,
+}
+
+/// Why the ledger refused a change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LedgerError {
+    /// The record is not valid, or the move is not in the contract's table.
+    Invalid(ResponsibilityError),
+    /// A responsibility with this id is already held.
+    Exists,
+    /// A new responsibility starts proposed.
+    NotProposed,
+    /// No responsibility with this id.
+    Unknown,
+}
+
+impl From<ResponsibilityError> for LedgerError {
+    fn from(error: ResponsibilityError) -> Self {
+        LedgerError::Invalid(error)
+    }
+}
+
+/// The standing duties the owner holds and what each occurrence came to. Serde-serialisable; the host keeps it
+/// beside [`crate::state::AssistState`] and writes it back after each change, under the same lock.
+///
+/// The ledger decides when a duty may start ([`ResponsibilityLedger::may_start`]); it runs nothing. To stop a
+/// mail trigger the host also switches the instruction off (`enabled = false`) when it pauses or cancels the
+/// responsibility: that is what keeps [`crate::pipeline`] from firing it. A schedule trigger stops when the host
+/// holds the schedule (`rightkit-scheduler`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResponsibilityLedger {
+    /// Keyed by responsibility id.
+    #[serde(default)]
+    pub responsibilities: BTreeMap<String, Responsibility>,
+    /// In the order recorded.
+    #[serde(default)]
+    pub outcomes: Vec<ResponsibilityOutcome>,
+}
+
+impl ResponsibilityLedger {
+    /// Holds a new responsibility. It must be valid and proposed; the owner accepts it by moving it to active.
+    pub fn create(&mut self, responsibility: Responsibility) -> Result<(), LedgerError> {
+        responsibility.validate()?;
+        if responsibility.state != ResponsibilityState::Proposed {
+            return Err(LedgerError::NotProposed);
+        }
+        if self
+            .responsibilities
+            .contains_key(&responsibility.responsibility_id)
+        {
+            return Err(LedgerError::Exists);
+        }
+        self.responsibilities
+            .insert(responsibility.responsibility_id.clone(), responsibility);
+        Ok(())
+    }
+
+    /// Moves a responsibility along the contract's table. The revision rises.
+    pub fn set_state(
+        &mut self,
+        id: &str,
+        to: ResponsibilityState,
+        now_ms: u64,
+    ) -> Result<(), LedgerError> {
+        let held = self
+            .responsibilities
+            .get_mut(id)
+            .ok_or(LedgerError::Unknown)?;
+        held.transition(to, now_ms)?;
+        Ok(())
+    }
+
+    /// The owner accepted it: proposed or paused to active.
+    pub fn activate(&mut self, id: &str, now_ms: u64) -> Result<(), LedgerError> {
+        self.set_state(id, ResponsibilityState::Active, now_ms)
+    }
+
+    /// Held by the owner or by a budget stop: nothing starts.
+    pub fn pause(&mut self, id: &str, now_ms: u64) -> Result<(), LedgerError> {
+        self.set_state(id, ResponsibilityState::Paused, now_ms)
+    }
+
+    /// Cancelled by the owner. Final. (The contract's word for it is `retired`.)
+    pub fn cancel(&mut self, id: &str, now_ms: u64) -> Result<(), LedgerError> {
+        self.set_state(id, ResponsibilityState::Retired, now_ms)
+    }
+
+    /// Whether the responsibility `id` may start a run for `instruction` at the person's local minute of day: it
+    /// is active, outside quiet hours, and names this instruction at its current revision (a revised
+    /// instruction needs its responsibility made again, as its approval is void).
+    pub fn may_start(
+        &self,
+        id: &str,
+        instruction: &StandingInstruction,
+        local_minute: u16,
+    ) -> bool {
+        self.responsibilities.get(id).is_some_and(|held| {
+            held.trigger == instruction.responsibility_trigger() && held.may_start(local_minute)
+        })
+    }
+
+    /// Records how an occurrence ended. Only a finished state is recorded, and one occurrence is recorded once.
+    /// False when nothing was written.
+    pub fn record_outcome(
+        &mut self,
+        id: &str,
+        occurrence_key: &str,
+        state: OccurrenceState,
+        now_ms: u64,
+    ) -> bool {
+        if state.is_open() {
+            return false;
+        }
+        let Some(held) = self.responsibilities.get(id) else {
+            return false;
+        };
+        if self
+            .outcomes
+            .iter()
+            .any(|o| o.responsibility_id == id && o.occurrence_key == occurrence_key)
+        {
+            return false;
+        }
+        let revision = held.revision;
+        self.outcomes.push(ResponsibilityOutcome {
+            responsibility_id: id.to_string(),
+            revision,
+            occurrence_key: occurrence_key.to_string(),
+            state,
+            recorded_at_ms: now_ms,
+        });
+        true
+    }
+
+    /// The outcomes of one responsibility, oldest first.
+    pub fn outcomes_of<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> impl Iterator<Item = &'a ResponsibilityOutcome> + 'a {
+        self.outcomes
+            .iter()
+            .filter(move |o| o.responsibility_id == id)
+    }
 }

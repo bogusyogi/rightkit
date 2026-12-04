@@ -16,10 +16,10 @@ Not published (0.1.0, unreleased). Written, not yet compiled.
 | `sort` | Sender lists the owner edits and mail headers settle travel, customer, bill, bulk. Bulk stops as `no_work` |
 | `markup`, `booking` | A bounded HTML reader; hotel and flight reservations from JSON-LD and microdata |
 | `triage` | The tools-off request, the output schema, the validator, one retry |
-| `facts` | Typed facts with provenance and source message id; dates as local date plus zone |
+| `facts` | Typed facts with provenance and source message id; dates as local date plus zone; a bill (biller, amount, due date) |
 | `checks`, `calendar_checks` | Rules over facts, after each insert: `trip.dates`, and with calendar entries `trip.event`, `trip.event_dates`, `calendar.conflict` |
 | `calendar` | Calendar signals: `InboundEvent`, `new_signal`, `extract` (code only, no model) |
-| `instruction` | Standing instructions, inert until owner-approved; occurrences keyed by digest |
+| `instruction` | Standing instructions, inert until owner-approved; occurrences keyed by digest; claim ids for a mail and a schedule minute; the responsibility ledger (proposed, active, paused, cancelled, with each occurrence's outcome) |
 | `state` | `AssistState` and the `AssistStore` trait, with an in-memory store |
 | `pipeline` | Mail: `prepare`, `apply_answer`, `replay`. Calendar: `prepare_calendar`, `refresh_calendar` |
 

@@ -1,4 +1,5 @@
 use rightkit_agent_engine_protocol::{default_job_mode, ScheduleRunResourceLimits};
+use rightkit_agent_task_contract::{schedule_occurrence_id, ResponsibilityState};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -222,6 +223,37 @@ impl ScheduleLifecycleReceipt {
         self.run_receipt_id = Some(run_id.into());
         self
     }
+
+    /// The receipt of one claimed minute, keyed on the occurrence id ([`occurrence_id`]) so a receipt
+    /// written on two computers for the same minute is the same record.
+    pub fn for_minute(schedule_id: &str, minute: i64, trigger_id: &str, now: i64) -> Option<Self> {
+        let key = occurrence_id(schedule_id, minute)?;
+        Some(Self::admitted(schedule_id, &key, trigger_id, now))
+    }
+
+    /// Marks the receipt as the one catch-up run for `missed` minutes that came due while the runner
+    /// was not ticking (`MisfirePolicy::Coalesce`).
+    pub fn caught_up(mut self, missed: u32) -> Self {
+        self.decision = "caught_up".into();
+        self.reason = format!("missed_minutes:{missed}");
+        self
+    }
+}
+
+/// The occurrence id of schedule `schedule_id` at UTC epoch `minute`, in the task contract's one form
+/// (`schedule:<id>:<minute>`). It is the key of the runner's claim record and the `occurrence_id` of a
+/// circle [`Claim`](rightkit_agent_task_contract::Claim), so two computers claiming the same minute write the
+/// same record. `None` for a minute before the epoch.
+pub fn occurrence_id(schedule_id: &str, minute: i64) -> Option<String> {
+    let at_ms = u64::try_from(minute).ok()?.checked_mul(60_000)?;
+    Some(schedule_occurrence_id(schedule_id, at_ms))
+}
+
+/// Whether a schedule whose responsibility is in `state` may claim minutes. Only an active responsibility
+/// runs; a proposed one has not been accepted, a paused one is held, and a fulfilled or retired one is over.
+/// A host passes `confirmed: false` to the runner, or calls `runner::hold_schedule`, for every other state.
+pub const fn runs_under(state: ResponsibilityState) -> bool {
+    matches!(state, ResponsibilityState::Active)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
