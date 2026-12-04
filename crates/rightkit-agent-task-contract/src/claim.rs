@@ -93,6 +93,28 @@ pub enum ClaimRefusal {
     Unconfirmed,
 }
 
+/// The computer that holds a claim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimHolder {
+    /// The holder's device id.
+    pub device_id: String,
+    /// Whether the holder is the always-on computer, which wins ties.
+    pub always_on: bool,
+}
+
+/// The generation, membership revision and lifetime a claim is granted under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClaimTerm {
+    /// The claim generation; a later generation fences an earlier one.
+    pub generation: u64,
+    /// The circle membership revision the claim was granted at.
+    pub membership_revision: u64,
+    /// When the claim is granted, in Unix milliseconds.
+    pub now_ms: u64,
+    /// How long the claim lasts, in milliseconds.
+    pub ttl_ms: u64,
+}
+
 impl Claim {
     pub fn validate(&self) -> Result<(), IdError> {
         check_id("task_id", &self.task_id)?;
@@ -104,28 +126,23 @@ impl Claim {
     }
 
     /// A claim on a task the holder originated, confirmed at once.
-    #[allow(clippy::too_many_arguments)]
     pub fn originated(
         task_id: impl Into<String>,
         scope: PersonScope,
-        holder_device_id: impl Into<String>,
-        holder_always_on: bool,
-        generation: u64,
-        membership_revision: u64,
-        now_ms: u64,
-        ttl_ms: u64,
+        holder: ClaimHolder,
+        term: ClaimTerm,
     ) -> Self {
         Self {
             schema_version: CLAIM_SCHEMA_VERSION,
             task_id: task_id.into(),
             occurrence_id: None,
             scope,
-            holder_device_id: holder_device_id.into(),
-            holder_always_on,
-            generation,
-            membership_revision,
-            granted_at_ms: now_ms,
-            expires_at_ms: now_ms.saturating_add(ttl_ms),
+            holder_device_id: holder.device_id,
+            holder_always_on: holder.always_on,
+            generation: term.generation,
+            membership_revision: term.membership_revision,
+            granted_at_ms: term.now_ms,
+            expires_at_ms: term.now_ms.saturating_add(term.ttl_ms),
             confirmed: true,
             basis: ClaimBasis::Originated,
         }

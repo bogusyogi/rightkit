@@ -50,16 +50,16 @@ pub use artifact::{
     ArtifactError, ArtifactReader, ArtifactRef, ArtifactScope, ArtifactVisibility,
 };
 pub use claim::{
-    Claim, ClaimBasis, ClaimEpoch, ClaimRefusal, OwnerBasis, OwnerComputer, mail_occurrence_id,
-    schedule_occurrence_id,
+    Claim, ClaimBasis, ClaimEpoch, ClaimHolder, ClaimRefusal, ClaimTerm, OwnerBasis, OwnerComputer,
+    mail_occurrence_id, schedule_occurrence_id,
 };
 pub use device::{
     DeviceOffer, DevicePlatform, DeviceRef, Locality, Mobility, Placement, PlacementError,
     PlacementRequest, ToolTarget, WaitReason,
 };
 pub use effect::{
-    Effect, EffectClass, EffectError, EffectState, ObservedOutcome, Reconciler, effect_key,
-    is_legal_effect_transition,
+    Effect, EffectClass, EffectError, EffectStart, EffectState, ObservedOutcome, Reconciler,
+    effect_key, is_legal_effect_transition,
 };
 pub use human_request::{
     ActionBinding, DeliveryChannel, DeliveryPolicy, FieldType, FieldVisibility, HumanReceipt,

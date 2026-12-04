@@ -176,20 +176,35 @@ pub enum EffectError {
     Held,
 }
 
+/// Who starts an effect, under which claim generation, and when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EffectStart {
+    /// The generation of the claim the effect runs under.
+    pub claim_generation: u64,
+    /// The computer that owns unattended work, if any.
+    pub owner: Option<OwnerComputer>,
+    /// Whether no one is present to answer for the effect.
+    pub unattended: bool,
+    /// When the effect is recorded, in Unix milliseconds.
+    pub now_ms: u64,
+}
+
 impl Effect {
     /// A new effect in state `intended`. Write it before the outside call.
-    #[allow(clippy::too_many_arguments)]
     pub fn intended(
         task_id: &str,
         operation: &str,
         scope: PersonScope,
         class: EffectClass,
         digest: String,
-        claim_generation: u64,
-        owner: Option<OwnerComputer>,
-        unattended: bool,
-        now_ms: u64,
+        start: EffectStart,
     ) -> Self {
+        let EffectStart {
+            claim_generation,
+            owner,
+            unattended,
+            now_ms,
+        } = start;
         Self {
             schema_version: EFFECT_SCHEMA_VERSION,
             effect_key: effect_key(task_id, operation),
