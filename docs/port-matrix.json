@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-04T04:15:05Z",
-  "rightkitHead": "89dbea12682a960de65dd9e7f1eaea0146be6813",
+  "generatedAt": "2026-12-04T04:24:05Z",
+  "rightkitHead": "917c1c8b498e9eddc27efe5293dbd6b9fa97e1ae",
   "legend": [
     {
       "state": "current",
@@ -1594,9 +1594,9 @@
         "github-workflows"
       ],
       "private": false,
-      "source": "0.3.11",
-      "registry": "0.3.9",
-      "staged": "0.3.11",
+      "source": "0.3.12",
+      "registry": "0.3.10",
+      "staged": "0.3.12",
       "dir": "packages/ci",
       "toMoveFrom": {},
       "cells": {
