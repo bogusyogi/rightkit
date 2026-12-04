@@ -194,10 +194,6 @@ impl Secrets {
         self.0.len()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     pub fn map(&self) -> &BTreeMap<String, String> {
         &self.0
     }
@@ -303,10 +299,9 @@ pub struct FileKdfProbe {
     pub kdf: FileKdf,
 }
 
-/// The header of a vault file: the account, the cost, the salt and the wrapped Account Root Key.
+/// The header of a vault file: the cost, the salt and the wrapped Account Root Key.
 #[derive(Deserialize)]
 pub struct FileHeaderProbe {
-    pub account: String,
     pub kdf: FileKdf,
     pub salt: String,
     pub root_key: EnvelopeWire,
