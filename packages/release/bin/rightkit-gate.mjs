@@ -5187,7 +5187,7 @@ if (invokedDirectly) {
     const runArgv = process.argv.slice(2);
     if (recordsRun(runArgv) && !process.env.RK_GATE_RUN_RECORD) {
       const recordsDir = path.join(gateRunsRoot({ env: process.env, platform: process.platform }), "records");
-      for (const dead of closeDeadRuns(recordsDir)) process.stderr.write(`rightkit-gate: an earlier run ended without a verdict: pid ${dead.pid}, started ${dead.startedAt}, in ${dead.cwd}, \`${dead.argv.join(" ")}\`; ${dead.end.reason} (${dead.file})\n`);
+      for (const dead of closeDeadRuns(recordsDir)) process.stderr.write(`rightkit-gate: an earlier run ended without a verdict: pid ${dead.pid}, started ${dead.startedAt}, in ${dead.cwd}, \`${dead.argv.join(" ")}\`; ${dead.end.reason}; by ${dead.end.by} (${dead.file})\n`);
       const record = openRunRecord({ dir: recordsDir, argv: runArgv });
       process.env.RK_GATE_RUN_RECORD = record.file;
       let endSignal = null; let crash = null;
