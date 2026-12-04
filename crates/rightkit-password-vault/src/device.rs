@@ -338,7 +338,8 @@ impl DeviceUnlock {
         self.enroll_root(&root)
     }
 
-    /// Unlock `vault` through the OS. See [`DeviceUnlock::release_root`] for what a failure does.
+    /// Unlock `vault` through the OS. A key that can never open again retires the record and answers
+    /// [`DeviceError::Invalidated`]; the caller falls back to the password and the Secret Key.
     pub fn unlock(&self, vault: &mut Vault) -> Result<(), DeviceError> {
         self.check_account(vault)?;
         let root = self.release_root()?;
