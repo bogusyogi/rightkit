@@ -21,6 +21,14 @@ A local encrypted credential vault for a password manager: one file that opens o
 
 The host says where the device Secret Key is kept by implementing `engine::SecretKeyStore`. Feature `os-keystore` adds `engine::OsKeyStore`, which keeps it in the OS credential store through `rightkit-credentials`. A device with no stored Secret Key answers `secret_key_needed` until the owner types it from the kit.
 
+## Matching
+
+A credential fills only where the owner saved it: the exact scheme, host and port, or an alias the owner listed. There are no
+wildcards and no registrable-domain matches, `http` is refused (loopback only when `MatchPolicy::allow_loopback` is set), and
+mixed-script, look-alike, IP-literal and ambiguous hosts are refused. Apps match on explicit identifiers (bundle id plus team id,
+package family name or signed publisher plus exe name, package plus signing certificate), never on a window title.
+`validate_rp_id` needs a `PublicSuffixList` from the host. `corpus_check` runs the phishing corpus.
+
 ## Broker (feature `broker`)
 
 `broker::Broker::start(suite, commands, BrokerConfig::new(service, version, window_app, cli_app, signer))` hosts the

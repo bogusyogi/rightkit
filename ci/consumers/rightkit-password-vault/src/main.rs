@@ -792,6 +792,7 @@ fn client() {
 }
 
 fn main() {
+    rightkit_password_vault::corpus_check().expect("matcher corpus");
     vault_file();
     origins();
     generator();
