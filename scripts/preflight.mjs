@@ -56,7 +56,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { RULES as APP_RULES, main as appCheckMain, readJson, readText, runRules as runAppRules } from "../packages/release/app-check.mjs";
+import { RULES as APP_RULES, COMPILE_TIER_IDS, main as appCheckMain, readJson, readText, runRules as runAppRules } from "../packages/release/app-check.mjs";
 import { writePerformanceDiagnostic } from "../packages/release/performance-diagnostic.mjs";
 import { cargoRecipe } from "./ci/consumer-recipes.mjs";
 import { validatePackedClosure, validateRecipeEntry } from "./ci/npm-recipe-consumer.mjs";
@@ -630,6 +630,11 @@ export function main(argv, io = {}) {
   // RightKit checks itself with every rule: the compile/release tiers (app-check.mjs TIERS) exist for the apps, not for the owner.
   const args = argv.includes("--rule-tier") ? argv : [...argv, "--rule-tier", "release"];
   const options = { defaultRepo: REPO, rules: RULES, label: "preflight", central: REPO, ...io };
+  // The gate has just passed the compile-tier rules on this exact commit (it names it in RK_PREFLIGHT_COMPILE_TIER_PASSED); running them again
+  // here was repeated work (GC-A27 NN01; 95 s twice on RightKit, rightkit#2053). Only a match on the commit this preflight checks skips them.
+  const at = args.indexOf("--commit");
+  const passed = process.env.RK_PREFLIGHT_COMPILE_TIER_PASSED;
+  if (passed && at >= 0 && args[at + 1] === passed) options.rules = options.rules.filter((rule) => !COMPILE_TIER_IDS.has(rule.id));
   const diagnosticDir = process.env.RIGHTKIT_PREPARATION_DIAGNOSTIC_DIR;
   if (!diagnosticDir) return appCheckMain(args, options);
   const timings = [];
