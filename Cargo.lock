@@ -10141,9 +10141,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-attention"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "axum",
+ "rightkit-agent-task-contract",
  "rightkit-crypto",
  "rightkit-fs",
  "rightkit-time",

@@ -20,3 +20,9 @@ The agent Inbox: what the agent found, the rule and evidence behind it, what it 
 - **Storage.** `InboxStore::update` is one atomic read-modify-write. `FileInboxStore` writes `<state-dir>/attention/inbox.json` with the crate's lock and atomic write; `MemoryInboxStore` suits hosts that persist elsewhere. `Inbox<S>` wraps a store: `raise`, `dismiss`, `mark_handled`, `snooze`, `record_delivery`, `poll`.
 
 The host sends the alert, then calls `record_delivery`; an alert whose send failed is offered again on the next `poll`.
+
+## Human requests and routing to the devices in use (0.2.3)
+
+An inbox item may carry a `HumanRequest` (the records are frozen in `rightkit-agent-task-contract`): `InboxItem::human` holds the request, responses, receipt, opaque locators (hash only) and protected sessions. `HumanRequestPorts` on `Inbox<S>` is the eight ports of R4 `14` section 3: `request_human_input`, `list_pending`, `get_authorized_view` (read only), `submit_response`, `begin_protected_session`, `commit_verified_receipt` (trusted verifiers only), `cancel` and `redeliver`; `revise_human_request` voids the old locators. The four protected kinds are refused until `HumanPolicy::protected_kinds_enabled` is set. The crate has no gateway, link, form or vault, reads no random source (the host passes `Entropy`) and adds no route.
+
+`route_item_for_devices_in_use` routes to every device in use and pushes the phone per `PhonePushPreference` (always when nothing is in use); `route_item` is unchanged.

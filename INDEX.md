@@ -27,7 +27,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-agent-engine-api-platform` | crates.io | 0.1.3 | 0.1.3 | 0.1.3 | ok | agent-api-platform | Agent engine platform HTTP API types |
 | `rightkit-agent-engine-api-sessions` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | agent-api-sessions | Agent engine session HTTP API routes |
 | `rightkit-agent-engine-api-workflows` | crates.io | 0.2.2 | 0.2.2 | 0.2.2 | ok | agent-api-workflows | Agent engine workflow HTTP API: request/response types, error mapping and OpenAPI fragments |
-| `rightkit-agent-engine-attention` | crates.io | 0.2.2 | 0.2.2 | 0.2.2 | ok | agent-attention | Agent attention inbox: unread/needs-input items, snooze, density, quiet hours and deep links as axum routes |
+| `rightkit-agent-engine-attention` | crates.io | 0.2.3 | 0.2.2 | 0.2.3 | staged, not yet published | agent-attention | Agent attention inbox: unread/needs-input items, snooze, density, quiet hours and deep links as axum routes |
 | `rightkit-agent-engine-cli` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | agent-cli | Agent engine command-line argument model |
 | `rightkit-agent-engine-core` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | agent-engine | Agent engine core: the agent turn loop, tool dispatch, permission and approval flow, compaction, goals, guardian and worker agents |
 | `rightkit-agent-engine-history` | crates.io | 0.1.6 | 0.1.6 | 0.1.6 | ok | agent-history | Agent engine conversation history store helpers |

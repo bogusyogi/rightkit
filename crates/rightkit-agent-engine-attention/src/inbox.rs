@@ -25,6 +25,16 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use rightkit_agent_task_contract::human_request::{
+    HUMAN_RECEIPT_SCHEMA_VERSION, HUMAN_REQUEST_SCHEMA_VERSION,
+};
+use rightkit_agent_task_contract::{
+    dedup_key as request_dedup_key, is_legal_request_transition, ActionBinding, DeliveryChannel,
+    DeliveryPolicy, HumanReceipt, HumanRequest, HumanRequestError, HumanResponse, InputField,
+    ModelVisibleResult, PersonScope, ReceiptOutcome, RequestKind, RequestState, Sensitivity,
+    VersionedInputSchema,
+};
+
 use super::QuietHoursResponse;
 use super::QuietHoursWindow;
 
@@ -125,6 +135,10 @@ pub struct InboxItem {
     pub resolved_at: Option<i64>,
     #[serde(default)]
     pub deliveries: Vec<InboxDelivery>,
+    /// The human request this item carries (R4 `14`), with its responses, receipt, locators and
+    /// protected sessions. `None` for every ordinary finding. See [`HumanRecord`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub human: Option<HumanRecord>,
 }
 
 /// What a check hands over to raise an item. The host mints the id.
@@ -252,6 +266,7 @@ pub fn raise(
         expires_at: new.expires_at,
         resolved_at: if expired { Some(now) } else { None },
         deliveries: Vec::new(),
+        human: None,
     });
     Ok(if expired {
         RaiseOutcome::Suppressed {
@@ -269,6 +284,13 @@ fn resolve(items: &mut [InboxItem], id: &str, to: InboxState, now: i64) -> Trans
     };
     if item.state.is_terminal() {
         return Transition::NoChange;
+    }
+    if let Some(human) = item.human.as_mut() {
+        // A person's dismissal of a waiting human request is a denial; "handled" is reached only
+        // when the request is satisfied, through the human ports.
+        if to != InboxState::Dismissed || human.request.transition(RequestState::Denied).is_err() {
+            return Transition::NoChange;
+        }
     }
     item.state = to;
     item.snooze_until = None;
@@ -317,6 +339,11 @@ pub fn record_delivery(items: &mut [InboxItem], id: &str, device_id: &str, now: 
         device_id: device_id.to_string(),
         at: now,
     });
+    if let Some(human) = item.human.as_mut() {
+        if human.request.state == RequestState::Pending {
+            human.request.state = RequestState::Presented;
+        }
+    }
     Transition::Applied
 }
 
@@ -377,6 +404,11 @@ pub fn tick(
             item.state = InboxState::Expired;
             item.snooze_until = None;
             item.resolved_at = Some(now);
+            if let Some(human) = item.human.as_mut() {
+                if !human.request.state.is_terminal() {
+                    human.request.state = RequestState::Expired;
+                }
+            }
             report.expired.push(item.id.clone());
             continue;
         }
@@ -1001,4 +1033,1432 @@ pub fn route_pass<S: InboxStore>(
         }
         owed
     })
+}
+
+// ─── Routing to the devices in use (R5 C-04) ─────────────────────────────────
+
+/// Whether the phone is pushed while some device is in use. With nothing in use the phone is always
+/// pushed, whatever this says.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum PhonePushPreference {
+    /// The phone stays silent while any device is in use. The default.
+    #[default]
+    WhenNothingInUse,
+    /// The phone is added once the item has sat untouched on the devices in use for
+    /// `RoutingSettings::escalate_to_phone_secs` (the behaviour of [`route_item`]).
+    AfterUntouched,
+    /// The phone is pushed together with the devices in use.
+    Always,
+}
+
+/// The devices in use at `now`: presence `Available` and real input within
+/// `RoutingSettings::recent_input_secs`. Any kind counts (a phone in your hand is the device you are
+/// interacting with), so there can be two or more. Ordered by device id.
+pub fn devices_in_use<'a>(
+    devices: &'a [DevicePresence],
+    settings: &RoutingSettings,
+    now: i64,
+) -> Vec<&'a DevicePresence> {
+    let mut in_use: Vec<&DevicePresence> = devices
+        .iter()
+        .filter(|d| d.presence == PresenceState::Available)
+        .filter(|d| {
+            d.last_input_at
+                .is_some_and(|at| now.saturating_sub(at) <= settings.recent_input_secs)
+        })
+        .collect();
+    in_use.sort_by(|a, b| a.device_id.cmp(&b.device_id));
+    in_use
+}
+
+/// Decides where `item` goes at `now` when routing takes the set of devices in use. As
+/// [`route_item`] (not open: nothing; quiet hours hold; urgent goes to the devices in use and every
+/// phone), except that:
+/// - an alert shows on every device in use, not only the one with the newest input;
+/// - the phone is pushed according to `phone_push` while any device is in use, and always when none is.
+///
+/// A device in use is reported with `RouteReason::ComputerInUse` whatever its kind (the reason set is
+/// unchanged so existing hosts keep compiling). Pure; devices already sent the item are not listed.
+pub fn route_item_for_devices_in_use(
+    item: &InboxItem,
+    devices: &[DevicePresence],
+    settings: &RoutingSettings,
+    phone_push: PhonePushPreference,
+    quiet_release_at: Option<i64>,
+    now: i64,
+) -> RouteDecision {
+    if item.state != InboxState::Open {
+        return RouteDecision::empty(RouteReason::NotOpen);
+    }
+    if let Some(release) = quiet_release_at {
+        if release > now && !(item.urgent && settings.urgent_bypasses_quiet_hours) {
+            let mut held = RouteDecision::empty(RouteReason::HeldQuietHours);
+            held.hold_until = Some(release);
+            return held;
+        }
+    }
+
+    let in_use = devices_in_use(devices, settings, now);
+    let in_use_ids: Vec<&str> = in_use.iter().map(|d| d.device_id.as_str()).collect();
+    let phones_not_in_use: Vec<&str> = devices
+        .iter()
+        .filter(|d| d.kind == DeviceKind::Phone)
+        .map(|d| d.device_id.as_str())
+        .filter(|id| !in_use_ids.contains(id))
+        .collect();
+
+    let mut wanted: Vec<&str> = in_use_ids.clone();
+    let mut reason = RouteReason::NoComputerInUse;
+    let mut escalate_phone_at = None;
+
+    if item.urgent {
+        reason = RouteReason::Urgent;
+        wanted.extend(phones_not_in_use.iter().copied());
+    } else if in_use_ids.is_empty() {
+        wanted.extend(phones_not_in_use.iter().copied());
+    } else {
+        reason = RouteReason::ComputerInUse;
+        match phone_push {
+            PhonePushPreference::WhenNothingInUse => {}
+            PhonePushPreference::Always => wanted.extend(phones_not_in_use.iter().copied()),
+            PhonePushPreference::AfterUntouched => {
+                let shown_at = item
+                    .deliveries
+                    .iter()
+                    .filter(|d| in_use_ids.contains(&d.device_id.as_str()))
+                    .map(|d| d.at)
+                    .min()
+                    .unwrap_or(now);
+                let due = shown_at.saturating_add(settings.escalate_to_phone_secs);
+                if now >= due {
+                    reason = RouteReason::EscalatedToPhone;
+                    wanted.extend(phones_not_in_use.iter().copied());
+                } else {
+                    escalate_phone_at = Some(due);
+                }
+            }
+        }
+    }
+
+    if wanted.is_empty() {
+        return RouteDecision::empty(RouteReason::NoReachableDevice);
+    }
+    let deliver_now = wanted
+        .into_iter()
+        .filter(|id| !item.deliveries.iter().any(|d| d.device_id == *id))
+        .map(str::to_string)
+        .collect();
+    RouteDecision {
+        reason,
+        deliver_now,
+        escalate_phone_at,
+        hold_until: None,
+    }
+}
+
+/// As [`route_pass`], over every device the host lists (computers and phones, with their presence and
+/// last real input) and the phone-push preference, so an alert reaches each device in use.
+pub fn route_pass_for_devices_in_use<S: InboxStore>(
+    store: &S,
+    workspace_root: &str,
+    now: i64,
+    devices: &[DevicePresence],
+    settings: &RoutingSettings,
+    phone_push: PhonePushPreference,
+) -> Result<Vec<OwedAlert>, String> {
+    let release = |at: i64| {
+        let seconds = u64::try_from(at).ok()?;
+        super::quiet_hours_release_for_workspace(workspace_root, seconds)
+            .and_then(|end| i64::try_from(end).ok())
+    };
+    store.update(|items| {
+        let ticked = tick(items, now, settings, &release);
+        let release_now = release(now);
+        let mut owed = Vec::new();
+        for item in items.iter().filter(|i| i.state == InboxState::Open) {
+            let fresh =
+                item.created_at >= now - ALERT_MAX_AGE_SECS || ticked.woken.contains(&item.id);
+            if !fresh {
+                continue;
+            }
+            let decision = route_item_for_devices_in_use(
+                item,
+                devices,
+                settings,
+                phone_push,
+                release_now,
+                now,
+            );
+            for device_id in decision.deliver_now {
+                owed.push(OwedAlert {
+                    item_id: item.id.clone(),
+                    urgent: item.urgent,
+                    device_id,
+                });
+            }
+        }
+        owed
+    })
+}
+
+impl<S: InboxStore> Inbox<S> {
+    /// As [`Inbox::poll`], routing with [`route_item_for_devices_in_use`].
+    pub fn poll_for_devices_in_use(
+        &self,
+        now: i64,
+        devices: &[DevicePresence],
+        settings: &RoutingSettings,
+        phone_push: PhonePushPreference,
+        quiet: &QuietHoursResponse,
+        offset_for: &dyn Fn(Option<&str>, i64) -> i32,
+    ) -> Result<PollReport, String> {
+        let release_at = |t: i64| quiet_hours_release_at(quiet, t, offset_for);
+        let release = release_at(now);
+        self.store.update(|items| {
+            let ticked = tick(items, now, settings, &release_at);
+            let decisions = items
+                .iter()
+                .filter(|i| i.state == InboxState::Open)
+                .map(|i| {
+                    (
+                        i.id.clone(),
+                        route_item_for_devices_in_use(i, devices, settings, phone_push, release, now),
+                    )
+                })
+                .collect();
+            PollReport { ticked, decisions }
+        })
+    }
+}
+
+// ─── Human requests (R4 14 section 3; ATT-1) ─────────────────────────────────
+//
+// An inbox item may carry a `HumanRequest` (the record is frozen in `rightkit-agent-task-contract`).
+// The request, its responses, its receipt, its opaque locators and its protected sessions live in the
+// item's `HumanRecord`, so one `InboxStore::update` changes all of them atomically and no second
+// workflow store exists. This section holds the eight ports of R4 14 section 3 as pure functions over
+// the item list plus the `HumanRequestPorts` trait on `Inbox<S>`. It has no gateway, link renderer,
+// form or vault: the host mints ids and supplies entropy, a trusted adapter commits verified receipts,
+// and the four protected kinds stay refused until `HumanPolicy::protected_kinds_enabled` is set (after
+// the vault passes). Times in this section are Unix milliseconds, as in the contract; the item's own
+// times stay Unix seconds.
+
+/// `rule` and `check_id` of an item that carries a human request.
+pub const HUMAN_RULE: &str = "human-request";
+const LOCATOR_PREFIX: &str = "hl_";
+const SESSION_PREFIX: &str = "hs_";
+const LOCATOR_DOMAIN: &str = "rightkit.human-locator.v1";
+const SESSION_DOMAIN: &str = "rightkit.human-session.v1";
+
+/// 256 bits of caller-supplied randomness for one locator or session token (the minimum is 128). The
+/// host draws it from the operating system's random source; an all-zero value is refused.
+pub type Entropy = [u8; 32];
+
+/// One opaque locator, as stored: only its hash. Bound to one request revision, one tenant, one
+/// intended person and one kind. It is a way to open the request, never a credential or approval.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocatorRecord {
+    /// `sha256` hex of the domain-separated locator text.
+    pub locator_hash: String,
+    pub request_id: String,
+    pub request_revision: u64,
+    pub tenant: String,
+    /// The principal the locator is for.
+    pub principal: String,
+    pub kind: RequestKind,
+    pub issued_at_ms: u64,
+    pub expires_at_ms: u64,
+}
+
+/// One protected session (a single-use completion nonce): short-lived, single-purpose, audience-bound.
+/// Only its hash is stored; redeeming it removes it, so a replay finds nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionRecord {
+    pub session_hash: String,
+    pub request_id: String,
+    pub request_revision: u64,
+    pub principal: String,
+    /// What the session was issued to (a trusted view, a device); the submission must name the same.
+    pub audience: String,
+    pub kind: RequestKind,
+    pub issued_at_ms: u64,
+    pub expires_at_ms: u64,
+}
+
+/// Everything the inbox holds for one human request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HumanRecord {
+    pub request: HumanRequest,
+    #[serde(default)]
+    pub responses: Vec<HumanResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<HumanReceipt>,
+    /// Live locators only; a reissue, a revision, a cancel and an expiry remove the earlier ones.
+    #[serde(default)]
+    pub locators: Vec<LocatorRecord>,
+    #[serde(default)]
+    pub sessions: Vec<SessionRecord>,
+    /// Redeliveries made at this revision, against `DeliveryPolicy::max_reminders`.
+    #[serde(default)]
+    pub redeliveries: u32,
+    /// When a locator was last issued at this revision, for `reminder_interval_ms`.
+    #[serde(default)]
+    pub last_issued_at_ms: u64,
+}
+
+/// What the host decides for the whole inbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HumanPolicy {
+    /// Off until the vault passes: private input, credential setup, payment-method setup and browser
+    /// takeover are refused while false.
+    pub protected_kinds_enabled: bool,
+    /// Components (as a receipt names them in `verifier`) that may commit a verified receipt.
+    pub trusted_verifiers: Vec<String>,
+    /// Life of a protected session, in milliseconds (never past the request's own expiry).
+    pub session_ttl_ms: u64,
+}
+
+impl Default for HumanPolicy {
+    fn default() -> Self {
+        HumanPolicy {
+            protected_kinds_enabled: false,
+            trusted_verifiers: Vec::new(),
+            session_ttl_ms: 600_000,
+        }
+    }
+}
+
+/// Why a human-request port refused. Locator and principal failures all read `Refused`, so a caller
+/// learns nothing about which part of a guess was close.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HumanError {
+    /// The contract refused the request, response or receipt.
+    Request(HumanRequestError),
+    /// No human request has this id.
+    NotFound,
+    /// Wrong person, wrong or unknown locator, wrong tenant or kind: fails closed with no detail.
+    Refused,
+    /// The revision named is not the current one.
+    StaleRevision,
+    /// The request has ended or is not in a state that takes this.
+    NotWaiting,
+    /// The request expired (and is now recorded as expired).
+    Expired,
+    /// A sensitive request needs fresh step-up, or a protected one needs a protected session.
+    StepUpRequired,
+    /// The protected session is unknown, used, expired, for another person, audience or request.
+    SessionInvalid,
+    /// The idempotency key was used before with a different answer, or a different receipt arrived.
+    Conflict,
+    /// The receipt is not verified, or its verifier is not a trusted adapter.
+    UntrustedVerifier,
+    /// A receipt outcome this port does not commit (`provided` comes from `submit_response`).
+    OutcomeNotAllowed,
+    /// The entropy was all zero.
+    Entropy,
+    /// Redelivery is used up for this revision.
+    RedeliveryLimit,
+    /// A reminder was sent more recently than `reminder_interval_ms`.
+    RedeliveryTooSoon,
+    /// The store failed.
+    Store(String),
+}
+
+impl std::fmt::Display for HumanError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HumanError::Request(e) => write!(f, "{e}"),
+            HumanError::NotFound => write!(f, "no such human request"),
+            HumanError::Refused => write!(f, "refused"),
+            HumanError::StaleRevision => write!(f, "the request has a newer revision"),
+            HumanError::NotWaiting => write!(f, "the request is not waiting for this"),
+            HumanError::Expired => write!(f, "the request has expired"),
+            HumanError::StepUpRequired => write!(f, "step-up verification is required"),
+            HumanError::SessionInvalid => write!(f, "the protected session is not valid"),
+            HumanError::Conflict => write!(f, "conflicts with what was already recorded"),
+            HumanError::UntrustedVerifier => write!(f, "the receipt is not from a trusted adapter"),
+            HumanError::OutcomeNotAllowed => write!(f, "this port does not commit that outcome"),
+            HumanError::Entropy => write!(f, "the entropy is all zero"),
+            HumanError::RedeliveryLimit => write!(f, "redelivery limit reached"),
+            HumanError::RedeliveryTooSoon => write!(f, "redelivered too recently"),
+            HumanError::Store(e) => write!(f, "store: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for HumanError {}
+
+impl From<HumanRequestError> for HumanError {
+    fn from(e: HumanRequestError) -> Self {
+        HumanError::Request(e)
+    }
+}
+
+/// The authenticated context a request is created in. Every id here comes from the gateway's
+/// authenticated context, never from a model's text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HumanRequestContext {
+    pub tenant: String,
+    pub subject: PersonScope,
+    /// The principal that may answer.
+    pub responder: String,
+    pub agent_id: String,
+    pub task_id: String,
+    pub checkpoint_id: String,
+    pub step_id: String,
+    pub policy_epoch: u64,
+}
+
+/// What a model may propose, validated by the gateway against the registered operation schema: the
+/// kind, the missing input, the purpose and a safe explanation; the gateway fills the rest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HumanRequestProposal {
+    pub kind: RequestKind,
+    pub purpose: String,
+    pub schema: VersionedInputSchema,
+    pub binding: ActionBinding,
+    pub sensitivity: Sensitivity,
+    pub delivery: DeliveryPolicy,
+    pub expires_at_ms: u64,
+}
+
+/// A created request: the reference a task waits on. `locator` is the plaintext locator, shown once,
+/// present only when the delivery policy names a channel beyond the inbox; it must not reach a model.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RequestRef {
+    pub request_id: String,
+    pub revision: u64,
+    pub state: RequestState,
+    /// False when a request with the same dedup key already existed and this is that one.
+    pub created: bool,
+    pub locator: Option<String>,
+}
+
+impl std::fmt::Debug for RequestRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RequestRef")
+            .field("request_id", &self.request_id)
+            .field("revision", &self.revision)
+            .field("state", &self.state)
+            .field("created", &self.created)
+            .field("locator", &self.locator.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
+}
+
+/// One waiting request in the list: no values, no locator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingRequest {
+    pub request_id: String,
+    pub revision: u64,
+    pub kind: RequestKind,
+    pub purpose: String,
+    pub sensitivity: Sensitivity,
+    pub state: RequestState,
+    pub task_id: String,
+    pub agent_id: String,
+    pub expires_at_ms: u64,
+}
+
+/// What an authorised person sees to answer a request. Built from the stored request only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthorizedView {
+    pub request_id: String,
+    pub revision: u64,
+    pub kind: RequestKind,
+    pub purpose: String,
+    pub sensitivity: Sensitivity,
+    pub state: RequestState,
+    pub expires_at_ms: u64,
+    pub fields: Vec<InputField>,
+    /// Names already answered by a partial submission at this revision.
+    pub answered: Vec<String>,
+    /// True when answering needs step-up (anything above ordinary sensitivity).
+    pub needs_step_up: bool,
+}
+
+/// A protected session handed to the trusted view, shown once.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SessionGrant {
+    pub token: String,
+    pub expires_at_ms: u64,
+}
+
+impl std::fmt::Debug for SessionGrant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionGrant")
+            .field("token", &"<redacted>")
+            .field("expires_at_ms", &self.expires_at_ms)
+            .finish()
+    }
+}
+
+/// The inputs of `begin_protected_session`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProtectedSessionRequest<'a> {
+    pub request_id: &'a str,
+    pub revision: u64,
+    /// The authenticated principal.
+    pub principal: &'a str,
+    /// What the session is for (the trusted view or device that will use it).
+    pub audience: &'a str,
+    /// Whether the host has verified fresh step-up for this principal and this request.
+    pub step_up_verified: bool,
+}
+
+/// A protected session as the submission presents it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionPresentation<'a> {
+    pub token: &'a str,
+    pub audience: &'a str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubmitOutcome {
+    /// A partial answer was recorded; the request stays where it was.
+    Partial,
+    /// The answer was recorded and the request waits for a trusted adapter's verified receipt.
+    AwaitingVerification,
+    /// The request is satisfied. `wakes_task` is the contract's `wakes_task` for the receipt.
+    Satisfied { wakes_task: bool },
+    /// The same idempotency key was submitted before with the same answer; nothing changed.
+    Duplicate,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmitReport {
+    pub outcome: SubmitOutcome,
+    pub state: RequestState,
+    pub result: ModelVisibleResult,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitReport {
+    pub state: RequestState,
+    pub wakes_task: bool,
+    /// True when this exact receipt was committed before; nothing changed.
+    pub duplicate: bool,
+    pub result: ModelVisibleResult,
+}
+
+/// A redelivery: the fresh plaintext locator (shown once; `None` when the policy has only the inbox) and
+/// how many redeliveries this revision has used.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Redelivery {
+    pub locator: Option<String>,
+    pub count: u32,
+}
+
+impl std::fmt::Debug for Redelivery {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Redelivery")
+            .field("locator", &self.locator.as_ref().map(|_| "<redacted>"))
+            .field("count", &self.count)
+            .finish()
+    }
+}
+
+fn secs_floor(ms: u64) -> i64 {
+    i64::try_from(ms / 1000).unwrap_or(i64::MAX)
+}
+
+fn secs_ceil(ms: u64) -> i64 {
+    i64::try_from(ms.div_ceil(1000)).unwrap_or(i64::MAX)
+}
+
+fn token_hash(domain: &str, token: &str) -> String {
+    let mut bytes = Vec::with_capacity(domain.len() + 1 + token.len());
+    bytes.extend_from_slice(domain.as_bytes());
+    bytes.push(0);
+    bytes.extend_from_slice(token.as_bytes());
+    rightkit_crypto::hex_encode(&rightkit_crypto::sha256(&bytes))
+}
+
+fn mint_token(prefix: &str, entropy: &Entropy) -> Result<String, HumanError> {
+    if entropy.iter().all(|b| *b == 0) {
+        return Err(HumanError::Entropy);
+    }
+    Ok(format!("{prefix}{}", rightkit_crypto::hex_encode(entropy)))
+}
+
+fn wants_link(policy: &DeliveryPolicy) -> bool {
+    policy.channels.iter().any(|c| *c != DeliveryChannel::Inbox)
+}
+
+/// Replaces every earlier locator with a fresh one when the delivery policy has a channel beyond the
+/// inbox, and returns its plaintext. The earlier ones stop working either way.
+fn issue_locator(
+    rec: &mut HumanRecord,
+    entropy: &Entropy,
+    now_ms: u64,
+) -> Result<Option<String>, HumanError> {
+    rec.locators.clear();
+    if !wants_link(&rec.request.delivery) {
+        return Ok(None);
+    }
+    let token = mint_token(LOCATOR_PREFIX, entropy)?;
+    rec.locators.push(LocatorRecord {
+        locator_hash: token_hash(LOCATOR_DOMAIN, &token),
+        request_id: rec.request.request_id.clone(),
+        request_revision: rec.request.revision,
+        tenant: rec.request.tenant.clone(),
+        principal: rec.request.responder.clone(),
+        kind: rec.request.kind,
+        issued_at_ms: now_ms,
+        expires_at_ms: rec.request.expires_at_ms,
+    });
+    rec.last_issued_at_ms = now_ms;
+    Ok(Some(token))
+}
+
+fn locator_opens(rec: &HumanRecord, locator: &str, principal: &str, now_ms: u64) -> bool {
+    let hash = token_hash(LOCATOR_DOMAIN, locator);
+    let mut opens = false;
+    for l in &rec.locators {
+        let same = rightkit_crypto::ct_eq(l.locator_hash.as_bytes(), hash.as_bytes());
+        let bound = l.request_id == rec.request.request_id
+            && l.request_revision == rec.request.revision
+            && l.tenant == rec.request.tenant
+            && l.principal == principal
+            && l.kind == rec.request.kind
+            && now_ms < l.expires_at_ms;
+        opens |= same & bound;
+    }
+    opens
+}
+
+fn latest_response(rec: &HumanRecord) -> Option<&HumanResponse> {
+    rec.responses
+        .iter()
+        .rev()
+        .find(|r| r.request_revision == rec.request.revision)
+}
+
+/// Marks the request expired once its time has passed and clears what could still open it.
+fn expire_if_due(rec: &mut HumanRecord, now_ms: u64) -> bool {
+    if rec.request.state.is_terminal() || !rec.request.is_expired(now_ms) {
+        return false;
+    }
+    rec.request.state = RequestState::Expired;
+    rec.locators.clear();
+    rec.sessions.clear();
+    true
+}
+
+/// Brings the item's own state in line with its request: satisfied is handled, denied, cancelled and
+/// revoked are dismissed, expired is expired.
+fn sync_item_state(item: &mut InboxItem, now_secs: i64) {
+    let Some(human) = item.human.as_ref() else {
+        return;
+    };
+    let to = match human.request.state {
+        RequestState::Satisfied => InboxState::Handled,
+        RequestState::Denied | RequestState::Cancelled | RequestState::Revoked => {
+            InboxState::Dismissed
+        }
+        RequestState::Expired => InboxState::Expired,
+        _ => return,
+    };
+    if !item.state.is_terminal() {
+        item.state = to;
+        item.snooze_until = None;
+        item.resolved_at = Some(now_secs);
+    }
+}
+
+fn find_human_item<'a>(
+    items: &'a mut [InboxItem],
+    request_id: &str,
+) -> Result<&'a mut InboxItem, HumanError> {
+    items
+        .iter_mut()
+        .find(|i| i.id == request_id && i.human.is_some())
+        .ok_or(HumanError::NotFound)
+}
+
+/// Runs `f` on the record of request `request_id`, then syncs the item state, also when `f` refused
+/// (a lazy expiry it recorded must reach the item).
+fn with_human<R>(
+    items: &mut [InboxItem],
+    request_id: &str,
+    now_ms: u64,
+    f: impl FnOnce(&mut HumanRecord) -> Result<R, HumanError>,
+) -> Result<R, HumanError> {
+    let item = find_human_item(items, request_id)?;
+    let result = match item.human.as_mut() {
+        Some(rec) => f(rec),
+        None => Err(HumanError::NotFound),
+    };
+    sync_item_state(item, secs_floor(now_ms));
+    result
+}
+
+fn request_ref(rec: &HumanRecord, created: bool, locator: Option<String>) -> RequestRef {
+    RequestRef {
+        request_id: rec.request.request_id.clone(),
+        revision: rec.request.revision,
+        state: rec.request.state,
+        created,
+        locator,
+    }
+}
+
+/// Port `request_human_input`: validates the proposal in its authenticated context, writes the request
+/// as a waiting inbox item (dedup by task, step, kind and revision) and returns the reference the task
+/// waits on. A request with the same dedup key returns the existing one with `created` false. Protected
+/// kinds are refused while `policy.protected_kinds_enabled` is false.
+pub fn raise_human_request(
+    items: &mut Vec<InboxItem>,
+    ctx: &HumanRequestContext,
+    proposal: HumanRequestProposal,
+    request_id: String,
+    entropy: &Entropy,
+    policy: &HumanPolicy,
+    now_ms: u64,
+) -> Result<RequestRef, HumanError> {
+    let revision = 1;
+    let key = request_dedup_key(&ctx.task_id, &ctx.step_id, proposal.kind, revision);
+    if let Some(rec) = items
+        .iter()
+        .filter_map(|i| i.human.as_ref())
+        .find(|h| h.request.dedup_key == key)
+    {
+        return Ok(request_ref(rec, false, None));
+    }
+    let mut request = HumanRequest {
+        schema_version: HUMAN_REQUEST_SCHEMA_VERSION,
+        request_id: request_id.clone(),
+        revision,
+        tenant: ctx.tenant.clone(),
+        subject: ctx.subject.clone(),
+        responder: ctx.responder.clone(),
+        agent_id: ctx.agent_id.clone(),
+        task_id: ctx.task_id.clone(),
+        checkpoint_id: ctx.checkpoint_id.clone(),
+        step_id: ctx.step_id.clone(),
+        kind: proposal.kind,
+        purpose: proposal.purpose,
+        schema: proposal.schema,
+        binding: proposal.binding,
+        policy_epoch: ctx.policy_epoch,
+        created_at_ms: now_ms,
+        expires_at_ms: proposal.expires_at_ms,
+        sensitivity: proposal.sensitivity,
+        delivery: proposal.delivery,
+        dedup_key: key.clone(),
+        state: RequestState::Proposed,
+    };
+    request.check_create(policy.protected_kinds_enabled)?;
+    request.transition(RequestState::Validated)?;
+    request.transition(RequestState::Pending)?;
+    let outcome = raise(
+        items,
+        NewInboxItem {
+            id: request_id.clone(),
+            finding: request.purpose.clone(),
+            rule: HUMAN_RULE.to_string(),
+            check_id: HUMAN_RULE.to_string(),
+            fact_ids: vec![key],
+            evidence_ids: Vec::new(),
+            proposed_actions: Vec::new(),
+            confidence: None,
+            missing_information: Vec::new(),
+            urgent: false,
+            expires_at: Some(secs_ceil(request.expires_at_ms)),
+        },
+        secs_floor(now_ms),
+    )
+    .map_err(HumanError::Store)?;
+    match outcome {
+        RaiseOutcome::Created { .. } => {}
+        RaiseOutcome::AlreadyOpen { id } | RaiseOutcome::Suppressed { id, .. } => {
+            let existing = items
+                .iter()
+                .find(|i| i.id == id)
+                .and_then(|i| i.human.as_ref())
+                .ok_or(HumanError::Conflict)?;
+            return Ok(request_ref(existing, false, None));
+        }
+    }
+    let mut rec = HumanRecord {
+        request,
+        responses: Vec::new(),
+        receipt: None,
+        locators: Vec::new(),
+        sessions: Vec::new(),
+        redeliveries: 0,
+        last_issued_at_ms: now_ms,
+    };
+    let locator = issue_locator(&mut rec, entropy, now_ms)?;
+    let reference = request_ref(&rec, true, locator);
+    if let Some(item) = items.iter_mut().find(|i| i.id == request_id) {
+        item.human = Some(rec);
+    }
+    Ok(reference)
+}
+
+/// Port `list_pending`: the requests `responder` may answer that are still waiting, soonest expiry
+/// first. No values and no locators.
+pub fn list_pending_human_requests(
+    items: &[InboxItem],
+    responder: &str,
+    now_ms: u64,
+) -> Vec<PendingRequest> {
+    let mut pending: Vec<PendingRequest> = items
+        .iter()
+        .filter_map(|i| i.human.as_ref())
+        .filter(|h| {
+            h.request.responder == responder
+                && h.request.state.is_waiting()
+                && !h.request.is_expired(now_ms)
+        })
+        .map(|h| PendingRequest {
+            request_id: h.request.request_id.clone(),
+            revision: h.request.revision,
+            kind: h.request.kind,
+            purpose: h.request.purpose.clone(),
+            sensitivity: h.request.sensitivity,
+            state: h.request.state,
+            task_id: h.request.task_id.clone(),
+            agent_id: h.request.agent_id.clone(),
+            expires_at_ms: h.request.expires_at_ms,
+        })
+        .collect();
+    pending.sort_by(|a, b| {
+        a.expires_at_ms
+            .cmp(&b.expires_at_ms)
+            .then(a.request_id.cmp(&b.request_id))
+    });
+    pending
+}
+
+/// Port `get_authorized_view`. Read only, so a GET, a HEAD, a preview or a prefetch of a link never
+/// redeems or changes anything. `principal` is the authenticated principal; with a `locator` it must
+/// open this request at this revision for this principal, tenant and kind. Any failure before the
+/// principal matches reads `Refused`.
+pub fn get_authorized_human_view(
+    items: &[InboxItem],
+    request_id: &str,
+    principal: &str,
+    locator: Option<&str>,
+    now_ms: u64,
+) -> Result<AuthorizedView, HumanError> {
+    let rec = items
+        .iter()
+        .find(|i| i.id == request_id)
+        .and_then(|i| i.human.as_ref())
+        .ok_or(HumanError::Refused)?;
+    if rec.request.responder != principal {
+        return Err(HumanError::Refused);
+    }
+    if let Some(locator) = locator {
+        if !locator_opens(rec, locator, principal, now_ms) {
+            return Err(HumanError::Refused);
+        }
+    }
+    if !rec.request.state.is_waiting() {
+        return Err(HumanError::NotWaiting);
+    }
+    if rec.request.is_expired(now_ms) {
+        return Err(HumanError::Expired);
+    }
+    let answered = rec
+        .responses
+        .iter()
+        .filter(|r| r.request_revision == rec.request.revision)
+        .flat_map(|r| r.fields.iter().map(|f| f.name.clone()))
+        .collect();
+    Ok(AuthorizedView {
+        request_id: rec.request.request_id.clone(),
+        revision: rec.request.revision,
+        kind: rec.request.kind,
+        purpose: rec.request.purpose.clone(),
+        sensitivity: rec.request.sensitivity,
+        state: rec.request.state,
+        expires_at_ms: rec.request.expires_at_ms,
+        fields: rec.request.schema.fields.clone(),
+        answered,
+        needs_step_up: rec.request.sensitivity != Sensitivity::Ordinary,
+    })
+}
+
+/// Port `submit_response`. Matches by request id and revision only. The same idempotency key records
+/// one response (a repeat with the same answer is a `Duplicate`, with another a `Conflict`). A late
+/// answer after cancel, expiry or revocation is refused and resumes nothing. A protected request needs
+/// a protected session, redeemed atomically with the final answer (a partial answer does not spend
+/// it). A partial answer leaves the request where it was. A final answer to a kind or effect that needs
+/// independent verification leaves the request `validating` until a trusted adapter commits a verified
+/// receipt; any other final answer satisfies it with a `provided` receipt.
+pub fn submit_human_response(
+    items: &mut [InboxItem],
+    request_id: &str,
+    revision: u64,
+    response: HumanResponse,
+    session: Option<SessionPresentation<'_>>,
+    policy: &HumanPolicy,
+    now_ms: u64,
+) -> Result<SubmitReport, HumanError> {
+    with_human(items, request_id, now_ms, |rec| {
+        if response.request_id != request_id || response.request_revision != revision {
+            return Err(HumanError::Request(HumanRequestError::WrongRequest));
+        }
+        if rec.request.revision != revision {
+            return Err(HumanError::StaleRevision);
+        }
+        if response.responder != rec.request.responder || response.scope != rec.request.subject {
+            return Err(HumanError::Refused);
+        }
+        if let Some(prev) = rec
+            .responses
+            .iter()
+            .find(|r| r.request_revision == revision && r.idempotency_key == response.idempotency_key)
+        {
+            if *prev != response {
+                return Err(HumanError::Conflict);
+            }
+            return Ok(SubmitReport {
+                outcome: SubmitOutcome::Duplicate,
+                state: rec.request.state,
+                result: rec.request.model_view(Some(prev), rec.receipt.as_ref()),
+            });
+        }
+        if rec.request.state.is_terminal() {
+            return Err(HumanError::NotWaiting);
+        }
+        if expire_if_due(rec, now_ms) {
+            return Err(HumanError::Expired);
+        }
+        if rec.request.kind.is_protected() && !policy.protected_kinds_enabled {
+            return Err(HumanError::Request(HumanRequestError::ProtectedKindOff));
+        }
+        rec.request.check_response(&response, now_ms)?;
+        if !response.partial
+            && !is_legal_request_transition(rec.request.state, RequestState::ResponseReceived)
+        {
+            return Err(HumanError::Request(HumanRequestError::Transition {
+                from: rec.request.state,
+                to: RequestState::ResponseReceived,
+            }));
+        }
+        let mut redeem = None;
+        if rec.request.sensitivity == Sensitivity::Protected {
+            let Some(presented) = session else {
+                return Err(HumanError::StepUpRequired);
+            };
+            let hash = token_hash(SESSION_DOMAIN, presented.token);
+            let mut found = None;
+            for (index, s) in rec.sessions.iter().enumerate() {
+                let same = rightkit_crypto::ct_eq(s.session_hash.as_bytes(), hash.as_bytes());
+                let bound = s.request_id == rec.request.request_id
+                    && s.request_revision == rec.request.revision
+                    && s.principal == response.responder
+                    && s.audience == presented.audience
+                    && s.kind == rec.request.kind
+                    && now_ms < s.expires_at_ms;
+                if same & bound {
+                    found = Some(index);
+                }
+            }
+            redeem = Some(found.ok_or(HumanError::SessionInvalid)?);
+        }
+        rec.responses.push(response.clone());
+        if response.partial {
+            return Ok(SubmitReport {
+                outcome: SubmitOutcome::Partial,
+                state: rec.request.state,
+                result: rec.request.model_view(None, None),
+            });
+        }
+        if let Some(index) = redeem {
+            rec.sessions.remove(index);
+        }
+        rec.request.transition(RequestState::ResponseReceived)?;
+        rec.request.transition(RequestState::Validating)?;
+        if rec.request.kind.needs_verification() || rec.request.binding.effect_ref.is_some() {
+            return Ok(SubmitReport {
+                outcome: SubmitOutcome::AwaitingVerification,
+                state: rec.request.state,
+                result: rec.request.model_view(Some(&response), None),
+            });
+        }
+        let receipt = HumanReceipt {
+            schema_version: HUMAN_RECEIPT_SCHEMA_VERSION,
+            receipt_id: format!(
+                "hrc_{}",
+                token_hash(
+                    "rightkit.human-receipt.v1",
+                    &format!("{}\0{}\0{}", request_id, revision, response.idempotency_key)
+                )
+            ),
+            request_id: request_id.to_string(),
+            request_revision: revision,
+            scope: rec.request.subject.clone(),
+            outcome: ReceiptOutcome::Provided,
+            verified: false,
+            verifier: None,
+            approval_ref: None,
+            handle: None,
+            masked_label: None,
+            granted_scope: Vec::new(),
+            evidence_ref: None,
+            committed_at_ms: now_ms,
+        };
+        rec.request.check_receipt(&receipt)?;
+        rec.request.transition(RequestState::Satisfied)?;
+        let wakes_task = rec.request.wakes_task(&receipt);
+        let result = rec.request.model_view(Some(&response), Some(&receipt));
+        rec.receipt = Some(receipt);
+        rec.locators.clear();
+        rec.sessions.clear();
+        Ok(SubmitReport {
+            outcome: SubmitOutcome::Satisfied { wakes_task },
+            state: RequestState::Satisfied,
+            result,
+        })
+    })
+}
+
+/// Port `begin_protected_session`: issues a short-lived, single-purpose, audience-bound token for the
+/// trusted view, replacing any earlier one. The host has verified `step_up_verified`; a request above
+/// ordinary sensitivity is refused without it. The token is stored only as a hash.
+pub fn begin_protected_human_session(
+    items: &mut [InboxItem],
+    start: ProtectedSessionRequest<'_>,
+    entropy: &Entropy,
+    policy: &HumanPolicy,
+    now_ms: u64,
+) -> Result<SessionGrant, HumanError> {
+    with_human(items, start.request_id, now_ms, |rec| {
+        if rec.request.revision != start.revision {
+            return Err(HumanError::StaleRevision);
+        }
+        if rec.request.responder != start.principal {
+            return Err(HumanError::Refused);
+        }
+        if rec.request.state.is_terminal() {
+            return Err(HumanError::NotWaiting);
+        }
+        if expire_if_due(rec, now_ms) {
+            return Err(HumanError::Expired);
+        }
+        if !rec.request.state.is_waiting() {
+            return Err(HumanError::NotWaiting);
+        }
+        if rec.request.kind.is_protected() && !policy.protected_kinds_enabled {
+            return Err(HumanError::Request(HumanRequestError::ProtectedKindOff));
+        }
+        if rec.request.sensitivity != Sensitivity::Ordinary && !start.step_up_verified {
+            return Err(HumanError::StepUpRequired);
+        }
+        rightkit_agent_task_contract::check_id("audience", start.audience)
+            .map_err(HumanRequestError::from)?;
+        let token = mint_token(SESSION_PREFIX, entropy)?;
+        let expires_at_ms = now_ms
+            .saturating_add(policy.session_ttl_ms)
+            .min(rec.request.expires_at_ms);
+        rec.sessions.clear();
+        rec.sessions.push(SessionRecord {
+            session_hash: token_hash(SESSION_DOMAIN, &token),
+            request_id: rec.request.request_id.clone(),
+            request_revision: rec.request.revision,
+            principal: start.principal.to_string(),
+            audience: start.audience.to_string(),
+            kind: rec.request.kind,
+            issued_at_ms: now_ms,
+            expires_at_ms,
+        });
+        if matches!(
+            rec.request.state,
+            RequestState::Pending | RequestState::Presented
+        ) {
+            rec.request.transition(RequestState::InProgress)?;
+        }
+        Ok(SessionGrant {
+            token,
+            expires_at_ms,
+        })
+    })
+}
+
+/// Port `commit_verified_receipt`: only a receipt that names a verifier in `policy.trusted_verifiers`
+/// is committed. `verified` satisfies the request (and wakes the task when the contract's
+/// `wakes_task` says so), `denied` and `needs_review` end or hold it. A person's answer is never
+/// committed here: it comes through [`submit_human_response`]. The same receipt twice is a duplicate.
+pub fn commit_verified_human_receipt(
+    items: &mut [InboxItem],
+    receipt: HumanReceipt,
+    policy: &HumanPolicy,
+    now_ms: u64,
+) -> Result<CommitReport, HumanError> {
+    let request_id = receipt.request_id.clone();
+    with_human(items, &request_id, now_ms, |rec| {
+        if let Some(prev) = &rec.receipt {
+            if prev.receipt_id != receipt.receipt_id {
+                return Err(HumanError::NotWaiting);
+            }
+            if *prev != receipt {
+                return Err(HumanError::Conflict);
+            }
+            return Ok(CommitReport {
+                state: rec.request.state,
+                wakes_task: rec.request.wakes_task(prev),
+                duplicate: true,
+                result: rec.request.model_view(latest_response(rec), Some(prev)),
+            });
+        }
+        if rec.request.state.is_terminal() {
+            return Err(HumanError::NotWaiting);
+        }
+        if expire_if_due(rec, now_ms) {
+            return Err(HumanError::Expired);
+        }
+        if rec.request.kind.is_protected() && !policy.protected_kinds_enabled {
+            return Err(HumanError::Request(HumanRequestError::ProtectedKindOff));
+        }
+        if !matches!(
+            receipt.outcome,
+            ReceiptOutcome::Verified | ReceiptOutcome::Denied | ReceiptOutcome::NeedsReview
+        ) {
+            return Err(HumanError::OutcomeNotAllowed);
+        }
+        rec.request.check_receipt(&receipt)?;
+        if receipt.scope != rec.request.subject {
+            return Err(HumanError::Refused);
+        }
+        let trusted = receipt.verified
+            && receipt
+                .verifier
+                .as_ref()
+                .is_some_and(|v| policy.trusted_verifiers.iter().any(|t| t == v));
+        if !trusted {
+            return Err(HumanError::UntrustedVerifier);
+        }
+        match receipt.outcome {
+            ReceiptOutcome::Verified => {
+                match rec.request.state {
+                    RequestState::Pending | RequestState::Presented | RequestState::InProgress => {
+                        rec.request.transition(RequestState::ResponseReceived)?;
+                        rec.request.transition(RequestState::Validating)?;
+                    }
+                    RequestState::ResponseReceived => {
+                        rec.request.transition(RequestState::Validating)?;
+                    }
+                    _ => {}
+                }
+                rec.request.transition(RequestState::Satisfied)?;
+            }
+            ReceiptOutcome::Denied => rec.request.transition(RequestState::Denied)?,
+            _ => {
+                if rec.request.state != RequestState::NeedsReview {
+                    rec.request.transition(RequestState::NeedsReview)?;
+                }
+            }
+        }
+        let wakes_task = rec.request.wakes_task(&receipt);
+        let result = rec.request.model_view(latest_response(rec), Some(&receipt));
+        let state = rec.request.state;
+        rec.receipt = Some(receipt);
+        if state.is_terminal() {
+            rec.locators.clear();
+            rec.sessions.clear();
+        }
+        Ok(CommitReport {
+            state,
+            wakes_task,
+            duplicate: false,
+            result,
+        })
+    })
+}
+
+/// Port `cancel/revoke`. `by` is the responder or the asking agent. Cancelling an ended request is a
+/// no-change; a later answer to a cancelled or revoked request resumes nothing. Every locator and
+/// session is dropped.
+pub fn cancel_human_request(
+    items: &mut [InboxItem],
+    request_id: &str,
+    by: &str,
+    revoke: bool,
+    now_ms: u64,
+) -> Result<Transition, HumanError> {
+    with_human(items, request_id, now_ms, |rec| {
+        if by != rec.request.responder && by != rec.request.agent_id {
+            return Err(HumanError::Refused);
+        }
+        if rec.request.state.is_terminal() {
+            return Ok(Transition::NoChange);
+        }
+        let to = if revoke {
+            RequestState::Revoked
+        } else {
+            RequestState::Cancelled
+        };
+        rec.request.transition(to)?;
+        rec.locators.clear();
+        rec.sessions.clear();
+        Ok(Transition::Applied)
+    })
+}
+
+fn redeliver_inner(
+    item: &mut InboxItem,
+    entropy: &Entropy,
+    now_ms: u64,
+) -> Result<Redelivery, HumanError> {
+    let Some(rec) = item.human.as_mut() else {
+        return Err(HumanError::NotFound);
+    };
+    if rec.request.state.is_terminal() {
+        return Err(HumanError::NotWaiting);
+    }
+    if expire_if_due(rec, now_ms) {
+        return Err(HumanError::Expired);
+    }
+    if !rec.request.state.is_waiting() {
+        return Err(HumanError::NotWaiting);
+    }
+    if rec.redeliveries >= rec.request.delivery.max_reminders {
+        return Err(HumanError::RedeliveryLimit);
+    }
+    if let Some(interval) = rec.request.delivery.reminder_interval_ms {
+        if now_ms < rec.last_issued_at_ms.saturating_add(interval) {
+            return Err(HumanError::RedeliveryTooSoon);
+        }
+    }
+    let locator = issue_locator(rec, entropy, now_ms)?;
+    rec.last_issued_at_ms = now_ms;
+    rec.redeliveries += 1;
+    let count = rec.redeliveries;
+    item.deliveries.clear();
+    Ok(Redelivery { locator, count })
+}
+
+/// Port `redeliver`: a fresh locator that replaces every earlier one, and the item's delivery history
+/// cleared so routing offers the alert to the devices again. Bounded by `DeliveryPolicy::max_reminders`
+/// per revision and spaced by `reminder_interval_ms`; the underlying request is untouched.
+pub fn redeliver_human_request(
+    items: &mut [InboxItem],
+    request_id: &str,
+    entropy: &Entropy,
+    now_ms: u64,
+) -> Result<Redelivery, HumanError> {
+    let item = find_human_item(items, request_id)?;
+    let result = redeliver_inner(item, entropy, now_ms);
+    sync_item_state(item, secs_floor(now_ms));
+    result
+}
+
+fn revise_inner(
+    item: &mut InboxItem,
+    expires_at_ms: u64,
+    entropy: &Entropy,
+    policy: &HumanPolicy,
+    now_ms: u64,
+) -> Result<RequestRef, HumanError> {
+    let Some(rec) = item.human.as_mut() else {
+        return Err(HumanError::NotFound);
+    };
+    if rec.request.state.is_terminal() {
+        return Err(HumanError::NotWaiting);
+    }
+    if expire_if_due(rec, now_ms) {
+        return Err(HumanError::Expired);
+    }
+    let mut next = rec.request.revised(now_ms, expires_at_ms);
+    next.check_create(policy.protected_kinds_enabled)?;
+    next.transition(RequestState::Validated)?;
+    next.transition(RequestState::Pending)?;
+    let key = next.dedup_key.clone();
+    rec.request = next;
+    rec.redeliveries = 0;
+    rec.sessions.clear();
+    let locator = issue_locator(rec, entropy, now_ms)?;
+    let reference = request_ref(rec, false, locator);
+    item.dedupe_key = dedupe_key(HUMAN_RULE, std::slice::from_ref(&key));
+    item.fact_ids = vec![key];
+    item.expires_at = Some(secs_ceil(expires_at_ms));
+    item.state = InboxState::Open;
+    item.snooze_until = None;
+    item.deliveries.clear();
+    Ok(reference)
+}
+
+/// A new revision of a waiting request after the situation changed (a recipient, amount, scope or
+/// provider state). The earlier revision's locators, sessions and approvals are void, the dedup key
+/// changes and the item is delivered again. An ended request is not reopened: recover it with a new
+/// request.
+pub fn revise_human_request(
+    items: &mut [InboxItem],
+    request_id: &str,
+    expires_at_ms: u64,
+    entropy: &Entropy,
+    policy: &HumanPolicy,
+    now_ms: u64,
+) -> Result<RequestRef, HumanError> {
+    let item = find_human_item(items, request_id)?;
+    let result = revise_inner(item, expires_at_ms, entropy, policy, now_ms);
+    sync_item_state(item, secs_floor(now_ms));
+    result
+}
+
+/// The eight ports of R4 `14` section 3 over an [`Inbox`]. Each runs inside one `InboxStore::update`.
+pub trait HumanRequestPorts {
+    fn request_human_input(
+        &self,
+        ctx: &HumanRequestContext,
+        proposal: HumanRequestProposal,
+        request_id: String,
+        entropy: &Entropy,
+        policy: &HumanPolicy,
+        now_ms: u64,
+    ) -> Result<RequestRef, HumanError>;
+
+    fn list_pending(&self, responder: &str, now_ms: u64) -> Result<Vec<PendingRequest>, HumanError>;
+
+    fn get_authorized_view(
+        &self,
+        request_id: &str,
+        principal: &str,
+        locator: Option<&str>,
+        now_ms: u64,
+    ) -> Result<AuthorizedView, HumanError>;
+
+    fn submit_response(
+        &self,
+        request_id: &str,
+        revision: u64,
+        response: HumanResponse,
+        session: Option<SessionPresentation<'_>>,
+        policy: &HumanPolicy,
+        now_ms: u64,
+    ) -> Result<SubmitReport, HumanError>;
+
+    fn begin_protected_session(
+        &self,
+        start: ProtectedSessionRequest<'_>,
+        entropy: &Entropy,
+        policy: &HumanPolicy,
+        now_ms: u64,
+    ) -> Result<SessionGrant, HumanError>;
+
+    fn commit_verified_receipt(
+        &self,
+        receipt: HumanReceipt,
+        policy: &HumanPolicy,
+        now_ms: u64,
+    ) -> Result<CommitReport, HumanError>;
+
+    fn cancel(
+        &self,
+        request_id: &str,
+        by: &str,
+        revoke: bool,
+        now_ms: u64,
+    ) -> Result<Transition, HumanError>;
+
+    fn redeliver(
+        &self,
+        request_id: &str,
+        entropy: &Entropy,
+        now_ms: u64,
+    ) -> Result<Redelivery, HumanError>;
+}
+
+impl<S: InboxStore> HumanRequestPorts for Inbox<S> {
+    fn request_human_input(
+        &self,
+        ctx: &HumanRequestContext,
+        proposal: HumanRequestProposal,
+        request_id: String,
+        entropy: &Entropy,
+        policy: &HumanPolicy,
+        now_ms: u64,
+    ) -> Result<RequestRef, HumanError> {
+        self.store
+            .update(|items| {
+                raise_human_request(items, ctx, proposal, request_id, entropy, policy, now_ms)
+            })
+            .map_err(HumanError::Store)?
+    }
+
+    fn list_pending(&self, responder: &str, now_ms: u64) -> Result<Vec<PendingRequest>, HumanError> {
+        self.store
+            .update(|items| list_pending_human_requests(items, responder, now_ms))
+            .map_err(HumanError::Store)
+    }
+
+    fn get_authorized_view(
+        &self,
+        request_id: &str,
+        principal: &str,
+        locator: Option<&str>,
+        now_ms: u64,
+    ) -> Result<AuthorizedView, HumanError> {
+        self.store
+            .update(|items| get_authorized_human_view(items, request_id, principal, locator, now_ms))
+            .map_err(HumanError::Store)?
+    }
+
+    fn submit_response(
+        &self,
+        request_id: &str,
+        revision: u64,
+        response: HumanResponse,
+        session: Option<SessionPresentation<'_>>,
+        policy: &HumanPolicy,
+        now_ms: u64,
+    ) -> Result<SubmitReport, HumanError> {
+        self.store
+            .update(|items| {
+                submit_human_response(items, request_id, revision, response, session, policy, now_ms)
+            })
+            .map_err(HumanError::Store)?
+    }
+
+    fn begin_protected_session(
+        &self,
+        start: ProtectedSessionRequest<'_>,
+        entropy: &Entropy,
+        policy: &HumanPolicy,
+        now_ms: u64,
+    ) -> Result<SessionGrant, HumanError> {
+        self.store
+            .update(|items| begin_protected_human_session(items, start, entropy, policy, now_ms))
+            .map_err(HumanError::Store)?
+    }
+
+    fn commit_verified_receipt(
+        &self,
+        receipt: HumanReceipt,
+        policy: &HumanPolicy,
+        now_ms: u64,
+    ) -> Result<CommitReport, HumanError> {
+        self.store
+            .update(|items| commit_verified_human_receipt(items, receipt, policy, now_ms))
+            .map_err(HumanError::Store)?
+    }
+
+    fn cancel(
+        &self,
+        request_id: &str,
+        by: &str,
+        revoke: bool,
+        now_ms: u64,
+    ) -> Result<Transition, HumanError> {
+        self.store
+            .update(|items| cancel_human_request(items, request_id, by, revoke, now_ms))
+            .map_err(HumanError::Store)?
+    }
+
+    fn redeliver(
+        &self,
+        request_id: &str,
+        entropy: &Entropy,
+        now_ms: u64,
+    ) -> Result<Redelivery, HumanError> {
+        self.store
+            .update(|items| redeliver_human_request(items, request_id, entropy, now_ms))
+            .map_err(HumanError::Store)?
+    }
 }
