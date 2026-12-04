@@ -98,7 +98,7 @@ Limit: the guard binds the worker to what it was told. It does not stop a worker
 
 ## Pairing and recovery (/v2/pair, /v2/recovery)
 
-Routes for enrolling a new device, written against the RightPass client (`web/src/enroll/transport.ts`). The new or recovering device has no sync token, so these routes carry their own credentials, a per-address and per-account request budget (D1 counters in `v2_throttle`; the address is stored only as a truncated hash) and a body size limit. Times are unix milliseconds. `rightpass` must be in `ALLOWED_APPS` for `/v2/recovery` (the recovery routes name no app). The browser calls these cross-origin; this worker sends no CORS headers (see Differences from the spec).
+Routes for enrolling a new device, written against the RightPass client (`web/src/enroll/transport.ts`). The new or recovering device has no sync token, so these routes carry their own credentials, a per-address and per-account request budget (D1 counters in `v2_throttle`; the address is stored only as a truncated hash) and a body size limit. Times are unix milliseconds. The recovery routes name no app: they serve `RECOVERY_APP` (default `rightpass`), which must be in `ALLOWED_APPS`. The browser calls these cross-origin, so the web vault's origin must be listed in `WEB_ORIGINS` (see Limits).
 
 | Route | Credential | Answer |
 | --- | --- | --- |
@@ -153,6 +153,8 @@ Worker settings:
 | `ACCOUNT_STORAGE_CAP_BYTES` | 52428800 | Stored ciphertext per account across zones and the operation log. Growth beyond it is refused per record or op; v1 tombstones always pass |
 | `BLOB_SPILL_BYTES` | 65536 | Larger bodies go to R2 under `{app}/{account}/{zone}/{sha256(name)}/{sha256(body)}` (v1 only) |
 | `TOMBSTONE_COMPACT_DAYS` | 90 | See compaction |
+| `WEB_ORIGINS` | unset | Comma-separated exact origins (for example `https://vault.example`) that may call `/v2` from a browser. For an `Origin` on the list the worker answers an `OPTIONS` preflight on `/v2/*` with 204 and sends `Access-Control-Allow-Origin: <origin>` and `Vary: Origin` on every `/v2` response, errors included (`Allow-Methods: GET, POST, DELETE`, `Allow-Headers: authorization, content-type`, `Max-Age: 600`). Never `*`, never credentials. Unset, or an origin not listed: no CORS headers, the browser blocks the call. `/v1` is not covered |
+| `RECOVERY_APP` | `rightpass` | App id of the accounts served by `/v2/recovery`; it must also be in `ALLOWED_APPS` |
 
 Statement cost per request (each statement in a `batch()` counts as a query):
 
@@ -218,7 +220,7 @@ Compared with `crates/rightkit-sync/HTTP-PROTOCOL.md` as of 2026-10-16:
 - Duplicate names in one save: the spec is silent; the worker answers `invalid_record` for the second occurrence.
 - Compaction: the spec says a server MAY drop `enc` on old tombstones. This worker never drops an inline `enc` (see above); the spec's compaction paragraph describes the weaker behavior and should say that a tombstone's sealed `enc` is kept.
 - 503 `Retry-After`: this worker never answers 503; Cloudflare platform errors reach clients as 5xx without a code.
-- Browser access: the RightPass client calls `/v2/pair` and `/v2/recovery` from the web app's origin with an `Authorization` header and a JSON body, which a browser preflights. This worker answers no `OPTIONS` request and sends no CORS headers (neither did `/v1`), so those calls work only if the app and the worker share an origin (a route on the app's host) or CORS is added in front of the worker. Not decided here: it needs an allowed-origin setting.
+- Browser access: CORS exists only for `/v2` and only for origins in `WEB_ORIGINS` (see Limits); `/v1` still sends no CORS headers.
 - `/v2` is not part of `HTTP-PROTOCOL.md`. It adds 409 (conflicts: `seq_taken`, checkpoint and log-rollback codes) and 422 (a refusal that no retry changes) answers; a v1 client never sees them.
 
 ## Deploy

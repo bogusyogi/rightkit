@@ -7,7 +7,6 @@ import { fromHex } from './codec.js';
 import { ed25519Available, verifyEd25519 } from './ed25519.js';
 import {
   RECOVERY_ACCOUNT_PER_MIN,
-  RECOVERY_APP,
   RECOVERY_BUNDLE_MAX_CHARS,
   RECOVERY_CHALLENGE_TTL_MS,
   RECOVERY_ENROLL_BYTES,
@@ -68,6 +67,8 @@ const encoder = new TextEncoder();
 const DUMMY_KEY = Uint8Array.of(1, ...new Array<number>(31).fill(0));
 const DUMMY_SIGNATURE = new Uint8Array(64);
 
+const appOf = (env: Env): string => config(env).recoveryApp;
+
 function method(req: Request, ...allowed: string[]): void {
   if (!allowed.includes(req.method)) throw new HttpError(405, 'method_not_allowed', `use ${allowed.join(' or ')}`);
 }
@@ -103,7 +104,7 @@ interface LockRow {
 const ROW_SQL = 'SELECT verifier, generation, state, meta, statements, webauthn FROM v2_recovery WHERE app = ?1 AND account_id = ?2';
 
 export async function routeRecovery(req: Request, env: Env, path: string, _url: URL, nowMs: number): Promise<Response> {
-  if (!config(env).allowedApps.has(RECOVERY_APP)) throw new HttpError(403, 'app_not_allowed', 'recovery is not enabled on this worker');
+  if (!config(env).allowedApps.has(appOf(env))) throw new HttpError(403, 'app_not_allowed', 'recovery is not enabled on this worker');
   switch (path) {
     case '/v2/recovery/challenge':
       method(req, 'POST');
@@ -133,8 +134,8 @@ export async function routeRecovery(req: Request, env: Env, path: string, _url: 
 
 /** Count this attempt for the account and refuse while it is locked out. Returns the lockout row, if any. */
 async function gate(env: Env, account: string, nowMs: number): Promise<LockRow | null> {
-  const db = await homeShard(env, RECOVERY_APP, account);
-  const key = `${RECOVERY_APP}|${account}`;
+  const db = await homeShard(env, appOf(env), account);
+  const key = `${appOf(env)}|${account}`;
   const [counted, lock] = await db.batch([
     db.prepare(BUMP_SQL).bind('acct_recovery', key, windowStart(nowMs)),
     db.prepare("SELECT strikes, until, count FROM v2_throttle WHERE scope = 'rec_lock' AND key = ?1 AND window_start = 0").bind(key),
@@ -153,13 +154,13 @@ async function fail(env: Env, account: string, prior: LockRow | null, nowMs: num
   const strikes = (prior && !quiet ? prior.strikes : 0) + 1;
   const until =
     strikes >= RECOVERY_LOCK_AFTER ? nowMs + Math.min(RECOVERY_LOCK_BASE_MS * 2 ** Math.min(strikes - RECOVERY_LOCK_AFTER, 20), RECOVERY_LOCK_MAX_MS) : 0;
-  const db = await homeShard(env, RECOVERY_APP, account);
+  const db = await homeShard(env, appOf(env), account);
   await db
     .prepare(
       `INSERT INTO v2_throttle (scope, key, window_start, count, strikes, until) VALUES ('rec_lock', ?1, 0, ?2, ?3, ?4)
        ON CONFLICT (scope, key, window_start) DO UPDATE SET count = excluded.count, strikes = excluded.strikes, until = excluded.until`,
     )
-    .bind(`${RECOVERY_APP}|${account}`, nowMs, strikes, until)
+    .bind(`${appOf(env)}|${account}`, nowMs, strikes, until)
     .run();
   event('sync.v2.recovery_failed', { strikes });
   throw failed();
@@ -171,7 +172,7 @@ async function challengeRoute(env: Env, req: Request, nowMs: number, kind: 'chal
   const lookup = kind === 'challenge' ? hex(body.lookup, 32, 'lookup') : '';
   await gate(env, account, nowMs);
 
-  const db = await homeShard(env, RECOVERY_APP, account);
+  const db = await homeShard(env, appOf(env), account);
   const id = randomHex(32);
   const expiresAt = nowMs + RECOVERY_CHALLENGE_TTL_MS;
   const [, row] = await db.batch([
@@ -179,8 +180,8 @@ async function challengeRoute(env: Env, req: Request, nowMs: number, kind: 'chal
       .prepare(
         `INSERT INTO v2_recovery_tokens (id, kind, app, account_id, lookup, generation, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)`,
       )
-      .bind(id, kind, RECOVERY_APP, account, lookup, nowMs, expiresAt),
-    db.prepare('SELECT webauthn FROM v2_recovery WHERE app = ?1 AND account_id = ?2').bind(RECOVERY_APP, account),
+      .bind(id, kind, appOf(env), account, lookup, nowMs, expiresAt),
+    db.prepare('SELECT webauthn FROM v2_recovery WHERE app = ?1 AND account_id = ?2').bind(appOf(env), account),
   ]);
   const audience = new URL(req.url).origin;
   if (kind === 'challenge') return json({ challenge: id, audience, expiresAt });
@@ -208,14 +209,14 @@ async function takeChallenge(
   lookup: string,
   nowMs: number,
 ): Promise<{ expiresAt: number; row: RecoveryRow } | null> {
-  const db = await homeShard(env, RECOVERY_APP, account);
+  const db = await homeShard(env, appOf(env), account);
   const [taken, rec] = await db.batch([
     db
       .prepare(
         `DELETE FROM v2_recovery_tokens WHERE id = ?1 AND kind = ?2 AND app = ?3 AND account_id = ?4 AND lookup = ?5 AND expires_at > ?6 RETURNING expires_at`,
       )
-      .bind(challenge, kind, RECOVERY_APP, account, lookup, nowMs),
-    db.prepare(ROW_SQL).bind(RECOVERY_APP, account),
+      .bind(challenge, kind, appOf(env), account, lookup, nowMs),
+    db.prepare(ROW_SQL).bind(appOf(env), account),
   ]);
   const t = taken!.results[0] as { expires_at: number } | undefined;
   const row = rec!.results[0] as RecoveryRow | undefined;
@@ -231,12 +232,12 @@ async function mintSession(env: Env, account: string, generation: number, nowMs:
     .prepare(
       `INSERT INTO v2_recovery_tokens (id, kind, app, account_id, lookup, generation, created_at, expires_at) VALUES (?1, 'session', ?2, ?3, '', ?4, ?5, ?6)`,
     )
-    .bind(id, RECOVERY_APP, account, generation, nowMs, expiresAt)
+    .bind(id, appOf(env), account, generation, nowMs, expiresAt)
     .run();
   // A good sign-in clears the account's failure count.
-  await (await homeShard(env, RECOVERY_APP, account))
+  await (await homeShard(env, appOf(env), account))
     .prepare("DELETE FROM v2_throttle WHERE scope = 'rec_lock' AND key = ?1")
-    .bind(`${RECOVERY_APP}|${account}`)
+    .bind(`${appOf(env)}|${account}`)
     .run();
   event('sync.v2.recovery_session', { generation });
   return json({ token, expiresAt, scope: 'recovery' });
@@ -288,9 +289,9 @@ async function webauthnSession(env: Env, req: Request, nowMs: number): Promise<R
   if (!cred || counter === null) return fail(env, account, prior, nowMs);
 
   cred.signCount = counter;
-  await (await homeShard(env, RECOVERY_APP, account))
+  await (await homeShard(env, appOf(env), account))
     .prepare('UPDATE v2_recovery SET webauthn = ?3 WHERE app = ?1 AND account_id = ?2')
-    .bind(RECOVERY_APP, account, JSON.stringify(creds))
+    .bind(appOf(env), account, JSON.stringify(creds))
     .run();
   return mintSession(env, account, taken.row.generation, nowMs);
 }
@@ -310,7 +311,7 @@ async function sessionOf(env: Env, req: Request, nowMs: number): Promise<Session
   const db = await shardOf(env, 'recovery-token', id);
   const row = await db
     .prepare("SELECT account_id, generation FROM v2_recovery_tokens WHERE id = ?1 AND kind = 'session' AND app = ?2 AND expires_at > ?3")
-    .bind(id, RECOVERY_APP, nowMs)
+    .bind(id, appOf(env), nowMs)
     .first<{ account_id: string; generation: number }>();
   if (!row) throw new HttpError(401, 'invalid_token', 'recovery session is not valid');
   return { id, accountId: row.account_id, generation: row.generation, db };
@@ -319,12 +320,12 @@ async function sessionOf(env: Env, req: Request, nowMs: number): Promise<Session
 async function bundle(env: Env, req: Request, nowMs: number): Promise<Response> {
   await throttleIp(env, req, 'recovery_bundle', RECOVERY_IP_PER_MIN, nowMs);
   const session = await sessionOf(env, req, nowMs);
-  const db = await homeShard(env, RECOVERY_APP, session.accountId);
+  const db = await homeShard(env, appOf(env), session.accountId);
   const [rec, roster] = await db.batch([
-    db.prepare(ROW_SQL).bind(RECOVERY_APP, session.accountId),
+    db.prepare(ROW_SQL).bind(appOf(env), session.accountId),
     db
       .prepare('SELECT entry FROM v2_roster WHERE app = ?1 AND account_id = ?2 ORDER BY seq ASC LIMIT ?3')
-      .bind(RECOVERY_APP, session.accountId, MAX_ROSTER_ENTRIES),
+      .bind(appOf(env), session.accountId, MAX_ROSTER_ENTRIES),
   ]);
   const row = rec!.results[0] as RecoveryRow | undefined;
   // A session of an older generation was issued before a code use was consumed: it is over.
@@ -351,8 +352,8 @@ async function enroll(env: Env, req: Request, nowMs: number): Promise<Response> 
   if (statementJson.length > RECOVERY_STATEMENT_BYTES) throw new HttpError(413, 'body_too_large', 'statement too large');
 
   const account = session.accountId;
-  const db = await homeShard(env, RECOVERY_APP, account);
-  const row = await db.prepare(ROW_SQL).bind(RECOVERY_APP, account).first<RecoveryRow>();
+  const db = await homeShard(env, appOf(env), account);
+  const row = await db.prepare(ROW_SQL).bind(appOf(env), account).first<RecoveryRow>();
   if (!row || row.state !== 'active' || row.generation !== session.generation) throw new HttpError(403, 'recovery_consumed', 'this recovery code was already used');
   if (newVerifier === row.verifier) throw new HttpError(422, 'verifier_reused', 'enrolling needs a new verifier');
   if ((JSON.parse(row.statements) as unknown[]).length >= RECOVERY_MAX_STATEMENTS) {
@@ -365,20 +366,20 @@ async function enroll(env: Env, req: Request, nowMs: number): Promise<Response> 
     .prepare(
       `UPDATE v2_recovery SET state = 'claimed', claimed_at = ?3 WHERE app = ?1 AND account_id = ?2 AND generation = ?4 AND state = 'active' RETURNING generation`,
     )
-    .bind(RECOVERY_APP, account, nowMs, session.generation)
+    .bind(appOf(env), account, nowMs, session.generation)
     .all();
   if (claim.results.length === 0) throw new HttpError(403, 'recovery_consumed', 'this recovery code was already used');
 
   let outcome: string;
   try {
     // The roster entry goes through the same checks as any other append (chain, signer, keys, signatures).
-    outcome = (await appendRoster(env, { app: RECOVERY_APP, accountId: account, iat: 0 }, { entry: body.entry }, nowMs)).outcome;
+    outcome = (await appendRoster(env, { app: appOf(env), accountId: account, iat: 0 }, { entry: body.entry }, nowMs)).outcome;
   } catch (e) {
     await db
       .prepare(
         `UPDATE v2_recovery SET state = 'active', claimed_at = NULL WHERE app = ?1 AND account_id = ?2 AND generation = ?3 AND state = 'claimed' AND claimed_at = ?4`,
       )
-      .bind(RECOVERY_APP, account, session.generation, nowMs)
+      .bind(appOf(env), account, session.generation, nowMs)
       .run()
       .catch(() => undefined);
     throw e;
@@ -390,7 +391,7 @@ async function enroll(env: Env, req: Request, nowMs: number): Promise<Response> 
          statements = json_insert(statements, '$[#]', json(?4)), updated_at = ?5
        WHERE app = ?1 AND account_id = ?2 AND generation = ?6 AND state = 'claimed' RETURNING generation`,
     )
-    .bind(RECOVERY_APP, account, newVerifier, statementJson, nowMs, session.generation)
+    .bind(appOf(env), account, newVerifier, statementJson, nowMs, session.generation)
     .all<{ generation: number }>();
   await session.db.prepare('DELETE FROM v2_recovery_tokens WHERE id = ?1').bind(session.id).run();
   const generation = done.results[0]?.generation ?? session.generation + 1;
@@ -427,7 +428,7 @@ async function register(env: Env, req: Request, nowMs: number): Promise<Response
   const principal = await authenticate(req, env, nowMs);
   const body = await readBounded(req, RECOVERY_REGISTER_BYTES);
   await admit(env, principal, 1, nowMs);
-  if (principal.app !== RECOVERY_APP) throw new HttpError(403, 'app_not_allowed', 'recovery is for RightPass accounts');
+  if (principal.app !== appOf(env)) throw new HttpError(403, 'app_not_allowed', 'recovery is for RightPass accounts');
   if (!isObject(body) || !isObject(body.meta)) throw bad('body must be {"verifier", "meta", "generation"}');
   const verifier = hex(body.verifier, 32, 'verifier');
   const generation = body.generation;
@@ -436,7 +437,7 @@ async function register(env: Env, req: Request, nowMs: number): Promise<Response
   if (meta.length > RECOVERY_META_BYTES) throw new HttpError(413, 'body_too_large', 'meta too large');
   const webauthn = JSON.stringify(await credentialsOf(body.webauthn));
 
-  const db = await homeShard(env, RECOVERY_APP, principal.accountId);
+  const db = await homeShard(env, appOf(env), principal.accountId);
   const res = await db
     .prepare(
       `INSERT INTO v2_recovery (app, account_id, verifier, generation, state, meta, webauthn, updated_at) VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?6, ?7)
@@ -444,7 +445,7 @@ async function register(env: Env, req: Request, nowMs: number): Promise<Response
          claimed_at = NULL, meta = excluded.meta, webauthn = excluded.webauthn, updated_at = excluded.updated_at
        WHERE excluded.generation >= v2_recovery.generation RETURNING generation`,
     )
-    .bind(RECOVERY_APP, principal.accountId, verifier, generation, meta, webauthn, nowMs)
+    .bind(appOf(env), principal.accountId, verifier, generation, meta, webauthn, nowMs)
     .all<{ generation: number }>();
   if (res.results.length === 0) throw new HttpError(409, 'generation_regressed', 'generation is below the stored one');
   event('sync.v2.recovery_registered', { generation });

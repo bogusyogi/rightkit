@@ -6,6 +6,7 @@ import { admit } from './guard.js';
 import { errorResponse, HttpError, isObject, json, readJson } from './http.js';
 import { config, MAX_BATCH, PROTOCOL, type Env } from './env.js';
 import { fetchChanges, fetchRecord, prepareZone, saveRecords } from './records.js';
+import { corsHeaders, preflight } from './v2/cors.js';
 import { isV2Path, routeV2 } from './v2/routes.js';
 
 const ZONE = /^[A-Za-z0-9._-]{1,64}$/;
@@ -79,14 +80,23 @@ async function route(req: Request, env: Env, nowMs: number): Promise<Response> {
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
+    const cors = corsHeaders(req, env);
+    const early = req.method === 'OPTIONS' ? preflight(cors) : undefined;
+    if (early) return early;
+    let res: Response;
     try {
-      return await route(req, env, Date.now());
+      res = await route(req, env, Date.now());
     } catch (e) {
-      if (e instanceof HttpError) return errorResponse(e);
-      // Content-free: log the error class only, never request data.
-      console.log(JSON.stringify({ event: 'sync.internal_error', error: e instanceof Error ? e.name : 'unknown' }));
-      return errorResponse(new HttpError(500, 'internal', 'internal error'));
+      if (e instanceof HttpError) {
+        res = errorResponse(e);
+      } else {
+        // Content-free: log the error class only, never request data.
+        console.log(JSON.stringify({ event: 'sync.internal_error', error: e instanceof Error ? e.name : 'unknown' }));
+        res = errorResponse(new HttpError(500, 'internal', 'internal error'));
+      }
     }
+    if (cors) for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
+    return res;
   },
 
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {

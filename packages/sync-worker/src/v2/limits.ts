@@ -19,9 +19,6 @@ export const MAX_ACTIVE_DEVICES = 32;
 /** A signed checkpoint as JSON. */
 export const MAX_CHECKPOINT_BYTES = 4 * 1024;
 
-/** The app whose accounts use /v2/recovery (the recovery routes name no app; it must be in ALLOWED_APPS). */
-export const RECOVERY_APP = 'rightpass';
-
 /** Pairing mailbox (client contract: transport.ts). */
 export const PAIR_TTL_MS = 10 * 60_000;
 export const PAIR_MAX_MESSAGES = 8;

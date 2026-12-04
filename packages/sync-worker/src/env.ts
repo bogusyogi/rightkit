@@ -22,10 +22,16 @@ export interface Env {
   ACCOUNT_STORAGE_CAP_BYTES?: string;
   TOMBSTONE_COMPACT_DAYS?: string;
   BLOB_SPILL_BYTES?: string;
+  /** Comma-separated exact web origins allowed to call /v2 from a browser (CORS). Absent: no CORS headers. */
+  WEB_ORIGINS?: string;
+  /** App id of the accounts served by /v2/recovery (default 'rightpass'); must be in ALLOWED_APPS. */
+  RECOVERY_APP?: string;
 }
 
 export interface Config {
   allowedApps: ReadonlySet<string>;
+  webOrigins: ReadonlySet<string>;
+  recoveryApp: string;
   rateLimitPerMinute: number;
   storageCapBytes: number;
   tombstoneCompactDays: number;
@@ -69,6 +75,13 @@ export function config(env: Env): Config {
         .map((s) => s.trim())
         .filter(Boolean),
     ),
+    webOrigins: new Set(
+      (env.WEB_ORIGINS ?? '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
+    recoveryApp: (env.RECOVERY_APP ?? '').trim() || 'rightpass',
     rateLimitPerMinute: int(env.RATE_LIMIT_PER_MINUTE, 1200, 1),
     storageCapBytes: int(env.ACCOUNT_STORAGE_CAP_BYTES, 52_428_800, 0),
     tombstoneCompactDays: int(env.TOMBSTONE_COMPACT_DAYS, 90, 1),

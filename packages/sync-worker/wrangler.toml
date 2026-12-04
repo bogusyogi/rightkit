@@ -54,3 +54,5 @@ SHARD_COUNT = "4"
 # "free" (default) or "paid". Free: saves of at most 40 records, 50 D1 queries per invocation.
 CF_PLAN = "free"
 # MAX_SAVE_RECORDS = "40"   # optional explicit override, 1..100
+# WEB_ORIGINS = "https://vault.example"   # optional exact origins allowed to call /v2 from a browser (CORS)
+# RECOVERY_APP = "rightpass"              # optional app id of /v2/recovery; must be in ALLOWED_APPS
