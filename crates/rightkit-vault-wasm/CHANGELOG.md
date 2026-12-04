@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- The enrollment bundle and its transcript come from `rightkit_vault_sync::enroll` (0.1.1), shared with the desktop engine; bytes unchanged. `Transcript` is an alias of `EnrollTranscript`.
+
 ## 0.1.0
 
 - First release (RightPass W3-06): the WebAssembly binding of the vault core, with the exact surface of `web/src/crypto/pkg.d.ts` ABI 1: `abi_version`, `kdf_capacity_kib`, `generate_password` and the `VaultCore` class (`create`, `open`, `list`, `get`, `reveal`, `totp`, `save`, `remove`, `collections`, `importRevision`, `exportRevision`, `heapBytes`, `free`).

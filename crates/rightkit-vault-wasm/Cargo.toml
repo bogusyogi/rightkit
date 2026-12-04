@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-wasm"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "WebAssembly binding of the RightPass vault core for the web vault (W3-06, W3-07): the exact surface of web/src/crypto/pkg.d.ts (VaultCore, generate_password, abi_version, kdf_capacity_kib) and web/src/enroll/pkg-enroll.d.ts (pairing as the new device, recovery proof, roster verification, passkey PRF unlock) over rightkit-password-vault and rightkit-vault-sync with no filesystem. Keys live in wasm linear memory and are zeroed on lock and on drop; a secret crosses the boundary only as the return value of an explicit reveal or generate call; the browser stores ciphertext only. The same API builds natively as a plain Rust library."

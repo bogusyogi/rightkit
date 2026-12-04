@@ -1,6 +1,6 @@
-# rightkit-vault-wasm 0.1.0 registry consumer
+# rightkit-vault-wasm 0.1.1 registry consumer
 
-Standalone consumer, outside the workspace, pinning `rightkit-vault-wasm =0.1.0` and `rightkit-vault-sync =0.1.1` exactly; it runs `src/main.rs` through the offline directory registry. The program prints `ok:` or `FAIL:` for each check and exits non-zero on any failure.
+Standalone consumer, outside the workspace, pinning `rightkit-vault-wasm =0.1.1` and `rightkit-vault-sync =0.1.1` exactly; it runs `src/main.rs` through the offline directory registry. The program prints `ok:` or `FAIL:` for each check and exits non-zero on any failure.
 
 It runs the **native** build of the crate: the plain-Rust `Core`, `PairingSession`, `RecoveryKeys` and free functions that the wasm-bindgen layer wraps one call per export, so each exported function of `pkg.d.ts` and `pkg-enroll.d.ts` is called here as ordinary Rust. The approver of a pairing is `ApproverSession` and `RosterEntry` from `rightkit-vault-sync`; the bundle it sends is sealed by `Core::enrollment_bundle`, the native approver half that is not a wasm export. All data is synthetic (a made-up password, made-up secret values, fixed RFC 6238 seed). No file, no network, no clock: times are passed in. The vault runs at its minimum Argon2id cost to keep the run short.
 
