@@ -29,6 +29,10 @@ ${CI_JOB_CONCURRENCY}    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - name: Name the pull request base for the gate's merge-base rules
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: git update-ref "refs/remotes/origin/${DEFAULT_BRANCH}" "$(git rev-parse --verify 'HEAD^1^{commit}')"
       - name: Restore last green commit marker
         if: github.event_name != 'pull_request'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

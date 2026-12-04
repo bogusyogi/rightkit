@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.9
+
+- **The rust-hybrid `ci` job names the pull request base too (bogusyogi/rightkit#2021).** `rightkit-gate --to compile` runs class A again, including `lint-waiver-added` (G30), and its pull request checkout has no `origin/<defaultBranch>` ref, so 0.3.8 fixed only the `check` job (bogusyogi/rightpass run 47251852144). The `ci` job now points `refs/remotes/origin/<defaultBranch>` at the merge commit's first parent on a pull request.
+
 ## 0.3.8
 
 - **The `check` job of the `ci` lane names the pull request base (bogusyogi/rightkit#2021).** A pull request checkout holds the merge commit and its parents and no branch ref, so the gate's `lint-waiver-added` rule (G30) failed every pull request with `Not a valid object name origin/main` (bogusyogi/rightpass run 47223112279). On a pull request the job now points `refs/remotes/origin/<defaultBranch>` at the merge commit's first parent before the gate runs.

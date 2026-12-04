@@ -274,7 +274,7 @@ Status values compare each pin with the latest published version (registry-recor
 | `@rightkit/ax` | npm | 0.3.2 | 0.3.2 | 0 | none | - |
 | `@rightkit/blender-worker` | npm | 0.1.1 | 0.1.1 | 0 | none | - |
 | `@rightkit/build-control-policy` | private | 0.1.5-phase1 | none recorded | 0 | none | - |
-| `@rightkit/ci` | npm | 0.3.8 | 0.3.7 | 0 | none | - |
+| `@rightkit/ci` | npm | 0.3.9 | 0.3.8 | 0 | none | - |
 | `@rightkit/config` | npm | 0.1.1 | 0.1.1 | 0 | none | - |
 | `@rightkit/doc-render` | npm | 0.2.2 | 0.2.2 | 0 | none | - |
 | `@rightkit/document-core` | npm | 0.2.0 | 0.2.0 | 0 | none | - |
