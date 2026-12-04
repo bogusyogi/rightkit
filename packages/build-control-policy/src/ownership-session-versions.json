@@ -545,7 +545,8 @@
     "@rightkit/lint": [
       "0.1.0",
       "0.2.0",
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ]
   },
   "cargo": {
@@ -1095,7 +1096,7 @@
       "@rightkit/legal-ui": "0.4.2",
       "@rightkit/library-ui": "0.2.6",
       "@rightkit/license": "0.3.6",
-      "@rightkit/lint": "0.2.1",
+      "@rightkit/lint": "0.2.2",
       "@rightkit/logs": "0.1.7",
       "@rightkit/mail-ui": "0.2.2",
       "@rightkit/markdown-editor": "0.2.0",
