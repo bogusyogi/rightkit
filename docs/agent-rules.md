@@ -1,7 +1,11 @@
 # RightKit Rules
 
 ## Purpose
-RightKit owns shared packages, crates, QA, licensing, logging, & release tooling; apps consume published versions, never parent paths.
+RightKit holds the shared packages, crates, QA, licensing, logging, & release tooling; apps consume published versions, never parent paths.
+
+## Ownership
+- Each app repository's chat owns the RightKit packages that app uses and writes, versions, qualifies and publishes them here itself. Never send an app's RightKit work to the RightKit chat.
+- The RightKit chat works only on the gate (`rightkit-host-gate`) and the broker (`rustright`).
 
 ## Canonical sources
 - Read `docs/PIPELINE-ARCHITECTURE.md` before changing any check, build, qualification or release path; keep its section 5 green.
