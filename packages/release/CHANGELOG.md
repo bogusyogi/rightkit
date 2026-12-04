@@ -9,6 +9,7 @@
 - bogusyogi/rightkit#2087 (GC-A30, rule G33): a committed `right-release.config.json` sidecars block that `stage-sidecar` would refuse fails in Class A, not after Class B.
 - bogusyogi/rightkit#2053: Class A takes the live-registry admission verdict `--to compile` takes.
 - bogusyogi/rightkit#2091: `orthic-labs/playright` is in the shipped ownership repository list.
+- bogusyogi/rightkit#2095 (GC-A24): a ledger verify that admits new stage outputs (Tauri's `gen/schemas`, written by a build script during a compile) no longer sends the resident watcher `tree-record`, which emptied its change list; the stage close now walks those outputs instead of refusing with "admitted by the verify but the door's walk did not record it".
 
 ## 0.6.98
 

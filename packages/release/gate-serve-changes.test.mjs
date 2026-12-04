@@ -74,6 +74,44 @@ test("after a proof the server names what changed; a later proof checks those fi
   }
 });
 
+test("a ledger verify that admits new outputs keeps the watcher's change list, so the stage close still walks them", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { syncSnapshot } = await import("./snapshot.mjs");
+  const { verifySnapshotDir } = await import("./snapshot-check.mjs");
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-serve-admit-")));
+  const repo = path.join(base, "repo"); const root = path.join(base, "snapshots"); fs.mkdirSync(repo); fs.mkdirSync(root, { mode: 0o700 });
+  const git = (...a) => execFileSync("git", a, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  git("init", "-q"); git("config", "user.email", "t@example.invalid"); git("config", "user.name", "t"); git("config", "core.autocrlf", "false");
+  fs.writeFileSync(path.join(repo, "a.txt"), "a\n"); fs.writeFileSync(path.join(repo, ".gitignore"), "gen/\n");
+  git("add", "-A"); git("commit", "-q", "-m", "one");
+  const commit = git("rev-parse", "HEAD").trim();
+  const sock = process.platform === "win32" ? `\\\\.\\pipe\\rk-serve-admit-test-${process.pid}-${Date.now()}` : path.join(base, "test.sock");
+  const script = `import(${JSON.stringify(pathToFileURL(path.join(here, "gate-serve.mjs")).href)}).then((m) => m.serve({ root: ${JSON.stringify(root)}, listenOn: ${JSON.stringify(sock)} }));`;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: "ignore" });
+  const ask = (req) => serveRequest(req, { sock, env: {} });
+  try {
+    let up = null;
+    for (let i = 0; i < 100 && !up; i += 1) { up = ask({ op: "status" }); if (!up) await sleep(100); }
+    assert.ok(up?.healthy, "the test server answers and watches");
+    const { path: dir, tree } = syncSnapshot({ checkout: repo, rev: commit, root, managedRoot: null, resident: ask });
+
+    fs.mkdirSync(path.join(dir, "gen", "schemas"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "gen", "schemas", "acl-manifests.json"), "{}");
+    const verified = verifySnapshotDir({ checkout: repo, dir, commit, tree, when: "after the compile", ledger: [], admitNew: true, resident: ask });
+    assert.deepEqual(verified.ledger.map((e) => e.path).filter((p) => p.endsWith(".json")), ["gen/schemas/acl-manifests.json"]);
+    const after = ask({ op: "check", dir, tree });
+    assert.ok(after.base, "the change list survives the verify");
+    assert.ok([...after.base.changed, ...after.base.renamed].some((p) => p === "gen" || p.startsWith("gen/")), JSON.stringify(after.base));
+
+    assert.deepEqual(verifySnapshotDir({ checkout: repo, dir, commit, tree, when: "after the close", ledger: verified.ledger, admitNew: true, resident: ask }).ledger, verified.ledger);
+    assert.deepEqual(ask({ op: "check", dir, tree }).base, { tree, changed: [], renamed: [] }, "a verify that admits nothing new records the tree");
+  } finally {
+    child.kill();
+    await sleep(200);
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test("one run hashes the tree once: the sync's proof is recorded, later proofs are answered or check only what changed, an edited commit file is still caught", async () => {
   const { execFileSync } = await import("node:child_process");
   const { syncSnapshot, verifySnapshot } = await import("./snapshot.mjs");

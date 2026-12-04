@@ -9,6 +9,7 @@ import { discoveryRun, sealedRun } from "./snapshot-git.mjs";
 import { pnpmVersionAnswer, snapshotDependencyReuse } from "./snapshot-dependency-reuse.mjs";
 import { gateRunsRoot } from "./managed-roots.mjs";
 import { writePerformanceDiagnostic } from "./performance-diagnostic.mjs";
+import { sameEntries } from "./stage-ledger.mjs";
 
 export const CHECK_ERROR = "RK_CHECK_ERROR";
 export const LIVE_SCANS_SCHEMA = "rightkit.live-scans/1";
@@ -106,7 +107,8 @@ export function verifySnapshotDir({ checkout, dir, commit, tree, when, ledger, a
   try { actual = c?.base && timed('changed-files', () => treeProvenByChanges({ reply: c, dir, tree, entries })) ? tree : timed('tree-hash', () => snapshotTree({ checkout, dir, baseTree: tree })); }
   catch (e) { throw new CheckError(`cannot compute the tree of snapshot ${dir} ${when}: ${e.message}`); }
   if (actual !== tree) throw new CheckError(`snapshot ${dir} is tree ${actual} ${when}, not tree ${tree} of commit ${commit}`);
-  if (generation !== null) resident({ op: plain ? "record" : "tree-record", dir, tree, generation });
+  const admittedNew = ledgerMode && !sameEntries(ledger ?? [], inspected.admitted);
+  if (generation !== null && !admittedNew) resident({ op: plain ? "record" : "tree-record", dir, tree, generation });
   return ledgerMode ? { tree: actual, ledger: inspected.admitted } : actual;
   } finally { if (diagnosticDir) writePerformanceDiagnostic(diagnosticDir, 'snapshot-verify', rows); }
 }
