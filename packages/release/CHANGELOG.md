@@ -1,11 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.6.98
 
-- bogusyogi/rightkit#2053 (GATE-CONTRACT GC-A15, one build, no dev lane): the separate dev-artifact lane is removed.
-  - `right-release sign-dev-artifact` is renamed `sign-mac-files`. The per-file Developer ID signing logic is shared with `sign-candidate` and stays: `sign-dev-artifact.mjs` is now `sign-mac-files.mjs` (`signMacFiles`, `verifyPayloadHashes`, `SignMacFilesError`), `dev-artifact-support.mjs` is `sign-files-support.mjs` and `dev-artifact-refresh.mjs` is `sign-files-refresh.mjs`. Error codes `SIGN_DEV_ARTIFACT_*` are now `SIGN_MAC_FILES_*`. The `sign-existing` lane check in the hosted-workflow policy now expects `right-release sign-mac-files`.
-  - `install-app --dev`, `--zip` and `--app` are removed and refused; `install-app` installs only the notarized DMG, always runs `spctl` and `stapler`, and keeps no dev-only swap, quarantine or JSON `dev` field.
-  - The `right-git-ci-only` hosted-workflow policy refuses a `.rightgit.json` that names `devArtifact`: "devArtifact was removed: there is one build (GATE-CONTRACT GC-A15); use the release-candidate lane (bogusyogi/rightkit#2053)". The `dev-artifact-mac` private Swift package job, the `dev-mac-sign` job allowance and the `devArtifact.dispatch` check are gone.
+- bogusyogi/rightkit#2053 (GATE-CONTRACT GC-A15, one build, no dev lane):
+  - The separate dev-artifact lane is removed. `right-release sign-dev-artifact` is renamed `sign-mac-files` (same flags); its per-file Developer ID signing is shared with `sign-candidate` and the `sign-existing` lane. `dev-artifact-support.mjs` and `dev-artifact-refresh.mjs` are `sign-files-support.mjs` and `sign-files-refresh.mjs`.
+  - The `right-git-ci-only` hosted-workflow policy refuses a `.rightgit.json` that names `devArtifact` ("devArtifact was removed: there is one build (GATE-CONTRACT GC-A15); use the release-candidate lane") and drops the `dev-artifact-mac` / `dev-mac-sign` allowances.
+  - `install-app --dev` with `--app`, `--zip` or `--dmg` stays: it is how the gate installs the one locally built app in place (`install-assembled-app.mjs`, `install-tauri-devid.mjs`).
+  - The compile-stage release admission dry run sets `RK_ADMISSION_STAGE=compile`; the signing-host rows (`host-updater-credential`, `host-signing-win`, `host-signing-mac`) report NOT RUN there, since compile never signs. The package stage and the release-candidate lane still enforce them. A GitHub-hosted compile no longer needs signing material.
+- Class A speed (GC-A27):
+  - `lint-waiver-added` (G30) compares only the files the commit changes since its anchor: one `git diff` instead of a `git cat-file` per waiver-bearing file (35.7 s on RightKit).
+  - App check prints every rule that takes a second or more, slowest first.
+  - The preflight the gate launches for RightKit skips the compile-tier rules the gate just passed on the same commit (`RK_PREFLIGHT_COMPILE_TIER_PASSED`); CI's preflight still runs every rule.
+- SSOT 1.4 item 43: a gate run record holds its launcher (agent session id and pid, parent pid; never a token), and a stopped or dead run says who stopped it: an interrupt in the launcher, the launcher ending first, or a kill from outside while the launcher lived.
 
 ## 0.6.97
 
