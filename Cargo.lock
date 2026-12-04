@@ -10347,6 +10347,7 @@ dependencies = [
  "rightkit-llm",
  "rightkit-repo-graph",
  "rightkit-sandbox",
+ "rightkit-spend",
  "serde",
  "serde_json",
  "sha2 0.11.1",
