@@ -40,6 +40,13 @@
 //! request is checked with its full URL); a refusal is a typed `Denied` event
 //! with `what = "Connect"` and nothing is connected (#925).
 //!
+//! A [`DestinationFilter`] (installed with [`NetworkPolicy::with_destination_filter`]) closes the
+//! list by resource class: a script, a worker, a fetch, an XHR, a WebSocket and every other
+//! connection must go to a listed host and port, not only the page address. It runs in the same
+//! place as the per-request callback, for page requests and for proxied connections alike, can only
+//! deny (a request it permits still meets every default block above), and cannot be dropped by a
+//! later [`NetworkPolicy::allow_with`].
+//!
 //! Known gaps (documented, not silently covered):
 //! * For that non-intercepted traffic the callback decides per `host:port`
 //!   only; path-level decisions apply only to intercepted requests. A closed
@@ -365,6 +372,8 @@ pub struct NetworkPolicy {
     resolved: ResolvedCache,
     /// Non-public addresses an explicit allow let through, per host.
     approved: Arc<Mutex<HashMap<String, Vec<IpAddr>>>>,
+    /// The closed destination list, when one is installed.
+    destinations: Option<DestinationFilter>,
 }
 
 impl Default for NetworkPolicy {
@@ -379,6 +388,7 @@ impl Default for NetworkPolicy {
             resolver: None,
             resolved: ResolvedCache::default(),
             approved: Arc::default(),
+            destinations: None,
         }
     }
 }
@@ -392,6 +402,7 @@ impl fmt::Debug for NetworkPolicy {
             .field("allow_request", &self.allow_request.is_some())
             .field("hard_block_link_local", &self.hard_block_link_local)
             .field("unrestricted", &self.unrestricted)
+            .field("destinations", &self.destinations)
             .finish()
     }
 }
@@ -401,6 +412,195 @@ impl fmt::Debug for NetworkPolicy {
 pub struct BlockedRequest {
     pub url: String,
     pub reason: String,
+}
+
+// ---------------------------------------------------------------------------
+// Destination filter (script, worker, fetch and socket destinations)
+// ---------------------------------------------------------------------------
+
+/// What a request is for, from its resource type. Unknown types count as [`ResourceClass::Connect`],
+/// the most restricted class.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum ResourceClass {
+    /// A navigation or a document, frames included.
+    Document,
+    /// A script or a worker script.
+    Script,
+    /// A request that carries data out: fetch, XHR, WebSocket, event source, ping, preflight, report,
+    /// a proxied connection and anything not named elsewhere.
+    Connect,
+    /// A stylesheet, image, media, font, text track or manifest. These can still carry data in a
+    /// query string, so a closed list covers them too.
+    Passive,
+}
+
+impl ResourceClass {
+    /// Every class.
+    pub const ALL: [ResourceClass; 4] = [
+        ResourceClass::Document,
+        ResourceClass::Script,
+        ResourceClass::Connect,
+        ResourceClass::Passive,
+    ];
+
+    /// The class of a resource type as the network check names it (`Navigation`, `Document`,
+    /// `Script`, `XHR`, `Fetch`, `WebSocket`, `Connect`, ...).
+    pub fn of(resource_type: &str) -> Self {
+        match resource_type {
+            "Navigation" | "Document" => ResourceClass::Document,
+            "Script" | "Worker" | "SharedWorker" | "ServiceWorker" => ResourceClass::Script,
+            "Stylesheet" | "Image" | "Media" | "Font" | "TextTrack" | "Manifest" => {
+                ResourceClass::Passive
+            }
+            _ => ResourceClass::Connect,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum HostMatch {
+    Exact(String),
+    /// The domain itself and every subdomain of it, on a label boundary.
+    Subdomains(String),
+}
+
+/// One allowed destination: a host (exact, or a domain with its subdomains), the ports it may be
+/// reached on and the resource classes it may serve. Only `https` and `wss` ever match; a plaintext
+/// scheme does not, so a credentialed session never speaks `http` or `ws`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DestinationRule {
+    host: HostMatch,
+    ports: Vec<u16>,
+    classes: Vec<ResourceClass>,
+}
+
+/// A plain DNS name of at least two labels: no wildcard, scheme, port, path or IP address. Whether a
+/// domain is a public suffix (`co.uk`) is not known here; naming one allows every site under it.
+fn check_rule_host(host: &str) -> crate::error::Result<String> {
+    let h = normalize_host(host);
+    let ok = !h.is_empty()
+        && h.len() <= 253
+        && h.parse::<IpAddr>().is_err()
+        && h.split('.').count() >= 2
+        && h.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        });
+    if ok {
+        Ok(h)
+    } else {
+        Err(crate::error::BrowserError::Invalid(
+            "a destination rule host must be a plain DNS name of two labels or more (no wildcard, scheme, port, path or IP address)"
+                .into(),
+        ))
+    }
+}
+
+impl DestinationRule {
+    /// One host, exactly. Port 443 and every resource class until narrowed.
+    pub fn exact(host: &str) -> crate::error::Result<Self> {
+        Ok(Self {
+            host: HostMatch::Exact(check_rule_host(host)?),
+            ports: vec![443],
+            classes: ResourceClass::ALL.to_vec(),
+        })
+    }
+
+    /// A domain and every subdomain of it (`example.com` and `a.example.com`, never `notexample.com`).
+    /// Port 443 and every resource class until narrowed.
+    pub fn subdomains_of(domain: &str) -> crate::error::Result<Self> {
+        Ok(Self {
+            host: HostMatch::Subdomains(check_rule_host(domain)?),
+            ports: vec![443],
+            classes: ResourceClass::ALL.to_vec(),
+        })
+    }
+
+    /// Replace the allowed ports. An empty list allows none, so the rule never matches.
+    pub fn on_ports(mut self, ports: &[u16]) -> Self {
+        self.ports = ports.to_vec();
+        self
+    }
+
+    /// Replace the allowed resource classes. An empty list allows none, so the rule never matches.
+    pub fn for_classes(mut self, classes: &[ResourceClass]) -> Self {
+        self.classes = classes.to_vec();
+        self
+    }
+
+    fn matches(&self, host: &str, port: u16, class: ResourceClass) -> bool {
+        let host_ok = match &self.host {
+            HostMatch::Exact(h) => host == h,
+            HostMatch::Subdomains(d) => {
+                host == d
+                    || host
+                        .strip_suffix(d.as_str())
+                        .is_some_and(|prefix| prefix.ends_with('.'))
+            }
+        };
+        host_ok && self.ports.contains(&port) && self.classes.contains(&class)
+    }
+}
+
+/// A closed list of destinations. A request that matches no rule is denied, whatever its class;
+/// a request that matches one is left to the defaults and the per-request callback, never allowed
+/// over a default block. Install it with [`NetworkPolicy::with_destination_filter`].
+///
+/// This is what makes script, worker, fetch, XHR and socket destinations as filtered as the page
+/// address: each hop of a redirect, each subresource and each proxied connection is decided by its
+/// own host, port and class. An empty filter denies every networked request.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DestinationFilter {
+    rules: Vec<DestinationRule>,
+}
+
+impl DestinationFilter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn rule(mut self, rule: DestinationRule) -> Self {
+        self.rules.push(rule);
+        self
+    }
+
+    pub fn rules(&self) -> &[DestinationRule] {
+        &self.rules
+    }
+
+    /// True when some rule lists this request's scheme, host, port and class.
+    pub fn permits(&self, request: &BrowserRequest) -> bool {
+        if !matches!(request.scheme.as_str(), "https" | "wss") || request.host.is_empty() {
+            return false;
+        }
+        let Some(port) = request.port else {
+            return false;
+        };
+        let class = ResourceClass::of(&request.resource_type);
+        self.rules
+            .iter()
+            .any(|rule| rule.matches(&request.host, port, class))
+    }
+
+    /// `Default` when permitted, otherwise `Deny`. Never `Allow`. The reason names the class, host
+    /// and port, never the URL, so a query string cannot reach a log.
+    pub fn decide(&self, request: &BrowserRequest) -> PolicyDecision {
+        if self.permits(request) {
+            return PolicyDecision::Default;
+        }
+        let target = match request.port {
+            Some(port) => format!("{}:{port}", request.host),
+            None => request.host.clone(),
+        };
+        PolicyDecision::Deny(format!(
+            "{:?} destination {target} is not on the destination list",
+            ResourceClass::of(&request.resource_type)
+        ))
+    }
 }
 
 impl NetworkPolicy {
@@ -448,6 +648,15 @@ impl NetworkPolicy {
         f: impl Fn(&BrowserRequest) -> D + Send + Sync + 'static,
     ) -> Self {
         self.allow_request = Some(Arc::new(move |r| f(r).into()));
+        self
+    }
+
+    /// Close the destination list (see [`DestinationFilter`]). It also turns `unrestricted` off, so
+    /// a filter is never silently ignored; it composes with [`Self::allow_with`] in either order and
+    /// runs first.
+    pub fn with_destination_filter(mut self, filter: DestinationFilter) -> Self {
+        self.unrestricted = false;
+        self.destinations = Some(filter);
         self
     }
 
@@ -513,8 +722,8 @@ impl NetworkPolicy {
                 default_block.get_or_insert(r);
             }
         }
-        let decision = match &self.allow_request {
-            Some(cb) => cb(&BrowserRequest {
+        let decision = if self.allow_request.is_some() || self.destinations.is_some() {
+            let request = BrowserRequest {
                 url: url.to_string(),
                 scheme: scheme.clone(),
                 host: host.clone(),
@@ -523,8 +732,18 @@ impl NetworkPolicy {
                 addresses: addresses.clone(),
                 resource_type: resource_type.to_string(),
                 default_block: default_block.clone(),
-            }),
-            None => PolicyDecision::Default,
+            };
+            let listed = match &self.destinations {
+                Some(filter) => filter.decide(&request),
+                None => PolicyDecision::Default,
+            };
+            match (listed, &self.allow_request) {
+                (PolicyDecision::Deny(reason), _) => PolicyDecision::Deny(reason),
+                (_, Some(cb)) => cb(&request),
+                (_, None) => PolicyDecision::Default,
+            }
+        } else {
+            PolicyDecision::Default
         };
         let allowed = match decision {
             PolicyDecision::Allow => true,
@@ -802,7 +1021,7 @@ impl Guard {
         port: u16,
         url: Option<&str>,
     ) -> Result<Vec<IpAddr>, BlockReason> {
-        let decide = self.network.allow_request.is_some()
+        let decide = (self.network.allow_request.is_some() || self.network.destinations.is_some())
             && !self
                 .page_allowed
                 .lock()

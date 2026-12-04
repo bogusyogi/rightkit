@@ -56,6 +56,14 @@
 //! (the mock keychain flags were removed in rightkit-browser 0.3.9); the vault protects the whole
 //! tree, including files Chrome does not encrypt.
 //!
+//! # One profile and one key per agent
+//!
+//! [`ProfileVault::for_agent`] names the vault from an `AgentProfileId` (`agent.<id>`), so each
+//! specialist has its own sealed file, its own working directory, its own lock and, because the
+//! credential-store account carries the profile name, its own master key. Two agents never share a
+//! profile or a key. This is naming and keying only: what stops one agent opening another's vault
+//! is the vault process that holds the store handle and the root, not this type.
+//!
 //! # Limits
 //!
 //! Wiping overwrites files up to 16 MiB with zeros and then deletes the tree; on copy-on-write
@@ -64,6 +72,7 @@
 //! for the session so stopping needs no second credential-store prompt.
 
 use crate::config::{reject_real_browser_profile, validate_profile_name};
+use rightkit_credentials::vault_request::{AgentProfileId, AGENT_PROFILE_PREFIX};
 use rightkit_credentials::Store;
 use rightkit_crypto::aead::{self, Cipher, KEY_LEN, TAG_LEN};
 use rightkit_crypto::Secret;
@@ -185,6 +194,22 @@ impl ProfileVault {
             root: root.into(),
             name,
         })
+    }
+
+    /// The vault of one agent under `root`: the profile `agent.<id>`, keyed through `store` under
+    /// its own credential-store account. Same rules and same on-disk layout as [`Self::new`].
+    pub fn for_agent(
+        store: Store,
+        root: impl Into<PathBuf>,
+        agent: &AgentProfileId,
+    ) -> Result<Self, VaultError> {
+        Self::new(store, root, agent.profile_name())
+    }
+
+    /// The agent id when this vault was described with [`Self::for_agent`] (or a name of that
+    /// shape), otherwise `None`.
+    pub fn agent_id(&self) -> Option<&str> {
+        self.name.strip_prefix(AGENT_PROFILE_PREFIX)
     }
 
     /// The sealed file.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.15
+
+Additive (Prana VLT-1, with rightkit-credentials 0.5.13). Written, not compiled by its author; the gate compiles it. No unit tests, per the 2026-11-03 rule.
+
+- **Added: `DestinationFilter`, `DestinationRule`, `ResourceClass` and `NetworkPolicy::with_destination_filter`.** A closed list of destinations by resource class, so script, worker, fetch, XHR, WebSocket and every other connection must go to a listed host and port, not only the page address. A rule names one host exactly (`DestinationRule::exact`) or a domain with its subdomains on a label boundary (`subdomains_of`), the ports (default 443) and the classes (default all). Only `https` and `wss` match, an unknown resource type counts as `Connect`, a request that matches no rule is denied, and an empty filter denies every networked request. The filter can only deny: a request it permits still meets every default block (private, loopback, link-local, metadata, unresolved) and the per-request callback, so it never opens one. It runs where the callback runs, for page requests (every redirect hop and subresource) and, through `admit_proxied`, for the connections page interception never sees (workers, WebSocket handshakes). Its denial reason names the class, host and port, never the URL. `with_destination_filter` also turns `unrestricted` off, and a later `allow_with` does not remove it. A policy with no filter behaves exactly as in 0.3.14. Limits: the filter decides per host and port for proxied connections, not per path; a rule naming a public suffix (`co.uk`) allows every site under it, because the crate does not carry the public suffix list.
+- **Added (feature `profile-vault`): `ProfileVault::for_agent(store, root, &AgentProfileId)` and `ProfileVault::agent_id`.** One profile per agent, named `agent.<id>`: its own sealed file, working directory, lock and credential-store key (the account carries the profile name). The identity type is `rightkit_credentials::vault_request::AgentProfileId`; the crate now requires `rightkit-credentials` 0.5.13 for it. Nothing about the archive format changes, and `ProfileVault::new` is unchanged.
+- No public type or function changed; no default behaviour changed.
+
 ## 0.3.14
 
 Behaviour change for builds that relied on the environment (bogusyogi/rightkit#1805, CodeRight #567). Written, not compiled by its author; the gate compiles it.
