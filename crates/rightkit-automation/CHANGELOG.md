@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.7
+
+- Add the hands interface in `lease` (HND-1; additive, types only, nothing is wired into `act`): `Rung` and `LADDER` (api, browser, accessibility, screen, cheapest first) with `LadderPlan` (how far up a task may go); the machine-wide `ForegroundLease` trait with `ForegroundState` (free, held, taken back), `ForegroundGrant` and `OnTakeback` (resume, ask, abandon), so the owner's own input parks the lease and the step resumes or asks; and the `StepChooser` seam (`StepContext`, `Candidate`, `StepVerdict`: pick from a closed list, done, stuck, destructive, needs text) with `StepVerdict::checked` closing the list. No chooser is installed by default. The per-pid `Lease` fence is unchanged. Written, not compiled.
+
 ## 0.7.6
 
 - Add `win::clipboard_text::eager_text_formats(text)` (Windows): the Unicode, ANSI, OEM and locale clipboard formats of a text, built before the clipboard is opened so publishing all four under one open prevents the automatic format synthesis on close. The desktop clipboard write (`desktop::windows`) uses it instead of its own encoder; behaviour of that write is unchanged. `rightkit-clipboard-history` writes its text through it as well.

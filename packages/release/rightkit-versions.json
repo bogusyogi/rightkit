@@ -610,7 +610,7 @@
     "rightkit-assist": "0.1.1",
     "rightkit-audio": "0.4.6",
     "rightkit-autoedit": "0.2.1",
-    "rightkit-automation": "0.7.6",
+    "rightkit-automation": "0.7.7",
     "rightkit-autostart": "0.1.1",
     "rightkit-bench": "0.2.1",
     "rightkit-bot-messaging": "0.3.2",
@@ -1233,7 +1233,8 @@
       "0.7.1",
       "0.7.2",
       "0.7.3",
-      "0.7.4"
+      "0.7.4",
+      "0.7.6"
     ],
     "rightkit-bot-messaging": [
       "0.3.1"

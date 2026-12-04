@@ -81,7 +81,10 @@ pub use engine::{ActOptions, ActOutcome, Automation, Guard};
 pub use events::{DeniedBy, Journal, LifecycleEvent, MemoryJournal, Metrics};
 pub use focus::{FocusReport, FocusWatch};
 pub use input_watch::{InputWatch, OwnerInput, SystemInputWatch};
-pub use lease::{Fence, Lease, LeaseRequest, LeaseStatus};
+pub use lease::{
+    Candidate, Fence, ForegroundGrant, ForegroundLease, ForegroundState, LadderPlan, Lease,
+    LeaseRequest, LeaseStatus, OnTakeback, Rung, StepChooser, StepContext, StepVerdict, LADDER,
+};
 pub use media_keys::{send_media_key, MediaKey};
 pub use model::*;
 pub use platform::{ClipSnapshot, InputEvent, Platform};
