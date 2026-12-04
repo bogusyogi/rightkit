@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- `comments` works without `.git`: in a tree with no `.git` (a gate snapshot) it walks the files with the `.gitignore` rules, nested files included, and lists what `git ls-files` would. `verify` still reads HEAD through git.
+
 ## 0.2.0
 
 - **`rightkit-lint comments <check|list|strip|verify|count>`** ports the no-comments ratchet into the package, as the union of the three copies that had drifted apart (`pulse/scripts/comments/comments.mjs`, `coderight/scripts/comments/comments.mjs`, Legion's `commands/comments` in Rust). `check` fails when a file has more comment lines than `ci/comment-baseline.json` allows; `check --update` only lowers numbers, never adds a file, and keeps `outside`. `list` prints JSON lines with a `required` field, `strip` deletes the comments no tool reads, `verify` proves the working files differ from HEAD by comments and layout only, `count` reports by language. Languages: Rust, Swift, Kotlin, JS/TS, C/ObjC, shell, PowerShell, Python. The baseline format is unchanged and stays readable by all three existing copies.

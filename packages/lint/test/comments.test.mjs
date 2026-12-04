@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { analyse, buildRules, check, codeOnly, commentsOf, count, languageOf, list, runComments, stripText, verify } from "../lib/comments.mjs";
+import { mkdtempSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { makeRepo, read, write } from "./helpers.mjs";
 
 const found = (file, src) => commentsOf(file, src).map((c) => c.text);
@@ -199,6 +202,30 @@ test("list prints JSON lines with the required field", () => {
 test("count reports by language and total", () => {
   const root = makeRepo({ "a.rs": "// x\nfn a() {}\n", "b.js": "// y\n// z\n" });
   assert.deepEqual(count(root, buildRules()).out, ["2\tjs", "1\trust", "3\tcomment lines in 2 files"]);
+});
+
+test("without .git the tree is walked with .gitignore rules and lists what git would", () => {
+  const files = {
+    ".gitignore": "build/\n*.gen.js\n!keep.gen.js\n/top.js\n",
+    "a.rs": "// x\nfn a() {}\n",
+    "src/b.js": "// y\n",
+    "src/c.gen.js": "// generated\n",
+    "src/keep.gen.js": "// kept\n",
+    "build/d.js": "// built\n",
+    "top.js": "// top\n",
+    "src/top.js": "// nested top\n",
+    "sub/.gitignore": "local.js\n",
+    "sub/local.js": "// local\n",
+    "sub/e.js": "// e\n",
+  };
+  const withGit = makeRepo(files);
+  const bare = mkdtempSync(path.join(os.tmpdir(), "rightkit-lint-bare-"));
+  for (const [rel, content] of Object.entries(files)) write(bare, rel, content);
+  const ids = (root) => list(root, [], buildRules()).out.map((l) => JSON.parse(l).id).sort();
+  assert.deepEqual(ids(bare), ids(withGit));
+  assert.deepEqual(ids(bare), ["a.rs:1", "src/b.js:1", "src/keep.gen.js:1", "src/top.js:1", "sub/e.js:1"]);
+  assert.deepEqual(count(bare, buildRules()).out, count(withGit, buildRules()).out);
+  assert.deepEqual(list(bare, ["src"], buildRules()).out.map((l) => JSON.parse(l).id).sort(), ["src/b.js:1", "src/keep.gen.js:1", "src/top.js:1"]);
 });
 
 test("strip then verify passes; a code change fails verify; strip needs a path", () => {

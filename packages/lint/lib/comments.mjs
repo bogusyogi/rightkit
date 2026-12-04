@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { CliError, Report, usageError } from "./cli-error.mjs";
 
@@ -702,14 +702,90 @@ function git(root, args) {
   });
 }
 
-export function tracked(root, paths, rules) {
-  let listing;
-  try {
-    listing = git(root, ["ls-files", "-z", "--", ...paths]);
-  } catch (error) {
-    throw new CliError(`git ls-files failed in ${root}: ${String(error.stderr ?? error.message).trim()}`);
+const escapeRe = (text) => text.replace(/[.+^${}()|[\]\\/*?]/g, "\\$&");
+
+function globSource(glob) {
+  let out = "";
+  for (let i = 0; i < glob.length; i += 1) {
+    const c = glob[i];
+    if (c === "*" && glob[i + 1] === "*") {
+      if (glob[i + 2] === "/") {
+        out += "(?:.*/)?";
+        i += 2;
+      } else {
+        out += ".*";
+        i += 1;
+      }
+    } else if (c === "*") out += "[^/]*";
+    else if (c === "?") out += "[^/]";
+    else if (c === "[") {
+      const close = glob.indexOf("]", i + 1);
+      if (close < 0) {
+        out += "\\[";
+        continue;
+      }
+      out += `[${glob.slice(i + 1, close).replace(/^!/, "^").replace(/\\/g, "\\\\")}]`;
+      i = close;
+    } else if (c === "\\" && i + 1 < glob.length) {
+      out += escapeRe(glob[i + 1]);
+      i += 1;
+    } else out += escapeRe(c);
   }
-  return listing.split("\0").filter((f) => f && languageOf(f) && !isOutside(f, rules) && existsSync(path.join(root, f)));
+  return out;
+}
+
+function ignoreRules(root, dir) {
+  const file = path.join(root, dir, ".gitignore");
+  if (!existsSync(file)) return [];
+  const rules = [];
+  for (let line of readFileSync(file, "utf8").split(/\r?\n/)) {
+    line = line.replace(/(?<!\\)\s+$/, "");
+    if (!line || line.startsWith("#")) continue;
+    const negate = line.startsWith("!");
+    if (negate) line = line.slice(1);
+    const dirOnly = line.endsWith("/");
+    if (dirOnly) line = line.slice(0, -1);
+    const anchored = line.includes("/");
+    line = line.replace(/^\//, "");
+    const prefix = dir ? escapeRe(`${dir}/`) : "";
+    const re = new RegExp(`^${prefix}${anchored ? "" : "(?:.*/)?"}${globSource(line)}$`);
+    rules.push({ re, negate, dirOnly });
+  }
+  return rules;
+}
+
+function ignored(rel, isDir, rules) {
+  let hit = false;
+  for (const r of rules) if ((!r.dirOnly || isDir) && r.re.test(rel)) hit = !r.negate;
+  return hit;
+}
+
+function walk(root, dir, rules, out) {
+  const here = rules.concat(ignoreRules(root, dir));
+  for (const entry of readdirSync(path.join(root, dir), { withFileTypes: true })) {
+    if (entry.name === ".git") continue;
+    const rel = dir ? `${dir}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      if (!ignored(rel, true, here)) walk(root, rel, here, out);
+    } else if (entry.isFile() && !ignored(rel, false, here)) out.push(rel);
+  }
+  return out;
+}
+
+function listed(root, paths) {
+  if (existsSync(path.join(root, ".git"))) {
+    try {
+      return git(root, ["ls-files", "-z", "--", ...paths]).split("\0");
+    } catch (error) {
+      throw new CliError(`git ls-files failed in ${root}: ${String(error.stderr ?? error.message).trim()}`);
+    }
+  }
+  const wanted = paths.map((p) => path.relative(root, path.resolve(root, p)).split(path.sep).join("/")).filter((p) => p !== "");
+  return walk(root, "", [], []).filter((f) => wanted.length === 0 || wanted.some((p) => f === p || f.startsWith(`${p}/`)));
+}
+
+export function tracked(root, paths, rules) {
+  return listed(root, paths).filter((f) => f && languageOf(f) && !isOutside(f, rules) && existsSync(path.join(root, f)));
 }
 
 function measure(root, file, rules) {

@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/lint",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "The RightKit lint rule set, the no-comments ratchet and the agent-prose ratchet every app runs.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
