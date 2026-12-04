@@ -4,7 +4,7 @@
 //! holds the allowance for one `(scope, period)`. Before a worker is admitted the gate reserves
 //! an estimate; when the worker reports usage it settles the reservation at the actual; when
 //! the allowance cannot cover the next estimate it refuses, so work stops being admitted at the
-//! cap. The ledger is SQLite, so an open reservation survives a restart: [`SpendGate::report`]
+//! cap. The ledger is SQLite, so an open reservation survives a restart: [`SpendGate::snapshot`]
 //! shows reserved against spent, and [`SpendGate::expire_stale`] settles leases whose worker
 //! never reported.
 //!

@@ -38,8 +38,8 @@ pub struct Admitted {
 }
 
 /// The tool-table form of gate steps 3 to 5, for a tool call: the tool must be in the table and
-/// offered on this door ([`Denied::UnknownMethod`], so a held-back tool is not told apart from a
-/// missing one), and must be on the agent's own tool list ([`Denied::ScopeNotAllowed`]). The
+/// offered on this door ([`Denied::UnknownMethod`](crate::gate::Denied::UnknownMethod), so a held-back tool is not told apart from a
+/// missing one), and must be on the agent's own tool list ([`Denied::ScopeNotAllowed`](crate::gate::Denied::ScopeNotAllowed)). The
 /// level and door checks (`allow_level`, `allow_door`) still run after it, in the gate's order.
 pub fn admit_tool<T: ExposedTools>(
     table: &T,
