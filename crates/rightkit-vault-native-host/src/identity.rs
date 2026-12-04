@@ -188,7 +188,7 @@ impl Allowlist {
             Browser::Chromium => &self.chromium,
             Browser::Firefox => &self.firefox,
         };
-        list.iter().any(|id| *id == caller.extension_id)
+        list.contains(&caller.extension_id)
     }
 }
 
