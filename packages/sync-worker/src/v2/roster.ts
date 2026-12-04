@@ -55,7 +55,9 @@ function nonce(raw: unknown, key: string): number[] {
 export function parseEntry(raw: unknown): RosterEntry {
   if (!isObject(raw)) throw bad('entry must be an object');
   if (typeof raw.account !== 'string') throw bad('account must be a string');
-  if (raw.action !== 'Enroll' && raw.action !== 'Revoke') throw bad('action must be "Enroll" or "Revoke"');
+  // rightkit-vault-sync serialises `Action` in snake_case (`enroll`, `revoke`); the worker keeps its own names.
+  const action = raw.action === 'enroll' ? 'Enroll' : raw.action === 'revoke' ? 'Revoke' : null;
+  if (action === null) throw bad('action must be "enroll" or "revoke"');
   for (const key of ['device', 'signer'] as const) {
     if (typeof raw[key] !== 'string' || !DEVICE.test(raw[key])) throw bad(`${key} must be 32 lower-case hex characters`);
   }
@@ -70,7 +72,7 @@ export function parseEntry(raw: unknown): RosterEntry {
     account: raw.account,
     seq: uint(raw, 'seq', 1),
     prevHash: hex(raw, 'prev_hash', 32),
-    action: raw.action,
+    action,
     device: raw.device as string,
     signKey: hex(raw, 'sign_key', 32),
     encKey: hex(raw, 'enc_key', 32),
