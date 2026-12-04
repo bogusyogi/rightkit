@@ -507,7 +507,7 @@ impl VaultCommands {
                     params,
                     &VaultAccess {
                         path: &self.path,
-                        vault: &*self.vault,
+                        vault: &self.vault,
                     },
                 ),
                 None => Err(refuse(

@@ -225,7 +225,7 @@ fn sign_ed25519(public: &PublicKey, secret: &[u8], data: &[u8]) -> Result<Signat
 fn sign_p256(public: &PublicKey, secret: &[u8], data: &[u8]) -> Result<Signature, Refusal> {
     use p256::ecdsa::signature::Signer as _;
     let key = P256SigningKey::from_slice(secret).map_err(|_| Refusal::KeyMaterial)?;
-    let point = key.verifying_key().to_encoded_point(false);
+    let point = key.verifying_key().to_sec1_point(false);
     if point.as_bytes() != public.key.as_slice() {
         return Err(Refusal::KeyMaterial);
     }

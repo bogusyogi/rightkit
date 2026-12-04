@@ -289,7 +289,7 @@ impl VaultClient {
     /// Connect and verify the host. On failure the [`Outcome`] is the answer to print:
     /// `unavailable` when no engine is running, `transport_failure` for everything else, including a host that is
     /// not the expected program (to which nothing was sent).
-    pub fn connect(options: &ClientOptions) -> Result<VaultClient, Outcome> {
+    pub fn connect(options: &ClientOptions) -> Result<VaultClient, Box<Outcome>> {
         match Client::connect_expecting(&options.config(), &options.expect) {
             Ok(client) => Ok(VaultClient { client }),
             Err(error) => {
@@ -298,7 +298,7 @@ impl VaultClient {
                     // A refused host is never `unavailable`: something answered and it was the wrong program.
                     _ => (Status::TransportFailure, "host_identity"),
                 };
-                Err(Outcome::failure(new_request_id(), status, code))
+                Err(Box::new(Outcome::failure(new_request_id(), status, code)))
             }
         }
     }
