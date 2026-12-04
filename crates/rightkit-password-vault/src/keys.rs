@@ -357,11 +357,7 @@ pub(crate) fn wrap_key(wrapping: &Key, aad: &impl AadEncode, key: &Key) -> Resul
     seal(wrapping, aad, key.expose())
 }
 
-pub(crate) fn unwrap_key(
-    wrapping: &Key,
-    aad: &impl AadEncode,
-    envelope: &Envelope,
-) -> Result<Key> {
+pub(crate) fn unwrap_key(wrapping: &Key, aad: &impl AadEncode, envelope: &Envelope) -> Result<Key> {
     Key::from_slice(&open(wrapping, aad, envelope)?)
 }
 

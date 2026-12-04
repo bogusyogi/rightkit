@@ -756,8 +756,7 @@ impl VaultCommands {
                         let revision = text(params, "revision")?;
                         // Judged by the item's collection, which a tombstoned item keeps too.
                         if let Ok(collection) = vault.collection_of(id) {
-                            if agent_collection_id(vault)?.as_deref() == Some(collection.as_str())
-                            {
+                            if agent_collection_id(vault)?.as_deref() == Some(collection.as_str()) {
                                 return Err(reserved_item());
                             }
                         }

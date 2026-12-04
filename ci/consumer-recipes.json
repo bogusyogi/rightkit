@@ -2629,7 +2629,7 @@
       "files": {
         "Cargo.toml": "b6999f937e25e610852a854cd1b31381da226f6f1c3db1095749030fec64ef43",
         "README.md": "656fff1aed24779e95bfe63cd0d2cbfe954a014c8182d09e8d2f8947e72f0730",
-        "src/main.rs": "2f7575f4fdea0083b38cddd4b5a9f9d4052cafa07334a5389fa46690ec02bd25"
+        "src/main.rs": "cad4e3d5047760c9824e6b79a71c33ade3b7d60d5995340504d12ae2f63d05a2"
       }
     },
     "rightkit-vault-agent": {

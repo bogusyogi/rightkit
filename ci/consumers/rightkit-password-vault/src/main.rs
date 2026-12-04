@@ -1428,12 +1428,19 @@ fn sync() {
 
     let merge = a.primary_revision(&first.id).expect("merge head");
     let merge_env = a.export_revision(&first.id, &merge).expect("export merge");
-    assert_eq!(merge_env.parents().len(), 2, "the merge has every head as a parent");
+    assert_eq!(
+        merge_env.parents().len(),
+        2,
+        "the merge has every head as a parent"
+    );
     let report = b
         .import_revision(&merge_env, 1_700_000_301)
         .expect("import merge on B");
     assert_eq!(report.outcome, ImportOutcome::Attached);
-    assert!(b.conflicts().expect("conflicts").is_empty(), "the merge resolves B too");
+    assert!(
+        b.conflicts().expect("conflicts").is_empty(),
+        "the merge resolves B too"
+    );
 
     // A deletes: the tombstone travels, the item disappears on B, and is purged after retention.
     let tomb = a.delete_at(&first.id, 1_700_000_400).expect("delete");
@@ -1441,8 +1448,13 @@ fn sync() {
         matches!(a.primary_revision(&first.id), Err(Error::Unknown(_))),
         "a deleted item has no live head"
     );
-    assert_eq!(a.head_ids(&first.id).expect("tombstone head"), vec![tomb.clone()]);
-    let tomb_env = a.export_revision(&first.id, &tomb).expect("export tombstone");
+    assert_eq!(
+        a.head_ids(&first.id).expect("tombstone head"),
+        vec![tomb.clone()]
+    );
+    let tomb_env = a
+        .export_revision(&first.id, &tomb)
+        .expect("export tombstone");
     assert!(tomb_env.is_tombstone());
     b.import_revision(&tomb_env, 1_700_000_402)
         .expect("import tombstone");
@@ -1459,8 +1471,8 @@ fn sync() {
     );
 
     // An envelope from another vault does not open here.
-    let (mut other, _) = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())
-        .expect("other vault");
+    let (mut other, _) =
+        Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum()).expect("other vault");
     let other_col = other.collections().expect("collections")[0].id.clone();
     let foreign = other
         .save(login(&other_col, None, "foreign"), 1_700_000_500)

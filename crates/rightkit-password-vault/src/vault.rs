@@ -590,11 +590,8 @@ fn prune(item: &mut StoredItem) {
 
 /// Would adding revision `new_id` with these parents close a loop in the graph the item already holds?
 fn would_cycle(item: &StoredItem, new_id: &str, parents: &[String]) -> bool {
-    let by_id: BTreeMap<&str, &StoredRevision> = item
-        .revisions
-        .iter()
-        .map(|r| (r.id.as_str(), r))
-        .collect();
+    let by_id: BTreeMap<&str, &StoredRevision> =
+        item.revisions.iter().map(|r| (r.id.as_str(), r)).collect();
     let mut seen: BTreeSet<&str> = BTreeSet::new();
     let mut stack: Vec<&str> = parents.iter().map(String::as_str).collect();
     while let Some(id) = stack.pop() {
@@ -1406,11 +1403,7 @@ impl Vault {
         };
         match existing {
             Some(at) => {
-                let item = self
-                    .file
-                    .items
-                    .get_mut(at)
-                    .ok_or(Error::Unknown("item"))?;
+                let item = self.file.items.get_mut(at).ok_or(Error::Unknown("item"))?;
                 item.collection = draft.collection.clone();
                 item.revisions.push(revision);
                 prune(item);
@@ -1473,11 +1466,7 @@ impl Vault {
             key: None,
             body: None,
         };
-        let item = self
-            .file
-            .items
-            .get_mut(at)
-            .ok_or(Error::Unknown("item"))?;
+        let item = self.file.items.get_mut(at).ok_or(Error::Unknown("item"))?;
         let tombstone_id = tombstone.id.clone();
         item.revisions.push(tombstone);
         prune(item);
@@ -1584,11 +1573,7 @@ impl Vault {
             key,
             body,
         };
-        let item = self
-            .file
-            .items
-            .get_mut(at)
-            .ok_or(Error::Unknown("item"))?;
+        let item = self.file.items.get_mut(at).ok_or(Error::Unknown("item"))?;
         item.revisions.push(merge);
         prune(item);
         self.persist()?;
@@ -1654,11 +1639,7 @@ impl Vault {
                 reason: "belongs to another vault",
             });
         }
-        if !self
-            .keys()?
-            .collections
-            .contains_key(&envelope.collection)
-        {
+        if !self.keys()?.collections.contains_key(&envelope.collection) {
             return Err(Error::Unknown("collection"));
         }
         let existing = self.file.items.iter().position(|i| i.id == envelope.item);
@@ -1748,11 +1729,7 @@ impl Vault {
         };
         let heads = match existing {
             Some(at) => {
-                let item = self
-                    .file
-                    .items
-                    .get_mut(at)
-                    .ok_or(Error::Unknown("item"))?;
+                let item = self.file.items.get_mut(at).ok_or(Error::Unknown("item"))?;
                 item.revisions.push(revision);
                 prune(item);
                 heads_of(item).len()
@@ -1833,11 +1810,7 @@ impl Vault {
             (self.plain(item_id, rev)?, rev.collection.clone(), rev.epoch)
         };
         let (key, body) = self.seal_new(&collection, item_id, revision_id, epoch, &plaintext)?;
-        let item = self
-            .file
-            .items
-            .get_mut(at)
-            .ok_or(Error::Unknown("item"))?;
+        let item = self.file.items.get_mut(at).ok_or(Error::Unknown("item"))?;
         let rev = item
             .revisions
             .iter_mut()
