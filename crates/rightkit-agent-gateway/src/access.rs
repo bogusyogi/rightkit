@@ -17,3 +17,41 @@ pub trait ConnAccess {
     /// Run `f` on the writer connection.
     fn write<T>(&self, f: impl FnOnce(&Connection) -> Result<T, String>) -> Result<T, String>;
 }
+
+/// The reviewed tool table as the gate sees it. The one exposure table (`rightkit-agent-tools`'
+/// `ExposureTable`) feeds the engine run, the CLI and this gateway; the host implements this
+/// over it, so the gateway core takes no dependency on the tool crate.
+pub trait ExposedTools {
+    /// True when the tool exists and is offered on the gateway door.
+    fn offered_to_gateway(&self, tool: &str) -> bool;
+    /// True when the tool asks the person once before it acts.
+    fn asks_once(&self, tool: &str) -> bool;
+    /// True when the tool changes things (what a read-only door refuses).
+    fn changes(&self, tool: &str) -> bool;
+}
+
+/// What the table says about an admitted tool, for steps 6 and 7 of the gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Admitted {
+    pub asks_once: bool,
+    pub changes: bool,
+}
+
+/// The tool-table form of gate steps 3 to 5, for a tool call: the tool must be in the table and
+/// offered on this door ([`Denied::UnknownMethod`], so a held-back tool is not told apart from a
+/// missing one), and must be on the agent's own tool list ([`Denied::ScopeNotAllowed`]). The
+/// level and door checks (`allow_level`, `allow_door`) still run after it, in the gate's order.
+pub fn admit_tool<T: ExposedTools>(
+    table: &T,
+    agent_tools: &[String],
+    tool: &str,
+) -> Result<Admitted, crate::gate::Denied> {
+    if !table.offered_to_gateway(tool) {
+        return Err(crate::gate::Denied::UnknownMethod);
+    }
+    crate::gate::allow_scope(agent_tools, tool)?;
+    Ok(Admitted {
+        asks_once: table.asks_once(tool),
+        changes: table.changes(tool),
+    })
+}

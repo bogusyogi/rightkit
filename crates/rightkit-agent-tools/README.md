@@ -33,6 +33,10 @@ An app is reached over one of two transports; the profile, the allowlist and the
 
 **Agent hosts are exempt from `right-ctl`'s tool surface.** An app that hosts agents and ships its own model-facing tool registry (CodeRight's `engine/crates/tools`: git, edit, exec, MCP, code mode) does not publish that registry through `right-ctl`; its tools are governed by the host's own permission engine. The pasteboard rule still holds there: the host runs `rightkit_agent_tools::exposure::forbidden` (and `forbidden_with` for a dictation app) over every tool and command name it registers and refuses a match. What `right-ctl` can reach on such an app is its control surface (`<app>.*`), over either transport.
 
+## One exposure table
+
+A tool spec carries a consequence class (`Consequence`: reversible, irreversible-destruction, spend, publication), `Ask` (`Never` or `Once`), a target device, the doors it is offered on (`Surface`: engine run, CLI, gateway) and the run profiles it is offered to. `exposure::ExposureTable::from_specs` builds one reviewed table from the specs registered in code; the engine's child run, the CLI and the gateway all read it, so they cannot differ. A `RunProfile` is an agent's or specialist's identity: its tool list and its own relative file, process and memory names. A description is untrusted text and grants nothing; use `ToolSpec::sanitized_description` to show it. Permanent deletion is never offered, and a spend or publication tool must ask once.
+
 ## Applicability record (M22)
 
 Every app declares its role for the agent surface in `rightkit-mandatory.json`, tied to the real entrypoints that prove it:

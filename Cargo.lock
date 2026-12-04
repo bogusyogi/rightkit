@@ -10284,7 +10284,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-gateway"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "getrandom 0.4.3",
  "rightkit-approvals",
@@ -10552,7 +10552,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "object",
  "rightkit-automation",
