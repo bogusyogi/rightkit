@@ -18,18 +18,21 @@ use std::io::Write;
 use data_encoding::HEXLOWER;
 use rightkit_password_vault::{
     generate_password as vault_generate_password, Error as VaultError, ImportOutcome, ItemDraft,
-    ItemKind, ItemSummary, KdfParams, PasswordOptions, RevisionEnvelope, SecretKey, Vault,
+    ItemKind, ItemSummary, KdfParams, PasswordOptions, RevisionEnvelope, Vault,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use crate::crypt::{unlock_root, Key32, SealedRoot, Throwaway};
 use crate::error::{from_vault, Code, CoreError, Result};
+use crate::pairing::{seal_bundle, BundleSeal};
+use crate::prf::{self, Bound, PrfInput, VaultSeal};
 use crate::totp;
 use crate::wire::{
-    Bytes, CollectionInfoWire, CollectionWire, DeltaWire, DraftWire, EnvelopeTime, EpochKeyWire,
-    FileCollection, FileEpochKey, FileKdf, FileKdfProbe, FileSkeleton, ImportResultWire, KdfWire,
-    MetaWire, OptionsWire, PendingOpWire, PersistedWire, RemoveResultWire, RevisionWire,
-    SaveResultWire, SummaryWire, TotpWire,
+    Bytes, CollectionInfoWire, CollectionWire, DeltaWire, DraftWire, EnvelopeTime, EnvelopeWire,
+    EpochKeyWire, FileCollection, FileEpochKey, FileHeaderProbe, FileKdf, FileKdfProbe,
+    FileSkeleton, HeaderWire, ImportResultWire, KdfWire, MetaWire, OptionsWire, PendingOpWire,
+    PersistedWire, RemoveResultWire, RevisionWire, SaveResultWire, SummaryWire, TotpWire,
 };
 use crate::{
     kdf_capacity_kib, FIRST_COLLECTION, HEAP_CEILING_BYTES, MAX_COLLECTIONS, MAX_DRAFT_BYTES,
@@ -58,7 +61,7 @@ fn to_json<T: Serialize>(value: &T) -> Result<String> {
     serde_json::to_string(value).map_err(|_| CoreError::internal())
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_ID_BYTES
         && id
@@ -91,7 +94,7 @@ pub fn seconds(value: f64) -> Result<u64> {
     }
 }
 
-fn to_params(wire: KdfWire) -> Result<KdfParams> {
+pub(crate) fn to_params(wire: KdfWire) -> Result<KdfParams> {
     let params = KdfParams {
         memory_kib: wire.memory_kib,
         iterations: wire.iterations,
@@ -102,7 +105,7 @@ fn to_params(wire: KdfWire) -> Result<KdfParams> {
 }
 
 /// Refuse a cost this build cannot allocate. The cost is never lowered to fit.
-fn check_capacity(kdf: &KdfParams, input_bytes: usize) -> Result<()> {
+pub(crate) fn check_capacity(kdf: &KdfParams, input_bytes: usize) -> Result<()> {
     if kdf.memory_kib > kdf_capacity_kib() {
         return Err(CoreError::new(
             Code::KdfUnsupported,
@@ -123,7 +126,7 @@ fn check_capacity(kdf: &KdfParams, input_bytes: usize) -> Result<()> {
     Ok(())
 }
 
-fn check_password(password: &str) -> Result<()> {
+pub(crate) fn check_password(password: &str) -> Result<()> {
     if password.len() > MAX_PASSWORD_BYTES {
         Err(CoreError::invalid("The password is too long."))
     } else {
@@ -132,7 +135,7 @@ fn check_password(password: &str) -> Result<()> {
 }
 
 /// The kit text, or `secret_key_needed` when there is none (an empty or blank kit is none).
-fn take_kit(kit: Option<Zeroizing<String>>) -> Result<Zeroizing<String>> {
+pub(crate) fn take_kit(kit: Option<Zeroizing<String>>) -> Result<Zeroizing<String>> {
     match kit {
         Some(text) if !text.trim().is_empty() => {
             if text.len() > MAX_KIT_BYTES {
@@ -148,17 +151,61 @@ fn take_kit(kit: Option<Zeroizing<String>>) -> Result<Zeroizing<String>> {
     }
 }
 
-fn unlock_with(
-    vault: &mut Vault,
-    password: Zeroizing<String>,
-    kit: Zeroizing<String>,
-) -> Result<()> {
-    let secret = SecretKey::parse(&kit).map_err(from_vault)?;
-    drop(kit);
-    let outcome = vault.unlock(&password, &secret).map_err(from_vault);
-    drop(secret);
-    drop(password);
-    outcome
+/// The persisted size bound, shared by every way in.
+fn check_size(bytes: usize) -> Result<()> {
+    if bytes > MAX_PERSISTED_BYTES {
+        Err(CoreError::new(
+            Code::Memory,
+            "This vault has more stored data than this build will open.",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Parse the browser's records and check what can be checked without a key.
+fn read_persisted(persisted_json: &str) -> Result<PersistedWire> {
+    let persisted: PersistedWire = serde_json::from_str(persisted_json)
+        .map_err(|_| CoreError::format("The stored vault is not readable."))?;
+    if persisted.meta.format != VAULT_FORMAT {
+        return Err(CoreError::format("The stored vault has an unknown format."));
+    }
+    if persisted.revisions.len() > MAX_REVISIONS || persisted.collections.len() > MAX_COLLECTIONS {
+        return Err(CoreError::new(
+            Code::Memory,
+            "This vault has more records than this build will open.",
+        ));
+    }
+    check_id(&persisted.meta.vault_id)?;
+    to_params(persisted.meta.kdf)?;
+    Ok(persisted)
+}
+
+/// How a core came by its Account Root Key.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// From the password and the Secret Key. Such a core keeps the root key, so it may seal a passkey record or an
+    /// enrollment bundle.
+    Password,
+    /// From a passkey record. Such a core keeps nothing but the vault.
+    Prf,
+}
+
+fn file_kdf(kdf: KdfParams) -> FileKdf {
+    FileKdf {
+        memory_kib: kdf.memory_kib,
+        iterations: kdf.iterations,
+        lanes: kdf.lanes,
+    }
+}
+
+/// The header the browser stores. The vault inside a core holds a throwaway header (see `Core::from_root`), so the real
+/// one is kept to write `to_bytes` and to build an enrollment bundle.
+struct Header {
+    kdf: FileKdf,
+    salt: String,
+    root_key: EnvelopeWire,
+    device_id: Option<String>,
 }
 
 fn random_op_id() -> Result<String> {
@@ -319,6 +366,10 @@ pub struct Core {
     vault: Vault,
     poisoned: bool,
     input_bytes: u64,
+    /// The Account Root Key, kept only by a core opened with the password and the Secret Key.
+    root: Option<Key32>,
+    /// The stored header, for a core rebuilt from stored records. A created core's vault holds the real one.
+    header: Option<Header>,
 }
 
 impl Core {
@@ -393,6 +444,8 @@ impl Core {
                 vault,
                 poisoned: false,
                 input_bytes: 0,
+                root: None,
+                header: None,
             },
             result,
         ))
@@ -400,60 +453,116 @@ impl Core {
 
     /// Open a vault from the browser's ciphertext records. `secret_key_kit` of `None` answers `secret_key_needed`
     /// before any work. Every stored revision is verified under the vault's keys; one that fails refuses the open.
+    ///
+    /// The Account Root Key is derived here once (one run of the full-cost Argon2id) and kept, so this core may seal a
+    /// passkey record or an enrollment bundle. The vault is then unlocked to that root key (see `from_root`).
     pub fn open(
         persisted_json: &str,
         password: Zeroizing<String>,
         secret_key_kit: Option<Zeroizing<String>>,
     ) -> Result<Core> {
-        if persisted_json.len() > MAX_PERSISTED_BYTES {
-            return Err(CoreError::new(
-                Code::Memory,
-                "This vault has more stored data than this build will open.",
-            ));
-        }
+        check_size(persisted_json.len())?;
         check_password(&password)?;
         let kit = take_kit(secret_key_kit)?;
-        let persisted: PersistedWire = serde_json::from_str(persisted_json)
-            .map_err(|_| CoreError::format("The stored vault is not readable."))?;
-        if persisted.meta.format != VAULT_FORMAT {
-            return Err(CoreError::format("The stored vault has an unknown format."));
-        }
-        if persisted.revisions.len() > MAX_REVISIONS
-            || persisted.collections.len() > MAX_COLLECTIONS
-        {
-            return Err(CoreError::new(
-                Code::Memory,
-                "This vault has more records than this build will open.",
-            ));
-        }
-        check_id(&persisted.meta.vault_id)?;
+        let persisted = read_persisted(persisted_json)?;
         let kdf = to_params(persisted.meta.kdf)?;
         check_capacity(&kdf, persisted_json.len())?;
-
-        let skeleton = FileSkeleton {
-            format: persisted.meta.format.clone(),
-            account: persisted.meta.vault_id.clone(),
-            kdf: FileKdf {
-                memory_kib: kdf.memory_kib,
-                iterations: kdf.iterations,
-                lanes: kdf.lanes,
+        let root = unlock_root(
+            password,
+            kit,
+            &SealedRoot {
+                account: &persisted.meta.vault_id,
+                salt_hex: &persisted.meta.salt_hex,
+                kdf,
+                root_key: &persisted.meta.root_key,
             },
-            salt: persisted.meta.salt_hex.clone(),
-            root_key: persisted.meta.root_key.clone(),
-            collections: persisted.collections.iter().map(file_collection).collect(),
+        )?;
+        Core::from_root(
+            persisted,
+            persisted_json.len() as u64,
+            root,
+            Origin::Password,
+        )
+    }
+
+    /// Open a vault from the browser's ciphertext records and a passkey record: the Account Root Key the authenticator's
+    /// PRF output unwraps (`prf.rs`). `unlock_failed` when the record does not open; `stale_prf` when it opens to a root
+    /// key that does not open the stored collections (the account's root key was replaced since). The core keeps no root
+    /// key, so it cannot seal another record.
+    pub fn open_with_prf(
+        persisted_json: &str,
+        input: &PrfInput<'_>,
+        envelope_json: &str,
+    ) -> Result<Core> {
+        check_size(persisted_json.len())?;
+        let persisted = read_persisted(persisted_json)?;
+        let bound = Bound {
+            account: persisted.meta.vault_id.clone(),
+            device_id: persisted.meta.device_id.clone(),
+        };
+        let root = prf::open_vault(input, envelope_json, &bound)?;
+        Core::from_root(persisted, persisted_json.len() as u64, root, Origin::Prf)
+    }
+
+    /// Build a core from the browser's records and an Account Root Key. `Vault` only unlocks from a password, so the vault
+    /// inside is opened on a header at the lowest cost that holds `root` under a throwaway password; `Vault::unlock`
+    /// then checks `root` against every collection key at every epoch, as it does for a real unlock, and each stored
+    /// revision is replayed through the verified import. The stored header is kept, and `to_bytes` writes it back.
+    fn from_root(
+        persisted: PersistedWire,
+        input_bytes: u64,
+        root: Key32,
+        origin: Origin,
+    ) -> Result<Core> {
+        let PersistedWire {
+            meta,
+            collections,
+            revisions,
+        } = persisted;
+        let throwaway = Throwaway::new(&meta.vault_id, &root)?;
+        let skeleton = FileSkeleton {
+            format: meta.format.clone(),
+            account: meta.vault_id.clone(),
+            kdf: file_kdf(throwaway.kdf),
+            salt: throwaway.salt_hex.clone(),
+            root_key: throwaway.root_key.clone(),
+            collections: collections.iter().map(file_collection).collect(),
             items: Vec::new(),
         };
         let bytes = serde_json::to_vec(&skeleton).map_err(|_| CoreError::internal())?;
         let mut vault = Vault::open_from_bytes(&bytes).map_err(from_vault)?;
-        unlock_with(&mut vault, password, kit)?;
-
-        for stored in &persisted.revisions {
+        vault
+            .unlock(&throwaway.password, &throwaway.secret)
+            .map_err(|error| {
+                let error = from_vault(error);
+                if origin == Origin::Prf && error.code() == Code::UnlockFailed {
+                    CoreError::new(
+                        Code::StalePrf,
+                        "The passkey record is out of date for this vault.",
+                    )
+                } else {
+                    error
+                }
+            })?;
+        drop(throwaway);
+        for stored in &revisions {
             replay(&mut vault, stored)?;
         }
         Ok(Core {
             vault,
             poisoned: false,
-            input_bytes: persisted_json.len() as u64,
+            input_bytes,
+            root: (origin == Origin::Password).then_some(root),
+            header: Some(Header {
+                kdf: FileKdf {
+                    memory_kib: meta.kdf.memory_kib,
+                    iterations: meta.kdf.iterations,
+                    lanes: meta.kdf.lanes,
+                },
+                salt: meta.salt_hex,
+                root_key: meta.root_key,
+                device_id: Some(meta.device_id),
+            }),
         })
     }
 
@@ -461,7 +570,27 @@ impl Core {
     /// in IndexedDB or a file; `from_bytes` opens it.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         self.ready()?;
-        self.vault.to_bytes().map_err(from_vault)
+        let bytes = self.vault.to_bytes().map_err(from_vault)?;
+        let Some(header) = &self.header else {
+            return Ok(bytes);
+        };
+        // The vault holds a throwaway header (see `from_root`): write the stored one back.
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|_| CoreError::internal())?;
+        let map = file.as_object_mut().ok_or_else(CoreError::internal)?;
+        map.insert(
+            "kdf".to_string(),
+            serde_json::to_value(header.kdf).map_err(|_| CoreError::internal())?,
+        );
+        map.insert(
+            "salt".to_string(),
+            serde_json::Value::String(header.salt.clone()),
+        );
+        map.insert(
+            "root_key".to_string(),
+            serde_json::to_value(&header.root_key).map_err(|_| CoreError::internal())?,
+        );
+        serde_json::to_vec(&file).map_err(|_| CoreError::internal())
     }
 
     /// Open a vault from `to_bytes` output (or a vault file). Same checks and errors as `open`.
@@ -470,12 +599,7 @@ impl Core {
         password: Zeroizing<String>,
         secret_key_kit: Option<Zeroizing<String>>,
     ) -> Result<Core> {
-        if bytes.len() > MAX_PERSISTED_BYTES {
-            return Err(CoreError::new(
-                Code::Memory,
-                "This vault has more stored data than this build will open.",
-            ));
-        }
+        check_size(bytes.len())?;
         check_password(&password)?;
         let kit = take_kit(secret_key_kit)?;
         let probe: FileKdfProbe = serde_json::from_slice(bytes)
@@ -486,18 +610,62 @@ impl Core {
             lanes: probe.kdf.lanes,
         })?;
         check_capacity(&kdf, bytes.len())?;
-        let mut vault = Vault::open_from_bytes(bytes).map_err(from_vault)?;
-        unlock_with(&mut vault, password, kit)?;
+        let mut file: serde_json::Value = serde_json::from_slice(bytes)
+            .map_err(|_| CoreError::format("The vault is not readable."))?;
+        let stored = FileHeaderProbe::deserialize(&file)
+            .map_err(|_| CoreError::format("The vault is not readable."))?;
+        let root = unlock_root(
+            password,
+            kit,
+            &SealedRoot {
+                account: &stored.account,
+                salt_hex: &stored.salt,
+                kdf,
+                root_key: &stored.root_key,
+            },
+        )?;
+        let throwaway = Throwaway::new(&stored.account, &root)?;
+        let map = file
+            .as_object_mut()
+            .ok_or_else(|| CoreError::format("The vault is not readable."))?;
+        map.insert(
+            "kdf".to_string(),
+            serde_json::to_value(file_kdf(throwaway.kdf)).map_err(|_| CoreError::internal())?,
+        );
+        map.insert(
+            "salt".to_string(),
+            serde_json::Value::String(throwaway.salt_hex.clone()),
+        );
+        map.insert(
+            "root_key".to_string(),
+            serde_json::to_value(&throwaway.root_key).map_err(|_| CoreError::internal())?,
+        );
+        let swapped = serde_json::to_vec(&file).map_err(|_| CoreError::internal())?;
+        drop(file);
+        let mut vault = Vault::open_from_bytes(&swapped).map_err(from_vault)?;
+        drop(swapped);
+        vault
+            .unlock(&throwaway.password, &throwaway.secret)
+            .map_err(from_vault)?;
+        drop(throwaway);
         Ok(Core {
             vault,
             poisoned: false,
             input_bytes: bytes.len() as u64,
+            root: Some(root),
+            header: Some(Header {
+                kdf: stored.kdf,
+                salt: stored.salt,
+                root_key: stored.root_key,
+                device_id: None,
+            }),
         })
     }
 
     /// Drop every key now. Later calls answer `locked`.
     pub fn lock(&mut self) {
         self.vault.lock();
+        self.root = None;
     }
 
     pub fn is_unlocked(&self) -> bool {
@@ -507,6 +675,73 @@ impl Core {
     /// The account id (the vault id in the header).
     pub fn account(&self) -> &str {
         self.vault.account()
+    }
+
+    /// The Account Root Key of a core opened with the password and the Secret Key. A core that is locked answers `locked`;
+    /// one opened any other way (created here, or from a passkey record) answers `pair_order`.
+    fn unlocked_root(&self) -> Result<&Key32> {
+        self.ready()?;
+        if !self.vault.is_unlocked() {
+            return Err(CoreError::locked());
+        }
+        self.root.as_ref().ok_or_else(|| {
+            CoreError::pair_order("This vault was not opened with the password and Secret Key.")
+        })
+    }
+
+    /// Seal `{ root key, device key set }` under the key the passkey's PRF output derives (purpose `vault`, `prf.rs`) and
+    /// return the `{ n, c }` envelope as JSON. Only a core opened with the password and the Secret Key may call this: a
+    /// passkey record can only be made from a validated unlock. `device_keys_json` is the envelope the device record
+    /// stores; it is opened with the root key held here. The context must name this vault and the device it was opened
+    /// for. The PRF output is consumed.
+    pub fn seal_for_prf(
+        &self,
+        output: Zeroizing<Vec<u8>>,
+        context_json: &str,
+        kdf_salt_hex: &str,
+        device_keys_json: Option<&str>,
+    ) -> Result<String> {
+        let root = self.unlocked_root()?;
+        prf::seal_vault(
+            &PrfInput {
+                output: &output,
+                context_json,
+                kdf_salt_hex,
+            },
+            &VaultSeal {
+                root,
+                device_keys_json,
+                account: self.account(),
+                device_id: self.header.as_ref().and_then(|h| h.device_id.as_deref()),
+            },
+        )
+    }
+
+    /// The approver's side of pairing, as plain Rust for a native approver and for the registry consumer (it is not a
+    /// wasm export): seal this vault's Account Root Key, its public header and the recovery generation to the new
+    /// device named in `params`. The core must have been opened with the password and the Secret Key.
+    pub fn enrollment_bundle(&self, params: &BundleSeal<'_>) -> Result<Vec<u8>> {
+        let root = self.unlocked_root()?;
+        let Some(header) = &self.header else {
+            return Err(CoreError::internal());
+        };
+        if params.transcript.account != self.account() {
+            return Err(CoreError::invalid(
+                "The bundle names another account than this vault.",
+            ));
+        }
+        let wire = HeaderWire {
+            format: VAULT_FORMAT.to_string(),
+            vault_id: self.account().to_string(),
+            kdf: KdfWire {
+                memory_kib: header.kdf.memory_kib,
+                iterations: header.kdf.iterations,
+                lanes: header.kdf.lanes,
+            },
+            salt_hex: header.salt.clone(),
+            root_key: header.root_key.clone(),
+        };
+        seal_bundle(params, root, &wire)
     }
 
     /// The wasm linear memory in bytes (a browser build), or the size of what was opened (a native build).
@@ -524,6 +759,7 @@ impl Core {
 
     fn poison(&mut self) {
         self.vault.lock();
+        self.root = None;
         self.poisoned = true;
     }
 
@@ -866,6 +1102,7 @@ impl Drop for Core {
     fn drop(&mut self) {
         // Drops every key (each is `Zeroizing`); explicit so the intent survives a change of the vault's internals.
         self.vault.lock();
+        self.root = None;
     }
 }
 

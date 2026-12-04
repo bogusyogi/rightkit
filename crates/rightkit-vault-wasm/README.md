@@ -27,6 +27,23 @@ Also in the Rust API only (not exported to JS, to keep the surface exactly `pkg.
 
 `create` returns `kit`, the Secret Key kit string, once. Errors are thrown as `code: message` with the codes of `CoreErrorCode`: `unlock_failed`, `secret_key_needed`, `kdf_out_of_range`, `kdf_unsupported`, `format`, `locked`, `unknown`, `invalid`, `conflict`, `memory`, `internal`. Messages are fixed strings; none carries content, and only the `memory` code's text contains the word "memory" (`coded()` in `wasm.ts` tests the whole message for it before it reads the code). A wrong password, a wrong Secret Key and an altered header all answer `unlock_failed`.
 
+## Enrollment surface (W3-07)
+
+`web/src/enroll/pkg-enroll.d.ts` is the second declared surface. Each export is plain Rust first (`PairingSession`, `RecoveryKeys`, `roster_verify`, `canary_seal`, `canary_open`, `Core::seal_for_prf`, `Core::open_with_prf`) and a thin shell in `wasm.rs` second.
+
+| pkg-enroll.d.ts | Rust | Notes |
+| --- | --- | --- |
+| `PairingNew.start` `receiveOffer` `confirmCode` `deviceId` `countersign` | `PairingSession` over `rightkit-vault-sync`'s `NewDeviceSession` | device keys are generated inside `start`; three wrong codes burn the session (`pair_burned`); an offer's nonce is read as hex or as sixteen numbers |
+| `acceptEnrollment`, `finishJoin` | `PairingSession::accept_enrollment`, `finish_join` | the roster is replayed with `Roster::apply` from the root the confirmed offer named; the bundle opens only for its transcript; the header's root key must equal the bundle's |
+| `RecoveryProof` | `RecoveryKeys` | a code is `RPR1` then 26 to 52 Crockford base32 symbols; lookup id, Ed25519 key and signatures are HKDF-SHA256 over the canonical code and the account |
+| `roster_verify` | `roster_verify` | the roster must start at its first entry; the generation reported is the pin's, because the roster carries none |
+| `VaultCore.sealForPrf`, `accountId`, `prf_canary_*`, `vault_open_with_prf` | `Core::seal_for_prf`, `Core::open_with_prf`, `canary_seal`, `canary_open` | HKDF-SHA256 over the PRF output, salted with the record's salt, bound to account, device, credential and purpose |
+| `RecoveryNew` | declared only | every call throws `unsupported`: the recovery lifecycle needs an account signing key and generation statements that the crates below do not have |
+
+Byte layouts (`pairing.rs`, `prf.rs`, `recovery.rs`, `crypt.rs`) are written in the module docs. A roster entry is the JSON `rightkit-vault-sync` writes; the action may be spelled `enroll` or `Enroll`.
+
+One consequence for the existing surface: `rightkit-password-vault` never hands out its Account Root Key and unlocks only from a password, so `Core::open` derives the root key itself (one Argon2id run at the vault's cost, the vault's own derivation repeated byte for byte) and keeps it for `sealForPrf` and the native `Core::enrollment_bundle`. The vault inside the core is then unlocked to that root key on a throwaway header at the lowest allowed cost; `to_bytes` writes the stored header back. A core from a passkey record keeps no root key.
+
 ## Storage model
 
 The browser keeps ciphertext only: the header (`meta`), the collection wraps, and one revision envelope per head (`StoredRevision.bytes` = `RevisionEnvelope::to_bytes`). Only a head holds sealed content in the vault, so only heads are stored. `open` builds a vault from the header and collections, unlocks it, and replays every stored envelope through the vault's `import_revision`, which opens both sealed values under the collection key of the envelope's epoch. A record that was altered, moved to another item, vault or collection, or sealed under a key the vault does not hold refuses the open (`format`).

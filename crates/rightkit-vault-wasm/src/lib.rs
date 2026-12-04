@@ -2,8 +2,10 @@
 //!
 //! * [`Core`] is one unlocked vault as plain Rust: JSON strings and bytes in, JSON strings and bytes out, the exact
 //!   surface of `web/src/crypto/pkg.d.ts`. It runs natively (the offline consumer proves it) and in a browser.
+//! * [`PairingSession`], [`RecoveryKeys`], [`roster_verify`] and the passkey (PRF) functions are the enrollment
+//!   surface of `web/src/enroll/pkg-enroll.d.ts` (W3-07), also as plain Rust.
 //! * With `wasm32` the `wasm` module exports it through wasm-bindgen as `VaultCore`, `generate_password`,
-//!   `abi_version` and `kdf_capacity_kib`, and nothing else.
+//!   `abi_version`, `kdf_capacity_kib` and the enrollment surface, and nothing else.
 //!
 //! The vault is `rightkit-password-vault` with no default features and no file: it lives in memory, and the browser
 //! keeps ciphertext only. See README.md for the build command.
@@ -22,7 +24,12 @@
     clippy::indexing_slicing
 )]
 
+mod crypt;
 mod error;
+mod pairing;
+mod prf;
+mod recovery;
+mod roster;
 mod session;
 mod totp;
 mod wire;
@@ -31,6 +38,10 @@ mod wire;
 mod wasm;
 
 pub use error::{Code, CoreError, Result};
+pub use pairing::{BundleSeal, PairingSession, Transcript};
+pub use prf::{canary_open, canary_seal, PrfInput};
+pub use recovery::RecoveryKeys;
+pub use roster::roster_verify;
 pub use session::{generate_password, seconds, Core};
 
 /// The boundary version. `web/src/crypto/wasm.ts` `WASM_ABI_VERSION` must equal it; bump both with any change to
@@ -82,5 +93,15 @@ pub const MAX_SECRETS: usize = 64;
 pub const MAX_QUERY_CHARS: usize = 256;
 /// `LIMITS.searchHits`.
 pub const MAX_SEARCH_HITS: usize = 200;
+/// A passkey context as JSON: account, device id and a credential id of up to 1024 characters.
+pub const MAX_CONTEXT_BYTES: usize = 4096;
+/// A pairing offer as JSON.
+pub const MAX_OFFER_BYTES: usize = 4096;
+/// The sealed enrollment bundle: 32 + 24 + 40 bytes of framing plus a header of a few hundred bytes.
+pub const MAX_BUNDLE_BYTES: usize = 64 * 1024;
+/// A roster as JSON. `LIMITS.rosterEntries` in `web/src/enroll/types.ts` is 4096 entries of about 1 KiB each.
+pub const MAX_ROSTER_BYTES: usize = 8 * 1024 * 1024;
+/// `LIMITS.rosterEntries`.
+pub const MAX_ROSTER_ENTRIES: usize = 4096;
 /// The largest integer a JavaScript number holds exactly: 2^53 - 1.
 pub const MAX_SAFE_SECONDS: f64 = 9_007_199_254_740_991.0;

@@ -4,7 +4,8 @@
 
 use rightkit_password_vault::Error as VaultError;
 
-/// The codes of `CoreErrorCode` in `web/src/crypto/wasm.ts` that this crate can raise. (`abi` is raised by the web side.)
+/// The codes of `CoreErrorCode` in `web/src/crypto/wasm.ts` and of `EnrollErrorCode` in `web/src/enroll/messages.ts` that
+/// this crate can raise. (`abi` is raised by the web side.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Code {
     UnlockFailed,
@@ -18,6 +19,15 @@ pub enum Code {
     Conflict,
     Memory,
     Internal,
+    PairMismatch,
+    PairBurned,
+    PairOrder,
+    RosterInvalid,
+    BundleInvalid,
+    Rollback,
+    RecoveryInvalid,
+    StalePrf,
+    Unsupported,
 }
 
 impl Code {
@@ -34,6 +44,15 @@ impl Code {
             Code::Conflict => "conflict",
             Code::Memory => "memory",
             Code::Internal => "internal",
+            Code::PairMismatch => "pair_mismatch",
+            Code::PairBurned => "pair_burned",
+            Code::PairOrder => "pair_order",
+            Code::RosterInvalid => "roster_invalid",
+            Code::BundleInvalid => "bundle_invalid",
+            Code::Rollback => "rollback",
+            Code::RecoveryInvalid => "recovery_invalid",
+            Code::StalePrf => "stale_prf",
+            Code::Unsupported => "unsupported",
         }
     }
 }
@@ -74,6 +93,25 @@ impl CoreError {
         CoreError::new(Code::Locked, "The vault is locked.")
     }
 
+    pub(crate) fn unlock_failed() -> CoreError {
+        CoreError::new(
+            Code::UnlockFailed,
+            "The password or Secret Key is wrong, or the vault was altered.",
+        )
+    }
+
+    pub(crate) fn pair_order(message: &'static str) -> CoreError {
+        CoreError::new(Code::PairOrder, message)
+    }
+
+    pub(crate) fn roster_invalid(message: &'static str) -> CoreError {
+        CoreError::new(Code::RosterInvalid, message)
+    }
+
+    pub(crate) fn bundle_invalid(message: &'static str) -> CoreError {
+        CoreError::new(Code::BundleInvalid, message)
+    }
+
     /// Whether the vault may have changed in memory before this error was raised, so memory could differ from storage.
     pub(crate) fn may_leave_changes(&self) -> bool {
         matches!(self.code, Code::Format | Code::Internal | Code::Memory)
@@ -93,10 +131,7 @@ pub type Result<T> = core::result::Result<T, CoreError>;
 /// The vault's error as a boundary error. The vault's own messages are fixed strings and carry no content.
 pub(crate) fn from_vault(error: VaultError) -> CoreError {
     match error {
-        VaultError::UnlockFailed => CoreError::new(
-            Code::UnlockFailed,
-            "The password or Secret Key is wrong, or the vault was altered.",
-        ),
+        VaultError::UnlockFailed => CoreError::unlock_failed(),
         VaultError::Locked => CoreError::locked(),
         VaultError::Format(reason) => {
             if reason.contains("key derivation parameters") {

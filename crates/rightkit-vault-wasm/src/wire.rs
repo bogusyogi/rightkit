@@ -54,6 +54,18 @@ pub struct CollectionWire {
     pub name: EnvelopeWire,
 }
 
+/// A vault header as the sealed enrollment bundle carries it: `MetaWire` without the device id (the device that joins
+/// adds its own).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HeaderWire {
+    pub format: String,
+    pub vault_id: String,
+    pub kdf: KdfWire,
+    pub salt_hex: String,
+    pub root_key: EnvelopeWire,
+}
+
 /// Bytes inside JSON. Written as standard base64 text (about 1.33 times the size; a number array would be four times).
 /// Read as base64 text or as an array of numbers.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -289,6 +301,15 @@ pub struct FileSkeleton {
 #[derive(Deserialize)]
 pub struct FileKdfProbe {
     pub kdf: FileKdf,
+}
+
+/// The header of a vault file: the account, the cost, the salt and the wrapped Account Root Key.
+#[derive(Deserialize)]
+pub struct FileHeaderProbe {
+    pub account: String,
+    pub kdf: FileKdf,
+    pub salt: String,
+    pub root_key: EnvelopeWire,
 }
 
 /// Just the time of a revision envelope (`RevisionEnvelope` has no accessor for it).

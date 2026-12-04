@@ -2716,9 +2716,9 @@
       "pkId": "PK272",
       "id": "ci/consumers/rightkit-vault-wasm/src/main.rs",
       "files": {
-        "Cargo.toml": "9be0093497bf49c13db1d5c78042eac15fe4f505ac0d4ac90fd4d8dfe2167baa",
-        "README.md": "0a92a81875ad1e173311cc0d02a14179e8d4acc47e1f30e837d5a8cf1dbb7bdc",
-        "src/main.rs": "0ca276792fd8e0f863da6666997e08ecb291d524ea9788b21db4084b27aa61b4"
+        "Cargo.toml": "87aa82c4e1629062e89ae8abef8da040b2822798b09fd6d42dd5be88bfb885b9",
+        "README.md": "29277026f843f26e41de7012fe0fd9b7ab2ffe02f232bdb8b50811e3812a1c77",
+        "src/main.rs": "60d45a94987df58ca3dea4f924760bd2450ce19276e50ceb222046d5b38345bf"
       }
     },
     "rightkit-sync-keys": {
