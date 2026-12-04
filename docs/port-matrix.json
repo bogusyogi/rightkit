@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "generatedAt": "2026-12-03T23:06:44Z",
-  "rightkitHead": "7a5d13bb1f2c40b161051f5d6f7202fb4d1396b9",
+  "generatedAt": "2026-12-04T02:30:29Z",
+  "rightkitHead": "46701ae7152f6b2816bf09a62a3dd57d41e0c52e",
   "legend": [
     {
       "state": "current",
@@ -244,18 +244,513 @@
       "name": "pulse",
       "group": "mandatory-set app",
       "dir": "/home/user/pulse",
-      "present": false,
-      "head": null,
-      "profile": null,
-      "inMandatorySet": false,
-      "declaration": null,
-      "agentSurface": null,
-      "scan": null,
-      "progress": null,
-      "flags": null,
-      "foundationRows": [],
-      "appleTargets": [],
-      "rkReady": [],
+      "present": true,
+      "head": "66ee649a8070887e7bd23af77f8698d4ac3ebb3a",
+      "profile": "desktop",
+      "inMandatorySet": true,
+      "declaration": {
+        "present": true,
+        "error": "",
+        "notApplicable": [],
+        "ignored": []
+      },
+      "agentSurface": {
+        "row": "M22",
+        "status": "recorded",
+        "role": "host",
+        "entrypoints": [
+          "engine/src/journal/agent_act.rs#build_toolbox",
+          "engine/src/journal/agent_act.rs#handle_call"
+        ],
+        "unverifiedEntrypoints": 0,
+        "problems": []
+      },
+      "scan": {
+        "manifests": 22,
+        "parseErrors": 0,
+        "pins": 172,
+        "vendored": 0
+      },
+      "progress": {
+        "foundation": {
+          "profile": "desktop",
+          "rowsTotal": 21,
+          "rowsDeclared": 21,
+          "rowsRuled": 0,
+          "rowsOpen": 0,
+          "openRows": [],
+          "ownersRequired": 30,
+          "ownersPinned": 30,
+          "ownersCurrent": 27,
+          "percent": 90
+        },
+        "addons": {
+          "total": 254,
+          "pinned": 72,
+          "current": 68,
+          "stale": 3,
+          "local": 0
+        },
+        "exceptions": {
+          "total": 10,
+          "open": 10,
+          "expired": 0,
+          "withoutIssueOrExpiry": 0,
+          "unmatched": 4
+        },
+        "releasePin": {
+          "state": "current",
+          "req": "0.6.96",
+          "latest": "0.6.96",
+          "current": true,
+          "dev": true
+        },
+        "check": {
+          "status": "not run",
+          "reason": "--with-check not passed",
+          "fail": null,
+          "known": null,
+          "stale": null,
+          "byRule": {}
+        }
+      },
+      "flags": {
+        "prePushHook": "absent",
+        "switches": true,
+        "journeys": true,
+        "releaseConfig": "code"
+      },
+      "foundationRows": [
+        {
+          "id": "M1",
+          "name": "Window host",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-tauri-shell",
+              "state": "stale"
+            },
+            {
+              "name": "rightkit-device",
+              "state": "current"
+            },
+            {
+              "name": "@rightkit/tauri",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M2",
+          "name": "App frame",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "@rightkit/react-shell",
+              "state": "current"
+            },
+            {
+              "name": "@rightkit/platform-ui",
+              "state": "current"
+            },
+            {
+              "name": "@rightkit/theme",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M3",
+          "name": "Engine supervision",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-job-queue",
+              "state": "current"
+            },
+            {
+              "name": "rightkit-child-process",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M4",
+          "name": "Window/CLI protocol",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-job-queue",
+              "state": "current"
+            },
+            {
+              "name": "rightkit-sidecar",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M5",
+          "name": "Other child processes",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-child-process",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M6",
+          "name": "Data location",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-daemon",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M7",
+          "name": "Local services",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-daemon",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M8",
+          "name": "Safe file writes",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-fs",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M9",
+          "name": "Database",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-db",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M10",
+          "name": "Settings",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-app-settings",
+              "state": "current"
+            },
+            {
+              "name": "@rightkit/settings-ui",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M11",
+          "name": "Secrets",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-credentials",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M12",
+          "name": "Licence/device",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-license",
+              "state": "current"
+            },
+            {
+              "name": "rightkit-device",
+              "state": "current"
+            },
+            {
+              "name": "@rightkit/license",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M13",
+          "name": "Pro entitlement",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-license",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M14",
+          "name": "Legal/onboarding",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "@rightkit/legal",
+              "state": "current"
+            },
+            {
+              "name": "@rightkit/legal-ui",
+              "state": "current"
+            },
+            {
+              "name": "@rightkit/onboarding",
+              "state": "stale"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M15",
+          "name": "Logging",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-logs",
+              "state": "current"
+            },
+            {
+              "name": "@rightkit/logs",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M16",
+          "name": "Crash reporting",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-crash",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M17",
+          "name": "HTTP",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-http",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M18",
+          "name": "Updates",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "@rightkit/app-update",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M19",
+          "name": "Release tooling",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "@rightkit/release",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M20",
+          "name": "QA",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-qa",
+              "state": "stale"
+            },
+            {
+              "name": "@rightkit/qa",
+              "state": "current"
+            },
+            {
+              "name": "@rightkit/qa-chrome",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        },
+        {
+          "id": "M22",
+          "name": "Agent surface",
+          "status": "declared",
+          "ratified": false,
+          "owners": [
+            {
+              "name": "rightkit-agent-tools",
+              "state": "current"
+            }
+          ],
+          "missing": []
+        }
+      ],
+      "appleTargets": [
+        {
+          "file": "ios/project.yml",
+          "system": "xcodegen",
+          "name": "Pulse",
+          "pinKind": "tag",
+          "pinVersion": "0.8.1",
+          "pinRef": "",
+          "requirement": "exact 0.8.1",
+          "products": [
+            "RightKitCredentials",
+            "RightKitDiagnostics",
+            "RightKitLicense",
+            "RightKitStore"
+          ],
+          "state": "stale",
+          "detail": "0.8.1→0.9.0"
+        },
+        {
+          "file": "mac/Hub/Package.swift",
+          "system": "swiftpm",
+          "name": "PulseHub",
+          "pinKind": "tag",
+          "pinVersion": "0.9.7",
+          "pinRef": "",
+          "requirement": "exact 0.9.7",
+          "products": [
+            "RightKitFS",
+            "RightKitHub",
+            "RightKitSystem"
+          ],
+          "state": "ahead",
+          "detail": "0.9.7 > 0.9.0"
+        },
+        {
+          "file": "mac/Notch/project.yml",
+          "system": "xcodegen",
+          "name": "Pulse",
+          "pinKind": "tag",
+          "pinVersion": "0.9.7",
+          "pinRef": "",
+          "requirement": "exact 0.9.7",
+          "products": [
+            "RightKitAccessibility",
+            "RightKitAppleCredentials",
+            "RightKitDB",
+            "RightKitDiagnostics",
+            "RightKitEngineClient",
+            "RightKitFS",
+            "RightKitHotkeys",
+            "RightKitOverlay",
+            "RightKitSystem",
+            "RightKitWatch"
+          ],
+          "state": "ahead",
+          "detail": "0.9.7 > 0.9.0"
+        },
+        {
+          "file": "swift/MeshLink/Package.swift",
+          "system": "swiftpm",
+          "name": "MeshLink",
+          "pinKind": "tag",
+          "pinVersion": "0.8.1",
+          "pinRef": "",
+          "requirement": "exact 0.8.1",
+          "products": [
+            "RightKitCredentials"
+          ],
+          "state": "stale",
+          "detail": "0.8.1→0.9.0"
+        }
+      ],
+      "rkReady": [
+        {
+          "path": "rightkit-mesh-ffi",
+          "name": "pulse-mesh-ffi",
+          "directory": "rightkit-mesh-ffi",
+          "kind": "cargo",
+          "version": "0.0.1",
+          "publish": "publish = false",
+          "status": "duplicate",
+          "owner": "rightkit-mesh-ffi",
+          "ownerVersion": "0.1.0",
+          "ownerPublished": false,
+          "statusText": "duplicate of owner rightkit-mesh-ffi (source 0.1.0, not published)"
+        },
+        {
+          "path": "swift/RightKitHub",
+          "name": "RightKitHub",
+          "directory": "RightKitHub",
+          "kind": "swift",
+          "version": "-",
+          "publish": "n/a (SwiftPM, tag-based)",
+          "status": "duplicate",
+          "owner": "RightKitSwift",
+          "ownerVersion": "0.9.0",
+          "ownerPublished": true,
+          "statusText": "duplicate of published owner RightKitSwift product RightKitHub 0.9.0"
+        }
+      ],
       "toMove": []
     },
     {
@@ -392,7 +887,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -459,7 +954,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -526,7 +1021,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -593,7 +1088,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -660,7 +1155,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -727,7 +1222,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -794,7 +1289,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -863,8 +1358,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.4.8",
+          "rows": [
+            "M18"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -930,7 +1428,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -995,7 +1493,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -1060,7 +1558,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -1096,9 +1594,9 @@
         "github-workflows"
       ],
       "private": false,
-      "source": "0.3.8",
-      "registry": "0.3.7",
-      "staged": "0.3.8",
+      "source": "0.3.9",
+      "registry": "0.3.8",
+      "staged": "0.3.9",
       "dir": "packages/ci",
       "toMoveFrom": {},
       "cells": {
@@ -1127,7 +1625,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -1194,7 +1692,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -1261,7 +1759,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -1328,7 +1826,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -1395,7 +1893,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -1462,7 +1960,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -1529,7 +2027,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -1596,7 +2094,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -1663,8 +2161,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.2.1"
         },
         "scraperight": {
           "state": "not present",
@@ -1732,8 +2230,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.1.0 dev"
         },
         "scraperight": {
           "state": "not present",
@@ -1801,8 +2299,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.6.4",
+          "rows": [
+            "M14"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -1870,8 +2371,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.4.2",
+          "rows": [
+            "M14"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -1937,7 +2441,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -2006,8 +2510,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.3.6",
+          "rows": [
+            "M12"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -2071,8 +2578,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.1.0 dev"
         },
         "scraperight": {
           "state": "not present",
@@ -2140,8 +2647,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.1.7",
+          "rows": [
+            "M15"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -2207,7 +2717,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -2274,7 +2784,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -2341,7 +2851,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -2408,7 +2918,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -2473,7 +2983,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -2542,8 +3052,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "stale",
+          "detail": "0.6.10→0.6.12",
+          "rows": [
+            "M14"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -2609,7 +3122,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -2676,7 +3189,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -2745,8 +3258,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.4.5",
+          "rows": [
+            "M2"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -2816,8 +3332,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.7.0 dev",
+          "rows": [
+            "M20"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -2885,8 +3404,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.1.12 dev",
+          "rows": [
+            "M20"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -2954,8 +3476,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.7.10",
+          "rows": [
+            "M2"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -3025,8 +3550,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.6.96, 2 pins dev",
+          "rows": [
+            "M19"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -3090,7 +3618,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -3159,8 +3687,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.7.9",
+          "rows": [
+            "M10"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -3226,7 +3757,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -3293,7 +3824,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -3360,8 +3891,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.2.2"
         },
         "scraperight": {
           "state": "not present",
@@ -3429,8 +3960,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.4.7",
+          "rows": [
+            "M1"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -3496,8 +4030,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.1.4"
         },
         "scraperight": {
           "state": "not present",
@@ -3563,7 +4097,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -3632,8 +4166,21 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "0.3.4; 2 exceptions: bogusyogi/rightkit#847, expires 2027-02-28",
+          "rows": [
+            "M2"
+          ],
+          "exceptions": {
+            "count": 2,
+            "expired": 0,
+            "withoutIssue": 0,
+            "withoutExpiry": 0,
+            "issues": [
+              "bogusyogi/rightkit#847"
+            ],
+            "earliestExpiry": "2027-02-28"
+          }
         },
         "scraperight": {
           "state": "not present",
@@ -3699,7 +4246,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -3766,7 +4313,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -3833,7 +4380,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -3946,8 +4493,18 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "stale",
+          "detail": "0.8.1→0.9.0, 2 pins; also 2 ahead; 2 exceptions: bogusyogi/rightkit#1038, expires 2027-02-28",
+          "exceptions": {
+            "count": 2,
+            "expired": 0,
+            "withoutIssue": 0,
+            "withoutExpiry": 0,
+            "issues": [
+              "bogusyogi/rightkit#1038"
+            ],
+            "earliestExpiry": "2027-02-28"
+          }
         },
         "scraperight": {
           "state": "not present",
@@ -4013,8 +4570,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.1"
         },
         "scraperight": {
           "state": "not present",
@@ -4080,7 +4637,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -4145,7 +4702,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -4210,7 +4767,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -4275,7 +4832,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -4342,7 +4899,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -4407,7 +4964,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -4474,7 +5031,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -4541,7 +5098,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -4608,7 +5165,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -4675,7 +5232,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -4742,8 +5299,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.2"
         },
         "scraperight": {
           "state": "not present",
@@ -4809,7 +5366,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -4876,7 +5433,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -4943,7 +5500,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -5010,7 +5567,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -5077,7 +5634,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -5144,7 +5701,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -5211,7 +5768,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -5278,7 +5835,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -5345,7 +5902,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -5412,7 +5969,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -5479,7 +6036,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -5544,7 +6101,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -5609,7 +6166,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -5676,7 +6233,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -5743,7 +6300,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -5810,7 +6367,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -5877,7 +6434,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -5944,7 +6501,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -6009,7 +6566,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -6074,7 +6631,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -6139,8 +6696,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.2"
         },
         "scraperight": {
           "state": "not present",
@@ -6204,8 +6761,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.1"
         },
         "scraperight": {
           "state": "not present",
@@ -6269,7 +6826,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -6338,8 +6895,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.4.4",
+          "rows": [
+            "M22"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -6405,8 +6965,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.4"
         },
         "scraperight": {
           "state": "not present",
@@ -6472,7 +7032,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -6539,8 +7099,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.6, 2 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -6604,7 +7164,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -6671,7 +7231,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -6738,7 +7298,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -6805,8 +7365,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.3"
         },
         "scraperight": {
           "state": "not present",
@@ -6872,7 +7432,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -6937,8 +7497,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.2"
         },
         "scraperight": {
           "state": "not present",
@@ -7004,8 +7564,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.5, 2 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -7073,8 +7633,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.4.5, 3 pins",
+          "rows": [
+            "M10"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -7138,7 +7701,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -7205,7 +7768,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -7272,7 +7835,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -7339,7 +7902,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -7404,8 +7967,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.1"
         },
         "scraperight": {
           "state": "not present",
@@ -7471,7 +8034,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -7538,7 +8101,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -7605,8 +8168,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.7.6"
         },
         "scraperight": {
           "state": "not present",
@@ -7670,8 +8233,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.1"
         },
         "scraperight": {
           "state": "not present",
@@ -7737,7 +8300,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -7804,7 +8367,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -7871,7 +8434,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -7938,7 +8501,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -8005,7 +8568,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -8070,7 +8633,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -8137,7 +8700,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -8204,8 +8767,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.12, 2 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -8274,8 +8837,12 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.5.17, 7 pins",
+          "rows": [
+            "M3",
+            "M5"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -8339,7 +8906,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -8404,8 +8971,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.4.1"
         },
         "scraperight": {
           "state": "not present",
@@ -8469,7 +9036,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -8534,7 +9101,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -8601,7 +9168,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -8666,7 +9233,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -8733,7 +9300,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -8800,7 +9367,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -8867,7 +9434,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -8932,7 +9499,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -8999,7 +9566,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -9066,7 +9633,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -9133,7 +9700,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -9200,8 +9767,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.0"
         },
         "scraperight": {
           "state": "not present",
@@ -9267,8 +9834,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.0"
         },
         "scraperight": {
           "state": "not present",
@@ -9334,8 +9901,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.1"
         },
         "scraperight": {
           "state": "not present",
@@ -9401,8 +9968,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.1, 3 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -9468,8 +10035,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.0"
         },
         "scraperight": {
           "state": "not present",
@@ -9535,8 +10102,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.5"
         },
         "scraperight": {
           "state": "not present",
@@ -9602,7 +10169,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -9667,7 +10234,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -9732,8 +10299,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "stale",
+          "detail": "0.6.2→0.6.3"
         },
         "scraperight": {
           "state": "not present",
@@ -9801,8 +10368,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.4.4, 5 pins",
+          "rows": [
+            "M16"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -9870,8 +10440,21 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.5.12, 3 pins; 2 exceptions: bogusyogi/rightkit#1038, expires 2027-02-28",
+          "rows": [
+            "M11"
+          ],
+          "exceptions": {
+            "count": 2,
+            "expired": 0,
+            "withoutIssue": 0,
+            "withoutExpiry": 0,
+            "issues": [
+              "bogusyogi/rightkit#1038"
+            ],
+            "earliestExpiry": "2027-02-28"
+          }
         },
         "scraperight": {
           "state": "not present",
@@ -9937,8 +10520,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.4, 6 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -10010,8 +10593,12 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.9.5, 6 pins",
+          "rows": [
+            "M6",
+            "M7"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -10075,7 +10662,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -10144,8 +10731,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.5.11, 4 pins",
+          "rows": [
+            "M9"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -10209,7 +10799,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -10274,7 +10864,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -10339,8 +10929,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.3.1"
         },
         "scraperight": {
           "state": "not present",
@@ -10409,8 +10999,12 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.5.2",
+          "rows": [
+            "M1",
+            "M12"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -10474,7 +11068,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -10539,8 +11133,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.2"
         },
         "scraperight": {
           "state": "not present",
@@ -10606,8 +11200,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.4"
         },
         "scraperight": {
           "state": "not present",
@@ -10673,7 +11267,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -10740,7 +11334,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -10807,7 +11401,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -10874,7 +11468,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -10939,7 +11533,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -11006,7 +11600,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -11073,7 +11667,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -11138,7 +11732,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -11205,7 +11799,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -11270,7 +11864,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -11337,7 +11931,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -11404,7 +11998,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -11471,8 +12065,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.5, 2 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -11542,7 +12136,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -11609,7 +12203,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -11676,7 +12270,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -11743,8 +12337,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.7.1"
         },
         "scraperight": {
           "state": "not present",
@@ -11810,8 +12404,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.1"
         },
         "scraperight": {
           "state": "not present",
@@ -11877,7 +12471,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -11942,7 +12536,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -12007,7 +12601,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -12074,7 +12668,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -12141,7 +12735,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -12208,7 +12802,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -12275,7 +12869,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -12342,7 +12936,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -12407,7 +13001,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -12474,8 +13068,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.3.5"
         },
         "scraperight": {
           "state": "not present",
@@ -12541,8 +13135,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.4.4, 3 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -12612,8 +13206,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.5.3, 9 pins",
+          "rows": [
+            "M8"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -12679,8 +13276,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.6.5"
         },
         "scraperight": {
           "state": "not present",
@@ -12746,7 +13343,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -12813,8 +13410,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.4"
         },
         "scraperight": {
           "state": "not present",
@@ -12880,8 +13477,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.3.0"
         },
         "scraperight": {
           "state": "not present",
@@ -12945,7 +13542,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -13012,8 +13609,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.3.1"
         },
         "scraperight": {
           "state": "not present",
@@ -13079,8 +13676,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.8"
         },
         "scraperight": {
           "state": "not present",
@@ -13148,8 +13745,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.4.1, 2 pins",
+          "rows": [
+            "M17"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -13213,7 +13813,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -13280,7 +13880,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -13345,7 +13945,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -13415,8 +14015,12 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.6.2, 2 pins",
+          "rows": [
+            "M3",
+            "M4"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -13480,8 +14084,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.2"
         },
         "scraperight": {
           "state": "not present",
@@ -13545,8 +14149,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.1"
         },
         "scraperight": {
           "state": "not present",
@@ -13612,7 +14216,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -13683,8 +14287,12 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.3.6",
+          "rows": [
+            "M12",
+            "M13"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -13750,8 +14358,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.7.2"
         },
         "scraperight": {
           "state": "not present",
@@ -13817,7 +14425,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -13886,8 +14494,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.4.5, 6 pins",
+          "rows": [
+            "M15"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -13953,7 +14564,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -14018,7 +14629,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -14083,7 +14694,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -14150,8 +14761,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.10.1, 2 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -14217,7 +14828,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -14284,7 +14895,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -14351,7 +14962,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -14416,7 +15027,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -14481,7 +15092,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -14546,7 +15157,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -14613,7 +15224,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -14680,7 +15291,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -14745,7 +15356,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -14812,8 +15423,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.1, 2 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -14879,8 +15490,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.2"
         },
         "scraperight": {
           "state": "not present",
@@ -14946,8 +15557,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.3, 3 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -15011,7 +15622,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -15078,7 +15689,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -15147,7 +15758,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -15212,8 +15823,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.4"
         },
         "scraperight": {
           "state": "not present",
@@ -15277,8 +15888,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.2, 2 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -15342,7 +15953,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -15409,7 +16020,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -15476,7 +16087,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -15543,8 +16154,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.3.2"
         },
         "scraperight": {
           "state": "not present",
@@ -15610,8 +16221,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.4"
         },
         "scraperight": {
           "state": "not present",
@@ -15677,8 +16288,18 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.7; 2 exceptions: bogusyogi/rightkit#914, expires 2027-02-28",
+          "exceptions": {
+            "count": 2,
+            "expired": 0,
+            "withoutIssue": 0,
+            "withoutExpiry": 0,
+            "issues": [
+              "bogusyogi/rightkit#914"
+            ],
+            "earliestExpiry": "2027-02-28"
+          }
         },
         "scraperight": {
           "state": "not present",
@@ -15744,8 +16365,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.4, 2 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -15812,7 +16433,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -15877,7 +16498,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -15942,7 +16563,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -16010,7 +16631,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -16077,7 +16698,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -16144,7 +16765,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -16211,7 +16832,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -16278,7 +16899,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -16343,7 +16964,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -16408,8 +17029,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.2"
         },
         "scraperight": {
           "state": "not present",
@@ -16475,8 +17096,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.1"
         },
         "scraperight": {
           "state": "not present",
@@ -16540,8 +17161,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.1"
         },
         "scraperight": {
           "state": "not present",
@@ -16605,7 +17226,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -16670,7 +17291,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -16742,8 +17363,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "stale",
+          "detail": "0.10.21→0.10.22 dev",
+          "rows": [
+            "M20"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -16809,7 +17433,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -16876,8 +17500,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.4.1"
         },
         "scraperight": {
           "state": "not present",
@@ -16943,7 +17567,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -17010,7 +17634,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -17077,8 +17701,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "ahead",
+          "detail": "0.1.8 > 0.1.7, 2 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -17144,8 +17768,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "stale",
+          "detail": "0.3.5→0.3.6"
         },
         "scraperight": {
           "state": "not present",
@@ -17211,7 +17835,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -17278,7 +17902,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -17345,7 +17969,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -17410,8 +18034,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.3.0, 2 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -17477,7 +18101,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -17544,8 +18168,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.3.1"
         },
         "scraperight": {
           "state": "not present",
@@ -17611,8 +18235,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.4.6"
         },
         "scraperight": {
           "state": "not present",
@@ -17678,8 +18302,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.4.3, 3 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -17745,7 +18369,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -17814,8 +18438,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.3.4, 2 pins",
+          "rows": [
+            "M4"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -17879,8 +18506,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.0"
         },
         "scraperight": {
           "state": "not present",
@@ -17946,7 +18573,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -18013,7 +18640,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -18080,7 +18707,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -18147,7 +18774,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -18214,8 +18841,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.2.4"
         },
         "scraperight": {
           "state": "not present",
@@ -18281,8 +18908,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.4.4, 2 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -18348,8 +18975,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.0"
         },
         "scraperight": {
           "state": "not present",
@@ -18413,7 +19040,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -18480,8 +19107,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.3.3, 3 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -18549,8 +19176,11 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "stale",
+          "detail": "0.8.13→0.8.14",
+          "rows": [
+            "M1"
+          ]
         },
         "scraperight": {
           "state": "not present",
@@ -18616,7 +19246,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -18683,7 +19313,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -18748,7 +19378,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -18815,8 +19445,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.5, 5 pins"
         },
         "scraperight": {
           "state": "not present",
@@ -18882,7 +19512,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -18949,7 +19579,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -19016,7 +19646,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -19083,7 +19713,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -19150,7 +19780,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -19217,7 +19847,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -19284,7 +19914,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -19351,7 +19981,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -19418,7 +20048,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -19485,7 +20115,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -19552,7 +20182,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -19619,7 +20249,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
@@ -19686,8 +20316,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.2"
         },
         "scraperight": {
           "state": "not present",
@@ -19751,8 +20381,8 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
-          "detail": ""
+          "state": "current",
+          "detail": "=0.1.3"
         },
         "scraperight": {
           "state": "not present",
@@ -19818,7 +20448,7 @@
           "detail": ""
         },
         "pulse": {
-          "state": "not present",
+          "state": "unused",
           "detail": ""
         },
         "scraperight": {
