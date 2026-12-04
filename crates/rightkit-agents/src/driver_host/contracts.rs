@@ -273,3 +273,80 @@ pub(crate) fn invalid(driver: DriverKind, message: impl Into<String>) -> DriverH
         message: message.into(),
     }
 }
+
+/// Whether a delegate supports one capability, as its probe found it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CapabilitySupport {
+    /// The probe found the capability.
+    Supported,
+    /// The probe ran and the capability is absent.
+    Unsupported,
+    /// No probe ran, or its answer cannot tell. A client treats it like `Unsupported` for
+    /// enabling a control, and says "unknown" rather than "no".
+    Unknown,
+}
+
+/// One capability of a delegate: its name, whether it is supported, and the probe that says so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DelegateCapability {
+    /// Stable capability name (one of [`DELEGATE_CAPABILITY_NAMES`]).
+    pub name: String,
+    pub support: CapabilitySupport,
+    /// What was run or read to decide: the probe in words, for example `agy --help lists
+    /// --conversation`. `no probe has run` when `support` is `Unknown` for want of one.
+    pub probe: String,
+}
+
+/// The capability report of one delegate: every capability in [`DELEGATE_CAPABILITY_NAMES`], each
+/// supported, unsupported or unknown with its probe, and the vendor version the probes ran
+/// against. Clients disable every control whose capability is not `Supported`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DelegateCapabilityReport {
+    /// The delegate's provider id (`claude`, `agy`, `muse`).
+    pub delegate: String,
+    /// The vendor binary's version as its own `--version` printed it, `None` when not probed.
+    pub vendor_version: Option<String>,
+    pub capabilities: Vec<DelegateCapability>,
+}
+
+/// Every capability a delegate report lists, in report order. A report always carries all of them.
+pub const DELEGATE_CAPABILITY_NAMES: [&str; 6] = [
+    "streaming_turns",
+    "session_resume",
+    "model_selection",
+    "extra_directories",
+    "mcp_gateway",
+    "per_call_approvals",
+];
+
+impl DelegateCapabilityReport {
+    /// A report in which nothing was probed: every capability `Unknown`, `reason` as the probe text.
+    pub fn all_unknown(delegate: &str, vendor_version: Option<&str>, reason: &str) -> Self {
+        Self {
+            delegate: delegate.to_string(),
+            vendor_version: vendor_version.map(str::to_string),
+            capabilities: DELEGATE_CAPABILITY_NAMES
+                .iter()
+                .map(|name| DelegateCapability {
+                    name: (*name).to_string(),
+                    support: CapabilitySupport::Unknown,
+                    probe: reason.to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    /// The entry for `name`, if the report lists it.
+    pub fn capability(&self, name: &str) -> Option<&DelegateCapability> {
+        self.capabilities.iter().find(|entry| entry.name == name)
+    }
+
+    /// Whether `name` is `Supported`. A name the report does not list is not supported.
+    pub fn supports(&self, name: &str) -> bool {
+        self.capability(name)
+            .is_some_and(|entry| entry.support == CapabilitySupport::Supported)
+    }
+}

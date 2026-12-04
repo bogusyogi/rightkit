@@ -520,3 +520,294 @@ fn is_env_assignment(token: &str) -> bool {
         None => false,
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Daemon self-protection (STATUS B-17): the shell may not read the daemon's discovery record or
+// the state root's secrets, and may not stop the daemon that owns it, directly or through
+// indirection (a variable, a concatenated name, a script on disk). It is off until the host
+// turns it on with [`set_daemon_self_protection`]; once on it applies in every permission mode,
+// Bypass included, and cannot be approved. The matcher is lexical and bounded. The OS sandbox
+// (Landlock withhold, AppContainer scope) stays the enforcing backstop for what text cannot show.
+// ---------------------------------------------------------------------------------------------
+
+static DAEMON_SELF_PROTECTION: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Turn the daemon self-protection on or off, once per process. Returns `false` and changes
+/// nothing when a choice was already made. Off until the host sets it.
+pub fn set_daemon_self_protection(enabled: bool) -> bool {
+    DAEMON_SELF_PROTECTION.set(enabled).is_ok()
+}
+
+/// Whether the daemon self-protection is on (`false` until the host sets it).
+pub fn daemon_self_protection() -> bool {
+    DAEMON_SELF_PROTECTION.get().copied().unwrap_or(false)
+}
+
+static PROTECTED_STATE_PATHS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Register a file or folder (for example the state root, or the folder holding the daemon token)
+/// that a shell command must not name. Matched case-insensitively, `\` read as `/`, anywhere in
+/// the command text. An empty path is ignored.
+pub fn register_protected_state_path(path: &std::path::Path) {
+    let text = path
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .replace('\\', "/");
+    let text = text.trim_end_matches('/').to_string();
+    if text.is_empty() {
+        return;
+    }
+    if let Ok(mut paths) = PROTECTED_STATE_PATHS.lock() {
+        if !paths.contains(&text) {
+            paths.push(text);
+        }
+    }
+}
+
+/// Programs that run a script file named in their arguments (self-protection scan).
+const SCRIPT_RUNNERS: &[&str] = &[
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "ksh",
+    "fish",
+    "python",
+    "python3",
+    "perl",
+    "ruby",
+    "node",
+    "pwsh",
+    "powershell",
+    "cmd",
+    "source",
+    ".",
+];
+
+/// The most bytes of a script file the self-protection scan reads.
+const SELF_PROTECTION_FILE_CAP: usize = 1_048_576;
+
+/// The command text in the two spellings a shell can reduce to: quotes and backticks removed with
+/// `\` read as a path separator, and with `\` and `^` dropped as escapes (`da\emon.port`).
+fn guard_views(text: &str) -> [String; 2] {
+    let lower = text.to_ascii_lowercase();
+    let stripped: String = lower
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '`'))
+        .collect();
+    let as_path = stripped.replace('\\', "/");
+    let as_escape: String = stripped
+        .chars()
+        .filter(|c| !matches!(c, '\\' | '^'))
+        .collect();
+    [as_path, as_escape]
+}
+
+/// Replace each `{...}` group with `*`, so `daemon.{port,lock}` reads as `daemon.*`.
+fn collapse_braces(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0usize;
+    for c in text.chars() {
+        match c {
+            '{' => {
+                if depth == 0 {
+                    out.push('*');
+                }
+                depth += 1;
+            }
+            '}' if depth > 0 => depth -= 1,
+            _ if depth > 0 => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// `*`, `?` and `[...]` glob match of `pattern` against `text`.
+fn wildcard_match(pattern: &str, text: &str) -> bool {
+    let mut flat = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '[' {
+            let rest: String = chars.clone().collect();
+            if let Some(end) = rest.find(']').filter(|end| *end > 0) {
+                for _ in 0..=rest[..end].chars().count() {
+                    chars.next();
+                }
+                flat.push('?');
+                continue;
+            }
+        }
+        flat.push(c);
+    }
+    let p: Vec<char> = flat.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    let (mut pi, mut ti, mut mark) = (0usize, 0usize, 0usize);
+    let mut star: Option<usize> = None;
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = ti;
+            pi += 1;
+        } else if let Some(s) = star {
+            pi = s + 1;
+            mark += 1;
+            ti = mark;
+        } else {
+            return false;
+        }
+    }
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
+    }
+    pi == p.len()
+}
+
+/// A wildcard word is held to the protected names only when it is specific: a two-character
+/// literal start (`da*`) or six literal characters (`?aemon.port`). `*.lock` is not, so
+/// `git add *.lock` stays allowed.
+fn wildcard_is_specific(pattern: &str) -> bool {
+    let is_wild = |c: char| matches!(c, '*' | '?' | '[');
+    let prefix = pattern.chars().take_while(|c| !is_wild(*c)).count();
+    let literals = pattern.chars().filter(|c| !is_wild(*c)).count();
+    prefix >= 2 || literals >= 6
+}
+
+fn secret_deny(what: &str) -> String {
+    format!(
+        "refusing to read or name the {} runtime's own secrets ({what}); \
+         daemon self-protection cannot be approved or bypassed",
+        host_display_name()
+    )
+}
+
+/// A reason when `command` names the daemon discovery record or lock, the host's runtime folder,
+/// or a registered state path, directly, through quotes or escapes, or through a wildcard.
+fn secret_reference_reason(command: &str) -> Option<String> {
+    let state = crate::deny_globs::state_dir_name().to_ascii_lowercase();
+    let runtime_dir = format!("{state}/runtime");
+    let registered: Vec<String> = PROTECTED_STATE_PATHS
+        .lock()
+        .map(|paths| paths.clone())
+        .unwrap_or_default();
+    for view in guard_views(command) {
+        if view.contains("daemon.port") {
+            return Some(secret_deny("daemon.port carries the daemon token"));
+        }
+        if view.contains("daemon.lock") {
+            return Some(secret_deny("daemon.lock records the daemon"));
+        }
+        if view.contains(&runtime_dir) {
+            return Some(secret_deny("the runtime folder holds daemon secrets"));
+        }
+        if registered.iter().any(|path| view.contains(path.as_str())) {
+            return Some(secret_deny("a protected state path"));
+        }
+        let collapsed = collapse_braces(&view);
+        for word in collapsed.split(|c: char| {
+            c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '<' | '>' | '=')
+        }) {
+            if !word.contains(['*', '?', '[']) || !wildcard_is_specific(word) {
+                continue;
+            }
+            let segments: Vec<&str> = word.split('/').collect();
+            let Some(last) = segments.last().copied() else {
+                continue;
+            };
+            if wildcard_match(last, "daemon.port") || wildcard_match(last, "daemon.lock") {
+                return Some(secret_deny("a wildcard names the daemon record"));
+            }
+            if segments.len() >= 2
+                && wildcard_match(last, "runtime")
+                && wildcard_match(segments[segments.len() - 2], &state)
+            {
+                return Some(secret_deny("a wildcard names the runtime folder"));
+            }
+        }
+    }
+    None
+}
+
+/// A reason when `command` holds a kill-class word together with the protected binary name or the
+/// owner's pid anywhere in its text, not only in command position: `NAME=myapp; pkill $NAME`,
+/// `pkill my""app`, `echo 'kill 4242' > x.sh`. A kill word alone, or a name alone, is allowed.
+fn kill_indirection_reason(command: &str, owner: &OwningProcess) -> Option<String> {
+    let names = protected_names();
+    let daemon = daemon_lock_owner();
+    for view in guard_views(command) {
+        let words: Vec<&str> = view
+            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
+            .filter(|word| !word.is_empty())
+            .collect();
+        let stem = |word: &str| word.strip_suffix(".exe").unwrap_or(word).to_string();
+        let kill_present = words
+            .iter()
+            .any(|word| KILL_COMMANDS.contains(&stem(word).as_str()));
+        if !kill_present {
+            continue;
+        }
+        let names_daemon = words.iter().any(|word| names.contains(&stem(word)));
+        let pid_named = words.iter().any(|word| {
+            word.parse::<u32>()
+                .is_ok_and(|n| n == owner.pid || daemon.is_some_and(|d| d.pid == n))
+        });
+        if names_daemon || pid_named || words.contains(&"ppid") {
+            return Some(deny("a kill-class command and the daemon appear together"));
+        }
+    }
+    None
+}
+
+/// The daemon self-protection verdict for one shell command line: `None` while the protection is
+/// off, otherwise a reason when the command reads the daemon's secrets or, through indirection,
+/// stops the daemon. Direct kill and lifecycle commands stay with [`owning_process_kill_reason`].
+pub fn daemon_self_protection_reason(command: &str, owner: &OwningProcess) -> Option<String> {
+    if !daemon_self_protection() {
+        return None;
+    }
+    secret_reference_reason(command).or_else(|| kill_indirection_reason(command, owner))
+}
+
+/// [`daemon_self_protection_reason`] for the file a launch is about to run: when `program` is a
+/// script runner, or itself a script, its text (up to 1 MiB, text only) gets the same check plus
+/// [`owning_process_kill_reason`], so a script written by an earlier call is judged when it runs.
+/// No check is possible for a file that does not exist yet; an unreadable file returns `None`.
+pub fn daemon_self_protection_exec_reason(
+    program: &str,
+    args: &[String],
+    cwd: &std::path::Path,
+    owner: &OwningProcess,
+) -> Option<String> {
+    use std::io::Read;
+
+    if !daemon_self_protection() {
+        return None;
+    }
+    let name = normalize_command(program);
+    let candidate: String = if SCRIPT_RUNNERS.contains(&name.as_str()) {
+        args.iter().find(|a| !a.starts_with('-'))?.clone()
+    } else {
+        program.to_string()
+    };
+    // An absolute candidate replaces `cwd` in `join`.
+    let path = cwd.join(&candidate);
+    let file = std::fs::File::open(&path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(SELF_PROTECTION_FILE_CAP as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let head = &bytes[..bytes.len().min(4096)];
+    if head.contains(&0) {
+        return None;
+    }
+    if bytes.len() > SELF_PROTECTION_FILE_CAP {
+        return Some(secret_deny("script too large to inspect"));
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    secret_reference_reason(&text)
+        .or_else(|| kill_indirection_reason(&text, owner))
+        .or_else(|| owning_process_kill_reason(&text, owner))
+}

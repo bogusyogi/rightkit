@@ -198,3 +198,64 @@ fn next_rung(tier: SandboxTier) -> Option<SandboxTier> {
     let index = LADDER.iter().position(|rung| *rung == tier)?;
     LADDER.get(index + 1).copied()
 }
+
+/// The words of the prompt that tells the user the sandbox blocked a command, built from a
+/// recognized denial. The host shows it as an approval prompt and carries `rule_id` and `path` in
+/// the prompt's own fields, so the user sees which rule refused which path.
+///
+/// Pure text: nothing here grants anything. `grantable` is `false` for a protected secret, where
+/// the only honest prompt is a notice with no allow button.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxDenialPrompt {
+    /// One line for the prompt's title, for example `Sandbox blocked access to a path`.
+    pub title: String,
+    /// The detail: the rule, the path (when the denial named one) and the tier it ran under.
+    pub detail: String,
+    /// The rule that refused, as `DenialReport::rule_id` spells it (`sandbox-denial:filesystem`).
+    pub rule_id: String,
+    /// The path the sandbox refused, when the denial named one.
+    pub path: Option<String>,
+    /// Whether the user may be offered a grant that lifts the denial.
+    pub grantable: bool,
+}
+
+/// Build the user prompt for a sandbox denial. `category_label` is the `Display` of the denial's
+/// category (`"filesystem"`, `"network"`, `"process-spawn"`, `"other"`), as for
+/// [`evaluate_escalation`]; any other label reads as a generic block. An empty `path` counts as
+/// none. `tier` is the tier the command ran under.
+pub fn sandbox_denial_prompt(
+    category_label: &str,
+    rule_id: &str,
+    path: Option<&str>,
+    tier: SandboxTier,
+    protected_secret: bool,
+) -> SandboxDenialPrompt {
+    let path = path.map(str::trim).filter(|p| !p.is_empty());
+    let (title, what) = match RecognizedDenialCategory::from_label(category_label) {
+        Some(RecognizedDenialCategory::Filesystem) => {
+            ("Sandbox blocked access to a path", "filesystem access")
+        }
+        Some(RecognizedDenialCategory::Network) => {
+            ("Sandbox blocked outbound network", "outbound network")
+        }
+        Some(RecognizedDenialCategory::ProcessSpawn) => {
+            ("Sandbox blocked starting a process", "starting a process")
+        }
+        _ => ("Sandbox blocked a command", "the command"),
+    };
+    let mut detail = format!("Rule {rule_id} blocked {what}");
+    if let Some(path) = path {
+        detail.push_str(&format!(" on {path}"));
+    }
+    detail.push_str(&format!(" (sandbox tier {tier:?})."));
+    if protected_secret {
+        detail.push_str(" This path holds protected secrets; no grant can lift it.");
+    }
+    SandboxDenialPrompt {
+        title: title.to_string(),
+        detail,
+        rule_id: rule_id.to_string(),
+        path: path.map(str::to_string),
+        grantable: !protected_secret,
+    }
+}

@@ -74,6 +74,17 @@ impl PermissionEngine {
                 "shell-command:owning-process-protection",
             );
         }
+        // Daemon self-protection (B-17), when the host turned it on: reading the daemon's
+        // secrets or stopping it through indirection is denied in every mode, Bypass included.
+        if let Some(reason) =
+            crate::owning_process::daemon_self_protection_reason(command, &OwningProcess::current())
+        {
+            return PermissionVerdict::new(
+                PermissionDecision::Deny,
+                reason,
+                "shell-command:daemon-self-protection",
+            );
+        }
         if mode != PermissionMode::AutoSafe {
             return self.evaluate(CapabilityClass::Shell, mode, trust, None, false);
         }
