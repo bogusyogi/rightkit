@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.10
+
+- **On a macOS runner the gate's default roots exist (bogusyogi/rightkit#2021).** 0.3.7 pointed `RIGHTKIT_DATA_ROOT` at the runner's temp, but `@rightkit/release` before 0.6.97 ignores that variable on a Mac host, so `rightkit-gate --to compile` failed with `EACCES: mkdir '/Volumes/D/.rightkit-managed/runs/...'` (bogusyogi/rightpass run 47256029530). The enrol step now creates `/Volumes/D/.rightkit-managed` and `/Volumes/D/.rustright`, owned by the runner user and mode 700, and sets no variable, so every gate version and the enrolment use the same roots.
+
 ## 0.3.9
 
 - **The rust-hybrid `ci` job names the pull request base too (bogusyogi/rightkit#2021).** `rightkit-gate --to compile` runs class A again, including `lint-waiver-added` (G30), and its pull request checkout has no `origin/<defaultBranch>` ref, so 0.3.8 fixed only the `check` job (bogusyogi/rightpass run 47251852144). The `ci` job now points `refs/remotes/origin/<defaultBranch>` at the merge commit's first parent on a pull request.

@@ -2214,8 +2214,9 @@ const CLASS_A_TOOL_STEPS = Object.freeze([
   "        shell: bash",
   "        run: |",
   "          set -euo pipefail",
-  // The gate's Mac default root is on /Volumes/D, which a hosted runner has not got: this run's gate steps keep their state in the runner's temp.
-  "          if [ \"$RUNNER_OS\" = macOS ]; then export RIGHTKIT_DATA_ROOT=\"$RUNNER_TEMP/rightkit-data\"; echo \"RIGHTKIT_DATA_ROOT=$RIGHTKIT_DATA_ROOT\" >> \"$GITHUB_ENV\"; fi",
+  // The gate's Mac roots are on /Volumes/D, which a hosted runner has not got, and a gate before @rightkit/release 0.6.97 ignores
+  // RIGHTKIT_DATA_ROOT on a Mac host: make the default roots, private to the runner user, so every gate version finds the same ones.
+  "          if [ \"$RUNNER_OS\" = macOS ]; then for d in /Volumes/D/.rightkit-managed /Volumes/D/.rustright; do sudo mkdir -p \"$d\"; sudo chown \"$(id -u):$(id -g)\" /Volumes/D \"$d\"; chmod 700 \"$d\"; done; fi",
   "          rk=node_modules/@rightkit/release",
   "          [ -f \"$rk/scan-tool-enrolment.mjs\" ] || exit 0",
   "          root=\"$(node --input-type=module -e \"import { resolveManagedRoots } from './$rk/managed-roots.mjs'; console.log(resolveManagedRoots().gateRoot)\")\"",
