@@ -33,6 +33,11 @@ on:
         type: string
         required: false
         default: ""
+      gate_acceptance_waiver:
+        description: "Only with Adrian's waiver of the acceptance run (bogusyogi/rightkit#2051): '@rightkit/release@<version> <commit> <issue url>' for that exact sealed unit"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -312,6 +317,7 @@ jobs:
         id: qualified
         env:
           RK_GATE_ADMISSION_RECORD: ${{ needs.gate-admission.outputs.record_artifact != '' && format('{0}/gate-admission/gate-admission.json', runner.temp) || '' }}
+          RK_GATE_ADMISSION_WAIVER: ${{ github.event_name == 'workflow_dispatch' && inputs.gate_acceptance_waiver || '' }}
           GITHUB_TOKEN: ${{ github.token }}
           PUBLISH_QUALIFIED_RUN_ID: ${{ github.event.workflow_run.id || inputs.run_id }}
           PUBLISH_QUALIFIED_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt || inputs.run_attempt }}
@@ -326,6 +332,7 @@ jobs:
           PUBLISH_QUALIFIED_SHA: ${{ github.event.workflow_run.head_sha || inputs.head_sha }}
           PUBLISH_REGISTRY: npm
           RK_GATE_ADMISSION_RECORD: ${{ needs.gate-admission.outputs.record_artifact != '' && format('{0}/gate-admission/gate-admission.json', runner.temp) || '' }}
+          RK_GATE_ADMISSION_WAIVER: ${{ github.event_name == 'workflow_dispatch' && inputs.gate_acceptance_waiver || '' }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: node scripts/ci/reviewed-candidate.mjs run-qualified
       - name: Publish the sealed Cargo archives of the qualified run

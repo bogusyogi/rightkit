@@ -204,6 +204,19 @@ test("the upload entry reads an admission record: required for the gate package,
   assert.match(check(record({ commit: "d".repeat(40) })), /is for commit d{40}, the sealed commit is c{40}/);
 });
 
+test("a maintainer waiver admits only the exact gate version and commit it names, with an issue (bogusyogi/rightkit#2051)", async () => {
+  const { gateAdmissionProblem, GATE_ADMISSION_WAIVER_ENV } = await import("../../scripts/ci/upload.mjs");
+  const unit = { name: "@rightkit/release", version: "0.6.97", sha256: "0".repeat(64) };
+  const issue = "https://github.com/bogusyogi/rightkit/issues/2051";
+  const check = (waiver) => gateAdmissionProblem({ unit, commit: COMMIT, env: { [GATE_ADMISSION_WAIVER_ENV]: waiver }, readFile: () => { throw new Error("must not read"); } });
+  assert.equal(check(`@rightkit/release@0.6.97 ${COMMIT} ${issue}`), null);
+  assert.match(check(`@rightkit/release@0.6.96 ${COMMIT} ${issue}`), /does not name @rightkit\/release@0\.6\.97/);
+  assert.match(check(`@rightkit/release@0.6.97 ${"d".repeat(40)} ${issue}`), /does not name/);
+  assert.match(check(`@rightkit/release@0.6.97 ${COMMIT}`), /does not name/);
+  assert.match(check(`@rightkit/release@0.6.97 ${COMMIT} https://example.com/x`), /does not name/);
+  assert.match(gateAdmissionProblem({ unit, commit: COMMIT, env: { [GATE_ADMISSION_WAIVER_ENV]: "  " } }), /names no admission record/);
+});
+
 test("admitFromFiles hands the checkout's app-acceptance.json to the app admission and returns its refusals unchanged (null limitsMs, judgedAgain)", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-adm-limits-"));
   try {

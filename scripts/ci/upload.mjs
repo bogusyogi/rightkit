@@ -37,9 +37,18 @@ import { shippedDependencyProblems } from "./registry-spec.mjs";
 export const GATE_PACKAGE = "@rightkit/release";
 export const GATE_ADMISSION_RECORD_ENV = "RK_GATE_ADMISSION_RECORD";
 export const GATE_ADMISSION_RECORD_SCHEMA = "rightkit.gate-release-admission/1";
+export const GATE_ADMISSION_WAIVER_ENV = "RK_GATE_ADMISSION_WAIVER";
 /** Why `unit` may not be uploaded for want of a gate admission record, or null. `unit`: { name, version, sha256 } of the sealed manifest. */
 export function gateAdmissionProblem({ unit, commit, env, readFile = (f) => fs.readFileSync(f, "utf8") }) {
   if (unit?.name !== GATE_PACKAGE) return null;
+  // Maintainer waiver (bogusyogi/rightkit#2051): Adrian may admit one exact gate version and commit without the acceptance run. The waiver names
+  // "<name>@<version> <commit>" and an issue; it admits nothing else, and a waiver for another version or commit is refused.
+  const waiver = env?.[GATE_ADMISSION_WAIVER_ENV];
+  if (typeof waiver === "string" && waiver.trim()) {
+    const [id, sha, issue] = waiver.trim().split(/\s+/);
+    if (id === `${unit.name}@${unit.version}` && sha === commit && /^https:\/\/github\.com\/bogusyogi\/rightkit\/issues\/\d+$/.test(issue ?? "")) return null;
+    return `${GATE_PACKAGE} waiver "${waiver.trim()}" does not name ${unit.name}@${unit.version} ${commit} and a bogusyogi/rightkit issue`;
+  }
   const file = env?.[GATE_ADMISSION_RECORD_ENV];
   const no = (why) => `${GATE_PACKAGE} is not uploaded without a passing contract-test admission for this exact archive (GATE-CONTRACT NN31): ${why}`;
   if (typeof file !== "string" || !file) return no(`${GATE_ADMISSION_RECORD_ENV} names no admission record`);
