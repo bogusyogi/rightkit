@@ -1506,7 +1506,10 @@ export function runAppCheck({ repo, mode = "commit", commit, only = null, baseli
     return finish(2);
   }
   try {
-    const { failures: found } = runRules({ root, commit: checked, files, repo, only, rules, now, tier: tiered ? (tier ?? "compile") : tier, releaseApps });
+    const { failures: found, timings } = runRules({ root, commit: checked, files, repo, only, rules, now, tier: tiered ? (tier ?? "compile") : tier, releaseApps });
+    // GC-A27: every rule's time is shown, slowest first, so a slow rule is seen on the run that has it (rightkit#2053).
+    const slow = [...timings].sort((a, b) => b.ms - a.ms).filter((t) => t.ms >= 1000);
+    if (slow.length) lines.push(`${label}: rule times: ${slow.map((t) => `${t.rule} ${(t.ms / 1000).toFixed(1)}s`).join(", ")}`);
     if (printBaseline) {
       lines.push(JSON.stringify([...new Set(found.map((f) => f.identity).filter(Boolean))].sort(), null, 2));
       const unkeyed = found.filter((f) => !f.identity).length;
