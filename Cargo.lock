@@ -12758,6 +12758,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hkdf",
  "rightkit-credentials",
+ "rightkit-daemon",
  "rightkit-fs",
  "rightkit-job-queue",
  "serde",
