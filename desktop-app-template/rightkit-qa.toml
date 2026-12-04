@@ -1,28 +1,29 @@
-# Rust QA harness config (`rightkit-qa run --tier fast`). Replaces every Node e2e harness.
-# Scenarios are declarative TOML in tests/scenarios; the real engine binary runs on the owner's real data
-# under the [snapshot] below, with system audio muted and no network.
+# Rust QA harness config. There is one build (ADR-0005, GATE-CONTRACT GC-A07): QA drives the installed app through the owner door
+# of its rightkit-control service, on the owner's real data under the [snapshot] below, with system audio muted and no network.
+# `rightkit-qa journeys run --root <app root>` reads this file and journeys.toml from the app root.
 app = "rightapp"
 app_root = "."
 scenarios = ["tests/scenarios"]
 default_tier = "fast"
 
 [engine]
-package = "rightapp-engine"
-build = ["rustright", "cargo", "build", "-p", "rightapp-engine"]
+# The engine under test is the one inside the installed bundle (Tauri `externalBin`). Windows names it through env
+# RIGHTKIT_QA_ENGINE (%LOCALAPPDATA%\RightApp\rightapp-engine.exe).
+binary = { darwin = "/Applications/RightApp.app/Contents/MacOS/rightapp-engine" }
 
-# The real app, launched hidden on the real data and driven by rightkit-qa's control server, which only the
-# off-by-default `qa-native` feature compiles in (never a release build). `custom-protocol` embeds the built frontend (`pnpm
-# build` runs first), because a hidden run has no dev server.
 [ui]
-mode = "hidden"
-feature = "qa-native"
+# The installed app. Windows names the installed exe through env RIGHTKIT_QA_UI_BINARY (%LOCALAPPDATA%\RightApp\rightapp.exe).
+# The whole bundle, not the executable inside it: the runner copies it with its signature intact.
+binaries = { darwin = "/Applications/RightApp.app" }
 window_label = "main"
+mode = "hidden"
 package = "rightapp"
-build = ["rustright", "cargo", "build", "--manifest-path", "Cargo.toml", "-p", "rightapp", "--features", "qa-native,custom-protocol"]
+bin = "rightapp"
+workspace_root = "."
 cargo_toml = "src-tauri/Cargo.toml"
 rust_sources = ["src-tauri/src/lib.rs"]
 package_json = "package.json"
-workspace_root = "."
+startup_timeout_s = 90
 
 [audio]
 system_mute = true

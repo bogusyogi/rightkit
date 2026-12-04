@@ -17,7 +17,7 @@
     "brand:check": "rightkit-theme generate assets/brand/brand.json --out src/brand.css --format tailwind --check",
     "test": "pnpm run test:rust && pnpm run test:e2e",
     "test:rust": "rustright cargo test --manifest-path Cargo.toml",
-    "test:e2e": "pnpm run build && rightkit-qa journeys run",
+    "test:e2e": "rightkit-qa journeys run",
     "release:doctor": "right-release doctor",
     "release:build:mac": "right-release build --platform mac",
     "release:build:win": "right-release build --platform win",

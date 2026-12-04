@@ -43,7 +43,7 @@ repository installs normally; delete this paragraph there.
 | Engine + CLI | `crates/engine`, `crates/protocol` | the engine serves the `rightkit-job-queue` contract (one command table for `--stdio` frames and the one-shot CLI); `rightapp-protocol` holds the app id, method names and the data root |
 | Release | `right-release.config.json`, `package.json` scripts | JSON-only release config (M24): declarative `winPackage` / `macPackage` recipes, `sidecars` staging, dev installers, `legal`, `qa`. No script, no `.mjs` config |
 | Legal | `legal/`, `legal-snapshot.config.json`, `src/generated/legal-contract.json` | the six legal documents, the generated manifest and acceptance contract, passing the release legal contract (M12, M14) |
-| QA | `rightkit-qa.toml`, `journeys.toml`, `tests/scenarios/`, `src-tauri/tests/` | declared user journeys run against the real built app on isolated data (M20, M25); every Rust test is tagged `// rk-test: pure` or `contract` |
+| QA | `rightkit-qa.toml`, `journeys.toml`, `qa-e2e/`, `tests/scenarios/`, `src-tauri/tests/` | declared user journeys run against the installed app on the owner's real data under snapshot and restore, through the owner door of `rightkit-control` (M20, M25, ADR-0005); every Rust test is tagged `// rk-test: pure` or `contract` |
 | Switches | `switches.json` | the release switch inventory (M23): every environment read in the sources, with the build feature that compiles it out |
 | Gate | `prepare` and `check` scripts | `pnpm install` retires the git hooks an earlier release wrote and registers the agent hook (A-16); no git hook runs a gate; `pnpm check` runs the offline app rules on demand |
 | Line endings | `.gitattributes` | LF in every checkout, Windows included: the legal documents are hashed byte for byte, `Cargo.lock` and `pnpm-lock.yaml` are held by `--locked`, and any shell script runs under `sh` |
@@ -68,7 +68,7 @@ template contract test fails the moment it is wired but still listed.
 | M15, M16 | `rightkit-tauri-shell` `logs`, `@rightkit/logs`, `rightkit-crash` | wired |
 | M18 | `@rightkit/app-update` | wired (`src/lib/updates.ts`) |
 | M19 | `@rightkit/release` | wired (config, scripts) |
-| M20 | `rightkit-qa`, `@rightkit/qa`, `@rightkit/qa-chrome` | wired (`qa-native` feature, journeys) |
+| M20 | `rightkit-control`, `rightkit-qa`, `@rightkit/qa`, `@rightkit/qa-chrome` | wired: `rightkit-control` in the one build (`src-tauri/src/lib.rs`), `rightkit-qa` in `qa-e2e/` |
 | M10 | `rightkit-app-settings`, `@rightkit/settings-ui` | wired: the settings document under the data root behind the shell's `rightkit_settings_*` commands (`src-tauri/src/services.rs`), the Settings view (`src/App.tsx`) |
 | M14 | `@rightkit/legal`, `@rightkit/legal-ui`, `@rightkit/onboarding` | wired: the first-run agreement gate (`src/Setup.tsx`) records the acceptance in the shell's native legal receipt, which checks it against the generated manifest and contract compiled into the shell and stamps the time itself |
 | M12, M13 | `rightkit-license`, `@rightkit/license` | wired: the native licence client behind the `rightkit_license_*` commands, the onboarding licence step and the Settings licence section. Disabled (`mode: disabled`, no network) until the app sets `LICENSE` in `src-tauri/src/services.rs` to its registered appKey, host and public key (bogusyogi/rightkit#272) |
@@ -76,7 +76,7 @@ template contract test fails the moment it is wired but still listed.
 | M9 | `rightkit-db` | **declared only** (the engine opens no database yet) |
 | M22 | `rightkit-agent-tools` | wired: the engine's CLI contract, `rightapp-engine contract` (every tool with its effect and approval; `crates/engine/src/main.rs`), role `host` in `rightkit-mandatory.json` |
 
-Journeys J-002 and J-003 drive the first run (gate, receipt, settings, licence status, relaunch) in the real app; the shell's
+Journeys J-002 and J-003 drive the first run (gate, receipt, settings, relaunch) in the installed app; the shell's
 `services` tests hold the receipt, settings and HTTP rules without a window.
 
 ## Who supervises, who hosts
@@ -96,12 +96,14 @@ crash reports under `crashes/`; the engine keeps its own files beside them. The 
 
 ## QA, journeys and what never ships
 
-- `journeys.toml` declares the app's proof: J-001 (the engine answers its command table as a sidecar and as a CLI) and J-002 (the app
-  launches hidden, supervises its engine and answers the doctor call from the window). `pnpm test:e2e` builds the frontend and runs
-  `rightkit-qa journeys run`.
-- The QA build is the `qa-native` feature of `src-tauri` (control server, `RIGHTAPP_ENGINE_BIN`) of
-  `src-tauri`. It is off by default, `right-release` refuses to seal a release or update whose graph or binary carries them, and
-  `switches.json` records that the environment reads exist only behind `qa-native`. A new environment read needs an entry there.
+- `journeys.toml` declares the app's proof: J-001 (the engine answers its command table as a sidecar and as a CLI), J-002 (the
+  installed app launches hidden, supervises its engine and answers the doctor call from the window) and J-003 (the first run is
+  recorded and not shown again). J-002 and J-003 are `qa-e2e/` tests that drive the installed app through the owner door; the
+  release journey runs both in one target. `pnpm test:e2e` runs `rightkit-qa journeys run`.
+- There is one build (ADR-0005, GATE-CONTRACT GC-A07). `rightkit-control` ships in it: its public endpoint serves the app's
+  declared commands, and its owner endpoint (DOM, accessibility, screenshot, pointer, keys; no script, no private command) binds
+  only in a session rightkit-qa launched with a valid owner pass for this machine and account. A customer's copy cannot be driven.
+  `switches.json` lists every environment read in the sources; a new one needs an entry there.
 - Rust tests must be tagged (`// rk-test: pure` for logic with no process, `contract` for a real child process behind a contract); a
   test never launches the app itself. `journeys.toml` `[tests] untagged_baseline = 0`.
 - There is no Node UI harness and no in-page IPC mock.
