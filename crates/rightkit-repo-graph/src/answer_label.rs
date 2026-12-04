@@ -6,6 +6,8 @@
 //! - `freshness`: do the cited files still hash to the indexed bytes (`fresh`, `stale`,
 //!   `unverified`, `unknown`)? It maps the freshness receipt; it adds no new check.
 //! - `coverage`: how much of the scope was parsed (the generation's completeness and truncation).
+//! - `scope`: what the engine never reads: the secret-file deny list, the repository's
+//!   `.blueprintignore` patterns and the counts of files skipped (no paths).
 //! - `precision`: the edges in the answer, counted by confidence tier and by proposed rank.
 //! - `completeness`: could a relationship have been missed? `lower_bound` with named causes, or
 //!   `ranked` for similarity-ordered answers. `exact` is never produced: it needs a certificate
@@ -44,6 +46,7 @@ struct CallNotes {
     connection: Duration,
     freshness: Duration,
     coverage: Option<CoverageNote>,
+    scope: Option<Value>,
 }
 
 thread_local! {
@@ -74,6 +77,16 @@ pub(crate) fn add_freshness(elapsed: Duration) {
 /// Note the coverage of the generation the answer was read from.
 pub(crate) fn note_coverage(note: CoverageNote) {
     NOTES.with(|notes| notes.borrow_mut().coverage = Some(note));
+}
+
+/// Note the analysis scope (secret deny list, repository exclude list, skip counts) of the root.
+pub(crate) fn note_scope(scope: Value) {
+    NOTES.with(|notes| notes.borrow_mut().scope = Some(scope));
+}
+
+/// Take the analysis scope noted during this call, if any.
+pub(crate) fn take_scope() -> Option<Value> {
+    NOTES.with(|notes| notes.borrow_mut().scope.take())
 }
 
 fn take_notes() -> CallNotes {
@@ -116,8 +129,13 @@ pub(crate) fn timed(method: Operation) -> bool {
 }
 
 /// Attach the label to an answer object. A result that is not an object is left alone.
-pub(crate) fn attach_label(result: &mut Value, method: Operation, coverage: Option<CoverageNote>) {
-    let label = build_label(result, method, coverage.as_ref());
+pub(crate) fn attach_label(
+    result: &mut Value,
+    method: Operation,
+    coverage: Option<CoverageNote>,
+    scope: Option<Value>,
+) {
+    let label = build_label(result, method, coverage.as_ref(), scope);
     if let Value::Object(object) = result {
         object.insert("answerLabel".into(), label);
     }
@@ -184,7 +202,12 @@ pub(crate) fn attach_timing(
     }
 }
 
-fn build_label(result: &Value, method: Operation, coverage: Option<&CoverageNote>) -> Value {
+fn build_label(
+    result: &Value,
+    method: Operation,
+    coverage: Option<&CoverageNote>,
+    scope: Option<Value>,
+) -> Value {
     let freshness = freshness_part(result);
     let coverage_part = coverage_part(result, coverage);
     let (precision, by_tier) = precision_part(result);
@@ -193,6 +216,7 @@ fn build_label(result: &Value, method: Operation, coverage: Option<&CoverageNote
         "schemaVersion": LABEL_SCHEMA_VERSION,
         "freshness": freshness,
         "coverage": coverage_part,
+        "scope": scope.unwrap_or(Value::Null),
         "precision": precision,
         "completeness": completeness,
     })

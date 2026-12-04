@@ -42,7 +42,8 @@ impl BlueprintOperation for NativeBlueprintOperation {
         let serialization_started = Instant::now();
         if crate::answer_label::labelled(request.method) {
             let coverage = crate::answer_label::take_coverage();
-            crate::answer_label::attach_label(&mut result, request.method, coverage);
+            let scope = crate::answer_label::take_scope();
+            crate::answer_label::attach_label(&mut result, request.method, coverage, scope);
         }
         // #554: a result that no operation fitted itself (doctor, findings, snapshots, document
         // truth, and any future one) is cut to the request's byte bound with `byte_ceiling`
@@ -82,6 +83,9 @@ impl NativeBlueprintOperation {
         check_paths(request, &root)?;
         crate::graph_dir::retire_legacy_graph(&root);
         let db_path = store_path(&root);
+        if crate::answer_label::labelled(request.method) {
+            crate::answer_label::note_scope(crate::analysis_scope::scope_value(&root, &db_path));
+        }
         match request.method {
             Operation::Doctor => doctor(request, &root),
             Operation::Repair => repair(request, &root),
@@ -724,6 +728,7 @@ fn incremental_refresh_with_repair(
         error => BlueprintError::new("blueprint_refresh_scan_failed", error.to_string()),
     })?;
     log.mark("scan", scan.files.len() as u64);
+    let _ = store::write_scope_skips(db_path, &stored.generation_id, &scan.scope_skips);
     if scan.traversal_truncated || scan.file_limit_reached {
         return Err(unsupported("change discovery is incomplete"));
     }
@@ -2210,6 +2215,7 @@ fn build_and_publish(
     )
     .map_err(store_error)?;
     store::restore_named_snapshots(&connection, &carried_snapshots).map_err(store_error)?;
+    let _ = store::write_scope_skips_on(&connection, &generation_id, &graph.scope_skips);
     // Gap 2 (lane STORE2): populate `generation_leaf` from the just-written
     // `files` table so snapshot/changes leaf identity comes from the same
     // table legacy's `identityFromStore` reads (`generation_leaf WHERE
@@ -2855,6 +2861,7 @@ fn graph_metadata_from_envelope(
                         .collect()
                 })
                 .unwrap_or_default(),
+            scope_skips: crate::analysis_scope::ScopeSkips::default(),
         },
         source_observation,
     ))
@@ -3743,6 +3750,7 @@ fn from_store_generation(value: Generation) -> Result<GraphGeneration, Blueprint
                     .collect()
             })
             .unwrap_or_default(),
+        scope_skips: crate::analysis_scope::ScopeSkips::default(),
     })
 }
 

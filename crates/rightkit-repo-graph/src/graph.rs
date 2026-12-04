@@ -77,6 +77,7 @@ pub fn is_canonical_ignored_dir(name: &str) -> bool {
 
 pub fn is_canonical_ignored_file(relative: &str, name: &str) -> bool {
     IGNORED_FILES.contains(&name)
+        || crate::analysis_scope::is_secret_file(name)
         || (relative.starts_with("docs/") && matches!(name, "product.md" | "architecture.md"))
         || matches!(
             relative,
@@ -95,6 +96,7 @@ pub fn is_canonical_ignored_file(relative: &str, name: &str) -> bool {
 /// regardless of whether the Hub/daemon is running.
 pub struct RepoIgnore {
     gitignore: ignore::gitignore::Gitignore,
+    exclude: crate::analysis_scope::RepositoryExclude,
 }
 
 impl RepoIgnore {
@@ -104,12 +106,26 @@ impl RepoIgnore {
         let gitignore = builder
             .build()
             .unwrap_or_else(|_| ignore::gitignore::Gitignore::empty());
-        Self { gitignore }
+        Self {
+            gitignore,
+            exclude: crate::analysis_scope::RepositoryExclude::load(root),
+        }
+    }
+
+    /// True when the repository's `.blueprintignore` excludes this directory.
+    pub fn dir_excluded(&self, relative: &str) -> bool {
+        self.exclude.dir_excluded(relative)
+    }
+
+    /// True when the repository's `.blueprintignore` excludes this file or a directory above it.
+    pub fn file_excluded(&self, relative: &str) -> bool {
+        self.exclude.file_excluded(relative)
     }
 
     /// True when a directory (by repo-relative path + leaf name) is not source.
     pub fn dir_ignored(&self, relative: &str, name: &str) -> bool {
         is_canonical_ignored_dir(name)
+            || self.exclude.dir_excluded(relative)
             || self
                 .gitignore
                 .matched(Path::new(relative), true)
@@ -119,6 +135,7 @@ impl RepoIgnore {
     /// True when a file (by repo-relative path + leaf name) is not source.
     pub fn file_ignored(&self, relative: &str, name: &str) -> bool {
         is_canonical_ignored_file(relative, name)
+            || self.exclude.file_excluded(relative)
             || self
                 .gitignore
                 .matched(Path::new(relative), false)
@@ -197,6 +214,8 @@ pub struct ScanReport {
     pub truncation_reasons: Vec<String>,
     #[serde(default)]
     pub skipped: Vec<ScanDisposition>,
+    #[serde(default)]
+    pub scope_skips: crate::analysis_scope::ScopeSkips,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -268,6 +287,8 @@ pub struct GraphGeneration {
     pub edges: Vec<GraphEdge>,
     pub files: Vec<FileReport>,
     pub truncation_reasons: Vec<String>,
+    #[serde(default)]
+    pub scope_skips: crate::analysis_scope::ScopeSkips,
 }
 
 /// Facts needed by the native incremental store path for one source file.
@@ -458,6 +479,10 @@ fn scan_repository_inner(
                     continue;
                 }
             };
+            if !ty.is_dir() && crate::analysis_scope::is_secret_file(&name) {
+                report.scope_skips.denied_files += 1;
+                continue;
+            }
             // `file_type` does not follow links.  Resolve every entry before
             // admitting it so internal links are indexed while dangling or
             // escaping links receive an explicit typed disposition.
@@ -494,11 +519,19 @@ fn scan_repository_inner(
                 }
             };
             if target_meta.is_dir() {
+                if ignore.dir_excluded(&rel) {
+                    report.scope_skips.excluded_directories += 1;
+                    continue;
+                }
                 if ignore.dir_ignored(&rel, &name) {
                     continue;
                 }
                 child_dirs.push(path);
             } else if target_meta.is_file() {
+                if ignore.file_excluded(&rel) {
+                    report.scope_skips.excluded_files += 1;
+                    continue;
+                }
                 if ignore.file_ignored(&rel, &name) {
                     continue;
                 }
@@ -731,6 +764,7 @@ pub fn build_generation_from_files_with_cancellation(
         edges,
         files: reports,
         truncation_reasons: scan.truncation_reasons,
+        scope_skips: scan.scope_skips,
     };
     crate::structural_intelligence::augment_graph_generation(&mut generation, &scan.files);
     // Framework intelligence owns its graph-shape adapter so generated
@@ -778,6 +812,12 @@ pub fn build_file_facts_from_scan(
     let absolute_path = root.join(&relative_path);
     crate::security::is_confined_path(&root, &absolute_path, true)
         .map_err(|_| GraphError::EscapesRoot(relative_path.clone()))?;
+    let leaf = relative_path.rsplit('/').next().unwrap_or(&relative_path);
+    if crate::analysis_scope::is_secret_file(leaf)
+        || crate::analysis_scope::RepositoryExclude::load(&root).file_excluded(&relative_path)
+    {
+        return Ok(None);
+    }
     let metadata = match fs::metadata(&absolute_path) {
         Ok(metadata) if metadata.is_file() => metadata,
         Ok(_) => return Ok(None),

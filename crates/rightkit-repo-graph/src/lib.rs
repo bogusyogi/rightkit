@@ -15,6 +15,7 @@ macro_rules! stderr_line {
     }};
 }
 
+pub mod analysis_scope;
 pub mod answer_label;
 pub mod api;
 pub mod cli;

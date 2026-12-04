@@ -505,6 +505,57 @@ pub fn document_projection_fingerprint(conn: &Connection) -> Result<Option<Strin
         .optional()?)
 }
 
+/// Record how many files the last walk left out because of the secret deny list or the
+/// repository exclude list. Counts only, never paths; best effort for the caller.
+pub fn write_scope_skips(
+    path: &Path,
+    generation_id: &str,
+    skips: &crate::analysis_scope::ScopeSkips,
+) -> Result<(), StoreError> {
+    let conn = open_store(Some(path))?;
+    write_scope_skips_on(&conn, generation_id, skips)
+}
+
+/// As [`write_scope_skips`], on an open writable connection.
+pub fn write_scope_skips_on(
+    conn: &Connection,
+    generation_id: &str,
+    skips: &crate::analysis_scope::ScopeSkips,
+) -> Result<(), StoreError> {
+    let fingerprint = serde_json::to_string(skips)?;
+    let updated_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0);
+    conn.execute(
+        "INSERT INTO artifact_state(artifact,generation_id,fingerprint,updated_ms) \
+         VALUES(?1,?2,?3,?4) ON CONFLICT(artifact) DO UPDATE SET \
+         generation_id=excluded.generation_id, fingerprint=excluded.fingerprint, \
+         updated_ms=excluded.updated_ms",
+        params![
+            crate::analysis_scope::ANALYSIS_SCOPE_ARTIFACT,
+            generation_id,
+            fingerprint,
+            updated_ms
+        ],
+    )?;
+    Ok(())
+}
+
+/// The skip counts of the last recorded walk and the generation they were counted at.
+pub fn read_scope_skips(path: &Path) -> Option<(String, crate::analysis_scope::ScopeSkips)> {
+    let conn = open_store_read_only(path).ok()?;
+    let (generation_id, fingerprint) = conn
+        .query_row(
+            "SELECT generation_id, fingerprint FROM artifact_state WHERE artifact = ?1",
+            [crate::analysis_scope::ANALYSIS_SCOPE_ARTIFACT],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()
+        .ok()??;
+    Some((generation_id, serde_json::from_str(&fingerprint).ok()?))
+}
+
 /// Replace the whole relational document projection (documents, claims, claim-code edges and
 /// document supersession) in one transaction, record its `fingerprint` in `artifact_state`, and
 /// drop any legacy `__membraneDocumentRows` envelope marker so a load reads these tables.
