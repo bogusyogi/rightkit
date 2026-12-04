@@ -8,8 +8,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::codec::{hex_32, hex_vec, Enc, Hash};
-use crate::identity::{verify, DeviceId, DeviceKeys};
 use crate::error::Result;
+use crate::identity::{verify, DeviceId, DeviceKeys};
 use crate::state::ItemView;
 
 const SIGN_DOMAIN: &str = "rightkit-vault-sync/checkpoint/1";
@@ -33,6 +33,16 @@ pub struct SignedCheckpoint {
     pub signature: Vec<u8>,
 }
 
+/// The position a checkpoint pins: the log, the roster and the derived item heads.
+pub(crate) struct CheckpointAt {
+    pub(crate) counter: u64,
+    pub(crate) server_seq: u64,
+    pub(crate) chain_link: Hash,
+    pub(crate) roster_seq: u64,
+    pub(crate) roster_hash: Hash,
+    pub(crate) heads_digest: Hash,
+}
+
 impl SignedCheckpoint {
     pub fn signing_bytes(&self) -> Vec<u8> {
         let mut e = Enc::new(SIGN_DOMAIN);
@@ -47,17 +57,15 @@ impl SignedCheckpoint {
         e.finish()
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn create(
-        keys: &DeviceKeys,
-        account: &str,
-        counter: u64,
-        server_seq: u64,
-        chain_link: Hash,
-        roster_seq: u64,
-        roster_hash: Hash,
-        heads_digest: Hash,
-    ) -> SignedCheckpoint {
+    pub(crate) fn create(keys: &DeviceKeys, account: &str, at: CheckpointAt) -> SignedCheckpoint {
+        let CheckpointAt {
+            counter,
+            server_seq,
+            chain_link,
+            roster_seq,
+            roster_hash,
+            heads_digest,
+        } = at;
         let mut cp = SignedCheckpoint {
             account: account.to_string(),
             device: keys.id().clone(),

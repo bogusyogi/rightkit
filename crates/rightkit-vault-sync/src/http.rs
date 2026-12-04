@@ -100,7 +100,11 @@ impl HttpSyncServer {
     }
 
     /// The worker's push limits (`GET /v2/sync/health`: `max_push_ops`, `max_push_ciphertext_bytes`).
-    pub fn with_push_limits(mut self, max_ops: usize, max_ciphertext_bytes: usize) -> HttpSyncServer {
+    pub fn with_push_limits(
+        mut self,
+        max_ops: usize,
+        max_ciphertext_bytes: usize,
+    ) -> HttpSyncServer {
         self.max_push_ops = max_ops.max(1);
         self.max_push_bytes = max_ciphertext_bytes.max(1);
         self
@@ -548,7 +552,9 @@ fn clean(text: &str, max: usize) -> String {
 
 fn json_of<T: DeserializeOwned>(response: &Response) -> Result<T, TransportError> {
     serde_json::from_slice(&response.body).map_err(|_| {
-        TransportError::Rejected("the server's answer is not the JSON this client expects".to_string())
+        TransportError::Rejected(
+            "the server's answer is not the JSON this client expects".to_string(),
+        )
     })
 }
 

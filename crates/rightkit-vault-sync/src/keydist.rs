@@ -25,7 +25,9 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
-use crate::codec::{ct_eq, hex_32, hex_encode, hex_vec, random_array, sha256, valid_name, Enc, Hash};
+use crate::codec::{
+    ct_eq, hex_32, hex_encode, hex_vec, random_array, sha256, valid_name, Enc, Hash,
+};
 use crate::error::{Error, Result};
 use crate::identity::{agree_ephemeral, ephemeral, verify, DeviceId, DeviceKeys};
 use crate::roster::Roster;
@@ -339,7 +341,9 @@ impl KeyBook {
             });
         if let Some(existing) = entry.keys.get(&epoch) {
             if !ct_eq(&existing[..], key) {
-                return Err(Error::WrapInvalid("a different key already holds this epoch"));
+                return Err(Error::WrapInvalid(
+                    "a different key already holds this epoch",
+                ));
             }
         } else {
             entry.keys.insert(epoch, Zeroizing::new(*key));
@@ -376,7 +380,12 @@ impl KeyBook {
     }
 
     /// Verify and adopt a wrap addressed to this device. `Ok(true)` when it added a key.
-    pub(crate) fn accept(&mut self, me: &DeviceKeys, roster: &Roster, wrap: &KeyWrap) -> Result<bool> {
+    pub(crate) fn accept(
+        &mut self,
+        me: &DeviceKeys,
+        roster: &Roster,
+        wrap: &KeyWrap,
+    ) -> Result<bool> {
         let key = wrap.open(me, roster)?;
         let known = self
             .collections
@@ -386,7 +395,9 @@ impl KeyBook {
             return if ct_eq(&existing[..], &key[..]) {
                 Ok(false)
             } else {
-                Err(Error::WrapInvalid("a different key already holds this epoch"))
+                Err(Error::WrapInvalid(
+                    "a different key already holds this epoch",
+                ))
             };
         }
         self.register(&wrap.collection, wrap.epoch, &key, false)?;

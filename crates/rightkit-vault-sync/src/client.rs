@@ -40,12 +40,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::bridge::{RevisionLink, RevisionMap};
-use crate::checkpoint::{heads_digest, SignedCheckpoint};
-use crate::codec::{ct_eq, hex_32, hex_decode, hex_encode, sha256, valid_name, Enc, Hash, ZERO_HASH};
+use crate::checkpoint::{heads_digest, CheckpointAt, SignedCheckpoint};
+use crate::codec::{
+    ct_eq, hex_32, hex_decode, hex_encode, sha256, valid_name, Enc, Hash, ZERO_HASH,
+};
 use crate::error::{Error, Result};
 use crate::identity::{DeviceId, DeviceKeys};
 use crate::keydist::{KeyBook, KeyBookMeta, KeyWrap, RotationDemand};
-use crate::ops::{OpKind, SignedOp, MAX_CIPHERTEXT};
+use crate::ops::{OpDraft, OpKind, SignedOp, MAX_CIPHERTEXT};
 use crate::pairing::{ApproverSession, PairingOffer, PairingRequest};
 use crate::roster::{Action, Applied, Roster, RosterEntry};
 use crate::state::{derive, Derived, ItemView, Refusal, StoredOp};
@@ -281,7 +283,12 @@ impl SyncClient {
 
     /// A device that has been, or is about to be, paired into an existing account. `root` is the account's root
     /// device: from the pairing (`NewDeviceSession::root`) or the Emergency Kit.
-    pub fn join(account: &str, keys: DeviceKeys, root: DeviceId, cfg: Config) -> Result<SyncClient> {
+    pub fn join(
+        account: &str,
+        keys: DeviceKeys,
+        root: DeviceId,
+        cfg: Config,
+    ) -> Result<SyncClient> {
         SyncClient::blank(account, keys, cfg, root)
     }
 
@@ -382,7 +389,12 @@ impl SyncClient {
     /// Write an item revision. `ciphertext` is what the vault sealed under the collection key of the current epoch.
     /// A new item id starts the item; an existing one is edited from its single head. An item with conflicting
     /// heads or a tombstone refuses (`ItemConflict`, `ItemTombstoned`): use [`SyncClient::resolve`].
-    pub fn put(&mut self, collection: &str, item: &str, ciphertext: Vec<u8>) -> Result<WriteReceipt> {
+    pub fn put(
+        &mut self,
+        collection: &str,
+        item: &str,
+        ciphertext: Vec<u8>,
+    ) -> Result<WriteReceipt> {
         if ciphertext.is_empty() {
             return Err(Error::Invalid {
                 what: "ciphertext",
@@ -454,7 +466,9 @@ impl SyncClient {
             return Err(Error::Refused("that operation was refused"));
         }
         let op_id = stored.op.op_id.clone();
-        self.st.revisions.bind(vault_revision, sync_revision, &op_id)
+        self.st
+            .revisions
+            .bind(vault_revision, sync_revision, &op_id)
     }
 
     /// Delete an item: a tombstone over its single head. A tombstone has no ciphertext here and so no vault id
@@ -533,15 +547,17 @@ impl SyncClient {
         let counter = self.st.next_counter;
         let op = SignedOp::create(
             &self.keys,
-            &self.account,
-            counter,
-            collection,
-            item,
-            parents,
-            kind,
-            epoch,
-            self.st.roster.head_seq(),
-            ciphertext,
+            OpDraft {
+                account: &self.account,
+                counter,
+                collection,
+                item,
+                parents,
+                kind,
+                key_epoch: epoch,
+                roster_seq: self.st.roster.head_seq(),
+                ciphertext,
+            },
         )?;
         let receipt = WriteReceipt {
             op_id: op.op_id.clone(),
@@ -569,7 +585,10 @@ impl SyncClient {
     // ---- roster changes -----------------------------------------------------------------------------------
 
     /// Approve a new device. The first step on the approving device: answer its request with an offer.
-    pub fn begin_pairing(&self, request: &PairingRequest) -> Result<(ApproverSession, PairingOffer)> {
+    pub fn begin_pairing(
+        &self,
+        request: &PairingRequest,
+    ) -> Result<(ApproverSession, PairingOffer)> {
         if !self.is_member() {
             return Err(Error::NotEnrolled);
         }
@@ -670,7 +689,11 @@ impl SyncClient {
 
     /// Register a collection this device created (epoch 1) and wrap its key to every other active device. The wraps
     /// are queued for upload.
-    pub fn register_collection(&mut self, collection: &str, key: &[u8; 32]) -> Result<Vec<KeyWrap>> {
+    pub fn register_collection(
+        &mut self,
+        collection: &str,
+        key: &[u8; 32],
+    ) -> Result<Vec<KeyWrap>> {
         self.register_collection_at(collection, 1, key)
     }
 
@@ -687,7 +710,12 @@ impl SyncClient {
         if !self.is_member() {
             return Err(Error::NotEnrolled);
         }
-        if self.st.keybook.current_epoch(collection).is_some_and(|c| c >= epoch) {
+        if self
+            .st
+            .keybook
+            .current_epoch(collection)
+            .is_some_and(|c| c >= epoch)
+        {
             return Err(Error::Refused("the collection is already registered"));
         }
         self.st.keybook.register(collection, epoch, key, false)?;
@@ -696,7 +724,11 @@ impl SyncClient {
 
     /// Move a collection to its next key epoch with a new key the vault made, wrap it to every active device
     /// (revoked ones are not in that set) and clear the rotation that was owed.
-    pub fn rotate_collection(&mut self, collection: &str, new_key: &[u8; 32]) -> Result<Vec<KeyWrap>> {
+    pub fn rotate_collection(
+        &mut self,
+        collection: &str,
+        new_key: &[u8; 32],
+    ) -> Result<Vec<KeyWrap>> {
         let current = self
             .st
             .keybook
@@ -764,11 +796,21 @@ impl SyncClient {
     }
 
     /// Give the client back a collection key the host kept across a restart.
-    pub fn load_collection_key(&mut self, collection: &str, epoch: u64, key: &[u8; 32]) -> Result<()> {
+    pub fn load_collection_key(
+        &mut self,
+        collection: &str,
+        epoch: u64,
+        key: &[u8; 32],
+    ) -> Result<()> {
         self.st.keybook.load(collection, epoch, key)
     }
 
-    fn issue_to_others(&mut self, collection: &str, epoch: u64, key: &[u8; 32]) -> Result<Vec<KeyWrap>> {
+    fn issue_to_others(
+        &mut self,
+        collection: &str,
+        epoch: u64,
+        key: &[u8; 32],
+    ) -> Result<Vec<KeyWrap>> {
         let mut made = Vec::new();
         for id in self.st.roster.active_ids() {
             if id == *self.keys.id() {
@@ -830,7 +872,12 @@ impl SyncClient {
     /// Rebuild a client from a snapshot. The roster is re-verified from its first entry against the pinned root;
     /// operation signatures are re-checked on the first derive. Collection keys come back through
     /// [`SyncClient::load_collection_key`].
-    pub fn restore(account: &str, keys: DeviceKeys, cfg: Config, snap: &Snapshot) -> Result<SyncClient> {
+    pub fn restore(
+        account: &str,
+        keys: DeviceKeys,
+        cfg: Config,
+        snap: &Snapshot,
+    ) -> Result<SyncClient> {
         let mut client = SyncClient::blank(account, keys, cfg, snap.root.clone())?;
         for entry in &snap.roster {
             client.st.confirmed.apply(entry)?;
@@ -902,7 +949,10 @@ impl SyncClient {
         let entries: Vec<RosterEntry> = client.st.roster.entries().to_vec();
         for entry in &entries {
             if entry.action == Action::Revoke {
-                client.st.keybook.note_revocation(&entry.device, &entry.signer, entry.seq);
+                client
+                    .st
+                    .keybook
+                    .note_revocation(&entry.device, &entry.signer, entry.seq);
                 if entry.device == *client.keys.id() {
                     client.st.self_revoked = true;
                 }
@@ -1075,11 +1125,7 @@ impl SyncClient {
     fn pull_wraps(&mut self, server: &dyn SyncServer, report: &mut SyncReport) -> Result<()> {
         let wraps = server.wraps_for(self.keys.id())?;
         for wrap in &wraps {
-            match self
-                .st
-                .keybook
-                .accept(&self.keys, &self.st.roster, wrap)
-            {
+            match self.st.keybook.accept(&self.keys, &self.st.roster, wrap) {
                 Ok(true) => report.wraps_accepted += 1,
                 Ok(false) => {}
                 Err(_) => report.wraps_refused += 1,
@@ -1149,7 +1195,11 @@ impl SyncClient {
             // A server that shows less than this device has verified or pinned is rolling back. So is one whose
             // own floors are above its head, and one that has lost the checkpoint this device last published
             // (the server's answer is checked against what the device did, not trusted on its own).
-            if page.head_seq < cursor.max(self.st.pin_seq).max(page.floor).max(page.account_floor)
+            if page.head_seq
+                < cursor
+                    .max(self.st.pin_seq)
+                    .max(page.floor)
+                    .max(page.account_floor)
                 || page.floor < self.st.last_cp_seq
             {
                 return Err(Error::Rollback);
@@ -1375,7 +1425,11 @@ impl SyncClient {
         Ok(round)
     }
 
-    fn exchange_checkpoints(&mut self, server: &dyn SyncServer, report: &mut SyncReport) -> Result<()> {
+    fn exchange_checkpoints(
+        &mut self,
+        server: &dyn SyncServer,
+        report: &mut SyncReport,
+    ) -> Result<()> {
         let mut queue = std::mem::take(&mut self.st.pending_cps);
         queue.extend(server.checkpoints()?);
         for checkpoint in &queue {
@@ -1434,13 +1488,19 @@ impl SyncClient {
             return Err(Error::Fork);
         }
         let prefix = self.st.confirmed.at(cp.roster_seq)?;
-        let state = derive(&self.account, &mut self.st.ops, &prefix, Some(cp.server_seq));
+        let state = derive(
+            &self.account,
+            &mut self.st.ops,
+            &prefix,
+            Some(cp.server_seq),
+        );
         if heads_digest(state.items.values()) != cp.heads_digest {
             return Err(Error::CheckpointMismatch);
         }
-        self.st
-            .pins
-            .insert(cp.device.clone(), (cp.server_seq, cp.chain_link, cp.counter));
+        self.st.pins.insert(
+            cp.device.clone(),
+            (cp.server_seq, cp.chain_link, cp.counter),
+        );
         let ack = self.st.acks.entry(cp.device.clone()).or_insert(0);
         *ack = (*ack).max(cp.server_seq);
         if cp.server_seq > self.st.pin_seq {
@@ -1466,18 +1526,25 @@ impl SyncClient {
         {
             return Ok(());
         }
-        let state = derive(&self.account, &mut self.st.ops, &self.st.confirmed, Some(applied));
+        let state = derive(
+            &self.account,
+            &mut self.st.ops,
+            &self.st.confirmed,
+            Some(applied),
+        );
         let counter = self.st.cp_counter.saturating_add(1);
         let link = self.link_at(applied);
         let checkpoint = SignedCheckpoint::create(
             &self.keys,
             &self.account,
-            counter,
-            applied,
-            link,
-            self.st.confirmed.head_seq(),
-            self.st.confirmed.head_hash(),
-            heads_digest(state.items.values()),
+            CheckpointAt {
+                counter,
+                server_seq: applied,
+                chain_link: link,
+                roster_seq: self.st.confirmed.head_seq(),
+                roster_hash: self.st.confirmed.head_hash(),
+                heads_digest: heads_digest(state.items.values()),
+            },
         );
         // The counter is spent before the call: if the server stored the checkpoint and the answer was lost, the
         // next one must not reuse it with a different position, which other devices would read as a fork.
@@ -1489,7 +1556,8 @@ impl SyncClient {
                     // The server says its chain or roster at the position this device signed is not the one this
                     // device verified, or that its log is shorter than that position: a fork and a rollback.
                     RefusalCode::Checkpoint(ref c)
-                        if c == "checkpoint_chain_mismatch" || c == "checkpoint_roster_mismatch" =>
+                        if c == "checkpoint_chain_mismatch"
+                            || c == "checkpoint_roster_mismatch" =>
                     {
                         Error::Fork
                     }
@@ -1537,9 +1605,13 @@ impl SyncClient {
             .filter(|(_, view)| {
                 view.heads.len() == 1
                     && view.is_deleted()
-                    && view.heads.first().and_then(|h| h.server_seq).is_some_and(|q| {
-                        q <= floor && head.saturating_sub(q) >= self.cfg.tombstone_retention
-                    })
+                    && view
+                        .heads
+                        .first()
+                        .and_then(|h| h.server_seq)
+                        .is_some_and(|q| {
+                            q <= floor && head.saturating_sub(q) >= self.cfg.tombstone_retention
+                        })
             })
             .map(|(key, _)| key.clone())
             .collect();

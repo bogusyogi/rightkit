@@ -11,10 +11,10 @@ use std::collections::BTreeMap;
 
 use rightkit_vault_sync::http::{base64_decode, base64_encode, error_for_status, push_chunks};
 use rightkit_vault_sync::{
-    chain_link, refusal_from_worker, Action, AppendOutcome, Config, DeviceId, DeviceKeys, Error, Hash, KeyWrap,
-    NewDeviceSession, OpKind, OpPage, PairingProof, PairingReveal, PushItem, PushOutcome, RefusalCode, Refusal, Roster,
-    RosterEntry, Route, ServerOp, SignedCheckpoint, SignedOp, SyncClient, SyncReport, SyncServer, TransportError,
-    ZERO_HASH, key_id,
+    chain_link, key_id, refusal_from_worker, Action, AppendOutcome, Config, DeviceId, DeviceKeys,
+    Error, Hash, KeyWrap, NewDeviceSession, OpDraft, OpKind, OpPage, PairingProof, PairingReveal,
+    PushItem, PushOutcome, Refusal, RefusalCode, Roster, RosterEntry, Route, ServerOp,
+    SignedCheckpoint, SignedOp, SyncClient, SyncReport, SyncServer, TransportError, ZERO_HASH,
 };
 use sha2::{Digest, Sha256};
 
@@ -112,7 +112,10 @@ impl Inner {
         let seq = self.ops.len() as u64 + 1;
         let link = chain_link(&self.link_at(seq - 1), seq, &op.envelope_hash());
         self.links.push(link);
-        self.ops.push(ServerOp { server_seq: seq, op });
+        self.ops.push(ServerOp {
+            server_seq: seq,
+            op,
+        });
         seq
     }
 }
@@ -190,7 +193,9 @@ impl MemServer {
     }
     fn down(&self) -> Result<(), TransportError> {
         if self.mode.borrow().down {
-            Err(TransportError::Unavailable { retry_after_ms: None })
+            Err(TransportError::Unavailable {
+                retry_after_ms: None,
+            })
         } else {
             Ok(())
         }
@@ -256,7 +261,12 @@ impl SyncServer for MemServer {
         }
     }
 
-    fn ops_since(&self, cursor: u64, limit: usize, device: &DeviceId) -> Result<OpPage, TransportError> {
+    fn ops_since(
+        &self,
+        cursor: u64,
+        limit: usize,
+        device: &DeviceId,
+    ) -> Result<OpPage, TransportError> {
         self.down()?;
         let refuse = |code: RefusalCode| TransportError::Refused {
             code,
@@ -270,7 +280,12 @@ impl SyncServer for MemServer {
             (
                 inner.ops.len() as u64,
                 inner.checkpoints.get(device).map_or(0, |c| c.server_seq),
-                inner.checkpoints.values().map(|c| c.server_seq).max().unwrap_or(0),
+                inner
+                    .checkpoints
+                    .values()
+                    .map(|c| c.server_seq)
+                    .max()
+                    .unwrap_or(0),
             )
         };
         if self.mode.borrow().guard_log {
@@ -381,7 +396,10 @@ impl SyncServer for MemServer {
                         *b ^= 1;
                     }
                 }
-                outcomes.push(PushOutcome::Accepted { server_seq: seq, link });
+                outcomes.push(PushOutcome::Accepted {
+                    server_seq: seq,
+                    link,
+                });
             }
         }
         if revoked_seen {
@@ -390,7 +408,9 @@ impl SyncServer for MemServer {
         }
         if self.mode.borrow().fail_after_apply {
             self.mode.borrow_mut().fail_after_apply = false;
-            return Err(TransportError::Unavailable { retry_after_ms: None });
+            return Err(TransportError::Unavailable {
+                retry_after_ms: None,
+            });
         }
         Ok(outcomes)
     }
@@ -491,7 +511,12 @@ fn world_with(retention: u64) -> R<World> {
     sync(&mut a, &server, &clock)?;
     sync(&mut b, &server, &clock)?;
     sync(&mut a, &server, &clock)?;
-    Ok(World { server, clock, a, b })
+    Ok(World {
+        server,
+        clock,
+        a,
+        b,
+    })
 }
 
 fn enroll(prev: &Roster, subject: &DeviceKeys, signer: &DeviceKeys) -> RosterEntry {
@@ -561,7 +586,10 @@ fn proof_wire_layout() -> R<()> {
         ("rightkit-vault-sync/device-id/1", 31),
     ];
     for (domain, len) in domains {
-        check(domain.len() == len, &format!("domain {domain} is {len} bytes"))?;
+        check(
+            domain.len() == len,
+            &format!("domain {domain} is {len} bytes"),
+        )?;
     }
 
     // chain link
@@ -571,22 +599,30 @@ fn proof_wire_layout() -> R<()> {
     put_bytes(&mut m, &prev);
     put_u64(&mut m, 5);
     put_bytes(&mut m, &env);
-    check(chain_link(&prev, 5, &env) == sha(&m), "chain link = H(domain, prev, seq, envelope hash)")?;
-    check(m.len() == 8 + 27 + 8 + 32 + 8 + 8 + 32, "chain link input is 123 bytes")?;
+    check(
+        chain_link(&prev, 5, &env) == sha(&m),
+        "chain link = H(domain, prev, seq, envelope hash)",
+    )?;
+    check(
+        m.len() == 8 + 27 + 8 + 32 + 8 + 8 + 32,
+        "chain link input is 123 bytes",
+    )?;
 
     // operations
     let ka = dkeys(1)?;
     let put = e(SignedOp::create(
         &ka,
-        ACCOUNT,
-        7,
-        COL,
-        "itm_w",
-        vec!["pb".to_string(), "pa".to_string()],
-        OpKind::Put,
-        3,
-        2,
-        sealed("w"),
+        OpDraft {
+            account: ACCOUNT,
+            counter: 7,
+            collection: COL,
+            item: "itm_w",
+            parents: vec!["pb".to_string(), "pa".to_string()],
+            kind: OpKind::Put,
+            key_epoch: 3,
+            roster_seq: 2,
+            ciphertext: sealed("w"),
+        },
     ))?;
     let op_bytes = |op: &SignedOp, kind: u8| {
         let mut m = Vec::new();
@@ -607,16 +643,44 @@ fn proof_wire_layout() -> R<()> {
         put_bytes(&mut m, &op.ciphertext_hash);
         m
     };
-    check(put.parents == vec!["pa".to_string(), "pb".to_string()], "parents are sorted before they are signed")?;
-    check(put.signing_bytes() == op_bytes(&put, 1), "put operation signing bytes")?;
-    let tomb = e(SignedOp::create(&ka, ACCOUNT, 8, COL, "itm_w", vec![put.revision.clone()], OpKind::Delete, 3, 2, Vec::new()))?;
-    check(tomb.signing_bytes() == op_bytes(&tomb, 2), "tombstone signing bytes (kind 2, zero hash)")?;
+    check(
+        put.parents == vec!["pa".to_string(), "pb".to_string()],
+        "parents are sorted before they are signed",
+    )?;
+    check(
+        put.signing_bytes() == op_bytes(&put, 1),
+        "put operation signing bytes",
+    )?;
+    let tomb = e(SignedOp::create(
+        &ka,
+        OpDraft {
+            account: ACCOUNT,
+            counter: 8,
+            collection: COL,
+            item: "itm_w",
+            parents: vec![put.revision.clone()],
+            kind: OpKind::Delete,
+            key_epoch: 3,
+            roster_seq: 2,
+            ciphertext: Vec::new(),
+        },
+    ))?;
+    check(
+        tomb.signing_bytes() == op_bytes(&tomb, 2),
+        "tombstone signing bytes (kind 2, zero hash)",
+    )?;
     for op in [&put, &tomb] {
         let mut m = Vec::new();
         put_str(&mut m, "rightkit-vault-sync/op-id/1");
-        put_bytes(&mut m, &op_bytes(op, if op.kind == OpKind::Put { 1 } else { 2 }));
+        put_bytes(
+            &mut m,
+            &op_bytes(op, if op.kind == OpKind::Put { 1 } else { 2 }),
+        );
         put_bytes(&mut m, &op.signature);
-        check(op.envelope_hash() == sha(&m) && op.op_id == hexs(&sha(&m)), "envelope hash = op id = H(domain, signing bytes, signature)")?;
+        check(
+            op.envelope_hash() == sha(&m) && op.op_id == hexs(&sha(&m)),
+            "envelope hash = op id = H(domain, signing bytes, signature)",
+        )?;
     }
 
     // roster
@@ -646,16 +710,24 @@ fn proof_wire_layout() -> R<()> {
                 put_bytes(&mut m, &p.nonce_approver);
             }
         }
-        check(entry.signing_bytes() == m, &format!("roster entry {} signing bytes", entry.seq))?;
+        check(
+            entry.signing_bytes() == m,
+            &format!("roster entry {} signing bytes", entry.seq),
+        )?;
         let mut h = Vec::new();
         put_str(&mut h, "rightkit-vault-sync/roster-hash/1");
         put_bytes(&mut h, &m);
         put_bytes(&mut h, &entry.signature);
         put_bytes(&mut h, &entry.subject_signature);
-        check(entry.hash() == sha(&h), &format!("roster entry {} hash covers both signatures", entry.seq))?;
+        check(
+            entry.hash() == sha(&h),
+            &format!("roster entry {} hash covers both signatures", entry.seq),
+        )?;
     }
     check(
-        boot.subject_signature.is_empty() && paired.subject_signature.len() == 64 && paired.signature.len() == 64,
+        boot.subject_signature.is_empty()
+            && paired.subject_signature.len() == 64
+            && paired.signature.len() == 64,
         "a root entry has no countersignature (0 bytes in the hash); an enrolment has 64",
     )?;
 
@@ -688,10 +760,17 @@ fn proof_wire_layout() -> R<()> {
     put_str(&mut m, "rightkit-vault-sync/device-id/1");
     put_bytes(&mut m, &ka.sign_public());
     put_bytes(&mut m, &ka.enc_public());
-    check(ka.id().as_str() == hexs(&sha(&m)[..16]), "device id = first 16 bytes of H(domain, sign key, enc key)")?;
+    check(
+        ka.id().as_str() == hexs(&sha(&m)[..16]),
+        "device id = first 16 bytes of H(domain, sign key, enc key)",
+    )?;
 
     // the JSON of a push entry and of a log page is what the worker reads and writes
-    let item = PushItem { seq: 3, prev_link: [8; 32], op: put.clone() };
+    let item = PushItem {
+        seq: 3,
+        prev_link: [8; 32],
+        op: put.clone(),
+    };
     let json = serde_json::to_value(&item).map_err(|x| x.to_string())?;
     check(
         json.get("seq").and_then(|v| v.as_u64()) == Some(3)
@@ -705,10 +784,16 @@ fn proof_wire_layout() -> R<()> {
         "floor": 3, "account_floor": 4, "some_future_member": true
     });
     let page: OpPage = serde_json::from_value(page).map_err(|x| x.to_string())?;
-    check(page.floor == 3 && page.account_floor == 4 && page.head_link == [1; 32], "a log page reads the worker's members and ignores unknown ones")?;
+    check(
+        page.floor == 3 && page.account_floor == 4 && page.head_link == [1; 32],
+        "a log page reads the worker's members and ignores unknown ones",
+    )?;
     let old = serde_json::json!({ "ops": [], "head_seq": 0, "head_link": hexs(&[0; 32]), "prev_link": hexs(&[0; 32]), "more": false });
     let old: OpPage = serde_json::from_value(old).map_err(|x| x.to_string())?;
-    check(old.floor == 0 && old.account_floor == 0, "a page without floors reads them as 0")?;
+    check(
+        old.floor == 0 && old.account_floor == 0,
+        "a page without floors reads them as 0",
+    )?;
     Ok(())
 }
 
@@ -716,14 +801,46 @@ fn proof_error_tables() -> R<()> {
     println!("-- worker codes, HTTP statuses, base64, push cutting (pure)");
     let table: Vec<(Route, &str, RefusalCode)> = vec![
         (Route::Roster, "seq_taken", RefusalCode::SeqTaken),
-        (Route::Roster, "seq_gap", RefusalCode::Roster("seq_gap".to_string())),
-        (Route::Roster, "roster_full", RefusalCode::Roster("roster_full".to_string())),
-        (Route::Roster, "too_many_devices", RefusalCode::Roster("too_many_devices".to_string())),
-        (Route::Roster, "key_reuse", RefusalCode::Roster("key_reuse".to_string())),
-        (Route::Roster, "log_position_regressed", RefusalCode::Roster("log_position_regressed".to_string())),
-        (Route::Roster, "device_unknown", RefusalCode::Roster("device_unknown".to_string())),
-        (Route::Roster, "bad_signature", RefusalCode::Roster("bad_signature".to_string())),
-        (Route::Log, "log_behind_checkpoint", RefusalCode::LogBehindCheckpoint),
+        (
+            Route::Roster,
+            "seq_gap",
+            RefusalCode::Roster("seq_gap".to_string()),
+        ),
+        (
+            Route::Roster,
+            "roster_full",
+            RefusalCode::Roster("roster_full".to_string()),
+        ),
+        (
+            Route::Roster,
+            "too_many_devices",
+            RefusalCode::Roster("too_many_devices".to_string()),
+        ),
+        (
+            Route::Roster,
+            "key_reuse",
+            RefusalCode::Roster("key_reuse".to_string()),
+        ),
+        (
+            Route::Roster,
+            "log_position_regressed",
+            RefusalCode::Roster("log_position_regressed".to_string()),
+        ),
+        (
+            Route::Roster,
+            "device_unknown",
+            RefusalCode::Roster("device_unknown".to_string()),
+        ),
+        (
+            Route::Roster,
+            "bad_signature",
+            RefusalCode::Roster("bad_signature".to_string()),
+        ),
+        (
+            Route::Log,
+            "log_behind_checkpoint",
+            RefusalCode::LogBehindCheckpoint,
+        ),
         (Route::Log, "cursor_ahead", RefusalCode::CursorAhead),
         (Route::Log, "device_revoked", RefusalCode::DeviceRevoked),
         (Route::Push, "chain_mismatch", RefusalCode::SeqTaken),
@@ -734,11 +851,31 @@ fn proof_error_tables() -> R<()> {
         (Route::Push, "bad_signature", RefusalCode::BadSignature),
         (Route::Push, "invalid_op", RefusalCode::InvalidOp),
         (Route::Push, "op_id_mismatch", RefusalCode::InvalidOp),
-        (Route::Checkpoint, "checkpoint_stale", RefusalCode::Checkpoint("checkpoint_stale".to_string())),
-        (Route::Checkpoint, "checkpoint_chain_mismatch", RefusalCode::Checkpoint("checkpoint_chain_mismatch".to_string())),
-        (Route::Checkpoint, "device_revoked", RefusalCode::DeviceRevoked),
-        (Route::Checkpoint, "bad_signature", RefusalCode::BadSignature),
-        (Route::Wraps, "zone_missing", RefusalCode::Other("zone_missing".to_string())),
+        (
+            Route::Checkpoint,
+            "checkpoint_stale",
+            RefusalCode::Checkpoint("checkpoint_stale".to_string()),
+        ),
+        (
+            Route::Checkpoint,
+            "checkpoint_chain_mismatch",
+            RefusalCode::Checkpoint("checkpoint_chain_mismatch".to_string()),
+        ),
+        (
+            Route::Checkpoint,
+            "device_revoked",
+            RefusalCode::DeviceRevoked,
+        ),
+        (
+            Route::Checkpoint,
+            "bad_signature",
+            RefusalCode::BadSignature,
+        ),
+        (
+            Route::Wraps,
+            "zone_missing",
+            RefusalCode::Other("zone_missing".to_string()),
+        ),
     ];
     let mut wrong = Vec::new();
     for (route, code, want) in &table {
@@ -746,27 +883,81 @@ fn proof_error_tables() -> R<()> {
             wrong.push(format!("{route:?} {code}"));
         }
     }
-    check(wrong.is_empty(), &format!("every worker code maps to its refusal ({} codes){}", table.len(), wrong.join(", ")))?;
-
-    let body = |code: &str, message: &str| format!(r#"{{"error":{{"code":"{code}","message":"{message}"}}}}"#).into_bytes();
     check(
-        matches!(error_for_status(Route::Roster, 409, &body("seq_taken", "m"), None), TransportError::Refused { code: RefusalCode::SeqTaken, .. })
-            && matches!(error_for_status(Route::Log, 409, &body("log_behind_checkpoint", "m"), None), TransportError::Refused { code: RefusalCode::LogBehindCheckpoint, .. })
-            && matches!(error_for_status(Route::Roster, 422, &body("roster_full", "m"), None), TransportError::Refused { code: RefusalCode::Roster(_), .. })
-            && matches!(error_for_status(Route::Wraps, 404, &body("zone_missing", "m"), None), TransportError::Refused { code: RefusalCode::Other(_), .. }),
+        wrong.is_empty(),
+        &format!(
+            "every worker code maps to its refusal ({} codes){}",
+            table.len(),
+            wrong.join(", ")
+        ),
+    )?;
+
+    let body = |code: &str, message: &str| {
+        format!(r#"{{"error":{{"code":"{code}","message":"{message}"}}}}"#).into_bytes()
+    };
+    check(
+        matches!(
+            error_for_status(Route::Roster, 409, &body("seq_taken", "m"), None),
+            TransportError::Refused {
+                code: RefusalCode::SeqTaken,
+                ..
+            }
+        ) && matches!(
+            error_for_status(Route::Log, 409, &body("log_behind_checkpoint", "m"), None),
+            TransportError::Refused {
+                code: RefusalCode::LogBehindCheckpoint,
+                ..
+            }
+        ) && matches!(
+            error_for_status(Route::Roster, 422, &body("roster_full", "m"), None),
+            TransportError::Refused {
+                code: RefusalCode::Roster(_),
+                ..
+            }
+        ) && matches!(
+            error_for_status(Route::Wraps, 404, &body("zone_missing", "m"), None),
+            TransportError::Refused {
+                code: RefusalCode::Other(_),
+                ..
+            }
+        ),
         "409, 410, 422 and 404 carry the worker's code",
     )?;
     check(
-        error_for_status(Route::Log, 429, &body("rate_limited", "m"), Some(core::time::Duration::from_secs(3)))
-            == TransportError::Unavailable { retry_after_ms: Some(3000) }
-            && error_for_status(Route::Log, 503, b"", None) == TransportError::Unavailable { retry_after_ms: None }
-            && error_for_status(Route::Push, 502, b"<html>", None) == TransportError::Unavailable { retry_after_ms: None },
+        error_for_status(
+            Route::Log,
+            429,
+            &body("rate_limited", "m"),
+            Some(core::time::Duration::from_secs(3)),
+        ) == TransportError::Unavailable {
+            retry_after_ms: Some(3000),
+        } && error_for_status(Route::Log, 503, b"", None)
+            == TransportError::Unavailable {
+                retry_after_ms: None,
+            }
+            && error_for_status(Route::Push, 502, b"<html>", None)
+                == TransportError::Unavailable {
+                    retry_after_ms: None,
+                },
         "429 keeps Retry-After; 5xx is unavailable, whatever the body",
     )?;
     check(
-        matches!(error_for_status(Route::Log, 401, &body("invalid_token", "m"), None), TransportError::Refused { code: RefusalCode::Auth(401), .. })
-            && matches!(error_for_status(Route::Log, 403, &body("app_not_allowed", "m"), None), TransportError::Refused { code: RefusalCode::Auth(403), .. })
-            && matches!(error_for_status(Route::Log, 400, &body("bad_cursor", "m"), None), TransportError::Rejected(_)),
+        matches!(
+            error_for_status(Route::Log, 401, &body("invalid_token", "m"), None),
+            TransportError::Refused {
+                code: RefusalCode::Auth(401),
+                ..
+            }
+        ) && matches!(
+            error_for_status(Route::Log, 403, &body("app_not_allowed", "m"), None),
+            TransportError::Refused {
+                code: RefusalCode::Auth(403),
+                ..
+            }
+        ) && matches!(
+            error_for_status(Route::Log, 400, &body("bad_cursor", "m"), None),
+            TransportError::Rejected(_)
+        ),
         "401 and 403 are auth refusals; 400 is a plain rejection",
     )?;
     // 1000 repeats of x, a BEL control character (JSON-escaped), y.
@@ -779,35 +970,77 @@ fn proof_error_tables() -> R<()> {
         other => return Err(format!("FAILED a 422 was {other:?}")),
     }
     check(
-        matches!(error_for_status(Route::Roster, 422, b"not json", None), TransportError::Refused { .. }),
+        matches!(
+            error_for_status(Route::Roster, 422, b"not json", None),
+            TransportError::Refused { .. }
+        ),
         "a body that is not the worker's JSON still gives a refusal, with an empty code",
     )?;
 
-    let vectors = [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")];
+    let vectors = [
+        ("", ""),
+        ("f", "Zg=="),
+        ("fo", "Zm8="),
+        ("foo", "Zm9v"),
+        ("foob", "Zm9vYg=="),
+        ("fooba", "Zm9vYmE="),
+        ("foobar", "Zm9vYmFy"),
+    ];
     let mut ok = true;
     for (plain, enc) in vectors {
-        ok &= base64_encode(plain.as_bytes()) == enc && base64_decode(enc).as_deref() == Some(plain.as_bytes());
+        ok &= base64_encode(plain.as_bytes()) == enc
+            && base64_decode(enc).as_deref() == Some(plain.as_bytes());
     }
     check(ok, "base64 matches the RFC 4648 vectors both ways")?;
     check(
-        ["Zg=", "Z===", "Zg==Zg==", "Zm9v ", "Zm9*", "Zm9"].iter().all(|bad| base64_decode(bad).is_none()),
+        ["Zg=", "Z===", "Zg==Zg==", "Zm9v ", "Zm9*", "Zm9"]
+            .iter()
+            .all(|bad| base64_decode(bad).is_none()),
         "base64 refuses short, misplaced and foreign characters",
     )?;
 
     let k = dkeys(1)?;
-    let op_of = |size: usize, n: u64| e(SignedOp::create(&k, ACCOUNT, n, COL, "itm_c", vec![], OpKind::Put, 1, 1, vec![n as u8; size]));
-    let item = |op: SignedOp, n: u64| PushItem { seq: n, prev_link: ZERO_HASH, op };
+    let op_of = |size: usize, n: u64| {
+        e(SignedOp::create(
+            &k,
+            OpDraft {
+                account: ACCOUNT,
+                counter: n,
+                collection: COL,
+                item: "itm_c",
+                parents: vec![],
+                kind: OpKind::Put,
+                key_epoch: 1,
+                roster_seq: 1,
+                ciphertext: vec![n as u8; size],
+            },
+        ))
+    };
+    let item = |op: SignedOp, n: u64| PushItem {
+        seq: n,
+        prev_link: ZERO_HASH,
+        op,
+    };
     let mut big = Vec::new();
     for n in 1..=8u64 {
         big.push(item(op_of(300 * 1024, n)?, n));
     }
-    check(push_chunks(&big, 40, 2 * 1024 * 1024) == vec![6, 8], "a push over 2 MiB of ciphertext is cut before the byte limit")?;
+    check(
+        push_chunks(&big, 40, 2 * 1024 * 1024) == vec![6, 8],
+        "a push over 2 MiB of ciphertext is cut before the byte limit",
+    )?;
     let mut small = Vec::new();
     for n in 1..=7u64 {
         small.push(item(op_of(10, n)?, n));
     }
-    check(push_chunks(&small, 3, 2 * 1024 * 1024) == vec![3, 6, 7], "a push over the operation limit is cut at it")?;
-    check(push_chunks(&[], 3, 10).is_empty(), "an empty push is no request")?;
+    check(
+        push_chunks(&small, 3, 2 * 1024 * 1024) == vec![3, 6, 7],
+        "a push over the operation limit is cut at it",
+    )?;
+    check(
+        push_chunks(&[], 3, 10).is_empty(),
+        "an empty push is no request",
+    )?;
     Ok(())
 }
 
@@ -819,7 +1052,10 @@ fn proof_roster() -> R<()> {
     e(r.apply(&RosterEntry::bootstrap(ACCOUNT, &ka)))?;
     let eb = enroll(&r, &kb, &ka);
     e(r.apply(&eb))?;
-    check(r.head_seq() == 2 && r.is_active(kb.id()), "bootstrap and a paired enrollment are accepted")?;
+    check(
+        r.head_seq() == 2 && r.is_active(kb.id()),
+        "bootstrap and a paired enrollment are accepted",
+    )?;
 
     refused(r.apply(&eb), Error::RosterReplay, "replayed entry")?;
     let r1 = e(r.at(1))?;
@@ -839,7 +1075,11 @@ fn proof_roster() -> R<()> {
     broken.prev_hash = [9; 32];
     broken.sign(&ka);
     broken.countersign(&kc);
-    refused(r.apply(&broken), Error::BrokenChain, "entry that does not chain to the head")?;
+    refused(
+        r.apply(&broken),
+        Error::BrokenChain,
+        "entry that does not chain to the head",
+    )?;
     refused(
         r.apply(&enroll(&r, &kc, &kd)),
         Error::UnknownSigner,
@@ -847,7 +1087,11 @@ fn proof_roster() -> R<()> {
     )?;
     let mut no_pop = enroll(&r, &kc, &ka);
     no_pop.subject_signature.clear();
-    refused(r.apply(&no_pop), Error::BadSignature, "enrollment without the new device's own signature")?;
+    refused(
+        r.apply(&no_pop),
+        Error::BadSignature,
+        "enrollment without the new device's own signature",
+    )?;
     let mut no_pairing = enroll(&r, &kc, &ka);
     no_pairing.pairing = None;
     no_pairing.sign(&ka);
@@ -859,8 +1103,15 @@ fn proof_roster() -> R<()> {
     )?;
     let mut tampered = enroll(&r, &kc, &ka);
     tampered.log_seq = 5;
-    refused(r.apply(&tampered), Error::BadSignature, "entry altered after signing")?;
-    let reuse = e(DeviceKeys::from_seeds(&[50; 32], &[2u8.wrapping_add(100); 32]))?;
+    refused(
+        r.apply(&tampered),
+        Error::BadSignature,
+        "entry altered after signing",
+    )?;
+    let reuse = e(DeviceKeys::from_seeds(
+        &[50; 32],
+        &[2u8.wrapping_add(100); 32],
+    ))?;
     refused(
         r.apply(&enroll(&r, &reuse, &ka)),
         Error::KeyReuse,
@@ -897,7 +1148,10 @@ fn proof_roster() -> R<()> {
     )?;
 
     e(r.apply(&revocation(&r, &kb, &ka)))?;
-    check(!r.is_active(kb.id()) && r.is_active(ka.id()), "signed revocation takes effect")?;
+    check(
+        !r.is_active(kb.id()) && r.is_active(ka.id()),
+        "signed revocation takes effect",
+    )?;
     refused(
         r.apply(&enroll(&r, &kc, &kb)),
         Error::RevokedSigner,
@@ -908,7 +1162,11 @@ fn proof_roster() -> R<()> {
         Error::DuplicateDevice,
         "re-enrolling a revoked device with the same keys",
     )?;
-    refused(r.apply(&revocation(&r, &kb, &ka)), Error::AlreadyRevoked, "revoking twice")?;
+    refused(
+        r.apply(&revocation(&r, &kb, &ka)),
+        Error::AlreadyRevoked,
+        "revoking twice",
+    )?;
     refused(
         r.apply(&revocation(&r, &ka, &ka)),
         Error::LastDevice,
@@ -931,12 +1189,17 @@ fn proof_pairing() -> R<()> {
     let (mut approver_side, offer) = e(a.begin_pairing(&request))?;
     let (reveal, new_code) = e(new_side.receive_offer(&offer))?;
     refused(
-        approver_side.receive_reveal(&PairingReveal { nonce_new: [0xEE; 16] }),
+        approver_side.receive_reveal(&PairingReveal {
+            nonce_new: [0xEE; 16],
+        }),
         Error::Pairing("the reveal does not match the commitment"),
         "reveal that does not open the commitment",
     )?;
     let approver_code = e(approver_side.receive_reveal(&reveal))?;
-    check(new_code == approver_code, "both screens show the same six-digit code")?;
+    check(
+        new_code == approver_code,
+        "both screens show the same six-digit code",
+    )?;
     refused(
         approver_side.proof(),
         Error::Pairing("the codes have not been confirmed"),
@@ -995,18 +1258,41 @@ fn proof_roster_via_server() -> R<()> {
     let at1 = e(w.a.roster().at(1))?;
     let at2 = w.a.roster().clone();
 
-    w.server.configure(|m| m.roster_override = Some(vec![enroll(&at1, &kc, &ka)]));
-    refused(w.a.sync(&w.server, w.clock.tick()), Error::RosterFork, "server shows a different entry at an applied sequence")?;
-    w.server.configure(|m| m.roster_override = w.a.roster().entry(2).cloned().map(|x| vec![x]));
-    refused(w.a.sync(&w.server, w.clock.tick()), Error::RosterReplay, "server replays an applied entry")?;
+    w.server
+        .configure(|m| m.roster_override = Some(vec![enroll(&at1, &kc, &ka)]));
+    refused(
+        w.a.sync(&w.server, w.clock.tick()),
+        Error::RosterFork,
+        "server shows a different entry at an applied sequence",
+    )?;
+    w.server
+        .configure(|m| m.roster_override = w.a.roster().entry(2).cloned().map(|x| vec![x]));
+    refused(
+        w.a.sync(&w.server, w.clock.tick()),
+        Error::RosterReplay,
+        "server replays an applied entry",
+    )?;
     let mut ahead = at2.clone();
     e(ahead.apply(&enroll(&at2, &kc, &ka)))?;
-    w.server.configure(|m| m.roster_override = Some(vec![enroll(&ahead, &kd, &ka)]));
-    refused(w.a.sync(&w.server, w.clock.tick()), Error::RosterReordered, "server skips a roster sequence")?;
-    w.server.configure(|m| m.roster_override = Some(vec![enroll(&at2, &ke, &ke)]));
-    refused(w.a.sync(&w.server, w.clock.tick()), Error::UnknownSigner, "server injects an entry signed by an unknown device")?;
+    w.server
+        .configure(|m| m.roster_override = Some(vec![enroll(&ahead, &kd, &ka)]));
+    refused(
+        w.a.sync(&w.server, w.clock.tick()),
+        Error::RosterReordered,
+        "server skips a roster sequence",
+    )?;
+    w.server
+        .configure(|m| m.roster_override = Some(vec![enroll(&at2, &ke, &ke)]));
+    refused(
+        w.a.sync(&w.server, w.clock.tick()),
+        Error::UnknownSigner,
+        "server injects an entry signed by an unknown device",
+    )?;
     w.server.configure(|m| m.roster_override = None);
-    check(w.a.confirmed_roster().head_seq() == head, "none of those refusals changed the roster")?;
+    check(
+        w.a.confirmed_roster().head_seq() == head,
+        "none of those refusals changed the roster",
+    )?;
     e(sync_ok(&mut w.a, &w.server, &w.clock))?;
 
     // A fresh device pinned to the wrong root does not accept the server's first entry.
@@ -1030,7 +1316,10 @@ fn proof_contention() -> R<()> {
     let d = pair_in(&mut w.b, dkeys(4)?, cfg())?;
     sync(&mut w.a, &w.server, &w.clock)?;
     let report = sync(&mut w.b, &w.server, &w.clock)?;
-    check(report.roster_contention, "the loser of a roster race is told to redo it")?;
+    check(
+        report.roster_contention,
+        "the loser of a roster race is told to redo it",
+    )?;
     check(
         w.b.roster().device(c.id()).is_some() && w.b.roster().device(d.id()).is_none(),
         "the losing entry is dropped; the winner's entry is adopted",
@@ -1042,15 +1331,21 @@ fn proof_roster_refusal() -> R<()> {
     println!("-- a coded roster refusal (422)");
     let mut w = world()?;
     e(w.a.revoke(w.b.id()))?;
-    check(w.a.pending_roster_entries().len() == 1 && !w.a.roster().is_active(w.b.id()), "a revocation is pending locally")?;
-    w.server.configure(|m| m.roster_refuse = Some("too_many_devices".to_string()));
+    check(
+        w.a.pending_roster_entries().len() == 1 && !w.a.roster().is_active(w.b.id()),
+        "a revocation is pending locally",
+    )?;
+    w.server
+        .configure(|m| m.roster_refuse = Some("too_many_devices".to_string()));
     let report = sync(&mut w.a, &w.server, &w.clock)?;
     check(
         report.roster_refused == vec![(3, "too_many_devices".to_string())],
         "the refused entry and its code are reported",
     )?;
     check(
-        w.a.pending_roster_entries().is_empty() && w.a.roster().is_active(w.b.id()) && w.server.snapshot().roster.len() == 2,
+        w.a.pending_roster_entries().is_empty()
+            && w.a.roster().is_active(w.b.id())
+            && w.server.snapshot().roster.len() == 2,
         "the entry is dropped, not retried forever; the verified roster is untouched",
     )?;
     Ok(())
@@ -1065,22 +1360,41 @@ fn proof_sync_basic() -> R<()> {
     check(w.a.pending_ops().len() == 5, "writes queue offline")?;
     sync(&mut w.a, &w.server, &w.clock)?;
     let report = sync(&mut w.b, &w.server, &w.clock)?;
-    check(report.pulled_ops == 5 && w.b.items().len() == 5, "another device pulls five operations over two pages")?;
     check(
-        w.b.item(COL, "itm_3").is_some_and(|v| v.heads.len() == 1 && v.heads[0].ciphertext == sealed("a3")),
+        report.pulled_ops == 5 && w.b.items().len() == 5,
+        "another device pulls five operations over two pages",
+    )?;
+    check(
+        w.b.item(COL, "itm_3")
+            .is_some_and(|v| v.heads.len() == 1 && v.heads[0].ciphertext == sealed("a3")),
         "fast-forward: one head, the ciphertext as written",
     )?;
-    check(w.a.pending_ops().is_empty(), "the queue drains once the log returns the operations")?;
-    check(w.b.pinned_seq() == 5, "a verified checkpoint from another device is pinned")?;
-    check(w.b.key_book().current_epoch(COL) == Some(1), "the collection key arrived as a signed wrap")?;
+    check(
+        w.a.pending_ops().is_empty(),
+        "the queue drains once the log returns the operations",
+    )?;
+    check(
+        w.b.pinned_seq() == 5,
+        "a verified checkpoint from another device is pinned",
+    )?;
+    check(
+        w.b.key_book().current_epoch(COL) == Some(1),
+        "the collection key arrived as a signed wrap",
+    )?;
 
     let wire = serde_json::to_vec(&w.server.snapshot().ops).map_err(|x| x.to_string())?;
     let back: Vec<ServerOp> = serde_json::from_slice(&wire).map_err(|x| x.to_string())?;
-    check(back == w.server.snapshot().ops, "operations round-trip through the JSON wire form")?;
+    check(
+        back == w.server.snapshot().ops,
+        "operations round-trip through the JSON wire form",
+    )?;
     let entries = w.server.snapshot().roster;
     let wire = serde_json::to_vec(&entries).map_err(|x| x.to_string())?;
     let back: Vec<RosterEntry> = serde_json::from_slice(&wire).map_err(|x| x.to_string())?;
-    check(back == entries, "roster entries round-trip through the JSON wire form")?;
+    check(
+        back == entries,
+        "roster entries round-trip through the JSON wire form",
+    )?;
     Ok(())
 }
 
@@ -1089,22 +1403,41 @@ fn proof_push_conflict() -> R<()> {
     let mut w = world()?;
     e(w.b.put(COL, "itm_b1", sealed("b1")))?;
     // Another device appends between this device's pull and its push.
-    let racer = e(SignedOp::create(&dkeys(1)?, ACCOUNT, 700, COL, "itm_race", vec![], OpKind::Put, 1, 2, sealed("race")))?;
+    let racer = e(SignedOp::create(
+        &dkeys(1)?,
+        OpDraft {
+            account: ACCOUNT,
+            counter: 700,
+            collection: COL,
+            item: "itm_race",
+            parents: vec![],
+            kind: OpKind::Put,
+            key_epoch: 1,
+            roster_seq: 2,
+            ciphertext: sealed("race"),
+        },
+    ))?;
     w.server.configure(|m| m.race = Some(racer.clone()));
     let report = sync(&mut w.b, &w.server, &w.clock)?;
-    check(report.push_conflicts == 1, "the first push is refused (seq_taken) and counted")?;
+    check(
+        report.push_conflicts == 1,
+        "the first push is refused (seq_taken) and counted",
+    )?;
     check(
         w.b.pending_ops().is_empty() && w.server.ops_len() == 2 && report.pushed_ops == 1,
         "the same pass pulled, re-chained and pushed again: both operations are in the log",
     )?;
     let log = w.server.snapshot();
     check(
-        log.ops.first().is_some_and(|s| s.op.op_id == racer.op_id) && log.ops.get(1).is_some_and(|s| s.op.item == "itm_b1"),
+        log.ops.first().is_some_and(|s| s.op.op_id == racer.op_id)
+            && log.ops.get(1).is_some_and(|s| s.op.item == "itm_b1"),
         "the racer holds position 1 and this device's write position 2",
     )?;
     sync(&mut w.a, &w.server, &w.clock)?;
     check(
-        w.a.item(COL, "itm_b1").is_some() && w.a.item(COL, "itm_race").is_some() && w.b.item(COL, "itm_race").is_some(),
+        w.a.item(COL, "itm_b1").is_some()
+            && w.a.item(COL, "itm_race").is_some()
+            && w.b.item(COL, "itm_race").is_some(),
         "both devices see both writes",
     )?;
 
@@ -1115,10 +1448,19 @@ fn proof_push_conflict() -> R<()> {
         prev_link: [9; 32],
         op: racer.clone(),
     };
-    let first_link = w.server.snapshot().links.first().copied().unwrap_or(ZERO_HASH);
+    let first_link = w
+        .server
+        .snapshot()
+        .links
+        .first()
+        .copied()
+        .unwrap_or(ZERO_HASH);
     match w.server.ops_push(std::slice::from_ref(&again)) {
         Ok(out) => check(
-            out == vec![PushOutcome::Duplicate { server_seq: 1, link: first_link }] && w.server.ops_len() == 2,
+            out == vec![PushOutcome::Duplicate {
+                server_seq: 1,
+                link: first_link,
+            }] && w.server.ops_len() == 2,
             "a retried operation is a duplicate at its original position and link",
         )?,
         Err(x) => return Err(format!("FAILED duplicate push: {x}")),
@@ -1128,10 +1470,17 @@ fn proof_push_conflict() -> R<()> {
     let mut w = world()?;
     e(w.a.put(COL, "itm_l1", sealed("l1")))?;
     w.server.configure(|m| m.lie_link = true);
-    refused(w.a.sync(&w.server, w.clock.tick()), Error::Fork, "an accepted answer with another chain link than this device computed")?;
+    refused(
+        w.a.sync(&w.server, w.clock.tick()),
+        Error::Fork,
+        "an accepted answer with another chain link than this device computed",
+    )?;
     w.server.configure(|m| m.lie_link = false);
     let report = sync(&mut w.a, &w.server, &w.clock)?;
-    check(report.confirmed_own == 1 && w.a.pending_ops().is_empty(), "an honest server confirms the write by id afterwards")?;
+    check(
+        report.confirmed_own == 1 && w.a.pending_ops().is_empty(),
+        "an honest server confirms the write by id afterwards",
+    )?;
     Ok(())
 }
 
@@ -1147,7 +1496,10 @@ fn proof_behind_checkpoint() -> R<()> {
     sync(&mut w.a, &w.server, &w.clock)?;
     sync(&mut w.b, &w.server, &w.clock)?;
     let s_new = w.server.snapshot();
-    check(w.b.applied_seq() == 3 && w.b.pinned_seq() == 3, "both devices are at sequence 3 and have pinned it")?;
+    check(
+        w.b.applied_seq() == 3 && w.b.pinned_seq() == 3,
+        "both devices are at sequence 3 and have pinned it",
+    )?;
 
     // The log is restored from a backup but the checkpoints are not: the worker refuses to serve it.
     let mut cut = s_old.clone();
@@ -1157,17 +1509,30 @@ fn proof_behind_checkpoint() -> R<()> {
     check(
         matches!(
             w.server.ops_since(0, 3, w.a.id()),
-            Err(TransportError::Refused { code: RefusalCode::LogBehindCheckpoint, .. })
+            Err(TransportError::Refused {
+                code: RefusalCode::LogBehindCheckpoint,
+                ..
+            })
         ),
         "the server refuses with log_behind_checkpoint",
     )?;
-    refused(w.b.sync(&w.server, w.clock.tick()), Error::Rollback, "the client treats that refusal as a rollback and does not retry it blindly")?;
-    check(w.b.applied_seq() == 3 && w.b.item(COL, "itm_r3").is_some(), "the refused pass changed nothing")?;
+    refused(
+        w.b.sync(&w.server, w.clock.tick()),
+        Error::Rollback,
+        "the client treats that refusal as a rollback and does not retry it blindly",
+    )?;
+    check(
+        w.b.applied_seq() == 3 && w.b.item(COL, "itm_r3").is_some(),
+        "the refused pass changed nothing",
+    )?;
     w.server.restore(s_new.clone());
     check(
         matches!(
             w.server.ops_since(9, 3, w.a.id()),
-            Err(TransportError::Refused { code: RefusalCode::CursorAhead, .. })
+            Err(TransportError::Refused {
+                code: RefusalCode::CursorAhead,
+                ..
+            })
         ),
         "a cursor beyond the head is refused (cursor_ahead)",
     )?;
@@ -1178,22 +1543,41 @@ fn proof_behind_checkpoint() -> R<()> {
     let mut lost = s_new.clone();
     lost.checkpoints = s_old.checkpoints.clone();
     w.server.restore(lost);
-    refused(w.b.sync(&w.server, w.clock.tick()), Error::Rollback, "the floor the server reports is below the checkpoint this device published")?;
+    refused(
+        w.b.sync(&w.server, w.clock.tick()),
+        Error::Rollback,
+        "the floor the server reports is below the checkpoint this device published",
+    )?;
     w.server.restore(s_new);
     sync(&mut w.b, &w.server, &w.clock)?;
     check(w.b.applied_seq() == 3, "an honest server is accepted again")?;
 
     // Checkpoint refusals: what the server says about its own chain is never believed into relaxing a check.
     e(w.a.put(COL, "itm_r4", sealed("r4")))?;
-    w.server.configure(|m| m.checkpoint_refuse = Some("checkpoint_chain_mismatch".to_string()));
-    refused(w.a.sync(&w.server, w.clock.tick()), Error::Fork, "checkpoint_chain_mismatch is a fork")?;
-    w.server.configure(|m| m.checkpoint_refuse = Some("checkpoint_ahead_of_log".to_string()));
-    refused(w.a.sync(&w.server, w.clock.tick()), Error::Rollback, "checkpoint_ahead_of_log is a rollback")?;
-    w.server.configure(|m| m.checkpoint_refuse = Some("checkpoint_stale".to_string()));
+    w.server
+        .configure(|m| m.checkpoint_refuse = Some("checkpoint_chain_mismatch".to_string()));
+    refused(
+        w.a.sync(&w.server, w.clock.tick()),
+        Error::Fork,
+        "checkpoint_chain_mismatch is a fork",
+    )?;
+    w.server
+        .configure(|m| m.checkpoint_refuse = Some("checkpoint_ahead_of_log".to_string()));
+    refused(
+        w.a.sync(&w.server, w.clock.tick()),
+        Error::Rollback,
+        "checkpoint_ahead_of_log is a rollback",
+    )?;
+    w.server
+        .configure(|m| m.checkpoint_refuse = Some("checkpoint_stale".to_string()));
     match w.a.sync(&w.server, w.clock.tick()) {
-        Err(Error::Transport(TransportError::Refused { code: RefusalCode::Checkpoint(c), .. })) => {
-            check(c == "checkpoint_stale", "checkpoint_stale stays a typed refusal for the host")?
-        }
+        Err(Error::Transport(TransportError::Refused {
+            code: RefusalCode::Checkpoint(c),
+            ..
+        })) => check(
+            c == "checkpoint_stale",
+            "checkpoint_stale stays a typed refusal for the host",
+        )?,
         other => return Err(format!("FAILED checkpoint_stale: {:?}", other.map(|_| ()))),
     }
     w.server.configure(|m| m.checkpoint_refuse = None);
@@ -1221,17 +1605,26 @@ fn proof_revoked_refusal() -> R<()> {
         Error::ServerContradictsRoster,
         "a revoked rejection on the push, with a roster that does not revoke the device",
     )?;
-    check(w.b.is_member() && w.b.pending_ops().len() == 1, "nothing was dropped and nothing was wiped")?;
+    check(
+        w.b.is_member() && w.b.pending_ops().len() == 1,
+        "nothing was dropped and nothing was wiped",
+    )?;
     w.server.configure(|m| m.claim_push = false);
     let report = sync(&mut w.b, &w.server, &w.clock)?;
-    check(report.pushed_ops == 1 && w.b.pending_ops().is_empty(), "the write goes out once the server stops claiming")?;
+    check(
+        report.pushed_ops == 1 && w.b.pending_ops().is_empty(),
+        "the write goes out once the server stops claiming",
+    )?;
 
     // A real revocation the device has not read yet: the refusal makes it re-read the roster, which ends the pass.
     let mut w = world()?;
     e(w.b.put(COL, "itm_late", sealed("late")))?;
     e(w.a.revoke(w.b.id()))?;
     sync(&mut w.a, &w.server, &w.clock)?;
-    check(w.server.snapshot().roster.len() == 3, "the revocation is in the server's roster")?;
+    check(
+        w.server.snapshot().roster.len() == 3,
+        "the revocation is in the server's roster",
+    )?;
     w.server.configure(|m| {
         m.enforce_roster = true;
         m.roster_limit = Some(2);
@@ -1246,7 +1639,10 @@ fn proof_revoked_refusal() -> R<()> {
         w.server.ops_len() == before && w.b.pending_ops().len() == 1,
         "nothing was appended and the unsent write was not silently dropped",
     )?;
-    check(!w.b.is_member(), "the device is no longer a member of its verified roster")?;
+    check(
+        !w.b.is_member(),
+        "the device is no longer a member of its verified roster",
+    )?;
 
     // The same through the pull: a guarded server refuses a revoked device's pull.
     let mut w = world()?;
@@ -1259,12 +1655,19 @@ fn proof_revoked_refusal() -> R<()> {
     check(
         matches!(
             w.server.ops_since(0, 3, w.b.id()),
-            Err(TransportError::Refused { code: RefusalCode::DeviceRevoked, .. })
+            Err(TransportError::Refused {
+                code: RefusalCode::DeviceRevoked,
+                ..
+            })
         ),
         "a guarded server refuses a revoked device's pull (device_revoked)",
     )?;
     w.server.configure(|m| m.roster_limit = None);
-    refused(w.b.sync(&w.server, w.clock.tick()), Error::SelfRevoked, "the revoked device learns it from the roster")?;
+    refused(
+        w.b.sync(&w.server, w.clock.tick()),
+        Error::SelfRevoked,
+        "the revoked device learns it from the roster",
+    )?;
     Ok(())
 }
 
@@ -1288,17 +1691,36 @@ fn proof_concurrent() -> R<()> {
         w.a.conflicts().len() == 1 && w.b.conflicts().len() == 1 && heads(&w.a).len() == 2,
         "two devices editing one item offline yields two conflict heads",
     )?;
-    check(heads(&w.a) == heads(&w.b), "both devices hold the same two heads")?;
-    let texts: Vec<Vec<u8>> = w.a.item(COL, "itm_1").map(|v| v.heads.iter().map(|h| h.ciphertext.clone()).collect()).unwrap_or_default();
-    check(texts.contains(&sealed("a-edit")) && texts.contains(&sealed("b-edit")), "both revisions are kept; neither won")?;
-    refused(w.a.put(COL, "itm_1", sealed("x")), Error::ItemConflict, "a plain edit does not silently pick a side")?;
+    check(
+        heads(&w.a) == heads(&w.b),
+        "both devices hold the same two heads",
+    )?;
+    let texts: Vec<Vec<u8>> =
+        w.a.item(COL, "itm_1")
+            .map(|v| v.heads.iter().map(|h| h.ciphertext.clone()).collect())
+            .unwrap_or_default();
+    check(
+        texts.contains(&sealed("a-edit")) && texts.contains(&sealed("b-edit")),
+        "both revisions are kept; neither won",
+    )?;
+    refused(
+        w.a.put(COL, "itm_1", sealed("x")),
+        Error::ItemConflict,
+        "a plain edit does not silently pick a side",
+    )?;
     let report = sync(&mut w.a, &w.server, &w.clock)?;
-    check(report.conflicts == vec![(COL.to_string(), "itm_1".to_string())], "the conflict is surfaced in the sync report")?;
+    check(
+        report.conflicts == vec![(COL.to_string(), "itm_1".to_string())],
+        "the conflict is surfaced in the sync report",
+    )?;
     e(w.a.resolve(COL, "itm_1", Some(sealed("merged"))))?;
     sync(&mut w.a, &w.server, &w.clock)?;
     sync(&mut w.b, &w.server, &w.clock)?;
     check(
-        w.b.conflicts().is_empty() && w.b.item(COL, "itm_1").is_some_and(|v| v.heads[0].ciphertext == sealed("merged")),
+        w.b.conflicts().is_empty()
+            && w.b
+                .item(COL, "itm_1")
+                .is_some_and(|v| v.heads[0].ciphertext == sealed("merged")),
         "an explicit resolution names both heads and converges both devices",
     )?;
 
@@ -1311,7 +1733,8 @@ fn proof_concurrent() -> R<()> {
     sync(&mut w.b, &w.server, &w.clock)?;
     sync(&mut w.a, &w.server, &w.clock)?;
     check(
-        w.a.item(COL, "itm_2").is_some_and(|v| v.is_conflict() && !v.is_deleted())
+        w.a.item(COL, "itm_2")
+            .is_some_and(|v| v.is_conflict() && !v.is_deleted())
             && w.b.item(COL, "itm_2").is_some_and(|v| v.is_conflict()),
         "a delete against an edit is a conflict the user decides, not a silent delete",
     )?;
@@ -1329,21 +1752,55 @@ fn proof_tombstones() -> R<()> {
     e(w.a.delete(COL, "itm_t1"))?;
     sync(&mut w.a, &w.server, &w.clock)?;
     sync(&mut w.b, &w.server, &w.clock)?;
-    check(w.b.item(COL, "itm_t1").is_some_and(|v| v.is_deleted()), "a tombstone propagates to the other device")?;
-    check(w.b.item(COL, "itm_t2").is_some_and(|v| !v.is_deleted()), "other items are untouched")?;
-    refused(w.b.put(COL, "itm_t1", sealed("again")), Error::ItemTombstoned, "a write to a deleted item")?;
+    check(
+        w.b.item(COL, "itm_t1").is_some_and(|v| v.is_deleted()),
+        "a tombstone propagates to the other device",
+    )?;
+    check(
+        w.b.item(COL, "itm_t2").is_some_and(|v| !v.is_deleted()),
+        "other items are untouched",
+    )?;
+    refused(
+        w.b.put(COL, "itm_t1", sealed("again")),
+        Error::ItemTombstoned,
+        "a write to a deleted item",
+    )?;
 
     w.server.replay(0)?;
     let report = sync(&mut w.b, &w.server, &w.clock)?;
-    check(report.duplicates == 1, "a replayed operation is dropped by its id")?;
-    check(w.b.item(COL, "itm_t1").is_some_and(|v| v.is_deleted()), "the replay did not resurrect the item")?;
+    check(
+        report.duplicates == 1,
+        "a replayed operation is dropped by its id",
+    )?;
+    check(
+        w.b.item(COL, "itm_t1").is_some_and(|v| v.is_deleted()),
+        "the replay did not resurrect the item",
+    )?;
 
-    let tomb = w.b.item(COL, "itm_t1").and_then(|v| v.heads.first().map(|h| h.revision.clone())).ok_or("no tombstone")?;
-    let zombie = e(SignedOp::create(&dkeys(2)?, ACCOUNT, 5000, COL, "itm_t1", vec![tomb.clone()], OpKind::Put, 1, 2, sealed("zombie")))?;
+    let tomb =
+        w.b.item(COL, "itm_t1")
+            .and_then(|v| v.heads.first().map(|h| h.revision.clone()))
+            .ok_or("no tombstone")?;
+    let zombie = e(SignedOp::create(
+        &dkeys(2)?,
+        OpDraft {
+            account: ACCOUNT,
+            counter: 5000,
+            collection: COL,
+            item: "itm_t1",
+            parents: vec![tomb.clone()],
+            kind: OpKind::Put,
+            key_epoch: 1,
+            roster_seq: 2,
+            ciphertext: sealed("zombie"),
+        },
+    ))?;
     w.server.inject(zombie.clone());
     sync(&mut w.a, &w.server, &w.clock)?;
     check(
-        w.a.refused().iter().any(|(id, r)| *id == zombie.op_id && *r == Refusal::Resurrection)
+        w.a.refused()
+            .iter()
+            .any(|(id, r)| *id == zombie.op_id && *r == Refusal::Resurrection)
             && w.a.item(COL, "itm_t1").is_some_and(|v| v.is_deleted()),
         "a signed put on a tombstone is refused as a resurrection",
     )?;
@@ -1360,18 +1817,46 @@ fn proof_tombstones() -> R<()> {
     sync(&mut w.b, &w.server, &w.clock)?;
     let report_a = sync(&mut w.a, &w.server, &w.clock)?;
     sync(&mut w.b, &w.server, &w.clock)?;
-    check(report_a.purged_items >= 1 || w.a.item(COL, "itm_t1").is_none(), "a tombstone every active device acknowledged, past retention, is collected")?;
-    check(w.a.item(COL, "itm_t1").is_none() && w.b.item(COL, "itm_t1").is_none(), "collected from both devices")?;
-    check(w.a.item(COL, "itm_t2").is_some(), "live items survive collection")?;
+    check(
+        report_a.purged_items >= 1 || w.a.item(COL, "itm_t1").is_none(),
+        "a tombstone every active device acknowledged, past retention, is collected",
+    )?;
+    check(
+        w.a.item(COL, "itm_t1").is_none() && w.b.item(COL, "itm_t1").is_none(),
+        "collected from both devices",
+    )?;
+    check(
+        w.a.item(COL, "itm_t2").is_some(),
+        "live items survive collection",
+    )?;
 
     w.server.replay(0)?;
     let report = sync(&mut w.a, &w.server, &w.clock)?;
-    check(report.duplicates >= 1 && w.a.item(COL, "itm_t1").is_none(), "a replay after collection is still dropped")?;
-    let late = e(SignedOp::create(&dkeys(2)?, ACCOUNT, 5001, COL, "itm_t1", vec![tomb], OpKind::Put, 1, 2, sealed("zombie2")))?;
+    check(
+        report.duplicates >= 1 && w.a.item(COL, "itm_t1").is_none(),
+        "a replay after collection is still dropped",
+    )?;
+    let late = e(SignedOp::create(
+        &dkeys(2)?,
+        OpDraft {
+            account: ACCOUNT,
+            counter: 5001,
+            collection: COL,
+            item: "itm_t1",
+            parents: vec![tomb],
+            kind: OpKind::Put,
+            key_epoch: 1,
+            roster_seq: 2,
+            ciphertext: sealed("zombie2"),
+        },
+    ))?;
     w.server.inject(late.clone());
     sync(&mut w.a, &w.server, &w.clock)?;
     check(
-        w.a.refused().iter().any(|(id, r)| *id == late.op_id && *r == Refusal::MissingParent) && w.a.item(COL, "itm_t1").is_none(),
+        w.a.refused()
+            .iter()
+            .any(|(id, r)| *id == late.op_id && *r == Refusal::MissingParent)
+            && w.a.item(COL, "itm_t1").is_none(),
         "after collection a put on the old tombstone has no parent and is refused",
     )?;
     Ok(())
@@ -1381,33 +1866,95 @@ fn proof_unknown_device() -> R<()> {
     println!("-- unknown devices and forged operations");
     let mut w = world()?;
     let ke = dkeys(9)?;
-    let evil = e(SignedOp::create(&ke, ACCOUNT, 1, COL, "itm_evil", vec![], OpKind::Put, 1, 2, sealed("evil")))?;
+    let evil = e(SignedOp::create(
+        &ke,
+        OpDraft {
+            account: ACCOUNT,
+            counter: 1,
+            collection: COL,
+            item: "itm_evil",
+            parents: vec![],
+            kind: OpKind::Put,
+            key_epoch: 1,
+            roster_seq: 2,
+            ciphertext: sealed("evil"),
+        },
+    ))?;
     w.server.inject(evil.clone());
     sync(&mut w.a, &w.server, &w.clock)?;
     sync(&mut w.b, &w.server, &w.clock)?;
     for (name, c) in [("a", &w.a), ("b", &w.b)] {
         check(
-            c.refused().iter().any(|(id, r)| *id == evil.op_id && *r == Refusal::UnknownDevice) && c.item(COL, "itm_evil").is_none(),
+            c.refused()
+                .iter()
+                .any(|(id, r)| *id == evil.op_id && *r == Refusal::UnknownDevice)
+                && c.item(COL, "itm_evil").is_none(),
             &format!("device {name} refuses an operation from a device that is not in the roster"),
         )?;
     }
-    let mut tampered = e(SignedOp::create(&dkeys(1)?, ACCOUNT, 800, COL, "itm_tamper", vec![], OpKind::Put, 1, 2, sealed("real")))?;
+    let mut tampered = e(SignedOp::create(
+        &dkeys(1)?,
+        OpDraft {
+            account: ACCOUNT,
+            counter: 800,
+            collection: COL,
+            item: "itm_tamper",
+            parents: vec![],
+            kind: OpKind::Put,
+            key_epoch: 1,
+            roster_seq: 2,
+            ciphertext: sealed("real"),
+        },
+    ))?;
     tampered.ciphertext = sealed("swapped-by-server");
     w.server.inject(tampered.clone());
     sync(&mut w.a, &w.server, &w.clock)?;
     check(
-        w.a.refused().iter().any(|(id, r)| *id == tampered.compute_id() && *r == Refusal::BadShape) && w.a.item(COL, "itm_tamper").is_none(),
+        w.a.refused()
+            .iter()
+            .any(|(id, r)| *id == tampered.compute_id() && *r == Refusal::BadShape)
+            && w.a.item(COL, "itm_tamper").is_none(),
         "a ciphertext swapped by the server does not match its signed hash",
     )?;
     let forged_sig = {
-        let mut op = e(SignedOp::create(&dkeys(1)?, ACCOUNT, 801, COL, "itm_forged", vec![], OpKind::Put, 1, 2, sealed("forged")))?;
-        op.signature = e(SignedOp::create(&ke, ACCOUNT, 801, COL, "itm_forged", vec![], OpKind::Put, 1, 2, sealed("forged")))?.signature;
+        let mut op = e(SignedOp::create(
+            &dkeys(1)?,
+            OpDraft {
+                account: ACCOUNT,
+                counter: 801,
+                collection: COL,
+                item: "itm_forged",
+                parents: vec![],
+                kind: OpKind::Put,
+                key_epoch: 1,
+                roster_seq: 2,
+                ciphertext: sealed("forged"),
+            },
+        ))?;
+        op.signature = e(SignedOp::create(
+            &ke,
+            OpDraft {
+                account: ACCOUNT,
+                counter: 801,
+                collection: COL,
+                item: "itm_forged",
+                parents: vec![],
+                kind: OpKind::Put,
+                key_epoch: 1,
+                roster_seq: 2,
+                ciphertext: sealed("forged"),
+            },
+        ))?
+        .signature;
         op
     };
     w.server.inject(forged_sig.clone());
     sync(&mut w.a, &w.server, &w.clock)?;
     check(
-        w.a.refused().iter().any(|(_, r)| *r == Refusal::BadSignature) && w.a.item(COL, "itm_forged").is_none(),
+        w.a.refused()
+            .iter()
+            .any(|(_, r)| *r == Refusal::BadSignature)
+            && w.a.item(COL, "itm_forged").is_none(),
         "an operation naming an enrolled device but signed by another key is refused",
     )?;
     Ok(())
@@ -1426,22 +1973,42 @@ fn proof_rollback_fork() -> R<()> {
     sync(&mut w.a, &w.server, &w.clock)?;
     sync(&mut w.b, &w.server, &w.clock)?;
     let s3 = w.server.snapshot();
-    check(w.b.applied_seq() == 3 && w.b.pinned_seq() == 3, "both devices are at sequence 3 and have pinned it")?;
+    check(
+        w.b.applied_seq() == 3 && w.b.pinned_seq() == 3,
+        "both devices are at sequence 3 and have pinned it",
+    )?;
 
     w.server.restore(s0.clone());
-    refused(w.b.sync(&w.server, w.clock.tick()), Error::Rollback, "server returns an older log than this device saw")?;
-    check(w.b.applied_seq() == 3 && w.b.item(COL, "itm_r3").is_some(), "the refused pass changed nothing")?;
+    refused(
+        w.b.sync(&w.server, w.clock.tick()),
+        Error::Rollback,
+        "server returns an older log than this device saw",
+    )?;
+    check(
+        w.b.applied_seq() == 3 && w.b.item(COL, "itm_r3").is_some(),
+        "the refused pass changed nothing",
+    )?;
 
     let snap = w.b.snapshot();
     let json = serde_json::to_vec(&snap).map_err(|x| x.to_string())?;
-    let snap: rightkit_vault_sync::Snapshot = serde_json::from_slice(&json).map_err(|x| x.to_string())?;
+    let snap: rightkit_vault_sync::Snapshot =
+        serde_json::from_slice(&json).map_err(|x| x.to_string())?;
     let mut b2 = e(SyncClient::restore(ACCOUNT, dkeys(2)?, cfg(), &snap))?;
     e(b2.load_collection_key(COL, 1, &COL_KEY))?;
-    refused(b2.sync(&w.server, w.clock.tick()), Error::Rollback, "a restarted device still refuses the rollback (pins survive the snapshot)")?;
+    refused(
+        b2.sync(&w.server, w.clock.tick()),
+        Error::Rollback,
+        "a restarted device still refuses the rollback (pins survive the snapshot)",
+    )?;
 
     w.server.restore(s3.clone());
-    w.server.configure(|m| m.checkpoint_override = Some(vec![old_checkpoint]));
-    refused(w.b.sync(&w.server, w.clock.tick()), Error::Rollback, "server shows an older checkpoint than one already seen")?;
+    w.server
+        .configure(|m| m.checkpoint_override = Some(vec![old_checkpoint]));
+    refused(
+        w.b.sync(&w.server, w.clock.tick()),
+        Error::Rollback,
+        "server shows an older checkpoint than one already seen",
+    )?;
     w.server.configure(|m| m.checkpoint_override = None);
     sync(&mut w.b, &w.server, &w.clock)?;
 
@@ -1449,20 +2016,60 @@ fn proof_rollback_fork() -> R<()> {
     let mut forked = s0;
     forked.checkpoints = s3.checkpoints.clone();
     w.server.restore(forked);
-    w.server.inject(e(SignedOp::create(&dkeys(1)?, ACCOUNT, 900, COL, "itm_y1", vec![], OpKind::Put, 1, 2, sealed("y1")))?);
-    w.server.inject(e(SignedOp::create(&dkeys(1)?, ACCOUNT, 901, COL, "itm_y2", vec![], OpKind::Put, 1, 2, sealed("y2")))?);
-    refused(w.b.sync(&w.server, w.clock.tick()), Error::Fork, "server shows a different history at a position this device already verified")?;
-    check(w.b.item(COL, "itm_y1").is_none() && w.b.applied_seq() == 3, "nothing of the forked branch was applied")?;
+    w.server.inject(e(SignedOp::create(
+        &dkeys(1)?,
+        OpDraft {
+            account: ACCOUNT,
+            counter: 900,
+            collection: COL,
+            item: "itm_y1",
+            parents: vec![],
+            kind: OpKind::Put,
+            key_epoch: 1,
+            roster_seq: 2,
+            ciphertext: sealed("y1"),
+        },
+    ))?);
+    w.server.inject(e(SignedOp::create(
+        &dkeys(1)?,
+        OpDraft {
+            account: ACCOUNT,
+            counter: 901,
+            collection: COL,
+            item: "itm_y2",
+            parents: vec![],
+            kind: OpKind::Put,
+            key_epoch: 1,
+            roster_seq: 2,
+            ciphertext: sealed("y2"),
+        },
+    ))?);
+    refused(
+        w.b.sync(&w.server, w.clock.tick()),
+        Error::Fork,
+        "server shows a different history at a position this device already verified",
+    )?;
+    check(
+        w.b.item(COL, "itm_y1").is_none() && w.b.applied_seq() == 3,
+        "nothing of the forked branch was applied",
+    )?;
 
     w.server.restore(s3);
     e(w.a.put(COL, "itm_r4", sealed("r4")))?;
     e(w.a.put(COL, "itm_r5", sealed("r5")))?;
     sync(&mut w.a, &w.server, &w.clock)?;
     w.server.configure(|m| m.reorder_pages = true);
-    refused(w.b.sync(&w.server, w.clock.tick()), Error::NonContiguous, "server reorders operations inside a page")?;
+    refused(
+        w.b.sync(&w.server, w.clock.tick()),
+        Error::NonContiguous,
+        "server reorders operations inside a page",
+    )?;
     w.server.configure(|m| m.reorder_pages = false);
     sync(&mut w.b, &w.server, &w.clock)?;
-    check(w.b.item(COL, "itm_r5").is_some(), "an honest server is accepted again")?;
+    check(
+        w.b.item(COL, "itm_r5").is_some(),
+        "an honest server is accepted again",
+    )?;
     Ok(())
 }
 
@@ -1480,19 +2087,49 @@ fn proof_revoke_rotate() -> R<()> {
     sync(&mut c, &w.server, &w.clock)?;
 
     let entry = e(w.a.revoke(w.b.id()))?;
-    check(entry.log_seq == w.a.applied_seq(), "the revocation records where the log stood")?;
-    check(!w.a.rotation_demands().is_empty(), "a revocation puts every collection into key rotation")?;
-    refused(w.a.put(COL, "itm_a2", sealed("a2")), Error::RotationRequired(COL.to_string()), "writes wait for the rotation")?;
+    check(
+        entry.log_seq == w.a.applied_seq(),
+        "the revocation records where the log stood",
+    )?;
+    check(
+        !w.a.rotation_demands().is_empty(),
+        "a revocation puts every collection into key rotation",
+    )?;
+    refused(
+        w.a.put(COL, "itm_a2", sealed("a2")),
+        Error::RotationRequired(COL.to_string()),
+        "writes wait for the rotation",
+    )?;
     sync(&mut w.a, &w.server, &w.clock)?;
     sync(&mut c, &w.server, &w.clock)?;
-    check(!c.rotation_demands().is_empty(), "another device learns the rotation is owed from the roster alone")?;
+    check(
+        !c.rotation_demands().is_empty(),
+        "another device learns the rotation is owed from the roster alone",
+    )?;
 
     e(w.b.put(COL, "itm_late", sealed("late")))?;
     let before = w.server.ops_len();
-    refused(w.b.sync(&w.server, w.clock.tick()), Error::SelfRevoked, "the revoked device learns it is revoked before it pushes")?;
+    refused(
+        w.b.sync(&w.server, w.clock.tick()),
+        Error::SelfRevoked,
+        "the revoked device learns it is revoked before it pushes",
+    )?;
     check(w.server.ops_len() == before, "so it pushed nothing")?;
 
-    let late = e(SignedOp::create(&dkeys(2)?, ACCOUNT, 900, COL, "itm_late2", vec![], OpKind::Put, 1, 2, sealed("late2")))?;
+    let late = e(SignedOp::create(
+        &dkeys(2)?,
+        OpDraft {
+            account: ACCOUNT,
+            counter: 900,
+            collection: COL,
+            item: "itm_late2",
+            parents: vec![],
+            kind: OpKind::Put,
+            key_epoch: 1,
+            roster_seq: 2,
+            ciphertext: sealed("late2"),
+        },
+    ))?;
     w.server.configure(|m| m.enforce_roster = true);
     let (head_seq, head_link) = w.server.head();
     let direct = PushItem {
@@ -1500,9 +2137,19 @@ fn proof_revoke_rotate() -> R<()> {
         prev_link: head_link,
         op: late.clone(),
     };
-    let outcome = e(w.server.ops_push(std::slice::from_ref(&direct)).map_err(Error::from))?;
+    let outcome = e(w
+        .server
+        .ops_push(std::slice::from_ref(&direct))
+        .map_err(Error::from))?;
     check(
-        matches!(outcome.first(), Some(PushOutcome::Rejected { permanent: true, code: RefusalCode::DeviceRevoked, .. })),
+        matches!(
+            outcome.first(),
+            Some(PushOutcome::Rejected {
+                permanent: true,
+                code: RefusalCode::DeviceRevoked,
+                ..
+            })
+        ),
         "an honest server rejects the revoked device's push with device_revoked",
     )?;
     w.server.configure(|m| m.enforce_roster = false);
@@ -1514,20 +2161,39 @@ fn proof_revoke_rotate() -> R<()> {
             client.refused().iter().any(|(id, r)| *id == late.op_id && *r == Refusal::AfterRevocation) && client.item(COL, "itm_late2").is_none(),
             &format!("device {name} refuses the revoked device's later operation even though the server accepted it"),
         )?;
-        check(client.item(COL, "itm_b1").is_some(), &format!("device {name} keeps what the device wrote before it was revoked"))?;
+        check(
+            client.item(COL, "itm_b1").is_some(),
+            &format!("device {name} keeps what the device wrote before it was revoked"),
+        )?;
     }
 
     let wraps = e(w.a.rotate_collection(COL, &NEW_KEY))?;
-    check(wraps.len() == 1 && wraps[0].recipient == *c.id(), "the new key is wrapped to the remaining device only")?;
+    check(
+        wraps.len() == 1 && wraps[0].recipient == *c.id(),
+        "the new key is wrapped to the remaining device only",
+    )?;
     e(w.a.put(COL, "itm_a2", sealed("a2")))?;
     sync(&mut w.a, &w.server, &w.clock)?;
-    refused(c.put(COL, "itm_c1", sealed("c1")), Error::RotationRequired(COL.to_string()), "the other device still waits for the new key")?;
+    refused(
+        c.put(COL, "itm_c1", sealed("c1")),
+        Error::RotationRequired(COL.to_string()),
+        "the other device still waits for the new key",
+    )?;
     let report = sync(&mut c, &w.server, &w.clock)?;
-    check(report.wraps_accepted == 1 && c.key_book().current_epoch(COL) == Some(2), "it adopts the new epoch from a signed wrap")?;
-    check(c.rotation_demands().is_empty(), "and the owed rotation is cleared")?;
+    check(
+        report.wraps_accepted == 1 && c.key_book().current_epoch(COL) == Some(2),
+        "it adopts the new epoch from a signed wrap",
+    )?;
+    check(
+        c.rotation_demands().is_empty(),
+        "and the owed rotation is cleared",
+    )?;
     e(c.put(COL, "itm_c1", sealed("c1")))?;
     let b_wraps = e(w.server.wraps_for(w.b.id()).map_err(Error::from))?;
-    check(!b_wraps.is_empty() && b_wraps.iter().all(|x| x.epoch == 1), "the revoked device never receives epoch 2")?;
+    check(
+        !b_wraps.is_empty() && b_wraps.iter().all(|x| x.epoch == 1),
+        "the revoked device never receives epoch 2",
+    )?;
     Ok(())
 }
 
@@ -1553,13 +2219,19 @@ fn proof_vault_bridge() -> R<()> {
         Error::Refused("the envelope epoch is not the collection's current key epoch"),
         "an envelope sealed under another epoch than the key book's current one",
     )?;
-    check(w.a.pending_ops().len() == 1, "the refused writes queued nothing")?;
+    check(
+        w.a.pending_ops().len() == 1,
+        "the refused writes queued nothing",
+    )?;
     sync(&mut w.a, &w.server, &w.clock)?;
     sync(&mut w.b, &w.server, &w.clock)?;
 
     e(w.b.bind_remote(&receipt.revision, v1, 1))?;
     e(w.b.bind_remote(&receipt.revision, v1, 1))?;
-    check(w.b.revision_map() == w.a.revision_map(), "the other device binds the same pair after importing the envelope")?;
+    check(
+        w.b.revision_map() == w.a.revision_map(),
+        "the other device binds the same pair after importing the envelope",
+    )?;
     refused(
         w.b.bind_remote(&receipt.revision, v1, 2),
         Error::Refused("the envelope epoch differs from the operation's key epoch"),
@@ -1584,25 +2256,39 @@ fn proof_vault_bridge() -> R<()> {
         "a tombstone carries no vault id",
     )?;
     check(
-        w.b.revision_map().vault_parents(std::slice::from_ref(&receipt.revision)) == Some(vec![v1.to_string()])
-            && w.b.revision_map().sync_parents(&[v1.to_string()]) == Some(vec![receipt.revision.clone()])
-            && w.b.revision_map().vault_parents(&[tomb.revision.clone()]).is_none(),
+        w.b.revision_map()
+            .vault_parents(std::slice::from_ref(&receipt.revision))
+            == Some(vec![v1.to_string()])
+            && w.b.revision_map().sync_parents(&[v1.to_string()])
+                == Some(vec![receipt.revision.clone()])
+            && w.b
+                .revision_map()
+                .vault_parents(&[tomb.revision.clone()])
+                .is_none(),
         "parents translate both ways, and an unbound parent is reported, not guessed",
     )?;
 
     // The map survives a restart, and a snapshot from before it existed still loads.
     let snap = w.b.snapshot();
     let json = serde_json::to_vec(&snap).map_err(|x| x.to_string())?;
-    let snap: rightkit_vault_sync::Snapshot = serde_json::from_slice(&json).map_err(|x| x.to_string())?;
+    let snap: rightkit_vault_sync::Snapshot =
+        serde_json::from_slice(&json).map_err(|x| x.to_string())?;
     let b2 = e(SyncClient::restore(ACCOUNT, dkeys(2)?, cfg(), &snap))?;
-    check(b2.revision_map() == w.b.revision_map(), "a restored client holds the same map")?;
+    check(
+        b2.revision_map() == w.b.revision_map(),
+        "a restored client holds the same map",
+    )?;
     let mut value = serde_json::to_value(&w.b.snapshot()).map_err(|x| x.to_string())?;
     if let Some(object) = value.as_object_mut() {
         object.remove("revisions");
     }
-    let old: rightkit_vault_sync::Snapshot = serde_json::from_value(value).map_err(|x| x.to_string())?;
+    let old: rightkit_vault_sync::Snapshot =
+        serde_json::from_value(value).map_err(|x| x.to_string())?;
     let b3 = e(SyncClient::restore(ACCOUNT, dkeys(2)?, cfg(), &old))?;
-    check(b3.revision_map().is_empty(), "a 0.1 snapshot has no links and loads with an empty map")?;
+    check(
+        b3.revision_map().is_empty(),
+        "a 0.1 snapshot has no links and loads with an empty map",
+    )?;
 
     // Epochs: the vault says which one it is at.
     let wraps_before = w.server.snapshot().wraps.len();
@@ -1612,7 +2298,10 @@ fn proof_vault_bridge() -> R<()> {
         "a skipped epoch is refused",
     )?;
     let wraps = e(w.a.rotate_collection_at(COL, 2, &NEW_KEY))?;
-    check(wraps.len() == 1 && w.a.key_book().current_epoch(COL) == Some(2), "the epoch after the current one is accepted and wrapped to the other device")?;
+    check(
+        wraps.len() == 1 && w.a.key_book().current_epoch(COL) == Some(2),
+        "the epoch after the current one is accepted and wrapped to the other device",
+    )?;
     refused(
         w.a.put_revision(COL, "itm_n", v2, 1, sealed("old-epoch")),
         Error::Refused("the envelope epoch is not the collection's current key epoch"),
@@ -1620,10 +2309,16 @@ fn proof_vault_bridge() -> R<()> {
     )?;
     e(w.a.put_revision(COL, "itm_n", v2, 2, sealed("new-epoch")))?;
     sync(&mut w.a, &w.server, &w.clock)?;
-    check(w.server.snapshot().wraps.len() == wraps_before + 1, "the new epoch's wrap reached the server")?;
+    check(
+        w.server.snapshot().wraps.len() == wraps_before + 1,
+        "the new epoch's wrap reached the server",
+    )?;
     let mut fresh = e(SyncClient::create(ACCOUNT, dkeys(11)?, cfg()))?;
     e(fresh.register_collection_at(COL, 3, &COL_KEY))?;
-    check(fresh.key_book().current_epoch(COL) == Some(3), "a collection already at epoch 3 registers at epoch 3")?;
+    check(
+        fresh.key_book().current_epoch(COL) == Some(3),
+        "a collection already at epoch 3 registers at epoch 3",
+    )?;
     refused(
         fresh.register_collection_at(COL, 3, &COL_KEY),
         Error::Refused("the collection is already registered"),
@@ -1638,7 +2333,10 @@ fn proof_wraps() -> R<()> {
     let mut c = pair_in(&mut w.a, dkeys(3)?, cfg())?;
     sync(&mut w.a, &w.server, &w.clock)?;
     sync(&mut c, &w.server, &w.clock)?;
-    check(c.key_book().current_epoch(COL) == Some(1), "an enrolled device receives the collection key")?;
+    check(
+        c.key_book().current_epoch(COL) == Some(1),
+        "an enrolled device receives the collection key",
+    )?;
 
     let ke = dkeys(9)?;
     refused(
@@ -1646,11 +2344,25 @@ fn proof_wraps() -> R<()> {
         Error::NotEnrolled,
         "a device outside the roster cannot issue a wrap",
     )?;
-    let mut tampered = e(KeyWrap::issue(&dkeys(1)?, w.a.roster(), COL, 5, &[66; 32], c.id()))?;
+    let mut tampered = e(KeyWrap::issue(
+        &dkeys(1)?,
+        w.a.roster(),
+        COL,
+        5,
+        &[66; 32],
+        c.id(),
+    ))?;
     tampered.key_id = key_id(&[1; 32]);
     w.server.inject_wrap(tampered);
     // The server wraps a key of its own choosing to the device's public encryption key: no valid signature.
-    let mut server_made = e(KeyWrap::issue(&dkeys(1)?, w.a.roster(), COL, 6, &[67; 32], c.id()))?;
+    let mut server_made = e(KeyWrap::issue(
+        &dkeys(1)?,
+        w.a.roster(),
+        COL,
+        6,
+        &[67; 32],
+        c.id(),
+    ))?;
     server_made.signature = vec![0; 64];
     w.server.inject_wrap(server_made);
 
@@ -1662,8 +2374,14 @@ fn proof_wraps() -> R<()> {
     w.server.inject_wrap(from_revoked);
 
     let report = sync(&mut c, &w.server, &w.clock)?;
-    check(report.wraps_refused == 3, "wraps with a broken signature, a forged signature or a revoked issuer are refused")?;
-    check(c.key_book().current_epoch(COL) == Some(1), "no forged key was adopted")?;
+    check(
+        report.wraps_refused == 3,
+        "wraps with a broken signature, a forged signature or a revoked issuer are refused",
+    )?;
+    check(
+        c.key_book().current_epoch(COL) == Some(1),
+        "no forged key was adopted",
+    )?;
     Ok(())
 }
 
@@ -1674,19 +2392,31 @@ fn proof_offline_retry() -> R<()> {
     w.server.configure(|m| m.down = true);
     let first = w.a.sync(&w.server, 0);
     check(
-        matches!(first, Err(Error::Transport(TransportError::Unavailable { .. }))),
+        matches!(
+            first,
+            Err(Error::Transport(TransportError::Unavailable { .. }))
+        ),
         "an unreachable server is a transport error",
     )?;
     check(w.a.pending_ops().len() == 1, "the write stays queued")?;
     let deferred = e(w.a.sync(&w.server, 500))?;
-    check(deferred.deferred_until_ms.is_some(), "a retry inside the backoff window does not touch the network")?;
+    check(
+        deferred.deferred_until_ms.is_some(),
+        "a retry inside the backoff window does not touch the network",
+    )?;
     w.server.configure(|m| {
         m.down = false;
         m.fail_after_apply = true;
     });
     let lost_ack = w.a.sync(&w.server, 100_000);
-    check(lost_ack.is_err() && w.server.ops_len() == 1, "the server applied the write but the acknowledgement was lost")?;
-    check(w.a.pending_ops().len() == 1, "so the client still holds it as unsent")?;
+    check(
+        lost_ack.is_err() && w.server.ops_len() == 1,
+        "the server applied the write but the acknowledgement was lost",
+    )?;
+    check(
+        w.a.pending_ops().len() == 1,
+        "so the client still holds it as unsent",
+    )?;
     let report = e(w.a.sync(&w.server, 10_000_000))?;
     check(
         w.server.ops_len() == 1 && w.a.pending_ops().is_empty() && report.confirmed_own == 1,

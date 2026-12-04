@@ -45,19 +45,19 @@ pub use client::{
 };
 pub use codec::{random_id, Hash, ZERO_HASH};
 pub use error::{Error, Result};
+#[cfg(feature = "http")]
+pub use http::{HttpSyncServer, TokenSource};
 pub use identity::{DeviceId, DeviceKeys};
 pub use keydist::{key_id, KeyBook, KeyBookMeta, KeyWrap, RotationDemand};
-pub use ops::{OpKind, SignedOp, MAX_CIPHERTEXT, MAX_PARENTS};
+pub use ops::{OpDraft, OpKind, SignedOp, MAX_CIPHERTEXT, MAX_PARENTS};
 pub use pairing::{
-    ApproverSession, NewDeviceSession, PairingOffer, PairingReveal, PairingRequest, MAX_WRONG_CODES,
+    ApproverSession, NewDeviceSession, PairingOffer, PairingRequest, PairingReveal, MAX_WRONG_CODES,
 };
 pub use roster::{
     Action, Applied, AuthorFault, DeviceRecord, PairingProof, Revocation, Roster, RosterEntry,
     MAX_DEVICES,
 };
 pub use state::{ItemView, Refusal, Revision};
-#[cfg(feature = "http")]
-pub use http::{HttpSyncServer, TokenSource};
 pub use transport::{
     refusal_from_worker, AppendOutcome, OpPage, PushItem, PushOutcome, RefusalCode, Route,
     ServerOp, SyncServer, TransportError,

@@ -71,7 +71,9 @@ pub enum Error {
     NonContiguous,
     #[error("a signed checkpoint does not match the state at its sequence")]
     CheckpointMismatch,
-    #[error("the server says this device is revoked but the signed roster does not: nothing was wiped")]
+    #[error(
+        "the server says this device is revoked but the signed roster does not: nothing was wiped"
+    )]
     ServerContradictsRoster,
     #[error(transparent)]
     Transport(#[from] TransportError),

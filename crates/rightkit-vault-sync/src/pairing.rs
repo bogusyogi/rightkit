@@ -77,7 +77,11 @@ fn host_binding(account: &str, approver: &DeviceId, root: &DeviceId) -> Vec<u8> 
     e.finish()
 }
 
-fn code_for(request: &PairingRequest, nonce_new: &[u8; NONCE_BYTES], offer: &PairingOffer) -> String {
+fn code_for(
+    request: &PairingRequest,
+    nonce_new: &[u8; NONCE_BYTES],
+    offer: &PairingOffer,
+) -> String {
     pairing_code(
         &key_bytes(&request.sign_key, &request.enc_key),
         nonce_new,
@@ -193,10 +197,7 @@ impl NewDeviceSession {
         if !self.budget.confirmed {
             return Err(Error::Pairing("the codes have not been confirmed"));
         }
-        let offer = self
-            .offer
-            .as_ref()
-            .ok_or(Error::Pairing("no offer yet"))?;
+        let offer = self.offer.as_ref().ok_or(Error::Pairing("no offer yet"))?;
         let proof = PairingProof {
             nonce_new: self.nonce_new,
             nonce_approver: offer.nonce_approver,

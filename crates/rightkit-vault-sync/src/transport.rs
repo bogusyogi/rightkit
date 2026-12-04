@@ -225,10 +225,16 @@ pub enum PushOutcome {
 
 pub trait SyncServer {
     /// Roster entries with `seq > after_seq`, in order.
-    fn roster_since(&self, after_seq: u64) -> core::result::Result<Vec<RosterEntry>, TransportError>;
+    fn roster_since(
+        &self,
+        after_seq: u64,
+    ) -> core::result::Result<Vec<RosterEntry>, TransportError>;
     /// Append one entry. The server SHOULD refuse a sequence number that is taken (`SeqTaken`); the client does not
     /// rely on it.
-    fn roster_append(&self, entry: &RosterEntry) -> core::result::Result<AppendOutcome, TransportError>;
+    fn roster_append(
+        &self,
+        entry: &RosterEntry,
+    ) -> core::result::Result<AppendOutcome, TransportError>;
 
     /// The log after `cursor`, at most `limit` operations. `device` is the caller's own id: the server reports that
     /// device's checkpoint floor and refuses a device it has revoked. It is advisory (the token is account level).
@@ -243,11 +249,15 @@ pub trait SyncServer {
     fn ops_push(&self, ops: &[PushItem]) -> core::result::Result<Vec<PushOutcome>, TransportError>;
 
     /// Store this device's latest checkpoint.
-    fn checkpoint_put(&self, checkpoint: &SignedCheckpoint) -> core::result::Result<(), TransportError>;
+    fn checkpoint_put(
+        &self,
+        checkpoint: &SignedCheckpoint,
+    ) -> core::result::Result<(), TransportError>;
     /// The latest checkpoint of each device the server holds one for.
     fn checkpoints(&self) -> core::result::Result<Vec<SignedCheckpoint>, TransportError>;
 
     fn wraps_put(&self, wraps: &[KeyWrap]) -> core::result::Result<(), TransportError>;
     /// Every wrap addressed to `recipient`.
-    fn wraps_for(&self, recipient: &DeviceId) -> core::result::Result<Vec<KeyWrap>, TransportError>;
+    fn wraps_for(&self, recipient: &DeviceId)
+        -> core::result::Result<Vec<KeyWrap>, TransportError>;
 }

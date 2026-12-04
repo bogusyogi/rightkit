@@ -59,21 +59,38 @@ pub struct SignedOp {
     pub signature: Vec<u8>,
 }
 
+/// What a device writes in one operation, before it is signed by [`SignedOp::create`].
+#[derive(Debug, Clone)]
+pub struct OpDraft<'a> {
+    pub account: &'a str,
+    /// The device's next operation counter.
+    pub counter: u64,
+    pub collection: &'a str,
+    pub item: &'a str,
+    /// The revisions this one supersedes; sorted and de-duplicated when signed.
+    pub parents: Vec<String>,
+    pub kind: OpKind,
+    pub key_epoch: u64,
+    /// The roster head the writer had applied.
+    pub roster_seq: u64,
+    /// Empty for [`OpKind::Delete`], non-empty for a put.
+    pub ciphertext: Vec<u8>,
+}
+
 impl SignedOp {
     /// Build and sign an operation. `ciphertext` must be empty for [`OpKind::Delete`] and non-empty for a put.
-    #[allow(clippy::too_many_arguments)]
-    pub fn create(
-        keys: &DeviceKeys,
-        account: &str,
-        counter: u64,
-        collection: &str,
-        item: &str,
-        mut parents: Vec<String>,
-        kind: OpKind,
-        key_epoch: u64,
-        roster_seq: u64,
-        ciphertext: Vec<u8>,
-    ) -> Result<SignedOp> {
+    pub fn create(keys: &DeviceKeys, draft: OpDraft<'_>) -> Result<SignedOp> {
+        let OpDraft {
+            account,
+            counter,
+            collection,
+            item,
+            mut parents,
+            kind,
+            key_epoch,
+            roster_seq,
+            ciphertext,
+        } = draft;
         parents.sort();
         parents.dedup();
         let ciphertext_hash = match kind {

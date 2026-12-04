@@ -2709,7 +2709,7 @@
       "files": {
         "Cargo.toml": "6163cdce9d966bba21493e059eb9fbf4fbb31dfb3bce5ee137ad47dd9a38e074",
         "README.md": "db3837f1d58b8625d8ab91989816f912d4bf1950e36cb9a5807a0fba676d0385",
-        "src/main.rs": "d5a1d03d0ada873c6a5dd0e4b4445f84b815780f3c503230951194f2300ba9ea"
+        "src/main.rs": "f3242032948e71a90a606e373d664bc9c14e4981b6562ab46890e7e44f3919d3"
       }
     },
     "rightkit-sync-keys": {
