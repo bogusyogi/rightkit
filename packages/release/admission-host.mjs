@@ -124,6 +124,12 @@ function windowsEnv(ctx) {
   return (name) => (filled(ctx.env[name]) ? ctx.env[name] : userScope().get(name) ?? "");
 }
 
+// Compile never signs (GC-A15: the one build is signed at package, and in CI by the release-candidate lane, which holds the signing
+// environment). The gate's compile-stage dry run sets RK_ADMISSION_STAGE=compile, and the signing-host rows report notRun there instead of
+// demanding signing material on a host that does not sign, such as a GitHub-hosted compile runner (bogusyogi/rightkit#2053).
+export const COMPILE_STAGE_DEFER = "signing hosts are checked where the build signs (--to package, or the release-candidate lane in CI), never at compile";
+const atCompileStage = (ctx) => ctx.env?.RK_ADMISSION_STAGE === "compile";
+
 export const HOST_ROWS = Object.freeze([
   {
     id: "host-tools",
@@ -198,6 +204,7 @@ export const HOST_ROWS = Object.freeze([
     tier: "host",
     run(ctx) {
       if (!signsUpdater(ctx)) return { na: "the target does not sign updater artifacts" };
+      if (atCompileStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
       if (providerPlatformOf(ctx.hostPlatform) !== ctx.platform) return { notRun: `the updater credential provider is resolved on the ${ctx.platform === "win" ? "Windows" : "Mac"} host that signs` };
       let provider;
       try { provider = updaterCredentialProvider({ env: ctx.env, hostPlatform: ctx.hostPlatform }).file; } catch (error) {
@@ -222,6 +229,7 @@ export const HOST_ROWS = Object.freeze([
       const { platform, target } = ctx;
       const contracts = [WINDOWS_NSIS_SIGNING_CONTRACT, WINDOWS_PAYLOAD_SIGNING_CONTRACT, WINDOWS_PORTABLE_SIGNING_CONTRACT, MSIX_SIGNING_CONTRACT];
       if (platform !== "win" || !contracts.includes(target?.signingContract)) return { na: "not a Windows target signed through sign-windows.mjs" };
+      if (atCompileStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
       if (ctx.hostPlatform !== "win32") return { notRun: "the Windows signing prerequisites (signtool, Azure Artifact Signing) are probed on the Windows host that signs" };
       const env = windowsEnv(ctx);
       const join = path.win32.join;
@@ -263,6 +271,7 @@ export const HOST_ROWS = Object.freeze([
     run(ctx) {
       const { platform, target, env } = ctx;
       if (platform !== "mac") return { na: "not a macOS target" };
+      if (atCompileStage(ctx)) return { notRun: COMPILE_STAGE_DEFER };
       const found = [];
       const onMac = ctx.hostPlatform === "darwin";
       let session = { guiRunner: false, reason: "direct" };

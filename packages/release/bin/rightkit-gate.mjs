@@ -1996,7 +1996,7 @@ async function runStages(o, args, root, git, io) {
       const wantsAdmission = releaseConfigCommitted && shouldRunPackageAdmission({ stages, mobile, platform: admitPlatform });
       const admissionDryRun = async (when) => {
         o.out(`${tag} [compile] release admission dry-run for ${admitPlatform} ${when} (right-release build --platform ${admitPlatform} --dry-run)`);
-        if (!await rightRelease(stage, ["build", "--platform", admitPlatform, "--dry-run"])) { o.err(`${tag} BLOCKED: [compile] the release admission (pin freshness, host tools, credentials, signing hosts) refused ${admitPlatform}; nothing compiled`); return false; }
+        if (!await rightRelease(stage, ["build", "--platform", admitPlatform, "--dry-run"], { RK_ADMISSION_STAGE: "compile" })) { o.err(`${tag} BLOCKED: [compile] the release admission (pin freshness, host tools, credentials, signing hosts) refused ${admitPlatform}; nothing compiled`); return false; }
         return true;
       };
       const admissionAfterStaging = wantsAdmission && executor.kind === "broker" && Boolean(ds);
