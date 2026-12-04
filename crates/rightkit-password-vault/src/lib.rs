@@ -20,10 +20,10 @@
 pub mod broker;
 #[cfg(feature = "client")]
 pub mod client;
-#[cfg(feature = "engine")]
-pub mod engine;
 #[cfg(feature = "protected-unlock")]
 pub mod device;
+#[cfg(feature = "engine")]
+pub mod engine;
 mod error;
 mod generator;
 mod keys;

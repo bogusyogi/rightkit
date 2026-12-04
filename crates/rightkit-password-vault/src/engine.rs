@@ -35,9 +35,9 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
 #[cfg(feature = "protected-unlock")]
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use rightkit_job_queue::{CommandSet, JobError, JobResult, Sink};
@@ -500,12 +500,10 @@ impl VaultCommands {
     }
 
     fn device_for(&self, account: &str) -> JobResult<crate::device::DeviceUnlock> {
-        let namespace = self.device_namespace.as_ref().ok_or_else(|| {
-            refuse(
-                "device_unsupported",
-                "this host keeps no device unlock key",
-            )
-        })?;
+        let namespace = self
+            .device_namespace
+            .as_ref()
+            .ok_or_else(|| refuse("device_unsupported", "this host keeps no device unlock key"))?;
         crate::device::DeviceUnlock::new(namespace, &self.path, account).map_err(device_error)
     }
 

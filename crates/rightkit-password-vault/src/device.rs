@@ -93,9 +93,9 @@ fn from_protected(e: ProtectedKeyError) -> DeviceError {
         ProtectedKeyError::Denied => DeviceError::Denied,
         ProtectedKeyError::Cancelled => DeviceError::Cancelled,
         // The key existed and is gone, or its blob will never open: the shortcut is dead, not the vault.
-        ProtectedKeyError::Invalidated | ProtectedKeyError::Missing | ProtectedKeyError::BadBlob => {
-            DeviceError::Invalidated
-        }
+        ProtectedKeyError::Invalidated
+        | ProtectedKeyError::Missing
+        | ProtectedKeyError::BadBlob => DeviceError::Invalidated,
         ProtectedKeyError::Unavailable => DeviceError::Unavailable,
         ProtectedKeyError::Os { op, code } => DeviceError::Os { op, code },
         ProtectedKeyError::InvalidName => DeviceError::Record("key name"),
@@ -216,7 +216,8 @@ impl DeviceUnlock {
             mechanism: MECHANISM.to_string(),
             blob: hex_encode(blob),
         };
-        let bytes = serde_json::to_vec_pretty(&record).map_err(|_| DeviceError::Record("encode"))?;
+        let bytes =
+            serde_json::to_vec_pretty(&record).map_err(|_| DeviceError::Record("encode"))?;
         if let Some(parent) = self.record.parent() {
             rightkit_fs::ensure_private_dir(parent)
                 .map_err(|_| DeviceError::Record("directory cannot be made"))?;
@@ -283,17 +284,16 @@ impl DeviceUnlock {
         self.key
             .create(Protection::BiometryCurrentSet)
             .map_err(from_protected)?;
-        let blob = self
-            .key
-            .seal(root.expose(), &aad)
-            .map_err(from_protected)?;
+        let blob = self.key.seal(root.expose(), &aad).map_err(from_protected)?;
         // Open it once before keeping it: a blob that does not open is not an enrolment.
         let proof = self
             .key
             .unseal(&blob, &aad, REASON_ENROLL)
             .map_err(from_protected)?;
         if !proof.ct_eq(&Secret::from_bytes(root.expose().to_vec())) {
-            return Err(DeviceError::Record("sealed key did not open to the same key"));
+            return Err(DeviceError::Record(
+                "sealed key did not open to the same key",
+            ));
         }
         self.write_record(&blob)
     }

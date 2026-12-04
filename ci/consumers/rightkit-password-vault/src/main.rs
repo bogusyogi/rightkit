@@ -553,7 +553,11 @@ fn engine() {
     let status = call(&commands, "vault.status", serde_json::json!({})).expect("status");
     assert_eq!(status["device_unlock"]["state"], "unsupported");
     assert_eq!(status["device_unlock"]["less_protected"], false);
-    for method in ["vault.unlock_device", "vault.enroll_device", "vault.unenroll_device"] {
+    for method in [
+        "vault.unlock_device",
+        "vault.enroll_device",
+        "vault.unenroll_device",
+    ] {
         assert_eq!(
             code(call(&commands, method, serde_json::json!({}))),
             "device_unsupported",
@@ -729,10 +733,7 @@ fn broker() {
         "vault.enroll_device",
         "vault.unenroll_device",
     ] {
-        assert!(
-            !CLI_METHODS.contains(&method),
-            "the CLI may never {method}"
-        );
+        assert!(!CLI_METHODS.contains(&method), "the CLI may never {method}");
     }
 
     let cli = Client::connect(&suite, "rk-vault-consumer", "rk-cli").expect("connect as the CLI");
