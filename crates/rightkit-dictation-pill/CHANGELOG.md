@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- Report-only mode (Prana SPK-1; additive). `session_policy::{PillMode, pill_mode, Reporter, dispatch_overlay_in_mode, dispatch_panel_in_mode, enforce_invariant_overlay_in_mode, enforce_invariant_panel_in_mode}`. `PillMode::Draw` reports then runs the existing `dispatch_*` / `enforce_*` unchanged; `PillMode::ReportOnly` reports and draws nothing and leaves `SessionFlags` alone. `pill_mode(notch_host_subscribed)` returns `ReportOnly` when a notch host that draws the session is subscribed. `Policy`, `Overlay`, `Panel` and `Facts` gain no field, so HeardRight's struct literals compile as before; HeardRight's pill keeps drawing until its host calls the new functions. `visibility_policy.rs` is not touched: the choice is made in `session_policy`. Not compiled here.
+
 ## 0.3.0
 
 - Add `config::set_pointer_events(bool)` and `config::pointer_events()` (HeardRight #519; Windows). Off by default: the 50 ms outside-click and right-button polls and the 500 ms region refresh run exactly as before. On, the owner installs a low-level mouse hook (`WH_MOUSE_LL`, left and right button presses only) on a dedicated thread with a message loop that posts each press to the owner's queue; the clip card closes on a press outside the card and the pill, the secondary action runs on a right press over its region, and the recording dock re-lays out at each whole-second boundary instead of every `region_refresh_ms`. `click_watch_first_ms` still delays the first outside-click judgement. If the hook cannot be installed the polls stay and `pointer_events_unavailable` is reported. Read at `ensure_installed`. Additive. Whether the hook and the polls agree on a swapped-button setup is not verified. macOS has no driver polls in this crate and is unchanged.

@@ -166,3 +166,49 @@ fn normalize_prefix(input: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+
+/// What a shadow tap sees of a classification: the verdict only, never the action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShadowVerdict {
+    Command,
+    AmbiguousCommand,
+    Prefix,
+    NotCommand,
+}
+
+impl ShadowVerdict {
+    pub fn of(classification: &CommandClassification) -> Self {
+        match classification {
+            CommandClassification::Complete(_) => Self::Command,
+            CommandClassification::AmbiguousComplete(_) => Self::AmbiguousCommand,
+            CommandClassification::Prefix => Self::Prefix,
+            CommandClassification::None => Self::NotCommand,
+        }
+    }
+}
+
+/// What a shadow tap is told about one classification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShadowObservation {
+    pub verdict: ShadowVerdict,
+    pub streaming: bool,
+    pub is_pro: bool,
+}
+
+/// [`classify_streaming`] or the final classification, with a tap that sees only the verdict.
+/// The classification is computed once, by the same function the host already uses, and is
+/// returned unchanged: the tap cannot alter it, dispatch nothing and cannot fail the call.
+pub fn classify_tapped(
+    transcript: &str,
+    is_pro: bool,
+    streaming: bool,
+    tap: impl FnOnce(ShadowObservation),
+) -> CommandClassification {
+    let classification = classify(transcript, is_pro, streaming);
+    tap(ShadowObservation {
+        verdict: ShadowVerdict::of(&classification),
+        streaming,
+        is_pro,
+    });
+    classification
+}

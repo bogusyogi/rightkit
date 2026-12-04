@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.6
+
+- Shadow tap (Prana SPK-1; additive). `command_classify::{ShadowVerdict, ShadowObservation, classify_tapped}`: runs the existing classification once and hands a tap only the verdict (`Command`, `AmbiguousCommand`, `Prefix`, `NotCommand`), `streaming` and `is_pro`, then returns the classification unchanged. `classify_action`, `classify_streaming` and the dispatch path are untouched, so nothing is classified twice. Not compiled here.
+
 ## 0.3.5
 
 - Add `command_dispatch::transform_last_paste(host, last_text, transform)`: replace the last paste with its upper, lower, title or capitalized form. It refuses unless the focused field is readable and still ends with the text last pasted, sends Undo, refuses to paste unless the field changed, then pastes the replacement through the host's delivery policy. Before, the only last-paste transform path returned `E_DELIVERY_HOST_REQUIRED`. Additive: `dispatch_with_last_text` still refuses.

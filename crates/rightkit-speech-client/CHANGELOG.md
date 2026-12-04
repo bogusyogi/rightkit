@@ -3,6 +3,13 @@
 All notable changes to `rightkit-speech-client`. Versions follow Cargo semver; while the
 version is `0.x`, a minor bump may carry breaking changes.
 
+## 0.5.1
+
+- Protocol minor 5 (Prana SPK-1; additive, capability-gated, version-negotiated). Nothing that exists changes: `ServiceEnvelope::request`, `ServiceRequest`, `Capabilities` (no new field), `SERVICE_ALLOWED_SCHEMAS`, `SERVICE_ALLOWED_SCHEMAS_CAPTURE`, the minor-4 frames and every minor 0 to 4 byte on the wire are as in 0.5.0. A host or client at minor 4 or below never sees the new frames.
+- Session events: `CAPABILITY_SESSION_EVENTS`, `SCHEMA_SESSION_CONTROL` (`session_subscribe`, `session_unsubscribe`), `SCHEMA_SESSION_EVENT`, `SessionSubscription { subscriber, renders }`, `SessionEvent` (`Listening`, `Partial`, `Final`, `Routed`, `TaskState`; non-exhaustive), `SessionRoute`, `SessionEventFrame { seq, utterance_id, event }`, `ServiceEnvelope::{session_subscribe, session_unsubscribe, session_event_frame, session_event}`, `Capabilities::supports_session_events`, `ExtendedRequest::{SessionSubscribe, SessionUnsubscribe}` (the enum was already non-exhaustive), `SERVICE_ALLOWED_SCHEMAS_SESSION`, and `is_allowed_schema_for_minor` accepts the control schema from minor 5.
+- Conversation-engine capability: `CAPABILITY_CONVERSATION_ENGINE`, `ConversationEngineInfo`, `ConversationEngineKind` (`Cascade`, `Duplex`), `ServiceEnvelope::{capabilities_with_conversation, conversation_engines}`, `Capabilities::supports_conversation_engine`. With an empty list `capabilities_with_conversation` equals `capabilities_with`.
+- Constant `SERVICE_PROTOCOL_MINOR_SESSION` (5). `SERVICE_PROTOCOL_MINOR` stays 0. Nothing here hosts or publishes anything: a host that lists the capabilities does so in its own crate. Not compiled here.
+
 ## 0.5.0
 
 - Breaking for dependents: dependency requirements `rightkit-daemon` 0.5 -> 0.8. 0.4.2 was published before these requirements were raised; a semver-breaking dependency is a breaking change, so they ship as 0.5.0 instead of changing 0.4.2 in place (#1572). No source change in this crate since 0.4.2.
