@@ -2293,7 +2293,7 @@
       "pkId": "PK15",
       "id": "ci/consumers/rightkit-automation/src/main.rs",
       "files": {
-        "Cargo.toml": "6687d7f8c0074952a1acfc12c6baad4fb6cdcb56b4226bb0767a577be78630c6",
+        "Cargo.toml": "cda3b85f84cd007c3819b1e8a2444c747fffdb3882c85331f40ef7c191c5c069",
         "README.md": "4a56308625789488e109b96b08c4593ad283161c5ecbdc9d4e340fe4d0d74b18",
         "src/main.rs": "b5730ec4bf6a4680eb13b5c794332c4c085887863332d8c74ef2be659604bcff"
       }

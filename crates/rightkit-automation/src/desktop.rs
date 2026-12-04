@@ -17,6 +17,8 @@ pub mod macos;
 #[cfg(target_os = "windows")]
 pub mod uia_worker;
 #[cfg(target_os = "windows")]
+pub mod verified_fill;
+#[cfg(target_os = "windows")]
 pub mod wezterm;
 #[cfg(target_os = "windows")]
 pub mod windows;
