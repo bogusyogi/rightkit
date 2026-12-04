@@ -8,7 +8,9 @@ mod context_receipt;
 mod review;
 mod unavailable;
 
-pub use binding_decision::{BindingDecisionV1, DelegatedBindingV1, MembraneOutcomeV1, TrustCheckV1};
+pub use binding_decision::{
+    BindingDecisionV1, DelegatedBindingV1, MembraneOutcomeV1, TrustCheckV1,
+};
 pub use context_receipt::{profile_requested_budget, ContextDropMarkerV1, ContextReceiptV1};
 
 pub use review::{

@@ -107,7 +107,7 @@ export function testWidth({ cpus = os.cpus().length, totalMemBytes = null, progr
   return { budget, atOnce, threads: Math.max(1, Math.floor(budget / atOnce)) };
 }
 
-export async function runTests({ executables, crates, env = process.env, cpus = os.cpus().length, jobs = testProgramsAtOnce({ cpus }), timeoutMs = 30 * 60 * 1000, store = null, scope = null, spawn = nodeSpawn, hashOf = sha256File, platform = process.platform, stop = stopTree, gone = treeGone, record = recordLockChild, reapMs = 15000, pollMs = 100 }) {
+export async function runTests({ executables, crates, env = process.env, cpus = os.cpus().length, totalMemBytes = os.totalmem(), jobs = testProgramsAtOnce({ cpus }), timeoutMs = 30 * 60 * 1000, store = null, scope = null, spawn = nodeSpawn, hashOf = sha256File, platform = process.platform, stop = stopTree, gone = treeGone, record = recordLockChild, reapMs = 15000, pollMs = 100 }) {
   if (store && (typeof scope !== "string" || !scope)) throw new TypeError("runTests: a store needs a scope; a test pass cannot be remembered without the commit and gate it belongs to");
   const byCrate = {}; const counts = { programs: 0, ran: 0, cached: 0, unreaped: 0 };
   if (!Array.isArray(executables)) {
@@ -124,7 +124,7 @@ export async function runTests({ executables, crates, env = process.env, cpus = 
   }
   counts.programs = work.length;
   const runs = new Map(crates.map((c) => [c.name, []]));
-  const sideBySide = testWidth({ cpus, totalMemBytes: os.totalmem(), programs: work.filter((w) => !w.crate.quiet).length, jobs }); const alone = testWidth({ cpus, totalMemBytes: os.totalmem(), programs: 1, jobs: 1 });
+  const sideBySide = testWidth({ cpus, totalMemBytes, programs: work.filter((w) => !w.crate.quiet).length, jobs }); const alone = testWidth({ cpus, totalMemBytes, programs: 1, jobs: 1 });
   const one = async ({ exe, crate, args }) => {
     const threads = args.some((a) => a.startsWith("--test-threads")) ? null : (crate.quiet ? alone.threads : sideBySide.threads);
     const programEnv = { ...testProgramEnv(env, crate.assetGated === true), CARGO_MANIFEST_DIR: crate.dir, ...(threads === null ? {} : { RUST_TEST_THREADS: String(threads) }) };

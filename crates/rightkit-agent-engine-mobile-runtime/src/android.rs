@@ -326,9 +326,11 @@ pub extern "system" fn Java_com_orthiclabs_rightkit_android_RightKitMobileRuntim
         let id = c_string(env, &question_id)?;
         let answers = c_string(env, &answers_json)?;
         // SAFETY: a live handle and two NUL-terminated strings.
-        Ok(unsafe {
-            ffi::runtime_resolve_question(handle(runtime), id.as_ptr(), answers.as_ptr())
-        })
+        Ok(
+            unsafe {
+                ffi::runtime_resolve_question(handle(runtime), id.as_ptr(), answers.as_ptr())
+            },
+        )
     })
 }
 
