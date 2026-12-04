@@ -1,6 +1,6 @@
-# rightkit-vault-sync 0.1.0 registry consumer
+# rightkit-vault-sync 0.1.1 registry consumer
 
-Standalone consumer, outside the workspace, pinning `rightkit-vault-sync =0.1.0` exactly and running `src/main.rs` through the offline directory registry.
+Standalone consumer, outside the workspace, pinning `rightkit-vault-sync =0.1.1` exactly and running `src/main.rs` through the offline directory registry.
 
 Offline proof of `rightkit-vault-sync` against an in-memory server. No network, no clock, synthetic data. The server in
 `src/main.rs` implements `SyncServer` and can be told to fork, roll back, replay, reorder pages, serve stale checkpoints,
@@ -16,7 +16,7 @@ Proof groups: wire layout (every signed and hashed string rebuilt by hand from t
 with the crate's, which is the other half of `src/v2/codec.ts`); worker codes, HTTP statuses, base64 and push cutting
 (pure functions of the HTTP adapter); roster verifier (replay, fork, reorder, broken chain, unknown and revoked signer, root pin, key reuse,
 tampering, last device, log position); pairing (commit-reveal, wrong codes burn the session, key substitution, foreign
-draft); roster through a hostile server; roster contention; a coded roster refusal; sync and paging; push conflict
+draft); enrollment bundle (the transcript rebuilt by hand from the documented layout and compared, seal and open between two devices, a different transcript, another device, any flipped byte, truncation and low-order keys refused, Debug shows no root key byte); roster through a hostile server; roster contention; a coded roster refusal; sync and paging; push conflict
 (`seq_taken`: refetch and retry in the same pass, duplicate at the original position, a lying chain link); log behind a
 checkpoint, a lost checkpoint and checkpoint refusals; revoked-device refusals checked against the signed roster (a lying
 server cannot make a device drop its queue or wipe); concurrent edit gives two conflict heads and

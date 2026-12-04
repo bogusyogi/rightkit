@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- New public module `enroll` (RightPass W3-07): the sealed enrollment bundle the web vault and the RightPass desktop engine share. `EnrollTranscript` (named fields, `hash()`), `seal_bundle(recipient_enc_pub, &transcript, &BundleContents)` for the approver, `open_bundle(&DeviceKeys, &transcript, bytes)` for the joining device, and `BundleContents { root, generation, header_json }` (root zeroed on drop, `Debug` redacted). The layout is the one `rightkit-vault-wasm` already used, byte for byte: transcript = SHA-256(`Enc("rightpass-web/enroll-transcript/1", ...)`), sealed = ephemeral X25519 key | XChaCha20-Poly1305 nonce | ciphertext under HKDF-SHA256(salt = transcript, info = `rightpass-web/enroll-bundle/1 key`) with the transcript as associated data. A bundle opens only for its recipient and its transcript; a low-order key is refused.
+
 ## 0.1.0
 
 - First release (RightPass W3-01 and W3-03). `Roster`: an append-only, hash-chained, Ed25519-signed log of device enrollments and revocations that refuses unknown and revoked signers, replays, reordering, forks, broken chains, key reuse, an enrollment without a pairing transcript or the new device's own signature, and a first entry that is not the pinned root. Entries carry the signer's operation-log position, so a revoked device's later writes are refused by every client.

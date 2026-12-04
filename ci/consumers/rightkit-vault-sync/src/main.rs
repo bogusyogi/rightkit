@@ -11,12 +11,14 @@ use std::collections::BTreeMap;
 
 use rightkit_vault_sync::http::{base64_decode, base64_encode, error_for_status, push_chunks};
 use rightkit_vault_sync::{
-    chain_link, key_id, refusal_from_worker, Action, AppendOutcome, Config, DeviceId, DeviceKeys,
-    Error, Hash, KeyWrap, NewDeviceSession, OpDraft, OpKind, OpPage, PairingProof, PairingReveal,
-    PushItem, PushOutcome, Refusal, RefusalCode, Roster, RosterEntry, Route, ServerOp,
-    SignedCheckpoint, SignedOp, SyncClient, SyncReport, SyncServer, TransportError, ZERO_HASH,
+    chain_link, key_id, open_bundle, refusal_from_worker, seal_bundle, Action, AppendOutcome,
+    BundleContents, Config, DeviceId, DeviceKeys, EnrollTranscript, Error, Hash, KeyWrap,
+    NewDeviceSession, OpDraft, OpKind, OpPage, PairingProof, PairingReveal, PushItem, PushOutcome,
+    Refusal, RefusalCode, Roster, RosterEntry, Route, ServerOp, SignedCheckpoint, SignedOp,
+    SyncClient, SyncReport, SyncServer, TransportError, ZERO_HASH,
 };
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 type R<T> = Result<T, String>;
 
@@ -2425,12 +2427,148 @@ fn proof_offline_retry() -> R<()> {
     Ok(())
 }
 
+/// The enrollment bundle (`enroll`): the transcript rebuilt by hand from the documented layout, then seal and open
+/// between two devices with every way of opening it wrongly.
+fn proof_enroll() -> R<()> {
+    println!("-- enrollment bundle (transcript layout, seal, open)");
+    let approver = dkeys(1)?;
+    let joiner = dkeys(2)?;
+    let stranger = dkeys(3)?;
+    let transcript = |joiner: &DeviceKeys| EnrollTranscript {
+        slot: "slot_demo0000000001",
+        account: ACCOUNT,
+        approver: approver.id().as_str(),
+        new_device: joiner.id().as_str(),
+        root_device: approver.id().as_str(),
+        nonce_new: [0x11; 16],
+        nonce_approver: [0x22; 16],
+        roster_seq: 3,
+        roster_head: [0x33; 32],
+    };
+    let t = transcript(&joiner);
+
+    // The documented layout, independent of the crate's encoder.
+    let mut m = Vec::new();
+    put_str(&mut m, "rightpass-web/enroll-transcript/1");
+    put_str(&mut m, "slot_demo0000000001");
+    put_str(&mut m, ACCOUNT);
+    put_str(&mut m, approver.id().as_str());
+    put_str(&mut m, joiner.id().as_str());
+    put_str(&mut m, approver.id().as_str());
+    put_bytes(&mut m, &[0x11; 16]);
+    put_bytes(&mut m, &[0x22; 16]);
+    put_u64(&mut m, 3);
+    put_bytes(&mut m, &[0x33; 32]);
+    check(
+        t.hash() == sha(&m),
+        "transcript hash is SHA-256 of the documented layout",
+    )?;
+    check(
+        "rightpass-web/enroll-transcript/1".len() == 33,
+        "transcript domain is 33 bytes",
+    )?;
+    let mut other = t;
+    other.roster_seq = 4;
+    check(
+        other.hash() != t.hash(),
+        "the roster head sequence is bound",
+    )?;
+    let mut other = t;
+    other.nonce_new = [0x12; 16];
+    check(other.hash() != t.hash(), "the new device's nonce is bound")?;
+    let mut other = t;
+    other.slot = "slot_demo0000000002";
+    check(other.hash() != t.hash(), "the slot is bound")?;
+
+    let header = br#"{"format":"synthetic","vaultId":"acct_demo0000000001"}"#.to_vec();
+    let contents = BundleContents {
+        root: Zeroizing::new([0x5a; 32]),
+        generation: 0x0102_0304_0506_0708,
+        header_json: header.clone(),
+    };
+    let sealed = e(seal_bundle(&joiner.enc_public(), &t, &contents))?;
+    check(
+        sealed.len() == 32 + 24 + 32 + 8 + header.len() + 16,
+        "sealed = ephemeral key (32) | nonce (24) | ciphertext of root, generation and header | tag (16)",
+    )?;
+    let opened = e(open_bundle(&joiner, &t, &sealed))?;
+    check(
+        *opened.root == [0x5a; 32]
+            && opened.generation == 0x0102_0304_0506_0708
+            && opened.header_json == header,
+        "seal then open returns the root key, generation and header",
+    )?;
+    let again = e(seal_bundle(&joiner.enc_public(), &t, &contents))?;
+    check(
+        again != sealed,
+        "two seals of one bundle differ (fresh ephemeral key and nonce)",
+    )?;
+    let shown = format!("{contents:?} {opened:?}");
+    check(
+        shown.contains("redacted") && !shown.contains("90, 90") && !shown.contains("5a5a"),
+        "Debug shows no root key byte",
+    )?;
+
+    let refused_open = |r: Result<BundleContents, Error>, what: &str| {
+        check(matches!(r, Err(Error::Invalid { .. })), what)
+    };
+    refused_open(
+        open_bundle(&joiner, &other, &sealed),
+        "a different transcript does not open the bundle",
+    )?;
+    refused_open(
+        open_bundle(&stranger, &transcript(&stranger), &sealed),
+        "another device does not open the bundle",
+    )?;
+    refused_open(
+        open_bundle(&stranger, &t, &sealed),
+        "another device does not open it under the right transcript either",
+    )?;
+    let every_byte = (0..sealed.len()).all(|i| {
+        let mut bad = sealed.clone();
+        bad[i] ^= 1;
+        matches!(open_bundle(&joiner, &t, &bad), Err(Error::Invalid { .. }))
+    });
+    check(
+        every_byte,
+        "flipping any single byte of the bundle refuses it",
+    )?;
+    refused_open(
+        open_bundle(&joiner, &t, &sealed[..sealed.len() - 1]),
+        "a truncated bundle is refused",
+    )?;
+    refused_open(
+        open_bundle(&joiner, &t, &sealed[..40]),
+        "a bundle cut inside the nonce is refused",
+    )?;
+    refused_open(open_bundle(&joiner, &t, &[]), "an empty bundle is refused")?;
+    let mut longer = sealed.clone();
+    longer.push(0);
+    refused_open(
+        open_bundle(&joiner, &t, &longer),
+        "a bundle with a byte appended is refused",
+    )?;
+    refused(
+        seal_bundle(&[0u8; 32], &t, &contents),
+        Error::BadKey,
+        "a low-order recipient key is refused",
+    )?;
+    let mut low = sealed.clone();
+    low[..32].fill(0);
+    refused_open(
+        open_bundle(&joiner, &t, &low),
+        "a low-order ephemeral key is refused",
+    )?;
+    Ok(())
+}
+
 fn main() {
-    let proofs: [(&str, fn() -> R<()>); 18] = [
+    let proofs: [(&str, fn() -> R<()>); 19] = [
         ("wire layout", proof_wire_layout),
         ("error tables", proof_error_tables),
         ("roster verifier", proof_roster),
         ("pairing", proof_pairing),
+        ("enrollment bundle", proof_enroll),
         ("roster through a hostile server", proof_roster_via_server),
         ("roster contention", proof_contention),
         ("roster refusal", proof_roster_refusal),

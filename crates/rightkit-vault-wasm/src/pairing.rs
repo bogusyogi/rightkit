@@ -31,16 +31,14 @@
 
 use rightkit_password_vault::KdfParams;
 use rightkit_vault_sync::{
-    Action, DeviceId, DeviceKeys, NewDeviceSession, PairingOffer, PairingProof, MAX_WRONG_CODES,
+    open_bundle as open_sealed, seal_bundle as seal, Action, BundleContents, DeviceId, DeviceKeys,
+    EnrollTranscript, Error as SyncError, NewDeviceSession, PairingOffer, PairingProof,
+    MAX_WRONG_CODES,
 };
 use serde::{Deserialize, Serialize};
-use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
-use crate::crypt::{
-    aead_open, aead_seal, ct_eq, hex_decode, hex_encode, hkdf32, random_key, seal_device_keys,
-    sha256, Enc, Key32, NONCE_LEN,
-};
+use crate::crypt::{ct_eq, hex_decode, hex_encode, seal_device_keys, Key32, NONCE_LEN};
 use crate::error::{Code, CoreError, Result};
 use crate::roster::{parse_entries, parse_entry, replay, PinWire};
 use crate::session::{
@@ -49,43 +47,14 @@ use crate::session::{
 use crate::wire::{EnvelopeWire, HeaderWire, KdfWire, MetaWire};
 use crate::{MAX_BUNDLE_BYTES, MAX_OFFER_BYTES, VAULT_FORMAT};
 
-const TRANSCRIPT_DOMAIN: &str = "rightpass-web/enroll-transcript/1";
-const BUNDLE_INFO: &[u8] = b"rightpass-web/enroll-bundle/1 key";
 /// The digits of the short code (`LIMITS.codeDigits` in `web/src/enroll/types.ts`).
 const CODE_DIGITS: usize = 6;
 /// A wrapped 32-byte key: the key and the 16-byte tag.
 const WRAPPED_KEY_BYTES: usize = 48;
 
-/// What the two devices agreed in the pairing and the roster head the approver signed. Both sides hash it.
-#[derive(Debug, Clone, Copy)]
-pub struct Transcript<'a> {
-    pub slot: &'a str,
-    pub account: &'a str,
-    pub approver: &'a str,
-    pub new_device: &'a str,
-    pub root_device: &'a str,
-    pub nonce_new: [u8; 16],
-    pub nonce_approver: [u8; 16],
-    pub roster_seq: u64,
-    pub roster_head: [u8; 32],
-}
-
-impl Transcript<'_> {
-    /// The hash that salts the bundle key and is its associated data.
-    pub fn hash(&self) -> [u8; 32] {
-        let mut e = Enc::new(TRANSCRIPT_DOMAIN);
-        e.str(self.slot);
-        e.str(self.account);
-        e.str(self.approver);
-        e.str(self.new_device);
-        e.str(self.root_device);
-        e.bytes(&self.nonce_new);
-        e.bytes(&self.nonce_approver);
-        e.u64(self.roster_seq);
-        e.bytes(&self.roster_head);
-        sha256(&e.finish())
-    }
-}
+/// What the two devices agreed in the pairing and the roster head the approver signed. Both sides hash it. The one
+/// implementation lives in `rightkit-vault-sync`, shared with the desktop engine.
+pub type Transcript<'a> = EnrollTranscript<'a>;
 
 /// What the approver seals the bundle for: the transcript, the new device's encryption key and the recovery generation.
 #[derive(Debug, Clone, Copy)]
@@ -95,38 +64,21 @@ pub struct BundleSeal<'a> {
     pub generation: u64,
 }
 
-fn bundle_key(shared: &[u8; 32], transcript: &[u8; 32]) -> Result<Key32> {
-    hkdf32(Some(transcript.as_slice()), shared.as_slice(), BUNDLE_INFO)
-}
-
 /// The approver's side: seal the root key, the generation and the public header to the new device.
 pub(crate) fn seal_bundle(
     params: &BundleSeal<'_>,
     root: &[u8; 32],
     header: &HeaderWire,
 ) -> Result<Vec<u8>> {
-    let transcript = params.transcript.hash();
-    let seed = random_key()?;
-    let ephemeral = StaticSecret::from(*seed);
-    let ephemeral_public = PublicKey::from(&ephemeral).to_bytes();
-    let shared = ephemeral.diffie_hellman(&PublicKey::from(params.new_enc_key));
-    if !shared.was_contributory() {
-        return Err(CoreError::bundle_invalid(
-            "The new device's key is not usable.",
-        ));
-    }
-    let key = bundle_key(shared.as_bytes(), &transcript)?;
-    let header_json = serde_json::to_vec(header).map_err(|_| CoreError::internal())?;
-    let mut plain: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::with_capacity(40 + header_json.len()));
-    plain.extend_from_slice(root.as_slice());
-    plain.extend_from_slice(&params.generation.to_be_bytes());
-    plain.extend_from_slice(&header_json);
-    let (nonce, sealed) = aead_seal(&key, &transcript, &plain)?;
-    let mut out = Vec::with_capacity(32 + NONCE_LEN + sealed.len());
-    out.extend_from_slice(&ephemeral_public);
-    out.extend_from_slice(&nonce);
-    out.extend_from_slice(&sealed);
-    Ok(out)
+    let contents = BundleContents {
+        root: Zeroizing::new(*root),
+        generation: params.generation,
+        header_json: serde_json::to_vec(header).map_err(|_| CoreError::internal())?,
+    };
+    seal(&params.new_enc_key, &params.transcript, &contents).map_err(|error| match error {
+        SyncError::BadKey => CoreError::bundle_invalid("The new device's key is not usable."),
+        _ => CoreError::internal(),
+    })
 }
 
 /// What the bundle held.
@@ -136,27 +88,13 @@ struct Opened {
     header: HeaderWire,
 }
 
-fn open_bundle(enc_seed: &[u8; 32], transcript: &[u8; 32], sealed: &[u8]) -> Result<Opened> {
+fn open(keys: &DeviceKeys, transcript: &Transcript<'_>, sealed: &[u8]) -> Result<Opened> {
     let bad = || CoreError::bundle_invalid("The sealed keys do not open for this device.");
-    let (ephemeral, rest) = sealed.split_at_checked(32).ok_or_else(bad)?;
-    let (nonce, ciphertext) = rest.split_at_checked(NONCE_LEN).ok_or_else(bad)?;
-    let ephemeral = <[u8; 32]>::try_from(ephemeral).map_err(|_| bad())?;
-    let nonce = <[u8; NONCE_LEN]>::try_from(nonce).map_err(|_| bad())?;
-    let secret = StaticSecret::from(*enc_seed);
-    let shared = secret.diffie_hellman(&PublicKey::from(ephemeral));
-    if !shared.was_contributory() {
-        return Err(bad());
-    }
-    let key = bundle_key(shared.as_bytes(), transcript)?;
-    let plain = aead_open(&key, transcript, &nonce, ciphertext).ok_or_else(bad)?;
-    let (root, rest) = plain.split_at_checked(32).ok_or_else(bad)?;
-    let (generation, header) = rest.split_at_checked(8).ok_or_else(bad)?;
-    let root = Zeroizing::new(<[u8; 32]>::try_from(root).map_err(|_| bad())?);
-    let generation = u64::from_be_bytes(<[u8; 8]>::try_from(generation).map_err(|_| bad())?);
-    let header: HeaderWire = serde_json::from_slice(header).map_err(|_| bad())?;
+    let contents = open_sealed(keys, transcript, sealed).map_err(|_| bad())?;
+    let header: HeaderWire = serde_json::from_slice(&contents.header_json).map_err(|_| bad())?;
     Ok(Opened {
-        root,
-        generation,
+        root: contents.root,
+        generation: contents.generation,
         header,
     })
 }
@@ -481,8 +419,7 @@ impl PairingSession {
             roster_seq: roster.head_seq(),
             roster_head: roster.head_hash(),
         };
-        let (_sign_seed, enc_seed) = seeds_of(&self.seeds)?;
-        let opened = open_bundle(enc_seed, &transcript.hash(), sealed_bundle)?;
+        let opened = open(&self.keys, &transcript, sealed_bundle)?;
         check_header(&opened.header, &self.account)?;
 
         let pin = PinWire {

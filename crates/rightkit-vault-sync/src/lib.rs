@@ -7,6 +7,8 @@
 //!   verifier that refuses unknown and revoked signers, replays, reordering, forks and broken chains.
 //! * [`pairing`]: the short-code comparison that authorizes an enrollment (the `rk-pair/1` SAS of
 //!   `rightkit-identity`, with both device keys and the root device bound in).
+//! * [`enroll`]: the sealed enrollment bundle (root key, recovery generation, public vault header) an approving device
+//!   seals to a new device, and the transcript that binds it to one pairing and one roster head.
 //! * [`ops`], [`state`]: signed operations (encrypted item revisions and tombstones) and the derived item heads,
 //!   with conflict heads kept and nothing resolved silently.
 //! * [`checkpoint`]: signed snapshots of the heads, pinned for rollback and fork detection.
@@ -26,6 +28,7 @@ pub mod bridge;
 pub mod checkpoint;
 pub mod client;
 mod codec;
+pub mod enroll;
 pub mod error;
 #[cfg(feature = "http")]
 pub mod http;
@@ -44,6 +47,7 @@ pub use client::{
     MAX_PUSH_ROUNDS,
 };
 pub use codec::{random_id, Hash, ZERO_HASH};
+pub use enroll::{open_bundle, seal_bundle, BundleContents, EnrollTranscript};
 pub use error::{Error, Result};
 #[cfg(feature = "http")]
 pub use http::{HttpSyncServer, TokenSource};

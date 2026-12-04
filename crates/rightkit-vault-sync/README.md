@@ -4,7 +4,7 @@ Signed device roster and client sync for the RightPass vault (work orders W3-01 
 hostile: it stores and orders signed ciphertext, and every key and every membership decision is checked on a device the
 owner controls.
 
-**Status: 0.1.0, no independent cryptographic review. Do not store
+**Status: 0.1.1, no independent cryptographic review. Do not store
 anything real with it.** The design follows `docs/pack-v2/02_Architecture.md` D.4, D.9, G.3 and G.4.
 
 ## What it builds on
@@ -140,6 +140,19 @@ Every signed or hashed string is `codec::Enc`: the domain label, then fields; in
 | device id (16 bytes as hex) | `.../device-id/1` (31) | `bytes sign_key` (32), `bytes enc_key` (32) |
 
 The consumer recipe rebuilds each of these by hand from this table and compares them with the crate's.
+
+### The enrollment bundle (`enroll`)
+
+The approving device seals the Account Root Key, the recovery generation and the public vault header to the new device
+with `enroll::seal_bundle`; the new device opens it with `enroll::open_bundle`. Both hash the same
+`EnrollTranscript`; the web vault and the desktop engine use this one implementation.
+
+| Item | Layout |
+| --- | --- |
+| transcript | SHA-256 of `Enc("rightpass-web/enroll-transcript/1")` then `str slot`, `str account`, `str approver`, `str new_device`, `str root_device`, `bytes nonce_new` (16), `bytes nonce_approver` (16), `u64 roster_seq`, `bytes roster_head` (32) |
+| sealed bundle | ephemeral X25519 public key (32), nonce (24), XChaCha20-Poly1305 ciphertext and tag |
+| key | HKDF-SHA256, salt = transcript, ikm = X25519 shared secret, info = `rightpass-web/enroll-bundle/1 key`; associated data = transcript |
+| plaintext | root key (32), recovery generation (`u64` big endian), header JSON (opaque to this crate) |
 
 **Worker checks that mirror the client.** The worker stores the roster append-only, so an entry it accepts and the
 clients then refuse would stop every device from syncing. It therefore makes the refusals of `Roster::apply` it can

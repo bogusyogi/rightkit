@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-sync"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Signed device roster and client sync for the RightPass vault: an append-only Ed25519 roster with short-code pairing, a ciphertext-only operation log with conflict heads, tombstones, signed checkpoints and rollback detection, an offline queue with idempotent operation ids, and collection keys wrapped to each active device."

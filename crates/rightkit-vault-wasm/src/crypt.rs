@@ -10,7 +10,7 @@ use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use data_encoding::HEXLOWER;
 use hkdf::Hkdf;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use crate::error::{CoreError, Result};
@@ -54,21 +54,10 @@ impl Enc {
     }
 }
 
-pub(crate) fn sha256(data: &[u8]) -> [u8; 32] {
-    Sha256::digest(data).into()
-}
-
 pub(crate) fn random_array<const N: usize>() -> Result<[u8; N]> {
     let mut out = [0u8; N];
     getrandom::fill(&mut out).map_err(|_| CoreError::internal())?;
     Ok(out)
-}
-
-/// A fresh random key, written straight into its `Zeroizing` home.
-pub(crate) fn random_key() -> Result<Key32> {
-    let mut key = Zeroizing::new([0u8; 32]);
-    getrandom::fill(key.as_mut_slice()).map_err(|_| CoreError::internal())?;
-    Ok(key)
 }
 
 /// Comparison that does not stop at the first differing byte. Lengths are public.
