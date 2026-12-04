@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-vault-import",
+  "capabilities": [
+    {
+      "capability": "vault-import-export",
+      "summary": "Import of NordPass, 1Password, Bitwarden, KeePass XML and FIDO Credential Exchange exports into vault item shapes with a no-secret reconciliation report, and a passphrase-sealed export; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+name,url,additional_urls,username,password,note,cardholdername,cardnumber,cvc,pin,expirydate,zipcode,folder,full_name,phone_number,email,address1,address2,city,country,state,type,custom_fields,mystery
+Example Mail,https://mail.example.test/login,,alice@example.test,NPpw-Alpha-7Kq91xZ,,,,,,,,Personal,,,,,,,,,password,,
+Example Mail,https://mail.example.test/login,,alice@example.test,NPpw-Alpha-7Kq91xZ,,,,,,,,Personal,,,,,,,,,password,,
+Example Mail Old,https://mail.example.test/login,,alice@example.test,NPpw-Bravo-3Lm82yW,,,,,,,,Personal,,,,,,,,,password,,
+Shop HTTP,http://shop.example.test,,bob,NPpw-Charlie-9Rt55vB,,,,,,,,,,,,,,,,,password,,
+Multi Site,https://a.example.test,https://b.example.test,carol,short1,,,,,,,,Work,,,,,,,,,password,,
+Visa Test,,,,,,Test Holder,4111111111111111,NPcvc-913745,NPpin-582144,12/2030,90210,Cards,,,,,,,,,credit_card,,
+Wifi Note,,,,,Router admin: NPnote-secret-Delta-44,,,,,,,Personal,,,,,,,,,note,,
+Identity Test,,,,,,,,,,,00000,,Test Person,555-0100,test.person@example.test,1 Test St,,Testville,XX,TS,identity,,
+Personal,,,,,,,,,,,,,,,,,,,,,folder,,
+Weird,,,,,,,,,,,,,,,,,,,,,license,,
+Has Mystery,https://m.example.test,,dave,NPpw-Echo-2Vn73pQ,,,,,,,,,,,,,,,,,password,"[{""k"":""v""}]",extra-data
+No URL,,,erin,NPpw-Foxtrot-6Hd19sA,,,,,,,,,,,,,,,,,password,,
+Reuse A,https://r1.example.test,,frank,NPpw-Reused-8Tj40nC,,,,,,,,,,,,,,,,,password,,
+Reuse B,https://r2.example.test,,frank,NPpw-Reused-8Tj40nC,,,,,,,,,,,,,,,,,password,,
+Broken,only,three

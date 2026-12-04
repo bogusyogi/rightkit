@@ -32,12 +32,19 @@
 //! `vault.unlock`; the stale record is already removed), `device_unavailable`, `device_busy` or `device_error`. They
 //! are not CLI methods: the CLI never unlocks. The OS prompt is shown with no vault lock held, so `vault.lock` and the
 //! session events are never queued behind a person; a lock that happens during the prompt wins.
+//!
+//! Agent access. The `vault.agent.*` methods ([`AGENT_METHODS`] for the agent endpoint, [`AGENT_WINDOW_METHODS`]
+//! for the window) are answered by an [`AgentHook`] installed with [`VaultCommands::with_agent`]; this crate
+//! knows no connector. Without a hook every `vault.agent.*` method answers `agent_unavailable`. The hook sees
+//! which [`Channel`] a call arrived on, chosen by the host from the connection's `hello` label and never from a
+//! parameter. The reserved collection [`AGENT_COLLECTION`] holds the hook's sealed state; the window methods
+//! below neither list, show, edit nor delete it.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(feature = "protected-unlock")]
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use rightkit_job_queue::{CommandSet, JobError, JobResult, Sink};
@@ -121,13 +128,157 @@ pub const METHODS: &[&str] = &[
     "vault.save",
     "vault.delete",
     "vault.generate",
+    "vault.agent.hello",
+    "vault.agent.services",
+    "vault.agent.call",
+    "vault.agent.request",
+    "vault.agent.request.status",
+    "vault.agent.request.cancel",
+    "vault.agent.receipt",
+    "vault.agent.browser_login",
+    "vault.agent.ssh_sign",
+    "vault.agent.approvals",
+    "vault.agent.decide",
+    "vault.agent.principals",
+    "vault.agent.pair",
+    "vault.agent.revoke",
+    "vault.agent.receipts",
 ];
+
+/// What the agent endpoint may call (`04_Agent_Access.md` section 8). None returns a secret or approves anything.
+pub const AGENT_METHODS: &[&str] = &[
+    "vault.agent.hello",
+    "vault.agent.services",
+    "vault.agent.call",
+    "vault.agent.request",
+    "vault.agent.request.status",
+    "vault.agent.request.cancel",
+    "vault.agent.receipt",
+    "vault.agent.browser_login",
+    "vault.agent.ssh_sign",
+];
+
+/// Window only: they decide, pair and revoke. Never on the agent endpoint, never on the CLI.
+pub const AGENT_WINDOW_METHODS: &[&str] = &[
+    "vault.agent.approvals",
+    "vault.agent.decide",
+    "vault.agent.principals",
+    "vault.agent.pair",
+    "vault.agent.revoke",
+    "vault.agent.receipts",
+];
+
+/// The reserved collection that holds the agent module's sealed state items.
+pub const AGENT_COLLECTION: &str = "RightPass Agent Access (managed)";
+
+/// The connection id of the window's own stdio channel. No daemon connection has it.
+pub const WINDOW_STDIO_CONN: u64 = u64::MAX;
+
+/// Which endpoint a call arrived on. The host picks it from the connection's `hello` label, never from a
+/// parameter. `Other` (the CLI) may call no `vault.agent.*` method.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    Window,
+    Agent,
+    Other,
+}
+
+/// What the OS verified about the peer. The host implements it over its transport.
+pub trait PeerCheck {
+    /// Is the process on the other end of this connection the program at `executable`, run by `user`
+    /// (a SID or uid, as text) when one is given? Fails closed.
+    fn is(&self, executable: &str, user: Option<&str>) -> bool;
+}
+
+/// A caller with no OS peer (the window's stdio channel). Every check fails.
+pub struct NoPeer;
+
+impl PeerCheck for NoPeer {
+    fn is(&self, _executable: &str, _user: Option<&str>) -> bool {
+        false
+    }
+}
+
+pub struct Caller<'a> {
+    pub channel: Channel,
+    pub conn: u64,
+    pub peer: &'a dyn PeerCheck,
+}
+
+impl Caller<'static> {
+    pub fn window_stdio() -> Caller<'static> {
+        Caller {
+            channel: Channel::Window,
+            conn: WINDOW_STDIO_CONN,
+            peer: &NoPeer,
+        }
+    }
+}
+
+/// Scoped access to the vault for an extension. Each `with` takes the vault lock for the closure only, so an
+/// extension can hold no lock while it waits on the network.
+pub struct VaultAccess<'a> {
+    path: &'a Path,
+    vault: &'a Mutex<Option<Vault>>,
+}
+
+impl VaultAccess<'_> {
+    pub fn with<R>(&self, f: impl FnOnce(&mut Vault) -> JobResult<R>) -> JobResult<R> {
+        let mut slot = self
+            .vault
+            .lock()
+            .map_err(|_| refuse("engine", "vault state is poisoned"))?;
+        if slot.is_none() && self.path.exists() {
+            *slot = Some(Vault::open(self.path).map_err(vault_error)?);
+        }
+        let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
+        f(vault)
+    }
+}
+
+/// The same vault, owned (`'static`), for an extension that must reach it outside a hook call: the SSH signer
+/// runs on the host's endpoint threads, where no `VaultAccess` is in scope. It is as powerful as `VaultAccess`
+/// (it can `reveal` anything), so the command set gives it to the installed hook only, in `AgentHook::attach_vault`,
+/// and the hook never hands it on. `access()` takes no lock; every `with` takes the vault lock for its closure.
+#[derive(Clone)]
+pub struct VaultHandle {
+    path: PathBuf,
+    vault: Arc<Mutex<Option<Vault>>>,
+}
+
+impl VaultHandle {
+    pub fn access(&self) -> VaultAccess<'_> {
+        VaultAccess {
+            path: &self.path,
+            vault: &self.vault,
+        }
+    }
+}
+
+/// The agent module (`rightkit-vault-agent`). Lock order: the vault lock first, then the hook's own state lock.
+/// `on_lock` is called with the vault lock held, so the hook must take no vault lock inside it.
+pub trait AgentHook: Send + Sync {
+    fn call(
+        &self,
+        caller: &Caller<'_>,
+        method: &str,
+        params: &Value,
+        vault: &VaultAccess<'_>,
+    ) -> JobResult<Value>;
+    /// The vault locked (lock, idle, session event, shutdown): drop decrypted state and bindings.
+    fn on_lock(&self) {}
+    /// A connection closed: drop whatever was bound to it.
+    fn connection_closed(&self, _conn: u64) {}
+    /// Called once, by `VaultCommands::with_agent`, with the vault this command set serves. Take no lock here.
+    fn attach_vault(&self, _handle: VaultHandle) {}
+}
 
 pub struct VaultCommands {
     path: PathBuf,
     kdf: KdfParams,
     keys: Box<dyn SecretKeyStore>,
-    vault: Mutex<Option<Vault>>,
+    vault: Arc<Mutex<Option<Vault>>>,
+    agent: Option<Arc<dyn AgentHook>>,
     #[cfg(feature = "protected-unlock")]
     device_namespace: Option<rightkit_credentials::Namespace>,
     /// One device step (enrol, unlock, unenrol) at a time. Never held with `vault` taken first.
@@ -152,11 +303,30 @@ impl VaultCommands {
             #[cfg(feature = "protected-unlock")]
             device_namespace: keys.device_namespace(),
             keys,
-            vault: Mutex::new(None),
+            vault: Arc::new(Mutex::new(None)),
+            agent: None,
             #[cfg(feature = "protected-unlock")]
             device_gate: Mutex::new(()),
             #[cfg(feature = "protected-unlock")]
             lock_epoch: AtomicU64::new(0),
+        }
+    }
+
+    /// Install the agent module. Without it every `vault.agent.*` method answers `agent_unavailable`. The hook is
+    /// given the vault handle here, so it can use the vault from its own threads (SSH signing).
+    pub fn with_agent(mut self, hook: Arc<dyn AgentHook>) -> VaultCommands {
+        hook.attach_vault(VaultHandle {
+            path: self.path.clone(),
+            vault: Arc::clone(&self.vault),
+        });
+        self.agent = Some(hook);
+        self
+    }
+
+    #[cfg(feature = "broker")]
+    pub(crate) fn agent_connection_closed(&self, conn: u64) {
+        if let Some(hook) = &self.agent {
+            hook.connection_closed(conn);
         }
     }
 }
@@ -249,6 +419,36 @@ fn collection_json(c: &Collection) -> Value {
     json!({ "id": c.id, "name": c.name, "items": c.items })
 }
 
+/// The id of the reserved agent collection, if the vault has one. A locked vault answers `locked`.
+fn agent_collection_id(vault: &Vault) -> JobResult<Option<String>> {
+    Ok(vault
+        .collections()
+        .map_err(vault_error)?
+        .into_iter()
+        .find(|c| c.name == AGENT_COLLECTION)
+        .map(|c| c.id))
+}
+
+/// Whether item `id` is in the reserved collection. An item that cannot be read (absent, locked) is not: the
+/// operation asked for then answers its own error.
+fn in_agent_collection(vault: &Vault, id: &str) -> JobResult<bool> {
+    match vault.get(id) {
+        Ok(item) => Ok(agent_collection_id(vault)?.as_deref() == Some(item.collection.as_str())),
+        Err(_) => Ok(false),
+    }
+}
+
+fn reserved_item() -> JobError {
+    refuse("reserved", "that item is managed by agent access")
+}
+
+fn reserved_collection() -> JobError {
+    refuse(
+        "reserved",
+        "that collection name is managed by agent access",
+    )
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -288,6 +488,34 @@ impl VaultCommands {
     }
 
     pub(crate) fn dispatch(&self, method: &str, params: &Value) -> JobResult<Value> {
+        self.dispatch_as(&Caller::window_stdio(), method, params)
+    }
+
+    pub(crate) fn dispatch_as(
+        &self,
+        caller: &Caller<'_>,
+        method: &str,
+        params: &Value,
+    ) -> JobResult<Value> {
+        // Before the vault lock is taken: the hook takes it in short pieces and holds none while it waits
+        // on the network.
+        if method.starts_with("vault.agent.") {
+            return match &self.agent {
+                Some(hook) => hook.call(
+                    caller,
+                    method,
+                    params,
+                    &VaultAccess {
+                        path: &self.path,
+                        vault: &*self.vault,
+                    },
+                ),
+                None => Err(refuse(
+                    "agent_unavailable",
+                    "this build has no agent access",
+                )),
+            };
+        }
         // The device methods wait on the OS and the person, so they run with no vault lock held.
         if matches!(
             method,
@@ -309,6 +537,9 @@ impl VaultCommands {
                     .get("collection")
                     .and_then(Value::as_str)
                     .unwrap_or("Personal");
+                if first.trim() == AGENT_COLLECTION {
+                    return Err(reserved_collection());
+                }
                 let (vault, kit) =
                     Vault::create(&self.path, text(params, "password")?, first, self.kdf)
                         .map_err(vault_error)?;
@@ -355,6 +586,9 @@ impl VaultCommands {
                 if let Some(vault) = slot.as_mut() {
                     vault.lock();
                 }
+                if let Some(hook) = &self.agent {
+                    hook.on_lock();
+                }
                 self.status(&slot)
             }
             "vault.generate" => {
@@ -388,23 +622,42 @@ impl VaultCommands {
                         self.status(&slot)
                     }
                     "vault.collections" => Ok(
-                        json!({ "collections": vault.collections().map_err(vault_error)?.iter().map(collection_json).collect::<Vec<_>>() }),
+                        json!({ "collections": vault.collections().map_err(vault_error)?.iter().filter(|c| c.name != AGENT_COLLECTION).map(collection_json).collect::<Vec<_>>() }),
                     ),
-                    "vault.collection.add" => Ok(collection_json(
-                        &vault
-                            .add_collection(text(params, "name")?)
-                            .map_err(vault_error)?,
-                    )),
-                    "vault.list" => Ok(
-                        json!({ "items": vault.list().map_err(vault_error)?.iter().map(summary_json).collect::<Vec<_>>() }),
-                    ),
-                    "vault.get" => Ok(summary_json(
-                        &vault.get(text(params, "id")?).map_err(vault_error)?,
-                    )),
-                    "vault.matches" => Ok(
-                        json!({ "items": vault.matches_for(text(params, "url")?).map_err(vault_error)?.iter().map(summary_json).collect::<Vec<_>>() }),
-                    ),
+                    "vault.collection.add" => {
+                        // `add_collection` trims the name, so the reserved name is compared trimmed.
+                        let name = text(params, "name")?;
+                        if name.trim() == AGENT_COLLECTION {
+                            return Err(reserved_collection());
+                        }
+                        Ok(collection_json(
+                            &vault.add_collection(name).map_err(vault_error)?,
+                        ))
+                    }
+                    "vault.list" => {
+                        let hidden = agent_collection_id(vault)?;
+                        Ok(
+                            json!({ "items": vault.list().map_err(vault_error)?.iter().filter(|i| hidden.as_deref() != Some(i.collection.as_str())).map(summary_json).collect::<Vec<_>>() }),
+                        )
+                    }
+                    "vault.get" => {
+                        let item = vault.get(text(params, "id")?).map_err(vault_error)?;
+                        if agent_collection_id(vault)?.as_deref() == Some(item.collection.as_str())
+                        {
+                            return Err(reserved_item());
+                        }
+                        Ok(summary_json(&item))
+                    }
+                    "vault.matches" => {
+                        let hidden = agent_collection_id(vault)?;
+                        Ok(
+                            json!({ "items": vault.matches_for(text(params, "url")?).map_err(vault_error)?.iter().filter(|i| hidden.as_deref() != Some(i.collection.as_str())).map(summary_json).collect::<Vec<_>>() }),
+                        )
+                    }
                     "vault.reveal" => {
+                        if in_agent_collection(vault, text(params, "id")?)? {
+                            return Err(reserved_item());
+                        }
                         let secret = vault
                             .reveal(text(params, "id")?, text(params, "field")?)
                             .map_err(vault_error)?;
@@ -423,9 +676,20 @@ impl VaultCommands {
                                 .collect::<JobResult<_>>()?,
                             Some(_) => return Err(refuse("invalid", "`origins` must be a list")),
                         };
+                        // Neither a save into the reserved collection nor a save over one of its items (which
+                        // would move it) is allowed.
+                        let target = text(params, "collection")?;
+                        if agent_collection_id(vault)?.as_deref() == Some(target) {
+                            return Err(reserved_item());
+                        }
+                        if let Some(existing) = params.get("id").and_then(Value::as_str) {
+                            if in_agent_collection(vault, existing)? {
+                                return Err(reserved_item());
+                            }
+                        }
                         let draft = ItemDraft {
                             id: params.get("id").and_then(Value::as_str).map(str::to_string),
-                            collection: text(params, "collection")?.to_string(),
+                            collection: target.to_string(),
                             kind: parse_kind(text(params, "kind")?)?,
                             title: text(params, "title")?.to_string(),
                             username: params
@@ -444,6 +708,9 @@ impl VaultCommands {
                         ))
                     }
                     "vault.delete" => {
+                        if in_agent_collection(vault, text(params, "id")?)? {
+                            return Err(reserved_item());
+                        }
                         vault.delete(text(params, "id")?).map_err(vault_error)?;
                         Ok(json!({ "deleted": true }))
                     }
@@ -593,6 +860,9 @@ impl CommandSet for VaultCommands {
         if let Ok(mut slot) = self.vault.lock() {
             #[cfg(feature = "protected-unlock")]
             self.lock_epoch.fetch_add(1, Ordering::SeqCst);
+            if let Some(hook) = &self.agent {
+                hook.on_lock();
+            }
             *slot = None;
         }
     }

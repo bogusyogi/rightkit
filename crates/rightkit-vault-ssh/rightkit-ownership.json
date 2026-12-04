@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-vault-ssh",
+  "capabilities": [
+    {
+      "capability": "vault-ssh-agent",
+      "summary": "RightPass sign-only SSH agent: ssh-agent wire protocol server over a stream, session-bind verification, per-key host/session/confirm/expiry policy, engine-side signing helper; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

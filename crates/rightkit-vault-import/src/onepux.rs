@@ -1,0 +1,528 @@
+//! 1Password 1PUX: a zip archive whose `export.data` is JSON (accounts, vaults, items, sections, fields). Only
+//! `export.data` is read; attachment files in the archive are counted in a note and never opened. Every key an
+//! item holds is either mapped here or named in the item's `unmapped` list.
+
+use std::io::{Cursor, Read};
+
+use rightkit_password_vault::ItemKind;
+use serde_json::Value;
+use zeroize::Zeroizing;
+
+use crate::assemble::{source_ref, Collector, Work};
+use crate::error::{Error, Result};
+use crate::model::{ImportBatch, Limits, SourceFormat};
+use crate::walk::{is_empty_value, parse_json, scalar_text, Walk};
+
+/// Display hints on a field: how 1Password draws it, not data.
+const FIELD_PRESENTATION: [&str; 6] = [
+    "guarded",
+    "multiline",
+    "dontGenerate",
+    "inputTraits",
+    "placeholder",
+    "clipboardFilter",
+];
+/// Metadata 1Password derives from the item (display subtitle, strength, icons). Not stored; named once in a note.
+const DERIVED: [&str; 5] = ["ainfo", "pbi", "pgrp", "ps", "icons"];
+
+fn read_export_data(bytes: &[u8], limits: &Limits) -> Result<Zeroizing<Vec<u8>>> {
+    if bytes.len() > limits.max_bytes {
+        return Err(Error::TooLarge {
+            limit: limits.max_bytes,
+        });
+    }
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|_| Error::format("archive", "not a readable zip file"))?;
+    if archive.len() > limits.max_archive_entries {
+        return Err(Error::TooManyItems {
+            limit: limits.max_archive_entries,
+            at: "archive entries".to_string(),
+        });
+    }
+    let file = archive
+        .by_name("export.data")
+        .map_err(|_| Error::format("archive", "the archive has no export.data entry"))?;
+    let declared = usize::try_from(file.size()).unwrap_or(usize::MAX);
+    if declared > limits.max_bytes {
+        return Err(Error::TooLarge {
+            limit: limits.max_bytes,
+        });
+    }
+    let mut buf = Zeroizing::new(Vec::<u8>::with_capacity(declared));
+    let cap = limits.max_bytes as u64 + 1;
+    file.take(cap)
+        .read_to_end(&mut buf)
+        .map_err(|_| Error::format("archive", "export.data could not be inflated"))?;
+    if buf.len() > limits.max_bytes {
+        return Err(Error::TooLarge {
+            limit: limits.max_bytes,
+        });
+    }
+    Ok(buf)
+}
+
+fn entry_count(bytes: &[u8]) -> usize {
+    zip::ZipArchive::new(Cursor::new(bytes))
+        .map(|a| a.len())
+        .unwrap_or(0)
+}
+
+pub(crate) fn import(bytes: &[u8], limits: &Limits) -> Result<ImportBatch> {
+    let data = read_export_data(bytes, limits)?;
+    let json = parse_json(&data, limits)?;
+    let mut root = Walk::new(&json.0)
+        .ok_or_else(|| Error::format("export.data", "the top level is not a JSON object"))?;
+    let accounts = root
+        .arr("accounts")
+        .ok_or_else(|| Error::format("export.data", "there is no `accounts` list"))?;
+    let mut c = Collector::new(SourceFormat::OnePasswordPux, *limits);
+    for key in root.leftover("export.data.") {
+        c.note(format!("top-level key `{key}` is not read"));
+    }
+    let multiple_accounts = accounts.len() > 1;
+    for (ai, account) in accounts.iter().enumerate() {
+        let Some(mut aw) = Walk::new(account) else {
+            c.note(format!(
+                "account {} is not a JSON object and was not read",
+                ai + 1
+            ));
+            continue;
+        };
+        aw.skip(&["attrs"]);
+        let vaults = aw.arr("vaults");
+        for key in aw.leftover("account.") {
+            c.note(format!("account {} key `{key}` is not read", ai + 1));
+        }
+        let Some(vaults) = vaults else {
+            continue;
+        };
+        for (vi, vault) in vaults.iter().enumerate() {
+            let Some(mut vw) = Walk::new(vault) else {
+                c.note(format!(
+                    "vault {} is not a JSON object and was not read",
+                    vi + 1
+                ));
+                continue;
+            };
+            let name = vw
+                .obj("attrs")
+                .and_then(Walk::new)
+                .and_then(|mut a| a.text("name"))
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let items = vw.arr("items");
+            for key in vw.leftover("vault.") {
+                c.note(format!("vault {} key `{key}` is not read", vi + 1));
+            }
+            let Some(items) = items else {
+                continue;
+            };
+            for (ii, item) in items.iter().enumerate() {
+                let record = if multiple_accounts {
+                    format!("account {} vault {} item {}", ai + 1, vi + 1, ii + 1)
+                } else {
+                    format!("vault {} item {}", vi + 1, ii + 1)
+                };
+                process_item(&mut c, item, &record, &name)?;
+            }
+        }
+    }
+    c.note(format!(
+        "1PUX derived display metadata ({}) is not stored.",
+        DERIVED.join(", ")
+    ));
+    let entries = entry_count(bytes);
+    if entries > 1 {
+        c.note(format!(
+            "the archive holds {entries} entries; attachment files were not read, so documents and file fields must be attached again."
+        ));
+    }
+    c.note("1Password passkeys are not carried by 1PUX as importable keys: any site that used one must be registered again.");
+    Ok(c.finish())
+}
+
+fn category_kind(category: &str) -> Option<ItemKind> {
+    match category {
+        "001" | "005" => Some(ItemKind::Login),
+        "002" => Some(ItemKind::Card),
+        "003" => Some(ItemKind::Note),
+        "004" => Some(ItemKind::Identity),
+        "112" => Some(ItemKind::ApiCredential),
+        "114" => Some(ItemKind::SshKey),
+        _ => None,
+    }
+}
+
+fn host_of(url: &str) -> Option<String> {
+    let rest = url.trim().strip_prefix("https://")?;
+    let host = rest.split(['/', '?', '#', ':']).next()?;
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_ascii_lowercase())
+    }
+}
+
+fn process_item(c: &mut Collector, item: &Value, record: &str, vault_name: &str) -> Result<()> {
+    let Some(mut w) = Walk::new(item) else {
+        return c.reject(
+            "unknown",
+            source_ref(record, ""),
+            "the item is not a JSON object",
+        );
+    };
+    let uuid = w.scalar("uuid");
+    let fav = w.scalar("favIndex");
+    let created = w.scalar("createdAt");
+    let updated = w.scalar("updatedAt");
+    let state = w.text("state").unwrap_or("").to_string();
+    let category = w.text("categoryUuid").unwrap_or("").to_string();
+    let mut ov = w.obj("overview").and_then(Walk::new);
+    let mut details = w.obj("details").and_then(Walk::new);
+    let title = ov
+        .as_mut()
+        .and_then(|o| o.text("title"))
+        .unwrap_or("")
+        .to_string();
+    let Some(kind) = category_kind(&category) else {
+        let shown: String = category
+            .chars()
+            .filter(|ch| ch.is_ascii_alphanumeric())
+            .take(12)
+            .collect();
+        return c.reject(
+            "unknown",
+            source_ref(record, &title),
+            format!(
+                "category `{shown}` is not supported by this importer; recreate the item by hand"
+            ),
+        );
+    };
+
+    let mut work = Work::new(record, &title, kind);
+    if !vault_name.is_empty() {
+        work.folder = Some(vault_name.to_string());
+    }
+    if let Some(u) = &uuid {
+        work.field("source_id", u);
+    }
+    if let Some(f) = &fav {
+        if f != "0" {
+            work.field("favorite", "true");
+        }
+    }
+    if let Some(t) = &created {
+        work.field("source_created", t);
+    }
+    if let Some(t) = &updated {
+        work.field("source_updated", t);
+    }
+    match state.as_str() {
+        "" | "active" => {}
+        "archived" => {
+            work.field("archived", "true");
+            work.flag("archived_in_source");
+        }
+        "trashed" | "deleted" => {
+            work.field("deleted_in_source", "true");
+            work.flag("deleted_in_source");
+        }
+        _ => work.unmapped("state"),
+    }
+
+    let mut saw_passkey = false;
+    let mut first_url: Option<String> = None;
+
+    if let Some(o) = ov.as_mut() {
+        if let Some(url) = o.text("url") {
+            work.url(url);
+            first_url = Some(url.to_string());
+        }
+        if let Some(urls) = o.arr("urls") {
+            for (n, entry) in urls.iter().enumerate() {
+                match Walk::new(entry) {
+                    Some(mut e) => {
+                        e.skip(&["label"]);
+                        if let Some(url) = e.text("url") {
+                            work.url(url);
+                            if first_url.is_none() {
+                                first_url = Some(url.to_string());
+                            }
+                        }
+                        for name in e.leftover(&format!("overview.urls[{}].", n + 1)) {
+                            work.unmapped(name);
+                        }
+                    }
+                    None => work.unmapped(format!("overview.urls[{}]", n + 1)),
+                }
+            }
+        }
+        if let Some(tags) = o.arr("tags") {
+            let joined: Vec<&str> = tags.iter().filter_map(Value::as_str).collect();
+            if joined.len() != tags.len() {
+                work.unmapped("overview.tags (non-text entries)");
+            }
+            work.field("tags", &joined.join(", "));
+        }
+        o.skip(&DERIVED);
+        for name in o.leftover("overview.") {
+            work.unmapped(name);
+        }
+    }
+
+    if let Some(d) = details.as_mut() {
+        if let Some(note) = d.text("notesPlain") {
+            work.secret("note", note);
+        }
+        if d.has_data("passwordHistory") {
+            work.unmapped("details.passwordHistory");
+        }
+        if d.has_data("documentAttributes") {
+            work.unmapped("details.documentAttributes (attachment)");
+        }
+        d.skip(&["passwordHistory", "documentAttributes"]);
+        if let Some(fields) = d.arr("loginFields") {
+            for (n, entry) in fields.iter().enumerate() {
+                let Some(mut f) = Walk::new(entry) else {
+                    work.unmapped(format!("details.loginFields[{}]", n + 1));
+                    continue;
+                };
+                let value = f.scalar("value");
+                let designation = f.text("designation").unwrap_or("").to_string();
+                let name = f.text("name").unwrap_or("").to_string();
+                let id = f.text("id").unwrap_or("").to_string();
+                let field_type = f.text("fieldType").unwrap_or("").to_string();
+                for left in f.leftover(&format!("details.loginFields[{}].", n + 1)) {
+                    work.unmapped(left);
+                }
+                let Some(value) = value else {
+                    continue;
+                };
+                if value.is_empty() {
+                    continue;
+                }
+                match designation.as_str() {
+                    "username" if work.username.is_none() => work.username = Some(value),
+                    "password" => work.secret("password", &value),
+                    _ => {
+                        let label = if !name.is_empty() {
+                            name.as_str()
+                        } else {
+                            id.as_str()
+                        };
+                        let label = if label.is_empty() {
+                            "login field"
+                        } else {
+                            label
+                        };
+                        if field_type == "P" {
+                            work.custom_secret(label, &value);
+                        } else {
+                            work.custom_field(label, &value);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(sections) = d.arr("sections") {
+            for (sn, entry) in sections.iter().enumerate() {
+                let Some(mut s) = Walk::new(entry) else {
+                    work.unmapped(format!("details.sections[{}]", sn + 1));
+                    continue;
+                };
+                let stitle = s.text("title").unwrap_or("").trim().to_string();
+                s.skip(&["name", "hideAddAnother"]);
+                if let Some(fields) = s.arr("fields") {
+                    for (fnum, fentry) in fields.iter().enumerate() {
+                        let prefix = format!("details.sections[{}].fields[{}]", sn + 1, fnum + 1);
+                        match Walk::new(fentry) {
+                            Some(mut f) => {
+                                if map_field(&mut work, kind, &stitle, &mut f, &prefix) {
+                                    saw_passkey = true;
+                                }
+                            }
+                            None => work.unmapped(prefix),
+                        }
+                    }
+                }
+                for left in s.leftover(&format!("details.sections[{}].", sn + 1)) {
+                    work.unmapped(left);
+                }
+            }
+        }
+        for left in d.leftover("details.") {
+            if left.to_lowercase().contains("passkey") {
+                saw_passkey = true;
+            } else {
+                work.unmapped(left);
+            }
+        }
+    }
+    for left in w.leftover("") {
+        if left.to_lowercase().contains("passkey") {
+            saw_passkey = true;
+        } else {
+            work.unmapped(left);
+        }
+    }
+
+    if saw_passkey {
+        let host = first_url.as_deref().and_then(host_of);
+        c.register_again(
+            source_ref(record, &title),
+            host,
+            "1Password does not export passkeys in 1PUX; register a new passkey with RightPass for this site",
+        )?;
+    }
+    c.accept(work)
+}
+
+/// Map one section field. Returns true when the field is a passkey (never mapped: it cannot be exported).
+fn map_field(work: &mut Work, kind: ItemKind, section: &str, f: &mut Walk, prefix: &str) -> bool {
+    let title = f.text("title").unwrap_or("").trim().to_string();
+    let id = f.text("id").unwrap_or("").to_string();
+    if format!("{title} {id}").to_lowercase().contains("passkey") {
+        return true;
+    }
+    f.skip(&FIELD_PRESENTATION);
+    let value = f.obj("value");
+    for left in f.leftover(&format!("{prefix}.")) {
+        work.unmapped(left);
+    }
+    let Some(value) = value.and_then(Value::as_object) else {
+        return false;
+    };
+    let label = {
+        let base = if !title.is_empty() {
+            title.as_str()
+        } else {
+            id.as_str()
+        };
+        let base = if base.is_empty() { "field" } else { base };
+        if section.is_empty() {
+            base.to_string()
+        } else {
+            format!("{section}.{base}")
+        }
+    };
+    // Where this field lands when 1Password's own field id says what it is.
+    let slot: Option<(&str, bool)> = match (kind, id.as_str()) {
+        (ItemKind::Card, "ccnum") => Some(("number", true)),
+        (ItemKind::Card, "cvv") => Some(("cvc", true)),
+        (ItemKind::Card, "pin") => Some(("pin", true)),
+        (ItemKind::Card, "expiry") => Some(("expiry", false)),
+        (ItemKind::Card, "cardholder") => Some(("cardholder", false)),
+        (ItemKind::Card, "type") => Some(("card_type", false)),
+        (ItemKind::Card, "validFrom") => Some(("valid_from", false)),
+        (ItemKind::Login, "password") => Some(("password", true)),
+        (ItemKind::ApiCredential, "credential") => Some(("token", true)),
+        _ => None,
+    };
+    let put_text = |work: &mut Work, text: &str| match slot {
+        Some((name, true)) => work.secret(name, text),
+        Some((name, false)) => work.field(name, text),
+        None => work.custom_field(&label, text),
+    };
+    let put_secret = |work: &mut Work, text: &str| match slot {
+        Some((name, _)) => work.secret(name, text),
+        None => work.custom_secret(&label, text),
+    };
+    for (key, v) in value {
+        if is_empty_value(v) {
+            continue;
+        }
+        let name = format!("{prefix}.value.{key}");
+        match key.as_str() {
+            "string" | "url" | "phone" | "menu" | "gender" | "reference" | "creditCardType"
+            | "cardType" | "date" => match scalar_text(v) {
+                Some(text) => put_text(work, &text),
+                None => work.unmapped(name),
+            },
+            "concealed" | "creditCardNumber" => match scalar_text(v) {
+                Some(text) => put_secret(work, &text),
+                None => work.unmapped(name),
+            },
+            "totp" => match scalar_text(v) {
+                Some(text) => {
+                    if work.secrets.contains_key("totp_seed") {
+                        work.custom_secret(&label, &text);
+                    } else {
+                        work.secret("totp_seed", &text);
+                    }
+                }
+                None => work.unmapped(name),
+            },
+            "monthYear" => match v.as_u64() {
+                Some(n) => put_text(work, &format!("{:04}-{:02}", n / 100, n % 100)),
+                None => match scalar_text(v) {
+                    Some(text) => put_text(work, &text),
+                    None => work.unmapped(name),
+                },
+            },
+            "email" => match v {
+                Value::Object(_) => {
+                    if let Some(mut e) = Walk::new(v) {
+                        if let Some(addr) = e.text("email_address") {
+                            put_text(work, addr);
+                        }
+                        for left in e.leftover(&format!("{name}.")) {
+                            work.unmapped(left);
+                        }
+                    }
+                }
+                _ => match scalar_text(v) {
+                    Some(text) => put_text(work, &text),
+                    None => work.unmapped(name),
+                },
+            },
+            "address" => match Walk::new(v) {
+                Some(mut a) => {
+                    for k in a.keys() {
+                        if let Some(text) = a.scalar(&k) {
+                            work.custom_field(&format!("{label}.{k}"), &text);
+                        }
+                    }
+                    for left in a.leftover(&format!("{name}.")) {
+                        work.unmapped(left);
+                    }
+                }
+                None => work.unmapped(name),
+            },
+            "sshKey" => match Walk::new(v) {
+                Some(mut k) => {
+                    if let Some(private) = k.text("privateKey") {
+                        work.secret("private_key", private);
+                    }
+                    if let Some(mut meta) = k.obj("metadata").and_then(Walk::new) {
+                        for (mk, mv) in meta_pairs(&mut meta) {
+                            work.field(&format!("ssh.{mk}"), &mv);
+                        }
+                        for left in meta.leftover(&format!("{name}.metadata.")) {
+                            work.unmapped(left);
+                        }
+                    }
+                    for left in k.leftover(&format!("{name}.")) {
+                        work.unmapped(left);
+                    }
+                }
+                None => work.unmapped(name),
+            },
+            "file" => work.unmapped(format!("{prefix} (file attachment `{label}`)")),
+            _ => work.unmapped(name),
+        }
+    }
+    false
+}
+
+/// Every scalar entry of an object, marking them consumed.
+fn meta_pairs(w: &mut Walk) -> Vec<(String, String)> {
+    let keys = w.keys();
+    let mut out = Vec::new();
+    for k in keys {
+        if let Some(text) = w.scalar(&k) {
+            out.push((k, text));
+        }
+    }
+    out
+}

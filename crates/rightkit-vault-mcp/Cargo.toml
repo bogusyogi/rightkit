@@ -1,0 +1,24 @@
+[package]
+name = "rightkit-vault-mcp"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "The RightPass agent surface: a typed-tools-only MCP server (stdio) and a thin Rust SDK for agents. An agent can use a credential and never read it: the engine runs the connector, so no credential ever reaches this crate; no vault search, no generic HTTP, no process tool, no approval tool, results are redacted connector output, receipts and status only."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["password-manager", "agents", "mcp", "credentials", "policy"]
+categories = ["authentication", "development-tools"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+# Staged outside the RightKit workspace. Path dependencies are absolute until the crate moves into `crates/`.
+[dependencies]
+rightkit-mcp = { version = "0.10.1", path = "../rightkit-mcp", default-features = false }
+rightkit-daemon = { version = "0.9.5", path = "../rightkit-daemon" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "no thread, timer or listener of its own: it holds one rightkit-daemon client connection to the engine for the life of a DaemonEngine (closed on drop, re-opened on demand, never polled), the stdio server runs on the caller's thread, and the SDK holds one rightkit-mcp stdio client whose resources that crate declares."

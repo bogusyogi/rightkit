@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-vault-mcp",
+  "capabilities": [
+    {
+      "capability": "vault-agent-mcp",
+      "summary": "RightPass agent surface: typed-tools-only MCP server over stdio and a thin Rust SDK; every access decision is made by policy::authorize inside the engine, which runs the connectors gateway so no credential reaches this crate; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

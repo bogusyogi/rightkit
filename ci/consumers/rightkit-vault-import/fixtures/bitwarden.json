@@ -1,0 +1,158 @@
+{
+ "encrypted": false,
+ "folders": [
+  {
+   "id": "f1",
+   "name": "Personal"
+  },
+  {
+   "id": "f2",
+   "name": "Work"
+  }
+ ],
+ "items": [
+  {
+   "id": "b1",
+   "organizationId": null,
+   "folderId": "f1",
+   "type": 1,
+   "reprompt": 0,
+   "name": "BW Login",
+   "notes": "BWnote-secret-Quebec-31",
+   "favorite": true,
+   "fields": [
+    {
+     "name": "pin",
+     "value": "BWhidden-Romeo-9024",
+     "type": 1
+    },
+    {
+     "name": "region",
+     "value": "eu",
+     "type": 0
+    },
+    {
+     "name": "linked",
+     "value": null,
+     "type": 3,
+     "linkedId": 100
+    }
+   ],
+   "login": {
+    "uris": [
+     {
+      "match": null,
+      "uri": "https://bw.example.test/login"
+     }
+    ],
+    "username": "mia@example.test",
+    "password": "BWpw-Sierra-2Ft74xL",
+    "totp": "BWTOTP-Tango-fixture"
+   },
+   "collectionIds": null,
+   "revisionDate": "2024-01-02T00:00:00.000Z",
+   "creationDate": "2023-01-02T00:00:00.000Z",
+   "deletedDate": null
+  },
+  {
+   "id": "b2",
+   "folderId": "f2",
+   "type": 1,
+   "name": "BW Passkey Login",
+   "login": {
+    "uris": [
+     {
+      "match": 1,
+      "uri": "https://pk2.example.test"
+     }
+    ],
+    "username": "nina@example.test",
+    "password": "BWpw-Uniform-7Gh02yM",
+    "fido2Credentials": [
+     {
+      "credentialId": "cred-fixture-001",
+      "keyType": "public-key",
+      "keyAlgorithm": "ECDSA",
+      "keyCurve": "P-256",
+      "keyValue": "BWkey-Victor-PRIVATEKEYFIXTURE",
+      "rpId": "pk2.example.test",
+      "rpName": "PK2",
+      "userHandle": "uh-001",
+      "userName": "nina@example.test",
+      "counter": "0",
+      "userDisplayName": "Nina",
+      "discoverable": "true",
+      "creationDate": "2024-01-01T00:00:00.000Z"
+     }
+    ]
+   }
+  },
+  {
+   "id": "b3",
+   "type": 2,
+   "name": "BW Note",
+   "notes": "BWnote-secret-Whiskey-66",
+   "secureNote": {
+    "type": 0
+   }
+  },
+  {
+   "id": "b4",
+   "type": 3,
+   "name": "BW Card",
+   "card": {
+    "cardholderName": "Test Holder",
+    "brand": "Visa",
+    "number": "4333333333333333",
+    "expMonth": "11",
+    "expYear": "2031",
+    "code": "BWcvv-Xray-70311"
+   }
+  },
+  {
+   "id": "b5",
+   "type": 4,
+   "name": "BW Identity",
+   "identity": {
+    "firstName": "Test",
+    "lastName": "Person",
+    "email": "t.person@example.test",
+    "ssn": "BWssn-Yankee-000-00-0000",
+    "address1": "2 Test Rd"
+   }
+  },
+  {
+   "id": "b6",
+   "type": 5,
+   "name": "BW Ssh",
+   "sshKey": {
+    "privateKey": "BWssh-Zulu-PRIVATEKEYFIXTURE",
+    "publicKey": "ssh-ed25519 AAAAFIXTURE",
+    "keyFingerprint": "SHA256:fixture"
+   }
+  },
+  {
+   "id": "b7",
+   "type": 1,
+   "name": "BW Odd",
+   "login": {
+    "username": "oscar",
+    "password": "BWpw-Alpha2-5Jk19dS",
+    "uris": [
+     {
+      "uri": "https://odd.example.test"
+     }
+    ],
+    "mystery": "keep-me"
+   },
+   "somethingNew": {
+    "a": 1
+   }
+  },
+  {
+   "id": "b8",
+   "type": 9,
+   "name": "BW Unknown Type"
+  }
+ ]
+}

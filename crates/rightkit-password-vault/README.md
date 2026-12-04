@@ -21,6 +21,10 @@ A local encrypted credential vault for a password manager: one file that opens o
 
 The host says where the device Secret Key is kept by implementing `engine::SecretKeyStore`. Feature `os-keystore` adds `engine::OsKeyStore`, which keeps it in the OS credential store through `rightkit-credentials`. A device with no stored Secret Key answers `secret_key_needed` until the owner types it from the kit.
 
+### Agent hook
+
+`engine::AgentHook` is the extension point for agent access; this crate knows no connector. `VaultCommands::with_agent(hook)` installs it and hands it a `VaultHandle` once (`AgentHook::attach_vault`). The module that implements it is `rightkit-vault-agent`. Every `vault.agent.*` call goes to the hook with a `Caller` (`Channel::Window`, `Channel::Agent` or `Channel::Other`, a connection id and a `PeerCheck` over the OS-verified peer) before the vault lock is taken; without a hook it answers `agent_unavailable`. `engine::AGENT_METHODS` are the nine the agent endpoint may call, `AGENT_WINDOW_METHODS` the six only the window may (approvals, decide, principals, pair, revoke, receipts). `AgentHook::on_lock` runs under the vault lock on `vault.lock`, the idle lock, session events and shutdown. The hook keeps its sealed state in the reserved collection `AGENT_COLLECTION`, which the window methods neither list, show, edit nor delete (`reserved`).
+
 ## Matching
 
 A credential fills only where the owner saved it: the exact scheme, host and port, or an alias the owner listed. There are no
@@ -38,8 +42,11 @@ window and the CLI are thin clients.
 - Owner-only socket or named pipe; the peer's uid or SID is checked on every accept.
 - Every call checks that the caller is signed by `signer` (`PeerPolicy`: macOS team identifier, Windows Authenticode
   signer). The `hello` app label only picks the method list.
-- The window app may call every `vault.*` method. The CLI app may call `CLI_METHODS` only: `vault.status`, `vault.lock`,
-  `vault.list`, `vault.matches`, `vault.generate`. It can never reveal, unlock, save or delete.
+- The window app may call every `vault.*` method except the agent endpoint's. The CLI app may call `CLI_METHODS` only:
+  `vault.status`, `vault.lock`, `vault.list`, `vault.matches`, `vault.generate`. It can never reveal, unlock, save or
+  delete, and it gets no `vault.agent.*` method.
+- `BrokerConfig::agent_app(label)` adds the agent endpoint (the MCP server). That label may call `AGENT_METHODS` only and
+  none of the window's or the CLI's methods; its calls do not refresh the idle lock. Unset, there is no agent endpoint.
 - The keys drop after `idle_lock` without a call (5 minutes by default; checked every 5 s), on `Broker::lock_now` (call it
   on session lock, suspend and user switch) and when the broker drops.
 

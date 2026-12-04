@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-vault-health",
+  "capabilities": [
+    {
+      "capability": "vault-health",
+      "summary": "Local reused, duplicate, weak and old credential detection reporting ids and scores only, plus an opt-in k-anonymity breach check behind a trait; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

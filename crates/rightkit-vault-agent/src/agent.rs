@@ -1,0 +1,2966 @@
+//! Agent access, engine side (RightPass W4-04 / W4-05): use, never read.
+//!
+//! The engine process runs the connector `Gateway` itself. No method in this module returns a secret to
+//! any client. An agent asks for a typed action (`vault.agent.call`); the engine authorizes it with
+//! `policy::authorize` on its own clock and its own grants, reads the one credential field out of the
+//! unlocked vault inside this process, sends the request, and answers with the allow-listed, redacted
+//! result and a receipt id. The credential is a `SecretString` that lives for one call, is never put in
+//! a `Value`, a log, a receipt or an error, and is searched for by value (raw and percent-encoded) in
+//! everything that leaves the module.
+//!
+//! # Methods
+//!
+//! Agent endpoint (`Channel::Agent`; the connection must say `hello` first and stay bound):
+//!
+//! | Method | Params | Answer |
+//! | --- | --- | --- |
+//! | `vault.agent.hello` | `{principal_id, harness?, client?}` | `{principal_id, display_name, status}` |
+//! | `vault.agent.services` | `{filter?}` | `{services: [{alias, connector, actions[], expires_at?}]}` |
+//! | `vault.agent.call` | `{service, action, args?, task_id, idempotency_key?}` | `{status, request_id?, result?: {value, truncated, http_status}, receipt_id?, error_code?, expires_at?}` |
+//! | `vault.agent.request` | `{service, operation, target?, task_id, reason, duration_seconds?}` (an agent-sent `plan` is ignored) | `{status, request_id?, receipt_id?, error_code?, expires_at?}` |
+//! | `vault.agent.request.status` | `{request_id}` | `{status, request_id, expires_at?}` |
+//! | `vault.agent.request.cancel` | `{request_id}` | `{status, request_id}` |
+//! | `vault.agent.receipt` | `{receipt_id}` | receipt view (this principal's only) |
+//! | `vault.agent.browser_login` | `{service, session, task_id, reason}` | `{status: "unavailable"}` |
+//! | `vault.agent.ssh_sign` | `{key, request_id, task_id}` | `{status: "unavailable"}` |
+//!
+//! Window endpoint (`Channel::Window`; a connection that ever said `hello` is refused here):
+//!
+//! | Method | Params | Answer |
+//! | --- | --- | --- |
+//! | `vault.agent.approvals` | | `{approvals: [{request_id, plan_hash, principal, service, connector, action, host, method, path, exact, ...}]}` |
+//! | `vault.agent.decide` | `{request_id, decision: "approve"\|"deny", plan_hash (required to approve), duration_seconds?, uses?}` | `{request_id, status, expires_at?, uses?}` |
+//! | `vault.agent.principals` | | `{principals: [...]}` |
+//! | `vault.agent.pair` | `{display_name, harness, peer: {executable, user?}, aliases?: [{alias, connector, item_id, secret_field?}], ssh_keys?: [item_id], principal_id?}` | `{principal_id, status}` |
+//! | `vault.agent.revoke` | `{principal_id}` | `{principal_id, status, grants_removed}` |
+//! | `vault.agent.receipts` | `{principal_id?, limit?}` | `{receipts: [...]}` |
+//!
+//! `status` is one of `ok`, `approval_required`, `denied`, `unavailable`, `expired`, `invalid_request`,
+//! `upstream_error`, `transport_failure`, `response_rejected`, `cancelled`. `error_code` is one of a fixed
+//! set: `denied`, `rate_limited`, `too_many_pending`, `invalid`, `duplicate_key`, `key_reuse`, `expired`,
+//! `secret_unavailable`, `upstream_error`, `transport`, `response_rejected`, `withheld`, `unavailable`.
+//! An unknown alias and an alias outside the principal's pairing both answer `denied`.
+//!
+//! # Where state lives
+//!
+//! Persistent state is two sealed items of the vault itself, in one reserved collection
+//! (`AGENT_COLLECTION`): a `Note` titled [`STATE_TITLE`] (principals, grants, idempotency keys) and a `Note`
+//! titled [`RECEIPTS_TITLE`] (the receipts log, 1000 entries or 90 days). Each holds its JSON in one
+//! *secret* field named `state`, so `vault.list` and `vault.get` show only the field name, and every write
+//! goes through `Vault::save`, so it is sealed under a fresh item key under the collection key under the
+//! root key and written atomically with the rest of the vault file. Nothing is written while the vault is
+//! locked, and the decrypted copy held here is dropped by [`AgentHook::on_lock`]. The pending-approval queue,
+//! the connection bindings and the rate counters are memory only: a lock or a restart cancels queued
+//! requests, as `04_Agent_Access.md` section 11 says.
+//!
+//! # Lock order
+//!
+//! Vault lock first, then this module's state lock, never the reverse. The network phase of a call holds
+//! neither: the vault lock is taken for one `reveal` and released before a byte is sent.
+//!
+//! # SSH signing
+//!
+//! `vault.agent.ssh_sign` stays status-only (INTEGRATION-DECISIONS 4). Signing happens on the per-principal
+//! SSH endpoints the host runs: [`AgentEngine::ssh_principals`] says which principals have one and
+//! [`AgentEngine::ssh_signer`] is the `rightkit_vault_ssh::SshSigner` for one principal. A principal's keys are
+//! the vault `SshKey` items the owner listed in `ssh_keys` when pairing; the signer lists and signs those and no
+//! others. It reaches the vault through the [`VaultHandle`] the vault command set gave the hook
+//! ([`AgentHook::attach_vault`]), never through a hook call's `VaultAccess`. A sign request is judged by the key's
+//! own constraints; when the key says confirm, a pending entry (`ssh: true`, plan hash over principal, key, host
+//! and the SHA-256 of the data, plus a fresh nonce) goes to the same queue the window decides on, and the signer
+//! waits on a `Condvar` with no vault lock held. After the wait, the principal's pairing, the key, its policy and
+//! the vault's lock state are checked again and the seed is read, used and zeroized in one critical section.
+//! No signature leaves the engine without its receipt being written.
+//!
+//! # Identity
+//!
+//! A principal is paired by the owner's window with an OS peer expectation (an absolute executable path,
+//! optionally a user SID or uid). `hello` binds the principal to the connection only if the host's
+//! [`PeerCheck`] confirms the peer is that executable; the binding is re-checked on every call, dropped
+//! when the connection closes, when the vault locks and when the principal is revoked. No method takes a
+//! principal: the principal is the connection's binding. The peer expectation names the program, not the
+//! agent running it; see the open risks in INTEGRATION.md.
+
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use rightkit_password_vault::engine::{
+    AgentHook, Caller, Channel, JobError, JobResult, VaultAccess, VaultHandle, AGENT_COLLECTION,
+    AGENT_METHODS, AGENT_WINDOW_METHODS,
+};
+use rightkit_password_vault::policy::{
+    authorize, ApprovalMode, Decision, DenyReason, Grant, Operation, Principal, PrincipalStatus,
+    PrincipalType,
+};
+use rightkit_password_vault::{Error as VaultError, ItemDraft, ItemKind, SecretString, Vault};
+use rightkit_vault_connectors::{
+    load_custom, CallRequest, Connector, ConnectorError, Gateway, Params, PolicyContext,
+    ReceiptStatus, SecretProvider, Transport,
+};
+use rightkit_vault_ssh::{
+    decide as ssh_decide, fingerprint as ssh_fingerprint, public_blob_from_authorized_key,
+    sha256 as ssh_sha256, sign_with, ApprovalOutcome, Decision as SshDecision, Identity,
+    KeyConstraints, KeyEntry, Refusal, SignContext, Signature, SshSigner,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
+
+/// Title of the sealed item that holds principals, grants and idempotency keys.
+pub const STATE_TITLE: &str = "rightpass-agent-state";
+/// Title of the sealed item that holds the receipts log.
+pub const RECEIPTS_TITLE: &str = "rightpass-agent-receipts";
+
+const FORMAT_VERSION: u32 = 1;
+const POLICY_VERSION: u32 = 1;
+
+/// A pending request lives this long, in seconds.
+const PENDING_TTL_SECS: u64 = 600;
+/// A decided request stays readable to its agent this long.
+const SETTLED_KEEP_SECS: u64 = 600;
+const PENDING_PER_PRINCIPAL: usize = 8;
+const PENDING_TOTAL: usize = 64;
+/// `call` and `request` per principal per window.
+const HEAVY_PER_WINDOW: usize = 30;
+/// Every other agent method per principal per window.
+const LIGHT_PER_WINDOW: usize = 240;
+const RATE_WINDOW_SECS: u64 = 60;
+const MAX_BINDINGS: usize = 64;
+const MAX_PRINCIPALS: usize = 32;
+const MAX_ALIASES: usize = 32;
+const MAX_CUSTOM: usize = 64;
+const MAX_ARGS: usize = 32;
+const MAX_ARG_BYTES: usize = 32 * 1024;
+const MAX_GRANT_SECONDS: u64 = 24 * 60 * 60;
+const DEFAULT_GRANT_SECONDS: u64 = 300;
+const MAX_USES: u64 = 1000;
+const GRANT_KEEP_SECS: u64 = 24 * 60 * 60;
+const GRANT_MAX_RESPONSE_BYTES: u64 = 1024 * 1024;
+const RECEIPT_CAP: usize = 1000;
+const RECEIPT_RETENTION_SECS: u64 = 90 * 24 * 60 * 60;
+const IDEM_CAP: usize = 1000;
+const IDEM_RETENTION_SECS: u64 = 24 * 60 * 60;
+/// How long the policy treats a `call` as current, in seconds of the engine's clock.
+const REQUEST_VALIDITY_SECS: u64 = 60;
+/// An SSH sign approval waits this long for the owner, in seconds. Shorter than `PENDING_TTL_SECS`: a worker
+/// of the host's endpoint is blocked meanwhile.
+const SSH_APPROVAL_SECS: u64 = 120;
+/// The longest one `Condvar` wait: the owner's clock is re-read at least this often.
+const SSH_WAIT_SLICE: Duration = Duration::from_millis(500);
+/// SSH key items one principal may be paired to.
+const MAX_SSH_KEYS: usize = 16;
+/// The `SshKey` item fields the signer reads (`rightkit-vault-ssh/INTEGRATION.md` section 1).
+const SSH_FIELD_PUBLIC: &str = "public_key";
+const SSH_FIELD_COMMENT: &str = "comment";
+const SSH_FIELD_EXPOSABLE: &str = "exposable";
+const SSH_FIELD_CONSTRAINTS: &str = "constraints";
+const SSH_SECRET_SEED: &str = "seed";
+
+/// The engine's clock in Unix seconds. Injectable so a proof does not depend on the run time.
+pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
+
+fn system_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Small helpers. Every message is fixed text: nothing an agent sent, nothing a service answered and no
+// secret is ever copied into an error.
+// ---------------------------------------------------------------------------------------------------
+
+fn refuse(code: &str, message: &str) -> JobError {
+    JobError::new(code, message)
+}
+
+fn invalid() -> JobError {
+    refuse("invalid", "a parameter is missing or not valid")
+}
+
+fn forbidden() -> JobError {
+    refuse("forbidden", "this connection may not call that method")
+}
+
+fn denied() -> JobError {
+    refuse("denied", "the request is denied")
+}
+
+fn ve(e: VaultError) -> JobError {
+    match e {
+        VaultError::Locked => refuse("locked", "the vault is locked"),
+        VaultError::NotFound => refuse("no_vault", "there is no vault"),
+        _ => refuse("vault_error", "the vault could not complete the request"),
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+fn random_hex(prefix: &str, bytes: usize) -> JobResult<String> {
+    let mut buf = vec![0u8; bytes];
+    getrandom::fill(&mut buf).map_err(|_| refuse("random", "no randomness is available"))?;
+    Ok(format!("{prefix}{}", hex(&buf)))
+}
+
+/// SHA-256 over length-prefixed parts, as lowercase hex.
+fn sha_hex(parts: &[&str]) -> String {
+    let mut hasher = Sha256::new();
+    for part in parts {
+        hasher.update((part.len() as u64).to_be_bytes());
+        hasher.update(part.as_bytes());
+    }
+    let digest = hasher.finalize();
+    let bytes: &[u8] = digest.as_ref();
+    hex(bytes)
+}
+
+fn is_ident(text: &str, max: usize) -> bool {
+    !text.is_empty()
+        && text.len() <= max
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+}
+
+fn is_target(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= 512
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-' | '/' | '@'))
+}
+
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{feff}'
+    )
+}
+
+/// Agent-supplied display text: no control, direction or invisible character, cut to `max` characters.
+fn clean_text(text: &str, max: usize) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() && !is_invisible(*c))
+        .take(max)
+        .collect()
+}
+
+/// A name taken from agent input, made safe to store in a receipt (same rule as the gateway's).
+fn sanitise(raw: &str) -> String {
+    raw.chars()
+        .take(64)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') {
+                c
+            } else {
+                '?'
+            }
+        })
+        .collect()
+}
+
+fn valid_exe(exe: &str) -> bool {
+    !exe.is_empty()
+        && exe.len() <= 520
+        && !exe.chars().any(char::is_control)
+        && std::path::Path::new(exe).is_absolute()
+}
+
+fn valid_user(user: &str) -> bool {
+    !user.is_empty()
+        && user.len() <= 128
+        && user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
+fn text<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
+    params.get(key).and_then(Value::as_str)
+}
+
+fn ident<'a>(params: &'a Value, key: &str, max: usize) -> JobResult<&'a str> {
+    match text(params, key) {
+        Some(value) if is_ident(value, max) => Ok(value),
+        _ => Err(invalid()),
+    }
+}
+
+fn opt_ident(params: &Value, key: &str, max: usize) -> JobResult<Option<String>> {
+    match params.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(v)) if is_ident(v, max) => Ok(Some(v.clone())),
+        Some(_) => Err(invalid()),
+    }
+}
+
+fn opt_u64(params: &Value, key: &str) -> JobResult<Option<u64>> {
+    match params.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_u64().map(Some).ok_or_else(invalid),
+    }
+}
+
+/// `args` is flat: names `a-z 0-9 _`, values text, whole numbers or booleans. The connector's own
+/// parameter kinds are the real check.
+fn args_from(value: Option<&Value>) -> JobResult<Params> {
+    let mut out = Params::new();
+    let Some(value) = value else {
+        return Ok(out);
+    };
+    if value.is_null() {
+        return Ok(out);
+    }
+    let object = value.as_object().ok_or_else(invalid)?;
+    if object.len() > MAX_ARGS {
+        return Err(invalid());
+    }
+    for (name, value) in object {
+        let rendered = match value {
+            Value::String(s) => s.clone(),
+            Value::Bool(b) => b.to_string(),
+            Value::Number(n) => n.to_string(),
+            _ => return Err(invalid()),
+        };
+        let name_ok = !name.is_empty()
+            && name.len() <= 40
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        if !name_ok || rendered.len() > MAX_ARG_BYTES {
+            return Err(invalid());
+        }
+        out.insert(name.clone(), rendered);
+    }
+    Ok(out)
+}
+
+fn percent_encode(secret: &str, upper: bool) -> String {
+    let mut out = String::new();
+    for b in secret.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else if upper {
+            out.push_str(&format!("%{b:02X}"));
+        } else {
+            out.push_str(&format!("%{b:02x}"));
+        }
+    }
+    out
+}
+
+/// The answer of `call`, `request` and the status methods. Absent fields are left out.
+fn answer(
+    status: &str,
+    request_id: Option<&str>,
+    receipt_id: Option<&str>,
+    code: Option<&str>,
+    expires_at: Option<u64>,
+) -> Value {
+    let mut out = Map::new();
+    out.insert("status".into(), json!(status));
+    if let Some(v) = request_id {
+        out.insert("request_id".into(), json!(v));
+    }
+    if let Some(v) = receipt_id {
+        out.insert("receipt_id".into(), json!(v));
+    }
+    if let Some(v) = code {
+        out.insert("error_code".into(), json!(v));
+    }
+    if let Some(v) = expires_at {
+        out.insert("expires_at".into(), json!(v));
+    }
+    Value::Object(out)
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Stored records. None of them holds a secret, a header, a body or a parameter value.
+// ---------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RStatus {
+    /// Recorded before the request is sent. A receipt that stays here is an ambiguous outcome.
+    Started,
+    Ok,
+    ApprovalRequired,
+    Denied,
+    Expired,
+    InvalidRequest,
+    Unavailable,
+    UpstreamError,
+    TransportFailure,
+    ResponseRejected,
+}
+
+impl RStatus {
+    fn name(self) -> &'static str {
+        match self {
+            RStatus::Started => "started",
+            RStatus::Ok => "ok",
+            RStatus::ApprovalRequired => "approval_required",
+            RStatus::Denied => "denied",
+            RStatus::Expired => "expired",
+            RStatus::InvalidRequest => "invalid_request",
+            RStatus::Unavailable => "unavailable",
+            RStatus::UpstreamError => "upstream_error",
+            RStatus::TransportFailure => "transport_failure",
+            RStatus::ResponseRejected => "response_rejected",
+        }
+    }
+
+    /// What an agent is told. A call that never reported back is an unknown outcome, never a success.
+    fn agent_name(self) -> &'static str {
+        match self {
+            RStatus::Started => "transport_failure",
+            other => other.name(),
+        }
+    }
+
+    fn from_receipt(status: ReceiptStatus) -> RStatus {
+        match status {
+            ReceiptStatus::Ok => RStatus::Ok,
+            ReceiptStatus::ApprovalRequired => RStatus::ApprovalRequired,
+            ReceiptStatus::Denied => RStatus::Denied,
+            ReceiptStatus::Expired => RStatus::Expired,
+            ReceiptStatus::InvalidRequest => RStatus::InvalidRequest,
+            ReceiptStatus::Unavailable => RStatus::Unavailable,
+            ReceiptStatus::UpstreamError => RStatus::UpstreamError,
+            ReceiptStatus::TransportFailure => RStatus::TransportFailure,
+            ReceiptStatus::ResponseRejected => RStatus::ResponseRejected,
+        }
+    }
+
+    /// The fixed error code that goes with a non-ok status.
+    fn code(self) -> Option<&'static str> {
+        match self {
+            RStatus::Ok | RStatus::ApprovalRequired => None,
+            RStatus::Started | RStatus::TransportFailure => Some("transport"),
+            RStatus::Denied => Some("denied"),
+            RStatus::Expired => Some("expired"),
+            RStatus::InvalidRequest => Some("invalid"),
+            RStatus::Unavailable => Some("secret_unavailable"),
+            RStatus::UpstreamError => Some("upstream_error"),
+            RStatus::ResponseRejected => Some("response_rejected"),
+        }
+    }
+}
+
+/// What the owner paired the principal to: the program on the other end of the connection.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PeerExpectation {
+    executable: String,
+    #[serde(default)]
+    user: Option<String>,
+}
+
+/// One alias the principal may name: the connector it reaches and the vault item that holds the credential.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct AliasBinding {
+    alias: String,
+    connector: String,
+    item_id: String,
+    secret_field: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PrincipalRecord {
+    id: String,
+    display_name: String,
+    harness: String,
+    peer: PeerExpectation,
+    status: PrincipalStatus,
+    aliases: Vec<AliasBinding>,
+    /// Vault `SshKey` item ids this principal's SSH endpoint may list and sign with. An old record has none.
+    #[serde(default)]
+    ssh_keys: Vec<String>,
+    paired_at: u64,
+    #[serde(default)]
+    revoked_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StoredGrant {
+    grant: Grant,
+    /// The alias the owner approved it for, for display.
+    alias: String,
+    plan_hash: String,
+    created_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct IdemRecord {
+    principal_id: String,
+    /// SHA-256 of the principal and the key: the key itself is not stored.
+    key_hash: String,
+    plan_hash: String,
+    receipt_id: String,
+    at: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct Persisted {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    principals: Vec<PrincipalRecord>,
+    #[serde(default)]
+    grants: Vec<StoredGrant>,
+    #[serde(default)]
+    idempotency: Vec<IdemRecord>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct ReceiptLog {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    receipts: Vec<ReceiptRecord>,
+}
+
+/// One line of the audit trail. Identifiers, the exact target and an outcome category; never a grant
+/// ID, a parameter value, a header, a body or a secret.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ReceiptRecord {
+    receipt_id: String,
+    request_id: String,
+    task_id: String,
+    principal_id: String,
+    service: String,
+    connector: String,
+    action: String,
+    target: String,
+    method: String,
+    path: String,
+    decision: Option<String>,
+    status: RStatus,
+    http_status: Option<u16>,
+    at: u64,
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Memory-only state.
+// ---------------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReqState {
+    Pending,
+    Approved,
+    Denied,
+    Cancelled,
+    Expired,
+}
+
+/// A request waiting for the owner. The plan is built by the engine from its own connector table, never
+/// taken from the agent, and `plan_hash` binds the owner's approval to exactly that plan.
+#[derive(Debug, Clone)]
+struct Pending {
+    request_id: String,
+    principal_id: String,
+    alias: String,
+    resource_id: String,
+    connector: String,
+    action: String,
+    host: String,
+    method: String,
+    path: String,
+    /// True when `path` is the canonical path of one planned call; false when it is the action's template.
+    exact: bool,
+    claimed_target: Option<String>,
+    reason: String,
+    task_id: String,
+    requested_seconds: Option<u64>,
+    plan_hash: String,
+    created_at: u64,
+    expires_at: u64,
+    state: ReqState,
+    settled_at: u64,
+    grant_expires_at: Option<u64>,
+    /// An SSH sign confirmation (`connector` "ssh", `resource_id` the key item): approving it makes no grant, it
+    /// only releases the waiting signer.
+    ssh: bool,
+}
+
+struct Deferred {
+    receipt_id: String,
+    status: RStatus,
+    http_status: Option<u16>,
+}
+
+#[derive(Default)]
+struct Inner {
+    loaded: bool,
+    data: Persisted,
+    receipts: Vec<ReceiptRecord>,
+    collection: Option<String>,
+    state_item: Option<String>,
+    receipts_item: Option<String>,
+    dirty_state: bool,
+    dirty_receipts: bool,
+    pending: Vec<Pending>,
+    /// Connection id to the principal bound by `hello`.
+    bindings: BTreeMap<u64, String>,
+    rate: BTreeMap<String, VecDeque<u64>>,
+    /// Receipt outcomes that could not be written (locked, disk): applied at the next write.
+    deferred: Vec<Deferred>,
+}
+
+#[derive(Clone)]
+struct PlanFacts {
+    connector: String,
+    action: String,
+    host: String,
+    method: String,
+    path: String,
+    exact: bool,
+}
+
+fn plan_hash(principal: &str, resource: &str, f: &PlanFacts) -> String {
+    sha_hex(&[
+        "rightpass-agent-plan/1",
+        principal,
+        resource,
+        &f.connector,
+        &f.action,
+        &f.host,
+        &f.method,
+        &f.path,
+        if f.exact { "exact" } else { "template" },
+    ])
+}
+
+fn rate_take(inner: &mut Inner, key: String, now: u64, max: usize) -> bool {
+    let queue = inner.rate.entry(key).or_default();
+    while queue
+        .front()
+        .is_some_and(|t| now.saturating_sub(*t) >= RATE_WINDOW_SECS)
+    {
+        queue.pop_front();
+    }
+    if queue.len() >= max {
+        return false;
+    }
+    queue.push_back(now);
+    true
+}
+
+fn sweep(inner: &mut Inner, now: u64) {
+    for p in inner.pending.iter_mut() {
+        if p.state == ReqState::Pending && now >= p.expires_at {
+            p.state = ReqState::Expired;
+            p.settled_at = now;
+        }
+    }
+    inner.pending.retain(|p| {
+        p.state == ReqState::Pending || now.saturating_sub(p.settled_at) < SETTLED_KEEP_SECS
+    });
+}
+
+fn settle(
+    inner: &mut Inner,
+    request_id: &str,
+    state: ReqState,
+    now: u64,
+    grant_expires_at: Option<u64>,
+) {
+    if let Some(p) = inner
+        .pending
+        .iter_mut()
+        .find(|p| p.request_id == request_id)
+    {
+        p.state = state;
+        p.settled_at = now;
+        p.grant_expires_at = grant_expires_at;
+    }
+}
+
+struct ReceiptSeed<'a> {
+    principal_id: &'a str,
+    request_id: &'a str,
+    task_id: &'a str,
+    service: &'a str,
+    connector: &'a str,
+    action: &'a str,
+    target: &'a str,
+    method: &'a str,
+    path: &'a str,
+    decision: Option<String>,
+    status: RStatus,
+}
+
+fn add_receipt(inner: &mut Inner, now: u64, seed: ReceiptSeed<'_>) -> JobResult<String> {
+    let receipt_id = random_hex("rc_", 16)?;
+    inner.receipts.push(ReceiptRecord {
+        receipt_id: receipt_id.clone(),
+        request_id: clean_text(seed.request_id, 128),
+        task_id: clean_text(seed.task_id, 128),
+        principal_id: clean_text(seed.principal_id, 128),
+        service: clean_text(seed.service, 64),
+        connector: sanitise(seed.connector),
+        action: sanitise(seed.action),
+        target: clean_text(seed.target, 253),
+        method: clean_text(seed.method, 16),
+        path: clean_text(seed.path, 512),
+        decision: seed.decision,
+        status: seed.status,
+        http_status: None,
+        at: now,
+    });
+    inner
+        .receipts
+        .retain(|r| now.saturating_sub(r.at) < RECEIPT_RETENTION_SECS);
+    if inner.receipts.len() > RECEIPT_CAP {
+        let excess = inner.receipts.len() - RECEIPT_CAP;
+        inner.receipts.drain(0..excess);
+    }
+    inner.dirty_receipts = true;
+    Ok(receipt_id)
+}
+
+fn update_receipt(inner: &mut Inner, receipt_id: &str, status: RStatus, http_status: Option<u16>) {
+    if let Some(r) = inner
+        .receipts
+        .iter_mut()
+        .find(|r| r.receipt_id == receipt_id)
+    {
+        r.status = status;
+        r.http_status = http_status;
+        inner.dirty_receipts = true;
+    }
+}
+
+fn decision_text(decision: &Decision) -> String {
+    match decision {
+        Decision::Allow { .. } => "allow".to_string(),
+        Decision::ApprovalRequired => "approval_required".to_string(),
+        Decision::Deny { reason } => {
+            let name = serde_json::to_value(reason)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_string))
+                .unwrap_or_default();
+            format!("deny:{name}")
+        }
+    }
+}
+
+fn receipt_json(r: &ReceiptRecord, for_agent: bool) -> Value {
+    json!({
+        "receipt_id": r.receipt_id,
+        "request_id": r.request_id,
+        "task_id": r.task_id,
+        "principal_id": r.principal_id,
+        "service": r.service,
+        "connector": r.connector,
+        "action": r.action,
+        "target": r.target,
+        "method": r.method,
+        "path": r.path,
+        "decision": r.decision,
+        "status": if for_agent { r.status.agent_name() } else { r.status.name() },
+        "http_status": r.http_status,
+        "at": r.at,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Persistence through the vault's own items.
+// ---------------------------------------------------------------------------------------------------
+
+fn corrupt() -> JobError {
+    refuse(
+        "agent_state",
+        "the agent state could not be read; agent access is refused",
+    )
+}
+
+fn load(vault: &Vault, inner: &mut Inner) -> JobResult<()> {
+    let collection = vault
+        .collections()
+        .map_err(ve)?
+        .into_iter()
+        .find(|c| c.name == AGENT_COLLECTION)
+        .map(|c| c.id);
+    let mut data = Persisted::default();
+    let mut log = ReceiptLog::default();
+    let mut state_item = None;
+    let mut receipts_item = None;
+    if let Some(col) = &collection {
+        for item in vault.list().map_err(ve)? {
+            if &item.collection != col {
+                continue;
+            }
+            if item.title == STATE_TITLE {
+                if state_item.is_some() {
+                    return Err(corrupt());
+                }
+                let raw = vault.reveal(&item.id, "state").map_err(ve)?;
+                data = serde_json::from_str(raw.expose()).map_err(|_| corrupt())?;
+                if data.version > FORMAT_VERSION {
+                    return Err(corrupt());
+                }
+                state_item = Some(item.id);
+            } else if item.title == RECEIPTS_TITLE {
+                if receipts_item.is_some() {
+                    return Err(corrupt());
+                }
+                let raw = vault.reveal(&item.id, "state").map_err(ve)?;
+                log = serde_json::from_str(raw.expose()).map_err(|_| corrupt())?;
+                if log.version > FORMAT_VERSION {
+                    return Err(corrupt());
+                }
+                receipts_item = Some(item.id);
+            }
+        }
+    }
+    inner.collection = collection;
+    inner.state_item = state_item;
+    inner.receipts_item = receipts_item;
+    inner.data = data;
+    inner.receipts = log.receipts;
+    Ok(())
+}
+
+/// Write one sealed `Note` through `Vault::save`: a new revision under a fresh item key. The JSON is in a
+/// secret field, so no summary shows it.
+fn store(
+    vault: &mut Vault,
+    collection: &mut Option<String>,
+    item: &mut Option<String>,
+    title: &str,
+    json: String,
+    now: u64,
+) -> JobResult<()> {
+    let col = match collection {
+        Some(id) => id.clone(),
+        None => {
+            let created = vault.add_collection(AGENT_COLLECTION).map_err(ve)?;
+            *collection = Some(created.id.clone());
+            created.id
+        }
+    };
+    let mut secrets = BTreeMap::new();
+    secrets.insert("state".to_string(), SecretString::new(json));
+    let draft = ItemDraft {
+        id: item.clone(),
+        collection: col,
+        kind: ItemKind::Note,
+        title: title.to_string(),
+        username: None,
+        origins: Vec::new(),
+        fields: BTreeMap::new(),
+        secrets,
+    };
+    let saved = vault.save(draft, now).map_err(ve)?;
+    *item = Some(saved.id);
+    Ok(())
+}
+
+fn persist(vault: &mut Vault, inner: &mut Inner, now: u64) -> JobResult<()> {
+    if inner.dirty_state {
+        inner.data.version = FORMAT_VERSION;
+        let json = serde_json::to_string(&inner.data)
+            .map_err(|_| refuse("agent_state", "the agent state could not be written"))?;
+        store(
+            vault,
+            &mut inner.collection,
+            &mut inner.state_item,
+            STATE_TITLE,
+            json,
+            now,
+        )?;
+        inner.dirty_state = false;
+    }
+    if inner.dirty_receipts {
+        let log = ReceiptLog {
+            version: FORMAT_VERSION,
+            receipts: inner.receipts.clone(),
+        };
+        let json = serde_json::to_string(&log)
+            .map_err(|_| refuse("agent_state", "the receipts could not be written"))?;
+        store(
+            vault,
+            &mut inner.collection,
+            &mut inner.receipts_item,
+            RECEIPTS_TITLE,
+            json,
+            now,
+        )?;
+        inner.dirty_receipts = false;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The engine.
+// ---------------------------------------------------------------------------------------------------
+
+/// What the host gives the module: how connector requests are sent, the owner-approved custom connector
+/// definitions (`load_custom` JSON, loaded by the host from its trusted store), and optionally a clock.
+pub struct AgentConfig {
+    pub transport: Arc<dyn Transport>,
+    pub custom_connectors: Vec<String>,
+    pub clock: Option<Clock>,
+}
+
+pub struct AgentEngine {
+    gateway: Arc<Gateway>,
+    clock: Clock,
+    /// Bumped by a lock and by a revocation. A call that began before a bump cannot read its secret.
+    epoch: Arc<AtomicU64>,
+    skipped_definitions: usize,
+    inner: Mutex<Inner>,
+    /// Wakes an SSH signer that waits for the owner's decision. Paired with `inner`: the waiter holds that lock
+    /// only to read the queue, never the vault lock. Notified by every window method and by `on_lock`.
+    decided: Condvar,
+    /// The vault, as the command set gave it in `attach_vault`. `None` until then: the SSH side lists nothing.
+    vault: Mutex<Option<VaultHandle>>,
+}
+
+impl AgentEngine {
+    /// The standard connectors (GitHub, Stripe) plus the owner's custom ones. A custom definition that
+    /// fails its own validation is skipped: its actions simply do not exist.
+    pub fn new(config: AgentConfig) -> Result<AgentEngine, ConnectorError> {
+        let mut gateway = Gateway::standard(Arc::clone(&config.transport))?;
+        let mut skipped = 0usize;
+        for definition in config.custom_connectors.iter().take(MAX_CUSTOM) {
+            match load_custom(definition, Arc::clone(&config.transport)) {
+                Ok(connector) => {
+                    if gateway.register(Box::new(connector)).is_err() {
+                        skipped += 1;
+                    }
+                }
+                Err(_) => skipped += 1,
+            }
+        }
+        let clock: Clock = config.clock.unwrap_or_else(|| Arc::new(system_now));
+        Ok(AgentEngine {
+            gateway: Arc::new(gateway),
+            clock,
+            epoch: Arc::new(AtomicU64::new(0)),
+            skipped_definitions: skipped,
+            inner: Mutex::new(Inner::default()),
+            decided: Condvar::new(),
+            vault: Mutex::new(None),
+        })
+    }
+
+    /// How many custom connector definitions were not loaded.
+    pub fn skipped_definitions(&self) -> usize {
+        self.skipped_definitions
+    }
+
+    /// Run `f` with the vault locked, this module's state loaded and the clock read once. State is
+    /// written back, through the vault, only if `f` marked it dirty and returned `Ok`. A failed write
+    /// forces a reload from the vault and restores the pending queue.
+    fn write<R>(
+        &self,
+        access: &VaultAccess<'_>,
+        f: impl FnOnce(&Vault, &mut Inner, u64) -> JobResult<R>,
+    ) -> JobResult<R> {
+        access.with(|vault| {
+            let now = (self.clock)();
+            let mut guard = lock(&self.inner);
+            let inner = &mut *guard;
+            if now == 0 {
+                return Err(refuse("unavailable", "the clock is not available"));
+            }
+            if !vault.is_unlocked() {
+                inner.loaded = false;
+                return Err(refuse("locked", "the vault is locked"));
+            }
+            if !inner.loaded {
+                load(vault, inner)?;
+                inner.loaded = true;
+            }
+            inner.dirty_state = false;
+            inner.dirty_receipts = false;
+            sweep(inner, now);
+            let deferred = std::mem::take(&mut inner.deferred);
+            for d in deferred {
+                update_receipt(inner, &d.receipt_id, d.status, d.http_status);
+            }
+            let pending_before = inner.pending.clone();
+            let out = f(&*vault, inner, now);
+            let dirty = inner.dirty_state || inner.dirty_receipts;
+            match out {
+                Ok(value) => {
+                    if dirty {
+                        if let Err(e) = persist(vault, inner, now) {
+                            inner.pending = pending_before;
+                            inner.loaded = false;
+                            return Err(e);
+                        }
+                    }
+                    Ok(value)
+                }
+                Err(e) => {
+                    if dirty {
+                        inner.pending = pending_before;
+                        inner.loaded = false;
+                    }
+                    Err(e)
+                }
+            }
+        })
+    }
+
+    /// As `write`, for the window's methods: the connection must never have said `hello`.
+    fn window<R>(
+        &self,
+        access: &VaultAccess<'_>,
+        caller: &Caller<'_>,
+        f: impl FnOnce(&Vault, &mut Inner, u64) -> JobResult<R>,
+    ) -> JobResult<R> {
+        self.write(access, |vault, inner, now| {
+            if inner.bindings.contains_key(&caller.conn) {
+                return Err(forbidden());
+            }
+            f(vault, inner, now)
+        })
+    }
+}
+
+/// The caller's principal: bound by `hello` to this connection, still active, and the OS still says the
+/// peer is the paired program. A failure drops the binding.
+fn authenticate(inner: &mut Inner, caller: &Caller<'_>) -> JobResult<PrincipalRecord> {
+    let id = inner
+        .bindings
+        .get(&caller.conn)
+        .cloned()
+        .ok_or_else(|| refuse("no_session", "say hello first"))?;
+    let record = inner
+        .data
+        .principals
+        .iter()
+        .find(|p| p.id == id && p.status == PrincipalStatus::Active)
+        .cloned();
+    match record {
+        Some(rec)
+            if caller
+                .peer
+                .is(&rec.peer.executable, rec.peer.user.as_deref()) =>
+        {
+            Ok(rec)
+        }
+        _ => {
+            inner.bindings.remove(&caller.conn);
+            Err(denied())
+        }
+    }
+}
+
+fn light_limit(inner: &mut Inner, rec: &PrincipalRecord, now: u64) -> JobResult<()> {
+    if rate_take(inner, format!("{}:light", rec.id), now, LIGHT_PER_WINDOW) {
+        Ok(())
+    } else {
+        Err(refuse("rate_limited", "too many requests"))
+    }
+}
+
+struct Filing<'a> {
+    rec: &'a PrincipalRecord,
+    binding: &'a AliasBinding,
+    facts: PlanFacts,
+    claimed_target: Option<String>,
+    reason: String,
+    task_id: &'a str,
+    requested_seconds: Option<u64>,
+}
+
+/// Queue a request for the owner, or return the one already queued for the same plan (de-dup).
+fn file_pending(inner: &mut Inner, now: u64, f: Filing<'_>) -> Result<(String, u64), &'static str> {
+    let hash = plan_hash(&f.rec.id, &f.binding.item_id, &f.facts);
+    if let Some(p) = inner
+        .pending
+        .iter()
+        .find(|p| p.state == ReqState::Pending && p.principal_id == f.rec.id && p.plan_hash == hash)
+    {
+        return Ok((p.request_id.clone(), p.expires_at));
+    }
+    let mine = inner
+        .pending
+        .iter()
+        .filter(|p| p.state == ReqState::Pending && p.principal_id == f.rec.id)
+        .count();
+    let total = inner
+        .pending
+        .iter()
+        .filter(|p| p.state == ReqState::Pending)
+        .count();
+    if mine >= PENDING_PER_PRINCIPAL || total >= PENDING_TOTAL {
+        return Err("too_many_pending");
+    }
+    let request_id = random_hex("rq_", 16).map_err(|_| "unavailable")?;
+    let expires_at = now.saturating_add(PENDING_TTL_SECS);
+    inner.pending.push(Pending {
+        request_id: request_id.clone(),
+        principal_id: f.rec.id.clone(),
+        alias: f.binding.alias.clone(),
+        resource_id: f.binding.item_id.clone(),
+        connector: f.facts.connector,
+        action: f.facts.action,
+        host: f.facts.host,
+        method: f.facts.method,
+        path: f.facts.path,
+        exact: f.facts.exact,
+        claimed_target: f.claimed_target,
+        reason: f.reason,
+        task_id: f.task_id.to_string(),
+        requested_seconds: f.requested_seconds,
+        plan_hash: hash,
+        created_at: now,
+        expires_at,
+        state: ReqState::Pending,
+        settled_at: 0,
+        grant_expires_at: None,
+        ssh: false,
+    });
+    Ok((request_id, expires_at))
+}
+
+// ---------------------------------------------------------------------------------------------------
+// `vault.agent.call`: the one place a secret is read.
+// ---------------------------------------------------------------------------------------------------
+
+struct CallArgs {
+    service: String,
+    action: String,
+    task_id: String,
+    key: Option<String>,
+    args: Params,
+}
+
+/// Everything the network phase needs, taken under the lock. It holds no secret.
+struct Ticket {
+    call: CallRequest,
+    principal: Principal,
+    grants: Vec<Grant>,
+    resource_id: String,
+    field: String,
+    grant_id: String,
+    receipt_id: String,
+    epoch: u64,
+    now: u64,
+}
+
+enum Step {
+    Done(Value),
+    Run(Box<Ticket>),
+}
+
+/// The only `SecretProvider`. It reads one field out of the unlocked vault, after the gateway's own allow,
+/// refuses if a lock or a revocation happened since the decision, and keeps a copy of what it read only to
+/// search the outgoing answer for it. The copy is zeroed on drop.
+struct EngineSecrets<'a> {
+    access: &'a VaultAccess<'a>,
+    item_id: &'a str,
+    field: &'a str,
+    epoch: &'a AtomicU64,
+    epoch_at: u64,
+    released: Mutex<Vec<Zeroizing<String>>>,
+}
+
+impl SecretProvider for EngineSecrets<'_> {
+    fn secret(&self, resource_id: &str) -> Result<SecretString, ConnectorError> {
+        if resource_id != self.item_id || self.epoch.load(Ordering::SeqCst) != self.epoch_at {
+            return Err(ConnectorError::SecretUnavailable);
+        }
+        let secret = self
+            .access
+            .with(|vault| vault.reveal(self.item_id, self.field).map_err(ve))
+            .map_err(|_| ConnectorError::SecretUnavailable)?;
+        lock(&self.released).push(Zeroizing::new(secret.expose().to_string()));
+        Ok(secret)
+    }
+}
+
+impl EngineSecrets<'_> {
+    /// Does `haystack` hold what was read, raw or percent-encoded?
+    fn leaks(&self, haystack: &str) -> bool {
+        let lowered = haystack.to_ascii_lowercase();
+        lock(&self.released).iter().any(|secret| {
+            let s = secret.as_str();
+            !s.is_empty()
+                && (haystack.contains(s)
+                    || haystack.contains(percent_encode(s, true).as_str())
+                    || lowered.contains(percent_encode(s, false).as_str()))
+        })
+    }
+}
+
+impl AgentEngine {
+    fn run_call(
+        &self,
+        access: &VaultAccess<'_>,
+        caller: &Caller<'_>,
+        params: &Value,
+    ) -> JobResult<Value> {
+        let a = CallArgs {
+            service: ident(params, "service", 64)?.to_string(),
+            action: ident(params, "action", 64)?.to_string(),
+            task_id: ident(params, "task_id", 128)?.to_string(),
+            key: opt_ident(params, "idempotency_key", 128)?,
+            args: args_from(params.get("args"))?,
+        };
+
+        // Phase 1, under the locks: who, how often, which grant, then spend the use and write the receipt
+        // before anything is sent. A crash after this point leaves a `started` receipt and a spent use.
+        let step = self.write(access, |_vault, inner, now| {
+            self.decide_call(inner, caller, now, &a)
+        })?;
+        let ticket = match step {
+            Step::Done(value) => return Ok(value),
+            Step::Run(ticket) => ticket,
+        };
+
+        // Phase 2, no lock held: the gateway authorizes again on the same snapshot, asks for the secret only
+        // after an allow, sends, and shapes the response.
+        let provider = EngineSecrets {
+            access,
+            item_id: &ticket.resource_id,
+            field: &ticket.field,
+            epoch: &self.epoch,
+            epoch_at: ticket.epoch,
+            released: Mutex::new(Vec::new()),
+        };
+        let ctx = PolicyContext {
+            now: ticket.now,
+            resource_id: &ticket.resource_id,
+            principal: &ticket.principal,
+            grants: &ticket.grants,
+        };
+        let outcome = self.gateway.call(&ticket.call, &ctx, &provider);
+
+        // Phase 3: build the answer from typed fields only, then search it for the secret.
+        let mut status = RStatus::from_receipt(outcome.receipt.status);
+        let mut body = answer(
+            status.agent_name(),
+            Some(&ticket.call.request_id),
+            Some(&ticket.receipt_id),
+            status.code(),
+            None,
+        );
+        if let (Ok(redacted), Some(map)) = (&outcome.result, body.as_object_mut()) {
+            map.insert(
+                "result".into(),
+                json!({
+                    "value": redacted.value(),
+                    "truncated": redacted.truncated(),
+                    "http_status": redacted.http_status(),
+                }),
+            );
+        }
+        if provider.leaks(&body.to_string()) || provider.leaks(&outcome.receipt.to_json()) {
+            status = RStatus::ResponseRejected;
+            body = answer(
+                status.agent_name(),
+                Some(&ticket.call.request_id),
+                Some(&ticket.receipt_id),
+                Some("withheld"),
+                None,
+            );
+        }
+
+        // Nothing was sent when the secret was unavailable or the request was malformed: give the use back.
+        let unsent = matches!(status, RStatus::Unavailable | RStatus::InvalidRequest);
+        let http_status = outcome.receipt.http_status;
+        let receipt_id = ticket.receipt_id.clone();
+        let grant_id = ticket.grant_id.clone();
+        let finished = self.write(access, |_vault, inner, _now| {
+            update_receipt(inner, &receipt_id, status, http_status);
+            if unsent {
+                if let Some(g) = inner
+                    .data
+                    .grants
+                    .iter_mut()
+                    .find(|g| g.grant.id == grant_id)
+                {
+                    g.grant.use_budget = g.grant.use_budget.saturating_add(1);
+                }
+                inner
+                    .data
+                    .idempotency
+                    .retain(|i| i.receipt_id != receipt_id);
+                inner.dirty_state = true;
+            }
+            Ok(())
+        });
+        if finished.is_err() {
+            // Locked or the disk refused. The `started` receipt is already stored; the outcome follows at
+            // the next write. No refund: an unwritten refund is never assumed.
+            lock(&self.inner).deferred.push(Deferred {
+                receipt_id: ticket.receipt_id.clone(),
+                status,
+                http_status,
+            });
+        }
+        Ok(body)
+    }
+
+    fn decide_call(
+        &self,
+        inner: &mut Inner,
+        caller: &Caller<'_>,
+        now: u64,
+        a: &CallArgs,
+    ) -> JobResult<Step> {
+        let rec = authenticate(inner, caller)?;
+        if !rate_take(inner, format!("{}:heavy", rec.id), now, HEAVY_PER_WINDOW) {
+            return Ok(Step::Done(answer(
+                "unavailable",
+                None,
+                None,
+                Some("rate_limited"),
+                None,
+            )));
+        }
+        let request_id = random_hex("rq_", 16)?;
+
+        let Some(binding) = rec.aliases.iter().find(|b| b.alias == a.service).cloned() else {
+            let receipt = add_receipt(
+                inner,
+                now,
+                ReceiptSeed {
+                    principal_id: &rec.id,
+                    request_id: &request_id,
+                    task_id: &a.task_id,
+                    service: &a.service,
+                    connector: "",
+                    action: &a.action,
+                    target: "",
+                    method: "",
+                    path: "",
+                    decision: None,
+                    status: RStatus::Denied,
+                },
+            )?;
+            return Ok(Step::Done(answer(
+                "denied",
+                Some(&request_id),
+                Some(&receipt),
+                Some("denied"),
+                None,
+            )));
+        };
+
+        let mut nonce = [0u8; 16];
+        getrandom::fill(&mut nonce).map_err(|_| refuse("random", "no randomness is available"))?;
+        let call = CallRequest {
+            request_id: request_id.clone(),
+            task_id: a.task_id.clone(),
+            principal_id: rec.id.clone(),
+            resource_alias: a.service.clone(),
+            connector: binding.connector.clone(),
+            action: a.action.clone(),
+            params: a.args.clone(),
+            // Fixed text built from validated names: the agent's own words never reach the owner here.
+            reason: format!("service_call {} {}", a.service, a.action),
+            nonce,
+            deadline: now.saturating_add(REQUEST_VALIDITY_SECS),
+        };
+        let (plan, request) = match self.gateway.plan(&call) {
+            Ok(planned) => planned,
+            Err(_) => {
+                let receipt = add_receipt(
+                    inner,
+                    now,
+                    ReceiptSeed {
+                        principal_id: &rec.id,
+                        request_id: &request_id,
+                        task_id: &a.task_id,
+                        service: &a.service,
+                        connector: &binding.connector,
+                        action: &a.action,
+                        target: "",
+                        method: "",
+                        path: "",
+                        decision: None,
+                        status: RStatus::InvalidRequest,
+                    },
+                )?;
+                return Ok(Step::Done(answer(
+                    "invalid_request",
+                    Some(&request_id),
+                    Some(&receipt),
+                    Some("invalid"),
+                    None,
+                )));
+            }
+        };
+        let facts = PlanFacts {
+            connector: binding.connector.clone(),
+            action: a.action.clone(),
+            host: plan.host().to_string(),
+            method: plan.method().as_str().to_string(),
+            path: plan.path().to_string(),
+            exact: true,
+        };
+        let hash = plan_hash(&rec.id, &binding.item_id, &facts);
+
+        // At-most-once per (principal, key): a repeated key never runs the call again.
+        let key_hash = a.key.as_ref().map(|k| sha_hex(&[&rec.id, k]));
+        if let Some(kh) = &key_hash {
+            let before = inner.data.idempotency.len();
+            inner
+                .data
+                .idempotency
+                .retain(|i| now.saturating_sub(i.at) < IDEM_RETENTION_SECS);
+            if inner.data.idempotency.len() != before {
+                inner.dirty_state = true;
+            }
+            let seen = inner
+                .data
+                .idempotency
+                .iter()
+                .find(|i| i.principal_id == rec.id && &i.key_hash == kh)
+                .map(|i| (i.plan_hash == hash, i.receipt_id.clone()));
+            if let Some((same_plan, previous)) = seen {
+                let code = if same_plan {
+                    "duplicate_key"
+                } else {
+                    "key_reuse"
+                };
+                return Ok(Step::Done(answer(
+                    "invalid_request",
+                    Some(&request_id),
+                    Some(&previous),
+                    Some(code),
+                    None,
+                )));
+            }
+        }
+
+        let principal = Principal {
+            id: rec.id.clone(),
+            kind: PrincipalType::LocalAgent,
+            device_key: Vec::new(),
+            harness: Some(rec.harness.clone()).filter(|h| !h.is_empty()),
+            tenant: None,
+            status: rec.status,
+        };
+        let grants: Vec<Grant> = inner
+            .data
+            .grants
+            .iter()
+            .filter(|g| g.grant.principal_id == rec.id)
+            .map(|g| g.grant.clone())
+            .collect();
+        let decision = authorize(now, &request, &binding.item_id, &principal, &grants);
+        let decision_label = decision_text(&decision);
+
+        match decision {
+            Decision::Allow { grant_id } => {
+                let spent = match inner
+                    .data
+                    .grants
+                    .iter_mut()
+                    .find(|g| g.grant.id == grant_id)
+                {
+                    Some(g) if g.grant.use_budget > 0 => {
+                        g.grant.use_budget -= 1;
+                        true
+                    }
+                    _ => false,
+                };
+                if !spent {
+                    return Ok(Step::Done(answer(
+                        "denied",
+                        Some(&request_id),
+                        None,
+                        Some("denied"),
+                        None,
+                    )));
+                }
+                let receipt_id = add_receipt(
+                    inner,
+                    now,
+                    ReceiptSeed {
+                        principal_id: &rec.id,
+                        request_id: &request_id,
+                        task_id: &a.task_id,
+                        service: &a.service,
+                        connector: &facts.connector,
+                        action: &facts.action,
+                        target: &facts.host,
+                        method: &facts.method,
+                        path: &facts.path,
+                        decision: Some(decision_label),
+                        status: RStatus::Started,
+                    },
+                )?;
+                if let Some(kh) = key_hash {
+                    inner.data.idempotency.push(IdemRecord {
+                        principal_id: rec.id.clone(),
+                        key_hash: kh,
+                        plan_hash: hash,
+                        receipt_id: receipt_id.clone(),
+                        at: now,
+                    });
+                    if inner.data.idempotency.len() > IDEM_CAP {
+                        inner.data.idempotency.remove(0);
+                    }
+                }
+                inner
+                    .data
+                    .grants
+                    .retain(|g| g.grant.expires_at.saturating_add(GRANT_KEEP_SECS) > now);
+                inner.dirty_state = true;
+                Ok(Step::Run(Box::new(Ticket {
+                    call,
+                    principal,
+                    grants,
+                    resource_id: binding.item_id.clone(),
+                    field: binding.secret_field.clone(),
+                    grant_id,
+                    receipt_id,
+                    epoch: self.epoch.load(Ordering::SeqCst),
+                    now,
+                })))
+            }
+            Decision::ApprovalRequired => {
+                let filed = file_pending(
+                    inner,
+                    now,
+                    Filing {
+                        rec: &rec,
+                        binding: &binding,
+                        facts: facts.clone(),
+                        claimed_target: None,
+                        reason: call.reason.clone(),
+                        task_id: &a.task_id,
+                        requested_seconds: None,
+                    },
+                );
+                match filed {
+                    Ok((pending_id, expires_at)) => {
+                        let receipt = add_receipt(
+                            inner,
+                            now,
+                            ReceiptSeed {
+                                principal_id: &rec.id,
+                                request_id: &pending_id,
+                                task_id: &a.task_id,
+                                service: &a.service,
+                                connector: &facts.connector,
+                                action: &facts.action,
+                                target: &facts.host,
+                                method: &facts.method,
+                                path: &facts.path,
+                                decision: Some(decision_label),
+                                status: RStatus::ApprovalRequired,
+                            },
+                        )?;
+                        Ok(Step::Done(answer(
+                            "approval_required",
+                            Some(&pending_id),
+                            Some(&receipt),
+                            None,
+                            Some(expires_at),
+                        )))
+                    }
+                    Err(code) => Ok(Step::Done(answer(
+                        "unavailable",
+                        None,
+                        None,
+                        Some(code),
+                        None,
+                    ))),
+                }
+            }
+            Decision::Deny { reason } => {
+                let status = match reason {
+                    DenyReason::DeadlinePassed => RStatus::Expired,
+                    DenyReason::IncompleteRequest => RStatus::InvalidRequest,
+                    _ => RStatus::Denied,
+                };
+                let receipt = add_receipt(
+                    inner,
+                    now,
+                    ReceiptSeed {
+                        principal_id: &rec.id,
+                        request_id: &request_id,
+                        task_id: &a.task_id,
+                        service: &a.service,
+                        connector: &facts.connector,
+                        action: &facts.action,
+                        target: &facts.host,
+                        method: &facts.method,
+                        path: &facts.path,
+                        decision: Some(decision_label),
+                        status,
+                    },
+                )?;
+                Ok(Step::Done(answer(
+                    status.agent_name(),
+                    Some(&request_id),
+                    Some(&receipt),
+                    status.code(),
+                    None,
+                )))
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The other agent methods.
+// ---------------------------------------------------------------------------------------------------
+
+impl AgentEngine {
+    fn hello(
+        &self,
+        access: &VaultAccess<'_>,
+        caller: &Caller<'_>,
+        params: &Value,
+    ) -> JobResult<Value> {
+        let id = ident(params, "principal_id", 128)?.to_string();
+        self.write(access, |_vault, inner, _now| {
+            let record = inner
+                .data
+                .principals
+                .iter()
+                .find(|p| p.id == id && p.status == PrincipalStatus::Active)
+                .cloned();
+            let Some(rec) = record else {
+                return Err(denied());
+            };
+            if !caller
+                .peer
+                .is(&rec.peer.executable, rec.peer.user.as_deref())
+            {
+                return Err(denied());
+            }
+            if !inner.bindings.contains_key(&caller.conn) && inner.bindings.len() >= MAX_BINDINGS {
+                return Err(denied());
+            }
+            inner.bindings.insert(caller.conn, rec.id.clone());
+            Ok(json!({
+                "principal_id": rec.id,
+                "display_name": rec.display_name,
+                "status": "active",
+            }))
+        })
+    }
+
+    fn services(
+        &self,
+        access: &VaultAccess<'_>,
+        caller: &Caller<'_>,
+        params: &Value,
+    ) -> JobResult<Value> {
+        let filter = opt_ident(params, "filter", 64)?;
+        self.write(access, |_vault, inner, now| {
+            let rec = authenticate(inner, caller)?;
+            light_limit(inner, &rec, now)?;
+            let mut services = Vec::new();
+            for b in &rec.aliases {
+                if filter.as_deref().is_some_and(|f| !b.alias.starts_with(f)) {
+                    continue;
+                }
+                let Some(connector) = self.gateway.connector(&b.connector) else {
+                    continue;
+                };
+                let actions: Vec<String> =
+                    connector.actions().iter().map(|a| a.name.clone()).collect();
+                let expires_at = inner
+                    .data
+                    .grants
+                    .iter()
+                    .map(|g| &g.grant)
+                    .filter(|g| {
+                        g.principal_id == rec.id
+                            && g.resource_id == b.item_id
+                            && g.expires_at > now
+                            && g.use_budget > 0
+                    })
+                    .map(|g| g.expires_at)
+                    .min();
+                let mut entry = Map::new();
+                entry.insert("alias".into(), json!(b.alias));
+                entry.insert("connector".into(), json!(b.connector));
+                entry.insert("actions".into(), json!(actions));
+                if let Some(e) = expires_at {
+                    entry.insert("expires_at".into(), json!(e));
+                }
+                services.push(Value::Object(entry));
+            }
+            Ok(json!({ "services": services }))
+        })
+    }
+
+    fn request(
+        &self,
+        access: &VaultAccess<'_>,
+        caller: &Caller<'_>,
+        params: &Value,
+    ) -> JobResult<Value> {
+        // An agent-sent `plan` is ignored: the engine builds the plan from its own connector table.
+        let service = ident(params, "service", 64)?.to_string();
+        let operation = ident(params, "operation", 64)?.to_string();
+        let task_id = ident(params, "task_id", 128)?.to_string();
+        let target = match text(params, "target") {
+            Some(t) if is_target(t) => Some(t.to_string()),
+            Some(_) => return Err(invalid()),
+            None => None,
+        };
+        let reason = clean_text(text(params, "reason").ok_or_else(invalid)?, 300);
+        let reason = if reason.is_empty() {
+            "(no reason given)".to_string()
+        } else {
+            reason
+        };
+        let requested = opt_u64(params, "duration_seconds")?.map(|s| s.clamp(1, MAX_GRANT_SECONDS));
+        self.write(access, |_vault, inner, now| {
+            let rec = authenticate(inner, caller)?;
+            if !rate_take(inner, format!("{}:heavy", rec.id), now, HEAVY_PER_WINDOW) {
+                return Ok(answer(
+                    "unavailable",
+                    None,
+                    None,
+                    Some("rate_limited"),
+                    None,
+                ));
+            }
+            let Some(binding) = rec.aliases.iter().find(|b| b.alias == service).cloned() else {
+                return Ok(answer("denied", None, None, Some("denied"), None));
+            };
+            let spec = self
+                .gateway
+                .connector(&binding.connector)
+                .and_then(|c| c.action(&operation));
+            let Some(spec) = spec else {
+                return Ok(answer("invalid_request", None, None, Some("invalid"), None));
+            };
+            let facts = PlanFacts {
+                connector: binding.connector.clone(),
+                action: operation.clone(),
+                host: spec.host.clone(),
+                method: spec.method.as_str().to_string(),
+                path: spec.path.clone(),
+                exact: false,
+            };
+            let existing = inner
+                .data
+                .grants
+                .iter()
+                .map(|g| &g.grant)
+                .find(|g| {
+                    g.principal_id == rec.id
+                        && g.operation == Operation::ConnectorCall
+                        && g.resource_id == binding.item_id
+                        && g.audience == facts.host
+                        && g.expires_at > now
+                        && g.use_budget > 0
+                        && g.allowed_methods.iter().any(|m| m == &facts.method)
+                        && g.path_templates.iter().any(|t| t == &facts.path)
+                })
+                .map(|g| g.expires_at);
+            if let Some(expires_at) = existing {
+                let receipt = add_receipt(
+                    inner,
+                    now,
+                    ReceiptSeed {
+                        principal_id: &rec.id,
+                        request_id: "",
+                        task_id: &task_id,
+                        service: &service,
+                        connector: &facts.connector,
+                        action: &facts.action,
+                        target: &facts.host,
+                        method: &facts.method,
+                        path: &facts.path,
+                        decision: Some("existing_grant".to_string()),
+                        status: RStatus::Ok,
+                    },
+                )?;
+                return Ok(answer("ok", None, Some(&receipt), None, Some(expires_at)));
+            }
+            let filed = file_pending(
+                inner,
+                now,
+                Filing {
+                    rec: &rec,
+                    binding: &binding,
+                    facts: facts.clone(),
+                    claimed_target: target.clone(),
+                    reason: reason.clone(),
+                    task_id: &task_id,
+                    requested_seconds: requested,
+                },
+            );
+            match filed {
+                Ok((pending_id, expires_at)) => {
+                    let receipt = add_receipt(
+                        inner,
+                        now,
+                        ReceiptSeed {
+                            principal_id: &rec.id,
+                            request_id: &pending_id,
+                            task_id: &task_id,
+                            service: &service,
+                            connector: &facts.connector,
+                            action: &facts.action,
+                            target: &facts.host,
+                            method: &facts.method,
+                            path: &facts.path,
+                            decision: Some("approval_required".to_string()),
+                            status: RStatus::ApprovalRequired,
+                        },
+                    )?;
+                    Ok(answer(
+                        "approval_required",
+                        Some(&pending_id),
+                        Some(&receipt),
+                        None,
+                        Some(expires_at),
+                    ))
+                }
+                Err(code) => Ok(answer("unavailable", None, None, Some(code), None)),
+            }
+        })
+    }
+
+    fn request_status(
+        &self,
+        access: &VaultAccess<'_>,
+        caller: &Caller<'_>,
+        params: &Value,
+    ) -> JobResult<Value> {
+        let request_id = ident(params, "request_id", 128)?.to_string();
+        self.write(access, |_vault, inner, now| {
+            let rec = authenticate(inner, caller)?;
+            light_limit(inner, &rec, now)?;
+            let p = inner
+                .pending
+                .iter()
+                .find(|p| p.request_id == request_id && p.principal_id == rec.id)
+                .ok_or_else(|| refuse("unknown_request", "no such request"))?;
+            Ok(state_answer(p))
+        })
+    }
+
+    fn request_cancel(
+        &self,
+        access: &VaultAccess<'_>,
+        caller: &Caller<'_>,
+        params: &Value,
+    ) -> JobResult<Value> {
+        let request_id = ident(params, "request_id", 128)?.to_string();
+        self.write(access, |_vault, inner, now| {
+            let rec = authenticate(inner, caller)?;
+            light_limit(inner, &rec, now)?;
+            let owned = inner
+                .pending
+                .iter()
+                .any(|p| p.request_id == request_id && p.principal_id == rec.id);
+            if !owned {
+                return Err(refuse("unknown_request", "no such request"));
+            }
+            // Only a pending request can be withdrawn; a decided one keeps its decision and reports it.
+            let is_pending = inner
+                .pending
+                .iter()
+                .any(|p| p.request_id == request_id && p.state == ReqState::Pending);
+            if is_pending {
+                settle(inner, &request_id, ReqState::Cancelled, now, None);
+            }
+            let p = inner
+                .pending
+                .iter()
+                .find(|p| p.request_id == request_id)
+                .ok_or_else(|| refuse("unknown_request", "no such request"))?;
+            Ok(state_answer(p))
+        })
+    }
+
+    fn receipt(
+        &self,
+        access: &VaultAccess<'_>,
+        caller: &Caller<'_>,
+        params: &Value,
+    ) -> JobResult<Value> {
+        let receipt_id = ident(params, "receipt_id", 128)?.to_string();
+        self.write(access, |_vault, inner, now| {
+            let rec = authenticate(inner, caller)?;
+            light_limit(inner, &rec, now)?;
+            inner
+                .receipts
+                .iter()
+                .find(|r| r.receipt_id == receipt_id && r.principal_id == rec.id)
+                .map(|r| receipt_json(r, true))
+                .ok_or_else(|| refuse("unknown_request", "no such receipt"))
+        })
+    }
+
+    /// Browser login is not built yet (W4-07); `ssh_sign` is status-only by decision (signing runs on the
+    /// per-principal SSH endpoints, `ssh_signer`): both fail closed, after the caller proved who it is.
+    fn unavailable(&self, access: &VaultAccess<'_>, caller: &Caller<'_>) -> JobResult<Value> {
+        self.write(access, |_vault, inner, now| {
+            let rec = authenticate(inner, caller)?;
+            light_limit(inner, &rec, now)?;
+            Ok(answer("unavailable", None, None, Some("unavailable"), None))
+        })
+    }
+}
+
+/// The agent's view of a request's state.
+fn state_answer(p: &Pending) -> Value {
+    match p.state {
+        ReqState::Pending => answer(
+            "approval_required",
+            Some(&p.request_id),
+            None,
+            None,
+            Some(p.expires_at),
+        ),
+        ReqState::Approved => answer("ok", Some(&p.request_id), None, None, p.grant_expires_at),
+        ReqState::Denied => answer("denied", Some(&p.request_id), None, Some("denied"), None),
+        ReqState::Cancelled => answer("cancelled", Some(&p.request_id), None, None, None),
+        ReqState::Expired => answer("expired", Some(&p.request_id), None, Some("expired"), None),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The window's methods.
+// ---------------------------------------------------------------------------------------------------
+
+struct AliasSpec {
+    alias: String,
+    connector: String,
+    item_id: String,
+    secret_field: String,
+}
+
+fn parse_aliases(value: Option<&Value>) -> JobResult<Option<Vec<AliasSpec>>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let list = value.as_array().ok_or_else(invalid)?;
+    if list.len() > MAX_ALIASES {
+        return Err(invalid());
+    }
+    let mut out: Vec<AliasSpec> = Vec::new();
+    for entry in list {
+        let spec = AliasSpec {
+            alias: ident(entry, "alias", 64)?.to_string(),
+            connector: ident(entry, "connector", 64)?.to_string(),
+            item_id: ident(entry, "item_id", 128)?.to_string(),
+            secret_field: opt_ident(entry, "secret_field", 64)?
+                .unwrap_or_else(|| "token".to_string()),
+        };
+        if out.iter().any(|s| s.alias == spec.alias) {
+            return Err(invalid());
+        }
+        out.push(spec);
+    }
+    Ok(Some(out))
+}
+
+// ---------------------------------------------------------------------------------------------------
+// SSH signing: the per-principal signer behind the host's SSH endpoints.
+// ---------------------------------------------------------------------------------------------------
+
+/// `pair`'s `ssh_keys`: up to `MAX_SSH_KEYS` distinct vault item ids. Absent: leave the pairing as it is.
+fn parse_ssh_keys(value: Option<&Value>) -> JobResult<Option<Vec<String>>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let list = value.as_array().ok_or_else(invalid)?;
+    if list.len() > MAX_SSH_KEYS {
+        return Err(invalid());
+    }
+    let mut out: Vec<String> = Vec::new();
+    for entry in list {
+        let id = entry
+            .as_str()
+            .filter(|s| is_ident(s, 128))
+            .ok_or_else(invalid)?;
+        if out.iter().any(|k| k == id) {
+            return Err(invalid());
+        }
+        out.push(id.to_string());
+    }
+    Ok(Some(out))
+}
+
+fn nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        _ => None,
+    }
+}
+
+/// Lowercase hex to bytes, into a buffer that is zeroed on drop and never reallocated while it fills.
+fn unhex(text: &str) -> Option<Zeroizing<Vec<u8>>> {
+    let bytes = text.as_bytes();
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Zeroizing::new(Vec::with_capacity(bytes.len() / 2));
+    for pair in bytes.chunks_exact(2) {
+        let hi = nibble(*pair.first()?)?;
+        let lo = nibble(*pair.get(1)?)?;
+        out.push((hi << 4) | lo);
+    }
+    Some(out)
+}
+
+/// The key's `constraints` field. Missing, unparsable or not an object: the strict default. A field of the wrong
+/// type keeps its strict value; a `hosts` that is not a list of strings allows no host; an `expires_at` that is
+/// not a number is already past.
+fn parse_constraints(raw: Option<&String>) -> KeyConstraints {
+    let mut c = KeyConstraints::default();
+    let Some(Ok(Value::Object(o))) = raw.map(|r| serde_json::from_str::<Value>(r)) else {
+        return c;
+    };
+    match o.get("hosts") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(list)) => {
+            c.allowed_host_key_fingerprints = Some(
+                list.iter()
+                    .filter_map(|h| h.as_str().map(str::to_string))
+                    .collect(),
+            );
+        }
+        Some(_) => c.allowed_host_key_fingerprints = Some(Vec::new()),
+    }
+    if let Some(Value::Bool(b)) = o.get("require_bind") {
+        c.require_session_bind = *b;
+    }
+    if let Some(Value::Bool(b)) = o.get("confirm") {
+        c.confirm_each_use = *b;
+    }
+    if let Some(Value::Bool(b)) = o.get("allow_forwarded") {
+        c.allow_forwarded = *b;
+    }
+    match o.get("expires_at") {
+        None | Some(Value::Null) => {}
+        Some(v) => c.expires_at = Some(v.as_u64().unwrap_or(0)),
+    }
+    c
+}
+
+/// One `SshKey` item as the signer sees it: public parts and policy, never the seed. `None` for any other kind
+/// of item, a missing or unparsable public key (RSA among them), or an item that is gone.
+fn ssh_entry(vault: &Vault, item_id: &str) -> Option<KeyEntry> {
+    let item = vault.get(item_id).ok()?;
+    if item.kind != ItemKind::SshKey {
+        return None;
+    }
+    let public_blob = public_blob_from_authorized_key(item.fields.get(SSH_FIELD_PUBLIC)?)?;
+    let comment = item
+        .fields
+        .get(SSH_FIELD_COMMENT)
+        .cloned()
+        .unwrap_or_else(|| item.title.clone());
+    let exposable = item
+        .fields
+        .get(SSH_FIELD_EXPOSABLE)
+        .is_some_and(|v| v == "true");
+    Some(KeyEntry {
+        key_id: item_id.to_string(),
+        public_blob,
+        comment,
+        exposable,
+        constraints: parse_constraints(item.fields.get(SSH_FIELD_CONSTRAINTS)),
+    })
+}
+
+/// The key, if and only if this principal is active, the owner paired it to this key, and the key is exposable.
+/// Another principal's key, a key not in the pairing and a hidden key all answer `UnknownKey`.
+fn bound_entry(
+    vault: &Vault,
+    inner: &Inner,
+    principal: &str,
+    key_id: &str,
+) -> Result<KeyEntry, Refusal> {
+    let paired = inner.data.principals.iter().any(|p| {
+        p.id == principal
+            && p.status == PrincipalStatus::Active
+            && p.ssh_keys.iter().any(|k| k == key_id)
+    });
+    if !paired {
+        return Err(Refusal::UnknownKey);
+    }
+    let entry = ssh_entry(vault, key_id).ok_or(Refusal::UnknownKey)?;
+    if !entry.exposable {
+        return Err(Refusal::UnknownKey);
+    }
+    Ok(entry)
+}
+
+/// The seed of an `SshKey` item as bytes. The `SecretString` is gone when this returns; the bytes are zeroed on
+/// drop.
+fn read_seed(vault: &Vault, key_id: &str) -> Option<Zeroizing<Vec<u8>>> {
+    let secret = vault.reveal(key_id, SSH_SECRET_SEED).ok()?;
+    unhex(secret.expose())
+}
+
+fn refusal_status(r: Refusal) -> RStatus {
+    match r {
+        Refusal::Expired | Refusal::ApprovalTimedOut => RStatus::Expired,
+        Refusal::Locked
+        | Refusal::KeyMaterial
+        | Refusal::Internal
+        | Refusal::ApprovalUnavailable
+        | Refusal::UnsupportedAlgorithm => RStatus::Unavailable,
+        _ => RStatus::Denied,
+    }
+}
+
+/// What one sign request is, for receipts and the approval entry.
+struct SshUse<'a> {
+    principal: &'a str,
+    entry: &'a KeyEntry,
+    ctx: &'a SignContext,
+    request_id: &'a str,
+}
+
+/// One receipt for a sign decision: key fingerprint as the path, the verified host fingerprint (or `unbound`) as
+/// the target. Never the data, the signature or a key.
+fn ssh_note(
+    inner: &mut Inner,
+    now: u64,
+    u: &SshUse<'_>,
+    decision: &str,
+    status: RStatus,
+) -> JobResult<String> {
+    let key_fp = ssh_fingerprint(&u.entry.public_blob);
+    let host = u.ctx.host_key_fingerprint.as_deref().unwrap_or("unbound");
+    add_receipt(
+        inner,
+        now,
+        ReceiptSeed {
+            principal_id: u.principal,
+            request_id: u.request_id,
+            task_id: "ssh",
+            service: &u.entry.comment,
+            connector: "ssh",
+            action: "sign",
+            target: host,
+            method: "SIGN",
+            path: &key_fp,
+            decision: Some(decision.to_string()),
+            status,
+        },
+    )
+}
+
+/// Record a refusal and hand it back. If the receipt cannot be made, the answer is `Internal`: a decision is not
+/// left unrecorded and then reported as made.
+fn ssh_deny(inner: &mut Inner, now: u64, u: &SshUse<'_>, reason: Refusal) -> Refusal {
+    match ssh_note(inner, now, u, reason.code(), refusal_status(reason)) {
+        Ok(_) => reason,
+        Err(_) => Refusal::Internal,
+    }
+}
+
+/// Queue one confirmation for the owner. The plan hash covers the principal, the key, the verified host and the
+/// SHA-256 of the exact data, plus a fresh nonce, so an approval releases this one request and no other.
+fn file_ssh_pending(
+    inner: &mut Inner,
+    now: u64,
+    u: &SshUse<'_>,
+    data_sha256: &[u8; 32],
+) -> Result<(), Refusal> {
+    let mine = inner
+        .pending
+        .iter()
+        .filter(|p| p.state == ReqState::Pending && p.principal_id == u.principal)
+        .count();
+    let total = inner
+        .pending
+        .iter()
+        .filter(|p| p.state == ReqState::Pending)
+        .count();
+    if mine >= PENDING_PER_PRINCIPAL || total >= PENDING_TOTAL {
+        return Err(Refusal::RateLimited);
+    }
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce).map_err(|_| Refusal::Internal)?;
+    let key_fp = ssh_fingerprint(&u.entry.public_blob);
+    let host = u
+        .ctx
+        .host_key_fingerprint
+        .clone()
+        .unwrap_or_else(|| "unverified".to_string());
+    let data_hex = hex(data_sha256);
+    let plan = sha_hex(&[
+        "rightpass-ssh-plan/1",
+        u.principal,
+        &u.entry.key_id,
+        &key_fp,
+        &host,
+        &data_hex,
+        &hex(&nonce),
+    ]);
+    let pid = u
+        .ctx
+        .client
+        .pid
+        .map(|p| p.to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    let claimed = u
+        .ctx
+        .claimed
+        .as_ref()
+        .map(|c| clean_text(&format!("{}@{} ({})", c.username, c.service, c.method), 120));
+    inner.pending.push(Pending {
+        request_id: u.request_id.to_string(),
+        principal_id: u.principal.to_string(),
+        alias: clean_text(&u.entry.comment, 64),
+        resource_id: u.entry.key_id.clone(),
+        connector: "ssh".to_string(),
+        action: "sign".to_string(),
+        host,
+        method: "SIGN".to_string(),
+        path: key_fp,
+        exact: true,
+        claimed_target: claimed,
+        reason: clean_text(
+            &format!(
+                "ssh sign; client pid {pid}; data sha256 {}",
+                data_hex.get(..16).unwrap_or("")
+            ),
+            200,
+        ),
+        task_id: "ssh".to_string(),
+        requested_seconds: None,
+        plan_hash: plan,
+        created_at: now,
+        expires_at: now.saturating_add(SSH_APPROVAL_SECS),
+        state: ReqState::Pending,
+        settled_at: 0,
+        grant_expires_at: None,
+        ssh: true,
+    });
+    Ok(())
+}
+
+impl AgentEngine {
+    fn vault_handle(&self) -> Option<VaultHandle> {
+        lock(&self.vault).clone()
+    }
+
+    /// `write`, for the SSH side: the vault comes from the handle the command set gave the hook, and a refusal of
+    /// the signer's own kind travels out as `Err(Refusal)` after the closure's receipts were still written. Any
+    /// failure of the vault or the state (locked, no handle, corrupt record, disk) is `Locked`: nothing is listed
+    /// and nothing is signed.
+    fn ssh_write<R>(
+        &self,
+        f: impl FnOnce(&Vault, &mut Inner, u64) -> Result<R, Refusal>,
+    ) -> Result<R, Refusal> {
+        let handle = self.vault_handle().ok_or(Refusal::Locked)?;
+        let access = handle.access();
+        match self.write(&access, |vault, inner, now| Ok(f(vault, inner, now))) {
+            Ok(outcome) => outcome,
+            Err(_) => Err(Refusal::Locked),
+        }
+    }
+
+    /// Principals that have an SSH endpoint now: active, paired to at least one `SshKey` item that is exposable,
+    /// not expired and signable. Empty while the vault is locked or before `attach_vault`. Takes the vault lock for
+    /// one short read, so it must not be called with that lock held (the host's reconcile thread calls it).
+    pub fn ssh_principals(&self) -> Vec<String> {
+        self.ssh_write(|vault, inner, now| {
+            Ok(inner
+                .data
+                .principals
+                .iter()
+                .filter(|p| p.status == PrincipalStatus::Active)
+                .filter(|p| {
+                    p.ssh_keys.iter().any(|k| {
+                        ssh_entry(vault, k)
+                            .is_some_and(|e| e.exposable && !e.constraints.is_expired(now))
+                    })
+                })
+                .map(|p| p.id.clone())
+                .collect())
+        })
+        .unwrap_or_default()
+    }
+
+    /// The signer for one active principal: it lists and signs only the keys paired to that principal, and
+    /// re-checks the pairing on every call. `None` for an unknown or revoked principal, or a locked vault.
+    pub fn ssh_signer(self: &Arc<Self>, principal: &str) -> Option<Arc<dyn SshSigner>> {
+        let active = self
+            .ssh_write(|_vault, inner, _now| {
+                Ok(inner
+                    .data
+                    .principals
+                    .iter()
+                    .any(|p| p.id == principal && p.status == PrincipalStatus::Active))
+            })
+            .ok()?;
+        if !active {
+            return None;
+        }
+        let signer: Arc<dyn SshSigner> = Arc::new(PrincipalSigner {
+            engine: Arc::clone(self),
+            principal: principal.to_string(),
+        });
+        Some(signer)
+    }
+
+    /// Block until the owner decides the queued SSH confirmation `request_id`, its deadline passes, or a lock or
+    /// revocation removes it. Holds only the state lock, and only to read the queue: the `Condvar` releases it
+    /// while waiting. The entry is removed whatever the outcome.
+    fn await_ssh_decision(&self, request_id: &str) -> ApprovalOutcome {
+        let mut guard = lock(&self.inner);
+        loop {
+            let now = (self.clock)();
+            let state = guard
+                .pending
+                .iter()
+                .find(|p| p.request_id == request_id)
+                .map(|p| (p.state, p.expires_at));
+            let outcome = match state {
+                None | Some((ReqState::Cancelled, _)) => Some(ApprovalOutcome::Unavailable),
+                Some((ReqState::Approved, _)) => Some(ApprovalOutcome::Approved),
+                Some((ReqState::Denied, _)) => Some(ApprovalOutcome::Denied),
+                Some((ReqState::Expired, _)) => Some(ApprovalOutcome::TimedOut),
+                Some((ReqState::Pending, expires_at)) if now == 0 || now >= expires_at => {
+                    settle(&mut guard, request_id, ReqState::Expired, now, None);
+                    Some(ApprovalOutcome::TimedOut)
+                }
+                Some((ReqState::Pending, _)) => None,
+            };
+            if let Some(outcome) = outcome {
+                guard.pending.retain(|p| p.request_id != request_id);
+                return outcome;
+            }
+            guard = match self.decided.wait_timeout(guard, SSH_WAIT_SLICE) {
+                Ok((g, _timed_out)) => g,
+                Err(poisoned) => poisoned.into_inner().0,
+            };
+        }
+    }
+}
+
+/// The `SshSigner` of one principal. It holds no key and no vault lock: every call goes through
+/// `AgentEngine::ssh_write`, which takes the vault lock for the closure only.
+struct PrincipalSigner {
+    engine: Arc<AgentEngine>,
+    principal: String,
+}
+
+impl SshSigner for PrincipalSigner {
+    fn identities(&self) -> Vec<Identity> {
+        self.engine
+            .ssh_write(|vault, inner, now| {
+                let rec = inner
+                    .data
+                    .principals
+                    .iter()
+                    .find(|p| p.id == self.principal && p.status == PrincipalStatus::Active)
+                    .ok_or(Refusal::UnknownKey)?;
+                Ok(rec
+                    .ssh_keys
+                    .iter()
+                    .filter_map(|k| ssh_entry(vault, k))
+                    .filter(|e| e.exposable && !e.constraints.is_expired(now))
+                    .map(|e| Identity {
+                        key_id: e.key_id,
+                        public_blob: e.public_blob,
+                        comment: e.comment,
+                    })
+                    .collect())
+            })
+            .unwrap_or_default()
+    }
+
+    fn sign(
+        &self,
+        key_id: &str,
+        data: &[u8],
+        flags: u32,
+        context: &SignContext,
+    ) -> Result<Signature, Refusal> {
+        if flags != 0 {
+            return Err(Refusal::UnsupportedFlags);
+        }
+        let engine = &self.engine;
+        let request_id = random_hex("rq_", 16).map_err(|_| Refusal::Internal)?;
+        let data_sha256 = ssh_sha256(data);
+
+        // Step A, under the locks: pairing, rate, policy; if the key says confirm, queue the confirmation.
+        let confirm = engine.ssh_write(|vault, inner, now| {
+            let entry = bound_entry(vault, inner, &self.principal, key_id)?;
+            let u = SshUse {
+                principal: &self.principal,
+                entry: &entry,
+                ctx: context,
+                request_id: &request_id,
+            };
+            if !rate_take(
+                inner,
+                format!("{}:ssh", self.principal),
+                now,
+                HEAVY_PER_WINDOW,
+            ) {
+                return Err(Refusal::RateLimited);
+            }
+            match ssh_decide(&entry.constraints, context, now) {
+                SshDecision::Refuse(reason) => Err(ssh_deny(inner, now, &u, reason)),
+                SshDecision::Allow => Ok(false),
+                SshDecision::Confirm => {
+                    file_ssh_pending(inner, now, &u, &data_sha256)?;
+                    Ok(true)
+                }
+            }
+        })?;
+
+        // The wait, with no lock held but the state lock inside the Condvar.
+        let outcome = confirm.then(|| engine.await_ssh_decision(&request_id));
+
+        // Step B, one critical section: everything is checked again (the wait can be long), then the seed is
+        // read, used and zeroized, and the receipt is written. If the receipt cannot be persisted, `write`
+        // fails and the signature is dropped with it.
+        engine.ssh_write(|vault, inner, now| {
+            let entry = bound_entry(vault, inner, &self.principal, key_id)?;
+            let u = SshUse {
+                principal: &self.principal,
+                entry: &entry,
+                ctx: context,
+                request_id: &request_id,
+            };
+            match outcome {
+                None | Some(ApprovalOutcome::Approved) => {}
+                Some(ApprovalOutcome::Denied) => {
+                    return Err(ssh_deny(inner, now, &u, Refusal::ApprovalDenied));
+                }
+                Some(ApprovalOutcome::TimedOut) => {
+                    return Err(ssh_deny(inner, now, &u, Refusal::ApprovalTimedOut));
+                }
+                Some(ApprovalOutcome::Unavailable) => {
+                    return Err(ssh_deny(inner, now, &u, Refusal::ApprovalUnavailable));
+                }
+            }
+            let approved = outcome == Some(ApprovalOutcome::Approved);
+            match ssh_decide(&entry.constraints, context, now) {
+                SshDecision::Refuse(reason) => return Err(ssh_deny(inner, now, &u, reason)),
+                // The key now asks for confirmation that nobody gave: constraints changed during the wait.
+                SshDecision::Confirm if !approved => {
+                    return Err(ssh_deny(inner, now, &u, Refusal::ApprovalUnavailable));
+                }
+                SshDecision::Confirm | SshDecision::Allow => {}
+            }
+            let Some(seed) = read_seed(vault, key_id) else {
+                return Err(ssh_deny(inner, now, &u, Refusal::KeyMaterial));
+            };
+            let signed = sign_with(&entry.public_blob, &seed, data);
+            drop(seed);
+            match signed {
+                Ok(signature) => {
+                    let label = if approved {
+                        "approved_by_owner"
+                    } else {
+                        "allowed_by_key_policy"
+                    };
+                    ssh_note(inner, now, &u, label, RStatus::Ok).map_err(|_| Refusal::Internal)?;
+                    Ok(signature)
+                }
+                Err(reason) => Err(ssh_deny(inner, now, &u, reason)),
+            }
+        })
+    }
+}
+
+impl AgentEngine {
+    fn approvals(&self, access: &VaultAccess<'_>, caller: &Caller<'_>) -> JobResult<Value> {
+        self.window(access, caller, |_vault, inner, _now| {
+            let items: Vec<Value> = inner
+                .pending
+                .iter()
+                .filter(|p| p.state == ReqState::Pending)
+                .map(|p| {
+                    let who = inner
+                        .data
+                        .principals
+                        .iter()
+                        .find(|r| r.id == p.principal_id);
+                    json!({
+                        "request_id": p.request_id,
+                        "plan_hash": p.plan_hash,
+                        "principal_id": p.principal_id,
+                        "display_name": who.map(|r| r.display_name.clone()),
+                        "harness": who.map(|r| r.harness.clone()),
+                        "service": p.alias,
+                        "operation": if p.ssh { "ssh_sign" } else { "connector_call" },
+                        "connector": p.connector,
+                        "action": p.action,
+                        "host": p.host,
+                        "method": p.method,
+                        "path": p.path,
+                        "exact": p.exact,
+                        "claimed_target": p.claimed_target,
+                        "reason": p.reason,
+                        "task_id": p.task_id,
+                        "requested_duration_seconds": p.requested_seconds,
+                        "created_at": p.created_at,
+                        "expires_at": p.expires_at,
+                    })
+                })
+                .collect();
+            Ok(json!({ "approvals": items }))
+        })
+    }
+
+    fn decide(
+        &self,
+        access: &VaultAccess<'_>,
+        caller: &Caller<'_>,
+        params: &Value,
+    ) -> JobResult<Value> {
+        let request_id = ident(params, "request_id", 128)?.to_string();
+        let approve = match text(params, "decision") {
+            Some("approve") => true,
+            Some("deny") => false,
+            _ => return Err(invalid()),
+        };
+        let plan_hash_given = text(params, "plan_hash").map(str::to_string);
+        let duration = opt_u64(params, "duration_seconds")?;
+        let uses = opt_u64(params, "uses")?;
+        self.window(access, caller, move |_vault, inner, now| {
+            let p = inner
+                .pending
+                .iter()
+                .find(|p| p.request_id == request_id)
+                .cloned()
+                .ok_or_else(|| refuse("unknown_request", "no such request"))?;
+            if p.state != ReqState::Pending {
+                return Err(refuse("already_decided", "the request is already decided"));
+            }
+            if now >= p.expires_at {
+                settle(inner, &request_id, ReqState::Expired, now, None);
+                return Err(refuse("expired", "the request has expired"));
+            }
+            let seed = |status: RStatus, label: &str| ReceiptSeed {
+                principal_id: &p.principal_id,
+                request_id: &p.request_id,
+                task_id: &p.task_id,
+                service: &p.alias,
+                connector: &p.connector,
+                action: &p.action,
+                target: &p.host,
+                method: &p.method,
+                path: &p.path,
+                decision: Some(label.to_string()),
+                status,
+            };
+            if !approve {
+                settle(inner, &request_id, ReqState::Denied, now, None);
+                add_receipt(inner, now, seed(RStatus::Denied, "denied_by_owner"))?;
+                return Ok(json!({ "request_id": request_id, "status": "denied" }));
+            }
+            // The approval is bound to the exact plan the owner was shown.
+            if plan_hash_given.as_deref() != Some(p.plan_hash.as_str()) {
+                return Err(refuse(
+                    "plan_mismatch",
+                    "the approval does not match the request",
+                ));
+            }
+            if p.ssh {
+                // An SSH confirmation: no grant. It releases the one waiting signer, and only while the
+                // principal is still active and still paired to this key.
+                let live = inner.data.principals.iter().any(|r| {
+                    r.id == p.principal_id
+                        && r.status == PrincipalStatus::Active
+                        && r.ssh_keys.iter().any(|k| k == &p.resource_id)
+                });
+                if !live {
+                    return Err(refuse(
+                        "revoked",
+                        "the principal or the key is no longer paired",
+                    ));
+                }
+                settle(inner, &request_id, ReqState::Approved, now, None);
+                add_receipt(inner, now, seed(RStatus::Ok, "approved_by_owner"))?;
+                return Ok(json!({
+                    "request_id": request_id,
+                    "status": "approved",
+                    "expires_at": p.expires_at,
+                    "uses": 1,
+                }));
+            }
+            let still_paired = inner.data.principals.iter().any(|r| {
+                r.id == p.principal_id
+                    && r.status == PrincipalStatus::Active
+                    && r.aliases.iter().any(|b| {
+                        b.alias == p.alias
+                            && b.item_id == p.resource_id
+                            && b.connector == p.connector
+                    })
+            });
+            if !still_paired {
+                return Err(refuse(
+                    "revoked",
+                    "the principal or the alias is no longer paired",
+                ));
+            }
+            let seconds = duration
+                .or(p.requested_seconds)
+                .unwrap_or(DEFAULT_GRANT_SECONDS);
+            let budget = uses.unwrap_or(1);
+            if seconds == 0 || seconds > MAX_GRANT_SECONDS || budget == 0 || budget > MAX_USES {
+                return Err(invalid());
+            }
+            let expires_at = now.saturating_add(seconds);
+            let grant = Grant {
+                id: random_hex("gr_", 16)?,
+                principal_id: p.principal_id.clone(),
+                resource_id: p.resource_id.clone(),
+                operation: Operation::ConnectorCall,
+                audience: p.host.clone(),
+                allowed_methods: vec![p.method.clone()],
+                path_templates: vec![p.path.clone()],
+                expires_at,
+                use_budget: u32::try_from(budget).map_err(|_| invalid())?,
+                approval_mode: ApprovalMode::Standing,
+                policy_version: POLICY_VERSION,
+                max_response_bytes: GRANT_MAX_RESPONSE_BYTES,
+                network_profile: "public-https".to_string(),
+            };
+            inner.data.grants.push(StoredGrant {
+                grant,
+                alias: p.alias.clone(),
+                plan_hash: p.plan_hash.clone(),
+                created_at: now,
+            });
+            inner
+                .data
+                .grants
+                .retain(|g| g.grant.expires_at.saturating_add(GRANT_KEEP_SECS) > now);
+            inner.dirty_state = true;
+            settle(
+                inner,
+                &request_id,
+                ReqState::Approved,
+                now,
+                Some(expires_at),
+            );
+            add_receipt(inner, now, seed(RStatus::Ok, "approved_by_owner"))?;
+            Ok(json!({
+                "request_id": request_id,
+                "status": "approved",
+                "expires_at": expires_at,
+                "uses": budget,
+            }))
+        })
+    }
+
+    fn principals(&self, access: &VaultAccess<'_>, caller: &Caller<'_>) -> JobResult<Value> {
+        self.window(access, caller, |_vault, inner, now| {
+            let list: Vec<Value> = inner
+                .data
+                .principals
+                .iter()
+                .map(|r| {
+                    let grants: Vec<Value> = inner
+                        .data
+                        .grants
+                        .iter()
+                        .filter(|g| g.grant.principal_id == r.id)
+                        .map(|g| {
+                            json!({
+                                "service": g.alias,
+                                "host": g.grant.audience,
+                                "methods": g.grant.allowed_methods,
+                                "paths": g.grant.path_templates,
+                                "expires_at": g.grant.expires_at,
+                                "uses_left": g.grant.use_budget,
+                                "active": g.grant.expires_at > now && g.grant.use_budget > 0,
+                            })
+                        })
+                        .collect();
+                    json!({
+                        "id": r.id,
+                        "display_name": r.display_name,
+                        "harness": r.harness,
+                        "status": match r.status {
+                            PrincipalStatus::Active => "active",
+                            PrincipalStatus::Revoked => "revoked",
+                        },
+                        "peer": { "executable": r.peer.executable, "user": r.peer.user },
+                        "aliases": r.aliases.iter().map(|b| json!({
+                            "alias": b.alias,
+                            "connector": b.connector,
+                            "item_id": b.item_id,
+                            "secret_field": b.secret_field,
+                        })).collect::<Vec<_>>(),
+                        "ssh_keys": r.ssh_keys,
+                        "paired_at": r.paired_at,
+                        "revoked_at": r.revoked_at,
+                        "connected": inner.bindings.values().any(|id| id == &r.id),
+                        "grants": grants,
+                    })
+                })
+                .collect();
+            Ok(json!({ "principals": list }))
+        })
+    }
+
+    fn pair(
+        &self,
+        access: &VaultAccess<'_>,
+        caller: &Caller<'_>,
+        params: &Value,
+    ) -> JobResult<Value> {
+        let display_name = clean_text(text(params, "display_name").ok_or_else(invalid)?, 80);
+        if display_name.is_empty() {
+            return Err(invalid());
+        }
+        let harness = text(params, "harness")
+            .map(|h| clean_text(h, 64))
+            .unwrap_or_default();
+        let peer = params
+            .get("peer")
+            .and_then(Value::as_object)
+            .ok_or_else(invalid)?;
+        let executable = match peer.get("executable").and_then(Value::as_str) {
+            Some(e) if valid_exe(e) => e.to_string(),
+            _ => return Err(invalid()),
+        };
+        let user = match peer.get("user") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(u)) if valid_user(u) => Some(u.clone()),
+            Some(_) => return Err(invalid()),
+        };
+        let aliases = parse_aliases(params.get("aliases"))?;
+        let ssh_keys = parse_ssh_keys(params.get("ssh_keys"))?;
+        let existing = opt_ident(params, "principal_id", 128)?;
+        self.window(access, caller, move |vault, inner, now| {
+            // Only an `SshKey` item that has a seed and a public key this agent can sign for. Whether the key is
+            // exposable is not checked here: it is checked at every list and every signature.
+            if let Some(ids) = &ssh_keys {
+                for id in ids {
+                    let has_seed = vault
+                        .get(id)
+                        .is_ok_and(|item| item.secret_fields.iter().any(|f| f == SSH_SECRET_SEED));
+                    if !has_seed || ssh_entry(vault, id).is_none() {
+                        return Err(invalid());
+                    }
+                }
+            }
+            let mut bindings = Vec::new();
+            if let Some(specs) = &aliases {
+                for s in specs {
+                    if self.gateway.connector(&s.connector).is_none() {
+                        return Err(invalid());
+                    }
+                    // Only an API credential item, and only a field it really has.
+                    let item = vault.get(&s.item_id).map_err(|_| invalid())?;
+                    if item.kind != ItemKind::ApiCredential
+                        || !item.secret_fields.iter().any(|f| f == &s.secret_field)
+                    {
+                        return Err(invalid());
+                    }
+                    bindings.push(AliasBinding {
+                        alias: s.alias.clone(),
+                        connector: s.connector.clone(),
+                        item_id: s.item_id.clone(),
+                        secret_field: s.secret_field.clone(),
+                    });
+                }
+            }
+            let peer = PeerExpectation { executable, user };
+            let id = match existing {
+                Some(id) => {
+                    let rec = inner
+                        .data
+                        .principals
+                        .iter_mut()
+                        .find(|r| r.id == id && r.status == PrincipalStatus::Active)
+                        .ok_or_else(invalid)?;
+                    rec.display_name = display_name;
+                    rec.harness = harness;
+                    rec.peer = peer;
+                    if aliases.is_some() {
+                        rec.aliases = bindings;
+                    }
+                    if let Some(ids) = ssh_keys {
+                        rec.ssh_keys = ids;
+                    }
+                    // A changed pairing is a new identity check: every connection says hello again.
+                    inner.bindings.retain(|_, p| p != &id);
+                    id
+                }
+                None => {
+                    if inner.data.principals.len() >= MAX_PRINCIPALS {
+                        return Err(refuse("limit", "too many paired principals"));
+                    }
+                    let id = random_hex("ag_", 12)?;
+                    inner.data.principals.push(PrincipalRecord {
+                        id: id.clone(),
+                        display_name,
+                        harness,
+                        peer,
+                        status: PrincipalStatus::Active,
+                        aliases: bindings,
+                        ssh_keys: ssh_keys.unwrap_or_default(),
+                        paired_at: now,
+                        revoked_at: None,
+                    });
+                    id
+                }
+            };
+            inner.dirty_state = true;
+            Ok(json!({ "principal_id": id, "status": "active" }))
+        })
+    }
+
+    fn revoke(
+        &self,
+        access: &VaultAccess<'_>,
+        caller: &Caller<'_>,
+        params: &Value,
+    ) -> JobResult<Value> {
+        let id = ident(params, "principal_id", 128)?.to_string();
+        self.window(access, caller, |_vault, inner, now| {
+            let rec = inner
+                .data
+                .principals
+                .iter_mut()
+                .find(|r| r.id == id)
+                .ok_or_else(invalid)?;
+            // First, so a call that already decided cannot read its secret from here on.
+            self.epoch.fetch_add(1, Ordering::SeqCst);
+            rec.status = PrincipalStatus::Revoked;
+            rec.revoked_at = Some(now);
+            let before = inner.data.grants.len();
+            inner.data.grants.retain(|g| g.grant.principal_id != id);
+            let removed = before - inner.data.grants.len();
+            inner.data.idempotency.retain(|i| i.principal_id != id);
+            for p in inner.pending.iter_mut() {
+                if p.principal_id == id && p.state == ReqState::Pending {
+                    p.state = ReqState::Cancelled;
+                    p.settled_at = now;
+                }
+            }
+            inner.bindings.retain(|_, p| p != &id);
+            inner.dirty_state = true;
+            Ok(json!({ "principal_id": id, "status": "revoked", "grants_removed": removed }))
+        })
+    }
+
+    fn receipts(
+        &self,
+        access: &VaultAccess<'_>,
+        caller: &Caller<'_>,
+        params: &Value,
+    ) -> JobResult<Value> {
+        let principal = opt_ident(params, "principal_id", 128)?;
+        let limit = opt_u64(params, "limit")?.unwrap_or(50).clamp(1, 500) as usize;
+        self.window(access, caller, move |_vault, inner, _now| {
+            let list: Vec<Value> = inner
+                .receipts
+                .iter()
+                .rev()
+                .filter(|r| principal.as_deref().is_none_or(|p| r.principal_id == p))
+                .take(limit)
+                .map(|r| receipt_json(r, false))
+                .collect();
+            Ok(json!({ "receipts": list }))
+        })
+    }
+}
+
+impl AgentHook for AgentEngine {
+    fn call(
+        &self,
+        caller: &Caller<'_>,
+        method: &str,
+        params: &Value,
+        vault: &VaultAccess<'_>,
+    ) -> JobResult<Value> {
+        // Defence in depth: the broker's method table already keeps the agent label off the window's
+        // methods, and a connection that said hello is refused them again inside the window methods.
+        if AGENT_WINDOW_METHODS.contains(&method) {
+            if caller.channel != Channel::Window {
+                return Err(forbidden());
+            }
+            let out = match method {
+                "vault.agent.approvals" => self.approvals(vault, caller),
+                "vault.agent.decide" => self.decide(vault, caller, params),
+                "vault.agent.principals" => self.principals(vault, caller),
+                "vault.agent.pair" => self.pair(vault, caller, params),
+                "vault.agent.revoke" => self.revoke(vault, caller, params),
+                "vault.agent.receipts" => self.receipts(vault, caller, params),
+                _ => Err(refuse("unknown_method", "unknown method")),
+            };
+            // A decision, a revocation or a changed pairing may release or cancel a waiting SSH signer. The
+            // state is already written; the waiter re-reads the queue under the state lock.
+            self.decided.notify_all();
+            return out;
+        }
+        if AGENT_METHODS.contains(&method) {
+            if caller.channel != Channel::Agent {
+                return Err(forbidden());
+            }
+            return match method {
+                "vault.agent.hello" => self.hello(vault, caller, params),
+                "vault.agent.services" => self.services(vault, caller, params),
+                "vault.agent.call" => self.run_call(vault, caller, params),
+                "vault.agent.request" => self.request(vault, caller, params),
+                "vault.agent.request.status" => self.request_status(vault, caller, params),
+                "vault.agent.request.cancel" => self.request_cancel(vault, caller, params),
+                "vault.agent.receipt" => self.receipt(vault, caller, params),
+                "vault.agent.browser_login" | "vault.agent.ssh_sign" => {
+                    self.unavailable(vault, caller)
+                }
+                _ => Err(refuse("unknown_method", "unknown method")),
+            };
+        }
+        Err(refuse("unknown_method", "unknown method"))
+    }
+
+    /// The vault locked: drop the decrypted state, cancel queued requests, drop every binding and make an
+    /// in-flight call unable to read its secret. Called by the engine with the vault lock held.
+    fn on_lock(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
+        // Waiting SSH signers see their queue entry gone and answer "unavailable"; their next vault read fails.
+        let mut inner = lock(&self.inner);
+        inner.loaded = false;
+        inner.data = Persisted::default();
+        inner.receipts.clear();
+        inner.collection = None;
+        inner.state_item = None;
+        inner.receipts_item = None;
+        inner.dirty_state = false;
+        inner.dirty_receipts = false;
+        inner.pending.clear();
+        inner.bindings.clear();
+        self.decided.notify_all();
+    }
+
+    fn connection_closed(&self, conn: u64) {
+        lock(&self.inner).bindings.remove(&conn);
+    }
+
+    /// The command set gives the hook its vault once, when the hook is installed (`VaultCommands::with_agent`).
+    /// Only the SSH side uses it, and only inside `ssh_write`.
+    fn attach_vault(&self, handle: VaultHandle) {
+        *lock(&self.vault) = Some(handle);
+    }
+}

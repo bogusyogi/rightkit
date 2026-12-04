@@ -7,8 +7,11 @@
 //! * **Who may call.** Every call checks that the process on the other end is signed by the identity
 //!   [`BrokerConfig::signer`] names (macOS team identifier, Windows Authenticode signer), pinned to that
 //!   connection. The `hello` app label only selects the method list; it is not trusted on its own.
-//! * **What each client may call.** The window app gets every `vault.*` method. The CLI app gets [`CLI_METHODS`]:
-//!   status, lock, list, match and generate. It can never reveal a secret, unlock, save or delete.
+//! * **What each client may call.** The window app gets every `vault.*` method except the agent endpoint's. The CLI
+//!   app gets [`CLI_METHODS`]: status, lock, list, match and generate. It can never reveal a secret, unlock, save or
+//!   delete.
+//! * **The agent endpoint** ([`BrokerConfig::agent_app`]) gets [`AGENT_METHODS`] and nothing else; it can never decide,
+//!   pair, revoke, list approvals or read receipts of other principals.
 //! * **Locking.** The keys are dropped after [`BrokerConfig::idle_lock`] without a call (5 minutes by default), on
 //!   [`Broker::lock_now`] (the host calls it on session lock, suspend and user switch), and when the broker stops.
 use std::sync::{Arc, Mutex};
@@ -19,12 +22,12 @@ use rightkit_daemon::contract::{MethodPolicy, MethodTable};
 use rightkit_daemon::stop::{StopCause, StopSource};
 use rightkit_daemon::ticker::spawn_ticker;
 use rightkit_daemon::{
-    Allowlist, BuildError, CallContext, Emit, Handler, HostOptions, PeerPolicy, Service,
-    ServiceConfig, ServiceError, Suite, ERROR_FORBIDDEN,
+    Allowlist, BuildError, CallContext, Emit, Handler, HostExpectation, HostOptions, PeerPolicy,
+    Service, ServiceConfig, ServiceError, Suite, ERROR_FORBIDDEN,
 };
 use serde_json::{json, Value};
 
-use crate::engine::{JobError, VaultCommands, METHODS};
+use crate::engine::{Caller, Channel, JobError, PeerCheck, VaultCommands, AGENT_METHODS, METHODS};
 
 /// What the CLI may call. No method here returns a secret or changes the vault's contents.
 pub const CLI_METHODS: &[&str] = &[
@@ -51,6 +54,9 @@ pub struct BrokerConfig {
     pub window_app: String,
     /// The `hello` app label of the CLI, which may call [`CLI_METHODS`] only.
     pub cli_app: String,
+    /// The `hello` app label of the agent endpoint (the MCP server), which may call [`AGENT_METHODS`] only. `None`
+    /// means there is no agent endpoint.
+    pub agent_app: Option<String>,
     /// The code-signing identity every caller must carry.
     pub signer: PeerPolicy,
     /// Lock after this long without a call.
@@ -70,6 +76,7 @@ impl BrokerConfig {
             version: version.to_string(),
             window_app: window_app.to_string(),
             cli_app: cli_app.to_string(),
+            agent_app: None,
             signer,
             idle_lock: DEFAULT_IDLE_LOCK,
         }
@@ -80,9 +87,29 @@ impl BrokerConfig {
         self
     }
 
+    /// The `hello` app label of the agent endpoint (the MCP server). It may call [`AGENT_METHODS`] only. Unset,
+    /// there is no agent endpoint. A label equal to the window's or the CLI's is ignored (fail closed), and so is an
+    /// empty label or `*`, which the daemon's allowlist reads as "every app with no entry of its own".
+    pub fn agent_app(mut self, label: &str) -> Self {
+        self.agent_app = Some(label.to_string());
+        self
+    }
+
+    fn agent_label(&self) -> Option<&str> {
+        self.agent_app
+            .as_deref()
+            .filter(|a| !a.is_empty() && *a != "*")
+            .filter(|a| *a != self.window_app && *a != self.cli_app)
+    }
+
     fn method_table(&self) -> MethodTable {
         METHODS.iter().fold(MethodTable::new(), |table, method| {
-            let apps = if CLI_METHODS.contains(method) {
+            let apps = if AGENT_METHODS.contains(method) {
+                match self.agent_label() {
+                    Some(app) => vec![app.to_string()],
+                    None => return table,
+                }
+            } else if CLI_METHODS.contains(method) {
                 vec![self.window_app.clone(), self.cli_app.clone()]
             } else {
                 vec![self.window_app.clone()]
@@ -92,9 +119,19 @@ impl BrokerConfig {
     }
 
     fn allowlist(&self) -> Allowlist {
-        Allowlist::new()
-            .allow(&self.window_app, METHODS.iter().copied())
-            .allow(&self.cli_app, CLI_METHODS.iter().copied())
+        let list = Allowlist::new()
+            .allow(
+                &self.window_app,
+                METHODS
+                    .iter()
+                    .copied()
+                    .filter(|m| !AGENT_METHODS.contains(m)),
+            )
+            .allow(&self.cli_app, CLI_METHODS.iter().copied());
+        match self.agent_label() {
+            Some(app) => list.allow(app, AGENT_METHODS.iter().copied()),
+            None => list,
+        }
     }
 }
 
@@ -108,6 +145,8 @@ struct VaultHandler {
     commands: Arc<VaultCommands>,
     signer: PeerPolicy,
     idle: Arc<Mutex<Idle>>,
+    window_app: String,
+    agent_label: Option<String>,
 }
 
 fn service_error(e: JobError) -> ServiceError {
@@ -128,6 +167,27 @@ fn lock(commands: &VaultCommands, idle: &Mutex<Idle>) -> Result<(), ServiceError
     Ok(())
 }
 
+/// What the OS verified about the caller's process, for the agent module's pairing check.
+struct DaemonPeer<'a>(&'a CallContext);
+
+impl PeerCheck for DaemonPeer<'_> {
+    fn is(&self, executable: &str, user: Option<&str>) -> bool {
+        if self
+            .0
+            .verify_peer_executable(&HostExpectation::executable(executable))
+            .is_err()
+        {
+            return false;
+        }
+        match user {
+            None => true,
+            Some(want) => self.0.peer().is_some_and(|p| {
+                p.sid.as_deref() == Some(want) || p.uid.is_some_and(|uid| uid.to_string() == want)
+            }),
+        }
+    }
+}
+
 impl Handler for VaultHandler {
     fn call(
         &self,
@@ -142,15 +202,37 @@ impl Handler for VaultHandler {
                 "the caller is not signed by the vault's owner",
             ));
         }
+        // The channel comes from the connection's `hello` label, which the daemon fixed at connect time and
+        // checked against the allowlist; it is never a parameter.
+        let channel = if cx.app() == self.window_app {
+            Channel::Window
+        } else if self.agent_label.as_deref() == Some(cx.app()) {
+            Channel::Agent
+        } else {
+            Channel::Other
+        };
+        let peer = DaemonPeer(cx);
+        let caller = Caller {
+            channel,
+            conn: cx.conn_id(),
+            peer: &peer,
+        };
         let result = self
             .commands
-            .dispatch(method, params)
+            .dispatch_as(&caller, method, params)
             .map_err(service_error);
-        if let Ok(mut idle) = self.idle.lock() {
-            idle.last_call = Instant::now();
-            idle.armed = method != "vault.lock";
+        // Agent traffic is not the owner's activity: it must not keep the vault unlocked.
+        if channel != Channel::Agent {
+            if let Ok(mut idle) = self.idle.lock() {
+                idle.last_call = Instant::now();
+                idle.armed = method != "vault.lock";
+            }
         }
         result
+    }
+
+    fn connection_closed(&self, conn: u64) {
+        self.commands.agent_connection_closed(conn);
     }
 }
 
@@ -164,8 +246,13 @@ struct WindowCommands {
 }
 
 impl crate::engine::CommandSet for WindowCommands {
+    /// The window's stdio channel has no agent endpoint: it lists every method except [`AGENT_METHODS`].
     fn methods(&self) -> Vec<String> {
-        METHODS.iter().map(|m| (*m).to_string()).collect()
+        METHODS
+            .iter()
+            .filter(|m| !AGENT_METHODS.contains(m))
+            .map(|m| (*m).to_string())
+            .collect()
     }
 
     fn call(
@@ -224,6 +311,8 @@ impl Broker {
             commands: commands.clone(),
             signer: cfg.signer.clone(),
             idle: idle.clone(),
+            window_app: cfg.window_app.clone(),
+            agent_label: cfg.agent_label().map(str::to_string),
         });
         let service = Service::builder()
             .methods(cfg.method_table())

@@ -1,0 +1,12 @@
+[package]
+name = "rightkit-vault-connectors-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+rightkit-vault-connectors = { version = "=0.1.0" }
+
+serde_json = "1"

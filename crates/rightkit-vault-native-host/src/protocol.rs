@@ -1,0 +1,403 @@
+//! The requests the extension may make, and the one place a fill is decided.
+//!
+//! Request: `{ "v": 1, "id": "<1-64 printable ASCII>", "method": "...", "params": { ... } }`.
+//! Reply: `{ "v": 1, "id": ..., "ok": true, "result": ... }` or
+//! `{ "v": 1, "id": ..., "ok": false, "error": { "code": "...", "reason"?: "..." } }`.
+//! Unknown fields are refused, in the request and in every params object.
+//!
+//! | method | params | result |
+//! | --- | --- | --- |
+//! | `hello` | none | host name, protocol, the browser and extension id the host admitted |
+//! | `status` | none | `exists`, `unlocked` |
+//! | `matches` | page | `items`: `{ id, title, username }` of the logins the matcher offers for the page |
+//! | `fill` | page, `item_id` | `{ username, password }` of one item the matcher offers for the page |
+//! | `capture` | page, `username`, `password`, `title`?, `item_id`? | `{ queued: true }` |
+//!
+//! *page* is `origin`, `top_origin` and `frame_id`, all taken by the extension from the browser, never from the page.
+//! Only the top frame is served: `frame_id` must be 0 and `origin` must equal `top_origin`. A cross-origin frame, a
+//! sub-frame, an `http` page, a look-alike or mixed-script host, an IP literal, a userinfo origin: refused.
+//!
+//! `capture` never writes the vault. It asks the engine to queue a pending login, which the owner confirms in the
+//! app. With an `item_id` it proposes an update of that item, which must be one the matcher offers for the page; the
+//! engine still shows the owner the change and never overwrites silently.
+use rightkit_password_vault::{MatchPolicy, Refusal, WebBinding, WebOrigin};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use zeroize::Zeroizing;
+
+use crate::frame::MAX_OUTBOUND_BYTES;
+use crate::identity::{Browser, Caller};
+use crate::upstream::{Upstream, UpstreamError};
+use crate::{HOST_NAME, PROTOCOL_VERSION};
+
+/// The most items one `matches` reply lists.
+const MAX_MATCHES: usize = 50;
+const MAX_REQUEST_ID: usize = 64;
+const MAX_ITEM_ID: usize = 128;
+const MAX_USERNAME_CHARS: usize = 256;
+const MAX_TITLE_CHARS: usize = 300;
+const MAX_PASSWORD_BYTES: usize = 1024;
+
+/// The fixed error codes. Nothing else ever reaches the browser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Code {
+    BadRequest,
+    UnsupportedVersion,
+    UnknownMethod,
+    /// Not the top frame, or the frame's origin is not the top origin.
+    FrameRefused,
+    /// The page origin is not one the matcher accepts. The reason is a stable matcher name.
+    OriginRefused(Refusal),
+    /// No item the matcher offers for this page has that id. Also the answer for an id that does not exist.
+    NoMatch,
+    /// The item has no password to fill.
+    NoSecret,
+    Locked,
+    NoVault,
+    EngineUnavailable,
+    EngineRefused,
+    EngineIdentity,
+    ResponseTooLarge,
+    Internal,
+}
+
+impl Code {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Code::BadRequest => "bad_request",
+            Code::UnsupportedVersion => "unsupported_version",
+            Code::UnknownMethod => "unknown_method",
+            Code::FrameRefused => "frame_refused",
+            Code::OriginRefused(_) => "origin_refused",
+            Code::NoMatch => "no_match",
+            Code::NoSecret => "no_secret",
+            Code::Locked => "locked",
+            Code::NoVault => "no_vault",
+            Code::EngineUnavailable => "engine_unavailable",
+            Code::EngineRefused => "engine_refused",
+            Code::EngineIdentity => "engine_identity",
+            Code::ResponseTooLarge => "response_too_large",
+            Code::Internal => "internal",
+        }
+    }
+}
+
+impl From<UpstreamError> for Code {
+    fn from(error: UpstreamError) -> Code {
+        match error {
+            UpstreamError::Locked => Code::Locked,
+            UpstreamError::NoVault => Code::NoVault,
+            UpstreamError::Unavailable => Code::EngineUnavailable,
+            UpstreamError::Refused => Code::EngineRefused,
+            UpstreamError::Identity => Code::EngineIdentity,
+            UpstreamError::Invalid | UpstreamError::Internal => Code::Internal,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    v: u32,
+    /// Present on every request; the answer echoes the request id the host reads from the raw frame.
+    #[serde(rename = "id")]
+    _id: String,
+    method: String,
+    #[serde(default)]
+    params: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MatchesParams {
+    origin: String,
+    top_origin: String,
+    frame_id: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FillParams {
+    origin: String,
+    top_origin: String,
+    frame_id: u64,
+    item_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CaptureParams {
+    origin: String,
+    top_origin: String,
+    frame_id: u64,
+    username: String,
+    password: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    item_id: Option<String>,
+}
+
+/// The page, as the matcher sees it: top frame only, strict policy (https, no loopback, no IP literals).
+fn page_origin(origin: &str, top_origin: &str, frame_id: u64) -> Result<WebOrigin, Code> {
+    if frame_id != 0 {
+        return Err(Code::FrameRefused);
+    }
+    let policy = MatchPolicy::default();
+    let page = WebOrigin::parse(origin, &policy).map_err(Code::OriginRefused)?;
+    let top = WebOrigin::parse(top_origin, &policy).map_err(Code::OriginRefused)?;
+    if page != top {
+        return Err(Code::FrameRefused);
+    }
+    // An origin, not a URL: no path, query or fragment rides along.
+    let bare = origin.strip_suffix('/').unwrap_or(origin);
+    if !bare.eq_ignore_ascii_case(&page.to_string()) {
+        return Err(Code::OriginRefused(Refusal::Malformed));
+    }
+    Ok(page)
+}
+
+fn valid_request_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_REQUEST_ID && id.bytes().all(|b| b.is_ascii_graphic())
+}
+
+fn valid_item_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_ITEM_ID && id.bytes().all(|b| b.is_ascii_graphic())
+}
+
+fn clean_text(text: &str, max_chars: usize) -> bool {
+    text.chars().count() <= max_chars && !text.chars().any(char::is_control)
+}
+
+fn no_params(params: &Value) -> Result<(), Code> {
+    match params {
+        Value::Null => Ok(()),
+        Value::Object(map) if map.is_empty() => Ok(()),
+        _ => Err(Code::BadRequest),
+    }
+}
+
+fn parse_params<T: for<'de> Deserialize<'de>>(params: Value) -> Result<T, Code> {
+    serde_json::from_value(params).map_err(|_| Code::BadRequest)
+}
+
+/// One login the matcher offers for the page.
+struct Offered {
+    id: String,
+    title: String,
+    username: String,
+}
+
+/// The host: one admitted caller, one engine.
+pub struct Host<U: Upstream> {
+    upstream: U,
+    caller: Caller,
+}
+
+impl<U: Upstream> Host<U> {
+    pub fn new(upstream: U, caller: Caller) -> Host<U> {
+        Host { upstream, caller }
+    }
+
+    /// Answer one request frame with one reply frame's bytes. Never panics and never fails: a request that cannot be
+    /// read gets a `bad_request` reply with a null id.
+    pub fn handle(&self, frame: &[u8]) -> Zeroizing<Vec<u8>> {
+        let Ok(value) = serde_json::from_slice::<Value>(frame) else {
+            return reply(None, Err(Code::BadRequest));
+        };
+        let Some(id) = value
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| valid_request_id(id))
+            .map(str::to_string)
+        else {
+            return reply(None, Err(Code::BadRequest));
+        };
+        let outcome = serde_json::from_value::<Envelope>(value)
+            .map_err(|_| Code::BadRequest)
+            .and_then(|envelope| self.dispatch(envelope));
+        reply(Some(&id), outcome)
+    }
+
+    fn dispatch(&self, envelope: Envelope) -> Result<Value, Code> {
+        if envelope.v != PROTOCOL_VERSION {
+            return Err(Code::UnsupportedVersion);
+        }
+        match envelope.method.as_str() {
+            "hello" => {
+                no_params(&envelope.params)?;
+                Ok(json!({
+                    "host": HOST_NAME,
+                    "protocol": PROTOCOL_VERSION,
+                    "browser": match self.caller.browser {
+                        Browser::Chromium => "chromium",
+                        Browser::Firefox => "firefox",
+                    },
+                    "extension_id": self.caller.extension_id,
+                }))
+            }
+            "status" => {
+                no_params(&envelope.params)?;
+                let status = self.upstream.call("vault.status", json!({}))?;
+                let flag = |name: &str| status.get(name).and_then(Value::as_bool).unwrap_or(false);
+                Ok(json!({ "exists": flag("exists"), "unlocked": flag("unlocked") }))
+            }
+            "matches" => {
+                let p: MatchesParams = parse_params(envelope.params)?;
+                let page = page_origin(&p.origin, &p.top_origin, p.frame_id)?;
+                let items: Vec<Value> = self
+                    .offered(&page)?
+                    .into_iter()
+                    .map(|o| json!({ "id": o.id, "title": o.title, "username": o.username }))
+                    .collect();
+                Ok(json!({ "items": items }))
+            }
+            "fill" => self.fill(parse_params(envelope.params)?),
+            "capture" => self.capture(parse_params(envelope.params)?),
+            _ => Err(Code::UnknownMethod),
+        }
+    }
+
+    /// The logins that fill on `page`: what the engine's matcher returned, kept only if the strict matcher, run here
+    /// from the item's own saved origins, agrees. The saved origin is the first, the rest are the owner's aliases. An
+    /// item whose origins the matcher cannot build is dropped, never guessed at.
+    fn offered(&self, page: &WebOrigin) -> Result<Vec<Offered>, Code> {
+        let page_text = page.to_string();
+        let result = self
+            .upstream
+            .call("vault.matches", json!({ "url": page_text }))?;
+        let items = result
+            .get("items")
+            .and_then(Value::as_array)
+            .ok_or(Code::Internal)?;
+        let policy = MatchPolicy::default();
+        let mut offered = Vec::new();
+        for item in items {
+            if offered.len() >= MAX_MATCHES {
+                break;
+            }
+            if item.get("kind").and_then(Value::as_str) != Some("login") {
+                continue;
+            }
+            let Some(id) = item
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|id| valid_item_id(id))
+            else {
+                continue;
+            };
+            let origins: Vec<&str> = item
+                .get("origins")
+                .and_then(Value::as_array)
+                .map(|list| list.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            let Some((saved, aliases)) = origins.split_first() else {
+                continue;
+            };
+            let Ok(binding) = WebBinding::new(saved, aliases, &policy) else {
+                continue;
+            };
+            if !binding.decide(&page_text, &policy).is_fill() {
+                continue;
+            }
+            let text = |name: &str| {
+                item.get(name)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            offered.push(Offered {
+                id: id.to_string(),
+                title: text("title"),
+                username: text("username"),
+            });
+        }
+        Ok(offered)
+    }
+
+    fn fill(&self, p: FillParams) -> Result<Value, Code> {
+        let page = page_origin(&p.origin, &p.top_origin, p.frame_id)?;
+        if !valid_item_id(&p.item_id) {
+            return Err(Code::BadRequest);
+        }
+        let item = self
+            .offered(&page)?
+            .into_iter()
+            .find(|o| o.id == p.item_id)
+            .ok_or(Code::NoMatch)?;
+        let revealed = self.upstream.call(
+            "vault.reveal",
+            json!({ "id": item.id, "field": "password" }),
+        )?;
+        let password = revealed
+            .get("value")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .ok_or(Code::NoSecret)?;
+        Ok(json!({ "username": item.username, "password": password }))
+    }
+
+    fn capture(&self, p: CaptureParams) -> Result<Value, Code> {
+        let page = page_origin(&p.origin, &p.top_origin, p.frame_id)?;
+        let password = Zeroizing::new(p.password);
+        let title = p.title.unwrap_or_else(|| page.host().to_string());
+        if !clean_text(&p.username, MAX_USERNAME_CHARS)
+            || !clean_text(&title, MAX_TITLE_CHARS)
+            || title.trim().is_empty()
+            || password.is_empty()
+            || password.len() > MAX_PASSWORD_BYTES
+            || password.contains('\0')
+        {
+            return Err(Code::BadRequest);
+        }
+        if let Some(id) = &p.item_id {
+            if !valid_item_id(id) {
+                return Err(Code::BadRequest);
+            }
+            // An update may name only an item the matcher offers for this page.
+            if !self.offered(&page)?.iter().any(|o| o.id == *id) {
+                return Err(Code::NoMatch);
+            }
+        }
+        let mut params = json!({
+            "origin": page.to_string(),
+            "username": p.username,
+            "password": password.as_str(),
+            "title": title,
+        });
+        if let (Some(id), Some(map)) = (&p.item_id, params.as_object_mut()) {
+            map.insert("item_id".to_string(), Value::String(id.clone()));
+        }
+        self.upstream.call("vault.capture", params)?;
+        Ok(json!({ "queued": true }))
+    }
+}
+
+fn error_body(id: Option<&str>, code: Code) -> Value {
+    let mut error = json!({ "code": code.as_str() });
+    if let (Code::OriginRefused(reason), Some(map)) = (code, error.as_object_mut()) {
+        map.insert(
+            "reason".to_string(),
+            Value::String(reason.as_str().to_string()),
+        );
+    }
+    json!({ "v": PROTOCOL_VERSION, "id": id, "ok": false, "error": error })
+}
+
+fn reply(id: Option<&str>, outcome: Result<Value, Code>) -> Zeroizing<Vec<u8>> {
+    let body = match outcome {
+        Ok(result) => json!({ "v": PROTOCOL_VERSION, "id": id, "ok": true, "result": result }),
+        Err(code) => error_body(id, code),
+    };
+    let bytes = Zeroizing::new(serde_json::to_vec(&body).unwrap_or_default());
+    drop(body);
+    if !bytes.is_empty() && bytes.len() <= MAX_OUTBOUND_BYTES {
+        return bytes;
+    }
+    let code = if bytes.is_empty() {
+        Code::Internal
+    } else {
+        Code::ResponseTooLarge
+    };
+    Zeroizing::new(serde_json::to_vec(&error_body(id, code)).unwrap_or_default())
+}

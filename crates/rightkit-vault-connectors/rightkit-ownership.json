@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-vault-connectors",
+  "capabilities": [
+    {
+      "capability": "vault-connectors",
+      "summary": "Typed service connectors for the RightPass broker: fixed host, method and path template per action, policy-gated, request-forgery guarded, allow-listed redacted responses and a receipt per call; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

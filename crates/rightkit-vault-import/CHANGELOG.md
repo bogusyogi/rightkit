@@ -1,0 +1,12 @@
+# Changelog
+
+## 0.1.0
+
+- First release (RightPass W3-05). `import(format, bytes, &Limits)` reads NordPass CSV, 1Password CSV and 1PUX, Bitwarden CSV and unencrypted JSON, KeePass 2.x XML and FIDO Credential Exchange JSON (version 1.x, partial: draft specification) into an `ImportBatch` of `ImportedItem`s (the vault's `ItemKind`, title, username, exact https origins, fields, secrets; `into_draft` gives the `ItemDraft`) and an `ImportReport`.
+- The report accounts for every source row: counts per item type that reconcile (`rows = imported + rejected + merged_duplicates + register_again`), rejected rows with reasons, `unmapped` source fields by name per item, `must_register_again` passkeys, flagged URLs (no URL, not https, no scheme, invalid, several), exact duplicates merged, same-origin-and-username items kept side by side, weak and reused password booleans, folders with counts. It holds no secret value and nothing derived from one but those two booleans.
+- URLs are reduced to an exact https origin by the vault's own `Origin::parse`; anything else is kept as text in `source_url` and flagged, never guessed. Bitwarden URI match rules are not carried over (they would loosen exact-origin matching) and are flagged `match_rule_dropped`.
+- Bounds: `Limits` (file size, rows, field length, archive entries); a zip entry is inflated through a size-capped reader, deflate only. Errors name a line or a record and never carry source content.
+- Secrets are `SecretString`s, CSV cells zeroizing strings, parsed JSON trees overwritten on drop.
+- KDBX: not read (`Error::Unsupported`); the KeePass 2.x XML export is. Encrypted and password-protected Bitwarden JSON: refused by name.
+- Export: `export_encrypted` (JSON items sealed with XChaCha20-Poly1305 under an Argon2id key from a passphrase of 12 or more characters, versioned authenticated header `rightkit-vault-export/1`), `import_encrypted_export` (restore), `collect_from_vault`. The only plaintext path is `plaintext_csv_for_migration`, which needs a `PlaintextAck` and writes no file.
+- Unreviewed: neither the export format nor the parsers have had an independent review. No unit tests; proven by the registry consumer recipe (`ci/consumers/rightkit-vault-import`), offline, on synthetic exports.

@@ -1,0 +1,20 @@
+[package]
+name = "rightkit-vault-agent-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+rightkit-vault-agent = { version = "=0.1.0" }
+rightkit-password-vault = { version = "=0.2.0", default-features = false, features = ["engine", "broker"] }
+# Types of the recording transport and the SSH assertions: the agent crate re-exports neither.
+rightkit-vault-connectors = { version = "=0.1.0" }
+rightkit-vault-ssh = { version = "=0.1.0" }
+rightkit-daemon = { version = "=0.9.5" }
+
+# The consumer derives the synthetic public keys from the synthetic seeds with the library directly.
+ed25519-dalek = { version = "3", default-features = false }
+serde_json = "1"
+zeroize = "1.9"

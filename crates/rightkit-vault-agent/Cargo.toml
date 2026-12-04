@@ -1,0 +1,27 @@
+[package]
+name = "rightkit-vault-agent"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Engine side of agent access to a rightkit-password-vault: pairing, grants, the approval queue, receipts, per-principal SSH signing and vault.agent.call, which runs the connector gateway inside the engine so no secret reaches an agent."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["password-manager", "vault", "agents", "mcp", "ssh-agent"]
+categories = ["cryptography", "authentication"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[dependencies]
+rightkit-password-vault = { version = "0.2.0", path = "../rightkit-password-vault", default-features = false, features = ["engine"] }
+rightkit-vault-connectors = { version = "0.1.0", path = "../rightkit-vault-connectors" }
+# SSH signing (W4-06). Direction: agent -> ssh; rightkit-vault-ssh does not know this crate, so there is no cycle.
+rightkit-vault-ssh = { version = "0.1.0", path = "../rightkit-vault-ssh" }
+getrandom = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+zeroize = "1.9"
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "no thread, timer or listener of its own: state is a mutex, an SSH signature waits on a Condvar for the owner's decision on the caller's thread, and the network phase of a call runs on the calling engine thread."

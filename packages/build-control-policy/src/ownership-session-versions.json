@@ -738,7 +738,14 @@
     "rightkit-owner-approvals": "0.1.5",
     "rightkit-ownership": "0.4.7",
     "rightkit-password-vault": "0.2.0",
-    "rightkit-passkeys": "0.1.0",
+    "rightkit-vault-agent": "0.1.0",
+    "rightkit-vault-connectors": "0.1.0",
+    "rightkit-vault-health": "0.1.0",
+    "rightkit-vault-import": "0.1.0",
+    "rightkit-vault-mcp": "0.1.0",
+    "rightkit-vault-native-host": "0.1.0",
+    "rightkit-vault-ssh": "0.1.0",
+    "rightkit-passkeys": "0.2.0",
     "rightkit-pdf": "0.3.6",
     "rightkit-pipeline": "0.2.0",
     "rightkit-platform-rules": "0.1.1",
@@ -1759,6 +1766,9 @@
       "0.4.1",
       "0.4.2",
       "0.4.6"
+    ],
+    "rightkit-passkeys": [
+      "0.1.0"
     ],
     "rightkit-pdf": [
       "0.1.0",

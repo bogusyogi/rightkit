@@ -1,0 +1,173 @@
+{
+ "version": {
+  "major": 1,
+  "minor": 0
+ },
+ "exporterRpId": "fixture.example.test",
+ "exporterDisplayName": "Fixture",
+ "timestamp": 1700000000,
+ "accounts": [
+  {
+   "id": "acc1",
+   "username": "owner",
+   "email": "owner@example.test",
+   "fullName": "Owner Fixture",
+   "collections": [
+    {
+     "id": "c1",
+     "title": "Family",
+     "items": [
+      {
+       "id": "ci1",
+       "title": "CXF Embedded",
+       "credentials": [
+        {
+         "type": "basic-auth",
+         "username": {
+          "fieldType": "string",
+          "value": "tess@example.test"
+         },
+         "password": {
+          "fieldType": "concealed-string",
+          "value": "CXFpw-Lima-8Fa15zY"
+         }
+        }
+       ],
+       "scope": {
+        "urls": [
+         "https://emb.example.test"
+        ]
+       }
+      }
+     ]
+    }
+   ],
+   "items": [
+    {
+     "id": "x1",
+     "creationAt": 1700000000,
+     "modifiedAt": 1700000500,
+     "title": "CXF Login",
+     "subtitle": "main",
+     "favorite": true,
+     "scope": {
+      "urls": [
+       "https://cxf.example.test/login"
+      ],
+      "androidApps": [
+       {
+        "bundleId": "test.example.app"
+       }
+      ]
+     },
+     "credentials": [
+      {
+       "type": "basic-auth",
+       "username": {
+        "fieldType": "string",
+        "value": "uma@example.test"
+       },
+       "password": {
+        "fieldType": "concealed-string",
+        "value": "CXFpw-Mike-2Gb90wH"
+       }
+      },
+      {
+       "type": "totp",
+       "secret": "CXFTOTP-November-fixture",
+       "period": 30,
+       "digits": 6,
+       "algorithm": "sha1",
+       "issuer": "CXF"
+      },
+      {
+       "type": "note",
+       "content": {
+        "fieldType": "string",
+        "value": "CXFnote-secret-Oscar-77"
+       }
+      },
+      {
+       "type": "custom-fields",
+       "fields": [
+        {
+         "fieldType": "concealed-string",
+         "label": "Pin",
+         "value": "CXFpin-Papa-4417"
+        },
+        {
+         "fieldType": "string",
+         "label": "Branch",
+         "value": "Main"
+        }
+       ]
+      }
+     ],
+     "tags": [
+      "bank"
+     ],
+     "extensions": [
+      {
+       "name": "x"
+      }
+     ]
+    },
+    {
+     "id": "x2",
+     "title": "CXF Passkey",
+     "credentials": [
+      {
+       "type": "passkey",
+       "credentialId": "cxfcred-001",
+       "rpId": "pk3.example.test",
+       "userName": "vic@example.test",
+       "userDisplayName": "Vic",
+       "userHandle": "cxfuh-001",
+       "key": "CXFkey-Quebec-PRIVATEKEYFIXTURE"
+      }
+     ]
+    },
+    {
+     "id": "x3",
+     "title": "CXF Card",
+     "credentials": [
+      {
+       "type": "credit-card",
+       "number": {
+        "fieldType": "string",
+        "value": "4444444444444444"
+       },
+       "fullName": "Test Holder",
+       "cardType": "visa",
+       "verificationNumber": {
+        "fieldType": "concealed-string",
+        "value": "CXFcvv-Romeo-31902"
+       },
+       "expiryDate": "2031-10"
+      }
+     ]
+    },
+    {
+     "id": "x4",
+     "title": "CXF Wifi",
+     "credentials": [
+      {
+       "type": "wifi",
+       "ssid": {
+        "value": "fixture-net"
+       },
+       "passphrase": {
+        "value": "CXFwifi-Sierra-0099"
+       }
+      }
+     ]
+    },
+    {
+     "id": "x5",
+     "title": "CXF Empty",
+     "credentials": []
+    }
+   ]
+  }
+ ]
+}

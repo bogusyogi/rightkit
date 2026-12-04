@@ -10,6 +10,8 @@
 //! * [`WebBinding`], [`AppId`], [`validate_rp_id`] and [`corpus_check`]: the credential matcher (exact origin plus explicit
 //!   aliases, IDN homograph refusal, explicit app identifiers, WebAuthn RP ID validation) and its phishing corpus.
 //! * `engine` (feature `engine`): the vault as a `rightkit-job-queue` command set for an app's engine process.
+//!   `engine::AgentHook`: the extension point `rightkit-vault-agent` plugs into; the vault crate itself knows no
+//!   connector.
 //! * `broker` (feature `broker`): the engine's command set hosted as a local service. `client` (feature `client`): the
 //!   CLI's side of it, with the host verified and the CLI output contract.
 //!

@@ -1,0 +1,23 @@
+[package]
+name = "rightkit-vault-ssh"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "The RightPass SSH signing agent: the ssh-agent wire protocol (draft-miller-ssh-agent) as a sign-only server over any stream. It lists only keys the owner marked exposable, signs ed25519 and ecdsa-sha2-nistp256 through an engine-implemented trait, records and verifies session-bind@openssh.com, enforces per-key host, session-bind, confirm-each-use and expiry policy, and answers FAILURE to every add, remove, lock, unlock and unknown request. The private key never leaves the engine."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["ssh", "ssh-agent", "password-manager", "signing", "ed25519"]
+categories = ["cryptography", "authentication"]
+include = ["src/**", "README.md", "CHANGELOG.md", "INTEGRATION.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+# Staged outside the RightKit workspace. It has no path dependency, so it moves into `crates/` unchanged.
+[dependencies]
+sha2 = "0.11"
+zeroize = "1.9"
+ed25519-dalek = { version = "3", default-features = false, features = ["zeroize"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "no thread, timer or listener of its own: `serve` runs on the caller's thread over a stream the host supplies and returns when the stream ends; any wait for an owner's approval happens inside the host's `Approver`."

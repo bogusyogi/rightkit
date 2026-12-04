@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<KeePassFile>
+ <Meta><Generator>fixture</Generator><DatabaseName>Fixture DB</DatabaseName><RecycleBinUUID>BIN1</RecycleBinUUID></Meta>
+ <Root>
+  <Group><UUID>ROOT</UUID><Name>Database</Name>
+   <Entry><UUID>E1</UUID><IconID>0</IconID>
+    <Times><CreationTime>2024-01-01T00:00:00Z</CreationTime><LastModificationTime>2024-02-01T00:00:00Z</LastModificationTime><ExpiryTime>2030-01-01T00:00:00Z</ExpiryTime><Expires>True</Expires><UsageCount>3</UsageCount></Times>
+    <String><Key>Title</Key><Value>KP Login</Value></String>
+    <String><Key>UserName</Key><Value>ruth@example.test</Value></String>
+    <String><Key>Password</Key><Value ProtectInMemory="True">KPpw-Foxtrot-4Dn60kT &amp; more</Value></String>
+    <String><Key>URL</Key><Value>https://kp.example.test/</Value></String>
+    <String><Key>Notes</Key><Value>KPnote-secret-Golf-12</Value></String>
+    <String><Key>otp</Key><Value ProtectInMemory="True">otpauth://totp/KP?secret=KPTOTPSEED-fixture</Value></String>
+    <String><Key>Department</Key><Value>Ops</Value></String>
+    <String><Key>Recovery</Key><Value ProtectInMemory="True">KPrecovery-Hotel-5521</Value></String>
+    <Binary><Key>scan.pdf</Key><Value Ref="0"/></Binary>
+    <AutoType><Enabled>True</Enabled></AutoType>
+    <History><Entry><UUID>E1</UUID><String><Key>Title</Key><Value>KP Login</Value></String><String><Key>Password</Key><Value>KPold-History-pw</Value></String></Entry></History>
+   </Entry>
+   <Group><UUID>G2</UUID><Name>Servers</Name>
+    <Entry><UUID>E2</UUID><String><Key>Title</Key><Value>KP Server</Value></String><String><Key>UserName</Key><Value>root</Value></String><String><Key>Password</Key><Value ProtectInMemory="True">KPpw-India-9Mx31rB</Value></String><String><Key>URL</Key><Value>http://10.0.0.5:8080/</Value></String></Entry>
+    <Entry><UUID>E3</UUID><String><Key>Title</Key><Value>KP Memo</Value></String><String><Key>Notes</Key><Value>KPnote-secret-Juliet-48</Value></String></Entry>
+   </Group>
+   <Group><UUID>BIN1</UUID><Name>Recycle Bin</Name>
+    <Entry><UUID>E4</UUID><String><Key>Title</Key><Value>KP Deleted</Value></String><String><Key>UserName</Key><Value>sam</Value></String><String><Key>Password</Key><Value>KPpw-Kilo-6Pz25wV</Value></String><String><Key>URL</Key><Value>https://deleted.example.test</Value></String></Entry>
+   </Group>
+  </Group>
+ </Root>
+</KeePassFile>

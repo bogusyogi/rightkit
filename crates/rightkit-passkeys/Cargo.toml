@@ -1,24 +1,26 @@
 [package]
 name = "rightkit-passkeys"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
-description = "Passkey authenticator adapter over passkey-rs for Right Suite apps: a CredentialStore trait the consumer implements, request normalisation, and truthful user-presence and user-verification flags."
+description = "Platform-neutral passkey authenticator core for Right Suite apps: ES256 (P-256) discoverable credentials, none attestation, exact CTAP2/WebAuthn authenticator data and COSE bytes, origin and relying-party checks through the credential matcher, truthful UP/UV/BE/BS flags, and a versioned stored-credential record."
 license = "MIT OR Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/bogusyogi/rightkit"
-keywords = ["passkey", "webauthn", "ctap2", "authenticator"]
-categories = ["authentication"]
+keywords = ["passkey", "webauthn", "fido2", "ctap2", "authenticator"]
+categories = ["cryptography", "authentication"]
 include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[dependencies]
+rightkit-password-vault = { version = "0.2.0", path = "../rightkit-password-vault" }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+sha2 = "0.11"
+getrandom = "0.4"
+zeroize = "1.9"
+base64ct = { version = "1.8", features = ["alloc"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [package.metadata.rightkit]
 continuous = false
-continuous_reason = "adapter types over passkey-rs: no thread, task, timer, listener, watcher or resident static; every call is driven by the caller's authenticator request"
-
-[dependencies]
-async-trait = "0.1"
-passkey-authenticator = "0.6"
-passkey-crypto = "0.1"
-passkey-types = "0.6"
-
-# One Cargo workspace and lock per crate (rightkit#1285).
+continuous_reason = "pure functions over caller-supplied data: no thread, task, timer, listener, watcher, resident static or clock read (the caller passes the time); every call is driven by the caller's ceremony request."

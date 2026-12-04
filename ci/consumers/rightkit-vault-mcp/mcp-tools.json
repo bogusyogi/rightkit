@@ -1,0 +1,232 @@
+{
+  "tools": [
+    {
+      "name": "list_services",
+      "description": "List the service aliases this agent has been granted, with the typed actions allowed on each. Returns names and scopes only. Never returns a secret value, and never lists anything outside this agent's grants.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_filter": {
+            "type": "string",
+            "description": "Optional alias prefix, for example 'github'."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "auth_request",
+      "description": "Ask the owner for a grant to use one service for one operation. The owner sees the agent, the operation, the exact target and the duration on a trusted device and approves or denies there. Returns a request_id and a status of approval_required, ok or denied. This tool never returns a credential.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "service",
+          "operation",
+          "task_id",
+          "reason"
+        ],
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Service alias, for example 'github'."
+          },
+          "operation": {
+            "type": "string",
+            "description": "Typed operation name, for example 'pr.read'."
+          },
+          "target": {
+            "type": "string",
+            "description": "Exact target where the operation needs one, for example a repository or an HTTPS origin."
+          },
+          "task_id": {
+            "type": "string",
+            "description": "The task this request belongs to. Recorded in the audit log."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Shown to the owner. Never used as authority."
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Requested grant lifetime. The owner or policy may shorten it."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "auth_status",
+      "description": "Check a pending request. Returns approval_required, ok, denied or expired. Does not wait and does not retry a denial.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "request_id"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "service_call",
+      "description": "Run one typed connector action, such as listing pull requests. This is the only way an agent reaches an external service. The broker injects the credential outside the agent, sends one HTTPS request whose host, method and path must all match the grant, and returns an allow-listed subset of the response. The agent never receives the credential and never composes a URL. Services with no built-in connector are reached through custom actions that the owner defines and approves in a trusted UI.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "service",
+          "action",
+          "task_id"
+        ],
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Service alias."
+          },
+          "action": {
+            "type": "string",
+            "description": "Connector action, for example 'pr.list'."
+          },
+          "params": {
+            "type": "object",
+            "description": "Action parameters, validated against the connector's schema.",
+            "additionalProperties": true
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "description": "For mutating actions, where the connector can guarantee idempotency."
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "browser_login",
+      "description": "Ask the trusted browser broker to sign in to a site in an isolated browser session. Needs fresh owner approval. Returns only whether sign-in succeeded. The password, one-time code and session cookies are never returned. Fails closed if the session cannot be isolated from the agent.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "service",
+          "session",
+          "task_id",
+          "reason"
+        ],
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Service alias."
+          },
+          "session": {
+            "type": "string",
+            "description": "Opaque handle of a browser session owned by the trusted broker."
+          },
+          "task_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "openWorldHint": true
+      }
+    },
+    {
+      "name": "cancel_request",
+      "description": "Withdraw a pending request so the owner is no longer asked.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "request_id"
+        ],
+        "properties": {
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "receipt_get",
+      "description": "Fetch the redacted audit receipt for a completed call: principal, operation, target alias, decision, time and outcome category. Never contains a secret, a header, a body or a command environment.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "receipt_id"
+        ],
+        "properties": {
+          "receipt_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "ssh_sign",
+      "description": "OPTIONAL, for vetted clients only. Ask the signer to sign one SSH challenge with a named key. The private key never leaves the signer. Needs explicit approval or a limited standing policy.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "key",
+          "request_id",
+          "task_id"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Key alias, for example 'deploy'."
+          },
+          "request_id": {
+            "type": "string",
+            "description": "Handle of the signing request prepared by the SSH client."
+          },
+          "task_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "openWorldHint": true
+      }
+    }
+  ]
+}

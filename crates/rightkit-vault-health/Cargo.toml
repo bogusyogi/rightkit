@@ -1,0 +1,31 @@
+[package]
+name = "rightkit-vault-health"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Local vault health for RightPass: reused, duplicate, weak and old credential detection with ids and scores only, plus an opt-in Pwned Passwords k-anonymity breach check behind a trait the engine can disable."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["password-manager", "password-strength", "breach", "k-anonymity", "vault"]
+categories = ["authentication", "cryptography"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[features]
+default = []
+# `pwned::PwnedPasswords`: the BreachChecker over rightkit-http, pinned to api.pwnedpasswords.com. Without it the crate has no
+# network code at all.
+pwned-http = ["dep:rightkit-http"]
+
+[dependencies]
+rightkit-http = { version = "0.4.1", path = "../rightkit-http", default-features = false, optional = true }
+thiserror = "2"
+getrandom = "0.4"
+zeroize = "1.9"
+sha1 = "0.11"
+sha2 = "0.11"
+serde = { version = "1", features = ["derive"] }
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "no thread, timer, listener or resident state of its own: analyze is a pure function of its input, and with feature `pwned-http` a range query builds one rightkit-http Client for that call and drops it when the call returns."

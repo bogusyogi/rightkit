@@ -1,0 +1,7 @@
+folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp,collections
+Personal,1,login,BWC Login,,"region: eu
+hidden: BWChidden-Alpha-3321",0,"https://bwc.example.test
+https://bwc2.example.test",pat,BWCpw-Bravo-1Qa84vN,,
+,0,note,BWC Note,BWCnote-secret-Charlie-90,,0,,,,,
+,0,card,BWC Card,,,0,,,,,
+Work,0,login,BWC Two,,,0,https://bwc3.example.test,quinn,BWCpw-Delta-8Ws27cP,BWCTOTP-Echo-fixture,team-a

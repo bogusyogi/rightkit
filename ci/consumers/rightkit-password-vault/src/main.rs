@@ -3,15 +3,23 @@
 // Proves the public API end to end on a vault file in a fresh temporary directory: create, lock, unlock
 // (and its refusals), collections, save, list, reveal, exact-origin matching, a second revision, delete,
 // password change, tamper detection, the Secret Key kit form, the generator, and the policy decision.
-// With feature `engine`: the `vault.*` command set over an in-memory Secret Key store. With feature `broker`: the
+// With feature `engine`: the `vault.*` command set over an in-memory Secret Key store, the agent hook seam (a stub
+// hook that is told its channel and its lock; `agent_unavailable` without one) and the reserved agent collection
+// (hidden from list, collections and matches; get, reveal, delete, save and the collection name refused). The
+// broker's agent label (`agent_app`) may call exactly `AGENT_METHODS` and none of the window's or the CLI's methods;
+// the window and CLI labels get none of the agent endpoint's. With feature `broker`: the
 // command set hosted on rightkit-daemon under a temporary suite, refusing this unsigned process, and its host-driven lock.
 // With feature `client`: the CLI client refuses a host that is not the expected executable (exit 15) and the exit code table.
 // Does not prove: the `os-keystore` feature, any OS credential store, any network path, or the format against an independent review.
 // State: one file under the OS temporary directory, removed at the end. No network, no process, no user data.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rightkit_password_vault::engine::{CommandSet, SecretKeyStore, Sink, VaultCommands};
+use rightkit_password_vault::engine::{
+    AgentHook, Caller, Channel, CommandSet, JobError, JobResult, SecretKeyStore, Sink, VaultAccess,
+    VaultCommands, VaultHandle, AGENT_COLLECTION, AGENT_METHODS, AGENT_WINDOW_METHODS, METHODS,
+};
 use rightkit_password_vault::policy::{
     authorize, path_matches, ApprovalMode, Decision, DenyReason, Grant, Operation, Principal,
     PrincipalStatus, PrincipalType, Request,
@@ -698,6 +706,306 @@ fn engine() {
     std::fs::remove_dir_all(&dir).expect("clean up");
 }
 
+/// A hook that records what it is told and answers nothing secret.
+#[derive(Default)]
+struct StubHook {
+    handle: Mutex<Option<VaultHandle>>,
+    attached: AtomicUsize,
+    locks: AtomicUsize,
+    calls: Mutex<Vec<(Channel, u64, String)>>,
+}
+
+impl AgentHook for StubHook {
+    fn call(
+        &self,
+        caller: &Caller<'_>,
+        method: &str,
+        _params: &serde_json::Value,
+        _vault: &VaultAccess<'_>,
+    ) -> JobResult<serde_json::Value> {
+        self.calls
+            .lock()
+            .expect("lock")
+            .push((caller.channel, caller.conn, method.to_string()));
+        Ok(serde_json::json!({ "seen": method }))
+    }
+
+    fn on_lock(&self) {
+        self.locks.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn attach_vault(&self, handle: VaultHandle) {
+        self.attached.fetch_add(1, Ordering::SeqCst);
+        *self.handle.lock().expect("lock") = Some(handle);
+    }
+}
+
+fn agent_hook() {
+    let dir = std::env::temp_dir().join(format!(
+        "rk-password-vault-agent-seam-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join("vault.json");
+    let sink: Sink = Arc::new(|_| {});
+    let code = |r: Result<serde_json::Value, JobError>| r.expect_err("must refuse").code;
+    let agent_methods: Vec<&str> = METHODS
+        .iter()
+        .copied()
+        .filter(|m| m.starts_with("vault.agent."))
+        .collect();
+
+    // Method lists do not drift: every agent method is in METHODS once, in exactly one of the two lists, and
+    // METHODS has no other `vault.agent.` entry.
+    assert_eq!(AGENT_METHODS.len(), 9);
+    assert_eq!(AGENT_WINDOW_METHODS.len(), 6);
+    assert_eq!(agent_methods.len(), 15);
+    for method in AGENT_METHODS.iter().chain(AGENT_WINDOW_METHODS) {
+        assert_eq!(
+            METHODS.iter().filter(|m| *m == method).count(),
+            1,
+            "{method} is in METHODS once"
+        );
+    }
+    for method in &agent_methods {
+        assert!(
+            AGENT_METHODS.contains(method) != AGENT_WINDOW_METHODS.contains(method),
+            "{method} is in exactly one of the two lists"
+        );
+    }
+
+    // No hook: every agent method answers agent_unavailable and nothing else is touched.
+    let bare = VaultCommands::new(&path, KdfParams::minimum(), Box::new(MemoryKeys::default()));
+    for method in &agent_methods {
+        assert_eq!(
+            code(bare.call(method, &serde_json::json!({}), false, &sink)),
+            "agent_unavailable",
+            "{method} without a hook"
+        );
+    }
+    assert!(!path.exists(), "an agent call creates no vault file");
+
+    // A hook is given the vault once and is told its channel; the window's stdio channel is `Window`.
+    let stub = Arc::new(StubHook::default());
+    let commands = VaultCommands::new(&path, KdfParams::minimum(), Box::new(MemoryKeys::default()))
+        .with_agent(stub.clone());
+    assert_eq!(
+        stub.attached.load(Ordering::SeqCst),
+        1,
+        "attach_vault runs once"
+    );
+    for method in &agent_methods {
+        assert_eq!(
+            commands
+                .call(method, &serde_json::json!({}), false, &sink)
+                .expect("the hook answers")["seen"],
+            *method
+        );
+    }
+    assert_eq!(
+        commands
+            .call("vault.agent.decide", &serde_json::json!({}), true, &sink)
+            .expect("dry run")["dry_run"],
+        true,
+        "a dry run does not reach the hook"
+    );
+    {
+        let calls = stub.calls.lock().expect("lock");
+        assert_eq!(calls.len(), 15);
+        assert!(
+            calls
+                .iter()
+                .all(|(channel, conn, _)| *channel == Channel::Window && *conn == u64::MAX),
+            "the stdio channel is the window and has the reserved connection id"
+        );
+    }
+    assert!(!path.exists(), "a hook call creates no vault file either");
+
+    let call =
+        |method: &str, params: serde_json::Value| commands.call(method, &params, false, &sink);
+    call("vault.create", serde_json::json!({ "password": PASSWORD })).expect("create");
+    let personal = call("vault.collections", serde_json::json!({})).expect("collections")
+        ["collections"][0]["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
+    let visible = call(
+        "vault.save",
+        serde_json::json!({ "collection": personal, "kind": "login", "title": "Visible", "origins": ["https://visible.example"], "secrets": { "password": "visible-secret" } }),
+    )
+    .expect("save")["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
+
+    // The hook writes its sealed state into the reserved collection through its own handle.
+    let handle = stub
+        .handle
+        .lock()
+        .expect("lock")
+        .clone()
+        .expect("the hook was given the vault handle");
+    let to_job = |e: Error| JobError::new("vault", e.to_string());
+    let (reserved_collection, reserved_item) = handle
+        .access()
+        .with(|vault| {
+            let collection = vault.add_collection(AGENT_COLLECTION).map_err(to_job)?;
+            let mut secrets = BTreeMap::new();
+            secrets.insert(
+                "state".to_string(),
+                SecretString::new("reserved-canary-value".to_string()),
+            );
+            let item = vault
+                .save(
+                    ItemDraft {
+                        id: None,
+                        collection: collection.id.clone(),
+                        kind: ItemKind::Note,
+                        title: "managed".to_string(),
+                        username: None,
+                        origins: vec!["https://reserved.example".to_string()],
+                        fields: BTreeMap::new(),
+                        secrets,
+                    },
+                    1_700_000_000,
+                )
+                .map_err(to_job)?;
+            Ok((collection.id, item.id))
+        })
+        .expect("the hook can write its own collection");
+
+    let collections = call("vault.collections", serde_json::json!({})).expect("collections");
+    let names: Vec<&str> = collections["collections"]
+        .as_array()
+        .expect("collections")
+        .iter()
+        .filter_map(|c| c["name"].as_str())
+        .collect();
+    assert_eq!(
+        names,
+        vec!["Personal"],
+        "the reserved collection is not listed"
+    );
+    let listed = call("vault.list", serde_json::json!({})).expect("list");
+    assert_eq!(listed["items"].as_array().expect("items").len(), 1);
+    assert!(
+        !listed.to_string().contains(&reserved_item),
+        "the reserved item is not listed"
+    );
+    let matched = |url: &str| {
+        call("vault.matches", serde_json::json!({ "url": url })).expect("matches")["items"]
+            .as_array()
+            .expect("items")
+            .len()
+    };
+    assert_eq!(matched("https://visible.example"), 1);
+    assert_eq!(
+        matched("https://reserved.example"),
+        0,
+        "the reserved item does not match"
+    );
+    assert_eq!(
+        call("vault.get", serde_json::json!({ "id": visible })).expect("get")["title"],
+        "Visible"
+    );
+
+    for (method, params) in [
+        ("vault.get", serde_json::json!({ "id": reserved_item })),
+        (
+            "vault.reveal",
+            serde_json::json!({ "id": reserved_item, "field": "state" }),
+        ),
+        ("vault.delete", serde_json::json!({ "id": reserved_item })),
+        (
+            "vault.save",
+            serde_json::json!({ "collection": reserved_collection, "kind": "note", "title": "x" }),
+        ),
+        (
+            "vault.save",
+            serde_json::json!({ "id": reserved_item, "collection": personal, "kind": "note", "title": "moved" }),
+        ),
+        (
+            "vault.collection.add",
+            serde_json::json!({ "name": AGENT_COLLECTION }),
+        ),
+        (
+            "vault.collection.add",
+            serde_json::json!({ "name": format!("  {AGENT_COLLECTION} ") }),
+        ),
+    ] {
+        assert_eq!(
+            code(call(method, params)),
+            "reserved",
+            "{method} on the reserved collection"
+        );
+    }
+    // Refused means untouched: the item is still in its collection with its value.
+    handle
+        .access()
+        .with(|vault| {
+            assert_eq!(
+                vault
+                    .reveal(&reserved_item, "state")
+                    .map_err(to_job)?
+                    .expose(),
+                "reserved-canary-value"
+            );
+            assert_eq!(
+                vault.get(&reserved_item).map_err(to_job)?.collection,
+                reserved_collection
+            );
+            assert_eq!(vault.get(&reserved_item).map_err(to_job)?.revision, 1);
+            Ok(())
+        })
+        .expect("the reserved item is untouched");
+
+    // A fresh vault may not start with the reserved name either, and no file is made.
+    let other = dir.join("other.json");
+    let fresh = VaultCommands::new(
+        &other,
+        KdfParams::minimum(),
+        Box::new(MemoryKeys::default()),
+    );
+    assert_eq!(
+        code(fresh.call(
+            "vault.create",
+            &serde_json::json!({ "password": PASSWORD, "collection": AGENT_COLLECTION }),
+            false,
+            &sink
+        )),
+        "reserved"
+    );
+    assert!(!other.exists());
+
+    // The hook is told about every lock, and a locked vault answers as before.
+    assert_eq!(stub.locks.load(Ordering::SeqCst), 0);
+    call("vault.lock", serde_json::json!({})).expect("lock");
+    assert_eq!(
+        stub.locks.load(Ordering::SeqCst),
+        1,
+        "vault.lock tells the hook"
+    );
+    assert_eq!(
+        code(call("vault.get", serde_json::json!({ "id": visible }))),
+        "locked"
+    );
+    assert_eq!(
+        code(call(
+            "vault.reveal",
+            serde_json::json!({ "id": reserved_item, "field": "state" })
+        )),
+        "locked"
+    );
+    commands.shutdown();
+    assert_eq!(
+        stub.locks.load(Ordering::SeqCst),
+        2,
+        "shutdown tells the hook"
+    );
+    drop(handle);
+    std::fs::remove_dir_all(&dir).expect("clean up");
+}
+
 fn broker() {
     use rightkit_daemon::{Client, PeerPolicy, Suite, ERROR_FORBIDDEN};
     use rightkit_password_vault::broker::{Broker, BrokerConfig, CLI_METHODS};
@@ -717,7 +1025,8 @@ fn broker() {
         "rk-window",
         "rk-cli",
         PeerPolicy::default(),
-    );
+    )
+    .agent_app("rk-agent");
     let broker = Broker::start(&suite, commands, cfg).expect("broker starts");
     assert!(broker.idle_lock_running(), "the idle lock runs");
     assert!(
@@ -746,9 +1055,152 @@ fn broker() {
         .expect_err("reveal is not on the CLI list");
     assert_ne!(not_listed.code, "", "a refusal carries a code");
 
+    // The method list each label is given (the `hello` answer is the allowlist, nothing else).
+    let listed = |client: &Client| -> BTreeSet<String> {
+        client.hello()["methods"]
+            .as_array()
+            .expect("hello carries the method list")
+            .iter()
+            .filter_map(|m| m.as_str().map(str::to_string))
+            .collect()
+    };
+    let owned =
+        |names: &[&str]| -> BTreeSet<String> { names.iter().map(|m| m.to_string()).collect() };
+    let window =
+        Client::connect(&suite, "rk-vault-consumer", "rk-window").expect("connect as the window");
+    let agent =
+        Client::connect(&suite, "rk-vault-consumer", "rk-agent").expect("connect as the agent");
+
+    assert_eq!(
+        listed(&agent),
+        owned(AGENT_METHODS),
+        "the agent label may call exactly AGENT_METHODS"
+    );
+    assert_eq!(
+        listed(&cli),
+        owned(CLI_METHODS),
+        "the CLI list is unchanged and has no agent method"
+    );
+    let window_methods = listed(&window);
+    for method in AGENT_METHODS {
+        assert!(
+            !window_methods.contains(*method),
+            "the window label does not get the agent endpoint's {method}"
+        );
+    }
+    for method in METHODS {
+        assert_eq!(
+            window_methods.contains(*method),
+            !AGENT_METHODS.contains(method),
+            "the window label gets every method but the agent endpoint's: {method}"
+        );
+    }
+    for method in AGENT_WINDOW_METHODS {
+        assert!(
+            window_methods.contains(*method),
+            "the window label keeps the window-only {method}"
+        );
+        assert!(!listed(&agent).contains(*method));
+        assert!(!listed(&cli).contains(*method));
+    }
+
+    // The agent label cannot reach a window method, a CLI-only call or a window-only agent method: the daemon
+    // refuses before the handler runs.
+    for method in [
+        "vault.agent.approvals",
+        "vault.agent.decide",
+        "vault.agent.principals",
+        "vault.agent.pair",
+        "vault.agent.revoke",
+        "vault.agent.receipts",
+        "vault.reveal",
+        "vault.save",
+        "vault.list",
+        "vault.unlock",
+        "vault.lock",
+        "vault.status",
+        "vault.generate",
+        "vault.delete",
+        "vault.unlock_device",
+    ] {
+        assert_eq!(
+            agent
+                .call(method, serde_json::json!({}))
+                .expect_err("the agent label is refused")
+                .code,
+            "request_not_allowed",
+            "{method} as the agent label"
+        );
+    }
+    // The window and the CLI cannot call the agent endpoint's methods either.
+    for method in AGENT_METHODS {
+        for (who, client) in [("window", &window), ("cli", &cli)] {
+            assert_eq!(
+                client
+                    .call(method, serde_json::json!({}))
+                    .expect_err("refused")
+                    .code,
+                "request_not_allowed",
+                "{method} as the {who} label"
+            );
+        }
+    }
+    // An agent method is allowed to the agent label, so it reaches the handler, which refuses this unsigned process.
+    assert_eq!(
+        agent
+            .call("vault.agent.hello", serde_json::json!({}))
+            .expect_err("unsigned")
+            .code,
+        ERROR_FORBIDDEN
+    );
+
+    // A second broker: an agent label equal to the window's, the CLI's, empty or `*` is ignored (fail closed), and
+    // with none set there is no agent endpoint at all.
+    for (n, label) in [Some("rk-window"), Some("rk-cli"), Some(""), Some("*"), None]
+        .into_iter()
+        .enumerate()
+    {
+        let service = format!("rk-vault-consumer-{n}");
+        let commands = VaultCommands::new(
+            dir.join(format!("vault-{n}.rkv")),
+            KdfParams::minimum(),
+            Box::new(MemoryKeys::default()),
+        );
+        let mut cfg = BrokerConfig::new(
+            &service,
+            "0.2.0",
+            "rk-window",
+            "rk-cli",
+            PeerPolicy::default(),
+        );
+        if let Some(label) = label {
+            cfg = cfg.agent_app(label);
+        }
+        let second = Broker::start(&suite, commands, cfg).expect("second broker starts");
+        let cli = Client::connect(&suite, &service, "rk-cli").expect("connect as the CLI");
+        let window = Client::connect(&suite, &service, "rk-window").expect("connect as the window");
+        assert_eq!(
+            listed(&cli),
+            owned(CLI_METHODS),
+            "label {label:?}: the CLI list is unchanged"
+        );
+        assert!(
+            AGENT_METHODS
+                .iter()
+                .all(|m| !listed(&window).contains(*m) && !listed(&cli).contains(*m)),
+            "label {label:?}: nobody got the agent endpoint's methods"
+        );
+        assert!(
+            Client::connect(&suite, &service, "rk-agent").is_err(),
+            "label {label:?}: an app that is not on the allowlist cannot connect"
+        );
+        drop((cli, window));
+        drop(second);
+    }
+
     broker.lock_now().expect("lock on the host's signal");
     assert_eq!(broker.idle_state()["armed"], false);
-    drop(cli);
+    drop((cli, window, agent));
     drop(broker);
     std::fs::remove_dir_all(&dir).expect("clean up");
 }
@@ -881,6 +1333,7 @@ fn main() {
     generator();
     policy();
     engine();
+    agent_hook();
     broker();
     client();
     println!("rightkit-password-vault registry consumer: ok");

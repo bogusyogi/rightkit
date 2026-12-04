@@ -1,0 +1,16 @@
+[package]
+name = "rightkit-vault-ssh-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+# Staged: a path to the crate beside this directory. After release, pin the registry crate exactly:
+# rightkit-vault-ssh = { version = "=0.1.0" }
+rightkit-vault-ssh = { version = "=0.1.0" }
+# The consumer verifies signatures with the libraries directly, not through the crate under test.
+ed25519-dalek = { version = "3", default-features = false }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+sha2 = "0.11"
