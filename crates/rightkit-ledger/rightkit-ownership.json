@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-ledger",
+  "capabilities": [
+    {
+      "capability": "finance-ledger",
+      "summary": "Typed finance records (account, transaction, bill, budget, liability, holding) in minor units with currency, and the read side of the ledger port: a host-built authentication context, per-verb exposure and minimised facts for a model; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: dependency declarations do not verify integration.",
+        "Unpublished (publish = false); listed so the catalog and the inventory hygiene check agree."
+      ]
+    }
+  ]
+}

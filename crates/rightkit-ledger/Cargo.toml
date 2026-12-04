@@ -1,0 +1,22 @@
+[package]
+name = "rightkit-ledger"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Typed finance records (account, transaction, bill, budget, liability, holding) in minor units with currency, with namespace, person, book, scope, source, evidence, interval, status, provenance, verification and retention, and the read side of the ledger port: a host-built authentication context, per-verb exposure and minimised facts for a model. No transfer or trade operation exists. Pure logic and plain values; no storage, no network, no clock."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["ledger", "finance", "privacy", "assistant"]
+categories = ["data-structures"]
+publish = false
+include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_ledger"
+path = "src/lib.rs"
+
+[dependencies]
+# Switches and the Money area's sensitivity floor; this crate keeps no second store of facts.
+rightkit-profile = { version = "0.1.1", path = "../rightkit-profile" }
+serde = { version = "1.0.229", features = ["derive"] }
