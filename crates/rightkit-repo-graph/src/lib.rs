@@ -207,3 +207,14 @@ pub mod shared_regression;
 pub mod suppression_detect;
 pub mod work_condition;
 pub mod work_store;
+
+// Blueprint package 07 (precise overlay, certificates, tests, gates).
+pub mod affected_tests;
+pub mod base_snapshot;
+pub mod certificate_issuer;
+pub mod edge_metrics;
+pub mod embeddings_gate;
+pub mod outcome_suite;
+pub mod rank5_edges;
+pub mod receiver_binding;
+pub mod scip_index;

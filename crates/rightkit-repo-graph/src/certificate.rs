@@ -3,8 +3,8 @@
 //! `exact` is allowed only with a certificate, a record bound to the snapshot it was issued on.
 //! This module defines the bound fields, what voids a certificate, and the admission rule for a
 //! consumer that needs `exact`. It issues nothing: certificates are issued under this contract by
-//! work order 07.2. Until an issuer is trusted ([`TRUSTED_ISSUERS`] is empty), every request that
-//! needs `exact` is refused. Nothing is admitted as complete on trust.
+//! work order 07.2, in `certificate_issuer`, the one trusted issuer ([`TRUSTED_ISSUERS`]), and
+//! only on rank 5 evidence. Any other issuer is refused. Nothing is admitted as complete on trust.
 
 use std::collections::BTreeMap;
 
@@ -16,9 +16,9 @@ use crate::identity::content_digest;
 /// Schema of the certificate record.
 pub const CERTIFICATE_SCHEMA: &str = "BlueprintCompletenessCertificateV1";
 
-/// Issuers whose certificates admission accepts. Empty until work order 07.2 issues certificates;
-/// that emptiness is the fail-closed rule.
-pub const TRUSTED_ISSUERS: &[&str] = &[];
+/// Issuers whose certificates admission accepts: only the rank 5 issuer of work order 07.2, which
+/// issues a certificate only on rank 5 evidence. Any other issuer is refused.
+pub const TRUSTED_ISSUERS: &[&str] = &[crate::certificate_issuer::ISSUER];
 
 /// The snapshot facts a certificate binds. The same struct describes the current snapshot, so
 /// validity is a field-by-field comparison.

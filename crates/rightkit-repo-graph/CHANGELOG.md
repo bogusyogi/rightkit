@@ -29,6 +29,15 @@ Blueprint package 04 (sensors and diagnostics):
 Blueprint package 05 (delivery):
 - Added per-change baselines and attribution with a confidence, durable conditions that close only on resolved, a revert or a RightKit waiver, the typed event journal with stable ids and per-subscriber cursors in `work_store`, an idempotent consumer for at-least-once delivery, suppression detection whose receipts never count as a fix, agent lines of 20 to 80 tokens gated on managed hook mode, and shared or unattributed regressions as conditions on every touching work item.
 
+Blueprint package 07 (precise overlay), written to the 4 December 2026 pack. This version has not been compiled or tested.
+- Rank 5 edges (07.1; `scip_index`, `rank5_edges`, `edge_metrics`). `scip_index` reads the binary SCIP index (no protobuf crate is available to this crate, so it reads the wire format directly). `rank5_edges` turns SCIP occurrences and a warm language server's reference lists into rank 5 (`AUTHORITATIVE_SEMANTIC`) edges, publishes a result only where the input hash of the site's file and of the definition's file still equals the graph's current hash, binds them to graph nodes, and reconciles with the store: promote, add, or remove a lower-rank edge that names another target at a confirmed site. `edge_metrics` scores precision and recall per language against an oracle (gates 0.95 and 0.80).
+- Certificates (07.2; `certificate_issuer`). The one trusted issuer, `certificate::TRUSTED_ISSUERS`, now holds `blueprint-rank5-issuer-v1`. It issues only when every condition of the 02.11 per-operation table holds, the basis names a SCIP or language-server provider, and rank 5 evidence covers every known reference site; otherwise it withholds and names each cause (`lower_bound`). `require_exact_on` is the entry for a caller that has the current basis; `certificate::require_exact` still compares against an empty basis, so it stays closed until a caller supplies one.
+- Pinned base snapshots (07.3; `base_snapshot`). A base is resolved once to a commit and tree id and read only from that tree, so `changes` answers do not move with working-tree edits.
+- Receiver and import binding (07.4; `receiver_binding`). Rank 4 steps for Swift, then Kotlin, on the `resolver_order` types; a name bound to two types in one file is dropped.
+- Affected tests (07.5; `affected_tests`). `TESTS` edges plus per-test coverage from lcov or `llvm-cov export` JSON; the pick says when it is incomplete.
+- Embeddings gate and outcome suite (07.6, 07.7; `embeddings_gate`, `outcome_suite`). Configuration, evaluation arithmetic and fixture definitions only; they record no measurement.
+- Public API additions: the nine modules above.
+
 ## 0.4.0
 
 Blueprint package 01 (indexed read path), engine items 01.3, 01.5, 01.9 and the store half of 01.1, written to the 4 December 2026 pack (`pulse/membrane/docs/architecture/2026-12-04-blueprint`, revision 2.1). Every existing verb keeps its name, flags and JSON fields; the additions below are new fields and one new function. This version has not been compiled or tested.
