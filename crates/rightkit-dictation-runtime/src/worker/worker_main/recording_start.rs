@@ -164,6 +164,9 @@ impl Worker {
         let session = self.session.as_mut().expect("recording session");
         session.capture_zero_guard.observe(&session.buffer);
         tracing::info!("worker recording started");
+        crate::speech_service::session_events::publish_with(&session_id, || {
+            rightkit_speech_client::SessionEvent::Listening
+        });
         Flow::Proceed
     }
 

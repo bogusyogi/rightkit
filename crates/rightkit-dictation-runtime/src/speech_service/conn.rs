@@ -14,11 +14,14 @@ use rightkit_sidecar::{
     ReadLimits, ReadOptions, ReceivedLine, Terminator,
 };
 use rightkit_speech_client::{
-    is_allowed_schema, FileTranscript, HostRole, QueueReason, ServiceEnvelope, ServiceRequest,
-    CAPABILITY_QUEUE, CAPABILITY_VERBATIM, ERROR_HOST_HANDOFF, ERROR_JOB_UNKNOWN,
-    ERROR_NOT_ALLOWED, QUEUE_KEEPALIVE_MS, QUEUE_RESULT_RETENTION_MS, SERVICE_PROTOCOL_MINOR_QUEUE,
+    is_allowed_schema, ExtendedRequest, FileTranscript, HostRole, QueueReason, ServiceEnvelope,
+    ServiceRequest, CAPABILITY_QUEUE, CAPABILITY_SESSION_EVENTS, CAPABILITY_VERBATIM,
+    ERROR_HOST_HANDOFF, ERROR_JOB_UNKNOWN, ERROR_NOT_ALLOWED, QUEUE_KEEPALIVE_MS,
+    QUEUE_RESULT_RETENTION_MS, SCHEMA_SESSION_CONTROL, SERVICE_ALLOWED_SCHEMAS_SESSION,
+    SERVICE_PROTOCOL_MINOR_QUEUE, SERVICE_PROTOCOL_MINOR_SESSION,
 };
 
+use super::session_events::{self, Subscriber};
 use crate::runtime::EngineRuntime;
 
 const MAX_LINE: u64 = 1 << 20;
@@ -178,6 +181,122 @@ pub fn reject_code(schema: &str) -> Option<&'static str> {
     (!is_allowed_schema(schema)).then_some(ERROR_NOT_ALLOWED)
 }
 
+/// The gate for a connection that may have declared protocol minor 5: the session control schema
+/// passes only then. The minor-4 cancel and capture schemas stay rejected, as this host does not
+/// implement them. With `session_capable` false this is [`reject_code`].
+fn reject_code_for(schema: &str, session_capable: bool) -> Option<&'static str> {
+    if session_capable && SERVICE_ALLOWED_SCHEMAS_SESSION.contains(&schema) {
+        return None;
+    }
+    reject_code(schema)
+}
+
+/// Most session subscriptions one connection may hold.
+const MAX_SUBSCRIPTIONS_PER_CONN: usize = 4;
+
+/// What one connection has negotiated. A client declares protocol minor 5 by setting
+/// `protocol_minor` on its request frames (the envelope field); a client that does not, which is
+/// every client below minor 5, is served exactly as before. Subscriptions end with the connection.
+struct ConnState {
+    declared_minor: u32,
+    subscriptions: Vec<Arc<Subscriber>>,
+}
+
+impl ConnState {
+    fn new() -> Self {
+        Self {
+            declared_minor: 0,
+            subscriptions: Vec::new(),
+        }
+    }
+
+    fn note_minor(&mut self, minor: u16) {
+        self.declared_minor = self.declared_minor.max(u32::from(minor));
+    }
+
+    fn session_capable(&self) -> bool {
+        self.declared_minor >= SERVICE_PROTOCOL_MINOR_SESSION
+    }
+
+    fn unsubscribe(&mut self, name: &str) {
+        self.subscriptions.retain(|subscriber| {
+            let matches = subscriber.name() == name;
+            if matches {
+                session_events::unregister(subscriber);
+            }
+            !matches
+        });
+    }
+
+    fn unsubscribe_all(&mut self) {
+        for subscriber in self.subscriptions.drain(..) {
+            session_events::unregister(&subscriber);
+        }
+    }
+}
+
+impl Drop for ConnState {
+    fn drop(&mut self) {
+        self.unsubscribe_all();
+    }
+}
+
+/// Encode one session event frame. It is the only frame this host stamps with minor 5; every
+/// other frame keeps the minor-3 stamp.
+fn encode_event(frame: &ServiceEnvelope) -> Option<Vec<u8>> {
+    let mut frame = frame.clone();
+    frame.protocol_minor = SERVICE_PROTOCOL_MINOR_SESSION as u16;
+    frame.engine_version = super::engine_version();
+    match encode_json_line(&frame, MAX_PAYLOAD) {
+        Ok(line) => Some(line),
+        Err(error) => {
+            tracing::warn!(event = "session_event_encode_failed", %error);
+            None
+        }
+    }
+}
+
+/// Drain one subscription into its connection's outbound queue on a thread of its own, so
+/// neither the publisher nor the connection's reader ever waits on the socket. A full outbound
+/// queue makes this thread wait; the subscription's own queue then drops its oldest events. It
+/// never closes the connection for being slow.
+fn spawn_event_pump(subscriber: Arc<Subscriber>, writer: &SharedWriter) -> std::io::Result<()> {
+    let writer = Arc::downgrade(writer);
+    std::thread::Builder::new()
+        .name("hr-speech-events".into())
+        .spawn(move || {
+            'events: while let Some(event) = subscriber.next() {
+                let envelope = ServiceEnvelope::session_event_frame(
+                    "session-event",
+                    &trace_id(),
+                    event.utterance_id.as_deref().unwrap_or(""),
+                    &event,
+                );
+                let Some(mut line) = encode_event(&envelope) else {
+                    continue;
+                };
+                loop {
+                    let Some(writer) = writer.upgrade() else {
+                        break 'events;
+                    };
+                    if writer.closed.load(Ordering::Acquire) {
+                        break 'events;
+                    }
+                    match writer.tx.try_send(line) {
+                        Ok(()) => break,
+                        Err(std::sync::mpsc::TrySendError::Full(back)) => {
+                            line = back;
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(std::sync::mpsc::TrySendError::Disconnected(_)) => break 'events,
+                    }
+                }
+            }
+            session_events::unregister(&subscriber);
+        })
+        .map(|_| ())
+}
+
 /// One line from a service client, as text. `None` closes the connection: EOF,
 /// a line over `MAX_LINE` raw bytes (terminator included, never drained), invalid
 /// UTF-8, or a read error, as the old `take(MAX_LINE).read_line` loop did. Blank
@@ -274,6 +393,7 @@ pub fn serve(
         writer.close();
     }
     let mut reader = std::io::BufReader::new(reader);
+    let mut conn = ConnState::new();
     while let Some(text) = read_service_line(&mut reader, conn_id, &mut || ctx.touch()) {
         let line = text.trim();
         if line.is_empty() {
@@ -288,7 +408,8 @@ pub fn serve(
             }
         };
         let rid = frame.request_id.clone();
-        if let Some(code) = reject_code(&frame.schema_name) {
+        conn.note_minor(frame.protocol_minor);
+        if let Some(code) = reject_code_for(&frame.schema_name, conn.session_capable()) {
             send(
                 &writer,
                 &error_frame(
@@ -300,9 +421,10 @@ pub fn serve(
             );
             continue;
         }
-        handle_frame(&ctx, frame, &writer, &cancel);
+        handle_frame(&ctx, frame, &writer, &cancel, &mut conn);
     }
     cancel.store(true, Ordering::SeqCst);
+    conn.unsubscribe_all();
     // Accepted jobs belong to request IDs, not sockets; reconnect can attach.
     writer.close();
     ctx.jobs.lock().entries.values_mut().for_each(|job| {
@@ -325,20 +447,32 @@ fn handle_frame(
     frame: ServiceEnvelope,
     writer: &SharedWriter,
     _cancel: &Arc<AtomicBool>,
+    conn: &mut ConnState,
 ) {
     let rid = frame.request_id.clone();
     let tid = trace_id();
+    if frame.schema_name == SCHEMA_SESSION_CONTROL {
+        // Only a connection that declared minor 5 gets here (`reject_code_for`).
+        handle_session_control(&frame, writer, conn);
+        return;
+    }
     match frame.request() {
         Ok(ServiceRequest::Health) => send(writer, &ServiceEnvelope::health(&rid, &tid)),
-        Ok(ServiceRequest::Capabilities) => send(
-            writer,
-            &ServiceEnvelope::capabilities_with(
-                &rid,
-                &tid,
-                &[],
-                &[CAPABILITY_VERBATIM, CAPABILITY_QUEUE],
-            ),
-        ),
+        Ok(ServiceRequest::Capabilities) => {
+            let listed: &[&str] = if conn.session_capable() {
+                &[
+                    CAPABILITY_VERBATIM,
+                    CAPABILITY_QUEUE,
+                    CAPABILITY_SESSION_EVENTS,
+                ]
+            } else {
+                &[CAPABILITY_VERBATIM, CAPABILITY_QUEUE]
+            };
+            send(
+                writer,
+                &ServiceEnvelope::capabilities_with(&rid, &tid, &[], listed),
+            );
+        }
         Ok(ServiceRequest::Info) => {
             let info = ctx.runtime.lock().engine_info();
             send(
@@ -393,6 +527,54 @@ fn handle_frame(
                 );
             }
         }
+        Err(message) => send(writer, &error_frame(&rid, "E_BAD_FRAME", message, false)),
+    }
+}
+
+/// `session_subscribe` / `session_unsubscribe` from a connection that declared minor 5 and that
+/// peer trust already admitted (`transport::listen` closes any other peer before a byte is read).
+/// A subscribe is answered with an `engine_health` ok frame for the request id; an unsubscribe is
+/// fire and forget.
+fn handle_session_control(frame: &ServiceEnvelope, writer: &SharedWriter, conn: &mut ConnState) {
+    let rid = frame.request_id.clone();
+    match frame.request_extended() {
+        Ok(ExtendedRequest::SessionSubscribe(subscription)) => {
+            conn.unsubscribe(&subscription.subscriber);
+            if conn.subscriptions.len() >= MAX_SUBSCRIPTIONS_PER_CONN {
+                send(
+                    writer,
+                    &error_frame(
+                        &rid,
+                        "E_SUBSCRIBE_LIMIT",
+                        "too many session subscriptions on this connection",
+                        false,
+                    ),
+                );
+                return;
+            }
+            let subscriber = session_events::register(&subscription);
+            if let Err(error) = spawn_event_pump(subscriber.clone(), writer) {
+                session_events::unregister(&subscriber);
+                tracing::error!(event = "session_event_pump_failed", %error);
+                send(
+                    writer,
+                    &error_frame(&rid, "E_ENGINE", "session events are unavailable", true),
+                );
+                return;
+            }
+            conn.subscriptions.push(subscriber);
+            send(writer, &ServiceEnvelope::health(&rid, &trace_id()));
+        }
+        Ok(ExtendedRequest::SessionUnsubscribe { subscriber }) => conn.unsubscribe(&subscriber),
+        Ok(_) => send(
+            writer,
+            &error_frame(
+                &rid,
+                ERROR_NOT_ALLOWED,
+                "request not allowed on the speech service",
+                false,
+            ),
+        ),
         Err(message) => send(writer, &error_frame(&rid, "E_BAD_FRAME", message, false)),
     }
 }

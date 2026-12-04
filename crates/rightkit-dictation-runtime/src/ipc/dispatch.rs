@@ -31,6 +31,10 @@ pub(crate) fn handle(
                 Some(EnginePayload::Health {
                     status,
                     diagnostics: Some(json!({
+                        "notch_host_subscribed":
+                            crate::speech_service::session_events::notch_host_subscribed(),
+                        "session_subscribers":
+                            crate::speech_service::session_events::subscriber_count(),
                         "l3_cleanup": {
                             "circuit_open": l3.circuit_open,
                             "groq_circuit_open": l3.groq_circuit_open,

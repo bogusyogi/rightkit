@@ -477,6 +477,13 @@ fn pulse_handoff_commit(
             if question.is_some() {
                 crate::host::set_pending_interview_question(None);
             }
+            // The accepted words never reach `emit_finalized` (the outcome clears them), so a
+            // subscriber's words card gets them here, built only when someone is subscribed.
+            crate::speech_service::session_events::publish_with(session_id, || {
+                rightkit_speech_client::SessionEvent::Final {
+                    text: words.to_string(),
+                }
+            });
             FinalizeOutcome::CommandDispatched {
                 action: "pulse.task".to_string(),
                 detail: format!("{task_id} {task_status}"),
@@ -555,7 +562,19 @@ pub(crate) fn finalize_phase2_process(
     let auto_fired_standalone = standalone_action.is_some();
     let mut standalone_summarize_requested = false;
     let mut classified_action = standalone_action.or_else(|| {
-        crate::command_classify::classify_action(&transcript, crate::settings::is_pro())
+        // `classify_tapped` runs the classifier `classify_action` wraps; the match below is
+        // `classify_action`'s own mapping, so the value is unchanged.
+        use crate::command_classify::CommandClassification;
+        match crate::command_classify::classify_tapped(
+            &transcript,
+            crate::settings::is_pro(),
+            false,
+            crate::speech_service::session_events::observe_classification,
+        ) {
+            CommandClassification::Complete(action)
+            | CommandClassification::AmbiguousComplete(action) => Some(action),
+            CommandClassification::Prefix | CommandClassification::None => None,
+        }
     });
     // "summarize" is catalog-listed so the worker's streaming probe AUTO-FIRES
     // on the bare word like any other standalone command — but its action is

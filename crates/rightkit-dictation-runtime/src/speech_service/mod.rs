@@ -9,6 +9,7 @@ mod conn;
 mod files;
 pub(crate) mod lease;
 mod peer_trust;
+pub mod session_events;
 mod transport;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,7 +21,7 @@ use rightkit_dictation_models::shared::store::lease::{try_acquire_compat, ModelL
 use rightkit_speech_client::{
     endpoint_for, installed_heardright_path, service_dir, takeover_request_path, HostRole,
     InstalledEngine, ServiceRecord, TakeoverRequest, ERROR_HOST_HANDOFF, SERVICE_PROTOCOL_MAJOR,
-    SERVICE_PROTOCOL_MINOR_QUEUE, SPEECH_FAMILY,
+    SERVICE_PROTOCOL_MINOR_SESSION, SPEECH_FAMILY,
 };
 
 use crate::runtime::EngineRuntime;
@@ -169,7 +170,10 @@ pub fn start(runtime: Arc<Mutex<EngineRuntime>>, role: HostRole) -> anyhow::Resu
         &root,
         &ServiceRecord {
             protocol_major: SERVICE_PROTOCOL_MAJOR,
-            protocol_minor: SERVICE_PROTOCOL_MINOR_QUEUE,
+            // Minor 5 adds the session control schema, taken only from a connection that
+            // declares minor 5 itself; cancel and capture (minor 4) stay unlisted in the
+            // capabilities, so no client sends them.
+            protocol_minor: SERVICE_PROTOCOL_MINOR_SESSION,
             role,
             pid,
             endpoint: endpoint.clone(),

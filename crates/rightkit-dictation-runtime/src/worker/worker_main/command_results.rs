@@ -68,8 +68,12 @@ impl Worker {
                 }
             };
             let trimmed = text.trim();
-            let classification =
-                crate::command_classify::classify_streaming(trimmed, crate::settings::is_pro());
+            let classification = crate::command_classify::classify_tapped(
+                trimmed,
+                crate::settings::is_pro(),
+                true,
+                crate::speech_service::session_events::observe_classification,
+            );
             let should_fire = match &classification {
                 CommandClassification::Complete(action) => opening_action_confirmation(
                     &mut session.pending_opening_action,

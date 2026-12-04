@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1
+
+- Session events on the speech service (Prana SPK-1b; protocol minor 5; additive and off until a client subscribes). The service record now says `protocol_minor` 5. A connection that sets `protocol_minor >= 5` on its request frames sees `session_events` in its capabilities and may send `session_subscribe` / `session_unsubscribe` (`rightkit-speech-client` 0.5.1); the peer must already pass the Orthic signature check. Any other connection gets the same frames as in 0.3.0: no new capability, and `session_control` is refused as not allowed. Cancel and capture (minor 4) are still not offered.
+- New `speech_service::session_events`: `notch_host_subscribed()` (true while a subscriber with `renders` true is registered), `subscriber_count()`, `active()`, `publish(event, utterance_id)`, `publish_with(utterance_id, build)`, `observe_classification`, `dropped_total()`. Each subscriber has its own bounded queue (64) drained on its own thread: a full queue drops its oldest event and counts it, `seq` (from 1 per subscription) is assigned before the drop so the gap shows, and the audio, worker and finalize paths never wait on a socket. Subscriptions end with their connection; at most 4 per connection. A subscribe is answered with an `engine_health` ok frame for the request id.
+- Fed from the engine's own state: `Listening` when a recording starts, `Partial` for each streaming commit, `Final` and `Routed` (`dictation`, `command`, `handoff`) when a recording is finalized, `TaskState` for an accepted hand-off. Words are built only while someone is subscribed and are never logged. A command publishes `Routed` only; a cancel-to-history recording publishes nothing.
+- The command classification calls in finalize and the worker's opening probe use `command_classify::classify_tapped` (`rightkit-dictation-command-host` 0.3.6). The value they get is the one `classify_action` / `classify_streaming` returned; the tap logs the verdict only, at debug level, and only while subscribed.
+- Engine IPC: the `Health` reply's `diagnostics` gains `notch_host_subscribed` (bool) and `session_subscribers` (count). Nothing else on the engine IPC changes.
+- Needs `rightkit-speech-client` 0.5.1 and `rightkit-dictation-command-host` 0.3.6.
+
 ## 0.3.0
 
 - Source-breaking for library callers: `cli::TranscribeArgs.file` becomes `files` (several inputs) plus `list`, so this is 0.3.0.

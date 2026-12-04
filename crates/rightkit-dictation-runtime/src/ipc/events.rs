@@ -62,6 +62,9 @@ pub(crate) fn spawn_worker_event_pump(
                     revision,
                     audio_secs,
                 } => {
+                    crate::speech_service::session_events::publish_with(&session_id, || {
+                        rightkit_speech_client::SessionEvent::Partial { text: text.clone() }
+                    });
                     emit_event(
                         &writer,
                         EngineSchemaName::TranscriptPartial,
@@ -245,6 +248,65 @@ fn take_timeline_for_send(
     rightkit_dictation_inference::timeline_recorder::take(session_id)
 }
 
+/// Tell session subscribers where a finalized utterance went: its words (`Final`), then the route
+/// (`Routed`), then, for an accepted hand-off, the task (`TaskState`). Nothing is built unless
+/// someone is subscribed. An accepted hand-off's `Final` is published by the hand-off itself, which
+/// is the only place its words exist; a command's words are not part of its outcome, so a command
+/// publishes `Routed` only; a cancel-to-history recording publishes nothing.
+fn publish_finalized(session_id: &str, finalized: &Result<FinalizeOutcome, String>) {
+    use crate::speech_service::session_events::{active, publish_with};
+    use rightkit_speech_client::{SessionEvent, SessionRoute};
+
+    if !active() {
+        return;
+    }
+    let words = |text: &str, route: SessionRoute| {
+        if text.trim().is_empty() {
+            return;
+        }
+        publish_with(session_id, || SessionEvent::Final {
+            text: text.to_string(),
+        });
+        publish_with(session_id, || SessionEvent::Routed { route });
+    };
+    match finalized {
+        Ok(FinalizeOutcome::Delivery { record, .. }) => {
+            words(&record.transcript, SessionRoute::Dictation)
+        }
+        Ok(FinalizeOutcome::Transcript {
+            text,
+            cancelled: false,
+            ..
+        }) => words(text, SessionRoute::Dictation),
+        Ok(FinalizeOutcome::HandoffKept { text, .. }) => words(text, SessionRoute::Handoff),
+        Ok(FinalizeOutcome::CommandDispatched { action, detail }) if action == "pulse.task" => {
+            publish_with(session_id, || SessionEvent::Routed {
+                route: SessionRoute::Handoff,
+            });
+            let mut parts = detail.split_whitespace();
+            if let (Some(task_id), Some(state)) = (parts.next(), parts.next()) {
+                publish_with(session_id, || SessionEvent::TaskState {
+                    task_id: task_id.to_string(),
+                    state: state.to_string(),
+                });
+            }
+        }
+        Ok(
+            FinalizeOutcome::CommandDispatched { .. }
+            | FinalizeOutcome::HostCommand(_)
+            | FinalizeOutcome::CommandFailed { .. },
+        ) => publish_with(session_id, || SessionEvent::Routed {
+            route: SessionRoute::Command,
+        }),
+        Ok(
+            FinalizeOutcome::Transcript { .. }
+            | FinalizeOutcome::ResetToArmed
+            | FinalizeOutcome::NoOp,
+        )
+        | Err(_) => {}
+    }
+}
+
 /// Emit the engine event for a `finalize_transcript` outcome. Shared by the
 /// manual-stop `TranscriptFinal` path and the hands-free `AutoStop` path.
 pub(crate) fn emit_finalized(
@@ -260,6 +322,7 @@ pub(crate) fn emit_finalized(
         }
         (outcome, _) => outcome,
     };
+    publish_finalized(&session_id, &finalized);
     match finalized {
         Ok(FinalizeOutcome::Delivery { record, send_enter }) => {
             let record_value = serde_json::to_value(&record).ok();
