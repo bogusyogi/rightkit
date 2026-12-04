@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.99
+
+- bogusyogi/rightkit#2088 (GC-A31): a Class B unit key names the toolchain the broker resolves (rustc and cargo versions), not the text of `rust-toolchain(.toml)`.
+- bogusyogi/rightkit#2089 (GC-A29): Class A (`--to check`, app, unit and unit list) syncs its own snapshot root, `<build root>-class-a`, under its own lock; it never takes, waits on or co-holds the lock a compile or package run holds.
+- bogusyogi/rightkit#2090 (GC-A27): a unit that fails with every compile row green names each failing crate, its step and the reason (`crate <name>: <result>: <stage> <result> (<detail>)`), mostly a failing or ignored test program.
+- bogusyogi/rightkit#2087 (GC-A30, rule G33): a committed `right-release.config.json` sidecars block that `stage-sidecar` would refuse fails in Class A, not after Class B.
+- bogusyogi/rightkit#2053: Class A takes the live-registry admission verdict `--to compile` takes.
+- bogusyogi/rightkit#2091: `orthic-labs/playright` is in the shipped ownership repository list.
+
 ## 0.6.98
 
 - bogusyogi/rightkit#2053 (GATE-CONTRACT GC-A15, one build, no dev lane):

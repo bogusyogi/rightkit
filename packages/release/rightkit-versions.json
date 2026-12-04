@@ -50,7 +50,7 @@
     "@rightkit/qa": "0.7.0",
     "@rightkit/qa-chrome": "0.1.12",
     "@rightkit/react-shell": "0.7.10",
-    "@rightkit/release": "0.6.98",
+    "@rightkit/release": "0.6.99",
     "@rightkit/send-ui": "0.1.0",
     "@rightkit/settings-ui": "0.7.9",
     "@rightkit/social-ui": "0.2.1",
@@ -470,7 +470,8 @@
       "0.6.93",
       "0.6.94",
       "0.6.96",
-      "0.6.97"
+      "0.6.97",
+      "0.6.98"
     ],
     "@rightkit/settings-ui": [
       "0.1.0",
