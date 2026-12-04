@@ -12,6 +12,10 @@
 //! * `os_auth` (feature `os-auth`): one blocking OS user-presence prompt (LocalAuthentication,
 //!   Windows Hello, an Android biometric bridge; typed `Unsupported` elsewhere). It gates a UI
 //!   action and returns no secret.
+//! * [`vault_request`]: the typed requests a vault answers (sign in, fill a field, fill a card,
+//!   attach a credential to one call, protected input, takeover), their results, the takeover and
+//!   protected-input state tables, the placement record and the per-agent profile identity. Shapes and
+//!   pure rules only; no type there can hold a secret value.
 
 mod backend;
 mod chunked;
@@ -42,6 +46,7 @@ pub mod os_auth;
 #[cfg(feature = "protected-key")]
 pub mod protected_key;
 pub mod slots;
+pub mod vault_request;
 #[cfg(windows)]
 mod windows;
 

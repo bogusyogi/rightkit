@@ -3,7 +3,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{
         sse::{Event, KeepAlive, KeepAliveStream, Sse},
-        Json,
+        IntoResponse, Json,
     },
 };
 use std::convert::Infallible;
@@ -60,9 +60,15 @@ pub(crate) async fn get_events_sse(
     headers: HeaderMap,
 ) -> Result<
     Sse<KeepAliveStream<tokio_stream::wrappers::ReceiverStream<Result<Event, Infallible>>>>,
-    StatusCode,
+    axum::response::Response,
 > {
-    let live = state.get_session(&id).ok_or(StatusCode::NOT_FOUND)?;
+    let Some(live) = state.get_session(&id) else {
+        if !crate::auth::strict_owner_auth() {
+            // Off: the bare 404 of before.
+            return Err(StatusCode::NOT_FOUND.into_response());
+        }
+        return Err(not_live_stream_answer(&state, &id).await.into_response());
+    };
     // A negative cursor means "from the start", as `/events/replay` already treats it.
     // A standard SSE client reconnects with `Last-Event-ID` (the `id:` of the last frame it
     // read, which is that event's seq) on the URL it first opened; the later cursor wins.
@@ -230,6 +236,55 @@ pub(crate) async fn get_events_sse(
     let stream = tokio_stream::wrappers::ReceiverStream::new(rx);
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
+/// The answer for a stream request on a session that is not live in memory (idle eviction or a
+/// restart; client API D14). Still `404`, now with a typed body so a client can tell "resume it"
+/// from "it never existed" instead of retrying an empty answer: `session_not_live` names the
+/// session and the route that loads it (`durable` is `true`); `session_not_found` is a session
+/// with no stored history. A storage fault answers `500 history_catch_up_failed`, as the replay
+/// route does.
+async fn not_live_stream_answer(
+    state: &DaemonState,
+    id: &str,
+) -> (StatusCode, Json<serde_json::Value>) {
+    // The session error envelope (`error.v1`), plus the fields a stream client acts on.
+    let body = |code: &str, detail: &str, durable: bool| {
+        let mut body = serde_json::json!({
+            "schemaVersion": crate::host_identity::schema("error.v1"),
+            "code": code,
+            "error": code,
+            "detail": detail,
+            "correlationId": rightkit_agent_engine_protocol::uuid_v7(),
+            "retryable": false,
+            "effectState": "none",
+            "remediation": serde_json::Value::Null,
+            "sessionId": id,
+            "durable": durable,
+        });
+        if durable {
+            body["resume"] = serde_json::Value::String(format!(
+                "/sessions/{}/resume",
+                rightkit_http::percent_encode_component(id)
+            ));
+        }
+        Json(body)
+    };
+    match session_has_durable_history(state, id).await {
+        Ok(true) => (
+            StatusCode::NOT_FOUND,
+            body(
+                "session_not_live",
+                "the session is stored but not live; resume it, then open the stream",
+                true,
+            ),
+        ),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            body("session_not_found", "no such session", false),
+        ),
+        Err(detail) => history_catch_up_error(id, detail),
+    }
+}
+
 /// The JSON of one stream frame, or `None` when it cannot be serialized (the caller closes the stream).
 fn frame_data<T: serde::Serialize>(event: &T) -> Option<String> {
     serde_json::to_string(event).ok()

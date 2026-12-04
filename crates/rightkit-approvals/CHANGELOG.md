@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.3
+
+Written, not compiled, not installed, no journey run. Additive: no type, field, function or wire form changes, so every crate that depends on `0.2` keeps building. Package APR-1 of the Prana plan, binding delta C02, C15, C18.
+
+- The four answers (`model`, `rules`): `Answer` (`Once`, `Conversation`, `Always`, `Deny`) with `Answer::grant` mapping onto `Grant::Once`, `Idle`, `Open` (deny gives none) and `AnswerTerms` for the two timed lengths; `Grant::is_scope_wide` and `Grant::answer`. `Class` (`Send`, `Publish`, `Delete`, `Class::PROTECTED`, `Class::of_kind`): a scope-wide answer for these classes is refused (`approval_scope_class`). `rules::answer` decides with an answer, `rules::check_answer` checks one beforehand, `rules::session_for` never finds a scope-wide grant for a protected class. `rules::decide` and `rules::session` are unchanged.
+- Mandate (`mandate`, new): `Mandate` (words, action, target, currency, per-act limit, cumulative limit, `Period`, executor computer, expiry, revision, signature set by the signer), `Mandate::validate`, `digest`, `binding`, `request` (kind `mandate`, through the same card), `preview` and `check` (`Verdict::{Allowed, Exceeds, Mismatch}`; action, currency, target, executor, expiry and period are compared in code). `MandateLedger` with `reserve` (keyed by the effect key; a repeat takes nothing twice), `settle`, `release` and `spent_minor`: for the executor computer's journal only.
+- Rule preview (`model`): `RulePreview` and `Example`: the words, the compiled rule and allow, ask and deny examples at the boundary values, with a digest and a binding bound to its revision (`RulePreview::check`, `digest`, `binding`).
+- Left to the host: signing and verifying the mandate (`rightkit-owner-approvals`), the journal that stores the ledger, forwarding a payment to the executor, reading the outside service for a payment of unknown outcome, the switch, the card.
+
 ## 0.2.2
 
 - `authority`: the execution re-check (`recheck`, `begin`, `Approver`, `Authority`, `Rechecked`), published (it landed after 0.2.1 shipped).

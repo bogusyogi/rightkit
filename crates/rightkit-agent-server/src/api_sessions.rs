@@ -9,6 +9,7 @@
 pub mod approvals;
 pub(crate) mod chat_state;
 pub mod credentials;
+pub mod delegation;
 pub mod elicitation;
 pub mod export;
 mod idempotency;

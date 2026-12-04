@@ -223,3 +223,75 @@ pub fn verify_key<P: Level>(conn: &Connection, key: &str) -> Result<Verified<P>,
         Some(row) => Ok(Verified::Agent(to_agent(conn, row)?)),
     }
 }
+
+/// The host's table of the tools each agent may use, one row per tool name. The host creates it
+/// next to `agents` and `agent_accounts`; an agent with no row may use no tool.
+pub const AGENT_TOOLS_DDL: &str = "CREATE TABLE IF NOT EXISTS agent_tools(\
+agent_id TEXT NOT NULL, tool TEXT NOT NULL, PRIMARY KEY(agent_id, tool))";
+
+/// One agent's isolation identity: relative names for its own files, processes and private
+/// memory, which the host resolves under its own data root. No path is stored or returned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Isolation {
+    pub agent_id: String,
+    pub files: String,
+    pub processes: String,
+    pub memory: String,
+}
+
+/// The isolation identity of agent `agent_id`. Derived, never stored, so it cannot drift from the
+/// agent row; the names come from a hash of the id (lowercase hex, safe on case-insensitive
+/// file systems) and two agents never share one.
+pub fn isolation_of(agent_id: &str) -> Isolation {
+    let key: String = rightkit_fs::digest::sha256_bytes(agent_id.as_bytes())
+        .chars()
+        .take(32)
+        .collect();
+    Isolation {
+        agent_id: agent_id.to_string(),
+        files: format!("agents/{key}/files"),
+        processes: format!("agents/{key}/processes"),
+        memory: format!("agents/{key}/memory"),
+    }
+}
+
+/// Replace the tools the agent may use. Needs [`AGENT_TOOLS_DDL`]'s table.
+pub fn set_tools(conn: &Connection, id: &str, tools: &[String]) -> Result<(), String> {
+    for t in tools {
+        if t.is_empty() || t.chars().count() > 128 || t.chars().any(invisible_or_control) {
+            return Err("tool name must be 1 to 128 visible characters".into());
+        }
+    }
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("set tools: {e}"))?;
+    let exists: Option<i64> = tx
+        .query_row("SELECT 1 FROM agents WHERE id = ?1", [id], |r| r.get(0))
+        .optional()
+        .map_err(|e| format!("set tools: {e}"))?;
+    if exists.is_none() {
+        return Err("no such agent".into());
+    }
+    tx.execute("DELETE FROM agent_tools WHERE agent_id = ?1", [id])
+        .map_err(|e| format!("set tools: {e}"))?;
+    for t in tools {
+        tx.execute(
+            "INSERT OR IGNORE INTO agent_tools(agent_id, tool) VALUES(?1, ?2)",
+            params![id, t],
+        )
+        .map_err(|e| format!("set tools: {e}"))?;
+    }
+    tx.commit().map_err(|e| format!("set tools: {e}"))
+}
+
+/// The tools the agent may use, sorted.
+pub fn tools_of(conn: &Connection, id: &str) -> Result<Vec<String>, String> {
+    let mut st = conn
+        .prepare("SELECT tool FROM agent_tools WHERE agent_id = ?1 ORDER BY tool")
+        .map_err(|e| format!("agent tools: {e}"))?;
+    let rows = st
+        .query_map([id], |r| r.get::<_, String>(0))
+        .map_err(|e| format!("agent tools: {e}"))?;
+    rows.map(|r| r.map_err(|e| format!("agent tools: {e}")))
+        .collect()
+}

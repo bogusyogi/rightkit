@@ -91,7 +91,8 @@ pub use soak_health::{
     WalSnapshot,
 };
 pub use tool_invocations::{
-    ToolInvocationCancellationRow, ToolInvocationEventStoreRow, ToolInvocationStoreRow,
+    EffectReceiptStoreRow, ToolInvocationCancellationRow, ToolInvocationEventStoreRow,
+    ToolInvocationStoreRow, WorkspaceLeaseHolder,
 };
 pub use transcript_export::TranscriptExportCursor;
 #[cfg(feature = "workflow")]

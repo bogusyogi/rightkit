@@ -23,8 +23,8 @@ use serde_json::{json, Value};
 
 use crate::facts::Provenance;
 use crate::instruction::{
-    schedule_trigger_key, Action, FactKind, FireOutcome, Occurrence, OccurrenceState,
-    StandingInstruction, Trigger,
+    schedule_claim_id, schedule_trigger_key, Action, FactKind, FireOutcome, Occurrence,
+    OccurrenceState, StandingInstruction, Trigger,
 };
 use crate::sort::Category;
 use crate::state::AssistStore;
@@ -80,6 +80,23 @@ pub trait RuleHost {
     ) -> RunStart;
     /// A warning for the host's log.
     fn warn(&self, event: &str, fields: Value);
+    /// Whether this computer holds the confirmed claim on `claim_id` (the schedule minute,
+    /// [`crate::instruction::schedule_claim_id`]). False when another computer holds it or the claim is not
+    /// confirmed yet: nothing fires, and the other holder's firing is the one that runs. The host decides with the
+    /// task contract's `Claim::permits` for the class of effect the instruction can have. Default: true, the one
+    /// computer's own claim.
+    fn holds_claim(&self, _claim_id: &str) -> bool {
+        true
+    }
+    /// Whether the responsibility behind `instruction` may start a run now: active, and outside its quiet hours
+    /// ([`crate::instruction::ResponsibilityLedger::may_start`]). Default: true, an instruction with no
+    /// responsibility.
+    fn may_start(&self, _instruction: &StandingInstruction) -> bool {
+        true
+    }
+    /// An occurrence ended as `outcome` (`done`, `uncertain` or `skipped`), whether it ended by itself or with the
+    /// run it started. The host records it in its responsibility ledger. Default: nothing.
+    fn occurrence_finished(&self, _occurrence_key: &str, _outcome: OccurrenceState) {}
 }
 
 enum Exec {
@@ -90,17 +107,36 @@ enum Exec {
 /// Fires the instructions triggered by one claimed minute of schedule `schedule_id`, and runs what became ready. Returns how many
 /// occurrences were made.
 pub fn fire_schedule<H: RuleHost>(host: &H, schedule_id: &str, unix_seconds: i64) -> usize {
+    if !host.holds_claim(&schedule_claim_id(schedule_id, unix_seconds)) {
+        host.warn(
+            "rules.claim_not_held",
+            json!({ "schedule": schedule_id, "minute": unix_seconds.div_euclid(60) }),
+        );
+        return 0;
+    }
     let key = schedule_trigger_key(schedule_id, unix_seconds);
     let now = host.now();
-    let fired = host.store().update(|state| {
-        let ids: Vec<String> = state
+    // The host is asked outside the store's lock, so a host that reads its own store in `may_start` cannot deadlock.
+    let candidates: Vec<StandingInstruction> = match host.store().snapshot() {
+        Ok(state) => state
             .instructions
             .values()
             .filter(
                 |i| matches!(&i.trigger, Trigger::Schedule { schedule_id: s } if s == schedule_id),
             )
-            .map(|i| i.id.clone())
-            .collect();
+            .cloned()
+            .collect(),
+        Err(error) => {
+            host.warn("rules.store_failed", json!({ "message": error }));
+            return 0;
+        }
+    };
+    let ids: Vec<String> = candidates
+        .iter()
+        .filter(|i| host.may_start(i))
+        .map(|i| i.id.clone())
+        .collect();
+    let fired = host.store().update(|state| {
         ids.into_iter()
             .map(|id| state.fire_instruction(&id, &key, now))
             .collect::<Vec<FireOutcome>>()
@@ -162,10 +198,15 @@ fn reap_stale<H: RuleHost>(host: &H, now: i64) {
         for key in &stale {
             let _ = state.finish_occurrence(key, OccurrenceState::Uncertain);
         }
-        stale.len()
+        stale
     });
-    if let Err(error) = result {
-        host.warn("rules.store_failed", json!({ "message": error }));
+    match result {
+        Ok(stale) => {
+            for key in &stale {
+                host.occurrence_finished(key, OccurrenceState::Uncertain);
+            }
+        }
+        Err(error) => host.warn("rules.store_failed", json!({ "message": error })),
     }
 }
 
@@ -199,6 +240,9 @@ fn finish_and_next<H: RuleHost>(
     let next = host
         .store()
         .update(|state| state.finish_occurrence(key, outcome));
+    if next.is_ok() && !outcome.is_open() {
+        host.occurrence_finished(key, outcome);
+    }
     match next {
         Ok(Some(next_key)) => host.store().snapshot().ok().and_then(|s| {
             s.occurrences
@@ -442,6 +486,7 @@ pub fn sentence(instruction: &StandingInstruction) -> String {
                 FactKind::Commitment => "a commitment",
                 FactKind::Money => "an amount of money",
                 FactKind::Event => "a calendar entry",
+                FactKind::Bill => "a bill",
             }
         ));
     }

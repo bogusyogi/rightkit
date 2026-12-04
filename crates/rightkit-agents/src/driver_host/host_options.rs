@@ -19,6 +19,10 @@
 //! to the host's lifetime when it called
 //! `rightkit_agent_coding_tools::shell::set_anchor_children_to_parent`.
 
+pub use super::cli_runtime::transports::process::{
+    set_windows_suspended_launch, windows_suspended_launch,
+};
+
 // A bool that is `false` until the host sets it, set at most once, the first call winning (the
 // same shape as the `host_option!` of `rightkit-agent-coding-tools`).
 macro_rules! host_option {

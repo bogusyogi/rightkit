@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-browser"
-version = "0.3.14"
+version = "0.3.15"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Shared Chrome DevTools Protocol browser runtime for Right Suite: multi-page sessions, named profiles, real CDP input, observations with stale-ref checks."
@@ -30,7 +30,7 @@ rightkit-models = { path = "../rightkit-models", version = "0.7.0", default-feat
 rightkit-fs = { path = "../rightkit-fs", version = "0.5.0", default-features = false, features = ["digest", "lock"], optional = true }
 zip = { version = "9", default-features = false, features = ["deflate"], optional = true }
 # Encrypted profile vault (feature `profile-vault`): key from the OS credential store, AEAD via ring.
-rightkit-credentials = { path = "../rightkit-credentials", version = "0.5.0", optional = true }
+rightkit-credentials = { path = "../rightkit-credentials", version = "0.5.13", optional = true }
 rightkit-crypto = { path = "../rightkit-crypto", version = "0.1.2", optional = true }
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]

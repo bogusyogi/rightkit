@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2
+
+- Additive, Breaking: none.
+- Added (feature `sql`): `registry::isolation_of` (an agent's own relative file, process and memory names, derived from its id), `registry::AGENT_TOOLS_DDL`, `registry::set_tools` and `registry::tools_of` (the tools an agent may use; no row means none), and `access::ExposedTools` with `access::admit_tool`, the tool-table form of gate steps 3 to 5 over the reviewed exposure table of `rightkit-agent-tools`. A held-back tool answers `unknown_method`; a tool off the agent's list answers `scope_not_allowed`.
+- Written, not compiled.
+
 ## 0.3.1
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.3.0 requires 0.4.7. The 0.3.0 manifest on crates.io stays as published; this version carries the new requirements.

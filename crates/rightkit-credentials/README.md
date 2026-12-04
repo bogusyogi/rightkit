@@ -171,6 +171,10 @@ diagnostics instead of reporting missing. Replace fail-fast bulk clears with
 Keep save-time validation, endpoint configuration & entitlement policy with
 caller configuration. Preserve original OS identities when adopting slots.
 
+## Vault requests (0.5.13)
+
+`vault_request` is the typed contract a vault answers: sign in, fill a field, fill a card, attach a credential to one Git, API or CLI call, open a protected input session, hand the wheel to the person. A request names a credential by an opaque `VaultHandle`; no request or result type has a field that can hold a secret value, so the engine and the model get statuses, counts, receipts and masked labels, never the value. Destinations are exact HTTPS origins with a path prefix (`Destination`), a card reference is not an approval to spend (`FillCard` needs a `SpendBinding`), and the protected kinds are refused while the switch passed to `VaultRequest::check` is off. The module also holds the takeover and protected-input state tables, the placement record and `AgentProfileId`, the per-agent browser profile identity that `rightkit-browser` turns into one encrypted profile and one key per agent. Shapes and pure rules only: the vault process and its fills are a later change.
+
 ## Verification
 
 There are no unit tests and no test keychain: QA runs end to end against the real OS store under `rightkit-qa` snapshot and restore (Adrian, 2026-11-03).

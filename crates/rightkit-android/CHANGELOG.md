@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5
+
+- The optional `models` feature pins `rightkit-models` `=0.7.6` (additive memory snapshot in that release). No code change.
+
 ## 0.3.4
 
 - The optional `models` feature pins `rightkit-models` `=0.7.4` (the Windows Whisper archive digest moved to the stored archive). No code change.

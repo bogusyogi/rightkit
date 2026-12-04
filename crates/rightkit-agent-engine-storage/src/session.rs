@@ -739,6 +739,8 @@ impl Storage {
         let deleted_driver_event_inbox =
             bulk_delete_in(&tx, "driver_event_inbox", "binding_id", &binding_ids)?;
 
+        bulk_delete_in(&tx, "effect_receipts", "session_id", &ids)?;
+
         let outcome = DeleteOutcome {
             deleted_events: bulk_delete_in(&tx, "events", "session_id", &ids)?,
             deleted_tasks: bulk_delete_in(&tx, "tasks", "session_id", &ids)?,

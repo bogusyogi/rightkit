@@ -55,6 +55,12 @@ pub use protocol::{
     SERVICE_PROTOCOL_MINOR, SERVICE_PROTOCOL_MINOR_CAPTURE, SERVICE_PROTOCOL_MINOR_ENGINES,
     SERVICE_PROTOCOL_MINOR_QUEUE, SERVICE_PROTOCOL_MINOR_VERBATIM, SPEECH_FAMILY,
 };
+pub use protocol::{
+    ConversationEngineInfo, ConversationEngineKind, SessionEvent, SessionEventFrame, SessionRoute,
+    SessionSubscription, CAPABILITY_CONVERSATION_ENGINE, CAPABILITY_SESSION_EVENTS,
+    SCHEMA_SESSION_CONTROL, SCHEMA_SESSION_EVENT, SERVICE_ALLOWED_SCHEMAS_SESSION,
+    SERVICE_PROTOCOL_MINOR_SESSION,
+};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const TRACE_ID: &str = "rightkit-speech-client";

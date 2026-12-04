@@ -366,12 +366,16 @@ async fn get_session_handoff(
     Query(query): Query<SessionHandoffQuery>,
 ) -> Result<Json<SessionHandoffPayload>, StatusCode> {
     let session = session_handoff_metadata(&state, &id).await?;
-    Ok(Json(session_handoff_payload_after(
-        &state,
-        &id,
-        session,
-        query.after.unwrap_or(0).max(0),
-    )))
+    // The caller already holds the token it authenticated with; the response never repeats it
+    // (client API D11), so a handoff payload can be shown, logged or forwarded safely.
+    let payload =
+        session_handoff_payload_after(&state, &id, session, query.after.unwrap_or(0).max(0));
+    // Redacted only under strict owner auth; off, the payload is as before.
+    Ok(Json(if crate::auth::strict_owner_auth() {
+        redact_handoff_payload_for_display(payload)
+    } else {
+        payload
+    }))
 }
 
 async fn session_handoff_metadata(

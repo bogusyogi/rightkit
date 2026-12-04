@@ -1,6 +1,6 @@
 use super::ApiEndpoint;
 
-pub(super) const ENDPOINT_GROUP_02: [ApiEndpoint; 37] = [
+pub(super) const ENDPOINT_GROUP_02: [ApiEndpoint; 41] = [
     ApiEndpoint {
         method: "GET",
         path: "/sessions/{id}/goal",
@@ -20,6 +20,11 @@ pub(super) const ENDPOINT_GROUP_02: [ApiEndpoint; 37] = [
         method: "POST",
         path: "/notifications/{id}/dismiss",
         summary: "Dismiss a daemon notification",
+    },
+    ApiEndpoint {
+        method: "GET",
+        path: "/notifications/push-events/{id}",
+        summary: "Say which session a push notification's opaque event id belongs to",
     },
     ApiEndpoint {
         method: "GET",
@@ -140,6 +145,21 @@ pub(super) const ENDPOINT_GROUP_02: [ApiEndpoint; 37] = [
         method: "POST",
         path: "/sessions/{id}/tool-approval",
         summary: "Resolve pending tool approval",
+    },
+    ApiEndpoint {
+        method: "POST",
+        path: "/sessions/{id}/tool-approval/device",
+        summary: "Resolve a pending tool approval with a paired device's proof over its binding",
+    },
+    ApiEndpoint {
+        method: "POST",
+        path: "/delegations/coding",
+        summary: "Accept a delegated coding request; return the session id and a receipt",
+    },
+    ApiEndpoint {
+        method: "GET",
+        path: "/sessions/{id}/delegation",
+        summary: "Read the state of a delegated coding session",
     },
     ApiEndpoint {
         method: "GET",

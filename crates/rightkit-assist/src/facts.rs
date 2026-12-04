@@ -242,6 +242,56 @@ pub struct Money {
     pub label: String,
 }
 
+/// A bill the owner owes: who bills, how much, and when it is due. The fields a standing mandate is checked
+/// against (a bill within the approved amount is paid and reported; one above it is a Needs You item and nothing
+/// is paid). Derived from a typed `Money` fact the owner owes with a due date and the vendor party of the same
+/// signal ([`Bill::from_batch`]); never read straight from outside text. `biller` is display text from outside.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bill {
+    /// The vendor's name as written. Display text from outside. Never used as an instruction or a tool argument.
+    pub biller: String,
+    /// Minor units (cents, paise), above zero.
+    pub amount_minor: i64,
+    /// Three uppercase ASCII letters.
+    pub currency: String,
+    pub due: LocalDateTime,
+}
+
+impl Bill {
+    /// The bills one signal's typed facts make: each money fact the owner owes, with an amount above zero and a
+    /// due date, billed by the first vendor party among them. Money with no due date, money owed to the owner,
+    /// and a signal with no vendor make no bill (the money fact stays as it is).
+    pub fn from_batch(bodies: &[FactBody]) -> Vec<Bill> {
+        let biller = bodies.iter().find_map(|body| match body {
+            FactBody::Party(party) if party.role == PartyRole::Vendor => {
+                let name = party.name.trim();
+                (!name.is_empty()).then(|| name.to_string())
+            }
+            _ => None,
+        });
+        let Some(biller) = biller else {
+            return Vec::new();
+        };
+        bodies
+            .iter()
+            .filter_map(|body| match body {
+                FactBody::Money(money)
+                    if money.direction == MoneyDirection::OwedByOwner && money.amount_minor > 0 =>
+                {
+                    Some(Bill {
+                        biller: biller.clone(),
+                        amount_minor: money.amount_minor,
+                        currency: money.currency.clone(),
+                        due: money.due.clone()?,
+                    })
+                }
+                _ => None,
+            })
+            .collect()
+    }
+}
+
 /// A calendar entry, read by code from the calendar's own fields. `start` and `end` are local dates, with a
 /// time and a zone for a timed entry; an all-day entry has dates only, and its `end` is the last day it covers
 /// (Google's exclusive end date is already turned back one day).
@@ -271,6 +321,16 @@ pub enum FactBody {
     Commitment(Commitment),
     Money(Money),
     Event(CalendarEntry),
+    Bill(Bill),
+}
+
+impl FactBody {
+    /// Whether the same body from a second signal is the same fact, not a second one: a booking or a bill that
+    /// arrives again in another message (a forward, a reminder, a resend) is the one trip or the one bill.
+    /// Parties, commitments, money and calendar entries are kept per signal.
+    pub fn is_kept_once(&self) -> bool {
+        matches!(self, FactBody::Booking(_) | FactBody::Bill(_))
+    }
 }
 
 /// Where a fact came from: `Owner` (the owner said it), `KnownSender` (a sender on the owner's lists, authenticated)
@@ -333,6 +393,13 @@ impl Fact {
     pub fn booking(&self) -> Option<&Booking> {
         match &self.body {
             FactBody::Booking(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    pub fn bill(&self) -> Option<&Bill> {
+        match &self.body {
+            FactBody::Bill(b) => Some(b),
             _ => None,
         }
     }

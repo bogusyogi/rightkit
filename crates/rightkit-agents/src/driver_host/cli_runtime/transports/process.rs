@@ -331,10 +331,12 @@ impl StdioProcessIo {
             )
         })?;
         let pid = child.id();
-        // The child is already contained by RightKit's own job. This second job only adds the
-        // engine's active-process limit, and nesting it over a process that is already in a job
-        // can be refused: the launch then fails (the tree is ended first), unless the host chose
-        // `host_options::set_windows_job_best_effort`, which runs the vendor without the cap.
+        // The child is already contained by RightKit's own job and, when the host turned on
+        // `set_windows_suspended_launch`, is still held suspended and has run nothing. This second job only adds the engine's active-process limit, and
+        // nesting it over a process that is already in a job can be refused: the launch then
+        // fails before the vendor executes a single instruction (the tree is ended first), unless
+        // the host chose `host_options::set_windows_job_best_effort`, which runs the vendor
+        // without the cap.
         #[cfg(windows)]
         let windows_job = {
             let limit = rightkit_agent_coding_tools::sandbox::shell_job()
@@ -355,6 +357,22 @@ impl StdioProcessIo {
                 }
             }
         };
+        // Release the held child now that its job is settled. A child that cannot be released is
+        // ended rather than left suspended.
+        #[cfg(windows)]
+        if !windows_suspended_launch() {
+            // Launched with `spawn()`: nothing is held, nothing to release.
+        } else if let Err(error) = child.resume() {
+            let ended = child.terminate_tree();
+            let message = match ended {
+                Ok(_) => format!("failed to release {}: {error}", launch.executable.display()),
+                Err(end) => format!(
+                    "failed to release {}: {error}; the process tree was not ended: {end}",
+                    launch.executable.display()
+                ),
+            };
+            return Err(CliRuntimeError::new("cli_process_resume", message));
+        }
         let (child_stdin, child_stdout) = (child.take_stdin(), child.take_stdout());
         let stdin = child_stdin.ok_or_else(|| {
             CliRuntimeError::new("cli_process_stdin", "child did not expose stdin")
@@ -544,11 +562,45 @@ fn spawn_owned(command: Command) -> std::io::Result<rightkit_child_process::Owne
     spawned
 }
 
-/// See the Linux variant. Windows: the child joins RightKit's own Job Object, and the engine's
-/// limit job is assigned after the spawn.
+/// Windows only: whether a vendor launch is held suspended until the engine's limit job is
+/// assigned (SBX-2). Off until the host turns it on; off is the plain `spawn()` of before.
+#[cfg(windows)]
+static WINDOWS_SUSPENDED_LAUNCH: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Turn the suspended vendor launch on or off (Windows; no effect elsewhere). Call at start-up,
+/// before the first vendor launch. Off by default.
+pub fn set_windows_suspended_launch(enabled: bool) {
+    #[cfg(windows)]
+    WINDOWS_SUSPENDED_LAUNCH.store(enabled, std::sync::atomic::Ordering::SeqCst);
+    #[cfg(not(windows))]
+    let _ = enabled;
+}
+
+/// Whether the suspended vendor launch is on (always `false` off Windows).
+pub fn windows_suspended_launch() -> bool {
+    #[cfg(windows)]
+    {
+        WINDOWS_SUSPENDED_LAUNCH.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// See the Linux variant. Windows: the child joins RightKit's own Job Object. With
+/// [`set_windows_suspended_launch`] on it is held suspended there and runs nothing until the
+/// caller has assigned the engine's limit job and called `resume`; off, it runs at once and the
+/// limit job is assigned after the spawn, as before.
 #[cfg(windows)]
 fn spawn_owned(command: Command) -> std::io::Result<rightkit_child_process::OwnedChild> {
-    rightkit_child_process::OwnedCommand::from_command(command).spawn()
+    let owned = rightkit_child_process::OwnedCommand::from_command(command);
+    if windows_suspended_launch() {
+        owned.spawn_suspended()
+    } else {
+        owned.spawn()
+    }
 }
 
 /// Credential variables that outrank a managed Claude profile login (#344).

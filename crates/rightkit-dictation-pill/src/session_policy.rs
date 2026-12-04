@@ -559,3 +559,106 @@ pub fn update_fullscreen_panel(
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Report-only mode
+// ---------------------------------------------------------------------------------------------
+
+/// Whether the pill session draws or only reports. `Draw` is what the pill has always done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PillMode {
+    #[default]
+    Draw,
+    ReportOnly,
+}
+
+impl PillMode {
+    /// True when the session draws a window or panel.
+    pub fn draws(self) -> bool {
+        self == PillMode::Draw
+    }
+}
+
+/// The mode the host should run: report-only when a notch host that draws the session is
+/// subscribed (`rightkit_speech_client::SessionSubscription::renders`), otherwise `Draw`.
+pub fn pill_mode(notch_host_subscribed: bool) -> PillMode {
+    if notch_host_subscribed {
+        PillMode::ReportOnly
+    } else {
+        PillMode::Draw
+    }
+}
+
+/// Where the session's events go: the host's publisher on the speech service. It receives the
+/// event as the state machine produced it, before the resting-pill setting maps it, in both
+/// modes, and must drop the amplitude updates it does not want to publish.
+#[derive(Clone, Copy)]
+pub struct Reporter {
+    pub report: fn(&PillEvent),
+}
+
+/// [`dispatch_overlay`] under a mode. `Draw` reports, then draws exactly as [`dispatch_overlay`].
+/// `ReportOnly` reports and draws nothing: no window call, no session flag change.
+pub fn dispatch_overlay_in_mode(
+    policy: &Policy,
+    overlay: &Overlay,
+    reporter: &Reporter,
+    mode: PillMode,
+    generation: u64,
+    event: PillEvent,
+) {
+    (reporter.report)(&event);
+    match mode {
+        PillMode::Draw => dispatch_overlay(policy, overlay, generation, event),
+        PillMode::ReportOnly => log_reported(policy, generation, &event),
+    }
+}
+
+/// [`dispatch_panel`] under a mode; see [`dispatch_overlay_in_mode`].
+pub fn dispatch_panel_in_mode(
+    policy: &Policy,
+    panel: &Panel,
+    reporter: &Reporter,
+    mode: PillMode,
+    generation: u64,
+    event: PillEvent,
+) {
+    (reporter.report)(&event);
+    match mode {
+        PillMode::Draw => dispatch_panel(policy, panel, generation, event),
+        PillMode::ReportOnly => log_reported(policy, generation, &event),
+    }
+}
+
+/// [`enforce_invariant_overlay`] under a mode: `ReportOnly` has nothing to keep visible.
+pub fn enforce_invariant_overlay_in_mode(
+    policy: &Policy,
+    overlay: &Overlay,
+    mode: PillMode,
+    reason: &str,
+) {
+    if mode.draws() {
+        enforce_invariant_overlay(policy, overlay, reason);
+    }
+}
+
+/// [`enforce_invariant_panel`] under a mode: `ReportOnly` has nothing to keep visible.
+pub fn enforce_invariant_panel_in_mode(
+    policy: &Policy,
+    panel: &Panel,
+    mode: PillMode,
+    reason: &str,
+) {
+    if mode.draws() {
+        enforce_invariant_panel(policy, panel, reason);
+    }
+}
+
+fn log_reported(policy: &Policy, generation: u64, event: &PillEvent) {
+    if !matches!(event, PillEvent::Voice { .. }) {
+        (policy.log)(
+            "pill_event_reported",
+            &format!("generation={generation} event={}", event_name(event)),
+        );
+    }
+}

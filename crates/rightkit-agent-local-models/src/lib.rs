@@ -9,6 +9,8 @@
 
 #![deny(unsafe_code)]
 
+pub use rightkit_models::hardware::{MemoryPressure, MemorySnapshot};
+use rightkit_models::suite::lease::ResidencyEvent;
 pub use rightkit_models::FitVerdict;
 use rightkit_models::{
     detect_inference_runtimes, hardware::total_memory_bytes, FitConfidence, Gpu, Hardware,
@@ -16,7 +18,7 @@ use rightkit_models::{
 };
 use rightkit_sandbox::execution::{CommandLaunchSpec, ProcessLaunchAdapter, ProcessLaunchContext};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Hard limits applied to a local inference request before a backend is called.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,6 +231,444 @@ pub struct ProviderRouteSuggestion {
     pub model: String,
     pub api_key_required: bool,
     pub note: String,
+}
+
+/// Memory tier chosen at start from installed memory (LMD-1, C35).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MemoryTier {
+    /// Under 16 GB installed, including unknown memory: one generative model resident at a time.
+    Gb8,
+    /// 16 GB or more installed.
+    Gb16Plus,
+}
+
+/// Installed memory at or above this selects [`MemoryTier::Gb16Plus`]. Set 1 GiB under 16 GiB
+/// because a 16 GB machine reports slightly less than 16 GiB to some probes.
+pub const TIER_16_MIN_MEMORY_BYTES: u64 = 15 * 1024 * 1024 * 1024;
+
+/// Safety margin on the 8 GB tier: a resident model is admitted only if its resident size plus
+/// this margin fits the measured headroom (the 5th percentile of free memory over a working day,
+/// LMD-0 section 3). The margin is the larger of [`TIER_8_MARGIN_FLOOR_BYTES`] and
+/// [`TIER_8_MARGIN_PERCENT`] of the headroom. Provisional until the Air day is measured.
+pub const TIER_8_MARGIN_FLOOR_BYTES: u64 = 1024 * 1024 * 1024;
+/// Share of the headroom kept free on the 8 GB tier; see [`TIER_8_MARGIN_FLOOR_BYTES`].
+pub const TIER_8_MARGIN_PERCENT: u64 = 20;
+
+/// The verdict of the tier rule for one resident model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "verdict")]
+pub enum TierAdmission {
+    Admitted,
+    /// Resident size plus margin exceeds the headroom: the model belongs to the 16 GB tier.
+    TooLargeForTier {
+        resident_bytes: u64,
+        margin_bytes: u64,
+        headroom_bytes: u64,
+    },
+    /// No measured headroom, so the 8 GB tier cannot admit the model.
+    HeadroomUnmeasured,
+}
+
+impl MemoryTier {
+    /// Tier from installed memory in bytes; unknown memory is the 8 GB tier.
+    pub fn from_total_memory_bytes(total: Option<u64>) -> Self {
+        match total {
+            Some(bytes) if bytes >= TIER_16_MIN_MEMORY_BYTES => Self::Gb16Plus,
+            _ => Self::Gb8,
+        }
+    }
+
+    /// Tier from a hardware report.
+    pub fn from_report(report: &HardwareReport) -> Self {
+        Self::from_total_memory_bytes(report.total_memory_mb.map(|mb| mb * 1024 * 1024))
+    }
+
+    /// True when only one generative model may be resident at a time (pass to
+    /// `rightkit_models::suite::lease::try_acquire_residency`).
+    pub fn single_generative(self) -> bool {
+        matches!(self, Self::Gb8)
+    }
+
+    /// Margin kept free on this tier for a given headroom; zero on the 16 GB tier.
+    pub fn margin_bytes(self, headroom_bytes: u64) -> u64 {
+        match self {
+            Self::Gb8 => {
+                TIER_8_MARGIN_FLOOR_BYTES.max(headroom_bytes / 100 * TIER_8_MARGIN_PERCENT)
+            }
+            Self::Gb16Plus => 0,
+        }
+    }
+
+    /// Apply the tier rule to one model's resident size. The 16 GB tier admits every model the
+    /// catalog lists for it; the 8 GB tier admits one only when it fits the measured headroom
+    /// with the margin.
+    pub fn admit(self, resident_bytes: u64, headroom_bytes: Option<u64>) -> TierAdmission {
+        if self == Self::Gb16Plus {
+            return TierAdmission::Admitted;
+        }
+        let Some(headroom) = headroom_bytes else {
+            return TierAdmission::HeadroomUnmeasured;
+        };
+        let margin = self.margin_bytes(headroom);
+        if resident_bytes.saturating_add(margin) <= headroom {
+            TierAdmission::Admitted
+        } else {
+            TierAdmission::TooLargeForTier {
+                resident_bytes,
+                margin_bytes: margin,
+                headroom_bytes: headroom,
+            }
+        }
+    }
+}
+
+/// What a decision asks the model to settle. Every kind picks from a closed list the caller
+/// supplies, except `Slots`, which marks spans of the input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DecisionKind {
+    Intent,
+    PolishRoute,
+    KeepOrDelete,
+    Slots,
+    ToolPick,
+    Destination,
+    MailCategory,
+}
+
+/// Whether the answer may change anything. A shadow answer is logged beside what the code path
+/// did and changes nothing. The default is `Shadow`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DecisionMode {
+    #[default]
+    Shadow,
+    Live,
+}
+
+/// One typed request to the decision ladder (C36).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionRequest {
+    /// Caller's correlation id, echoed in the result.
+    pub id: String,
+    pub kind: DecisionKind,
+    /// Text to decide on.
+    pub input: String,
+    /// The closed list a pick refers to, by index; empty for `Slots`.
+    #[serde(default)]
+    pub choices: Vec<String>,
+    #[serde(default)]
+    pub mode: DecisionMode,
+}
+
+/// A span of the request's input, in bytes, for a `Slots` decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlotSpan {
+    pub name: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Act on the pick, or hand the request to the cloud agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DecisionRoute {
+    Act,
+    Escalate,
+}
+
+/// One typed answer. By construction it holds no free text and no approval: a decision model
+/// never approves and never writes text (C36). A pick is an index into the request's list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionResult {
+    pub id: String,
+    pub kind: DecisionKind,
+    /// Index into `choices`; `None` for `Slots` or when nothing matched.
+    pub pick: Option<usize>,
+    #[serde(default)]
+    pub slots: Vec<SlotSpan>,
+    /// Calibrated probability the pick is right, in 0.0 to 1.0.
+    pub confidence: f32,
+    pub route: DecisionRoute,
+}
+
+/// Why a result does not match its request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecisionResultError {
+    IdMismatch,
+    KindMismatch,
+    PickOutOfRange { pick: usize, choices: usize },
+    ConfidenceOutOfRange,
+    SlotOutOfRange,
+    PickOnSlots,
+}
+
+impl std::fmt::Display for DecisionResultError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::IdMismatch => formatter.write_str("decision result id differs from request"),
+            Self::KindMismatch => formatter.write_str("decision result kind differs from request"),
+            Self::PickOutOfRange { pick, choices } => {
+                write!(formatter, "decision pick {pick} outside {choices} choices")
+            }
+            Self::ConfidenceOutOfRange => {
+                formatter.write_str("decision confidence outside 0.0 to 1.0")
+            }
+            Self::SlotOutOfRange => formatter.write_str("decision slot outside the input"),
+            Self::PickOnSlots => formatter.write_str("a slots decision carries no pick"),
+        }
+    }
+}
+
+impl std::error::Error for DecisionResultError {}
+
+impl DecisionResult {
+    /// Check the result against the request it answers.
+    pub fn validate(&self, request: &DecisionRequest) -> Result<(), DecisionResultError> {
+        if self.id != request.id {
+            return Err(DecisionResultError::IdMismatch);
+        }
+        if self.kind != request.kind {
+            return Err(DecisionResultError::KindMismatch);
+        }
+        if !(self.confidence.is_finite() && (0.0..=1.0).contains(&self.confidence)) {
+            return Err(DecisionResultError::ConfidenceOutOfRange);
+        }
+        if let Some(pick) = self.pick {
+            if request.kind == DecisionKind::Slots {
+                return Err(DecisionResultError::PickOnSlots);
+            }
+            if pick >= request.choices.len() {
+                return Err(DecisionResultError::PickOutOfRange {
+                    pick,
+                    choices: request.choices.len(),
+                });
+            }
+        }
+        let length = request.input.len();
+        if self
+            .slots
+            .iter()
+            .any(|slot| slot.start > slot.end || slot.end > length)
+        {
+            return Err(DecisionResultError::SlotOutOfRange);
+        }
+        Ok(())
+    }
+}
+
+impl MemoryTier {
+    /// The tier for this machine, chosen once at start from installed memory (the report's
+    /// `total_memory_mb` is the same figure). Memory the platform does not report is
+    /// [`MemoryTier::Gb8`].
+    pub fn detect() -> Self {
+        Self::from_total_memory_bytes(total_memory_bytes())
+    }
+}
+
+/// Samples needed before [`HeadroomTracker`] gives a figure; under this the 8 GB tier treats
+/// headroom as unmeasured.
+pub const HEADROOM_MIN_SAMPLES: usize = 30;
+/// Samples [`HeadroomTracker`] keeps: a working day at one sample every five seconds.
+pub const HEADROOM_SAMPLE_CAP: usize = 17_280;
+
+/// Measured headroom for [`MemoryTier::admit`]: the 5th percentile of available memory over the
+/// samples taken, so a model is admitted against the memory the machine has on a bad moment of
+/// the day, not the average one (LMD-0 section 3). Feed it [`MemorySnapshot::available_bytes`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeadroomTracker {
+    samples: std::collections::VecDeque<u64>,
+}
+
+impl HeadroomTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add one available-memory sample; the oldest is dropped past [`HEADROOM_SAMPLE_CAP`].
+    pub fn record(&mut self, available_bytes: u64) {
+        if self.samples.len() >= HEADROOM_SAMPLE_CAP {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(available_bytes);
+    }
+
+    pub fn sample_count(&self) -> usize {
+        self.samples.len()
+    }
+
+    /// The 5th percentile (nearest rank) of the samples, or `None` under
+    /// [`HEADROOM_MIN_SAMPLES`]. Pass the result to [`MemoryTier::admit`].
+    pub fn headroom_bytes(&self) -> Option<u64> {
+        if self.samples.len() < HEADROOM_MIN_SAMPLES {
+            return None;
+        }
+        let mut sorted: Vec<u64> = self.samples.iter().copied().collect();
+        sorted.sort_unstable();
+        let rank = (sorted.len() * 5).div_ceil(100).max(1);
+        sorted.get(rank - 1).copied()
+    }
+}
+
+/// How long a model may sit unused before it is unloaded. Provisional until a working day is
+/// measured.
+pub const DEFAULT_IDLE_UNLOAD: Duration = Duration::from_secs(300);
+
+/// Why a model is being loaded; each maps to a residency journal event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LoadKind {
+    /// First load by this process.
+    ColdStart,
+    /// Loaded again after an idle unload.
+    Reload,
+    /// Loaded again after a memory-pressure unload, with the pressure back to normal.
+    PressureRecovery,
+}
+
+impl LoadKind {
+    /// The journal event to record for this load
+    /// (`rightkit_models::suite::lease::record_residency_at_root`).
+    pub fn event(self) -> ResidencyEvent {
+        match self {
+            Self::ColdStart => ResidencyEvent::ColdStart,
+            Self::Reload => ResidencyEvent::Reload,
+            Self::PressureRecovery => ResidencyEvent::PressureRecovery,
+        }
+    }
+}
+
+/// Why a resident model is being unloaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnloadReason {
+    Idle,
+    MemoryPressure,
+}
+
+impl UnloadReason {
+    /// The journal event to record for this unload.
+    pub fn event(self) -> ResidencyEvent {
+        match self {
+            Self::Idle => ResidencyEvent::IdleUnload,
+            Self::MemoryPressure => ResidencyEvent::PressureUnload,
+        }
+    }
+}
+
+/// What a request for a model should do first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadDecision {
+    /// Already loaded in this process; the request began a use.
+    AlreadyResident,
+    /// Take the residency lease, load, then call [`ResidencyTracker::loaded`].
+    Load(LoadKind),
+    /// The machine is under memory pressure: do not load now; the caller answers without the
+    /// model or retries later.
+    Deferred { pressure: MemoryPressure },
+}
+
+/// Load-on-demand and unload-when-idle bookkeeping for one model in one process. It holds time
+/// and memory pressure as inputs and does no loading, so the host owns the lease and the weights:
+/// ask [`ResidencyTracker::request`], act on the answer, call `loaded`, bracket each use with
+/// the request and [`ResidencyTracker::end_use`], and poll [`ResidencyTracker::unload_due`].
+/// Several callers in one process share the one resident copy; the lease
+/// (`rightkit_models::suite::lease::try_acquire_residency`) shares it across processes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResidencyTracker {
+    idle_after: Duration,
+    resident: bool,
+    ever_loaded: bool,
+    unloaded_for_pressure: bool,
+    active: u32,
+    last_used: Option<Instant>,
+}
+
+impl ResidencyTracker {
+    pub fn new(idle_after: Duration) -> Self {
+        Self {
+            idle_after,
+            resident: false,
+            ever_loaded: false,
+            unloaded_for_pressure: false,
+            active: 0,
+            last_used: None,
+        }
+    }
+
+    pub fn is_resident(&self) -> bool {
+        self.resident
+    }
+
+    /// Uses begun and not yet ended.
+    pub fn active_uses(&self) -> u32 {
+        self.active
+    }
+
+    /// A caller wants the model. Resident: the use begins. Not resident and the machine is under
+    /// pressure: deferred. Otherwise the answer says what kind of load to perform; nothing is
+    /// marked resident until [`ResidencyTracker::loaded`].
+    pub fn request(&mut self, now: Instant, pressure: MemoryPressure) -> LoadDecision {
+        if self.resident {
+            self.active = self.active.saturating_add(1);
+            self.last_used = Some(now);
+            return LoadDecision::AlreadyResident;
+        }
+        if pressure != MemoryPressure::Normal {
+            return LoadDecision::Deferred { pressure };
+        }
+        LoadDecision::Load(if self.unloaded_for_pressure {
+            LoadKind::PressureRecovery
+        } else if self.ever_loaded {
+            LoadKind::Reload
+        } else {
+            LoadKind::ColdStart
+        })
+    }
+
+    /// The host finished the load a [`LoadDecision::Load`] asked for; the use begins. A load that
+    /// failed is simply not reported, and the tracker stays as it was.
+    pub fn loaded(&mut self, now: Instant) {
+        self.resident = true;
+        self.ever_loaded = true;
+        self.unloaded_for_pressure = false;
+        self.active = self.active.saturating_add(1);
+        self.last_used = Some(now);
+    }
+
+    /// A use ended; the idle clock restarts.
+    pub fn end_use(&mut self, now: Instant) {
+        self.active = self.active.saturating_sub(1);
+        self.last_used = Some(now);
+    }
+
+    /// Whether the model should be unloaded now: never while a use is active; under any memory
+    /// pressure, [`UnloadReason::MemoryPressure`]; unused for `idle_after`, [`UnloadReason::Idle`].
+    pub fn unload_due(&self, now: Instant, pressure: MemoryPressure) -> Option<UnloadReason> {
+        if !self.resident || self.active > 0 {
+            return None;
+        }
+        if pressure != MemoryPressure::Normal {
+            return Some(UnloadReason::MemoryPressure);
+        }
+        let last = self.last_used?;
+        (now.saturating_duration_since(last) >= self.idle_after).then_some(UnloadReason::Idle)
+    }
+
+    /// The host unloaded the model and dropped its lease.
+    pub fn unloaded(&mut self, reason: UnloadReason) {
+        self.resident = false;
+        self.active = 0;
+        self.unloaded_for_pressure = reason == UnloadReason::MemoryPressure;
+    }
+}
+
+impl Default for ResidencyTracker {
+    fn default() -> Self {
+        Self::new(DEFAULT_IDLE_UNLOAD)
+    }
 }
 
 /// Probe hardware through the caller-owned confined process adapter.

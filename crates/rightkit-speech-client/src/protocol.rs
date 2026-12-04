@@ -98,6 +98,35 @@ pub const SERVICE_ALLOWED_SCHEMAS: &[&str] = &[
 ];
 /// The request schemas a minor-4 host accepts in addition to [`SERVICE_ALLOWED_SCHEMAS`].
 pub const SERVICE_ALLOWED_SCHEMAS_CAPTURE: &[&str] = &[SCHEMA_CANCEL, SCHEMA_CAPTURE];
+/// Minor 5 (additive): session events and the conversation-engine inventory.
+///
+/// 1. A host that lists [`CAPABILITY_SESSION_EVENTS`] accepts a [`SCHEMA_SESSION_CONTROL`]
+///    frame (`session_subscribe` with a [`SessionSubscription`], or `session_unsubscribe`) and
+///    from then on writes one [`SCHEMA_SESSION_EVENT`] frame on that connection for every
+///    session change: listening, partial words, final words, routed, task state
+///    ([`SessionEvent`]). Each frame carries the session id in the envelope `session_id`, a
+///    per-connection `seq` that starts at 1 and rises by one, and the `utterance_id` when the
+///    host has one. A subscriber that sets `renders` true draws the session itself, so the
+///    pill may run report-only. Event frames are host to client only and are never request
+///    schemas.
+/// 2. A host that lists [`CAPABILITY_CONVERSATION_ENGINE`] adds `conversation_engines`
+///    (a list of [`ConversationEngineInfo`]) to its capabilities payload. A cascade engine is
+///    built from separate parts; a duplex engine is one speech model. A tool call from either
+///    kind is a proposal for the ladder, never an effect.
+///
+/// Old hosts list neither capability and reject the control schema as not allowed; old clients
+/// never send it. A client sends it only to a host whose `service.json` says
+/// `protocol_minor >= 5` and whose capabilities list the matching entry.
+pub const SERVICE_PROTOCOL_MINOR_SESSION: u32 = 5;
+pub const CAPABILITY_SESSION_EVENTS: &str = "session_events";
+pub const CAPABILITY_CONVERSATION_ENGINE: &str = "conversation_engine";
+pub const SCHEMA_SESSION_CONTROL: &str = "session_control";
+pub const SCHEMA_SESSION_EVENT: &str = "session_event";
+/// The request schemas a minor-5 host accepts in addition to [`SERVICE_ALLOWED_SCHEMAS`] and
+/// [`SERVICE_ALLOWED_SCHEMAS_CAPTURE`].
+pub const SERVICE_ALLOWED_SCHEMAS_SESSION: &[&str] = &[SCHEMA_SESSION_CONTROL];
+const KIND_SESSION_SUBSCRIBE: &str = "session_subscribe";
+const KIND_SESSION_UNSUBSCRIBE: &str = "session_unsubscribe";
 const ENGINE_PROTOCOL_MAJOR: u16 = 1;
 const ENGINE_PROTOCOL_MINOR: u16 = 0;
 const ENGINE_SCHEMA_VERSION: u16 = 1;
@@ -351,6 +380,18 @@ impl Capabilities {
     pub fn supports_capture(&self) -> bool {
         self.capabilities.iter().any(|c| c == CAPABILITY_CAPTURE)
     }
+    /// The host publishes session events (minor 5).
+    pub fn supports_session_events(&self) -> bool {
+        self.capabilities
+            .iter()
+            .any(|c| c == CAPABILITY_SESSION_EVENTS)
+    }
+    /// The host lists conversation engines (minor 5).
+    pub fn supports_conversation_engine(&self) -> bool {
+        self.capabilities
+            .iter()
+            .any(|c| c == CAPABILITY_CONVERSATION_ENGINE)
+    }
     pub fn engines_or_default(&self) -> Vec<EngineInfo> {
         if self.engines.is_empty() && self.supports_file_transcription() {
             vec![EngineInfo {
@@ -506,6 +547,196 @@ pub enum ExtendedRequest {
     Cancel { job_id: String },
     /// Minor 4: a capture-ownership command.
     Capture(CaptureCommand),
+    /// Minor 5: start receiving session events on this connection.
+    SessionSubscribe(SessionSubscription),
+    /// Minor 5: stop receiving session events on this connection.
+    SessionUnsubscribe { subscriber: String },
+}
+
+/// Minor 5: who is listening to session events and whether it draws them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSubscription {
+    /// A short stable name for the subscriber, such as `notch`.
+    pub subscriber: String,
+    /// True when the subscriber draws the listening state and the words itself, so the pill
+    /// may run report-only. False for a subscriber that only observes.
+    pub renders: bool,
+}
+
+/// Minor 5: where an utterance went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionRoute {
+    Command,
+    Handoff,
+    Dictation,
+    Other(String),
+}
+
+impl SessionRoute {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Command => "command",
+            Self::Handoff => "handoff",
+            Self::Dictation => "dictation",
+            Self::Other(s) => s,
+        }
+    }
+    pub fn from_wire(s: &str) -> Self {
+        match s {
+            "command" => Self::Command,
+            "handoff" => Self::Handoff,
+            "dictation" => Self::Dictation,
+            o => Self::Other(o.into()),
+        }
+    }
+}
+
+/// Minor 5: one change in a speech session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SessionEvent {
+    Listening,
+    Partial {
+        text: String,
+    },
+    Final {
+        text: String,
+    },
+    Routed {
+        route: SessionRoute,
+    },
+    /// `state` is the host's own word for the task state; the speech crates do not interpret it.
+    TaskState {
+        task_id: String,
+        state: String,
+    },
+}
+
+/// Minor 5: a [`SessionEvent`] with its order and utterance.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionEventFrame {
+    pub seq: u64,
+    pub utterance_id: Option<String>,
+    pub event: SessionEvent,
+}
+
+impl SessionEventFrame {
+    fn to_payload(&self) -> Value {
+        let mut payload = json!({"kind": SCHEMA_SESSION_EVENT, "seq": self.seq});
+        if let Some(id) = &self.utterance_id {
+            payload["utterance_id"] = json!(id);
+        }
+        match &self.event {
+            SessionEvent::Listening => payload["event"] = json!("listening"),
+            SessionEvent::Partial { text } => {
+                payload["event"] = json!("partial");
+                payload["text"] = json!(text);
+            }
+            SessionEvent::Final { text } => {
+                payload["event"] = json!("final");
+                payload["text"] = json!(text);
+            }
+            SessionEvent::Routed { route } => {
+                payload["event"] = json!("routed");
+                payload["route"] = json!(route.as_str());
+            }
+            SessionEvent::TaskState { task_id, state } => {
+                payload["event"] = json!("task_state");
+                payload["task_id"] = json!(task_id);
+                payload["state"] = json!(state);
+            }
+        }
+        payload
+    }
+
+    fn from_payload(payload: &Value) -> Option<Self> {
+        (payload.get("kind").and_then(Value::as_str) == Some(SCHEMA_SESSION_EVENT)).then_some(())?;
+        let text = || {
+            payload
+                .get("text")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        let field = |name: &str| {
+            payload
+                .get(name)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        let event = match payload.get("event").and_then(Value::as_str)? {
+            "listening" => SessionEvent::Listening,
+            "partial" => SessionEvent::Partial { text: text()? },
+            "final" => SessionEvent::Final { text: text()? },
+            "routed" => SessionEvent::Routed {
+                route: SessionRoute::from_wire(&field("route")?),
+            },
+            "task_state" => SessionEvent::TaskState {
+                task_id: field("task_id")?,
+                state: field("state")?,
+            },
+            _ => return None,
+        };
+        Some(Self {
+            seq: payload.get("seq").and_then(Value::as_u64)?,
+            utterance_id: field("utterance_id"),
+            event,
+        })
+    }
+}
+
+/// Minor 5: how a conversation engine is built.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConversationEngineKind {
+    /// Separate parts: a turn model, a streaming recogniser, the ladder, streaming speech out.
+    Cascade,
+    /// One speech model that listens and speaks.
+    Duplex,
+    Other(String),
+}
+
+impl ConversationEngineKind {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Cascade => "cascade",
+            Self::Duplex => "duplex",
+            Self::Other(s) => s,
+        }
+    }
+    pub fn from_wire(s: &str) -> Self {
+        match s {
+            "cascade" => Self::Cascade,
+            "duplex" => Self::Duplex,
+            o => Self::Other(o.into()),
+        }
+    }
+}
+
+impl Serialize for ConversationEngineKind {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+impl<'de> Deserialize<'de> for ConversationEngineKind {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(Self::from_wire(&String::deserialize(d)?))
+    }
+}
+
+/// Minor 5: one conversation engine a host can run, from the `conversation_engines` list in
+/// the capabilities payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationEngineInfo {
+    pub id: String,
+    pub kind: ConversationEngineKind,
+    /// Installed and able to run now.
+    #[serde(default)]
+    pub ready: bool,
+    /// Currently resident in memory.
+    #[serde(default)]
+    pub loaded: bool,
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 /// Minor-1 optional fields of a file request (see [`ServiceEnvelope::file_options`]).
@@ -743,6 +974,92 @@ impl ServiceEnvelope {
         (self.schema_name == SCHEMA_CAPTURE).then_some(())?;
         CaptureReply::from_payload(self.payload.as_ref()?)
     }
+    /// Minor-5 subscribe frame (client). Send only to a host that lists
+    /// [`CAPABILITY_SESSION_EVENTS`].
+    pub fn session_subscribe(
+        request_id: &str,
+        trace_id: &str,
+        subscription: &SessionSubscription,
+    ) -> Self {
+        Self::base(
+            SCHEMA_SESSION_CONTROL,
+            request_id,
+            trace_id,
+            Some(json!({
+                "kind": KIND_SESSION_SUBSCRIBE,
+                "subscriber": subscription.subscriber,
+                "renders": subscription.renders,
+            })),
+            None,
+        )
+    }
+    /// Minor-5 unsubscribe frame (client). Fire and forget.
+    pub fn session_unsubscribe(request_id: &str, trace_id: &str, subscriber: &str) -> Self {
+        Self::base(
+            SCHEMA_SESSION_CONTROL,
+            request_id,
+            trace_id,
+            Some(json!({"kind": KIND_SESSION_UNSUBSCRIBE, "subscriber": subscriber})),
+            None,
+        )
+    }
+    /// Minor-5 session event frame (host) for `session_id`.
+    pub fn session_event_frame(
+        request_id: &str,
+        trace_id: &str,
+        session_id: &str,
+        frame: &SessionEventFrame,
+    ) -> Self {
+        let mut envelope = Self::base(
+            SCHEMA_SESSION_EVENT,
+            request_id,
+            trace_id,
+            Some(frame.to_payload()),
+            None,
+        );
+        envelope.session_id = Some(session_id.into());
+        envelope
+    }
+    /// Reads a session event frame (client). `None` for any other frame and for an event name
+    /// this version does not know.
+    pub fn session_event(&self) -> Option<SessionEventFrame> {
+        (self.schema_name == SCHEMA_SESSION_EVENT).then_some(())?;
+        SessionEventFrame::from_payload(self.payload.as_ref()?)
+    }
+    /// Minor-5 capabilities response: [`ServiceEnvelope::capabilities_with`] plus
+    /// [`CAPABILITY_CONVERSATION_ENGINE`] and the `conversation_engines` list when
+    /// `conversation` is not empty. With an empty list the frame equals `capabilities_with`.
+    pub fn capabilities_with_conversation(
+        request_id: &str,
+        trace_id: &str,
+        engines: &[EngineInfo],
+        extra: &[&str],
+        conversation: &[ConversationEngineInfo],
+    ) -> Self {
+        if conversation.is_empty() {
+            return Self::capabilities_with(request_id, trace_id, engines, extra);
+        }
+        let mut listed: Vec<&str> = extra.to_vec();
+        if !listed.contains(&CAPABILITY_CONVERSATION_ENGINE) {
+            listed.push(CAPABILITY_CONVERSATION_ENGINE);
+        }
+        let mut envelope = Self::capabilities_with(request_id, trace_id, engines, &listed);
+        if let Some(payload) = envelope.payload.as_mut() {
+            payload["conversation_engines"] = json!(conversation);
+        }
+        envelope
+    }
+    /// The `conversation_engines` of a capabilities frame (empty from a host below minor 5).
+    pub fn conversation_engines(&self) -> Vec<ConversationEngineInfo> {
+        if self.schema_name != "engine_capabilities" {
+            return Vec::new();
+        }
+        self.payload
+            .as_ref()
+            .and_then(|p| p.get("conversation_engines"))
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default()
+    }
     pub fn progress(
         request_id: &str,
         trace_id: &str,
@@ -859,6 +1176,32 @@ impl ServiceEnvelope {
                 .and_then(|v| CaptureCommand::from_payload(kind, v))
                 .map(ExtendedRequest::Capture)
                 .ok_or("invalid capture command"),
+            (SCHEMA_SESSION_CONTROL, Some(KIND_SESSION_SUBSCRIBE)) => {
+                let payload = self.payload.as_ref();
+                let subscriber = payload
+                    .and_then(|v| v.get("subscriber"))
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .ok_or("missing subscriber")?;
+                Ok(ExtendedRequest::SessionSubscribe(SessionSubscription {
+                    subscriber: subscriber.into(),
+                    renders: payload
+                        .and_then(|v| v.get("renders"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                }))
+            }
+            (SCHEMA_SESSION_CONTROL, Some(KIND_SESSION_UNSUBSCRIBE)) => self
+                .payload
+                .as_ref()
+                .and_then(|v| v.get("subscriber"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(|s| ExtendedRequest::SessionUnsubscribe {
+                    subscriber: s.into(),
+                })
+                .ok_or("missing subscriber"),
+            (SCHEMA_SESSION_CONTROL, _) => Err("invalid session command"),
             _ => self.request().map(ExtendedRequest::Base),
         }
     }
@@ -948,7 +1291,7 @@ impl ServiceEnvelope {
     }
 }
 
-/// Whether a v1.0 to v1.3 host accepts `schema`. The minor-4 schemas are not in this list:
+/// Whether a v1.0 to v1.3 host accepts `schema`. The minor-4 and minor-5 schemas are not in this list:
 /// see [`is_allowed_schema_for_minor`].
 pub fn is_allowed_schema(schema: &str) -> bool {
     SERVICE_ALLOWED_SCHEMAS.contains(&schema)
@@ -959,6 +1302,8 @@ pub fn is_allowed_schema_for_minor(schema: &str, minor: u32) -> bool {
     is_allowed_schema(schema)
         || (minor >= SERVICE_PROTOCOL_MINOR_CAPTURE
             && SERVICE_ALLOWED_SCHEMAS_CAPTURE.contains(&schema))
+        || (minor >= SERVICE_PROTOCOL_MINOR_SESSION
+            && SERVICE_ALLOWED_SCHEMAS_SESSION.contains(&schema))
 }
 
 fn valid_health(value: &Value) -> bool {

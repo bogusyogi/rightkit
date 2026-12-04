@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.9
+
+- Requires `rightkit-repo-graph` 0.4.0 (dependency requirement raised; no API change here).
+- Optional `spend` feature (off by default): `coding::spend_gate` reserves against `rightkit-spend` before admitting a worker; open reservations survive a restart (bogusyogi/rightkit#2025).
+
 ## 0.1.8
 
 - Requires `rightkit-agent-coding-tools` 0.2.0 (dependency requirement raised; no API change here).

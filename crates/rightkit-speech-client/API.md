@@ -386,3 +386,24 @@ submit. It applies to `transcribe`, `transcribe_file` and `transcribe_via_servic
   later.
 - **Cancel acknowledgement.** Absent on the wire in protocol minor 3. `CancelOutcome` is the
   strongest outcome the protocol supports.
+
+## Session events and conversation engines
+
+New in 0.5.1, protocol minor 5. Additive and version-negotiated: a client uses these only on a host whose `service.json` says `protocol_minor >= 5` and whose capabilities list the matching entry. Traffic to minors 0 to 4 is byte-identical to 0.5.0. This release adds wire types and frame constructors only; hosting stays in the speech engine.
+
+| Item | What it is |
+|---|---|
+| `CAPABILITY_SESSION_EVENTS`, `CAPABILITY_CONVERSATION_ENGINE` | `"session_events"`, `"conversation_engine"`. `Capabilities::supports_session_events()` and `supports_conversation_engine()` read them. |
+| `SCHEMA_SESSION_CONTROL`, `SCHEMA_SESSION_EVENT` | `"session_control"` (request, client to host), `"session_event"` (host to client only). |
+| `SERVICE_PROTOCOL_MINOR_SESSION`, `SERVICE_ALLOWED_SCHEMAS_SESSION` | 5; the one extra request schema. `is_allowed_schema_for_minor(schema, minor)` accepts it from minor 5. |
+| `SessionSubscription { subscriber, renders }` | Who listens. `renders` true means the subscriber draws the session, so the pill may run report-only. |
+| `SessionEvent` | `Listening`, `Partial { text }`, `Final { text }`, `Routed { route }`, `TaskState { task_id, state }`. Non-exhaustive. |
+| `SessionRoute` | `Command`, `Handoff`, `Dictation`, `Other(String)`; wire `command`, `handoff`, `dictation`. |
+| `SessionEventFrame { seq, utterance_id, event }` | One event with its order (from 1, rising by one per connection) and the utterance when known. |
+| `ServiceEnvelope::session_subscribe(request_id, trace_id, &SessionSubscription)`, `session_unsubscribe(request_id, trace_id, subscriber)` | Client frames. Unsubscribe is fire and forget. |
+| `ServiceEnvelope::session_event_frame(request_id, trace_id, session_id, &SessionEventFrame)`, `session_event()` | Host frame (session id in the envelope) and its reader. The reader returns `None` for another schema and for an event name it does not know. |
+| `ExtendedRequest::SessionSubscribe`, `SessionUnsubscribe { subscriber }` | What `request_extended()` returns for the control frames. Errors: `"missing subscriber"`, `"invalid session command"`. |
+| `ConversationEngineKind`, `ConversationEngineInfo { id, kind, ready, loaded, model }` | `Cascade`, `Duplex` (or `Other`). |
+| `ServiceEnvelope::capabilities_with_conversation(request_id, trace_id, engines, extra, &[ConversationEngineInfo])`, `conversation_engines()` | Host builder and reader. An empty list gives the same frame as `capabilities_with`. |
+
+Event text travels on the same current-user-only connection as transcripts. A subscriber must treat `partial` and `final` text as the user's words.

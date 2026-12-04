@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, Metadata};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use rightkit_file_watch::{FileWatcher, TypedWatcher, WatchEvent as BackendWatchEvent};
@@ -177,7 +177,7 @@ fn dir_skipped(ignore: &WalkRules, relative: &str, name: &str) -> bool {
 
 struct WalkRules {
     root: PathBuf,
-    base: RepoIgnore,
+    base: RwLock<Arc<RepoIgnore>>,
     exclude: Gitignore,
     nested: Mutex<BTreeMap<String, Option<Arc<Gitignore>>>>,
 }
@@ -199,7 +199,7 @@ impl WalkRules {
         let exclude = builder.build().unwrap_or_else(|_| Gitignore::empty());
         Self {
             root: root.to_path_buf(),
-            base: RepoIgnore::for_root(root),
+            base: RwLock::new(Arc::new(RepoIgnore::for_root(root))),
             exclude,
             nested: Mutex::new(BTreeMap::new()),
         }
@@ -209,6 +209,16 @@ impl WalkRules {
         if let Ok(mut cache) = self.nested.lock() {
             cache.clear();
         }
+        if let Ok(mut base) = self.base.write() {
+            *base = Arc::new(RepoIgnore::for_root(&self.root));
+        }
+    }
+
+    fn base(&self) -> Arc<RepoIgnore> {
+        self.base
+            .read()
+            .map(|base| Arc::clone(&base))
+            .unwrap_or_else(|_| Arc::new(RepoIgnore::for_root(&self.root)))
     }
 
     fn nested_gitignore(&self, relative_dir: &str) -> Option<Arc<Gitignore>> {
@@ -254,34 +264,41 @@ impl WalkRules {
     }
 
     fn dir_ignored(&self, relative: &str, name: &str) -> bool {
-        if is_canonical_ignored_dir(name) || self.nested_repository(relative) {
+        let base = self.base();
+        if is_canonical_ignored_dir(name)
+            || self.nested_repository(relative)
+            || base.dir_excluded(relative)
+        {
             return true;
         }
         match self.matched(relative, true) {
             Some(decision) => decision,
             None => {
-                self.base.dir_ignored(relative, name)
+                base.dir_ignored(relative, name)
                     || self.exclude.matched(Path::new(relative), true).is_ignore()
             }
         }
     }
 
     fn file_ignored(&self, relative: &str, name: &str) -> bool {
-        if is_canonical_ignored_file(relative, name) {
+        let base = self.base();
+        if is_canonical_ignored_file(relative, name) || base.file_excluded(relative) {
             return true;
         }
         match self.matched(relative, false) {
             Some(decision) => decision,
             None => {
-                self.base.file_ignored(relative, name)
+                base.file_ignored(relative, name)
                     || self.exclude.matched(Path::new(relative), false).is_ignore()
             }
         }
     }
 }
 
-fn is_gitignore_path(path: &str) -> bool {
-    path == ".gitignore" || path.ends_with("/.gitignore")
+fn is_ignore_rules_path(path: &str) -> bool {
+    path == ".gitignore"
+        || path.ends_with("/.gitignore")
+        || path == crate::analysis_scope::REPOSITORY_EXCLUDE_FILE
 }
 
 fn confined(root: &Path, path: &Path) -> Result<bool, SnapshotError> {
@@ -1112,8 +1129,8 @@ impl NativeWatcher {
         drop(queue);
         let observed = !events.is_empty();
         if events.iter().any(|event| {
-            is_gitignore_path(&event.path)
-                || event.rename_to.as_deref().is_some_and(is_gitignore_path)
+            is_ignore_rules_path(&event.path)
+                || event.rename_to.as_deref().is_some_and(is_ignore_rules_path)
         }) {
             self.ignore.invalidate();
         }

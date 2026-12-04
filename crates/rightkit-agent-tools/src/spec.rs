@@ -1,8 +1,9 @@
 //! The typed tool contract: a [`ToolSpec`] (name, description, JSON schema,
 //! effect class) and a [`Tool`] that runs it.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -35,14 +36,202 @@ impl Effect {
     }
 }
 
+/// What a call can cost the person, apart from how it acts on the target ([`Effect`]).
+///
+/// The four classes and their kebab-case wire names are `rightkit-agent-task-contract`'s
+/// `EffectClass`; [`Consequence::wire`] returns that name so a task record and a tool row agree.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum Consequence {
+    /// Undoable by a later action (a scan, a reading, a move to the Trash).
+    #[default]
+    Reversible,
+    /// Deletion that cannot be restored. The exposure table never offers it.
+    IrreversibleDestruction,
+    /// Moves money or a financial asset.
+    Spend,
+    /// Makes private material public or sends it outside the owner's own accounts.
+    Publication,
+}
+
+impl Consequence {
+    /// The kebab-case name `rightkit-agent-task-contract` uses for this class.
+    pub const fn wire(self) -> &'static str {
+        match self {
+            Consequence::Reversible => "reversible",
+            Consequence::IrreversibleDestruction => "irreversible-destruction",
+            Consequence::Spend => "spend",
+            Consequence::Publication => "publication",
+        }
+    }
+
+    /// True for every class but [`Consequence::Reversible`].
+    pub const fn is_irreversible(self) -> bool {
+        !matches!(self, Consequence::Reversible)
+    }
+}
+
+/// Whether the person is asked before the tool acts.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum Ask {
+    /// Acts alone (scans and readings).
+    #[default]
+    Never,
+    /// Asks once, then acts (Trash, uninstall, startup changes).
+    Once,
+}
+
+/// The door a call comes in by. One exposure table feeds all three.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Surface {
+    /// The engine's child run (an in-app agent).
+    EngineRun,
+    /// The `pulse` command line, under the caller's own identity.
+    Cli,
+    /// `pulse-gateway` and the paired outside agents behind it.
+    Gateway,
+}
+
+impl Surface {
+    pub const ALL: [Surface; 3] = [Surface::EngineRun, Surface::Cli, Surface::Gateway];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Surface::EngineRun => "engine-run",
+            Surface::Cli => "cli",
+            Surface::Gateway => "gateway",
+        }
+    }
+}
+
+fn all_surfaces() -> BTreeSet<Surface> {
+    Surface::ALL.into_iter().collect()
+}
+
+fn is_all_surfaces(s: &BTreeSet<Surface>) -> bool {
+    s.len() == Surface::ALL.len()
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+/// True for an id of 1 to 128 ASCII letters, digits, `.`, `_`, `-` or `:`.
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':'))
+}
+
+/// The computer a tool call runs on. Every call has one; the default is this computer.
+///
+/// The id is the paired device's stable id (`rightkit-agent-task-contract`'s
+/// `DeviceRef.device_id`), never a path or a display name. A remote target is hands only: it
+/// never starts a model run.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum TargetDevice {
+    #[default]
+    Local,
+    Device {
+        device_id: String,
+    },
+}
+
+impl TargetDevice {
+    /// A named paired computer.
+    pub fn device(device_id: impl Into<String>) -> Result<Self, String> {
+        let device_id = device_id.into();
+        if !valid_id(&device_id) {
+            return Err("device id must be 1 to 128 characters of letters, digits, . _ - :".into());
+        }
+        Ok(TargetDevice::Device { device_id })
+    }
+
+    pub fn is_local(&self) -> bool {
+        matches!(self, TargetDevice::Local)
+    }
+}
+
+/// An agent's or a specialist's run profile: its own tool list and private namespaces, under the
+/// same hard rules. Not a process and not a separate agent in the circle.
+///
+/// The namespaces are relative names the host resolves under its own data root, so a profile
+/// carries no machine path. They derive from the profile name, so two profiles never share one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunProfile {
+    pub name: String,
+    /// Exact tool names this profile may use; an empty list allows none.
+    pub tools: BTreeSet<String>,
+    /// Relative name of this profile's files.
+    pub files: String,
+    /// Relative name of this profile's processes (the group a spawned child belongs to).
+    pub processes: String,
+    /// Relative name of this profile's private memory.
+    pub memory: String,
+}
+
+impl RunProfile {
+    pub fn new(name: impl Into<String>) -> Result<Self, String> {
+        let name = name.into();
+        if !valid_id(&name) {
+            return Err(
+                "profile name must be 1 to 128 characters of letters, digits, . _ - :".into(),
+            );
+        }
+        Ok(Self {
+            files: format!("profiles/{name}/files"),
+            processes: format!("profiles/{name}/processes"),
+            memory: format!("profiles/{name}/memory"),
+            tools: BTreeSet::new(),
+            name,
+        })
+    }
+
+    /// Set the tool list.
+    pub fn with_tools<I: IntoIterator<Item = S>, S: Into<String>>(mut self, tools: I) -> Self {
+        self.tools = tools.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn allows(&self, tool: &str) -> bool {
+        self.tools.contains(tool)
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolSpec {
     /// `<family>.<verb>`, e.g. `genright.click`, `desktop.snapshot`, `browser.open`.
     pub name: String,
+    /// Untrusted text. It is shown to a model and a person and grants nothing: no policy field
+    /// below and no exposure decision is read from it. Show [`ToolSpec::sanitized_description`].
     pub description: String,
     /// JSON Schema (subset: object, properties, required, type, enum).
     pub input_schema: Value,
     pub effect: Effect,
+    /// What the call can cost the person. Default: reversible.
+    #[serde(skip_serializing_if = "is_default")]
+    pub consequence: Consequence,
+    /// Whether the person is asked once before it acts. Default: never.
+    #[serde(skip_serializing_if = "is_default")]
+    pub ask: Ask,
+    /// Where it runs. Default: this computer.
+    #[serde(skip_serializing_if = "TargetDevice::is_local")]
+    pub target: TargetDevice,
+    /// The doors it is offered on. Default: all three.
+    #[serde(skip_serializing_if = "is_all_surfaces")]
+    pub callers: BTreeSet<Surface>,
+    /// The run profiles it is offered to; empty means every profile.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub profiles: BTreeSet<String>,
 }
 
 impl ToolSpec {
@@ -57,8 +246,67 @@ impl ToolSpec {
             description: description.into(),
             input_schema,
             effect,
+            consequence: Consequence::default(),
+            ask: Ask::default(),
+            target: TargetDevice::default(),
+            callers: all_surfaces(),
+            profiles: BTreeSet::new(),
         }
     }
+
+    /// Set the consequence class and whether the person is asked.
+    pub fn with_consequence(mut self, consequence: Consequence, ask: Ask) -> Self {
+        self.consequence = consequence;
+        self.ask = ask;
+        self
+    }
+
+    /// Run it on a named computer instead of this one.
+    pub fn with_target(mut self, target: TargetDevice) -> Self {
+        self.target = target;
+        self
+    }
+
+    /// Offer it on these doors only.
+    pub fn for_callers<I: IntoIterator<Item = Surface>>(mut self, callers: I) -> Self {
+        self.callers = callers.into_iter().collect();
+        self
+    }
+
+    /// Offer it to these run profiles only.
+    pub fn for_profiles<I: IntoIterator<Item = S>, S: Into<String>>(mut self, profiles: I) -> Self {
+        self.profiles = profiles.into_iter().map(Into::into).collect();
+        self
+    }
+
+    /// The description with control and invisible characters removed and its length capped, for
+    /// showing to a model or a person. Still untrusted.
+    pub fn sanitized_description(&self) -> String {
+        self.description
+            .chars()
+            .filter(|c| !c.is_control() && !is_invisible(*c))
+            .take(MAX_DESCRIPTION_CHARS)
+            .collect()
+    }
+}
+
+/// Longest description [`ToolSpec::sanitized_description`] returns.
+pub const MAX_DESCRIPTION_CHARS: usize = 1024;
+
+/// Zero-width, bidi-override, soft-hyphen and line or paragraph separator characters.
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{FEFF}'
+            | '\u{00AD}'
+            | '\u{061C}'
+            | '\u{2028}'
+            | '\u{2029}'
+    )
 }
 
 /// Stable machine-readable failure.
@@ -103,15 +351,42 @@ pub const ERR_DENIED: &str = "denied_by_admission";
 pub const ERR_INVALID_ARGS: &str = "invalid_arguments";
 pub const ERR_CANCELLED: &str = "cancelled";
 
-/// Who is calling (the allowlist key).
+/// Who is calling (the allowlist key), and under which identity.
 #[derive(Debug, Clone)]
 pub struct Caller {
     pub app: String,
+    /// The agent's id when the call is made for a named agent (a paired outside agent, a
+    /// specialist). Its files, processes and tools are that agent's own.
+    pub agent: Option<String>,
+    /// The door the call came in by, set by the process that received it, never by the request.
+    pub surface: Option<Surface>,
+    /// The run profile the call runs under.
+    pub profile: Option<RunProfile>,
 }
 
 impl Caller {
     pub fn new(app: impl Into<String>) -> Self {
-        Self { app: app.into() }
+        Self {
+            app: app.into(),
+            agent: None,
+            surface: None,
+            profile: None,
+        }
+    }
+
+    pub fn with_agent(mut self, agent: impl Into<String>) -> Self {
+        self.agent = Some(agent.into());
+        self
+    }
+
+    pub fn with_surface(mut self, surface: Surface) -> Self {
+        self.surface = Some(surface);
+        self
+    }
+
+    pub fn with_profile(mut self, profile: RunProfile) -> Self {
+        self.profile = Some(profile);
+        self
     }
 }
 

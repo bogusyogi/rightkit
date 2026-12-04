@@ -10,7 +10,10 @@
 //! * `journal`: [`Journal`], [`RunCtl`], [`RunState`], the task types ([`TaskInput`], [`TaskError`], [`Executor`]),
 //!   and `worker` ([`JournalService`]).
 //! * `link`: the device-link replay row types and SQL.
-//! * `schema`: the storage shape, the transition hook, the metadata table and the version check.
+//! * `schema`: the storage shape, the transition hook, the metadata table and the version check; and,
+//!   from schema 3, the shared records (thread, message, task links, claim, effect and the other
+//!   replicated collections, each with a rising version and a tombstone), the mandate reservation
+//!   rows, the tool-pick rows and the migration back (`rollback_journal`).
 
 pub mod claude_cli;
 mod host;
@@ -25,4 +28,17 @@ pub use journal::{
 pub use link::{
     LinkEntry, LinkOutcome, LinkRecord, LinkSubmit, DEFAULT_LINK_PRUNE_MARGIN_MS, UNAVAILABLE_CODE,
 };
-pub use schema::{now_ms, parse_status, pulse_name, store_name, topic_for, JOURNAL_SCHEMA_VERSION};
+pub use schema::{
+    apply_remote, begin_task, changes_since, check_effect_retry, claim_key, confirm_claim,
+    effects_for_task, get_claim, get_effect, get_record, get_reservation, get_task_links,
+    get_thread, head_seq, held_effects, link_message_task, mandate_spent, mark_tool_picks_exported,
+    next_change_seq, now_ms, parse_status, post_message, pulse_name, put_claim, put_effect,
+    put_record, put_task_links, put_thread, read_messages, record_tool_pick, release_reservation,
+    reserve_mandate, rollback_journal, set_runner, settle_reservation, store_name,
+    tombstone_record, tool_picks_unexported, topic_for, ApplyOutcome, ClaimWrite, MandateReserve,
+    NewMessage, PostedMessage, RecordPlace, Reservation, ReservationState, StoredRecord, ToolPick,
+    COLLECTION_APPROVAL, COLLECTION_CLAIM, COLLECTION_DEVICE, COLLECTION_EFFECT, COLLECTION_GRANT,
+    COLLECTION_HUMAN_REQUEST, COLLECTION_INSTRUCTION, COLLECTION_MANDATE, COLLECTION_MESSAGE,
+    COLLECTION_SCHEDULE, COLLECTION_TASK, COLLECTION_THREAD, JOURNAL_SCHEMA_VERSION,
+    MAX_RECORD_BODY_BYTES, MAX_RECORD_ID_BYTES, SYNC_COLLECTIONS,
+};

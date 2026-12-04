@@ -2,12 +2,17 @@
 //!
 //! A store is created once, in its final shape. There are no upgrade steps: a
 //! store carrying any other schema version is rejected, never rewritten.
+//!
+//! Version 2 (Blueprint 01.1) is created as version 1 followed by one layered statement set, so
+//! a fresh store is created in a single call. A version 1 store is never upgraded in place: the
+//! engine sets it aside and rebuilds it (`engine::verified_construction_reason`), carrying the
+//! named snapshots across. The graph is derived from source, so a rebuild loses nothing.
 
 use rightkit_db::rusqlite::{self, Connection, OptionalExtension};
 use rightkit_db::{DbError, MigrateOptions, Migration, VersionStorage};
 use thiserror::Error;
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Error)]
 pub enum MigrationError {
@@ -77,7 +82,38 @@ CREATE TABLE node_provider(node_id TEXT PRIMARY KEY,provider_id TEXT NOT NULL,so
 CREATE TABLE named_snapshot(name TEXT PRIMARY KEY,repo_root TEXT NOT NULL,generation_id TEXT NOT NULL,manifest_digest TEXT NOT NULL,identity_json TEXT NOT NULL,created_ms INTEGER NOT NULL); CREATE INDEX idx_named_snapshot_generation ON named_snapshot(generation_id);
 CREATE TABLE task_seed_vectors(model_fingerprint TEXT NOT NULL,prompt_sha256 TEXT NOT NULL,dim INTEGER NOT NULL CHECK(dim>0),embedding BLOB NOT NULL,PRIMARY KEY(model_fingerprint,prompt_sha256)) WITHOUT ROWID;"#;
 
-const MIGRATIONS: &[Migration] = &[Migration::sql(1, "schema", SCHEMA_SQL)];
+/// Schema version 2, layered on version 1:
+///
+/// - `refs`: one compact row per raw reference (name, qualifier, kind, byte offset, resolved flag),
+///   so a file can be re-resolved without being re-parsed. Filled by the resolver work of
+///   package 02; empty until then.
+/// - `edges.tier`: the numeric rank of the edge's confidence tier (4 exact resolution, 3 same
+///   file lexical, 2 cross-file heuristic, 0 unresolved), and `edges.site_path`,
+///   `edges.site_line`, `edges.site_start_byte`: the evidence site, as virtual columns derived
+///   from the stored `confidence_tier` and the first evidence entry. They hold no second copy of
+///   the data and cannot drift from the JSON; indexing them gives reverse lookups and use sites
+///   from the index alone.
+/// - `idx_edges_gen_target_kind_tier`: the covering index for callers and impact.
+/// - `edges.input_hash`: hash of the inputs a late background result was computed from (B9).
+/// - `files.surface_hash`: hash of a file's definitions' names, kinds, visibility and signatures
+///   (package 02.1 fills it).
+const SCHEMA_V2_SQL: &str = r#"ALTER TABLE edges ADD COLUMN tier INTEGER GENERATED ALWAYS AS (CASE confidence_tier WHEN 'EXACT_RESOLUTION' THEN 4 WHEN 'SAME_FILE_LEXICAL' THEN 3 WHEN 'CROSS_FILE_HEURISTIC' THEN 2 ELSE 0 END) VIRTUAL;
+ALTER TABLE edges ADD COLUMN site_path TEXT GENERATED ALWAYS AS (CASE WHEN json_valid(evidence) THEN json_extract(evidence,'$[0].path') END) VIRTUAL;
+ALTER TABLE edges ADD COLUMN site_line INTEGER GENERATED ALWAYS AS (CASE WHEN json_valid(evidence) THEN json_extract(evidence,'$[0].startLine') END) VIRTUAL;
+ALTER TABLE edges ADD COLUMN site_start_byte INTEGER GENERATED ALWAYS AS (CASE WHEN json_valid(evidence) THEN json_extract(evidence,'$[0].startByte') END) VIRTUAL;
+ALTER TABLE edges ADD COLUMN input_hash TEXT;
+ALTER TABLE files ADD COLUMN surface_hash TEXT;
+CREATE INDEX idx_edges_gen_target_kind_tier ON edges(generation_id,target,kind,tier,site_path,site_line);
+CREATE INDEX idx_edges_gen_source_kind_tier ON edges(generation_id,source,kind,tier);
+CREATE TABLE refs(rid INTEGER PRIMARY KEY, file_path TEXT NOT NULL, name TEXT NOT NULL, qualifier TEXT, kind TEXT NOT NULL, start_byte INTEGER, line INTEGER, resolved INTEGER NOT NULL DEFAULT 0, generation_id TEXT NOT NULL);
+CREATE INDEX idx_refs_name ON refs(generation_id,name);
+CREATE INDEX idx_refs_file ON refs(generation_id,file_path);
+CREATE INDEX idx_refs_unresolved ON refs(generation_id,resolved,name);"#;
+
+const MIGRATIONS: &[Migration] = &[
+    Migration::sql(1, "schema", SCHEMA_SQL),
+    Migration::sql(2, "schema_v2", SCHEMA_V2_SQL),
+];
 
 /// Create the final schema in a fresh store; a store already at the current
 /// version is left as is. Creation is one transaction.

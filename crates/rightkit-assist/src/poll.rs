@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use crate::calendar::InboundEvent;
 use crate::file_store::{self, POLL_FILE};
+use crate::instruction::mail_claim_id;
 use crate::pipeline::{self, Applied, Prepared, RunReport};
 use crate::signal::{dedupe_key, NewSignal, SignalState, Source};
 use crate::sort::{Category, InboundMail};
@@ -33,6 +34,12 @@ pub const BACKLOG_MAX: usize = 10;
 pub const MODEL_CALLS_PER_DAY: u32 = 200;
 /// How long a sign-in the mail source refused pauses the poll.
 pub const PAUSE_SIGN_IN_SECS: i64 = 30 * 60;
+/// The stable code a mail source returns from [`PollHost::discover`] when it no longer honours the cursor it was
+/// given (the history it names has expired). The pass then drops the cursor and reconciles from the last good pass
+/// ([`PollHost::reconcile`]) instead of failing for ever.
+pub const CURSOR_STALE: &str = "cursor_stale";
+/// The code [`PollHost::reconcile`] returns by default: the host has no way to list mail since a time.
+pub const RECONCILE_UNSUPPORTED: &str = "reconcile_unsupported";
 
 /// What a discovery found, in the loop's terms.
 pub struct Found {
@@ -66,6 +73,20 @@ pub trait PollHost {
     fn deliver(&self, report: RunReport) -> usize;
     /// A log line that names no signal and no text.
     fn warn(&self, event: &str, message: &str);
+    /// The newest messages received since `not_before_ms`, at most `reconcile_max`, with the cursor to continue from:
+    /// what a pass reads after [`CURSOR_STALE`]. Messages already admitted are skipped by the pass, so a message seen
+    /// before the cursor went stale is never run twice. The result is not a baseline. Default: unsupported, and the
+    /// pass starts over from a baseline (mail between the last good pass and now is then not read).
+    fn reconcile(&self, _not_before_ms: i64, _reconcile_max: usize) -> Result<Found, String> {
+        Err(RECONCILE_UNSUPPORTED.to_string())
+    }
+    /// Whether this computer holds the confirmed claim on `claim_id` (the mail,
+    /// [`crate::instruction::mail_claim_id`]). False when another computer holds it or the claim is not confirmed
+    /// yet: the message is left alone and the cursor is held back, so it is read on a later pass if the other
+    /// holder did not. Default: true, the one computer's own claim.
+    fn holds_claim(&self, _claim_id: &str) -> bool {
+        true
+    }
 }
 
 /// What the poll remembers between passes. Ids, times and codes only.
@@ -99,6 +120,12 @@ pub struct PollState {
     pub model_day: i64,
     #[serde(default)]
     pub model_calls: u32,
+    /// How many times the cursor went stale and the pass recovered from the last good pass ([`CURSOR_STALE`]).
+    #[serde(default)]
+    pub recoveries: u32,
+    /// When the last recovery happened, in Unix seconds; 0 when there has been none.
+    #[serde(default)]
+    pub last_recovery_at: i64,
 }
 
 /// The poll record in `<dir>/poll.json`. A file that cannot be read is an error.
@@ -297,11 +324,15 @@ pub fn poll_pass<H: PollHost, S: AssistStore>(
     now: i64,
 ) -> Result<Counts, String> {
     let now_ms = now.saturating_mul(1000);
-    let found = host.discover(
+    let found = match host.discover(
         pass.poll.cursor.as_deref(),
         pass.poll.not_before_ms,
         RECONCILE_MAX,
-    )?;
+    ) {
+        Ok(found) => found,
+        Err(code) if code == CURSOR_STALE => recover(host, pass, now)?,
+        Err(code) => return Err(code),
+    };
     let mut counts = Counts::default();
     if found.baseline {
         pass.poll.cursor = Some(found.cursor.clone());
@@ -318,6 +349,10 @@ pub fn poll_pass<H: PollHost, S: AssistStore>(
     let mut attempted: HashSet<String> = HashSet::new();
     for id in &found.ids {
         if known.contains(&dedupe_key(Source::Mail, ACCOUNT, id)) {
+            continue;
+        }
+        if !host.holds_claim(&mail_claim_id(id)) {
+            held_back = true;
             continue;
         }
         let mail = match host.fetch(id) {
@@ -359,6 +394,34 @@ pub fn poll_pass<H: PollHost, S: AssistStore>(
     }
     backlog(host, store, pass, &mut counts, &attempted, now)?;
     Ok(counts)
+}
+
+/// The cursor went stale. Drops it and reads from the last pass that succeeded (less [`SLACK_MS`]), never from before
+/// the time the switch was first on. The reconcile lists at most [`RECONCILE_MAX`] messages. A host that cannot
+/// reconcile starts over from a baseline, which is logged.
+fn recover<H: PollHost>(host: &H, pass: &mut Pass, now: i64) -> Result<Found, String> {
+    let last_good = if pass.poll.last_ok_at > 0 {
+        pass.poll
+            .last_ok_at
+            .saturating_mul(1000)
+            .saturating_sub(SLACK_MS)
+    } else {
+        pass.poll.not_before_ms
+    };
+    let from = last_good.max(pass.poll.not_before_ms);
+    pass.poll.cursor = None;
+    pass.poll.recoveries = pass.poll.recoveries.saturating_add(1);
+    pass.poll.last_recovery_at = now;
+    match host.reconcile(from, RECONCILE_MAX) {
+        Err(code) if code == RECONCILE_UNSUPPORTED => {
+            host.warn(
+                "assist.cursor_recovery_baseline",
+                "the cursor went stale and the source cannot reconcile; starting from a baseline",
+            );
+            host.discover(None, pass.poll.not_before_ms, RECONCILE_MAX)
+        }
+        other => other,
+    }
 }
 
 /// Takes up unfinished signals an earlier pass left (a restart, a model that was not reachable).

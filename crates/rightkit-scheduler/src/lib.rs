@@ -13,7 +13,7 @@ pub mod timezone;
 #[cfg(feature = "iana-full")]
 mod timezone_full;
 
-pub use model::{DeliveryTarget, ScheduleEntry, ScheduleSpec};
+pub use model::{occurrence_id, runs_under, DeliveryTarget, ScheduleEntry, ScheduleSpec};
 pub use profile::{
     BotBudget, BotProfileV1, BrowserPolicy, MisfirePolicy, OverlapPolicy, ScheduleKind,
     ScheduleLifecycleState, VerifierBinding,
@@ -23,7 +23,8 @@ pub use rows::{
     MAX_ROW_LABEL_CHARS,
 };
 pub use runner::{
-    claim_due, claim_schedule, init_claim_tables, Claim, RunnerError, RunnerSchedule, TickOutcome,
+    claim_due, claim_schedule, hold_schedule, init_claim_tables, interrupt_unfinished,
+    record_outcome, Claim, RunOutcome, RunnerError, RunnerSchedule, TickOutcome,
     MAX_CATCHUP_MINUTES, ON_TIME_GRACE_MINUTES,
 };
 pub use time::{current_epoch_minute, next_due_epoch_minute_in_time_zone};

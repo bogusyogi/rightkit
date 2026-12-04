@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- Requires `rightkit-repo-graph` 0.4.0 (dependency requirement raised; no API change here).
+
 ## 0.1.5
 
 - Requires `rightkit-hooks` 0.3.0. No behaviour change.

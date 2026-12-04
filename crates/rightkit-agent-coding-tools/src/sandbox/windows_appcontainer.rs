@@ -42,7 +42,8 @@ mod imp {
     };
     use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
     use windows::Win32::Security::Isolation::{
-        CreateAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
+        CreateAppContainerProfile, DeleteAppContainerProfile,
+        DeriveAppContainerSidFromAppContainerName,
     };
     use windows::Win32::Security::{FreeSid, PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES};
     use windows::Win32::System::Threading::{
@@ -1112,6 +1113,10 @@ mod imp {
         /// Pinned read-root uses held by this profile's launches; each drop
         /// releases one user of the process-wide pinned lease.
         pins: std::sync::Mutex<Vec<PinUse>>,
+        /// This set's claim on its workspace profile, so the profile can be deleted once the
+        /// workspace was released and the last launch is gone. Declared last: the grants above
+        /// are revoked first.
+        profile_use: std::sync::Mutex<Option<ProfileUse>>,
     }
 
     struct PinnedEntry<T> {
@@ -1731,19 +1736,10 @@ mod imp {
         pub fn for_workspace(workspace_root: &Path) -> std::io::Result<Self> {
             let canonical_root = std::fs::canonicalize(workspace_root)
                 .unwrap_or_else(|_| workspace_root.to_path_buf());
-            let mut hash = 0xcbf29ce484222325u64;
-            for unit in canonical_root
-                .to_string_lossy()
-                .to_ascii_lowercase()
-                .encode_utf16()
-            {
-                for byte in unit.to_le_bytes() {
-                    hash ^= u64::from(byte);
-                    hash = hash.wrapping_mul(0x100000001b3);
-                }
-            }
+            sweep_unused_profiles_at_start();
+            let hash = workspace_hash(&canonical_root);
             let mut profile = Self::ensure(
-                &format!("rightkit-agent.sandbox.workspace.{hash:016x}"),
+                &format!("{WORKSPACE_OWNER_PREFIX}{hash:016x}"),
                 "Agent workspace sandbox",
             )?;
             // A wide grant must not expose protected locations that happen to
@@ -1789,6 +1785,9 @@ mod imp {
         /// error that outlives the window propagates unchanged.
         pub fn ensure(name: &str, display_name: &str) -> std::io::Result<Self> {
             const PROFILE_CREATE_ATTEMPTS: usize = 8;
+            // Claim the workspace profile before it is created or adopted, so a release in this
+            // or another process sees it held and does not delete it underneath this launch.
+            let profile_use = ProfileUse::claim(name);
             let wname = wide(name);
             let wdisplay = wide(display_name);
             let mut attempt = 0usize;
@@ -1830,13 +1829,18 @@ mod imp {
                     },
                 }
             };
+            let leases = std::sync::Arc::new(LeaseSet::default());
+            *leases
+                .profile_use
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()) = profile_use;
             Ok(Self {
                 name: name.to_string(),
                 sid,
                 workspace_root: PathBuf::new(),
                 launch_dir: PathBuf::new(),
                 network: false,
-                leases: Default::default(),
+                leases,
             })
         }
 
@@ -2706,10 +2710,238 @@ mod imp {
             }
         }
     }
+
+    // -----------------------------------------------------------------------------------------
+    // AppContainer profile clean-up. A workspace profile (`WORKSPACE_OWNER_PREFIX` + hash of the
+    // workspace root) is created or adopted on every launch and was never deleted, so one
+    // registry mapping and one folder piled up per workspace ever used. With the host option
+    // [`set_profile_sweep`] on, the host calls [`release_workspace_profile`] when a workspace is
+    // released: the profile is deleted once nothing holds it (every launch holds a named mutex
+    // for as long as its leases live, across processes of the logon session), and RightKit's own
+    // sweep, `remove_unused_appcontainer_profiles`, runs once at first use and after each release.
+    // Off until the host turns it on: nothing is deleted and no sweep runs.
+    // -----------------------------------------------------------------------------------------
+
+    static PROFILE_SWEEP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+    /// Turn the AppContainer profile clean-up on or off for this process. Off until the host
+    /// sets it.
+    pub fn set_profile_sweep(enabled: bool) {
+        PROFILE_SWEEP.store(enabled, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the AppContainer profile clean-up is on.
+    pub fn profile_sweep() -> bool {
+        PROFILE_SWEEP.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Run RightKit's sweep of unused `rightkit.sandbox.*` profiles once, when the clean-up is on.
+    /// A failure is logged and never blocks a launch. Returns `None` when the clean-up is off or
+    /// the sweep failed.
+    pub fn sweep_unused_profiles() -> Option<rightkit_sandbox::ProfileSweepReport> {
+        if !profile_sweep() {
+            return None;
+        }
+        match rightkit_sandbox::remove_unused_appcontainer_profiles() {
+            Ok(report) => {
+                tracing::debug!(
+                    removed = report.removed.len(),
+                    kept = report.kept.len(),
+                    "sandbox: unused AppContainer profiles swept"
+                );
+                Some(report)
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error = %error,
+                    "sandbox: AppContainer profile sweep failed; continuing"
+                );
+                None
+            }
+        }
+    }
+
+    /// The first-use sweep: once per process, before the first workspace profile is prepared.
+    fn sweep_unused_profiles_at_start() {
+        static START: std::sync::Once = std::sync::Once::new();
+        if profile_sweep() {
+            START.call_once(|| {
+                let _ = sweep_unused_profiles();
+            });
+        }
+    }
+
+    /// FNV-1a over the lower-cased UTF-16 form of the canonical workspace root; the profile and
+    /// the workspace alias are named from it.
+    fn workspace_hash(canonical_root: &Path) -> u64 {
+        let mut hash = 0xcbf29ce484222325u64;
+        for unit in canonical_root
+            .to_string_lossy()
+            .to_ascii_lowercase()
+            .encode_utf16()
+        {
+            for byte in unit.to_le_bytes() {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+        }
+        hash
+    }
+
+    /// Declare a workspace released: delete its profile now when nothing holds it, otherwise when
+    /// the last launch that holds it ends, then run the sweep. Call it before the workspace folder
+    /// is removed (the name comes from the canonical path). A later launch for the same root
+    /// takes the profile back. Does nothing while the clean-up is off.
+    pub fn release_workspace_profile(workspace_root: &Path) {
+        if !profile_sweep() {
+            return;
+        }
+        let canonical_root =
+            std::fs::canonicalize(workspace_root).unwrap_or_else(|_| workspace_root.to_path_buf());
+        let name = format!(
+            "{WORKSPACE_OWNER_PREFIX}{:016x}",
+            workspace_hash(&canonical_root)
+        );
+        {
+            let _lifecycle = profile_lifecycle()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            released_profiles()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert(name.clone());
+            delete_released_profile_if_unheld(&name);
+        }
+        let _ = sweep_unused_profiles();
+    }
+
+    /// Serializes claiming, releasing and deleting a workspace profile within this process.
+    /// Lock order: this one first, then [`released_profiles`].
+    fn profile_lifecycle() -> &'static std::sync::Mutex<()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        &LOCK
+    }
+
+    /// Profiles whose workspace was released and that are waiting for their last holder.
+    fn released_profiles() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+        static SET: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+            std::sync::OnceLock::new();
+        SET.get_or_init(Default::default)
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateMutexW(
+            attributes: *const c_void,
+            initial_owner: i32,
+            name: *const u16,
+        ) -> *mut c_void;
+        fn OpenMutexW(desired_access: u32, inherit_handle: i32, name: *const u16) -> *mut c_void;
+        #[link_name = "CloseHandle"]
+        fn CloseRawHandle(handle: *mut c_void) -> i32;
+    }
+
+    /// `SYNCHRONIZE`: enough to open a mutex only to see that it exists.
+    const MUTEX_SYNCHRONIZE: u32 = 0x0010_0000;
+
+    /// The named mutex a holder keeps open for as long as it uses the workspace profile.
+    fn profile_mark_name(profile: &str) -> String {
+        format!("Local\\rightkit-agent-profile-use.{profile}")
+    }
+
+    /// One launch set's hold on a workspace profile: a named mutex kept open until it drops.
+    pub(crate) struct ProfileUse {
+        name: String,
+        mark: *mut c_void,
+    }
+
+    // SAFETY: `mark` is an owned kernel handle that is only closed in `drop`; Windows permits
+    // closing a mutex handle from any thread.
+    unsafe impl Send for ProfileUse {}
+
+    impl ProfileUse {
+        /// Hold `profile`, when it is a workspace profile and the mark could be made. `None`
+        /// otherwise, and a profile nobody could prove held is never deleted.
+        fn claim(profile: &str) -> Option<Self> {
+            if !profile.starts_with(WORKSPACE_OWNER_PREFIX) {
+                return None;
+            }
+            let _lifecycle = profile_lifecycle()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let wide_mark = wide(&profile_mark_name(profile));
+            // SAFETY: a NUL-terminated name that outlives the call; default security attributes.
+            let mark = unsafe { CreateMutexW(std::ptr::null(), 0, wide_mark.as_ptr()) };
+            if mark.is_null() {
+                return None;
+            }
+            released_profiles()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(profile);
+            Some(Self {
+                name: profile.to_string(),
+                mark,
+            })
+        }
+    }
+
+    impl Drop for ProfileUse {
+        fn drop(&mut self) {
+            let _lifecycle = profile_lifecycle()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            // SAFETY: `mark` came from CreateMutexW and is closed once.
+            unsafe { CloseRawHandle(self.mark) };
+            self.mark = std::ptr::null_mut();
+            let released = released_profiles()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .contains(&self.name);
+            if released && profile_sweep() {
+                delete_released_profile_if_unheld(&self.name);
+            }
+        }
+    }
+
+    /// Delete `name` when no process holds its mark. The caller holds [`profile_lifecycle`].
+    /// A mark that cannot be proven absent keeps the profile.
+    fn delete_released_profile_if_unheld(name: &str) {
+        let wide_mark = wide(&profile_mark_name(name));
+        // SAFETY: a NUL-terminated name that outlives the call.
+        let open = unsafe { OpenMutexW(MUTEX_SYNCHRONIZE, 0, wide_mark.as_ptr()) };
+        if !open.is_null() {
+            // Held by another launch or process: it deletes the profile when it lets go.
+            // SAFETY: `open` came from OpenMutexW and is closed once.
+            unsafe { CloseRawHandle(open) };
+            return;
+        }
+        let wide_name = wide(name);
+        // SAFETY: a NUL-terminated name that outlives the call.
+        let deleted = unsafe { DeleteAppContainerProfile(PCWSTR(wide_name.as_ptr())) };
+        released_profiles()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .remove(name);
+        match deleted {
+            Ok(()) => tracing::debug!(
+                profile = name,
+                "sandbox: released workspace profile deleted"
+            ),
+            Err(error) => tracing::debug!(
+                profile = name,
+                error = %error,
+                "sandbox: released workspace profile could not be deleted"
+            ),
+        }
+    }
 }
 
 #[cfg(windows)]
-pub use imp::{release_pinned_read_roots, AppContainerProfile, ConfinedProcess};
+pub use imp::{
+    profile_sweep, release_pinned_read_roots, release_workspace_profile, set_profile_sweep,
+    sweep_unused_profiles, AppContainerProfile, ConfinedProcess,
+};
 
 #[cfg(windows)]
 mod async_adapter {

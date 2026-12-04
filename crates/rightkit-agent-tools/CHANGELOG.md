@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.5
+
+- Additive, Breaking: none. Every tool built today lists unchanged: the new `ToolSpec` fields default to the old behaviour and are left out of its serialised form until set.
+- Added: a tool spec gains a consequence class (`Consequence`, the four `rightkit-agent-task-contract` effect classes by their wire names), `Ask` (`Never` or `Once`), a target device (`TargetDevice`: this computer or a paired device id; hands only), the doors it is offered on (`Surface`: `EngineRun`, `Cli`, `Gateway`) and the run profiles it is offered to. Builders: `with_consequence`, `with_target`, `for_callers`, `for_profiles`. `ToolSpec::sanitized_description` strips control and invisible characters and caps length; a description is untrusted text and no policy is read from it.
+- Added: `RunProfile`, an agent's or specialist's isolation identity (its own tool list and relative files, processes and memory names, derived from its name). `Caller` gains optional `agent`, `surface` and `profile`, set with `with_agent`, `with_surface`, `with_profile`; `Caller::new` is unchanged.
+- Added: `exposure::ExposureTable`, one reviewed table built from registered specs (nothing imported at run time) that feeds the engine's child run, the CLI and the gateway: `from_specs`, `rows`, `visible(surface, profile)` and `decide(tool, subject, caller)`. A `Spend` or `Publication` tool that does not ask once, an `IrreversibleDestruction` tool and any permanent-deletion name (`exposure::permanent_deletion`) are refused on every door. The tool crate's `Toolbox` does not call the table yet.
+- Written, not compiled.
+
 ## 0.4.4 (2026-11-16)
 
 - Added a read-only CLI entry handler for contract JSON before engine initialization; it does not dispatch or authorize tools.

@@ -19,6 +19,12 @@
 //! `sensitive` apps additionally lose every generic read channel (`eval`, `dom`, `ax`,
 //! `screenshot`), because those could read the same data back out of the webview.
 
+use crate::spec::{
+    Ask, Caller, Consequence, Effect, RunProfile, Surface, TargetDevice, ToolError, ToolSpec,
+    ERR_NOT_ALLOWED, ERR_NOT_EXPOSED, ERR_UNKNOWN_TOOL,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
 /// Name tokens that are never exposed, for any app.
 pub const FORBIDDEN_TOKENS: &[&str] = &["paste", "pasting", "pasteboard", "clipboard"];
 
@@ -140,3 +146,187 @@ pub fn forbidden_with(name: &str, dictation: bool) -> Option<String> {
 /// Generic control methods that can read arbitrary app content back out.
 /// `wait` evaluates page script and `batch` carries any of them, so both count.
 pub const GENERIC_READ_METHODS: &[&str] = &["eval", "dom", "ax", "screenshot", "wait", "batch"];
+
+/// Name tokens that say a tool destroys something for good, with
+/// [`PERMANENCE_TOKENS`] they mark a permanent deletion.
+pub const DELETION_TOKENS: &[&str] = &["delete", "deletion", "remove", "erase", "rm", "unlink"];
+
+/// Name tokens that say the destruction cannot be undone.
+pub const PERMANENCE_TOKENS: &[&str] = &[
+    "permanent",
+    "permanently",
+    "forever",
+    "irreversible",
+    "irreversibly",
+    "unrecoverable",
+];
+
+/// Name tokens that are a permanent deletion on their own.
+pub const PERMANENT_DELETION_TOKENS: &[&str] = &["shred", "shredding", "wipe", "wiping"];
+
+/// `Some(reason)` when `name` (a tool name or subject) offers permanent deletion: deleting
+/// something so it cannot be restored, emptying the Trash, shredding or wiping. Never offered to
+/// an agent on any door; moving to the Trash is a different tool and asks once.
+pub fn permanent_deletion(name: &str) -> Option<String> {
+    let toks = tokens(name);
+    let has = |set: &[&str]| toks.iter().any(|t| set.contains(&t.as_str()));
+    let empties_trash = toks
+        .windows(2)
+        .any(|w| w[0] == "empty" && matches!(w[1].as_str(), "trash" | "bin" | "recycle"));
+    if (has(DELETION_TOKENS) && has(PERMANENCE_TOKENS))
+        || has(PERMANENT_DELETION_TOKENS)
+        || empties_trash
+    {
+        return Some("permanent deletion is never offered to agents (use the Trash)".to_string());
+    }
+    None
+}
+
+/// One row of the exposure table: a tool's policy, read from its spec fields and never from its
+/// description (which is untrusted text and grants nothing). `refusal` is `Some` when the tool is
+/// never offered, on any door.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExposureRow {
+    pub name: String,
+    pub effect: Effect,
+    pub consequence: Consequence,
+    pub ask: Ask,
+    pub target: TargetDevice,
+    pub callers: BTreeSet<Surface>,
+    pub profiles: BTreeSet<String>,
+    /// True when the tool's app carries the dictation layer; its subjects get it too.
+    pub dictation: bool,
+    pub refusal: Option<String>,
+}
+
+impl ExposureRow {
+    fn of(spec: &ToolSpec, dictation: bool) -> Self {
+        let refusal = forbidden_with(&spec.name, dictation)
+            .or_else(|| permanent_deletion(&spec.name))
+            .or_else(|| match (spec.consequence, spec.ask) {
+                (Consequence::IrreversibleDestruction, _) => {
+                    Some("deletion that cannot be restored is never offered to agents".to_string())
+                }
+                (Consequence::Spend | Consequence::Publication, Ask::Never) => Some(format!(
+                    "a `{}` tool must ask once before it acts",
+                    spec.consequence.wire()
+                )),
+                _ => None,
+            });
+        Self {
+            name: spec.name.clone(),
+            effect: spec.effect,
+            consequence: spec.consequence,
+            ask: spec.ask,
+            target: spec.target.clone(),
+            callers: spec.callers.clone(),
+            profiles: spec.profiles.clone(),
+            dictation,
+            refusal,
+        }
+    }
+
+    /// True when the row is not refused outright and is offered on `surface`.
+    pub fn offered_on(&self, surface: Surface) -> bool {
+        self.refusal.is_none() && self.callers.contains(&surface)
+    }
+
+    /// True when the row is offered to `profile`: its own profile list admits the profile (an
+    /// empty list admits every one) and the profile's tool list names the tool.
+    pub fn offered_to(&self, profile: &RunProfile) -> bool {
+        (self.profiles.is_empty() || self.profiles.contains(&profile.name))
+            && profile.allows(&self.name)
+    }
+}
+
+/// The one reviewed table of tools. It is built from specs registered in code (no tool is
+/// imported at run time) and feeds the engine's child run, the `pulse` CLI and `pulse-gateway`
+/// alike, so the three never differ on what exists, what it costs or whether it asks.
+#[derive(Debug, Clone, Default)]
+pub struct ExposureTable {
+    rows: BTreeMap<String, ExposureRow>,
+}
+
+impl ExposureTable {
+    /// Build the table. `dictation_apps` are the app names whose tools also get the dictation
+    /// layer ([`forbidden_with`]); the app of a tool is the text before the first `.`.
+    pub fn from_specs<'a>(
+        specs: impl IntoIterator<Item = &'a ToolSpec>,
+        dictation_apps: &[String],
+    ) -> Self {
+        let rows = specs
+            .into_iter()
+            .map(|s| {
+                let app = s.name.split('.').next().unwrap_or("");
+                let dictation = dictation_apps.iter().any(|a| a == app);
+                (s.name.clone(), ExposureRow::of(s, dictation))
+            })
+            .collect();
+        Self { rows }
+    }
+
+    pub fn row(&self, tool: &str) -> Option<&ExposureRow> {
+        self.rows.get(tool)
+    }
+
+    /// Every row, by name, refused ones included, so a review sees what is held back and why.
+    pub fn rows(&self) -> impl Iterator<Item = &ExposureRow> {
+        self.rows.values()
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// The rows offered on `surface` (and, when given, to `profile`), by name.
+    pub fn visible(&self, surface: Surface, profile: Option<&RunProfile>) -> Vec<&ExposureRow> {
+        self.rows
+            .values()
+            .filter(|r| r.offered_on(surface) && profile.is_none_or(|p| r.offered_to(p)))
+            .collect()
+    }
+
+    /// Decide one call. `subject` is the tool's inner verb, if it carries one. The caller's door
+    /// and run profile, when it has them, must admit the tool; a caller with neither is judged on
+    /// the hard rules and the row's refusal alone.
+    pub fn decide(
+        &self,
+        tool: &str,
+        subject: Option<&str>,
+        caller: &Caller,
+    ) -> Result<&ExposureRow, ToolError> {
+        let row = self
+            .rows
+            .get(tool)
+            .ok_or_else(|| ToolError::new(ERR_UNKNOWN_TOOL, format!("no tool `{tool}`")))?;
+        if let Some(why) = &row.refusal {
+            return Err(ToolError::new(ERR_NOT_EXPOSED, why.clone()));
+        }
+        let subject_refusal = subject
+            .and_then(|s| forbidden_with(s, row.dictation).or_else(|| permanent_deletion(s)));
+        if let Some(why) = subject_refusal {
+            return Err(ToolError::new(ERR_NOT_EXPOSED, why));
+        }
+        if let Some(surface) = caller.surface {
+            if !row.callers.contains(&surface) {
+                return Err(ToolError::new(
+                    ERR_NOT_ALLOWED,
+                    format!("`{tool}` is not offered on {}", surface.label()),
+                ));
+            }
+        }
+        if let Some(profile) = &caller.profile {
+            if !row.offered_to(profile) {
+                return Err(ToolError::new(
+                    ERR_NOT_ALLOWED,
+                    format!("`{tool}` is not in profile `{}`", profile.name),
+                ));
+            }
+        }
+        Ok(row)
+    }
+}

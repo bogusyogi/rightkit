@@ -11,6 +11,9 @@
 //! * [`NetworkPolicy`] blocks loopback/link-local/private/reserved/`file:` targets
 //!   (redirects, subresources, and every proxied connection included) before they
 //!   reach the network; denials are typed ([`BrowserError::Blocked`]).
+//! * [`DestinationFilter`] (installed with [`NetworkPolicy::with_destination_filter`]) closes the list
+//!   by resource class, so script, worker, fetch, XHR and socket destinations are filtered, not only
+//!   page addresses.
 //! * [`AdmissionHook`] then gates every effect before it happens.
 //! * [`BrowserEvent`] reports start/stop/crash/denied with session id, reason, and time.
 //! * [`BrowserPage::set_request_interceptor`] lets the caller continue, rewrite, fulfil or fail
@@ -29,6 +32,7 @@
 //!   a persistent profile as one authenticated-encrypted file at rest: decrypted to a private
 //!   working directory for the session, re-sealed and wiped at stop, recovered after a crash, and
 //!   refused with a typed `VaultError` when the credential-store key is unavailable.
+//!   `ProfileVault::for_agent` gives each agent its own profile and key from an `AgentProfileId`.
 //! * [`capture`] loads one real URL and returns a typed [`CaptureReport`]: load result, PNG,
 //!   metrics, console and (feature `axe`) axe-core output, each hashed and bound to the session,
 //!   process, profile, page, frame, loader and context that produced it, with the terminal
@@ -114,8 +118,9 @@ pub use page::{
 };
 pub use policy::{
     classify_ip, ActionKind, AddressClass, AdmissionHook, AdmissionRequest, AllowCallback,
-    BlockReason, BlockedRequest, BrowserEvent, BrowserRequest, Decision, EventSink, LifecycleKind,
-    NetworkPolicy, NetworkRequest, PolicyDecision, PolicyDenial, Resolver,
+    BlockReason, BlockedRequest, BrowserEvent, BrowserRequest, Decision, DestinationFilter,
+    DestinationRule, EventSink, LifecycleKind, NetworkPolicy, NetworkRequest, PolicyDecision,
+    PolicyDenial, Resolver, ResourceClass,
 };
 pub use proxy::PinnedConnection;
 pub use real_session::{

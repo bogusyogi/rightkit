@@ -15,6 +15,8 @@ macro_rules! stderr_line {
     }};
 }
 
+pub mod analysis_scope;
+pub mod answer_label;
 pub mod api;
 pub mod cli;
 pub mod contracts;
@@ -50,7 +52,7 @@ pub use api::{
 };
 pub use cli::{
     architecture_orientation, expand, manual_refresh, recall, run_one_shot, run_query, search,
-    search_structural, status,
+    search_structural, status, status_all,
 };
 pub use engine::{native_blueprint_operation, NativeBlueprintOperation};
 pub use export::{build_evidence_pack, execute_export, findings_to_sarif};

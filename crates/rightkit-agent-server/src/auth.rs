@@ -17,9 +17,25 @@ use std::sync::{Arc, Mutex};
 
 // The exact set of GET routes that open an `EventSource`/SSE stream and
 // therefore cannot set an `Authorization` header. This is the ONLY route
-// family allowed to carry the bearer token as a `?access_token=` query
-// param — enumerated from the router assembly in `api_sessions.rs`
+// family allowed to carry a credential as a `?access_token=` query
+// param, and only a guest link (client API R4: the owner token is never read from a URL).
+// Enumerated from the router assembly in `api_sessions.rs`
 // (`sessions_routes()`), not substring-matched. Keep in sync with that file.
+
+static STRICT_OWNER_AUTH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turns on the strict owner-auth rules of client API revision 2: an empty configured token
+/// refuses every request (503), the owner token in a query string is refused (401), the LAN
+/// limiter keeps one bucket per guest link and logs refusals, and a not-live event stream
+/// answers a typed 404. Off by default: with it off every one of these behaves as before.
+pub fn set_strict_owner_auth(on: bool) {
+    STRICT_OWNER_AUTH.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether [`set_strict_owner_auth`] is on.
+pub fn strict_owner_auth() -> bool {
+    STRICT_OWNER_AUTH.load(std::sync::atomic::Ordering::SeqCst)
+}
 
 /// Returns true for a request path that is a real SSE stream route (matches
 /// the router's actual `/sessions/{id}/events` shape — a path ending in
@@ -64,16 +80,18 @@ pub(crate) fn authenticated_header() -> Option<axum::http::HeaderName> {
 /// `Authorization: Bearer <token>` is the canonical HTTP carrier.
 /// The only other carrier is the `access_token` query parameter, ONLY on the SSE stream route
 ///   (`/sessions/{id}/events`), which is opened by `EventSource` and cannot
-///   set headers, and only for a host that keeps it
-///   (`host_options::query_token_on_sse_route`). Every other route is header-only: a
-///   query-param token on a non-SSE route is rejected with the same 401 shape as a missing token,
-///   because query strings leak into logs/history/proxies.
+///   set headers, only for a host that keeps it
+///   (`host_options::query_token_on_sse_route`), and only for a guest link. The owner token in
+///   a query string is refused with the same 401 as a missing token (client API R4, D11). Every
+///   other route is header-only: a query-param token on a non-SSE route is rejected with the
+///   same 401 shape as a missing token, because query strings leak into logs/history/proxies.
 ///
 /// Exactly three things pass without the token: CORS preflight (`OPTIONS`, which carries no
 /// state), `GET /health` (the readiness probe that runs before a client holds a token) and the
 /// two signed trigger delivery paths (the handler then requires the HMAC). `POST /health` and
-/// every other method on `/health` need the token. An empty configured token disables the gate
-/// (used only by tests that call handlers directly; the real daemon always generates one).
+/// every other method on `/health` need the token. An empty configured token no longer disables
+/// the gate: every other request is refused with 503 (client API R2, D20; the real daemon always
+/// generates a token before it binds).
 ///
 /// A request that carried the owner bearer is stamped with [`authenticated_header`]. Any stamp a
 /// client sent is dropped first, so only this layer can set it. The owner token is refused on the
@@ -89,18 +107,32 @@ pub(crate) async fn require_token(
     if let Some(name) = &stamp {
         req.headers_mut().remove(name);
     }
-    if expected.is_empty()
+    // Strict mode only: with it off an empty token still disables the gate, as before.
+    let strict = strict_owner_auth();
+    if (!strict && expected.is_empty())
         || req.method() == Method::OPTIONS
         || is_health_probe(req.method(), req.uri().path())
         || is_signed_trigger_delivery_route(req.method(), req.uri().path())
     {
         return next.run(req).await;
     }
+    if expected.is_empty() {
+        // Fail closed: no token configured is a startup fault, never an open API.
+        tracing::error!(
+            event = "auth_token_unconfigured",
+            "request refused: the daemon has no token configured"
+        );
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the daemon has no token configured",
+        )
+            .into_response();
+    }
     let path_is_sse = is_sse_route(req.uri().path());
     let query_token_allowed = path_is_sse && crate::host_options::query_token_on_sse_route();
     // Extract the token into an owned value so the borrows on `req` end before
-    // `req` is moved into `next.run`.
-    let provided: Option<String> = {
+    // `req` is moved into `next.run`. The flag says the token came from the query string.
+    let provided: Option<(String, bool)> = {
         let headers = req.headers();
         let header = |name: &str| {
             headers
@@ -110,15 +142,19 @@ pub(crate) async fn require_token(
         };
         header("authorization")
             .and_then(|a| a.strip_prefix("Bearer ").map(str::to_owned))
+            .map(|token| (token, false))
             .or_else(|| {
                 if !query_token_allowed {
                     return None;
                 }
-                req.uri().query().and_then(|q| {
-                    q.split('&')
-                        .find_map(|kv| kv.strip_prefix("access_token="))
-                        .map(str::to_owned)
-                })
+                req.uri()
+                    .query()
+                    .and_then(|q| {
+                        q.split('&')
+                            .find_map(|kv| kv.strip_prefix("access_token="))
+                            .map(str::to_owned)
+                    })
+                    .map(|token| (token, true))
             })
     };
     let on_lan = req
@@ -126,7 +162,13 @@ pub(crate) async fn require_token(
         .get::<crate::guest_shares::LanOrigin>()
         .is_some();
     match provided {
-        Some(token) if rightkit_crypto::ct_eq(token.as_bytes(), expected.as_bytes()) => {
+        // The owner token is never accepted from a URL (R4, D11): same answer as no token.
+        Some((token, true))
+            if strict && rightkit_crypto::ct_eq(token.as_bytes(), expected.as_bytes()) =>
+        {
+            (StatusCode::UNAUTHORIZED, "unauthorized").into_response()
+        }
+        Some((token, _)) if rightkit_crypto::ct_eq(token.as_bytes(), expected.as_bytes()) => {
             // The owner token never crosses the network in clear text: the LAN
             // listener (`serve --lan`) serves guest links only.
             if on_lan {
@@ -143,7 +185,7 @@ pub(crate) async fn require_token(
             next.run(req).await
         }
         // Guest links: one session, read and (if granted) approve, nothing else.
-        Some(token) => match crate::guest_shares::resolve(&token) {
+        Some((token, _)) => match crate::guest_shares::resolve(&token) {
             Some(guest) => {
                 if !crate::guest_shares::guest_allows(req.method(), req.uri().path(), &guest) {
                     return (StatusCode::FORBIDDEN, "a guest link cannot do this").into_response();
@@ -165,28 +207,66 @@ fn is_health_probe(method: &Method, path: &str) -> bool {
 struct Bucket {
     tokens: f64,
     last: std::time::Instant,
+    /// Stable number for the log line; never derived from a credential.
+    client: u64,
+    refused: u64,
 }
 
 const RATE_PER_SEC: f64 = 200.0;
 const BURST: f64 = 400.0;
+/// Buckets are dropped once idle this long, when the table has grown past [`PRUNE_ABOVE`].
+const IDLE_BUCKET_SECS: u64 = 60;
+const PRUNE_ABOVE: usize = 256;
+/// A refusal is logged for a client when its count is 1, then once per this many.
+const REFUSAL_LOG_EVERY: u64 = 100;
+
+#[derive(Default)]
+struct Buckets {
+    by_client: std::collections::HashMap<String, Bucket>,
+    next_client: u64,
+}
 
 /// A coarse token-bucket rate limiter for the LAN listener only: 200 requests per second with a
-/// burst of 400. It exists to stop a runaway or hostile network client from pinning the daemon.
+/// burst of 400 for each client (client API R, D13). A client is the guest link a request
+/// presents; requests with no live guest link share one anonymous bucket, so the table is
+/// bounded by the number of live shares. A refusal is logged with the client's number. It exists
+/// to stop a runaway or hostile network client from pinning the daemon or starving the others.
 /// The owner listener's limiter is the loopback host's.
 #[derive(Clone)]
 pub(crate) struct LanRateLimiter {
-    inner: Arc<Mutex<Bucket>>,
+    inner: Arc<Mutex<Buckets>>,
 }
 
 impl LanRateLimiter {
     pub(crate) fn new() -> Self {
         Self {
-            inner: Arc::new(Mutex::new(Bucket {
-                tokens: BURST,
-                last: std::time::Instant::now(),
-            })),
+            inner: Arc::new(Mutex::new(Buckets::default())),
         }
     }
+}
+
+/// The bucket key of a request: the id of the live guest link it presents, else the shared
+/// anonymous key (the empty string, which no share id equals).
+fn client_key(req: &Request) -> String {
+    if !strict_owner_auth() {
+        // Off: one bucket for everyone, as before.
+        return String::new();
+    }
+    let bearer = req
+        .headers()
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|a| a.strip_prefix("Bearer "));
+    let query = || {
+        req.uri()
+            .query()
+            .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("access_token=")))
+    };
+    bearer
+        .or_else(query)
+        .and_then(crate::guest_shares::resolve)
+        .map(|guest| guest.share_id)
+        .unwrap_or_default()
 }
 
 pub(crate) async fn lan_rate_limit(
@@ -194,16 +274,52 @@ pub(crate) async fn lan_rate_limit(
     req: Request,
     next: Next,
 ) -> Response {
-    {
-        let mut b = lock_recover(&rl.inner, "rl.inner");
+    let key = client_key(&req);
+    let refusal = {
+        let mut table = lock_recover(&rl.inner, "rl.inner");
         let now = std::time::Instant::now();
+        if table.by_client.len() > PRUNE_ABOVE {
+            table
+                .by_client
+                .retain(|_, bucket| now.duration_since(bucket.last).as_secs() < IDLE_BUCKET_SECS);
+        }
+        let next_client = table.next_client;
+        let mut created = false;
+        let b = table.by_client.entry(key).or_insert_with(|| {
+            created = true;
+            Bucket {
+                tokens: BURST,
+                last: now,
+                client: next_client,
+                refused: 0,
+            }
+        });
         let elapsed = now.duration_since(b.last).as_secs_f64();
         b.last = now;
         b.tokens = (b.tokens + elapsed * RATE_PER_SEC).min(BURST);
-        if b.tokens < 1.0 {
-            return (StatusCode::TOO_MANY_REQUESTS, "rate limited").into_response();
+        let outcome = if b.tokens < 1.0 {
+            b.refused += 1;
+            Some((b.client, b.refused))
+        } else {
+            b.tokens -= 1.0;
+            None
+        };
+        if created {
+            table.next_client += 1;
         }
-        b.tokens -= 1.0;
+        outcome
+    };
+    if let Some((client, count)) = refusal {
+        if strict_owner_auth() && count % REFUSAL_LOG_EVERY == 1 {
+            tracing::warn!(
+                event = "lan_rate_limited",
+                client,
+                refused_requests = count,
+                path = %req.uri().path(),
+                "LAN request refused: this client is over its rate limit"
+            );
+        }
+        return (StatusCode::TOO_MANY_REQUESTS, "rate limited").into_response();
     }
     next.run(req).await
 }

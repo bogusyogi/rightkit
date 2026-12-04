@@ -9,6 +9,7 @@
 //! roster calls) is not enabled; its semantics are an open decision.
 
 mod declarations;
+mod read_allowlist;
 mod ts_strip;
 
 use crate::{
@@ -317,11 +318,9 @@ pub async fn execute_program_with_profile(
         Ok(source) => source,
         Err(error) => return ToolResult::error(error),
     };
-    let allowed: Vec<String> = tools
-        .iter()
-        .filter(|tool| !is_program_excluded(&tool.name))
-        .filter(|tool| profile == ProgramProfile::Workspace || !is_workspace_mutating(&tool.name))
-        .map(|tool| tool.name.clone())
+    let allowed: Vec<String> = read_allowlist::admitted_names(profile, tools)
+        .into_iter()
+        .filter(|n| !is_program_excluded(n))
         .collect();
     let pull_enabled = context_dispatcher.is_some();
     let deadline = Instant::now() + PROGRAM_TIMEOUT;

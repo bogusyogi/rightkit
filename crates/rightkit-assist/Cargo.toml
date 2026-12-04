@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-assist"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "The noticing loop for an always-on assistant: signals, sorting in code, booking extraction, a tools-off triage contract, typed facts, checks, standing instructions and occurrences, over a storage trait. Pure logic, no network, no model calls."
@@ -16,6 +16,7 @@ name = "rightkit_assist"
 path = "src/lib.rs"
 
 [dependencies]
+rightkit-agent-task-contract = { version = "0.1.3", path = "../rightkit-agent-task-contract" }
 rightkit-agent-engine-attention = { version = "0.2.1", path = "../rightkit-agent-engine-attention" }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs", "digest"] }
 rightkit-time = { version = "0.1.4", path = "../rightkit-time" }

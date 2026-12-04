@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.6
+
+- Additive. `hardware::memory_snapshot()` and `hardware::available_memory_bytes()`: installed memory, available memory and a `MemoryPressure` level (`Normal`, `Warning`, `Critical`), read in-process with no child process. macOS: free pages plus reclaimable file cache and purgeable pages from `sysctlbyname`, and the kernel's own level (`kern.memorystatus_vm_pressure_level`). Windows: `GlobalMemoryStatusEx` available physical memory. Elsewhere: `MemAvailable`. Where the OS gives no level, `hardware::pressure_from_available` sets Warning at 10 percent or less of installed memory available and Critical at 5 percent or less (`PRESSURE_WARNING_AVAILABLE_PERCENT`, `PRESSURE_CRITICAL_AVAILABLE_PERCENT`; provisional). `total_memory_bytes()` is unchanged; its Windows body now shares one helper with the new reader.
+- `suite::lease::ResidencyEvent`, `ResidencyRecord`, `record_residency_at_root`, `record_residency` and `read_residency_at_root`: an append-only residency journal, one JSON line per event (`coldStart`, `reload`, `pressureRecovery`, `idleUnload`, `pressureUnload`) with the app, the family, resident bytes per part and available memory, at `<suite root>/runtime/residency/<family>.jsonl`. It holds no prompt, text or path. Past 1 MiB (`RESIDENCY_JOURNAL_MAX_BYTES`) the next append moves it to `<family>.1.jsonl`, replacing an earlier one. It sits outside `runtime/model-use`, so store GC never reads it as a lease.
+- `Store::try_acquire_residency(family, single_generative)` and `Store::record_residency(family, event, resident_bytes, available_bytes)`: the lease and the journal beneath the store's own suite root (the parent of its models root) as the store's app, with no process-global root.
+- No existing item changed. Not compiled or run here.
+
+## 0.7.5
+
+- Additive. `suite::lease::try_acquire_residency` and `try_acquire_residency_at_roots`: the residency lease, one resident copy of a model family per machine. With `single_generative` true (the 8 GB tier) it also takes the new `suite::lease::GENERATIVE_SLOT_FAMILY`, so only one generative model is resident at a time; both locks are taken in lexical order or neither is held. Store GC already guards every runtime family, so it covers the new one. Not compiled or run here.
+
 ## 0.7.4
 
 - `catalog::WHISPER_GGML_ARCHIVE_SHA256` is the archive now stored at `rightsites-updates/heardright/whisper/windows/multi.tar.gz`: SHA-256 `7ae8e622b5774d55b09864d87986daba04bdf9cca7ad5b7a6fd801d2ef8c773f`, 543,689,243 bytes, one top-level `whisper-win/` dir holding `whisper_turbo_q5_k.bin` (the pinned `fcacbe37...` file). The old `e4fa834a...` archive is no longer stored anywhere. `catalog::WHISPER_COREML_ARCHIVE.sha256` is the macOS archive now stored at `rightsites-updates/heardright/whisper/macos/multi.tar.gz`: SHA-256 `ce29ffadc19470f5056b4bf49cc14f029daee6ec095662708d338f54f12e7e5c`, 467,395,015 bytes, one top-level `whisper-multi/` dir packed from HeardRight `model_registry/coreml/whisper-multi`. The old `046ce2ae...` archive is no longer stored either. No API change.

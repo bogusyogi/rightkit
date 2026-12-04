@@ -401,6 +401,67 @@ pub fn total_memory_bytes() -> Option<u64> {
     platform_memory_bytes().map(|bytes| bytes as u64)
 }
 
+/// How hard the machine is pressed for memory right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MemoryPressure {
+    Normal,
+    Warning,
+    Critical,
+}
+
+/// Available memory at or under this share of installed memory is [`MemoryPressure::Warning`]
+/// where the operating system gives no pressure level of its own (Windows, Linux). Provisional
+/// until a working day is measured.
+pub const PRESSURE_WARNING_AVAILABLE_PERCENT: u64 = 10;
+/// Available memory at or under this share of installed memory is [`MemoryPressure::Critical`]
+/// where the operating system gives no pressure level of its own. Provisional.
+pub const PRESSURE_CRITICAL_AVAILABLE_PERCENT: u64 = 5;
+
+/// Installed and available memory with the pressure level, read at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemorySnapshot {
+    pub total_bytes: u64,
+    /// Memory a new allocation can take without the system evicting running work: free pages plus
+    /// reclaimable file cache (macOS), available physical memory (Windows), `MemAvailable` (Linux).
+    pub available_bytes: u64,
+    pub pressure: MemoryPressure,
+}
+
+/// Pressure level from the available share of installed memory, for platforms with no level of
+/// their own. Zero installed memory is [`MemoryPressure::Critical`].
+pub fn pressure_from_available(total_bytes: u64, available_bytes: u64) -> MemoryPressure {
+    if total_bytes == 0 {
+        return MemoryPressure::Critical;
+    }
+    let percent = (u128::from(available_bytes.min(total_bytes)) * 100) / u128::from(total_bytes);
+    if percent <= u128::from(PRESSURE_CRITICAL_AVAILABLE_PERCENT) {
+        MemoryPressure::Critical
+    } else if percent <= u128::from(PRESSURE_WARNING_AVAILABLE_PERCENT) {
+        MemoryPressure::Warning
+    } else {
+        MemoryPressure::Normal
+    }
+}
+
+/// Installed memory, available memory and pressure level, read in-process (no child process).
+/// `None` when the platform does not answer. On macOS the pressure level is the kernel's own
+/// (`kern.memorystatus_vm_pressure_level`); elsewhere it comes from [`pressure_from_available`].
+pub fn memory_snapshot() -> Option<MemorySnapshot> {
+    let (total_bytes, available_bytes, level) = platform_memory_status()?;
+    Some(MemorySnapshot {
+        total_bytes,
+        available_bytes,
+        pressure: level.unwrap_or_else(|| pressure_from_available(total_bytes, available_bytes)),
+    })
+}
+
+/// Available memory in bytes; see [`MemorySnapshot::available_bytes`].
+pub fn available_memory_bytes() -> Option<u64> {
+    memory_snapshot().map(|snapshot| snapshot.available_bytes)
+}
+
 /// Tiered memory needs of a local model, in GB: the smallest size that runs at all and the size
 /// that runs well, for system RAM and, when the model is GPU-offloaded, for VRAM. Unlike
 /// [`Requirements`], which gives one figure per hardware class, this drives [`Hardware::tiered_fit`].
@@ -580,6 +641,65 @@ fn round1(v: f64) -> f64 {
     (v * 10.0).round() / 10.0
 }
 
+/// One unsigned `sysctlbyname` value of 4 or 8 bytes; `None` when the name is unknown.
+#[cfg(target_os = "macos")]
+fn sysctl_uint(name: &std::ffi::CStr) -> Option<u64> {
+    use std::ffi::{c_char, c_int, c_void};
+    extern "C" {
+        fn sysctlbyname(
+            name: *const c_char,
+            oldp: *mut c_void,
+            oldlenp: *mut usize,
+            newp: *mut c_void,
+            newlen: usize,
+        ) -> c_int;
+    }
+    let mut buffer = [0u8; 8];
+    let mut len = buffer.len();
+    // SAFETY: `name` is NUL-terminated; `buffer` is an 8-byte buffer and `len` tells the kernel
+    // so; no new value is set (`newp` is null and `newlen` is 0).
+    let status = unsafe {
+        sysctlbyname(
+            name.as_ptr(),
+            buffer.as_mut_ptr().cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    match len {
+        4 => Some(u64::from(u32::from_le_bytes([
+            buffer[0], buffer[1], buffer[2], buffer[3],
+        ]))),
+        8 => Some(u64::from_le_bytes(buffer)),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn platform_memory_status() -> Option<(u64, u64, Option<MemoryPressure>)> {
+    let total = total_memory_bytes()?;
+    let page = sysctl_uint(c"hw.pagesize")?;
+    let free = sysctl_uint(c"vm.page_free_count")?;
+    let cached = sysctl_uint(c"vm.page_pageable_external_count").unwrap_or(0);
+    let purgeable = sysctl_uint(c"vm.page_purgeable_count").unwrap_or(0);
+    let available = free
+        .saturating_add(cached)
+        .saturating_add(purgeable)
+        .saturating_mul(page)
+        .min(total);
+    let level = sysctl_uint(c"kern.memorystatus_vm_pressure_level").and_then(|level| match level {
+        1 => Some(MemoryPressure::Normal),
+        2 => Some(MemoryPressure::Warning),
+        4 => Some(MemoryPressure::Critical),
+        _ => None,
+    });
+    Some((total, available, level))
+}
+
 #[cfg(target_os = "macos")]
 fn platform_memory_bytes() -> Option<f64> {
     use std::ffi::{c_char, c_int, c_void};
@@ -608,8 +728,9 @@ fn platform_memory_bytes() -> Option<f64> {
     (status == 0 && len == std::mem::size_of::<u64>()).then_some(bytes as f64)
 }
 
+/// `(total, available)` physical memory in bytes from `GlobalMemoryStatusEx`.
 #[cfg(target_os = "windows")]
-fn platform_memory_bytes() -> Option<f64> {
+fn windows_memory_status() -> Option<(u64, u64)> {
     #[repr(C)]
     struct MemoryStatusEx {
         length: u32,
@@ -641,13 +762,42 @@ fn platform_memory_bytes() -> Option<f64> {
     if unsafe { GlobalMemoryStatusEx(&mut s) } == 0 {
         return None;
     }
-    Some(s.total_phys as f64)
+    Some((s.total_phys, s.avail_phys))
+}
+
+#[cfg(target_os = "windows")]
+fn platform_memory_bytes() -> Option<f64> {
+    windows_memory_status().map(|(total, _)| total as f64)
+}
+
+#[cfg(target_os = "windows")]
+fn platform_memory_status() -> Option<(u64, u64, Option<MemoryPressure>)> {
+    let (total, available) = windows_memory_status()?;
+    Some((total, available.min(total), None))
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn platform_memory_bytes() -> Option<f64> {
     let text = std::fs::read_to_string("/proc/meminfo").ok()?;
     crate::android::meminfo_total_bytes(&text)
+}
+
+/// `MemAvailable` from `/proc/meminfo` text, in bytes.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn meminfo_available_bytes(text: &str) -> Option<u64> {
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("MemAvailable:"))?;
+    let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    kib.checked_mul(1024)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn platform_memory_status() -> Option<(u64, u64, Option<MemoryPressure>)> {
+    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let total = crate::android::meminfo_total_bytes(&text)? as u64;
+    let available = meminfo_available_bytes(&text)?.min(total);
+    Some((total, available, None))
 }
 
 #[cfg(target_os = "macos")]

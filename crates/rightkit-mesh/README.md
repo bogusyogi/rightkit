@@ -12,9 +12,9 @@ Moved into RightKit from the Pulse repository (`pulse-mesh`, bogusyogi/pulse#138
 | Identity and trust | `src/identity.rs` | The host's device seed becomes the iroh secret key, so the endpoint id is the device's public key. Trust is the host's registry, read through `PeerTrust` on every handshake. No second device list. |
 | Mailbox (offline devices) | `src/mailbox/`, `src/bin/rightkit-mesh-mailbox.rs` | ALPN `right/mbox/1`. Deposit, collect, ack, set_allow. The recipient dials out and pulls; the server deletes on ack or after 7 days; only 64 KB items are stored. |
 | Seal and keys | `src/seal.rs`, `src/keys.rs` | ChaCha20-Poly1305, HKDF-SHA256 per item, per-pairing per-direction keys exchanged on the first live connection (ALPN `right/keys/1`). ring only. |
-| Sync reconciliation | `src/sync.rs` | ALPN `right/sync/1`. "What do you have since X" by record id and version; application supplies a `RecordStore`. |
+| Sync reconciliation | `src/sync.rs` | ALPN `right/sync/1`. "What do you have since X" by record id and version; application supplies a `RecordStore`. `sync::collections` names the circle collections once (and the one a household link carries); `CollectionGate` restricts a store to a link's collections; `supersedes` is the shared merge rule (versions only rise, a tombstone wins). |
 | Caps and transfers | `src/caps.rs`, `src/transfer.rs` | D7: 25 MB per relayed transfer, 10 MB per relayed clipboard or phone image or chat attachment, 250 MB per circle per month, screens direct-only. Phone images wait for a direct path first (default 5 s), then relay as the capped fallback. |
-| Owner circle (D4) | `src/circle.rs` | Introductions add a device with no grants; members may revoke third devices (revoke-only). |
+| Owner circle (D4) | `src/circle.rs` | Introductions add a device with no grants; members may revoke third devices (revoke-only). Revoke and wipe: a revoke record read at next start, a wipe notice and acknowledgement (pending until acknowledged), the membership revision and the owner-only deadman (off, 30 days). A household link carries share-grant views only. |
 | Settings | `src/settings.rs` | Documented defaults; see `docs/settings.md`, "Device mesh". |
 
 

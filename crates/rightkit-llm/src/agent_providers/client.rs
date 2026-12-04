@@ -1254,6 +1254,7 @@ impl OpenAiCompatClient {
                 .sends_prompt_cache_key()
                 .then(|| metadata.stable_prefix_key.clone())
                 .flatten(),
+            prompt_cache_retention: self.prompt_cache_retention_for_route().map(str::to_string),
             parallel_tool_calls,
             response_format: metadata.response_schema.as_ref().map(chat_response_format),
         }

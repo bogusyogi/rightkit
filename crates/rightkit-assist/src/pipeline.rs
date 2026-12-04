@@ -9,7 +9,7 @@
 use crate::booking;
 use crate::calendar::{self, InboundEvent};
 use crate::checks;
-use crate::facts::{Fact, FactBody, Origin};
+use crate::facts::{Bill, Fact, FactBody, Origin};
 use crate::instruction::{self, FireOutcome};
 use crate::signal::{SettledBy, Signal, SignalState, Source};
 use crate::sort::{self, address_of, Category, InboundMail};
@@ -62,7 +62,12 @@ fn store_facts(
     added: &mut Vec<String>,
     findings: &mut Vec<NewInboxItem>,
 ) -> Result<(), String> {
-    for body in bodies {
+    // A bill is derived from the signal's own typed facts (an amount the owner owes with a due date, and the vendor).
+    let bills: Vec<FactBody> = Bill::from_batch(&bodies)
+        .into_iter()
+        .map(FactBody::Bill)
+        .collect();
+    for body in bodies.into_iter().chain(bills) {
         let fact = {
             let signal = state
                 .signals
@@ -70,6 +75,16 @@ fn store_facts(
                 .ok_or_else(|| "no such signal".to_string())?;
             Fact::new(signal, origin, body, now)
         };
+        // The same booking or bill in another message (a forward, a reminder, a resend) is the one fact, not a
+        // second: nothing is added, so no second Inbox item follows.
+        if fact.body.is_kept_once()
+            && state
+                .facts
+                .values()
+                .any(|f| f.signal_id != signal_id && f.body == fact.body)
+        {
+            continue;
+        }
         let id = fact.id.clone();
         if state.insert_fact(fact) {
             added.push(id);

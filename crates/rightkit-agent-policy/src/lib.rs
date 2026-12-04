@@ -67,8 +67,10 @@ pub use net_guard::{
     resolve_then_reject_private_allow_loopback, NetGuardError,
 };
 pub use owning_process::{
+    daemon_self_protection, daemon_self_protection_exec_reason, daemon_self_protection_reason,
     owning_process_kill_reason, protected_process_name, register_daemon_lock_path,
-    set_host_product_name, set_protected_process_name, OwningProcess, DEFAULT_HOST_PRODUCT_NAME,
+    register_protected_state_path, set_daemon_self_protection, set_host_product_name,
+    set_protected_process_name, OwningProcess, DEFAULT_HOST_PRODUCT_NAME,
     DEFAULT_PROTECTED_PROCESS_NAME,
 };
 pub use pdp::{
@@ -80,7 +82,10 @@ pub use provenance::{
     memory_write_is_authorized, memory_write_requires_approval, shell_durable_write_is_authorized,
     ContentOrigin, ContentProvenance, DurableWriteKind,
 };
-pub use sandbox_escalation::{evaluate_escalation, EscalationOutcome, RecognizedDenialCategory};
+pub use sandbox_escalation::{
+    evaluate_escalation, sandbox_denial_prompt, EscalationOutcome, RecognizedDenialCategory,
+    SandboxDenialPrompt,
+};
 pub use sandbox_policy::{
     resolve_sandbox_policy, SandboxPolicyResolution, SandboxPolicySource, SandboxTier,
 };

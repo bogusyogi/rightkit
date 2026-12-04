@@ -101,6 +101,7 @@ mod tool_loop_idempotency;
 use config::normalize_mcp_channel;
 pub use config::SessionEngineConfig;
 pub use loop_detector_config::LoopDetectorConfig;
+pub use prompt_cache_plumbing::WarmStartPolicy;
 pub use session_controls::retire_session_compaction_state;
 pub(crate) use tool_loop_idempotency::IdempotencyAxis;
 #[path = "engine_composition.rs"]

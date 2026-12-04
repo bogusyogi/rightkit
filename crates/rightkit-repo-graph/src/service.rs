@@ -1159,6 +1159,22 @@ impl NativeService {
         request: BlueprintRequest,
         cancellation: CancellationToken,
     ) -> BlueprintResponse {
+        let status_read = matches!(request.method, Operation::Status | Operation::DbStatus);
+        if status_read {
+            // `status` is a read of the store's envelope and receipts. It never waits for the
+            // service to be ready, for a start that is backing off, or for a build in flight
+            // (bogusyogi/rightkit#2017); it reports that activity beside the store's state.
+            let mut response = self.operation.dispatch(request, cancellation);
+            if response.ok {
+                if let Some(Value::Object(object)) = response.result.as_mut() {
+                    let snapshot = self.activity_snapshot();
+                    let activity = snapshot.get("activity").cloned().unwrap_or(Value::Null);
+                    object.insert("service".into(), snapshot);
+                    object.insert("activity".into(), activity);
+                }
+            }
+            return response;
+        }
         if self.status() != ServiceStatus::Running {
             return BlueprintResponse::failure(
                 Some(request.request_id.clone()),
@@ -1269,6 +1285,44 @@ impl NativeService {
             }
         }
         response
+    }
+
+    /// What the service is doing, read without waiting on any lock: `building` while a
+    /// build or refresh is in flight, `backoff` while a failing rebuild is held off, `idle`
+    /// otherwise, `unknown` when a lock is busy at this instant. Used by `status`.
+    fn activity_snapshot(&self) -> Value {
+        let mut building = None;
+        if let Ok(state) = self.dedup.try_lock() {
+            building = Some(!state.inflight.is_empty());
+        }
+        let mut service_state = Value::Null;
+        let mut backoff_remaining_ms = Value::Null;
+        let mut pending = Value::Null;
+        if let Ok(inner) = self.inner.try_lock() {
+            service_state = Value::from(inner.status.as_str());
+            pending = Value::from(inner.pending_refreshes.len() as u64);
+            if let Some(at) = inner.replay_retry_at {
+                let remaining = at.saturating_duration_since(Instant::now());
+                if !remaining.is_zero() {
+                    backoff_remaining_ms = Value::from(remaining.as_millis() as u64);
+                }
+            }
+        }
+        let activity = if building == Some(true) {
+            "building"
+        } else if !backoff_remaining_ms.is_null() {
+            "backoff"
+        } else if building.is_none() {
+            "unknown"
+        } else {
+            "idle"
+        };
+        serde_json::json!({
+            "activity": activity,
+            "serviceStatus": service_state,
+            "pendingRefreshes": pending,
+            "backoffRemainingMs": backoff_remaining_ms,
+        })
     }
 
     /// Number of Build/Refresh executions performed by this resident owner.

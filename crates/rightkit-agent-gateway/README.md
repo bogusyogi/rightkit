@@ -12,3 +12,5 @@ Adapters:
 * `rightkit-remote-gateway`: files, terminals, screen and the rest for one owner (Pulse), on the door, the read-only door check, the best-effort activity row, the stamp and the redaction.
 
 Version 0.3.0 is this core. Versions 0.1 and 0.2 of this package were MailRight's mail gateway, now `rightkit-mail-gateway`.
+
+From 0.3.2 (feature `sql`) the registry also gives each agent an isolation identity (`registry::isolation_of`) and a tool list (`registry::set_tools`, `tools_of`), and `access::admit_tool` checks a call against the one exposure table that `rightkit-agent-tools` builds, through the `access::ExposedTools` trait.

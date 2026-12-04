@@ -24,6 +24,14 @@ the decider is proven.
   one claimant wins, and settles it done or failed; a claim nobody settles is settled after a crash or
   timeout as the app's reconciler says, else as `unknown_outcome`; never retried), `revoke` and
   `revoke_where` (a pending or approved request withdrawn before use).
+* **Four answers.** `Answer` (once, this conversation, always here, deny) maps onto `Grant` (`Once`,
+  `Idle`, `Open`); `rules::answer` decides with one. A conversation-wide or standing answer is refused for
+  `Class::PROTECTED` (send, publish, delete).
+* **Mandate** (`mandate`). A standing instruction to pay: per-act limit, cumulative limit over a `Period`,
+  one executor computer, expiry, signature (signed in `rightkit-owner-approvals`). `Mandate::check` answers
+  allowed, exceeds or mismatch; `MandateLedger` reserves budget before a payment and settles after, by effect
+  key, in the executor's journal only. `RulePreview` holds the allow, ask and deny examples shown at
+  confirmation.
 * **Audit before effect.** `Audited` wraps any store so the app's `Audit` row is durable before every
   filing and every move; a failed append changes nothing.
 * **Stores.** The `Store` trait (atomic `transition`), `MemoryStore` (nothing on disk approves; a restart

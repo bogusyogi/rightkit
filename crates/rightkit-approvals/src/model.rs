@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::digest::bind_of;
-use crate::error::Error;
+use crate::error::{Error, Refusal};
 
 /// Domain tag of [`Binding::digest`].
 const BINDING_DOMAIN: &[u8] = b"rightkit.approval.binding.v1";
@@ -314,6 +314,209 @@ impl Binding {
             destination: destination.into(),
             expires_ms,
             revision,
+        }
+    }
+}
+
+/// An act class a scope-wide answer may never cover: each act of the class is approved on its
+/// own, bound to its own digest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Class {
+    /// Sends something to someone (mail, message, form).
+    Send,
+    /// Makes something public.
+    Publish,
+    /// Deletes something.
+    Delete,
+}
+
+impl Class {
+    /// Every class a scope-wide answer is refused for.
+    pub const PROTECTED: [Class; 3] = [Class::Send, Class::Publish, Class::Delete];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Class::Send => "send",
+            Class::Publish => "publish",
+            Class::Delete => "delete",
+        }
+    }
+
+    /// The class an app word names (`send`, `publish`, `delete`, any letter case), or `None`.
+    pub fn of_kind(kind: &str) -> Option<Class> {
+        Class::PROTECTED
+            .into_iter()
+            .find(|class| kind.trim().eq_ignore_ascii_case(class.as_str()))
+    }
+}
+
+/// How long the two timed answers last, set by the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnswerTerms {
+    /// How long a one-act approval stays usable after the decision ([`Grant::Once`]).
+    pub once_valid_ms: u64,
+    /// How long a conversation may sit idle before its approval lapses ([`Grant::Idle`]).
+    pub idle_ms: u64,
+}
+
+/// The four answers to an approval request, as the card and the phone sheet offer them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    /// This one act.
+    Once,
+    /// This conversation: every act of the scope until the conversation idles out
+    /// ([`Grant::Idle`]).
+    Conversation,
+    /// Always here: every act of the scope until revoked ([`Grant::Open`]).
+    Always,
+    /// No.
+    Deny,
+}
+
+impl Answer {
+    /// Whether the answer approves.
+    pub fn approves(self) -> bool {
+        !matches!(self, Answer::Deny)
+    }
+
+    /// Whether the answer covers more than the one act (a scope-wide answer).
+    pub fn is_scope_wide(self) -> bool {
+        matches!(self, Answer::Conversation | Answer::Always)
+    }
+
+    /// The [`Grant`] the answer gives: `Once` is [`Grant::Once`], `Conversation` is
+    /// [`Grant::Idle`], `Always` is [`Grant::Open`], `Deny` gives none (`Ok(None)`). A
+    /// scope-wide answer for a [`Class::PROTECTED`] class is refused (`approval_scope_class`).
+    pub fn grant(
+        self,
+        class: Option<Class>,
+        terms: &AnswerTerms,
+    ) -> Result<Option<Grant>, Refusal> {
+        if let (true, Some(class)) = (self.is_scope_wide(), class) {
+            return Err(Refusal::new(
+                "approval_scope_class",
+                format!(
+                    "a {} is approved one act at a time; a conversation-wide or standing answer cannot cover it",
+                    class.as_str()
+                ),
+            ));
+        }
+        Ok(match self {
+            Answer::Once => Some(Grant::Once {
+                valid_ms: terms.once_valid_ms,
+            }),
+            Answer::Conversation => Some(Grant::Idle {
+                idle_ms: terms.idle_ms,
+            }),
+            Answer::Always => Some(Grant::Open),
+            Answer::Deny => None,
+        })
+    }
+}
+
+impl Grant {
+    /// Whether the grant covers more than one act.
+    pub fn is_scope_wide(&self) -> bool {
+        !matches!(self, Grant::Once { .. })
+    }
+
+    /// The answer this grant came from; an `Idle` or `Until` grant reads as `Conversation`.
+    pub fn answer(&self) -> Answer {
+        match self {
+            Grant::Once { .. } => Answer::Once,
+            Grant::Idle { .. } | Grant::Until { .. } => Answer::Conversation,
+            Grant::Open => Answer::Always,
+        }
+    }
+}
+
+/// One example shown beside a compiled rule.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Example {
+    /// The case in plain words.
+    pub text: String,
+    /// The amount in minor units when the case is about money.
+    #[serde(default)]
+    pub amount_minor: Option<u64>,
+}
+
+/// A compiled rule shown for confirmation: the plain words, the compiled text and examples at
+/// the boundary values that the rule allows, asks about and denies. The owner confirms this
+/// exact revision on their device; any change to it is a new revision and voids the confirmation.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RulePreview {
+    /// The owner's own words.
+    pub words: String,
+    /// The rule as compiled, as shown.
+    pub compiled: String,
+    pub revision: u64,
+    #[serde(default)]
+    pub allow: Vec<Example>,
+    #[serde(default)]
+    pub ask: Vec<Example>,
+    #[serde(default)]
+    pub deny: Vec<Example>,
+}
+
+/// Domain tag of [`RulePreview::digest`].
+const PREVIEW_DOMAIN: &[u8] = b"rightkit.approval.rule-preview.v1";
+
+impl RulePreview {
+    /// Refuses a preview that cannot be confirmed: blank words or compiled text, or no example
+    /// in one of the three lists (`rule_preview_incomplete`).
+    pub fn check(&self) -> Result<(), Refusal> {
+        if self.words.trim().is_empty() || self.compiled.trim().is_empty() {
+            return Err(Refusal::new(
+                "rule_preview_incomplete",
+                "a rule preview needs the words and the compiled rule",
+            ));
+        }
+        if self.allow.is_empty() || self.ask.is_empty() || self.deny.is_empty() {
+            return Err(Refusal::new(
+                "rule_preview_incomplete",
+                "a rule preview needs at least one allow, one ask and one deny example",
+            ));
+        }
+        Ok(())
+    }
+
+    /// One hex SHA-256 over everything shown, revision included: the value the owner's
+    /// confirmation is bound to (put it in [`Binding::args`]).
+    pub fn digest(&self) -> String {
+        let mut parts: Vec<Vec<u8>> = vec![
+            self.words.as_bytes().to_vec(),
+            self.compiled.as_bytes().to_vec(),
+            self.revision.to_be_bytes().to_vec(),
+        ];
+        for (tag, list) in [
+            ("allow", &self.allow),
+            ("ask", &self.ask),
+            ("deny", &self.deny),
+        ] {
+            parts.push(tag.as_bytes().to_vec());
+            parts.push((list.len() as u64).to_be_bytes().to_vec());
+            for example in list {
+                parts.push(example.text.as_bytes().to_vec());
+                parts.push(match example.amount_minor {
+                    Some(amount) => [&[1u8][..], &amount.to_be_bytes()[..]].concat(),
+                    None => vec![0u8],
+                });
+            }
+        }
+        let mut refs: Vec<&[u8]> = vec![PREVIEW_DOMAIN];
+        refs.extend(parts.iter().map(Vec::as_slice));
+        bind_of(&refs)
+    }
+
+    /// A binding to this exact preview at its revision.
+    pub fn binding(&self, destination: impl Into<String>, expires_ms: u64) -> Binding {
+        Binding {
+            args: self.digest(),
+            destination: destination.into(),
+            expires_ms,
+            revision: self.revision,
         }
     }
 }

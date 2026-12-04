@@ -4,6 +4,20 @@ Repository code graph: tree-sitter extraction across 30+ languages, symbol/refer
 
 Moved into RightKit from `membrane-blueprint` (engine) on 2026-11-01.
 
+## Answer label, timing and status in 0.4.0
+
+- Every read answer carries `answerLabel` with four parts: `freshness`, `coverage`, `precision`, `completeness`. `callers`-style questions (`impact`, `changes`, `expand`, `path`, `neighborhood`, `traverse`) answer `completeness.level: lower_bound` with named causes; `recall`, `search` and `architecture` answer `ranked`. Nothing says `exact`: that needs a certificate this engine does not issue yet, and an empty result is never proof of absence.
+- Every answer except `build`, `refresh` and `export` carries `timing` in microseconds (`processStart`, `connection`, `freshness`, `query`, `serialization`, summing to `totalUs`). Pass `input.processStartedAtMs` to have process start measured.
+- `status` answers from the envelope and receipt only and never waits on a build; the resident adds `activity` (`building`, `backoff`, `idle`) and `service`. `cli::status_all(roots, deadline_ms)` answers many roots at once.
+- Store schema is version 2 (`refs`, evidence-site and tier columns, covering indexes). An older store is set aside and rebuilt; its named snapshots are carried over.
+
+## Analysis scope in 0.4.0
+
+- Secret files are never read. A file named `.env`, `.env.*` (not `.env.example`, `.env.sample`, `.env.template`), `*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ed25519*`, `id_ecdsa*`, `credentials` and `secrets` (bare, or with a `.json`, `.yaml`, `.yml`, `.toml`, `.ini`, `.xml` or `.txt` extension; source files such as `secrets.rs` stay in scope), `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `*.keystore` or `*.jks` gets no node, hash or text, in the full walk and in the watcher alike.
+- The git origin URL is stored without `user:password@` or `token@`.
+- `.blueprintignore`: a file in the repository root, gitignore syntax (`#` comments, `dir/`, `*.log`, `**/evidence/`), read at the start of every scan and reloaded by the watcher when it changes. It removes files and directories from the graph, for example generated evidence logs. It cannot bring back a file the secret list or `.gitignore` removes. Up to 256 KiB.
+- Every labelled answer shows the scope in `answerLabel.scope`: the deny patterns, the `.blueprintignore` patterns and state, and counts of files skipped (never their paths).
+
 ## Operations new or changed in 0.3.5
 
 - `build`, `refresh`: after publishing (or finding the generation unchanged) they project the indexed Markdown documents into claims, claim-code joins and supersession rows, and answer `documentProjection`.

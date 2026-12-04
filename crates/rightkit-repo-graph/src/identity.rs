@@ -222,7 +222,23 @@ fn read_origin(root: &Path) -> Option<String> {
     .ok()
     .map(|output| String::from_utf8_lossy(&output.bytes).trim().to_owned())
     .filter(|value| !value.is_empty());
-    command_origin.or_else(|| read_origin_from_git_config(root))
+    command_origin
+        .or_else(|| read_origin_from_git_config(root))
+        .map(|origin| strip_url_credentials(&origin))
+}
+
+/// Drop `user:password@` and `token@` from the authority of a URL with a scheme. A scp-style
+/// remote (`git@host:path`) has no credential field and is returned unchanged.
+pub fn strip_url_credentials(raw: &str) -> String {
+    let Some((scheme, rest)) = raw.split_once("://") else {
+        return raw.to_owned();
+    };
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(authority_end);
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    format!("{scheme}://{host}{tail}")
 }
 
 fn read_origin_from_git_config(root: &Path) -> Option<String> {
@@ -306,5 +322,30 @@ fn canonical_json(value: &Value) -> String {
                     .join(",")
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod credential_tests {
+    use super::strip_url_credentials;
+
+    #[test]
+    fn credentials_are_dropped_from_url_authorities() {
+        assert_eq!(
+            strip_url_credentials("https://user:pw@github.com/o/r.git"),
+            "https://github.com/o/r.git"
+        );
+        assert_eq!(
+            strip_url_credentials("https://ghp_token@github.com/o/r"),
+            "https://github.com/o/r"
+        );
+        assert_eq!(
+            strip_url_credentials("git@github.com:o/r.git"),
+            "git@github.com:o/r.git"
+        );
+        assert_eq!(
+            strip_url_credentials("https://github.com/o/r"),
+            "https://github.com/o/r"
+        );
     }
 }

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.2
+
+Written, not compiled, not installed, no journey run. Additive: no existing table, column, function or event changes; a journal at schema 2 gains three tables through one migration (schema 3). Package JRN-1 of the Prana plan, binding delta C01, C14, C15, C23. Depends on `rightkit-agent-task-contract` 0.1.3 (now the minimum).
+
+- Schema 3 (`JOURNAL_SCHEMA_VERSION` 3), migration `journal_v3_records`, with a `down`. Up creates `pulse_records`, `pulse_mandate_reservations` and `pulse_tool_picks` and one metadata key (`record_seq`, made at first write). `rollback_journal(conn, 2)` drops exactly those, offline, and loses their rows; export first. A binary that reads schema 2 refuses a schema 3 journal (`journal_schema_newer`) until it is rolled back.
+- Shared records (`pulse_records`): one row per record, `(collection, record_id)`, a version that only rises, a local change number for sync reads, a tombstone flag, the contract record as JSON, and the parent and place it belongs to. Collections: thread, message, task (task links), claim, human-request, approval, mandate, effect, schedule, instruction, device, grant. `put_record`, `get_record`, `tombstone_record` (erases the body; wins over any live version and refuses later writes), `changes_since`, `head_seq`, `apply_remote` (stores only; a tombstone beats a live copy, a higher version beats a lower, equal versions settle by writer id then body so both sides converge; never starts a run).
+- Typed calls over it, each inside the caller's transaction: `post_message` (one thread per person, next order number, a retried message id is the same message, the thread advances with it), `link_message_task`, `read_messages`, `begin_task` (task links with origin device and runner, and the first claim, in one unit; a claim on the originating computer must be confirmed on the `Originated` basis), `put_claim` (keyed by occurrence id for schedules and mail so competing claims collide on one record; older generation refused; same generation competes by `Claim::beats`), `confirm_claim`, `set_runner`, `put_effect` (states move only by the contract's table; the key, digest, class and claim generation are fixed), `effects_for_task`, `held_effects`, `check_effect_retry` (`intended` and `uncertain` block a retry).
+- Mandate reservation rows, local to the executor computer and never replicated: `reserve_mandate` holds budget atomically with the cap check, refuses any computer but the executor, a second currency and a repeat of an effect key with other terms; `settle_reservation`, `release_reservation`, `mandate_spent`. An effect of unknown outcome keeps its reservation.
+- Tool-pick rows, local and never replicated: `record_tool_pick` (request, the closed list of tools offered, the tool used, the outcome of a finished task; one row per task), `tool_picks_unexported`, `mark_tool_picks_exported`.
+- Left to the callers (not in this crate's write set or not its logic): wiring `agent_request.rs` and the engine methods to these calls, sealing records at rest with the circle key and the trusted-peer check on reads (the `RecordStore` over this journal), the sync round that confirms a background claim, the provider reconcilers, the export files.
+
 ## 0.1.1
 
 - Logic moved from Pulse into this crate (bogusyogi/pulse#643): see the module docs for what each new module holds.

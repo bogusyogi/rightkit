@@ -18,7 +18,7 @@
 use crate::model::*;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
@@ -246,4 +246,207 @@ impl Leases {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Hands ladder, foreground lease and step-chooser seam (Prana HND-1).
+//
+// Interface only. Nothing in this section runs an effect or is wired into `act`; the
+// implementation lands with HND-2. Additive: the per-pid fence above is unchanged.
+// ---------------------------------------------------------------------------
+
+/// One rung of the hands ladder, cheapest and least intrusive first. Ordering is the ladder
+/// order: `Api < Browser < Accessibility < Screen`. A step never goes up a rung unless the plan
+/// allows it, and the rung that ran is recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Rung {
+    /// The app's own API or in-app control channel.
+    Api,
+    /// A browser driven through its own automation surface (`rightkit-browser`, not this crate).
+    Browser,
+    /// Accessibility: AX / UIA actions on a named element.
+    Accessibility,
+    /// The screen: addressed or foreground input at a point. Only this rung takes the foreground.
+    Screen,
+}
+
+/// The ladder from first to last.
+pub const LADDER: [Rung; 4] = [Rung::Api, Rung::Browser, Rung::Accessibility, Rung::Screen];
+
+impl Rung {
+    pub fn label(self) -> &'static str {
+        match self {
+            Rung::Api => "api",
+            Rung::Browser => "browser",
+            Rung::Accessibility => "accessibility",
+            Rung::Screen => "screen",
+        }
+    }
+
+    /// The next rung up, or `None` at the top.
+    pub fn next(self) -> Option<Rung> {
+        match self {
+            Rung::Api => Some(Rung::Browser),
+            Rung::Browser => Some(Rung::Accessibility),
+            Rung::Accessibility => Some(Rung::Screen),
+            Rung::Screen => None,
+        }
+    }
+
+    /// The engine tiers this rung is carried out by in this crate. `Browser` has none here: its
+    /// effects run in `rightkit-browser` and are reported against this rung by the caller.
+    pub fn tiers(self) -> &'static [Tier] {
+        match self {
+            Rung::Api => &[Tier::InApp],
+            Rung::Browser => &[],
+            Rung::Accessibility => &[Tier::Semantic],
+            Rung::Screen => &[Tier::Targeted, Tier::Foreground],
+        }
+    }
+
+    /// True when acting on this rung moves the owner's pointer or keyboard focus, so the
+    /// foreground lease must be held first.
+    pub fn needs_foreground(self) -> bool {
+        matches!(self, Rung::Screen)
+    }
+}
+
+/// How far up the ladder a task may go: the rungs from `Api` up to and including `max`.
+#[derive(Clone)]
+pub struct LadderPlan {
+    pub max: Rung,
+    /// The step chooser. `None` (the default) means no chooser is installed.
+    pub chooser: Option<Arc<dyn StepChooser>>,
+}
+
+impl LadderPlan {
+    pub fn up_to(max: Rung) -> Self {
+        LadderPlan { max, chooser: None }
+    }
+    pub fn chooser(mut self, chooser: Arc<dyn StepChooser>) -> Self {
+        self.chooser = Some(chooser);
+        self
+    }
+    /// The rungs this plan may use, in ladder order.
+    pub fn rungs(&self) -> impl Iterator<Item = Rung> + '_ {
+        LADDER.iter().copied().take_while(move |r| *r <= self.max)
+    }
+    pub fn allows(&self, rung: Rung) -> bool {
+        rung <= self.max
+    }
+}
+
+/// Who holds the one foreground, as the overlay shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForegroundState {
+    /// Nobody: the owner has it and no agent step is using it.
+    Free,
+    /// An agent holds it. `rung` is the rung of the step it is running.
+    Held {
+        holder: String,
+        epoch: u64,
+        rung: Rung,
+    },
+    /// The owner used the keyboard or mouse during a held step. The step is stopped and the
+    /// lease stays parked until [`ForegroundLease::resolve`] says what happens next.
+    TakenBack { holder: String, epoch: u64 },
+}
+
+/// What happens to a step the owner interrupted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnTakeback {
+    /// Re-check the target (freshness guard), then carry on from the same step.
+    Resume,
+    /// Ask the owner before doing anything more.
+    Ask,
+    /// Drop the lease; the task stops.
+    Abandon,
+}
+
+/// A granted foreground lease. The epoch fences a stale holder, as for [`Lease`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForegroundGrant {
+    pub holder: String,
+    pub epoch: u64,
+}
+
+/// One holder of the foreground for the whole machine (not per app). The owner's own input takes
+/// it back at once and always wins: an agent can never take it from the owner, and
+/// `LeaseRequest::takeover` only displaces another agent. Implemented in HND-2.
+pub trait ForegroundLease: Send + Sync {
+    /// Who holds the foreground now (the overlay reads this).
+    fn state(&self) -> ForegroundState;
+
+    /// Take the foreground for a step on `rung`. `Error::LeaseHeld` when another agent holds it,
+    /// `Error::UserInControl` while the owner has it (taken back and not yet resolved).
+    fn acquire(&self, request: &LeaseRequest, rung: Rung) -> Result<ForegroundGrant>;
+
+    /// Extend a ttl lease. False when the epoch is stale.
+    fn renew(&self, epoch: u64) -> bool;
+
+    /// Give the foreground back. False when the epoch is stale.
+    fn release(&self, epoch: u64) -> bool;
+
+    /// The owner's input arrived: park the lease as `TakenBack`. Called from the input-watch
+    /// side, never by the agent. Returns false when nothing was held.
+    fn take_back(&self) -> bool;
+
+    /// Decide a `TakenBack` lease. `Resume` re-holds it under the same epoch, `Abandon` releases
+    /// it, `Ask` leaves it parked until the owner answers. `Error::StaleLease` on a wrong epoch.
+    fn resolve(&self, epoch: u64, outcome: OnTakeback) -> Result<ForegroundState>;
+}
+
+/// One element a step may act on, taken from the current accessibility snapshot. The chooser
+/// sees only these fields; it never sees values, text content or secrets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    /// The snapshot's stable element id.
+    pub id: String,
+    pub role: String,
+    pub label: String,
+}
+
+/// What the chooser is asked about: the goal, the rung and the closed list.
+#[derive(Debug, Clone)]
+pub struct StepContext<'a> {
+    pub goal: &'a str,
+    pub rung: Rung,
+    /// Steps already taken for this goal.
+    pub step: u32,
+    /// The only elements a pick may name, already filtered by the deny list.
+    pub candidates: &'a [Candidate],
+}
+
+/// The chooser's answer. It never types, approves or presses a denied label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepVerdict {
+    /// Act on this candidate id.
+    Pick {
+        id: String,
+    },
+    Done,
+    Stuck,
+    /// The step would destroy or send something: code stops and asks the owner.
+    Destructive,
+    /// The step needs text the chooser may not supply: code asks for it.
+    NeedsText,
+}
+
+impl StepVerdict {
+    /// Close the list: a pick that names no candidate becomes `Stuck`. Code calls this on every
+    /// verdict before acting, then applies the deny list, thresholds and budgets itself.
+    pub fn checked(self, candidates: &[Candidate]) -> StepVerdict {
+        let unknown =
+            matches!(&self, StepVerdict::Pick { id } if !candidates.iter().any(|c| c.id == *id));
+        if unknown {
+            StepVerdict::Stuck
+        } else {
+            self
+        }
+    }
+}
+
+/// The seam where a trained step chooser plugs in later. None is installed by default.
+pub trait StepChooser: Send + Sync {
+    fn choose(&self, context: &StepContext<'_>) -> StepVerdict;
 }

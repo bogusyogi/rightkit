@@ -14,6 +14,7 @@ pub mod cline;
 pub mod codex;
 pub mod commandcode;
 pub mod cursor;
+pub mod delegate_capabilities;
 pub mod grok;
 
 fn executable_sha256(path: Option<&std::path::Path>) -> Option<String> {
