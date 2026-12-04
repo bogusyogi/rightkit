@@ -60,6 +60,17 @@ pub struct FinishedTask<'a> {
     pub succeeded: bool,
 }
 
+/// What a finished task chose, for the tool-pick row the journal writes for it: the request, the closed
+/// list of tools the run was offered and the tool it used. Stays on this computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolChoice {
+    pub request: String,
+    /// The closed list offered for the run; not empty, no repeats.
+    pub offered_tools: Vec<String>,
+    /// One of `offered_tools`, or `None` when the run used none.
+    pub tool_used: Option<String>,
+}
+
 /// The product behind the journal. Methods are called from the workers and the callers' threads, some
 /// while no journal lock is held (`task_finished`) and some under the journal's gate (`kind`, `kinds`,
 /// `check_submit`, `lost_run_is_clean`, `device_task_expired`, `device_ready`): none may call back into the journal.
@@ -113,6 +124,13 @@ pub trait JournalHost: Send + Sync {
     /// A task ended `succeeded` or `failed` and its status is committed. Runs after the gate is released and
     /// never changes the task.
     fn task_finished(&self, _task: &FinishedTask<'_>) {}
+
+    /// The tool pick of a task that just ended `succeeded` or `failed`, or `None` when the kind offers no tool
+    /// list. Called with `task_finished`, after the status is committed; the journal writes the row and a
+    /// refused row is logged, never retried.
+    fn tool_choice(&self, _task: &FinishedTask<'_>) -> Option<ToolChoice> {
+        None
+    }
 
     /// A running task of a kind that `beats` whose last heartbeat is older than this is ended by the reaper.
     fn stall_after_ms(&self) -> i64 {

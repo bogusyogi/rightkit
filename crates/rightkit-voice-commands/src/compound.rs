@@ -124,7 +124,7 @@ fn ordinal_word(word: &str) -> Option<Ordinal> {
     Some(Ordinal::Nth(n))
 }
 
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     text.to_lowercase()
         .split_whitespace()
         .map(|word| {
@@ -158,7 +158,7 @@ pub fn parse_target(text: &str) -> Option<TargetRef> {
 }
 
 /// Split on "and" and "then" ("and then" is one separator). Empty parts are dropped.
-fn split_parts(transcript: &str) -> Vec<String> {
+pub(crate) fn split_parts(transcript: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut current: Vec<String> = Vec::new();
     for word in words(transcript) {
@@ -177,7 +177,7 @@ fn split_parts(transcript: &str) -> Vec<String> {
     parts
 }
 
-fn classify(part: &str) -> Option<Step> {
+pub(crate) fn classify(part: &str) -> Option<Step> {
     if let Some(target) = parse_target(part) {
         return Some(Step::Select(target));
     }

@@ -30,6 +30,9 @@ pub struct DelegationDraft {
     pub effective_from_ms: i64,
     pub expires_at_ms: i64,
     pub review_by_ms: i64,
+    /// Specific lawful authority for restricted (health, money) records of a managed dependent. Without it those
+    /// records are refused to a guardian.
+    pub lawful_authority: Option<EvidenceId>,
 }
 
 /// A managed dependent and the guardian delegation that goes with it.
@@ -94,13 +97,14 @@ impl PeopleState {
             effective_from_ms: draft.effective_from_ms,
             expires_at_ms: draft.expires_at_ms,
             review_by_ms: draft.review_by_ms,
+            lawful_authority: draft.lawful_authority,
             status: DelegationStatus::Active,
             revision: 1,
         })
     }
 
     /// Whether `actor` holds any delegation record for `subject`, and whether one is a live guardian delegation.
-    fn delegate_standing(
+    pub(crate) fn delegate_standing(
         &self,
         subject: &PersonId,
         actor: &PrincipalId,

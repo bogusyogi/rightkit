@@ -1,10 +1,11 @@
 //! [`Toolbox`]: the registry and the one gate every call passes.
 //!
-//! Order: lookup, hard exposure rules, per-caller allowlist, argument schema,
-//! the caller's admission hook (typed, content-free, may deny before any side
-//! effect), execute, settle, journal.
+//! Order: lookup, hard exposure rules, the reviewed exposure table when one is switched on
+//! ([`Toolbox::enable_exposure_table`]: door, run profile, refusals), per-caller allowlist,
+//! argument schema, the caller's admission hook (typed, content-free, may deny before any side
+//! effect; a tool that asks once is refused when no hook can ask), execute, settle, journal.
 
-use crate::exposure;
+use crate::exposure::{self, ExposureTable};
 use crate::spec::*;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -19,6 +20,16 @@ pub struct ToolRequest {
     pub tool: String,
     pub subject: Option<String>,
     pub effect: Effect,
+    /// What the call can cost the person.
+    pub consequence: Consequence,
+    /// Whether the person is asked once before it acts; the admission hook is where it asks.
+    pub ask: Ask,
+    /// The computer the call runs on.
+    pub target: TargetDevice,
+    /// The door the call came in by, when the receiving process set one.
+    pub surface: Option<Surface>,
+    /// The agent the call is made for, when it is a named agent's.
+    pub agent: Option<String>,
     /// Top-level argument names, never values.
     pub arg_keys: Vec<String>,
     pub arg_bytes: usize,
@@ -154,6 +165,8 @@ pub struct Toolbox {
     counters: Counters,
     /// Apps whose `<app>.*` tools also get the dictation exposure layer.
     dictation_apps: std::collections::HashSet<String>,
+    /// The reviewed table, once switched on; every registered spec has a row.
+    exposure: Option<ExposureTable>,
 }
 
 impl Default for Toolbox {
@@ -171,7 +184,27 @@ impl Toolbox {
             journals: vec![],
             counters: Counters::default(),
             dictation_apps: Default::default(),
+            exposure: None,
         }
+    }
+
+    /// Switch on the reviewed exposure table ([`ExposureTable`]): from now on every call is also
+    /// decided by the tool's door list, run-profile list and refusal, read from its spec fields,
+    /// and a tool that asks once is refused unless an admission hook is set to ask. Tools
+    /// registered later get their row as they register. Off by default, so a toolbox built
+    /// today behaves as before.
+    pub fn enable_exposure_table(&mut self) -> &mut Self {
+        let apps: Vec<String> = self.dictation_apps.iter().cloned().collect();
+        self.exposure = Some(ExposureTable::from_specs(
+            self.tools.values().map(|t| t.spec()),
+            &apps,
+        ));
+        self
+    }
+
+    /// The reviewed table, when switched on.
+    pub fn exposure_table(&self) -> Option<&ExposureTable> {
+        self.exposure.as_ref()
     }
 
     /// Apply the dictation exposure layer ([`exposure::forbidden_with`]) to every `<app>.*`
@@ -192,6 +225,10 @@ impl Toolbox {
         let name = tool.spec().name.clone();
         if let Some(why) = self.exposure_forbidden(&name, &name) {
             return Err(ToolError::new(ERR_NOT_EXPOSED, why));
+        }
+        if let Some(table) = &mut self.exposure {
+            let app = name.split('.').next().unwrap_or_default();
+            table.insert(tool.spec(), self.dictation_apps.contains(app));
         }
         self.tools.insert(name, tool);
         Ok(())
@@ -244,6 +281,19 @@ impl Toolbox {
             }
             None => patterns.iter().any(|p| pattern_matches(p, tool)),
         }
+    }
+
+    /// Specs visible to `caller` on its door and run profile: [`Toolbox::list_for`] narrowed by
+    /// the exposure table when it is switched on. A tool the table refuses is never listed.
+    pub fn list_for_caller(&self, caller: &Caller) -> Vec<ToolSpec> {
+        let listed = self.list_for(&caller.app);
+        let Some(table) = &self.exposure else {
+            return listed;
+        };
+        listed
+            .into_iter()
+            .filter(|spec| table.decide(&spec.name, None, caller).is_ok())
+            .collect()
     }
 
     /// Specs visible to `caller`: only tools it may call at all (subject-carrying
@@ -320,6 +370,20 @@ impl Toolbox {
         }) {
             return Err(self.deny(&caller.app, name, DeniedBy::Exposure, ERR_NOT_EXPOSED, why));
         }
+        let mut asks_once = false;
+        if let Some(table) = &self.exposure {
+            match table.decide(name, subject.as_deref(), caller) {
+                Ok(row) => asks_once = row.ask == Ask::Once,
+                Err(e) => {
+                    let by = if e.code == ERR_NOT_EXPOSED {
+                        DeniedBy::Exposure
+                    } else {
+                        DeniedBy::Allowlist
+                    };
+                    return Err(self.deny(&caller.app, name, by, &e.code, e.message));
+                }
+            }
+        }
         if !self.permitted(&caller.app, name, subject.as_deref()) {
             let what = subject
                 .as_deref()
@@ -342,16 +406,39 @@ impl Toolbox {
             tool: name.to_string(),
             subject,
             effect: tool.spec().effect,
+            consequence: tool.spec().consequence,
+            ask: tool.spec().ask,
+            target: tool.spec().target.clone(),
+            surface: caller.surface,
+            agent: caller.agent.clone(),
             arg_keys: args
                 .as_object()
                 .map(|o| o.keys().cloned().collect())
                 .unwrap_or_default(),
             arg_bytes: args.to_string().len(),
         };
-        if let Some(h) = &self.admission {
-            if let Verdict::Deny(reason) = h.approve(&req) {
-                return Err(self.deny(&caller.app, name, DeniedBy::Admission, ERR_DENIED, reason));
+        match &self.admission {
+            Some(h) => {
+                if let Verdict::Deny(reason) = h.approve(&req) {
+                    return Err(self.deny(
+                        &caller.app,
+                        name,
+                        DeniedBy::Admission,
+                        ERR_DENIED,
+                        reason,
+                    ));
+                }
             }
+            None if asks_once => {
+                return Err(self.deny(
+                    &caller.app,
+                    name,
+                    DeniedBy::Admission,
+                    ERR_DENIED,
+                    format!("`{name}` asks once before it acts and nothing is set to ask"),
+                ));
+            }
+            None => {}
         }
 
         self.emit(ToolEvent::Started {

@@ -125,6 +125,13 @@ pub fn allow_scope(allowed: &[String], scope: &str) -> Result<(), Denied> {
     }
 }
 
+/// Step 5 for a tool a skill's step calls: the tool must also be on the skill's own pinned tool
+/// list. This only narrows. A skill's list never adds to the agent's own tool list (checked
+/// first, by [`allow_scope`]), so enabling a skill grants nothing.
+pub fn allow_skill_tool(skill_tools: &[String], tool: &str) -> Result<(), Denied> {
+    allow_scope(skill_tools, tool)
+}
+
 /// Step 6: a read-only door refuses a method that changes things.
 pub fn allow_door(read_only: bool, changes: bool) -> Result<(), Denied> {
     if read_only && changes {

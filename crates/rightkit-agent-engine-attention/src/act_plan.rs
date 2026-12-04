@@ -119,7 +119,8 @@ pub struct ActChoice {
 
 /// Resolves `{action?, retry?, fromChat?}` against `item` at `now`. Refuses an item that is not
 /// open now, an action that is done or unknown, an id or label that cannot be quoted, too many
-/// ids, and a `retry` outside 1 to 1000. Nothing else in `params` is read.
+/// ids, an item that carries a human request (it is answered, not acted on), and a `retry` outside
+/// 1 to 1000. Nothing else in `params` is read.
 pub fn choose_act(item: &InboxItem, now: i64, params: &Value) -> Result<ActChoice, ActRefusal> {
     let state = state_at(item, now);
     if state != InboxState::Open {
@@ -129,6 +130,12 @@ pub fn choose_act(item: &InboxItem, now: i64, params: &Value) -> Result<ActChoic
                 "that item is {}; only an open item can be acted on",
                 state_word(state)
             ),
+        ));
+    }
+    if item.human.is_some() {
+        return Err(ActRefusal::refuse(
+            "human_request",
+            "that item is a request for your answer; answer it, an act does not resolve it",
         ));
     }
     let action = match params.get("action") {

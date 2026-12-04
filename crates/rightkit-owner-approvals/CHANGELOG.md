@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Additive: `seal_mandate` and `check_mandate_seal`.
+
 ## 0.1.4
 
 - Fix (pulse#774 SL-01): the default PIN hook (before `set_hooks`) now refuses (`pin_unavailable`) instead of answering "no PIN is set", so a process without a PIN service never replaces an owner key on possession alone; every `pin_is_set` caller already refuses or goes to the PIN or signature path on an error.

@@ -512,13 +512,15 @@ impl Journal {
             // occurrence queued behind it). It runs after the gate is released and never changes the task.
             Ok(Some(_)) => {
                 if succeeded || failed {
-                    self.host.task_finished(&FinishedTask {
+                    let finished = FinishedTask {
                         id: &claim.id,
                         kind: &claim.kind,
                         params: &claim.params,
                         envelope: claim.envelope.as_ref(),
                         succeeded,
-                    });
+                    };
+                    self.host.task_finished(&finished);
+                    self.record_finished_pick(&finished);
                 }
             }
             Ok(None) => {}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Prana JRN-2 (additive). Claims (`grant_claim`, confirm by acknowledgements or after a sync round, `permit_effect`), effects written `intended` first and settled by the contract's `Reconciler` (`begin_effect`, `finish_effect`, `hold_lost_effects` on open, `reconcile_effect`, `reconcile_held`), the owner computer and its acknowledged handoff (`effect_owner_elsewhere` for an unattended irreversible effect elsewhere), mandate reservations and tool-pick rows (`JournalHost::tool_choice`, defaulted). New feature `mesh-sync`: `JournalRecordStore` implements `rightkit_mesh::RecordStore` for trusted, non-guest peers over `SYNC_COLLECTIONS`, bodies sealed by a host `RecordSeal`. Schema version unchanged (3). Not compiled here.
+
 ## 0.1.2
 
 Written, not compiled, not installed, no journey run. Additive: no existing table, column, function or event changes; a journal at schema 2 gains three tables through one migration (schema 3). Package JRN-1 of the Prana plan, binding delta C01, C14, C15, C23. Depends on `rightkit-agent-task-contract` 0.1.3 (now the minimum).

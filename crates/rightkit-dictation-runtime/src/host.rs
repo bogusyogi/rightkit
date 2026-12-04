@@ -192,3 +192,55 @@ pub fn set_pending_interview_question(question_id: Option<String>) {
 pub fn pending_interview_question() -> Option<String> {
     PENDING_INTERVIEW.lock().ok().and_then(|slot| slot.clone())
 }
+
+static CHAIN_UI: std::sync::Mutex<
+    Option<Box<dyn rightkit_dictation_command_host::command_dispatch::ChainUi>>,
+> = std::sync::Mutex::new(None);
+
+/// Turn on the screen side of chained commands ("open Claude and go to the first chat"): the host's
+/// resolver for ordinal targets, its read-back and select, and the one-time question for an unknown
+/// destination name. A host that makes no call still runs chains of commands, launches and saved
+/// destinations; a step that needs the screen stops with a reason, and an unknown name stops the chain.
+/// Returns `false` when already installed.
+pub fn configure_chain_ui(
+    ui: Box<dyn rightkit_dictation_command_host::command_dispatch::ChainUi>,
+) -> bool {
+    match CHAIN_UI.lock() {
+        Ok(mut slot) if slot.is_none() => {
+            *slot = Some(ui);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The chain UI, taken out for one chain: `None` when none was configured or another chain holds it.
+pub(crate) fn take_chain_ui(
+) -> Option<Box<dyn rightkit_dictation_command_host::command_dispatch::ChainUi>> {
+    CHAIN_UI.lock().ok().and_then(|mut slot| slot.take())
+}
+
+pub(crate) fn return_chain_ui(
+    ui: Box<dyn rightkit_dictation_command_host::command_dispatch::ChainUi>,
+) {
+    if let Ok(mut slot) = CHAIN_UI.lock() {
+        if slot.is_none() {
+            *slot = Some(ui);
+        }
+    }
+}
+
+static SPEECH_ROLE: OnceLock<rightkit_speech_client::HostRole> = OnceLock::new();
+
+/// The role this process's resident engine takes in the speech service when it is not headless.
+/// Default `HeardRightShell`. Prana sets `HostRole::Prana`, which every HeardRight role outranks, so
+/// it hosts the engine only where none runs and yields to a HeardRight takeover. Once per process,
+/// before `entry::run`; returns `false` when already set.
+pub fn configure_speech_role(role: rightkit_speech_client::HostRole) -> bool {
+    SPEECH_ROLE.set(role).is_ok()
+}
+
+/// The configured speech role, if the host set one.
+pub fn speech_role() -> Option<rightkit_speech_client::HostRole> {
+    SPEECH_ROLE.get().copied()
+}

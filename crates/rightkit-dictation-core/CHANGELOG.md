@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.11
+
+- Requires `rightkit-speech-client` `=0.5.2` (adds `HostRole::Prana`; additive). No code change.
+
 ## 0.3.10
 
 - Requires `rightkit-speech-client` `=0.5.1` (protocol minor 5, Prana SPK-1; additive in that crate). No code change.

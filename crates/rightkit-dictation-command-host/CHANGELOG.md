@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7
+
+- Chained commands and destinations (Prana SPK-2, L-01, V-03; additive). `command_classify::classify_chain` returns the steps of "open Chrome and go to my dashboard", "play X" or "open X in Y" (Pro only; `rightkit-voice-commands` 0.1.3) and is meant to run before `classify_action`. A streaming transcript that ends in "and" or "then" is a `Prefix`, so a chain is not cut short at its first part. `command_dispatch::{ChainUi, DispatchChainHost, load_registry, save_registry}`: a `CompoundHost` and `DestinationHost` over the typed dispatcher, `open_url` and the scoped path opener; the owner of the screen supplies target resolution, read-back, select and the one-time question through `ChainUi`. Opening something inside a named app works on macOS only. The saved destinations are one JSON file in the app data folder, written beside and renamed. Not compiled here.
+
 ## 0.3.6
 
 - Shadow tap (Prana SPK-1; additive). `command_classify::{ShadowVerdict, ShadowObservation, classify_tapped}`: runs the existing classification once and hands a tap only the verdict (`Command`, `AmbiguousCommand`, `Prefix`, `NotCommand`), `streaming` and `is_pro`, then returns the classification unchanged. `classify_action`, `classify_streaming` and the dispatch path are untouched, so nothing is classified twice. Not compiled here.

@@ -207,6 +207,315 @@ pub fn workspace_root() -> Option<PathBuf> {
     workspace_root_from(explicit.as_deref(), configured.as_deref(), 3)
 }
 
+/// The sensitivity domain stored for a row that lives in the main store.
+pub const MAIN_PARTITION_DOMAIN: &str = "";
+
+/// The profile area every caller may read, granted or not.
+pub const IDENTITY_CARD_AREA: &str = "identity_card";
+
+/// Why a caller scope, a domain name or a grant could not be built.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum CallerScopeError {
+    #[error("caller scope field `{0}` is required")]
+    MissingField(&'static str),
+    #[error("caller scope field `{0}` holds a character outside letters, digits, `-`, `_`, `.`")]
+    InvalidToken(&'static str),
+    #[error("sensitive domain name is invalid")]
+    InvalidDomain,
+}
+
+fn token_ok(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+fn require_token(field: &'static str, value: &str) -> Result<(), CallerScopeError> {
+    if value.trim().is_empty() {
+        return Err(CallerScopeError::MissingField(field));
+    }
+    if !token_ok(value) {
+        return Err(CallerScopeError::InvalidToken(field));
+    }
+    Ok(())
+}
+
+/// Validate a sensitive-domain name: lowercase ASCII letters, digits and `-`, at most 64 bytes.
+pub fn validate_sensitive_domain(domain: &str) -> Result<(), CallerScopeError> {
+    let ok = !domain.is_empty()
+        && domain.len() <= 64
+        && domain
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if ok {
+        Ok(())
+    } else {
+        Err(CallerScopeError::InvalidDomain)
+    }
+}
+
+/// Who is calling, for what, and with which workspace. The host mints it from the authenticated
+/// caller; no query argument carries it.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallerScopeV1 {
+    pub subject_id: String,
+    #[serde(default)]
+    pub household_id: Option<String>,
+    pub agent_id: String,
+    #[serde(default)]
+    pub workspace: Option<ScopeDescriptorV1>,
+    pub purpose: String,
+    #[serde(default)]
+    pub cleared_domains: Vec<String>,
+}
+
+/// The scope columns a stored row carries. Empty text means "not restricted on this axis".
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RowScopeV1 {
+    #[serde(default)]
+    pub subject_id: String,
+    #[serde(default)]
+    pub household_id: String,
+    #[serde(default)]
+    pub agent_namespace: String,
+    #[serde(default)]
+    pub purpose: String,
+    #[serde(default)]
+    pub sensitive_domain: String,
+}
+
+/// A SQL predicate over the row scope columns of a table, with its positional parameters.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VisibilityFilter {
+    pub clause: String,
+    pub params: [String; 4],
+    pub next_index: usize,
+}
+
+impl CallerScopeV1 {
+    /// Build a caller scope from the authenticated identity, refusing empty or odd tokens.
+    pub fn mint(
+        subject_id: impl Into<String>,
+        household_id: Option<String>,
+        agent_id: impl Into<String>,
+        workspace: Option<ScopeDescriptorV1>,
+        purpose: impl Into<String>,
+        cleared_domains: Vec<String>,
+    ) -> Result<Self, CallerScopeError> {
+        let scope = Self {
+            subject_id: subject_id.into(),
+            household_id,
+            agent_id: agent_id.into(),
+            workspace,
+            purpose: purpose.into(),
+            cleared_domains,
+        };
+        scope.validate()?;
+        Ok(scope)
+    }
+
+    pub fn validate(&self) -> Result<(), CallerScopeError> {
+        require_token("subject_id", &self.subject_id)?;
+        require_token("agent_id", &self.agent_id)?;
+        require_token("purpose", &self.purpose)?;
+        if let Some(household) = &self.household_id {
+            require_token("household_id", household)?;
+        }
+        for domain in &self.cleared_domains {
+            validate_sensitive_domain(domain)?;
+        }
+        Ok(())
+    }
+
+    /// The private namespace this caller owns; no other agent's scope resolves to it.
+    pub fn agent_namespace(&self) -> String {
+        format!("agent:{}:{}", self.subject_id, self.agent_id)
+    }
+
+    /// Whether the caller may read a row with these scope columns. A row stamped with a sensitive
+    /// domain is visible only to a caller cleared for it, and only inside that domain's partition.
+    pub fn can_read(&self, row: &RowScopeV1) -> bool {
+        let person = row.subject_id == self.subject_id
+            || (row.subject_id.is_empty()
+                && !row.household_id.is_empty()
+                && self.household_id.as_deref() == Some(row.household_id.as_str()));
+        let namespace =
+            row.agent_namespace.is_empty() || row.agent_namespace == self.agent_namespace();
+        let purpose = row.purpose.is_empty() || row.purpose == self.purpose;
+        let domain = row.sensitive_domain.is_empty()
+            || self
+                .cleared_domains
+                .iter()
+                .any(|d| d == &row.sensitive_domain);
+        person && namespace && purpose && domain
+    }
+
+    /// The same rule as [`CallerScopeV1::can_read`] for the main store as a SQL predicate. Sensitive
+    /// rows never live in the main store, so the predicate excludes any row with a domain.
+    /// Placeholders are numbered from `first_index`; bind `params` in order.
+    pub fn visibility_filter(&self, first_index: usize) -> VisibilityFilter {
+        let (s, h, a, p) = (
+            first_index,
+            first_index + 1,
+            first_index + 2,
+            first_index + 3,
+        );
+        let clause = format!(
+            "(sensitive_domain = '' \
+             AND (subject_id = ?{s} OR (subject_id = '' AND household_id <> '' AND household_id = ?{h})) \
+             AND (agent_namespace = '' OR agent_namespace = ?{a}) \
+             AND (purpose = '' OR purpose = ?{p}))"
+        );
+        VisibilityFilter {
+            clause,
+            params: [
+                self.subject_id.clone(),
+                self.household_id.clone().unwrap_or_default(),
+                self.agent_namespace(),
+                self.purpose.clone(),
+            ],
+            next_index: first_index + 4,
+        }
+    }
+
+    /// The row scope a write by this caller stamps on its own row.
+    pub fn stamp(&self, private: bool) -> RowScopeV1 {
+        RowScopeV1 {
+            subject_id: self.subject_id.clone(),
+            household_id: self.household_id.clone().unwrap_or_default(),
+            agent_namespace: if private {
+                self.agent_namespace()
+            } else {
+                String::new()
+            },
+            purpose: self.purpose.clone(),
+            sensitive_domain: String::new(),
+        }
+    }
+}
+
+/// A subject's grant of named profile areas to one specialist.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileGrantV1 {
+    pub grant_id: String,
+    pub subject_id: String,
+    pub specialist_id: String,
+    pub areas: Vec<String>,
+    pub granted_at: String,
+    #[serde(default)]
+    pub revoked_at: Option<String>,
+}
+
+/// What a specialist may read of the profile.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ProfileAccess {
+    IdentityCardOnly,
+    Areas(Vec<String>),
+}
+
+impl ProfileGrantV1 {
+    pub fn is_active(&self) -> bool {
+        self.revoked_at.is_none()
+    }
+}
+
+/// Resolve the profile areas the caller may read: the identity card alone unless an active grant
+/// from the same subject names the caller's agent.
+pub fn resolve_profile_access(grants: &[ProfileGrantV1], caller: &CallerScopeV1) -> ProfileAccess {
+    let mut areas: Vec<String> = grants
+        .iter()
+        .filter(|g| {
+            g.is_active() && g.subject_id == caller.subject_id && g.specialist_id == caller.agent_id
+        })
+        .flat_map(|g| g.areas.iter().cloned())
+        .filter(|area| area != IDENTITY_CARD_AREA)
+        .collect();
+    areas.sort();
+    areas.dedup();
+    if areas.is_empty() {
+        ProfileAccess::IdentityCardOnly
+    } else {
+        ProfileAccess::Areas(areas)
+    }
+}
+
+/// Every place a memory's text can live, all of which a full purge must clear.
+pub const PURGE_SURFACES: [&str; 7] = [
+    "memory_row",
+    "fts_document",
+    "source_row",
+    "relations",
+    "embedding",
+    "derived_copies",
+    "sync_peers",
+];
+
+/// The record a purge leaves behind: enough to refuse re-ingestion and to erase on peers, with no
+/// memory text.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PurgeLineageV1 {
+    pub purge_id: String,
+    pub memory_id: String,
+    pub root_memory_id: String,
+    pub content_sha256: String,
+    pub purged_at: String,
+    pub surfaces: Vec<String>,
+}
+
+impl PurgeLineageV1 {
+    /// A lineage that names every purge surface; `root_memory_id` is the original a derived copy
+    /// came from, or the memory itself.
+    pub fn new(
+        purge_id: impl Into<String>,
+        memory_id: impl Into<String>,
+        root_memory_id: Option<String>,
+        content_sha256: impl Into<String>,
+        purged_at: impl Into<String>,
+    ) -> Self {
+        let memory_id = memory_id.into();
+        Self {
+            purge_id: purge_id.into(),
+            root_memory_id: root_memory_id.unwrap_or_else(|| memory_id.clone()),
+            memory_id,
+            content_sha256: content_sha256.into(),
+            purged_at: purged_at.into(),
+            surfaces: PURGE_SURFACES.iter().map(|s| (*s).to_string()).collect(),
+        }
+    }
+}
+
+/// Where one sensitive domain's rows live: its own database file, keyed by its own key.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SensitivePartitionV1 {
+    pub domain: String,
+    pub file_name: String,
+    pub key_label: String,
+}
+
+impl SensitivePartitionV1 {
+    /// The partition for a domain; the file is a sibling of the main store and holds its own index.
+    pub fn for_domain(domain: &str) -> Result<Self, CallerScopeError> {
+        validate_sensitive_domain(domain)?;
+        Ok(Self {
+            domain: domain.to_string(),
+            file_name: format!("memory-sensitive-{domain}.db"),
+            key_label: format!("membrane-memory-{domain}"),
+        })
+    }
+
+    /// Whether the caller is cleared to open this partition.
+    pub fn is_open_to(&self, caller: &CallerScopeV1) -> bool {
+        caller.cleared_domains.iter().any(|d| d == &self.domain)
+    }
+}
+
 /// Uppercase a leading Windows drive token so `d--Claude-x` and `D--Claude-x` never fork.
 /// The slug form of a drive is one letter followed by `--` (from `d:` -> `d-`, joined with the next `-`).
 pub fn normalize_scope(s: &str) -> String {

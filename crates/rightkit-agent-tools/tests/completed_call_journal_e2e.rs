@@ -180,7 +180,17 @@ fn concurrent_child() {
     let journal = CompletedCallJournal::new(&root, SCHEMA);
     let c = call("status");
     for _ in 0..2000 {
-        journal.append(&c).unwrap();
+        let mut attempts = 0;
+        loop {
+            match journal.append(&c) {
+                Ok(()) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && attempts < 50 => {
+                    attempts += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(e) => panic!("append failed: {e}"),
+            }
+        }
     }
 }
 

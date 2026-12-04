@@ -1,5 +1,6 @@
 mod checksum;
 mod deeplink;
+mod delegation;
 mod render;
 mod response_schema;
 mod run_plan;
@@ -10,6 +11,10 @@ pub use checksum::{recipe_checksum, stable_recipe_id};
 pub use deeplink::{
     build_recipe_deeplink, deeplink_scheme, parse_recipe_deeplink, set_deeplink_scheme,
     DEFAULT_DEEPLINK_SCHEME,
+};
+pub use delegation::{
+    DelegationError, DelegationStatus, HandoffEnvelope, ScopedResult, MAX_CONTEXT_REFS,
+    MAX_GOAL_CHARS, MAX_RESULT_BYTES, MAX_RESULT_FIELD_BYTES,
 };
 pub use render::{render_recipe, RecipeRenderError};
 pub use response_schema::{

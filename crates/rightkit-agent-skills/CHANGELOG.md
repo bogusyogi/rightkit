@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- Additive, Breaking: none.
+- Added: `draft`, skill drafts saved from a finished task's receipts. `SkillDraft::from_receipts` accepts only receipts that succeeded, from one task, and keeps their order; `SkillLibrary` holds pending drafts, immutable reviewed `SkillVersion`s (a digest over steps and tools) and what each agent has enabled. `review`, `enable` and `disable` are owner actions (`Actor::Owner`); `enable` pins the version and digest and reports the tools the agent has not been given (`EnableReport::missing`) without adding any, so a skill grants nothing. `resolve` recomputes the digest before a run.
+- Written, not compiled.
+
 ## 0.2.0
 
 A superset of the CodeRight private crate `coderight-skills` (its HEAD), with product names taken from the host at use. Breaking: the crate had no consumer, so the command table, the fail-closed parser rules and the metadata key changed in place. The unit tests of `coderight-skills` are not carried over (end-to-end tests only).

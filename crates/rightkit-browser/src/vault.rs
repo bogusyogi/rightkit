@@ -64,6 +64,14 @@
 //! profile or a key. This is naming and keying only: what stops one agent opening another's vault
 //! is the vault process that holds the store handle and the root, not this type.
 //!
+//! # Sealed root key (headless Linux)
+//!
+//! A host with no OS credential store gives the vault process a root key the service manager sealed
+//! (`Store::sealed_service_key`) and calls [`ProfileVault::with_sealed_root_key`]. Each agent's key is
+//! then derived from it with the profile's account name, so one sealed key serves every agent and no
+//! two agents share a profile key. The root key never reaches a shell or an agent process: only the
+//! vault process is started with the service manager's credential directory.
+//!
 //! # Limits
 //!
 //! Wiping overwrites files up to 16 MiB with zeros and then deletes the tree; on copy-on-write
@@ -157,6 +165,9 @@ pub struct ProfileVault {
     store: Store,
     root: PathBuf,
     name: String,
+    /// A key sealed by the service manager (headless Linux), from which this vault's own key is
+    /// derived instead of asking the credential store.
+    sealed_root: Option<std::sync::Arc<Secret>>,
 }
 
 impl std::fmt::Debug for ProfileVault {
@@ -173,6 +184,7 @@ impl PartialEq for ProfileVault {
         self.root == other.root
             && self.name == other.name
             && self.store.namespace() == other.store.namespace()
+            && self.sealed_root.is_some() == other.sealed_root.is_some()
     }
 }
 
@@ -193,7 +205,26 @@ impl ProfileVault {
             store,
             root: root.into(),
             name,
+            sealed_root: None,
         })
+    }
+
+    /// Key this vault from a root key the service manager sealed, for a headless Linux host that has
+    /// no OS credential store (get the bytes from `Store::sealed_service_key` in the vault process
+    /// only). The vault's own 32-byte key is HKDF-SHA256 of `root_key` with this profile's account name
+    /// as context, so every agent's vault gets its own key and a profile sealed for one agent never
+    /// opens under another's name. Nothing is stored: the credential store is not asked, a changed
+    /// root key makes the sealed file fail authentication (`Corrupt`) rather than minting a new key,
+    /// and the derived key is held in memory for the session as before. A root key shorter than 32
+    /// bytes is refused.
+    pub fn with_sealed_root_key(mut self, root_key: &[u8]) -> Result<Self, VaultError> {
+        if root_key.len() < MASTER_KEY_BYTES {
+            return Err(VaultError::Invalid(
+                "the sealed root key is shorter than 32 bytes".into(),
+            ));
+        }
+        self.sealed_root = Some(std::sync::Arc::new(Secret::new(root_key.to_vec())));
+        Ok(self)
     }
 
     /// The vault of one agent under `root`: the profile `agent.<id>`, keyed through `store` under
@@ -264,6 +295,16 @@ impl ProfileVault {
     }
 
     fn master_key(&self) -> VResult<(Secret, bool)> {
+        if let Some(root) = &self.sealed_root {
+            let derived = rightkit_crypto::hkdf_sha256(
+                root.expose(),
+                b"rightkit-browser profile vault sealed root v1",
+                self.account().as_bytes(),
+                MASTER_KEY_BYTES,
+            )
+            .map_err(|_| VaultError::KeyUnavailable("sealed key derivation failed".into()))?;
+            return Ok((Secret::new(derived), false));
+        }
         let (secret, created) = self
             .store
             .get_or_create_key(&self.account(), MASTER_KEY_BYTES)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.5
+
+Prana MSH-2 (revoke, wipe and expiry). Additive only. Written, not compiled.
+
+- `circle`: `ExpiryWindow`, `RemoteCapabilityLease` and `HouseholdAccess` (remote capabilities and household access to shared data expire on the holder's own clock), `plan_revoke` and `RevokePlan` (the revoke record, the sealed wipe notice, the live revoke messages, the next membership revision and the next key epoch), and `WipeLedgerEntry` (a wipe shows pending until the revoked computer acknowledges, and an acknowledgement is never undone). Not re-exported at the crate root; reach them as `rightkit_mesh::circle::*`.
+- `endpoint.rs`: unchanged. The remote tool request needs no new mesh shape: the host registers its own stream protocol, which the paired-device handshake already authenticates.
+
 ## 0.2.4
 
 Prana MSH-1 (device link and sync). Additive only: no existing item changed shape or behaviour (`CircleMessage`, `CircleOutcome`, `RecordStore` and `pull_collection` are as in 0.2.3). Written, not compiled.

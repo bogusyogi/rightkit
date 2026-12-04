@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.3
+
+Additive (Prana VLT-2). Written, not compiled. Needs `rightkit-browser` 0.3.16.
+
+- `Driver::fill_secret_bound` and `Browser::fill_secret_bound`: the typed fill bound to the page address, the form's resolved submit address and the navigation revision (`epoch`) the vault verified, through `BrowserPage::fill_secret_bound`. `fill_secret` is unchanged.
+- Takeover: `Driver::takeover_begin` waits for every model-facing call in flight (`observe`, `act`, `node`, `goto`, both fills) and then refuses all new ones with `takeover_active` until `takeover_resume`; `describe_json` answers `{"takeover": true}` meanwhile, and the owner's `frame` and `input` stay open. The returned `QuiesceReport` states only what this crate can acknowledge (input fenced, model observation stopped); capture exclusion is the host's. `takeover_return_check(sites)` closes extra tabs and reports whether the page is on an approved `https` site, reading the address only. `takeover_resume` is for the host to call after the vault's full return check passed. `stop` and `start` clear the state.
+- `Driver::set_strict_destinations` (default off, read at the next `start`): holds a script or worker script with a host to the approved sites, like a connection. Images, styles and fonts are unchanged.
+- No default behaviour changed.
+
 ## 0.1.2
 
 - `browser` feature: `chromiumoxide` dropped from the feature and the target table (no source used it). `rightkit-browser` 0.3.12 with `secret-fill`, so `BrowserPage::fill_secret` is available to sessions. Requirements: `rightkit-owner-approvals` 0.1.3, `rightkit-remote-gateway` 0.1.4. Not compiled.

@@ -1,4 +1,4 @@
-//! People and households (PPL-1): person, human principal, household, membership, delegation, emergency-access and
+//! People and households (PPL-1, PPL-2): person, human principal, household, membership, delegation, emergency-access and
 //! share-grant records, the authentication context every read and write takes, and the checks that decide them.
 //!
 //! Pure logic and plain values. No network, no model calls, no clock reads, no files: the host supplies the time and
@@ -22,29 +22,47 @@
 //! * No record prints its fields in `Debug`; ids print as `(..)`; no error or refusal carries a value or an id; no
 //!   record has a name, handle, amount or clinical field.
 //! * A household is not a superuser ([`HouseholdRole::can`]); membership never implies a delegation.
+//!
+//! PPL-2 adds: single-use invites bound to the verified recipient ([`invite`]), key custody records that put each
+//! adult's key on their own device or OS account ([`custody`]), share revocation that names every class to purge
+//! ([`Purge`]), leaving and hand-over effects, content-free audit views scoped to the requester ([`audit`]), screen
+//! notices ([`Notice`]) and all-off profile defaults for a managed dependent ([`PersonKind::profile_defaults`]).
 
+pub mod audit;
 mod authz;
 pub mod context;
+pub mod custody;
 mod delegation;
+mod handover;
 mod household;
 pub mod ids;
+pub mod invite;
+pub mod notice;
 pub mod records;
 pub mod refusal;
 mod share;
 pub mod surface;
 
+pub use audit::{AuditActor, AuditOutcome, AuditRow, AuditView, MAX_AUDIT_VIEW};
 pub use context::{AuthContext, ContextParts, Destination};
+pub use custody::{KeyDraft, KeyRecord, KeyRegistration, KeyState};
 pub use delegation::{DelegationDraft, EmergencyDraft, ManagedDraft};
+pub use handover::{HandoverEffects, LeaveEffects};
 pub use ids::{
-    DelegationId, EmergencyId, EvidenceId, FieldKey, HouseholdId, IdError, NamespaceId, PersonId,
-    PolicyRef, PrincipalId, Purpose, ShareId, SourceId,
+    Commitment, DelegationId, DeviceId, EmergencyId, EvidenceId, FieldKey, HouseholdId, IdError,
+    InviteId, KeyId, NamespaceId, OsAccountRef, PersonId, PolicyRef, PrincipalId, Purpose,
+    RecipientBinding, RecoveryRef, ShareId, SourceId,
 };
+pub use invite::{
+    Invite, InviteDraft, InviteState, Presented, MAX_FAILED_ATTEMPTS, MAX_INVITE_LIFETIME_MS,
+};
+pub use notice::{Notice, Purge};
 pub use records::{
     DelegatedOp, Delegation, DelegationKind, DelegationStatus, DependentPolicy, Direction,
     EmergencyAccess, Household, HouseholdPower, HouseholdRole, InviteAcceptance, Membership,
     OnwardSharing, PeoplePolicy, PeopleState, Person, PersonKind, PersonState, Principal,
-    RevocationEffects, ShareDestination, ShareField, ShareGrant, ShareSide, ShareStatus,
-    ShareSummary, SharedView, SourceLineage,
+    ProfileDefaults, RevocationEffects, ShareDestination, ShareField, ShareGrant, ShareSide,
+    ShareStatus, ShareSummary, SharedView, SourceLineage,
 };
 pub use refusal::{Denial, Refusal};
 pub use share::{ShareDraft, MAX_FIELDS, MAX_LINEAGE, MAX_RECIPIENTS};

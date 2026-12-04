@@ -89,12 +89,15 @@ pub struct NodeInfo {
 /// cannot carry it to an address of its own choosing. Scripts, styles, images and fonts may still
 /// come from any public address, because a sign-in page needs them; that is the one request kind
 /// a page can use to send a short value out (an image address), and the owner's approval of the
-/// sites is what bounds it. `None` lets the crate's own rules decide.
+/// sites is what bounds it. With `scripts` on (strict destinations, off by default) a script or
+/// worker script with a host is held to the approved sites too, so a page cannot pull code from an
+/// address of its own choosing. `None` lets the crate's own rules decide.
 pub(crate) fn request_denied(
     resource_type: &str,
     scheme: &str,
     host: &str,
     sites: &[String],
+    scripts: bool,
 ) -> Option<&'static str> {
     if scheme.eq_ignore_ascii_case("http") {
         return Some("insecure_scheme");
@@ -114,7 +117,10 @@ pub(crate) fn request_denied(
     .iter()
     .any(|name| is(name));
     // A request with no host (`data:`, `blob:`) leaves nothing to a network.
-    let reaches = document || (sends && !host.is_empty());
+    let script = scripts
+        && !host.is_empty()
+        && (is("Script") || is("Worker") || is("SharedWorker") || is("ServiceWorker"));
+    let reaches = document || script || (sends && !host.is_empty());
     (reaches && !super::host_allowed(host, sites)).then_some("site_not_approved")
 }
 
@@ -438,6 +444,21 @@ mod live {
         }
     }
 
+    /// The crate says which refusal in its text only: the origin check names "origin", the field
+    /// check "field".
+    fn secret_fill_error(error: BrowserError) -> SecretFillError {
+        match error {
+            BrowserError::Denied(why) if why.contains("origin") => SecretFillError::OriginMismatch,
+            BrowserError::Denied(_) => SecretFillError::NotCredentialField,
+            refused @ (BrowserError::StaleRef(_)
+            | BrowserError::NoElement(_)
+            | BrowserError::Ambiguous(..)
+            | BrowserError::NotInteractable(_)
+            | BrowserError::Invalid(_)) => SecretFillError::Untyped(map_error(refused)),
+            other => SecretFillError::Other(map_error(other)),
+        }
+    }
+
     impl Live {
         /// Runs a browser future on this session's runtime and waits for it. The future is spawned,
         /// not blocked on, so any thread may call this.
@@ -456,7 +477,11 @@ mod live {
         }
     }
 
-    pub fn start(root: &Path, sites: &[String]) -> Result<Live, PhoneError> {
+    pub fn start(
+        root: &Path,
+        sites: &[String],
+        strict_destinations: bool,
+    ) -> Result<Live, PhoneError> {
         // Chromium without its sandbox is refused: it would run web content as root.
         if unsafe { libc::geteuid() } == 0 {
             return Err(unavailable(format!(
@@ -483,6 +508,7 @@ mod live {
                 &request.scheme,
                 &request.host,
                 &for_policy,
+                strict_destinations,
             ) {
                 Some(reason) => PolicyDecision::Deny(reason.to_string()),
                 None => PolicyDecision::Default,
@@ -960,20 +986,44 @@ mod live {
                     page.fill_secret(&target, &secret, &origin, clear).await
                 })
                 .map_err(SecretFillError::Other)?;
-            outcome.map_err(|error| match error {
-                // The crate says which refusal in its text only: the origin check names "origin",
-                // the field check "field".
-                BrowserError::Denied(why) if why.contains("origin") => {
-                    SecretFillError::OriginMismatch
-                }
-                BrowserError::Denied(_) => SecretFillError::NotCredentialField,
-                refused @ (BrowserError::StaleRef(_)
-                | BrowserError::NoElement(_)
-                | BrowserError::Ambiguous(..)
-                | BrowserError::NotInteractable(_)
-                | BrowserError::Invalid(_)) => SecretFillError::Untyped(map_error(refused)),
-                other => SecretFillError::Other(map_error(other)),
-            })
+            outcome.map_err(secret_fill_error)
+        }
+
+        /// [`Self::fill_secret`] bound to the page, the form's submit address and the navigation
+        /// revision the vault verified (`BrowserPage::fill_secret_bound`). `page` and `form_action`
+        /// are `(host, port, path prefix)`. Nothing here reads the value back.
+        pub fn fill_secret_bound(
+            &self,
+            target_ref: &str,
+            value: &str,
+            page: (&str, u16, &str),
+            form_action: (&str, u16, &str),
+            revision: u64,
+            clear: bool,
+        ) -> Result<(), SecretFillError> {
+            let tab = self.page.clone();
+            let target = Target::Ref(target_ref.to_string());
+            let secret = rightkit_crypto::Secret::new(value.as_bytes().to_vec());
+            let page = (page.0.to_string(), page.1, page.2.to_string());
+            let form = (
+                form_action.0.to_string(),
+                form_action.1,
+                form_action.2.to_string(),
+            );
+            let outcome = self
+                .run(30, async move {
+                    tab.fill_secret_bound(
+                        &target,
+                        &secret,
+                        (page.0.as_str(), page.1, page.2.as_str()),
+                        (form.0.as_str(), form.1, form.2.as_str()),
+                        revision,
+                        clear,
+                    )
+                    .await
+                })
+                .map_err(SecretFillError::Other)?;
+            outcome.map_err(secret_fill_error)
         }
 
         pub fn frame_scale(&self) -> f64 {
@@ -1113,11 +1163,49 @@ mod live {
     }
 }
 
+// ---- takeover ---------------------------------------------------------------------------------
+
+/// What the browser worker can acknowledge when the owner takes the wheel (`Driver::takeover_begin`).
+/// The vault's `QuiesceAck` also asks whether capture is excluded from the owner's view; that is the
+/// host's to say, not this crate's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuiesceReport {
+    /// No model call is in flight and none can start: input from the agent is fenced.
+    pub agent_input_fenced: bool,
+    /// `observe`, `node`, the page text and the address and title are withheld from the model.
+    pub model_observation_stopped: bool,
+}
+
+/// What a safe observation of the page found when the owner hands the wheel back
+/// (`Driver::takeover_return_check`). It reads the address only; it never reads page content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReturnObservation {
+    /// The page is on an `https` address of an approved site.
+    pub origin_verified: bool,
+    /// Tabs the owner or a page opened beyond the session's own, closed by the check.
+    pub extra_tabs_closed: usize,
+}
+
+fn takeover_refusal() -> PhoneError {
+    PhoneError::new(
+        "takeover_active",
+        "the owner has the browser; nothing is read or done until it is handed back",
+    )
+}
+
 // ---- the driver --------------------------------------------------------------------------------
 
 #[cfg(all(feature = "browser", any(target_os = "linux", target_os = "macos")))]
 pub struct Driver {
     live: Mutex<Option<std::sync::Arc<live::Live>>>,
+    /// Whether a script may load only from an approved site. Off by default; read at `start`.
+    strict_destinations: std::sync::atomic::AtomicBool,
+    /// True while the owner holds the wheel: every model-facing call is refused.
+    human: std::sync::atomic::AtomicBool,
+    /// Every model-facing call holds the read side for its whole run, so taking the write side in
+    /// `takeover_begin` waits for each one in flight and blocks any new one: the acknowledgement of
+    /// the quiesce is true when it returns.
+    gate: std::sync::RwLock<()>,
 }
 
 #[cfg(all(feature = "browser", any(target_os = "linux", target_os = "macos")))]
@@ -1132,7 +1220,72 @@ impl Driver {
     pub fn new() -> Driver {
         Driver {
             live: Mutex::new(None),
+            strict_destinations: std::sync::atomic::AtomicBool::new(false),
+            human: std::sync::atomic::AtomicBool::new(false),
+            gate: std::sync::RwLock::new(()),
         }
+    }
+
+    /// Hold scripts and workers to the approved sites too (see `request_denied`). Off by default;
+    /// applies to the next `start`.
+    pub fn set_strict_destinations(&self, on: bool) {
+        self.strict_destinations
+            .store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Runs one model-facing call: refused while the owner has the wheel, and counted in flight so
+    /// `takeover_begin` can wait for it.
+    fn model_call<T>(
+        &self,
+        f: impl FnOnce(&std::sync::Arc<live::Live>) -> Result<T, PhoneError>,
+    ) -> Result<T, PhoneError> {
+        let _in_flight = self.gate.read().unwrap_or_else(|e| e.into_inner());
+        if self.human.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(takeover_refusal());
+        }
+        f(&self.current()?)
+    }
+
+    /// The owner takes the wheel. Waits for every model call in flight, then refuses all new ones
+    /// until `takeover_resume`; the model sees nothing meanwhile. The owner's own `frame` and `input`
+    /// stay open. Refused when a takeover already runs or there is no session.
+    pub fn takeover_begin(&self) -> Result<QuiesceReport, PhoneError> {
+        self.current()?;
+        let _exclusive = self.gate.write().unwrap_or_else(|e| e.into_inner());
+        if self.human.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err(PhoneError::new("busy", "the owner already has the browser"));
+        }
+        Ok(QuiesceReport {
+            agent_input_fenced: true,
+            model_observation_stopped: true,
+        })
+    }
+
+    /// The safe observation of the return check: closes extra tabs and reports whether the page is on
+    /// an approved `https` site. It does not give the wheel back; the host calls `takeover_resume`
+    /// only after the vault's full return check passed.
+    pub fn takeover_return_check(&self, sites: &[String]) -> Result<ReturnObservation, PhoneError> {
+        let live = self.current()?;
+        let extra_tabs_closed = live.reap_extra();
+        let (url, _) = live.describe();
+        let origin_verified = url.trim().to_ascii_lowercase().starts_with("https://")
+            && crate::url_host(&url).is_some_and(|host| crate::host_allowed(&host, sites));
+        Ok(ReturnObservation {
+            origin_verified,
+            extra_tabs_closed,
+        })
+    }
+
+    /// The wheel goes back to the agent. Call it only after the vault's `takeover_hand_back`
+    /// succeeded.
+    pub fn takeover_resume(&self) {
+        let _exclusive = self.gate.write().unwrap_or_else(|e| e.into_inner());
+        self.human.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether the owner holds the wheel.
+    pub fn takeover_active(&self) -> bool {
+        self.human.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn availability(&self) -> Result<(), PhoneError> {
@@ -1148,13 +1301,18 @@ impl Driver {
     }
 
     pub fn start(&self, root: &Path, sites: &[String]) -> Result<(), PhoneError> {
-        let started = live::start(root, sites)?;
+        let strict = self
+            .strict_destinations
+            .load(std::sync::atomic::Ordering::SeqCst);
+        let started = live::start(root, sites, strict)?;
+        self.human.store(false, std::sync::atomic::Ordering::SeqCst);
         *self.live.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::sync::Arc::new(started));
         Ok(())
     }
 
     pub fn stop(&self) {
         let taken = self.live.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.human.store(false, std::sync::atomic::Ordering::SeqCst);
         if let Some(live) = taken {
             live.stop();
         }
@@ -1165,7 +1323,7 @@ impl Driver {
     }
 
     pub fn goto(&self, url: &str) -> Result<(), PhoneError> {
-        self.current()?.goto(url)
+        self.model_call(|live| live.goto(url))
     }
 
     pub fn describe(&self) -> (String, String) {
@@ -1173,20 +1331,23 @@ impl Driver {
     }
 
     pub fn describe_json(&self) -> Value {
+        if self.takeover_active() {
+            return json!({ "takeover": true });
+        }
         let (url, title) = self.describe();
         json!({ "url": url, "title": title })
     }
 
     pub fn observe(&self, share: bool, look: Look) -> Result<Value, PhoneError> {
-        self.current()?.observe(share, look)
+        self.model_call(|live| live.observe(share, look))
     }
 
     pub fn act(&self, act: &BrowserAct) -> Result<Value, PhoneError> {
-        self.current()?.act(act)
+        self.model_call(|live| live.act(act))
     }
 
     pub fn node(&self, node: &str) -> Result<NodeInfo, PhoneError> {
-        self.current()?.node(node)
+        self.model_call(|live| live.node(node))
     }
 
     /// Closes any tab other than the session's page; how many were closed.
@@ -1209,9 +1370,33 @@ impl Driver {
         origin: &str,
         clear: bool,
     ) -> Result<(), SecretFillError> {
+        let _in_flight = self.gate.read().unwrap_or_else(|e| e.into_inner());
+        if self.human.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(SecretFillError::Other(takeover_refusal()));
+        }
         self.current()
             .map_err(SecretFillError::Other)?
             .fill_secret(target_ref, value, origin, clear)
+    }
+
+    /// The typed fill bound to the page, the form's submit address and the navigation revision (see
+    /// `live::Live::fill_secret_bound`); refused while the owner holds the wheel.
+    pub fn fill_secret_bound(
+        &self,
+        target_ref: &str,
+        value: &str,
+        page: (&str, u16, &str),
+        form_action: (&str, u16, &str),
+        revision: u64,
+        clear: bool,
+    ) -> Result<(), SecretFillError> {
+        let _in_flight = self.gate.read().unwrap_or_else(|e| e.into_inner());
+        if self.human.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(SecretFillError::Other(takeover_refusal()));
+        }
+        self.current()
+            .map_err(SecretFillError::Other)?
+            .fill_secret_bound(target_ref, value, page, form_action, revision, clear)
     }
 
     pub fn frame_scale(&self) -> f64 {
@@ -1306,5 +1491,36 @@ impl Driver {
 
     pub fn frame_scale(&self) -> f64 {
         1.0
+    }
+
+    pub fn set_strict_destinations(&self, _on: bool) {}
+
+    pub fn fill_secret_bound(
+        &self,
+        _target_ref: &str,
+        _value: &str,
+        _page: (&str, u16, &str),
+        _form_action: (&str, u16, &str),
+        _revision: u64,
+        _clear: bool,
+    ) -> Result<(), SecretFillError> {
+        self.no().map_err(SecretFillError::Other)
+    }
+
+    pub fn takeover_begin(&self) -> Result<QuiesceReport, PhoneError> {
+        self.no()
+    }
+
+    pub fn takeover_return_check(
+        &self,
+        _sites: &[String],
+    ) -> Result<ReturnObservation, PhoneError> {
+        self.no()
+    }
+
+    pub fn takeover_resume(&self) {}
+
+    pub fn takeover_active(&self) -> bool {
+        false
     }
 }

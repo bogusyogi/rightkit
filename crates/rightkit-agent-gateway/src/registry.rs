@@ -295,3 +295,83 @@ pub fn tools_of(conn: &Connection, id: &str) -> Result<Vec<String>, String> {
     rows.map(|r| r.map_err(|e| format!("agent tools: {e}")))
         .collect()
 }
+
+/// The host's table of the skill versions enabled for each agent. One row per agent and skill:
+/// the enabled version and the digest pinned when the owner enabled it. A row grants no tool; the
+/// agent's own tool list ([`AGENT_TOOLS_DDL`]) is the only grant.
+pub const AGENT_SKILLS_DDL: &str = "CREATE TABLE IF NOT EXISTS agent_skills(agent_id TEXT NOT NULL, skill TEXT NOT NULL, version INTEGER NOT NULL, digest TEXT NOT NULL, enabled_at INTEGER NOT NULL, PRIMARY KEY(agent_id, skill))";
+
+/// A skill enabled for an agent, pinned to one version and digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnabledSkill {
+    pub skill: String,
+    pub version: u32,
+    pub digest: String,
+    pub enabled_at: i64,
+}
+
+/// Enable `skill` at `version` for the agent, pinned to `digest`, replacing any earlier row for
+/// that skill (a changed version is a new enablement the owner makes). Needs
+/// [`AGENT_SKILLS_DDL`]'s table. Adds no tool.
+pub fn enable_skill(
+    conn: &Connection,
+    id: &str,
+    skill: &str,
+    version: u32,
+    digest: &str,
+) -> Result<(), String> {
+    if skill.is_empty() || skill.chars().count() > 128 || skill.chars().any(invisible_or_control) {
+        return Err("skill id must be 1 to 128 visible characters".into());
+    }
+    if digest.len() != 64 || !digest.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("skill digest must be 64 hexadecimal characters".into());
+    }
+    let exists: Option<i64> = conn
+        .query_row(
+            "SELECT 1 FROM agents WHERE id = ?1 AND revoked_at IS NULL",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("enable skill: {e}"))?;
+    if exists.is_none() {
+        return Err("no such agent".into());
+    }
+    conn.execute(
+        "INSERT OR REPLACE INTO agent_skills(agent_id, skill, version, digest, enabled_at)          VALUES(?1, ?2, ?3, ?4, ?5)",
+        params![id, skill, version, digest, crate::now_ms()],
+    )
+    .map_err(|e| format!("enable skill: {e}"))?;
+    Ok(())
+}
+
+/// Disable `skill` for the agent. Idempotent.
+pub fn disable_skill(conn: &Connection, id: &str, skill: &str) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM agent_skills WHERE agent_id = ?1 AND skill = ?2",
+        params![id, skill],
+    )
+    .map_err(|e| format!("disable skill: {e}"))?;
+    Ok(())
+}
+
+/// The skills enabled for the agent, sorted by skill id.
+pub fn skills_of(conn: &Connection, id: &str) -> Result<Vec<EnabledSkill>, String> {
+    let mut st = conn
+        .prepare(
+            "SELECT skill, version, digest, enabled_at FROM agent_skills              WHERE agent_id = ?1 ORDER BY skill",
+        )
+        .map_err(|e| format!("agent skills: {e}"))?;
+    let rows = st
+        .query_map([id], |r| {
+            Ok(EnabledSkill {
+                skill: r.get(0)?,
+                version: r.get(1)?,
+                digest: r.get(2)?,
+                enabled_at: r.get(3)?,
+            })
+        })
+        .map_err(|e| format!("agent skills: {e}"))?;
+    rows.map(|r| r.map_err(|e| format!("agent skills: {e}")))
+        .collect()
+}

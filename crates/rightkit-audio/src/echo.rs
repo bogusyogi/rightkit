@@ -123,6 +123,21 @@ pub fn reference_tap() -> &'static ReferenceTap {
     TAP.get_or_init(ReferenceTap::new)
 }
 
+/// Echo return loss enhancement in decibels: how much quieter `cleaned` is than `mic`, the figure
+/// that says whether the canceller worked on a real microphone. `None` when the slices are empty or
+/// differ in length, or when either is silent.
+pub fn erle_db(mic: &[f32], cleaned: &[f32]) -> Option<f32> {
+    if mic.is_empty() || mic.len() != cleaned.len() {
+        return None;
+    }
+    let mic_power = mic.iter().map(|s| s * s).sum::<f32>();
+    let cleaned_power = cleaned.iter().map(|s| s * s).sum::<f32>();
+    if mic_power <= 0.0 || cleaned_power <= 0.0 {
+        return None;
+    }
+    Some(10.0 * (mic_power / cleaned_power).log10())
+}
+
 /// Normalised-LMS echo canceller for mono audio at [`REFERENCE_RATE`].
 pub struct EchoCanceller {
     weights: Vec<f32>,

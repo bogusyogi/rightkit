@@ -3,10 +3,13 @@
 //! crate keeps only who may do what for whom. None derives `Debug` over its fields.
 
 use crate::context::Destination;
+use crate::custody::KeyRecord;
 use crate::ids::{
-    redacted_debug, DelegationId, EmergencyId, EvidenceId, FieldKey, HouseholdId, NamespaceId,
-    PersonId, PolicyRef, PrincipalId, Purpose, ShareId, SourceId,
+    redacted_debug, DelegationId, EmergencyId, EvidenceId, FieldKey, HouseholdId, InviteId, KeyId,
+    NamespaceId, PersonId, PolicyRef, PrincipalId, Purpose, ShareId, SourceId,
 };
+use crate::invite::Invite;
+use crate::notice::{Notice, Purge};
 use rightkit_profile::{Area, Switches};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,6 +20,26 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum PersonKind {
     Adult,
     ManagedDependent,
+}
+
+/// Profile capture settings a new person starts with. Every one is off; the host enforces these values, and a
+/// managed dependent's stay off until specific lawful authority is proven.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProfileDefaults {
+    pub ambient_capture: bool,
+    pub trading: bool,
+    pub marketing_profiling: bool,
+}
+
+impl PersonKind {
+    /// The defaults a profile of this kind starts with: no ambient capture, no trading, no marketing profiling.
+    pub const fn profile_defaults(self) -> ProfileDefaults {
+        ProfileDefaults {
+            ambient_capture: false,
+            trading: false,
+            marketing_profiling: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +166,9 @@ pub struct Delegation {
     pub expires_at_ms: i64,
     /// After this date the delegation is not used until it is verified again.
     pub review_by_ms: i64,
+    /// Specific lawful authority for restricted records of a managed dependent; none by default.
+    #[serde(default)]
+    pub lawful_authority: Option<EvidenceId>,
     pub status: DelegationStatus,
     pub revision: u64,
 }
@@ -287,6 +313,23 @@ pub struct RevocationEffects {
     pub destination: ShareDestination,
     pub recipients: Vec<PersonId>,
     pub lineage: Vec<SourceLineage>,
+    /// Every class of thing the host must remove for these recipients and lineage.
+    pub purge: &'static [Purge],
+    /// What the screen must say.
+    pub notices: &'static [Notice],
+}
+
+impl RevocationEffects {
+    pub(crate) fn for_share(share: &ShareGrant) -> Self {
+        Self {
+            grant: share.id.clone(),
+            destination: share.destination,
+            recipients: share.recipients.iter().cloned().collect(),
+            lineage: share.source_lineage.clone(),
+            purge: Purge::ALL,
+            notices: &[Notice::Unrecallable],
+        }
+    }
 }
 
 /// Dependents (C59): an age policy and a jurisdiction policy the owner supplies, and a switch. All off by default.
@@ -323,6 +366,10 @@ pub struct PeopleState {
     pub delegations: BTreeMap<DelegationId, Delegation>,
     pub emergencies: BTreeMap<EmergencyId, EmergencyAccess>,
     pub shares: BTreeMap<ShareId, ShareGrant>,
+    #[serde(default)]
+    pub invites: BTreeMap<InviteId, Invite>,
+    #[serde(default)]
+    pub keys: BTreeMap<KeyId, KeyRecord>,
 }
 
 redacted_debug!(

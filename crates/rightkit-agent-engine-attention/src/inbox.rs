@@ -1307,6 +1307,10 @@ pub struct HumanRecord {
     /// When a locator was last issued at this revision, for `reminder_interval_ms`.
     #[serde(default)]
     pub last_issued_at_ms: u64,
+    /// When the host resumed the task on this request's end (an answer, a denial, an expiry or a
+    /// cancel). Until then [`human_wakes`] offers it again, so a restart loses no wake.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_resumed_at_ms: Option<u64>,
 }
 
 /// What the host decides for the whole inbox.
@@ -1791,6 +1795,7 @@ pub fn raise_human_request(
         sessions: Vec::new(),
         redeliveries: 0,
         last_issued_at_ms: now_ms,
+        task_resumed_at_ms: None,
     };
     let locator = issue_locator(&mut rec, entropy, now_ms)?;
     let reference = request_ref(&rec, true, locator);
@@ -1890,8 +1895,9 @@ pub fn get_authorized_human_view(
 /// answer after cancel, expiry or revocation is refused and resumes nothing. A protected request needs
 /// a protected session, redeemed atomically with the final answer (a partial answer does not spend
 /// it). A partial answer leaves the request where it was. A final answer to a kind or effect that needs
-/// independent verification leaves the request `validating` until a trusted adapter commits a verified
-/// receipt; any other final answer satisfies it with a `provided` receipt.
+/// independent verification, and any file given for an artifact input, leaves the request `validating`
+/// (held apart, nothing visible to the model) until a trusted adapter commits a verified receipt; any
+/// other final answer satisfies it with a `provided` receipt.
 pub fn submit_human_response(
     items: &mut [InboxItem],
     request_id: &str,
@@ -1975,7 +1981,10 @@ pub fn submit_human_response(
         }
         rec.request.transition(RequestState::ResponseReceived)?;
         rec.request.transition(RequestState::Validating)?;
-        if rec.request.kind.needs_verification() || rec.request.binding.effect_ref.is_some() {
+        if rec.request.kind.needs_verification()
+            || rec.request.kind == RequestKind::ArtifactInput
+            || rec.request.binding.effect_ref.is_some()
+        {
             return Ok(SubmitReport {
                 outcome: SubmitOutcome::AwaitingVerification,
                 state: rec.request.state,
@@ -2300,6 +2309,119 @@ pub fn revise_human_request(
     let result = revise_inner(item, expires_at_ms, entropy, policy, now_ms);
     sync_item_state(item, secs_floor(now_ms));
     result
+}
+
+/// One ended request whose task has not been resumed yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HumanWake {
+    pub request_id: String,
+    pub revision: u64,
+    pub task_id: String,
+    pub agent_id: String,
+    pub step_id: String,
+    pub state: RequestState,
+    /// True only when the contract lets the task continue on the receipt: a satisfied request with
+    /// a receipt that counts. A denial, an expiry and a cancel end the wait without continuing.
+    pub wakes_task: bool,
+    pub result: ModelVisibleResult,
+}
+
+/// Whether task `task_id` has a request still waiting at `now_ms`: its wait costs no model call, so a
+/// host schedules none for it.
+pub fn task_waits_on_human(items: &[InboxItem], task_id: &str, now_ms: u64) -> bool {
+    items.iter().filter_map(|i| i.human.as_ref()).any(|h| {
+        h.request.task_id == task_id
+            && h.request.state.is_waiting()
+            && !h.request.is_expired(now_ms)
+    })
+}
+
+/// The requests that ended and whose task is not resumed yet, oldest first. A request past its
+/// expiry is expired here too, so a wait that nobody answered also ends. Reads only the stored
+/// record, so after an engine restart the same answer comes back until
+/// [`acknowledge_human_wake`] records the resume.
+pub fn human_wakes(items: &mut [InboxItem], now_ms: u64) -> Vec<HumanWake> {
+    let mut wakes: Vec<(u64, HumanWake)> = Vec::new();
+    for item in items.iter_mut() {
+        let Some(rec) = item.human.as_mut() else {
+            continue;
+        };
+        expire_if_due(rec, now_ms);
+        sync_item_state(item, secs_floor(now_ms));
+        let Some(rec) = item.human.as_ref() else {
+            continue;
+        };
+        if !rec.request.state.is_terminal() || rec.task_resumed_at_ms.is_some() {
+            continue;
+        }
+        let wakes_task = rec
+            .receipt
+            .as_ref()
+            .is_some_and(|receipt| rec.request.wakes_task(receipt));
+        wakes.push((
+            rec.request.created_at_ms,
+            HumanWake {
+                request_id: rec.request.request_id.clone(),
+                revision: rec.request.revision,
+                task_id: rec.request.task_id.clone(),
+                agent_id: rec.request.agent_id.clone(),
+                step_id: rec.request.step_id.clone(),
+                state: rec.request.state,
+                wakes_task,
+                result: rec
+                    .request
+                    .model_view(latest_response(rec), rec.receipt.as_ref()),
+            },
+        ));
+    }
+    wakes.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.request_id.cmp(&b.1.request_id)));
+    wakes.into_iter().map(|(_, wake)| wake).collect()
+}
+
+/// Records that the task was resumed on request `request_id`. Only an ended request can be
+/// acknowledged; a second call changes nothing.
+pub fn acknowledge_human_wake(
+    items: &mut [InboxItem],
+    request_id: &str,
+    now_ms: u64,
+) -> Result<Transition, HumanError> {
+    with_human(items, request_id, now_ms, |rec| {
+        if !rec.request.state.is_terminal() {
+            return Err(HumanError::NotWaiting);
+        }
+        if rec.task_resumed_at_ms.is_some() {
+            return Ok(Transition::NoChange);
+        }
+        rec.task_resumed_at_ms = Some(now_ms);
+        Ok(Transition::Applied)
+    })
+}
+
+impl<S: InboxStore> Inbox<S> {
+    /// [`task_waits_on_human`] over the stored items.
+    pub fn task_waits_on_human(&self, task_id: &str, now_ms: u64) -> Result<bool, HumanError> {
+        self.store
+            .update(|items| task_waits_on_human(items, task_id, now_ms))
+            .map_err(HumanError::Store)
+    }
+
+    /// [`human_wakes`] over the stored items; an expiry it finds is stored.
+    pub fn human_wakes(&self, now_ms: u64) -> Result<Vec<HumanWake>, HumanError> {
+        self.store
+            .update(|items| human_wakes(items, now_ms))
+            .map_err(HumanError::Store)
+    }
+
+    /// [`acknowledge_human_wake`] over the stored items.
+    pub fn acknowledge_human_wake(
+        &self,
+        request_id: &str,
+        now_ms: u64,
+    ) -> Result<Transition, HumanError> {
+        self.store
+            .update(|items| acknowledge_human_wake(items, request_id, now_ms))
+            .map_err(HumanError::Store)?
+    }
 }
 
 /// The eight ports of R4 `14` section 3 over an [`Inbox`]. Each runs inside one `InboxStore::update`.

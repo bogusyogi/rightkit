@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.4
+
+Written, not compiled, not installed, no journey run. Additive; no existing signature or wire shape changes.
+
+- Package ATT-2, additive. A file given for an `ArtifactInput` is held apart: the final answer leaves the request `validating`, with nothing visible to a model, until a trusted verifier commits a receipt. `HumanRecord` gains `task_resumed_at_ms` (default none, omitted when none). New `task_waits_on_human`, `human_wakes` (ended requests whose task is not resumed yet; an unanswered request past its expiry ends here) and `acknowledge_human_wake`, also on `Inbox`, so a wait costs no model call and survives an engine restart. `act_plan::choose_act` refuses an item that carries a human request (`human_request`).
+- `duty`: header records the C17 retirement plan. No behaviour change.
+
 ## 0.2.3
 
 Written, not compiled, not installed, no journey run. Package ATT-1 of the Prana plan (R4 `14` section 3, binding delta C40; R5 A-13 and C-04). Additive for hosts that call the crate and do not build an `InboxItem` by hand (none in this repository does): every existing function, signature, route and wire shape is unchanged; an item without a human request serialises exactly as before.

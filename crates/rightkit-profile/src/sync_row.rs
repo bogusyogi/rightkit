@@ -70,3 +70,36 @@ pub fn rows(state: &ProfileState) -> Vec<SyncRow> {
     }
     rows
 }
+
+/// The body of an edit row that records the revision it was made on.
+pub fn edit_body(kind: &str, key: &str, entry: &Entry, base_updated_ms: i64) -> Vec<u8> {
+    json!({ "kind": kind, "key": key, "entry": entry_json(entry), "base": base_updated_ms })
+        .to_string()
+        .into_bytes()
+}
+
+/// The revision a row's edit was made on, if the row names one.
+pub fn base_of(body: &[u8]) -> Option<i64> {
+    serde_json::from_slice::<Value>(body)
+        .ok()?
+        .get("base")?
+        .as_i64()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admission {
+    Admitted,
+    Stale { current_ms: i64 },
+}
+
+/// Admits an edit of an entry only against the revision it was made on: the base must equal the held
+/// entry's `updated_at`, or be 0 when no entry is held.
+pub fn admit_edit(state: &ProfileState, key: &str, base_updated_ms: i64) -> Admission {
+    match state.entries.get(key) {
+        Some(held) if held.updated_at != base_updated_ms => Admission::Stale {
+            current_ms: held.updated_at,
+        },
+        None if base_updated_ms != 0 => Admission::Stale { current_ms: 0 },
+        _ => Admission::Admitted,
+    }
+}

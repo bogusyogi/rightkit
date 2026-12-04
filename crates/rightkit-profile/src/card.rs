@@ -74,4 +74,16 @@ impl ProfileState {
         entries.sort_by(|a, b| a.area.cmp(&b.area).then_with(|| a.key.cmp(&b.key)));
         Card { entries }
     }
+
+    pub fn card_for_grant(&self, granted_areas: &[String], switches: Switches) -> Card {
+        let mut areas: Vec<Area> = Area::CARD.to_vec();
+        for slug in granted_areas {
+            if let Some(area) = Area::from_slug(slug) {
+                if !areas.contains(&area) {
+                    areas.push(area);
+                }
+            }
+        }
+        self.card(&areas, switches)
+    }
 }

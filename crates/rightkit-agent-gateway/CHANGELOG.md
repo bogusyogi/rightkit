@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.3
+
+- Additive, Breaking: none.
+- Added (TGW-2): `gate::allow_skill_tool` and `access::admit_skill_tool` (a skill's step must pass the agent's own tool list first, then the skill's pinned list; a skill only narrows). `access::ExposedTools::runs_elsewhere` (default false) and `Admitted::runs_elsewhere`. `registry::AGENT_SKILLS_DDL`, `enable_skill`, `disable_skill`, `skills_of` and `EnabledSkill`: the skill version and digest enabled per agent; a row adds no tool.
+- Written, not compiled.
+
 ## 0.3.2
 
 - Additive, Breaking: none.

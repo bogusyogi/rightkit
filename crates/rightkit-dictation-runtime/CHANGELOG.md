@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2
+
+- Chained commands in finalize (Prana SPK-2, L-01, V-03; additive). A final transcript that is a chain ("open Claude and go to the first chat", "open Chrome and go to my dashboard", "play X", "open X in Y") runs through `rightkit_voice_commands::destinations::run_chain` before the single-command classification (Pro only; not for a command the worker already auto-fired). Result is `CommandDispatched` (`chain`, step count) or `CommandFailed` with the reason and the step that stopped. A lone "play X" or "open X in Y" needs a saved name, so dictation is not taken for a command. `host::configure_chain_ui(Box<dyn ChainUi>)` (once per process) supplies target resolution, read-back, select and the one-time question for an unknown destination name; with none configured, steps that need the screen stop with a reason and an unknown name stops the chain. A name the user answers is saved in the app data folder (`destinations.json`).
+- `host::configure_speech_role(HostRole)` / `host::speech_role()` (once per process): the role of the app-spawned engine in the speech service, default `HeardRightShell`. Prana sets `HostRole::Prana`, so it hosts the engine only where HeardRight does not and yields to a takeover (V-06).
+- Needs `rightkit-voice-commands` 0.1.3, `rightkit-dictation-command-host` 0.3.7 and `rightkit-speech-client` 0.5.2. Not compiled here.
+
 ## 0.3.1
 
 - Session events on the speech service (Prana SPK-1b; protocol minor 5; additive and off until a client subscribes). The service record now says `protocol_minor` 5. A connection that sets `protocol_minor >= 5` on its request frames sees `session_events` in its capabilities and may send `session_subscribe` / `session_unsubscribe` (`rightkit-speech-client` 0.5.1); the peer must already pass the Orthic signature check. Any other connection gets the same frames as in 0.3.0: no new capability, and `session_control` is refused as not allowed. Cancel and capture (minor 4) are still not offered.

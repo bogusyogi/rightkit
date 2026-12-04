@@ -305,3 +305,96 @@ impl Backend for SecretServiceBackend {
         locked::delete_if_equals(&Ops { mode }, ns, account, expected)
     }
 }
+
+/// The directory the service manager exposes the unit's credentials in (systemd sets it for a unit
+/// with `LoadCredential=`, `LoadCredentialEncrypted=` or `ImportCredential=`).
+const CREDENTIALS_DIRECTORY_ENV: &str = "CREDENTIALS_DIRECTORY";
+/// A sealed key is at least 256 bits.
+const SEALED_KEY_MIN_BYTES: u64 = 32;
+/// A sealed key file larger than this is refused.
+const SEALED_KEY_MAX_BYTES: u64 = 4096;
+
+fn check_sealed_name(name: &str) -> Result<()> {
+    let ok = !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::Invalid {
+            what: "sealed key name",
+            reason: "is not 1 to 64 of A-Z a-z 0-9 - _ . or starts with a dot".into(),
+        })
+    }
+}
+
+/// Read the key the service manager sealed for this service, for a host with no Secret Service (a
+/// headless Linux server). The service manager decrypts a credential it holds (TPM2 or host key)
+/// into a private memory-backed directory it names in `CREDENTIALS_DIRECTORY`; this reads one file
+/// from it. Fails closed:
+///
+/// * no `CREDENTIALS_DIRECTORY`, or a relative one: [`Error::Unavailable`];
+/// * the directory is a link, is not owned by the current user or is open to group or others:
+///   [`Error::Unavailable`];
+/// * the file is a link, is not a regular file, changed between the check and the open, is not owned
+///   by the current user, is open to group or others or is not 32 to 4096 bytes: [`Error::Unavailable`].
+///
+/// A name outside `A-Z a-z 0-9 - _ .` (or one starting with a dot) is [`Error::Invalid`]. Nothing is
+/// written, no fallback to a file in a home directory, to the environment or to memory exists, and
+/// the error never carries the path's content. The bytes are returned in a [`Secret`] that wipes on
+/// drop. Only the vault process should hold this variable: a shell or tool process of an agent is
+/// started without it, so it cannot read the key.
+pub(crate) fn read_sealed_key(name: &str) -> Result<Secret> {
+    use std::io::Read;
+    check_sealed_name(name)?;
+    let dir = std::env::var_os(CREDENTIALS_DIRECTORY_ENV)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .ok_or_else(|| unavailable("CREDENTIALS_DIRECTORY is not set to an absolute path"))?;
+    let me = std::fs::metadata("/proc/self")
+        .map_err(|_| unavailable("cannot identify the current user"))?
+        .uid();
+    let dir_meta = std::fs::symlink_metadata(&dir)
+        .map_err(|_| unavailable("CREDENTIALS_DIRECTORY is unusable"))?;
+    if !dir_meta.is_dir() || dir_meta.uid() != me || dir_meta.mode() & 0o077 != 0 {
+        return Err(unavailable(
+            "CREDENTIALS_DIRECTORY is not private to this user",
+        ));
+    }
+    let path = dir.join(name);
+    let before = std::fs::symlink_metadata(&path)
+        .map_err(|_| unavailable("the sealed key is not in CREDENTIALS_DIRECTORY"))?;
+    if !before.is_file() {
+        return Err(unavailable("the sealed key is not a regular file"));
+    }
+    let mut file = File::open(&path).map_err(|_| unavailable("the sealed key cannot be opened"))?;
+    let meta = file
+        .metadata()
+        .map_err(|_| unavailable("the sealed key cannot be inspected"))?;
+    if !meta.is_file()
+        || meta.dev() != before.dev()
+        || meta.ino() != before.ino()
+        || meta.uid() != me
+        || meta.mode() & 0o177 != 0
+    {
+        return Err(unavailable(
+            "the sealed key file is not private to this user",
+        ));
+    }
+    if meta.len() < SEALED_KEY_MIN_BYTES || meta.len() > SEALED_KEY_MAX_BYTES {
+        return Err(unavailable("the sealed key is not 32 to 4096 bytes"));
+    }
+    let mut bytes = Zeroizing::new(Vec::with_capacity(meta.len() as usize));
+    (&mut file)
+        .take(SEALED_KEY_MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| unavailable("the sealed key cannot be read"))?;
+    let len = bytes.len() as u64;
+    if !(SEALED_KEY_MIN_BYTES..=SEALED_KEY_MAX_BYTES).contains(&len) {
+        return Err(unavailable("the sealed key is not 32 to 4096 bytes"));
+    }
+    Ok(Secret::from_bytes(bytes.to_vec()))
+}

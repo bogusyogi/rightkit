@@ -6,6 +6,7 @@
 
 pub mod commands;
 pub mod custom_commands;
+pub mod draft;
 pub mod inline_shell;
 pub mod manifest;
 pub mod registry_catalog;
@@ -15,6 +16,10 @@ pub mod shared_roots;
 pub mod trigger;
 
 pub use commands::{CommandAction, CommandInfo, CommandRegistry, CommandResult, SlashCommand};
+pub use draft::{
+    Actor, DraftError, EnableReport, Enablement, Receipt, ReceiptOutcome, SkillDraft, SkillLibrary,
+    SkillStep, SkillVersion, MAX_DRAFT_STEPS,
+};
 pub use manifest::{
     normalize_skill_pack_github_url, HostSkillMetadata, SkillCategory, SkillEffects, SkillError,
     SkillGateMode, SkillLifecycle, SkillManifest, SkillPackageMetadata,

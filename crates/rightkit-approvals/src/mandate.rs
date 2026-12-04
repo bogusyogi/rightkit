@@ -16,9 +16,15 @@
 //! has been read again ([`MandateLedger::settle`] or [`MandateLedger::release`]).
 //!
 //! Money is whole minor units (cents, paise); the currency is a three-letter upper-case code.
+//! [`reserve_payment`] is the whole check in one call: the executor test, the owner's signature,
+//! the verdict and the reservation, written to the executor's [`MandateStore`] before it returns
+//! and before the payment runs. [`settle_payment`] and [`release_payment`] close the reservation.
+//!
 //! Confirmation goes through the same card as any approval: [`Mandate::request`] files it and
 //! [`Mandate::preview`] gives the boundary examples; a changed mandate has a different digest and
 //! voids the confirmation.
+
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -29,6 +35,15 @@ use crate::model::{Binding, Example, Origin, Request, RulePreview};
 
 /// The request kind a mandate is filed under.
 pub const MANDATE_KIND: &str = "mandate";
+
+/// The request kind of one payment. A scope-wide answer is refused for it, as for send, publish and
+/// delete: a payment is approved one act at a time, or it falls under a signed mandate.
+pub const SPEND_KIND: &str = "spend";
+
+/// Whether `kind` names a payment (any letter case, surrounding space ignored).
+pub fn is_spend(kind: &str) -> bool {
+    kind.trim().eq_ignore_ascii_case(SPEND_KIND)
+}
 
 /// Domain tag of [`Mandate::digest`].
 const MANDATE_DOMAIN: &[u8] = b"rightkit.approval.mandate.v1";
@@ -137,6 +152,19 @@ pub enum Exceeds {
     PerAct,
     /// Above what is left of the cumulative limit.
     Cumulative,
+}
+
+/// Where a payment asked for on a computer goes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "route")]
+pub enum Route {
+    /// This is the executor: check and reserve here.
+    Here,
+    /// Another computer asked and the executor is reachable: forward the request to it.
+    Forward { executor: String },
+    /// Another computer asked and the executor is not reachable: nothing is paid; the payment
+    /// waits.
+    Wait { executor: String },
 }
 
 /// The answer to a proposed payment.
@@ -298,6 +326,23 @@ impl Mandate {
                     amount_minor: None,
                 },
             ],
+        }
+    }
+
+    /// Where a payment asked for on `computer` goes: here when `computer` is the executor,
+    /// otherwise forwarded to the executor when `executor_reachable`, else it waits. No other
+    /// computer ever spends against the mandate.
+    pub fn route(&self, computer: &str, executor_reachable: bool) -> Route {
+        if computer == self.executor {
+            Route::Here
+        } else if executor_reachable {
+            Route::Forward {
+                executor: self.executor.clone(),
+            }
+        } else {
+            Route::Wait {
+                executor: self.executor.clone(),
+            }
         }
     }
 
@@ -484,5 +529,174 @@ impl MandateLedger {
                     "nothing is reserved under this effect key",
                 )
             })
+    }
+}
+
+/// What [`reserve_payment`] decided.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Payment {
+    /// Reserved and written to the journal: the payment may run, under this effect key.
+    Reserved(Reservation),
+    /// The verdict is not [`Verdict::Allowed`]; nothing was reserved.
+    Refused(Verdict),
+    /// Not the executor and the executor is reachable: send the request there.
+    Forward { executor: String },
+    /// Not the executor and the executor is not reachable: nothing is paid; the payment waits.
+    Wait { executor: String },
+}
+
+fn unknown_mandate() -> Refusal {
+    Refusal::new("mandate_unknown", "no such mandate in this journal")
+}
+
+/// Checks and reserves one payment under the mandate `mandate_id`, in the executor's journal.
+///
+/// `signed` re-verifies the owner's signature on the mandate as it stands now (the signer's
+/// check, for example the one in `rightkit-owner-approvals`); a refusal there refuses the payment.
+/// A proposal made on another computer is routed ([`Mandate::route`]) and touches nothing. On
+/// the executor the verdict and the reservation are one step of [`MandateStore::update`]: the
+/// journal holds the reservation when this returns [`Payment::Reserved`], and the payment runs
+/// only then. A repeat of the same `effect_key` and amount returns the reservation already held.
+pub fn reserve_payment<S: MandateStore + ?Sized>(
+    store: &S,
+    mandate_id: &str,
+    effect_key: &str,
+    proposal: &Proposal,
+    executor_reachable: bool,
+    signed: &dyn Fn(&Mandate) -> Result<(), Refusal>,
+    now_ms: u64,
+) -> Result<Payment, Refusal> {
+    let Some(ledger) = store.get(mandate_id)? else {
+        return Err(unknown_mandate());
+    };
+    match ledger.mandate.route(&proposal.computer, executor_reachable) {
+        Route::Here => {}
+        Route::Forward { executor } => return Ok(Payment::Forward { executor }),
+        Route::Wait { executor } => return Ok(Payment::Wait { executor }),
+    }
+    signed(&ledger.mandate)?;
+    let mut outcome = None;
+    let found = store.update(mandate_id, &mut |ledger| {
+        let reserved = ledger.reserve(effect_key, proposal, now_ms);
+        let changed = reserved.is_ok();
+        outcome = Some(reserved);
+        changed
+    })?;
+    match (found, outcome) {
+        (true, Some(Ok(reservation))) => Ok(Payment::Reserved(reservation)),
+        (true, Some(Err(verdict))) => Ok(Payment::Refused(verdict)),
+        _ => Err(unknown_mandate()),
+    }
+}
+
+fn close_reservation<S: MandateStore + ?Sized>(
+    store: &S,
+    mandate_id: &str,
+    close: &mut dyn FnMut(&mut MandateLedger) -> Result<Reservation, Refusal>,
+) -> Result<Reservation, Refusal> {
+    let mut outcome = None;
+    let found = store.update(mandate_id, &mut |ledger| {
+        let closed = close(ledger);
+        let changed = closed.is_ok();
+        outcome = Some(closed);
+        changed
+    })?;
+    match (found, outcome) {
+        (true, Some(closed)) => closed,
+        _ => Err(unknown_mandate()),
+    }
+}
+
+/// Settles the reservation `effect_key` of `mandate_id` after the payment happened, for
+/// `actual_minor` ([`MandateLedger::settle`]), in the journal.
+pub fn settle_payment<S: MandateStore + ?Sized>(
+    store: &S,
+    mandate_id: &str,
+    effect_key: &str,
+    actual_minor: u64,
+) -> Result<Reservation, Refusal> {
+    close_reservation(store, mandate_id, &mut |ledger| {
+        ledger.settle(effect_key, actual_minor)
+    })
+}
+
+/// Frees the reservation `effect_key` of `mandate_id` once the outside service shows the payment
+/// did not happen ([`MandateLedger::release`]), in the journal. Never for an unknown outcome.
+pub fn release_payment<S: MandateStore + ?Sized>(
+    store: &S,
+    mandate_id: &str,
+    effect_key: &str,
+) -> Result<Reservation, Refusal> {
+    close_reservation(store, mandate_id, &mut |ledger| ledger.release(effect_key))
+}
+
+/// Where mandate ledgers live: the executor computer's journal, and only there. One writer is what
+/// makes a reservation atomic, so an implementation keeps the ledgers on the executor and applies
+/// [`MandateStore::update`] as one step.
+pub trait MandateStore {
+    /// Adds `ledger`. Its mandate id must be new (`mandate_exists`).
+    fn insert(&self, ledger: &MandateLedger) -> std::result::Result<(), Refusal>;
+
+    /// The ledger of the mandate `id`, or `None`.
+    fn get(&self, id: &str) -> std::result::Result<Option<MandateLedger>, Refusal>;
+
+    /// Applies `change` to the ledger of `id` as one step no other writer interleaves with, and
+    /// makes the result durable before it returns when `change` returns `true` (a reservation is
+    /// in the journal before the payment runs). `false` from `change` writes nothing. Returns
+    /// whether the ledger exists.
+    fn update(
+        &self,
+        id: &str,
+        change: &mut dyn FnMut(&mut MandateLedger) -> bool,
+    ) -> std::result::Result<bool, Refusal>;
+}
+
+/// Ledgers held in memory behind one lock: nothing on disk, and a restart forgets every
+/// reservation. A host that must survive a restart implements [`MandateStore`] over its journal.
+#[derive(Default)]
+pub struct MemoryMandates {
+    ledgers: Mutex<Vec<MandateLedger>>,
+}
+
+impl MemoryMandates {
+    pub const fn new() -> MemoryMandates {
+        MemoryMandates {
+            ledgers: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl MandateStore for MemoryMandates {
+    fn insert(&self, ledger: &MandateLedger) -> std::result::Result<(), Refusal> {
+        let mut ledgers = self.ledgers.lock().unwrap_or_else(|e| e.into_inner());
+        if ledgers.iter().any(|l| l.mandate.id == ledger.mandate.id) {
+            return Err(Refusal::new(
+                "mandate_exists",
+                "a mandate with this id is already in the journal",
+            ));
+        }
+        ledgers.push(ledger.clone());
+        Ok(())
+    }
+
+    fn get(&self, id: &str) -> std::result::Result<Option<MandateLedger>, Refusal> {
+        let ledgers = self.ledgers.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(ledgers.iter().find(|l| l.mandate.id == id).cloned())
+    }
+
+    fn update(
+        &self,
+        id: &str,
+        change: &mut dyn FnMut(&mut MandateLedger) -> bool,
+    ) -> std::result::Result<bool, Refusal> {
+        let mut ledgers = self.ledgers.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(ledger) = ledgers.iter_mut().find(|l| l.mandate.id == id) else {
+            return Ok(false);
+        };
+        let mut working = ledger.clone();
+        if change(&mut working) {
+            *ledger = working;
+        }
+        Ok(true)
     }
 }

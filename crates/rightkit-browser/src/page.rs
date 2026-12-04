@@ -2214,6 +2214,17 @@ impl BrowserPage {
                 "the page origin is not the claimed origin".into(),
             ));
         }
+        self.fill_secret_checked(target, secret, clear).await
+    }
+
+    /// The part of a typed fill that comes after the caller's address checks: admission, the
+    /// credential-field check and the typing. Callers have already bound the page.
+    async fn fill_secret_checked(
+        &self,
+        target: &Target,
+        secret: &rightkit_crypto::Secret,
+        clear: bool,
+    ) -> Result<()> {
         let text = std::str::from_utf8(secret.expose())
             .map_err(|_| BrowserError::Invalid("the secret is not text".into()))?;
         self.admit(
@@ -2240,5 +2251,122 @@ impl BrowserPage {
             ));
         }
         self.fill_locked(target, text, clear).await
+    }
+}
+
+/// True when `path` (as a URL parser normalised it) is `prefix` or below it at a segment boundary.
+/// A percent-encoding, a backslash, an empty segment and a dot segment never match, so an encoded
+/// `..` cannot climb out of the prefix.
+#[cfg(feature = "secret-fill")]
+fn path_within_prefix(prefix: &str, path: &str) -> bool {
+    if !path.starts_with('/') || path.contains(['%', '\\']) {
+        return false;
+    }
+    if path.len() > 1
+        && path[1..]
+            .trim_end_matches('/')
+            .split('/')
+            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+    {
+        return false;
+    }
+    let prefix = if prefix.len() > 1 {
+        prefix.trim_end_matches('/')
+    } else {
+        prefix
+    };
+    prefix == "/"
+        || path == prefix
+        || path
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The submit address of the form that owns a field, as the browser resolves it: `null` when the field
+/// has no form or any control of the form carries its own `formaction` (a second destination the
+/// caller did not bind), otherwise `[protocol, hostname, port, pathname]`.
+#[cfg(feature = "secret-fill")]
+const FORM_ACTION_JS: &str = r#"(()=>{const e=document.querySelector(__SELECTOR__);
+if(!e||!e.form||e.form.querySelector('[formaction]'))return null;
+try{const a=e.form.getAttribute('action');
+const u=new URL(a===null||a===''?document.URL:a,document.baseURI);
+return [u.protocol,u.hostname,u.port,u.pathname]}catch(_){return null}})()"#;
+
+#[cfg(feature = "secret-fill")]
+impl BrowserPage {
+    /// The navigation revision of this page: the epoch an [`Observation`] reports, which advances when
+    /// the document is replaced. A fill bound to an earlier revision is refused.
+    pub fn navigation_revision(&self) -> u64 {
+        self.obs.lock().map_or(u64::MAX, |o| o.epoch)
+    }
+
+    /// [`Self::fill_secret`] bound to the page, the form and the revision the vault verified, not only
+    /// to an origin (Prana VLT-2). Each of `page` and `form_action` is `(host, port, path prefix)`, the
+    /// shape of the vault's `Destination`. Refused, with nothing typed, unless all of these hold at
+    /// the moment of the call:
+    ///
+    /// * `revision` equals [`Self::navigation_revision`], so the page was not replaced since the
+    ///   request was made (`StaleRef`);
+    /// * the page's own address is `https`, on exactly `page`'s host and port, with a path inside its
+    ///   prefix (`Denied`, "origin");
+    /// * the field belongs to a form whose resolved submit address is `https`, on exactly
+    ///   `form_action`'s host and port, inside its path prefix, and no control of the form has its
+    ///   own `formaction` (`Denied`, "origin");
+    /// * the field is a password or card field and the ref is current, as for [`Self::fill_secret`].
+    ///
+    /// A field in another frame is never reached: refs resolve in the main document only.
+    pub async fn fill_secret_bound(
+        &self,
+        target: &Target,
+        secret: &rightkit_crypto::Secret,
+        page: (&str, u16, &str),
+        form_action: (&str, u16, &str),
+        revision: u64,
+        clear: bool,
+    ) -> Result<()> {
+        if self.navigation_revision() != revision {
+            return Err(BrowserError::StaleRef(
+                "the page was replaced since the request was made".into(),
+            ));
+        }
+        let current = url::Url::parse(&self.url().await)
+            .map_err(|_| BrowserError::Denied("the page has no https origin".into()))?;
+        let page_ok = current.scheme() == "https"
+            && current.host_str() == Some(page.0)
+            && current.port_or_known_default() == Some(page.1)
+            && path_within_prefix(page.2, current.path());
+        if !page_ok {
+            return Err(BrowserError::Denied(
+                "the page origin is not the bound origin".into(),
+            ));
+        }
+        let selector = {
+            let _l = self.lane.lock().await;
+            self.resolve(target)
+                .await?
+                .ok_or_else(|| BrowserError::Invalid("fill_secret needs an element".into()))?
+        };
+        let form = self
+            .eval_internal(&FORM_ACTION_JS.replace("__SELECTOR__", &js(&selector)))
+            .await?;
+        let form_ok = form.as_array().is_some_and(|parts| {
+            let part = |i: usize| parts.get(i).and_then(Value::as_str).unwrap_or_default();
+            let port = if part(2).is_empty() {
+                Some(443)
+            } else {
+                part(2).parse::<u16>().ok()
+            };
+            parts.len() == 4
+                && part(0) == "https:"
+                && part(1) == form_action.0
+                && port == Some(form_action.1)
+                && path_within_prefix(form_action.2, part(3))
+        });
+        if !form_ok {
+            return Err(BrowserError::Denied(
+                "the form's submit origin is not the bound origin".into(),
+            ));
+        }
+        self.fill_secret_checked(target, secret, clear).await
     }
 }

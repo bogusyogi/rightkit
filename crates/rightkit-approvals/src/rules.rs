@@ -21,8 +21,9 @@
 //!   claimed one is past revoking: its act may be running.
 //!
 //! * [`answer`]: [`decide`] for one of the four [`Answer`]s; a conversation-wide or standing
-//!   answer is refused for the classes send, publish and delete. [`session_for`] never finds a
-//!   scope-wide grant for those classes.
+//!   answer is refused for the classes send, publish and delete and for spend
+//!   ([`crate::mandate::is_spend`]), by the class given and by the request's own kind.
+//!   [`session_for`] never finds a scope-wide grant for those classes.
 //!
 //! A proof that carries a nonce spends it in [`Proof::verify`]; a proof is bound to one record,
 //! and a record is decided once, so no replay reaches a second request through these rules.
@@ -30,6 +31,7 @@
 
 use crate::error::Error;
 use crate::error::Refusal;
+use crate::mandate;
 use crate::model::{Answer, AnswerTerms, Change, Class, Grant, Origin, Record, Request, State};
 use crate::proof::Proof;
 use crate::store::Store;
@@ -145,10 +147,30 @@ pub fn decide<S: Store + ?Sized>(
     Ok(Some(record))
 }
 
+/// The refusal of a scope-wide answer for an act that is approved one act at a time.
+pub(crate) fn scope_refusal(what: &str) -> Refusal {
+    Refusal::new(
+        "approval_scope_class",
+        format!(
+            "a {what} is approved one act at a time; a conversation-wide or standing answer cannot cover it"
+        ),
+    )
+}
+
+/// Whether the act of `kind`, or of `class` when one is given, may never be covered by a
+/// scope-wide answer: send, publish, delete and spend.
+pub(crate) fn protected(kind: &str, class: Option<Class>) -> Option<&'static str> {
+    class
+        .or_else(|| Class::of_kind(kind))
+        .map(Class::as_str)
+        .or_else(|| mandate::is_spend(kind).then_some(mandate::SPEND_KIND))
+}
+
 /// Decides the pending request `id` with one of the four answers. The class is `class`, else the
-/// class its kind names ([`Class::of_kind`]). A scope-wide answer ([`Answer::Conversation`],
-/// [`Answer::Always`]) for a protected class is refused before anything moves
-/// (`approval_scope_class`, as [`Error::Proof`]). The answer replaces `decision.approve` and
+/// class its kind names ([`Class::of_kind`]); a kind that names spend ([`crate::mandate::is_spend`])
+/// is protected as well. A scope-wide answer ([`Answer::Conversation`], [`Answer::Always`]) for a
+/// protected act is refused before anything moves (`approval_scope_class`, as [`Error::Proof`]),
+/// whatever the class the caller passed. The answer replaces `decision.approve` and
 /// `decision.grant`. `Ok(None)`: as [`decide`].
 pub fn answer<S: Store + ?Sized>(
     store: &S,
@@ -162,6 +184,12 @@ pub fn answer<S: Store + ?Sized>(
     let Some(record) = store.get(id)? else {
         return Ok(None);
     };
+    if let (true, Some(what)) = (
+        answer.is_scope_wide(),
+        protected(&record.request.kind, class),
+    ) {
+        return Err(Error::Proof(scope_refusal(what)));
+    }
     let class = class.or_else(|| Class::of_kind(&record.request.kind));
     let grant = answer.grant(class, terms).map_err(Error::Proof)?;
     let mut decision = *decision;
@@ -172,8 +200,9 @@ pub fn answer<S: Store + ?Sized>(
     decide(store, id, &decision, now_ms)
 }
 
-/// [`session`] for a kind that may have a scope-wide grant: none is found for a protected class
-/// ([`Class::of_kind`]), whatever an older record holds, and a one-act grant is never a session.
+/// [`session`] for a kind that may have a scope-wide grant: none is found for a protected act
+/// (a class kind, [`Class::of_kind`], or spend, [`crate::mandate::is_spend`]), whatever an older
+/// record holds, and a one-act grant is never a session.
 pub fn session_for<S: Store + ?Sized>(
     store: &S,
     kind: &str,
@@ -181,7 +210,7 @@ pub fn session_for<S: Store + ?Sized>(
     origin: &Origin,
     now_ms: u64,
 ) -> Result<Option<Record>, Error> {
-    if Class::of_kind(kind).is_some() {
+    if protected(kind, None).is_some() {
         return Ok(None);
     }
     Ok(session(store, kind, scope, origin, now_ms)?
@@ -200,6 +229,15 @@ pub fn check_answer(answer: Answer, class: Option<Class>) -> Result<(), Refusal>
             },
         )
         .map(|_| ())
+}
+
+/// [`check_answer`] for an act of `kind`: the class is `class`, else the class the kind names, and
+/// spend is refused a scope-wide answer too.
+pub fn check_answer_for(answer: Answer, kind: &str, class: Option<Class>) -> Result<(), Refusal> {
+    if let (true, Some(what)) = (answer.is_scope_wide(), protected(kind, class)) {
+        return Err(scope_refusal(what));
+    }
+    check_answer(answer, class.or_else(|| Class::of_kind(kind)))
 }
 
 /// Uses the approval `id` for the act `presented` describes (its id is ignored), in one move

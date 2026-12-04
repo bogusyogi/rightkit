@@ -17,6 +17,28 @@
 //!   is used only to compare it, so skew between computers shows up as a slower or faster takeover, within the 90 s margin.
 //!
 //! The record names devices and numbers only.
+//!
+//! # Status: retained, authorises nothing that cannot be undone
+//!
+//! Prana retires the duty lease for Pulse (ruling C17, work order MSH-3): once journey P-06 passes, Pulse stops calling it. This
+//! module stays until an audit shows no Right app uses it, and until then it carries one rule: **holding the lease authorises
+//! nothing that cannot be undone.** A holder may run the noticing loop and route alerts; it may not send, delete, spend or
+//! publish on the strength of holding. Every irreversible effect needs its own approval of that exact item, which is what makes the
+//! window described above (two claimants can both believe for a moment) safe. Nothing here changes how records merge: the merge
+//! behaviour of this crate is untouched, because HeardRight pins it.
+//!
+//! Consumer audit (recorded for MSH-3):
+//!
+//! * `crate::runtime` (features `cipher` and `drive`) ticks the lease in `run_round` and reads [`RENEW_MS`] in `duty_allowed`.
+//!   This is the only caller inside this crate.
+//! * Pulse's engine calls [`ZONE`], [`State`] and the runtime path from its real sync host. It is the only Right app that does.
+//! * HeardRight pins this crate with the `transcripts` family of features and has no reference to this module, to
+//!   `crate::runtime` or to the lease.
+//! * `rightkit-context-runtime` depends on this crate and does not reference the lease.
+//!
+//! Removal is not yet allowed: Pulse still calls it, and the audit of other Right apps' lockfile and source pins is not complete
+//! for repositories outside the three above. Remove the module, its `pub mod` line and the runtime's duty branch together, in one
+//! change, only after the last consumer is gone.
 
 use crate::{field, Backend, FieldValue, RawRecord, SavePolicy, SyncError};
 use std::time::Duration;

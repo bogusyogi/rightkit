@@ -23,7 +23,9 @@ const CANCEL_POLL: Duration = Duration::from_millis(20);
 
 /// One MCP-facing view of a [`Toolbox`] for one caller identity.
 ///
-/// The caller's allowlist decides what `tools/list` shows and what `tools/call` may run; an app
+/// The caller's allowlist decides what `tools/list` shows and what `tools/call` may run, narrowed
+/// by the caller's door and run profile when the toolbox has its exposure table on
+/// ([`Toolbox::enable_exposure_table`]); a description is shown sanitised. An app
 /// that serves several MCP peers with different rights builds one provider per caller.
 pub struct ToolboxProvider {
     toolbox: Arc<Toolbox>,
@@ -68,10 +70,11 @@ impl ToolboxProvider {
 impl ToolProvider for ToolboxProvider {
     fn list(&self) -> Vec<ToolDescriptor> {
         self.toolbox
-            .list_for(&self.caller.app)
+            .list_for_caller(&self.caller)
             .into_iter()
             .map(|spec| {
-                ToolDescriptor::new(&spec.name, &spec.description, spec.input_schema)
+                let description = spec.sanitized_description();
+                ToolDescriptor::new(&spec.name, &description, spec.input_schema)
                     .read_only(spec.effect == Effect::Observe)
             })
             .collect()

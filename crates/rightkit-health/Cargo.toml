@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-health"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Typed health records (medication, allergy, condition, lab result, observation, visit) with namespace, person, scope, source, evidence, interval, status, provenance, verification and retention, and the read side of the health port: a host-built authentication context, per-verb exposure and minimised facts for a model. Pure logic and plain values; no storage, no network, no clock."
@@ -17,6 +17,8 @@ name = "rightkit_health"
 path = "src/lib.rs"
 
 [dependencies]
+# SHA-256, HMAC-SHA-256 and constant-time compare for webhook signatures (`webhook.rs`).
+rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 # Switches and the Health area's sensitivity floor; this crate keeps no second store of facts.
 rightkit-profile = { version = "0.1.1", path = "../rightkit-profile" }
 serde = { version = "1.0.229", features = ["derive"] }

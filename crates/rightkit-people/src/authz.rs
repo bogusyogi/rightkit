@@ -197,7 +197,10 @@ impl PeopleState {
             .filter(|d| d.subject == person.id && d.delegate == principal.id)
         {
             standing = true;
-            let verdict = if !dependents_ready {
+            let restricted = person.kind == PersonKind::ManagedDependent
+                && area.floor() != rightkit_profile::Sensitivity::Ordinary
+                && d.lawful_authority.is_none();
+            let verdict = if !dependents_ready || restricted {
                 Err(Denial::DelegationRequired)
             } else if frozen {
                 Err(Denial::Contested)

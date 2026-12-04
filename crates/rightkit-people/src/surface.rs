@@ -39,6 +39,10 @@ pub enum Verb {
     RevokeShare,
     ListEffective,
     ResolveSharedView,
+    WithdrawInvite,
+    RegisterKey,
+    OpenKey,
+    ListAudit,
 }
 
 impl Verb {
@@ -66,12 +70,16 @@ impl Verb {
         Verb::RevokeShare,
         Verb::ListEffective,
         Verb::ResolveSharedView,
+        Verb::WithdrawInvite,
+        Verb::RegisterKey,
+        Verb::OpenKey,
+        Verb::ListAudit,
     ];
 
-    /// How this verb may be reached. Only the brokered-view resolver is internal; the rest are human-only.
+    /// How this verb may be reached. Only the brokered-view resolver and the key-open check are internal; the rest are human-only.
     pub const fn exposure(self) -> Exposure {
         match self {
-            Verb::ResolveSharedView => Exposure::Internal,
+            Verb::ResolveSharedView | Verb::OpenKey => Exposure::Internal,
             _ => Exposure::HumanOnly,
         }
     }
@@ -102,6 +110,10 @@ impl Verb {
             Verb::RevokeShare => "sharing.revoke",
             Verb::ListEffective => "sharing.list_effective",
             Verb::ResolveSharedView => "sharing.resolve_shared_view",
+            Verb::WithdrawInvite => "people.withdraw_invite",
+            Verb::RegisterKey => "people.register_key",
+            Verb::OpenKey => "people.open_key",
+            Verb::ListAudit => "people.list_audit",
         }
     }
 

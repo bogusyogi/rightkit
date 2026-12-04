@@ -802,6 +802,28 @@ impl Store {
         self.guard.is_none() && self.backend.durable()
     }
 
+    /// The key the service manager sealed for this service, for a headless Linux host that has no
+    /// Secret Service. It reads one file of the private directory named by `CREDENTIALS_DIRECTORY`
+    /// (systemd `LoadCredentialEncrypted=` or `ImportCredential=`), refusing a directory or file that
+    /// is a link, is not the current user's, is open to group or others, or is not 32 to 4096 bytes.
+    /// The key is only read: nothing is written, minted or cached, and there is no fallback to a
+    /// file, the environment or memory. Every other system answers [`Error::Unavailable`]. A host
+    /// derives its per-purpose keys from this one with a KDF; the vault process alone holds the
+    /// variable, so an agent's shell cannot read the key.
+    pub fn sealed_service_key(name: &str) -> Result<Secret> {
+        #[cfg(target_os = "linux")]
+        {
+            crate::linux::read_sealed_key(name)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = name;
+            Err(Error::Unavailable(
+                "a sealed service key is read from the service manager on Linux only".into(),
+            ))
+        }
+    }
+
     /// A fresh random key of `bytes` (16..=1024) random bytes from the OS CSPRNG, as standard
     /// base64 text, the same form [`Store::get_or_create_key`] stores. Nothing is stored; use it
     /// for a rotation key (`begin_rotation`). An RNG failure is an error, never a weak key.

@@ -497,6 +497,78 @@ fn pulse_handoff_commit(
     Some(FinalizeCommit::outcome_only(outcome))
 }
 
+struct NoChainUi;
+
+impl rightkit_dictation_command_host::command_dispatch::ChainUi for NoChainUi {
+    fn resolve(
+        &mut self,
+        _target: &rightkit_voice_commands::compound::TargetRef,
+    ) -> rightkit_voice_commands::compound::Resolution {
+        rightkit_voice_commands::compound::Resolution::Unverified(
+            "this app cannot see its own chats or windows yet".to_string(),
+        )
+    }
+
+    fn read_back(&mut self, _target: &rightkit_voice_commands::compound::VerifiedTarget) {}
+
+    fn select(
+        &mut self,
+        _target: &rightkit_voice_commands::compound::VerifiedTarget,
+    ) -> Result<(), String> {
+        Err("this app cannot select it yet".to_string())
+    }
+
+    fn ask(&mut self, _name: &str) -> Option<rightkit_voice_commands::destinations::Destination> {
+        None
+    }
+}
+
+/// Run a chained command ("open Chrome and go to my dashboard", "play X", "open X in Y") when the whole
+/// transcript is one. `None` for anything else: the caller carries on as before. The steps run through
+/// the typed dispatcher; a name nobody saved is asked for once through the host's chain UI and saved;
+/// the first step that cannot proceed stops the chain and says why. Runs unlocked, in phase 2.
+fn chain_commit(
+    session_id: &str,
+    transcript: &str,
+    last_text: Option<&str>,
+    is_current: &dyn Fn() -> bool,
+) -> Option<FinalizeCommit> {
+    use rightkit_dictation_command_host::command_dispatch::{
+        load_registry, save_registry, ChainUi, DispatchChainHost,
+    };
+    use rightkit_voice_commands::compound::CompoundOutcome;
+    use rightkit_voice_commands::destinations::run_chain;
+
+    let mut registry = load_registry();
+    let steps =
+        crate::command_classify::classify_chain(transcript, crate::settings::is_pro(), &registry)?;
+    if discard_if_superseded(is_current, session_id, "before_chain_dispatch") {
+        return Some(FinalizeCommit::discard());
+    }
+    let before = registry.clone();
+    let mut ui: Box<dyn ChainUi> =
+        crate::host::take_chain_ui().unwrap_or_else(|| Box::new(NoChainUi));
+    let outcome = {
+        let mut host = DispatchChainHost::new(ui.as_mut(), last_text);
+        run_chain(&mut host, &mut registry, &steps)
+    };
+    crate::host::return_chain_ui(ui);
+    if registry != before {
+        if let Err(error) = save_registry(&registry) {
+            tracing::warn!(%error, "destinations_not_saved");
+        }
+    }
+    Some(FinalizeCommit::outcome_only(match outcome {
+        CompoundOutcome::Done { steps } => FinalizeOutcome::CommandDispatched {
+            action: "chain".to_string(),
+            detail: format!("{steps} steps"),
+        },
+        CompoundOutcome::Stopped { step, ran, reason } => FinalizeOutcome::CommandFailed {
+            message: format!("{reason} (step {}, {ran} ran)", step + 1),
+        },
+    }))
+}
+
 fn unresolved_control_tail(evidence: &crate::worker::StopEvidence) -> bool {
     matches!(
         evidence,
@@ -560,6 +632,17 @@ pub(crate) fn finalize_phase2_process(
     // macOS shortcut), so the two can't drift. KWS owns zephyr stop/send/cancel;
     // matching final-ASR phrases remain dictation here.
     let auto_fired_standalone = standalone_action.is_some();
+    if !auto_fired_standalone {
+        if let Some(commit) = chain_commit(
+            &session_id,
+            &transcript,
+            last_delivery_text.as_deref(),
+            is_current,
+        ) {
+            trace_stop_to_engine_outcome(stop_started_at, "chained_command");
+            return Ok(commit);
+        }
+    }
     let mut standalone_summarize_requested = false;
     let mut classified_action = standalone_action.or_else(|| {
         // `classify_tapped` runs the classifier `classify_action` wraps; the match below is

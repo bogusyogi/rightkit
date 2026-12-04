@@ -572,6 +572,20 @@ impl DestinationFilter {
         &self.rules
     }
 
+    /// A closed list of the approved `sites` (each with its subdomains, port 443) for the given
+    /// resource `classes`. The filter stays closed: a request of a class left out matches no rule and
+    /// is denied, so pass [`ResourceClass::ALL`] to keep passive loads (images, fonts) on the approved
+    /// sites working, and expect a page that pulls them from a CDN to need that host approved too.
+    /// Install it with [`NetworkPolicy::with_destination_filter`]. A site that is not a plain DNS
+    /// name of two labels or more is an error, and no rule is added for any site after it.
+    pub fn for_sites(sites: &[String], classes: &[ResourceClass]) -> crate::error::Result<Self> {
+        let mut filter = Self::new();
+        for site in sites {
+            filter = filter.rule(DestinationRule::subdomains_of(site)?.for_classes(classes));
+        }
+        Ok(filter)
+    }
+
     /// True when some rule lists this request's scheme, host, port and class.
     pub fn permits(&self, request: &BrowserRequest) -> bool {
         if !matches!(request.scheme.as_str(), "https" | "wss") || request.host.is_empty() {

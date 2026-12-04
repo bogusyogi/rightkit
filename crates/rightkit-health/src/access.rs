@@ -112,7 +112,8 @@ pub enum Visibility {
 
 /// Why [`authorise`] said no. For the host's content-free audit row only: it is never shown to a caller, who
 /// receives [`HealthError::NotFound`] for every variant.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Denial {
     Expired,
     ConsentInactive,

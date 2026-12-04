@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5
+
+- Document `duty_lease` as retained and authorising nothing that cannot be undone, with the consumer audit for Prana MSH-3 (C17). Documentation only: no item and no merge behaviour changes.
+
 ## 0.4.4
 
 - Add `transcript_host::renderer_status`: `RendererSyncStatus`, `StatusCopy`, `map_status_report`, `renderer_status`, `map_delete_outcome` and `delete_everywhere_for_renderer` turn a `StatusReport` and a delete-everywhere outcome into what a renderer shows. The host supplies every string through `StatusCopy`.

@@ -477,3 +477,152 @@ impl HouseholdLink {
         !self.revoked && crate::sync::collections::HOUSEHOLD.contains(&collection)
     }
 }
+
+/// A window on one computer's own clock. Remote capabilities and access to shared data end when
+/// it closes, with no message needed; a clock that jumps back before `granted_ms` by more than
+/// [`CIRCLE_CLOCK_SKEW_MS`] reads as not live.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExpiryWindow {
+    pub granted_ms: u64,
+    pub expires_ms: u64,
+}
+
+impl ExpiryWindow {
+    /// A window of `ttl_ms` from `granted_ms`, never shorter than one millisecond and never longer
+    /// than `max_ttl_ms`.
+    pub fn new(granted_ms: u64, ttl_ms: u64, max_ttl_ms: u64) -> Self {
+        let ttl = ttl_ms.clamp(1, max_ttl_ms.max(1));
+        Self {
+            granted_ms,
+            expires_ms: granted_ms.saturating_add(ttl),
+        }
+    }
+
+    /// Whether the window is open at `now_ms`.
+    pub const fn live_at(&self, now_ms: u64) -> bool {
+        now_ms < self.expires_ms && now_ms.saturating_add(CIRCLE_CLOCK_SKEW_MS) >= self.granted_ms
+    }
+
+    /// Milliseconds left at `now_ms`; zero once closed.
+    pub const fn remaining_ms(&self, now_ms: u64) -> u64 {
+        self.expires_ms.saturating_sub(now_ms)
+    }
+}
+
+/// A remote capability one device holds for one other device, on its own clock.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteCapabilityLease {
+    pub capability: String,
+    pub device_id: String,
+    pub window: ExpiryWindow,
+}
+
+impl RemoteCapabilityLease {
+    /// Whether `device_id` may use `capability` at `now_ms`.
+    pub fn allows(&self, capability: &str, device_id: &str, now_ms: u64) -> bool {
+        self.capability == capability && self.device_id == device_id && self.window.live_at(now_ms)
+    }
+}
+
+/// A household link with the window its access to shared data lasts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HouseholdAccess {
+    pub link: HouseholdLink,
+    pub window: ExpiryWindow,
+}
+
+impl HouseholdAccess {
+    /// Whether the link carries `collection` at `now_ms`: the link's own rule, and an open window.
+    pub fn carries_at(&self, collection: &str, now_ms: u64) -> bool {
+        self.window.live_at(now_ms) && self.link.carries(collection)
+    }
+}
+
+/// Everything one revoke produces: the record left for a computer that was off, the sealed wipe
+/// notice, the live circle messages to the other members, and the revision and key epoch after it.
+/// Rotating the circle key to `key_epoch` is the host's key store's work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RevokePlan {
+    pub record: RevokeRecord,
+    pub notice: WipeNotice,
+    pub messages: Vec<([u8; 32], CircleMessage)>,
+    pub membership_revision: MembershipRevision,
+    pub key_epoch: u64,
+}
+
+/// Plan the revoke of `target` by this device. The revision rises by one and the key epoch moves to
+/// `current_key_epoch + 1`. A device cannot revoke itself.
+pub fn plan_revoke(
+    local_device_id: &str,
+    target: &PeerInfo,
+    others: &[PeerInfo],
+    current_revision: MembershipRevision,
+    current_key_epoch: u64,
+    now_ms: u64,
+) -> Result<RevokePlan, MeshError> {
+    if target.device_id == local_device_id {
+        return Err(MeshError::Malformed("a device cannot revoke itself"));
+    }
+    let membership_revision = current_revision.next();
+    let key_epoch = current_key_epoch.saturating_add(1);
+    let record = RevokeRecord {
+        target_device_id: target.device_id.clone(),
+        target_endpoint: hex(&target.endpoint),
+        revoked_by: local_device_id.to_string(),
+        issued_ms: now_ms,
+        membership_revision,
+        key_epoch,
+    };
+    let notice = WipeNotice::for_record(&record);
+    let messages = plan_revokes(&target.device_id, others, now_ms);
+    Ok(RevokePlan {
+        record,
+        notice,
+        messages,
+        membership_revision,
+        key_epoch,
+    })
+}
+
+/// The owner's view of one wipe: the notice sent and where it stands. It shows pending until the
+/// revoked computer acknowledges, and an acknowledgement is never undone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WipeLedgerEntry {
+    notice: WipeNotice,
+    status: WipeStatus,
+}
+
+impl WipeLedgerEntry {
+    /// A wipe just ordered: pending.
+    pub fn issued(notice: WipeNotice) -> Self {
+        Self {
+            notice,
+            status: WipeStatus::Pending,
+        }
+    }
+
+    pub fn notice(&self) -> &WipeNotice {
+        &self.notice
+    }
+
+    pub const fn status(&self) -> WipeStatus {
+        self.status
+    }
+
+    pub const fn is_pending(&self) -> bool {
+        matches!(self.status, WipeStatus::Pending)
+    }
+
+    /// Record an acknowledgement that arrived from the device with key `from_endpoint`.
+    pub fn record_ack(
+        &mut self,
+        from_endpoint: &[u8; 32],
+        ack: &WipeAck,
+    ) -> Result<WipeStatus, MeshError> {
+        let judged = check_wipe_ack(&self.notice, from_endpoint, ack)?;
+        if self.is_pending() {
+            self.status = judged;
+        }
+        Ok(self.status)
+    }
+}

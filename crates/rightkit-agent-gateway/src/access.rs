@@ -28,6 +28,10 @@ pub trait ExposedTools {
     fn asks_once(&self, tool: &str) -> bool;
     /// True when the tool changes things (what a read-only door refuses).
     fn changes(&self, tool: &str) -> bool;
+    /// True when the tool runs on another paired computer. Default: it does not.
+    fn runs_elsewhere(&self, _tool: &str) -> bool {
+        false
+    }
 }
 
 /// What the table says about an admitted tool, for steps 6 and 7 of the gate.
@@ -35,6 +39,8 @@ pub trait ExposedTools {
 pub struct Admitted {
     pub asks_once: bool,
     pub changes: bool,
+    /// The call runs on another paired computer, whose own gateway applies the same checks.
+    pub runs_elsewhere: bool,
 }
 
 /// The tool-table form of gate steps 3 to 5, for a tool call: the tool must be in the table and
@@ -53,5 +59,20 @@ pub fn admit_tool<T: ExposedTools>(
     Ok(Admitted {
         asks_once: table.asks_once(tool),
         changes: table.changes(tool),
+        runs_elsewhere: table.runs_elsewhere(tool),
     })
+}
+
+/// [`admit_tool`] for a call made by a skill's step. The tool must pass the agent's own checks
+/// first, then also be on the skill's pinned tool list: a skill narrows what its agent may do
+/// and never adds to it, so a skill runs with no permission the agent was not separately given.
+pub fn admit_skill_tool<T: ExposedTools>(
+    table: &T,
+    agent_tools: &[String],
+    skill_tools: &[String],
+    tool: &str,
+) -> Result<Admitted, crate::gate::Denied> {
+    let admitted = admit_tool(table, agent_tools, tool)?;
+    crate::gate::allow_skill_tool(skill_tools, tool)?;
+    Ok(admitted)
 }

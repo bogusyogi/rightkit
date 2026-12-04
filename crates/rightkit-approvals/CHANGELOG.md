@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.4
+
+Written, not compiled, not installed, no journey run. Additive: no existing type, field, function or wire form changes. Package APR-2 of the Prana plan.
+
+- Payment (`mandate`): `SPEND_KIND` and `is_spend`; `Route` (`Here`, `Forward`, `Wait`) and `Mandate::route` (only the executor computer spends against a mandate); `Payment` (`Reserved`, `Refused`, `Forward`, `Wait`); `reserve_payment` (executor test, owner signature, verdict and reservation in one step, written to the executor's `MandateStore` before the payment runs; a repeat of the same effect key takes nothing twice), `settle_payment` and `release_payment`; `MandateStore` and `MemoryMandates`.
+- Class check (`authority`): `recheck_class` and `begin_class` add the class of the effect: for send, publish, delete and spend the approval must be one act's, whatever the record holds, and a record filed for one class is refused (`Error::Different`) for an effect of another. `recheck` and `begin` are unchanged.
+- `rules::check_answer_for`: `check_answer` with the kind and class, so a scope-wide answer is refused for a spend kind as well.
+
 ## 0.2.3
 
 Written, not compiled, not installed, no journey run. Additive: no type, field, function or wire form changes, so every crate that depends on `0.2` keeps building. Package APR-1 of the Prana plan, binding delta C02, C15, C18.

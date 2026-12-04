@@ -96,6 +96,19 @@ id_type!(
     /// The purpose the host recorded for a read.
     Purpose
 );
+id_type!(
+    /// The party a share grant names, as the host's grant store knows them. Opaque; never a name.
+    RecipientId
+);
+id_type!(
+    /// The provider a source is reached through (a clinical source or a bank-data provider), as the host
+    /// names it. Opaque; never a name or an address.
+    ProviderId
+);
+id_type!(
+    /// A reference to a secret held in the vault. Never the secret.
+    VaultRef
+);
 
 /// A short free text: a name, a label, a dose, a unit. 1 to 400 bytes, no control character.
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -224,6 +237,13 @@ impl Quantity {
 
     pub fn scale(self) -> u8 {
         self.scale
+    }
+
+    /// The mantissa at a larger or equal scale, widened so the arithmetic on it cannot overflow in practice;
+    /// `None` when `scale` is below this quantity's own.
+    pub(crate) fn at_scale(self, scale: u8) -> Option<i128> {
+        let diff = u32::from(scale.checked_sub(self.scale)?);
+        i128::from(self.mantissa).checked_mul(10i128.checked_pow(diff)?)
     }
 
     /// The plain decimal text, such as `-0.25`.

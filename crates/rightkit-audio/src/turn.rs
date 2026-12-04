@@ -166,4 +166,151 @@ impl TurnTracker {
             TurnDecision::Listening
         }
     }
+
+    /// Silence since the last voiced chunk, in milliseconds. Zero before any voice is heard.
+    pub fn silence_ms(&self) -> u32 {
+        if !self.heard_voice {
+            return 0;
+        }
+        (self.silence_samples * 1_000 / TURN_RATE as usize) as u32
+    }
+}
+
+/// What the barge-in detector decided after a chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BargeInDecision {
+    /// Nobody is talking over the voice.
+    Quiet,
+    /// The user is talking over the voice: stop the voice, keep the task.
+    Interrupt,
+}
+
+/// When speech over playback counts as an interruption, and how long a reply stays open for a
+/// follow-up afterwards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BargeInPolicy {
+    /// Unbroken voiced audio, in milliseconds, after echo cancellation, that counts as an interruption.
+    pub min_voiced_ms: u32,
+    /// After a reply ends, milliseconds during which speech is a follow-up and needs no wake word.
+    pub follow_up_ms: u32,
+}
+
+impl Default for BargeInPolicy {
+    fn default() -> Self {
+        Self {
+            min_voiced_ms: 150,
+            follow_up_ms: 8_000,
+        }
+    }
+}
+
+/// Watches the echo-cancelled microphone while the voice plays and says when the user speaks over it.
+/// It stops the voice only; the task the voice was reporting on is the caller's and is untouched.
+pub struct BargeInDetector {
+    policy: BargeInPolicy,
+    voiced_samples: usize,
+}
+
+impl BargeInDetector {
+    pub fn new(policy: BargeInPolicy) -> Self {
+        Self {
+            policy,
+            voiced_samples: 0,
+        }
+    }
+
+    /// Forget the run in progress (the voice stopped or a new reply started).
+    pub fn reset(&mut self) {
+        self.voiced_samples = 0;
+    }
+
+    /// Feed the next echo-cancelled chunk (mono, [`TURN_RATE`]) and whether voice activity found
+    /// speech in it. A silent chunk breaks the run.
+    pub fn push(&mut self, chunk: &[f32], voiced: bool) -> BargeInDecision {
+        if !voiced {
+            self.voiced_samples = 0;
+            return BargeInDecision::Quiet;
+        }
+        self.voiced_samples += chunk.len();
+        let needed = self.policy.min_voiced_ms as usize * TURN_RATE as usize / 1_000;
+        if self.voiced_samples >= needed {
+            self.voiced_samples = 0;
+            BargeInDecision::Interrupt
+        } else {
+            BargeInDecision::Quiet
+        }
+    }
+}
+
+/// The window after a reply in which the next utterance is a follow-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FollowUpWindow {
+    remaining_samples: usize,
+}
+
+impl FollowUpWindow {
+    /// A window that opens when the reply ends and lasts [`BargeInPolicy::follow_up_ms`].
+    pub fn open(policy: BargeInPolicy) -> Self {
+        Self {
+            remaining_samples: policy.follow_up_ms as usize * TURN_RATE as usize / 1_000,
+        }
+    }
+
+    /// Let `samples` of listening time (at [`TURN_RATE`]) pass.
+    pub fn advance(&mut self, samples: usize) {
+        self.remaining_samples = self.remaining_samples.saturating_sub(samples);
+    }
+
+    /// Whether the window is still open.
+    pub fn is_open(&self) -> bool {
+        self.remaining_samples > 0
+    }
+}
+
+/// Figures for comparing turn models on the same recordings: time to yield and false interruptions.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct TurnScore {
+    yields_ms: Vec<u32>,
+    false_interruptions: u32,
+}
+
+impl TurnScore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Record one turn: when the speaker truly finished and when the tracker said so, both in
+    /// milliseconds on the same clock. A decision before the speaker finished cut them off and counts
+    /// as a false interruption; otherwise the gap is the time to yield.
+    pub fn record_turn(&mut self, true_end_ms: u64, decided_ms: u64) {
+        if decided_ms < true_end_ms {
+            self.false_interruptions += 1;
+        } else {
+            let gap = (decided_ms - true_end_ms).min(u64::from(u32::MAX));
+            self.yields_ms.push(gap as u32);
+        }
+    }
+
+    /// Turns recorded.
+    pub fn turns(&self) -> usize {
+        self.yields_ms.len() + self.false_interruptions as usize
+    }
+
+    /// Turns the tracker ended before the speaker finished.
+    pub fn false_interruptions(&self) -> u32 {
+        self.false_interruptions
+    }
+
+    /// Mean time to yield over the turns that were not cut off; `None` when there are none.
+    pub fn mean_yield_ms(&self) -> Option<f32> {
+        if self.yields_ms.is_empty() {
+            return None;
+        }
+        Some(self.yields_ms.iter().map(|&ms| ms as f32).sum::<f32>() / self.yields_ms.len() as f32)
+    }
+
+    /// Slowest time to yield; `None` when there are none.
+    pub fn worst_yield_ms(&self) -> Option<u32> {
+        self.yields_ms.iter().copied().max()
+    }
 }

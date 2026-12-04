@@ -619,54 +619,103 @@ impl rightkit_approvals::authority::Authority for OwnerKeyAuthority<'_> {
         if request.display_digest(self.domain) != evidence.digest {
             return Err(invalid());
         }
-        let keys = proven_keys()?;
-        let Some(key) = keys.iter().find(|k| k.key_id == evidence.key_id) else {
-            return Err(Refusal::new(
-                "approver_revoked",
-                "the key that approved this is no longer an enrolled owner key",
-            ));
-        };
-        if key.dev {
-            return Err(Refusal::new(
-                "approver_dev_key",
-                "a development approver key is not trusted by this build",
-            ));
-        }
-        let nonce_ok = (32..=64).contains(&evidence.nonce.len())
-            && evidence.nonce.chars().all(|c| c.is_ascii_hexdigit());
-        let field_ok = ![
-            request.id.as_str(),
-            evidence.digest.as_str(),
-            request.origin.client.as_str(),
-        ]
+        let (key_id, device) = reverify("approve", &request.id, &request.origin.client, evidence)?;
+        Ok(rightkit_approvals::authority::Approver::OwnerKey { key_id, device })
+    }
+}
+
+/// Re-verifies a kept signature of `kind` over `request`, `client` and the evidence's own digest
+/// against the approver keys enrolled now, without spending the nonce or checking the signature
+/// window again. Returns the key id and device of the key that signed. A revoked, development or
+/// unproven key and a signature that does not cover these fields all refuse.
+fn reverify(
+    kind: &str,
+    request: &str,
+    client: &str,
+    evidence: &DecisionEvidence,
+) -> Result<(String, String)> {
+    let keys = proven_keys()?;
+    let Some(key) = keys.iter().find(|k| k.key_id == evidence.key_id) else {
+        return Err(Refusal::new(
+            "approver_revoked",
+            "the key that approved this is no longer an enrolled owner key",
+        ));
+    };
+    if key.dev {
+        return Err(Refusal::new(
+            "approver_dev_key",
+            "a development approver key is not trusted by this build",
+        ));
+    }
+    let nonce_ok = (32..=64).contains(&evidence.nonce.len())
+        && evidence.nonce.chars().all(|c| c.is_ascii_hexdigit());
+    let field_ok = ![request, evidence.digest.as_str(), client]
         .iter()
         .any(|f| f.contains('\n'));
-        if !nonce_ok
-            || !field_ok
-            || evidence.expires < evidence.issued
-            || evidence.expires - evidence.issued > MAX_LIFETIME
-        {
-            return Err(invalid());
-        }
-        let msg = message(
-            "approve",
-            &request.id,
-            &evidence.digest,
-            &request.origin.client,
-            &key.device,
-            &key.key_id,
-            &evidence.nonce,
-            evidence.issued,
-            evidence.expires,
-        );
-        if !check_signature(&key.public, &msg, &evidence.signature) {
-            return Err(invalid());
-        }
-        Ok(rightkit_approvals::authority::Approver::OwnerKey {
-            key_id: key.key_id.clone(),
-            device: key.device.clone(),
-        })
+    if !nonce_ok
+        || !field_ok
+        || evidence.expires < evidence.issued
+        || evidence.expires - evidence.issued > MAX_LIFETIME
+    {
+        return Err(invalid());
     }
+    let msg = message(
+        kind,
+        request,
+        &evidence.digest,
+        client,
+        &key.device,
+        &key.key_id,
+        &evidence.nonce,
+        evidence.issued,
+        evidence.expires,
+    );
+    if !check_signature(&key.public, &msg, &evidence.signature) {
+        return Err(invalid());
+    }
+    Ok((key.key_id.clone(), key.device.clone()))
+}
+
+/// The signature kind of a mandate: the owner signs the mandate's own id and digest.
+const MANDATE_SIGNATURE_KIND: &str = "mandate";
+
+/// Verifies the owner's live signature on `mandate` (kind `mandate`, its id, its
+/// [`rightkit_approvals::mandate::Mandate::digest`], no client) and returns the text to keep in
+/// [`rightkit_approvals::mandate::Mandate::signature`]: the signature and everything it commits to,
+/// as [`DecisionEvidence::to_value`]. The nonce is spent here, so a signature made once seals one
+/// mandate revision once.
+pub fn seal_mandate(
+    mandate: &rightkit_approvals::mandate::Mandate,
+    signed: &Signed,
+) -> Result<String> {
+    let digest = mandate.digest();
+    verify(MANDATE_SIGNATURE_KIND, &mandate.id, &digest, "", signed)?;
+    Ok(DecisionEvidence::of(signed, &digest).to_value().to_string())
+}
+
+/// Re-verifies the seal kept on `mandate` against the approver keys enrolled now, at every payment
+/// made under it: the mandate must be signed, the signature must cover the mandate as it stands
+/// (a changed limit, target, executor, expiry or revision has another digest and fails), and the
+/// key must still be an enrolled owner key. Pass it as the `signed` check of
+/// [`rightkit_approvals::mandate::reserve_payment`].
+pub fn check_mandate_seal(mandate: &rightkit_approvals::mandate::Mandate) -> Result<()> {
+    let Some(text) = mandate
+        .signature
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+    else {
+        return Err(Refusal::new(
+            "mandate_unsigned",
+            "the owner has not signed this mandate",
+        ));
+    };
+    let evidence = serde_json::from_str::<Value>(text)
+        .map_err(|_| invalid())
+        .and_then(|value| DecisionEvidence::from_value(&value))?;
+    if evidence.digest != mandate.digest() {
+        return Err(invalid());
+    }
+    reverify(MANDATE_SIGNATURE_KIND, &mandate.id, "", &evidence).map(|_| ())
 }
 
 // ---- enrolment and revocation (owner path only) ------------------------------------------------

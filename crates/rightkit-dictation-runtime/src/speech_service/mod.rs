@@ -78,12 +78,12 @@ fn model_label(
 pub const BUSY_MESSAGE: &str = "Speech model is currently in use by another Orthic Labs app.";
 
 /// Role for this process: headless mode is `HeardRightHeadless` and the app-spawned engine is
-/// `HeardRightShell`.
+/// `HeardRightShell` unless the host set another with `host::configure_speech_role`.
 pub fn role_for(headless: bool) -> HostRole {
     if headless {
         HostRole::HeardRightHeadless
     } else {
-        HostRole::HeardRightShell
+        crate::host::speech_role().unwrap_or(HostRole::HeardRightShell)
     }
 }
 

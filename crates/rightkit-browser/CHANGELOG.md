@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.16
+
+Additive (Prana VLT-2). Written, not compiled by its author; the gate compiles it. No unit tests, per the 2026-11-03 rule. No default behaviour changed.
+
+- **Added (feature `secret-fill`): `BrowserPage::fill_secret_bound(target, secret, page, form_action, revision, clear)` and `BrowserPage::navigation_revision()`.** A typed fill bound to what the vault verified, not only to an origin. `page` and `form_action` are `(host, port, path prefix)`. Refused with nothing typed unless, at the moment of the call: the revision equals the page's current observation epoch (a replaced document is `StaleRef`); the page's own address is `https` on exactly that host and port with a path inside the prefix at a segment boundary (percent-encoding, backslash, empty and dot segments never match); the field belongs to a form whose resolved submit address (read from the live document with `document.baseURI`) is `https` on exactly the bound host and port inside its prefix, and no control of that form carries its own `formaction`; and the field is a password or card field. A field in another frame is never reached because refs resolve in the main document only. `fill_secret` is unchanged and shares the typing tail.
+- **Added: `DestinationFilter::for_sites(sites, classes)`.** A closed list of approved sites and their subdomains for the given resource classes.
+- **Added (feature `profile-vault`): `ProfileVault::with_sealed_root_key(root_key)`.** For a headless Linux host with no OS credential store: each vault's key is HKDF-SHA256 of the service manager's sealed root key with the profile's account name as context, so each agent has its own key from one sealed key. The credential store is not asked, a changed root key fails authentication (`Corrupt`) and never mints a new key, and a root key under 32 bytes is refused. Pair it with `rightkit_credentials::Store::sealed_service_key` (0.5.14), which only the vault process should call.
+
 ## 0.3.15
 
 Additive (Prana VLT-1, with rightkit-credentials 0.5.13). Written, not compiled by its author; the gate compiles it. No unit tests, per the 2026-11-03 rule.

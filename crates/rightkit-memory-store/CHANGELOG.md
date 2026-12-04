@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- Added to `scope` (Prana MEM-1; additive, nothing existing changes): `CallerScopeV1` (subject, household, agent, workspace descriptor, purpose, cleared sensitive domains; `mint` validates, `can_read` and `visibility_filter` apply one rule in code and as a SQL predicate over the row columns, `agent_namespace` is the private namespace per agent), `RowScopeV1` (the row columns), `ProfileGrantV1` with `resolve_profile_access` (identity card only unless an active grant names the specialist), `PurgeLineageV1` with `PURGE_SURFACES`, and `SensitivePartitionV1` (own file, own key label per sensitive domain). Re-exported from the crate root. Written, not compiled. No unit tests, per the 2026-11-03 rule.
+
 ## 0.2.2
 
 - Temporal fact operations accept the resident writer connection (`temporal::TemporalDatabase`, `TemporalFactStore<D = MemDb>`; the default store type is unchanged, so existing callers compile as before). Fact admission, validity queries, conflict resolution, lineage and supersession keep their rules; signed dates reuse `rightkit-time` 0.1.4.

@@ -44,6 +44,11 @@ pub use neutral::{
     NeutralMemory, NeutralOutcome, NeutralRejection, NeutralSource, NEUTRAL_FORMAT,
     NEUTRAL_FORMAT_DRAFT,
 };
+pub use scope::{
+    resolve_profile_access, validate_sensitive_domain, CallerScopeError, CallerScopeV1,
+    ProfileAccess, ProfileGrantV1, PurgeLineageV1, RowScopeV1, SensitivePartitionV1,
+    VisibilityFilter, IDENTITY_CARD_AREA, MAIN_PARTITION_DOMAIN, PURGE_SURFACES,
+};
 pub use temporal::{
     TemporalFact, TemporalFactQuery, TemporalFactReceipt, TemporalFactStore, TemporalTransition,
 };

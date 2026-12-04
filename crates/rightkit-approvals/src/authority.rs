@@ -21,11 +21,16 @@
 //! 6. the approver is the owner: an enrolled owner key, or a paired device that is owner-paired
 //!    and not a guest and not revoked ([`Approver::is_owner`]).
 //!
+//! [`recheck_class`] and [`begin_class`] add the class of the effect: for send, publish, delete and
+//! spend the approval must be one act's, whatever the record holds, and a record filed for one
+//! class is refused for an effect of another.
+//!
 //! Nothing here reads the clock, a key store or a device registry: the caller passes `now_ms` and
 //! its own [`Authority`]. Nothing loosens by setting: there is no flag that skips a step.
 
 use crate::error::{Error, Refusal};
-use crate::model::{Grant, Record, Request, State};
+use crate::mandate;
+use crate::model::{Class, Grant, Record, Request, State};
 use crate::rules;
 use crate::store::Store;
 
@@ -177,6 +182,62 @@ pub fn begin<S: Store + ?Sized, A: Authority + ?Sized>(
         record,
         approver: checked.approver,
     })
+}
+
+fn guard_class<S: Store + ?Sized>(
+    store: &S,
+    id: &str,
+    presented: &Request,
+    class: Option<Class>,
+) -> Result<(), Error> {
+    let Some(record) = store.get(id)? else {
+        return Err(Error::Unknown);
+    };
+    let kind_class = Class::of_kind(&record.request.kind);
+    if let (Some(effect), Some(given)) = (class, kind_class) {
+        if effect != given {
+            return Err(Error::Different);
+        }
+    }
+    let spend = mandate::is_spend(&record.request.kind) || mandate::is_spend(&presented.kind);
+    if (class.is_some() || kind_class.is_some() || spend)
+        && record.grant.is_some_and(|grant| grant.is_scope_wide())
+    {
+        let what = class
+            .or(kind_class)
+            .map_or(mandate::SPEND_KIND, Class::as_str);
+        return Err(Error::Proof(rules::scope_refusal(what)));
+    }
+    Ok(())
+}
+
+/// [`recheck`] for an effect of `class` (`None` when the effect has no protected class; a kind
+/// that names a class or spend is protected all the same): an approval that holds a scope-wide
+/// grant is refused for a protected effect (`approval_scope_class`), and a record filed for one
+/// class is [`Error::Different`] for an effect of another. Every other check is [`recheck`]'s.
+pub fn recheck_class<S: Store + ?Sized, A: Authority + ?Sized>(
+    store: &S,
+    authority: &A,
+    id: &str,
+    presented: &Request,
+    class: Option<Class>,
+    now_ms: u64,
+) -> Result<Rechecked, Error> {
+    guard_class(store, id, presented, class)?;
+    recheck(store, authority, id, presented, now_ms)
+}
+
+/// [`begin`] for an effect of `class`, with the checks of [`recheck_class`].
+pub fn begin_class<S: Store + ?Sized, A: Authority + ?Sized>(
+    store: &S,
+    authority: &A,
+    id: &str,
+    presented: &Request,
+    class: Option<Class>,
+    now_ms: u64,
+) -> Result<Rechecked, Error> {
+    guard_class(store, id, presented, class)?;
+    begin(store, authority, id, presented, now_ms)
 }
 
 /// Voids the approval `id` because the thing it was given for changed (a draft edited, a target

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6
+
+- Additive (Prana LMD-4). `step` module: S for hands. `StepRequest` (goal and a closed element list), `StepAnswer` with `StepVerdict` (`Pick`, `Done`, `Stuck`, `Destructive`, `NeedsText`; no text, never types), `step_gate` (code applies `DenyList`, `StepBudget`, the enabled precondition and the calibrated bar; shadow unless the switch is on, default off), and `StepReport::compute` scoring on the correct target, preconditions and verified result, not on agreement with the cloud agent. Still no backend. Not compiled or run here.
+- Additive (Prana LMD-3). `decision` module: the activation ladder gate (`gate`, `ActivationPolicy`: shadow, acts-alone tool picks behind a default-off switch, typed chains of at most four steps via `validate_plan`), `calibrated_threshold`, the split and label rules (`admit_to_split`, `LabelProvenance`; HeardRight's designated recordings enter the blind split only, C29; no cloud-chosen labels, C42), `ShadowReport::compute` on the sealed split, and `cloud_free_share` for P-41. Still no backend. Not compiled or run here.
+
 ## 0.1.5
 
 - Additive. Needs `rightkit-models` 0.7.6. `MemoryTier::detect()`: the tier from this machine's installed memory, chosen once at start. `HeadroomTracker` (`record`, `headroom_bytes`): the 5th percentile of available-memory samples (nearest rank, at least `HEADROOM_MIN_SAMPLES` 30, at most `HEADROOM_SAMPLE_CAP` 17 280), the measured headroom `MemoryTier::admit` takes; under the minimum it is `None`, which the 8 GB tier treats as not admitted.

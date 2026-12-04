@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.7
+
+- `turn`: add `BargeInDetector`, `BargeInPolicy`, `BargeInDecision` (speech over playback stops the voice, not the task), `FollowUpWindow`, `TurnScore` (time to yield and false interruptions for comparing turn models) and `TurnTracker::silence_ms`. `echo`: add `erle_db` (echo return loss enhancement, for proving the canceller on real microphones). Additive only; no model is loaded and no candidate is run.
+
 ## 0.4.6
 
 - Add `setup::calibration_result::{EngineRoute, EngineAttempt, EngineCalibration}`: the engine's `calibrate` JSON (status, selected route, attempts, failure code; serde ignores the rest) with the `CalibrationReport` and `CalibrationSummary` implementations, so a host decodes it with `run_engine_calibration::<EngineCalibration>` instead of carrying its own copy. Additive only.

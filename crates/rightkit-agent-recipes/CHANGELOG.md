@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4
+
+- Additive, Breaking: none.
+- Added: `HandoffEnvelope`, the handoff a delegation carries (goal, the delegate's exact tool list, context record ids, the result fields it may return, a step and time budget), with `validate`, `narrowed_to` (the delegate never has a tool its delegator lacks) and `scope_result`, which returns a `ScopedResult` holding only the named fields, size capped, with the rest counted as withheld and a late result marked `Expired`.
+- Written, not compiled.
+
 ## 0.1.3
 
 - `resolve_run_plan` refuses a plan with more than `MAX_RUN_PLAN_STEPS` (64) steps, with the error "recipe run plan exceeds 64 steps". Sub-recipe depth was already capped but breadth was not, so a catalog of repeated sub-recipe references could expand without bound. Plans of 64 steps or fewer resolve as before.

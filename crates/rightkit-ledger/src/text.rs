@@ -96,6 +96,15 @@ id_type!(
     /// The purpose the host recorded for a read.
     Purpose
 );
+id_type!(
+    /// The provider a source is reached through (a clinical source or a bank-data provider), as the host
+    /// names it. Opaque; never a name or an address.
+    ProviderId
+);
+id_type!(
+    /// A reference to a secret held in the vault. Never the secret.
+    VaultRef
+);
 
 /// A short free text: a label, a merchant, a payee, an instrument. 1 to 400 bytes, no control character.
 #[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -176,6 +185,19 @@ impl IsoDate {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Days since 1970-01-01 (proleptic Gregorian), for whole-day differences. The date is already validated.
+    pub(crate) fn day_number(&self) -> i64 {
+        let part = |range: std::ops::Range<usize>| self.0[range].parse::<i64>().unwrap_or(0);
+        let (year, month, day) = (part(0..4), part(5..7), part(8..10));
+        let year = if month <= 2 { year - 1 } else { year };
+        let era = year.div_euclid(400);
+        let year_of_era = year - era * 400;
+        let shifted_month = if month > 2 { month - 3 } else { month + 9 };
+        let day_of_year = (153 * shifted_month + 2) / 5 + day - 1;
+        let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+        era * 146_097 + day_of_era - 719_468
     }
 }
 
@@ -344,6 +366,28 @@ redacted_debug!(Money);
 impl Money {
     pub fn new(minor: i64, currency: Currency) -> Self {
         Self { minor, currency }
+    }
+
+    /// The sum, or `None` when the currencies differ or the sum does not fit.
+    pub fn checked_add(self, other: Money) -> Option<Money> {
+        if self.currency != other.currency {
+            return None;
+        }
+        Some(Money::new(
+            self.minor.checked_add(other.minor)?,
+            self.currency,
+        ))
+    }
+
+    /// The difference, or `None` when the currencies differ or the difference does not fit.
+    pub fn checked_sub(self, other: Money) -> Option<Money> {
+        if self.currency != other.currency {
+            return None;
+        }
+        Some(Money::new(
+            self.minor.checked_sub(other.minor)?,
+            self.currency,
+        ))
     }
 
     /// `<minor> <CODE>`: the integer in minor units, never a formatted major amount.

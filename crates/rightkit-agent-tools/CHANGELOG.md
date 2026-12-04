@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.6
+
+- Additive, Breaking: none.
+- Added (TGW-2): `Toolbox::enable_exposure_table` switches on the reviewed table for every call (off by default, so a toolbox built today behaves as before): the tool's door list, run-profile list and refusals are decided from its spec fields, and a tool that asks once is refused when no admission hook is set to ask. `Toolbox::list_for_caller` and `ToolboxProvider::list` narrow the listing by door and profile, and the provider shows `ToolSpec::sanitized_description`. `ToolRequest` gains `consequence`, `ask`, `target`, `surface` and `agent` for the admission hook. `ExposureTable::insert` adds a row.
+- Written, not compiled.
+
 ## 0.4.5
 
 - Additive, Breaking: none. Every tool built today lists unchanged: the new `ToolSpec` fields default to the old behaviour and are left out of its serialised form until set.

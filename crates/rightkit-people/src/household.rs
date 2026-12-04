@@ -26,7 +26,7 @@ impl Household {
 
 impl PeopleState {
     /// Checks that the actor, acting as themself, is a member of `household` whose role allows `power`.
-    fn household_power(
+    pub(crate) fn household_power(
         &self,
         ctx: &AuthContext,
         verb: Verb,

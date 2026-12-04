@@ -65,6 +65,9 @@ fn classify_with_shortcut_resolvers_on_platform(
     if !is_pro {
         return CommandClassification::None;
     }
+    if streaming && ends_with_conjunction(transcript) {
+        return CommandClassification::Prefix;
+    }
     // 1. Catalog commands + chords + single keys + transforms (whole-utterance):
     //    undo/copy/screenshot/switch-window etc.
     if let Some(action) =
@@ -121,6 +124,29 @@ fn classify_with_shortcut_resolvers_on_platform(
         return CommandClassification::Prefix;
     }
     CommandClassification::None
+}
+
+fn ends_with_conjunction(transcript: &str) -> bool {
+    matches!(
+        normalize_prefix(transcript).rsplit(' ').next(),
+        Some("and" | "then")
+    )
+}
+
+/// The steps of a chained command ("open Chrome and go to my dashboard", "play X", "open X in Y")
+/// when the whole transcript is one, or `None` for dictation, a single catalog command or any
+/// transcript with a part the grammar does not understand. Standalone commands are Pro only. This
+/// runs before [`classify_action`]: an "open <app> and ..." transcript is otherwise read as one
+/// launch of an app with a long name.
+pub fn classify_chain(
+    transcript: &str,
+    is_pro: bool,
+    registry: &rightkit_voice_commands::destinations::DestinationRegistry,
+) -> Option<Vec<rightkit_voice_commands::destinations::ChainStep>> {
+    if !is_pro {
+        return None;
+    }
+    rightkit_voice_commands::destinations::plan_chain(transcript, registry)
 }
 
 fn action_supported_on_current_platform(action: &CommandAction) -> bool {

@@ -36,8 +36,8 @@ use rightkit_owner_approvals::admin_sig::{self, Nonces};
 use rightkit_remote_gateway::settings::Settings;
 
 pub use driver::{
-    BrowserAct, Driver, Frame, Look, NodeInfo, OBSERVE_TEXT_MAX, SecretFillError, Shot, parse_act,
-    supported,
+    BrowserAct, Driver, Frame, Look, NodeInfo, OBSERVE_TEXT_MAX, QuiesceReport, ReturnObservation,
+    SecretFillError, Shot, parse_act, supported,
 };
 use std::collections::HashMap;
 
@@ -556,6 +556,50 @@ impl Browser {
         clear: bool,
     ) -> Result<(), SecretFillError> {
         self.driver.fill_secret(target_ref, value, origin, clear)
+    }
+
+    /// [`Self::fill_secret`] bound to the page, the form's submit address and the navigation
+    /// revision the vault verified: `page` and `form_action` are `(host, port, path prefix)` and
+    /// `revision` is the `epoch` of the reading the request was made on. Refused while the owner
+    /// holds the wheel.
+    pub fn fill_secret_bound(
+        &self,
+        target_ref: &str,
+        value: &str,
+        page: (&str, u16, &str),
+        form_action: (&str, u16, &str),
+        revision: u64,
+        clear: bool,
+    ) -> Result<(), SecretFillError> {
+        self.driver
+            .fill_secret_bound(target_ref, value, page, form_action, revision, clear)
+    }
+
+    /// Hold scripts and workers to the approved sites too. Off by default; applies to the next
+    /// session.
+    pub fn set_strict_destinations(&self, on: bool) {
+        self.driver.set_strict_destinations(on);
+    }
+
+    /// The owner takes the wheel: every model-facing call waits out and then refuses until
+    /// [`Self::takeover_resume`]. Called by the vault's takeover control channel, never by an agent.
+    pub fn takeover_begin(&self) -> Result<QuiesceReport, PhoneError> {
+        self.driver.takeover_begin()
+    }
+
+    /// The safe observation of the return check against the approved `sites`.
+    pub fn takeover_return_check(&self, sites: &[String]) -> Result<ReturnObservation, PhoneError> {
+        self.driver.takeover_return_check(sites)
+    }
+
+    /// The wheel goes back to the agent, after the vault's return check passed.
+    pub fn takeover_resume(&self) {
+        self.driver.takeover_resume();
+    }
+
+    /// Whether the owner holds the wheel.
+    pub fn takeover_active(&self) -> bool {
+        self.driver.takeover_active()
     }
 
     /// `pulse browser open`.

@@ -142,6 +142,8 @@ pub enum HostRole {
     HeardRightHeadless,
     ScrapeRight,
     CutRight,
+    /// Prana, hosting the engine only where no HeardRight is installed. Outranked by every other role.
+    Prana,
 }
 
 impl HostRole {
@@ -151,6 +153,7 @@ impl HostRole {
             Self::HeardRightHeadless => 1,
             Self::ScrapeRight => 2,
             Self::CutRight => 3,
+            Self::Prana => 4,
         }
     }
     pub fn outranks(self, other: Self) -> bool {
@@ -163,6 +166,7 @@ impl HostRole {
             Self::HeardRightHeadless => "heard_right_headless",
             Self::ScrapeRight => "scrape_right",
             Self::CutRight => "cut_right",
+            Self::Prana => "prana",
         }
     }
     pub fn from_wire(s: &str) -> Option<Self> {
@@ -171,6 +175,7 @@ impl HostRole {
             Self::HeardRightHeadless,
             Self::ScrapeRight,
             Self::CutRight,
+            Self::Prana,
         ]
         .into_iter()
         .find(|r| r.as_str() == s)
@@ -180,6 +185,7 @@ impl HostRole {
         match value.trim().to_ascii_lowercase().as_str() {
             "scraperight" => Some(Self::ScrapeRight),
             "cutright" => Some(Self::CutRight),
+            "prana" => Some(Self::Prana),
             "heardright_shell" | "heardright" => Some(Self::HeardRightShell),
             "heardright_headless" => Some(Self::HeardRightHeadless),
             _ => None,
@@ -192,6 +198,7 @@ impl HostRole {
             Self::HeardRightHeadless,
             Self::ScrapeRight,
             Self::CutRight,
+            Self::Prana,
         ]
         .into_iter()
         .map(|r| (r.as_str().to_string(), r.rank()))

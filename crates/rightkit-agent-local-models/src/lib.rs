@@ -9,6 +9,9 @@
 
 #![deny(unsafe_code)]
 
+pub mod decision;
+pub mod step;
+
 pub use rightkit_models::hardware::{MemoryPressure, MemorySnapshot};
 use rightkit_models::suite::lease::ResidencyEvent;
 pub use rightkit_models::FitVerdict;

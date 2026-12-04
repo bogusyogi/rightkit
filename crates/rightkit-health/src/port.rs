@@ -166,6 +166,17 @@ pub enum Reply<R> {
     Minimised(Vec<Fact>),
 }
 
+impl<R> Reply<R> {
+    /// The full records, or `None` for a minimised answer. A view that needs more than a model may see
+    /// (a timeline, a packet) takes only this, so a minimised answer is refused rather than widened.
+    pub fn into_full(self) -> Option<Vec<R>> {
+        match self {
+            Reply::Full(records) => Some(records),
+            Reply::Minimised(_) => None,
+        }
+    }
+}
+
 impl<R> fmt::Debug for Reply<R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Reply(..)")

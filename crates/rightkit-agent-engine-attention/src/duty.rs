@@ -10,6 +10,15 @@
 //
 // An alert carries a fixed title and an item id and nothing else; the content is read from the
 // Inbox after the device unlocks.
+//
+// Retirement (Prana C17, work order ATT-3). Duty hosting is being retired: Pulse stops using the
+// duty lease once journey P-06 ("scheduled send runs once with both computers on") passes. This
+// module stays, unchanged in behaviour, until a recorded audit of every Right app shows that none
+// calls it; only then is it removed, together with `rightkit-sync`'s `duty_lease`. At the last
+// audit Pulse's engine was the only caller and HeardRight had none. While it stays it authorises
+// nothing that cannot be undone: it holds presence and alert queues in memory only, sends nothing
+// itself (the host passes the delivery and clear closures), and writes only the delivery record
+// of the Inbox through the host's store. Do not add new callers.
 
 use std::collections::VecDeque;
 use std::sync::Mutex;

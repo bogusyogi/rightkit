@@ -180,12 +180,7 @@ impl PeopleState {
         found.status = ShareStatus::Revoked;
         found.accepted.clear();
         found.revision += 1;
-        Ok(RevocationEffects {
-            grant: found.id.clone(),
-            destination: found.destination,
-            recipients: found.recipients.iter().cloned().collect(),
-            lineage: found.source_lineage.clone(),
-        })
+        Ok(RevocationEffects::for_share(found))
     }
 
     /// The requesting person's own shares: granted by them, or naming them. Expired and revoked grants are left out.

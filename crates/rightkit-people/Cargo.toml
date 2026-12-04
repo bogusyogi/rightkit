@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-people"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "People and households for an assistant: person, human principal, household, membership, delegation, emergency-access and share-grant records, the authentication context every read and write takes, and the checks that decide them. Typed refusals collapse to not-found for outsiders. Pure logic, no network, no files, no model calls, no fact store."

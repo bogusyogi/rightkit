@@ -58,6 +58,9 @@
 //! the agent run in time settles it itself (`JournalService::shutdown`): `uncertain`,
 //! then `failed` (`interrupted`), at a fresh generation, so it is never left `running`.
 //!
+//! Effects. At open, an effect a stopped process left `intended` becomes `uncertain` and stays held
+//! (it blocks a retry) until a reconciler has read the outside service again (`shared.rs`).
+//!
 //! Events. Every lifecycle event is a row committed with the status change that caused it.
 //! After a commit the journal publishes the rows past its persisted cursor to the host's
 //! log and event bus (`JournalHost::log`, `JournalHost::emit`, topics `task.*`), then advances the
@@ -84,6 +87,7 @@ use crate::schema::{
     JOURNAL_SCHEMA_VERSION, META_ADMISSION, META_PUBLISHED,
 };
 
+mod shared;
 mod worker;
 
 pub use worker::JournalService;
@@ -173,6 +177,10 @@ pub struct Journal {
 /// reads a reason left by an earlier transition.
 fn tr(to: TaskStatus, note: Option<&str>) -> Transition {
     Transition::to(store_name(to)).set("note", note.map_or(Value::Null, Value::from))
+}
+
+fn unsigned_now() -> u64 {
+    u64::try_from(now_ms()).unwrap_or(0)
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1089,6 +1097,22 @@ impl Journal {
                     json!({ "task_id": id, "code": error.code }),
                 );
             }
+        }
+        match self
+            .store
+            .write(|conn| crate::records::hold_lost_effects(conn, unsigned_now()))
+        {
+            Ok(held) if !held.is_empty() => self.log(
+                LogLevel::Warn,
+                "journal.effects_held",
+                json!({ "count": held.len() }),
+            ),
+            Ok(_) => {}
+            Err(error) => self.log(
+                LogLevel::Error,
+                "journal.effects_hold_failed",
+                json!({ "code": error.code }),
+            ),
         }
         Ok(())
     }

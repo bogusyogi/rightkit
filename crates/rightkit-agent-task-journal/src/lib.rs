@@ -19,14 +19,22 @@ pub mod claude_cli;
 mod host;
 mod journal;
 mod link;
+#[cfg(feature = "mesh-sync")]
+mod record_store;
+mod records;
 mod schema;
 
-pub use host::{FinishedTask, JournalHost, KindFacts, Lane, LogLevel};
+pub use host::{FinishedTask, JournalHost, KindFacts, Lane, LogLevel, ToolChoice};
 pub use journal::{
     Executor, Journal, JournalService, RunCtl, RunState, TaskError, TaskInput, MAX_ATTEMPTS, TOPICS,
 };
 pub use link::{
     LinkEntry, LinkOutcome, LinkRecord, LinkSubmit, DEFAULT_LINK_PRUNE_MARGIN_MS, UNAVAILABLE_CODE,
+};
+#[cfg(feature = "mesh-sync")]
+pub use record_store::{JournalRecordStore, RecordSeal};
+pub use records::{
+    ClaimGrant, ClaimRequest, ClaimStanding, EffectBegin, EffectBegun, EffectOutcome, OwnerHandoff,
 };
 pub use schema::{
     apply_remote, begin_task, changes_since, check_effect_retry, claim_key, confirm_claim,

@@ -7,9 +7,13 @@
 //! A request names a credential by an opaque, non-authorizing [`VaultHandle`]; a result carries a
 //! status, a character count, a receipt id or a masked label, never the value.
 //!
-//! This module is shapes and pure rules (validation, the takeover and protected-input state tables,
-//! the placement rules). It performs no I/O, holds no key and starts no process; the vault process,
-//! the browser fill and the credential gateway are VLT-2's.
+//! The first part of this module is shapes and pure rules (validation, the takeover and protected-input
+//! state tables, the placement rules). The last part, [`Vault`], is the decision core of the vault
+//! process (Prana VLT-2): it authenticates nothing itself, performs no I/O, holds no secret and starts
+//! no process. It takes the caller the transport authenticated, decides against the vault's own
+//! records, and hands the effect to an [`Actuator`]. The transport, the browser fill and the
+//! credential gateway are the host's; every protected kind stays refused until
+//! [`VaultConfig::protected_kinds_enabled`] is set.
 //!
 //! # Rules the types carry
 //!
@@ -1812,5 +1816,776 @@ impl TryFrom<String> for AgentProfileId {
 impl From<AgentProfileId> for String {
     fn from(id: AgentProfileId) -> Self {
         id.0
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The vault process core (Prana VLT-2)
+// ---------------------------------------------------------------------------
+//
+// The core decides; it never holds a secret. It reads its own records through `EntryDirectory`,
+// verifies spending through `SpendAuthority` and hands the effect to an `Actuator`, which is the
+// only part that touches a stored value (the browser worker's typed fill, the outbound gateway).
+// Every answer is a `VaultResponse`. A handle that does not exist, belongs to another owner or agent,
+// is revoked, expired or issued for another action answers `NotPermitted` and nothing else, so a
+// guessed handle learns nothing.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// Longest a takeover may last without a return, in milliseconds (30 minutes).
+pub const MAX_TAKEOVER_MS: u64 = 1_800_000;
+/// Most request ids the replay ledger remembers at once.
+const MAX_REPLAY_ENTRIES: usize = 8_192;
+/// Most unredeemed credential leases, protected input sessions and takeovers held at once.
+const MAX_LIVE_RECORDS: usize = 1_024;
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn random_id(prefix: &str) -> VResult<String> {
+    let mut raw = [0u8; 16];
+    getrandom::fill(&mut raw)
+        .map_err(|_| invalid("random id", "the system random source failed"))?;
+    let mut out = String::from(prefix);
+    for b in raw {
+        out.push_str(&format!("{b:02x}"));
+    }
+    Ok(out)
+}
+
+/// The switches of the vault. Every protected kind is off by default; the integration owner turns it
+/// on only after the VLT-2 journeys pass.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VaultConfig {
+    /// Whether the protected request kinds are answered at all.
+    pub protected_kinds_enabled: bool,
+}
+
+/// What the vault itself records about one entry. It has no field for the value: the value lives only
+/// where the [`Actuator`] reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VaultEntry {
+    pub handle: VaultHandle,
+    pub owner: String,
+    pub agent_id: String,
+    /// Where this entry may be used: login sites, approved payment processors, API or Git
+    /// destinations. Empty means nowhere.
+    pub sites: Vec<Destination>,
+    pub revoked: bool,
+    pub expires_at_ms: Option<u64>,
+    /// How tightly a credential attached from this entry is scoped.
+    pub scope: ScopeApplied,
+    /// The policy record that lets this entry be delivered as an ephemeral scoped token.
+    pub ephemeral_policy: Option<String>,
+    /// For a payment method, the most it can ever be charged.
+    pub ceiling: Option<MoneyCap>,
+}
+
+/// The vault's own records. A miss, a foreign owner and a foreign agent are all `None`.
+pub trait EntryDirectory: Send + Sync {
+    fn entry(&self, owner: &str, agent_id: &str, handle_id: &str) -> Option<VaultEntry>;
+}
+
+/// How a spend approval checked out against the vault's own approval records.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpendVerdict {
+    Valid,
+    Missing,
+    Mismatch,
+}
+
+/// Verifies an approval with the approver's own authority, never from the copy in the request.
+pub trait SpendAuthority: Send + Sync {
+    fn verify(&self, caller: &CallerBinding, spend: &SpendBinding, now_ms: u64) -> SpendVerdict;
+}
+
+/// Why the effect side refused. Carries no text, so no page content or value can ride in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActuationFailure {
+    OriginMismatch,
+    StalePage,
+    KeyUnavailable,
+    Unsupported,
+}
+
+impl ActuationFailure {
+    const fn reason(self) -> RefusalReason {
+        match self {
+            ActuationFailure::OriginMismatch => RefusalReason::OriginMismatch,
+            ActuationFailure::StalePage => RefusalReason::StalePage,
+            ActuationFailure::KeyUnavailable => RefusalReason::KeyUnavailable,
+            ActuationFailure::Unsupported => RefusalReason::Unsupported,
+        }
+    }
+}
+
+/// One credential promised to one call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachLease {
+    pub receipt_id: String,
+    pub owner: String,
+    pub agent_id: String,
+    pub task_id: String,
+    pub handle_id: String,
+    pub call: CallTarget,
+    pub expires_at_ms: u64,
+    pub delivery: DeliveryUsed,
+}
+
+/// The effect side of the vault: the only code that reads a stored value. Each method is told what
+/// the core already verified and answers a count, a unit or a refusal, never a value.
+pub trait Actuator: Send + Sync {
+    /// The capture channels this host really excludes while a person types a secret.
+    fn excluded_channels(&self) -> Vec<CaptureChannel>;
+    fn sign_in(&self, entry: &VaultEntry, request: &SignInRequest) -> Result<(), ActuationFailure>;
+    /// Types one login field; the number of characters typed.
+    fn fill_field(
+        &self,
+        entry: &VaultEntry,
+        request: &FillFieldRequest,
+    ) -> Result<u32, ActuationFailure>;
+    fn fill_card(
+        &self,
+        entry: &VaultEntry,
+        request: &FillCardRequest,
+    ) -> Result<(), ActuationFailure>;
+    /// Prepare the credential for the one call the lease names; the credential is fetched again at
+    /// the moment of the call and is never returned here.
+    fn attach(&self, entry: &VaultEntry, lease: &AttachLease) -> Result<(), ActuationFailure>;
+    fn open_protected_input(&self, session: &ProtectedInputSession)
+        -> Result<(), ActuationFailure>;
+    /// Wipe every buffer of an input session that ended without a submission.
+    fn discard_protected_input(&self, session_id: &str);
+    /// Stop the model's access to the page and hand the wheel to the person.
+    fn request_takeover(&self, session: &TakeoverSession) -> Result<(), ActuationFailure>;
+}
+
+/// Remembers request ids so a request is answered once. Bounded: when full of live ids it refuses new
+/// ones rather than forgetting.
+#[derive(Debug, Default)]
+pub struct ReplayLedger {
+    seen: Mutex<HashMap<String, u64>>,
+}
+
+impl ReplayLedger {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// True the first time `(owner, agent, request id)` is presented while it is still valid.
+    pub fn first_use(
+        &self,
+        caller: &CallerBinding,
+        request_id: &str,
+        expires_at_ms: u64,
+        now_ms: u64,
+    ) -> bool {
+        let key = format!(
+            "{}\u{1f}{}\u{1f}{request_id}",
+            caller.owner, caller.agent_id
+        );
+        let mut seen = lock(&self.seen);
+        if seen.len() >= MAX_REPLAY_ENTRIES {
+            seen.retain(|_, expires| *expires > now_ms);
+        }
+        if seen.len() >= MAX_REPLAY_ENTRIES {
+            return false;
+        }
+        if seen.get(&key).is_some_and(|expires| *expires > now_ms) {
+            return false;
+        }
+        seen.insert(key, expires_at_ms);
+        true
+    }
+}
+
+struct InputRecord {
+    session: ProtectedInputSession,
+    owner: String,
+    agent_id: String,
+}
+
+struct TakeoverRecord {
+    session: TakeoverSession,
+    expires_at_ms: u64,
+}
+
+type AgentKey = (String, String);
+
+fn agent_key(owner: &str, agent_id: &str) -> AgentKey {
+    (owner.to_string(), agent_id.to_string())
+}
+
+fn refused(reason: RefusalReason) -> VaultOutcome {
+    VaultOutcome::Refused { reason }
+}
+
+fn refusal_of(error: &VaultRequestError) -> RefusalReason {
+    match error {
+        VaultRequestError::SwitchedOff => RefusalReason::SwitchedOff,
+        VaultRequestError::Expired => RefusalReason::Expired,
+        VaultRequestError::StalePolicyEpoch => RefusalReason::StalePolicyEpoch,
+        _ => RefusalReason::NotPermitted,
+    }
+}
+
+fn within_sites(sites: &[Destination], candidate: &Destination) -> bool {
+    sites.iter().any(|site| {
+        site.matches(
+            "https",
+            candidate.host(),
+            Some(candidate.port()),
+            candidate.path_prefix(),
+        )
+    })
+}
+
+fn page_within_sites(sites: &[Destination], binding: &PageBinding) -> bool {
+    within_sites(sites, &binding.page)
+        && within_sites(sites, &binding.form_action)
+        && binding
+            .frame
+            .as_ref()
+            .is_none_or(|f| within_sites(sites, f))
+}
+
+fn call_destination(call: &CallTarget) -> &Destination {
+    match call {
+        CallTarget::Git { remote, .. } => remote,
+        CallTarget::Api { destination, .. } | CallTarget::Cli { destination, .. } => destination,
+    }
+}
+
+/// The vault process core. One per vault process; share it behind an `Arc`.
+pub struct Vault {
+    config: VaultConfig,
+    directory: Box<dyn EntryDirectory>,
+    spend: Box<dyn SpendAuthority>,
+    actuator: Box<dyn Actuator>,
+    ledger: ReplayLedger,
+    leases: Mutex<HashMap<String, AttachLease>>,
+    inputs: Mutex<HashMap<String, InputRecord>>,
+    takeovers: Mutex<HashMap<AgentKey, TakeoverRecord>>,
+    fences: Mutex<HashMap<AgentKey, u64>>,
+}
+
+impl Vault {
+    pub fn new(
+        config: VaultConfig,
+        directory: Box<dyn EntryDirectory>,
+        spend: Box<dyn SpendAuthority>,
+        actuator: Box<dyn Actuator>,
+    ) -> Self {
+        Self {
+            config,
+            directory,
+            spend,
+            actuator,
+            ledger: ReplayLedger::new(),
+            leases: Mutex::new(HashMap::new()),
+            inputs: Mutex::new(HashMap::new()),
+            takeovers: Mutex::new(HashMap::new()),
+            fences: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Answer one request from the wire. `caller` is what the transport authenticated about the
+    /// connection (the peer's own identity, never a value from the request); `None` means the
+    /// transport could not authenticate a vault client, and nothing is parsed or answered beyond a
+    /// uniform refusal. A shell, a tool process or a model run is never given a connection the
+    /// transport will authenticate.
+    pub fn handle_bytes(
+        &self,
+        caller: Option<&CallerBinding>,
+        bytes: &[u8],
+        now_ms: u64,
+    ) -> VaultResponse {
+        let response = |request_id: &str, reason: RefusalReason| VaultResponse {
+            schema_version: VAULT_REQUEST_SCHEMA_VERSION,
+            request_id: request_id.to_string(),
+            outcome: refused(reason),
+        };
+        let Some(caller) = caller else {
+            return response("unauthenticated", RefusalReason::NotPermitted);
+        };
+        if bytes.len() > MAX_VAULT_REQUEST_BYTES {
+            return response("unreadable", RefusalReason::NotPermitted);
+        }
+        match serde_json::from_slice::<VaultRequest>(bytes) {
+            Ok(request) => self.handle(caller, &request, now_ms),
+            Err(_) => response("unreadable", RefusalReason::NotPermitted),
+        }
+    }
+
+    /// Answer one parsed request from an authenticated caller.
+    pub fn handle(
+        &self,
+        caller: &CallerBinding,
+        request: &VaultRequest,
+        now_ms: u64,
+    ) -> VaultResponse {
+        let request_id = if check_token("request id", &request.request_id).is_ok() {
+            request.request_id.clone()
+        } else {
+            "invalid".to_string()
+        };
+        VaultResponse {
+            schema_version: VAULT_REQUEST_SCHEMA_VERSION,
+            request_id,
+            outcome: self.dispatch(caller, request, now_ms),
+        }
+    }
+
+    fn dispatch(
+        &self,
+        caller: &CallerBinding,
+        request: &VaultRequest,
+        now_ms: u64,
+    ) -> VaultOutcome {
+        if let Err(e) = request.check(now_ms, self.config.protected_kinds_enabled) {
+            return refused(refusal_of(&e));
+        }
+        if let Err(e) = request.check_binding(caller) {
+            return refused(refusal_of(&e));
+        }
+        if !self
+            .ledger
+            .first_use(caller, &request.request_id, request.expires_at_ms, now_ms)
+        {
+            return refused(RefusalReason::NotPermitted);
+        }
+        if lock(&self.takeovers).contains_key(&agent_key(&caller.owner, &caller.agent_id)) {
+            return refused(RefusalReason::TakeoverActive);
+        }
+        match &request.operation {
+            VaultOperation::SignIn(r) => self.sign_in(caller, r, now_ms),
+            VaultOperation::FillField(r) => self.fill_field(caller, r, now_ms),
+            VaultOperation::FillCard(r) => self.fill_card(caller, r, now_ms),
+            VaultOperation::AttachCredential(r) => self.attach(caller, r, now_ms),
+            VaultOperation::ProtectedInput(r) => self.protected_input(caller, request, r, now_ms),
+            VaultOperation::Takeover(r) => self.takeover(caller, request, r, now_ms),
+        }
+    }
+
+    /// The entry a handle names, only when the vault's own record agrees on owner, agent, kind and
+    /// action and is neither revoked nor expired.
+    fn permitted_entry(
+        &self,
+        caller: &CallerBinding,
+        handle: &VaultHandle,
+        action: HandleAction,
+        now_ms: u64,
+    ) -> Option<VaultEntry> {
+        let entry = self
+            .directory
+            .entry(&caller.owner, &caller.agent_id, &handle.id)?;
+        let live = entry.owner == caller.owner
+            && entry.agent_id == caller.agent_id
+            && !entry.revoked
+            && entry.expires_at_ms.is_none_or(|t| t > now_ms)
+            && entry.handle.id == handle.id
+            && entry.handle.kind == handle.kind
+            && entry.handle.allowed_action == action
+            && entry.handle.kind.permits(action);
+        live.then_some(entry)
+    }
+
+    fn sign_in(&self, caller: &CallerBinding, r: &SignInRequest, now_ms: u64) -> VaultOutcome {
+        let Some(entry) = self.permitted_entry(caller, &r.handle, HandleAction::SignIn, now_ms)
+        else {
+            return refused(RefusalReason::NotPermitted);
+        };
+        if !page_within_sites(&entry.sites, &r.binding) {
+            return refused(RefusalReason::OriginMismatch);
+        }
+        match self.actuator.sign_in(&entry, r) {
+            Ok(()) => VaultOutcome::SignedIn {
+                site: r.binding.page.clone(),
+            },
+            Err(f) => refused(f.reason()),
+        }
+    }
+
+    fn fill_field(
+        &self,
+        caller: &CallerBinding,
+        r: &FillFieldRequest,
+        now_ms: u64,
+    ) -> VaultOutcome {
+        let Some(entry) = self.permitted_entry(caller, &r.handle, HandleAction::FillField, now_ms)
+        else {
+            return refused(RefusalReason::NotPermitted);
+        };
+        if !page_within_sites(&entry.sites, &r.binding) {
+            return refused(RefusalReason::OriginMismatch);
+        }
+        match self.actuator.fill_field(&entry, r) {
+            Ok(chars) => VaultOutcome::FieldFilled { chars },
+            Err(f) => refused(f.reason()),
+        }
+    }
+
+    fn fill_card(&self, caller: &CallerBinding, r: &FillCardRequest, now_ms: u64) -> VaultOutcome {
+        let Some(entry) =
+            self.permitted_entry(caller, &r.card.handle, HandleAction::FillCard, now_ms)
+        else {
+            return refused(RefusalReason::NotPermitted);
+        };
+        let Some(ceiling) = &entry.ceiling else {
+            return refused(RefusalReason::NotPermitted);
+        };
+        if ceiling.currency != r.spend.limit.currency
+            || r.spend.limit.max_minor_units > ceiling.max_minor_units
+        {
+            return refused(RefusalReason::ApprovalMismatch);
+        }
+        let mut allowed = entry.sites.clone();
+        allowed.push(r.spend.merchant.clone());
+        if !within_sites(std::slice::from_ref(&r.spend.merchant), &r.binding.page)
+            || !within_sites(&allowed, &r.binding.form_action)
+            || r.binding
+                .frame
+                .as_ref()
+                .is_some_and(|f| !within_sites(&allowed, f))
+        {
+            return refused(RefusalReason::OriginMismatch);
+        }
+        match self.spend.verify(caller, &r.spend, now_ms) {
+            SpendVerdict::Valid => {}
+            SpendVerdict::Missing => return refused(RefusalReason::ApprovalMissing),
+            SpendVerdict::Mismatch => return refused(RefusalReason::ApprovalMismatch),
+        }
+        match self.actuator.fill_card(&entry, r) {
+            Ok(()) => VaultOutcome::CardFilled {
+                last4: r.card.last4.clone(),
+                approval_id: r.spend.approval_id.clone(),
+            },
+            Err(f) => refused(f.reason()),
+        }
+    }
+
+    fn attach(
+        &self,
+        caller: &CallerBinding,
+        r: &AttachCredentialRequest,
+        now_ms: u64,
+    ) -> VaultOutcome {
+        let Some(entry) =
+            self.permitted_entry(caller, &r.handle, HandleAction::AttachCredential, now_ms)
+        else {
+            return refused(RefusalReason::NotPermitted);
+        };
+        if !within_sites(&entry.sites, call_destination(&r.call)) {
+            return refused(RefusalReason::DestinationNotPermitted);
+        }
+        let delivery = match &r.delivery {
+            Delivery::Injected => DeliveryUsed::Injected,
+            Delivery::EphemeralScoped { permitted_by } => {
+                if entry.ephemeral_policy.as_deref() != Some(permitted_by.as_str())
+                    || entry.scope != ScopeApplied::ProviderScoped
+                {
+                    return refused(RefusalReason::NotPermitted);
+                }
+                DeliveryUsed::EphemeralScoped
+            }
+        };
+        let Ok(receipt_id) = random_id("rcpt-") else {
+            return refused(RefusalReason::KeyUnavailable);
+        };
+        let expires_at_ms = now_ms.saturating_add(u64::from(r.ttl_secs) * 1_000);
+        let lease = AttachLease {
+            receipt_id: receipt_id.clone(),
+            owner: caller.owner.clone(),
+            agent_id: caller.agent_id.clone(),
+            task_id: caller.task_id.clone(),
+            handle_id: entry.handle.id.clone(),
+            call: r.call.clone(),
+            expires_at_ms,
+            delivery,
+        };
+        {
+            let mut leases = lock(&self.leases);
+            leases.retain(|_, l| l.expires_at_ms > now_ms);
+            if leases.len() >= MAX_LIVE_RECORDS {
+                return refused(RefusalReason::Unsupported);
+            }
+            leases.insert(receipt_id.clone(), lease.clone());
+        }
+        if let Err(f) = self.actuator.attach(&entry, &lease) {
+            lock(&self.leases).remove(&receipt_id);
+            return refused(f.reason());
+        }
+        VaultOutcome::CredentialAttached {
+            receipt_id,
+            expires_at_ms,
+            delivery,
+            scope: entry.scope,
+        }
+    }
+
+    /// The gateway redeems a lease at the moment of the call. One use: the lease is gone whether or
+    /// not the call then succeeds. It answers only the caller it was issued to, only before expiry
+    /// and only for a destination inside the one the request named. The credential itself is read by
+    /// the gateway from its own store under `handle_id` and goes onto the connection, nowhere else.
+    pub fn redeem_lease(
+        &self,
+        caller: &CallerBinding,
+        receipt_id: &str,
+        destination: &Destination,
+        now_ms: u64,
+    ) -> Option<AttachLease> {
+        let mut leases = lock(&self.leases);
+        let lease = leases.get(receipt_id)?;
+        if lease.owner != caller.owner
+            || lease.agent_id != caller.agent_id
+            || lease.task_id != caller.task_id
+        {
+            return None;
+        }
+        let expired = lease.expires_at_ms <= now_ms;
+        let fits = within_sites(
+            std::slice::from_ref(call_destination(&lease.call)),
+            destination,
+        );
+        let lease = leases.remove(receipt_id)?;
+        (!expired && fits).then_some(lease)
+    }
+
+    fn protected_input(
+        &self,
+        caller: &CallerBinding,
+        request: &VaultRequest,
+        r: &ProtectedInputRequest,
+        now_ms: u64,
+    ) -> VaultOutcome {
+        let Ok(id) = random_id("pis-") else {
+            return refused(RefusalReason::KeyUnavailable);
+        };
+        let excluded = self.actuator.excluded_channels();
+        let Ok(session) = ProtectedInputSession::open(
+            &id,
+            &request.request_id,
+            r,
+            now_ms,
+            MAX_INPUT_SESSION_MS,
+            &excluded,
+        ) else {
+            return refused(RefusalReason::Unsupported);
+        };
+        {
+            let mut inputs = lock(&self.inputs);
+            if inputs.len() >= MAX_LIVE_RECORDS {
+                return refused(RefusalReason::Unsupported);
+            }
+            inputs.insert(
+                id.clone(),
+                InputRecord {
+                    session: session.clone(),
+                    owner: caller.owner.clone(),
+                    agent_id: caller.agent_id.clone(),
+                },
+            );
+        }
+        if let Err(f) = self.actuator.open_protected_input(&session) {
+            lock(&self.inputs).remove(&id);
+            self.actuator.discard_protected_input(&id);
+            return refused(f.reason());
+        }
+        VaultOutcome::ProtectedInputOpened { session_id: id }
+    }
+
+    /// The person submitted: the secret already went into the vault's store; `stored` names it. A
+    /// session that expired meanwhile discards its buffers and fails.
+    pub fn finish_input(
+        &self,
+        session_id: &str,
+        now_ms: u64,
+        stored: VaultHandle,
+    ) -> VResult<VaultResponse> {
+        stored.check(stored.allowed_action)?;
+        let mut inputs = lock(&self.inputs);
+        let Some(record) = inputs.get_mut(session_id) else {
+            return Err(invalid("protected input session", "is not open"));
+        };
+        if let Err(e) = record.session.submit(now_ms) {
+            if record.session.must_discard_input() {
+                self.actuator.discard_protected_input(session_id);
+            }
+            inputs.remove(session_id);
+            return Err(e);
+        }
+        let request_id = record.session.request_id().to_string();
+        inputs.remove(session_id);
+        Ok(VaultResponse {
+            schema_version: VAULT_REQUEST_SCHEMA_VERSION,
+            request_id,
+            outcome: VaultOutcome::ProtectedInputStored { handle: stored },
+        })
+    }
+
+    /// The person left halfway or the task was cancelled: every buffer is discarded and the session
+    /// is gone. Nothing is stored.
+    pub fn abandon_input(&self, session_id: &str) {
+        let removed = lock(&self.inputs).remove(session_id);
+        if let Some(mut record) = removed {
+            let _ = record.session.abandon();
+            self.actuator.discard_protected_input(session_id);
+        }
+    }
+
+    fn takeover(
+        &self,
+        caller: &CallerBinding,
+        request: &VaultRequest,
+        r: &TakeoverRequest,
+        now_ms: u64,
+    ) -> VaultOutcome {
+        let key = agent_key(&caller.owner, &caller.agent_id);
+        let Ok(id) = random_id("tko-") else {
+            return refused(RefusalReason::KeyUnavailable);
+        };
+        let fence = lock(&self.fences).get(&key).copied().unwrap_or(0);
+        let Ok(mut session) = TakeoverSession::new(
+            &id,
+            &request.request_id,
+            &caller.task_id,
+            r.site.clone(),
+            fence,
+        ) else {
+            return refused(RefusalReason::NotPermitted);
+        };
+        if session.request().is_err() || session.begin_quiesce().is_err() {
+            return refused(RefusalReason::NotPermitted);
+        }
+        {
+            let mut takeovers = lock(&self.takeovers);
+            if takeovers.len() >= MAX_LIVE_RECORDS || takeovers.contains_key(&key) {
+                return refused(RefusalReason::TakeoverActive);
+            }
+            takeovers.insert(
+                key.clone(),
+                TakeoverRecord {
+                    session: session.clone(),
+                    expires_at_ms: now_ms.saturating_add(MAX_TAKEOVER_MS),
+                },
+            );
+        }
+        if let Err(f) = self.actuator.request_takeover(&session) {
+            lock(&self.takeovers).remove(&key);
+            return refused(f.reason());
+        }
+        VaultOutcome::Takeover {
+            view: session.model_view(),
+        }
+    }
+
+    /// What the model may be told about a takeover for this agent; `AgentControl` when none runs.
+    pub fn takeover_view(&self, owner: &str, agent_id: &str) -> TakeoverModelView {
+        lock(&self.takeovers)
+            .get(&agent_key(owner, agent_id))
+            .map_or(TakeoverModelView::AgentControl, |r| r.session.model_view())
+    }
+
+    fn with_takeover<T>(
+        &self,
+        owner: &str,
+        agent_id: &str,
+        f: impl FnOnce(&mut TakeoverSession) -> VResult<T>,
+    ) -> VResult<T> {
+        let mut takeovers = lock(&self.takeovers);
+        let Some(record) = takeovers.get_mut(&agent_key(owner, agent_id)) else {
+            return Err(invalid("takeover", "is not running"));
+        };
+        f(&mut record.session)
+    }
+
+    // The control channel below is the browser worker's and the person's view, authenticated by the
+    // transport as such. It is never part of the typed request wire an agent reaches.
+
+    /// The browser worker acknowledged the quiesce: the person now holds the wheel.
+    pub fn takeover_quiesced(&self, owner: &str, agent_id: &str, ack: &QuiesceAck) -> VResult<()> {
+        self.with_takeover(owner, agent_id, |s| s.quiesced(ack))
+    }
+
+    /// The person's connection dropped; the session stays paused.
+    pub fn takeover_connection_dropped(&self, owner: &str, agent_id: &str) -> VResult<()> {
+        self.with_takeover(owner, agent_id, |s| {
+            s.connection_dropped();
+            Ok(())
+        })
+    }
+
+    /// The person asked to give the wheel back.
+    pub fn takeover_return_requested(&self, owner: &str, agent_id: &str) -> VResult<()> {
+        self.with_takeover(owner, agent_id, TakeoverSession::request_return)
+    }
+
+    /// Run the return check. Only a full pass ends the takeover and returns the new fence the agent
+    /// must carry; a failed check leaves the agent locked out and may be retried.
+    pub fn takeover_hand_back(
+        &self,
+        owner: &str,
+        agent_id: &str,
+        check: &ReturnCheck,
+    ) -> VResult<u64> {
+        let key = agent_key(owner, agent_id);
+        let fence = self.with_takeover(owner, agent_id, |s| {
+            if s.state() == TakeoverState::ReturnRequested {
+                s.begin_reconcile()?;
+            }
+            s.hand_back(check)
+        })?;
+        lock(&self.takeovers).remove(&key);
+        lock(&self.fences).insert(key, fence);
+        Ok(fence)
+    }
+
+    /// End a takeover as cancelled, expired or revoked.
+    pub fn takeover_terminate(
+        &self,
+        owner: &str,
+        agent_id: &str,
+        to: TakeoverState,
+    ) -> VResult<()> {
+        self.with_takeover(owner, agent_id, |s| s.terminate(to))?;
+        lock(&self.takeovers).remove(&agent_key(owner, agent_id));
+        Ok(())
+    }
+
+    /// Drop everything whose time has passed: leases, input sessions (their buffers are discarded)
+    /// and takeovers (ended as expired). Call it on a timer.
+    pub fn sweep(&self, now_ms: u64) {
+        lock(&self.leases).retain(|_, l| l.expires_at_ms > now_ms);
+        let mut dead = Vec::new();
+        {
+            let mut inputs = lock(&self.inputs);
+            for (id, record) in inputs.iter_mut() {
+                record.session.expire_if_due(now_ms);
+                if record.session.must_discard_input() {
+                    dead.push(id.clone());
+                }
+            }
+            inputs.retain(|id, _| !dead.contains(id));
+        }
+        for id in &dead {
+            self.actuator.discard_protected_input(id);
+        }
+        let mut takeovers = lock(&self.takeovers);
+        for record in takeovers.values_mut() {
+            if record.expires_at_ms <= now_ms {
+                let _ = record.session.terminate(TakeoverState::Expired);
+            }
+        }
+        takeovers.retain(|_, r| !r.session.state().is_terminal());
+    }
+
+    /// Whether an input session was opened for `owner` and `agent_id` (for the vault's own screen to
+    /// confirm a session belongs to the agent it is shown for).
+    pub fn input_belongs_to(&self, session_id: &str, owner: &str, agent_id: &str) -> bool {
+        lock(&self.inputs)
+            .get(session_id)
+            .is_some_and(|r| r.owner == owner && r.agent_id == agent_id)
     }
 }

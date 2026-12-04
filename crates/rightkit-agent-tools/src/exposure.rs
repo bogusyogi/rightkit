@@ -265,6 +265,12 @@ impl ExposureTable {
         Self { rows }
     }
 
+    /// Add or replace one row, for a tool registered after the table was built.
+    pub fn insert(&mut self, spec: &ToolSpec, dictation: bool) {
+        self.rows
+            .insert(spec.name.clone(), ExposureRow::of(spec, dictation));
+    }
+
     pub fn row(&self, tool: &str) -> Option<&ExposureRow> {
         self.rows.get(tool)
     }
