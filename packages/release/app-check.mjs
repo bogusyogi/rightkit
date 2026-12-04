@@ -1,3 +1,4 @@
+import { validateSidecarManifest } from "./stage-sidecar.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1219,8 +1220,26 @@ function lintWaiversAdded({ root, commit, files, repo }) {
   return out;
 }
 
+// G33 (rightkit#2087): the sidecars block of a committed right-release.config.json is judged in Class A by the validator stage-sidecar runs at
+// compile, so a config it refuses (playright 61ea127: "profiles is not allowed", GC-A15) fails before Class B instead of after ~320 s of it.
+// A .mjs config is not evaluated here (it would run app code); only JSON configs are read.
+function sidecarConfig({ root, files }) {
+  const out = [];
+  for (const file of files.filter((f) => /(^|\/)right-release\.config\.json$/.test(f) && scanned(f))) {
+    const config = readJson(root, file);
+    if (!config || config.sidecars === undefined) continue;
+    try { validateSidecarManifest(config.sidecars, { target: "x86_64-pc-windows-msvc" }); }
+    catch (error) {
+      const message = String(error?.message ?? error).split("\n").slice(0, 6).join("; ");
+      out.push({ file, subject: "sidecars", problem: `${file}: sidecars is refused by stage-sidecar at compile: ${message}`, fix: "fix the sidecars block of the release config (packages/release/stage-sidecar.mjs validateSidecarManifest names each rule)" });
+    }
+  }
+  return out;
+}
+
 export const RULES = Object.freeze([
   { id: "lint-waiver-added", gap: "G30", run: lintWaiversAdded },
+  { id: "sidecar-config", gap: "G33", run: sidecarConfig },
   { id: "eol-policy", gap: "G04", run: eolPolicy },
   { id: "qa-stash-ignored", gap: "G29", run: qaStashIgnored },
   { id: "file-url", gap: "G12", run: fileUrls },
@@ -1261,6 +1280,7 @@ export const COMPILE_TIER_IDS = Object.freeze(new Set([
   "lint-waiver-added",
   "qa-runner-pin-mismatch", "lint-table-not-adopted", "rightkit-pin-behind-feed", "preseal-script-missing",
   "commit-citations", "version-already-sealed", "sign-receipt-in-snapshot", "notice-lock-digest",
+  "sidecar-config",
 ]));
 export const tierOf = (rule) => (COMPILE_TIER_IDS.has(rule.id) ? "compile" : "release");
 export function rulesForTier(tier, rules = RULES) {
