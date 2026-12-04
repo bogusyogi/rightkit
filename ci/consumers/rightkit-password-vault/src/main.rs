@@ -691,18 +691,38 @@ fn broker() {
     let dir = std::env::temp_dir().join(format!("rk-password-vault-broker-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let suite = Suite::at(dir.join("suite")).expect("suite");
-    let commands = VaultCommands::new(dir.join("vault.rkv"), KdfParams::minimum(), Box::new(MemoryKeys::default()));
+    let commands = VaultCommands::new(
+        dir.join("vault.rkv"),
+        KdfParams::minimum(),
+        Box::new(MemoryKeys::default()),
+    );
     // A policy that names no signer refuses every peer: this consumer is unsigned, so every call is refused.
-    let cfg = BrokerConfig::new("rk-vault-consumer", "0.2.0", "rk-window", "rk-cli", PeerPolicy::default());
+    let cfg = BrokerConfig::new(
+        "rk-vault-consumer",
+        "0.2.0",
+        "rk-window",
+        "rk-cli",
+        PeerPolicy::default(),
+    );
     let broker = Broker::start(&suite, commands, cfg).expect("broker starts");
     assert!(broker.idle_lock_running(), "the idle lock runs");
-    assert!(!CLI_METHODS.contains(&"vault.reveal"), "the CLI may never reveal");
-    assert!(!CLI_METHODS.contains(&"vault.unlock"), "the CLI may never unlock");
+    assert!(
+        !CLI_METHODS.contains(&"vault.reveal"),
+        "the CLI may never reveal"
+    );
+    assert!(
+        !CLI_METHODS.contains(&"vault.unlock"),
+        "the CLI may never unlock"
+    );
 
     let cli = Client::connect(&suite, "rk-vault-consumer", "rk-cli").expect("connect as the CLI");
-    let refused = cli.call("vault.status", serde_json::json!({})).expect_err("an unsigned caller is refused");
+    let refused = cli
+        .call("vault.status", serde_json::json!({}))
+        .expect_err("an unsigned caller is refused");
     assert_eq!(refused.code, ERROR_FORBIDDEN);
-    let not_listed = cli.call("vault.reveal", serde_json::json!({})).expect_err("reveal is not on the CLI list");
+    let not_listed = cli
+        .call("vault.reveal", serde_json::json!({}))
+        .expect_err("reveal is not on the CLI list");
     assert_ne!(not_listed.code, "", "a refusal carries a code");
 
     broker.lock_now().expect("lock on the host's signal");
@@ -734,19 +754,25 @@ fn client() {
         );
     }
 
-    let ok = Outcome::ok("abc".to_string(), serde_json::json!({ "value": "hunter2-generated" }));
+    let ok = Outcome::ok(
+        "abc".to_string(),
+        serde_json::json!({ "value": "hunter2-generated" }),
+    );
     assert_eq!(ok.exit_code(), 0);
     assert!(
         !format!("{ok:?}").contains("hunter2-generated"),
         "Debug hides the result"
     );
     let failed = Outcome::failure("abc".to_string(), Status::Unavailable, "locked");
-    let json: serde_json::Value = serde_json::from_str(&failed.to_json().expect("json")).expect("parse");
+    let json: serde_json::Value =
+        serde_json::from_str(&failed.to_json().expect("json")).expect("parse");
     assert_eq!(json["version"], 1);
     assert_eq!(json["status"], "unavailable");
     assert_eq!(json["error_code"], "locked");
     assert!(
-        json.get("result").is_none() && json.get("receipt_id").is_none() && json.get("expires_at").is_none(),
+        json.get("result").is_none()
+            && json.get("receipt_id").is_none()
+            && json.get("expires_at").is_none(),
         "absent optional fields are left out"
     );
     assert_eq!(failed.description(), Some(describe("locked")));
@@ -757,35 +783,71 @@ fn client() {
     let suite = Suite::at(dir.join("suite")).expect("suite");
 
     // No broker is running in this suite yet: nothing to talk to is `unavailable`, not a transport fault.
-    let nobody = ClientOptions::new("rk-vault-client", "rk-cli", HostExpectation::executable(dir.join("engine")))
-        .suite(suite.clone())
-        .deadline(std::time::Duration::from_secs(5));
-    let absent = VaultClient::connect(&nobody).err().expect("no engine, no client");
+    let nobody = ClientOptions::new(
+        "rk-vault-client",
+        "rk-cli",
+        HostExpectation::executable(dir.join("engine")),
+    )
+    .suite(suite.clone())
+    .deadline(std::time::Duration::from_secs(5));
+    let absent = VaultClient::connect(&nobody)
+        .err()
+        .expect("no engine, no client");
     assert_eq!(absent.status, Status::Unavailable);
     assert_eq!(absent.exit_code(), 12);
     assert_eq!(absent.error_code.as_deref(), Some("service_unavailable"));
 
-    let commands = VaultCommands::new(dir.join("vault.rkv"), KdfParams::minimum(), Box::new(MemoryKeys::default()));
-    let cfg = BrokerConfig::new("rk-vault-client", "0.2.0", "rk-window", "rk-cli", PeerPolicy::default());
+    let commands = VaultCommands::new(
+        dir.join("vault.rkv"),
+        KdfParams::minimum(),
+        Box::new(MemoryKeys::default()),
+    );
+    let cfg = BrokerConfig::new(
+        "rk-vault-client",
+        "0.2.0",
+        "rk-window",
+        "rk-cli",
+        PeerPolicy::default(),
+    );
     let broker = Broker::start(&suite, commands, cfg).expect("broker starts");
 
     // The host is this very process, and the expectation names a path that is not it: the client must refuse
     // before sending a byte, report transport failure, and not panic.
-    let wrong = ClientOptions::new("rk-vault-client", "rk-cli", HostExpectation::executable(dir.join("not-the-engine")))
-        .suite(suite.clone())
-        .deadline(std::time::Duration::from_secs(5));
-    let refused = VaultClient::connect(&wrong).err().expect("a host that is not the expected program is refused");
+    let wrong = ClientOptions::new(
+        "rk-vault-client",
+        "rk-cli",
+        HostExpectation::executable(dir.join("not-the-engine")),
+    )
+    .suite(suite.clone())
+    .deadline(std::time::Duration::from_secs(5));
+    let refused = VaultClient::connect(&wrong)
+        .err()
+        .expect("a host that is not the expected program is refused");
     assert_eq!(refused.status, Status::TransportFailure);
     assert_eq!(refused.exit_code(), 15);
     assert_eq!(refused.error_code.as_deref(), Some("host_identity"));
     assert!(refused.result.is_none(), "a refusal carries no result");
-    assert_eq!(refused.request_id.len(), 32, "a request id is 128 bits of hex");
+    assert_eq!(
+        refused.request_id.len(),
+        32,
+        "a request id is 128 bits of hex"
+    );
     assert_eq!(refused.version, 1);
 
     // An expectation that names no path matches nothing and fails closed.
-    let empty = ClientOptions::new("rk-vault-client", "rk-cli", HostExpectation::any_of(Vec::<std::path::PathBuf>::new()))
-        .suite(suite.clone());
-    assert_eq!(VaultClient::connect(&empty).err().expect("fails closed").exit_code(), 15);
+    let empty = ClientOptions::new(
+        "rk-vault-client",
+        "rk-cli",
+        HostExpectation::any_of(Vec::<std::path::PathBuf>::new()),
+    )
+    .suite(suite.clone());
+    assert_eq!(
+        VaultClient::connect(&empty)
+            .err()
+            .expect("fails closed")
+            .exit_code(),
+        15
+    );
 
     drop(broker);
     std::fs::remove_dir_all(&dir).expect("clean up");

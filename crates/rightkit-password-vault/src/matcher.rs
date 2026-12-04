@@ -343,9 +343,7 @@ fn parse_host(raw: &str, bracketed: bool, policy: &MatchPolicy) -> Result<Parsed
     let last = host.rsplit('.').next().unwrap_or("");
     let numeric = !last.is_empty()
         && (last.bytes().all(|b| b.is_ascii_digit())
-            || last
-                .get(..2)
-                .is_some_and(|p| p.eq_ignore_ascii_case("0x")));
+            || last.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("0x")));
     if numeric {
         let ip = parse_strict_ipv4(host).ok_or(Refusal::AmbiguousHost)?;
         let loopback = ip.is_loopback();
@@ -403,7 +401,9 @@ fn check_ldh(label: &str) -> Result<(), Refusal> {
         || label.len() > 63
         || label.starts_with('-')
         || label.ends_with('-')
-        || !label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        || !label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
     {
         return Err(Refusal::BadHost);
     }
@@ -713,10 +713,7 @@ impl AppId {
         let ok_bundle = (3..=155).contains(&bundle_id.len())
             && bundle_id.split('.').count() >= 2
             && bundle_id.split('.').all(|seg| {
-                !seg.is_empty()
-                    && seg
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
             });
         let ok_team = team_id.len() == 10
             && team_id
@@ -1261,7 +1258,9 @@ pub fn corpus_check() -> Result<(), String> {
         let chars: Vec<char> = text.chars().collect();
         let encoded = punycode_encode(&chars);
         if encoded.as_deref() != Some(*payload) {
-            return Err(format!("punycode encode {text:?}: expected {payload}, got {encoded:?}"));
+            return Err(format!(
+                "punycode encode {text:?}: expected {payload}, got {encoded:?}"
+            ));
         }
         if punycode_decode(payload) != Some(chars) {
             return Err(format!("punycode decode {payload}: did not give {text:?}"));

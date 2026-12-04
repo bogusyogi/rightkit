@@ -25,9 +25,10 @@ use std::fmt;
 use std::time::Duration;
 
 use rightkit_daemon::{
-    Client, ClientConfig, ConnectError, HostExpectation, ServiceError, Suite, ERROR_CONNECTION_CLOSED,
-    ERROR_FORBIDDEN, ERROR_HOST_HANDOFF, ERROR_HOST_IDENTITY, ERROR_NOT_ALLOWED, ERROR_RATE_LIMITED,
-    ERROR_SUITE_UNRESOLVED, ERROR_TIMEOUT, ERROR_UNAUTHENTICATED, ERROR_UNAVAILABLE,
+    Client, ClientConfig, ConnectError, HostExpectation, ServiceError, Suite,
+    ERROR_CONNECTION_CLOSED, ERROR_FORBIDDEN, ERROR_HOST_HANDOFF, ERROR_HOST_IDENTITY,
+    ERROR_NOT_ALLOWED, ERROR_RATE_LIMITED, ERROR_SUITE_UNRESOLVED, ERROR_TIMEOUT,
+    ERROR_UNAUTHENTICATED, ERROR_UNAVAILABLE,
 };
 use serde::Serialize;
 use serde_json::{json, Value};

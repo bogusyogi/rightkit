@@ -2603,7 +2603,7 @@
       "files": {
         "Cargo.toml": "9ff11c8f481eb2b3062cfff31b36d54962da7da367d1c5afe5c46dc30c512fac",
         "README.md": "b7dc9f6f871480c064cf7ac33c71c736a197c7f5e40e62d918929d7a1539c93e",
-        "src/main.rs": "a6bf340d00f3f9601b8ceb454807d5a76bb75d786a64214628c444c54310bb14"
+        "src/main.rs": "e594b3bcde15d571e5ecfbfbcc6b26bbd3cca3157d1c648d54c6b5fa167a188f"
       },
       "aggregateSha256": "6f396b2daf345a8a900c14e1b54795041699e6f47a309eb21d617e44c7ddbf78"
     },

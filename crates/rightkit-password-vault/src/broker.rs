@@ -19,8 +19,8 @@ use rightkit_daemon::contract::{MethodPolicy, MethodTable};
 use rightkit_daemon::stop::{StopCause, StopSource};
 use rightkit_daemon::ticker::spawn_ticker;
 use rightkit_daemon::{
-    Allowlist, BuildError, CallContext, Emit, Handler, HostOptions, PeerPolicy, Service, ServiceConfig,
-    ServiceError, Suite, ERROR_FORBIDDEN,
+    Allowlist, BuildError, CallContext, Emit, Handler, HostOptions, PeerPolicy, Service,
+    ServiceConfig, ServiceError, Suite, ERROR_FORBIDDEN,
 };
 use serde_json::{json, Value};
 
@@ -58,7 +58,13 @@ pub struct BrokerConfig {
 }
 
 impl BrokerConfig {
-    pub fn new(service: &str, version: &str, window_app: &str, cli_app: &str, signer: PeerPolicy) -> Self {
+    pub fn new(
+        service: &str,
+        version: &str,
+        window_app: &str,
+        cli_app: &str,
+        signer: PeerPolicy,
+    ) -> Self {
         BrokerConfig {
             service: service.to_string(),
             version: version.to_string(),
@@ -113,7 +119,9 @@ fn service_error(e: JobError) -> ServiceError {
 }
 
 fn lock(commands: &VaultCommands, idle: &Mutex<Idle>) -> Result<(), ServiceError> {
-    commands.dispatch("vault.lock", &Value::Null).map_err(service_error)?;
+    commands
+        .dispatch("vault.lock", &Value::Null)
+        .map_err(service_error)?;
     if let Ok(mut idle) = idle.lock() {
         idle.armed = false;
     }
@@ -121,14 +129,23 @@ fn lock(commands: &VaultCommands, idle: &Mutex<Idle>) -> Result<(), ServiceError
 }
 
 impl Handler for VaultHandler {
-    fn call(&self, cx: &CallContext, method: &str, params: &Value, _emit: &Emit) -> Result<Value, ServiceError> {
+    fn call(
+        &self,
+        cx: &CallContext,
+        method: &str,
+        params: &Value,
+        _emit: &Emit,
+    ) -> Result<Value, ServiceError> {
         if cx.verify_peer_signed(&self.signer).is_err() {
             return Err(ServiceError::new(
                 ERROR_FORBIDDEN,
                 "the caller is not signed by the vault's owner",
             ));
         }
-        let result = self.commands.dispatch(method, params).map_err(service_error);
+        let result = self
+            .commands
+            .dispatch(method, params)
+            .map_err(service_error);
         if let Ok(mut idle) = self.idle.lock() {
             idle.last_call = Instant::now();
             idle.armed = method != "vault.lock";
@@ -193,7 +210,11 @@ pub struct Broker {
 
 impl Broker {
     /// Host `commands` under `suite` as `cfg.service`.
-    pub fn start(suite: &Suite, commands: VaultCommands, cfg: BrokerConfig) -> Result<Broker, BuildError> {
+    pub fn start(
+        suite: &Suite,
+        commands: VaultCommands,
+        cfg: BrokerConfig,
+    ) -> Result<Broker, BuildError> {
         let commands = Arc::new(commands);
         let idle = Arc::new(Mutex::new(Idle {
             last_call: Instant::now(),
@@ -258,7 +279,9 @@ impl Broker {
     /// The broker's state for a status line: whether keys may be held and the idle limit's progress.
     pub fn idle_state(&self) -> Value {
         match self.idle.lock() {
-            Ok(idle) => json!({ "armed": idle.armed, "idle_ms": idle.last_call.elapsed().as_millis() as u64 }),
+            Ok(idle) => {
+                json!({ "armed": idle.armed, "idle_ms": idle.last_call.elapsed().as_millis() as u64 })
+            }
             Err(_) => json!({ "armed": true, "idle_ms": null }),
         }
     }
