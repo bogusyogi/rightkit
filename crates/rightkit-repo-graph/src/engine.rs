@@ -2170,7 +2170,8 @@ fn build_and_publish(
     // aside and written back into the new one (01.1).
     let carried_snapshots = if matches!(
         verified_reason,
-        VerifiedConstructionReason::IncompatibleGeneration | VerifiedConstructionReason::NewerSchema
+        VerifiedConstructionReason::IncompatibleGeneration
+            | VerifiedConstructionReason::NewerSchema
     ) && db_path.exists()
     {
         store::read_named_snapshots(db_path)

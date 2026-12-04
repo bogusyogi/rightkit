@@ -626,8 +626,7 @@ impl<T: BlueprintOperation + ?Sized> BlueprintApi for T {
                         } else {
                             context.check().map(|_| value)
                         }
-                    })
-                {
+                    }) {
                     Ok(value) => BlueprintResponse::success(
                         request.request_id.clone(),
                         request.generation.clone(),

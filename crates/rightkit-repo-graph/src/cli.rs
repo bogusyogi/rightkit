@@ -162,8 +162,11 @@ pub fn status_all(repo_roots: Vec<String>, deadline_ms: Option<u64>) -> Value {
                 .map(|root| {
                     scope.spawn(move || {
                         let root_started = std::time::Instant::now();
-                        let mut request =
-                            BlueprintRequest::new("cli-status-all", Operation::Status, root.clone());
+                        let mut request = BlueprintRequest::new(
+                            "cli-status-all",
+                            Operation::Status,
+                            root.clone(),
+                        );
                         if let Some(deadline_ms) = deadline_ms {
                             request.deadline_ms = deadline_ms;
                         }
