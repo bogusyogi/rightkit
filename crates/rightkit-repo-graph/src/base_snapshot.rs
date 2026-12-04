@@ -258,7 +258,7 @@ mod tests {
     #[test]
     fn ls_tree_keeps_blobs_and_paths_with_spaces() {
         let bytes =
-            b"100644 blob aaaa\tsrc/a b.rs\0160000 commit bbbb\tsub\0100644 blob cccc\tz.rs\0";
+            b"100644 blob aaaa\tsrc/a b.rs\x00160000 commit bbbb\tsub\x00100644 blob cccc\tz.rs\x00";
         let inventory = parse_ls_tree(bytes);
         assert_eq!(inventory.len(), 2);
         assert_eq!(
