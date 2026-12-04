@@ -1,4 +1,4 @@
-//! Registry consumer for rightkit-agent-task-journal 0.1.0: builds against the published API only.
+//! Registry consumer for rightkit-agent-task-journal 0.1.2: builds against the published API only.
 use rightkit_agent_task_journal::{
     Lane, DEFAULT_LINK_PRUNE_MARGIN_MS, JOURNAL_SCHEMA_VERSION, MAX_ATTEMPTS, TOPICS,
     UNAVAILABLE_CODE,
@@ -14,7 +14,7 @@ fn check(ok: bool, what: &str) {
 
 fn main() {
     check(
-        JOURNAL_SCHEMA_VERSION == 2,
+        JOURNAL_SCHEMA_VERSION == 3,
         "the journal schema version is the published one",
     );
     check(MAX_ATTEMPTS == 3, "a task gets a bounded number of runs");
