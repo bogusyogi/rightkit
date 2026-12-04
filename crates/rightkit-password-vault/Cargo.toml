@@ -24,6 +24,10 @@ broker = ["engine", "dep:rightkit-daemon"]
 # `client::VaultClient`: the CLI's side of the broker. Connects with the host verified as the expected engine executable
 # (`Client::connect_expecting`), asks only the CLI methods and answers with the CLI output contract (`client::Outcome`).
 client = ["dep:rightkit-daemon"]
+# `device::DeviceUnlock`: unlock with Touch ID / Windows Hello instead of the password, from a copy of the Account Root Key
+# sealed by an OS-bound key (`rightkit-credentials` `protected-key`). The password and Secret Key always remain the fallback.
+# With `engine` it adds `vault.unlock_device`, `vault.enroll_device`, `vault.unenroll_device` and `device_unlock` in `vault.status`.
+protected-unlock = ["dep:rightkit-credentials", "rightkit-credentials/protected-key"]
 
 [dependencies]
 rightkit-job-queue = { version = "0.6.2", path = "../rightkit-job-queue", default-features = false, features = ["serve"], optional = true }

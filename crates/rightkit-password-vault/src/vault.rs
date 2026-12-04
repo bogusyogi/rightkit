@@ -245,6 +245,15 @@ impl Vault {
         )?;
         let root = unwrap_key(&unlock_key, &root_aad(&account), &self.file.root_key)
             .map_err(|_| Error::UnlockFailed)?;
+        self.unlock_with_root(root)
+    }
+
+    /// Open the key hierarchy from an Account Root Key that something other than the password and the Secret Key
+    /// released (a device record, `device.rs`). Every collection key must open under it, so a root that is not this
+    /// vault's root (a stale or foreign device record) answers `UnlockFailed` and leaves the vault locked. A vault
+    /// always has at least one collection (`create` adds it and none can be removed), so that check always runs.
+    pub(crate) fn unlock_with_root(&mut self, root: Key) -> Result<()> {
+        let account = self.file.account.clone();
         let mut collections = BTreeMap::new();
         for c in &self.file.collections {
             let aad = Aad {
@@ -261,6 +270,12 @@ impl Vault {
         }
         self.unlocked = Some(Unlocked { root, collections });
         Ok(())
+    }
+
+    /// A copy of the Account Root Key, for a device record to wrap. The copy is zeroed on drop like the original.
+    #[cfg(feature = "protected-unlock")]
+    pub(crate) fn export_root(&self) -> Result<Key> {
+        Key::from_slice(self.keys()?.root.expose())
     }
 
     /// Drop every key. Reading or changing items needs `unlock` again.

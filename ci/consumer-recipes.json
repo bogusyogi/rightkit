@@ -2627,7 +2627,7 @@
       "files": {
         "Cargo.toml": "7249b2d94cc165fc2fbab94ea780f32ff01d22a1d8acf23b7acf2836a9f12693",
         "README.md": "f17e534c9fdee43d496bbd11e34560464e838f8dc7b1c006b43b28e96f0e9aa7",
-        "src/main.rs": "e594b3bcde15d571e5ecfbfbcc6b26bbd3cca3157d1c648d54c6b5fa167a188f"
+        "src/main.rs": "58a39af209c2ec21e40b4b41fb1dc490a13f48102be8009f6a888b0c23b4a6b0"
       }
     },
     "rightkit-sync-keys": {

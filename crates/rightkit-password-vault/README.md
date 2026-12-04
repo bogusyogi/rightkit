@@ -71,6 +71,18 @@ window and the CLI are thin clients.
 - **No secret in an error.** A failure carries one of a fixed set of `error_code`s; `describe` gives its fixed text. The
   host's own message is dropped. `Debug` of an `Outcome` hides `result`, which for `generate` holds the new password.
 
+## Device unlock (feature `protected-unlock`)
+
+`device::DeviceUnlock::new(&namespace, vault_path, account)` unlocks with Touch ID or Windows Hello instead of the password. It builds on `rightkit-credentials` `protected-key`.
+
+- **Enrol** (`enroll`, vault unlocked): the Account Root Key is sealed by an OS-bound key and the blob is kept in `<vault file name>.device` beside the vault. The blob is opened once before it is kept. The vault file itself does not change.
+- **Unlock** (`unlock`): the OS verifies the person and releases the key; only then does the root key exist in the process.
+- **Fallback**: if the biometric set changed, Hello was reset, or the record is damaged or stale, the record is removed and `DeviceError::Invalidated` is returned. The password with the Secret Key always works, and the person can enrol again.
+- **Unenrol** (`unenroll`): removes the record and the OS key; needs no prompt.
+- `state()` never prompts: `unsupported`, `available`, `enrolled`, `invalidated`, `unavailable`.
+- **Limits.** It does not protect against a compromised OS or code running as the same user while the vault is unlocked. No biometric data is ever seen. On Windows the key is derived from a Hello-gated signature, not a documented key release, so `LESS_PROTECTED` is true and a host must present it as the weaker mode. There is no PIN, file or memory fallback. Not verified on real hardware.
+- **Engine**: `vault.unlock_device`, `vault.enroll_device`, `vault.unenroll_device`, and `device_unlock {state, mechanism, less_protected}` in `vault.status`. They are not CLI methods. The host's `SecretKeyStore::device_namespace` says where the OS key lives (`OsKeyStore` does).
+
 ## Keys
 
 | Key | Made from | Protects |

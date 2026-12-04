@@ -550,6 +550,16 @@ fn engine() {
         .as_str()
         .expect("the kit string is returned once")
         .to_string();
+    let status = call(&commands, "vault.status", serde_json::json!({})).expect("status");
+    assert_eq!(status["device_unlock"]["state"], "unsupported");
+    assert_eq!(status["device_unlock"]["less_protected"], false);
+    for method in ["vault.unlock_device", "vault.enroll_device", "vault.unenroll_device"] {
+        assert_eq!(
+            code(call(&commands, method, serde_json::json!({}))),
+            "device_unsupported",
+            "{method} refuses when the host keeps no device key"
+        );
+    }
     assert!(kit.starts_with("RK1-"));
     let collection = call(&commands, "vault.collections", serde_json::json!({}))
         .expect("collections")["collections"][0]["id"]
@@ -714,6 +724,16 @@ fn broker() {
         !CLI_METHODS.contains(&"vault.unlock"),
         "the CLI may never unlock"
     );
+    for method in [
+        "vault.unlock_device",
+        "vault.enroll_device",
+        "vault.unenroll_device",
+    ] {
+        assert!(
+            !CLI_METHODS.contains(&method),
+            "the CLI may never {method}"
+        );
+    }
 
     let cli = Client::connect(&suite, "rk-vault-consumer", "rk-cli").expect("connect as the CLI");
     let refused = cli

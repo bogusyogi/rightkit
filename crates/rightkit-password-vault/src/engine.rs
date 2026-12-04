@@ -7,9 +7,12 @@
 //!
 //! | Method | Params | Result |
 //! | --- | --- | --- |
-//! | `vault.status` | | `{exists, unlocked, has_secret_key, account?}` |
+//! | `vault.status` | | `{exists, unlocked, has_secret_key, device_unlock: {state, mechanism, less_protected}, account?}` |
 //! | `vault.create` | `{password, collection?}` | `{account, secret_key}` |
 //! | `vault.unlock` | `{password, secret_key?}` | status |
+//! | `vault.unlock_device` | | status (prompts Touch ID / Windows Hello; no password) |
+//! | `vault.enroll_device` | | status (vault must be unlocked; prompts) |
+//! | `vault.unenroll_device` | | status |
 //! | `vault.lock` | | status |
 //! | `vault.change_password` | `{new_password}` | status |
 //! | `vault.collections` | | `{collections: [{id, name, items}]}` |
@@ -21,10 +24,20 @@
 //! | `vault.save` | `{id?, collection, kind, title, username?, origins?, fields?, secrets?}` | summary |
 //! | `vault.delete` | `{id}` | `{deleted}` |
 //! | `vault.generate` | `{length?, lower?, upper?, digits?, symbols?}` | `{value}` |
+//!
+//! Device unlock (feature `protected-unlock`; without it the three device methods answer `device_unsupported`).
+//! `device_unlock.state` is `unsupported`, `available`, `enrolled`, `invalidated` or `unavailable`; `less_protected` is
+//! true where the OS key is derived from a signature (Windows). The device methods refuse with `device_unsupported`,
+//! `device_no_verification`, `device_not_enabled`, `device_cancelled`, `device_denied`, `device_invalidated` (use
+//! `vault.unlock`; the stale record is already removed), `device_unavailable`, `device_busy` or `device_error`. They
+//! are not CLI methods: the CLI never unlocks. The OS prompt is shown with no vault lock held, so `vault.lock` and the
+//! session events are never queued behind a person; a lock that happens during the prompt wins.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
+#[cfg(feature = "protected-unlock")]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use rightkit_job_queue::{CommandSet, JobError, JobResult, Sink};
@@ -40,6 +53,13 @@ use crate::{
 pub trait SecretKeyStore: Send + Sync {
     fn load(&self) -> Result<Option<Zeroizing<Vec<u8>>>, String>;
     fn save(&self, key: &[u8]) -> Result<(), String>;
+
+    /// The OS credential namespace that holds this device's unlock key (feature `protected-unlock`). `None`, the
+    /// default, means this host keeps no device unlock key: the device methods answer `device_unsupported`.
+    #[cfg(feature = "protected-unlock")]
+    fn device_namespace(&self) -> Option<rightkit_credentials::Namespace> {
+        None
+    }
 }
 
 /// [`SecretKeyStore`] over the OS credential store: one account in the app's namespace.
@@ -76,12 +96,20 @@ impl SecretKeyStore for OsKeyStore {
             )
             .map_err(|e| e.to_string())
     }
+
+    #[cfg(feature = "protected-unlock")]
+    fn device_namespace(&self) -> Option<rightkit_credentials::Namespace> {
+        Some(self.store.namespace().clone())
+    }
 }
 
 pub const METHODS: &[&str] = &[
     "vault.status",
     "vault.create",
     "vault.unlock",
+    "vault.unlock_device",
+    "vault.enroll_device",
+    "vault.unenroll_device",
     "vault.lock",
     "vault.change_password",
     "vault.collections",
@@ -100,6 +128,15 @@ pub struct VaultCommands {
     kdf: KdfParams,
     keys: Box<dyn SecretKeyStore>,
     vault: Mutex<Option<Vault>>,
+    #[cfg(feature = "protected-unlock")]
+    device_namespace: Option<rightkit_credentials::Namespace>,
+    /// One device step (enrol, unlock, unenrol) at a time. Never held with `vault` taken first.
+    #[cfg(feature = "protected-unlock")]
+    device_gate: Mutex<()>,
+    /// Counts locks. A device unlock that was waiting on the person when a lock happened must not open the vault
+    /// afterwards: the lock (session lock, sleep, idle) is the later and stronger decision.
+    #[cfg(feature = "protected-unlock")]
+    lock_epoch: AtomicU64,
 }
 
 impl VaultCommands {
@@ -112,8 +149,14 @@ impl VaultCommands {
         VaultCommands {
             path: path.into(),
             kdf,
+            #[cfg(feature = "protected-unlock")]
+            device_namespace: keys.device_namespace(),
             keys,
             vault: Mutex::new(None),
+            #[cfg(feature = "protected-unlock")]
+            device_gate: Mutex::new(()),
+            #[cfg(feature = "protected-unlock")]
+            lock_epoch: AtomicU64::new(0),
         }
     }
 }
@@ -237,6 +280,7 @@ impl VaultCommands {
             Value::Bool(slot.as_ref().is_some_and(Vault::is_unlocked)),
         );
         out.insert("has_secret_key".into(), Value::Bool(has_secret_key));
+        out.insert("device_unlock".into(), self.device_status(slot));
         if let Some(vault) = slot {
             out.insert("account".into(), Value::String(vault.account().to_string()));
         }
@@ -244,6 +288,13 @@ impl VaultCommands {
     }
 
     pub(crate) fn dispatch(&self, method: &str, params: &Value) -> JobResult<Value> {
+        // The device methods wait on the OS and the person, so they run with no vault lock held.
+        if matches!(
+            method,
+            "vault.unlock_device" | "vault.enroll_device" | "vault.unenroll_device"
+        ) {
+            return self.device_call(method);
+        }
         let mut slot = self
             .vault
             .lock()
@@ -298,6 +349,9 @@ impl VaultCommands {
                 self.status(&slot)
             }
             "vault.lock" => {
+                // Under the vault lock, so a device unlock that finishes later sees that a lock happened.
+                #[cfg(feature = "protected-unlock")]
+                self.lock_epoch.fetch_add(1, Ordering::SeqCst);
                 if let Some(vault) = slot.as_mut() {
                     vault.lock();
                 }
@@ -400,6 +454,131 @@ impl VaultCommands {
     }
 }
 
+#[cfg(not(feature = "protected-unlock"))]
+impl VaultCommands {
+    fn device_status(&self, _slot: &Option<Vault>) -> Value {
+        json!({ "state": "unsupported", "mechanism": "none", "less_protected": false })
+    }
+
+    fn device_call(&self, _method: &str) -> JobResult<Value> {
+        Err(refuse(
+            "device_unsupported",
+            "this build has no device unlock",
+        ))
+    }
+}
+
+#[cfg(feature = "protected-unlock")]
+fn device_error(e: crate::device::DeviceError) -> JobError {
+    use crate::device::DeviceError;
+    let code = match e {
+        DeviceError::Vault(inner) => return vault_error(inner),
+        DeviceError::Unsupported => "device_unsupported",
+        DeviceError::NoVerificationMethod => "device_no_verification",
+        DeviceError::NotEnabled => "device_not_enabled",
+        DeviceError::Cancelled => "device_cancelled",
+        DeviceError::Denied => "device_denied",
+        DeviceError::Invalidated => "device_invalidated",
+        DeviceError::Unavailable => "device_unavailable",
+        DeviceError::Record(_) | DeviceError::Os { .. } => "device_error",
+    };
+    refuse(code, e.to_string())
+}
+
+#[cfg(feature = "protected-unlock")]
+impl VaultCommands {
+    /// Run `f` on the vault slot, opening the file first if it is not open yet. Holds the vault lock only for `f`.
+    fn with_slot<R>(&self, f: impl FnOnce(&mut Option<Vault>) -> JobResult<R>) -> JobResult<R> {
+        let mut slot = self
+            .vault
+            .lock()
+            .map_err(|_| refuse("engine", "vault state is poisoned"))?;
+        if slot.is_none() && self.path.exists() {
+            *slot = Some(Vault::open(&self.path).map_err(vault_error)?);
+        }
+        f(&mut slot)
+    }
+
+    fn device_for(&self, account: &str) -> JobResult<crate::device::DeviceUnlock> {
+        let namespace = self.device_namespace.as_ref().ok_or_else(|| {
+            refuse(
+                "device_unsupported",
+                "this host keeps no device unlock key",
+            )
+        })?;
+        crate::device::DeviceUnlock::new(namespace, &self.path, account).map_err(device_error)
+    }
+
+    fn device_status(&self, slot: &Option<Vault>) -> Value {
+        use crate::device::{DeviceState, LESS_PROTECTED, MECHANISM};
+        let state = match (&self.device_namespace, slot) {
+            (None, _) => DeviceState::Unsupported,
+            (Some(_), None) => DeviceState::Unavailable,
+            (Some(namespace), Some(vault)) => {
+                match crate::device::DeviceUnlock::new(namespace, &self.path, vault.account()) {
+                    Ok(device) => device.state(),
+                    Err(_) => DeviceState::Unavailable,
+                }
+            }
+        };
+        let supported = state != DeviceState::Unsupported;
+        json!({
+            "state": state.as_str(),
+            "mechanism": if supported { MECHANISM } else { "none" },
+            "less_protected": supported && LESS_PROTECTED,
+        })
+    }
+
+    fn device_call(&self, method: &str) -> JobResult<Value> {
+        let _gate = self.device_gate.try_lock().map_err(|_| {
+            refuse(
+                "device_busy",
+                "another device unlock step is waiting for verification",
+            )
+        })?;
+        let account = self.with_slot(|slot| {
+            slot.as_ref()
+                .map(|v| v.account().to_string())
+                .ok_or_else(|| vault_error(Error::NotFound))
+        })?;
+        let device = self.device_for(&account)?;
+        match method {
+            "vault.unenroll_device" => {
+                device.unenroll().map_err(device_error)?;
+            }
+            "vault.enroll_device" => {
+                // A copy of the root key, taken under the lock and used with none held. Locked vault: `locked`.
+                let root = self.with_slot(|slot| {
+                    slot.as_ref()
+                        .ok_or_else(|| vault_error(Error::NotFound))?
+                        .export_root()
+                        .map_err(vault_error)
+                })?;
+                device.enroll_root(&root).map_err(device_error)?;
+            }
+            _ => {
+                if self.with_slot(|slot| Ok(slot.as_ref().is_some_and(Vault::is_unlocked)))? {
+                    return self.with_slot(|slot| self.status(slot));
+                }
+                let epoch = self.lock_epoch.load(Ordering::SeqCst);
+                // The prompt: no vault lock is held.
+                let root = device.release_root().map_err(device_error)?;
+                self.with_slot(|slot| {
+                    if self.lock_epoch.load(Ordering::SeqCst) != epoch {
+                        return Err(refuse(
+                            "device_cancelled",
+                            "the vault was locked while waiting for verification",
+                        ));
+                    }
+                    let vault = slot.as_mut().ok_or_else(|| vault_error(Error::NotFound))?;
+                    device.open(vault, root).map_err(device_error)
+                })?;
+            }
+        }
+        self.with_slot(|slot| self.status(slot))
+    }
+}
+
 impl CommandSet for VaultCommands {
     fn methods(&self) -> Vec<String> {
         METHODS.iter().map(|m| (*m).to_string()).collect()
@@ -414,6 +593,8 @@ impl CommandSet for VaultCommands {
 
     fn shutdown(&self) {
         if let Ok(mut slot) = self.vault.lock() {
+            #[cfg(feature = "protected-unlock")]
+            self.lock_epoch.fetch_add(1, Ordering::SeqCst);
             *slot = None;
         }
     }

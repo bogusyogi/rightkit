@@ -22,6 +22,8 @@ pub mod broker;
 pub mod client;
 #[cfg(feature = "engine")]
 pub mod engine;
+#[cfg(feature = "protected-unlock")]
+pub mod device;
 mod error;
 mod generator;
 mod keys;
@@ -31,6 +33,8 @@ pub mod policy;
 mod secret;
 mod vault;
 
+#[cfg(feature = "protected-unlock")]
+pub use device::{DeviceError, DeviceState, DeviceUnlock};
 pub use error::{Error, Result};
 pub use generator::{generate_password, PasswordOptions};
 pub use keys::{KdfParams, SecretKey};

@@ -15,6 +15,28 @@
 //!
 //! Every envelope is XChaCha20-Poly1305 with a fresh random nonce. Its associated data binds the
 //! format, the account, the purpose and the ids it belongs to, so a record moved to another slot fails.
+//!
+//! # Device unlock record (feature `protected-unlock`, `device.rs`)
+//!
+//! The vault file is not changed by device unlock: its `format` stays `rightkit-password-vault/1`, so an older
+//! build still opens it with the password and the Secret Key. A device that enrols keeps one separate record
+//! beside the vault file, named `<vault file name>.device`, never synced with the vault and never read as part of it:
+//!
+//! ```text
+//! { "format": "rightkit-password-vault/device/1",    // a record of another version is not used, and not deleted
+//!   "account": "acct_...",                           // must equal the vault's account
+//!   "mechanism": "secure-enclave" | "windows-hello", // must equal this OS's mechanism (a record copied from another OS is ignored)
+//!   "blob": "<hex>" }                                // ProtectedKey::seal(Account Root Key, aad)
+//!
+//! Account Root Key ──sealed by──> OS-bound key (Secure Enclave P-256 / Windows Hello key credential)
+//!                                 released only after Touch ID / Windows Hello verifies the person
+//! ```
+//!
+//! The associated data of the blob is an [`Aad`] with purpose `device-root-key`, revision 1 and the account, so the
+//! blob opens for that vault only. The root key is the same key the password path unwraps: a password change keeps
+//! the record valid. The record is not a key and holds nothing that opens without the OS key. Deleting it, or
+//! losing the OS key (biometric set changed, Windows Hello reset), only removes this shortcut: the password with
+//! the Secret Key always unlocks. A future change that replaces the root key must delete every device record.
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
@@ -199,7 +221,7 @@ pub(crate) struct Aad<'a> {
 }
 
 impl Aad<'_> {
-    fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         for field in [
             FORMAT,
