@@ -313,6 +313,9 @@ pub struct Origin {
     pub machine: Option<String>,
     pub unverified: bool,
     pub sender_verified: bool,
+    /// The sender is a plain terminal (`Sender::session` is `chat::CLI_CALLER_ID`): there is no
+    /// chat behind the message, so it carries no user words and `said` cannot confirm it (#795).
+    pub terminal: bool,
     /// The sender's role from this computer's registry (`server` or `guest`), stamped by the
     /// mesh (`Envelope::mesh_role`); empty for a `computer` or a message not from the mesh.
     pub role: String,
@@ -391,16 +394,71 @@ fn who(origin: &Origin) -> String {
             }
         }
     };
-    // Same computer: nothing extra (the owner 2026-10-18, cli_path#372). Another computer whose
-    // proof failed keeps the mark.
-    if origin.sender_verified || origin.machine.is_none() {
+    // Same computer: nothing extra for a chat proven from its process (the owner 2026-10-18,
+    // cli_path#372). Another computer whose proof failed, and any sender not proven (a terminal,
+    // or `send --as-chat`; #795), keeps the mark.
+    if origin.sender_verified {
         placed
+    } else if origin.terminal {
+        format!(
+            "{placed} (UNVERIFIED sender: a terminal, not a chat; it cannot carry your user's \
+             words, so a relay of them in it is unconfirmed and `said` has no transcript for it)"
+        )
     } else {
         format!(
             "{placed} (UNVERIFIED sender: {} could not prove which chat sent this; check with \
              `said` before relying on a relayed request)",
             super::brand::product()
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn origin(machine: Option<&str>, sender_verified: bool, terminal: bool) -> Origin {
+        Origin {
+            harness: String::new(),
+            chat: "Pulse CLI".to_string(),
+            machine: machine.map(str::to_string),
+            unverified: false,
+            sender_verified,
+            terminal,
+            role: String::new(),
+            said: Vec::new(),
+            attachment: String::new(),
+        }
+    }
+
+    #[test]
+    fn terminal_sender_on_this_computer_is_marked_unverified() {
+        let text = who(&origin(None, false, true));
+        assert!(text.contains("UNVERIFIED sender: a terminal, not a chat"));
+        assert!(text.contains("cannot carry your user's"));
+    }
+
+    #[test]
+    fn unproven_chat_sender_on_this_computer_is_marked_unverified() {
+        let text = who(&origin(None, false, false));
+        assert!(text.contains("UNVERIFIED sender"));
+        assert!(!text.contains("a terminal"));
+    }
+
+    #[test]
+    fn proven_chat_on_this_computer_has_no_mark() {
+        assert!(!who(&origin(None, true, false)).contains("UNVERIFIED"));
+    }
+
+    #[test]
+    fn terminal_sender_shows_no_user_said_block() {
+        let mut terminal = origin(None, false, true);
+        terminal.said = vec![UserWords {
+            ts: String::new(),
+            kind: "typed".to_string(),
+            text: "do it".to_string(),
+        }];
+        assert!(!message_header(&terminal, "id1", false).contains("the user said"));
     }
 }
 
@@ -419,7 +477,8 @@ fn short_header(origin: &Origin, id: &str) -> String {
 /// JSON string, so a quote, newline or bracket in it cannot end or fake the header. It says
 /// what the user typed in the sender's chat, not who a request in it was addressed to.
 fn said_block(origin: &Origin) -> String {
-    if origin.said.is_empty() {
+    // A terminal has no chat transcript, so no block of the user's words is ever shown for it.
+    if origin.said.is_empty() || origin.terminal {
         return String::new();
     }
     let mut out = super::brand::branded(

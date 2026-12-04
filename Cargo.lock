@@ -10958,7 +10958,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-chat-bridge"
-version = "0.2.12"
+version = "0.2.13"
 dependencies = [
  "libc 0.2.191",
  "rightkit-ai-accounts",

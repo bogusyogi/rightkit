@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.13
+
+- Fix (bogusyogi/pulse#795): a message sent from a plain terminal is marked UNVERIFIED in its header even on this computer ("UNVERIFIED sender: a terminal, not a chat; it cannot carry your user's words ..."), and never shows a "the user said" block: a terminal sender (`from.session` is `chat::CLI_CALLER_ID`) is never verified, whatever the envelope claims (`Origin::terminal`). A sender on this computer that was not proven from its process is also marked. The `reply` refusal for a terminal message now says `said` cannot confirm it and points to `--as-chat`.
+- Additive (bogusyogi/pulse#795): `chat send --as-chat <chat>`, for a terminal that speaks for a chat on this computer. The chat must be live in this user's roster; a command that runs inside a chat may name only its own chat; `--from` and `--as-chat` together are refused. The message is from that chat's id, so `said <id>` reads that chat's transcript and `reply <id>` routes there, but it is not verified and carries no stamped user words, so it shows UNVERIFIED.
+- Fix (bogusyogi/pulse#793): `chat reply` is accepted from a Claude chat whose whole process restarted (a resume after a quit) and whose session id changed with it, when that chat's registry file carries the chat name and folder the reply route recorded (`ReplyRoute::to_cwd`, new, saved with the route) and the process that received the message is verifiably gone (`chat::route_restarted`). Only the addressed chat's own successor can use the route: a live receiving process, a different name or folder, or a caller not proven from its own registry file is still refused. Before, only the same live process (`route_successor`) was accepted. Routes saved before 0.2.13 have no folder and keep the old rule. Replies to a restarted sender were already keyed by its chat id.
+- Not compiled or run.
+
 ## 0.2.12
 
 - Fix (bogusyogi/pulse#729): the `agy` turn that carries a message no longer inherits the sender's chat variables (`CLAUDE*`, `CODEX_THREAD_ID`, the hook harnesses' `<KIND>_SESSION_ID`); they made a command run by that turn take the sender's chat for its own. The call runs through `rightkit_child_process::run_command` with those variables removed.

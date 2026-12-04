@@ -771,6 +771,7 @@ fn save_reply_route_for(
             payload_hash: store::payload_hash(env),
             to_pid: session.pid,
             to_start: registry_start(&session.raw),
+            to_cwd: Some(session.cwd.clone()).filter(|c| !c.is_empty()),
         })
         .map_err(|e| {
             format!("could not store the reply route ({e}), so the message was not delivered")
@@ -836,13 +837,17 @@ pub fn origin_of(env: &Envelope) -> envelope::Origin {
         }
     };
     // A machine no link vouches for cannot vouch for its chat or its user's words either.
-    let sender_verified = !unverified && env.verified;
+    // A terminal (#795) has no chat, so it is never verified and carries no user words, whatever
+    // the envelope claims.
+    let terminal = env.from.session == CLI_CALLER_ID;
+    let sender_verified = !unverified && env.verified && !terminal;
     envelope::Origin {
         harness: envelope::harness_word(&env.from),
         chat: envelope::chat_title(&env.from),
         machine,
         unverified,
         sender_verified,
+        terminal,
         role: if meshed && env.mesh_role != "computer" {
             envelope::plain_label(&env.mesh_role, 16)
         } else {
@@ -1413,6 +1418,70 @@ pub fn route_successor(
                 deliver_claude::start_check(pid, recorded.as_deref(), text("pidDomain").as_deref()),
                 Some(Ok(gap)) if gap <= 2.0
             )
+    })
+}
+
+/// Whether the proven calling chat is the Claude chat a reply route was saved for, after that
+/// chat's whole process was restarted (a resume after a quit or crash; #793). `route_successor`
+/// needs the old process alive, so it refuses this case. This one holds only when all of these
+/// are true: the caller was proven from its own registry file (`detected`); that file (in
+/// `claude_dirs`) names the proven session, is not Pulse's own entrypoint, and has the same
+/// non-empty name and working folder the route recorded; the route recorded the receiving
+/// process (`to_pid` and `to_start`) and that process is verifiably gone or is another process
+/// (its start no longer matches); and the caller is a different process from it. A chat that
+/// shares a name and folder with the addressed one while that one still runs is never accepted.
+pub fn route_restarted(
+    claude_dirs: &[std::path::PathBuf],
+    proven: &Caller,
+    route: &store::ReplyRoute,
+) -> bool {
+    let (Some(pid), Some(start)) = (
+        route.to_pid,
+        route.to_start.as_deref().filter(|s| !s.is_empty()),
+    ) else {
+        return false;
+    };
+    let (Some(cwd), false) = (
+        route.to_cwd.as_deref().filter(|c| !c.is_empty()),
+        route.to_name.is_empty(),
+    ) else {
+        return false;
+    };
+    if !proven.detected {
+        return false;
+    }
+    // The recorded process must be verifiably not the live one it was: a start that cannot be
+    // compared on this platform is no proof, so it refuses.
+    let old_gone = match deliver_claude::start_check(pid, Some(start), None) {
+        Some(Ok(gap)) => gap > 2.0,
+        Some(Err(_)) => true,
+        None => false,
+    };
+    if !old_gone {
+        return false;
+    }
+    claude_dirs.iter().any(|dir| {
+        let Ok(listing) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        listing.flatten().any(|entry| {
+            let Ok(bytes) = std::fs::read(entry.path()) else {
+                return false;
+            };
+            let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+            let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
+                return false;
+            };
+            let text = |key: &str| deliver_claude::text_of(&value[key]);
+            let own = text("entrypoint").is_some_and(|e| {
+                e.starts_with(brand::brand().entrypoint_prefix.as_str()) || e == "cc-post"
+            });
+            let new_pid = value.get("pid").and_then(serde_json::Value::as_u64);
+            !own && text("sessionId").as_deref() == Some(proven.id.as_str())
+                && new_pid.is_some_and(|p| p != u64::from(pid))
+                && text("name").as_deref() == Some(route.to_name.as_str())
+                && text("cwd").as_deref() == Some(cwd)
+        })
     })
 }
 
@@ -3049,4 +3118,77 @@ fn receive_inner(
         store.note_received(receipt.state.as_str());
     }
     receipt
+}
+
+#[cfg(test)]
+mod restart_tests {
+    use super::*;
+
+    fn route(cwd: Option<&str>, name: &str) -> store::ReplyRoute {
+        store::ReplyRoute {
+            msg_id: "m1".to_string(),
+            from_device: "dell".to_string(),
+            from_session: "sender".to_string(),
+            to_session: "old-session".to_string(),
+            to_name: name.to_string(),
+            created_ms: 0,
+            mesh_device_id: None,
+            payload_hash: String::new(),
+            to_pid: Some(4242),
+            to_start: Some("Thu Dec  4 10:00:00 2026".to_string()),
+            to_cwd: cwd.map(str::to_string),
+        }
+    }
+
+    fn caller(detected: bool) -> Caller {
+        Caller {
+            id: "new-session".to_string(),
+            name: "Pulsar".to_string(),
+            reply_socket: None,
+            detected,
+        }
+    }
+
+    #[test]
+    fn restart_needs_a_detected_caller() {
+        let dirs = [std::path::PathBuf::from("no-such-sessions-dir")];
+        assert!(!route_restarted(
+            &dirs,
+            &caller(false),
+            &route(Some("d:/work"), "Pulsar")
+        ));
+    }
+
+    #[test]
+    fn restart_needs_the_recorded_folder_and_name() {
+        let dirs = [std::path::PathBuf::from("no-such-sessions-dir")];
+        assert!(!route_restarted(
+            &dirs,
+            &caller(true),
+            &route(None, "Pulsar")
+        ));
+        assert!(!route_restarted(
+            &dirs,
+            &caller(true),
+            &route(Some("d:/work"), "")
+        ));
+    }
+
+    #[test]
+    fn restart_needs_a_recorded_process_start() {
+        let dirs = [std::path::PathBuf::from("no-such-sessions-dir")];
+        let mut old = route(Some("d:/work"), "Pulsar");
+        old.to_start = None;
+        assert!(!route_restarted(&dirs, &caller(true), &old));
+    }
+
+    #[test]
+    fn restart_needs_a_registry_file_naming_the_caller() {
+        let dirs = [std::path::PathBuf::from("no-such-sessions-dir")];
+        assert!(!route_restarted(
+            &dirs,
+            &caller(true),
+            &route(Some("d:/work"), "Pulsar")
+        ));
+    }
 }

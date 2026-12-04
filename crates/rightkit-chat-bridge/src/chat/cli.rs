@@ -116,6 +116,20 @@ fn take_option(args: &mut Vec<String>, flag: &str) -> Result<Option<String>, Str
     }
 }
 
+/// The chat a terminal's `send` speaks for (`send --as-chat <chat>`, #795), read by
+/// `sender_from_sessions`. Set once per process, by the one `send` command it runs.
+static AS_CHAT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// `args` without `--as-chat <chat>` (looked for before a literal `--` only), and its value.
+fn take_as_chat(args: Vec<String>) -> Result<(Vec<String>, Option<String>), String> {
+    let literal = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let mut head: Vec<String> = args[..literal].to_vec();
+    let tail: Vec<String> = args[literal..].to_vec();
+    let chat = take_option(&mut head, "--as-chat")?;
+    head.extend(tail);
+    Ok((head, chat))
+}
+
 const COMMANDS: &str = "peers, send, reply, said, confirm, link, unlink, status, whoami, install, uninstall, hook-delivery, policy, plugins, inbox, receipts, receipt, trace";
 
 pub fn run(args: Vec<String>, machine: bool, cli_host: &'static dyn CliHost) -> Result<(), String> {
@@ -176,7 +190,13 @@ fn dispatch(mut args: Vec<String>, machine: bool) -> Result<(), String> {
             let local = args.iter().any(|a| a == "--local");
             peers(local, machine)
         }
-        "send" => send_command(args, machine),
+        "send" => {
+            let (args, as_chat) = take_as_chat(args)?;
+            if let Some(chat) = as_chat {
+                let _ = AS_CHAT.set(chat);
+            }
+            send_command(args, machine)
+        }
         "trace" => chat::trace_view::run(args, machine),
         "trace-local" => chat::trace_view::local(args, machine),
         "receipts" => {
@@ -419,6 +439,9 @@ The receipt names the chat it went to (name, machine, id, harness, liveness, las
                computer reached over the device link, never a group. The files go first
                through @product@ Send; the message follows only once they arrived, and its
                header there gives the saved paths. Text is optional with --file.
+  --as-chat CHAT  from a terminal only: send as a live chat of yours on this computer, so
+               `said` and `reply` on the message reach that chat. The message is marked
+               UNVERIFIED and carries no \"the user said\" block
   --from CHAT  the sending chat; @product@ takes the sender from the chat this command runs
                in, and refuses a --from that names another one
   --stdin      read the whole text from stdin (give no text arguments)
@@ -776,6 +799,12 @@ fn sender_from_sessions(
 ) -> Result<Caller, String> {
     let env = |name: &str| std::env::var(name).ok();
     let proven = identify(sessions, &env, None).map_err(|e| e.to_string())?;
+    if let Some(wanted) = AS_CHAT.get() {
+        if from.is_some() {
+            return Err("give --from or --as-chat, not both; nothing was sent".to_string());
+        }
+        return as_chat_sender(sessions, &proven, wanted);
+    }
     if let Some(named) = from {
         let named = identify(sessions, &env, Some(named)).map_err(|e| e.to_string())?;
         if named.id != proven.id {
@@ -793,6 +822,46 @@ fn sender_from_sessions(
         }
     }
     Ok(proven)
+}
+
+/// The sender of a send that passes `--as-chat <chat>` (#795): a terminal speaking for a chat on
+/// this computer. The chat must be one of this user's chats the roster lists (the same account
+/// that runs this command) and live. The result is never `detected`: the envelope is not marked
+/// verified and carries no stamped user words, so the receiver shows it UNVERIFIED. `said` and
+/// `reply` on the message then use that chat's id. A command that runs inside a chat may name only
+/// its own chat.
+fn as_chat_sender(
+    sessions: &[chat::LocalSession],
+    proven: &Caller,
+    wanted: &str,
+) -> Result<Caller, String> {
+    let env = |name: &str| std::env::var(name).ok();
+    let named = identify(sessions, &env, Some(wanted)).map_err(|e| e.to_string())?;
+    if proven.id != chat::CLI_CALLER_ID {
+        if proven.id == named.id {
+            return Ok(proven.clone());
+        }
+        return Err(format!(
+            "--as-chat is for a terminal; this command runs in the chat \"{}\", which cannot \
+             speak for the chat \"{}\", so nothing was sent",
+            proven.name, named.name
+        ));
+    }
+    let live = sessions
+        .iter()
+        .find(|s| s.id == named.id)
+        .is_some_and(|s| s.liveness == "live");
+    if !live {
+        return Err(format!(
+            "--as-chat names the chat \"{}\", which is not live on this computer, so a \
+             terminal cannot speak for it; nothing was sent",
+            named.name
+        ));
+    }
+    Ok(Caller {
+        detected: false,
+        ..named
+    })
 }
 
 /// Each link's last poll result, read from `links::link_status`.
@@ -1441,13 +1510,16 @@ fn reply(id: &str, text: &str, files: &[std::path::PathBuf], machine: bool) -> R
             .into_iter()
             .map(|(dir, _)| dir)
             .collect();
+        // The whole Claude process restarted (a resume after a quit) and the chat's session id
+        // changed with it: the same chat when its registry file carries the route's chat name and
+        // folder and the process that received the message is gone (#793).
         let successor = !is_same_chat
-            && chat::route_successor(
+            && (chat::route_successor(
                 &claude_dirs,
                 &proven,
                 route.to_pid,
                 route.to_start.as_deref(),
-            );
+            ) || chat::route_restarted(&claude_dirs, &proven, &route));
         if !is_same_chat && !successor {
             let runs_in = if proven.id == chat::CLI_CALLER_ID {
                 "a terminal, not in a chat".to_string()
@@ -1515,8 +1587,10 @@ fn reply(id: &str, text: &str, files: &[std::path::PathBuf], machine: bool) -> R
         // A send from a plain terminal (a script, a scheduled wake) has no chat to answer.
         if route.from_session == chat::CLI_CALLER_ID {
             return Err(format!(
-                "that message was sent from a terminal on {}, not from a chat, so it takes no reply; \
-                 use `@cli@ chat send` to reach a chat",
+                "that message was sent from a terminal on {}, not from a chat, so it takes no reply \
+                 and `@cli@ chat said` cannot confirm it (a terminal carries no user words); use \
+                 `@cli@ chat send` to reach a chat, and ask the sender to resend with \
+                 `--as-chat <chat>` if it speaks for one",
                 route.from_device
             ));
         }
@@ -2706,5 +2780,97 @@ fn since_text(age_ms: u64) -> String {
         60..=3599 => format!("{}min", secs / 60),
         3600..=86_399 => format!("{}h", secs / 3600),
         _ => format!("{}d", secs / 86_400),
+    }
+}
+
+#[cfg(test)]
+mod as_chat_tests {
+    use super::*;
+
+    fn session(id: &str, name: &str, liveness: &str) -> chat::LocalSession {
+        chat::LocalSession {
+            id: id.to_string(),
+            kind: "claude".to_string(),
+            name: name.to_string(),
+            cwd: String::new(),
+            status: String::new(),
+            updated_ms: None,
+            liveness: liveness.to_string(),
+            pid: None,
+            messaging_socket: None,
+            peer_protocol: None,
+            entrypoint: None,
+            raw: Value::Null,
+        }
+    }
+
+    fn terminal() -> Caller {
+        Caller {
+            id: chat::CLI_CALLER_ID.to_string(),
+            name: "Pulse CLI".to_string(),
+            reply_socket: None,
+            detected: false,
+        }
+    }
+
+    #[test]
+    fn as_chat_option_is_taken_before_the_literal_only() {
+        let args: Vec<String> = [
+            "rightpass",
+            "hi",
+            "--as-chat",
+            "abc",
+            "--",
+            "--as-chat",
+            "x",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let (rest, chat) = take_as_chat(args).expect("parses");
+        assert_eq!(chat.as_deref(), Some("abc"));
+        assert_eq!(rest, ["rightpass", "hi", "--", "--as-chat", "x"]);
+    }
+
+    #[test]
+    fn terminal_speaks_for_a_live_chat_but_unproven() {
+        let sessions = [session("abc-123", "rightpass", "live")];
+        let sender = as_chat_sender(&sessions, &terminal(), "rightpass").expect("allowed");
+        assert_eq!(sender.id, "abc-123");
+        assert!(!sender.detected);
+    }
+
+    #[test]
+    fn terminal_cannot_speak_for_a_chat_that_is_not_live() {
+        let sessions = [session("abc-123", "rightpass", "stale")];
+        let why = as_chat_sender(&sessions, &terminal(), "rightpass").expect_err("refused");
+        assert!(why.contains("not live"));
+    }
+
+    #[test]
+    fn terminal_cannot_speak_for_an_unknown_chat() {
+        let sessions = [session("abc-123", "rightpass", "live")];
+        assert!(as_chat_sender(&sessions, &terminal(), "nobody").is_err());
+    }
+
+    #[test]
+    fn a_chat_cannot_speak_for_another_chat() {
+        let sessions = [
+            session("abc-123", "rightpass", "live"),
+            session("def-456", "other", "live"),
+        ];
+        let inside = Caller {
+            id: "def-456".to_string(),
+            name: "other".to_string(),
+            reply_socket: None,
+            detected: true,
+        };
+        let why = as_chat_sender(&sessions, &inside, "rightpass").expect_err("refused");
+        assert!(why.contains("cannot speak for"));
+        assert!(
+            as_chat_sender(&sessions, &inside, "other")
+                .expect("own chat")
+                .detected
+        );
     }
 }

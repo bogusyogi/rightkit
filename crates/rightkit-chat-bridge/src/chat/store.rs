@@ -175,6 +175,11 @@ pub struct ReplyRoute {
     /// recorded, or a route saved before this field) is never accepted as a successor.
     #[serde(default)]
     pub to_start: Option<String>,
+    /// The receiving chat's working folder when the route was saved. With `to_name`, it is the
+    /// chat identity a restarted session is matched by (`chat::route_restarted`, #793). `None`
+    /// for a route saved before this field.
+    #[serde(default)]
+    pub to_cwd: Option<String>,
 }
 
 /// A chat that is not discovered from disk (Codex, or Claude without a
