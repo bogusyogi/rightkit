@@ -903,6 +903,365 @@ pub(crate) async fn answer_claude_can_use_tool(
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Device-bound approvals (work order APR-3, Canon EFF-002).
+//
+// A remote decision (the paired phone, over the link) carries the device's proof over the
+// approval's binding: the digest of the exact final payload, its destination, expiry and
+// revision, which the engine already computes into `PendingApprovalContext::binding`. One route,
+// `POST /sessions/{id}/tool-approval/device`, checks scope, shown binding, expiry, proof and
+// single use in one step, immediately before the pending call is released. Every refusal is
+// typed and leaves the call open (it is never silently approved or dropped), and a device
+// decision never installs a grant: it approves this one call and nothing more.
+//
+// Off until a host turns it on with `set_device_bound_approvals(true)`. With no verifier
+// installed (`set_device_proof_verifier`) an approval is refused (fail closed); a refusal of the
+// call needs no proof. The proof scheme (which key, which signature) belongs to the verifier the
+// host installs from its owner-approvals crate; this file only decides what the proof covers.
+// ---------------------------------------------------------------------------------------------
+
+static DEVICE_BOUND_APPROVALS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Turns the device-bound approval route on or off. Off by default; a host turns it on once the
+/// phone journey passes (work order APR-3, journey CJ-23).
+pub fn set_device_bound_approvals(on: bool) {
+    DEVICE_BOUND_APPROVALS.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether the device-bound approval route answers.
+pub fn device_bound_approvals() -> bool {
+    DEVICE_BOUND_APPROVALS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// What a device proof must cover for one decision.
+pub struct DeviceProofClaim<'a> {
+    /// The paired device that says it decided.
+    pub device_id: &'a str,
+    pub session_id: &'a str,
+    pub tool_call_id: &'a str,
+    pub request_id: &'a str,
+    /// `true` for an approval, `false` for a refusal. The proof covers the direction too.
+    pub approved: bool,
+    /// Hex SHA-256 of the whole binding the daemon holds (`Binding::digest`: arguments,
+    /// destination, expiry, revision). The proof must be a signature over this value (with the
+    /// decision and the ids above), so a payload the device did not see cannot verify.
+    pub binding_digest: &'a str,
+    /// The device's own evidence, opaque to the daemon (signature, key id, nonce).
+    pub proof: &'a serde_json::Value,
+}
+
+/// Why a proof was refused: a stable code for the client and a plain sentence.
+#[derive(Debug, Clone)]
+pub struct DeviceProofRefusal {
+    pub code: String,
+    pub message: String,
+}
+
+/// Checks a device's proof for one decision. The implementation owns the key registry and spends
+/// the proof's nonce itself, so a proof that verified once cannot verify again. Install one with
+/// [`set_device_proof_verifier`].
+pub trait DeviceProofVerifier: Send + Sync {
+    fn verify(&self, claim: &DeviceProofClaim<'_>) -> Result<(), DeviceProofRefusal>;
+}
+
+static DEVICE_PROOF_VERIFIER: std::sync::OnceLock<std::sync::Arc<dyn DeviceProofVerifier>> =
+    std::sync::OnceLock::new();
+
+/// Installs the verifier, once per process. Returns `false` when one is already installed (the
+/// first stays).
+pub fn set_device_proof_verifier(verifier: std::sync::Arc<dyn DeviceProofVerifier>) -> bool {
+    DEVICE_PROOF_VERIFIER.set(verifier).is_ok()
+}
+
+/// The binding as the phone displayed it. Every field must equal what the daemon holds.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ShownBinding {
+    /// Hex digest of the exact arguments (the effect digest the card showed).
+    args: String,
+    destination: String,
+    /// Unix milliseconds, 0 for no expiry of its own.
+    #[serde(default)]
+    expires_ms: u64,
+    #[serde(default)]
+    revision: u64,
+}
+
+/// A decision made on a paired device.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct DeviceApprovalDecision {
+    tool_call_id: String,
+    /// The request the card was drawn from; required, so a decision names the exact ask.
+    request_id: String,
+    approved: bool,
+    device_id: String,
+    shown: ShownBinding,
+    /// Required for an approval; a refusal needs none.
+    #[serde(default)]
+    proof: serde_json::Value,
+}
+
+/// How many decided `(session, call, request)` triples are remembered to answer a replay with
+/// "already used" instead of "unknown". The oldest are dropped first.
+const DECIDED_LEDGER_MAX: usize = 4096;
+
+fn decided_ledger() -> &'static std::sync::Mutex<std::collections::HashMap<String, u128>> {
+    static LEDGER: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, u128>>> =
+        std::sync::OnceLock::new();
+    LEDGER.get_or_init(Default::default)
+}
+
+fn decided_key(session_id: &str, tool_call_id: &str, request_id: &str) -> String {
+    format!("{session_id}\u{1f}{tool_call_id}\u{1f}{request_id}")
+}
+
+fn record_decided(key: String, now_ms: u128) {
+    let mut ledger = lock_recover(decided_ledger(), "approvals.decided_ledger");
+    ledger.insert(key, now_ms);
+    if ledger.len() > DECIDED_LEDGER_MAX {
+        if let Some(oldest) = ledger
+            .iter()
+            .min_by_key(|(_, at)| **at)
+            .map(|(key, _)| key.clone())
+        {
+            ledger.remove(&oldest);
+        }
+    }
+}
+
+type DeviceRefusal = (StatusCode, Json<serde_json::Value>);
+
+/// A typed refusal in the session error envelope. No effect has started on any of them.
+fn device_refusal(
+    status: StatusCode,
+    code: &str,
+    detail: impl Into<String>,
+    retryable: bool,
+) -> DeviceRefusal {
+    (
+        status,
+        Json(serde_json::json!({
+            "schemaVersion": crate::host_identity::schema("error.v1"),
+            "code": code,
+            "error": code,
+            "detail": detail.into(),
+            "correlationId": rightkit_agent_engine_protocol::uuid_v7(),
+            "retryable": retryable,
+            "effectState": "none",
+            "remediation": serde_json::Value::Null,
+            "ok": false,
+        })),
+    )
+}
+
+/// True when `expires_ms` (0 = none) is in the past.
+fn device_binding_expired(expires_ms: u64) -> bool {
+    expires_ms != 0 && crate::api::now_millis() > u128::from(expires_ms)
+}
+
+/// `POST /sessions/{id}/tool-approval/device`: decide one pending call with a paired device's
+/// proof. In order, and all before the call is released:
+///
+/// 1. the route is on (`404 approval_route_off` otherwise) and the source is trusted;
+/// 2. the call is pending (`404 approval_unknown`, or `409 approval_used` for a replay) and the
+///    request id is the one raised (`409 approval_different`);
+/// 3. what the device showed equals what the daemon holds: destination (`409
+///    approval_different`), arguments (`409 approval_changed`, a changed payload), revision (`409
+///    approval_stale_revision`) and expiry (`409 approval_changed`); an expired binding is `410
+///    approval_expired`;
+/// 4. for an approval, the installed verifier accepts the proof over the held binding's digest
+///    (`503 device_proof_unavailable` when none is installed, `403 device_proof_invalid`);
+/// 5. under the pending-call lock, the expiry is checked once more and the call is taken: the
+///    first decision wins and a second finds it used.
+pub(crate) async fn resolve_tool_approval_with_device_proof(
+    State(state): State<DaemonState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<DeviceApprovalDecision>,
+) -> Result<Json<serde_json::Value>, DeviceRefusal> {
+    if !device_bound_approvals() {
+        return Err(device_refusal(
+            StatusCode::NOT_FOUND,
+            "approval_route_off",
+            "device-bound approvals are not enabled on this host",
+            false,
+        ));
+    }
+    enforce_trusted_source_authority(&headers).map_err(|status| {
+        device_refusal(
+            status,
+            "untrusted_source",
+            "a device decision is accepted only from a trusted source",
+            false,
+        )
+    })?;
+    let live = state.get_session(&id).ok_or_else(|| {
+        device_refusal(
+            StatusCode::NOT_FOUND,
+            "session_not_live",
+            "the session is not live; the approval is no longer open",
+            false,
+        )
+    })?;
+    let key = decided_key(&id, &body.tool_call_id, &body.request_id);
+    if lock_recover(decided_ledger(), "approvals.decided_ledger").contains_key(&key) {
+        return Err(device_refusal(
+            StatusCode::CONFLICT,
+            "approval_used",
+            "this approval was already decided; a decision cannot be repeated",
+            false,
+        ));
+    }
+    let context = lock_recover(
+        &live.pending_approval_contexts,
+        "session.pending_approval_contexts",
+    )
+    .get(&body.tool_call_id)
+    .cloned();
+    let Some(context) = context else {
+        return Err(device_refusal(
+            StatusCode::NOT_FOUND,
+            "approval_unknown",
+            "no such approval: unknown, expired or already used",
+            false,
+        ));
+    };
+    if context.request_id.as_deref() != Some(body.request_id.as_str()) {
+        return Err(device_refusal(
+            StatusCode::CONFLICT,
+            "approval_different",
+            "the decision names a different request than the one waiting",
+            false,
+        ));
+    }
+    let held = &context.binding;
+    if held.args.is_empty() {
+        // EFF-002: an approval with no digest of the final payload cannot be signed for.
+        return Err(device_refusal(
+            StatusCode::CONFLICT,
+            "approval_unbound",
+            "this approval carries no digest of the exact effect, so a device cannot sign for it",
+            false,
+        ));
+    }
+    if body.shown.destination != held.destination {
+        return Err(device_refusal(
+            StatusCode::CONFLICT,
+            "approval_different",
+            "the approval was given for a different destination",
+            false,
+        ));
+    }
+    if body.shown.args != held.args {
+        return Err(device_refusal(
+            StatusCode::CONFLICT,
+            "approval_changed",
+            "the exact command or change differs from what the device showed",
+            false,
+        ));
+    }
+    if body.shown.revision != held.revision {
+        return Err(device_refusal(
+            StatusCode::CONFLICT,
+            "approval_stale_revision",
+            "the approval is for an older revision of this effect",
+            false,
+        ));
+    }
+    if body.shown.expires_ms != held.expires_ms {
+        return Err(device_refusal(
+            StatusCode::CONFLICT,
+            "approval_changed",
+            "the expiry differs from what the device showed",
+            false,
+        ));
+    }
+    if device_binding_expired(held.expires_ms) {
+        return Err(device_refusal(
+            StatusCode::GONE,
+            "approval_expired",
+            "the approval expired before the decision arrived",
+            false,
+        ));
+    }
+    if body.approved {
+        let Some(verifier) = DEVICE_PROOF_VERIFIER.get() else {
+            return Err(device_refusal(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "device_proof_unavailable",
+                "this host has no device proof verifier installed; nothing is approved without one",
+                true,
+            ));
+        };
+        let binding_digest = held.digest();
+        verifier
+            .verify(&DeviceProofClaim {
+                device_id: &body.device_id,
+                session_id: &id,
+                tool_call_id: &body.tool_call_id,
+                request_id: &body.request_id,
+                approved: true,
+                binding_digest: &binding_digest,
+                proof: &body.proof,
+            })
+            .map_err(|refusal| {
+                tracing::warn!(
+                    session_id = %id,
+                    code = %refusal.code,
+                    "device approval refused: the proof did not verify"
+                );
+                device_refusal(StatusCode::FORBIDDEN, &refusal.code, refusal.message, false)
+            })?;
+    }
+    // The last step: still pending, still unexpired, and taken by exactly one decision. The
+    // sender leaves the map only here, so every refusal above left the call open.
+    let sender = {
+        let mut pending = lock_recover(&live.pending_approvals, "session.pending_approvals");
+        if device_binding_expired(held.expires_ms) {
+            return Err(device_refusal(
+                StatusCode::GONE,
+                "approval_expired",
+                "the approval expired before the decision arrived",
+                false,
+            ));
+        }
+        let open = pending
+            .get(&body.tool_call_id)
+            .is_some_and(|sender| !sender.is_closed());
+        let taken = if open {
+            pending.remove(&body.tool_call_id)
+        } else {
+            None
+        };
+        taken.ok_or_else(|| {
+            device_refusal(
+                StatusCode::CONFLICT,
+                "approval_used",
+                "this approval was already decided or its call ended",
+                false,
+            )
+        })?
+    };
+    record_decided(key, crate::api::now_millis());
+    if sender.send(body.approved).is_err() {
+        return Err(device_refusal(
+            StatusCode::CONFLICT,
+            "approval_used",
+            "the call ended before the decision arrived",
+            false,
+        ));
+    }
+    notify_compaction_revision(&live);
+    Ok(Json(serde_json::json!({
+        "resolved": true,
+        "approved": body.approved,
+        "ok": true,
+        "deviceId": body.device_id,
+    })))
+}
+
 #[cfg(test)]
 mod pending_and_remember_tests {
     use super::*;

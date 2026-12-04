@@ -66,7 +66,13 @@ fn openapi_document() -> Value {
         "openapi": "3.1.0",
         "info": {
             "title": format!("{} Daemon API", rightkit_agent_config::app_name()),
-            "version": "1",
+            // The client-API contract version `GET /health` reports, so the schema and the
+            // health answer cannot drift apart (client API R15).
+            "version": if crate::auth::strict_owner_auth() {
+                rightkit_agent_engine_api_platform::health::CONTRACT_VERSION.to_string()
+            } else {
+                "1".to_string()
+            },
             "description": "Generated from the daemon endpoint manifest. Response schemas are intentionally generic until schema-level contracts are promoted."
         },
         "paths": paths,
