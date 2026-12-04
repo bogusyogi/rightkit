@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-password-vault"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Local encrypted credential vault for Right Suite apps: password plus device Secret Key unlock (Argon2id, HKDF), a key per collection and per item revision (XChaCha20-Poly1305), exact-origin matching, a pure agent policy decision and a password generator."
@@ -28,6 +28,10 @@ client = ["dep:rightkit-daemon"]
 # sealed by an OS-bound key (`rightkit-credentials` `protected-key`). The password and Secret Key always remain the fallback.
 # With `engine` it adds `vault.unlock_device`, `vault.enroll_device`, `vault.unenroll_device` and `device_unlock` in `vault.status`.
 protected-unlock = ["dep:rightkit-credentials", "rightkit-credentials/protected-key"]
+# `RootKey`, `Vault::export_root_key` and `Vault::unlock_with_root_key`: the Account Root Key for a host that wraps it
+# under a key of its own (a WebAuthn PRF output in the web vault, a sealed enrollment bundle) and unlocks from it later.
+# The key stays zeroed on drop; anyone holding it can read the whole vault, so only a host that seals it should enable this.
+root-key = []
 
 [dependencies]
 rightkit-job-queue = { version = "0.6.2", path = "../rightkit-job-queue", default-features = false, features = ["serve"], optional = true }

@@ -1,6 +1,6 @@
-# rightkit-password-vault 0.2.1 registry consumer
+# rightkit-password-vault 0.2.2 registry consumer
 
-Standalone consumer, outside the workspace, pinning `rightkit-password-vault =0.2.1` exactly with features `engine`, `broker` and `client`. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed assertion.
+Standalone consumer, outside the workspace, pinning `rightkit-password-vault =0.2.2` exactly with features `engine`, `broker`, `client` and `root-key`. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed assertion.
 
 ## What it proves
 
@@ -11,7 +11,8 @@ Standalone consumer, outside the workspace, pinning `rightkit-password-vault =0.
 - `matches_for`: the exact origin matches; a look-alike host, a suffix host, a subdomain, another port and a non-https page do not.
 - `change_password`, `delete`, and that a sealed record moved to another item id fails authentication.
 - A file asking for too little key-derivation work is refused.
-- Sync (0.2.1): `create_in_memory`, `to_bytes` and `open_from_bytes` (locked, sealed); a revision exported on one device imports on another as `Attached` and reveals there, and a replay is `AlreadyKnown`; concurrent edits import as two heads, `conflicts` names the item, a plain `save` is refused and `resolve` keeps the chosen head's content; `delete_at` writes a tombstone that travels, hides the item on the other device and is purged only after `TOMBSTONE_RETENTION_SECS`; a revision of another vault is refused.
+- Sync (0.2.2): `create_in_memory`, `to_bytes` and `open_from_bytes` (locked, sealed); a revision exported on one device imports on another as `Attached` and reveals there, and a replay is `AlreadyKnown`; concurrent edits import as two heads, `conflicts` names the item, a plain `save` is refused and `resolve` keeps the chosen head's content; `delete_at` writes a tombstone that travels, hides the item on the other device and is purged only after `TOMBSTONE_RETENTION_SECS`; a revision of another vault is refused.
+- `root-key` (0.2.2): a vault opened from bytes unlocks with the root key exported from another unlocked copy and reveals an item; another vault's root key answers `UnlockFailed` and leaves it locked.
 - `Origin::parse` refusals, `generate_password` classes and bounds, and that a secret does not print.
 - `policy::authorize`: allow on a matching standing grant; approval for no, expired, spent or fresh-every-use grants and for another host, method or path; deny for an incomplete call, a revoked or mismatched principal, a passed deadline, and the three operations an agent may never hold. `path_matches` refusals.
 

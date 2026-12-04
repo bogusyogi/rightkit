@@ -883,6 +883,22 @@ impl Vault {
         Ok(())
     }
 
+    /// A copy of the Account Root Key, for a host that seals it under a key of its own (feature `root-key`).
+    #[cfg(feature = "root-key")]
+    pub fn export_root_key(&self) -> Result<crate::secret::RootKey> {
+        Ok(crate::secret::RootKey(Key::from_slice(
+            self.keys()?.root.expose(),
+        )?))
+    }
+
+    /// Unlock from an Account Root Key the host unsealed (feature `root-key`). Every collection key at every epoch
+    /// must open under it; a key that is not this vault's root answers `UnlockFailed` and the vault stays locked.
+    #[cfg(feature = "root-key")]
+    pub fn unlock_with_root_key(&mut self, root: crate::secret::RootKey) -> Result<()> {
+        let crate::secret::RootKey(key) = root;
+        self.unlock_with_root(key)
+    }
+
     /// A copy of the Account Root Key, for a device record to wrap. The copy is zeroed on drop like the original.
     #[cfg(feature = "protected-unlock")]
     pub(crate) fn export_root(&self) -> Result<Key> {

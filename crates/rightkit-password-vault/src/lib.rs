@@ -53,6 +53,8 @@ pub use matcher::{
     APP_CORPUS, MAX_ALIASES, RP_CORPUS, WEB_CORPUS,
 };
 pub use origin::{fills_on, Origin};
+#[cfg(feature = "root-key")]
+pub use secret::RootKey;
 pub use secret::SecretString;
 pub use vault::{
     Collection, CollectionKeyExport, Conflict, EmergencyKit, HeadInfo, ImportOutcome, ImportReport,

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- Feature `root-key`: `RootKey` (zeroed on drop, `Debug` prints nothing), `Vault::export_root_key` and `Vault::unlock_with_root_key`, for a host that seals the Account Root Key under a key of its own (the web vault's WebAuthn PRF unlock and enrollment bundle). A key that is not the vault's root answers `UnlockFailed` and leaves the vault locked, exactly like device unlock. Off by default.
+- Proven by the registry consumer recipe: a second device unlocks from the exported root key and reads an item; a foreign root key is refused.
+
 ## 0.2.1
 
 - Sync support (RightPass W3-03). Additive API; no dependency added.

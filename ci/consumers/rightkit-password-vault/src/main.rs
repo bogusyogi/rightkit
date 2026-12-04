@@ -1,4 +1,4 @@
-// rightkit-password-vault 0.2.1 consumed by exact registry pin, outside the workspace.
+// rightkit-password-vault 0.2.2 consumed by exact registry pin, outside the workspace.
 //
 // Proves the public API end to end on a vault file in a fresh temporary directory: create, lock, unlock
 // (and its refusals), collections, save, list, reveal, exact-origin matching, a second revision, delete,
@@ -1470,6 +1470,12 @@ fn sync() {
         "the tombstone is purged after retention"
     );
 
+    // root-key: a copy opened from bytes unlocks with the root key exported from an unlocked copy; a foreign one fails.
+    let mut c = Vault::open_from_bytes(&a.to_bytes().expect("bytes")).expect("open copy");
+    c.unlock_with_root_key(a.export_root_key().expect("export root"))
+        .expect("unlock with the root key");
+    assert_eq!(c.list().expect("list").len(), a.list().expect("list").len());
+
     // An envelope from another vault does not open here.
     let (mut other, _) =
         Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum()).expect("other vault");
@@ -1484,6 +1490,18 @@ fn sync() {
     assert!(
         b.import_revision(&foreign_env, 1_700_000_501).is_err(),
         "a revision of another vault is refused"
+    );
+    let mut d = Vault::open_from_bytes(&a.to_bytes().expect("bytes")).expect("open copy");
+    assert!(
+        matches!(
+            d.unlock_with_root_key(other.export_root_key().expect("export foreign root")),
+            Err(Error::UnlockFailed)
+        ),
+        "another vault's root key is refused"
+    );
+    assert!(
+        !d.is_unlocked(),
+        "a refused root key leaves the vault locked"
     );
 }
 

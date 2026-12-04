@@ -106,3 +106,29 @@ pub(crate) fn hex_decode(text: &str) -> Option<Vec<u8>> {
         .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
         .collect()
 }
+
+/// The Account Root Key of one vault (feature `root-key`). Zeroed on drop. It opens every collection key, so a host
+/// holds it only to seal it under a key of its own and never stores or shows it in the clear.
+#[cfg(feature = "root-key")]
+pub struct RootKey(pub(crate) Key);
+
+#[cfg(feature = "root-key")]
+impl RootKey {
+    /// A root key from 32 bytes the host unsealed. Whether it is this vault's root is checked by
+    /// `Vault::unlock_with_root_key`, not here.
+    pub fn from_bytes(bytes: &[u8; KEY_LEN]) -> RootKey {
+        RootKey(Key(Zeroizing::new(*bytes)))
+    }
+
+    /// The key bytes, for the host to seal.
+    pub fn expose(&self) -> &[u8; KEY_LEN] {
+        self.0.expose()
+    }
+}
+
+#[cfg(feature = "root-key")]
+impl std::fmt::Debug for RootKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RootKey(..)")
+    }
+}
