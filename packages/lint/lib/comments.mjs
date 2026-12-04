@@ -772,8 +772,16 @@ function walk(root, dir, rules, out) {
   return out;
 }
 
+function insideWorkTree(root) {
+  try {
+    return git(root, ["rev-parse", "--is-inside-work-tree"]).trim() === "true";
+  } catch {
+    return false;
+  }
+}
+
 function listed(root, paths) {
-  if (existsSync(path.join(root, ".git"))) {
+  if (insideWorkTree(root)) {
     try {
       return git(root, ["ls-files", "-z", "--", ...paths]).split("\0");
     } catch (error) {

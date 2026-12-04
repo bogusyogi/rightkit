@@ -1,6 +1,6 @@
 # @rightkit/lint npm consumer (draft, npm.@rightkit/lint)
 
-Packed-archive consumer for `@rightkit/lint` 0.2.1 (workspace version). Recipe ID: `lint-rules-check-apply-bin-consumer`. The unit is installed only from the sealed `file:` archive. The reviewed closure is one registry dependency, `smol-toml` 1.9.1 (exact pin), which the package imports to read TOML; the package otherwise imports only Node built-ins. No `@rightkit/*` package is in the closure.
+Packed-archive consumer for `@rightkit/lint` 0.2.2 (workspace version). Recipe ID: `lint-rules-check-apply-bin-consumer`. The unit is installed only from the sealed `file:` archive. The reviewed closure is one registry dependency, `smol-toml` 1.9.1 (exact pin), which the package imports to read TOML; the package otherwise imports only Node built-ins. No `@rightkit/*` package is in the closure.
 
 Surface (exact `exports` keys): `.` (resolves to `lib/rust.mjs`), `./waivers` (`lib/waivers.mjs`), `./comments` (`lib/comments.mjs`), `./docs` (`lib/docs.mjs`) and `./rules/rust.toml` (the rule data). The package also ships the `rightkit-lint` bin at `bin/rightkit-lint.mjs`. The consumer runs the installed bin file with Node (`process.execPath`) and never uses a `.bin` shim, so it behaves the same under pnpm on Windows and macOS.
 

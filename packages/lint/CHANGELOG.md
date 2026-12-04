@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- `comments` uses git only when `git rev-parse --is-inside-work-tree` says the root is in a work tree; a stub `.git/` (the gate snapshot keeps one holding only `config`) now gets the `.gitignore` walk.
+
 ## 0.2.1
 
 - `comments` works without `.git`: in a tree with no `.git` (a gate snapshot) it walks the files with the `.gitignore` rules, nested files included, and lists what `git ls-files` would. `verify` still reads HEAD through git.

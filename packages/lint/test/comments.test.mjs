@@ -226,6 +226,8 @@ test("without .git the tree is walked with .gitignore rules and lists what git w
   assert.deepEqual(ids(bare), ["a.rs:1", "src/b.js:1", "src/keep.gen.js:1", "src/top.js:1", "sub/e.js:1"]);
   assert.deepEqual(count(bare, buildRules()).out, count(withGit, buildRules()).out);
   assert.deepEqual(list(bare, ["src"], buildRules()).out.map((l) => JSON.parse(l).id).sort(), ["src/b.js:1", "src/keep.gen.js:1", "src/top.js:1"]);
+  write(bare, ".git/config", "[core]\n\trepositoryformatversion = 0\n");
+  assert.deepEqual(ids(bare), ids(withGit));
 });
 
 test("strip then verify passes; a code change fails verify; strip needs a path", () => {
