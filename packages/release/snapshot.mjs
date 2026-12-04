@@ -95,6 +95,11 @@ export function snapshotRoot({ platform = process.platform, env = process.env, h
   return root;
 }
 
+// bogusyogi/rightkit#2089: Class A (`--to check`) reads its own snapshot of the commit, a sibling of the build snapshots, under
+// its own lock, so a check never takes, waits on or co-holds the lock a compile or package run holds. It is read-only work and
+// writes no build output; its verdicts still go to `<gate root>/class-a-verdicts`, the parent both roots share.
+export const classASnapshotRoot = (root) => `${root}-class-a`;
+
 const foldHost = (platform) => (platform === "darwin" || platform === "win32" ? (n) => n.toLowerCase() : (n) => n);
 
 export function hostManagedRootFor(root, { platform = process.platform, home = os.homedir() } = {}) {

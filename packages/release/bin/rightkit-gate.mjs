@@ -1491,7 +1491,8 @@ export async function runSharedUnitList({ o, io, stage, commit, selected, invent
   let listLock = null;
   if (!runUnit && !io.runUnitForList && !io.unitListLock && root && o.env.GITHUB_ACTIONS !== "true") {
     const snap = await import("../snapshot.mjs");
-    const snapshotsAt = o.snapshotRoot ?? snap.snapshotRoot({ platform: o.platform, env: o.env });
+    const buildSnapshotsAt = o.snapshotRoot ?? snap.snapshotRoot({ platform: o.platform, env: o.env });
+    const snapshotsAt = stage === "check" ? snap.classASnapshotRoot(buildSnapshotsAt) : buildSnapshotsAt;
     const taken = await takeRunLock({ o, checkout: root, snapshotsAt, commit, snap, tag, kind: `${stage ?? "run"} (unit list)` });
     if (taken.exit !== undefined) return taken.exit;
     listLock = { ...taken, started: false };
@@ -1702,7 +1703,8 @@ async function runStages(o, args, root, git, io) {
   }
   if (!o.doorSnapshot && !hosted) {
     const snap = await import("../snapshot.mjs");
-    const snapshotsAt = o.snapshotRoot ?? snap.snapshotRoot({ platform: o.platform, env: o.env });
+    const buildSnapshotsAt = o.snapshotRoot ?? snap.snapshotRoot({ platform: o.platform, env: o.env });
+    const snapshotsAt = to === "check" ? snap.classASnapshotRoot(buildSnapshotsAt) : buildSnapshotsAt;
     const taken = await takeRunLock({ o, checkout: root, snapshotsAt, commit: selected.commit, snap, tag, kind: String(to) });
     if (taken.exit !== undefined) return taken.exit;
     let started = false;
@@ -3204,8 +3206,9 @@ async function runUnitSnapshot(o, args, root, git, io, option) {
     if (decided.refusal?.code === "RK_BROKER_CAPABILITY_MISSING") { o.err(`${tag} BLOCKED: ${decided.refusal.code}: ${decided.refusal.message}; nothing ran`); return 1; } }
   const common = git("rev-parse", "--git-common-dir");
   if (failed(common) || !text(common).trim()) { o.err(`${tag} cannot read the git directory`); return 2; }
-  const snapshotsAt = o.snapshotRoot ?? snap.snapshotRoot({ platform: o.platform, env: o.env });
-  { const mismatch = await declaredSnapshotRootRefusal(o, executor, snapshotsAt); if (mismatch) { o.err(`${tag} BLOCKED: ${mismatch.code}: ${mismatch.message}; nothing ran`); return 1; } }
+  const buildSnapshotsAt = o.snapshotRoot ?? snap.snapshotRoot({ platform: o.platform, env: o.env });
+  { const mismatch = await declaredSnapshotRootRefusal(o, executor, buildSnapshotsAt); if (mismatch) { o.err(`${tag} BLOCKED: ${mismatch.code}: ${mismatch.message}; nothing ran`); return 1; } }
+  const snapshotsAt = option("--to") === "check" ? snap.classASnapshotRoot(buildSnapshotsAt) : buildSnapshotsAt;
   const taken = io.unitListLock ?? await takeRunLock({ o, checkout: root, snapshotsAt, commit, snap, tag, kind: `${option("--to")} ${option("--unit") ?? "(unit)"}` });
   if (taken.exit !== undefined) return taken.exit;
   let started = false;
@@ -3847,7 +3850,8 @@ export async function main(argv, io = {}) {
     try {
       const checkout = fs.realpathSync.native(path.resolve(text(top0).trim()));
       const selected = sc.commitOf(checkout, option("--commit") ?? "HEAD", o.spawn);
-      const snapshotsAt = o.snapshotRoot ?? snap.snapshotRoot({ platform: o.platform, env: o.env });
+      const buildSnapshotsAt = o.snapshotRoot ?? snap.snapshotRoot({ platform: o.platform, env: o.env });
+      const snapshotsAt = view ? buildSnapshotsAt : snap.classASnapshotRoot(buildSnapshotsAt);
       if (!view) {
         taken = await takeRunLock({ o, checkout, snapshotsAt, commit: selected.commit, snap, tag: "rightkit-gate:", route: "check" });
         if (taken.exit !== undefined) return taken.exit;
@@ -3874,7 +3878,9 @@ export async function main(argv, io = {}) {
     let key; let checkout;
     try { const repo = snap.repositoryOf(checkoutHere); key = repo.key; checkout = repo.checkout; }
     catch (e) { o.err(`rightkit-gate: RK_CHECK_ERROR: the repository whose snapshot lock this check takes cannot be identified: ${e.message}; nothing ran`); return 2; }
-    const snapshotRootHere = o.snapshotRoot ?? snap.snapshotRoot({ platform: o.platform, env: o.env });
+    const buildRootHere = o.snapshotRoot ?? snap.snapshotRoot({ platform: o.platform, env: o.env });
+    // A Class A snapshot (rightkit#2089) is checked under its own lock; a build snapshot under the build lock.
+    const snapshotRootHere = path.resolve(o.cwd, path.dirname(option("--snapshot") ?? "")) === path.resolve(o.cwd, snap.classASnapshotRoot(buildRootHere)) ? snap.classASnapshotRoot(buildRootHere) : buildRootHere;
     if (path.basename(option("--snapshot") ?? "") !== key || path.resolve(o.cwd, path.dirname(option("--snapshot"))) !== path.resolve(o.cwd, snapshotRootHere)) { o.err(`rightkit-gate: RK_CHECK_ERROR: --snapshot ${option("--snapshot")} is not the snapshot of repository ${key} (its directory name must be the repository key, inside the snapshot root ${snapshotRootHere}); nothing ran`); return 2; }
     let commit = null; try { commit = snap.resolveCommit(checkout, option("--commit") ?? "HEAD").commit; } catch { commit = null; }
     const taken = await takeRunLock({ o, checkout, snapshotsAt: snapshotRootHere, commit, snap, tag: "rightkit-gate:", route: "check" });
