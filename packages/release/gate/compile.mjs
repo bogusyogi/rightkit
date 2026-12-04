@@ -9,6 +9,7 @@ import { runSeamCargoCallAsync } from "./send-async.mjs";
 import { runTests } from "./tests.mjs";
 import { CROSS_TARGETS, hostTarget } from "../cross-targets.mjs";
 import { resolveBrokerClient } from "../broker-client.mjs";
+import { brokerToolchain } from "../broker-toolchain.mjs";
 import { BUILD_CONTROL_PROTOCOL } from "../seam-broker.mjs";
 import { codeClosure } from "../code-closure.mjs";
 
@@ -29,12 +30,17 @@ export function gateCodeFiles(dir = HERE, { readFile = (f) => fs.readFileSync(f,
   return codeClosure(list(dir).filter((n) => n.endsWith(".mjs") && !n.endsWith(".test.mjs")).map((n) => path.join(dir, n)), dir, { readFile });
 }
 
-export function gateIdentity({ commit, snapshot, platform, readFile = (f) => fs.readFileSync(f, "utf8") }) {
-  let toolchain = "unpinned";
-  for (const file of ["rust-toolchain.toml", "rust-toolchain"]) { try { toolchain = crypto.createHash("sha256").update(readFile(path.join(snapshot, file))).digest("hex").slice(0, 16); break; } catch {  } }
+export function gateIdentity({ commit, snapshot, platform, client = null, readFile = (f) => fs.readFileSync(f, "utf8"), resolveToolchain = (launcher) => brokerToolchain({ launcher }) }) {
+  let toolchain = "unpinned"; let toolchainResolved = false;
+  // The toolchain the broker runs (its registered rustc and cargo), not the text of rust-toolchain(.toml): bogusyogi/rightkit#2088.
+  try {
+    const bt = typeof client === "string" && client !== "" ? resolveToolchain(client) : null;
+    if (bt?.ok === true && typeof bt.rustc?.version === "string" && typeof bt.cargo?.version === "string") { toolchain = crypto.createHash("sha256").update(`${bt.rustc.version}|${bt.cargo.version}`).digest("hex").slice(0, 16); toolchainResolved = true; }
+  } catch { toolchainResolved = false; }
+  if (!toolchainResolved) for (const file of ["rust-toolchain.toml", "rust-toolchain"]) { try { toolchain = crypto.createHash("sha256").update(readFile(path.join(snapshot, file))).digest("hex").slice(0, 16); break; } catch {  } }
   const code = crypto.createHash("sha256");
   for (const f of gateCodeFiles(HERE)) code.update(f.name).update("\0").update(f.text).update("\0");
-  return { commit, toolchain, host: platform, protocol: BUILD_CONTROL_PROTOCOL, gate: code.digest("hex").slice(0, 16) };
+  return { commit, toolchain, toolchainResolved, host: platform, protocol: BUILD_CONTROL_PROTOCOL, gate: code.digest("hex").slice(0, 16) };
 }
 
 export function callEnv(env, call) {
@@ -63,12 +69,12 @@ export async function compileTogether({ snapshot, commit, crates, rustConfig = {
   const { hostTriple, otherTriples } = targetsFor(platform, arch);
   const calls = planCalls({ crates: infos, host: platform, hostTriple, otherTriples });
   const notes = planNotes({ crates: infos, host: platform });
-  const identity = identityOf({ commit, snapshot, platform });
+  const identity = identityOf({ commit, snapshot, platform, client });
   const seamEnv = { ...env, RUSTRIGHT_GATE_COMMIT: commit, RUSTRIGHT_CLASS_A: verdictFile };
   let storeOff = !storeDir ? "no store was asked for" : null;
   let contentOf = null;
   if (!storeOff) {
-    try { contentOf = (await indexOf({ source: contentSource ?? (gitDir ? gitSource({ gitDir, commit }) : dirSource({ root: snapshot })), calls, metadata })).contentOf; }
+    try { contentOf = (await indexOf({ source: contentSource ?? (gitDir ? gitSource({ gitDir, commit }) : dirSource({ root: snapshot })), calls, metadata, toolchainResolved: identity.toolchainResolved === true })).contentOf; }
     catch (error) { storeOff = `what the calls read cannot be taken from the commit (${error.message})`; }
   }
   let store = storeOff ? null : fileStore(storeDir);

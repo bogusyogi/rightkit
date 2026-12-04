@@ -9,6 +9,7 @@ const RESERVED = new Set([".git", "target", "node_modules", ".right-release"]);
 
 export const GATE_CONFIG_FILE = "ci/gate.config.json";
 const CARGO_CONFIG_FILES = [".cargo/config", ".cargo/config.toml", "rust-toolchain", "rust-toolchain.toml"];
+const TOOLCHAIN_FILES = new Set(["rust-toolchain", "rust-toolchain.toml"]);
 const CLIPPY_FILES = ["clippy.toml", ".clippy.toml"];
 
 export const ancestorsOf = (dir) => { const out = []; let d = dir; while (d && d !== ".") { out.push(d); d = posix.dirname(d); } out.push("."); return out; };
@@ -163,7 +164,8 @@ function readMetadata(metadata) {
   return out;
 }
 
-export async function contentIndex({ source, calls, metadata = null }) {
+// toolchainResolved: the run keys on the toolchain the broker runs (its identity is in the call scope), so the rust-toolchain file text is no input (bogusyogi/rightkit#2088).
+export async function contentIndex({ source, calls, metadata = null, toolchainResolved = false }) {
   const meta = readMetadata(metadata);
   const metaByDir = new Map([...meta.values()].map((m) => [m.dir, m]));
   const texts = new Map();
@@ -225,7 +227,7 @@ export async function contentIndex({ source, calls, metadata = null }) {
     consumerEntries.set(dir, { dirs: c.dirs, extras: c.extras, files, why: c.why ?? globalClosure.why ?? null });
   }
 
-  const topFiles = (cwd, consumer) => { const f = new Set(["Cargo.toml", GATE_CONFIG_FILE]); if (!consumer) f.add("Cargo.lock"); for (const a of ancestorsOf(cwd)) for (const n of CARGO_CONFIG_FILES) f.add(join(a, n)); return f; };
+  const topFiles = (cwd, consumer) => { const f = new Set(["Cargo.toml", GATE_CONFIG_FILE]); if (!consumer) f.add("Cargo.lock"); for (const a of ancestorsOf(cwd)) for (const n of CARGO_CONFIG_FILES) if (!(toolchainResolved && TOOLCHAIN_FILES.has(n))) f.add(join(a, n)); return f; };
 
   const shapeOf = (call) => {
     if (call.consumer) {

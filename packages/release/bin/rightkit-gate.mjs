@@ -27,6 +27,9 @@ function brokerToolchainOf(o, executor) {
   try { const launcher = resolveOnPath(executor.cargo[0], { env: o.env, platform: o.platform }); answer = launcher ? brokerToolchain({ launcher }) : null; } catch { answer = null; }
   return answer?.ok ? answer : null;
 }
+// The toolchain the broker runs, as one string (the registered rustc and cargo versions with their sha256 prefixes), or null when the host configuration does not name one.
+// Class B unit keys use this instead of the text of rust-toolchain(.toml) (bogusyogi/rightkit#2088); the forecast and the validated lookup share buildCacheDigest, so both read it the same way.
+export const resolvedToolchainKey = (bt) => (bt?.ok === true && typeof bt.rustc?.version === "string" && typeof bt.cargo?.version === "string" ? `${bt.rustc.version}|${bt.cargo.version}` : null);
 import { ALL_UNITS_ERRORS, ALL_UNITS_EXCEPTIONS_FILE, BROKER_EXCEPTIONS_FILE, BROKER_EXCEPTION_ERRORS, CARGO_WORKSPACE_LIST_FILE, CARGO_WORKSPACE_LIST_KEY, RIGHTKIT_IDENTITY_FILE, authorizeAllUnits, authorizeNoBroker, checkCargoWorkspaceList, describeAllUnitsException, describeBrokerException, isRightKitIdentity, unitsOfSelector } from "../broker-exception.mjs";
 import { SIGNING_REFUSAL_CODES, suiteSigningRefusals } from "../suite-signing-policy.mjs";
 import { gitListRustFiles } from "../signing-files.mjs";
@@ -852,7 +855,7 @@ function shardSoloOf(o, repo) {
   } catch { return []; }
 }
 
-export function buildCacheDigest({ objectId, headTree, rustUnits = [], npmUnits = [], cargoDir = ".", rustLock = null, rustLocks = null, crateFeatures = {}, listFiles = null, readBlob = null, today = () => new Date().toISOString().slice(0, 10), onKeyError = null, shellcheckRoot = null, shellcheckEnv = process.env, onUncacheable = null }) {
+export function buildCacheDigest({ objectId, headTree, rustUnits = [], npmUnits = [], cargoDir = ".", rustLock = null, rustLocks = null, crateFeatures = {}, listFiles = null, readBlob = null, today = () => new Date().toISOString().slice(0, 10), onKeyError = null, shellcheckRoot = null, shellcheckEnv = process.env, onUncacheable = null, toolchainKey = null }) {
   const memo = new Map(); const reachMemos = new Map(); const externalMemo = new Map();
   const idOf = (p) => { if (!memo.has(p)) memo.set(p, p === "." ? headTree : objectId(p)); return memo.get(p); };
   const npmByUnit = new Map(npmUnits.map((u) => [u.name, u]));
@@ -1175,10 +1178,12 @@ export function buildCacheDigest({ objectId, headTree, rustUnits = [], npmUnits 
         if (idOf(cfg) === null || idOf(cfg) === undefined) return [];
         try { return listFiles(cfg).filter((f) => !f.endsWith("/audit.toml")).sort().map((f) => [f, idOf(f)]); } catch { return [[cfg, idOf(cfg)]]; }
       });
-      const toolFiles = [...SHARED_RUST_INPUTS.filter((p) => !["Cargo.lock", "Cargo.toml", ".cargo", "deny.toml", "vendor"].includes(p)).map((p) => inWs(ws, p)),
-        ...ancestors.flatMap((dir) => ANCESTOR_RUST_INPUTS.filter((p) => ![".cargo", "deny.toml"].includes(p)).map((p) => inWs(dir, p)))];
+      // A resolved toolchain identity replaces the rust-toolchain file text: two commits that differ only in that file but run the same toolchain share a key.
+      const toolchainFile = (p) => p === "rust-toolchain" || p === "rust-toolchain.toml";
+      const toolFiles = [...SHARED_RUST_INPUTS.filter((p) => !["Cargo.lock", "Cargo.toml", ".cargo", "deny.toml", "vendor"].includes(p) && !(toolchainKey && toolchainFile(p))).map((p) => inWs(ws, p)),
+        ...ancestors.flatMap((dir) => ANCESTOR_RUST_INPUTS.filter((p) => ![".cargo", "deny.toml"].includes(p) && !(toolchainKey && toolchainFile(p))).map((p) => inWs(dir, p)))];
       return canonicalJson({
-        kind: testScan ? "rust-test" : "rust", unit, cargoDir: ws,
+        kind: testScan ? "rust-test" : "rust", unit, cargoDir: ws, ...(toolchainKey ? { toolchain: toolchainKey } : {}),
         members: closure.map((m) => [m.name, m.dir, idOf(m.dir)]),
         lock: lockEntries, manifest, cargoConfig, vendored, config: ownConfig,
         shared: [...new Set(toolFiles)].sort().map((p) => [p, idOf(p)]),
@@ -4784,7 +4789,7 @@ export async function main(argv, io = {}) {
         const listFiles = (dir) => under(dir);
         const readBlob = (p) => fs.readFileSync(path.join(liveBase, p), "utf8");
         const environment = rowEnvironment;
-        const digest = buildCacheDigest({ objectId, headTree: digestOf(files), rustUnits: rust.units, npmUnits: npm, cargoDir: ".", rustLocks, crateFeatures, listFiles, readBlob, onKeyError: keyError, shellcheckRoot: liveBase, shellcheckEnv: o.env, onUncacheable: uncacheable });
+        const digest = buildCacheDigest({ objectId, headTree: digestOf(files), rustUnits: rust.units, npmUnits: npm, cargoDir: ".", rustLocks, crateFeatures, listFiles, readBlob, onKeyError: keyError, shellcheckRoot: liveBase, shellcheckEnv: o.env, onUncacheable: uncacheable, toolchainKey: resolvedToolchainKey(brokerToolchainOf(o, executor)) });
         const rowShape = (scan) => (scan.tscWorkspace ? `:tscws=${createHash("sha256").update(canonicalJson([...scan.tscWorkspace].sort())).digest("hex")}` : "");
         nodeCheckDiagnosticId = plan.scans.filter((scan) => scan.class === "A" && scan.id.startsWith("node-check:")).map((scan) => scan.id).sort()[0];
         const nodeCheckModule = null;
@@ -4846,7 +4851,7 @@ export async function main(argv, io = {}) {
             if (failed(r)) throw new Error(`git show failed: ${why(r)}`);
             return text(r);
           };
-          const rawRowDigest = buildCacheDigest({ objectId, headTree: treeId, rustUnits: rust.units, npmUnits: npm, cargoDir: ".", rustLocks, crateFeatures, listFiles, readBlob, onKeyError: keyError });
+          const rawRowDigest = buildCacheDigest({ objectId, headTree: treeId, rustUnits: rust.units, npmUnits: npm, cargoDir: ".", rustLocks, crateFeatures, listFiles, readBlob, onKeyError: keyError, toolchainKey: resolvedToolchainKey(brokerToolchainOf(o, executor)) });
           const rowDigest = (scan) => {
             const k = `${treeId}\0${canonicalJson({ id: scan.id, args: scan.args ?? null, env: scan.env ?? null, cwd: scan.cwd ?? null, root: scan.root ?? null, kind: scan.kind ?? null, coverageKey: scan.coverageKey ?? null, runOutside: scan.runOutside ?? null, batch: scan.batch ?? null, command: scan.command ?? null })}`;
             if (ROW_DIGEST_MEMO.has(k)) { ROW_DIGEST_STATS.hits += 1; return ROW_DIGEST_MEMO.get(k); }
