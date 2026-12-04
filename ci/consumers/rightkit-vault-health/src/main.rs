@@ -87,7 +87,7 @@ fn main() {
             "Dave",
             "Fs3#Wc7@Qr1$Vh5x",
         ),
-        item("common", "https://a.test", "erin", "password"),
+        item("common", "https://a.test", "erin", "letmein"),
         item("kbd", "https://b.test", "ivan", "qwerty12345"),
         item("short", "https://c.test", "judy", "Sh0rt!"),
         item("rep", "https://d.test", "kate", "aaaaaaaaaaaa"),
@@ -286,7 +286,7 @@ fn main() {
     // Breach check through a fake checker.
     let fake = Fake {
         seen: Mutex::new(Vec::new()),
-        breached_hashes: vec![sha1_hex(REUSED), sha1_hex("password")],
+        breached_hashes: vec![sha1_hex(REUSED), sha1_hex("letmein")],
         padding_hash: sha1_hex("Sh0rt!"),
         fail_prefix: sha1_hex("aaaaaaaaaaaa")[..5].to_string(),
     };

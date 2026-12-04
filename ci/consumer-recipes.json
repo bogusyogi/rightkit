@@ -2656,7 +2656,7 @@
       "files": {
         "Cargo.toml": "36a82408d0fd3e10f555b18eadf2a93f543761b9a7430a3e7bde26c6c4158b4f",
         "README.md": "5c387496687ef8ca24405ded88400545617edc3f7813d3fbb3e8a9a9f1af0dff",
-        "src/main.rs": "87efd2ab5a68a67e65d851ef1bbe949cd0a0f2a6d9a4c477c790bc0674e9c57b"
+        "src/main.rs": "d99eb3d3f48273afd7b5bb2eae80e8063ef65529ce9c60e137fd9b124fb2bfc7"
       }
     },
     "rightkit-vault-import": {
