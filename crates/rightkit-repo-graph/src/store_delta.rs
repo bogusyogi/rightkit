@@ -31,7 +31,7 @@
 //!   distinct source files silently overwrites rather than throwing).
 
 use crate::identity::compute_manifest_digest_value;
-use rightkit_db::rusqlite::{self, params, Connection, OptionalExtension, Transaction};
+use rightkit_db::rusqlite::{self, params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
 use xxhash_rust::xxh3::xxh3_128;
 
@@ -123,7 +123,7 @@ pub struct FileStateRow {
 }
 
 /// Mirrors `loadFileState`.
-pub fn load_file_state(tx: &Transaction<'_>, path: &str) -> rusqlite::Result<Option<FileStateRow>> {
+pub fn load_file_state(tx: &Connection, path: &str) -> rusqlite::Result<Option<FileStateRow>> {
     tx.query_row(
         "SELECT content_digest, size, mtime_ms, file_identity, last_event_seq, applied_clock FROM file_state WHERE path = ?1",
         params![path],
@@ -144,7 +144,7 @@ pub fn load_file_state(tx: &Transaction<'_>, path: &str) -> rusqlite::Result<Opt
 /// Mirrors `updateFileState`: upsert one `file_state` row.
 #[allow(clippy::too_many_arguments)] // mirrors the `file_state` columns one-to-one
 pub fn update_file_state(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     path: &str,
     digest: &str,
     source_clock: i64,
@@ -167,7 +167,7 @@ pub fn update_file_state(
 /// Acknowledges an already-applied file without touching its digest: mirrors
 /// the noop-short-circuit branch's `UPDATE file_state SET applied_clock=...`.
 pub fn acknowledge_file_state(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     path: &str,
     acknowledged_clock: i64,
     journal_seq: Option<i64>,
@@ -184,7 +184,7 @@ pub fn acknowledge_file_state(
     Ok(())
 }
 
-pub fn delete_file_state(tx: &Transaction<'_>, path: &str) -> rusqlite::Result<()> {
+pub fn delete_file_state(tx: &Connection, path: &str) -> rusqlite::Result<()> {
     tx.execute("DELETE FROM file_state WHERE path = ?1", params![path])?;
     Ok(())
 }
@@ -193,14 +193,14 @@ pub fn delete_file_state(tx: &Transaction<'_>, path: &str) -> rusqlite::Result<(
 // watch_state (applied_clock + domains_pending)
 // ---------------------------------------------------------------------
 
-pub fn ensure_watch_state(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+pub fn ensure_watch_state(tx: &Connection) -> rusqlite::Result<()> {
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS watch_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
     )
 }
 
 /// Mirrors `clock(db, key, fallback)`.
-pub fn read_clock(tx: &Transaction<'_>, key: &str, fallback: i64) -> rusqlite::Result<i64> {
+pub fn read_clock(tx: &Connection, key: &str, fallback: i64) -> rusqlite::Result<i64> {
     let value: Option<String> = tx
         .query_row(
             "SELECT value FROM watch_state WHERE key = ?1",
@@ -214,7 +214,7 @@ pub fn read_clock(tx: &Transaction<'_>, key: &str, fallback: i64) -> rusqlite::R
 }
 
 /// Mirrors `setClock(db, key, value)`.
-pub fn set_clock(tx: &Transaction<'_>, key: &str, value: i64) -> rusqlite::Result<()> {
+pub fn set_clock(tx: &Connection, key: &str, value: i64) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO watch_state(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         params![key, value.to_string()],
@@ -304,7 +304,7 @@ pub fn read_dependent_repairs(conn: &Connection) -> rusqlite::Result<DependentRe
 /// Apply `update` to the pending dependent repairs inside the caller's transaction. When no path
 /// is left the key is deleted, and the vanished ids go with it.
 pub fn update_dependent_repairs(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     update: &DependentRepairsUpdate,
 ) -> rusqlite::Result<()> {
     ensure_watch_state(tx)?;
@@ -341,6 +341,60 @@ pub fn update_dependent_repairs(
     Ok(())
 }
 
+/// `watch_state` key holding the paths of a staged refresh that is applying in batches inside one
+/// open transaction. It is committed before the transaction begins, so readers of the previous
+/// generation see their answers labelled `pending` while the batches stage, and it is cleared in
+/// the same commit that publishes them (work order 02.3).
+pub const STAGED_REFRESH_KEY: &str = "staged_refresh_pending";
+
+/// Record the paths a staged refresh is about to apply.
+pub fn write_staged_refresh(conn: &Connection, paths: &[String]) -> rusqlite::Result<()> {
+    ensure_watch_state(conn)?;
+    let text = serde_json::to_string(paths)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+    conn.execute(
+        "INSERT INTO watch_state(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        params![STAGED_REFRESH_KEY, text],
+    )?;
+    Ok(())
+}
+
+/// Remove the staged-refresh record: with the publishing commit, or after a failed or abandoned run.
+pub fn clear_staged_refresh(conn: &Connection) -> rusqlite::Result<()> {
+    if !has_watch_state(conn)? {
+        return Ok(());
+    }
+    conn.execute(
+        "DELETE FROM watch_state WHERE key = ?1",
+        params![STAGED_REFRESH_KEY],
+    )?;
+    Ok(())
+}
+
+/// The paths of a staged refresh still applying. A store without the table or the key has none.
+pub fn read_staged_refresh(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    if !has_watch_state(conn)? {
+        return Ok(Vec::new());
+    }
+    let value: Option<String> = conn
+        .query_row(
+            "SELECT value FROM watch_state WHERE key = ?1",
+            params![STAGED_REFRESH_KEY],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match value {
+        None => Ok(Vec::new()),
+        Some(text) => serde_json::from_str(&text).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        }),
+    }
+}
+
 // ---------------------------------------------------------------------
 // dependency_index
 // ---------------------------------------------------------------------
@@ -348,7 +402,7 @@ pub fn update_dependent_repairs(
 /// Mirrors `refreshDependencies`: replace every `dependency_index` row
 /// touching `path` (as source or dependent) with the supplied set.
 pub fn refresh_dependencies(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     path: &str,
     dependencies: &[(String, String, String)],
 ) -> rusqlite::Result<()> {
@@ -384,7 +438,7 @@ pub struct FactOwnerRow {
 /// provider ids (mirrors the `structuralProviders.length` branch in
 /// `applyFileDelta`).
 pub fn select_fact_owners(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     path: &str,
     provider_ids: Option<&[String]>,
 ) -> rusqlite::Result<Vec<FactOwnerRow>> {
@@ -431,7 +485,7 @@ pub fn select_fact_owners(
 /// Fast, indexed existence check for legacy persisted source paths. Full
 /// generations record source files; the symbols and leaf checks retain
 /// recovery for older orphan-node/leaf stores without scanning `edges`.
-fn has_persisted_legacy_path(tx: &Transaction<'_>, path: &str) -> rusqlite::Result<bool> {
+fn has_persisted_legacy_path(tx: &Connection, path: &str) -> rusqlite::Result<bool> {
     tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM files WHERE path = ?1)
          OR EXISTS(SELECT 1 FROM symbols WHERE path = ?1)
@@ -447,7 +501,7 @@ fn has_persisted_legacy_path(tx: &Transaction<'_>, path: &str) -> rusqlite::Resu
 /// `fact_owner` rows themselves. `files` rows are not touched here (the
 /// legacy caller deletes `files` separately only on delete/rename).
 pub fn delete_facts_by_owner(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     path: &str,
     provider_id: Option<&str>,
 ) -> rusqlite::Result<Vec<FactOwnerRow>> {
@@ -550,10 +604,7 @@ pub fn delete_facts_by_owner(
 /// Unresolves every edge whose `target` is one of `node_ids` (mirrors the
 /// delete/rename branch's `UPDATE edges SET resolved = 0 WHERE target = ?`
 /// loop).
-pub fn unresolve_edges_targeting(
-    tx: &Transaction<'_>,
-    node_ids: &[String],
-) -> rusqlite::Result<()> {
+pub fn unresolve_edges_targeting(tx: &Connection, node_ids: &[String]) -> rusqlite::Result<()> {
     let mut stmt = tx.prepare("UPDATE edges SET resolved = 0 WHERE target = ?1")?;
     for id in node_ids {
         stmt.execute(params![id])?;
@@ -561,7 +612,7 @@ pub fn unresolve_edges_targeting(
     Ok(())
 }
 
-pub fn delete_file_row(tx: &Transaction<'_>, path: &str) -> rusqlite::Result<()> {
+pub fn delete_file_row(tx: &Connection, path: &str) -> rusqlite::Result<()> {
     tx.execute("DELETE FROM files WHERE path = ?1", params![path])?;
     Ok(())
 }
@@ -605,7 +656,7 @@ fn absent_markers(
 /// `fact_owner`. Mirrors the node-insertion loop inside `insertParsedFacts`
 /// plus its trailing `insertOwner.run(...)` call for nodes.
 pub fn upsert_parsed_node(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     node: &ParsedValue,
     generation_id: &str,
     source_digest: &str,
@@ -728,7 +779,7 @@ pub fn upsert_parsed_node(
 /// keyed by its source node's path. Mirrors the edge-insertion loop inside
 /// `insertParsedFacts`.
 pub fn upsert_parsed_edge(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     edge: &ParsedValue,
     generation_id: &str,
     source_digest: &str,
@@ -825,7 +876,7 @@ pub fn upsert_parsed_edge(
 
 /// Mirrors `refreshManifestCounts`: recompute `manifest.counts.nodes`
 /// (`files + symbols + annotations`) and `manifest.counts.edges`.
-pub fn refresh_manifest_counts(tx: &Transaction<'_>, manifest: &mut Value) -> rusqlite::Result<()> {
+pub fn refresh_manifest_counts(tx: &Connection, manifest: &mut Value) -> rusqlite::Result<()> {
     let files: i64 = tx.query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))?;
     let symbols: i64 = tx.query_row("SELECT COUNT(*) FROM symbols", [], |row| row.get(0))?;
     let annotations: i64 = tx.query_row("SELECT COUNT(*) FROM annotation_nodes", [], |row| {
@@ -848,7 +899,7 @@ pub fn refresh_manifest_counts(tx: &Transaction<'_>, manifest: &mut Value) -> ru
 
 /// Reads the current `manifest` value out of the `generation` table, or
 /// `None` if unset.
-pub fn read_manifest(tx: &Transaction<'_>) -> rusqlite::Result<Option<Value>> {
+pub fn read_manifest(tx: &Connection) -> rusqlite::Result<Option<Value>> {
     let text: Option<String> = tx
         .query_row(
             "SELECT value FROM generation WHERE key='manifest'",
@@ -859,7 +910,7 @@ pub fn read_manifest(tx: &Transaction<'_>) -> rusqlite::Result<Option<Value>> {
     Ok(text.map(|text| serde_json::from_str(&text).unwrap_or(Value::Null)))
 }
 
-pub fn read_source_observation(tx: &Transaction<'_>) -> rusqlite::Result<Option<Value>> {
+pub fn read_source_observation(tx: &Connection) -> rusqlite::Result<Option<Value>> {
     let text: Option<String> = tx
         .query_row(
             "SELECT value FROM generation WHERE key='sourceObservation'",
@@ -872,7 +923,7 @@ pub fn read_source_observation(tx: &Transaction<'_>) -> rusqlite::Result<Option<
 
 /// Writes `manifest` back into `generation`. Mirrors
 /// `UPDATE generation SET value=? WHERE key='manifest'`.
-pub fn write_manifest(tx: &Transaction<'_>, manifest: &Value) -> rusqlite::Result<()> {
+pub fn write_manifest(tx: &Connection, manifest: &Value) -> rusqlite::Result<()> {
     tx.execute(
         "UPDATE generation SET value=?1 WHERE key='manifest'",
         params![serde_json::to_string(manifest).unwrap()],
@@ -890,7 +941,7 @@ pub fn root_digest(conn: &Connection) -> rusqlite::Result<Option<String>> {
     .optional()
 }
 
-pub fn root_digest_tx(tx: &Transaction<'_>) -> rusqlite::Result<Option<String>> {
+pub fn root_digest_tx(tx: &Connection) -> rusqlite::Result<Option<String>> {
     tx.query_row(
         "SELECT digest FROM generation_leaf WHERE path = '' AND kind = 'dir'",
         [],
@@ -899,7 +950,7 @@ pub fn root_digest_tx(tx: &Transaction<'_>) -> rusqlite::Result<Option<String>> 
     .optional()
 }
 
-pub fn has_table(tx: &Transaction<'_>, name: &str) -> rusqlite::Result<bool> {
+pub fn has_table(tx: &Connection, name: &str) -> rusqlite::Result<bool> {
     tx.query_row(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1",
         params![name],
@@ -912,7 +963,7 @@ pub fn has_table(tx: &Transaction<'_>, name: &str) -> rusqlite::Result<bool> {
 /// Mirrors the journal-ack branch:
 /// `UPDATE event_journal SET applied = 1, applied_clock = ? WHERE seq = ?`.
 pub fn acknowledge_journal(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     journal_seq: i64,
     applied_clock: i64,
 ) -> rusqlite::Result<()> {

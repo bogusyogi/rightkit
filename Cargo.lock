@@ -12991,7 +12991,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-remote-gateway"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "libc 0.2.191",
  "portable-pty",
@@ -13023,7 +13023,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-repo-graph"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "arborium-rescript",
  "getrandom 0.4.3",

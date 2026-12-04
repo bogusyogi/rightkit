@@ -439,7 +439,7 @@ use crate::store_delta::{
     unresolve_edges_targeting, update_file_state, upsert_parsed_edge, upsert_parsed_node,
     FactOwnerRow,
 };
-use rightkit_db::rusqlite::{self, params, Connection, OptionalExtension, Transaction};
+use rightkit_db::rusqlite::{self, params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
 
 /// Mirrors `delta.eventKind`.
@@ -493,6 +493,10 @@ pub struct FileDelta {
     pub config_digest: Option<String>,
     pub source_observation: Option<Value>,
     pub file_report: Option<Value>,
+    /// The file's new surface hash (`files.surface_hash`, work order 02.1), written with the facts.
+    pub surface_hash: Option<String>,
+    /// The file's new raw reference rows (`refs`, 02.6), replacing its old rows with the facts.
+    pub refs: Option<crate::ref_rows::RefUpdate>,
 }
 
 impl Default for FileDelta {
@@ -513,6 +517,8 @@ impl Default for FileDelta {
             config_digest: None,
             source_observation: None,
             file_report: None,
+            surface_hash: None,
+            refs: None,
         }
     }
 }
@@ -612,6 +618,24 @@ pub fn apply_file_deltas(
         "{}",
         serde_json::json!({"event":"blueprint_apply_phase","phase":"transaction","elapsedMs":started.elapsed().as_millis()})
     );
+    let results = apply_file_deltas_on(&tx, deltas, &options)?;
+    tx.commit()?;
+    stderr_line!(
+        "{}",
+        serde_json::json!({"event":"blueprint_apply_phase","phase":"commit","elapsedMs":started.elapsed().as_millis()})
+    );
+    Ok(results)
+}
+
+/// Apply one source event set on a connection whose transaction the caller owns, without
+/// committing. The staged refresh holds one such transaction across every batch of a large delta,
+/// so readers see the previous generation until the single commit that publishes the last batch.
+pub fn apply_file_deltas_on(
+    tx: &Connection,
+    deltas: &[FileDelta],
+    options: &ApplyOptions,
+) -> Result<Vec<ApplyResult>, ApplyFileDeltaError> {
+    let started = std::time::Instant::now();
     let mut results = Vec::with_capacity(deltas.len());
     for (index, delta) in deltas.iter().enumerate() {
         if index % 32 == 0 {
@@ -621,7 +645,7 @@ pub fn apply_file_deltas(
                 }
             }
         }
-        results.push(apply_file_delta_tx(&tx, delta, &options, true)?);
+        results.push(apply_file_delta_tx(tx, delta, options, true)?);
     }
     if let Some(cancellation) = options.cancellation.as_ref() {
         if cancellation.is_cancelled() {
@@ -644,26 +668,21 @@ pub fn apply_file_deltas(
         .execute(params![path])?;
     }
     if let Some(update) = options.dependent_repairs.as_ref() {
-        crate::store_delta::update_dependent_repairs(&tx, update)?;
+        crate::store_delta::update_dependent_repairs(tx, update)?;
     }
     if !deltas.is_empty() {
-        refresh_batch_manifest_counts(&tx)?;
+        refresh_batch_manifest_counts(tx)?;
     }
     stderr_line!(
         "{}",
         serde_json::json!({"event":"blueprint_apply_phase","phase":"rows","elapsedMs":started.elapsed().as_millis()})
-    );
-    tx.commit()?;
-    stderr_line!(
-        "{}",
-        serde_json::json!({"event":"blueprint_apply_phase","phase":"commit","elapsedMs":started.elapsed().as_millis()})
     );
     Ok(results)
 }
 
 /// Counts are transaction-final metadata. Recounting every whole table after
 /// each path delta turns a batch into O(changed paths × graph rows) work.
-fn refresh_batch_manifest_counts(tx: &Transaction<'_>) -> Result<(), ApplyFileDeltaError> {
+fn refresh_batch_manifest_counts(tx: &Connection) -> Result<(), ApplyFileDeltaError> {
     let Some(mut manifest) = read_manifest(tx)? else {
         return Ok(());
     };
@@ -680,7 +699,7 @@ fn refresh_batch_manifest_counts(tx: &Transaction<'_>) -> Result<(), ApplyFileDe
 }
 
 fn apply_file_delta_tx(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     delta: &FileDelta,
     options: &ApplyOptions,
     defer_manifest_counts: bool,
@@ -789,6 +808,7 @@ fn apply_file_delta_tx(
         unresolve_edges_targeting(tx, &old_node_ids)?;
         delete_facts_by_owner(tx, &path, None)?;
         delete_file_row(tx, &path)?;
+        crate::ref_rows::delete_file_refs(tx, &path)?;
         delete_file_state(tx, &path)?;
         update_leaf_chain(tx, &path, None)?;
     } else {
@@ -887,6 +907,17 @@ fn apply_file_delta_tx(
         }
         let unique_dependencies: Vec<(String, String, String)> = unique.into_values().collect();
         refresh_dependencies(tx, &new_path, &unique_dependencies)?;
+        if let Some(hash) = delta.surface_hash.as_deref() {
+            tx.prepare_cached("UPDATE files SET surface_hash = ?1 WHERE path = ?2")?
+                .execute(params![hash, new_path])?;
+        } else if delta.event_kind != EventKind::Repair {
+            // New facts with no computed surface: the stored hash described the old source.
+            tx.prepare_cached("UPDATE files SET surface_hash = NULL WHERE path = ?1")?
+                .execute(params![new_path])?;
+        }
+        if let Some(update) = delta.refs.as_ref() {
+            crate::ref_rows::apply_ref_update(tx, &new_path, update)?;
+        }
         update_file_state(
             tx,
             &new_path,
@@ -1005,7 +1036,7 @@ fn apply_file_delta_tx(
     })
 }
 
-fn write_source_observation(tx: &Transaction<'_>, observation: &Value) -> rusqlite::Result<()> {
+fn write_source_observation(tx: &Connection, observation: &Value) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT INTO generation(key,value) VALUES('sourceObservation',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         params![serde_json::to_string(observation).unwrap()],
@@ -1013,7 +1044,7 @@ fn write_source_observation(tx: &Transaction<'_>, observation: &Value) -> rusqli
     Ok(())
 }
 
-fn update_file_report(tx: &Transaction<'_>, path: &str, report: &Value) -> rusqlite::Result<()> {
+fn update_file_report(tx: &Connection, path: &str, report: &Value) -> rusqlite::Result<()> {
     let Some(object) = report.as_object() else {
         return Ok(());
     };

@@ -1,0 +1,23 @@
+{
+  "workOrder": "02.8",
+  "invariantViolationsAllowed": 0,
+  "invariants": [
+    "a reader never sees a partly repaired generation",
+    "no false fresh label",
+    "no answer claims exact without a valid certificate",
+    "the store passes its integrity check",
+    "a refreshed store equals a fresh build of the same tree"
+  ],
+  "journeys": [
+    {"name": "kill-during-refresh", "steps": ["edit three files", "start refresh", "kill the process at each phase mark: observe, closure, targets, facts, resolve, apply", "restart", "refresh"], "expect": "last complete generation served, then equality with a fresh build"},
+    {"name": "kill-during-staged-repair", "steps": ["edit enough files to need batches", "kill between batches", "query", "refresh"], "expect": "reader gets the last complete generation labelled pending; the next refresh finishes the repair"},
+    {"name": "concurrent-edits", "steps": ["edit file A while a refresh reads file A", "edit file B while it writes"], "expect": "no torn read; the final refresh equals a fresh build"},
+    {"name": "branch-switch-during-queries", "steps": ["run callers in a loop", "git switch to a branch that rewrites 40 files", "keep querying"], "expect": "every answer is labelled stale or unverified until the refresh publishes; none says fresh"},
+    {"name": "same-size-rewrite", "steps": ["rewrite a file with same size and same mtime but different bytes", "run callers"], "expect": "the cited-file hash check labels the answer stale"},
+    {"name": "rename-storm", "steps": ["rename 200 files in one commit", "refresh"], "expect": "refresh applies from git diff, no full build, equality with a fresh build"},
+    {"name": "deleted-directory", "steps": ["delete a directory holding callers", "run callers and impact"], "expect": "stale paths named; after refresh the dependents are gone"},
+    {"name": "watcher-loss", "steps": ["stop the watcher", "edit files", "run callers with no resident"], "expect": "inventory check names the changed paths; inventory unverified is not dropped"},
+    {"name": "caller-added-during-query", "steps": ["start callers on a symbol", "add a new file calling it before the answer returns"], "expect": "the answer is lower_bound with the new path named"},
+    {"name": "forced-budget-overrun", "steps": ["cite 300 files", "run with the 200 file budget"], "expect": "unverified: 100 and freshness not fresh"}
+  ]
+}

@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.4.1
+
+Blueprint package 01, remaining engine items 01.1, 01.2 and 01.4, written to the 4 December 2026 pack. Every existing verb keeps its name, flags and JSON fields.
+
+- Indexed readers (01.2; new private module `indexed_read`). `resolve`, `search`, `expand`, `neighborhood`, `traverse`, `impact`, `path`, `recall` and `architecture` (not its `changes` view, which never loaded rows) no longer call `load_current_shared`. Each reads one read-only snapshot: seed rows by index (`id`, `files.path` and `node_id`; then the case-folded tier through the new expression indexes `idx_symbols_lower_name` and `idx_symbols_lower_qualified`; then the fuzzy tier as a bounded `LIKE`), follows edges breadth-first through the source and target indexes to the request's depth (`maxDepth`, `depth` or `maxHops`; `expand` and `impact` one level deeper; capped at 6), and gives the unchanged query layer a generation holding only those rows (at most 40,000 nodes and 120,000 edges; a node with more than 5,000 edges in one direction is not expanded). `search` reads the nodes whose name, path or qualified name contains every term (capped at 2,000), plus up to 200 per single term so the per-term counts still say which word missed, in node order. A slice that reaches a cap, and an `architecture` or `recall` with no seed (which reads up to 5,000 file nodes), is marked incomplete with the truncation reason `indexed_slice_cap` or `indexed_overview_files_only`, so the answer label reports it. Every such answer carries `indexedRead` (`mode`, `nodes`, `edges`, `complete`). Known differences from the whole-generation read: `recall` ranks over the slice, not the repository, so its BM25 order can differ; case-insensitive matches on a node id and on evidence-only text fields (`routePath`, `topic`) are not found by the case-folded tier; `path` follows at most 6 hops from each end; `architecture`'s owner, component and config sections read the slice. The whole-graph verbs (`findings`, `documentTruth`, `embed`, `export`, `federate`) are unchanged.
+- Text verbs (01.4; new module `text_verbs`, `grep`, `read`, `outline`, `explore`). Each answers a JSON object with a `text` field that opens with the label line (`freshness`, `coverage`, `precision`, `completeness`, from the status answer's `answerLabel`) and ends with a `next:` line. `grep` runs `rg` (else `git grep`, else `grep`) in the repository root with the agent's flags, adding only `--no-heading --with-filename --line-number --color never` (or the tool's equivalents) unless a listing flag (`-l`, `-c`, `-o`, `--files`...) is present, and adds `[in <kind> <qualified name> L<a>-<b>]` (or `defines`) after each marked line from the graph; match lines are the tool's bytes, a line with bytes that are not UTF-8 is reported by `lossy: true`, output is capped at 8 MiB (`truncated`) and 10 s, and `--pre`, `--open-files-in-pager`, `-O`, `--hostname-bin`, `--config` and a path outside the repository are refused. `read <file>`, `<file>:A-B` or `<file>#Symbol` reads the bytes from disk at answer time inside the repository (a secret file is refused), and returns them with `hash` (the digest of the returned bytes) and `fileHash`. `outline <file>` lists the file's symbols from the graph. `explore "<question>"` renders `recall` as text inside a token budget (default 2,000): ranked symbols with sites, up to three callers and callees of each, and the bodies of the top two. These are library functions (`text_verbs::{grep, read, outline, explore}`), not `Operation` variants, so `Operation` and the protocol are unchanged.
+- Schema version 2 (01.1, remaining): the expression indexes above and `idx_symbols_ordinal`. Not done in this version: integer row ids on `files`, `symbols`, `edges` and `refs`, and the move of `named_snapshot` into a durable `work.db`; both change every writer of the store, which package 02 is editing, and the named snapshots keep surviving a replacement through `read_named_snapshots` and `restore_named_snapshots`.
+- Public API additions: `text_verbs`, `store::{load_path_nodes_ordered, load_edges_to_node}`. This version has not been compiled or tested.
+
+Blueprint package 02 (incremental proof):
+- Incremental refresh no longer falls back to a full build for a valid graph. Large deltas stage in one transaction, publish once, and answers carry `answerLabel` `generation_pending` meanwhile.
+- After HEAD moves, changed paths come from `git diff --name-status` plus the dirty list.
+- Surface hash and `refs` rows are written by a full build and by each per-file delta; a file whose surface is unchanged skips referrer re-resolution.
+- Hierarchy, overrides and tests edges are maintained per file, including for discovered and head-move deltas.
+- Resolver order drives CALLS binding for Rust, TypeScript and Python.
+- A watcher poll gap after sleep forces reconciliation.
+- Answers carry `citedHashCheck` (`unverified: N`); reverse answers carry `inventoryCheck`.
+- `freshness barrier` no longer refreshes or writes.
+- Added the certificate contract and the `requireExact` refusal; no issuer is trusted yet, so every `requireExact` request is refused.
+
+Blueprint package 03 (hooks):
+- Added the `hook` module: hook modes (off, shadow, managed; default off), the shell classifier and the grep rewrite to `pulse blueprint grep`, the decision log with mediation measures, the coalesced bounded post-edit sync, and the managed-mode qualification gate.
+
+Blueprint package 04 (sensors and diagnostics):
+- Added `sensor_key`, `diagnostic_problem`, `diagnostic_store` (broad keys, eight states, 500 MB quota), `sensor_scheduler` (tiers, change-type rules, coalescing, single-flight admission), `sensor_adapters` (Rust, TypeScript, Python; Swift as data) and `one_shot_check`.
+
+Blueprint package 05 (delivery):
+- Added per-change baselines and attribution with a confidence, durable conditions that close only on resolved, a revert or a RightKit waiver, the typed event journal with stable ids and per-subscriber cursors in `work_store`, an idempotent consumer for at-least-once delivery, suppression detection whose receipts never count as a fix, agent lines of 20 to 80 tokens gated on managed hook mode, and shared or unattributed regressions as conditions on every touching work item.
+
 ## 0.4.0
 
 Blueprint package 01 (indexed read path), engine items 01.3, 01.5, 01.9 and the store half of 01.1, written to the 4 December 2026 pack (`pulse/membrane/docs/architecture/2026-12-04-blueprint`, revision 2.1). Every existing verb keeps its name, flags and JSON fields; the additions below are new fields and one new function. This version has not been compiled or tested.

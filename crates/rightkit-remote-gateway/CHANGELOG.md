@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9
+
+- Added (bogusyogi/rightkit#2055): the Prana owner-only settings `agentSpecialists`, `agentMemoryScoped` and `ruleDeviceConfirm` (`settings::KEY_AGENT_SPECIALISTS`, `KEY_AGENT_MEMORY_SCOPED`, `KEY_RULE_DEVICE_CONFIRM`) join `PROTECTED_KEYS`, and `agentDomains` joins `PROTECTED_PREFIXES`, so every `agentDomains*` switch is owner-only.
+
 ## 0.1.8
 
 - Added (bogusyogi/pulse#701): the owner-only setting `ownerCheck` (`both` default, `hello`, `pin`; `settings::KEY_OWNER_CHECK`, in `PROTECTED_KEYS`). With `hello`, a PIN answer to an unlock, a device approval, an approval or a protected-setting change is refused `pin_not_allowed` while an owner-check key (Windows Hello or Touch ID) is enrolled; with no key enrolled, or an unreadable owner-check state, the PIN still works, so the owner is never locked out. Choosing `hello` with no key enrolled is refused `owner_key_missing`, and choosing `pin` with no PIN set is refused `pin_not_set`. Saving a login or card (`agent_secrets::put`) keeps accepting the PIN in every mode (`unlock::confirm_pin_unrestricted`), because it has no Hello path. Leaving `hello` loosens (needs the owner check). With `pin` a signed owner check still verifies. `Settings` gains `owner_check`. PIN management (`pin_set`, `authorise_recovery`) is unchanged.

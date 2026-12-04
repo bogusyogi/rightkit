@@ -14,9 +14,11 @@ use crate::refresh_view::{RefreshView, StoredEnvelope};
 use crate::security::{canonical_root, is_confined_path};
 use crate::store::{self, Generation, StoreError};
 use serde_json::{json, Value};
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -43,7 +45,24 @@ impl BlueprintOperation for NativeBlueprintOperation {
         if crate::answer_label::labelled(request.method) {
             let coverage = crate::answer_label::take_coverage();
             let scope = crate::answer_label::take_scope();
+            // Answer-time check (02.5): the cited files are re-hashed, read-only, before labelling.
+            if !matches!(request.method, Operation::Status | Operation::DbStatus) {
+                if let Ok(root) = confined_root(request, context) {
+                    crate::answer_verify::attach(&mut result, &root);
+                    crate::staged_refresh::attach(&mut result, &store_path(&root));
+                    // Read-only inventory check for reverse questions (02.12).
+                    if crate::answer_label::reverse_dependent(request.method)
+                        && request.input.get("inventoryCheck").and_then(Value::as_bool)
+                            != Some(false)
+                    {
+                        crate::inventory_check::attach(&mut result, &root, &store_path(&root));
+                    }
+                }
+            }
             crate::answer_label::attach_label(&mut result, request.method, coverage, scope);
+            // Fail-closed admission (02.11): a request that needs `exact` is refused without a
+            // valid certificate.
+            crate::certificate::require_exact(&request.input, &result)?;
         }
         // #554: a result that no operation fitted itself (doctor, findings, snapshots, document
         // truth, and any future one) is cut to the request's byte bound with `byte_ceiling`
@@ -265,7 +284,12 @@ impl NativeBlueprintOperation {
             | Operation::Architecture
             | Operation::Neighborhood
             | Operation::Traverse => {
-                let (generation, source_observation) = load_current_shared(&db_path)?;
+                let indexed = crate::indexed_read::load(&db_path, request, context)?;
+                let indexed_note = crate::indexed_read::note(&indexed);
+                let source_observation = indexed.observation.clone();
+                let indexed_paths = indexed.indexed_paths;
+                let files_indexed = indexed.files_indexed;
+                let generation = Arc::new(indexed.generation);
                 ensure_generation(request, &generation)?;
                 // #554: a search answers with the page its scan reaches inside its deadline, so it
                 // does not fail here on an expired deadline (see `query::search`).
@@ -275,11 +299,6 @@ impl NativeBlueprintOperation {
                 // The freshness receipt compares the sealed basis against a
                 // bounded live VCS observation; stale paths are confined to
                 // files this generation actually indexed.
-                let indexed_paths: HashSet<String> = generation
-                    .files
-                    .iter()
-                    .map(|file| file.path.clone())
-                    .collect();
                 let receipt = generation_freshness_receipt(
                     &root,
                     &generation.generation_id,
@@ -288,7 +307,7 @@ impl NativeBlueprintOperation {
                     FreshnessObservation::LiveBounded(context.deadline.remaining()),
                 );
                 crate::answer_label::note_coverage(crate::answer_label::CoverageNote {
-                    files_indexed: generation.files.len(),
+                    files_indexed,
                     complete: generation.complete,
                     truncation_reasons: generation.truncation_reasons.clone(),
                 });
@@ -369,6 +388,7 @@ impl NativeBlueprintOperation {
                 }
                 if let Value::Object(object) = &mut result {
                     object.insert("freshnessReceipt".into(), receipt);
+                    object.insert("indexedRead".into(), indexed_note);
                 }
                 // The query fitted its body before these receipts were added;
                 // without a re-fit the wrapped response exceeds its bound and
@@ -611,50 +631,6 @@ fn identity_file_stub(path: &str) -> crate::model::GraphNode {
     }
 }
 
-/// A refresh that cannot be answered from a partial view, or whose delta is too large for one,
-/// either rebuilds the graph from scratch (only when the whole graph fits `FULL_GRAPH_BYTE_BUDGET`
-/// and only through `full_graph_guard`) or is deferred with a typed error and the stored
-/// generation kept. It never loads the stored graph (#635).
-#[allow(clippy::too_many_arguments)] // the refresh request context, passed through as the caller holds it
-fn full_build_or_defer(
-    request: &BlueprintRequest,
-    context: &RequestContext,
-    root: &Path,
-    db_path: &Path,
-    stored: &StoredEnvelope,
-    stored_rows: u64,
-    trigger: &str,
-    detail: Value,
-) -> Result<Value, BlueprintError> {
-    if !crate::memory::full_graph_fits(stored_rows) {
-        let estimated = crate::memory::estimated_graph_bytes(stored_rows);
-        let mut error = BlueprintError::new(
-            "blueprint_incremental_deferred_memory_budget",
-            format!(
-                "{trigger}: a full build of {stored_rows} stored rows needs about {} MiB, above the {} MiB budget; refresh deferred, stored generation preserved",
-                estimated / (1024 * 1024),
-                crate::memory::FULL_GRAPH_BYTE_BUDGET / (1024 * 1024)
-            ),
-        );
-        error.details = Some(json!({
-            "preservedGeneration": true, "trigger": trigger, "detail": detail,
-            "generationId": stored.generation_id, "complete": stored.complete,
-            "storedRows": stored_rows, "estimatedBytes": estimated,
-            "byteBudget": crate::memory::FULL_GRAPH_BYTE_BUDGET,
-        }));
-        return Err(error);
-    }
-    let result = build_and_publish(
-        request,
-        context,
-        root,
-        db_path,
-        VerifiedConstructionReason::IncrementalFallback,
-    );
-    crate::memory::release_unused_memory();
-    result
-}
-
 /// Apply one change set by rebuilding only the changed files and the files that reference them.
 /// The stored graph is read through path and edge indexes (`RefreshView`) and the delta is
 /// written in one transaction; the whole generation is never materialised (#635). Untouched
@@ -692,7 +668,14 @@ fn incremental_refresh_with_repair(
     if db_path.exists() {
         repair_pending_dependents(request, context, root, db_path, RepairStamp::Stored)?;
     }
-    let view = RefreshView::open(db_path)?;
+    let mut view = RefreshView::open(db_path)?;
+    if !view.staged_refresh_paths()?.is_empty() {
+        // A staged refresh that did not finish rolled back with its transaction; only its label
+        // is left, and the changes it carried are rediscovered below from the stored hashes.
+        drop(view);
+        clear_staged_label(db_path)?;
+        view = RefreshView::open(db_path)?;
+    }
     let stored = view.envelope()?;
     if !stored.complete {
         return Err(unsupported("existing generation is incomplete"));
@@ -712,8 +695,28 @@ fn incremental_refresh_with_repair(
             view,
             stored,
             Change::Explicit(pending.clone()),
-            false,
+            RefreshMode::Whole,
         );
+    }
+    // HEAD moved (02.4): the changed paths come from `git diff` plus the dirty list, so a
+    // commit of a few files never walks the tree. Full discovery below runs only when Git
+    // cannot answer completely.
+    if let Some((changed, files)) = head_move_delta(root, &stored, &view, context)? {
+        if !changed.is_empty() {
+            return incremental_partial(
+                request,
+                context,
+                root,
+                db_path,
+                view,
+                stored,
+                Change::Discovered {
+                    paths: changed,
+                    files,
+                },
+                RefreshMode::Whole,
+            );
+        }
     }
     let scan = graph::scan_repository_digests_with_cancellation(
         root,
@@ -748,7 +751,7 @@ fn incremental_refresh_with_repair(
                 paths: changed,
                 files: scan.files,
             },
-            false,
+            RefreshMode::Whole,
         );
     }
     let observation = crate::git_source_observation::git_source_observation(
@@ -814,12 +817,157 @@ fn incremental_refresh_with_repair(
     )
 }
 
+/// Changed paths and the post-change file set after HEAD moved, from Git alone (02.4). `None`
+/// when the indexed revision is unknown or unchanged, or Git cannot answer completely; the caller
+/// then runs full discovery. Unchanged files stay identity records; only the changed paths that
+/// the walk would admit are read.
+fn head_move_delta(
+    root: &Path,
+    stored: &StoredEnvelope,
+    view: &RefreshView,
+    context: &RequestContext,
+) -> Result<Option<(Vec<String>, Vec<graph::FileRecord>)>, BlueprintError> {
+    let Some(observation) = stored.observation.as_ref() else {
+        return Ok(None);
+    };
+    let indexed = observation
+        .get("head")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let was_dirty = observation
+        .get("dirty")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let Some(current) = crate::head_move::current_head(root) else {
+        return Ok(None);
+    };
+    if indexed.is_empty() || indexed == current {
+        return Ok(None);
+    }
+    let Some(changes) = crate::head_move::changed_paths_after_head_move(root, indexed, was_dirty)
+    else {
+        return Ok(None);
+    };
+    let stored_hashes = view.file_hashes()?;
+    let known: HashSet<&str> = stored_hashes
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .collect();
+    let ignore = graph::RepoIgnore::for_root(root);
+    let admitted = |path: &str| -> bool {
+        let mut prefix = String::new();
+        let parts: Vec<&str> = path.split('/').collect();
+        for (index, part) in parts.iter().enumerate() {
+            if !prefix.is_empty() {
+                prefix.push('/');
+            }
+            prefix.push_str(part);
+            let last = index + 1 == parts.len();
+            let skipped = if last {
+                ignore.file_ignored(&prefix, part)
+            } else {
+                ignore.dir_ignored(&prefix, part)
+            };
+            if skipped {
+                return false;
+            }
+        }
+        true
+    };
+    let all = changes.all_paths();
+    let mut files: Vec<graph::FileRecord> = stored_hashes
+        .iter()
+        .filter(|(path, _)| !all.contains(path))
+        .map(|(path, hash)| identity_file_record(root, path, hash))
+        .collect();
+    for path in &changes.changed {
+        context.check()?;
+        if !known.contains(path.as_str()) && !admitted(path) {
+            continue;
+        }
+        if let Some(file) = stable_explicit_file(root, path)? {
+            files.push(file);
+        }
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let changed = digest_delta(&stored_hashes, &files);
+    Ok(Some((changed, files)))
+}
+
+/// How one partial refresh applies its deltas.
+#[derive(Clone, Copy)]
+enum RefreshMode<'a> {
+    /// Its own transaction: committed when the refresh finishes.
+    Whole,
+    /// One batch of a staged refresh: written into the stage's open transaction, published by the
+    /// stage's single commit, and reading through the stage's connection so it sees earlier batches.
+    Staged(&'a Stage),
+}
+
+/// The open transaction a staged refresh writes every batch into (work order 02.3). Readers see
+/// the previous generation, labelled `pending` through the `staged_refresh_pending` record, until
+/// [`Stage::publish`] commits; dropping a stage that was not published rolls everything back.
+struct Stage {
+    conn: Rc<rightkit_db::rusqlite::Connection>,
+    published: Cell<bool>,
+    deferred: Cell<usize>,
+    invalidated: RefCell<Vec<String>>,
+}
+
+impl Stage {
+    fn begin(db_path: &Path) -> Result<Self, BlueprintError> {
+        let conn = open_store(db_path)?;
+        conn.set_prepared_statement_cache_capacity(128);
+        conn.execute_batch("BEGIN IMMEDIATE")
+            .map_err(|error| store_error(StoreError::Sqlite(error)))?;
+        Ok(Self {
+            conn: Rc::new(conn),
+            published: Cell::new(false),
+            deferred: Cell::new(0),
+            invalidated: RefCell::new(Vec::new()),
+        })
+    }
+
+    fn view(&self) -> RefreshView {
+        RefreshView::over(Rc::clone(&self.conn))
+    }
+
+    /// Clear the staged label and commit, publishing every staged batch at once.
+    fn publish(&self) -> Result<(), BlueprintError> {
+        crate::store_delta::clear_staged_refresh(&self.conn)
+            .map_err(|error| store_error(StoreError::Sqlite(error)))?;
+        self.conn
+            .execute_batch("COMMIT")
+            .map_err(|error| store_error(StoreError::Sqlite(error)))?;
+        self.published.set(true);
+        Ok(())
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        if !self.published.get() {
+            let _ = self.conn.execute_batch("ROLLBACK");
+        }
+    }
+}
+
+/// Remove a staged-refresh label that no run is applying any more.
+fn clear_staged_label(db_path: &Path) -> Result<(), BlueprintError> {
+    let connection = open_store(db_path)?;
+    crate::store_delta::clear_staged_refresh(&connection)
+        .map_err(|error| store_error(StoreError::Sqlite(error)))
+}
+
 /// Apply a discovered delta that is too large for one partial refresh, over a graph too large for
 /// a full build, as bounded batches of changed files. Each batch is a complete partial refresh
-/// against the post-change file set (its own referrers, vanished-target reset and transaction), so
-/// progress persists batch by batch and an interrupted run resumes from the stored file hashes.
+/// against the post-change file set (its own referrers and vanished-target reset), written into
+/// one open transaction that later batches read through, so a batch sees the earlier ones and a
+/// reader sees none of them: the whole delta publishes with one commit (02.3). Until then the
+/// stored generation is untouched and its answers carry the `pending` label. A failure or deadline
+/// rolls the whole delta back and the next refresh rediscovers it from the stored file hashes.
 /// Deleted files go first so referrers of a deleted file are reset before later batches read them.
-/// A batch whose own rows and referrers still exceed the budget is deferred with the typed error.
+/// A batch whose own rows and referrers still exceed the budget fails with the typed error.
 fn incremental_batches(
     request: &BlueprintRequest,
     context: &RequestContext,
@@ -853,13 +1001,59 @@ fn incremental_batches(
         }
     }
     let total = batches.len();
+    if total == 0 {
+        return Ok(Value::Null);
+    }
     let log = PhaseLog::new(request);
-    let mut last = Value::Null;
+    let staged_paths: Vec<String> = batches.iter().flatten().cloned().collect();
+    {
+        let connection = open_store(db_path)?;
+        crate::store_delta::write_staged_refresh(&connection, &staged_paths)
+            .map_err(|error| store_error(StoreError::Sqlite(error)))?;
+    }
+    let published = stage_batches(request, context, root, db_path, &files, batches, &log);
+    let published = match published {
+        Ok(done) => done,
+        Err(error) => {
+            // The stage rolled back; only its label is left.
+            let _ = clear_staged_label(db_path);
+            return Err(error);
+        }
+    };
+    let mut response = finish_incremental(request, context, root, db_path, &log, published)?;
+    if let Some(object) = response.as_object_mut() {
+        object.insert("batches".into(), json!(total));
+    }
+    Ok(response)
+}
+
+/// What a published refresh reports.
+struct Published {
+    /// Dependents left for the repair batches.
+    deferred: usize,
+    /// Paths the refresh rewrote.
+    invalidated: Vec<String>,
+    /// Files it left as they were.
+    reused: usize,
+}
+
+/// Stage every batch in one transaction and publish it with one commit.
+fn stage_batches(
+    request: &BlueprintRequest,
+    context: &RequestContext,
+    root: &Path,
+    db_path: &Path,
+    files: &[graph::FileRecord],
+    batches: Vec<Vec<String>>,
+    log: &PhaseLog<'_>,
+) -> Result<Published, BlueprintError> {
+    let total = batches.len();
+    let stage = Stage::begin(db_path)?;
     for (index, batch) in batches.into_iter().enumerate() {
         context.check()?;
-        let view = RefreshView::open(db_path)?;
+        let view = stage.view();
         let stored = view.envelope()?;
-        last = incremental_partial(
+        incremental_partial(
             request,
             context,
             root,
@@ -868,16 +1062,72 @@ fn incremental_batches(
             stored,
             Change::Discovered {
                 paths: batch,
-                files: files.clone(),
+                files: files.to_vec(),
             },
-            true,
+            RefreshMode::Staged(&stage),
         )?;
         log.mark("batch", (index + 1) as u64);
     }
-    if let Some(object) = last.as_object_mut() {
-        object.insert("batches".into(), json!(total));
-    }
-    Ok(last)
+    context.check()?;
+    stage.publish()?;
+    log.mark("publish", total as u64);
+    let invalidated = stage.invalidated.take();
+    Ok(Published {
+        deferred: stage.deferred.get(),
+        reused: files.len().saturating_sub(invalidated.len()),
+        invalidated,
+    })
+}
+
+/// The answer to a partial refresh whose deltas are committed: repair the dependents it deferred
+/// (a deadline or cancel leaves the rest recorded for the next refresh, so it is reported, not
+/// returned as a failure of the committed delta) and describe the store.
+fn finish_incremental(
+    request: &BlueprintRequest,
+    context: &RequestContext,
+    root: &Path,
+    db_path: &Path,
+    log: &PhaseLog<'_>,
+    published: Published,
+) -> Result<Value, BlueprintError> {
+    let pending_dependent_repairs = if published.deferred == 0 {
+        0
+    } else {
+        // The delta is committed. A deadline or cancel during the repairs leaves the rest
+        // recorded for the next refresh, so it is reported, not returned as a failure of the
+        // committed delta. Any other error is returned.
+        match repair_pending_dependents(request, context, root, db_path, RepairStamp::Request) {
+            Ok(remaining) => remaining,
+            Err(error)
+                if error.code == BlueprintError::deadline().code
+                    || error.code == BlueprintError::cancelled().code =>
+            {
+                RefreshView::open(db_path)?.dependent_repairs()?.paths.len() as u64
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    log.mark("dependent_repairs", published.deferred as u64);
+    let state = if pending_dependent_repairs == 0 {
+        "fresh"
+    } else {
+        "stale"
+    };
+    let status = post_apply_status(db_path)?;
+    log.mark("status", 0);
+    bounded_generation_response(
+        request,
+        json!({
+            "schemaVersion": 1, "operation": request.method.as_str(), "state": state,
+            "refreshMode": "incremental",
+            "deferredDependents": published.deferred, "pendingDependentRepairs": pending_dependent_repairs,
+            "generationId": status.generation_id, "repoRoot": root.to_string_lossy(), "storePath": db_path.to_string_lossy(),
+            "sourceHash": status.source_hash, "complete": status.complete, "truncationReasons": status.truncation_reasons,
+            "counts": {"nodes": status.nodes, "edges": status.edges, "files": status.files},
+            "sourceClock": request.input.get("sourceClock").cloned().unwrap_or(Value::Null), "eventKind": request.input.get("eventKind").cloned().unwrap_or(Value::Null),
+            "invalidatedPaths": published.invalidated, "reusedFiles": published.reused, "sourceObservation": status.source_observation
+        }),
+    )
 }
 
 /// Largest number of dependents one repair batch rewrites (bogusyogi/rightkit#2014).
@@ -1078,8 +1328,9 @@ fn incremental_partial(
     view: RefreshView,
     stored: StoredEnvelope,
     change: Change,
-    batched: bool,
+    mode: RefreshMode<'_>,
 ) -> Result<Value, BlueprintError> {
+    let batched = matches!(mode, RefreshMode::Staged(_));
     let pending_report: Vec<Value> = match &change {
         Change::Explicit(pending) => pending.clone(),
         Change::Discovered { paths, .. } => paths.iter().cloned().map(Value::String).collect(),
@@ -1237,19 +1488,12 @@ fn incremental_partial(
     if event_kind == EventKind::Rename {
         let old = &paths[0];
         if after_paths.contains(old) || !before_paths.contains(old) {
-            let (stored_nodes, stored_edges, _) = view.counts()?;
-            let stored_rows = stored_nodes.saturating_add(stored_edges);
+            // No full-build fallback for a valid graph (02.3): both ends of the rename are
+            // applied as ordinary discovered changes against the post-change file set.
+            let mut rename_ends = vec![old.clone()];
+            rename_ends.extend(rename_to.clone());
             drop(view);
-            return full_build_or_defer(
-                request,
-                context,
-                root,
-                db_path,
-                &stored,
-                stored_rows,
-                "rename source/destination is inconsistent",
-                json!({"renameFrom": old, "renameTo": rename_to}),
-            );
+            return incremental_batches(request, context, root, db_path, source_files, rename_ends);
         }
     }
 
@@ -1318,10 +1562,17 @@ fn incremental_partial(
         .iter()
         .cloned()
         .collect::<std::collections::BTreeSet<_>>();
-    for path in view.referencing_paths(&changed_paths)? {
-        if before_paths.contains(&path) && after_paths.contains(&path) {
-            ordered.insert(path);
+    // Kept per changed path, so a changed file whose surface turns out unchanged (02.1) can drop
+    // the referrers only it brought in.
+    let mut referrers_of: HashMap<String, std::collections::BTreeSet<String>> = HashMap::new();
+    for path in &changed_paths {
+        let referrers = view.referencing_paths(std::slice::from_ref(path))?;
+        for referrer in &referrers {
+            if before_paths.contains(referrer) && after_paths.contains(referrer) {
+                ordered.insert(referrer.clone());
+            }
         }
+        referrers_of.insert(path.clone(), referrers);
     }
     let mut ordered = ordered.into_iter().collect::<Vec<_>>();
     let mut affected_rows = 0u64;
@@ -1344,7 +1595,7 @@ fn incremental_partial(
     };
     // Dependents left for the durable repair batches (#2014): referrers here, late dependents below.
     let mut deferred_dependents: Vec<String> = Vec::new();
-    if over_budget && !crate::memory::full_graph_fits(stored_rows) {
+    if over_budget {
         // A referrer is a repair, not a rebuild. Over a graph too large for a full build, rebuild
         // the changed files alone when they fit and send their referrers to the pending set,
         // rather than deferring the whole refresh forever (#2014).
@@ -1364,24 +1615,25 @@ fn incremental_partial(
             over_budget = false;
         }
     }
-    if over_budget && discovered && !batched && !crate::memory::full_graph_fits(stored_rows) {
-        // The stored graph is too large for a full build, so deferring would repeat forever.
-        // Apply the delta in bounded batches, each its own transaction (#635).
+    if over_budget && !batched {
+        // No full-build fallback for a valid graph (02.3, ruled 4 Dec): a delta too large for one
+        // partial refresh is applied in bounded batches staged in one transaction and published
+        // once (#635).
         drop(view);
         return incremental_batches(request, context, root, db_path, source_files, changed_paths);
     }
     if over_budget {
         drop(view);
-        return full_build_or_defer(
-            request,
-            context,
-            root,
-            db_path,
-            &stored,
-            stored_rows,
-            "delta too large for a partial refresh",
-            json!({"affectedFiles": ordered.len(), "affectedRows": affected_rows, "totalFiles": after_paths.len()}),
+        let mut error = BlueprintError::new(
+            "blueprint_incremental_deferred_memory_budget",
+            "one refresh batch is above the partial-refresh budget; refresh deferred, stored generation preserved",
         );
+        error.details = Some(json!({
+            "preservedGeneration": true, "trigger": "delta too large for a partial refresh",
+            "detail": {"affectedFiles": ordered.len(), "affectedRows": affected_rows, "totalFiles": after_paths.len()},
+            "generationId": stored.generation_id, "complete": stored.complete, "storedRows": stored_rows,
+        }));
+        return Err(error);
     }
 
     let source_files_by_path: HashMap<&str, &graph::FileRecord> = source_files
@@ -1412,13 +1664,8 @@ fn incremental_partial(
     }
     log.mark("targets", ordered.len() as u64);
 
-    let mut facts_by_path: HashMap<String, graph::FileFacts> = HashMap::new();
-    for target in &ordered {
-        context.check()?;
-        if target_events[target] == EventKind::Delete {
-            continue;
-        }
-        let facts = if changed_set.contains(target.as_str()) {
+    let build_facts = |target: &String| -> Result<graph::FileFacts, BlueprintError> {
+        if changed_set.contains(target.as_str()) {
             // Cross-file calls are resolved once below against the post-change symbol set.
             graph::build_file_facts_from_scan(
                 root,
@@ -1434,13 +1681,100 @@ fn incremental_partial(
                 graph::GraphError::Cancelled => BlueprintError::cancelled(),
                 error => BlueprintError::new("blueprint_incremental_failed", error.to_string()),
             })?
-            .ok_or_else(|| unsupported(&format!("source facts unavailable for {target}")))?
+            .ok_or_else(|| unsupported(&format!("source facts unavailable for {target}")))
         } else {
             view.facts(target)?.ok_or_else(|| {
                 unsupported(&format!("stored source facts unavailable for {target}"))
-            })?
+            })
+        }
+    };
+    let mut facts_by_path: HashMap<String, graph::FileFacts> = HashMap::new();
+    // The changed files first: their surface decides which referrers still need a rewrite.
+    for target in ordered
+        .iter()
+        .filter(|target| changed_set.contains(target.as_str()))
+    {
+        context.check()?;
+        if target_events[target] == EventKind::Delete {
+            continue;
+        }
+        facts_by_path.insert(target.clone(), build_facts(target)?);
+    }
+
+    // Surface hash (02.1): a changed file whose definitions' names, kinds, visibility and
+    // signatures are as stored leaves every dependent as it was, so its referrers are not
+    // re-resolved and its names do not enter the name-transition check below. Source text is read
+    // only for code files; anything else, and any file with no stored hash, counts as changed.
+    let mut hydrated: HashMap<String, graph::FileRecord> = HashMap::new();
+    let mut surface_snapshots: HashMap<String, crate::surface_hash::SurfaceSnapshot> =
+        HashMap::new();
+    let mut surface_unchanged: HashSet<String> = HashSet::new();
+    let mut surface_names: HashSet<String> = HashSet::new();
+    for path in &changed_paths {
+        let Some(facts) = facts_by_path.get(path) else {
+            continue;
         };
-        facts_by_path.insert(target.clone(), facts);
+        if !graph::is_code_path(path) {
+            continue;
+        }
+        if !observed.contains_key(path) && !hydrated.contains_key(path) {
+            if let Some(file) = stable_explicit_file(root, path)? {
+                hydrated.insert(path.clone(), file);
+            }
+        }
+        let text = observed
+            .get(path)
+            .or_else(|| hydrated.get(path))
+            .and_then(|file| file.text.as_deref());
+        let snapshot = crate::surface_hash::compute(path, &facts.nodes, text);
+        if before_paths.contains(path) {
+            let stored_names = view.symbol_names(path)?;
+            let diff = crate::surface_hash::diff(
+                view.surface_hash(path)?.as_deref(),
+                &stored_names,
+                &snapshot,
+            );
+            let kept: HashSet<&str> = std::iter::once(facts.file.id.as_str())
+                .chain(facts.nodes.iter().map(|node| node.id.as_str()))
+                .collect();
+            let ids_stable = view
+                .node_ids(path)?
+                .iter()
+                .all(|id| kept.contains(id.as_str()));
+            let symbols = facts
+                .nodes
+                .iter()
+                .filter(|node| node.kind == "symbol")
+                .count();
+            if diff.unchanged && ids_stable && symbols == stored_names.len() {
+                surface_unchanged.insert(path.clone());
+            } else {
+                surface_names.extend(diff.names);
+            }
+        }
+        surface_snapshots.insert(path.clone(), snapshot);
+    }
+    if !surface_unchanged.is_empty() {
+        let needed: HashSet<&str> = changed_paths
+            .iter()
+            .filter(|path| !surface_unchanged.contains(*path))
+            .filter_map(|path| referrers_of.get(path))
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        ordered
+            .retain(|path| changed_set.contains(path.as_str()) || needed.contains(path.as_str()));
+        let kept_paths: HashSet<&str> = ordered.iter().map(String::as_str).collect();
+        target_events.retain(|path, _| kept_paths.contains(path.as_str()));
+    }
+    log.mark("surface", surface_unchanged.len() as u64);
+
+    for target in &ordered {
+        context.check()?;
+        if facts_by_path.contains_key(target) || target_events[target] == EventKind::Delete {
+            continue;
+        }
+        facts_by_path.insert(target.clone(), build_facts(target)?);
     }
     log.mark("facts", facts_by_path.len() as u64);
 
@@ -1449,14 +1783,17 @@ fn incremental_partial(
     // one to none). Count each changed name before and after, over the symbols the change did not
     // touch, and find the files whose stored edges name those transitions.
     let mut in_changed_before: HashMap<String, usize> = HashMap::new();
-    for path in &changed_paths {
+    for path in changed_paths
+        .iter()
+        .filter(|path| !surface_unchanged.contains(*path))
+    {
         for name in view.symbol_names(path)? {
             *in_changed_before.entry(name).or_default() += 1;
         }
     }
     let mut in_changed_after: HashMap<String, usize> = HashMap::new();
     for (path, facts) in &facts_by_path {
-        if !changed_set.contains(path.as_str()) {
+        if !changed_set.contains(path.as_str()) || surface_unchanged.contains(path) {
             continue;
         }
         for node in &facts.nodes {
@@ -1471,14 +1808,19 @@ fn incremental_partial(
         .filter(|name| in_changed_before.get(*name) != in_changed_after.get(*name))
         .cloned()
         .collect();
-    let mut transition_names = HashSet::new();
+    // The names of a changed surface re-resolve their referrers whether or not a count moved
+    // (`surface_hash::plan_resolve_set`'s rule): the resolver order (02.6) binds through a file's
+    // imports and definitions, which a count of candidates does not capture.
+    let mut transition_names: HashSet<String> = surface_names;
     if !moved_names.is_empty() {
         let others = view.symbols_named(&moved_names)?;
         for name in &moved_names {
             let untouched = others.get(name).map_or(0, |entries| {
                 entries
                     .iter()
-                    .filter(|(_, path)| !changed_set.contains(path.as_str()))
+                    .filter(|(_, path)| {
+                        !changed_set.contains(path.as_str()) || surface_unchanged.contains(path)
+                    })
                     .count()
             });
             let before = untouched + in_changed_before.get(name).copied().unwrap_or(0);
@@ -1513,20 +1855,7 @@ fn incremental_partial(
         late_dependents.push(dependent);
     }
     if !crate::memory::partial_refresh_fits(affected_rows) {
-        if crate::memory::full_graph_fits(stored_rows) {
-            drop(view);
-            return full_build_or_defer(
-                request,
-                context,
-                root,
-                db_path,
-                &stored,
-                stored_rows,
-                "dependents too large for a partial refresh",
-                json!({"affectedFiles": ordered.len() + late_dependents.len(), "affectedRows": affected_rows, "totalFiles": after_paths.len()}),
-            );
-        }
-        // The graph is too large for a full build, so deferring would repeat forever (#2014).
+        // No full-build fallback for a valid graph (02.3, #2014).
         // Apply the changed files and their referrers now, and record the late dependents in the
         // same transaction; bounded repair batches clear them after the commit.
         deferred_dependents.append(&mut late_dependents);
@@ -1641,31 +1970,92 @@ fn incremental_partial(
         graph::resolve_file_facts_edges_with_modules(facts, &resolution_index, Some(&module_index));
     }
     log.mark("resolve", facts_by_path.len() as u64);
+    // Hierarchy, overrides and tests edges are owned by the file that declares them and are
+    // maintained by the same delta (02.2); they no longer wait for a full build.
+    let mut structural: HashMap<String, FactBatch> = HashMap::new();
+    {
+        let connection = view.connection();
+        for (path, facts) in &facts_by_path {
+            if !changed_set.contains(path.as_str()) {
+                continue;
+            }
+            // A discovered change set carries digest-only records; the structural pass reads the
+            // file's own text.
+            let Some(file) = observed.get(path).or_else(|| hydrated.get(path)) else {
+                continue;
+            };
+            let edges = crate::file_structure::structural_edges_for_file(
+                connection,
+                file,
+                &facts.nodes,
+                &facts.edges,
+            )?;
+            if !edges.is_empty() {
+                structural.insert(path.clone(), crate::file_structure::structural_batch(edges));
+            }
+        }
+    }
     drop(view);
 
     let mut deltas = Vec::with_capacity(ordered.len() + noop_paths.len());
     for target in &ordered {
         context.check()?;
         let target_file = source_files_by_path.get(target.as_str()).copied();
-        let provider_batches = if target_events[target] == EventKind::Delete
+        let mut provider_batches = if target_events[target] == EventKind::Delete
             || !changed_set.contains(target.as_str())
         {
             Vec::new()
         } else {
             // Providers read the file itself; a digest-only scan record carries no bytes.
-            let hydrated;
-            let provider_file: &graph::FileRecord = match observed.get(target) {
-                Some(file) => file,
-                None => {
-                    hydrated = stable_explicit_file(root, target)?.ok_or_else(|| {
-                        unsupported(&format!("source facts unavailable for {target}"))
-                    })?;
-                    &hydrated
-                }
-            };
+            let reread;
+            let provider_file: &graph::FileRecord =
+                match observed.get(target).or_else(|| hydrated.get(target)) {
+                    Some(file) => file,
+                    None => {
+                        reread = stable_explicit_file(root, target)?.ok_or_else(|| {
+                            unsupported(&format!("source facts unavailable for {target}"))
+                        })?;
+                        &reread
+                    }
+                };
             provider_batches_for_path(root, provider_file, &provider_file_map)?
         };
-        deltas.push(file_delta_from_graph(
+        if let Some(batch) = structural.remove(target) {
+            provider_batches.push(batch);
+        }
+        // Raw reference rows (02.6) follow the file's own facts: the delta replaces the file's old
+        // rows, and the calls the resolver bound are marked resolved.
+        let refs = (target_events[target] != EventKind::Delete
+            && changed_set.contains(target.as_str()))
+        .then(|| {
+            let text = observed
+                .get(target)
+                .or_else(|| hydrated.get(target))
+                .and_then(|file| file.text.as_deref());
+            let resolved_names = facts_by_path
+                .get(target)
+                .map(|facts| {
+                    facts
+                        .edges
+                        .iter()
+                        .filter(|edge| edge.kind == "CALLS" && edge.target.is_some())
+                        .filter_map(|edge| {
+                            edge.evidence
+                                .first()
+                                .and_then(|evidence| evidence.get("callName"))
+                                .and_then(Value::as_str)
+                                .map(str::to_owned)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            crate::ref_rows::RefUpdate {
+                rows: text
+                    .map_or_else(Vec::new, |text| crate::ref_rows::extract_refs(target, text)),
+                resolved_names,
+            }
+        });
+        let mut delta = file_delta_from_graph(
             target,
             target_events[target],
             facts_by_path.remove(target),
@@ -1676,7 +2066,12 @@ fn incremental_partial(
             config_digest.clone(),
             observation.clone(),
             request,
-        )?);
+        )?;
+        delta.surface_hash = surface_snapshots
+            .get(target)
+            .map(|snapshot| snapshot.hash.clone());
+        delta.refs = refs;
+        deltas.push(delta);
     }
     for path in &noop_paths {
         deltas.push(file_delta_from_graph(
@@ -1696,57 +2091,38 @@ fn incremental_partial(
     deltas.sort_by_key(|delta| !matches!(delta.event_kind, EventKind::Delete));
     log.mark("deltas", deltas.len() as u64);
     context.check()?;
-    let mut connection = open_store(db_path)?;
-    delta_store::apply_file_deltas(
-        &mut connection,
-        &deltas,
-        ApplyOptions {
-            cancellation: Some(context.cancellation.clone()),
-            dependent_repairs,
-            ..ApplyOptions::default()
-        },
-    )
-    .map_err(|error| delta_error(context, error))?;
-    drop(connection);
-    log.mark("apply", 0);
-    let pending_dependent_repairs = if deferred_dependents.is_empty() {
-        0
-    } else {
-        // The delta is committed. A deadline or cancel during the repairs leaves the rest
-        // recorded for the next refresh, so it is reported, not returned as a failure of the
-        // committed delta. Any other error is returned.
-        match repair_pending_dependents(request, context, root, db_path, RepairStamp::Request) {
-            Ok(remaining) => remaining,
-            Err(error)
-                if error.code == BlueprintError::deadline().code
-                    || error.code == BlueprintError::cancelled().code =>
-            {
-                RefreshView::open(db_path)?.dependent_repairs()?.paths.len() as u64
-            }
-            Err(error) => return Err(error),
+    let apply_options = ApplyOptions {
+        cancellation: Some(context.cancellation.clone()),
+        dependent_repairs,
+        ..ApplyOptions::default()
+    };
+    match mode {
+        RefreshMode::Whole => {
+            let mut connection = open_store(db_path)?;
+            delta_store::apply_file_deltas(&mut connection, &deltas, apply_options)
+                .map_err(|error| delta_error(context, error))?;
         }
+        RefreshMode::Staged(stage) => {
+            delta_store::apply_file_deltas_on(&stage.conn, &deltas, &apply_options)
+                .map_err(|error| delta_error(context, error))?;
+        }
+    }
+    log.mark("apply", 0);
+    let published = Published {
+        deferred: deferred_dependents.len(),
+        reused: source_files.len().saturating_sub(ordered.len()),
+        invalidated: ordered,
     };
-    log.mark("dependent_repairs", deferred_dependents.len() as u64);
-    let state = if pending_dependent_repairs == 0 {
-        "fresh"
-    } else {
-        "stale"
-    };
-    let status = post_apply_status(db_path)?;
-    log.mark("status", 0);
-    bounded_generation_response(
-        request,
-        json!({
-            "schemaVersion": 1, "operation": request.method.as_str(), "state": state,
-            "refreshMode": "incremental",
-            "deferredDependents": deferred_dependents.len(), "pendingDependentRepairs": pending_dependent_repairs,
-            "generationId": status.generation_id, "repoRoot": root.to_string_lossy(), "storePath": db_path.to_string_lossy(),
-            "sourceHash": status.source_hash, "complete": status.complete, "truncationReasons": status.truncation_reasons,
-            "counts": {"nodes": status.nodes, "edges": status.edges, "files": status.files},
-            "sourceClock": request.input.get("sourceClock").cloned().unwrap_or(Value::Null), "eventKind": request.input.get("eventKind").cloned().unwrap_or(Value::Null),
-            "invalidatedPaths": ordered, "reusedFiles": source_files.len().saturating_sub(ordered.len()), "sourceObservation": status.source_observation
-        }),
-    )
+    if let RefreshMode::Staged(stage) = mode {
+        // The stage's single commit publishes this batch with the others; repairs and the
+        // response follow it.
+        stage
+            .deferred
+            .set(stage.deferred.get() + published.deferred);
+        stage.invalidated.borrow_mut().extend(published.invalidated);
+        return Ok(Value::Null);
+    }
+    finish_incremental(request, context, root, db_path, &log, published)
 }
 
 fn normalize_digest(value: &str) -> String {
@@ -1871,6 +2247,7 @@ fn file_delta_from_graph(
         source_observation: Some(
             json!({"sourceClock": request.input.get("sourceClock"), "eventKind": request.input.get("eventKind"), "paths": request.input.get("paths"), "head": observation.as_ref().map(|value| value.head.clone()), "dirty": observation.as_ref().map(|value| value.dirty), "statusDigest": observation.as_ref().map(|value| value.status_digest.clone()), "sealedAtUnixMs": now_unix_ms()}),
         ),
+        mtime_ms: file.and_then(|file| crate::inventory_check::mtime_ms(&file.absolute_path)),
         ..FileDelta::default()
     };
     if let Some(facts) = facts {
@@ -1930,10 +2307,6 @@ pub(crate) enum VerifiedConstructionReason {
     /// provider than this build supports. The graph is a rebuildable index, so
     /// it is set aside (never deleted) and rebuilt fresh (#482).
     IncompatibleGeneration,
-    /// A refresh whose delta is too large for a partial refresh rebuilds the graph in place,
-    /// within `memory::FULL_GRAPH_BYTE_BUDGET` (#635). The store is replaced in one transaction,
-    /// so nothing is set aside.
-    IncrementalFallback,
 }
 
 impl VerifiedConstructionReason {
@@ -1943,7 +2316,6 @@ impl VerifiedConstructionReason {
             Self::UnrecoverableCorruption => "unrecoverable_corruption",
             Self::NewerSchema => "newer_schema",
             Self::IncompatibleGeneration => "incompatible_generation",
-            Self::IncrementalFallback => "incremental_fallback",
         }
     }
 }
@@ -2210,9 +2582,10 @@ fn build_and_publish(
         "statusDigest": git_identity.as_ref().map(|observation| observation.status_digest.clone()),
         "sealedAtUnixMs": now_unix_ms(),
     });
-    store::save_generation(
+    store::save_generation_with(
         &mut connection,
         &to_store_generation(&graph, observation.clone()),
+        |transaction| write_surface_and_refs(transaction, root, &graph, context),
     )
     .map_err(store_error)?;
     store::restore_named_snapshots(&connection, &carried_snapshots).map_err(store_error)?;
@@ -2342,6 +2715,109 @@ fn build_and_publish(
     )
 }
 
+/// Fill `files.surface_hash` (02.1) and the raw reference rows (`refs`, 02.6) for every code file
+/// of a complete build, inside the transaction that publishes the graph. Each file is read once
+/// and only when its bytes still match the digest the graph was built from, so a file edited since
+/// the scan keeps a NULL hash (a changed surface) and no rows. Memory holds one file's nodes at a
+/// time. A cancelled request stops early; what is missing reads as a changed surface.
+fn write_surface_and_refs(
+    connection: &rightkit_db::rusqlite::Connection,
+    root: &Path,
+    graph: &GraphGeneration,
+    context: &RequestContext,
+) -> Result<(), StoreError> {
+    let mut node_indexes: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut digests: HashMap<&str, &str> = HashMap::new();
+    for (index, node) in graph.nodes.iter().enumerate() {
+        let Some(path) = node.path.as_deref() else {
+            continue;
+        };
+        if node.kind == "file" {
+            if let Some(digest) = node
+                .evidence
+                .first()
+                .and_then(|evidence| evidence.get("contentHash"))
+                .and_then(Value::as_str)
+            {
+                digests.insert(path, digest);
+            }
+        } else {
+            node_indexes.entry(path).or_default().push(index);
+        }
+    }
+    let mut resolved_names: HashMap<&str, std::collections::BTreeSet<String>> = HashMap::new();
+    for edge in graph
+        .edges
+        .iter()
+        .filter(|edge| edge.kind == "CALLS" && edge.target.is_some())
+    {
+        let first = edge.evidence.first();
+        if let (Some(path), Some(name)) = (
+            first
+                .and_then(|evidence| evidence.get("path"))
+                .and_then(Value::as_str),
+            first
+                .and_then(|evidence| evidence.get("callName"))
+                .and_then(Value::as_str),
+        ) {
+            resolved_names
+                .entry(path)
+                .or_default()
+                .insert(name.to_owned());
+        }
+    }
+    let mut paths: Vec<&str> = digests
+        .keys()
+        .copied()
+        .filter(|path| graph::is_code_path(path))
+        .collect();
+    paths.sort_unstable();
+    for path in paths {
+        if context.cancellation.is_cancelled() {
+            break;
+        }
+        let absolute = root.join(path);
+        let too_large = fs::metadata(&absolute)
+            .map(|metadata| metadata.len() > MAX_SOURCE_FILE_BYTES)
+            .unwrap_or(true);
+        if too_large {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&absolute) else {
+            continue;
+        };
+        if normalize_digest(&crate::identity::content_digest(&bytes))
+            != normalize_digest(digests[path])
+        {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        let nodes: Vec<crate::model::GraphNode> = node_indexes
+            .get(path)
+            .map(|indexes| {
+                indexes
+                    .iter()
+                    .map(|index| graph.nodes[*index].clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let snapshot = crate::surface_hash::compute(path, &nodes, Some(text.as_ref()));
+        connection.execute(
+            "UPDATE files SET surface_hash = ?1 WHERE path = ?2",
+            rightkit_db::rusqlite::params![snapshot.hash, path],
+        )?;
+        crate::ref_rows::apply_ref_update(
+            connection,
+            path,
+            &crate::ref_rows::RefUpdate {
+                rows: crate::ref_rows::extract_refs(path, &text),
+                resolved_names: resolved_names.get(path).cloned().unwrap_or_default(),
+            },
+        )?;
+    }
+    Ok(())
+}
+
 /// Sets an unusable store aside as `<db>.corrupt-<unix-ms>` (unreadable store) or
 /// `<db>.replaced-<unix-ms>` (newer or incompatible schema, which is never labelled corrupt,
 /// MDP-011/MDP-047) (main file and sidecars; nothing is deleted) and returns where it went. The caller's request
@@ -2408,9 +2884,6 @@ fn record_construction_event(
         }
         VerifiedConstructionReason::NewerSchema => {
             json!({"storePath":db_path,"storeExisted":true,"newerSchema":true,"supportedSchema":crate::migrations::SCHEMA_VERSION,"quarantinedTo":quarantined_to})
-        }
-        VerifiedConstructionReason::IncrementalFallback => {
-            json!({"storePath":db_path,"storeExisted":true,"deltaTooLargeForPartialRefresh":true})
         }
     };
     let record = json!({"schemaVersion":1,"phase":phase,"caller":{"requestId":request.request_id,"operation":request.method.as_str()},"verifiedReason":reason.code(),"evidence":evidence,"resultingGeneration":generation});

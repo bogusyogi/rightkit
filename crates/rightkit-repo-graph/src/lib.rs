@@ -28,10 +28,12 @@ pub mod findings;
 pub mod freshness;
 pub mod graph;
 pub mod graph_dir;
+pub mod hook;
 pub mod html_map;
 pub mod hybrid_task;
 pub mod identity;
 pub mod index;
+mod indexed_read;
 pub mod memory;
 pub mod migrations;
 pub mod model;
@@ -42,6 +44,7 @@ pub mod service;
 pub mod skeletonization;
 pub mod skeletonization_extended;
 pub mod store;
+pub mod text_verbs;
 pub mod watch;
 
 pub use api::{
@@ -159,6 +162,8 @@ mod qa_env;
 
 pub mod comment_claims;
 pub mod conformance_verifier;
+pub mod diagnostic_problem;
+pub mod diagnostic_store;
 pub mod dirty_files;
 pub mod freshness_barrier;
 pub mod graph_views;
@@ -169,10 +174,36 @@ pub mod lib_rules_baseline;
 pub mod lib_rules_exceptions;
 pub mod live_overlay;
 pub mod neighborhood;
+pub mod one_shot_check;
 pub mod orientation_evidence;
 pub mod publication_policy;
 pub mod run_ledger;
 pub mod scope_grant;
+pub mod sensor_adapters;
+pub mod sensor_key;
+pub mod sensor_scheduler;
 pub mod store_ops;
 pub mod traversal_cursor;
 pub mod traverse_store;
+
+// Blueprint package 02 (incremental proof).
+pub mod answer_verify;
+pub mod certificate;
+pub mod file_structure;
+pub mod head_move;
+pub mod inventory_check;
+pub mod reconcile_policy;
+pub mod ref_rows;
+pub mod resolver_order;
+pub mod staged_refresh;
+pub mod surface_hash;
+
+// Blueprint package 05 (diagnostic delivery).
+pub mod agent_line;
+pub mod change_baseline;
+pub mod change_delivery;
+pub mod delivery_event;
+pub mod shared_regression;
+pub mod suppression_detect;
+pub mod work_condition;
+pub mod work_store;

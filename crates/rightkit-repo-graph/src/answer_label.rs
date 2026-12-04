@@ -222,7 +222,17 @@ fn build_label(
     })
 }
 
+/// The freshness label: the receipt's state, refined by the answer-time hash check of the cited
+/// files when the engine ran one (02.5).
 fn freshness_part(result: &Value) -> Value {
+    let base = receipt_freshness_part(result);
+    match result.get("citedHashCheck") {
+        Some(check) => crate::answer_verify::refine(base, check),
+        None => base,
+    }
+}
+
+fn receipt_freshness_part(result: &Value) -> Value {
     let receipt = result.get("freshnessReceipt");
     let state = receipt
         .and_then(|receipt| receipt.get("freshness"))
@@ -330,7 +340,7 @@ fn count_tiers(value: &Value, counts: &mut BTreeMap<String, u64>, budget: &mut u
 
 /// Operations whose answer depends on every file in the inventory, because a new caller can
 /// appear in any file (architecture, "Forward and reverse questions").
-fn reverse_dependent(method: Operation) -> bool {
+pub(crate) fn reverse_dependent(method: Operation) -> bool {
     matches!(
         method,
         Operation::Impact
@@ -358,11 +368,23 @@ fn completeness_part(
     let mut causes = Vec::<&'static str>::new();
     // No certificate exists yet, so nothing may say `exact`.
     causes.push("no_certificate");
+    let mut inventory_basis = Value::Null;
     if reverse_dependent(method) {
-        causes.push("inventory_unverified");
-    }
-    if matches!(method, Operation::Impact | Operation::Changes) {
-        causes.push("hierarchy_and_test_edges_full_build_only");
+        // The read-only inventory check (02.12) lifts the cause only when nothing differs.
+        let check = result.get("inventoryCheck");
+        let (unverified, extra) = crate::inventory_check::causes(check);
+        if unverified {
+            causes.push("inventory_unverified");
+        }
+        if let Some(extra) = extra {
+            causes.push(extra);
+        }
+        if let Some(check) = check {
+            inventory_basis = json!({
+                "inventory": check.get("inventory").cloned().unwrap_or(Value::Null),
+                "stalePaths": check.get("stalePaths").cloned().unwrap_or(Value::Null),
+            });
+        }
     }
     match freshness.get("state").and_then(Value::as_str) {
         Some("stale") => causes.push("stale_sources"),
@@ -387,11 +409,15 @@ fn completeness_part(
     if by_tier.get("UNRESOLVED").copied().unwrap_or(0) > 0 {
         causes.push("unresolved_references");
     }
+    if result.get("stagedRepair").is_some() {
+        causes.push("generation_pending");
+    }
     let level = if ranked { "ranked" } else { "lower_bound" };
     json!({
         "level": level,
         "causes": causes,
         "certificate": Value::Null,
+        "inventory": inventory_basis,
         "emptyResultIsProof": false,
     })
 }

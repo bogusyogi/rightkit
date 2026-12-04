@@ -869,6 +869,10 @@ pub struct NativeWatcher {
     snapshot_retry_at: Option<Instant>,
     last_snapshot_failure: Option<String>,
     previous_git_head: Option<String>,
+    /// When the previous poll ran and the usual gap between polls, so a sleep shows as a gap far
+    /// beyond it (`reconcile_policy::Trigger::Resume`).
+    last_poll_at: Option<Instant>,
+    typical_poll_gap: Duration,
     _native_watcher: TypedWatcher,
 }
 
@@ -932,6 +936,11 @@ fn git_marker(root: &Path) -> Option<GitMarker> {
     marker[0].map(|_| GitMarker(marker, nested))
 }
 
+/// Floor of the poll gap a sleep is measured against: a poll gap must exceed
+/// `SLEEP_GAP_FACTOR` times this before it reads as the machine having slept, so a watcher polled
+/// only on activity does not reconcile after every idle spell.
+const MIN_POLL_GAP_FOR_SLEEP: Duration = Duration::from_secs(6);
+
 impl NativeWatcher {
     /// Backstop interval: the long healthy interval while native events have
     /// no gap, the base interval while degraded/overflowed.
@@ -983,6 +992,8 @@ impl NativeWatcher {
             snapshot_retry_at: None,
             last_snapshot_failure: None,
             previous_git_head,
+            last_poll_at: None,
+            typical_poll_gap: Duration::ZERO,
             _native_watcher: native_watcher,
         };
         watcher.emit("started", None);
@@ -1335,7 +1346,41 @@ impl NativeWatcher {
         if overflowed {
             native_events.clear();
         }
-        let snapshot_forced = force_snapshot || overflowed;
+        // The reconcile policy (02.9) names the cases where events cannot be trusted. Overflow is
+        // judged above; a gap far beyond the usual poll gap means the machine slept and events
+        // were lost. A HEAD move is handled by the `.git/HEAD` marker event, which reads only the
+        // changed paths, and the long backstop keeps the configured interval (00.2 has not
+        // measured the snapshot's cost), so neither forces a snapshot here.
+        let since_last_tick = self
+            .last_poll_at
+            .map_or(Duration::ZERO, |at| now.duration_since(at));
+        let policy_trigger =
+            crate::reconcile_policy::decide(&crate::reconcile_policy::Observation {
+                reconciled_since_start: true,
+                event_gap: overflowed,
+                head_at_last_reconcile: self.previous_git_head.clone(),
+                head_now: current_git_head.clone(),
+                since_last_tick,
+                tick_interval: self.typical_poll_gap.max(MIN_POLL_GAP_FOR_SLEEP),
+                since_last_reconcile: self
+                    .last_snapshot_at
+                    .map_or(Duration::ZERO, |at| at.elapsed()),
+            });
+        let slept = policy_trigger == Some(crate::reconcile_policy::Trigger::Resume);
+        if slept {
+            self.emit(
+                "resume_reconcile",
+                Some(format!("{}s", since_last_tick.as_secs())),
+            );
+        } else if self.last_poll_at.is_some() {
+            self.typical_poll_gap = if self.typical_poll_gap.is_zero() {
+                since_last_tick
+            } else {
+                (self.typical_poll_gap.saturating_mul(3) + since_last_tick) / 4
+            };
+        }
+        self.last_poll_at = Some(now);
+        let snapshot_forced = force_snapshot || overflowed || slept;
         // Notifications for ignored/generated paths are still observations,
         // but they do not identify a source event. Keep the snapshot drift
         // backstop active when filtering removed every queued event; otherwise

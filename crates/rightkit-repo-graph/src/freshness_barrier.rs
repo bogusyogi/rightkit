@@ -246,14 +246,6 @@ fn observe(
     Ok(receipt)
 }
 
-fn error_barrier_result(error: &BlueprintError) -> &'static str {
-    if error.code == "deadline_exceeded" {
-        "timeout"
-    } else {
-        "gap_blocked"
-    }
-}
-
 /// Mark the journal superseded and unlatch the gap after a discovery refresh has re-read every
 /// digest, and record the barrier receipt, in one transaction. A gap owed to a phase-2 product
 /// (`doc`, `semantic`) stays latched: only `phase2_seal` clears those.
@@ -305,6 +297,10 @@ fn persist_receipt(
     transaction.commit().map_err(sqlite_error)
 }
 
+/// The read-only barrier (02.11): it verifies the store against the clocks and the live source and
+/// returns a receipt. It never refreshes, never writes the receipt and leaves the store's bytes
+/// unchanged. A caller that wants the graph brought up to date runs `refresh` first, the one
+/// explicit write, and then asks for the barrier.
 fn barrier(
     request: &BlueprintRequest,
     context: &RequestContext,
@@ -312,79 +308,43 @@ fn barrier(
     db_path: &Path,
 ) -> Result<Value, BlueprintError> {
     let started = Instant::now();
-    let before = observe_store(context, root, db_path)?;
-    let target_clock = before.state.source_clock;
-    let mut barrier_result = "caught_up";
-    let mut error: Option<BlueprintError> = None;
-    let mut reconciled = false;
-    let mut refresh_mode = Value::Null;
-    if !caught_up_now(&before) {
-        reconciled = true;
-        match engine::refresh_publish(request, context, root, db_path) {
-            Ok(value) => {
-                refresh_mode = value.get("refreshMode").cloned().unwrap_or(Value::Null);
-            }
-            Err(failure) => {
-                if failure.code == "request_cancelled" {
-                    return Err(failure);
-                }
-                barrier_result = error_barrier_result(&failure);
-                error = Some(failure);
-            }
-        }
-    }
-    context.check().or_else(|failure| {
-        if failure.code == "request_cancelled" {
-            Err(failure)
-        } else {
-            Ok(())
-        }
-    })?;
-    let after = observe_store(context, root, db_path).unwrap_or(before);
-    if barrier_result == "caught_up" && !after.state.clocks_caught_up() && !reconciled {
-        barrier_result = if after.state.event_gap {
-            "gap_blocked"
-        } else {
-            "timeout"
-        };
-    }
+    let observed = observe_store(context, root, db_path)?;
+    let target_clock = observed.state.source_clock;
+    let caught_up = caught_up_now(&observed);
+    let barrier_result = if caught_up {
+        "caught_up"
+    } else if observed.state.event_gap {
+        "gap_blocked"
+    } else {
+        "timeout"
+    };
     let mut receipt = base_receipt(
         root,
-        &after,
+        &observed,
         barrier_result,
-        format!("generation-{}", random_uuid()),
+        format!(
+            "generation-readonly-{}-{}",
+            observed.generation_id,
+            random_uuid()
+        ),
         json!({
+            "readOnly": true,
             "targetClock": target_clock,
             "elapsedMs": started.elapsed().as_millis() as u64,
             "allowDegraded": request.input.get("allowDegraded").and_then(Value::as_bool).unwrap_or(false),
-            "reconciled": reconciled,
-            "refreshMode": refresh_mode,
-            "error": error.as_ref().map(|failure| failure.message.clone()),
+            "pendingEvents": observed.state.pending_events,
+            "pendingDependentRepairs": observed.state.pending_dependent_repairs,
+            "next": if caught_up { Value::Null } else { json!("blueprint refresh") },
         }),
     );
-    persist_receipt(
-        db_path,
-        &receipt,
-        reconciled && barrier_result == "caught_up",
-    )?;
     if let Value::Object(object) = &mut receipt {
         object.insert("schemaVersion".into(), json!(1));
         object.insert("operation".into(), json!(request.method.as_str()));
         object.insert(
             "state".into(),
-            json!(if barrier_result == "caught_up" {
-                "fresh"
-            } else {
-                "stale"
-            }),
+            json!(if caught_up { "fresh" } else { "stale" }),
         );
-        object.insert("freshnessReceipt".into(), after.freshness);
-        if let Some(failure) = error {
-            object.insert(
-                "error".into(),
-                json!({"code": failure.code, "message": failure.message, "details": failure.details}),
-            );
-        }
+        object.insert("freshnessReceipt".into(), observed.freshness);
     }
     Ok(receipt)
 }

@@ -208,6 +208,12 @@ pub const KEY_AGENT_BROWSER_MINUTES: &str = "agentBrowserSessionMinutes";
 /// the fixed install locations, then PATH. A path names a program the engine starts, so setting one
 /// is a change that makes things less safe and needs the host app PIN.
 pub const KEY_AGENT_CLI_PATH: &str = "agentCliPath";
+/// The agent's specialist roles may run. Off by default, owner-only.
+pub const KEY_AGENT_SPECIALISTS: &str = "agentSpecialists";
+/// The agent's memory is scoped per domain. Owner-only.
+pub const KEY_AGENT_MEMORY_SCOPED: &str = "agentMemoryScoped";
+/// A rule that acts on another device asks for confirmation on that device. Owner-only.
+pub const KEY_RULE_DEVICE_CONFIRM: &str = "ruleDeviceConfirm";
 /// The most `chatUnlockMinutes` accepted (one week).
 pub const HARD_CHAT_UNLOCK_MINUTES: u64 = 10_080;
 /// `agentBrowserSessionMinutes`: default and ceiling.
@@ -280,17 +286,20 @@ pub const PROTECTED_KEYS: &[&str] = &[
     KEY_ASSISTANT_ESCALATE,
     KEY_ASSISTANT_QUIET_HOURS,
     KEY_TOOLS,
+    KEY_AGENT_SPECIALISTS,
+    KEY_AGENT_MEMORY_SCOPED,
+    KEY_RULE_DEVICE_CONFIRM,
 ];
 
 /// Whether `key` is one of the owner-only security settings. Also true for any other
-/// `remoteFormFill*` or `remoteScreen*` key, so a later addition is protected by default.
+/// `remoteFormFill*`, `remoteScreen*` or `agentDomains*` key, so a later addition is protected by default.
 pub fn is_protected(key: &str) -> bool {
     PROTECTED_KEYS.contains(&key) || PROTECTED_PREFIXES.iter().any(|p| key.starts_with(p))
 }
 
 /// The prefixes that make any key under them owner-only (`is_protected`), so a later addition is
 /// protected by default. Mirrored in `HubBridge.swift`, Windows `settings.rs` and `api.ts`.
-pub const PROTECTED_PREFIXES: &[&str] = &["remoteFormFill", "remoteScreen"];
+pub const PROTECTED_PREFIXES: &[&str] = &["remoteFormFill", "remoteScreen", "agentDomains"];
 
 /// Defaults, as docs/settings.md states them.
 pub const DEFAULT_READ_MAX_BYTES: u64 = 1024 * 1024;

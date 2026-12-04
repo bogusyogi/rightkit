@@ -259,6 +259,20 @@ pub const LATEST_SCHEMA_VERSION: u32 = SCHEMA_VERSION;
 /// Persist one complete generation in one SQLite transaction.  Existing graph
 /// rows are replaced only when the envelope replacement can commit too.
 pub fn save_generation(conn: &mut Connection, generation: &Generation) -> Result<(), StoreError> {
+    save_generation_with(conn, generation, |_| Ok(()))
+}
+
+/// [`save_generation`] with `extra` run inside the same transaction after the graph rows are
+/// written and before the commit, so rows derived from the graph (surface hashes, raw reference
+/// rows) are published with it and never trail it.
+pub fn save_generation_with<F>(
+    conn: &mut Connection,
+    generation: &Generation,
+    extra: F,
+) -> Result<(), StoreError>
+where
+    F: FnOnce(&Connection) -> Result<(), StoreError>,
+{
     let generation_id = generation
         .generation_id()
         .ok_or_else(|| StoreError::InvalidGeneration("manifest.generationId is required".into()))?
@@ -284,6 +298,7 @@ pub fn save_generation(conn: &mut Connection, generation: &Generation) -> Result
         insert_edge(&tx, edge, &generation_id)?;
     }
     replace_document_rows(&tx, generation, &generation_id)?;
+    extra(&tx)?;
     write_envelope(&tx, generation)?;
     tx.commit()?;
     Ok(())
@@ -309,6 +324,20 @@ pub fn load_path_nodes(conn: &Connection, path: &str) -> Result<Vec<Value>, Stor
 /// Edge rows leaving one node id (#635).
 pub fn load_node_edges(conn: &Connection, source: &str) -> Result<Vec<Value>, StoreError> {
     load_edges(conn, Some(source))
+}
+
+/// Node rows of one source path with their global node ordinals, for readers that rebuild the
+/// generation's node order from a partial read.
+pub fn load_path_nodes_ordered(
+    conn: &Connection,
+    path: &str,
+) -> Result<Vec<(i64, Value)>, StoreError> {
+    load_nodes_ordinal(conn, Some(path))
+}
+
+/// Edge rows arriving at one node id, through the target index.
+pub fn load_edges_to_node(conn: &Connection, target: &str) -> Result<Vec<Value>, StoreError> {
+    load_edges_by(conn, "target", Some(target))
 }
 
 /// One node row by id without reading the graph: a symbol by its primary key, a file by its
@@ -940,6 +969,16 @@ fn insert_edge(tx: &Transaction<'_>, edge: &Value, generation_id: &str) -> Resul
 /// Node rows as JSON values; `path` narrows the read to one source path through the
 /// path indexes, so a partial refresh never reads the whole graph (#635).
 fn load_nodes(conn: &Connection, path: Option<&str>) -> Result<Vec<Value>, StoreError> {
+    Ok(load_nodes_ordinal(conn, path)?
+        .into_iter()
+        .map(|(_, value)| value)
+        .collect())
+}
+
+fn load_nodes_ordinal(
+    conn: &Connection,
+    path: Option<&str>,
+) -> Result<Vec<(i64, Value)>, StoreError> {
     let by_path = if path.is_some() {
         " WHERE path = ?1"
     } else {
@@ -1047,16 +1086,27 @@ fn load_nodes(conn: &Connection, path: Option<&str>) -> Result<Vec<Value>, Store
         }
     }
     ordered.sort_by_key(|(ordinal, rowid, _)| (*ordinal, *rowid));
-    Ok(ordered.into_iter().map(|(_, _, value)| value).collect())
+    Ok(ordered
+        .into_iter()
+        .map(|(ordinal, _, value)| (ordinal, value))
+        .collect())
 }
 
 /// Edge rows as JSON values; `source` narrows the read to the edges leaving one node through
 /// the source index (#635).
 fn load_edges(conn: &Connection, source: Option<&str>) -> Result<Vec<Value>, StoreError> {
+    load_edges_by(conn, "source", source)
+}
+
+fn load_edges_by(
+    conn: &Connection,
+    column: &str,
+    source: Option<&str>,
+) -> Result<Vec<Value>, StoreError> {
     let by_source = if source.is_some() {
-        " WHERE source = ?1"
+        format!(" WHERE {column} = ?1")
     } else {
-        ""
+        String::new()
     };
     let mut statement = conn.prepare(&format!("SELECT id,kind,source,target,confidence,resolved,specifier,evidence,confidence_tier,extra,generation_id FROM edges{by_source} ORDER BY rowid"))?;
     let mut rows = statement.query(rusqlite::params_from_iter(source))?;

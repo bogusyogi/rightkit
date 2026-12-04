@@ -177,6 +177,11 @@ impl ConfidenceTier {
     }
 }
 
+/// True when `path` has a language the graph builds facts for.
+pub fn is_code_path(path: &str) -> bool {
+    language_for_path(path).is_some()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileRecord {
     pub path: String,
@@ -2221,10 +2226,108 @@ fn bind_ambiguous_calls_to_imports(edges: &mut Vec<GraphEdge>, nodes: &[GraphNod
     edges.extend(bound);
 }
 
+/// The files each source file imports, from the resolved `IMPORTS` edges of `edges`.
+fn imported_files_by_source(edges: &[GraphEdge]) -> HashMap<String, Vec<String>> {
+    let mut imported: HashMap<String, Vec<String>> = HashMap::new();
+    for edge in edges.iter().filter(|edge| edge.kind == "IMPORTS") {
+        if let (Some(from), Some(to)) = (
+            edge.source.strip_prefix("file:"),
+            edge.target.as_deref().and_then(|t| t.strip_prefix("file:")),
+        ) {
+            let paths = imported.entry(from.to_owned()).or_default();
+            if !paths.iter().any(|path| path == to) {
+                paths.push(to.to_owned());
+            }
+        }
+    }
+    imported
+}
+
+/// A definition as the resolver order sees it. Only the id, path and name are read, because a
+/// full build and an incremental refresh both hold them (the refresh indexes identity stand-ins),
+/// so both bind a call the same way. The container comes from the id, `symbol:<path>::<qualified>`.
+/// Visibility is not in the index, so no candidate counts as exported and step 5 does not fire.
+fn resolver_candidate(node: &GraphNode) -> crate::resolver_order::Candidate {
+    let path = node.path.clone().unwrap_or_default();
+    let qualified = node
+        .id
+        .strip_prefix("symbol:")
+        .and_then(|rest| rest.strip_prefix(path.as_str()))
+        .and_then(|rest| rest.strip_prefix("::"))
+        .unwrap_or_default();
+    let container = qualified
+        .rsplit_once("::")
+        .or_else(|| qualified.rsplit_once('.'))
+        .and_then(|(container, _)| container.rsplit([':', '.']).next())
+        .filter(|container| !container.is_empty())
+        .map(str::to_owned);
+    crate::resolver_order::Candidate {
+        id: node.id.clone(),
+        path,
+        name: node.name.clone().unwrap_or_default(),
+        exported: false,
+        container,
+    }
+}
+
+/// Bind one call through the resolver order (work order 02.6) when its file is Rust, TypeScript
+/// or Python. The scope facts the graph holds at this point are the file's own definitions (the
+/// local scope) and the files it imports (the import step); other languages return `None` and keep
+/// the name-count rule.
+fn resolve_by_order(
+    edge: &GraphEdge,
+    name: &str,
+    candidates: &[&GraphNode],
+    imports: &HashMap<String, Vec<String>>,
+) -> Option<crate::resolver_order::Resolution> {
+    let first = edge.evidence.first()?;
+    let from_path = first.get("path").and_then(Value::as_str)?;
+    let language = crate::resolver_order::Language::from_path(from_path)?;
+    let definitions: Vec<crate::resolver_order::Candidate> = candidates
+        .iter()
+        .map(|node| resolver_candidate(node))
+        .collect();
+    let mut scope = crate::resolver_order::Scope::default();
+    let mut same_file = definitions
+        .iter()
+        .filter(|candidate| candidate.path == from_path);
+    if let (Some(only), None) = (same_file.next(), same_file.next()) {
+        scope.locals.insert(name.to_owned(), only.id.clone());
+    }
+    if let Some(paths) = imports.get(from_path) {
+        scope.imports.insert(name.to_owned(), paths.clone());
+    }
+    let reference = crate::resolver_order::Reference {
+        from_path: from_path.to_owned(),
+        name: name.to_owned(),
+        qualifier: first
+            .get("qualifier")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        enclosing_container: None,
+    };
+    Some(crate::resolver_order::resolve(
+        language,
+        &reference,
+        &scope,
+        &definitions,
+    ))
+}
+
+/// The confidence tier a resolver rank names: 4 exact, 3 unique-but-unbound, 2 name match.
+fn tier_for_rank(rank: u8) -> ConfidenceTier {
+    match rank {
+        4 => ConfidenceTier::ExactResolution,
+        3 => ConfidenceTier::SameFileLexical,
+        _ => ConfidenceTier::CrossFileHeuristic,
+    }
+}
+
 fn resolve_edges_with_index(
     mut edges: Vec<GraphEdge>,
     functions: &HashMap<String, Vec<&GraphNode>>,
 ) -> Vec<GraphEdge> {
+    let imports = imported_files_by_source(&edges);
     for edge in &mut edges {
         if !matches!(edge.kind.as_str(), "CALLS" | "TESTS") || edge.target.is_some() {
             continue;
@@ -2239,7 +2342,18 @@ fn resolve_edges_with_index(
             continue;
         };
         if let Some(candidates) = functions.get(&name) {
-            if candidates.len() == 1 {
+            let ordered = resolve_by_order(edge, &name, candidates, &imports)
+                .filter(|resolution| resolution.target.is_some());
+            if let Some(resolution) = ordered {
+                let tier = tier_for_rank(resolution.rank);
+                edge.target = resolution.target;
+                edge.evidence.iter_mut().for_each(|evidence| {
+                    if let Some(object) = evidence.as_object_mut() {
+                        object.insert("resolved".into(), Value::Bool(true));
+                    }
+                });
+                edge.evidence.push(json!({"confidenceTier":tier.as_str(),"confidence":tier.score(),"resolverStep":resolution.step.map_or(0, |step| step as u8)}));
+            } else if candidates.len() == 1 {
                 edge.target = Some(candidates[0].id.clone());
                 edge.evidence.iter_mut().for_each(|evidence| {
                     if let Some(object) = evidence.as_object_mut() {

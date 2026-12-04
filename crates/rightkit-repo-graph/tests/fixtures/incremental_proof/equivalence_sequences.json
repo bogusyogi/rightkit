@@ -1,0 +1,28 @@
+{
+  "fixture": "equivalence-dedicated",
+  "workOrder": "02.7",
+  "tree": "tree",
+  "sequences": 1000,
+  "seedStart": 1,
+  "stepsPerSequence": 6,
+  "languages": ["rust", "typescript", "python", "swift", "frameworks", "terraform", "sql", "schema-extractors", "document-claims"],
+  "editKinds": [
+    "body_edit",
+    "signature_change",
+    "inferred_return_type_change",
+    "reexport_change",
+    "macro_output_change",
+    "add_file",
+    "delete_file",
+    "rename_file",
+    "add_caller_in_other_file",
+    "base_type_change",
+    "test_added",
+    "layout_file_change"
+  ],
+  "compare": "canonical export of the refreshed store equals a fresh build of the same tree, in an isolated qualification store",
+  "mustFailWhen": "the dependents rule (resolve set rule 2) is removed",
+  "suiteRepositorySequences": {"count": 20, "repositories": 2},
+  "perLanguageRegressionFixtures": 36,
+  "productionGraphTouched": false
+}

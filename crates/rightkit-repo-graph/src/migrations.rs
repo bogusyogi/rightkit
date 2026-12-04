@@ -94,6 +94,8 @@ CREATE TABLE task_seed_vectors(model_fingerprint TEXT NOT NULL,prompt_sha256 TEX
 ///   the data and cannot drift from the JSON; indexing them gives reverse lookups and use sites
 ///   from the index alone.
 /// - `idx_edges_gen_target_kind_tier`: the covering index for callers and impact.
+/// - `idx_symbols_lower_name`, `idx_symbols_lower_qualified`: expression indexes for the case-folded
+///   tier of `resolve` and the indexed readers (`indexed_read`).
 /// - `edges.input_hash`: hash of the inputs a late background result was computed from (B9).
 /// - `files.surface_hash`: hash of a file's definitions' names, kinds, visibility and signatures
 ///   (package 02.1 fills it).
@@ -105,6 +107,9 @@ ALTER TABLE edges ADD COLUMN input_hash TEXT;
 ALTER TABLE files ADD COLUMN surface_hash TEXT;
 CREATE INDEX idx_edges_gen_target_kind_tier ON edges(generation_id,target,kind,tier,site_path,site_line);
 CREATE INDEX idx_edges_gen_source_kind_tier ON edges(generation_id,source,kind,tier);
+CREATE INDEX idx_symbols_lower_name ON symbols(lower(name));
+CREATE INDEX idx_symbols_lower_qualified ON symbols(lower(qualified_name));
+CREATE INDEX idx_symbols_ordinal ON symbols(node_ordinal);
 CREATE TABLE refs(rid INTEGER PRIMARY KEY, file_path TEXT NOT NULL, name TEXT NOT NULL, qualifier TEXT, kind TEXT NOT NULL, start_byte INTEGER, line INTEGER, resolved INTEGER NOT NULL DEFAULT 0, generation_id TEXT NOT NULL);
 CREATE INDEX idx_refs_name ON refs(generation_id,name);
 CREATE INDEX idx_refs_file ON refs(generation_id,file_path);

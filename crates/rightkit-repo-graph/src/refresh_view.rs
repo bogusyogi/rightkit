@@ -14,6 +14,7 @@ use rightkit_db::rusqlite::{self, Connection};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::rc::Rc;
 
 /// Symbol ids and owning paths, keyed by symbol name.
 pub(crate) type SymbolsByName = HashMap<String, Vec<(String, String)>>;
@@ -28,7 +29,8 @@ pub(crate) struct StoredEnvelope {
 }
 
 pub(crate) struct RefreshView {
-    conn: Connection,
+    /// Shared with the staged refresh's writer, whose open transaction every batch reads through.
+    conn: Rc<Connection>,
 }
 
 fn db<T>(result: rusqlite::Result<T>) -> Result<T, BlueprintError> {
@@ -52,7 +54,37 @@ impl RefreshView {
         let conn = store::open_store_read_only(db_path).map_err(store_error)?;
         // A streaming pass over a multi-GB store must not map it into the resident set.
         db(conn.pragma_update(None, "mmap_size", 0i64))?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn: Rc::new(conn),
+        })
+    }
+
+    /// A view over a connection the caller owns, so a read sees the caller's uncommitted writes.
+    pub(crate) fn over(conn: Rc<Connection>) -> Self {
+        Self { conn }
+    }
+
+    /// The connection the view reads through.
+    pub(crate) fn connection(&self) -> &Connection {
+        &self.conn
+    }
+
+    /// The stored surface hash of a path (`files.surface_hash`, 02.1); `None` when the file or the
+    /// hash is absent, which reads as a changed surface.
+    pub(crate) fn surface_hash(&self, path: &str) -> Result<Option<String>, BlueprintError> {
+        let found: Option<Option<String>> = db(self
+            .conn
+            .query_row(
+                "SELECT surface_hash FROM files WHERE path = ?1",
+                [path],
+                |row| row.get(0),
+            )
+            .map(Some)
+            .or_else(|error| match error {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                other => Err(other),
+            }))?;
+        Ok(found.flatten())
     }
 
     /// Dependents a batched refresh left for later repair (bogusyogi/rightkit#2014).
@@ -60,6 +92,12 @@ impl RefreshView {
         &self,
     ) -> Result<crate::store_delta::DependentRepairs, BlueprintError> {
         db(crate::store_delta::read_dependent_repairs(&self.conn))
+    }
+
+    /// Paths of a staged refresh recorded as still applying (02.3). One found at the start of a
+    /// refresh was left by a run that did not finish, since a refresh holds the store's guard.
+    pub(crate) fn staged_refresh_paths(&self) -> Result<Vec<String>, BlueprintError> {
+        db(crate::store_delta::read_staged_refresh(&self.conn))
     }
 
     /// The store's applied source clock (0 when none is recorded).
