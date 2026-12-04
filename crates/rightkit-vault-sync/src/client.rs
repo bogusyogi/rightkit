@@ -1181,9 +1181,8 @@ impl SyncClient {
     }
 
     fn pull_ops(&mut self, server: &dyn SyncServer, report: &mut SyncReport) -> Result<u64> {
-        let mut head_seen = self.applied_seq();
         let me = self.keys.id().clone();
-        loop {
+        let head_seen = loop {
             let cursor = self.applied_seq();
             let page = match server.ops_since(cursor, self.cfg.page_size, &me) {
                 Ok(page) => page,
@@ -1225,11 +1224,10 @@ impl SyncClient {
             if seq == page.head_seq && !ct_eq(&link, &page.head_link) {
                 return Err(Error::Fork);
             }
-            head_seen = page.head_seq;
             if !page.more || page.ops.is_empty() {
-                break;
+                break page.head_seq;
             }
-        }
+        };
         self.rederive();
         Ok(head_seen)
     }

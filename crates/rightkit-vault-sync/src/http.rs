@@ -642,7 +642,7 @@ pub fn base64_encode(data: &[u8]) -> String {
 /// Strict standard base64: padded, no whitespace, padding only at the end. `None` otherwise.
 pub fn base64_decode(text: &str) -> Option<Vec<u8>> {
     let bytes = text.as_bytes();
-    if bytes.len() % 4 != 0 {
+    if !bytes.len().is_multiple_of(4) {
         return None;
     }
     let mut out = Vec::with_capacity(bytes.len() / 4 * 3);

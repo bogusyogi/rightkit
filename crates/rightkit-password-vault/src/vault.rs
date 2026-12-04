@@ -440,10 +440,6 @@ impl CollectionKeys {
     fn key(&self, epoch: u64) -> Result<&Key> {
         self.keys.get(&epoch).ok_or(Error::Authentication)
     }
-
-    fn current_key(&self) -> Result<&Key> {
-        self.key(self.current)
-    }
 }
 
 struct Unlocked {
