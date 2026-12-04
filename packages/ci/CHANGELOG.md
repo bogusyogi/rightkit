@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.12
+
+- **A pull request run of the `ci` lane attaches HEAD to a branch (bogusyogi/rightkit#2021).** A `pull_request` checkout is a detached merge commit, and `right-release build --dry-run` (the gate's compile admission) refuses a detached HEAD, so `rightkit-gate --to compile` stopped before compiling (bogusyogi/rightpass run 47265892648). The `check` job now runs `git switch -C` with the pull request's head branch name, passed through `env`, so the commit under test is unchanged.
+
 ## 0.3.11
 
 - **A manual run of the `ci` lane fetches the default branch before the check (bogusyogi/rightkit#2021).** A `workflow_dispatch` run (`devArtifact.dispatch`) checks out only the dispatched ref, so `lint-waiver-added` (G30) found no `origin/<defaultBranch>` (bogusyogi/rightpass run 47264999720). The `check` job now fetches the repository's default branch into that ref, unshallowed, so the merge-base exists.

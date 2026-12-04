@@ -2280,6 +2280,13 @@ export function checkJob(manifest, lane = "ci") {
       "        if: github.event_name == 'pull_request'",
       "        shell: bash",
       `        run: git update-ref "refs/remotes/origin/${manifest.defaultBranch ?? "main"}" "$(git rev-parse --verify 'HEAD^1^{commit}')"`,
+      // right-release refuses a detached HEAD: attach the merge commit to a local branch named for the pull request's head.
+      "      - name: Attach the pull request checkout to a branch for right-release",
+      "        if: github.event_name == 'pull_request'",
+      "        shell: bash",
+      "        env:",
+      "          RIGHT_GIT_PR_HEAD: ${{ github.head_ref }}",
+      '        run: git switch -C "$RIGHT_GIT_PR_HEAD"',
       // A manual run checks out only the dispatched ref: fetch the repository's default branch, with enough history for a merge-base.
       "      - name: Fetch the default branch for the gate's merge-base rules",
       "        if: github.event_name == 'workflow_dispatch'",
