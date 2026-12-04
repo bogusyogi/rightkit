@@ -44,6 +44,13 @@ jobs:
         with:
           node-version: "26.8.1"
           package-manager-cache: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.16.1
+          package_json_file: package.json
+          run_install: false
+      - name: Install the RightKit release closure without lifecycle scripts (preflight loads smol-toml)
+        run: pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts
       - name: Check the commit before anything compiles
         run: node scripts/preflight.mjs --commit "$GITHUB_SHA"
       - name: Check this workflow's own contract
