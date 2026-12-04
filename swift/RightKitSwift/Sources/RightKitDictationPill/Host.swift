@@ -28,7 +28,6 @@ public struct RightKitPillHost: Sendable {
     public var copyText: @Sendable (_ text: String) -> Bool
     public var updateHistoryItem: @Sendable (_ id: String, _ transcript: String) -> Void
     public var openHub: @Sendable (_ tab: Int32) -> Void
-    public var dismissClipboard: @Sendable () -> Void
     /// Receives the generation captured when the view dismissed the card.
     public var dismissClipboardGeneration: (@Sendable (UInt64) -> Void)?
     public var dismissHint: @Sendable () -> Void
@@ -57,7 +56,6 @@ public struct RightKitPillHost: Sendable {
         copyText: @escaping @Sendable (String) -> Bool,
         updateHistoryItem: @escaping @Sendable (String, String) -> Void,
         openHub: @escaping @Sendable (Int32) -> Void,
-        dismissClipboard: @escaping @Sendable () -> Void,
         dismissHint: @escaping @Sendable () -> Void,
         setScreenshotDestination: @escaping @Sendable (Int32) -> Void,
         log: @escaping @Sendable (String, String) -> Void,
@@ -78,7 +76,6 @@ public struct RightKitPillHost: Sendable {
         self.copyText = copyText
         self.updateHistoryItem = updateHistoryItem
         self.openHub = openHub
-        self.dismissClipboard = dismissClipboard
         self.dismissClipboardGeneration = dismissClipboardGeneration
         self.dismissHint = dismissHint
         self.setScreenshotDestination = setScreenshotDestination
@@ -191,13 +188,8 @@ public final class RightKitPillCallbackQueue: @unchecked Sendable {
 
     public func openHub(_ tab: Int32) { let host = host; background { host.openHub(tab) } }
     public func dismissClipboard(generation: UInt64? = nil) {
-        let host = host
-        if let dismiss = host.dismissClipboardGeneration {
-            guard let generation else { return }
-            background { dismiss(generation) }
-        } else {
-            background { host.dismissClipboard() }
-        }
+        guard let dismiss = host.dismissClipboardGeneration, let generation else { return }
+        background { dismiss(generation) }
     }
     public func dismissHint() { let host = host; background { host.dismissHint() } }
     public func setScreenshotDestination(_ destination: Int32) {
