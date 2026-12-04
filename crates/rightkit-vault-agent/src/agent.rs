@@ -76,7 +76,8 @@
 //!
 //! A principal is paired by the owner's window with an OS peer expectation (an absolute executable path,
 //! optionally a user SID or uid). `hello` binds the principal to the connection only if the host's
-//! [`PeerCheck`] confirms the peer is that executable; the binding is re-checked on every call, dropped
+//! [`PeerCheck`](rightkit_password_vault::engine::PeerCheck) confirms the peer is that executable; the binding is
+//! re-checked on every call, dropped
 //! when the connection closes, when the vault locks and when the principal is revoked. No method takes a
 //! principal: the principal is the connection's binding. The peer expectation names the program, not the
 //! agent running it; see the open risks in INTEGRATION.md.
