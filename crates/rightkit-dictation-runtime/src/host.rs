@@ -215,11 +215,13 @@ pub fn configure_chain_ui(
 }
 
 /// The chain UI, taken out for one chain: `None` when none was configured or another chain holds it.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn take_chain_ui(
 ) -> Option<Box<dyn rightkit_dictation_command_host::command_dispatch::ChainUi>> {
     CHAIN_UI.lock().ok().and_then(|mut slot| slot.take())
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn return_chain_ui(
     ui: Box<dyn rightkit_dictation_command_host::command_dispatch::ChainUi>,
 ) {
