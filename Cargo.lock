@@ -10318,7 +10318,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-local-models"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rightkit-models",
  "rightkit-sandbox",
@@ -10642,7 +10642,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-android"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "jni 0.22.4",
  "rightkit-credentials",
@@ -10838,7 +10838,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "core-foundation 0.10.1",
  "core-graphics",
@@ -10892,7 +10892,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-browser"
-version = "0.3.14"
+version = "0.3.15"
 dependencies = [
  "async-tungstenite 0.35.0",
  "chromiumoxide",
@@ -11340,7 +11340,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-credentials"
-version = "0.5.12"
+version = "0.5.13"
 dependencies = [
  "block2",
  "getrandom 0.4.3",
@@ -11506,7 +11506,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-command-host"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "cc",
  "chrono",
@@ -11531,7 +11531,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-core"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "rightkit-credentials",
  "rightkit-fs",
@@ -11632,7 +11632,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-pill"
-version = "0.2.0"
+version = "0.3.1"
 dependencies = [
  "core-foundation 0.10.1",
  "core-graphics",
@@ -12063,6 +12063,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-health"
+version = "0.1.0"
+dependencies = [
+ "rightkit-profile",
+ "serde",
+]
+
+[[package]]
 name = "rightkit-hooks"
 version = "0.3.1"
 dependencies = [
@@ -12173,6 +12181,14 @@ dependencies = [
  "rightkit-launcher",
  "serde_json",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "rightkit-ledger"
+version = "0.1.0"
+dependencies = [
+ "rightkit-profile",
+ "serde",
 ]
 
 [[package]]
@@ -12541,7 +12557,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-models"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -12768,6 +12784,14 @@ dependencies = [
  "ttf-parser",
  "windows-sys 0.61.2",
  "wuff",
+]
+
+[[package]]
+name = "rightkit-people"
+version = "0.1.0"
+dependencies = [
+ "rightkit-profile",
+ "serde",
 ]
 
 [[package]]
@@ -13241,7 +13265,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-speech-client"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "rightkit-daemon",
  "rightkit-sidecar",
