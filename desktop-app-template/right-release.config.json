@@ -65,10 +65,6 @@
     ]
   },
   "sidecars": {
-    "profiles": {
-      "dev": "dev",
-      "release": "release"
-    },
     "sidecars": [
       {
         "kind": "cargo-bin",
