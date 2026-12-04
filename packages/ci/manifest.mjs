@@ -2280,6 +2280,13 @@ export function checkJob(manifest, lane = "ci") {
       "        if: github.event_name == 'pull_request'",
       "        shell: bash",
       `        run: git update-ref "refs/remotes/origin/${manifest.defaultBranch ?? "main"}" "$(git rev-parse --verify 'HEAD^1^{commit}')"`,
+      // A manual run checks out only the dispatched ref: fetch the repository's default branch, with enough history for a merge-base.
+      "      - name: Fetch the default branch for the gate's merge-base rules",
+      "        if: github.event_name == 'workflow_dispatch'",
+      "        shell: bash",
+      "        env:",
+      "          RIGHT_GIT_REPO_DEFAULT: ${{ github.event.repository.default_branch }}",
+      `        run: git fetch --no-tags --unshallow origin "+refs/heads/$RIGHT_GIT_REPO_DEFAULT:refs/remotes/origin/${manifest.defaultBranch ?? "main"}"`,
     ] : []),
     `      - uses: ${pins.setupNode}`,
     "        with:",
