@@ -106,9 +106,11 @@ pub struct Timings {
     /// click. `0..=bound::MAX_DURATION_MS`.
     pub click_watch_first_ms: u64,
     /// Poll period of the primary-button watch (clip card open) and of the right-button watch
-    /// (pointer on a region with a secondary action). `5..=1000`.
+    /// (pointer on a region with a secondary action). `5..=1000`. Unused while
+    /// [`set_pointer_events`] is on and the hook installed.
     pub pointer_poll_ms: u64,
     /// Re-layout period while a hovered recording dock's timer digits change width. `10..=5000`.
+    /// Unused while [`set_pointer_events`] is on and the hook installed.
     pub region_refresh_ms: u64,
 }
 
@@ -772,6 +774,26 @@ pub fn accessibility() -> Option<&'static Accessibility> {
 
 pub fn status() -> &'static StatusLabels {
     &get().status
+}
+
+static POINTER_EVENTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Choose the event source for the clip card's outside-click watch, the right-button watch and
+/// the recording dock's re-layout. Off by default: the driver polls every
+/// [`Timings::pointer_poll_ms`] and re-lays out every [`Timings::region_refresh_ms`], exactly as
+/// before. On, the Windows driver installs a low-level mouse hook on a dedicated thread
+/// (`WH_MOUSE_LL`, button presses only) that posts each press to the owner thread, and re-lays out
+/// at the second boundary where the recording timer changes; none of the three polls runs. If the
+/// hook cannot be installed the driver falls back to the polls and reports
+/// `pointer_events_unavailable`. Read when a generation starts (`ensure_installed`); a change
+/// takes effect at the next start. Other platforms ignore it.
+pub fn set_pointer_events(on: bool) {
+    POINTER_EVENTS.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether [`set_pointer_events`] asked for the event source.
+pub fn pointer_events() -> bool {
+    POINTER_EVENTS.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 pub fn timings() -> &'static Timings {

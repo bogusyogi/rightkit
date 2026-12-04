@@ -123,6 +123,8 @@ mod gfx;
 #[cfg(target_os = "windows")]
 mod guardian_win;
 #[cfg(target_os = "windows")]
+mod mouse_hook;
+#[cfg(target_os = "windows")]
 pub mod noactivate;
 #[cfg(target_os = "windows")]
 pub mod supervisor;

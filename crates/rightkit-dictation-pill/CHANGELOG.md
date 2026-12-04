@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0
+
+- Add `config::set_pointer_events(bool)` and `config::pointer_events()` (HeardRight #519; Windows). Off by default: the 50 ms outside-click and right-button polls and the 500 ms region refresh run exactly as before. On, the owner installs a low-level mouse hook (`WH_MOUSE_LL`, left and right button presses only) on a dedicated thread with a message loop that posts each press to the owner's queue; the clip card closes on a press outside the card and the pill, the secondary action runs on a right press over its region, and the recording dock re-lays out at each whole-second boundary instead of every `region_refresh_ms`. `click_watch_first_ms` still delays the first outside-click judgement. If the hook cannot be installed the polls stay and `pointer_events_unavailable` is reported. Read at `ensure_installed`. Additive. Whether the hook and the polls agree on a swapped-button setup is not verified. macOS has no driver polls in this crate and is unchanged.
+- Add the `windows` feature `Win32_System_Threading` (Windows only; `GetCurrentThreadId` for the hook thread).
+
 ## 0.2.0
 
 - The launch bloom is decided by the driver, not by a timer. Add `reveal_if_shown(intro)` (Windows) and `Overlay::reveal_if_shown`: the owner thread runs the entrance and bloom only if the pill window is shown when it handles the command, which is after the show queued by the reveal. `session_policy::reveal_with_intro_overlay` drops its `settle` and `thread_name` parameters and starts no thread (HeardRight #516). Breaking for a host that builds `Overlay` or calls `reveal_with_intro_overlay`: add the new field and drop the two arguments.

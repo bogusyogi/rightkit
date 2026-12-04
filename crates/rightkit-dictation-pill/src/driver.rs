@@ -201,6 +201,12 @@ pub(crate) enum Cmd {
     },
     Reassert,
     Reposition,
+    /// A button press from the mouse hook (`config::pointer_events`), physical screen px.
+    MouseDown {
+        right: bool,
+        x: i32,
+        y: i32,
+    },
 }
 
 /// The sending side of the owner's bounded command queue (see `cmd_queue`: shutdown, a painter
@@ -1238,9 +1244,39 @@ fn owner_main(tx: &CmdTx, startup: &Startup, ready: SyncSender<Ready>) -> Option
     {
         return None;
     }
+    // Dropped after `core`: the hook thread ends only once the owner has stopped reading presses.
+    let hook = start_mouse_hook(tx);
+    core.events = hook.is_some();
     let fault = event_loop(&mut core, tx);
     drop(core);
+    drop(hook);
     fault
+}
+
+/// The mouse hook when `config::pointer_events` asks for it and the system grants it; `None`
+/// leaves the polls in place (reported once when the switch was on).
+fn start_mouse_hook(tx: &CmdTx) -> Option<crate::mouse_hook::MouseHook> {
+    if !config::pointer_events() {
+        return None;
+    }
+    let queue = Arc::clone(tx);
+    let sink: Arc<dyn Fn(crate::mouse_hook::Press) + Send + Sync> = Arc::new(move |press| {
+        // Dropped when the queue is full: the next press is another chance, and the hook thread
+        // never waits.
+        let _ = queue.push(Cmd::MouseDown {
+            right: press.right,
+            x: press.x,
+            y: press.y,
+        });
+    });
+    let hook = crate::mouse_hook::MouseHook::start(
+        format!("{}-mouse-hook", config::get().thread_name),
+        sink,
+    );
+    if hook.is_none() {
+        config::report("pointer_events_unavailable", "reason=hook_not_installed");
+    }
+    hook
 }
 
 enum Flow {
@@ -1453,6 +1489,9 @@ struct Core {
     /// The generation of the show that made the current card; `clip_dismissed` reports it.
     clip_card: u64,
     prev_down: bool,
+    /// The mouse hook is installed: presses arrive as `Cmd::MouseDown` and none of the three
+    /// polls (click watch, right-button watch, region refresh) is armed.
+    events: bool,
     last_hitbox: Option<(f32, f32, f32, f32)>,
     /// The overlay reports no right click, so while the pointer rests on a region with a
     /// secondary action the right mouse button is polled (every 50 ms).
@@ -1516,6 +1555,7 @@ impl Core {
             clip_applied: 0,
             clip_card: 0,
             prev_down: false,
+            events: false,
             last_hitbox: None,
             rwatch_at: None,
             rprev_down: false,
@@ -1559,7 +1599,7 @@ impl Core {
     // --- command dispatch ---------------------------------------------------------------------
 
     fn handle(&mut self, cmd: Cmd, now: Instant) -> Flow {
-        if !matches!(cmd, Cmd::Overlay(..)) {
+        if !matches!(cmd, Cmd::Overlay(..) | Cmd::MouseDown { .. }) {
             // Re-read the "show animations" setting (a cheap call) so toggling it takes effect on
             // the next change, with no restart.
             let animations = gfx::animations_enabled();
@@ -1637,6 +1677,7 @@ impl Core {
                 self.place();
                 self.after_change(now);
             }
+            Cmd::MouseDown { right, x, y } => self.on_mouse_down(right, (x, y), now),
         }
         Flow::Continue
     }
@@ -2119,7 +2160,7 @@ impl Core {
                 }
                 Some(region) => {
                     self.rwatch_region = Some(region);
-                    if self.rwatch_at.is_none() {
+                    if !self.events && self.rwatch_at.is_none() {
                         self.rprev_down = unsafe { GetAsyncKeyState(0x02) } < 0;
                         self.rwatch_at = Some(after(now, config::timings().pointer_poll_ms));
                     }
@@ -2689,10 +2730,14 @@ impl Core {
         // The hovered recording dock re-lays out as the timer digits change width.
         let refresh = self
             .with_visual(|v| v.pill.mode == Mode::Recording && v.pill.hovered && v.pill.visible);
-        self.region_refresh_at = if refresh {
-            Some(after(now, config::timings().region_refresh_ms))
-        } else {
+        self.region_refresh_at = if !refresh {
             None
+        } else if self.events {
+            // No poll: the digits change width only when the whole second changes, so wake there.
+            self.with_visual(|v| v.pill.rec_start)
+                .and_then(|start| next_second_boundary(start, now))
+        } else {
+            Some(after(now, config::timings().region_refresh_ms))
         };
     }
 
@@ -2818,28 +2863,52 @@ impl Core {
         let fresh = down && !self.rprev_down;
         self.rprev_down = down;
         if fresh {
-            if let Some(region) = self.rwatch_region.clone() {
-                config::report(
-                    "action",
-                    &format!("surface=Pill region={} phase=right_click", region.id.0),
-                );
-                if let Some(tag) = region.secondary {
-                    host("activate_secondary", || {
-                        (config::get().callbacks.activate_secondary)(Activation {
-                            surface: Surf::Pill,
-                            region: region.id,
-                            tag,
-                        })
-                    });
-                }
-            }
+            self.fire_secondary();
         }
         self.rwatch_at = Some(after(now, config::timings().pointer_poll_ms));
+    }
+
+    /// A fresh right press while the pointer rests on a region with a secondary action.
+    fn fire_secondary(&mut self) {
+        if let Some(region) = self.rwatch_region.clone() {
+            config::report(
+                "action",
+                &format!("surface=Pill region={} phase=right_click", region.id.0),
+            );
+            if let Some(tag) = region.secondary {
+                host("activate_secondary", || {
+                    (config::get().callbacks.activate_secondary)(Activation {
+                        surface: Surf::Pill,
+                        region: region.id,
+                        tag,
+                    })
+                });
+            }
+        }
+    }
+
+    /// A button press from the hook. The same two decisions the polls make, on the press itself:
+    /// a right press runs the secondary action of the region under the pointer; a primary press
+    /// outside the card and the pill closes an open clip card once its first-look delay passed.
+    fn on_mouse_down(&mut self, right: bool, at: (i32, i32), now: Instant) {
+        if right {
+            self.fire_secondary();
+        } else if self.click_primed && self.clip_open() {
+            // `dismiss_clip` runs `after_change` when it closes the card.
+            let _ = self.outside_click(at, now);
+        }
     }
 
     /// Dismiss the clip when the primary button goes down outside both the card and the pill
     /// (the Windows overlays never take focus, so there is no focus-loss event to use).
     fn click_watch_tick(&mut self, now: Instant) {
+        if self.events {
+            // The one-shot first look: from here on a press is judged when it arrives, so the
+            // click that opened the card (which came earlier) is never taken for an outside one.
+            self.click_primed = true;
+            self.click_watch_at = None;
+            return;
+        }
         let down = unsafe { GetAsyncKeyState(0x01) } < 0;
         if !self.click_primed {
             self.click_primed = true;
@@ -2850,26 +2919,46 @@ impl Core {
         let fresh = down && !self.prev_down;
         self.prev_down = down;
         if fresh {
-            if let Some((cx, cy)) = gfx::cursor_pos() {
-                let scale = f64::from(self.placement.scale);
-                let inside_clip = self.frames[Surf::Clip as usize].is_some_and(|(x, y, w, h)| {
-                    let (px, py) = (f64::from(cx), f64::from(cy));
-                    px >= f64::from(x)
-                        && px <= f64::from(x) + f64::from(w) * scale
-                        && py >= f64::from(y)
-                        && py <= f64::from(y) + f64::from(h) * scale
-                });
-                let inside_pill = self.capsule_phys.is_some_and(|(x, y, w, h)| {
-                    let (px, py) = (f64::from(cx), f64::from(cy));
-                    px >= x && px <= x + w && py >= y && py <= y + h
-                });
-                if !inside_clip && !inside_pill {
-                    config::report("clip_dismiss", "reason=outside_click");
-                    self.dismiss_clip(now);
+            if let Some(at) = gfx::cursor_pos() {
+                if self.outside_click(at, now) {
                     return;
                 }
             }
         }
         self.click_watch_at = Some(after(now, config::timings().pointer_poll_ms));
     }
+
+    /// Close the clip card when `at` (physical screen px) is outside both the card and the pill.
+    /// True when it closed.
+    fn outside_click(&mut self, (cx, cy): (i32, i32), now: Instant) -> bool {
+        let scale = f64::from(self.placement.scale);
+        let inside_clip = self.frames[Surf::Clip as usize].is_some_and(|(x, y, w, h)| {
+            let (px, py) = (f64::from(cx), f64::from(cy));
+            px >= f64::from(x)
+                && px <= f64::from(x) + f64::from(w) * scale
+                && py >= f64::from(y)
+                && py <= f64::from(y) + f64::from(h) * scale
+        });
+        let inside_pill = self.capsule_phys.is_some_and(|(x, y, w, h)| {
+            let (px, py) = (f64::from(cx), f64::from(cy));
+            px >= x && px <= x + w && py >= y && py <= y + h
+        });
+        if inside_clip || inside_pill {
+            return false;
+        }
+        config::report("clip_dismiss", "reason=outside_click");
+        self.dismiss_clip(now);
+        true
+    }
+}
+
+/// The next instant after `now` at which a recording that began at `start` shows a new whole
+/// second, plus a small pad so the wake never lands just before the boundary. `None` when the
+/// clock cannot represent it.
+fn next_second_boundary(start: Instant, now: Instant) -> Option<Instant> {
+    const PAD: Duration = Duration::from_millis(5);
+    let elapsed = now.saturating_duration_since(start).as_secs();
+    start
+        .checked_add(Duration::from_secs(elapsed.saturating_add(1)))?
+        .checked_add(PAD)
 }
