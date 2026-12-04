@@ -37,6 +37,15 @@ const MESSAGE_KEYS = [
   'allow_attributes', 'disallowed_methods', 'dbg_macro', 'expect_used', 'let_underscore_future', 'let_underscore_must_use', 'panic', 'todo',
   'undocumented_unsafe_blocks', 'unimplemented', 'unsafe_code', 'unsafe_op_in_unsafe_fn', 'unused_must_use', 'unused_result_ok', 'unwrap_used',
 ].sort();
+const COMMENTS_EXPORTS = [
+  'ALWAYS_OUTSIDE', 'BASELINE_PATH', 'BASELINE_RULE', 'LANGUAGE', 'REQUIRED', 'analyse', 'buildRules', 'check', 'codeOnly', 'commentsOf', 'count', 'gather',
+  'groupOf', 'isOutside', 'languageOf', 'list', 'loadBaseline', 'renderBaseline', 'requiredBy', 'runComments', 'strip', 'stripText', 'tracked', 'verify',
+];
+const DOCS_EXPORTS = [
+  'BASELINE_PATH', 'BASELINE_RULE', 'DEFAULT_GLOBS', 'MIN_BULLET_LENGTH', 'REF_EXTENSIONS', 'check', 'deadRefs', 'duplicateBullets', 'globToRegExp',
+  'listRepoFiles', 'measure', 'normaliseBullet', 'proseFiles', 'proseLines', 'renderBaseline', 'report', 'runDocs', 'loadBaseline',
+].sort();
+const USAGE = 'usage: rightkit-lint check [--root <dir>] [--tier compile|release] [--json] | apply [--root <dir>] | rules | comments <check|list|strip|verify|count> [paths...] [--update] [--root <dir>] | docs <check|report> [--update] [--root <dir>]\n';
 const SUMMARY = /^rightkit-lint: (\d+) Cargo workspace\(s\); (\d+) finding\(s\), (\d+) refused at (compile|release)/;
 
 try {
@@ -48,13 +57,17 @@ try {
   assert.equal(createHash('sha256').update(readFileSync(archive)).digest('hex'), sha256);
   const root = import.meta.resolve('@rightkit/lint');
   const waiversUrl = import.meta.resolve('@rightkit/lint/waivers');
+  const commentsUrl = import.meta.resolve('@rightkit/lint/comments');
+  const docsUrl = import.meta.resolve('@rightkit/lint/docs');
   const provenance = validateInstalledArtifact({
     fixtureUrl: import.meta.url, archive, sha256, version, resolution, packageName: '@rightkit/lint', rootResolvedUrl: root,
-    entries: { '@rightkit/lint': root, '@rightkit/lint/waivers': waiversUrl },
+    entries: { '@rightkit/lint': root, '@rightkit/lint/waivers': waiversUrl, '@rightkit/lint/comments': commentsUrl, '@rightkit/lint/docs': docsUrl },
   });
   result.artifact = provenance.artifact;
   const lint = await import(provenance.entries['@rightkit/lint']);
   const waivers = await import(provenance.entries['@rightkit/lint/waivers']);
+  const comments = await import(provenance.entries['@rightkit/lint/comments']);
+  const docs = await import(provenance.entries['@rightkit/lint/docs']);
   const packageRoot = realpathSync(path.resolve(path.dirname(realpathSync(fileURLToPath(root))), '..'));
   const installed = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
   const bin = path.join(packageRoot, 'bin', 'rightkit-lint.mjs');
@@ -115,20 +128,22 @@ try {
     assert.equal(installed.version, version);
     assert.equal(installed.type, 'module');
     assert.equal(installed.main, 'lib/rust.mjs');
-    assert.deepEqual(installed.exports, { '.': './lib/rust.mjs', './waivers': './lib/waivers.mjs', './rules/rust.toml': './rules/rust.toml' });
+    assert.deepEqual(installed.exports, { '.': './lib/rust.mjs', './waivers': './lib/waivers.mjs', './comments': './lib/comments.mjs', './docs': './lib/docs.mjs', './rules/rust.toml': './rules/rust.toml' });
     // The packer may or may not strip the leading "./" of a bin target; either spelling is the same file.
     assert.deepEqual(Object.fromEntries(Object.entries(installed.bin).map(([key, target]) => [key, target.replace(/^\.\//, '')])), { 'rightkit-lint': 'bin/rightkit-lint.mjs' });
     assert.deepEqual(installed.dependencies, { 'smol-toml': '1.9.1' });
     for (const field of ['optionalDependencies', 'peerDependencies']) assert.equal(installed[field], undefined);
     assert.deepEqual(installed.rightkit.publishCheck.binSmoke, { 'rightkit-lint': { args: [], exitCode: 64, output: 'usage: rightkit-lint' } });
     assert.ok(readFileSync(bin, 'utf8').startsWith('#!/usr/bin/env node'));
-    for (const shipped of ['bin/rightkit-lint.mjs', 'lib/rust.mjs', 'lib/waivers.mjs', 'rules/rust.toml', 'README.md', 'CHANGELOG.md']) assert.ok(existsSync(path.join(packageRoot, shipped)), shipped);
+    for (const shipped of ['bin/rightkit-lint.mjs', 'lib/rust.mjs', 'lib/waivers.mjs', 'lib/comments.mjs', 'lib/docs.mjs', 'lib/cli-error.mjs', 'rules/rust.toml', 'README.md', 'CHANGELOG.md']) assert.ok(existsSync(path.join(packageRoot, shipped)), shipped);
     // The `./rules/rust.toml` export is the installed rule file, byte for byte what loadRules reads.
     assert.equal(realpathSync(fileURLToPath(import.meta.resolve('@rightkit/lint/rules/rust.toml'))), realpathSync(path.join(packageRoot, 'rules', 'rust.toml')));
     assert.deepEqual(Object.keys(lint).sort(), ['apply', 'check', 'discover', 'loadConfig', 'loadRules']);
     for (const name of Object.keys(lint)) assert.equal(typeof lint[name], 'function', name);
     assert.deepEqual(Object.keys(waivers).sort(), ['WAIVER_REASONS', 'maskRust', 'maskTomlComments', 'waiverKindOf', 'waiversIn']);
-    return { exports: ['.', './waivers', './rules/rust.toml'], bin: 'rightkit-lint', dependencies: 1, moduleExports: 5, waiverExports: 5 };
+    assert.deepEqual(Object.keys(comments).sort(), COMMENTS_EXPORTS);
+    assert.deepEqual(Object.keys(docs).sort(), DOCS_EXPORTS);
+    return { exports: ['.', './waivers', './comments', './docs', './rules/rust.toml'], bin: 'rightkit-lint', dependencies: 1, moduleExports: 5, waiverExports: 5, commentsExports: COMMENTS_EXPORTS.length, docsExports: DOCS_EXPORTS.length };
   });
 
   await run('rule-set-data-and-rules-command', async () => {
@@ -184,15 +199,21 @@ try {
     const usage = cli([]);
     assert.equal(usage.code, 64);
     assert.equal(usage.stdout, '');
-    assert.equal(usage.stderr, 'usage: rightkit-lint check [--root <dir>] [--tier compile|release] [--json] | apply [--root <dir>] | rules\n');
+    assert.equal(usage.stderr, USAGE);
     assert.ok(usage.stderr.startsWith('usage: rightkit-lint'));
-    for (const args of [['unknown'], ['check', '--tier', 'bogus'], ['check', '--tier'], ['check', '--nope'], ['rules', 'extra'], ['apply', '--json', '--bogus']]) {
+    for (const args of [['unknown'], ['check', '--tier', 'bogus'], ['check', '--tier'], ['check', '--nope'], ['rules', 'extra'], ['apply', '--json', '--bogus'], ['comments'], ['comments', 'count', '--nope']]) {
       const refused = cli(args);
       assert.equal(refused.code, 64, args.join(' '));
       assert.equal(refused.stdout, '');
       assert.ok(refused.stderr.startsWith('usage: rightkit-lint'), args.join(' '));
     }
-    return { usage: 64, refusedArguments: 6 };
+    for (const [args, line] of [[['comments', 'bogus'], 'unknown comments command: bogus'], [['docs', 'bogus'], 'unknown docs command: bogus'], [['comments', 'strip'], 'strip needs at least one path; it never runs on the whole repository']]) {
+      const refused = cli(args);
+      assert.equal(refused.code, 64, args.join(' '));
+      assert.equal(refused.stdout, '');
+      assert.equal(refused.stderr, `${line}\n`, args.join(' '));
+    }
+    return { usage: 64, refusedArguments: 8, namedRefusals: 3 };
   });
 
   await run('fixtures-are-not-git-repositories', async () => {
@@ -516,6 +537,102 @@ try {
     }
     assert.equal(refused[0].stderr, 'rightkit-lint: engine/Cargo.toml: declared workspace has no Cargo.toml\n');
     return { standaloneCrate: 1, standaloneFinding: 1, skippedTrees: 4, workspacesLimited: true, failClosed: 3 };
+  });
+
+  await run('comments-ratchet-through-the-installed-bin', async () => {
+    const repo = path.join(scratch, 'comments-repo');
+    mkdirSync(repo);
+    const gitEnv = { ...env, GIT_AUTHOR_NAME: 'fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid', GIT_COMMITTER_NAME: 'fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid' };
+    const git = (...args) => { const child = spawnSync('git', ['-C', repo, '-c', 'commit.gpgsign=false', ...args], { encoding: 'utf8', windowsHide: true, timeout: 60_000, env: gitEnv }); assert.equal(child.status, 0, `git ${args[0]}`); };
+    git('init', '-q');
+    write(repo, {
+      'src/a.rs': '// one\n// two\nfn a() {}\n',
+      'src/u.rs': 'fn u(p: *const u8) -> u8 {\n    // SAFETY: the caller passes a valid pointer\n    unsafe { *p }\n}\n',
+      'src/b.py': 'x = 1\n',
+      'vendor/v.rs': '// vendored\nfn v() {}\n',
+    });
+    git('add', '-A');
+    git('commit', '-q', '-m', 'fixture');
+    const bin = (...args) => cli(['comments', ...args, '--root', repo]);
+    const missing = bin('check');
+    assert.equal(missing.code, 1);
+    assert.equal(missing.stderr, 'no ci/comment-baseline.json; run check --update once\n');
+    const adopted = bin('check', '--update');
+    assert.equal(adopted.code, 0);
+    assert.equal(adopted.stdout, 'baseline written: 2 comment lines in 1 files\n');
+    const baseline = JSON.parse(readFileSync(path.join(repo, 'ci', 'comment-baseline.json'), 'utf8'));
+    assert.equal(baseline.total, 2);
+    assert.deepEqual(baseline.files, { 'src/a.rs': 2 });
+    assert.equal(bin('check').code, 0);
+    assert.equal(bin('count').stdout.trim().split('\n').at(-1), '2\tcomment lines in 1 files');
+    const listed = bin('list', 'src/a.rs').stdout.trim().split('\n').map(line => JSON.parse(line));
+    assert.deepEqual(listed.map(row => [row.id, row.lines, row.required]), [['src/a.rs:1', 2, null]]);
+    const safety = bin('list', 'src/u.rs').stdout.trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(safety.length, 1);
+    assert.equal(typeof safety[0].required, 'string');
+    writeFileSync(path.join(repo, 'src', 'b.py'), '# new\nx = 1\n');
+    const grown = bin('check');
+    assert.equal(grown.code, 1);
+    assert.ok(grown.stderr.includes('COMMENT src/b.py: 0 allowed, 1 found\n'));
+    const raised = bin('check', '--update');
+    assert.equal(raised.code, 1);
+    assert.ok(raised.stderr.includes('RAISED src/b.py: 0 allowed, 1 found\n'));
+    assert.deepEqual(JSON.parse(readFileSync(path.join(repo, 'ci', 'comment-baseline.json'), 'utf8')).files, { 'src/a.rs': 2 });
+    writeFileSync(path.join(repo, 'src', 'b.py'), 'x = 1\n');
+    const stripped = bin('strip', 'src/a.rs', 'src/u.rs');
+    assert.equal(stripped.code, 0);
+    assert.equal(stripped.stdout, '2\tsrc/a.rs\n2 lines removed\n');
+    assert.equal(readFileSync(path.join(repo, 'src', 'a.rs'), 'utf8'), 'fn a() {}\n');
+    assert.ok(readFileSync(path.join(repo, 'src', 'u.rs'), 'utf8').includes('// SAFETY: the caller passes a valid pointer'));
+    const verified = bin('verify');
+    assert.equal(verified.code, 0);
+    assert.equal(verified.stdout, '1 changed file(s), 0 with a change that is not a comment or layout\n');
+    writeFileSync(path.join(repo, 'src', 'a.rs'), 'fn a() -> u8 { 2 }\n');
+    const changed = bin('verify');
+    assert.equal(changed.code, 1);
+    assert.ok(changed.stderr.includes('CODE CHANGED src/a.rs\n'));
+    writeFileSync(path.join(repo, 'src', 'a.rs'), 'fn a() {}\n');
+    const lowered = bin('check', '--update');
+    assert.equal(lowered.code, 0);
+    assert.equal(lowered.stdout, 'baseline written: 0 comment lines in 0 files\n');
+    assert.equal(comments.analyse('x.rs', '// a\n// b\nfn f() {}\n').lines, 2);
+    assert.equal(comments.languageOf('x.toml'), null);
+    return { baselineWritten: 2, vendoredIgnored: 1, safetyKept: 1, gained: 1, raiseRefused: true, stripped: 2, codeChangeCaught: true, lowered: 0 };
+  });
+
+  await run('docs-ratchet-through-the-installed-bin', async () => {
+    const dir = write(path.join(scratch, 'docs-tree'), {
+      'AGENTS.md': '- Keep every rule in exactly one file.\n',
+      'docs/guide.md': 'not agent prose\n',
+    });
+    const bin = (...args) => cli(['docs', ...args, '--root', dir]);
+    const missing = bin('check');
+    assert.equal(missing.code, 1);
+    assert.ok(missing.stderr.includes('no ci/text-baseline.json; run docs check --update once\n'));
+    const size = Buffer.byteLength('- Keep every rule in exactly one file.\n');
+    const adopted = bin('check', '--update');
+    assert.equal(adopted.code, 0, adopted.stderr);
+    assert.equal(adopted.stdout, `baseline written: ${size} bytes in 1 prose files\n`);
+    assert.equal(bin('check').code, 0);
+    const report = JSON.parse(bin('report').stdout);
+    assert.equal(report.total, size);
+    assert.deepEqual(report.budget, { total: size, headroom: 0 });
+    assert.deepEqual(report.files.map(f => f.path), ['AGENTS.md']);
+    write(dir, { 'AGENTS.md': '- Keep every rule in exactly one file.\n- Read `docs/missing.md` first.\n' });
+    const grown = bin('check');
+    assert.equal(grown.code, 1);
+    assert.ok(grown.stderr.includes(`OVER AGENTS.md: ${size} bytes allowed,`));
+    assert.ok(grown.stderr.includes('DEAD AGENTS.md:2: `docs/missing.md` does not exist\n'));
+    const raised = bin('check', '--update');
+    assert.equal(raised.code, 1);
+    assert.ok(raised.stderr.includes('the baseline only goes down; shorten the prose first\n'));
+    write(dir, { 'AGENTS.md': '- Keep every rule in exactly one file.\n', 'sub/AGENTS.md': '- Keep every rule in exactly one file.\n' });
+    const duplicated = bin('check');
+    assert.equal(duplicated.code, 1);
+    assert.ok(duplicated.stderr.includes('DUPLICATE "'));
+    assert.ok(duplicated.stderr.includes('AGENTS.md:1, sub/AGENTS.md:1') || duplicated.stderr.includes('sub/AGENTS.md:1, AGENTS.md:1'));
+    assert.equal(docs.globToRegExp('**/SKILL.md').test('a/b/SKILL.md'), true);
+    return { baselineWritten: size, overBudget: true, deadReference: 1, raiseRefused: true, duplicateRule: 1 };
   });
 
   stage = 'qualification-complete';

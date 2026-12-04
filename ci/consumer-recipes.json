@@ -2023,9 +2023,11 @@
       "pkId": "PK82",
       "id": "ci/consumers/npm/lint/consumer.mjs",
       "recipeId": "lint-rules-check-apply-bin-consumer",
-      "scenarios": 15,
+      "scenarios": 17,
       "surface": [
         ".",
+        "./comments",
+        "./docs",
         "./rules/rust.toml",
         "./waivers"
       ],
@@ -2036,8 +2038,8 @@
         "declaredOnly": []
       },
       "files": {
-        "ci/consumers/npm/lint/README.md": "e8172cbf2a88d3569cde0004143f05397a7541d8bd27c980beff67d101ff17c3",
-        "ci/consumers/npm/lint/consumer.mjs": "e879465afdbcbd7fc0d76dbc853bd52f894bc43727cb2b0b0bb2cee0623a1950",
+        "ci/consumers/npm/lint/README.md": "6415da8278e3316e549f3102b9a46203ef969a4273d60bd4a7a0db48d90ed2b3",
+        "ci/consumers/npm/lint/consumer.mjs": "d6fe829aeb3c08e84860ae88c97acf214d03de28014b3b8d10d23ad3e57d3dbe",
         "ci/consumers/npm/lint/package.json": "54130dd7f3e36d54789a2977e9f55c0c43027fba0a0a3cfec6b153f257afa98e",
         "ci/consumers/npm/lint/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"

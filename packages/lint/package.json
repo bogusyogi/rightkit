@@ -1,17 +1,22 @@
 {
   "name": "@rightkit/lint",
-  "version": "0.1.0",
-  "description": "The RightKit lint rule set and the check every app runs against it.",
+  "version": "0.2.0",
+  "description": "The RightKit lint rule set, the no-comments ratchet and the agent-prose ratchet every app runs.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "main": "lib/rust.mjs",
   "exports": {
     ".": "./lib/rust.mjs",
     "./waivers": "./lib/waivers.mjs",
+    "./comments": "./lib/comments.mjs",
+    "./docs": "./lib/docs.mjs",
     "./rules/rust.toml": "./rules/rust.toml"
   },
   "bin": {
     "rightkit-lint": "./bin/rightkit-lint.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/comments.test.mjs test/docs.test.mjs test/cli.test.mjs"
   },
   "rightkit": {
     "publishCheck": {

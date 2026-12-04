@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- **`rightkit-lint comments <check|list|strip|verify|count>`** ports the no-comments ratchet into the package, as the union of the three copies that had drifted apart (`pulse/scripts/comments/comments.mjs`, `coderight/scripts/comments/comments.mjs`, Legion's `commands/comments` in Rust). `check` fails when a file has more comment lines than `ci/comment-baseline.json` allows; `check --update` only lowers numbers, never adds a file, and keeps `outside`. `list` prints JSON lines with a `required` field, `strip` deletes the comments no tool reads, `verify` proves the working files differ from HEAD by comments and layout only, `count` reports by language. Languages: Rust, Swift, Kotlin, JS/TS, C/ObjC, shell, PowerShell, Python. The baseline format is unchanged and stays readable by all three existing copies.
+- **`rightkit-lint docs <check|report>`** adds a ratchet for agent-facing prose (`AGENTS.md`, `CLAUDE.md`, `AGENTS.override.md`, `**/SKILL.md`, `.cursor/rules/**`, `docs/agent-rules/**/*.md`, plus `include` globs) in `ci/text-baseline.json`: per-file and total byte budgets that only fall, dead backticked paths, and bullets duplicated across two source files (files in `generated` are skipped). `report` prints bytes, headroom and, when `<git-common-dir>/legion/reads.jsonl` exists, the prose files nobody read.
+- Root is `--root <dir>`, default the current directory. New exports `@rightkit/lint/comments` and `@rightkit/lint/docs`; new `test` script.
+- `verify` is stricter than the three copies: a removed comment that joined two tokens (`a/**/b` to `ab`) now counts as a code change.
+- A baseline may carry `required` entries (`lang`, optional `path`, `test`, `why` as regular-expression sources) for comments a repository's own tools read, which replaces coderight's hard-coded `path` rules.
+
 ## 0.1.0
 
 - **First release: the Rust rule set and its check (bogusyogi/rightkit#1847).** `rules/rust.toml` holds five rules as data: no lint waivers, no discarded errors, no crash calls in product code, no bare sleeps, no unsafe code outside declared FFI crates. Each rule carries the message it shows the agent. The set is the one Legion's engine compiles clean with (Legion `ba120090`, gate compile green on the Mac).
