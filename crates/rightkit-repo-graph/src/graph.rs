@@ -1095,12 +1095,6 @@ pub fn config_digest_for_generation(generation: &GraphGeneration) -> Option<Stri
         })
 }
 
-/// Return whether a path has a native parser and is safe for the structural
-/// incremental lane.
-pub fn is_code_path(path: &str) -> bool {
-    language_for_path(path).is_some()
-}
-
 fn merge_supplemental(
     nodes: &mut Vec<GraphNode>,
     edges: &mut Vec<GraphEdge>,

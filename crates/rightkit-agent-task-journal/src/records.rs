@@ -4,11 +4,11 @@
 //! `Journal` for the gate and the transaction). Nothing here starts a run, and nothing replays an
 //! effect: a held effect stays held until the outside service has been read again.
 //!
-//! * Claims. [`grant_claim`] records a claim durably, against one membership revision and one
+//! * Claims. `grant_claim` records a claim durably, against one membership revision and one
 //!   generation, before any work starts. A claim on a task this computer originated is confirmed
 //!   at once; a claim on background work is confirmed by [`confirm_by_acknowledgements`] or
 //!   [`confirm_after_sync_round`]. [`permit_effect`] refuses an effect the claim does not cover.
-//! * Effects. [`begin_effect`] writes `intended` before the outside call, [`finish_effect`] the
+//! * Effects. `begin_effect` writes `intended` before the outside call, `finish_effect` the
 //!   outcome after it, [`hold_lost_effects`] turns what a stopped process left `intended` into
 //!   `uncertain`, and [`apply_observation`] settles an `uncertain` effect from what a
 //!   [`rightkit_agent_task_contract::Reconciler`] saw.
@@ -59,7 +59,7 @@ pub struct ClaimRequest<'a> {
     pub now_ms: u64,
 }
 
-/// What [`grant_claim`] decided.
+/// What `grant_claim` decided.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClaimGrant {
     /// The claim is recorded and is this computer's.
@@ -227,7 +227,7 @@ pub fn permit_effect(
     Ok(claim)
 }
 
-/// Everything [`begin_effect`] needs to write an effect as `intended`.
+/// Everything `begin_effect` needs to write an effect as `intended`.
 #[derive(Clone, Debug)]
 pub struct EffectBegin<'a> {
     pub task_id: &'a str,
@@ -243,7 +243,7 @@ pub struct EffectBegin<'a> {
     pub unattended: bool,
 }
 
-/// What [`begin_effect`] found.
+/// What `begin_effect` found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EffectBegun {
     /// Written as `intended`; the outside call may be made with `Effect::idempotency_key`.
