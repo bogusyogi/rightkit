@@ -39,6 +39,7 @@ rightkit-fs = {version = "0.5.0", features = ["fs", "lock", "json", "digest", "t
 rightkit-crypto = {version = "0.1.0", path = "../rightkit-crypto"}
 rightkit-job-queue = {version = "0.6.0", default-features = false, path = "../rightkit-job-queue"}
 wuff = {version = "0.2.9"}
+jni = { version = "0.22.4", optional = true }
 
 [features]
 default = ["c-abi"]
@@ -48,3 +49,5 @@ default = ["c-abi"]
 c-abi = []
 # The OS credential store for provider, router and MCP secrets. Off by default: an iOS app has no host credential store to link.
 os-keyring = ["rightkit-llm/agent_providers-os-keyring", "rightkit-llm/agent_router-os-keyring", "rightkit-mcp/agent_mcp-os-keyring", "rightkit-agent-engine-core/os-keyring"]
+# The JNI surface for an Android app (`src/android.rs`). Off by default; compiled only for `target_os = "android"`.
+android = ["dep:jni"]

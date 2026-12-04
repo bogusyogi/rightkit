@@ -138,6 +138,16 @@ pub mod host_identity;
 pub mod host_options;
 pub use host_identity::{HarnessRadarData, HostIdentity};
 pub use license::scrub_inherited_licence_env;
+pub use api_notifications::{
+    push_session_event, set_push_gateway, set_push_notifications, PushEventKind, PushGateway,
+    PushNotification,
+};
+pub use api_sessions::approvals::{
+    set_device_bound_approvals, set_device_proof_verifier, DeviceProofClaim, DeviceProofRefusal,
+    DeviceProofVerifier,
+};
+pub use api_sessions::delegation::set_delegation;
+pub use auth::{set_strict_owner_auth, strict_owner_auth};
 mod inference_runtime;
 mod inline_host_init;
 mod inline_shell_runner;

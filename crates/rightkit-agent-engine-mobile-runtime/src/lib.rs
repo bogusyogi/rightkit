@@ -12,6 +12,8 @@
 //!
 //! See `docs/pending/2026-08-28-ios-standalone-local-runtime.md` §5–§6.
 
+#[cfg(all(target_os = "android", feature = "android"))]
+pub mod android;
 pub mod audit_log;
 pub mod background_sync;
 pub mod branching;

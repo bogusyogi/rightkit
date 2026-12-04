@@ -204,6 +204,9 @@ impl ProviderBoundaryProjection {
             return false;
         }
         let raw = update.content.clone();
+        if !raw.is_empty() && raw == self.world_state_raw {
+            return false;
+        }
         let tail = if self.world_state_raw.is_empty() {
             None
         } else {

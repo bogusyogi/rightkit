@@ -87,6 +87,18 @@ pub(crate) fn sessions_routes() -> Router<DaemonState> {
         // approvals / compaction
         .route("/sessions/{id}/compact", post(compact_session))
         .route("/sessions/{id}/tool-approval", post(resolve_tool_approval))
+        .route(
+            "/sessions/{id}/tool-approval/device",
+            post(super::approvals::resolve_tool_approval_with_device_proof),
+        )
+        .route(
+            "/delegations/coding",
+            post(super::delegation::start_delegated_coding),
+        )
+        .route(
+            "/sessions/{id}/delegation",
+            get(super::delegation::get_delegation_result),
+        )
         .route("/sessions/{id}/pending", get(list_pending))
         .route("/sessions/{id}/answer-question", post(answer_question))
         .route(

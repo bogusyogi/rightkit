@@ -26,6 +26,8 @@ pub(crate) struct ChatRequest {
     pub(crate) reasoning: Option<ReasoningRequest>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) prompt_cache_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) prompt_cache_retention: Option<String>,
     /// CR-10: OpenAI-compatible routes that support concurrent tool-call
     /// generation should be told so explicitly — omitting the field leaves
     /// provider-side parallel tool calling to an undocumented default that

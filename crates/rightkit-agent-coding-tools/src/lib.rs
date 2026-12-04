@@ -197,5 +197,10 @@ pub use registry::{
 };
 #[cfg(feature = "host")]
 pub use rightkit_sandbox::execution::ExecutionBackendRegistry;
+pub use output_compaction::{command_aware_rules, set_command_aware_rules};
+pub use spawn_subagent::{
+    role_tool_profile, set_role_tool_profiles, set_spawn_subagent_returns_child_id,
+    spawn_subagent_returns_child_id, RoleToolProfile,
+};
 pub use tool_trait::{Tool, ToolResult, WorkspaceMutation, WorkspaceMutationKind};
 pub use web_search::WebSearchConfig;
