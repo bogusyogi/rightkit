@@ -1,6 +1,6 @@
 //! Hands (Prana HND-2): the machine-wide foreground lease, the ladder runner and the action ledger.
 //!
-//! HND-1 (`lease`) froze the interface: [`Rung`], [`ForegroundLease`], [`StepChooser`]. This module
+//! HND-1 (`lease`) froze the interface: [`Rung`], [`ForegroundLease`], [`StepChooser`](crate::StepChooser). This module
 //! implements it. Everything here is additive: nothing is wired into `Automation::act`, and no
 //! switch is turned on by default. The caller (Pulse, ENG-3) owns the switch and the wiring.
 //!
