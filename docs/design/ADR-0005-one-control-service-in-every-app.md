@@ -1,7 +1,7 @@
 # ADR-0005: One build; QA drives the shipped app on real data, unlocked by an owner pass
 
-- **Status:** proposed, revision 6, 2026-11-30 (the phone is out of the door; see "Revision 6"). Was: revision 5, 2026-11-30. Revision 4 was reviewed adversarially by the RR chat over 31 messages
-  (`D:\scratch\rr-debate-2026-11-30\`); revision 5 records what that review changed. Awaiting Adrian's go on the plan.
+- **Status:** accepted, revision 6. Adrian, 2026-12-04 (rightpass chat, 09:25Z): "that doesn't need approval, that was already decided and closed. what makes you think it's open? HR, pulse, cr would've already built their qa etc on the new design." Recorded 2026-12-04 (bogusyogi/rightkit#2053). Was: proposed, revision 6, 2026-11-30 (the phone is out of the door; see "Revision 6"). Was: revision 5, 2026-11-30. Revision 4 was reviewed adversarially by the RR chat over 31 messages
+  (`D:\scratch\rr-debate-2026-11-30\`); revision 5 records what that review changed. Adrian's go: see Status.
 - **Decision authority:** Adrian.
 - **Tracks:** fix-list items 8, 12 and O1; bogusyogi/rightkit#1514; bogusyogi/pulse#645.
 - **Earlier revisions:** 1 and 2 (a QA library loaded by a hook) and 3 (three grant levels with an in-app prompt) are
@@ -319,7 +319,7 @@ decision_id: ADR-0005
 rev: 6
 review_status: "revision 4 reviewed adversarially by the RR chat (31 messages); revisions 5 and 6 not independently reviewed"
 record_worthiness: { hard_to_reverse: true, surprising_without_context: true, real_trade_off: true }
-decision_status: proposed
+decision_status: accepted
 realization_status: not_started
 date: 2026-11-30
 owner: rightkit-control
