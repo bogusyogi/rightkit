@@ -194,7 +194,7 @@ fn ed_key(seed: u8) -> (EdSk, Vec<u8>) {
 
 fn p256_key(byte: u8) -> (Vec<u8>, Vec<u8>) {
     let sk = P256Sk::from_slice(&[byte; 32]).expect("p256 scalar");
-    let point = sk.verifying_key().to_encoded_point(false);
+    let point = sk.verifying_key().to_sec1_point(false);
     let blob = ssh::public_blob_p256(point.as_bytes()).expect("blob");
     (vec![byte; 32], blob)
 }
