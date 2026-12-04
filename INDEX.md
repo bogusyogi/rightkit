@@ -12,7 +12,7 @@ Flagged mismatches: 1.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (248)
+## Rust crates (249)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -258,6 +258,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-vault-mcp` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | The RightPass agent surface: a typed-tools-only MCP server (stdio) and a thin Rust SDK for agents. An agent can use a credential and never read it: the engine runs the connector, so no credential ever reaches this crate; no vault search, no generic HTTP, no process tool, no approval tool, results are redacted connector output, receipts and status only. |
 | `rightkit-vault-native-host` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | Browser native-messaging host for the Right Suite password vault: bounded length-prefixed JSON on stdio, the calling extension checked against the host manifest's allowlist, and a four-method surface (matches, fill, capture, status) that decides every fill with the credential matcher. |
 | `rightkit-vault-ssh` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | The RightPass SSH signing agent: the ssh-agent wire protocol (draft-miller-ssh-agent) as a sign-only server over any stream. It lists only keys the owner marked exposable, signs ed25519 and ecdsa-sha2-nistp256 through an engine-implemented trait, records and verifies session-bind@openssh.com, enforces per-key host, session-bind, confirm-each-use and expiry policy, and answers FAILURE to every add, remove, lock, unlock and unknown request. The private key never leaves the engine. |
+| `rightkit-vault-sync` | crates.io | 0.1.0 | none recorded | 0.1.0 | staged, never published |  | Signed device roster and client sync for the RightPass vault: an append-only Ed25519 roster with short-code pairing, a ciphertext-only operation log with conflict heads, tombstones, signed checkpoints and rollback detection, an offline queue with idempotent operation ids, and collection keys wrapped to each active device. |
 | `rightkit-video-project` | crates.io | 0.1.4 | 0.1.4 | 0.1.4 | ok | video-project | Video project layer for Right Suite apps: project files, sources and their integrity, revisions on the timeline, render jobs, and portable project bundles. |
 | `rightkit-voice-commands` | crates.io | 0.1.3 | 0.1.3 | 0.1.3 | ok | voice-commands | Voice command recognition: typed command actions, spoken-command catalog and matching, app-launch and shortcut queries, external link allowlist check. |
 | `rightkit-web-extract` | crates.io | 0.1.2 | 0.1.2 | 0.1.2 | ok | article-extraction | Article extraction without transport: readable-text parsing, title and redirect resolution, blocked-page detection, BM25 fit filtering, and extraction-ladder decisions. |

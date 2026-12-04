@@ -1,0 +1,13 @@
+[package]
+name = "rightkit-vault-sync-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+rightkit-vault-sync = { version = "=0.1.0" }
+serde_json = "1"
+# Builds the signed and hashed byte strings by hand, to compare with the crate's.
+sha2 = "0.11"

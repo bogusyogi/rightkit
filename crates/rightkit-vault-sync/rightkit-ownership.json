@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-vault-sync",
+  "capabilities": [
+    {
+      "capability": "vault-sync",
+      "summary": "Signed device roster (append-only, hash-chained, Ed25519) and client sync for the RightPass vault: ciphertext-only operation log, conflict heads, tombstones with retention, signed checkpoints, rollback and fork detection, offline queue with idempotent op ids, collection keys wrapped to device keys; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

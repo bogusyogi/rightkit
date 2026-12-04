@@ -1,0 +1,64 @@
+//! Signed device roster and client sync for the RightPass vault (work orders W3-01 and W3-03).
+//!
+//! The server is treated as hostile. It stores and orders signed ciphertext. Every key and every membership
+//! decision is checked on a device the owner controls.
+//!
+//! * [`roster`]: the append-only, hash-chained, Ed25519-signed log of device enrollments and revocations, and the
+//!   verifier that refuses unknown and revoked signers, replays, reordering, forks and broken chains.
+//! * [`pairing`]: the short-code comparison that authorizes an enrollment (the `rk-pair/1` SAS of
+//!   `rightkit-identity`, with both device keys and the root device bound in).
+//! * [`ops`], [`state`]: signed operations (encrypted item revisions and tombstones) and the derived item heads,
+//!   with conflict heads kept and nothing resolved silently.
+//! * [`checkpoint`]: signed snapshots of the heads, pinned for rollback and fork detection.
+//! * [`keydist`]: collection keys wrapped to each active device's X25519 key and signed by the issuer, and the key
+//!   rotation a revocation demands.
+//! * [`transport`]: the [`SyncServer`] trait the client talks to, the refusal codes, and how it maps onto
+//!   `packages/sync-worker`.
+//! * `http` (feature `http`, on by default): [`HttpSyncServer`], the trait over `rightkit-http` for the worker's
+//!   `/v2` routes and the v1 record store for key wraps.
+//! * [`bridge`]: the one table between the vault's revision ids and the sync log's revisions and operation ids.
+//! * [`client`]: [`SyncClient`], the offline queue, the sync pass and the snapshot a host persists.
+//!
+//! The crate holds no clock and starts no thread: the host passes `now_ms` and calls `sync` on its own tick. It
+//! has not had an independent cryptographic review; see the README before storing anything real.
+
+pub mod bridge;
+pub mod checkpoint;
+pub mod client;
+mod codec;
+pub mod error;
+#[cfg(feature = "http")]
+pub mod http;
+pub mod identity;
+pub mod keydist;
+pub mod ops;
+pub mod pairing;
+pub mod roster;
+pub mod state;
+pub mod transport;
+
+pub use bridge::{RevisionLink, RevisionMap};
+pub use checkpoint::SignedCheckpoint;
+pub use client::{
+    chain_link, Config, PinRecord, Snapshot, SnapshotOp, SyncClient, SyncReport, WriteReceipt,
+    MAX_PUSH_ROUNDS,
+};
+pub use codec::{random_id, Hash, ZERO_HASH};
+pub use error::{Error, Result};
+pub use identity::{DeviceId, DeviceKeys};
+pub use keydist::{key_id, KeyBook, KeyBookMeta, KeyWrap, RotationDemand};
+pub use ops::{OpKind, SignedOp, MAX_CIPHERTEXT, MAX_PARENTS};
+pub use pairing::{
+    ApproverSession, NewDeviceSession, PairingOffer, PairingReveal, PairingRequest, MAX_WRONG_CODES,
+};
+pub use roster::{
+    Action, Applied, AuthorFault, DeviceRecord, PairingProof, Revocation, Roster, RosterEntry,
+    MAX_DEVICES,
+};
+pub use state::{ItemView, Refusal, Revision};
+#[cfg(feature = "http")]
+pub use http::{HttpSyncServer, TokenSource};
+pub use transport::{
+    refusal_from_worker, AppendOutcome, OpPage, PushItem, PushOutcome, RefusalCode, Route,
+    ServerOp, SyncServer, TransportError,
+};
