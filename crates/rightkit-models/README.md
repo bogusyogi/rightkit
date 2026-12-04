@@ -25,6 +25,7 @@ How the two stores mapped before 0.7.0, and what `Store` does now:
 | Verify | `suite::manifest::verify_dir` against the trusted catalog spec (`Presence`/`Size`/`Full`) | `Store::verify` against `state.json` records | `Store::verify` against the manifest's records; the suite reader verifies a `Store` entry too |
 | References | `<root>/refs/<app>.json` | same registry | same registry |
 | Runtime leases | `<suite root>/runtime/model-use/<family>.lock` | honoured by `Store::gc` | honoured by `Store::gc` |
+| Residency journal | `<suite root>/runtime/residency/<family>.jsonl` | `suite::lease::record_residency_at_root`, `read_residency_at_root` | `Store::record_residency`; lease with `Store::try_acquire_residency` |
 | Remove / GC | `release_models`, `prune_unref_entries_with`, `prune_retired` | `uninstall`, `uninstall_revision`, `uninstall_unreferenced`, `gc` (= suite prune) | same calls; `uninstall` also removes the id's staging and aside |
 | Listing | `status_at` / `set_status_at` / `base_status_at` over catalog specs | `Store::state` per id | `Store::state` per id, read from the manifest |
 | Migration | `migrate_legacy_checked` (pre-suite app folders, journal in `.migration/`) | none | an entry in the 0.6 layout is migrated on first lock (below) |

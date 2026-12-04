@@ -179,6 +179,105 @@ pub fn try_acquire_residency_at_roots(
     try_acquire_families_at_roots(roots, &families, app)
 }
 
+/// What happened to a resident model, as the residency journal records it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ResidencyEvent {
+    /// First load by this process: weights read from disk, nothing warm.
+    ColdStart,
+    /// Loaded again after an idle unload.
+    Reload,
+    /// Loaded again after a memory-pressure unload, with the pressure back to normal.
+    PressureRecovery,
+    /// Unloaded because it sat idle.
+    IdleUnload,
+    /// Unloaded because the machine came under memory pressure.
+    PressureUnload,
+}
+
+/// One line of the residency journal: which app, which family, what happened and the memory
+/// figures at that moment. Holds no prompt, no text and no path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResidencyRecord {
+    pub app: String,
+    pub family: String,
+    pub event: ResidencyEvent,
+    /// Resident memory of this part, when the caller measured it.
+    #[serde(default)]
+    pub resident_bytes: Option<u64>,
+    /// Available system memory when the event happened, when known.
+    #[serde(default)]
+    pub available_bytes: Option<u64>,
+    /// Unix milliseconds.
+    pub at_unix_ms: u64,
+}
+
+/// The journal stops growing here: once it passes this size the next append moves it to
+/// `<family>.1.jsonl` (replacing an earlier one) and starts a new file.
+pub const RESIDENCY_JOURNAL_MAX_BYTES: u64 = 1024 * 1024;
+
+fn residency_journal_path_at(root: &Path, family: &str) -> PathBuf {
+    root.join("runtime")
+        .join("residency")
+        .join(format!("{family}.jsonl"))
+}
+
+fn valid_family_name(family: &str) -> bool {
+    !family.is_empty()
+        && family
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+}
+
+/// Append one record to the family's residency journal beneath an explicit suite root
+/// (`<root>/runtime/residency/<family>.jsonl`, one JSON object per line). The journal is the
+/// record P-25 reads: cold starts, reloads, unloads and recoveries with resident memory per part.
+/// It is outside `runtime/model-use`, so it is never mistaken for a lease.
+pub fn record_residency_at_root(root: &Path, record: &ResidencyRecord) -> Result<(), String> {
+    use std::io::Write;
+    if !valid_family_name(&record.family) {
+        return Err(format!("invalid residency family: {}", record.family));
+    }
+    let path = residency_journal_path_at(root, &record.family);
+    ensure_dir(&path)?;
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() >= RESIDENCY_JOURNAL_MAX_BYTES) {
+        let old = path.with_file_name(format!("{}.1.jsonl", record.family));
+        let _ = std::fs::remove_file(&old);
+        let _ = std::fs::rename(&path, &old);
+    }
+    let mut line = serde_json::to_vec(record).map_err(|e| e.to_string())?;
+    line.push(b'\n');
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .map_err(|e| format!("open residency journal: {e}"))?;
+    file.write_all(&line)
+        .map_err(|e| format!("write residency journal: {e}"))
+}
+
+/// [`record_residency_at_root`] beneath the suite root.
+pub fn record_residency(record: &ResidencyRecord) -> Result<(), String> {
+    record_residency_at_root(&crate::suite::paths::suite_root(), record)
+}
+
+/// Read the family's residency journal beneath an explicit suite root, oldest first. A line that
+/// does not parse is skipped. A missing journal is an empty list.
+pub fn read_residency_at_root(root: &Path, family: &str) -> Result<Vec<ResidencyRecord>, String> {
+    if !valid_family_name(family) {
+        return Err(format!("invalid residency family: {family}"));
+    }
+    match std::fs::read_to_string(residency_journal_path_at(root, family)) {
+        Ok(body) => Ok(body
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(format!("read residency journal: {error}")),
+    }
+}
+
 /// Wait for family lease beneath an explicit suite root.
 pub fn acquire_at_root(
     root: &Path,

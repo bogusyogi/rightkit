@@ -9,6 +9,8 @@
 
 #![deny(unsafe_code)]
 
+pub use rightkit_models::hardware::{MemoryPressure, MemorySnapshot};
+use rightkit_models::suite::lease::ResidencyEvent;
 pub use rightkit_models::FitVerdict;
 use rightkit_models::{
     detect_inference_runtimes, hardware::total_memory_bytes, FitConfidence, Gpu, Hardware,
@@ -16,7 +18,7 @@ use rightkit_models::{
 };
 use rightkit_sandbox::execution::{CommandLaunchSpec, ProcessLaunchAdapter, ProcessLaunchContext};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Hard limits applied to a local inference request before a backend is called.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,8 +293,9 @@ impl MemoryTier {
     /// Margin kept free on this tier for a given headroom; zero on the 16 GB tier.
     pub fn margin_bytes(self, headroom_bytes: u64) -> u64 {
         match self {
-            Self::Gb8 => TIER_8_MARGIN_FLOOR_BYTES
-                .max(headroom_bytes / 100 * TIER_8_MARGIN_PERCENT),
+            Self::Gb8 => {
+                TIER_8_MARGIN_FLOOR_BYTES.max(headroom_bytes / 100 * TIER_8_MARGIN_PERCENT)
+            }
             Self::Gb16Plus => 0,
         }
     }
@@ -455,6 +458,216 @@ impl DecisionResult {
             return Err(DecisionResultError::SlotOutOfRange);
         }
         Ok(())
+    }
+}
+
+impl MemoryTier {
+    /// The tier for this machine, chosen once at start from installed memory (the report's
+    /// `total_memory_mb` is the same figure). Memory the platform does not report is
+    /// [`MemoryTier::Gb8`].
+    pub fn detect() -> Self {
+        Self::from_total_memory_bytes(total_memory_bytes())
+    }
+}
+
+/// Samples needed before [`HeadroomTracker`] gives a figure; under this the 8 GB tier treats
+/// headroom as unmeasured.
+pub const HEADROOM_MIN_SAMPLES: usize = 30;
+/// Samples [`HeadroomTracker`] keeps: a working day at one sample every five seconds.
+pub const HEADROOM_SAMPLE_CAP: usize = 17_280;
+
+/// Measured headroom for [`MemoryTier::admit`]: the 5th percentile of available memory over the
+/// samples taken, so a model is admitted against the memory the machine has on a bad moment of
+/// the day, not the average one (LMD-0 section 3). Feed it [`MemorySnapshot::available_bytes`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeadroomTracker {
+    samples: std::collections::VecDeque<u64>,
+}
+
+impl HeadroomTracker {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add one available-memory sample; the oldest is dropped past [`HEADROOM_SAMPLE_CAP`].
+    pub fn record(&mut self, available_bytes: u64) {
+        if self.samples.len() >= HEADROOM_SAMPLE_CAP {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(available_bytes);
+    }
+
+    pub fn sample_count(&self) -> usize {
+        self.samples.len()
+    }
+
+    /// The 5th percentile (nearest rank) of the samples, or `None` under
+    /// [`HEADROOM_MIN_SAMPLES`]. Pass the result to [`MemoryTier::admit`].
+    pub fn headroom_bytes(&self) -> Option<u64> {
+        if self.samples.len() < HEADROOM_MIN_SAMPLES {
+            return None;
+        }
+        let mut sorted: Vec<u64> = self.samples.iter().copied().collect();
+        sorted.sort_unstable();
+        let rank = (sorted.len() * 5).div_ceil(100).max(1);
+        sorted.get(rank - 1).copied()
+    }
+}
+
+/// How long a model may sit unused before it is unloaded. Provisional until a working day is
+/// measured.
+pub const DEFAULT_IDLE_UNLOAD: Duration = Duration::from_secs(300);
+
+/// Why a model is being loaded; each maps to a residency journal event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LoadKind {
+    /// First load by this process.
+    ColdStart,
+    /// Loaded again after an idle unload.
+    Reload,
+    /// Loaded again after a memory-pressure unload, with the pressure back to normal.
+    PressureRecovery,
+}
+
+impl LoadKind {
+    /// The journal event to record for this load
+    /// (`rightkit_models::suite::lease::record_residency_at_root`).
+    pub fn event(self) -> ResidencyEvent {
+        match self {
+            Self::ColdStart => ResidencyEvent::ColdStart,
+            Self::Reload => ResidencyEvent::Reload,
+            Self::PressureRecovery => ResidencyEvent::PressureRecovery,
+        }
+    }
+}
+
+/// Why a resident model is being unloaded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UnloadReason {
+    Idle,
+    MemoryPressure,
+}
+
+impl UnloadReason {
+    /// The journal event to record for this unload.
+    pub fn event(self) -> ResidencyEvent {
+        match self {
+            Self::Idle => ResidencyEvent::IdleUnload,
+            Self::MemoryPressure => ResidencyEvent::PressureUnload,
+        }
+    }
+}
+
+/// What a request for a model should do first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadDecision {
+    /// Already loaded in this process; the request began a use.
+    AlreadyResident,
+    /// Take the residency lease, load, then call [`ResidencyTracker::loaded`].
+    Load(LoadKind),
+    /// The machine is under memory pressure: do not load now; the caller answers without the
+    /// model or retries later.
+    Deferred { pressure: MemoryPressure },
+}
+
+/// Load-on-demand and unload-when-idle bookkeeping for one model in one process. It holds time
+/// and memory pressure as inputs and does no loading, so the host owns the lease and the weights:
+/// ask [`ResidencyTracker::request`], act on the answer, call `loaded`, bracket each use with
+/// the request and [`ResidencyTracker::end_use`], and poll [`ResidencyTracker::unload_due`].
+/// Several callers in one process share the one resident copy; the lease
+/// (`rightkit_models::suite::lease::try_acquire_residency`) shares it across processes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResidencyTracker {
+    idle_after: Duration,
+    resident: bool,
+    ever_loaded: bool,
+    unloaded_for_pressure: bool,
+    active: u32,
+    last_used: Option<Instant>,
+}
+
+impl ResidencyTracker {
+    pub fn new(idle_after: Duration) -> Self {
+        Self {
+            idle_after,
+            resident: false,
+            ever_loaded: false,
+            unloaded_for_pressure: false,
+            active: 0,
+            last_used: None,
+        }
+    }
+
+    pub fn is_resident(&self) -> bool {
+        self.resident
+    }
+
+    /// Uses begun and not yet ended.
+    pub fn active_uses(&self) -> u32 {
+        self.active
+    }
+
+    /// A caller wants the model. Resident: the use begins. Not resident and the machine is under
+    /// pressure: deferred. Otherwise the answer says what kind of load to perform; nothing is
+    /// marked resident until [`ResidencyTracker::loaded`].
+    pub fn request(&mut self, now: Instant, pressure: MemoryPressure) -> LoadDecision {
+        if self.resident {
+            self.active = self.active.saturating_add(1);
+            self.last_used = Some(now);
+            return LoadDecision::AlreadyResident;
+        }
+        if pressure != MemoryPressure::Normal {
+            return LoadDecision::Deferred { pressure };
+        }
+        LoadDecision::Load(if self.unloaded_for_pressure {
+            LoadKind::PressureRecovery
+        } else if self.ever_loaded {
+            LoadKind::Reload
+        } else {
+            LoadKind::ColdStart
+        })
+    }
+
+    /// The host finished the load a [`LoadDecision::Load`] asked for; the use begins. A load that
+    /// failed is simply not reported, and the tracker stays as it was.
+    pub fn loaded(&mut self, now: Instant) {
+        self.resident = true;
+        self.ever_loaded = true;
+        self.unloaded_for_pressure = false;
+        self.active = self.active.saturating_add(1);
+        self.last_used = Some(now);
+    }
+
+    /// A use ended; the idle clock restarts.
+    pub fn end_use(&mut self, now: Instant) {
+        self.active = self.active.saturating_sub(1);
+        self.last_used = Some(now);
+    }
+
+    /// Whether the model should be unloaded now: never while a use is active; under any memory
+    /// pressure, [`UnloadReason::MemoryPressure`]; unused for `idle_after`, [`UnloadReason::Idle`].
+    pub fn unload_due(&self, now: Instant, pressure: MemoryPressure) -> Option<UnloadReason> {
+        if !self.resident || self.active > 0 {
+            return None;
+        }
+        if pressure != MemoryPressure::Normal {
+            return Some(UnloadReason::MemoryPressure);
+        }
+        let last = self.last_used?;
+        (now.saturating_duration_since(last) >= self.idle_after).then_some(UnloadReason::Idle)
+    }
+
+    /// The host unloaded the model and dropped its lease.
+    pub fn unloaded(&mut self, reason: UnloadReason) {
+        self.resident = false;
+        self.active = 0;
+        self.unloaded_for_pressure = reason == UnloadReason::MemoryPressure;
+    }
+}
+
+impl Default for ResidencyTracker {
+    fn default() -> Self {
+        Self::new(DEFAULT_IDLE_UNLOAD)
     }
 }
 

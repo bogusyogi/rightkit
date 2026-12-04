@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5
+
+- Additive. Needs `rightkit-models` 0.7.6. `MemoryTier::detect()`: the tier from this machine's installed memory, chosen once at start. `HeadroomTracker` (`record`, `headroom_bytes`): the 5th percentile of available-memory samples (nearest rank, at least `HEADROOM_MIN_SAMPLES` 30, at most `HEADROOM_SAMPLE_CAP` 17 280), the measured headroom `MemoryTier::admit` takes; under the minimum it is `None`, which the 8 GB tier treats as not admitted.
+- `ResidencyTracker` (load on demand, unload when idle) with `LoadDecision`, `LoadKind` (`ColdStart`, `Reload`, `PressureRecovery`), `UnloadReason` (`Idle`, `MemoryPressure`) and `DEFAULT_IDLE_UNLOAD` (300 seconds, provisional). It takes time and `MemoryPressure` as inputs and loads nothing: a request on a non-resident model is deferred under any memory pressure, an unload is due under any pressure or after the idle time and never during an active use, and a load after a pressure unload is a `PressureRecovery`. `LoadKind::event` and `UnloadReason::event` give the residency journal event to record. Re-exports `MemoryPressure` and `MemorySnapshot` from `rightkit-models`.
+- No existing item changed. Still no backend. Not compiled or run here.
+
 ## 0.1.4
 
 - Additive. `MemoryTier` (`Gb8`, `Gb16Plus`), chosen from installed memory (`from_total_memory_bytes`, `from_report`; 15 GiB or more is `Gb16Plus`, unknown memory is `Gb8`). `MemoryTier::admit` is the tier rule: the 16 GB tier admits what the catalog lists; the 8 GB tier admits a resident model only if its size plus a margin fits the measured headroom (`TIER_8_MARGIN_FLOOR_BYTES` 1 GiB, or `TIER_8_MARGIN_PERCENT` 20 percent of the headroom, whichever is larger; provisional until the Air day is measured). No measured headroom means not admitted. `single_generative()` is true on the 8 GB tier.

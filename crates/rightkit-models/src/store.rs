@@ -603,6 +603,62 @@ impl Store {
         crate::suite::paths::model_refs_dir_at(&self.root)
     }
 
+    /// The suite root this store sits in: the parent of its models root; `InvalidSpec` when the
+    /// root has no parent.
+    fn residency_root(&self) -> Result<&Path> {
+        self.root.parent().ok_or_else(|| {
+            Error::new(
+                ErrorCode::InvalidSpec,
+                "store root has no parent folder for runtime residency",
+            )
+        })
+    }
+
+    /// Take the residency lease for `family` beneath this store's suite root, as this store's
+    /// `app` ([`crate::suite::lease::try_acquire_residency_at_roots`]): one resident copy of the
+    /// family per machine, and with `single_generative` (the 8 GB tier) one generative model at
+    /// a time. `Ok(None)` means another process holds it; hold the returned lease while the
+    /// model is loaded and drop it on unload.
+    pub fn try_acquire_residency(
+        &self,
+        family: &str,
+        single_generative: bool,
+    ) -> Result<Option<crate::suite::lease::ModelLease>> {
+        let root = self.residency_root()?;
+        crate::suite::lease::try_acquire_residency_at_roots(
+            &[root],
+            family,
+            &self.app,
+            single_generative,
+        )
+        .map_err(|e| Error::new(ErrorCode::Io, e))
+    }
+
+    /// Append a residency event for `family` to this suite's journal, as this store's `app`
+    /// ([`crate::suite::lease::record_residency_at_root`]), stamped with the current time.
+    pub fn record_residency(
+        &self,
+        family: &str,
+        event: crate::suite::lease::ResidencyEvent,
+        resident_bytes: Option<u64>,
+        available_bytes: Option<u64>,
+    ) -> Result<()> {
+        let root = self.residency_root()?;
+        let record = crate::suite::lease::ResidencyRecord {
+            app: self.app.clone(),
+            family: family.to_string(),
+            event,
+            resident_bytes,
+            available_bytes,
+            at_unix_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0),
+        };
+        crate::suite::lease::record_residency_at_root(root, &record)
+            .map_err(|e| Error::new(ErrorCode::Io, e))
+    }
+
     /// Record that `app` uses model `id` so [`Store::gc`] and other apps'
     /// uninstalls leave it alone. Idempotent.
     pub fn register_app(&self, app: &str, id: &str) -> Result<()> {
