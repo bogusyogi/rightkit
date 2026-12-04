@@ -98,8 +98,8 @@ use rightkit_password_vault::policy::{
 };
 use rightkit_password_vault::{Error as VaultError, ItemDraft, ItemKind, SecretString, Vault};
 use rightkit_vault_connectors::{
-    load_custom, CallRequest, Connector, ConnectorError, Gateway, Params, PolicyContext,
-    ReceiptStatus, SecretProvider, Transport,
+    load_custom, CallRequest, ConnectorError, Gateway, Params, PolicyContext, ReceiptStatus,
+    SecretProvider, Transport,
 };
 use rightkit_vault_ssh::{
     decide as ssh_decide, fingerprint as ssh_fingerprint, public_blob_from_authorized_key,
@@ -2014,13 +2014,13 @@ fn nibble(b: u8) -> Option<u8> {
 /// Lowercase hex to bytes, into a buffer that is zeroed on drop and never reallocated while it fills.
 fn unhex(text: &str) -> Option<Zeroizing<Vec<u8>>> {
     let bytes = text.as_bytes();
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return None;
     }
     let mut out = Zeroizing::new(Vec::with_capacity(bytes.len() / 2));
-    for pair in bytes.chunks_exact(2) {
-        let hi = nibble(*pair.first()?)?;
-        let lo = nibble(*pair.get(1)?)?;
+    for &[high, low] in bytes.as_chunks::<2>().0 {
+        let hi = nibble(high)?;
+        let lo = nibble(low)?;
         out.push((hi << 4) | lo);
     }
     Some(out)
