@@ -21,6 +21,26 @@ pub struct Intent {
     pub source: IntentSource,
 }
 
+impl Intent {
+    /// An intent whose source is the owner's own typed words, quoted, with a pointer to the message.
+    pub fn direct(
+        chat: impl Into<String>,
+        device: impl Into<String>,
+        message_id: impl Into<String>,
+        quote: impl Into<String>,
+    ) -> Self {
+        Self {
+            schema_version: INTENT_SCHEMA_VERSION,
+            source: IntentSource::Direct {
+                chat: chat.into(),
+                device: device.into(),
+                message_id: message_id.into(),
+                quote: quote.into(),
+            },
+        }
+    }
+}
+
 /// Provenance kinds. Serialized as `intent.source.kind`:
 /// `direct`, `delegated`, `unavailable-pointer`, `revoked`, `out-of-scope`, `grant`, `engine`.
 ///

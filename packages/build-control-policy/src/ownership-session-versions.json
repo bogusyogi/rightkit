@@ -589,7 +589,7 @@
     "rightkit-agent-recipes": "0.1.3",
     "rightkit-agent-server": "0.3.3",
     "rightkit-agent-skills": "0.2.0",
-    "rightkit-agent-task-contract": "0.1.2",
+    "rightkit-agent-task-contract": "0.1.3",
     "rightkit-agent-task-journal": "0.1.1",
     "rightkit-agent-telemetry": "0.1.1",
     "rightkit-agent-tools": "0.4.4",
@@ -1142,7 +1142,8 @@
       "0.1.2"
     ],
     "rightkit-agent-task-contract": [
-      "0.1.1"
+      "0.1.1",
+      "0.1.2"
     ],
     "rightkit-agent-tools": [
       "0.1.2",

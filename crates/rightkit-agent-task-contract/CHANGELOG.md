@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.3
+
+Written, not compiled, not installed, no journey run. Additive: every existing type, field, constant and wire form is unchanged, so the crates that depend on `0.1` keep building, and a host that pins `=0.1.2` is untouched until it repins. New behaviour is data and pure rules only; no switch is needed here (the protected request kinds are refused by `HumanRequest::check_create` unless the host passes `protected_kinds_enabled`). Package CON-1 of the Prana plan, binding delta C01, C15, C40.
+
+- Person and household ids: `PersonScope { person_id, household_id }` (`principal`), carried by every new record. `check_id` / `IdError` give one identifier rule (non-blank, at most 256 bytes, no control character).
+- Thread and message (`thread`): `Thread` (one per person, `thread_id_for`), `Message` (origin device, `MessageAuthor`, order number from `Thread::next_message`, optional task id), `AuthorKind`.
+- Claim (`claim`): `Claim` (holder, generation, membership revision, expiry, confirmed, `ClaimBasis`), `Claim::permits` (stale generation, stale membership, expired, unconfirmed with an effect that cannot be undone), `Claim::beats` (always-on computer, then lower device id), `schedule_occurrence_id`, `mail_occurrence_id`. `OwnerComputer` (the one owner of unattended work that cannot be undone; `OwnerComputer::choose`, `may_run`).
+- Effect (`effect`): `Effect` with `EffectState` `intended`, `done`, `failed`, `uncertain`, `reconciled`; `effect_key(task_id, operation)` (never from worker or attempt; also the idempotency key); `ObservedOutcome`; the legal-transition table; `Effect::check_retry` (held while `intended` or `uncertain`), `advance` (refuses another claim generation), `reconcile`; the `Reconciler` trait; the `owner` field, required when unattended and not reversible.
+- Human request (`human_request`): `HumanRequest` as R4 `14` section 3 writes it, the eleven `RequestKind`s, `RequestState` with its table, `InputField` with `FieldVisibility` (`agent_allowed`, `restricted_evidence`, `trusted_only`), `ActionBinding`, `DeliveryPolicy`, `HumanResponse`, `HumanReceipt`, and `ModelVisibleResult` (`Pending`, `Provided`, `Verified`, `Denied`, `Expired`, `Cancelled`, `NeedsReview`). Rules: `check_create`, `check_response`, `check_receipt`, `model_view`, `wakes_task`, `revised`, `dedup_key`.
+- Responsibility (`responsibility`): `Responsibility` (accountable agent, goal, success condition, `ResponsibilityTrigger`, `ResponsibilityBudget`, `QuietHours`, `ResponsibilityState`, optional owner computer) and its transition table.
+- Artifact (`artifact`): `ArtifactRef` with `ArtifactScope` and `ArtifactVisibility`; `ArtifactScope::permits` for a reader (person, agent, task, selected domains).
+- Connector account (`principal`): `ConnectorAccount` with `ConnectorState` (`pending`, `connected`, `degraded`, `needs-reconnect`, `scope-upgrade-required`, `revoked`), its transition table, `permits`, `state_at`. Holds handles and scope names, never a token.
+- Placement and tool target (`device`): `ToolTarget` (hands only), `PlacementRequest` (capabilities, grants, apps, platforms, `Locality`, `Mobility`), `DeviceOffer`, `Placement::{Run, Wait}` by eligibility (always-on first, then in use, then lower device id).
+- Run profile, handoff and task links (`task`): `RunProfileRef`, `HandoffEnvelope` (delegation or owner move, acknowledged by the receiver), `TaskLinks` (person scope, origin device, runner, thread message, profile, owner; kept beside the envelope so its wire form is unchanged).
+- Direct request (`task`, `intent`): `DirectRequest` builds the task envelope of a typed request (owner principal, `direct` intent with the prompt as the quote, idempotency key from the request id), with `is_uuid_text`, and `Intent::direct`. It is what Pulse's `prana.ask.*` path built by hand in `agent_request.rs`, with the same refusals and messages.
+- Unchanged: the ten statuses and their transitions, the four effect classes, `ApprovalBinding`, `DeviceRef`, `PrincipalKind`, `VoiceHandoff`, `TaskEnvelope` (`TASK_ENVELOPE_SCHEMA_VERSION` stays 2).
+- Left to the host (not logic of this crate): the journal tables that store these records, the sync round that confirms a claim, the provider reconcilers, the gateway, links and forms of human requests, and the switches.
+
 ## 0.1.2
 
 - Adds dependency `rightkit-crypto` 0.1.4 (`sha256` and `hex_encode`), for the new public modules `act_params`, `engine_source` and `relay_task`. Version stays 0.1.2 per the release table. Not compiled.

@@ -20,32 +20,72 @@
 //! * `effect`: effect classification.
 //! * `voice`: voice addressed CONTROL hand-off, mapped onto a task envelope with
 //!   the chat label and policy reference the caller supplies.
+//! * `thread`: one thread per person, its messages and their order.
+//! * `claim`: claims (holder, generation, membership revision, expiry) and the owner computer.
+//! * `human_request`: the typed request a task waits on, its response, receipt and the result a model may see.
+//! * `responsibility`: a standing duty with its goal, trigger, budget and quiet hours.
+//! * `artifact`: a kept file or result by reference, with its scope.
 //! * `task_cli` (feature `cli`): the task command line over a host trait.
 
 pub mod act_params;
 pub mod approval;
+pub mod artifact;
+pub mod claim;
 pub mod device;
 pub mod effect;
 pub mod engine_source;
 pub mod intent;
+pub mod human_request;
 pub mod principal;
 pub mod relay_task;
+pub mod responsibility;
 pub mod task;
 #[cfg(feature = "cli")]
 pub mod task_cli;
+pub mod thread;
 pub mod voice;
 
 pub use approval::{ApprovalBinding, ExecutorRef};
-pub use device::{DevicePlatform, DeviceRef};
-pub use effect::EffectClass;
+pub use artifact::{
+    ArtifactError, ArtifactReader, ArtifactRef, ArtifactScope, ArtifactVisibility,
+};
+pub use claim::{
+    Claim, ClaimBasis, ClaimEpoch, ClaimRefusal, OwnerBasis, OwnerComputer, mail_occurrence_id,
+    schedule_occurrence_id,
+};
+pub use device::{
+    DeviceOffer, DevicePlatform, DeviceRef, Locality, Mobility, Placement, PlacementError,
+    PlacementRequest, ToolTarget, WaitReason,
+};
+pub use effect::{
+    Effect, EffectClass, EffectError, EffectState, ObservedOutcome, Reconciler, effect_key,
+    is_legal_effect_transition,
+};
+pub use human_request::{
+    ActionBinding, DeliveryChannel, DeliveryPolicy, FieldType, FieldVisibility, HumanReceipt,
+    HumanRequest, HumanRequestError, HumanResponse, InputField, ModelField, ModelVisibleResult,
+    ReceiptOutcome, RequestKind, RequestState, ResponseField, ResponseValue, Retention,
+    Sensitivity, VersionedInputSchema, dedup_key, is_legal_request_transition,
+};
 pub use intent::{
     DelegationRef, EngineTrigger, GrantOrigin, Intent, IntentSource, IntentSourceError,
     MAX_ENGINE_ID_BYTES,
 };
-pub use principal::{Principal, PrincipalKind};
+pub use principal::{
+    ConnectorAccount, ConnectorState, IdError, PersonScope, Principal, PrincipalKind, check_id,
+    is_legal_connector_transition,
+};
+pub use responsibility::{
+    QuietHours, Responsibility, ResponsibilityBudget, ResponsibilityError, ResponsibilityState,
+    ResponsibilityTrigger, is_legal_responsibility_transition,
+};
 pub use rightkit_approvals::Binding;
 pub use task::{
-    AuthorityKind, AuthorityRef, IllegalTransition, TaskEnvelope, TaskStatus, UtteranceRef,
-    is_legal_transition, transition,
+    AuthorityKind, AuthorityRef, DirectRequest, HandoffEnvelope, HandoffError, HandoffKind,
+    HandoffState, IllegalTransition, RunProfileRef, TaskEnvelope, TaskLinks, TaskStatus,
+    UtteranceRef, is_legal_transition, is_uuid_text, transition,
+};
+pub use thread::{
+    AuthorKind, Message, MessageAuthor, Thread, ThreadError, thread_id_for,
 };
 pub use voice::{VoiceError, VoiceHandoff, VoiceLabels};
