@@ -46,6 +46,7 @@ pub mod engine;
 pub mod events;
 pub mod focus;
 pub mod foreign;
+pub mod hands;
 pub mod in_app;
 pub mod input_watch;
 pub mod json;
@@ -80,6 +81,11 @@ pub use delivery::{DeliveryOptions, DeliveryOutcome, DeliveryRecord, FocusPin, W
 pub use engine::{ActOptions, ActOutcome, Automation, Guard};
 pub use events::{DeniedBy, Journal, LifecycleEvent, MemoryJournal, Metrics};
 pub use focus::{FocusReport, FocusWatch};
+pub use hands::{
+    resolve_unique, ActionLedger, AttemptResult, CaptureTicket, CaptureTickets, Climb,
+    ClimbOutcome, Hands, HeldStep, LedgerEntry, LedgerState, MachineForegroundLease, ResolveError,
+    RungAttempt, StepScope,
+};
 pub use input_watch::{InputWatch, OwnerInput, SystemInputWatch};
 pub use lease::{
     Candidate, Fence, ForegroundGrant, ForegroundLease, ForegroundState, LadderPlan, Lease,

@@ -421,7 +421,9 @@ pub struct StepContext<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StepVerdict {
     /// Act on this candidate id.
-    Pick { id: String },
+    Pick {
+        id: String,
+    },
     Done,
     Stuck,
     /// The step would destroy or send something: code stops and asks the owner.

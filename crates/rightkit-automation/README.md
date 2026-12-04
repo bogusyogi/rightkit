@@ -20,7 +20,7 @@ act       ->  kill switch -> allowlist -> lease fence -> freshness -> secure/cre
 | Media and system keys (play-pause, next, previous, volume up/down, mute), system-wide, macOS and Windows | `src/media_keys.rs` (`send_media_key`, `MediaKey`) |
 | Engine: ids, freshness guard, ladder, receipts | `src/engine.rs` |
 | Per-app control lease, epoch fencing, acknowledged input sequence (the engine's typed layer) | `src/lease.rs` |
-| Hands ladder order (api, browser, accessibility, screen), machine-wide foreground lease trait with owner take-back, step-chooser seam (interface only, no chooser installed) | `src/lease.rs` (`Rung`, `LADDER`, `LadderPlan`, `ForegroundLease`, `StepChooser`) |
+| Hands: ladder order (api, browser, accessibility, screen), machine-wide foreground lease with owner take-back (`MachineForegroundLease`, `HeldStep`), ladder runner that records each rung (`Hands`), per-app action ledger, one-use capture ids, resolution errors; step-chooser seam only, no chooser installed | `src/lease.rs` (interface: `Rung`, `LADDER`, `LadderPlan`, `ForegroundLease`, `StepChooser`), `src/hands.rs` (implementation) |
 | Admission pre-action hook (typed, engine layer) | `src/admission.rs` |
 | Lifecycle events, content-free metrics | `src/events.rs` |
 | Allowlist, deny list, kill switch, risk classes, credential gates | `src/policy.rs` |
