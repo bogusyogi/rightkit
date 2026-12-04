@@ -1,21 +1,19 @@
 //! The byte-level constructions the enrollment surface needs and neither vault crate exposes: the canonical `Enc`
-//! encoding (u64 big-endian lengths, as `rightkit-vault-sync`), HKDF and XChaCha20-Poly1305 helpers, the Account Root
-//! Key unwrap (the vault's own derivation, repeated byte for byte because the vault never hands out its root key), and
-//! the sealed device key set.
+//! encoding (u64 big-endian lengths, as `rightkit-vault-sync`), HKDF and XChaCha20-Poly1305 helpers, and the sealed
+//! device key set. The Account Root Key itself comes from the vault (`Vault::export_root_key`), never from a copy of
+//! its derivation.
 //!
 //! Nothing here holds a key past its call except the `Zeroizing` values it returns.
 #![deny(unsafe_code)]
 
-use argon2::{Algorithm, Argon2, Params, Version};
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use data_encoding::HEXLOWER;
 use hkdf::Hkdf;
-use rightkit_password_vault::{KdfParams, SecretKey};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
-use crate::error::{from_vault, Code, CoreError, Result};
+use crate::error::{CoreError, Result};
 use crate::wire::EnvelopeWire;
 
 /// A 256-bit secret, zeroed on drop.
@@ -23,8 +21,6 @@ pub(crate) type Key32 = Zeroizing<[u8; 32]>;
 
 pub(crate) const NONCE_LEN: usize = 24;
 
-/// The vault's `FORMAT` constant: part of every associated data it builds and never changed.
-const VAULT_AAD_FORMAT: &str = "rightkit-password-vault/1";
 const DEVICE_KEYS_DOMAIN: &str = "rightpass-web/device-keys/1";
 const DEVICE_KEYS_KEY_INFO: &[u8] = b"rightpass-web/device-keys/1 key";
 
@@ -163,119 +159,6 @@ pub(crate) fn open_envelope(
     let nonce = hex_decode(&envelope.n).and_then(|n| <[u8; NONCE_LEN]>::try_from(n).ok())?;
     let sealed = hex_decode(&envelope.c)?;
     aead_open(key, aad, &nonce, &sealed)
-}
-
-// ---- the vault's Account Root Key --------------------------------------------------------------------------------
-
-/// The associated data the vault binds the wrapped root key to: format, account, purpose `root-key`, no collection or
-/// item, revision 0. Each text field is a 4-byte big-endian length then the bytes; the revision is 8 bytes.
-fn root_aad(account: &str) -> Vec<u8> {
-    let mut out = Vec::new();
-    for field in [VAULT_AAD_FORMAT, account, "root-key", "", ""] {
-        out.extend_from_slice(&(field.len() as u32).to_be_bytes());
-        out.extend_from_slice(field.as_bytes());
-    }
-    out.extend_from_slice(&0u64.to_be_bytes());
-    out
-}
-
-/// The Account Unlock Key: Argon2id over the password at the header's cost and salt, then HKDF-SHA256 keyed by the
-/// Secret Key with the account bound in. Byte for byte the vault's own derivation.
-fn account_unlock_key(
-    password: &str,
-    secret: &SecretKey,
-    salt_hex: &str,
-    kdf: KdfParams,
-    account: &str,
-) -> Result<Key32> {
-    kdf.validate().map_err(from_vault)?;
-    let salt = hex_decode(salt_hex)
-        .filter(|s| s.len() == 16)
-        .ok_or(CoreError::format("The vault header is not valid."))?;
-    let params =
-        Params::new(kdf.memory_kib, kdf.iterations, kdf.lanes, Some(32)).map_err(|_| {
-            CoreError::new(
-                Code::KdfOutOfRange,
-                "key derivation parameters out of range",
-            )
-        })?;
-    let mut stretched = Zeroizing::new([0u8; 32]);
-    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-        .hash_password_into(password.as_bytes(), &salt, stretched.as_mut_slice())
-        .map_err(|_| CoreError::internal())?;
-    let mut info = b"rightkit-password-vault/1 account-unlock-key\0".to_vec();
-    info.extend_from_slice(account.as_bytes());
-    hkdf32(
-        Some(secret.expose_bytes().as_slice()),
-        stretched.as_slice(),
-        &info,
-    )
-}
-
-/// What a header holds of the root key: where it is wrapped and what it is wrapped under.
-pub(crate) struct SealedRoot<'a> {
-    pub account: &'a str,
-    pub salt_hex: &'a str,
-    pub kdf: KdfParams,
-    pub root_key: &'a EnvelopeWire,
-}
-
-/// Derive the Account Unlock Key from the password and the Secret Key kit and unwrap the Account Root Key. Both secrets
-/// are consumed. A wrong password, a wrong Secret Key and an altered header all answer `unlock_failed`.
-pub(crate) fn unlock_root(
-    password: Zeroizing<String>,
-    kit: Zeroizing<String>,
-    sealed: &SealedRoot<'_>,
-) -> Result<Key32> {
-    let secret = SecretKey::parse(&kit).map_err(from_vault)?;
-    drop(kit);
-    let unlock = account_unlock_key(
-        &password,
-        &secret,
-        sealed.salt_hex,
-        sealed.kdf,
-        sealed.account,
-    )?;
-    drop(secret);
-    drop(password);
-    unwrap_root(&unlock, sealed.account, sealed.root_key)
-}
-
-fn unwrap_root(unlock: &[u8; 32], account: &str, wrapped: &EnvelopeWire) -> Result<Key32> {
-    let plain =
-        open_envelope(unlock, &root_aad(account), wrapped).ok_or_else(CoreError::unlock_failed)?;
-    let bytes = <[u8; 32]>::try_from(plain.as_slice()).map_err(|_| CoreError::unlock_failed())?;
-    Ok(Zeroizing::new(bytes))
-}
-
-/// A header, at the lowest allowed cost, that a throwaway password and Secret Key open to a root key chosen by the
-/// caller. The vault's API only unlocks from a password, so this is how a `Vault` is made to hold a root key that came
-/// from elsewhere (the sealed bundle's, or the one a passkey unwrapped) without touching its internals. The vault then
-/// checks that root against every collection key, exactly as it does for a real unlock.
-pub(crate) struct Throwaway {
-    pub kdf: KdfParams,
-    pub salt_hex: String,
-    pub root_key: EnvelopeWire,
-    pub password: Zeroizing<String>,
-    pub secret: SecretKey,
-}
-
-impl Throwaway {
-    pub(crate) fn new(account: &str, root: &[u8; 32]) -> Result<Throwaway> {
-        let secret = SecretKey::generate().map_err(from_vault)?;
-        let password = Zeroizing::new(hex_encode(random_key()?.as_slice()));
-        let kdf = KdfParams::minimum();
-        let salt_hex = hex_encode(&random_array::<16>()?);
-        let unlock = account_unlock_key(&password, &secret, &salt_hex, kdf, account)?;
-        let root_key = seal_envelope(&unlock, &root_aad(account), root)?;
-        Ok(Throwaway {
-            kdf,
-            salt_hex,
-            root_key,
-            password,
-            secret,
-        })
-    }
 }
 
 // ---- the sealed device key set -------------------------------------------------------------------------------------

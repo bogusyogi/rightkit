@@ -42,7 +42,7 @@ Also in the Rust API only (not exported to JS, to keep the surface exactly `pkg.
 
 Byte layouts (`pairing.rs`, `prf.rs`, `recovery.rs`, `crypt.rs`) are written in the module docs. A roster entry is the JSON `rightkit-vault-sync` writes; the action may be spelled `enroll` or `Enroll`.
 
-One consequence for the existing surface: `rightkit-password-vault` never hands out its Account Root Key and unlocks only from a password, so `Core::open` derives the root key itself (one Argon2id run at the vault's cost, the vault's own derivation repeated byte for byte) and keeps it for `sealForPrf` and the native `Core::enrollment_bundle`. The vault inside the core is then unlocked to that root key on a throwaway header at the lowest allowed cost; `to_bytes` writes the stored header back. A core from a passkey record keeps no root key.
+`Core::open` exports the Account Root Key from the unlocked vault (`rightkit-password-vault` feature `root-key`) and keeps it for `sealForPrf` and the native `Core::enrollment_bundle`. A core from a passkey record unlocks with `unlock_with_root_key` and keeps no root key; a root key that does not open the stored collections is `stale_prf`.
 
 ## Storage model
 

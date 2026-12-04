@@ -39,11 +39,13 @@ use zeroize::Zeroizing;
 
 use crate::crypt::{
     aead_open, aead_seal, ct_eq, hex_decode, hex_encode, hkdf32, random_key, seal_device_keys,
-    sha256, unlock_root, Enc, Key32, SealedRoot, NONCE_LEN,
+    sha256, Enc, Key32, NONCE_LEN,
 };
 use crate::error::{Code, CoreError, Result};
 use crate::roster::{parse_entries, parse_entry, replay, PinWire};
-use crate::session::{check_capacity, check_password, take_kit, to_params, valid_id};
+use crate::session::{
+    check_capacity, check_password, root_from_header, take_kit, to_params, valid_id,
+};
 use crate::wire::{EnvelopeWire, HeaderWire, KdfWire, MetaWire};
 use crate::{MAX_BUNDLE_BYTES, MAX_OFFER_BYTES, VAULT_FORMAT};
 
@@ -523,17 +525,8 @@ impl PairingSession {
         let header = &accepted.header;
         let kdf: KdfParams = to_params(header.kdf)?;
         check_capacity(&kdf, 0)?;
-        let from_header = unlock_root(
-            password,
-            kit,
-            &SealedRoot {
-                account: &header.vault_id,
-                salt_hex: &header.salt_hex,
-                kdf,
-                root_key: &header.root_key,
-            },
-        )?;
-        if !ct_eq(from_header.as_slice(), accepted.root.as_slice()) {
+        let from_header = root_from_header(password, kit, header)?;
+        if !ct_eq(from_header.expose().as_slice(), accepted.root.as_slice()) {
             return Err(CoreError::bundle_invalid(
                 "The vault header does not match the keys the approver sent.",
             ));
