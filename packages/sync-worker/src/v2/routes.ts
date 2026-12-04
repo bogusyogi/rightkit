@@ -6,6 +6,8 @@ import { putCheckpoint, listCheckpoints } from './checkpoints.js';
 import { ed25519Available } from './ed25519.js';
 import { MAX_OP_CIPHERTEXT_BYTES, MAX_PUSH_CIPHERTEXT_BYTES, PROTOCOL_V2 } from './limits.js';
 import { pullLog, pushLog } from './log.js';
+import { routePair } from './pair.js';
+import { routeRecovery } from './recovery.js';
 import { appendRoster, listRoster } from './roster.js';
 
 function method(req: Request, ...allowed: string[]): void {
@@ -16,7 +18,7 @@ function method(req: Request, ...allowed: string[]): void {
 
 /** True for every path this module owns. */
 export function isV2Path(path: string): boolean {
-  return path === '/v2/sync' || path.startsWith('/v2/sync/');
+  return path === '/v2/sync' || path.startsWith('/v2/sync/') || path.startsWith('/v2/pair/') || path.startsWith('/v2/recovery/');
 }
 
 /**
@@ -31,8 +33,15 @@ export function isV2Path(path: string): boolean {
  *   POST /v2/sync/log/push                    {ops:[{seq, prev, op}]}: append to the hash chain
  *   GET  /v2/sync/checkpoints                 newest checkpoint and floor of each device
  *   POST /v2/sync/checkpoints                 {checkpoint}: acknowledge a log position
+ *
+ * /v2/pair/* (pairing mailboxes, pair.ts) and /v2/recovery/* (recovery sign-in, recovery.ts) are dispatched first. They
+ * have no sync token for the new or recovering device, so they carry their own credentials (an invitation secret, a
+ * recovery proof, a recovery token), per-address and per-account limits and body size limits.
  */
 export async function routeV2(req: Request, env: Env, path: string, url: URL, nowMs: number): Promise<Response> {
+  if (path.startsWith('/v2/pair/')) return routePair(req, env, path, url, nowMs);
+  if (path.startsWith('/v2/recovery/')) return routeRecovery(req, env, path, url, nowMs);
+
   if (path === '/v2/sync/health') {
     method(req, 'GET');
     return json({

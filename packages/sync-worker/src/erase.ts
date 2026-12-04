@@ -30,7 +30,7 @@ async function deleteBlobs(env: Env, prefix: string): Promise<number> {
  * DELETE /v1/sync/account. Idempotent and safe to retry after a partial failure:
  * 1. write the erase marker (revokes every token issued up to now, including a racing writer's),
  * 2. delete R2 bodies by account prefix,
- * 3. delete the D1 rows on every shard (v1 records, zones, rate limits and the v2 log, roster and devices),
+ * 3. delete the D1 rows on every shard (v1 records, zones, rate limits, the v2 log, roster and devices, and the pairing and recovery rows),
  * 4. sweep R2 again for a write that raced step 2.
  * The marker is kept for ERASE_MARKER_TTL_MS, longer than any token lifetime, then pruned by cron.
  */
@@ -48,10 +48,12 @@ export async function eraseAccount(env: Env, p: Principal, nowMs: number): Promi
   const prefix = `${p.app}/${p.accountId}/`;
   let blobs = await deleteBlobs(env, prefix);
 
-  // Rows are deleted on EVERY shard, not only the home shard: it is one batch of six statements
+  // Rows are deleted on EVERY shard, not only the home shard: it is one batch of eleven statements
   // per shard, and it also removes strays left behind if SHARD_COUNT was ever changed without a
-  // migration. Cost: 6 x SHARD_COUNT statements, which bounds SHARD_COUNT on the free plan (README).
-  // The log, roster and device rows go in one batch with the v1 rows; nothing else is derived from them.
+  // migration. Cost: 11 x SHARD_COUNT statements, which bounds SHARD_COUNT on the free plan (README).
+  // The log, roster, device, pairing and recovery rows go in one batch with the v1 rows; nothing else is derived from them.
+  // Pairing slots are placed by slot id and recovery sessions by token hash, not by account, so only the every-shard
+  // delete finds them; both carry app and account_id for that. Messages have no account column and go through their slot.
   let records = 0;
   let zones = 0;
   let logOps = 0;
@@ -63,6 +65,14 @@ export async function eraseAccount(env: Env, p: Principal, nowMs: number): Promi
       db.prepare('DELETE FROM v2_log WHERE app = ?1 AND account_id = ?2').bind(p.app, p.accountId),
       db.prepare('DELETE FROM v2_roster WHERE app = ?1 AND account_id = ?2').bind(p.app, p.accountId),
       db.prepare('DELETE FROM v2_devices WHERE app = ?1 AND account_id = ?2').bind(p.app, p.accountId),
+      db
+        .prepare('DELETE FROM v2_pair_messages WHERE slot IN (SELECT slot FROM v2_pair_slots WHERE app = ?1 AND account_id = ?2)')
+        .bind(p.app, p.accountId),
+      db.prepare('DELETE FROM v2_pair_slots WHERE app = ?1 AND account_id = ?2').bind(p.app, p.accountId),
+      db.prepare('DELETE FROM v2_recovery WHERE app = ?1 AND account_id = ?2').bind(p.app, p.accountId),
+      db.prepare('DELETE FROM v2_recovery_tokens WHERE app = ?1 AND account_id = ?2').bind(p.app, p.accountId),
+      // Account-keyed counters and the recovery lockout ('app|account_id'); address counters hold no account.
+      db.prepare('DELETE FROM v2_throttle WHERE key = ?1').bind(`${p.app}|${p.accountId}`),
     ]);
     records += results[0]!.meta.changes ?? 0;
     zones += results[1]!.meta.changes ?? 0;

@@ -19,7 +19,44 @@ export const MAX_ACTIVE_DEVICES = 32;
 /** A signed checkpoint as JSON. */
 export const MAX_CHECKPOINT_BYTES = 4 * 1024;
 
-export const ZERO_HASH_HEX = '0'.repeat(64);
+/** The app whose accounts use /v2/recovery (the recovery routes name no app; it must be in ALLOWED_APPS). */
+export const RECOVERY_APP = 'rightpass';
+
+/** Pairing mailbox (client contract: transport.ts). */
+export const PAIR_TTL_MS = 10 * 60_000;
+export const PAIR_MAX_MESSAGES = 8;
+/** Message body, in characters (LIMITS.relayBodyChars of the client). */
+export const PAIR_MAX_BODY_CHARS = 512 * 1024;
+/** Request body bytes: the body above plus JSON framing (the body may need escapes). */
+export const PAIR_MAX_REQUEST_BYTES = 1_100_000;
+/** After the new device has fetched the `bundle` message the slot only lingers this long, for a retry. */
+export const PAIR_LINGER_MS = 60_000;
+export const PAIR_IP_PER_MIN = 120;
+export const PAIR_OPEN_PER_IP = 20;
+export const PAIR_OPEN_PER_ACCOUNT = 10;
+export const PAIR_REQUEST_PER_IP = 10;
+export const PAIR_REQUEST_PER_ACCOUNT = 10;
+
+/** Recovery. */
+export const RECOVERY_CHALLENGE_TTL_MS = 2 * 60_000;
+export const RECOVERY_SESSION_TTL_MS = 15 * 60_000;
+export const RECOVERY_IP_PER_MIN = 30;
+export const RECOVERY_ACCOUNT_PER_MIN = 20;
+/** Failed proofs before the lockout starts; it then doubles from 1 minute up to a day. A quiet day resets it. */
+export const RECOVERY_LOCK_AFTER = 5;
+export const RECOVERY_LOCK_BASE_MS = 60_000;
+export const RECOVERY_LOCK_MAX_MS = 24 * 3600_000;
+export const RECOVERY_SMALL_BODY_BYTES = 16 * 1024;
+export const RECOVERY_META_BYTES = 64 * 1024;
+export const RECOVERY_REGISTER_BYTES = 128 * 1024;
+export const RECOVERY_STATEMENT_BYTES = 4 * 1024;
+export const RECOVERY_ENROLL_BYTES = 32 * 1024;
+export const RECOVERY_MAX_STATEMENTS = 256;
+export const RECOVERY_MAX_WEBAUTHN = 8;
+/** The bundle must fit the client's 2 MiB response cap. */
+export const RECOVERY_BUNDLE_MAX_CHARS = 1_900_000;
+
+export const ZERO_HASH_HEX ='0'.repeat(64);
 
 /** Domain labels. They must match rightkit-vault-sync (ops.rs, roster.rs, checkpoint.rs, client.rs, identity.rs). */
 export const DOMAIN = {

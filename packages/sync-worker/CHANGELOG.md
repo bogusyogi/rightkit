@@ -8,6 +8,10 @@
 - `GET /v2/sync/log` answers 409 `log_behind_checkpoint` when the head is below any device's acknowledged checkpoint.
 - Migration `0003_account_log.sql` (additive): `v2_roster`, `v2_devices`, `v2_log`. Apply to every shard before deploying.
 - Account erase also deletes the v2 rows (6 statements per shard instead of 3; `SHARD_COUNT` at most 7 on the free plan) and reports `log_ops`.
+- `/v2/pair/*` and `/v2/recovery/*` for the RightPass enroll client (W3-07): pairing mailboxes (10 minute slots, at most 8 opaque messages, one `request`, deleted on completion or expiry; the approver opens one with its sync token, the new device uses the invitation secret, of which only a SHA-256 is stored) and recovery sign-in (verifier only, never the code; single-use 2 minute challenges with audience; Ed25519 proof checked against the stored verifier; uniform `401 recovery_failed`; per-account lockout that doubles; 15 minute recovery token accepted by `bundle` and `enroll` only; exactly one `enroll` per use of the code, which must name a new verifier; WebAuthn assertions verified in full with WebCrypto). Every route has a per-address and per-account budget and a body size limit. Additive routes outside the client contract: `POST /v2/pair/{slot}` (open), `DELETE /v2/pair/{slot}` and `POST /v2/recovery/register`.
+- Migration `0004_pair_and_recovery.sql` (additive): `v2_pair_slots`, `v2_pair_messages`, `v2_recovery`, `v2_recovery_tokens`, `v2_throttle`. Apply to every shard before deploying. Daily housekeeping also prunes the expired rows (6 statements per shard).
+- Account erase deletes the new tables' rows too (11 statements per shard instead of 6): on the free plan `SHARD_COUNT` must now be at most 4 (was 7).
+- `rightpass` must be in `ALLOWED_APPS` for `/v2/recovery`. No CORS headers are sent (README, Differences from the spec).
 - `/v1` routes, schema and behavior are unchanged.
 - Not yet run: no install, typecheck or test run has been done for this version.
 

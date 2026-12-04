@@ -129,23 +129,41 @@ export async function compactTombstones(
   return report;
 }
 
-/** Drop stale rate-limit windows and expired erase markers on every shard (2 statements per shard). */
+/**
+ * Drop stale rate-limit windows, expired erase markers and the expired pairing and recovery rows on every shard
+ * (6 statements per shard). Every read already refuses an expired row; this only frees the space.
+ */
 export async function pruneHousekeeping(
   env: Env,
   nowMs: number,
   budget: QueryBudget = new QueryBudget(config(env).queryBudget),
-): Promise<{ rateWindows: number; eraseMarkers: number }> {
+): Promise<{ rateWindows: number; eraseMarkers: number; pairSlots: number; recoveryTokens: number }> {
   let rateWindows = 0;
   let eraseMarkers = 0;
+  let pairSlots = 0;
+  let recoveryTokens = 0;
   for (const { db } of allShards(env)) {
-    if (budget.left < 2) break;
-    budget.take(2);
+    if (budget.left < 6) break;
+    budget.take(6);
     const results = await db.batch([
       db.prepare('DELETE FROM rate_limits WHERE window_start < ?1').bind(nowMs - 3600_000),
       db.prepare('DELETE FROM erased_accounts WHERE erased_at < ?1').bind(nowMs - ERASE_MARKER_TTL_MS),
+      db
+        .prepare('DELETE FROM v2_pair_messages WHERE slot IN (SELECT slot FROM v2_pair_slots WHERE expires_at < ?1)')
+        .bind(nowMs),
+      db.prepare('DELETE FROM v2_pair_slots WHERE expires_at < ?1').bind(nowMs),
+      db.prepare('DELETE FROM v2_recovery_tokens WHERE expires_at < ?1').bind(nowMs),
+      // Counter windows older than an hour; lockout rows (scope rec_lock) once quiet for a day and no longer locked.
+      db
+        .prepare(
+          `DELETE FROM v2_throttle WHERE (scope <> 'rec_lock' AND window_start < ?1) OR (scope = 'rec_lock' AND count < ?2 AND until < ?1)`,
+        )
+        .bind(nowMs - 3600_000, nowMs - DAY_MS),
     ]);
     rateWindows += results[0]!.meta.changes ?? 0;
     eraseMarkers += results[1]!.meta.changes ?? 0;
+    pairSlots += results[3]!.meta.changes ?? 0;
+    recoveryTokens += results[4]!.meta.changes ?? 0;
   }
-  return { rateWindows, eraseMarkers };
+  return { rateWindows, eraseMarkers, pairSlots, recoveryTokens };
 }
