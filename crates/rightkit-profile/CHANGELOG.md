@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Prana (bogusyogi/rightkit#2055): `Profile::card_for_grant(granted_areas, switches)` builds the card from the default card areas plus the areas a grant names. `interview` gains the typed and voice interview filing (`AskedQuestion`, `Channel`, `Filed`, `VOICE_SOURCE_REF`): a typed answer is set by the owner, a voice answer is proposed for confirmation. `sync_row` carries the new rows.
+
 ## 0.1.1
 
 - A rejected proposal is remembered (Pulse issue #658). `ProfileState` gains `rejected: BTreeMap<String, Rejected>` (`#[serde(default)]`, keyed by proposal id), and `Rejected { id, area, key, value, rejected_at, confirmation }` records what the owner turned down and when (the owner's confirmation time, Unix milliseconds). `ProfileState::reject` now moves the proposal there instead of dropping it, and `propose` answers `ProposeOutcome::Duplicate` for a suggestion that matches a rejected one, storing nothing and turning no entry stale; the new `ProfileState::is_rejected(area, key, value)` tells a rejected suggestion from a waiting one. `set_by_owner` or `confirm` of that value lifts the memory. At most `MAX_REJECTED` (1000) are kept, the oldest dropped first. `ProposeOutcome` gains no variant, so existing matches compile.

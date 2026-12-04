@@ -4398,7 +4398,7 @@
       "pkId": "PK261",
       "id": "ci/consumers/rightkit-profile/src/main.rs",
       "files": {
-        "Cargo.toml": "01eed6416ee2298e8b69ac751b6a0ce94f591cd87fe29e1ada801f2e59998536",
+        "Cargo.toml": "bfd492610210faf05b07625b60551e108dd77ea2ab55b9c0bcd0922f6162d136",
         "README.md": "67122cfce1c5a9abcfbd2750663886f8d0b44e0c503c2bd556d4acc4cc751617",
         "src/main.rs": "e20f57fd78047cc3d404d49fdb3eec23339ad02cec73b6171eb6d998f602f033"
       }

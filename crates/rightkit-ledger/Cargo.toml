@@ -20,5 +20,5 @@ path = "src/lib.rs"
 # SHA-256, HMAC-SHA-256 and constant-time compare for webhook signatures (`webhook.rs`).
 rightkit-crypto = { version = "0.1.4", path = "../rightkit-crypto" }
 # Switches and the Money area's sensitivity floor; this crate keeps no second store of facts.
-rightkit-profile = { version = "0.1.1", path = "../rightkit-profile" }
+rightkit-profile = { version = "0.1.2", path = "../rightkit-profile" }
 serde = { version = "1.0.229", features = ["derive"] }
