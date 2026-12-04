@@ -605,7 +605,7 @@
     "rightkit-app-settings": "0.4.5",
     "rightkit-app-update": "0.2.1",
     "rightkit-apple-ops": "0.2.0",
-    "rightkit-approvals": "0.2.2",
+    "rightkit-approvals": "0.2.3",
     "rightkit-asr": "0.5.4",
     "rightkit-assist": "0.1.1",
     "rightkit-audio": "0.4.6",
@@ -2031,7 +2031,8 @@
       "0.2.0"
     ],
     "rightkit-approvals": [
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ],
     "rightkit-disk-cleanup": [
       "0.2.0",

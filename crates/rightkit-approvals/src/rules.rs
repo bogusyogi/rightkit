@@ -20,12 +20,17 @@
 //!   used (revoked by the decider, cancelled by the asker, every grant of an account). A
 //!   claimed one is past revoking: its act may be running.
 //!
+//! * [`answer`]: [`decide`] for one of the four [`Answer`]s; a conversation-wide or standing
+//!   answer is refused for the classes send, publish and delete. [`session_for`] never finds a
+//!   scope-wide grant for those classes.
+//!
 //! A proof that carries a nonce spends it in [`Proof::verify`]; a proof is bound to one record,
 //! and a record is decided once, so no replay reaches a second request through these rules.
 //! Audit before effect is the [`crate::Audited`] store wrapper, not a rule here.
 
 use crate::error::Error;
-use crate::model::{Change, Grant, Origin, Record, Request, State};
+use crate::error::Refusal;
+use crate::model::{Answer, AnswerTerms, Change, Class, Grant, Origin, Record, Request, State};
 use crate::proof::Proof;
 use crate::store::Store;
 
@@ -138,6 +143,63 @@ pub fn decide<S: Store + ?Sized>(
     }
     change.apply(&mut record);
     Ok(Some(record))
+}
+
+/// Decides the pending request `id` with one of the four answers. The class is `class`, else the
+/// class its kind names ([`Class::of_kind`]). A scope-wide answer ([`Answer::Conversation`],
+/// [`Answer::Always`]) for a protected class is refused before anything moves
+/// (`approval_scope_class`, as [`Error::Proof`]). The answer replaces `decision.approve` and
+/// `decision.grant`. `Ok(None)`: as [`decide`].
+pub fn answer<S: Store + ?Sized>(
+    store: &S,
+    id: &str,
+    answer: Answer,
+    class: Option<Class>,
+    terms: &AnswerTerms,
+    decision: &Decision<'_>,
+    now_ms: u64,
+) -> Result<Option<Record>, Error> {
+    let Some(record) = store.get(id)? else {
+        return Ok(None);
+    };
+    let class = class.or_else(|| Class::of_kind(&record.request.kind));
+    let grant = answer.grant(class, terms).map_err(Error::Proof)?;
+    let mut decision = *decision;
+    decision.approve = answer.approves();
+    if let Some(grant) = grant {
+        decision.grant = grant;
+    }
+    decide(store, id, &decision, now_ms)
+}
+
+/// [`session`] for a kind that may have a scope-wide grant: none is found for a protected class
+/// ([`Class::of_kind`]), whatever an older record holds, and a one-act grant is never a session.
+pub fn session_for<S: Store + ?Sized>(
+    store: &S,
+    kind: &str,
+    scope: &str,
+    origin: &Origin,
+    now_ms: u64,
+) -> Result<Option<Record>, Error> {
+    if Class::of_kind(kind).is_some() {
+        return Ok(None);
+    }
+    Ok(session(store, kind, scope, origin, now_ms)?
+        .filter(|record| record.grant.is_none_or(|grant| grant.is_scope_wide())))
+}
+
+/// Whether `answer` may be given for `class`, as a [`Refusal`], for a host that checks before it
+/// shows the card or files a request.
+pub fn check_answer(answer: Answer, class: Option<Class>) -> Result<(), Refusal> {
+    answer
+        .grant(
+            class,
+            &AnswerTerms {
+                once_valid_ms: 0,
+                idle_ms: 0,
+            },
+        )
+        .map(|_| ())
 }
 
 /// Uses the approval `id` for the act `presented` describes (its id is ignored), in one move

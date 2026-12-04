@@ -27,6 +27,13 @@
 //!   outcome is known only after it ran claims the approval first (one claimant wins) and
 //!   settles it done or failed; a claim nobody settles is settled after a crash or timeout as
 //!   the app's reconciler says, or as an unknown outcome. Never retried.
+//! * **Four answers** ([`Answer`], [`rules::answer`]): once, this conversation, always here, deny,
+//!   mapped onto [`Grant`]. A conversation-wide or standing answer is refused for [`Class::PROTECTED`]
+//!   (send, publish, delete).
+//! * **Mandate** ([`mandate`]): a standing instruction to pay, with a per-act limit, a cumulative
+//!   limit over a period, one executor computer and a reservation taken before a payment and
+//!   settled after ([`MandateLedger`]); [`RulePreview`] holds the allow, ask and deny examples
+//!   shown at confirmation.
 //! * **Revoke** ([`rules::revoke`], [`rules::revoke_where`]): a pending or approved request is
 //!   withdrawn before it is used.
 //! * **Audit before effect** ([`Audited`]): a store wrapper that makes the app's [`Audit`] row
@@ -44,6 +51,7 @@ mod digest;
 mod error;
 #[cfg(feature = "file")]
 mod file;
+pub mod mandate;
 mod memory;
 mod model;
 mod proof;
@@ -57,6 +65,13 @@ pub use error::{Error, Refusal, Result};
 #[cfg(feature = "file")]
 pub use file::FileStore;
 pub use memory::{now_ms, MemoryStore, Retention};
-pub use model::{Binding, Change, Grant, Origin, Record, Request, State};
+pub use mandate::{
+    Exceeds, Mandate, MandateLedger, Mismatch, Period, Proposal, Reservation, ReservationState,
+    Verdict, MANDATE_KIND,
+};
+pub use model::{
+    Answer, AnswerTerms, Binding, Change, Class, Example, Grant, Origin, Record, Request,
+    RulePreview, State,
+};
 pub use proof::Proof;
 pub use store::Store;
