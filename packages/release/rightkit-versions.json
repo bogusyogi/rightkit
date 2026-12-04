@@ -720,7 +720,7 @@
     "rightkit-memory-client": "0.1.2",
     "rightkit-memory-core": "0.2.1",
     "rightkit-memory-store": "0.2.2",
-    "rightkit-mesh": "0.2.3",
+    "rightkit-mesh": "0.2.4",
     "rightkit-models": "0.7.5",
     "rightkit-motion": "0.4.1",
     "rightkit-notch-ui": "0.2.5",
@@ -1649,7 +1649,8 @@
       "0.2.1"
     ],
     "rightkit-mesh": [
-      "0.2.2"
+      "0.2.2",
+      "0.2.3"
     ],
     "rightkit-models": [
       "0.2.1",

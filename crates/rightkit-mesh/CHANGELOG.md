@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.4
+
+Prana MSH-1 (device link and sync). Additive only: no existing item changed shape or behaviour (`CircleMessage`, `CircleOutcome`, `RecordStore` and `pull_collection` are as in 0.2.3). Written, not compiled.
+
+- `sync::collections`: the names of the sync collections the circle host registers once (thread, message, task, claim, human_request, approval, mandate, effect, schedule, instruction, device, grant, memory, revocation), the `CIRCLE` list, the one-collection `HOUSEHOLD` list (`share_grant_view`) and `NEVER_SYNCED` (credential, token, secret, vault).
+- `sync::CollectionGate`: wraps a `RecordStore` so a link carries only the listed collections; others read as empty and refuse a write; a `NEVER_SYNCED` name is refused even when listed.
+- `sync::Stamp` and `sync::supersedes`: the merge rule a store applies in `put` (versions only rise; a held tombstone is final; an incoming tombstone wins over a live copy).
+- `circle`: `MembershipRevision` (only rises), `RevokeRecord` and `apply_revoke_record` (a record a computer that was off reads at its next start; not refused for age), `WipeNotice`, `handle_wipe_notice`, `WipeOrder`, `WipeAck`, `check_wipe_ack`, `WipeStatus` (`Pending` until acknowledged; a partial erase stays pending), `WipeTarget` and `WIPE_TARGETS` (synced copies and the circle key, never a computer's own data), `DeadmanPolicy` and `DeadmanClock` (owner-only, off by default, 30 days, clock starts at the first look), and `HouseholdLink` (carries share-grant views and nothing else).
+- Not here: the remote tool request (it belongs to `rightkit-agent-tools` and `endpoint.rs`, outside this change).
+
 ## 0.2.3
 
 - `SyncMesh::handle() -> tokio::runtime::Handle`: the handle of the runtime that drives the mesh, so a host need not run `block_on(async { Handle::current() })`. Written, not compiled.

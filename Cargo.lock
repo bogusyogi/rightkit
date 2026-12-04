@@ -12521,7 +12521,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mesh"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "iroh",
  "iroh-mdns-address-lookup",

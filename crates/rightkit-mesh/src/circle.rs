@@ -13,6 +13,11 @@
 //!   paired device the channel authenticated. A message is refused when it is older than the
 //!   mailbox TTL or issued in the future beyond clock skew.
 //!
+//! Revoke and wipe (Prana MSH-1, ruling C41) add, without changing the messages above: a revoke
+//! record a computer that was off reads at its next start, a sealed wipe notice, the wipe
+//! acknowledgement, the membership revision and the owner-only deadman policy. A household link
+//! (two people's circles) is a separate record that carries share-grant views and nothing else.
+//!
 //! This module holds the messages, their checks and the fan-out plan. The registry change itself
 //! is the [`PeerTrust`] implementation's, so the mesh keeps no second device list.
 
@@ -65,6 +70,10 @@ fn check_age(issued_ms: u64, now_ms: u64) -> Result<(), MeshError> {
     if issued_ms.saturating_add(CIRCLE_MESSAGE_MAX_AGE_MS) < now_ms {
         return Err(MeshError::Malformed("circle message expired"));
     }
+    check_not_future(issued_ms, now_ms)
+}
+
+fn check_not_future(issued_ms: u64, now_ms: u64) -> Result<(), MeshError> {
     if issued_ms > now_ms.saturating_add(CIRCLE_CLOCK_SKEW_MS) {
         return Err(MeshError::Malformed("circle message from the future"));
     }
@@ -154,4 +163,315 @@ pub fn plan_revokes(
             )
         })
         .collect()
+}
+
+/// Days without reaching the owner sync after which an enabled deadman erases a computer's synced
+/// copies and the circle key (never the computer's own data).
+pub const DEADMAN_DEFAULT_DAYS: u32 = 30;
+
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// The circle's membership revision. It only rises: each added or revoked member raises it, and
+/// claims carry the value they were granted under (`rightkit-agent-task-contract::Claim`).
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct MembershipRevision(pub u64);
+
+impl MembershipRevision {
+    /// The revision after one more membership change.
+    pub const fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+
+    /// Whether a revision seen from a peer may replace this one: it never goes backwards.
+    pub const fn accepts(self, incoming: Self) -> bool {
+        incoming.0 >= self.0
+    }
+}
+
+/// What a revoked computer erases: the synced copies and the circle key, never anything the
+/// computer made or held on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WipeTarget {
+    SyncedCopies,
+    CircleKey,
+}
+
+/// Every wipe erases exactly these.
+pub const WIPE_TARGETS: [WipeTarget; 2] = [WipeTarget::SyncedCopies, WipeTarget::CircleKey];
+
+/// The record a revoke leaves in collection `revocation` (id = `target_device_id`), so a computer
+/// that was off learns of the revoke at its next start. It does not expire with the mailbox
+/// lifetime. `membership_revision` is the revision after the revoke; `key_epoch` is the circle key
+/// epoch the revoke rotated to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevokeRecord {
+    pub target_device_id: String,
+    /// The revoked device public key, 64 hex characters.
+    pub target_endpoint: String,
+    /// The device id of the member that revoked it.
+    pub revoked_by: String,
+    pub issued_ms: u64,
+    pub membership_revision: MembershipRevision,
+    pub key_epoch: u64,
+}
+
+impl RevokeRecord {
+    /// The record id in collection `revocation`.
+    pub fn record_id(&self) -> &str {
+        &self.target_device_id
+    }
+}
+
+/// What reading a revoke record did on this device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RevokeRecordOutcome {
+    /// Another device was revoked here (idempotent).
+    Applied { target_device_id: String },
+    /// This device is the one revoked: erase [`WIPE_TARGETS`] and acknowledge.
+    WipeSelf,
+}
+
+/// Apply a revoke record read from the trusted peer with key `from_endpoint`. Unlike a live circle
+/// message it is not refused for age, because a computer that was off reads it late; it is refused
+/// only when from the future, from a guest or an unpaired device, or malformed.
+pub fn apply_revoke_record(
+    trust: &dyn PeerTrust,
+    local_device_id: &str,
+    from_endpoint: &[u8; 32],
+    record: &RevokeRecord,
+    now_ms: u64,
+) -> Result<RevokeRecordOutcome, MeshError> {
+    let from = trust
+        .peer(from_endpoint)
+        .filter(|peer| !peer.guest)
+        .ok_or(MeshError::NotPaired)?;
+    check_not_future(record.issued_ms, now_ms)?;
+    unhex::<32>(&record.target_endpoint)?;
+    if record.target_device_id == local_device_id {
+        return Ok(RevokeRecordOutcome::WipeSelf);
+    }
+    trust.apply_revoke(&from, &record.target_device_id, now_ms)?;
+    Ok(RevokeRecordOutcome::Applied {
+        target_device_id: record.target_device_id.clone(),
+    })
+}
+
+/// The sealed notice that tells a revoked computer to erase its synced copies and the circle key.
+/// Delivered live or through the sealed mailbox.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WipeNotice {
+    pub target_device_id: String,
+    /// The revoked device public key, 64 hex characters; its acknowledgement must come from it.
+    pub target_endpoint: String,
+    pub issued_by: String,
+    pub issued_ms: u64,
+    pub membership_revision: MembershipRevision,
+    pub key_epoch: u64,
+    pub targets: Vec<WipeTarget>,
+}
+
+impl WipeNotice {
+    /// The notice for a revoke record, naming exactly [`WIPE_TARGETS`].
+    pub fn for_record(record: &RevokeRecord) -> Self {
+        Self {
+            target_device_id: record.target_device_id.clone(),
+            target_endpoint: record.target_endpoint.clone(),
+            issued_by: record.revoked_by.clone(),
+            issued_ms: record.issued_ms,
+            membership_revision: record.membership_revision,
+            key_epoch: record.key_epoch,
+            targets: WIPE_TARGETS.to_vec(),
+        }
+    }
+}
+
+/// A wipe this device has been ordered to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WipeOrder {
+    pub target_device_id: String,
+    pub target_endpoint: String,
+    pub issued_ms: u64,
+    pub targets: Vec<WipeTarget>,
+}
+
+impl WipeOrder {
+    /// The acknowledgement to send once `erased` were erased.
+    pub fn acknowledge(&self, erased: &[WipeTarget], completed_ms: u64) -> WipeAck {
+        WipeAck {
+            target_device_id: self.target_device_id.clone(),
+            target_endpoint: self.target_endpoint.clone(),
+            notice_issued_ms: self.issued_ms,
+            completed_ms,
+            erased: erased.to_vec(),
+        }
+    }
+}
+
+/// Accept a wipe notice that arrived from the device with key `from_endpoint`. The issuer must be
+/// that active non-guest member, the notice must name this device and be unexpired, and its targets
+/// must be exactly [`WIPE_TARGETS`]: a notice naming anything else is refused, so a wipe can never
+/// reach a computer's own data.
+pub fn handle_wipe_notice(
+    trust: &dyn PeerTrust,
+    local_device_id: &str,
+    from_endpoint: &[u8; 32],
+    notice: &WipeNotice,
+    now_ms: u64,
+) -> Result<WipeOrder, MeshError> {
+    let from = trust
+        .peer(from_endpoint)
+        .filter(|peer| !peer.guest)
+        .ok_or(MeshError::NotPaired)?;
+    check_age(notice.issued_ms, now_ms)?;
+    if notice.issued_by != from.device_id {
+        return Err(MeshError::Malformed("wipe notice not from its issuer"));
+    }
+    if notice.target_device_id != local_device_id {
+        return Err(MeshError::Malformed("wipe notice is for another device"));
+    }
+    unhex::<32>(&notice.target_endpoint)?;
+    if notice.targets != WIPE_TARGETS {
+        return Err(MeshError::Malformed("wipe notice names unexpected targets"));
+    }
+    Ok(WipeOrder {
+        target_device_id: notice.target_device_id.clone(),
+        target_endpoint: notice.target_endpoint.clone(),
+        issued_ms: notice.issued_ms,
+        targets: notice.targets.clone(),
+    })
+}
+
+/// The revoked computer acknowledgement that it erased what the notice named.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WipeAck {
+    pub target_device_id: String,
+    pub target_endpoint: String,
+    /// The `issued_ms` of the notice it answers.
+    pub notice_issued_ms: u64,
+    pub completed_ms: u64,
+    pub erased: Vec<WipeTarget>,
+}
+
+/// Where a wipe stands, as the owner device list shows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WipeStatus {
+    /// No acknowledgement yet (the computer cannot be reached, or erased only part).
+    #[default]
+    Pending,
+    Acknowledged { completed_ms: u64 },
+}
+
+/// Judge an acknowledgement against the notice it answers. It must come from the revoked device
+/// own key (that device is no longer trusted, so trust cannot vouch for it) and name the same
+/// device and notice; an acknowledgement that erased less than the notice named stays `Pending`.
+pub fn check_wipe_ack(
+    notice: &WipeNotice,
+    from_endpoint: &[u8; 32],
+    ack: &WipeAck,
+) -> Result<WipeStatus, MeshError> {
+    if unhex::<32>(&notice.target_endpoint)? != *from_endpoint
+        || ack.target_endpoint != notice.target_endpoint
+        || ack.target_device_id != notice.target_device_id
+        || ack.notice_issued_ms != notice.issued_ms
+    {
+        return Err(MeshError::Malformed("wipe acknowledgement does not match"));
+    }
+    if notice.targets.iter().all(|t| ack.erased.contains(t)) {
+        Ok(WipeStatus::Acknowledged {
+            completed_ms: ack.completed_ms,
+        })
+    } else {
+        Ok(WipeStatus::Pending)
+    }
+}
+
+/// The 30-day deadman: an owner-only switch, off by default. When on, a computer that has not
+/// reached the owner sync for `days` erases its synced copies and the circle key, never its own
+/// data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeadmanPolicy {
+    enabled: bool,
+    days: u32,
+}
+
+impl Default for DeadmanPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            days: DEADMAN_DEFAULT_DAYS,
+        }
+    }
+}
+
+/// What a computer knows about how long it has been out of reach.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DeadmanClock {
+    /// When the policy first looked at this computer; the clock never starts before it.
+    pub first_looked_ms: Option<u64>,
+    /// When a round last reached the owner sync.
+    pub last_reached_ms: Option<u64>,
+}
+
+impl DeadmanPolicy {
+    pub const fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub const fn days(&self) -> u32 {
+        self.days
+    }
+
+    /// Switch the deadman on or off. `owner` is the host owner check; any other requester is
+    /// refused.
+    pub fn set_enabled(&mut self, owner: bool, on: bool) -> Result<(), MeshError> {
+        if !owner {
+            return Err(MeshError::Malformed("the deadman is an owner-only switch"));
+        }
+        self.enabled = on;
+        Ok(())
+    }
+
+    /// Whether the erase is due. Off: never. A computer not yet looked at is not due (the host
+    /// records the first look). Otherwise the clock runs from the later of the last reach and the
+    /// first look.
+    pub fn due(&self, clock: DeadmanClock, now_ms: u64) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let Some(first) = clock.first_looked_ms else {
+            return false;
+        };
+        let since = clock
+            .last_reached_ms
+            .map_or(first, |reached| reached.max(first));
+        now_ms.saturating_sub(since) >= u64::from(self.days.max(1)).saturating_mul(DAY_MS)
+    }
+}
+
+/// A household link between two circles of two people. It carries share-grant views
+/// (`sync::collections::SHARE_GRANT_VIEW`) and nothing else: no circle message, no introduction, no
+/// revoke and no other collection crosses it. The host registers the other person device as a
+/// guest in its `PeerTrust` (so [`handle_circle_message`] refuses it) and wraps its store in
+/// `sync::CollectionGate` with `sync::collections::HOUSEHOLD`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HouseholdLink {
+    /// The device on this side that holds the link.
+    pub local_device_id: String,
+    /// The other person device.
+    pub peer_device_id: String,
+    /// The other person device public key, 64 hex characters.
+    pub peer_endpoint: String,
+    pub created_ms: u64,
+    pub revoked: bool,
+}
+
+impl HouseholdLink {
+    /// Whether this link carries `collection`: only share-grant views, and nothing once revoked.
+    pub fn carries(&self, collection: &str) -> bool {
+        !self.revoked && crate::sync::collections::HOUSEHOLD.contains(&collection)
+    }
 }

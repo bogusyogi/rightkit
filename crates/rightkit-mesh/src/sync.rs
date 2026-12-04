@@ -276,3 +276,148 @@ pub async fn pull_collection(
     result.more = listing.more || first_skipped.is_some();
     Ok(result)
 }
+
+/// The names of the collections the circle host registers once (Prana MSH-1). A collection name is
+/// the same string in every app, so a phone and a laptop reconcile the same set. The record bodies
+/// are the task contract's (`rightkit-agent-task-contract`: claim, effect, human request, approval,
+/// thread, task, device) and the host's own; this crate stores them as opaque bytes and depends on
+/// no contract crate.
+pub mod collections {
+    pub const THREAD: &str = "thread";
+    pub const MESSAGE: &str = "message";
+    pub const TASK: &str = "task";
+    pub const CLAIM: &str = "claim";
+    pub const HUMAN_REQUEST: &str = "human_request";
+    pub const APPROVAL: &str = "approval";
+    pub const MANDATE: &str = "mandate";
+    pub const EFFECT: &str = "effect";
+    pub const SCHEDULE: &str = "schedule";
+    pub const INSTRUCTION: &str = "instruction";
+    pub const DEVICE: &str = "device";
+    pub const GRANT: &str = "grant";
+    /// Memory entries (the neutral line of each memory; its text never changes after it is written).
+    pub const MEMORY: &str = "memory";
+    /// One record per revoked device, id = the revoked device id (`circle::RevokeRecord`). A computer
+    /// that was off reads it at its next start, so it is never aged out by the mailbox lifetime.
+    pub const REVOCATION: &str = "revocation";
+    /// A read-only view of a share grant, carried between two people's circles over a household
+    /// link. The grant itself is [`GRANT`] and never leaves its circle.
+    pub const SHARE_GRANT_VIEW: &str = "share_grant_view";
+
+    /// Every collection that syncs inside one person's circle.
+    pub const CIRCLE: &[&str] = &[
+        THREAD,
+        MESSAGE,
+        TASK,
+        CLAIM,
+        HUMAN_REQUEST,
+        APPROVAL,
+        MANDATE,
+        EFFECT,
+        SCHEDULE,
+        INSTRUCTION,
+        DEVICE,
+        GRANT,
+        MEMORY,
+        REVOCATION,
+    ];
+
+    /// The only collection a household link carries.
+    pub const HOUSEHOLD: &[&str] = &[SHARE_GRANT_VIEW];
+
+    /// Names that are never a collection, whatever a host registers: credentials, tokens, secrets
+    /// and vault contents.
+    pub const NEVER_SYNCED: &[&str] = &["credential", "token", "secret", "vault"];
+}
+
+/// A store restricted to the collections one link may carry. Wrap the host's store for a household
+/// link with [`collections::HOUSEHOLD`] and for a circle link with [`collections::CIRCLE`]; a
+/// collection outside the list reads as empty and refuses a write, and a name in
+/// [`collections::NEVER_SYNCED`] is refused even when listed.
+#[derive(Debug)]
+pub struct CollectionGate<S> {
+    inner: S,
+    allowed: &'static [&'static str],
+}
+
+impl<S: RecordStore> CollectionGate<S> {
+    pub fn new(inner: S, allowed: &'static [&'static str]) -> Self {
+        Self { inner, allowed }
+    }
+
+    /// Whether this link carries `collection`.
+    pub fn permits(&self, collection: &str) -> bool {
+        self.allowed.contains(&collection) && !collections::NEVER_SYNCED.contains(&collection)
+    }
+}
+
+impl<S: RecordStore> RecordStore for CollectionGate<S> {
+    fn changes_since(
+        &self,
+        peer: &PeerInfo,
+        collection: &str,
+        since: u64,
+        limit: usize,
+    ) -> Vec<Change> {
+        if !self.permits(collection) {
+            return Vec::new();
+        }
+        self.inner.changes_since(peer, collection, since, limit)
+    }
+
+    fn head(&self, peer: &PeerInfo, collection: &str) -> u64 {
+        if !self.permits(collection) {
+            return 0;
+        }
+        self.inner.head(peer, collection)
+    }
+
+    fn version_of(&self, collection: &str, id: &str) -> Option<u64> {
+        if !self.permits(collection) {
+            return None;
+        }
+        self.inner.version_of(collection, id)
+    }
+
+    fn get(&self, peer: &PeerInfo, collection: &str, id: &str) -> Option<Vec<u8>> {
+        if !self.permits(collection) {
+            return None;
+        }
+        self.inner.get(peer, collection, id)
+    }
+
+    fn put(
+        &self,
+        peer: &PeerInfo,
+        collection: &str,
+        id: &str,
+        version: u64,
+        body: Option<Vec<u8>>,
+    ) -> Result<(), MeshError> {
+        if !self.permits(collection) {
+            return Err(MeshError::Malformed("collection not carried on this link"));
+        }
+        self.inner.put(peer, collection, id, version, body)
+    }
+}
+
+/// What a store holds for a record: its version and whether it is a tombstone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub version: u64,
+    pub deleted: bool,
+}
+
+/// The merge rule a [`RecordStore::put`] applies, so every store agrees: versions only rise, and a
+/// deletion is a tombstone that wins. A record never held is applied; a tombstone already held is
+/// final (a live copy never revives it, whatever its version); an incoming tombstone is applied
+/// over a live copy; two live copies take the higher version. A replay of the same stamp is
+/// not applied, which makes `put` idempotent.
+pub fn supersedes(local: Option<Stamp>, incoming: Stamp) -> bool {
+    match local {
+        None => true,
+        Some(held) if held.deleted => false,
+        Some(_) if incoming.deleted => true,
+        Some(held) => incoming.version > held.version,
+    }
+}
