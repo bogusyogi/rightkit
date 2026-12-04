@@ -821,12 +821,14 @@ fn incremental_refresh_with_repair(
 /// when the indexed revision is unknown or unchanged, or Git cannot answer completely; the caller
 /// then runs full discovery. Unchanged files stay identity records; only the changed paths that
 /// the walk would admit are read.
+type HeadMoveDelta = (Vec<String>, Vec<graph::FileRecord>);
+
 fn head_move_delta(
     root: &Path,
     stored: &StoredEnvelope,
     view: &RefreshView,
     context: &RequestContext,
-) -> Result<Option<(Vec<String>, Vec<graph::FileRecord>)>, BlueprintError> {
+) -> Result<Option<HeadMoveDelta>, BlueprintError> {
     let Some(observation) = stored.observation.as_ref() else {
         return Ok(None);
     };

@@ -1247,7 +1247,7 @@ pub fn get_claim(conn: &Connection, key: &str) -> JobResult<Option<Claim>> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClaimWrite {
     /// The claim is the stored one now.
-    Written(StoredRecord),
+    Written(Box<StoredRecord>),
     /// Another computer's claim for the same task or occurrence at the same generation wins
     /// (always-on first, then the lower device id); this one is not stored.
     Lost(Box<Claim>),
@@ -1302,7 +1302,7 @@ fn write_claim(conn: &Connection, key: &str, claim: &Claim, now_ms: i64) -> JobR
         },
         now_ms,
     )
-    .map(ClaimWrite::Written)
+    .map(|record| ClaimWrite::Written(Box::new(record)))
 }
 
 /// Confirms the stored claim at `generation` on `basis` (`Acknowledged` or `SyncRound`).

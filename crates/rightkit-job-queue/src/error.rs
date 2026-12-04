@@ -30,7 +30,7 @@ pub struct JobError {
     pub origin: ErrorOrigin,
     /// Optional structured data travelling with the error: set with
     /// [`JobError::with_details`], read with [`JobError::details`].
-    details: Option<serde_json::Value>,
+    details: Option<Box<serde_json::Value>>,
     /// What kind of database failure this error came from, when it came from one.
     #[cfg(feature = "store")]
     db_failure: Option<OpenFailure>,
@@ -198,13 +198,13 @@ impl JobError {
         self.details = if details.is_null() {
             None
         } else {
-            Some(details)
+            Some(Box::new(details))
         };
         self
     }
     /// Structured data attached with [`JobError::with_details`], or `None`.
     pub fn details(&self) -> Option<&serde_json::Value> {
-        self.details.as_ref()
+        self.details.as_deref()
     }
     /// What kind of database failure this error came from, or `None` for an error that did not
     /// come from the database (a bad configuration, a handler error, a refused input). Set on the
@@ -363,7 +363,7 @@ impl JobError {
             serde_json::json!({"code": self.code, "message": self.message})
         };
         if let (Some(d), Some(o)) = (&self.details, v.as_object_mut()) {
-            o.insert("details".to_string(), d.clone());
+            o.insert("details".to_string(), d.as_ref().clone());
         }
         v
     }

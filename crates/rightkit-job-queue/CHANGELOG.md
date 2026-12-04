@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.3
+
+- `JobError` keeps its optional `details` boxed, so the error stays under clippy's 128-byte `result_large_err` threshold for every crate returning `JobResult` (bogusyogi/rightkit#2055; rightkit-agent-task-journal 0.1.3 failed lint on it). `with_details`, `details` and `to_json` are unchanged.
+
 ## 0.6.2
 
 - Released with the `rightkit-fs` 0.5 dependency already on main (the published previous version still required `rightkit-fs` ^0.4, so consumers carried two `rightkit-fs` versions; bogusyogi/pulse#643).

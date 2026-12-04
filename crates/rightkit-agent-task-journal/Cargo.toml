@@ -20,7 +20,7 @@ mesh-sync = ["dep:rightkit-mesh"]
 
 [dependencies]
 rightkit-agent-task-contract = { version = "0.1.3", path = "../rightkit-agent-task-contract" }
-rightkit-job-queue = { version = "0.6.0", path = "../rightkit-job-queue", default-features = false, features = ["store"] }
+rightkit-job-queue = { version = "0.6.3", path = "../rightkit-job-queue", default-features = false, features = ["store"] }
 # The journal's schema migrations and version check (`schema.rs`); the same crate and features the job store links, so one SQLite.
 rightkit-db = { version = "0.5.3", path = "../rightkit-db", features = ["bundled", "statement-cache"] }
 # `digest::hex` / `digest::unhex` for the stored request hash (`link.rs`).
