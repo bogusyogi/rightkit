@@ -67,10 +67,10 @@ pub use caps::{
     Kind, PathKind, Refusal, RefusalCode, RelayBudget, Route, check_route, check_small, month_key,
 };
 pub use circle::{
-    CircleMessage, CircleOutcome, DEADMAN_DEFAULT_DAYS, DeadmanClock, DeadmanPolicy,
-    HouseholdLink, Introduction, MembershipRevision, RevokeRecord, RevokeRecordOutcome,
-    WIPE_TARGETS, WipeAck, WipeNotice, WipeOrder, WipeStatus, WipeTarget, apply_revoke_record,
-    check_wipe_ack, handle_circle_message, handle_wipe_notice,
+    CircleMessage, CircleOutcome, DEADMAN_DEFAULT_DAYS, DeadmanClock, DeadmanPolicy, HouseholdLink,
+    Introduction, MembershipRevision, RevokeRecord, RevokeRecordOutcome, WIPE_TARGETS, WipeAck,
+    WipeNotice, WipeOrder, WipeStatus, WipeTarget, apply_revoke_record, check_wipe_ack,
+    handle_circle_message, handle_wipe_notice,
 };
 pub use endpoint::{
     BlockingStream, Mesh, MeshInit, PathEvent, PathLabel, PeerPath, StreamControl, StreamService,

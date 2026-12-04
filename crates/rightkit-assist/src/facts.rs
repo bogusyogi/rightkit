@@ -277,8 +277,7 @@ impl Bill {
             .iter()
             .filter_map(|body| match body {
                 FactBody::Money(money)
-                    if money.direction == MoneyDirection::OwedByOwner
-                        && money.amount_minor > 0 =>
+                    if money.direction == MoneyDirection::OwedByOwner && money.amount_minor > 0 =>
                 {
                     Some(Bill {
                         biller: biller.clone(),

@@ -362,7 +362,9 @@ pub enum WipeStatus {
     /// No acknowledgement yet (the computer cannot be reached, or erased only part).
     #[default]
     Pending,
-    Acknowledged { completed_ms: u64 },
+    Acknowledged {
+        completed_ms: u64,
+    },
 }
 
 /// Judge an acknowledgement against the notice it answers. It must come from the revoked device

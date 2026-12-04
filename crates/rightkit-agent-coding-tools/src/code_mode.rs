@@ -9,8 +9,8 @@
 //! roster calls) is not enabled; its semantics are an open decision.
 
 mod declarations;
-mod ts_strip;
 mod read_allowlist;
+mod ts_strip;
 
 use crate::{
     context::ToolContext,

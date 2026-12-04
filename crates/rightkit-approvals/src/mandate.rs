@@ -163,7 +163,9 @@ impl Mandate {
             || blank(&self.target)
             || blank(&self.executor)
         {
-            return Err(invalid("id, words, action, target and executor are required"));
+            return Err(invalid(
+                "id, words, action, target and executor are required",
+            ));
         }
         if self.currency.len() != 3 || !self.currency.bytes().all(|b| b.is_ascii_uppercase()) {
             return Err(invalid("the currency is a three-letter upper-case code"));
@@ -260,12 +262,22 @@ impl Mandate {
             compiled,
             revision: self.revision,
             allow: vec![Example {
-                text: format!("{} to {} for {}", self.action, self.target, money(self.per_act_minor)),
+                text: format!(
+                    "{} to {} for {}",
+                    self.action,
+                    self.target,
+                    money(self.per_act_minor)
+                ),
                 amount_minor: Some(self.per_act_minor),
             }],
             ask: vec![
                 Example {
-                    text: format!("{} to {} for {}: above the limit for one payment", self.action, self.target, money(above)),
+                    text: format!(
+                        "{} to {} for {}: above the limit for one payment",
+                        self.action,
+                        self.target,
+                        money(above)
+                    ),
                     amount_minor: Some(above),
                 },
                 Example {
@@ -293,7 +305,11 @@ impl Mandate {
     /// already. Mismatches come first (unsigned, expired, computer, action, currency, target,
     /// period, zero amount), then the limit for one payment, then the cumulative limit.
     pub fn check(&self, proposal: &Proposal, spent_minor: u64, now_ms: u64) -> Verdict {
-        if self.signature.as_deref().is_none_or(|s| s.trim().is_empty()) {
+        if self
+            .signature
+            .as_deref()
+            .is_none_or(|s| s.trim().is_empty())
+        {
             return Verdict::Mismatch(Mismatch::Unsigned);
         }
         if now_ms > self.expires_ms {
@@ -402,8 +418,13 @@ impl MandateLedger {
         proposal: &Proposal,
         now_ms: u64,
     ) -> Result<Reservation, Verdict> {
-        if let Some(held) = self.reservations.iter().find(|r| r.effect_key == effect_key) {
-            if held.amount_minor != proposal.amount_minor && held.state == ReservationState::Reserved
+        if let Some(held) = self
+            .reservations
+            .iter()
+            .find(|r| r.effect_key == effect_key)
+        {
+            if held.amount_minor != proposal.amount_minor
+                && held.state == ReservationState::Reserved
             {
                 return Err(Verdict::Mismatch(Mismatch::Key));
             }
@@ -411,7 +432,10 @@ impl MandateLedger {
                 return Ok(held.clone());
             }
         }
-        match self.mandate.check(proposal, self.spent_minor(now_ms), now_ms) {
+        match self
+            .mandate
+            .check(proposal, self.spent_minor(now_ms), now_ms)
+        {
             Verdict::Allowed => {}
             other => return Err(other),
         }

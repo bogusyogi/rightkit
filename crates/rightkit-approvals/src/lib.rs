@@ -64,11 +64,11 @@ pub use digest::{args_digest, bind_of, canonical_json, new_id, sha256_hex};
 pub use error::{Error, Refusal, Result};
 #[cfg(feature = "file")]
 pub use file::FileStore;
-pub use memory::{now_ms, MemoryStore, Retention};
 pub use mandate::{
     Exceeds, Mandate, MandateLedger, Mismatch, Period, Proposal, Reservation, ReservationState,
     Verdict, MANDATE_KIND,
 };
+pub use memory::{now_ms, MemoryStore, Retention};
 pub use model::{
     Answer, AnswerTerms, Binding, Change, Class, Example, Grant, Origin, Record, Request,
     RulePreview, State,

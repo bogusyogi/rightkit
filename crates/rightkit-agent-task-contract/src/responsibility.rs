@@ -220,6 +220,9 @@ impl Responsibility {
     /// Whether a run may start at the local minute of day `minute`: active and outside quiet hours.
     pub fn may_start(&self, minute: u16) -> bool {
         self.state == ResponsibilityState::Active
-            && !self.quiet_hours.as_ref().is_some_and(|q| q.contains(minute))
+            && !self
+                .quiet_hours
+                .as_ref()
+                .is_some_and(|q| q.contains(minute))
     }
 }

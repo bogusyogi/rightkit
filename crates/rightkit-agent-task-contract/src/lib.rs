@@ -34,8 +34,8 @@ pub mod claim;
 pub mod device;
 pub mod effect;
 pub mod engine_source;
-pub mod intent;
 pub mod human_request;
+pub mod intent;
 pub mod principal;
 pub mod relay_task;
 pub mod responsibility;
@@ -46,9 +46,7 @@ pub mod thread;
 pub mod voice;
 
 pub use approval::{ApprovalBinding, ExecutorRef};
-pub use artifact::{
-    ArtifactError, ArtifactReader, ArtifactRef, ArtifactScope, ArtifactVisibility,
-};
+pub use artifact::{ArtifactError, ArtifactReader, ArtifactRef, ArtifactScope, ArtifactVisibility};
 pub use claim::{
     Claim, ClaimBasis, ClaimEpoch, ClaimHolder, ClaimRefusal, ClaimTerm, OwnerBasis, OwnerComputer,
     mail_occurrence_id, schedule_occurrence_id,
@@ -85,7 +83,5 @@ pub use task::{
     HandoffState, IllegalTransition, RunProfileRef, TaskEnvelope, TaskLinks, TaskStatus,
     UtteranceRef, is_legal_transition, is_uuid_text, transition,
 };
-pub use thread::{
-    AuthorKind, Message, MessageAuthor, Thread, ThreadError, thread_id_for,
-};
+pub use thread::{AuthorKind, Message, MessageAuthor, Thread, ThreadError, thread_id_for};
 pub use voice::{VoiceError, VoiceHandoff, VoiceLabels};

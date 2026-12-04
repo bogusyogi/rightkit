@@ -576,7 +576,10 @@ fn from_i64(value: i64) -> u64 {
 fn conflict(error: SqlError) -> JobError {
     match error {
         SqlError::SqliteFailure(failure, _) if failure.code == ErrorCode::ConstraintViolation => {
-            invalid("record_conflict", "the record collides with one already stored")
+            invalid(
+                "record_conflict",
+                "the record collides with one already stored",
+            )
         }
         other => JobError::from(other),
     }
@@ -623,11 +626,17 @@ fn check_record_id(record_id: &str) -> JobResult<()> {
 
 fn check_body(body: &Value) -> JobResult<String> {
     if !body.is_object() {
-        return Err(invalid("record_body_invalid", "a record body is a JSON object"));
+        return Err(invalid(
+            "record_body_invalid",
+            "a record body is a JSON object",
+        ));
     }
     let text = body.to_string();
     if text.len() > MAX_RECORD_BODY_BYTES {
-        return Err(invalid("record_body_invalid", "the record body is too large"));
+        return Err(invalid(
+            "record_body_invalid",
+            "the record body is too large",
+        ));
     }
     Ok(text)
 }
@@ -674,7 +683,8 @@ pub struct StoredRecord {
     pub deleted_at_ms: Option<i64>,
 }
 
-const RECORD_COLUMNS: &str = "collection, record_id, version, change_seq, tombstone, record_schema, \
+const RECORD_COLUMNS: &str =
+    "collection, record_id, version, change_seq, tombstone, record_schema, \
      body, parent_id, ordinal, origin_device, created_at_ms, updated_at_ms, deleted_at_ms";
 
 fn read_record(row: &Row<'_>) -> Result<StoredRecord, SqlError> {
@@ -902,7 +912,10 @@ pub fn apply_remote(conn: &Connection, incoming: &StoredRecord) -> JobResult<App
     check_collection(&incoming.collection)?;
     check_record_id(&incoming.record_id)?;
     if incoming.version == 0 {
-        return Err(invalid("record_version_invalid", "a record version starts at 1"));
+        return Err(invalid(
+            "record_version_invalid",
+            "a record version starts at 1",
+        ));
     }
     let text = match (&incoming.body, incoming.tombstone) {
         (Some(body), false) => Some(check_body(body)?),
@@ -1059,9 +1072,7 @@ pub fn post_message(
     new: &NewMessage,
     now_ms: i64,
 ) -> JobResult<PostedMessage> {
-    scope
-        .validate()
-        .map_err(|e| invalid("thread_invalid", e))?;
+    scope.validate().map_err(|e| invalid("thread_invalid", e))?;
     atomically(conn, || {
         let thread_id = thread_id_for(scope);
         let record_id = message_record_id(&thread_id, &new.message_id);
@@ -1247,9 +1258,7 @@ pub enum ClaimWrite {
 /// confirmed claim never goes back to unconfirmed) and a different holder competes by
 /// [`Claim::beats`].
 pub fn put_claim(conn: &Connection, claim: &Claim, now_ms: i64) -> JobResult<ClaimWrite> {
-    claim
-        .validate()
-        .map_err(|e| invalid("claim_invalid", e))?;
+    claim.validate().map_err(|e| invalid("claim_invalid", e))?;
     let key = claim_key(claim).to_string();
     let mut to_write = claim.clone();
     if let Some(stored) = get_record(conn, COLLECTION_CLAIM, &key)? {
@@ -1408,7 +1417,10 @@ pub fn put_effect(conn: &Connection, effect: &Effect, now_ms: i64) -> JobResult<
         if old.state != effect.state && !is_legal_effect_transition(old.state, effect.state) {
             return Err(invalid(
                 "effect_illegal_transition",
-                format!("an effect does not move from {:?} to {:?}", old.state, effect.state),
+                format!(
+                    "an effect does not move from {:?} to {:?}",
+                    old.state, effect.state
+                ),
             ));
         }
     }
@@ -1467,9 +1479,7 @@ pub fn held_effects(conn: &Connection) -> JobResult<Vec<Effect>> {
 /// (`effect_held`). Ok when there is no effect yet or it is final.
 pub fn check_effect_retry(conn: &Connection, key: &str) -> JobResult<()> {
     match get_effect(conn, key)? {
-        Some(effect) => effect
-            .check_retry()
-            .map_err(|e| invalid("effect_held", e)),
+        Some(effect) => effect.check_retry().map_err(|e| invalid("effect_held", e)),
         None => Ok(()),
     }
 }
@@ -1699,7 +1709,13 @@ pub fn settle_reservation(
             "a settlement is between 0 and the amount reserved",
         ));
     }
-    close_reservation(conn, effect_key, ReservationState::Settled, Some(settled_minor), now_ms)
+    close_reservation(
+        conn,
+        effect_key,
+        ReservationState::Settled,
+        Some(settled_minor),
+        now_ms,
+    )
 }
 
 /// Frees a reservation whose payment provably did not happen. A released reservation returns as is.
@@ -1806,8 +1822,8 @@ pub fn record_tool_pick(conn: &Connection, pick: &ToolPick) -> JobResult<bool> {
             ));
         }
     }
-    let offered = serde_json::to_string(&pick.offered_tools)
-        .map_err(|e| invalid("tool_pick_invalid", e))?;
+    let offered =
+        serde_json::to_string(&pick.offered_tools).map_err(|e| invalid("tool_pick_invalid", e))?;
     let written = conn.execute(
         "INSERT OR IGNORE INTO pulse_tool_picks \
          (task_id, request, offered_tools, tool_used, outcome, recorded_at_ms, exported_at_ms) \

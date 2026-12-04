@@ -220,7 +220,9 @@ impl PlacementRequest {
                         offer.online
                             && match &self.locality {
                                 Locality::Origin => offer.device.device_id == origin_device_id,
-                                Locality::Device { device_id } => &offer.device.device_id == device_id,
+                                Locality::Device { device_id } => {
+                                    &offer.device.device_id == device_id
+                                }
                                 Locality::Any => false,
                             }
                     });

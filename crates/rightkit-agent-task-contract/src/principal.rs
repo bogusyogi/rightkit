@@ -193,7 +193,9 @@ impl ConnectorAccount {
     pub fn permits(&self, needed: &[String], now_ms: u64) -> bool {
         self.state.usable()
             && self.expires_at_ms.is_none_or(|expires| now_ms < expires)
-            && needed.iter().all(|scope| self.granted_scopes.contains(scope))
+            && needed
+                .iter()
+                .all(|scope| self.granted_scopes.contains(scope))
     }
 
     /// The state change `expires_at_ms` implies at `now_ms`: a connected account past its expiry needs reconnecting.

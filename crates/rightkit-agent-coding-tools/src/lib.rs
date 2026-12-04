@@ -190,6 +190,7 @@ pub use file_service::{
     ReadReceipt, WorkspaceGenerationRevision, WorkspaceRestoreFailure, WorkspaceRestoreProvenance,
     WorkspaceRestoreReceipt,
 };
+pub use output_compaction::{command_aware_rules, set_command_aware_rules};
 pub use registry::{
     default_tool_capabilities, default_tool_render_classes, render_tool_capabilities_markdown,
     tool_render_class, CapabilityDescriptor, MobileToolCapabilities, ModelToolInterface,
@@ -197,7 +198,6 @@ pub use registry::{
 };
 #[cfg(feature = "host")]
 pub use rightkit_sandbox::execution::ExecutionBackendRegistry;
-pub use output_compaction::{command_aware_rules, set_command_aware_rules};
 pub use spawn_subagent::{
     role_tool_profile, set_role_tool_profiles, set_spawn_subagent_returns_child_id,
     spawn_subagent_returns_child_id, RoleToolProfile,

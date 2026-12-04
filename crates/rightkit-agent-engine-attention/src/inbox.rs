@@ -1223,7 +1223,9 @@ impl<S: InboxStore> Inbox<S> {
                 .map(|i| {
                     (
                         i.id.clone(),
-                        route_item_for_devices_in_use(i, devices, settings, phone_push, release, now),
+                        route_item_for_devices_in_use(
+                            i, devices, settings, phone_push, release, now,
+                        ),
                     )
                 })
                 .collect();
@@ -1909,11 +1911,9 @@ pub fn submit_human_response(
         if response.responder != rec.request.responder || response.scope != rec.request.subject {
             return Err(HumanError::Refused);
         }
-        if let Some(prev) = rec
-            .responses
-            .iter()
-            .find(|r| r.request_revision == revision && r.idempotency_key == response.idempotency_key)
-        {
+        if let Some(prev) = rec.responses.iter().find(|r| {
+            r.request_revision == revision && r.idempotency_key == response.idempotency_key
+        }) {
             if *prev != response {
                 return Err(HumanError::Conflict);
             }
@@ -2314,7 +2314,8 @@ pub trait HumanRequestPorts {
         now_ms: u64,
     ) -> Result<RequestRef, HumanError>;
 
-    fn list_pending(&self, responder: &str, now_ms: u64) -> Result<Vec<PendingRequest>, HumanError>;
+    fn list_pending(&self, responder: &str, now_ms: u64)
+        -> Result<Vec<PendingRequest>, HumanError>;
 
     fn get_authorized_view(
         &self,
@@ -2382,7 +2383,11 @@ impl<S: InboxStore> HumanRequestPorts for Inbox<S> {
             .map_err(HumanError::Store)?
     }
 
-    fn list_pending(&self, responder: &str, now_ms: u64) -> Result<Vec<PendingRequest>, HumanError> {
+    fn list_pending(
+        &self,
+        responder: &str,
+        now_ms: u64,
+    ) -> Result<Vec<PendingRequest>, HumanError> {
         self.store
             .update(|items| list_pending_human_requests(items, responder, now_ms))
             .map_err(HumanError::Store)
@@ -2396,7 +2401,9 @@ impl<S: InboxStore> HumanRequestPorts for Inbox<S> {
         now_ms: u64,
     ) -> Result<AuthorizedView, HumanError> {
         self.store
-            .update(|items| get_authorized_human_view(items, request_id, principal, locator, now_ms))
+            .update(|items| {
+                get_authorized_human_view(items, request_id, principal, locator, now_ms)
+            })
             .map_err(HumanError::Store)?
     }
 
@@ -2411,7 +2418,9 @@ impl<S: InboxStore> HumanRequestPorts for Inbox<S> {
     ) -> Result<SubmitReport, HumanError> {
         self.store
             .update(|items| {
-                submit_human_response(items, request_id, revision, response, session, policy, now_ms)
+                submit_human_response(
+                    items, request_id, revision, response, session, policy, now_ms,
+                )
             })
             .map_err(HumanError::Store)?
     }

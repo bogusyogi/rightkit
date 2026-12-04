@@ -338,7 +338,8 @@ impl HandoffEnvelope {
         if self.expires_at_ms <= self.created_at_ms {
             return Err(HandoffError::Expiry);
         }
-        if self.kind == HandoffKind::OwnerMove && self.from_device.device_id == self.to_device.device_id
+        if self.kind == HandoffKind::OwnerMove
+            && self.from_device.device_id == self.to_device.device_id
         {
             return Err(HandoffError::SameDevice);
         }

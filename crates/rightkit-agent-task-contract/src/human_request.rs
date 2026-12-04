@@ -275,12 +275,24 @@ pub const fn is_legal_request_transition(from: RequestState, to: RequestState) -
             | (Validated, Pending | Cancelled)
             | (
                 Pending,
-                Presented | InProgress | ResponseReceived | Denied | Cancelled | Expired | Revoked
+                Presented
+                    | InProgress
+                    | ResponseReceived
+                    | Denied
+                    | Cancelled
+                    | Expired
+                    | Revoked
                     | NeedsReview
             )
             | (
                 Presented,
-                InProgress | ResponseReceived | Pending | Denied | Cancelled | Expired | Revoked
+                InProgress
+                    | ResponseReceived
+                    | Pending
+                    | Denied
+                    | Cancelled
+                    | Expired
+                    | Revoked
                     | NeedsReview
             )
             | (
@@ -295,7 +307,10 @@ pub const fn is_legal_request_transition(from: RequestState, to: RequestState) -
                 Validating,
                 Satisfied | Pending | Denied | Cancelled | Expired | Revoked | NeedsReview
             )
-            | (NeedsReview, Pending | Denied | Cancelled | Expired | Revoked)
+            | (
+                NeedsReview,
+                Pending | Denied | Cancelled | Expired | Revoked
+            )
     )
 }
 
@@ -363,17 +378,24 @@ pub enum HumanRequestError {
     ProtectedKindOff,
     #[error("a protected kind must carry protected sensitivity")]
     SensitivityTooLow,
-    #[error("the schema has a field with an empty name, a duplicate name, or a choice field without choices")]
+    #[error(
+        "the schema has a field with an empty name, a duplicate name, or a choice field without choices"
+    )]
     Schema,
     #[error("a status-only kind must not ask for a field the model may see")]
     ModelVisibleSecret,
     #[error("illegal request transition from {from:?} to {to:?}")]
-    Transition { from: RequestState, to: RequestState },
+    Transition {
+        from: RequestState,
+        to: RequestState,
+    },
     #[error("the response is for another request or revision")]
     WrongRequest,
     #[error("the response names a field the schema does not have, or misses a required one")]
     Fields,
-    #[error("field {0} may not be sent in this form: a trusted_only field carries no value and a restricted_evidence field only a reference")]
+    #[error(
+        "field {0} may not be sent in this form: a trusted_only field carries no value and a restricted_evidence field only a reference"
+    )]
     Visibility(String),
     #[error("an inline value is larger than 16384 bytes")]
     ValueTooLarge,
@@ -429,7 +451,9 @@ impl HumanRequest {
                 return Err(HumanRequestError::Schema);
             }
             names.push(&field.name);
-            if self.kind.answer_is_status_only() && field.visibility == FieldVisibility::AgentAllowed {
+            if self.kind.answer_is_status_only()
+                && field.visibility == FieldVisibility::AgentAllowed
+            {
                 return Err(HumanRequestError::ModelVisibleSecret);
             }
         }
@@ -524,7 +548,9 @@ impl HumanRequest {
                 (ResponseValue::Withheld, _) => {}
                 (ResponseValue::Reference { reference }, _) => check_id("reference", reference)?,
                 (ResponseValue::Inline { value }, FieldVisibility::AgentAllowed) => {
-                    let size = serde_json::to_vec(value).map(|v| v.len()).unwrap_or(usize::MAX);
+                    let size = serde_json::to_vec(value)
+                        .map(|v| v.len())
+                        .unwrap_or(usize::MAX);
                     if size > MAX_INLINE_VALUE_BYTES {
                         return Err(HumanRequestError::ValueTooLarge);
                     }
@@ -574,7 +600,9 @@ impl HumanRequest {
         match self.state {
             RequestState::Denied => return ModelVisibleResult::Denied,
             RequestState::Expired => return ModelVisibleResult::Expired,
-            RequestState::Cancelled | RequestState::Revoked => return ModelVisibleResult::Cancelled,
+            RequestState::Cancelled | RequestState::Revoked => {
+                return ModelVisibleResult::Cancelled;
+            }
             RequestState::NeedsReview => return ModelVisibleResult::NeedsReview,
             RequestState::Satisfied => {}
             _ => return ModelVisibleResult::Pending,
