@@ -116,19 +116,27 @@ pub(super) fn local_chats(store: &Store, max_age: Duration) -> Vec<LocalSession>
         }
     }
     static SWEEPING: AtomicBool = AtomicBool::new(false);
-    let mine = SWEEPING
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_ok();
-    if !mine {
+    struct Sweep(bool);
+    impl Drop for Sweep {
+        fn drop(&mut self) {
+            if self.0 {
+                SWEEPING.store(false, Ordering::Release);
+            }
+        }
+    }
+    let sweep = Sweep(
+        SWEEPING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok(),
+    );
+    if !sweep.0 {
         let state = state();
         if state.scanned.is_some() {
             return state.sessions.clone();
         }
     }
     let sessions = roster::local_sessions(store);
-    if mine {
-        SWEEPING.store(false, Ordering::Release);
-    }
+    drop(sweep);
     let mut state = state();
     state.sessions = sessions.clone();
     state.scanned = Some(Instant::now());

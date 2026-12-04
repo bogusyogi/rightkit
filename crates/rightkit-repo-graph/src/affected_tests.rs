@@ -267,10 +267,12 @@ pub fn pick(input: &PickInput<'_>) -> Pick {
     for record in input.coverage {
         for symbol in input.changed {
             let hit = record.files.get(&symbol.path).is_some_and(|lines| {
-                lines
-                    .range(symbol.start_line..=symbol.end_line)
-                    .next()
-                    .is_some()
+                let (low, high) = if symbol.start_line <= symbol.end_line {
+                    (symbol.start_line, symbol.end_line)
+                } else {
+                    (symbol.end_line, symbol.start_line)
+                };
+                lines.range(low..=high).next().is_some()
             });
             if hit {
                 covered_symbols.insert(symbol.id.as_str());
