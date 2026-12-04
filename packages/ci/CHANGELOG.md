@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.11
+
+- **A manual run of the `ci` lane fetches the default branch before the check (bogusyogi/rightkit#2021).** A `workflow_dispatch` run (`devArtifact.dispatch`) checks out only the dispatched ref, so `lint-waiver-added` (G30) found no `origin/<defaultBranch>` (bogusyogi/rightpass run 47264999720). The `check` job now fetches the repository's default branch into that ref, unshallowed, so the merge-base exists.
+
 ## 0.3.10
 
 - **On a macOS runner the gate's default roots exist (bogusyogi/rightkit#2021).** 0.3.7 pointed `RIGHTKIT_DATA_ROOT` at the runner's temp, but `@rightkit/release` before 0.6.97 ignores that variable on a Mac host, so `rightkit-gate --to compile` failed with `EACCES: mkdir '/Volumes/D/.rightkit-managed/runs/...'` (bogusyogi/rightpass run 47256029530). The enrol step now creates `/Volumes/D/.rightkit-managed` and `/Volumes/D/.rustright`, owned by the runner user and mode 700, and sets no variable, so every gate version and the enrolment use the same roots.
