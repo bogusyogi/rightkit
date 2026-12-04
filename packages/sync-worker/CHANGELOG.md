@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0
+
+- `/v2/sync` (`rightkit-sync-v2/1`) for `rightkit-vault-sync` (RightPass): a per-account, hash-chained, gap-free operation log (`POST /v2/sync/log/push`, `GET /v2/sync/log`), a signed device roster stored as opaque entries plus device id, public signing key and revoked flag (`GET`/`POST /v2/sync/roster`), and signed checkpoints with a per-device rollback floor (`GET`/`POST /v2/sync/checkpoints`). `GET /v2/sync/health` reports limits and whether signatures are verified.
+- Append accepts an op only at `seq = head + 1` with `prev` equal to the stored head link, enforced inside one INSERT; op ids are deduplicated (a retry returns the original position); ciphertext only, at most 512 KiB per op and 2 MiB per push, counted against `ACCOUNT_STORAGE_CAP_BYTES`.
+- Ops from a device that is not in the roster are refused (retryable) and from a revoked device refused for good. Ed25519 signatures of ops, roster entries and checkpoints are verified with WebCrypto where the runtime has it, otherwise recorded only (health: `signature_verify`).
+- `GET /v2/sync/log` answers 409 `log_behind_checkpoint` when the head is below any device's acknowledged checkpoint.
+- Migration `0003_account_log.sql` (additive): `v2_roster`, `v2_devices`, `v2_log`. Apply to every shard before deploying.
+- Account erase also deletes the v2 rows (6 statements per shard instead of 3; `SHARD_COUNT` at most 7 on the free plan) and reports `log_ops`.
+- `/v1` routes, schema and behavior are unchanged.
+- Not yet run: no install, typecheck or test run has been done for this version.
+
 ## 0.1.0
 
 - Docs: README records the ruling of rightkit#967 (the hosted sync service is live and supported; the `rightkit-sync` `http` feature is its client). No code change.

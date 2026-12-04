@@ -1,6 +1,6 @@
 # @rightkit/sync-worker
 
-Cloudflare Worker (D1 for records, R2 for large bodies) that implements the server side of `rightkit-sync-http/1`, the HTTP protocol used by the `rightkit-sync` `HttpBackend`. One shared worker for all RightKit apps, multi-tenant by `(app, account_id, zone)`, with accounts spread over several D1 databases (shards). HeardRight is the first consumer (design: `heardright/docs/architecture/2026-10-16-non-apple-sync.md`).
+Cloudflare Worker (D1 for records, R2 for large bodies) that implements the server side of `rightkit-sync-http/1`, the HTTP protocol used by the `rightkit-sync` `HttpBackend`, and of `rightkit-sync-v2/1`, the per-account operation log used by `rightkit-vault-sync` (RightPass). One shared worker for all RightKit apps, multi-tenant by `(app, account_id, zone)`, with accounts spread over several D1 databases (shards). HeardRight is the first consumer (design: `heardright/docs/architecture/2026-10-16-non-apple-sync.md`).
 
 Private package: it is deployed, not published.
 
@@ -9,6 +9,8 @@ Status (ruling rightkit#967): the hosted sync service is live and supported. Thi
 ## What the server knows
 
 Only ciphertext and ordering metadata. The client-side cipher keeps `name`, `type`, `updated_at`, `deleted_at` in clear and puts every other field into one AEAD blob, which is `enc` here (base64 on the wire, a BLOB or R2 object at rest). The worker never parses `enc`, never logs names or bodies, and cannot read transcripts.
+
+For `/v2` it additionally sees the signed envelope of each operation (account, device id, counter, collection and item ids, revision and parent ids, key epoch, ciphertext hash) and the roster (device ids and public keys). It holds no key and never sees plaintext.
 
 ## Protocol (rightkit-sync-http/1, as implemented here)
 
@@ -46,9 +48,57 @@ Status mapping for the client (`HTTP-PROTOCOL.md` section 2):
 | 404 `zone_missing` | `ZoneMissing` |
 | 5xx without `Retry-After` | `Transient` (502/503/504: `RetryAfter`) |
 
+## Account operation log (rightkit-sync-v2/1)
+
+New routes under `/v2/sync`, for `rightkit-vault-sync` (the RightPass sync client). Nothing under `/v1` changes: v1 zones, records, saves, compaction and their clients work as before, and v2 shares only authentication, admission (erase marker and rate window), sharding, erase and the storage cap. Wire format: the serde JSON of `rightkit-vault-sync` as is (hashes, keys, signatures and ciphertext are lower-case hex; `OpKind` is `put`/`delete`; roster `action` is `Enroll`/`Revoke`; a pairing nonce is an array of 16 numbers).
+
+| Route | Purpose |
+| --- | --- |
+| `GET /v2/sync/health` | Unauthenticated: `{ok, protocol, max_push_ops, max_op_ciphertext_bytes, max_push_ciphertext_bytes, signature_verify}` |
+| `GET /v2/sync/roster?after=&limit=` | `{entries, head_seq, head_hash, more}`: roster entries after `after`, as stored |
+| `POST /v2/sync/roster` | `{entry}` -> `{outcome: "appended"\|"already_present", head_seq, head_hash}` |
+| `GET /v2/sync/log?after=&limit=&device=` | `{ops:[{server_seq, op}], head_seq, head_link, prev_link, more, floor, account_floor}` |
+| `POST /v2/sync/log/push` | `{ops:[{seq, prev, op}]}` -> `{outcomes, head_seq, head_link}` |
+| `GET /v2/sync/checkpoints` | `{checkpoints, floors}`: newest accepted checkpoint of each device |
+| `POST /v2/sync/checkpoints` | `{checkpoint}` -> `{accepted, counter, floor}` |
+
+### Per-account, hash-chained, gap-free log
+
+The log of an account is `v2_log`, one row per operation, keyed `(app, account_id, seq)`. `seq` starts at 1 with no gap; `link = SHA-256(domain, prev_link, seq, envelope_hash)` (`rightkit-vault-sync/chain/1`, the client's `chain_link`), `prev_link` of seq 1 is 32 zero bytes. `envelope_hash` is the op id, which the worker recomputes from the op's signed bytes and compares with the `op_id` sent.
+
+`push` entries carry the position the client wants (`seq`) and the link it believes precedes it (`prev`). An op is appended only if `seq` is head + 1 and `prev` is the stored head link. The rule is checked in memory and again inside the single `INSERT ... SELECT ... WHERE` (next seq, stored head link, device still active), and the primary key on `seq` and the unique key on `op_id` back it, so two racing writers cannot create a gap, a fork or a duplicate. Ops of one push must chain from each other; after the first refusal the rest answer `chain_mismatch`, so a push lands as a prefix. A client that gets `chain_mismatch` pulls, then pushes again with the new head (the position is not signed, so a signed op can be re-pushed).
+
+Outcomes, one per op, in order: `{status:"accepted", server_seq, link}`, `{status:"duplicate", server_seq, link}` or `{status:"rejected", permanent, code, message}`. **Idempotent on `op_id`**: a retry of an op already in the log answers `duplicate` with the original position and link, whatever `seq` and `prev` the retry carries (even if its device has been revoked since). Codes: `invalid_op`, `op_too_large`, `op_id_mismatch`, `account_mismatch`, `bad_signature`, `device_revoked` (all permanent); `device_unknown`, `chain_mismatch`, `quota_exceeded` (retry later).
+
+**Ciphertext only, bounded.** The worker stores the signed metadata and the sealed bytes it was given, and checks that the bytes match the signed `ciphertext_hash`. A put needs 1 to 512 KiB of ciphertext (`MAX_CIPHERTEXT` of the client crate), a tombstone none and at least one parent; a push is at most `max_push_ops` ops (the v1 `max_save_records`: 40 on free, 100 on paid) and 2 MiB of ciphertext (`413 body_too_large` above). Ciphertext counts against `ACCOUNT_STORAGE_CAP_BYTES` together with the v1 records (a running total on each log row; the cap is soft under concurrency). Not parsed or checked: the revision id (the clients recompute it), parents, key epoch and the per-device counter order (clients verify them in log order).
+
+`pull` returns ops after `after` with no gap (at most 200 per page and a 4 MiB wire budget), the head, and `prev_link`, the stored link at the cursor (zeros for 0): the client compares it with its own to see a fork below its cursor. `409 cursor_ahead` answers a cursor beyond the head.
+
+### Device roster (signed, opaque)
+
+`v2_roster` stores each `RosterEntry` JSON whole, in order, keyed `(app, account_id, seq)`; `v2_devices` holds the only data the worker acts on: device id, Ed25519 public signing key, revoked flag (roster seq and time). On `POST /v2/sync/roster` the worker checks, from public data only: contiguous `seq`, `prev_hash` equal to the stored head hash (hash = `rightkit-vault-sync/roster-hash/1`), device id derived from both keys, a first entry that is a self-enrolment, an active signer, no repeat of a device, a revocation of a known active device with the keys it holds and never of the last active one, `log_seq`/`log_link` equal to this account's stored chain, a pairing proof and the new device's countersignature present on an enrolment, and the signatures. A different entry at a stored seq is `409 seq_taken`; an identical one is `already_present`; other refusals are `422` with a code (`seq_gap`, `prev_hash_mismatch`, `device_id_mismatch`, `log_position_mismatch`, `log_position_regressed`, `bad_root`, `signer_unknown`, `signer_revoked`, `device_present`, `key_reuse`, `too_many_devices`, `pairing_required`, `revocation_fields`, `device_unknown`, `already_revoked`, `key_mismatch`, `last_device`, `bad_signature`, `bad_subject_signature`, `account_mismatch`, `roster_full`).
+
+The roster is append-only, so an entry the worker stores and the clients then refuse would sit at its head and stop every device from syncing. The worker therefore also makes the refusals of the client's `Roster::apply` that need only public data: a key of the entry already used (in either role) by an enrolled device (`key_reuse`), more than 32 active devices (`too_many_devices`), a `log_seq` below the previous entry's (`log_position_regressed`), a countersignature on the root entry (`bad_root`) and a pairing proof or countersignature on a revocation (`revocation_fields`).
+
+**Write refusal.** A log op whose device is not in the roster is refused (`device_unknown`, retried by the client once the roster entry exists); one whose device is marked revoked is refused for good (`device_revoked`), in the same statement that appends, so a revocation landing between check and write wins. The worker does not know the revocation's log window: it refuses everything from a revoked device from the moment the revocation is stored. Clients still apply the window of the roster log position themselves.
+
+The worker cannot know who the account's root device is: the first roster entry is accepted from whoever holds the account token. Clients pin the root device (the pairing flow) and verify every entry; the worker's checks make a hostile or buggy writer unable to fork or reorder the roster, not unable to start it.
+
+### Signature checks (Ed25519)
+
+Signatures are verified with WebCrypto `Ed25519` (falling back to `NODE-ED25519`) wherever workerd provides it. `GET /v2/sync/health` reports `signature_verify`. If a runtime has neither, signatures are only **recorded**: every other check above still runs, nothing is verified for authenticity, and clients (which verify every op, entry and checkpoint themselves) remain the enforcement point. A signature that is checked and fails is always refused.
+
+### Checkpoint floor (rollback guard)
+
+A device posts its `SignedCheckpoint`. Accepted when: the device is in the roster and active, the signature verifies (if the runtime can), `server_seq` is within the log and `chain_link` is the stored link there, `roster_hash` is the stored roster hash at `roster_seq`, the counter rises, and the position does not fall (`409 checkpoint_stale`, `checkpoint_fork` for a different checkpoint at one counter, `checkpoint_regression`, `checkpoint_ahead_of_log`, `checkpoint_chain_mismatch`, `checkpoint_roster_mismatch`; the identical checkpoint again is accepted without effect). The accepted `server_seq` is that device's **floor**, stored in `v2_devices`. `heads_digest` is stored, not checked: the worker cannot read item state.
+
+`GET /v2/sync/log` refuses to answer when the log head is below the highest floor of any device of the account: `409 log_behind_checkpoint`, nothing served. A restored backup or truncated log therefore cannot be presented as current; the cursor handed out (`head_seq`) is never below an acknowledged checkpoint. A pull from an older `after` (a device catching up) is served normally. The response reports `floor` (the named `device`'s, 0 without `device`) and `account_floor` (the highest of any device). `device` is advisory because the token authenticates the account, not the device; it also makes a pull for an already revoked device answer `409 device_revoked`.
+
+Limit: the guard binds the worker to what it was told. It does not stop a worker that was never told (a client with no checkpoint, a restored database that also restores the checkpoints). Fork detection stays with the clients' pinned checkpoints.
+
 ## Authentication
 
-HS256 JWT minted by the account backend (design issue 7, not in this package). Claims: `sub` = account id, `app`, `aud` = `rightkit-sync`, `scp` = `sync`, `iat`, `exp` (lifetime at most 24 h; the design uses 1 h). `app` and the account id come only from the token, so a caller cannot address another tenant. `SYNC_JWT_SECRET` signs; `SYNC_JWT_SECRET_PREVIOUS` is also accepted during rotation. `ALLOWED_APPS` lists the apps enabled on this deployment.
+HS256 JWT minted by the account backend (design issue 7, not in this package). Claims: `sub` = account id, `app`, `aud` = `rightkit-sync`, `scp` = `sync`, `iat`, `exp` (lifetime at most 24 h; the design uses 1 h). `app` and the account id come only from the token, so a caller cannot address another tenant. `SYNC_JWT_SECRET` signs; `SYNC_JWT_SECRET_PREVIOUS` is also accepted during rotation. `ALLOWED_APPS` lists the apps enabled on this deployment. `/v2` uses the same token; the op, roster entry and checkpoint `account` must equal `sub` (`account_mismatch`). No v2 route has a bounded-auth path of its own: every route except health runs through `authenticate` and `admit`.
 
 ## Limits
 
@@ -60,7 +110,7 @@ Cloudflare limits this worker is designed around (developers.cloudflare.com, che
 | D1 databases per account | 50,000 | One database per shard; `SHARD_COUNT` is at most 64 |
 | D1 queries per Worker invocation | 1,000 (50 on free) | A save is `N + 7` statements at most (below); `max_save_records` is 40 on free; cron work is budgeted |
 | Bound parameters per query | 100 | The widest statement binds 12 |
-| Max row size | 2 MB | Records are capped at 1 MiB; bodies above `BLOB_SPILL_BYTES` go to R2 |
+| Max row size | 2 MB | Records are capped at 1 MiB; bodies above `BLOB_SPILL_BYTES` go to R2. Log ciphertext is at most 512 KiB and stays inline |
 
 Worker settings:
 
@@ -68,10 +118,10 @@ Worker settings:
 | --- | --- | --- |
 | `SHARD_COUNT` | 1 (4 in `wrangler.toml`) | Number of D1 shards, 1 to 64, bindings `DB_0 .. DB_{SHARD_COUNT-1}` |
 | `CF_PLAN` | `free` | `free` or `paid`. Selects the default save size and the cron query budget (50 or 1,000) |
-| `MAX_SAVE_RECORDS` | 40 on `free`, 100 on `paid` | Optional override, 1 to 100. Also reported by health as `max_save_records` |
-| `RATE_LIMIT_PER_MINUTE` | 1200 | Per account, fixed 60 s window, D1 counter on the account's shard. A save costs its record count. 429 with `Retry-After` |
-| `ACCOUNT_STORAGE_CAP_BYTES` | 52428800 | Stored ciphertext per account across zones. Growth beyond it is refused per record; tombstones always pass |
-| `BLOB_SPILL_BYTES` | 65536 | Larger bodies go to R2 under `{app}/{account}/{zone}/{sha256(name)}/{sha256(body)}` |
+| `MAX_SAVE_RECORDS` | 40 on `free`, 100 on `paid` | Optional override, 1 to 100. Also reported by health as `max_save_records`; it is the ops-per-push limit of `/v2` too |
+| `RATE_LIMIT_PER_MINUTE` | 1200 | Per account, fixed 60 s window, D1 counter on the account's shard. A save or a push costs its record or op count. 429 with `Retry-After` |
+| `ACCOUNT_STORAGE_CAP_BYTES` | 52428800 | Stored ciphertext per account across zones and the operation log. Growth beyond it is refused per record or op; v1 tombstones always pass |
+| `BLOB_SPILL_BYTES` | 65536 | Larger bodies go to R2 under `{app}/{account}/{zone}/{sha256(name)}/{sha256(body)}` (v1 only) |
 | `TOMBSTONE_COMPACT_DAYS` | 90 | See compaction |
 
 Statement cost per request (each statement in a `batch()` counts as a query):
@@ -82,28 +132,32 @@ Statement cost per request (each statement in a `batch()` counts as a query):
 | prepare, point read, changes | 2 | 1 |
 | save of N accepted records | 3 prefetch + N writes + 1 zone `seq` bump = `N + 4` | 2 |
 | save, extra when a concurrent writer won a race | +1 re-read | +1 |
-| erase | 1 marker + 3 per shard | 1 + `SHARD_COUNT` |
+| v2 push of N ops | 4 prefetch + N inserts = `N + 4` (+1 re-read after a race) | 2 |
+| v2 roster append | 6 prefetch + 2 writes (+1 re-read after a race) | 2 |
+| v2 checkpoint | 4 prefetch + 1 write (+1 re-read after a race) | 2 |
+| v2 log pull, roster list | 4 / 2 | 1 |
+| erase | 1 marker + 6 per shard | 1 + `SHARD_COUNT` |
 
-So a save costs at most `N + 2 + 4 + 1 = N + 7` statements per invocation: 47 for 40 records (free limit 50), 107 for 100 (paid limit 1,000). On the free plan `max_save_records` must stay at 43 or below; the default is 40. Erase costs `2 + 1 + 3 x SHARD_COUNT` statements, so on the free plan `SHARD_COUNT` must stay at 15 or below. R2 calls for large bodies are subrequests and count against the Workers subrequest limit separately; keep spilled bodies rare on the free plan.
+So a save costs at most `N + 2 + 4 + 1 = N + 7` statements per invocation: 47 for 40 records (free limit 50), 107 for 100 (paid limit 1,000); a v2 push costs the same at most (`N + 2 + 4 + 1`). On the free plan `max_save_records` must stay at 43 or below; the default is 40. Erase costs `2 + 1 + 6 x SHARD_COUNT` statements, so on the free plan `SHARD_COUNT` must stay at **7** or below (it was 15 before the v2 tables; the shipped 4 is fine). R2 calls for large bodies are subrequests and count against the Workers subrequest limit separately; keep spilled bodies rare on the free plan.
 
 The numbers above are Cloudflare's published limits on 2026-10-16, not measured here. Re-check them before changing plan or shard settings.
 
 ## Sharding
 
-Each `(app, account)` lives in exactly one D1 database, chosen by `SHA-256("app|account_id")`, first 32 bits big endian, modulo `SHARD_COUNT` (`src/shards.ts`). Everything for the account is in that database: zones, records, rate-limit counters and the erase marker. A request therefore touches one database and `seq` and the version checks stay per-database transactions. The bindings are `DB_0 .. DB_{SHARD_COUNT-1}` and the schema (`migrations/`) is identical on every shard. `pnpm migrate:local` and `pnpm migrate:remote` apply it to every binding declared in `wrangler.toml` (the script refuses a mismatch with `SHARD_COUNT`).
+Each `(app, account)` lives in exactly one D1 database, chosen by `SHA-256("app|account_id")`, first 32 bits big endian, modulo `SHARD_COUNT` (`src/shards.ts`). Everything for the account is in that database: zones, records, the v2 log, roster and devices, rate-limit counters and the erase marker. A request therefore touches one database and `seq` and the version checks stay per-database transactions. The bindings are `DB_0 .. DB_{SHARD_COUNT-1}` and the schema (`migrations/`) is identical on every shard. `pnpm migrate:local` and `pnpm migrate:remote` apply it to every binding declared in `wrangler.toml` (the script refuses a mismatch with `SHARD_COUNT`).
 
 Why a hash and not a routing table: a routing table in a control database adds a query to every request, makes that database a single point of failure and a hot spot, and needs its own sharding story. A pure function needs nothing and cannot disagree with itself between Worker instances. What it costs is that `SHARD_COUNT` is part of the data layout.
 
 **Changing `SHARD_COUNT` on a deployment that holds data re-routes most accounts and makes their data invisible until it is moved.** Plan for it before launch:
 1. Pick `SHARD_COUNT` for the lifetime of the deployment: 4 shards give 40 GB of headroom on paid databases (2 GB on free), well past the 50 MB per-account cap times the expected accounts. Over-provisioning shards is cheap (each is an empty database).
-2. To grow later, deploy a migration job first: for every account on every old shard, copy its `zones`, `records` and `rate_limits` rows to the shard the new count assigns it, verify row counts, switch `SHARD_COUNT`, then delete the originals. Quiesce writes for the account during the copy (an erase marker plus 401 is not suitable; use a maintenance flag in the deployment). R2 keys do not depend on the shard and need no move.
+2. To grow later, deploy a migration job first: for every account on every old shard, copy its `zones`, `records`, `rate_limits`, `v2_log`, `v2_roster` and `v2_devices` rows to the shard the new count assigns it, verify row counts (and, for `v2_log`, that `seq` is still gap-free and the head link is unchanged), switch `SHARD_COUNT`, then delete the originals. Quiesce writes for the account during the copy (an erase marker plus 401 is not suitable; use a maintenance flag in the deployment). R2 keys do not depend on the shard and need no move.
 3. Erase deletes the account's rows on every shard, so a stray copy left by an interrupted migration cannot survive an account erase.
 
 No migration tool ships in this package; it is deliberately a one-off per deployment.
 
 ## Account erase (#147)
 
-`DELETE /v1/sync/account` with `x-rightkit-confirm: erase-account`, called with the account's own sync token (the account backend mints one on account deletion). Order: write an erase marker on the account's home shard (revokes every token issued at or before now), delete the account's R2 bodies by prefix, delete `records`, `zones` and `rate_limits` rows on every shard, sweep R2 again. Response `{erased:{records,zones,blobs}}` (summed over shards). It stays callable with the now-revoked token, so a partial failure can be retried; repeating it is a no-op. A token issued after the erase works again, so the same account can start over. Markers are pruned after 7 days (longer than any token lifetime). Tokens are issued in whole seconds, so a token minted in the same second as the erase is also revoked.
+`DELETE /v1/sync/account` with `x-rightkit-confirm: erase-account`, called with the account's own sync token (the account backend mints one on account deletion). Order: write an erase marker on the account's home shard (revokes every token issued at or before now), delete the account's R2 bodies by prefix, delete `records`, `zones`, `rate_limits`, `v2_log`, `v2_roster` and `v2_devices` rows on every shard, sweep R2 again. Response `{erased:{records,zones,blobs,log_ops}}` (summed over shards; `log_ops` is new and additive). It stays callable with the now-revoked token, so a partial failure can be retried; repeating it is a no-op. A token issued after the erase works again, so the same account can start over (with an empty roster and log). Markers are pruned after 7 days (longer than any token lifetime). Tokens are issued in whole seconds, so a token minted in the same second as the erase is also revoked.
 
 ## Tombstone compaction (#147)
 
@@ -113,11 +167,13 @@ When an R2 body is dropped, the zone's `floor_seq` is first raised to the highes
 
 The cron invocation has one D1 query budget (50 on `free`, 1,000 on `paid`) shared by housekeeping (2 statements per shard) and compaction (1 select plus at most 2 statements per candidate). When the budget runs out the run stops and the next day's run, which starts on a different shard, continues.
 
+The v2 log is not compacted: it is append-only and the chain must stay verifiable from the start. Retention of the log (and so of tombstone collection, which the client coordinates through checkpoints) is a later decision; the account storage cap is the only bound on it today.
+
 Client contract: after replay, a tombstone whose R2 body was dropped arrives with `enc: null`. `EncryptingBackend` passes a record with `deleted_at` set and no `enc` through as a deletion (`HTTP-PROTOCOL.md` section 4); a client that authenticates tombstones will treat that one as unauthenticated, so keep tombstone bodies small enough to stay inline (they carry only an id).
 
 ## Schema
 
-`migrations/0001_init.sql` creates `zones` (per-zone `last_seq`), `records` (primary key `(app, account_id, zone, name)`, `seq`, `version`, `updated_at`, `deleted_at`, `enc` or `r2_key`, `size_bytes`) and `rate_limits`. `migrations/0002_erase_and_compaction.sql` adds `zones.floor_seq`, `records.compacted_at` and `erased_accounts`. The code requires both on every shard. A save writes its records and bumps `zones.last_seq` in one D1 batch (a transaction): the k-th write takes `seq = last_seq + k` and the last statement of the batch sets `last_seq = last_seq + N`, so `seq` is gap-tolerant (a write that lost a race leaves a gap) but never out of order.
+`migrations/0001_init.sql` creates `zones` (per-zone `last_seq`), `records` (primary key `(app, account_id, zone, name)`, `seq`, `version`, `updated_at`, `deleted_at`, `enc` or `r2_key`, `size_bytes`) and `rate_limits`. `migrations/0002_erase_and_compaction.sql` adds `zones.floor_seq`, `records.compacted_at` and `erased_accounts`. `migrations/0003_account_log.sql` adds `v2_roster`, `v2_devices` (public key, revoked flag and each device's newest checkpoint) and `v2_log` (additive: no v1 table changes). The code requires all three on every shard. A save writes its records and bumps `zones.last_seq` in one D1 batch (a transaction): the k-th write takes `seq = last_seq + k` and the last statement of the batch sets `last_seq = last_seq + N`, so `seq` is gap-tolerant (a write that lost a race leaves a gap) but never out of order. The v2 log is different: it has no counter row, `seq` is `MAX(seq) + 1` inside the insert and must equal the seq the client asked for, so it is gap-free by construction.
 
 ## Differences from the spec
 
@@ -129,14 +185,17 @@ Compared with `crates/rightkit-sync/HTTP-PROTOCOL.md` as of 2026-10-16:
 - Duplicate names in one save: the spec is silent; the worker answers `invalid_record` for the second occurrence.
 - Compaction: the spec says a server MAY drop `enc` on old tombstones. This worker never drops an inline `enc` (see above); the spec's compaction paragraph describes the weaker behavior and should say that a tombstone's sealed `enc` is kept.
 - 503 `Retry-After`: this worker never answers 503; Cloudflare platform errors reach clients as 5xx without a code.
+- `/v2` is not part of `HTTP-PROTOCOL.md`. It adds 409 (conflicts: `seq_taken`, checkpoint and log-rollback codes) and 422 (a refusal that no retry changes) answers; a v1 client never sees them.
 
 ## Deploy
 
 1. Create `SHARD_COUNT` D1 databases (`rightkit-sync-0` ...) and the R2 bucket, and put their ids in `wrangler.toml` (placeholders only are committed). The `DB_n` binding names and `SHARD_COUNT` must agree.
 2. Set `CF_PLAN` (`free` or `paid`).
 3. `wrangler secret put SYNC_JWT_SECRET` (and the same key in the account backend).
-4. `pnpm migrate:remote`, then `pnpm deploy`.
+4. `pnpm migrate:remote` (applies `0003_account_log.sql` to every shard; do this **before** deploying this version, because erase and `/v2` need the new tables), then `pnpm deploy`.
+
+Rolling back the code leaves the v2 tables in place and unused; they are never read by v1 routes.
 
 ## Develop
 
-`pnpm typecheck`. The package has no unit tests (Adrian, 2026-11-03: end-to-end tests only).
+`pnpm typecheck`. The package has no unit tests (Adrian, 2026-11-03: end-to-end tests only). The v2 end-to-end cases to write: append with a wrong `prev`, a skipped `seq` and a repeated `op_id` (original position returned); a push from a revoked device, a device not yet enrolled; a roster fork (`seq_taken`) and a revocation of the last device; a checkpoint at a link the log does not have; a pull after the log is truncated below an acknowledged checkpoint (`log_behind_checkpoint`); two accounts on one shard never seeing each other's rows; erase leaving no `v2_*` rows.

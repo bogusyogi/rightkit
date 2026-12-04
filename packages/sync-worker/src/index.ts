@@ -6,6 +6,7 @@ import { admit } from './guard.js';
 import { errorResponse, HttpError, isObject, json, readJson } from './http.js';
 import { config, MAX_BATCH, PROTOCOL, type Env } from './env.js';
 import { fetchChanges, fetchRecord, prepareZone, saveRecords } from './records.js';
+import { isV2Path, routeV2 } from './v2/routes.js';
 
 const ZONE = /^[A-Za-z0-9._-]{1,64}$/;
 
@@ -26,6 +27,9 @@ function method(req: Request, ...allowed: string[]): void {
 async function route(req: Request, env: Env, nowMs: number): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname.replace(/\/+$/, '');
+
+  // The account operation log, device roster and checkpoints (README, "v2"). /v1 below is unchanged.
+  if (isV2Path(path)) return routeV2(req, env, path, url, nowMs);
 
   if (path === '/v1/sync/health') {
     method(req, 'GET');

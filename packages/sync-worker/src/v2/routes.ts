@@ -1,0 +1,91 @@
+import { authenticate } from '../auth.js';
+import { config, type Env } from '../env.js';
+import { admit } from '../guard.js';
+import { HttpError, isObject, json, readJson } from '../http.js';
+import { putCheckpoint, listCheckpoints } from './checkpoints.js';
+import { ed25519Available } from './ed25519.js';
+import { MAX_OP_CIPHERTEXT_BYTES, MAX_PUSH_CIPHERTEXT_BYTES, PROTOCOL_V2 } from './limits.js';
+import { pullLog, pushLog } from './log.js';
+import { appendRoster, listRoster } from './roster.js';
+
+function method(req: Request, ...allowed: string[]): void {
+  if (!allowed.includes(req.method)) {
+    throw new HttpError(405, 'method_not_allowed', `use ${allowed.join(' or ')}`);
+  }
+}
+
+/** True for every path this module owns. */
+export function isV2Path(path: string): boolean {
+  return path === '/v2/sync' || path.startsWith('/v2/sync/');
+}
+
+/**
+ * Routes under /v2/sync. Same bearer token, same admission (erase marker and per-account rate window) as /v1;
+ * `app` and the account come only from the token, and every query is keyed by both, so a caller can only ever
+ * touch its own account's roster, log and checkpoints.
+ *
+ *   GET  /v2/sync/health                      unauthenticated: {ok, protocol, limits, signature_verify}
+ *   GET  /v2/sync/roster?after=&limit=        roster entries, in order
+ *   POST /v2/sync/roster                      {entry}: append one roster entry
+ *   GET  /v2/sync/log?after=&limit=&device=   operations after a cursor, gap-free, with chain links and floors
+ *   POST /v2/sync/log/push                    {ops:[{seq, prev, op}]}: append to the hash chain
+ *   GET  /v2/sync/checkpoints                 newest checkpoint and floor of each device
+ *   POST /v2/sync/checkpoints                 {checkpoint}: acknowledge a log position
+ */
+export async function routeV2(req: Request, env: Env, path: string, url: URL, nowMs: number): Promise<Response> {
+  if (path === '/v2/sync/health') {
+    method(req, 'GET');
+    return json({
+      ok: true,
+      protocol: PROTOCOL_V2,
+      max_push_ops: config(env).maxSaveRecords,
+      max_op_ciphertext_bytes: MAX_OP_CIPHERTEXT_BYTES,
+      max_push_ciphertext_bytes: MAX_PUSH_CIPHERTEXT_BYTES,
+      // False: this runtime has no Ed25519, so signatures are recorded, not checked; clients check them all.
+      signature_verify: await ed25519Available(),
+    });
+  }
+
+  switch (path) {
+    case '/v2/sync/roster': {
+      method(req, 'GET', 'POST');
+      const principal = await authenticate(req, env, nowMs);
+      if (req.method === 'GET') {
+        await admit(env, principal, 1, nowMs);
+        return json(await listRoster(env, principal, url.searchParams.get('after'), url.searchParams.get('limit')));
+      }
+      const body = await readJson(req);
+      await admit(env, principal, 1, nowMs);
+      return json(await appendRoster(env, principal, body, nowMs));
+    }
+    case '/v2/sync/log': {
+      method(req, 'GET');
+      const principal = await authenticate(req, env, nowMs);
+      await admit(env, principal, 1, nowMs);
+      return json(
+        await pullLog(env, principal, url.searchParams.get('after'), url.searchParams.get('limit'), url.searchParams.get('device')),
+      );
+    }
+    case '/v2/sync/log/push': {
+      method(req, 'POST');
+      const principal = await authenticate(req, env, nowMs);
+      const body = await readJson(req);
+      const count = isObject(body) && Array.isArray(body.ops) ? Math.min(body.ops.length, config(env).maxSaveRecords) : 1;
+      await admit(env, principal, Math.max(1, count), nowMs);
+      return json(await pushLog(env, principal, body, nowMs));
+    }
+    case '/v2/sync/checkpoints': {
+      method(req, 'GET', 'POST');
+      const principal = await authenticate(req, env, nowMs);
+      if (req.method === 'GET') {
+        await admit(env, principal, 1, nowMs);
+        return json(await listCheckpoints(env, principal));
+      }
+      const body = await readJson(req);
+      await admit(env, principal, 1, nowMs);
+      return json(await putCheckpoint(env, principal, body, nowMs));
+    }
+    default:
+      throw new HttpError(404, 'not_found', 'unknown route');
+  }
+}
