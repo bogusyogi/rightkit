@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.5
+
+- Additive. `suite::lease::try_acquire_residency` and `try_acquire_residency_at_roots`: the residency lease, one resident copy of a model family per machine. With `single_generative` true (the 8 GB tier) it also takes the new `suite::lease::GENERATIVE_SLOT_FAMILY`, so only one generative model is resident at a time; both locks are taken in lexical order or neither is held. Store GC already guards every runtime family, so it covers the new one. Not compiled or run here.
+
 ## 0.7.4
 
 - `catalog::WHISPER_GGML_ARCHIVE_SHA256` is the archive now stored at `rightsites-updates/heardright/whisper/windows/multi.tar.gz`: SHA-256 `7ae8e622b5774d55b09864d87986daba04bdf9cca7ad5b7a6fd801d2ef8c773f`, 543,689,243 bytes, one top-level `whisper-win/` dir holding `whisper_turbo_q5_k.bin` (the pinned `fcacbe37...` file). The old `e4fa834a...` archive is no longer stored anywhere. `catalog::WHISPER_COREML_ARCHIVE.sha256` is the macOS archive now stored at `rightsites-updates/heardright/whisper/macos/multi.tar.gz`: SHA-256 `ce29ffadc19470f5056b4bf49cc14f029daee6ec095662708d338f54f12e7e5c`, 467,395,015 bytes, one top-level `whisper-multi/` dir packed from HeardRight `model_registry/coreml/whisper-multi`. The old `046ce2ae...` archive is no longer stored either. No API change.

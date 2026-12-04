@@ -581,7 +581,7 @@
     "rightkit-agent-gateway": "0.3.1",
     "rightkit-agent-host-traits": "0.1.3",
     "rightkit-agent-learning": "0.1.2",
-    "rightkit-agent-local-models": "0.1.3",
+    "rightkit-agent-local-models": "0.1.4",
     "rightkit-agent-orchestration": "0.1.8",
     "rightkit-agent-orchestration-handoff": "0.1.2",
     "rightkit-agent-plugins": "0.1.4",
@@ -721,7 +721,7 @@
     "rightkit-memory-core": "0.2.1",
     "rightkit-memory-store": "0.2.2",
     "rightkit-mesh": "0.2.3",
-    "rightkit-models": "0.7.4",
+    "rightkit-models": "0.7.5",
     "rightkit-motion": "0.4.1",
     "rightkit-notch-ui": "0.2.5",
     "rightkit-notifications": "0.1.2",
@@ -1129,7 +1129,8 @@
     ],
     "rightkit-agent-local-models": [
       "0.1.1",
-      "0.1.2"
+      "0.1.2",
+      "0.1.3"
     ],
     "rightkit-agent-plugins": [
       "0.1.2",
@@ -1663,7 +1664,8 @@
       "0.4.4",
       "0.5.1",
       "0.7.2",
-      "0.7.3"
+      "0.7.3",
+      "0.7.4"
     ],
     "rightkit-motion": [
       "0.1.0",

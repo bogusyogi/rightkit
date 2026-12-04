@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.4
+
+- Additive. `MemoryTier` (`Gb8`, `Gb16Plus`), chosen from installed memory (`from_total_memory_bytes`, `from_report`; 15 GiB or more is `Gb16Plus`, unknown memory is `Gb8`). `MemoryTier::admit` is the tier rule: the 16 GB tier admits what the catalog lists; the 8 GB tier admits a resident model only if its size plus a margin fits the measured headroom (`TIER_8_MARGIN_FLOOR_BYTES` 1 GiB, or `TIER_8_MARGIN_PERCENT` 20 percent of the headroom, whichever is larger; provisional until the Air day is measured). No measured headroom means not admitted. `single_generative()` is true on the 8 GB tier.
+- `DecisionRequest`, `DecisionResult`, `DecisionKind`, `DecisionMode` (default `Shadow`), `DecisionRoute`, `SlotSpan`: one typed request and answer for the decision ladder. A result carries an index into the request's closed list, slot spans, a calibrated confidence and act or escalate; it has no free text and no approval. `DecisionResult::validate` checks it against its request.
+- No existing item changed. The inference seam still returns `NoLocalModelAvailable`; no backend is added. Not compiled or run here.
+
 ## 0.1.3
 
 - Adds `LOCAL_SERVER_ENDPOINTS: [&str; 3]`, the three localhost base URLs the catalog points at (Ollama, LM Studio, llama.cpp). The catalog now reads them from the constant; the URLs are unchanged, so there is no behaviour change. A host can name the same endpoints the catalog uses instead of repeating the strings.

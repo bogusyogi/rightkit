@@ -144,6 +144,41 @@ pub fn try_acquire_compat(family: &str, app: &str) -> Result<Option<ModelLease>,
     try_acquire_at_roots(&[&current, &legacy], family, app)
 }
 
+/// Lease family for the machine-wide generative slot. On the 8 GB memory tier at most one
+/// generative model is resident on the machine at a time, whichever model it is, so every
+/// generative residency also takes this family. A non-generative resident part (HeardRight's
+/// recogniser, an encoder) never takes it.
+pub const GENERATIVE_SLOT_FAMILY: &str = "generative-slot";
+
+/// Residency lease: one resident copy of `family` per machine, shared by every app. When
+/// `single_generative` is true (the 8 GB tier) the lease also takes [`GENERATIVE_SLOT_FAMILY`],
+/// so a second generative model cannot be loaded while this one is. Both locks are taken in
+/// lexical order or neither is held; `Ok(None)` means another process holds one of them.
+/// Beneath the suite root and its legacy root, as [`try_acquire_compat`].
+pub fn try_acquire_residency(
+    family: &str,
+    app: &str,
+    single_generative: bool,
+) -> Result<Option<ModelLease>, String> {
+    let current = crate::suite::paths::suite_root();
+    let legacy = crate::suite::paths::legacy_suite_root();
+    try_acquire_residency_at_roots(&[&current, &legacy], family, app, single_generative)
+}
+
+/// [`try_acquire_residency`] beneath explicit suite roots.
+pub fn try_acquire_residency_at_roots(
+    roots: &[&Path],
+    family: &str,
+    app: &str,
+    single_generative: bool,
+) -> Result<Option<ModelLease>, String> {
+    let mut families = vec![family.to_string()];
+    if single_generative {
+        families.push(GENERATIVE_SLOT_FAMILY.to_string());
+    }
+    try_acquire_families_at_roots(roots, &families, app)
+}
+
 /// Wait for family lease beneath an explicit suite root.
 pub fn acquire_at_root(
     root: &Path,

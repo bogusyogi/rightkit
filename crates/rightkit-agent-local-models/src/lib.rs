@@ -231,6 +231,233 @@ pub struct ProviderRouteSuggestion {
     pub note: String,
 }
 
+/// Memory tier chosen at start from installed memory (LMD-1, C35).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MemoryTier {
+    /// Under 16 GB installed, including unknown memory: one generative model resident at a time.
+    Gb8,
+    /// 16 GB or more installed.
+    Gb16Plus,
+}
+
+/// Installed memory at or above this selects [`MemoryTier::Gb16Plus`]. Set 1 GiB under 16 GiB
+/// because a 16 GB machine reports slightly less than 16 GiB to some probes.
+pub const TIER_16_MIN_MEMORY_BYTES: u64 = 15 * 1024 * 1024 * 1024;
+
+/// Safety margin on the 8 GB tier: a resident model is admitted only if its resident size plus
+/// this margin fits the measured headroom (the 5th percentile of free memory over a working day,
+/// LMD-0 section 3). The margin is the larger of [`TIER_8_MARGIN_FLOOR_BYTES`] and
+/// [`TIER_8_MARGIN_PERCENT`] of the headroom. Provisional until the Air day is measured.
+pub const TIER_8_MARGIN_FLOOR_BYTES: u64 = 1024 * 1024 * 1024;
+/// Share of the headroom kept free on the 8 GB tier; see [`TIER_8_MARGIN_FLOOR_BYTES`].
+pub const TIER_8_MARGIN_PERCENT: u64 = 20;
+
+/// The verdict of the tier rule for one resident model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "verdict")]
+pub enum TierAdmission {
+    Admitted,
+    /// Resident size plus margin exceeds the headroom: the model belongs to the 16 GB tier.
+    TooLargeForTier {
+        resident_bytes: u64,
+        margin_bytes: u64,
+        headroom_bytes: u64,
+    },
+    /// No measured headroom, so the 8 GB tier cannot admit the model.
+    HeadroomUnmeasured,
+}
+
+impl MemoryTier {
+    /// Tier from installed memory in bytes; unknown memory is the 8 GB tier.
+    pub fn from_total_memory_bytes(total: Option<u64>) -> Self {
+        match total {
+            Some(bytes) if bytes >= TIER_16_MIN_MEMORY_BYTES => Self::Gb16Plus,
+            _ => Self::Gb8,
+        }
+    }
+
+    /// Tier from a hardware report.
+    pub fn from_report(report: &HardwareReport) -> Self {
+        Self::from_total_memory_bytes(report.total_memory_mb.map(|mb| mb * 1024 * 1024))
+    }
+
+    /// True when only one generative model may be resident at a time (pass to
+    /// `rightkit_models::suite::lease::try_acquire_residency`).
+    pub fn single_generative(self) -> bool {
+        matches!(self, Self::Gb8)
+    }
+
+    /// Margin kept free on this tier for a given headroom; zero on the 16 GB tier.
+    pub fn margin_bytes(self, headroom_bytes: u64) -> u64 {
+        match self {
+            Self::Gb8 => TIER_8_MARGIN_FLOOR_BYTES
+                .max(headroom_bytes / 100 * TIER_8_MARGIN_PERCENT),
+            Self::Gb16Plus => 0,
+        }
+    }
+
+    /// Apply the tier rule to one model's resident size. The 16 GB tier admits every model the
+    /// catalog lists for it; the 8 GB tier admits one only when it fits the measured headroom
+    /// with the margin.
+    pub fn admit(self, resident_bytes: u64, headroom_bytes: Option<u64>) -> TierAdmission {
+        if self == Self::Gb16Plus {
+            return TierAdmission::Admitted;
+        }
+        let Some(headroom) = headroom_bytes else {
+            return TierAdmission::HeadroomUnmeasured;
+        };
+        let margin = self.margin_bytes(headroom);
+        if resident_bytes.saturating_add(margin) <= headroom {
+            TierAdmission::Admitted
+        } else {
+            TierAdmission::TooLargeForTier {
+                resident_bytes,
+                margin_bytes: margin,
+                headroom_bytes: headroom,
+            }
+        }
+    }
+}
+
+/// What a decision asks the model to settle. Every kind picks from a closed list the caller
+/// supplies, except `Slots`, which marks spans of the input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DecisionKind {
+    Intent,
+    PolishRoute,
+    KeepOrDelete,
+    Slots,
+    ToolPick,
+    Destination,
+    MailCategory,
+}
+
+/// Whether the answer may change anything. A shadow answer is logged beside what the code path
+/// did and changes nothing. The default is `Shadow`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DecisionMode {
+    #[default]
+    Shadow,
+    Live,
+}
+
+/// One typed request to the decision ladder (C36).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionRequest {
+    /// Caller's correlation id, echoed in the result.
+    pub id: String,
+    pub kind: DecisionKind,
+    /// Text to decide on.
+    pub input: String,
+    /// The closed list a pick refers to, by index; empty for `Slots`.
+    #[serde(default)]
+    pub choices: Vec<String>,
+    #[serde(default)]
+    pub mode: DecisionMode,
+}
+
+/// A span of the request's input, in bytes, for a `Slots` decision.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SlotSpan {
+    pub name: String,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Act on the pick, or hand the request to the cloud agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DecisionRoute {
+    Act,
+    Escalate,
+}
+
+/// One typed answer. By construction it holds no free text and no approval: a decision model
+/// never approves and never writes text (C36). A pick is an index into the request's list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionResult {
+    pub id: String,
+    pub kind: DecisionKind,
+    /// Index into `choices`; `None` for `Slots` or when nothing matched.
+    pub pick: Option<usize>,
+    #[serde(default)]
+    pub slots: Vec<SlotSpan>,
+    /// Calibrated probability the pick is right, in 0.0 to 1.0.
+    pub confidence: f32,
+    pub route: DecisionRoute,
+}
+
+/// Why a result does not match its request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecisionResultError {
+    IdMismatch,
+    KindMismatch,
+    PickOutOfRange { pick: usize, choices: usize },
+    ConfidenceOutOfRange,
+    SlotOutOfRange,
+    PickOnSlots,
+}
+
+impl std::fmt::Display for DecisionResultError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::IdMismatch => formatter.write_str("decision result id differs from request"),
+            Self::KindMismatch => formatter.write_str("decision result kind differs from request"),
+            Self::PickOutOfRange { pick, choices } => {
+                write!(formatter, "decision pick {pick} outside {choices} choices")
+            }
+            Self::ConfidenceOutOfRange => {
+                formatter.write_str("decision confidence outside 0.0 to 1.0")
+            }
+            Self::SlotOutOfRange => formatter.write_str("decision slot outside the input"),
+            Self::PickOnSlots => formatter.write_str("a slots decision carries no pick"),
+        }
+    }
+}
+
+impl std::error::Error for DecisionResultError {}
+
+impl DecisionResult {
+    /// Check the result against the request it answers.
+    pub fn validate(&self, request: &DecisionRequest) -> Result<(), DecisionResultError> {
+        if self.id != request.id {
+            return Err(DecisionResultError::IdMismatch);
+        }
+        if self.kind != request.kind {
+            return Err(DecisionResultError::KindMismatch);
+        }
+        if !(self.confidence.is_finite() && (0.0..=1.0).contains(&self.confidence)) {
+            return Err(DecisionResultError::ConfidenceOutOfRange);
+        }
+        if let Some(pick) = self.pick {
+            if request.kind == DecisionKind::Slots {
+                return Err(DecisionResultError::PickOnSlots);
+            }
+            if pick >= request.choices.len() {
+                return Err(DecisionResultError::PickOutOfRange {
+                    pick,
+                    choices: request.choices.len(),
+                });
+            }
+        }
+        let length = request.input.len();
+        if self
+            .slots
+            .iter()
+            .any(|slot| slot.start > slot.end || slot.end > length)
+        {
+            return Err(DecisionResultError::SlotOutOfRange);
+        }
+        Ok(())
+    }
+}
+
 /// Probe hardware through the caller-owned confined process adapter.
 ///
 /// The probing, parsing and de-duplication are `rightkit-models`
