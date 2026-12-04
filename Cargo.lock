@@ -10205,6 +10205,7 @@ version = "0.1.2"
 dependencies = [
  "async-trait",
  "git2",
+ "jni 0.22.4",
  "rightkit-agent-coding-tools",
  "rightkit-agent-config",
  "rightkit-agent-engine-core",
@@ -10348,6 +10349,7 @@ dependencies = [
  "rightkit-llm",
  "rightkit-repo-graph",
  "rightkit-sandbox",
+ "rightkit-spend",
  "serde",
  "serde_json",
  "sha2 0.11.1",
