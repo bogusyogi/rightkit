@@ -10327,7 +10327,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-orchestration"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "async-trait",
  "hex",
@@ -11199,7 +11199,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-federation"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "gix",
@@ -11241,7 +11241,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-context-runtime"
-version = "0.1.5"
+version = "0.1.6"
 dependencies = [
  "clap",
  "comrak",
@@ -12991,7 +12991,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-repo-graph"
-version = "0.3.6"
+version = "0.4.0"
 dependencies = [
  "arborium-rescript",
  "getrandom 0.4.3",

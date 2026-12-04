@@ -143,6 +143,93 @@ pub fn status(
     unwrap_result(response, "blueprint_cli_status_failed", "status failed")
 }
 
+/// Most roots `status_all` reads at once.
+const STATUS_ALL_CONCURRENCY: usize = 16;
+/// Worktree-observation budget for each root under `status_all`, so 37 roots answer in about a
+/// second: each root reads its envelope and receipt, never its rows.
+const STATUS_ALL_OBSERVATION_BUDGET_MS: u64 = 250;
+
+/// `status --all`: the status of every named root, read from each store's envelope and receipts
+/// only (never rows), concurrently and with a short observation budget per root. One root's
+/// failure or slowness is reported on its own entry and never delays or fails the others.
+pub fn status_all(repo_roots: Vec<String>, deadline_ms: Option<u64>) -> Value {
+    let started = std::time::Instant::now();
+    let mut entries: Vec<Value> = Vec::with_capacity(repo_roots.len());
+    for chunk in repo_roots.chunks(STATUS_ALL_CONCURRENCY) {
+        let chunk_entries: Vec<Value> = std::thread::scope(|scope| {
+            let handles: Vec<_> = chunk
+                .iter()
+                .map(|root| {
+                    scope.spawn(move || {
+                        let root_started = std::time::Instant::now();
+                        let mut request =
+                            BlueprintRequest::new("cli-status-all", Operation::Status, root.clone());
+                        if let Some(deadline_ms) = deadline_ms {
+                            request.deadline_ms = deadline_ms;
+                        }
+                        if let Value::Object(map) = &mut request.input {
+                            map.insert(
+                                "observationBudgetMs".into(),
+                                Value::from(STATUS_ALL_OBSERVATION_BUDGET_MS),
+                            );
+                        }
+                        let response = dispatch(request);
+                        let elapsed_ms = root_started.elapsed().as_millis() as u64;
+                        if response.ok {
+                            serde_json::json!({
+                                "repoRoot": root,
+                                "ok": true,
+                                "elapsedMs": elapsed_ms,
+                                "status": response.result.unwrap_or(Value::Null),
+                            })
+                        } else {
+                            let error = response.error.unwrap_or_else(|| {
+                                BlueprintError::new("blueprint_cli_status_failed", "status failed")
+                            });
+                            serde_json::json!({
+                                "repoRoot": root,
+                                "ok": false,
+                                "elapsedMs": elapsed_ms,
+                                "error": {"code": error.code, "message": error.message},
+                            })
+                        }
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .zip(chunk.iter())
+                .map(|(handle, root)| {
+                    handle.join().unwrap_or_else(|_| {
+                        serde_json::json!({
+                            "repoRoot": root,
+                            "ok": false,
+                            "error": {"code": "status_worker_panicked", "message": "status worker panicked"},
+                        })
+                    })
+                })
+                .collect()
+        });
+        entries.extend(chunk_entries);
+    }
+    let mut by_state = std::collections::BTreeMap::<String, u64>::new();
+    for entry in &entries {
+        let state = entry
+            .pointer("/status/state")
+            .and_then(Value::as_str)
+            .unwrap_or("error");
+        *by_state.entry(state.to_owned()).or_insert(0) += 1;
+    }
+    serde_json::json!({
+        "schemaVersion": 1,
+        "operation": "status_all",
+        "rootCount": entries.len(),
+        "byState": by_state,
+        "elapsedMs": started.elapsed().as_millis() as u64,
+        "roots": entries,
+    })
+}
+
 /// Run a bounded query through the canonical native operation. `input` may
 /// contain operation-specific fields (`query`, `seed`, `target`, `direction`,
 /// and limits); this wrapper only binds the repository root and never performs

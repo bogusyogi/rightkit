@@ -190,12 +190,64 @@ pub fn open_store(path: Option<&Path>) -> Result<Connection, StoreError> {
 /// Mmap and cache size stay as explicit statements: rightkit-db's single-connection
 /// read-only open applies no cache profile.
 pub fn open_store_read_only(path: &Path) -> Result<Connection, StoreError> {
+    let started = std::time::Instant::now();
+    let opened = open_store_read_only_untimed(path);
+    crate::answer_label::add_connection(started.elapsed());
+    opened
+}
+
+fn open_store_read_only_untimed(path: &Path) -> Result<Connection, StoreError> {
     let mut options = rightkit_db::DbOptions::new(path);
     options.busy_timeout = Duration::from_secs(5);
     let conn = options.open_read_only().map_err(db_error)?;
     conn.pragma_update(None, "mmap_size", 268_435_456i64)?;
     conn.pragma_update(None, "cache_size", -65_536i64)?;
     Ok(conn)
+}
+
+/// One `named_snapshot` row: name, repo root, generation id, manifest digest, identity JSON,
+/// creation time in milliseconds.
+pub type NamedSnapshotRow = (String, String, String, String, String, i64);
+
+/// Read the named snapshots of a store about to be set aside. Best effort: a store that cannot
+/// be opened or has no such table yields none, and the rebuild proceeds.
+pub fn read_named_snapshots(path: &Path) -> Vec<NamedSnapshotRow> {
+    let Ok(conn) = open_store_read_only(path) else {
+        return Vec::new();
+    };
+    let Ok(mut statement) = conn.prepare(
+        "SELECT name,repo_root,generation_id,manifest_digest,identity_json,created_ms FROM named_snapshot ORDER BY name",
+    ) else {
+        return Vec::new();
+    };
+    let Ok(rows) = statement.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+            row.get::<_, i64>(5)?,
+        ))
+    }) else {
+        return Vec::new();
+    };
+    rows.filter_map(Result::ok).collect()
+}
+
+/// Write named snapshots read from a replaced store into the new one. A name already present
+/// is left as it is.
+pub fn restore_named_snapshots(
+    conn: &Connection,
+    rows: &[NamedSnapshotRow],
+) -> Result<(), StoreError> {
+    for (name, repo_root, generation_id, manifest_digest, identity_json, created_ms) in rows {
+        conn.execute(
+            "INSERT OR IGNORE INTO named_snapshot(name,repo_root,generation_id,manifest_digest,identity_json,created_ms) VALUES (?1,?2,?3,?4,?5,?6)",
+            params![name, repo_root, generation_id, manifest_digest, identity_json, created_ms],
+        )?;
+    }
+    Ok(())
 }
 
 pub fn current_schema_version(conn: &Connection) -> Result<u32, StoreError> {
@@ -434,7 +486,7 @@ fn clear_generation_rows(tx: &Transaction<'_>) -> Result<(), StoreError> {
         "DELETE FROM files; DELETE FROM symbols;
          DELETE FROM annotation_nodes; DELETE FROM edges; DELETE FROM vectors;
          DELETE FROM symbol_search; DELETE FROM symbol_terms; DELETE FROM node_provider;
-         DELETE FROM provider_ranks;",
+         DELETE FROM provider_ranks; DELETE FROM refs;",
     )?;
     Ok(())
 }

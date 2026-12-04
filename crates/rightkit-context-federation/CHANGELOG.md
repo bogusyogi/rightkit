@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Requires `rightkit-repo-graph` 0.4.0 (dependency requirement raised; no API change here).
+
 ## 0.2.1
 
 - Requires `rightkit-repo-graph` 0.3 (was 0.2): its `framework_intelligence::FiFile` now borrows its text. No source change in this crate (#1572).

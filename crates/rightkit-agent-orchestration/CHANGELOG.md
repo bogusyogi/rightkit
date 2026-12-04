@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9
+
+- Requires `rightkit-repo-graph` 0.4.0 (dependency requirement raised; no API change here).
+
 ## 0.1.8
 
 - Requires `rightkit-agent-coding-tools` 0.2.0 (dependency requirement raised; no API change here).

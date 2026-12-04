@@ -36,13 +36,31 @@ impl BlueprintOperation for NativeBlueprintOperation {
         request: &BlueprintRequest,
         context: &RequestContext,
     ) -> Result<Value, BlueprintError> {
+        let entered = Instant::now();
+        crate::answer_label::begin_call();
         let mut result = self.execute_unfitted(request, context)?;
+        let serialization_started = Instant::now();
+        if crate::answer_label::labelled(request.method) {
+            let coverage = crate::answer_label::take_coverage();
+            crate::answer_label::attach_label(&mut result, request.method, coverage);
+        }
         // #554: a result that no operation fitted itself (doctor, findings, snapshots, document
         // truth, and any future one) is cut to the request's byte bound with `byte_ceiling`
         // omissions, never rejected as `blueprint_oversized`. The map export answers with a path
         // and counts and is not cut.
         if request.method != Operation::Export {
             query::fit_any_result(&mut result, request, context);
+        }
+        if crate::answer_label::timed(request.method) {
+            crate::answer_label::attach_timing(
+                &mut result,
+                entered,
+                serialization_started.elapsed(),
+                request
+                    .input
+                    .get("processStartedAtMs")
+                    .and_then(Value::as_u64),
+            );
         }
         Ok(result)
     }
@@ -265,6 +283,11 @@ impl NativeBlueprintOperation {
                     Some(&indexed_paths),
                     FreshnessObservation::LiveBounded(context.deadline.remaining()),
                 );
+                crate::answer_label::note_coverage(crate::answer_label::CoverageNote {
+                    files_indexed: generation.files.len(),
+                    complete: generation.complete,
+                    truncation_reasons: generation.truncation_reasons.clone(),
+                });
                 let fresh = receipt.get("freshness").and_then(Value::as_str) == Some("fresh");
                 if request.method == Operation::Neighborhood
                     && !fresh
@@ -1928,8 +1951,11 @@ pub(crate) fn verified_construction_reason(
     if !db_path.is_file() {
         return Ok(Some(VerifiedConstructionReason::GraphMissing));
     }
+    let mut older_schema = false;
     match store::open_store_read_only(db_path).and_then(|connection| {
         let version = store::current_schema_version(&connection)?;
+        // A store written by an older schema is replaced, never upgraded in place (01.1).
+        older_schema = version > 0 && version < crate::migrations::SCHEMA_VERSION;
         if version > crate::migrations::SCHEMA_VERSION {
             return Err(StoreError::Migration(
                 crate::migrations::MigrationError::UnsupportedVersion(version as i64),
@@ -1941,6 +1967,13 @@ pub(crate) fn verified_construction_reason(
         // whole graph here held a full second copy per root (#635).
         store::read_generation_envelope(&connection)
     }) {
+        Ok(Some(_)) if older_schema => {
+            stderr_line!(
+                "blueprint store.older_schema: persisted store schema is older than supported {}; setting the store aside and rebuilding",
+                crate::migrations::SCHEMA_VERSION
+            );
+            Ok(Some(VerifiedConstructionReason::IncompatibleGeneration))
+        }
         Ok(Some(generation)) => {
             // Missing or unparseable schema/provider metadata is never defaulted
             // to the current values: it is incompatible and rebuilt (#482).
@@ -2128,6 +2161,17 @@ fn build_and_publish(
     };
     context.check()?;
     let generation_id = graph.generation_id.clone();
+    // Named snapshots are records, not derived rows: they are read before the old store is set
+    // aside and written back into the new one (01.1).
+    let carried_snapshots = if matches!(
+        verified_reason,
+        VerifiedConstructionReason::IncompatibleGeneration | VerifiedConstructionReason::NewerSchema
+    ) && db_path.exists()
+    {
+        store::read_named_snapshots(db_path)
+    } else {
+        Vec::new()
+    };
     let quarantined_to = quarantine_unusable_store(db_path, verified_reason)?;
     let mut connection = open_store(db_path)?;
     context.check()?;
@@ -2165,6 +2209,7 @@ fn build_and_publish(
         &to_store_generation(&graph, observation.clone()),
     )
     .map_err(store_error)?;
+    store::restore_named_snapshots(&connection, &carried_snapshots).map_err(store_error)?;
     // Gap 2 (lane STORE2): populate `generation_leaf` from the just-written
     // `files` table so snapshot/changes leaf identity comes from the same
     // table legacy's `identityFromStore` reads (`generation_leaf WHERE
@@ -2610,6 +2655,11 @@ fn set_receipt_counter(value: &mut Value, field: &str, suffix: &str, counter: Va
     }
 }
 
+/// Longest a status call spends observing the worktree. Status must answer at once (a
+/// constant-time read of the envelope plus this bounded probe), whatever the repository or the
+/// resident is doing.
+const STATUS_LIVE_OBSERVATION_BUDGET: Duration = Duration::from_millis(750);
+
 fn status(
     request: &BlueprintRequest,
     context: &RequestContext,
@@ -2690,7 +2740,23 @@ fn status(
     {
         FreshnessObservation::Sealed
     } else {
-        FreshnessObservation::LiveBounded(context.deadline.remaining())
+        // Status answers from the envelope and the receipt. Its live observation is capped well
+        // inside any request deadline, so a slow worktree or a running build never turns the
+        // answer into `deadline_exceeded` (bogusyogi/rightkit#2017): evidence that does not
+        // arrive in time is reported as `unknown` with `observationIncomplete`, never guessed.
+        let caller_budget = request
+            .input
+            .get("observationBudgetMs")
+            .and_then(Value::as_u64)
+            .map(Duration::from_millis)
+            .unwrap_or(STATUS_LIVE_OBSERVATION_BUDGET);
+        FreshnessObservation::LiveBounded(
+            context
+                .deadline
+                .remaining()
+                .min(STATUS_LIVE_OBSERVATION_BUDGET)
+                .min(caller_budget),
+        )
     };
     let freshness = generation_freshness_receipt(
         root,
@@ -2699,7 +2765,6 @@ fn status(
         None,
         observation,
     );
-    context.check()?;
     let state = match freshness.get("freshness").and_then(Value::as_str) {
         Some("fresh") => "fresh",
         Some("changed_since_generation") => "stale",
@@ -2806,11 +2871,25 @@ fn status_value(
     detail: Option<String>,
     freshness: Option<Value>,
 ) -> Value {
+    // The indexed revision and the current HEAD, read from the receipt (never from rows), so a
+    // caller can say what the graph was built from and what the repository is at now.
+    let indexed_revision = freshness
+        .as_ref()
+        .and_then(|receipt| receipt.pointer("/generation/indexed_revision"))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let current_head = freshness
+        .as_ref()
+        .and_then(|receipt| receipt.pointer("/current/vcs_revision"))
+        .cloned()
+        .unwrap_or(Value::Null);
     json!({
         "schemaVersion": 1,
         "operation": request.method.as_str(),
         "state": state,
         "fresh": state == "fresh",
+        "indexedRevision": indexed_revision,
+        "currentHead": current_head,
         "generationId": generation.map(|g| g.generation_id.clone()),
         "sourceHash": generation.map(|g| g.source_hash.clone()),
         "repoRoot": root.to_string_lossy(),
@@ -3005,6 +3084,25 @@ pub(crate) enum FreshnessObservation {
 /// lazily only when drift is detected. `indexed_paths`, when supplied,
 /// confines `staleSources` to paths this generation actually indexed.
 pub(crate) fn generation_freshness_receipt(
+    root: &Path,
+    generation_id: &str,
+    source_observation: Option<&Value>,
+    indexed_paths: Option<&HashSet<String>>,
+    observation: FreshnessObservation,
+) -> Value {
+    let started = Instant::now();
+    let receipt = generation_freshness_receipt_untimed(
+        root,
+        generation_id,
+        source_observation,
+        indexed_paths,
+        observation,
+    );
+    crate::answer_label::add_freshness(started.elapsed());
+    receipt
+}
+
+fn generation_freshness_receipt_untimed(
     root: &Path,
     generation_id: &str,
     source_observation: Option<&Value>,

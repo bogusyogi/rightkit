@@ -618,7 +618,15 @@ impl<T: BlueprintOperation + ?Sized> BlueprintApi for T {
                 match context
                     .check()
                     .and_then(|_| self.execute(&request, &context))
-                    .and_then(|value| context.check().map(|_| value))
+                    .and_then(|value| {
+                        // A status answer is complete once it is built: its own live probe is
+                        // capped, so a deadline that lapsed meanwhile does not discard it.
+                        if matches!(request.method, Operation::Status | Operation::DbStatus) {
+                            Ok(value)
+                        } else {
+                            context.check().map(|_| value)
+                        }
+                    })
                 {
                     Ok(value) => BlueprintResponse::success(
                         request.request_id.clone(),
