@@ -42,8 +42,9 @@ pub struct MuseSession {
 /// (`muse wake`, #410). Muse Code 1.4.11 offers no supported entry that resumes a session with a
 /// prompt, and no live probe was possible, so none is invented: this returns `None` and an idle
 /// Muse chat is `held` with its message in the hook inbox. When a probe finds the entry (Muse 1.4.11 or
-/// newer), this is the one place that returns it; `deliver_hook::deliver` then runs it for an idle
-/// chat when `Store::muse_wake_idle` allows, exactly as the Codex wake does (one wake per message id).
+/// newer), this is the one place that returns it. Nothing calls it yet: `deliver_hook::deliver` holds
+/// an idle Muse chat's message in the hook inbox and does not run a wake, so the `museWakeIdle`
+/// switch has no effect today (bogusyogi/pulse#583).
 pub fn muse_wake_command() -> Option<std::process::Command> {
     None
 }

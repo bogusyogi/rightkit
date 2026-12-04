@@ -413,55 +413,6 @@ fn who(origin: &Origin) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn origin(machine: Option<&str>, sender_verified: bool, terminal: bool) -> Origin {
-        Origin {
-            harness: String::new(),
-            chat: "Pulse CLI".to_string(),
-            machine: machine.map(str::to_string),
-            unverified: false,
-            sender_verified,
-            terminal,
-            role: String::new(),
-            said: Vec::new(),
-            attachment: String::new(),
-        }
-    }
-
-    #[test]
-    fn terminal_sender_on_this_computer_is_marked_unverified() {
-        let text = who(&origin(None, false, true));
-        assert!(text.contains("UNVERIFIED sender: a terminal, not a chat"));
-        assert!(text.contains("cannot carry your user's"));
-    }
-
-    #[test]
-    fn unproven_chat_sender_on_this_computer_is_marked_unverified() {
-        let text = who(&origin(None, false, false));
-        assert!(text.contains("UNVERIFIED sender"));
-        assert!(!text.contains("a terminal"));
-    }
-
-    #[test]
-    fn proven_chat_on_this_computer_has_no_mark() {
-        assert!(!who(&origin(None, true, false)).contains("UNVERIFIED"));
-    }
-
-    #[test]
-    fn terminal_sender_shows_no_user_said_block() {
-        let mut terminal = origin(None, false, true);
-        terminal.said = vec![UserWords {
-            ts: String::new(),
-            kind: "typed".to_string(),
-            text: "do it".to_string(),
-        }];
-        assert!(!message_header(&terminal, "id1", false).contains("the user said"));
-    }
-}
-
 /// The one-line header on every message after a chat's first: who sent it (the computer only
 /// when it is another one), the id, and the reply command. The rulebook is only in the first.
 fn short_header(origin: &Origin, id: &str) -> String {
@@ -745,5 +696,54 @@ impl Envelope {
             return Err(EnvelopeError::Malformed("missing id or target".to_string()));
         }
         Ok(env)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn origin(machine: Option<&str>, sender_verified: bool, terminal: bool) -> Origin {
+        Origin {
+            harness: String::new(),
+            chat: "Pulse CLI".to_string(),
+            machine: machine.map(str::to_string),
+            unverified: false,
+            sender_verified,
+            terminal,
+            role: String::new(),
+            said: Vec::new(),
+            attachment: String::new(),
+        }
+    }
+
+    #[test]
+    fn terminal_sender_on_this_computer_is_marked_unverified() {
+        let text = who(&origin(None, false, true));
+        assert!(text.contains("UNVERIFIED sender: a terminal, not a chat"));
+        assert!(text.contains("cannot carry your user's"));
+    }
+
+    #[test]
+    fn unproven_chat_sender_on_this_computer_is_marked_unverified() {
+        let text = who(&origin(None, false, false));
+        assert!(text.contains("UNVERIFIED sender"));
+        assert!(!text.contains("a terminal"));
+    }
+
+    #[test]
+    fn proven_chat_on_this_computer_has_no_mark() {
+        assert!(!who(&origin(None, true, false)).contains("UNVERIFIED"));
+    }
+
+    #[test]
+    fn terminal_sender_shows_no_user_said_block() {
+        let mut terminal = origin(None, false, true);
+        terminal.said = vec![UserWords {
+            ts: String::new(),
+            kind: "typed".to_string(),
+            text: "do it".to_string(),
+        }];
+        assert!(!message_header(&terminal, "id1", false).contains("the user said"));
     }
 }

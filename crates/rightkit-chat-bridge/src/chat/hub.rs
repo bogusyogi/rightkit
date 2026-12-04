@@ -45,6 +45,12 @@ pub fn entrypoint() -> &'static str {
 }
 /// Control requests handled at once; more are answered "busy".
 const MAX_CONTROL_WORKERS: usize = 8;
+/// The longest one poll of the linked computers waits for any link, so a dead link (a name that
+/// no longer resolves) cannot hold the page's list for a whole ssh timeout (bogusyogi/pulse#693).
+const LINK_POLL_WAIT: Duration = Duration::from_secs(20);
+/// The longest one pass over the queued replies posts; the rest wait for the next pass, so one
+/// slow link cannot hold every other reply behind it (bogusyogi/pulse#693).
+const RETRY_PASS_BUDGET: Duration = Duration::from_secs(20);
 /// Posts of one queued reply tried before it is left for the next hub start.
 const MAX_REPLY_ATTEMPTS: u32 = 3;
 /// How far back reply routes are restored on start.
@@ -94,6 +100,12 @@ fn note(error: String) {
 
 /// This computer's chats, rescanned at most every few seconds. `pub(super)`: `chat.peers`
 /// (`mesh`) takes the hub's own recent scan instead of sweeping the folders again.
+///
+/// One sweep runs at a time (bogusyogi/pulse#693): a caller that finds the cache old while
+/// another sweep is under way takes the last scan at once instead of starting a second sweep of
+/// every Claude profile, Codex thread and hook harness behind it. Before, each receive, send
+/// and reply that met an old cache swept for itself, so one slow sweep became many, and every
+/// message waited on them. Only a caller with no scan at all to use sweeps without waiting.
 pub(super) fn local_chats(store: &Store, max_age: Duration) -> Vec<LocalSession> {
     {
         let state = state();
@@ -103,7 +115,20 @@ pub(super) fn local_chats(store: &Store, max_age: Duration) -> Vec<LocalSession>
             return state.sessions.clone();
         }
     }
+    static SWEEPING: AtomicBool = AtomicBool::new(false);
+    let mine = SWEEPING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok();
+    if !mine {
+        let state = state();
+        if state.scanned.is_some() {
+            return state.sessions.clone();
+        }
+    }
     let sessions = roster::local_sessions(store);
+    if mine {
+        SWEEPING.store(false, Ordering::Release);
+    }
     let mut state = state();
     state.sessions = sessions.clone();
     state.scanned = Some(Instant::now());
@@ -321,25 +346,38 @@ pub fn start(alias: &str) {
             note(format!("Couldn't write the heartbeat: {e}"));
         }
         let beat = begun.elapsed().as_millis();
-        restore_reply_listeners(store);
-        let restored = begun.elapsed().as_millis();
-        super::receipts::prune(store);
-        // A slow start leaves chats' replies refused for that long: log where it went. A timing
-        // record, not a problem: `note` is the user-facing error slot, which an app shows as an
-        // error (bogusyogi/pulse#644).
-        let done = begun.elapsed().as_millis();
-        if done > 1_000 {
-            super::sendlog::event(
-                rightkit_logs::Level::Info,
-                "chat.hub.slow_start",
-                json!({
-                    "doneMs": u64::try_from(done).unwrap_or(u64::MAX),
-                    "registeredMs": u64::try_from(registered).unwrap_or(u64::MAX),
-                    "heartbeatMs": u64::try_from(beat).unwrap_or(u64::MAX),
-                    "restoreMs": u64::try_from(restored.saturating_sub(beat)).unwrap_or(u64::MAX),
-                    "pruneMs": u64::try_from(done.saturating_sub(restored)).unwrap_or(u64::MAX),
-                }),
-            );
+        // Restoring the reply listeners and pruning receipts took 7.3 s of a start while chats'
+        // replies were refused (bogusyogi/pulse#644). They run on their own thread now: `start`
+        // returns after the heartbeat, and the background pass repeats the restore until it
+        // has happened. Both calls are idempotent, so the two may overlap.
+        let spawned = std::thread::Builder::new()
+            .name("chat-start-housekeeping".into())
+            .spawn(move || {
+                let began = std::time::Instant::now();
+                restore_reply_listeners(store);
+                let restored = began.elapsed().as_millis();
+                super::receipts::prune(store);
+                let pruned = began.elapsed().as_millis();
+                // A timing record, not a problem: `note` is the user-facing error slot, which an
+                // app shows as an error.
+                if pruned > 1_000 {
+                    super::sendlog::event(
+                        rightkit_logs::Level::Info,
+                        "chat.hub.slow_start",
+                        json!({
+                            "doneMs": u64::try_from(begun.elapsed().as_millis()).unwrap_or(u64::MAX),
+                            "registeredMs": u64::try_from(registered).unwrap_or(u64::MAX),
+                            "heartbeatMs": u64::try_from(beat).unwrap_or(u64::MAX),
+                            "restoreMs": u64::try_from(restored).unwrap_or(u64::MAX),
+                            "pruneMs": u64::try_from(pruned.saturating_sub(restored))
+                                .unwrap_or(u64::MAX),
+                            "offStartPath": true,
+                        }),
+                    );
+                }
+            });
+        if spawned.is_err() {
+            restore_reply_listeners(store);
         }
     }
 }
@@ -453,9 +491,9 @@ struct TickProgress {
     alias: String,
     /// The most recent time a tick began: the proof the tick thread is alive.
     last_begin: Option<Instant>,
-    /// The foreground tick (`tick`) and the background pass it spawns (`background`).
-    fg: Lane,
-    bg: Lane,
+    /// The foreground tick (`tick`), then the background passes it spawns, one lane each
+    /// (`BG_SCAN`, `BG_DELIVERY`, `BG_LINKS`), so a slow pass names itself and never hides another.
+    lanes: [Lane; 4],
     withheld_logged: bool,
 }
 
@@ -497,50 +535,59 @@ fn log_event(level: rightkit_logs::Level, event: &str, fields: Value) {
 /// Marks a lane running, and records its stage as it goes; dropping it (also on a panic) marks it
 /// done and, if it was logged slow, says it recovered.
 struct LaneGuard {
-    bg: bool,
+    index: usize,
 }
 
+const FG: usize = 0;
+/// The sweep of this computer's chats.
+const BG_SCAN: usize = 1;
+/// Reply listeners, queued replies and receipts.
+const BG_DELIVERY: usize = 2;
+/// The slow poll of linked computers.
+const BG_LINKS: usize = 3;
+
 impl LaneGuard {
-    fn begin(bg: bool, stage: &'static str) -> Self {
+    fn begin(index: usize, stage: &'static str) -> Self {
         let mut p = progress();
-        if !bg {
+        if index == FG {
             p.last_begin = Some(Instant::now());
         }
-        let lane = if bg { &mut p.bg } else { &mut p.fg };
-        *lane = Lane {
+        p.lanes[index] = Lane {
             began: Some(Instant::now()),
             stage,
             slow_logged: false,
         };
-        LaneGuard { bg }
+        LaneGuard { index }
     }
 
     fn stage(&self, stage: &'static str) {
-        let mut p = progress();
-        let lane = if self.bg { &mut p.bg } else { &mut p.fg };
-        lane.stage = stage;
+        progress().lanes[self.index].stage = stage;
     }
 }
 
 impl Drop for LaneGuard {
     fn drop(&mut self) {
         let mut p = progress();
-        let lane = if self.bg { &mut p.bg } else { &mut p.fg };
-        let was = std::mem::take(lane);
+        let was = std::mem::take(&mut p.lanes[self.index]);
         drop(p);
         if was.slow_logged {
             let elapsed = was.began.map_or(0, |at| at.elapsed().as_secs());
             log_event(
                 rightkit_logs::Level::Info,
                 "chat.tick.recovered",
-                json!({ "lane": lane_name(self.bg), "last_stage": was.stage, "elapsed_s": elapsed }),
+                json!({ "lane": lane_name(self.index), "last_stage": was.stage, "elapsed_s": elapsed }),
             );
         }
     }
 }
 
-fn lane_name(bg: bool) -> &'static str {
-    if bg { "background" } else { "foreground" }
+fn lane_name(index: usize) -> &'static str {
+    match index {
+        FG => "foreground",
+        BG_SCAN => "background_scan",
+        BG_DELIVERY => "background_delivery",
+        _ => "background_links",
+    }
 }
 
 /// Starts the thread that writes the Chat heartbeat on its own timer (T4), once per process.
@@ -568,14 +615,13 @@ fn heartbeat_pass() {
     let mut slow: Vec<(&'static str, &'static str, u64)> = Vec::new();
     let (alias, proof, withhold_now) = {
         let mut p = progress();
-        for bg in [false, true] {
-            let lane = if bg { &mut p.bg } else { &mut p.fg };
+        for (index, lane) in p.lanes.iter_mut().enumerate() {
             if let Some(began) = lane.began
                 && !lane.slow_logged
                 && began.elapsed() >= SLOW_TICK
             {
                 lane.slow_logged = true;
-                slow.push((lane_name(bg), lane.stage, began.elapsed().as_secs()));
+                slow.push((lane_name(index), lane.stage, began.elapsed().as_secs()));
             }
         }
         let proof = p.last_begin.is_some_and(|at| at.elapsed() < TICK_PROOF);
@@ -633,7 +679,7 @@ pub fn tick(alias: &str) {
         p.alias.clone_from(&alias);
         first
     };
-    let lane = LaneGuard::begin(false, "heartbeat");
+    let lane = LaneGuard::begin(FG, "heartbeat");
     {
         let gate = gate();
         if gate.is_none() {
@@ -662,42 +708,62 @@ pub fn tick(alias: &str) {
         }
     }
     lane.stage("spawn_background");
-    static BACKGROUND: AtomicBool = AtomicBool::new(false);
-    if BACKGROUND
+    // Three passes, each on its own thread and each skipped while its last run is still going.
+    // They ran one after another in a single thread, so a sweep of every chat that took 30 to 80
+    // s held the reply restore, queued replies, receipts and the link poll behind it, and a
+    // message waited on all of them (bogusyogi/pulse#693).
+    static SCANNING: AtomicBool = AtomicBool::new(false);
+    static DELIVERING: AtomicBool = AtomicBool::new(false);
+    static LINKING: AtomicBool = AtomicBool::new(false);
+    spawn_pass(&SCANNING, "chat-scan", move || scan_pass(store));
+    spawn_pass(&DELIVERING, "chat-delivery", move || delivery_pass(store));
+    spawn_pass(&LINKING, "chat-links", move || links_pass(store));
+}
+
+fn spawn_pass(running: &'static AtomicBool, name: &str, pass: impl FnOnce() + Send + 'static) {
+    if running
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
     {
         return;
     }
     let spawned = std::thread::Builder::new()
-        .name("chat-tick".into())
+        .name(name.into())
         .spawn(move || {
-            background(store);
-            BACKGROUND.store(false, Ordering::Release);
+            pass();
+            running.store(false, Ordering::Release);
         });
     if spawned.is_err() {
-        BACKGROUND.store(false, Ordering::Release);
+        running.store(false, Ordering::Release);
     }
 }
 
-/// The slow part of a tick: may take as long as ssh does.
-fn background(store: &Store) {
-    let lane = LaneGuard::begin(true, "local_chats");
+/// The rescan of this computer's chats: the stage that stalled the whole pass.
+fn scan_pass(store: &Store) {
+    let _lane = LaneGuard::begin(BG_SCAN, "local_chats");
     let _ = local_chats(store, SESSION_SCAN_EVERY);
-    lane.stage("restore_reply_listeners");
+}
+
+/// Reply listeners, queued replies and receipts: never behind the sweep or the link poll.
+fn delivery_pass(store: &Store) {
+    let lane = LaneGuard::begin(BG_DELIVERY, "restore_reply_listeners");
     restore_reply_listeners(store);
     lane.stage("retry_outbound");
     retry_outbound(store);
     lane.stage("receipts");
     super::receipts::background(store);
-    lane.stage("links");
+}
+
+/// The poll of linked computers for the page: may take as long as ssh does.
+fn links_pass(store: &Store) {
+    let _lane = LaneGuard::begin(BG_LINKS, "links");
     let due = POLL_LINKS.load(Ordering::Relaxed)
         && state()
             .links_asked
             .is_none_or(|at| at.elapsed() >= Duration::from_secs(60));
     if due {
         state().links_asked = Some(Instant::now());
-        let answers = links::list_all(store);
+        let answers = links::list_all_within(store, Some(LINK_POLL_WAIT));
         let mut remote: Vec<StatusChat> = Vec::new();
         for r in &answers {
             if let Ok(listing) = &r.listing {
@@ -806,7 +872,11 @@ fn retry_outbound(store: &Store) {
             .outbound_attempts
             .retain(|id, _| queued.contains(id.as_str()));
     }
+    let began = Instant::now();
     for env in pending {
+        if began.elapsed() >= RETRY_PASS_BUDGET {
+            break;
+        }
         let skip = {
             let mut st = state();
             let tries = st.outbound_attempts.get(&env.id).copied().unwrap_or(0);

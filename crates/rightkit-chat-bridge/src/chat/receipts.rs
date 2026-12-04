@@ -438,13 +438,18 @@ pub fn watch_codex_queue(store: &Store, env: &Envelope, queue_id: &str, chat_nam
     let _ = store.save_record(&store.record_path(WATCH_DIR, &env.id), &watch);
 }
 
+/// Held by whoever runs the watches and the outbox, so two passes never post one receipt twice.
+static PASS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// The longest one pass over the receipt outbox posts; the rest wait for the next pass
+/// (bogusyogi/pulse#693).
+const OUTBOX_PASS_BUDGET: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// The hub's background pass: report picked-up or expired watches, then post queued updates.
 pub fn background(store: &Store) {
     // One pass at a time in this process: `drain_outbox` takes no lock of its own, so two passes
     // at once (the headless host's receipt thread and the chat tick's) could post one queued
     // receipt twice. A pass that finds another running skips; every caller repeats within seconds
     // (the tick every 2 s, the bridge's thread every 10 s), so a skipped pass is only a later one.
-    static PASS: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = match PASS.try_lock() {
         Ok(guard) => guard,
         Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
@@ -494,9 +499,13 @@ fn drain_outbox(store: &Store) {
     let Ok(me) = super::local_identity(store) else {
         return;
     };
+    let began = std::time::Instant::now();
     for (path, mut item) in store.list_records::<Outbox>(OUTBOX_DIR) {
         if item.next_ms > now_ms() {
             continue;
+        }
+        if began.elapsed() >= OUTBOX_PASS_BUDGET {
+            break;
         }
         let link = super::reply_address(store, &me, &item.to_device, &item.update.to)
             .ok()
@@ -919,6 +928,9 @@ fn drop_old_pickup_marks(store: &Store) {
 /// Housekeeping, run when the hub starts: report watches that are done or past their window,
 /// drop queued updates past theirs, and remove receipt lists past their limits.
 pub fn prune(store: &Store) {
+    // The same lock as `background`: a prune at the start (now off the start path) must not
+    // report a watch the chat tick reports at the same moment.
+    let _one = PASS.lock().unwrap_or_else(|p| p.into_inner());
     check_watches(store);
     drop_stale_outbox(store);
     drop_old_sent_notes(store);
