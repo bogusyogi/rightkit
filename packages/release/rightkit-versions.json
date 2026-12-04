@@ -543,7 +543,8 @@
       "0.2.5"
     ],
     "@rightkit/lint": [
-      "0.1.0"
+      "0.1.0",
+      "0.2.0"
     ]
   },
   "cargo": {
@@ -1017,7 +1018,7 @@
       "rightkit-record": "0.4.1",
       "rightkit-reframe": "0.2.1",
       "rightkit-remote-compute": "0.2.2",
-      "rightkit-remote-gateway": "0.1.8",
+      "rightkit-remote-gateway": "0.1.9",
       "rightkit-repo-graph": "0.4.0",
       "rightkit-repo-graph-grammars": "0.1.1",
       "rightkit-research": "0.1.2",
@@ -1078,7 +1079,7 @@
       "@rightkit/app-update": "0.4.8",
       "@rightkit/ax": "0.3.2",
       "@rightkit/blender-worker": "0.1.1",
-      "@rightkit/ci": "0.3.12",
+      "@rightkit/ci": "0.4.0",
       "@rightkit/config": "0.1.1",
       "@rightkit/doc-render": "0.2.2",
       "@rightkit/document-core": "0.2.0",
@@ -1093,7 +1094,7 @@
       "@rightkit/legal-ui": "0.4.2",
       "@rightkit/library-ui": "0.2.6",
       "@rightkit/license": "0.3.6",
-      "@rightkit/lint": "0.1.0",
+      "@rightkit/lint": "0.2.0",
       "@rightkit/logs": "0.1.7",
       "@rightkit/mail-ui": "0.2.2",
       "@rightkit/markdown-editor": "0.2.0",
@@ -1106,7 +1107,7 @@
       "@rightkit/qa": "0.7.0",
       "@rightkit/qa-chrome": "0.1.12",
       "@rightkit/react-shell": "0.7.10",
-      "@rightkit/release": "0.6.97",
+      "@rightkit/release": "0.6.98",
       "@rightkit/send-ui": "0.1.0",
       "@rightkit/settings-ui": "0.7.9",
       "@rightkit/shell": "0.1.1",

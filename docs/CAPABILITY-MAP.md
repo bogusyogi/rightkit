@@ -125,7 +125,7 @@ Capabilities: 223 (58 with fingerprints, 165 declaration-only). Internal owners 
 | generation-pipeline | `rightkit-pipeline` | none | declaration-only | 0 | rightkit-pipeline: published 0.2.0 (crates.io) |
 | generative-media | `rightkit-media-gen` | none | declaration-only | 0 | rightkit-media-gen: published 0.2.4 (crates.io) |
 | github | `rightkit-github` | none | declaration-only | 0 | rightkit-github: published 0.2.1 (crates.io) |
-| github-workflows | `@rightkit/ci` | none | declaration-only | 0 | @rightkit/ci: published 0.3.12 (npm) |
+| github-workflows | `@rightkit/ci` | none | declaration-only | 0 | @rightkit/ci: published 0.4.0 (npm) |
 | global-hotkeys | `rightkit-hotkeys` | advise | fingerprinted | 2 (0 block, 2 advise) | rightkit-hotkeys: published 0.1.8 (crates.io) |
 | google-identity | `rightkit-google-identity` | none | declaration-only | 0 | rightkit-google-identity: published 0.3.0 (crates.io) |
 | google-workspace-apis | `rightkit-google-apis` | none | declaration-only | 0 | rightkit-google-apis: published 0.2.4 (crates.io) |
@@ -177,8 +177,8 @@ Capabilities: 223 (58 with fingerprints, 165 declaration-only). Internal owners 
 | policy-rules | `rightkit-policy-rules` | none | declaration-only | 0 | rightkit-policy-rules: published 0.1.1 (crates.io) |
 | privileged-helper | `rightkit-privileged-helper` | none | declaration-only | 0 | rightkit-privileged-helper: published 0.2.1 (crates.io) |
 | qa-evidence | `@rightkit/qa` | advise | fingerprinted | 2 (0 block, 2 advise) | @rightkit/qa: published 0.7.0 (npm) |
-| release-tooling | `@rightkit/release` | advise | fingerprinted | 10 (0 block, 10 advise) | @rightkit/release: published 0.6.97 (npm) |
-| remote-agent-gateway | `rightkit-remote-gateway` | none | declaration-only | 0 | rightkit-remote-gateway: published 0.1.8 (crates.io) |
+| release-tooling | `@rightkit/release` | advise | fingerprinted | 10 (0 block, 10 advise) | @rightkit/release: published 0.6.98 (npm) |
+| remote-agent-gateway | `rightkit-remote-gateway` | none | declaration-only | 0 | rightkit-remote-gateway: published 0.1.9 (crates.io) |
 | remote-compute | `rightkit-remote-compute` | none | declaration-only | 0 | rightkit-remote-compute: published 0.2.2 (crates.io) |
 | repo-graph | `rightkit-repo-graph` | none | declaration-only | 0 | rightkit-repo-graph: published 0.4.0 (crates.io) |
 | repo-graph-grammars | `rightkit-repo-graph-grammars` | none | declaration-only | 0 | rightkit-repo-graph-grammars: published 0.1.1 (crates.io) |
