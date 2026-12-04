@@ -143,6 +143,12 @@ export async function compileTogether({ snapshot, commit, crates, rustConfig = {
   const allCounts = { ...counts, tests: testCounts, seconds: Math.round((Date.now() - started) / 1000) };
   out(`together compile: calls ${counts.ran} ran, ${counts.skipped} skipped, ${counts.jobs} broker job(s); test programs ${testCounts.ran} ran, ${testCounts.cached} cached; ${allCounts.seconds} s`);
   const owed = Object.entries(byCrate).filter(([, v]) => v.result !== "not-on-this-host");
+  // rightkit: a unit that fails with every compile row green failed in a step those rows do not show (its tests, mostly); name it.
+  for (const [name, v] of owed) {
+    if (v.result === "passed") continue;
+    const why = Object.entries(v.stages ?? {}).filter(([, st]) => st?.result !== "passed").map(([stage, st]) => `${stage} ${st?.result ?? "unknown"}${st?.detail ? ` (${String(st.detail).slice(0, 600)})` : ""}`);
+    out(`crate ${name}: ${v.result}${why.length ? `: ${why.join("; ")}` : v.detail ? `: ${v.detail}` : ""}`);
+  }
   const code = owed.length > 0 && owed.every(([, v]) => v.result === "passed") ? 0 : 1;
   return { code, byCrate, counts: allCounts, notes, calls: outcomes.map((o) => ({ id: o.call.id, stage: o.call.stage, cwd: o.call.cwd ?? ".", args: o.call.args, state: o.state, jobs: o.jobs, evidence: o.evidence, crates: o.results })) };
 }
