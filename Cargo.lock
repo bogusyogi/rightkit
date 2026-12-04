@@ -10530,12 +10530,13 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-task-journal"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rightkit-agent-task-contract",
  "rightkit-db",
  "rightkit-fs",
  "rightkit-job-queue",
+ "serde",
  "serde_json",
 ]
 
