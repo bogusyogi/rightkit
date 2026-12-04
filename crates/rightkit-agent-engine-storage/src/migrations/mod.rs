@@ -1666,7 +1666,10 @@ fn verify_backup_file(path: &Path) -> std::result::Result<(), String> {
     if verdict == "ok" {
         Ok(())
     } else {
-        Err(format!("backup {} failed quick_check: {verdict}", path.display()))
+        Err(format!(
+            "backup {} failed quick_check: {verdict}",
+            path.display()
+        ))
     }
 }
 

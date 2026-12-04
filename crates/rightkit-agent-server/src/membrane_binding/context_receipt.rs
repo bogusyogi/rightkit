@@ -42,14 +42,11 @@ pub struct ContextDropMarkerV1 {
 impl ContextDropMarkerV1 {
     /// One-line text for the transcript and the receipt.
     pub fn summary(&self) -> String {
-        let tokens = self
-            .measured_tokens
-            .map_or_else(|| "unmeasured".to_string(), |tokens| format!("{tokens} tokens"));
-        let outcome = if self.left_out {
-            "left out"
-        } else {
-            "reduced"
-        };
+        let tokens = self.measured_tokens.map_or_else(
+            || "unmeasured".to_string(),
+            |tokens| format!("{tokens} tokens"),
+        );
+        let outcome = if self.left_out { "left out" } else { "reduced" };
         match self.reason.as_deref().filter(|reason| !reason.is_empty()) {
             Some(reason) => format!(
                 "context {outcome}: {tokens} against {} requested ({reason})",

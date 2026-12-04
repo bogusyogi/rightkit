@@ -74,8 +74,7 @@ pub const MAX_RECEIPTS_PER_SESSION: usize = 500;
 /// With no sink installed (the default) the ledger is the in-memory map it always was.
 pub trait EffectReceiptSink: Send + Sync {
     /// Store `receipt`; keep only the newest `keep` receipts of the session.
-    fn append(&self, session_id: &str, receipt: &EffectReceipt, keep: usize)
-        -> Result<(), String>;
+    fn append(&self, session_id: &str, receipt: &EffectReceipt, keep: usize) -> Result<(), String>;
     /// The newest `limit` receipts of the session, oldest first.
     fn load(&self, session_id: &str, limit: usize) -> Result<Vec<EffectReceipt>, String>;
     /// Drop every receipt of the session.
