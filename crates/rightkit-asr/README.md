@@ -35,8 +35,6 @@ Do not put product policy (model selection, downloads, environment variables) in
 | `webgpu` | no | `rightkit-onnx/webgpu` execution provider. |
 | `nnapi` | no | `rightkit-onnx/nnapi` execution provider. |
 | `xnnpack` | no | `rightkit-onnx/xnnpack`: adds `ExecutionProvider::Xnnpack` (Android; unverified). |
-| `sortformer` | no | Enables the `sortformer` module. |
-| `multitalker` | no | Enables the `multitalker` module. It requires `sortformer`. |
 | `cohere` | no | Enables the `cohere` module. It also enables `whisper-tokenizers` (`Cargo.toml:84`). |
 | `load-dynamic` | no | No-op kept so existing feature lists resolve; `rightkit-onnx` always loads ONNX Runtime dynamically (`Cargo.toml:85-86`). |
 | `preload-dylibs` | no | `rightkit-onnx/preload-dylibs`. |
@@ -189,3 +187,7 @@ spotter using matching `*_destroy` calls. Release every result or error string
 with `rightkit_asr_string_free`. Destroy & string-free accept NULL. `error_out`
 may be NULL; otherwise it is cleared on entry & receives an owned message on
 failure. Panics are caught at C entry points & reported as failed calls.
+
+## Speaker separation
+
+No speaker-separation (diarization) model ships in this crate unless its model file is under 100 MB (Adrian, 4 Dec 2026, bogusyogi/rightkit#2082). Sortformer (492 MB) and the multitalker pipeline built on it were removed for that reason; the port had been added without his approval.

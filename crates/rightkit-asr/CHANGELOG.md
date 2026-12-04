@@ -3,6 +3,10 @@
 All notable changes to `rightkit-asr`. Versions follow Cargo semver; while the
 version is `0.x`, a minor bump may carry breaking changes.
 
+## Unreleased
+
+- BREAKING, NOT BUILT OR RUN: remove the `sortformer` and `multitalker` features and their modules (`sortformer`, `multitalker`, `model_multitalker`; `Sortformer`, `MultitalkerASR`, `MultitalkerConfig`, `LatencyMode`, `SpeakerTranscript`, `WordTimestamp`). Adrian, 4 Dec 2026: the 492 MB Sortformer model is too big to ship unless under 100 MB, and the port was added without his approval. No crate in this repo enabled either feature.
+
 ## 0.5.4
 
 - `OnnxAsrConfig` gains an optional `durations` table (`config.json` key `durations`, alias `tdt_durations`). `decode_greedy` maps each duration logit through it, returns `Error::Shape` when its length differs from the joint's duration logits, and keeps the identity table `[0, 1, 2, ..]` when it is absent. An empty table is refused at load as `Error::Malformed`.

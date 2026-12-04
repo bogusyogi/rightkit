@@ -80,12 +80,6 @@ mod parakeet_eou;
 mod parakeet_tdt;
 mod parakeet_unified;
 mod transducer;
-#[cfg(feature = "sortformer")]
-pub mod sortformer;
-#[cfg(feature = "multitalker")]
-mod model_multitalker;
-#[cfg(feature = "multitalker")]
-pub mod multitalker;
 #[cfg(feature = "cohere")]
 mod model_cohere;
 #[cfg(feature = "cohere")]
@@ -151,8 +145,6 @@ pub use nemotron::{Nemotron, NemotronHandle, SentencePieceVocab};
 pub use parakeet_eou::{ParakeetEOU, ParakeetEOUHandle};
 pub use parakeet_unified::{ParakeetUnified, ParakeetUnifiedHandle, UnifiedStreamingConfig};
 
-#[cfg(feature = "multitalker")]
-pub use multitalker::{LatencyMode, MultitalkerASR, MultitalkerConfig, SpeakerTranscript, WordTimestamp};
 
 #[cfg(feature = "cohere")]
 pub use cohere::CohereASR;

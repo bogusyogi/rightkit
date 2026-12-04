@@ -25,7 +25,7 @@ fn xnnpack_pool_threads(intra_threads: usize) -> std::num::NonZeroUsize {
 // GPU providers (CUDA, TensorRT, MIGraphX) offer 5-10x speedup but require specific hardware.
 // All GPU providers automatically fall back to CPU if they fail.
 //
-// Note: CoreML EP currently runs slower than CPU for Sortformer/Parakeet models because
+// Note: CoreML EP currently runs slower than CPU for Parakeet models because
 // the ONNX graphs have dynamic input shapes, preventing CoreML from building optimised
 // execution plans for ANE/GPU. CoreML claims nodes but runs them on CPU with overhead.
 //

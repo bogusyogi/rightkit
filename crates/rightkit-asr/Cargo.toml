@@ -93,8 +93,6 @@ webgpu = ["rightkit-onnx/webgpu"]
 nnapi = ["rightkit-onnx/nnapi"]
 # Android: ONNX Runtime XNNPACK provider on the CPU (`ExecutionProvider::Xnnpack`). Not verified on a device.
 xnnpack = ["rightkit-onnx/xnnpack"]
-sortformer = []
-multitalker = ["sortformer"]
 cohere = ["whisper-tokenizers"]
 # rightkit-onnx always loads ONNX Runtime dynamically; kept so existing feature lists resolve.
 load-dynamic = []
@@ -132,13 +130,6 @@ scale = "two ONNX sessions (encoder and decoder-joint): weights, ORT arenas and 
 release = "Drop"
 
 [[package.metadata.rightkit.resources]]
-api = "MultitalkerModel::from_pretrained"
-file = "src/model_multitalker.rs"
-holds = ["memory", "thread"]
-scale = "two ONNX sessions (encoder with speaker-target inputs, and decoder-joint): weights, ORT arenas and the configured threads, plus a fixed-size MultitalkerEncoderCache; fixed per model, independent of audio length. MultitalkerModel is pub(crate); the public holder is MultitalkerASR (multitalker.rs)"
-release = "Drop of the MultitalkerASR that owns it"
-
-[[package.metadata.rightkit.resources]]
 api = "NemotronModel::from_pretrained"
 file = "src/model_nemotron.rs"
 holds = ["memory", "thread"]
@@ -164,13 +155,6 @@ api = "ParakeetUnifiedModel::from_pretrained"
 file = "src/model_unified.rs"
 holds = ["memory", "thread"]
 scale = "two ONNX sessions (encoder and decoder-joint): weights, ORT arenas and the configured threads; fixed per model, independent of audio length"
-release = "Drop"
-
-[[package.metadata.rightkit.resources]]
-api = "Sortformer::new"
-file = "src/sortformer.rs"
-holds = ["memory", "thread"]
-scale = "one ONNX session plus streaming state: speaker cache, FIFO, silence embedding and mel basis sized by the model's chunk, FIFO and speaker-cache lengths, and an audio buffer that feed() drains to less than one window per call; fixed per Sortformer, independent of total audio fed"
 release = "Drop"
 
 [[package.metadata.rightkit.resources]]
