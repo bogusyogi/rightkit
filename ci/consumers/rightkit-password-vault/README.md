@@ -1,6 +1,6 @@
-# rightkit-password-vault 0.1.0 registry consumer
+# rightkit-password-vault 0.2.0 registry consumer
 
-Standalone consumer, outside the workspace, pinning `rightkit-password-vault =0.1.0` exactly with feature `engine`. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed assertion.
+Standalone consumer, outside the workspace, pinning `rightkit-password-vault =0.2.0` exactly with features `engine` and `broker`. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed assertion.
 
 ## What it proves
 
@@ -24,3 +24,4 @@ Standalone consumer, outside the workspace, pinning `rightkit-password-vault =0.
 - Anything about a particular OS.
 
 State: one vault file in a fresh directory under the OS temporary directory, removed at the end; no network, no process, no user data.
+- `broker`: the vault hosted on rightkit-daemon under a temporary suite starts with its idle lock running; this unsigned process is refused with `forbidden`; `vault.reveal` is not on the CLI list; `lock_now` drops the keys. Not proved here: a signed caller's successful call (needs a signed binary).

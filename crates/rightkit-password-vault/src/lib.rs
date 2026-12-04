@@ -12,6 +12,8 @@
 //! The file format (`rightkit-password-vault/1`) and the key hierarchy are described in `keys`. They have
 //! not had an independent cryptographic review; see the README before storing anything real.
 
+#[cfg(feature = "broker")]
+pub mod broker;
 #[cfg(feature = "engine")]
 pub mod engine;
 mod error;

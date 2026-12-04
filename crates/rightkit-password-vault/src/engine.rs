@@ -243,7 +243,7 @@ impl VaultCommands {
         Ok(Value::Object(out))
     }
 
-    fn dispatch(&self, method: &str, params: &Value) -> JobResult<Value> {
+    pub(crate) fn dispatch(&self, method: &str, params: &Value) -> JobResult<Value> {
         let mut slot = self
             .vault
             .lock()

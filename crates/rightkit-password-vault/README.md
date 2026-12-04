@@ -21,6 +21,19 @@ A local encrypted credential vault for a password manager: one file that opens o
 
 The host says where the device Secret Key is kept by implementing `engine::SecretKeyStore`. Feature `os-keystore` adds `engine::OsKeyStore`, which keeps it in the OS credential store through `rightkit-credentials`. A device with no stored Secret Key answers `secret_key_needed` until the owner types it from the kit.
 
+## Broker (feature `broker`)
+
+`broker::Broker::start(suite, commands, BrokerConfig::new(service, version, window_app, cli_app, signer))` hosts the
+command set as a local Right Suite service (rightkit-daemon), so the app's engine is the one process holding the keys and the
+window and the CLI are thin clients.
+
+- Owner-only socket or named pipe; the peer's uid or SID is checked on every accept.
+- Every call checks that the caller is signed by `signer` (`PeerPolicy`: macOS team identifier, Windows Authenticode
+  signer). The `hello` app label only picks the method list.
+- The window app may call every `vault.*` method. The CLI app may call `CLI_METHODS` only: `vault.status`, `vault.lock`,
+  `vault.list`, `vault.matches`, `vault.generate`. It can never reveal, unlock, save or delete.
+- The keys drop after `idle_lock` without a call (5 minutes by default; checked every 5 s), on `Broker::lock_now` (call it
+  on session lock, suspend and user switch) and when the broker drops.
 ## Keys
 
 | Key | Made from | Protects |

@@ -1,9 +1,9 @@
-// rightkit-password-vault 0.1.0 consumed by exact registry pin, outside the workspace.
+// rightkit-password-vault 0.2.0 consumed by exact registry pin, outside the workspace.
 //
 // Proves the public API end to end on a vault file in a fresh temporary directory: create, lock, unlock
 // (and its refusals), collections, save, list, reveal, exact-origin matching, a second revision, delete,
 // password change, tamper detection, the Secret Key kit form, the generator, and the policy decision.
-// With feature `engine`: the `vault.*` command set over an in-memory Secret Key store.
+// With feature `engine`: the `vault.*` command set over an in-memory Secret Key store. With feature `broker`: the\n// command set hosted on rightkit-daemon under a temporary suite, refusing this unsigned process, and its host-driven lock.
 // Does not prove: the `os-keystore` feature, any OS credential store, any network path, or the format against an independent review.
 // State: one file under the OS temporary directory, removed at the end. No network, no process, no user data.
 use std::collections::BTreeMap;
@@ -682,11 +682,40 @@ fn engine() {
     std::fs::remove_dir_all(&dir).expect("clean up");
 }
 
+fn broker() {
+    use rightkit_daemon::{Client, PeerPolicy, Suite, ERROR_FORBIDDEN};
+    use rightkit_password_vault::broker::{Broker, BrokerConfig, CLI_METHODS};
+
+    let dir = std::env::temp_dir().join(format!("rk-password-vault-broker-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let suite = Suite::at(dir.join("suite")).expect("suite");
+    let commands = VaultCommands::new(dir.join("vault.rkv"), KdfParams::minimum(), Box::new(MemoryKeys::default()));
+    // A policy that names no signer refuses every peer: this consumer is unsigned, so every call is refused.
+    let cfg = BrokerConfig::new("rk-vault-consumer", "0.2.0", "rk-window", "rk-cli", PeerPolicy::default());
+    let broker = Broker::start(&suite, commands, cfg).expect("broker starts");
+    assert!(broker.idle_lock_running(), "the idle lock runs");
+    assert!(!CLI_METHODS.contains(&"vault.reveal"), "the CLI may never reveal");
+    assert!(!CLI_METHODS.contains(&"vault.unlock"), "the CLI may never unlock");
+
+    let cli = Client::connect(&suite, "rk-vault-consumer", "rk-cli").expect("connect as the CLI");
+    let refused = cli.call("vault.status", serde_json::json!({})).expect_err("an unsigned caller is refused");
+    assert_eq!(refused.code, ERROR_FORBIDDEN);
+    let not_listed = cli.call("vault.reveal", serde_json::json!({})).expect_err("reveal is not on the CLI list");
+    assert_ne!(not_listed.code, "", "a refusal carries a code");
+
+    broker.lock_now().expect("lock on the host's signal");
+    assert_eq!(broker.idle_state()["armed"], false);
+    drop(cli);
+    drop(broker);
+    std::fs::remove_dir_all(&dir).expect("clean up");
+}
+
 fn main() {
     vault_file();
     origins();
     generator();
     policy();
     engine();
+    broker();
     println!("rightkit-password-vault registry consumer: ok");
 }
