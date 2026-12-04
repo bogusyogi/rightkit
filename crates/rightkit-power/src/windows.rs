@@ -4,8 +4,8 @@
 //!   callback runs on a system thread and, for suspend, waits up to [`SUSPEND_ACK`] for the app.
 //! - `PowerSettingRegisterNotification` (callback form) reports AC or battery, the console
 //!   display state and battery saver.
-//! - A hidden top-level window on a thread of its own receives `WM_WTSSESSION_CHANGE` (lock and
-//!   unlock) and `WM_ENDSESSION`. It is never shown. A message-only window would not receive the
+//! - A hidden top-level window on a thread of its own receives `WM_WTSSESSION_CHANGE` (lock,
+//!   unlock, and console or remote connect and disconnect) and `WM_ENDSESSION`. It is never shown. A message-only window would not receive the
 //!   end-of-session broadcast, so a hidden top-level one is used.
 //!
 //! Every callback gets a raw pointer to the `Shared` the [`Reader`] holds an `Arc` of. The
@@ -37,6 +37,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, PostMessageW, PostQuitMessage, RegisterClassExW, SetWindowLongPtrW,
     DEVICE_NOTIFY_CALLBACK, GWLP_USERDATA, MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMSUSPEND,
     PBT_POWERSETTINGCHANGE, WM_CLOSE, WM_DESTROY, WM_ENDSESSION, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
+    WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT,
     WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 
@@ -93,6 +94,17 @@ impl Reader {
             registrations,
             session,
         })
+    }
+
+    /// Whether every event source that carries events is running: the suspend and resume
+    /// registration and the session window. (The power-setting registrations only feed
+    /// `Conditions`.)
+    pub(crate) fn is_complete(&self) -> bool {
+        self.session.is_some()
+            && self
+                .registrations
+                .iter()
+                .any(|registration| matches!(registration.kind, Kind::SuspendResume))
     }
 }
 
@@ -377,6 +389,14 @@ unsafe extern "system" fn window_proc(
                     WTS_SESSION_UNLOCK => {
                         shared.update(|conditions| conditions.locked = false);
                         shared.push(Event::Unlocked);
+                    }
+                    // The session left the console (fast user switching) or a remote
+                    // session disconnected: it keeps running but is no longer the user's.
+                    WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT => {
+                        shared.push(Event::SessionInactive);
+                    }
+                    WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT => {
+                        shared.push(Event::SessionActive);
                     }
                     _ => {}
                 });

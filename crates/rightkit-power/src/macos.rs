@@ -1,4 +1,4 @@
-//! macOS: sleep and wake from NSWorkspace, screen lock from the distributed notification
+//! macOS: sleep, wake and session active or inactive from NSWorkspace, screen lock from the distributed notification
 //! center, Low Power Mode from NSProcessInfo, and App Nap activities.
 //!
 //! The observers are registered with no queue, so each block runs on the thread that posts the
@@ -14,7 +14,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::sel;
 use objc2_app_kit::{
-    NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceWillSleepNotification,
+    NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceSessionDidBecomeActiveNotification,
+    NSWorkspaceSessionDidResignActiveNotification, NSWorkspaceWillSleepNotification,
 };
 use objc2_foundation::{
     NSActivityOptions, NSDistributedNotificationCenter, NSNotification, NSNotificationCenter,
@@ -67,6 +68,21 @@ impl Reader {
         reader.observe(&workspace, did_wake, Arc::clone(&shared), |shared| {
             shared.push(Event::Resumed);
         });
+        // The user's session left or returned to the console (fast user switching). These are
+        // posted on the workspace's own center, not the distributed one.
+        // SAFETY: the two statics are Apple's published notification names.
+        let (resign_active, become_active) = unsafe {
+            (
+                NSWorkspaceSessionDidResignActiveNotification,
+                NSWorkspaceSessionDidBecomeActiveNotification,
+            )
+        };
+        reader.observe(&workspace, resign_active, Arc::clone(&shared), |shared| {
+            shared.push(Event::SessionInactive);
+        });
+        reader.observe(&workspace, become_active, Arc::clone(&shared), |shared| {
+            shared.push(Event::SessionActive);
+        });
 
         let distributed: Retained<NSNotificationCenter> =
             Retained::into_super(NSDistributedNotificationCenter::defaultCenter());
@@ -81,6 +97,11 @@ impl Reader {
             shared.push(Event::Unlocked);
         });
         Ok(reader)
+    }
+
+    /// Registering an observer cannot fail, so a started reader is a complete one.
+    pub(crate) fn is_complete(&self) -> bool {
+        !self.observers.is_empty()
     }
 
     fn observe(

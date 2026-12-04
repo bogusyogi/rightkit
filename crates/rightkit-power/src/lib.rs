@@ -48,7 +48,10 @@ pub struct Conditions {
 }
 
 /// Something the system is about to do, or has just done.
+///
+/// Marked `#[non_exhaustive]` from 0.2.0 so later events do not break a `match`; keep a `_` arm.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Event {
     /// The system is about to sleep. Save, then [`Ack::done`]. On Windows the system waits up
     /// to 1.5 s for the answer; on macOS it does not wait.
@@ -63,6 +66,14 @@ pub enum Event {
     Locked,
     /// The session was unlocked.
     Unlocked,
+    /// This user's session stopped being the one on the console: another user was switched to
+    /// (fast user switching), or a remote session disconnected. The session keeps running, with
+    /// the app's memory intact, while someone else may use the machine: lock a vault now. It
+    /// is not a lock, so [`Conditions::locked`] does not change.
+    SessionInactive,
+    /// This user's session is the active one again (the user switched back, or reconnected).
+    /// Unlock nothing on this alone; the app decides.
+    SessionActive,
 }
 
 /// Holds back the system, for a bounded time, until the app has handled an event the system
@@ -211,7 +222,7 @@ impl Power {
     /// return at once.
     ///
     /// A reader that cannot start is logged and left out: the app still gets a `Power`, with
-    /// default conditions and no events.
+    /// default conditions and no events. [`is_reading`](Self::is_reading) tells the two apart.
     pub fn spawn(wake: impl Fn() + Send + Sync + 'static) -> Self {
         let shared = Arc::new(Shared::new(wake));
         #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -228,6 +239,22 @@ impl Power {
             shared,
             #[cfg(any(target_os = "windows", target_os = "macos"))]
             _reader: reader,
+        }
+    }
+
+    /// Whether the platform's event reader is running and will report sleep and session events.
+    /// False when it failed to start or only partly started (on Windows: no suspend and resume
+    /// registration, or no session window, so no lock or session events), and always false
+    /// where nothing is read (Linux). A caller that must not run without the events, such as
+    /// one that locks a vault from them, refuses to when this is false.
+    pub fn is_reading(&self) -> bool {
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        {
+            self._reader.as_ref().is_some_and(Reader::is_complete)
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            false
         }
     }
 

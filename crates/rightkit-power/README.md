@@ -12,15 +12,22 @@ PlayRight pause on sleep.
 use rightkit_power::{Event, Power};
 
 let power = Power::spawn(|| { /* ask for the next logic pass */ });
+// An app that must not run without these events refuses to start without them.
+assert!(power.is_reading());
 for event in power.events() {
     match event {
         Event::Suspending(ack) | Event::EndingSession(ack) => { /* save */ ack.done(); }
         Event::Resumed => { /* reconnect what the sleep broke */ }
-        Event::Locked => { /* lock the vault */ }
-        Event::Unlocked => {}
+        Event::Locked | Event::SessionInactive => { /* lock the vault */ }
+        Event::Unlocked | Event::SessionActive => {}
+        _ => {} // `Event` is non-exhaustive
     }
 }
 ```
+
+`SessionInactive` is the user's session leaving the console (fast user switching, remote
+disconnect) without a lock; `SessionActive` is its return. `is_reading()` is false when the
+reader failed to start or started only in part, and always on Linux.
 
 `PowerAssertion` and `PowerKind` (keep awake) are
 re-exported from `rightkit-child-process`.
@@ -31,6 +38,8 @@ re-exported from `rightkit-child-process`.
 |---|---|---|---|
 | Suspending, Resumed | yes (the `Ack` is not waited for) | yes (waits up to 1.5 s) | not yet |
 | Locked, Unlocked | screen lock notifications | session notification window | not yet |
+| SessionInactive, SessionActive | `NSWorkspaceSessionDidResignActive`/`DidBecomeActive` | `WTS_CONSOLE_`/`WTS_REMOTE_` `DISCONNECT`/`CONNECT` | not yet |
+| `is_reading()` | yes | yes (needs the suspend registration and the session window) | always false |
 | saver | Low Power Mode, read in `conditions()` | battery saver | not yet |
 | on_battery, display_off | no | yes | not yet |
 | `Activity` (App Nap) | yes | no-op | no-op |

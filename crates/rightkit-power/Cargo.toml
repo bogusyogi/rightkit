@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-power"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Sleep, resume, session lock, battery, energy saver, display state and keep-awake for Right Suite apps: one owner of the device's power and session state."
@@ -18,7 +18,7 @@ continuous = "held-resource"
 api = "Power::spawn"
 file = "src/lib.rs"
 holds = ["thread", "listener"]
-scale = "macOS: four notification observers (two on the workspace center, two on the distributed center), no thread of our own. Windows: two OS power-notification registrations (suspend and resume; power settings) and one thread (rightkit-power-session) owning a message-only window that receives session lock and unlock; the OS calls the registrations back on its own threads. Linux: none, nothing is read. One Power per process is the intended use"
+scale = "macOS: six notification observers (four on the workspace center, two on the distributed center), no thread of our own. Windows: two OS power-notification registrations (suspend and resume; power settings) and one thread (rightkit-power-session) owning a message-only window that receives session lock and unlock; the OS calls the registrations back on its own threads. Linux: none, nothing is read. One Power per process is the intended use"
 release = "Drop of the Power removes the observers, unregisters the callbacks, and on Windows posts WM_CLOSE to the session window and joins its thread"
 static_note = "none: all state lives in the Power's own Arc<Shared>; the Windows callbacks hold a raw pointer to it that is reclaimed only after every registration is removed"
 
