@@ -36,7 +36,8 @@ test("start barrier: build-release and the worker resolve, create and check the 
 test("the registry admission runs only for a commit that holds a release config, beside the check stage and in the compile stage alike", () => {
   const gate = fs.readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
   assert.match(gate, /const releaseConfigCommitted = \["right-release\.config\.mjs", "right-release\.config\.json"\]\.some/);
-  assert.match(gate, /if \(compileRuns && releaseConfigCommitted && ds && executor\.kind === "broker"/);
+  assert.match(gate, /if \(\(compileRuns \|\| checkOnly\) && releaseConfigCommitted && ds && executor\.kind === "broker"/);
+  assert.match(gate, /if \(earlyAdmission && checkOnlyRun\) \{/, "a --to check run takes the live-registry verdict too (rightkit#2053)");
   assert.match(gate, /const wantsAdmission = releaseConfigCommitted && shouldRunPackageAdmission\(/);
 });
 

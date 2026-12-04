@@ -1899,6 +1899,7 @@ async function runStages(o, args, root, git, io) {
   // The compile stage's registry admission reads only the commit and the registries, so it runs beside the check stage;
   // the compile stage takes its verdict (and stops on its refusal) instead of starting it then.
   let earlyAdmission = null;
+  const checkOnlyRun = to === "check" && stages.includes("check") && !stages.includes("compile");
   // A release admission reads the app's release config: a commit without one (a library or tool repository) has none to admit.
   const releaseConfigCommitted = ["right-release.config.mjs", "right-release.config.json"].some((name) => !failed(git("cat-file", "-e", `${commit}:${appDir === "." ? "" : `${appDir}/`}${name}`)));
   {
@@ -1906,7 +1907,10 @@ async function runStages(o, args, root, git, io) {
     // The compile stage below runs (and asks for the admission) unless the sealed set or an intact earlier compile stands in for it.
     const compileSkipped = (existingSealed && sealedIntact) || (!ignoreSealed && receipt.stages.compile?.ok && compileStageReuse({ outputsProblem: (o.compileReuseProblem ?? compileReuseProblem)(receipt.stages.compile, { env: o.env }), executorKind: executor.kind, stages, sealedIntact: sealedIntact || Boolean(existingSealed) }) === "skip");
     const compileRuns = stages.includes("check") && stages.includes("compile") && !compileSkipped;
-    if (compileRuns && releaseConfigCommitted && ds && executor.kind === "broker" && !o.spawnInherit && !o.runCompile && shouldRunPackageAdmission({ stages, mobile, platform: admitPlatform })) {
+    // A Class A run (--to check) takes the same live-registry verdict the compile stage takes, so a pin that is behind the registries (but not
+    // behind the feed bundled in the gate, EC-05) fails Class A instead of the next compile (playr, playright 96d1070; rightkit#2053).
+    const checkOnly = to === "check" && stages.includes("check") && !stages.includes("compile");
+    if ((compileRuns || checkOnly) && releaseConfigCommitted && ds && executor.kind === "broker" && !o.spawnInherit && !o.runCompile && shouldRunPackageAdmission({ stages: checkOnly ? ["compile"] : stages, mobile, platform: admitPlatform })) {
       const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "rk-door-registry-")), "admission.json");
       earlyAdmission = { file, platform: admitPlatform, done: rightReleaseAsync("compile", ["build", "--platform", admitPlatform, "--registry-admission-out", file]) };
     }
@@ -2217,6 +2221,11 @@ async function runStages(o, args, root, git, io) {
       if (stage !== "check") for (const line of failureBreakdownLines({ stage, to, commit, platform })) o.err(`${tag} ${line}`);
       return 1;
     }
+  }
+  if (earlyAdmission && checkOnlyRun) {
+    const early = earlyAdmission; earlyAdmission = null;
+    if (!await early.done) { o.err(`${tag} BLOCKED: [check] the registry admission (pin freshness against the live registries, the verdict --to compile takes) refused ${early.platform}; update the pins, commit, then check again`); return 1; }
+    o.out(`${tag} [check] registry admission for ${early.platform} passed (the verdict --to compile takes)`);
   }
   } finally {
     if (overrunTimer) clearInterval(overrunTimer);
