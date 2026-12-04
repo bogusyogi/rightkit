@@ -1049,6 +1049,25 @@ function issueMissing(ref, repoFallback, env) {
   return !r.error && r.status === 0 && String(r.stdout).trim() === String(ref.number) ? null : `${slug}#${ref.number} could not be read on GitHub (it must exist)`;
 }
 
+/** G28 on one commit message: the problems of `message` for a commit that changes `files`. `readContract(path)` returns the text of a file the
+ * commit holds, or null. Shared by Class A (commitCitations, on pushed commits) and the commit-msg hook (scripts/hooks/commit-msg.mjs, before a
+ * commit lands on a shared checkout; rightkit#2086). Returns [{ problem, fix }]. */
+export function commitMessageProblems({ message, files, readContract }) {
+  const out = [];
+  const add = (problem, fix) => out.push({ problem, fix });
+  if (!CITES_ISSUE.test(message)) { add("cites no issue", "add the issue it serves to the message: `#N` (this repository) or `owner/repo#N`; file the issue first if none exists"); return out; }
+  if (!files.some((f) => !NOT_CODE.test(f))) return out;
+  const cite = CONTRACT_LINE.exec(message);
+  if (!cite) { add("changes code or behaviour but has no `Contract: <file>#<section>` line", "add a line `Contract: docs/<CONTRACT>.md#<clause id or heading>` naming the contract section the change serves"); return out; }
+  const text = readContract(cite[1]);
+  const section = cite[2];
+  const slug = (h) => h.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s+/g, "-");
+  const found = text !== null && (text.includes(`[${section}]`) || text.split("\n").some((l) => /^#{1,6}\s/.test(l) && (slug(l.replace(/^#{1,6}\s+/, "")) === section.toLowerCase() || l.replace(/^#{1,6}\s+/, "").trim() === section)));
+  if (text === null) add(`cites the contract file ${cite[1]}, which that commit does not hold`, "name a contract file of the repository");
+  else if (!found) add(`cites ${cite[1]}#${section}, but that file has no clause [${section}] or heading of that name`, "name an existing clause id (as written in brackets, e.g. GC-A07) or heading of the contract file");
+  return out;
+}
+
 function commitCitations({ repo, commit, env = process.env }) {
   const out = [];
   const verify = env.RK_VERIFY_ISSUES === "1";
@@ -1056,20 +1075,12 @@ function commitCitations({ repo, commit, env = process.env }) {
     const message = git(["log", "-1", "--format=%B", sha], { cwd: repo });
     const subject = message.split("\n", 1)[0].slice(0, 90);
     const add = (problem, fix) => out.push({ problem: `commit ${sha.slice(0, 12)} (${subject}) ${problem}`, fix });
-    const issues = [...message.matchAll(ISSUE_REFS)].map((m) => ({ repo: m[1], number: m[2] }));
-    if (!CITES_ISSUE.test(message)) { add("cites no issue", "add the issue it serves to the message: `#N` (this repository) or `owner/repo#N`; file the issue first if none exists"); continue; }
-    if (verify) for (const ref of issues) { const why = issueMissing(ref, env.GITHUB_REPOSITORY, env); if (why) add(`cites an issue that does not resolve: ${why}`, "cite an existing issue of the owning repository"); }
     const files = git(["diff-tree", "-r", "--root", "--no-commit-id", "--name-only", "-z", sha], { cwd: repo }).split("\0").filter(Boolean);
-    if (!files.some((f) => !NOT_CODE.test(f))) continue;
-    const cite = CONTRACT_LINE.exec(message);
-    if (!cite) { add("changes code or behaviour but has no `Contract: <file>#<section>` line", "add a line `Contract: docs/<CONTRACT>.md#<clause id or heading>` naming the contract section the change serves"); continue; }
-    let text = null;
-    try { text = git(["cat-file", "-p", `${sha}:${cite[1]}`], { cwd: repo }); } catch { text = null; }
-    const section = cite[2];
-    const slug = (h) => h.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s+/g, "-");
-    const found = text !== null && (text.includes(`[${section}]`) || text.split("\n").some((l) => /^#{1,6}\s/.test(l) && (slug(l.replace(/^#{1,6}\s+/, "")) === section.toLowerCase() || l.replace(/^#{1,6}\s+/, "").trim() === section)));
-    if (text === null) add(`cites the contract file ${cite[1]}, which that commit does not hold`, "name a contract file of the repository");
-    else if (!found) add(`cites ${cite[1]}#${section}, but that file has no clause [${section}] or heading of that name`, "name an existing clause id (as written in brackets, e.g. GC-A07) or heading of the contract file");
+    const readContract = (file) => { try { return git(["cat-file", "-p", `${sha}:${file}`], { cwd: repo }); } catch { return null; } };
+    const problems = commitMessageProblems({ message, files, readContract });
+    for (const p of problems) add(p.problem, p.fix);
+    if (!verify || !CITES_ISSUE.test(message)) continue;
+    for (const ref of [...message.matchAll(ISSUE_REFS)].map((m) => ({ repo: m[1], number: m[2] }))) { const why = issueMissing(ref, env.GITHUB_REPOSITORY, env); if (why) add(`cites an issue that does not resolve: ${why}`, "cite an existing issue of the owning repository"); }
   }
   return out;
 }
