@@ -1193,7 +1193,12 @@ function lintWaiversAdded({ root, commit, files, repo }) {
   const at = waiverAnchor(repo, commit);
   if (!at.anchor) return [{ subject: "anchor", problem: "cannot tell which lint waivers this commit adds: " + at.why, fix: "fetch " + at.trunk + " into this repository, then check again" }];
   const out = [];
+  // A file the commit does not change since the anchor holds the same waivers as at the anchor, so only changed files are compared: one git diff
+  // instead of a git cat-file process per waiver-bearing file (35.7 s on RightKit, rightkit#2053, GC-A27).
+  let changed = null;
+  try { changed = new Set(git(["diff", "--name-only", "-z", "--no-renames", at.anchor, commit ?? "HEAD", "--"], { cwd: repo }).split("\0").filter(Boolean)); } catch { changed = null; }
   for (const file of waiverFiles(files)) {
+    if (changed && !changed.has(file)) continue;
     const now = waiversIn(readText(root, file) ?? "", waiverKindOf(file));
     if (!now.length) continue;
     let before = 0;
