@@ -1,7 +1,7 @@
 # Managed by right-git — do not hand-edit. Run `right-git sync` to update.
 # Template: profiles/rust-hybrid/sign-existing.yml | Template version: ${TEMPLATE_VERSION}
 # Manual only. Signs an already-qualified artifact of another run of this repository
-# with right-release sign-dev-artifact (fixed per-file identifiers, Developer ID) inside
+# with right-release sign-mac-files (fixed per-file identifiers, Developer ID) inside
 # the protected signing environment. It verifies the run, artifact and source commit
 # through the GitHub API first, never rebuilds and never builds a release.
 name: ${ARTIFACT_PREFIX}-sign-existing

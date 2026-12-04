@@ -21,7 +21,7 @@ const commands = new Map([
   ["hardeningscan", "hardeningscan.mjs"],
   ["sign-windows", "sign-windows.mjs"],
   ["sign-updater", "sign-updater.mjs"],
-  ["sign-dev-artifact", "sign-dev-artifact.mjs"],
+  ["sign-mac-files", "sign-mac-files.mjs"],
   ["sign-candidate", "sign-candidate.mjs"],
   ["engine-locate", "engine-locator.mjs"],
   ["stage-sidecar", "stage-sidecar-command.mjs"],
@@ -283,8 +283,8 @@ Commands:
                                                       Fail when a bundle carries Node/Python runtimes or script sources
   dist-scan --dist <dir> --forbid <string>... [--forbid-file <path>] [--forbid-name <regex>]... [--ext js,css,...]
                                                       Fail when a built web dist/ carries a forbidden marker string or mock/fixture chunk name (dev, mock or fixture code in release)
-  sign-dev-artifact --artifact <dir> --manifest <sign.json> [--metadata <payload.json>] [--evidence <path>] [--dry-run]
-                                                      Developer ID sign an existing CI dev artifact per file with fixed identifiers; never builds, notarizes or publishes (macOS)
+  sign-mac-files --artifact <dir> --manifest <sign.json> [--metadata <payload.json>] [--evidence <path>] [--dry-run]
+                                                      Developer ID sign already-qualified files in an artifact directory per file with fixed identifiers; never builds, notarizes or publishes (macOS)
   sign-candidate --platform win|mac --artifact <dir> --candidate-receipt <receipt.json> --out <binding.json> [--manifest <sign.json>] [--publisher <subject>] [--dry-run]
                                                       Sign the exact unsigned candidate bytes (sha256 checked against the candidate receipt) instead of rebuilding; writes a candidate-sha -> signed-sha binding receipt
   engine-locate --engine cutright|genright [--sha256 <hex>] [--json]
@@ -350,7 +350,7 @@ Commands:
   check [--repo <dir>] [--config <file>] [--commit <rev> | --worktree] [--only <rule,...>] [--list] [--print-baseline] [--baseline <file>]
                                                       The offline app check, same as rightkit-gate check: committed files only, every finding in one run (exit 0 pass, 1 findings, 2 could not run).
                                                       Build, package, test, web-build, swift-package, recipe-build, assemble-app, stage-sidecar, qa, upload, publish, publish-update, github, doctor,
-                                                      sign-windows, sign-updater, sign-candidate, sign-dev-artifact, addon build and create-mac-updater run it first and start nothing when it is red; there is no flag that skips it.
+                                                      sign-windows, sign-updater, sign-candidate, sign-mac-files, addon build and create-mac-updater run it first and start nothing when it is red; there is no flag that skips it.
                                                       Baseline: .rightkit/app-check-baseline.json (entries carry issue, added and sunset; the sunset is at most 90 days after added)
   doctor [--platform mac|win] [--gates] [--inspect] [--strict]
                                                       Inspect one app's release config the way the build would refuse it; --gates also runs the build's pre-build source gates
@@ -401,5 +401,5 @@ Commands:
                                                       Attach a sealed headless add-on to an immutable GitHub Release
 
 Direct flags are treated as: right-release build <flags>.
-Build is tier-neutral. Upload requires an explicit tier. Dev builds are incremental and unsigned.`);
+Build is tier-neutral. Upload requires an explicit tier. There is one build (GATE-CONTRACT GC-A15).`);
 }

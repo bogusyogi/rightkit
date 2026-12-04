@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- **Breaking: the dev build concept is gone (bogusyogi/rightkit#2053, GATE-CONTRACT GC-A15).** There is one build; the release-candidate lane is the only CI build. A manifest that still carries `devArtifact` is refused: "devArtifact was removed: there is one build (GATE-CONTRACT GC-A15); use the release-candidate lane for a signed, notarized build (bogusyogi/rightkit#2053)". `candidate.devQualification` is refused the same way. Nothing is ignored silently.
+  - Removed jobs and steps: `dev-artifact-mac`, `dev-artifact-windows`, `dev-mac-sign`, the in-gate dev packaging and upload steps (`dev-windows-<sha>`, `dev-unsigned-mac-<sha>`, `dev-mac-unsigned-<sha>`, `dev-mac-<sha>`), the `dev-qualification` job and its place in the `windows-sign` and `macos-sign` `needs` (now `[admission, candidate]`), the `workflow_dispatch` trigger of `ci.yml` that `devArtifact.dispatch` added, and the dev rust-cache key `<lane>-dev-artifact-<platform>-<suffix>`.
+  - Removed manifest keys: `devArtifact` (all fields) and `candidate.devQualification` (schema, validation, README).
+  - Removed `signExisting.macPayloadMetadataSource`: it only served the dev packaging step. `signExisting` keeps `macSignManifest`, `macPayloadMetadata` and `environment`.
+  - The `sign-existing` lane stays (it is not a build; it signs an artifact an earlier run qualified). It now runs `right-release sign-mac-files` (renamed from `sign-dev-artifact` in `@rightkit/release`, same flags), and its temporary directories are `existing-sign` and `existing-signed` instead of `dev-sign` and `dev-signed`. Sync after the app has bumped `@rightkit/release` to the release that ships `sign-mac-files`.
+  - `swift.privatePackages` no longer has the `devArtifact.dispatch` refusal (the key is gone); the dev-artifact-mac row left the README job table. A manifest without `devArtifact` and `devQualification` renders `ci.yml` and `release-candidate.yml` byte-identically to 0.3.12.
+
 ## 0.3.12
 
 - **A pull request run of the `ci` lane attaches HEAD to a branch (bogusyogi/rightkit#2021).** A `pull_request` checkout is a detached merge commit, and `right-release build --dry-run` (the gate's compile admission) refuses a detached HEAD, so `rightkit-gate --to compile` stopped before compiling (bogusyogi/rightpass run 47265892648). The `check` job now runs `git switch -C` with the pull request's head branch name, passed through `env`, so the commit under test is unchanged.

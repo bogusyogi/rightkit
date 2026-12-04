@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- bogusyogi/rightkit#2053 (GATE-CONTRACT GC-A15, one build, no dev lane): the separate dev-artifact lane is removed.
+  - `right-release sign-dev-artifact` is renamed `sign-mac-files`. The per-file Developer ID signing logic is shared with `sign-candidate` and stays: `sign-dev-artifact.mjs` is now `sign-mac-files.mjs` (`signMacFiles`, `verifyPayloadHashes`, `SignMacFilesError`), `dev-artifact-support.mjs` is `sign-files-support.mjs` and `dev-artifact-refresh.mjs` is `sign-files-refresh.mjs`. Error codes `SIGN_DEV_ARTIFACT_*` are now `SIGN_MAC_FILES_*`. The `sign-existing` lane check in the hosted-workflow policy now expects `right-release sign-mac-files`.
+  - `install-app --dev`, `--zip` and `--app` are removed and refused; `install-app` installs only the notarized DMG, always runs `spctl` and `stapler`, and keeps no dev-only swap, quarantine or JSON `dev` field.
+  - The `right-git-ci-only` hosted-workflow policy refuses a `.rightgit.json` that names `devArtifact`: "devArtifact was removed: there is one build (GATE-CONTRACT GC-A15); use the release-candidate lane (bogusyogi/rightkit#2053)". The `dev-artifact-mac` private Swift package job, the `dev-mac-sign` job allowance and the `devArtifact.dispatch` check are gone.
+
 ## 0.6.97
 
 - `right-release --version` prints the version and nothing else. Before, the build command also started on the same arguments, printed `unknown argument: --version`, and the exit code was whichever child ended first (publish verification, run 47228686556).

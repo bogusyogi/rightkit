@@ -25,7 +25,7 @@ export const hasShellMeta = (text) => SHELL_META.test(String(text));
 
 export const OWNER_SUBCOMMANDS = Object.freeze(new Set([
   "release", "build", "package", "publish", "upload", "deps", "publish-update", "hardening", "harden", "hardeningscan", "sign-windows",
-  "sign-updater", "sign-dev-artifact", "sign-candidate", "engine-locate", "stage-sidecar", "init", "pe", "icons", "recipe-build",
+  "sign-updater", "sign-mac-files", "sign-candidate", "engine-locate", "stage-sidecar", "init", "pe", "icons", "recipe-build",
   "signing-agent", "create-mac-updater", "mirror-root-artifact", "test", "web-build", "license-notices", "toolchain", "github",
   "cargo-target", "qa", "ownership", "ownership-approval", "ownership-report", "ownership-mandatory", "adoption-evidence", "swift-package", "bundle-scan",
   "check-release-dependencies", "dist-scan", "identity-scan", "apple-profile-create", "ios-credentials", "dev", "doctor", "hooks",
@@ -35,7 +35,7 @@ export const OWNER_SUBCOMMANDS = Object.freeze(new Set([
 
 export const PIPELINE_DISPATCH_SUBCOMMANDS = Object.freeze(new Set([
   "release", "build", "package", "publish", "upload", "publish-update", "github", "dev", "install-app", "recipe-build", "sign-windows",
-  "sign-updater", "sign-dev-artifact", "sign-candidate", "create-mac-updater", "swift-package", "dmg", "addon", "apple",
+  "sign-updater", "sign-mac-files", "sign-candidate", "create-mac-updater", "swift-package", "dmg", "addon", "apple",
 ]));
 
 const INTERPRETERS = new Set(["bash", "sh", "zsh", "dash", "fish", "ksh", "csh", "tcsh", "cmd", "powershell", "pwsh", "python", "python3", "py", "ruby", "perl", "php", "osascript", "wsl", "env", "sudo", "xargs", "wscript", "cscript", "deno", "bun"]);

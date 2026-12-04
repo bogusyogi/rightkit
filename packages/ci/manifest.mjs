@@ -75,6 +75,8 @@ const TOP_LEVEL_KEYS = new Set([
   "ciAllOs",
   "ciIncremental",
   "concurrency",
+  // Removed (bogusyogi/rightkit#2053). Still listed so validateDevArtifact refuses it with the removal message
+  // instead of the generic "unknown top-level field".
   "devArtifact",
   "regenerate",
   "candidate",
@@ -240,7 +242,7 @@ export function validateManifest(manifest) {
   }
 
   if (manifest.concurrency !== undefined) validateConcurrency(manifest, lanes, errors);
-  validateDevArtifact(manifest, profile, errors);
+  validateDevArtifact(manifest, errors);
   validateWorkflows(manifest, errors);
   validateRegenerate(manifest, lanes, errors);
   validateSignExisting(manifest, lanes, errors);
@@ -285,26 +287,11 @@ export function validateManifest(manifest) {
       // script NAMED after a QA surface; the real check stays in @rightkit/release.
       for (const key of ["buildScript", "checkScript"]) {
         if (typeof candidate[key] === "string" && QA_SURFACE_SCRIPT_RE.test(candidate[key])) {
-          errors.push(`candidate.${key} '${candidate[key]}' names a QA surface (qa-native, qa-control, dev-native, dev-inspect or test-mode); the signed candidate must be QA-free. Run in-app journeys against the dev build with candidate.devQualification (see Orthic-Labs/rightkit#107)`);
+          errors.push(`candidate.${key} '${candidate[key]}' names a QA surface (qa-native, qa-control, dev-native, dev-inspect or test-mode); the signed candidate must be QA-free`);
         }
       }
       if (candidate.devQualification !== undefined) {
-        const dev = candidate.devQualification;
-        if (dev === null || typeof dev !== "object" || Array.isArray(dev)) {
-          errors.push("candidate.devQualification must be an object { buildScript, journeyScript }");
-        } else {
-          for (const key of Object.keys(dev)) {
-            if (!["buildScript", "journeyScript"].includes(key)) errors.push(`unknown candidate.devQualification field: ${key}`);
-          }
-          for (const key of ["buildScript", "journeyScript"]) {
-            if (typeof dev[key] !== "string" || !PACKAGE_SCRIPT_RE.test(dev[key])) {
-              errors.push(`candidate.devQualification.${key} must be one safe package script name`);
-            }
-          }
-          if (typeof dev.buildScript === "string" && dev.buildScript === candidate.buildScript) {
-            errors.push("candidate.devQualification.buildScript must differ from candidate.buildScript: the dev build (QA surface on) is never the sealed candidate build (Orthic-Labs/rightkit#107)");
-          }
-        }
+        errors.push("candidate.devQualification was removed: there is one build (GATE-CONTRACT GC-A15); the release-candidate lane's own candidate, check and installed-qualification stages are the only qualification (bogusyogi/rightkit#2053)");
       }
       // admissionScript & stageSummaryScript are required for EVERY release-candidate
       // lane, not just signed/full-releaseChain ones: the tag-last workflow's
@@ -616,19 +603,10 @@ function releaseEnvironment(manifest, role) {
 	return typeof configured === "string" && configured.length > 0 ? configured : "release";
 }
 
-// Dev artifacts (rust-hybrid ci only): fast, non-release builds on push to the default branch.
-const DEV_ARTIFACT_DEFAULT_RETENTION_DAYS = 7;
-const DEV_ARTIFACT_MAX_RETENTION_DAYS = 90;
-const DEV_MAC_PATH_RE = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/ -]*$/;
-const DEV_WINDOWS_GLOB_RE = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/*?-]*$/;
+// Retention of the artifact the sign-existing lane uploads.
+const SIGN_EXISTING_RETENTION_DAYS = 7;
+const SAFE_ARCHIVE_PATH_RE = /^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._/ -]*$/;
 const CACHE_ACTION_PIN = "actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4";
-
-function effectiveCiRunners(manifest) {
-  const os = manifest.matrix?.os;
-  if (!Array.isArray(os) || os.length === 0) return [];
-  if (manifest.ciAllOs === true) return os;
-  return [os.find((runner) => typeof runner === "string" && runner.startsWith("windows-")) ?? os[0]];
-}
 
 // The regenerate lane is manual-only: it runs `regenerate.script`, checks the
 // result, and opens a pull request from a right-git/regenerate-<run> branch.
@@ -654,7 +632,7 @@ function validateRegenerate(manifest, lanes, errors) {
 }
 
 // The sign-existing lane (rust-hybrid, Orthic-Labs/rightkit#257) is manual-only: it verifies an already-qualified
-// artifact of another run of this repository and signs it per file with right-release sign-dev-artifact. It never builds.
+// artifact of another run of this repository and signs it per file with right-release sign-mac-files. It never builds.
 const SIGN_EXISTING_ENVIRONMENT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
 function validateSignExisting(manifest, lanes, errors) {
@@ -670,21 +648,16 @@ function validateSignExisting(manifest, lanes, errors) {
   }
   if (!hasLane) errors.push("signExisting requires lane 'sign-existing'");
   for (const key of Object.keys(sign)) {
-    if (!["macSignManifest", "macPayloadMetadata", "macPayloadMetadataSource", "environment"].includes(key)) errors.push(`unknown signExisting field: ${key}`);
-  }
-  if (sign.macPayloadMetadataSource !== undefined) {
-    if (typeof sign.macPayloadMetadataSource !== "string" || !GATE_PATH_RE.test(sign.macPayloadMetadataSource)) errors.push("signExisting.macPayloadMetadataSource must be a safe repository-relative path to the generated payload metadata file");
-    if (typeof sign.macPayloadMetadata === "string" && sign.macPayloadMetadata.includes("/")) errors.push("signExisting.macPayloadMetadataSource places the file at the inner-zip root, so signExisting.macPayloadMetadata must be a bare file name");
-    if (!["sign", "notarize", "unsigned"].includes(manifest.devArtifact?.mac)) errors.push("signExisting.macPayloadMetadataSource needs devArtifact.mac 'sign', 'notarize' or 'unsigned' (the unsigned packaging step zips it)");
+    if (!["macSignManifest", "macPayloadMetadata", "environment"].includes(key)) errors.push(`unknown signExisting field: ${key}`);
   }
   if (typeof sign.macSignManifest !== "string" || !GATE_PATH_RE.test(sign.macSignManifest)) errors.push("signExisting.macSignManifest must be a safe repository-relative path to a sign manifest JSON");
-  if (typeof sign.macPayloadMetadata !== "string" || !DEV_MAC_PATH_RE.test(sign.macPayloadMetadata)) errors.push("signExisting.macPayloadMetadata must be a safe path inside the artifact archive");
+  if (typeof sign.macPayloadMetadata !== "string" || !SAFE_ARCHIVE_PATH_RE.test(sign.macPayloadMetadata)) errors.push("signExisting.macPayloadMetadata must be a safe path inside the artifact archive");
   if (sign.environment !== undefined && (typeof sign.environment !== "string" || !SIGN_EXISTING_ENVIRONMENT_RE.test(sign.environment))) errors.push("signExisting.environment must be one safe environment name (letters, digits, '.', '_', '-')");
   if (!Array.isArray(manifest.matrix?.os) || !manifest.matrix.os.some((runner) => typeof runner === "string" && MACOS_RUNNER_RE.test(runner))) errors.push("signExisting needs a macOS runner (macos-* or xcode-*) in matrix.os");
 }
 
 // swift.privatePackages (ci, qualification, release-candidate and regenerate lanes;
-// the parallel dev-artifact-mac job): read access to private Swift package
+// the sign-existing lane never carries them): read access to private Swift package
 // mirrors from a public repository's CI. The secret is a GitHub Actions secret
 // name; the token value never appears in the rendered workflow.
 const SWIFT_PRIVATE_MAX_ENTRIES = 4;
@@ -754,86 +727,15 @@ function validateSwift(manifest, lanes, errors) {
   if (!Array.isArray(lanes) || !lanes.some((lane) => SWIFT_PRIVATE_LANES.includes(lane))) {
     errors.push(`swift.privatePackages requires one of the lanes ${SWIFT_PRIVATE_LANES.map((lane) => `'${lane}'`).join(", ")} (the steps render into those workflows)`);
   }
-  // Dispatched runs of ci.yml can come from any ref; the private-package secret must never reach one.
-  if (manifest.devArtifact?.dispatch === true) {
-    errors.push("swift.privatePackages cannot be combined with devArtifact.dispatch: a manual dispatch of any ref would reach the secret");
-  }
 }
 
-function validateDevArtifact(manifest, profile, errors) {
-  const dev = manifest.devArtifact;
-  if (dev === undefined) return;
-  if (profile !== "rust-hybrid") {
-    errors.push("devArtifact is only valid for profile 'rust-hybrid'");
-    return;
-  }
-  if (dev === null || typeof dev !== "object" || Array.isArray(dev)) {
-    errors.push("devArtifact must be an object");
-    return;
-  }
-  for (const key of Object.keys(dev)) {
-    if (!["mac", "windows", "retentionDays", "macAppPath", "macEntitlements", "macSignManifest", "macPayloadMetadata", "windowsGlob", "dispatch", "parallel", "buildScript"].includes(key)) errors.push(`unknown devArtifact field: ${key}`);
-  }
-  if (dev.mac !== undefined && !["sign", "notarize", "unsigned", "none"].includes(dev.mac)) errors.push("devArtifact.mac must be 'sign', 'notarize', 'unsigned' or 'none'");
-  if (dev.windows !== undefined && dev.windows !== "unsigned" && dev.windows !== "none") errors.push("devArtifact.windows must be 'unsigned' or 'none'");
-  const macSigned = dev.mac === "sign" || dev.mac === "notarize";
-  const macActive = macSigned || dev.mac === "unsigned";
-  if (!macActive && dev.windows !== "unsigned") errors.push("devArtifact requires mac 'sign'/'unsigned' and/or windows 'unsigned'");
-  if (dev.dispatch !== undefined && dev.dispatch !== true) errors.push("devArtifact.dispatch must be true when present");
-  if (dev.dispatch === true && dev.mac !== "unsigned" && dev.windows !== "unsigned") {
-    errors.push("devArtifact.dispatch builds only unsigned legs; declare mac 'unsigned' and/or windows 'unsigned'");
-  }
-  if (dev.retentionDays !== undefined && (!Number.isInteger(dev.retentionDays) || dev.retentionDays < 1 || dev.retentionDays > DEV_ARTIFACT_MAX_RETENTION_DAYS)) {
-    errors.push(`devArtifact.retentionDays must be an integer from 1 to ${DEV_ARTIFACT_MAX_RETENTION_DAYS}`);
-  }
-  if (dev.parallel !== undefined && typeof dev.parallel !== "boolean") errors.push("devArtifact.parallel must be a boolean");
-  if (dev.buildScript !== undefined && dev.parallel !== true) errors.push("devArtifact.buildScript requires devArtifact.parallel: true");
-  if (dev.parallel === true && (typeof dev.buildScript !== "string" || !PACKAGE_SCRIPT_RE.test(dev.buildScript))) {
-    errors.push("devArtifact.buildScript must be one safe package script name when parallel is true (it compiles the dev app in the dev-artifact job)");
-  }
-  // parallel jobs run on their own platform runners, so they do not depend on ciAllOs.
-  const runners = (dev.parallel === true ? (Array.isArray(manifest.matrix?.os) ? manifest.matrix.os : []) : effectiveCiRunners(manifest))
-    .filter((runner) => typeof runner === "string");
-  if (macActive) {
-    if (typeof dev.macAppPath !== "string" || !DEV_MAC_PATH_RE.test(dev.macAppPath) || !dev.macAppPath.endsWith(".app")) {
-      errors.push(`devArtifact.macAppPath must be a safe repository-relative path ending in .app when mac is '${dev.mac}'`);
-    }
-    if (dev.macEntitlements !== undefined && !macSigned) {
-      errors.push("devArtifact.macEntitlements requires mac 'sign' or 'notarize'");
-    } else if (dev.macEntitlements !== undefined && (typeof dev.macEntitlements !== "string" || !GATE_PATH_RE.test(dev.macEntitlements))) {
-      errors.push("devArtifact.macEntitlements must be a safe repository-relative path");
-    }
-    if (dev.macSignManifest !== undefined) {
-      if (dev.mac !== "sign") errors.push("devArtifact.macSignManifest requires mac 'sign' (the per-file lane never notarizes)");
-      if (typeof dev.macSignManifest !== "string" || !GATE_PATH_RE.test(dev.macSignManifest)) errors.push("devArtifact.macSignManifest must be a safe repository-relative path to a sign manifest JSON");
-      if (dev.macEntitlements !== undefined) errors.push("devArtifact.macSignManifest and macEntitlements cannot be combined; per-file entitlements go in the sign manifest");
-      if (typeof dev.macPayloadMetadata !== "string" || !DEV_MAC_PATH_RE.test(dev.macPayloadMetadata)) errors.push("devArtifact.macPayloadMetadata (a safe path inside the staged archive) is required with macSignManifest");
-    } else if (dev.macPayloadMetadata !== undefined) {
-      errors.push("devArtifact.macPayloadMetadata requires macSignManifest");
-    }
-    if (!runners.some((runner) => MACOS_RUNNER_RE.test(runner))) {
-      errors.push(dev.parallel === true
-        ? `devArtifact.mac '${dev.mac}' needs a macOS runner (macos-* or xcode-*) in matrix.os`
-        : `devArtifact.mac '${dev.mac}' needs the ci gate to run on a macOS runner (set ciAllOs and include a macos-* or xcode-* runner in matrix.os)`);
-    }
-  } else if (dev.macAppPath !== undefined || dev.macEntitlements !== undefined || dev.macSignManifest !== undefined || dev.macPayloadMetadata !== undefined) {
-    errors.push("devArtifact.macAppPath, macEntitlements, macSignManifest and macPayloadMetadata require mac 'sign', 'notarize' or 'unsigned'");
-  }
-  if (dev.windows === "unsigned") {
-    if (typeof dev.windowsGlob !== "string" || !DEV_WINDOWS_GLOB_RE.test(dev.windowsGlob)) {
-      errors.push("devArtifact.windowsGlob must be a safe repository-relative glob when windows is 'unsigned'");
-    }
-    if (!runners.some((runner) => /^windows-/i.test(runner))) {
-      errors.push(dev.parallel === true
-        ? "devArtifact.windows 'unsigned' needs a windows-* runner in matrix.os"
-        : "devArtifact.windows 'unsigned' needs the ci gate to run on a windows-* runner");
-    }
-  } else if (dev.windowsGlob !== undefined) {
-    errors.push("devArtifact.windowsGlob requires windows 'unsigned'");
-  }
-}
+// devArtifact was removed (bogusyogi/rightkit#2053, GATE-CONTRACT GC-A15): there is one build. A manifest that still
+// carries it is refused, never ignored.
+const DEV_ARTIFACT_REMOVED_MESSAGE = "devArtifact was removed: there is one build (GATE-CONTRACT GC-A15); use the release-candidate lane for a signed, notarized build (bogusyogi/rightkit#2053)";
 
-const DEV_PUSH_CONDITION = "github.event_name == 'push' && github.ref_name == github.event.repository.default_branch";
+function validateDevArtifact(manifest, errors) {
+  if (manifest.devArtifact !== undefined) errors.push(DEV_ARTIFACT_REMOVED_MESSAGE);
+}
 
 // concurrency.mainPushes: "queue" stops default-branch pushes from cancelling each other.
 // PR runs keep cancel-in-progress true, so superseded PR runs still cancel.
@@ -972,384 +874,10 @@ function derivedDataStep(manifest) {
   ].join("\n");
 }
 
-/**
- * Dev artifact steps appended to the ci job (unsigned, no secrets) plus the
- * separate signing job. Returns "" when devArtifact is unset.
- */
-// Unsigned legs may also run on a manual dispatch of any ref when
-// `devArtifact.dispatch` is set; the signing job never does (push to the
-// default branch only), so no secret is reachable from a dispatched run.
-function devUnsignedCondition(dev) {
-  return dev.dispatch === true
-    ? `(${DEV_PUSH_CONDITION} || github.event_name == 'workflow_dispatch')`
-    : DEV_PUSH_CONDITION;
-}
-
-export function devArtifactDispatchTrigger(manifest) {
-  return manifest.devArtifact?.dispatch === true ? "  workflow_dispatch:\n" : "";
-}
-
-export function devArtifactCi(manifest, options = {}) {
-  const dev = manifest.devArtifact;
-  if (dev === undefined) return "";
-  if (dev.parallel === true) return devArtifactParallelJobs(manifest, options);
-  const retention = dev.retentionDays ?? DEV_ARTIFACT_DEFAULT_RETENTION_DAYS;
-  const unsignedCondition = devUnsignedCondition(dev);
-  const parts = [];
-  if (dev.windows === "unsigned") {
-    parts.push([
-      "      - name: Upload unsigned dev build (Windows)",
-      `        if: \${{ ${unsignedCondition} && runner.os == 'Windows' }}`,
-      `        uses: ${UPLOAD_ARTIFACT_PIN}`,
-      "        with:",
-      "          name: dev-windows-${{ github.sha }}",
-      `          path: ${dev.windowsGlob}`,
-      `          retention-days: ${retention}`,
-      "          if-no-files-found: error",
-      "",
-    ].join("\n"));
-  }
-  if (dev.mac === "sign" || dev.mac === "notarize") {
-    parts.push([
-      "      - name: Package unsigned dev app (macOS)",
-      `        if: \${{ ${DEV_PUSH_CONDITION} && runner.os == 'macOS' }}`,
-      "        shell: bash",
-      "        env:",
-      `          DEV_APP_PATH: ${JSON.stringify(dev.macAppPath)}`,
-      "        run: |",
-      "          set -euo pipefail",
-      "          test -d \"$DEV_APP_PATH\"",
-      "          mkdir -p \"$RUNNER_TEMP/dev-unsigned\"",
-      ...devMacZipLines(manifest),
-      "      - name: Upload unsigned dev app for signing (macOS)",
-      `        if: \${{ ${DEV_PUSH_CONDITION} && runner.os == 'macOS' }}`,
-      `        uses: ${UPLOAD_ARTIFACT_PIN}`,
-      "        with:",
-      "          name: dev-unsigned-mac-${{ github.sha }}",
-      "          path: ${{ runner.temp }}/dev-unsigned/app.zip",
-      "          retention-days: 1",
-      "          if-no-files-found: error",
-      "",
-    ].join("\n"));
-  }
-  if (dev.mac === "unsigned") {
-    parts.push([
-      "      - name: Package unsigned dev app (macOS)",
-      `        if: \${{ ${unsignedCondition} && runner.os == 'macOS' }}`,
-      "        shell: bash",
-      "        env:",
-      `          DEV_APP_PATH: ${JSON.stringify(dev.macAppPath)}`,
-      "        run: |",
-      "          set -euo pipefail",
-      "          test -d \"$DEV_APP_PATH\"",
-      "          mkdir -p \"$RUNNER_TEMP/dev-unsigned\"",
-      ...devMacZipLines(manifest),
-      "      - name: Upload unsigned dev app (macOS)",
-      `        if: \${{ ${unsignedCondition} && runner.os == 'macOS' }}`,
-      `        uses: ${UPLOAD_ARTIFACT_PIN}`,
-      "        with:",
-      "          name: dev-mac-unsigned-${{ github.sha }}",
-      "          path: ${{ runner.temp }}/dev-unsigned/app.zip",
-      `          retention-days: ${retention}`,
-      "          if-no-files-found: error",
-      "",
-    ].join("\n"));
-  }
-  let text = parts.join("");
-  if (dev.mac === "sign" || dev.mac === "notarize") text += devMacSigningJob(manifest, dev, retention);
-  return text;
-}
-
-// devArtifact.parallel: true. Each platform gets its own job that compiles the
-// dev app (devArtifact.buildScript) and stages it. These jobs need only the
-// private-repo guard, so they run beside the QA gate job instead of after it.
-// Unsigned uploads therefore do not wait for the gate; the signing job still
-// needs ci, so nothing is Developer ID-signed from a failed gate.
-function devArtifactParallelJobs(manifest, options) {
-  const dev = manifest.devArtifact;
-  if (!options.artifactPrefix) throw new Error("devArtifactCi: options.artifactPrefix is required when devArtifact.parallel is true");
-  const lane = options.lane ?? "ci";
-  const retention = dev.retentionDays ?? DEV_ARTIFACT_DEFAULT_RETENTION_DAYS;
-  const shared = { manifest, lane, artifactPrefix: options.artifactPrefix, retention };
-  const parts = [];
-  if (dev.mac === "sign" || dev.mac === "notarize" || dev.mac === "unsigned") parts.push(devMacArtifactJob(shared));
-  if (dev.windows === "unsigned") parts.push(devWindowsArtifactJob(shared));
-  if (dev.mac === "sign" || dev.mac === "notarize") parts.push(devMacSigningJob(manifest, dev, retention));
-  return parts.join("");
-}
-
-function firstMatchingRunner(manifest, pattern, platform) {
-  const runner = manifest.matrix.os.find((os) => typeof os === "string" && pattern.test(os));
-  if (!runner) throw new Error(`devArtifact.parallel: no ${platform} runner in matrix.os`);
-  return runner;
-}
-
-// The line that zips the built .app into the inner zip. With `signExisting.macPayloadMetadataSource` set, the .app (wrapper layout
-// preserved, ditto) and the generated payload metadata file are staged together and zipped so the file sits at the inner-zip root
-// under the basename of `macPayloadMetadata`; a missing file fails the step. Unset, the single original line renders, byte-identical.
-function devMacZipLines(manifest) {
-  const source = manifest.signExisting?.macPayloadMetadataSource;
-  if (typeof source !== "string") return ['          ditto -c -k --keepParent "$DEV_APP_PATH" "$RUNNER_TEMP/dev-unsigned/app.zip"'];
-  const name = path.posix.basename(manifest.signExisting.macPayloadMetadata);
-  return [
-    `          test -f ${JSON.stringify(source)}`,
-    '          stage="$RUNNER_TEMP/dev-unsigned-stage"',
-    '          rm -rf "$stage" && mkdir -p "$stage"',
-    '          ditto "$DEV_APP_PATH" "$stage/$(basename "$DEV_APP_PATH")"',
-    `          cp ${JSON.stringify(source)} "$stage/${name}"`,
-    '          ditto -c -k "$stage" "$RUNNER_TEMP/dev-unsigned/app.zip"',
-  ];
-}
-
-function devMacArtifactJob({ manifest, lane, artifactPrefix, retention }) {
-  const dev = manifest.devArtifact;
-  const signed = dev.mac === "sign" || dev.mac === "notarize";
-  const stage = [
-    "      - name: Package unsigned dev app (macOS)",
-    "        shell: bash",
-    "        env:",
-    `          DEV_APP_PATH: ${JSON.stringify(dev.macAppPath)}`,
-    "        run: |",
-    "          set -euo pipefail",
-    "          test -d \"$DEV_APP_PATH\"",
-    "          mkdir -p \"$RUNNER_TEMP/dev-unsigned\"",
-    ...devMacZipLines(manifest),
-    ...(signed
-      ? [
-        "      - name: Upload unsigned dev app for signing (macOS)",
-        `        uses: ${UPLOAD_ARTIFACT_PIN}`,
-        "        with:",
-        "          name: dev-unsigned-mac-${{ github.sha }}",
-        "          path: ${{ runner.temp }}/dev-unsigned/app.zip",
-        "          retention-days: 1",
-        "          if-no-files-found: error",
-      ]
-      : [
-        "      - name: Upload unsigned dev app (macOS)",
-        `        uses: ${UPLOAD_ARTIFACT_PIN}`,
-        "        with:",
-        "          name: dev-mac-unsigned-${{ github.sha }}",
-        "          path: ${{ runner.temp }}/dev-unsigned/app.zip",
-        `          retention-days: ${retention}`,
-        "          if-no-files-found: error",
-      ]),
-  ];
-  return devPlatformJob({
-    manifest,
-    id: "dev-artifact-mac",
-    label: "macOS",
-    runner: firstMatchingRunner(manifest, MACOS_RUNNER_RE, "macOS"),
-    condition: signed ? DEV_PUSH_CONDITION : devUnsignedCondition(dev),
-    lane,
-    artifactPrefix,
-    stage,
-    swift: true,
-  });
-}
-
-function devWindowsArtifactJob({ manifest, lane, artifactPrefix, retention }) {
-  const dev = manifest.devArtifact;
-  const stage = [
-    "      - name: Upload unsigned dev build (Windows)",
-    `        uses: ${UPLOAD_ARTIFACT_PIN}`,
-    "        with:",
-    "          name: dev-windows-${{ github.sha }}",
-    `          path: ${dev.windowsGlob}`,
-    `          retention-days: ${retention}`,
-    "          if-no-files-found: error",
-  ];
-  return devPlatformJob({
-    manifest,
-    id: "dev-artifact-windows",
-    label: "Windows",
-    runner: firstMatchingRunner(manifest, /^windows-/i, "windows-*"),
-    condition: devUnsignedCondition(dev),
-    lane,
-    artifactPrefix,
-    stage,
-  });
-}
-
-// One platform job: toolchain + dependency install + dev build, then the
-// platform staging steps. Mirrors the ci job's setup without the gate, the
-// ownership scan, or any secret.
-// swift: true renders the shared private Swift package steps around the build
-// (macOS job only; the Windows job never gets them). The credential exists only
-// between those two steps, so the staging and upload steps run without it.
-function devPlatformJob({ manifest, id, label, runner, condition, lane, artifactPrefix, stage, swift = false }) {
-  const dev = manifest.devArtifact;
-  const swiftLines = (step) => (swift && step ? step.slice(1).split("\n") : []);
-  const swiftConfigure = swiftLines(swiftPrivatePackagesConfigureStep(manifest));
-  const swiftCleanup = swiftLines(swiftPrivatePackagesCleanupStep(manifest));
-  const pm = parsePackageManager(manifest.packageManager);
-  const workspaces = (manifest.rustCache?.workspaces ?? ["engine"]).map((workspace) => `            ${workspace} -> target`).join("\n");
-  const cacheKey = rustCacheKeyLine(manifest, `${lane}-${id}`);
-  return [
-    "",
-    `  ${id}:`,
-    `    # ${label} dev app: builds devArtifact.buildScript and stages it. Runs beside the`,
-    swiftConfigure.length > 0
-      ? "    # QA gate job, not after it, and reaches only the private Swift package secret."
-      : "    # QA gate job, not after it, and never reaches a secret.",
-    "    needs: [private-repo-guard, check]",
-    `    if: \${{ ${condition} }}`,
-    `    runs-on: ${runner}`,
-    "    permissions:",
-    "      contents: read",
-    "    steps:",
-    "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
-    "        with:",
-    "          persist-credentials: false",
-    "      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0",
-    "        with:",
-    `          node-version: ${JSON.stringify(String(manifest.matrix.node[0]))}`,
-    "          package-manager-cache: false",
-    ...(pm.setup ? [pm.setup] : []),
-    `      - run: ${pm.installCommand}`,
-    "      - uses: dtolnay/rust-toolchain@f8be11a05b1d4f3fcebe6410cc16743212b999b0",
-    "      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2",
-    "        with:",
-    "          workspaces: |",
-    workspaces,
-    `          shared-key: ${artifactPrefix}-rust`,
-    ...(cacheKey ? [cacheKey] : []),
-    "          add-job-id-key: false",
-    `          cache-workspace-crates: ${manifest.ciIncremental === true ? "true" : "false"}`,
-    "          cache-on-failure: true",
-    "          save-if: true",
-    ...swiftConfigure,
-    "      - name: Build dev app",
-    `        run: ${pm.runPrefix} ${dev.buildScript}`,
-    ...swiftCleanup,
-    ...stage,
-    "",
-  ].join("\n");
-}
-
-function devMacSigningJob(manifest, dev, retention) {
-  const parallel = dev.parallel === true;
-  const runner = (parallel ? manifest.matrix.os : effectiveCiRunners(manifest)).find((os) => MACOS_RUNNER_RE.test(os));
-  const entitlements = dev.macEntitlements ? ` --entitlements "$GITHUB_WORKSPACE/${dev.macEntitlements}"` : "";
-  // `macSignManifest`: sign each file with its fixed identifier through `right-release sign-dev-artifact`
-  // (Orthic-Labs/rightkit#257) instead of `codesign --deep` on the .app. It needs the repo (the manifest) and the
-  // installed right-release; unset, none of this renders and the --deep lane is byte-identical.
-  const perFile = typeof dev.macSignManifest === "string";
-  const pm = perFile ? parsePackageManager(manifest.packageManager) : null;
-  const exec = pm ? { pnpm: "pnpm exec", npm: "npm exec --", yarn: "yarn exec" }[pm.name] : "";
-  const checkout = dev.macEntitlements || perFile
-    ? `      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: \${{ github.sha }}
-          persist-credentials: false
-${perFile ? `      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: ${String(manifest.matrix.node[0])}
-          package-manager-cache: false
-${pm.setup ? `${pm.setup}\n` : ""}      - run: ${pm.installCommand}
-` : ""}`
-    : "";
-  const signLines = perFile
-    ? `          mkdir -p "$RUNNER_TEMP/dev-signed"
-          ${exec} right-release sign-dev-artifact --artifact "$work" --manifest "$GITHUB_WORKSPACE/${dev.macSignManifest}" --metadata "$work/${dev.macPayloadMetadata}" --evidence "$RUNNER_TEMP/dev-signed/sign-evidence.json"`
-    : `          codesign --force --deep --strict --options runtime --timestamp${entitlements} --sign "$APPLE_DEVELOPER_ID" "$app"
-          codesign --verify --deep --strict "$app"
-          mkdir -p "$RUNNER_TEMP/dev-signed"`;
-  const uploadPath = perFile
-    ? `|
-            \${{ runner.temp }}/dev-signed/*.zip
-            \${{ runner.temp }}/dev-signed/sign-evidence.json`
-    : "${{ runner.temp }}/dev-signed/*.zip";
-  // `mac: "notarize"` also submits the signed app to the notary service and
-  // staples the ticket, so app extensions (Finder Sync, Share, ...) register on
-  // current macOS, which refuses them from unnotarized Developer ID apps.
-  const notarize = dev.mac === "notarize";
-  const apiKeyEnv = notarize ? `
-          APPLE_API_KEY_BASE64: \${{ secrets.APPLE_API_KEY_BASE64 }}` : "";
-  const apiKeyInstall = notarize ? `
-          printf '%s' "$APPLE_API_KEY_BASE64" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"` : "";
-  const notarizeStep = notarize ? `      - name: Notarize and staple dev app
-        shell: bash
-        env:
-          APPLE_API_KEY: \${{ secrets.APPLE_API_KEY }}
-          APPLE_API_ISSUER: \${{ secrets.APPLE_API_ISSUER }}
-        run: |
-          set -euo pipefail
-          app="$(find "$RUNNER_TEMP/dev-sign" -maxdepth 1 -name '*.app' -print -quit)"
-          test -n "$app"
-          zip="$RUNNER_TEMP/dev-signed/$(basename "$app").zip"
-          xcrun notarytool submit "$zip" --key "$RUNNER_TEMP/AuthKey.p8" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER" --wait
-          xcrun stapler staple "$app"
-          xcrun stapler validate "$app"
-          rm -f "$zip"
-          ditto -c -k --keepParent "$app" "$zip"
-` : "";
-  const uploadLabel = notarize ? "Upload signed and notarized dev app" : "Upload signed (not notarized) dev app";
-  return `
-  dev-mac-sign:
-    # Push to the default branch only. The release environment's protection
-    # rules (required reviewers, branch policy) apply to this job.
-    needs: ${parallel ? "[ci, dev-artifact-mac]" : "[ci]"}
-    if: \${{ ${DEV_PUSH_CONDITION} }}
-    environment: ${releaseEnvironment(manifest, "signing")}
-    runs-on: ${runner}
-    permissions:
-      contents: read
-    steps:
-${checkout}      - name: Download unsigned dev app
-        uses: actions/download-artifact@${DOWNLOAD_ARTIFACT_SHA} # v4.3.0
-        with:
-          name: dev-unsigned-mac-\${{ github.sha }}
-          path: \${{ runner.temp }}/dev-unsigned
-      - name: Install Apple signing identity in temporary keychain
-        shell: bash
-        env:
-          APPLE_CERTIFICATE_BASE64: \${{ secrets.APPLE_CERTIFICATE_BASE64 }}
-          APPLE_CERTIFICATE_PASSWORD: \${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_KEYCHAIN_PASSWORD: \${{ secrets.APPLE_KEYCHAIN_PASSWORD }}${apiKeyEnv}
-        run: |
-          set -euo pipefail
-          certificate_path="$RUNNER_TEMP/apple-signing.p12"
-          keychain_path="$RUNNER_TEMP/apple-signing.keychain-db"
-          printf '%s' "$APPLE_CERTIFICATE_BASE64" | base64 --decode > "$certificate_path"${apiKeyInstall}
-          security create-keychain -p "$APPLE_KEYCHAIN_PASSWORD" "$keychain_path"
-          security set-keychain-settings -lut 21600 "$keychain_path"
-          security unlock-keychain -p "$APPLE_KEYCHAIN_PASSWORD" "$keychain_path"
-          security import "$certificate_path" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain_path"
-          security set-key-partition-list -S apple-tool:,apple: -k "$APPLE_KEYCHAIN_PASSWORD" "$keychain_path"
-          security list-keychain -d user -s "$keychain_path"
-      - name: Developer ID sign dev app${notarize ? "" : " (no notarization)"}
-        shell: bash
-        env:
-          APPLE_DEVELOPER_ID: \${{ vars.APPLE_DEVELOPER_ID }}
-        run: |
-          set -euo pipefail
-          work="$RUNNER_TEMP/dev-sign"
-          rm -rf "$work" && mkdir -p "$work"
-          ditto -x -k "$RUNNER_TEMP/dev-unsigned/app.zip" "$work"
-          app="$(find "$work" -maxdepth 1 -name '*.app' -print -quit)"
-          test -n "$app"
-${signLines}
-          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/dev-signed/$(basename "$app").zip"
-${notarizeStep}      - name: ${uploadLabel}
-        uses: ${UPLOAD_ARTIFACT_PIN}
-        with:
-          name: dev-mac-\${{ github.sha }}
-          path: ${uploadPath}
-          retention-days: ${retention}
-          if-no-files-found: error
-      - name: Remove Apple signing material
-        if: \${{ always() }}
-        shell: bash
-        run: |
-          security delete-keychain "$RUNNER_TEMP/apple-signing.keychain-db" 2>/dev/null || true
-          rm -f "$RUNNER_TEMP/apple-signing.p12"${notarize ? ' "$RUNNER_TEMP/AuthKey.p8"' : ""}
-`;
-}
-
 // sign-existing lane job (Orthic-Labs/rightkit#257). Signs an already-qualified artifact of ANOTHER run; it never builds,
 // never passes --release, never notarizes. Run id, artifact and source sha arrive as workflow_dispatch inputs and reach the
-// shell only through env vars, after a format check. The keychain install and removal steps mirror devMacSigningJob exactly
-// (same secrets, same temporary keychain); keep the two in step. Bash here avoids a braced upper-case variable, which the
+// shell only through env vars, after a format check. The keychain install and removal steps use the Apple signing secrets
+// and a temporary keychain. Bash here avoids a braced upper-case variable, which the
 // template engine would read as a placeholder.
 function signExistingJob(manifest) {
   const sign = manifest.signExisting;
@@ -1426,8 +954,8 @@ ${pm.setup ? `${pm.setup}\n` : ""}      - run: ${pm.installCommand}${ownershipSt
           [[ "$artifact_name" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || fail "artifact name is not a plain name"
           git cat-file -e "$head_sha^{commit}" 2>/dev/null || fail "source commit $head_sha is not in this repository's history"
           git merge-base --is-ancestor "$head_sha" "$GITHUB_SHA" || fail "source commit $head_sha is not an ancestor of the signing revision $GITHUB_SHA"
-          mkdir -p "$RUNNER_TEMP/dev-signed"
-          jq -n --arg r "$GITHUB_REPOSITORY" --arg n "$run_id" --argjson a "$artifact_id" --arg m "$artifact_name" --arg s "$head_sha" --arg q "$INPUT_SOURCE_SHA" --arg g "$GITHUB_SHA" '{schema: 1, repository: $r, runId: $n, artifactId: $a, artifactName: $m, sourceSha: $s, requestedSourceSha: $q, signingRevision: $g}' > "$RUNNER_TEMP/dev-signed/source-verification.json"
+          mkdir -p "$RUNNER_TEMP/existing-signed"
+          jq -n --arg r "$GITHUB_REPOSITORY" --arg n "$run_id" --argjson a "$artifact_id" --arg m "$artifact_name" --arg s "$head_sha" --arg q "$INPUT_SOURCE_SHA" --arg g "$GITHUB_SHA" '{schema: 1, repository: $r, runId: $n, artifactId: $a, artifactName: $m, sourceSha: $s, requestedSourceSha: $q, signingRevision: $g}' > "$RUNNER_TEMP/existing-signed/source-verification.json"
           {
             printf 'run_id=%s\\n' "$run_id"
             printf 'artifact_id=%s\\n' "$artifact_id"
@@ -1466,8 +994,8 @@ ${pm.setup ? `${pm.setup}\n` : ""}      - run: ${pm.installCommand}${ownershipSt
         run: |
           set -euo pipefail
           downloaded="$RUNNER_TEMP/existing-artifact"
-          work="$RUNNER_TEMP/dev-sign"
-          rm -rf "$work" && mkdir -p "$work" "$RUNNER_TEMP/dev-signed"
+          work="$RUNNER_TEMP/existing-sign"
+          rm -rf "$work" && mkdir -p "$work" "$RUNNER_TEMP/existing-signed"
           zips=()
           while IFS= read -r -d '' file; do zips+=("$file"); done < <(find "$downloaded" -type f -name '*.zip' -print0)
           if [ "\${#zips[@]}" -eq 1 ]; then
@@ -1480,17 +1008,17 @@ ${pm.setup ? `${pm.setup}\n` : ""}      - run: ${pm.installCommand}${ownershipSt
             echo "sign-existing refused: the artifact holds more than one zip" >&2
             exit 1
           fi
-          ${exec} right-release sign-dev-artifact --artifact "$work" --manifest "$GITHUB_WORKSPACE/${sign.macSignManifest}" --metadata "$work/${sign.macPayloadMetadata}" --evidence "$RUNNER_TEMP/dev-signed/sign-evidence.json"
-          ditto -c -k "$work" "$RUNNER_TEMP/dev-signed/$out"
+          ${exec} right-release sign-mac-files --artifact "$work" --manifest "$GITHUB_WORKSPACE/${sign.macSignManifest}" --metadata "$work/${sign.macPayloadMetadata}" --evidence "$RUNNER_TEMP/existing-signed/sign-evidence.json"
+          ditto -c -k "$work" "$RUNNER_TEMP/existing-signed/$out"
       - name: Upload signed existing artifact
         uses: ${UPLOAD_ARTIFACT_PIN}
         with:
           name: signed-\${{ steps.verify.outputs.artifact_name }}-\${{ steps.verify.outputs.head_sha }}
           path: |
-            \${{ runner.temp }}/dev-signed/*.zip
-            \${{ runner.temp }}/dev-signed/sign-evidence.json
-            \${{ runner.temp }}/dev-signed/source-verification.json
-          retention-days: ${DEV_ARTIFACT_DEFAULT_RETENTION_DAYS}
+            \${{ runner.temp }}/existing-signed/*.zip
+            \${{ runner.temp }}/existing-signed/sign-evidence.json
+            \${{ runner.temp }}/existing-signed/source-verification.json
+          retention-days: ${SIGN_EXISTING_RETENTION_DAYS}
           if-no-files-found: error
       - name: Remove Apple signing material
         if: \${{ always() }}
@@ -1498,113 +1026,6 @@ ${pm.setup ? `${pm.setup}\n` : ""}      - run: ${pm.installCommand}${ownershipSt
         run: |
           security delete-keychain "$RUNNER_TEMP/apple-signing.keychain-db" 2>/dev/null || true
           rm -f "$RUNNER_TEMP/apple-signing.p12"
-`;
-}
-
-// A configured dev-qualification job gates both signing jobs: a failed or
-// skipped dev qualification leaves signing skipped (neither signing job uses
-// always()). Unconfigured, the list is byte-identical to the original.
-function signingNeeds(manifest) {
-  return manifest.candidate?.devQualification ? "[admission, candidate, dev-qualification]" : "[admission, candidate]";
-}
-
-// Optional lane (Orthic-Labs/rightkit#107): builds the DEV build (QA surface on)
-// from the same admitted source_revision and runs the app's in-app journeys
-// against it. Never touches candidate or signed bytes; the signed candidate stays
-// QA-free and is qualified from outside by installed-qualification.
-function devQualificationJob(manifest, pm, artifactPrefix, cacheKeyLine) {
-  const dev = manifest.candidate?.devQualification;
-  if (!dev) return "";
-  const root = `\${{ runner.temp }}/${manifest.candidate.artifactRoot}-devqual`;
-  const identity = `\${{ needs.admission.outputs.version }}-\${{ needs.admission.outputs.source_revision }}\${{ needs.admission.outputs.artifact_suffix }}`;
-  const stageEnv = (action, extra = "") => `          RIGHT_GIT_STAGE_ACTION: ${action}
-          RIGHT_GIT_STAGE_ROOT: \${{ runner.temp }}/right-git-stage-summary
-          RIGHT_GIT_STAGE_EVIDENCE_ROOT: ${root}
-          RIGHT_GIT_STAGE: dev-qualification
-          RIGHT_GIT_STAGE_PRODUCER: dev-qualification-\${{ matrix.platform }}-\${{ matrix.architecture }}${extra}
-          RIGHT_GIT_RELEASE_VERSION: \${{ needs.admission.outputs.version }}
-          RIGHT_GIT_SOURCE_REVISION: \${{ needs.admission.outputs.source_revision }}
-          RIGHT_GIT_RELEASE_PLATFORM: \${{ matrix.platform }}
-          RIGHT_GIT_RELEASE_ARCHITECTURE: \${{ matrix.architecture }}
-          RIGHT_GIT_RUN_ID: \${{ github.run_id }}
-          RIGHT_GIT_RUN_ATTEMPT: \${{ github.run_attempt }}`;
-  const stepEnv = `          RIGHT_GIT_ARTIFACT_ROOT: ${root}
-          RIGHT_GIT_RELEASE_PLATFORM: \${{ matrix.platform }}
-          RIGHT_GIT_RELEASE_ARCHITECTURE: \${{ matrix.architecture }}
-          RIGHT_GIT_SOURCE_REVISION: \${{ needs.admission.outputs.source_revision }}`;
-  return `
-  dev-qualification:
-    needs: [admission]
-    env:
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: "sccache"
-      RIGHTKIT_DEV_SIGNING: "ci-adhoc"
-    strategy:
-      fail-fast: false
-      matrix:
-${candidateMatrix(manifest)}
-    runs-on: \${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: \${{ needs.admission.outputs.source_revision }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: \${{ matrix.node }}
-          package-manager-cache: false
-${pm.setup}
-      - uses: dtolnay/rust-toolchain@f8be11a05b1d4f3fcebe6410cc16743212b999b0
-        with:
-          components: rustfmt, clippy
-          targets: \${{ matrix.targetTriple }}
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          workspaces: |
-${(manifest.rustCache?.workspaces ?? ["engine"]).map((workspace) => `            ${workspace} -> target`).join("\n")}
-          shared-key: ${artifactPrefix}-rust
-          add-job-id-key: false
-${cacheKeyLine ? `${cacheKeyLine}\n` : ""}          cache-workspace-crates: false
-          cache-on-failure: true
-          save-if: true
-      - uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: "v0.16.0"
-      - run: ${pm.installCommand}
-      - name: Initialize dev-qualification stage summary
-        run: ${pm.runPrefix} ${manifest.candidate.stageSummaryScript}
-        env:
-${stageEnv("init")}${swiftPrivatePackagesConfigureStep(manifest)}
-      - name: Build dev build (QA surface on, never signed)
-        run: ${pm.runPrefix} ${dev.buildScript}
-        env:
-${stepEnv}
-      - name: Run in-app journeys against the dev build
-        run: ${pm.runPrefix} ${dev.journeyScript}
-        env:
-${stepEnv}${swiftPrivatePackagesCleanupStep(manifest)}
-      - name: Finalize dev-qualification stage summary
-        if: \${{ always() }}
-        run: ${pm.runPrefix} ${manifest.candidate.stageSummaryScript}
-        env:
-${stageEnv("finalize", `
-          RIGHT_GIT_STAGE_STATUS: \${{ job.status == 'success' && 'SUCCEEDED' || 'FAILED' }}
-          RIGHT_GIT_STAGE_EXIT_CODE: \${{ job.status == 'success' && '0' || '1' }}`)}
-      - name: Upload dev-qualification evidence
-        if: \${{ always() }}
-        uses: actions/upload-artifact@${UPLOAD_ARTIFACT_SHA} # v4
-        with:
-          name: ${artifactPrefix}-\${{ github.run_id }}-\${{ github.run_attempt }}-devqual-\${{ matrix.platform }}-\${{ matrix.architecture }}-${identity}
-          path: ${root}/**
-          if-no-files-found: error
-      - name: Upload dev-qualification stage summary
-        if: \${{ always() }}
-        uses: actions/upload-artifact@${UPLOAD_ARTIFACT_SHA} # v4
-        with:
-          name: ${artifactPrefix}-\${{ github.run_id }}-\${{ github.run_attempt }}-summary-dev-qualification-\${{ matrix.platform }}-\${{ matrix.architecture }}-${identity}
-          path: \${{ runner.temp }}/right-git-stage-summary/stage-summary.json
-          if-no-files-found: error
 `;
 }
 
@@ -1630,7 +1051,7 @@ function windowsSigningJob(manifest, pm, artifactPrefix) {
     : "            dist/releases/windows/**\n            .right-release/receipts/windows-*.json";
   return `
   windows-sign:
-    needs: ${signingNeeds(manifest)}
+    needs: [admission, candidate]
     if: \${{ needs.admission.outputs.signed_qualification == 'true' }}
     environment: ${releaseEnvironment(manifest, "signing")}
     strategy:
@@ -1761,7 +1182,7 @@ function macosSigningJob(manifest, pm, artifactPrefix) {
     : "            dist/releases/mac/**\n            .right-release/receipts/macos-*.json";
   return `
   macos-sign:
-    needs: ${signingNeeds(manifest)}
+    needs: [admission, candidate]
     if: \${{ needs.admission.outputs.signed_qualification == 'true' }}
     environment: ${releaseEnvironment(manifest, "signing")}
     strategy:
@@ -2311,8 +1732,8 @@ export function checkJob(manifest, lane = "ci") {
 /**
  * swift.privatePackages: configure step, placed directly before the first step
  * in each opted-in job that builds or tests project code (the ci job, the
- * qualification job, the release-candidate candidate job, the regenerate job and
- * the parallel dev-artifact-mac job). It refuses to overwrite an
+ * qualification job, the release-candidate candidate job and the regenerate
+ * job). It refuses to overwrite an
  * existing ~/.netrc, writes one machine entry per private host with mode 600,
  * and adds a job-scoped git insteadOf rewrite. The token reaches the step only
  * through env, never through the run script text. Returns "" when unset; the
@@ -2437,7 +1858,6 @@ export function buildRenderContext(manifest, repoPath, lane = "ci") {
     TEMPLATE_VERSION: manifest.templateVersion,
     RUST_CACHE_WORKSPACES: rustWorkspaces.map((workspace) => `            ${workspace} -> target`).join("\n"),
     RUST_REQUIRED_FOR_GATE: manifest.rustCache?.requiredForGate === true ? "true" : "false",
-    DEV_QUALIFICATION_JOB: devQualificationJob(manifest, pm, artifactPrefix, cacheKeyLine),
     WINDOWS_SIGNING_JOB: windowsSigningJob(manifest, pm, artifactPrefix),
     MACOS_SIGNING_JOB: macosSigningJob(manifest, pm, artifactPrefix),
     RELEASE_CHAIN_JOBS: releaseChainJobs(manifest, pm, artifactPrefix),
@@ -2445,8 +1865,7 @@ export function buildRenderContext(manifest, repoPath, lane = "ci") {
     PNPM_LOCK_PATCH_STEP: lockfilePatchStep(manifest),
     SWIFT_PRIVATE_CONFIGURE_STEP: swiftPrivatePackagesConfigureStep(manifest),
     SWIFT_PRIVATE_CLEANUP_STEP: swiftPrivatePackagesCleanupStep(manifest),
-    QA_EVIDENCE_STEP: qaEvidenceStep(manifest) + devArtifactCi(manifest, { lane, artifactPrefix }),
-    CI_DISPATCH_TRIGGER: devArtifactDispatchTrigger(manifest),
+    QA_EVIDENCE_STEP: qaEvidenceStep(manifest),
     CI_CACHE_WORKSPACE_CRATES: manifest.ciIncremental === true ? "true" : "false",
     CI_CARGO_INCREMENTAL: manifest.ciIncremental === true ? "1" : "0",
     // sccache refuses CARGO_INCREMENTAL=1; incremental CI relies on the rust-cache target dir instead.

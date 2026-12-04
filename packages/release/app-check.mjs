@@ -1563,7 +1563,7 @@ export const CHECKED_COMMANDS = new Map([
   ["publish", "commit"], ["publish-update", "commit"], ["github", "commit"], ["doctor", "worktree"],
   ["sign-windows", "commit"], ["sign-updater", "commit"], ["create-mac-updater", "commit"],
   ["test", "worktree"], ["web-build", "commit"], ["swift-package", "commit"], ["recipe-build", "commit"], ["assemble-app", "commit"], ["stage-sidecar", "worktree"], ["stage-xcframework", "worktree"], ["sign-candidate", "commit"],
-  ["addon build", "commit"], ["sign-dev-artifact", "worktree"], ["direct-release finalize", "commit"],
+  ["addon build", "commit"], ["sign-mac-files", "worktree"], ["direct-release finalize", "commit"],
 ]);
 
 export function checkedCommandOf(args) {

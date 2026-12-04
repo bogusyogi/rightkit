@@ -110,14 +110,9 @@ const PACKAGE_MANAGER_PUBLISH_SECRETS = ["HOMEBREW_TAP_TOKEN", "WINGET_CREATE_GI
 const SWIFT_PRIVATE_STEP_NAMES = new Set(["Configure private Swift package access", "Remove private Swift package access"]);
 const SWIFT_PRIVATE_ANY_PROFILE = { only: "any profile", allows: () => true };
 const SWIFT_PRIVATE_NODE_PROFILE = { only: "the node profile", allows: (manifest) => (manifest?.profile ?? "node") === "node" };
-const SWIFT_PRIVATE_PARALLEL_DEV_MAC = {
-  only: "profile rust-hybrid with devArtifact.parallel and a devArtifact.mac of sign, notarize or unsigned",
-  allows: (manifest) => manifest?.profile === "rust-hybrid"
-    && manifest?.devArtifact?.parallel === true
-    && ["sign", "notarize", "unsigned"].includes(manifest.devArtifact.mac),
-};
+export const DEV_ARTIFACT_REMOVED = "devArtifact was removed: there is one build (GATE-CONTRACT GC-A15); use the release-candidate lane (bogusyogi/rightkit#2053)";
 const SWIFT_PRIVATE_JOBS = new Map([
-  ["ci.yml", new Map([["ci", SWIFT_PRIVATE_ANY_PROFILE], ["dev-artifact-mac", SWIFT_PRIVATE_PARALLEL_DEV_MAC], ["test", SWIFT_PRIVATE_NODE_PROFILE]])],
+  ["ci.yml", new Map([["ci", SWIFT_PRIVATE_ANY_PROFILE], ["test", SWIFT_PRIVATE_NODE_PROFILE]])],
   ["swift-check.yml", new Map([["swift-check", SWIFT_PRIVATE_ANY_PROFILE]])],
   ["qualification.yml", new Map([["qualification", SWIFT_PRIVATE_ANY_PROFILE]])],
   ["release-candidate.yml", new Map([["candidate", SWIFT_PRIVATE_ANY_PROFILE]])],
@@ -246,7 +241,7 @@ for (const refusal of releaseConfigFieldProblems(config)) reject(refusal.name, r
 
 const SIGN_EXISTING_SECRETS = new Set(["APPLE_CERTIFICATE_BASE64", "APPLE_CERTIFICATE_PASSWORD", "APPLE_KEYCHAIN_PASSWORD"]);
 const SIGN_EXISTING_ACTIONS = new Set(["actions/checkout", "actions/setup-node", "pnpm/action-setup", "actions/download-artifact", "actions/upload-artifact"]);
-const SIGN_EXISTING_RIGHT_RELEASE_COMMANDS = new Set(["ownership", "sign-dev-artifact"]);
+const SIGN_EXISTING_RIGHT_RELEASE_COMMANDS = new Set(["ownership", "sign-mac-files"]);
 const SIGN_EXISTING_BUILD_RE = /\b(?:cargo|rustc|xcodebuild|tauri|cmake|msbuild|gradle|notarytool|stapler)\b|swift build|right-release build|--release\b|\b(?:npm|pnpm|yarn) (?:run|build)\b/;
 const SIGN_EXISTING_GUARD = "  private-repo-guard:\n    runs-on: ubuntu-24.04\n    steps:\n      - name: Refuse private repository\n        if: ${{ github.event.repository.private }}\n        run: exit 1\n";
 const SIGN_EXISTING_JOB_HEAD = /^(?:    #[^\n]*\n)*    needs: \[private-repo-guard\]\n    if: \$\{\{ github\.event_name == 'workflow_dispatch' && github\.ref_name == github\.event\.repository\.default_branch \}\}\n    environment: [A-Za-z0-9][A-Za-z0-9._-]*\n    runs-on: (?:macos|xcode)-[A-Za-z0-9._-]+\n(?:    timeout-minutes: \d+\n)?    permissions:\n      contents: read\n      actions: read\n    steps:\n/;
@@ -1342,7 +1337,6 @@ function swiftPrivateSecretRefusal({ source, workflow, manifest, lanes, name, in
   if (!jobs) return refuse(`swift.privatePackages credentials are never rendered into ${workflow}`);
   const lane = workflow.replace(/\.yml$/, "");
   if (!lanes.includes(lane)) return refuse(`lane ${lane} is not listed in .rightgit.json`);
-  if (manifest?.devArtifact?.dispatch === true) return refuse("devArtifact.dispatch is true");
   const triggerBlocks = workflowTriggerBlocks(source);
   if (triggerBlocks.length === 0) return refuse(`${workflow} has no on: block to check its triggers`);
   const untrusted = /\b(pull_request_target|workflow_run)\b/.exec(triggerBlocks.join("\n"));
@@ -1400,7 +1394,7 @@ function signExistingRefusal(source) {
   for (const [, command] of source.matchAll(/right-release\s+([A-Za-z][A-Za-z-]*)/g)) {
     if (!SIGN_EXISTING_RIGHT_RELEASE_COMMANDS.has(command)) return `right-release ${command} is not allowed; the lane only signs an existing artifact`;
   }
-  if (!/right-release sign-dev-artifact /.test(sign)) return "it must run right-release sign-dev-artifact";
+  if (!/right-release sign-mac-files /.test(sign)) return "it must run right-release sign-mac-files";
   const build = SIGN_EXISTING_BUILD_RE.exec(sign);
   if (build) return `it must not build, notarize or release (found ${JSON.stringify(build[0])})`;
   return null;
@@ -1506,6 +1500,7 @@ async function validateHostedWorkflows(root, appName, workflows, policy, artifac
   } catch {
     throw new ReleaseRefusal(`${appName} right-git-ci-only policy requires a valid .rightgit.json`, "hosted-workflows");
   }
+  if (manifest !== null && typeof manifest === "object" && Object.hasOwn(manifest, "devArtifact")) throw new ReleaseRefusal(`${appName} .rightgit.json: ${DEV_ARTIFACT_REMOVED}`, "hosted-workflows");
   const lanes = manifest?.lanes;
   const safeLanes = new Set(["ci", "swift-check", "qualification", "package-smoke", "release-candidate", "publish-npm", "publish-package-managers", "regenerate", "sign-existing"]);
   if (manifest?.schemaVersion !== 1
@@ -1583,14 +1578,6 @@ async function validateHostedWorkflows(root, appName, workflows, policy, artifac
       && manifest?.concurrency?.mainPushes !== "queue"
       && SUPERSEDE_JOB_HEAD.test(supersedeSource)
       && !/^\s*-?\s*uses:/m.test(supersedeSource);
-    const devMacSpan = workflow === "ci.yml" ? jobSpan("dev-mac-sign") : null;
-    const devMacSource = devMacSpan ? source.slice(devMacSpan.start, devMacSpan.end) : "";
-    const allowedDevMacSecrets = manifest?.devArtifact?.mac === "notarize"
-      ? allowedMacosSecrets
-      : new Set(["APPLE_CERTIFICATE_BASE64", "APPLE_CERTIFICATE_PASSWORD", "APPLE_KEYCHAIN_PASSWORD"]);
-    const protectedDevMacSigning = workflow === "ci.yml"
-      && (manifest?.devArtifact?.mac === "sign" || manifest?.devArtifact?.mac === "notarize")
-      && /dev-mac-sign:\n(?:    #[^\n]*\n)*    needs: \[ci\]\n    if: \$\{\{ github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch \}\}\n    environment: /.test(devMacSource);
     const signExistingSpan = workflow === "sign-existing.yml" ? jobSpan("sign-existing") : null;
     let protectedSignExisting = false;
     if (workflow === "sign-existing.yml") {
@@ -1610,7 +1597,6 @@ async function validateHostedWorkflows(root, appName, workflows, policy, artifac
       && /\n    permissions:\n      contents: write\n/.test(publishSource);
     const refusedSecrets = requestedSecrets
       .filter(({ name, index }) => !(protectedMacosSigning && inside(index, macosSpan) && allowedMacosSecrets.has(name))
-        && !(protectedDevMacSigning && inside(index, devMacSpan) && allowedDevMacSecrets.has(name))
         && !(protectedSignExisting && inside(index, signExistingSpan) && SIGN_EXISTING_SECRETS.has(name))
         && !(protectedReleasePublish && inside(index, publishSpan) && allowedReleaseSecrets.has(name)))
       .map(({ name, index }) => swiftPrivateSecretRefusal({ source, workflow, manifest, lanes, name, index }))

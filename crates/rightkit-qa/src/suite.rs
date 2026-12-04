@@ -323,12 +323,12 @@ fn ui_binary(cfg: &QaConfig, opts: &SuiteOptions, tracker: &Tracker) -> Result<O
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         let built = build_engine(&cfg.app_root, &cfg.ui.build, &pkg, &env, tracker)?;
-        // Keep a stable QA-only copy so a later plain dev build cannot displace it.
+        // Keep a stable QA-only copy so a later plain rebuild cannot displace it.
         let kept =
             crate::binary::stash_qa_build(&built, &cfg.app_root, cfg.ui.pointer_file.as_deref())?;
         return Ok(Some(kept));
     }
-    // No override and no build requested: the dev-build resolver (pointer file, broker target root,
+    // No override and no build requested: the build resolver (pointer file, broker target root,
     // then `ui.binaries`). A config that names no executable keeps the old "none configured" answer.
     match cfg.resolve_ui_binary() {
         Ok(found) => {
@@ -342,7 +342,7 @@ fn ui_binary(cfg: &QaConfig, opts: &SuiteOptions, tracker: &Tracker) -> Result<O
         // A found-but-not-QA build fails closed with its instructive message.
         Err(err) if err.0.contains("QA control build") => Err(err),
         Err(err) => {
-            eprintln!("[qa] dev-build resolver: {err}; falling back to ui.binaries");
+            eprintln!("[qa] build resolver: {err}; falling back to ui.binaries");
             // Same rule as every other source: launch from the fixed stash, not from `target/`.
             match cfg.ui_binary()? {
                 Some(p) => stashed_explicit_ui_binary(cfg, &p).map(Some),

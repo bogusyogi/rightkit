@@ -8,24 +8,24 @@ import { SIGN_MANIFEST_SCHEMA, parseSignManifest, signMacosEntries } from "./mac
 import { fileEvidence } from "./macos-file-evidence.mjs";
 import { MACOS_PORTABLE_SIGNING_CONTRACT } from "./macos-signing-contract.mjs";
 import { runMacCodesignCommands } from "./macos-signing-session.mjs";
-import { SignDevArtifactError, assertInsideOnDisk, contained, fail, toPosix } from "./dev-artifact-support.mjs";
-import { applyRefresh, planRefresh, readRefreshPlan } from "./dev-artifact-refresh.mjs";
+import { SignMacFilesError, assertInsideOnDisk, contained, fail, toPosix } from "./sign-files-support.mjs";
+import { applyRefresh, planRefresh, readRefreshPlan } from "./sign-files-refresh.mjs";
 
-export const DEV_ARTIFACT_PAYLOAD_SCHEMA = 1;
-export const DEV_ARTIFACT_EVIDENCE_SCHEMA = 1;
+export const SIGN_PAYLOAD_SCHEMA = 1;
+export const SIGN_EVIDENCE_SCHEMA = 1;
 export const DEFAULT_PAYLOAD_METADATA = "payload.json";
 
-export { SignDevArtifactError };
+export { SignMacFilesError };
 
-export function readDevArtifactSignManifest(file, artifact) {
+export function readMacSignManifest(file, artifact) {
   let raw;
-  try { raw = JSON.parse(readFileSync(file, "utf8")); } catch { fail("SIGN_DEV_ARTIFACT_MANIFEST_INVALID", `sign manifest is not readable JSON: ${file}`); }
+  try { raw = JSON.parse(readFileSync(file, "utf8")); } catch { fail("SIGN_MAC_FILES_MANIFEST_INVALID", `sign manifest is not readable JSON: ${file}`); }
   if (raw?.schema !== SIGN_MANIFEST_SCHEMA || !Array.isArray(raw.entries) || !raw.entries.length) {
-    fail("SIGN_DEV_ARTIFACT_MANIFEST_INVALID", `sign manifest must be { schema: ${SIGN_MANIFEST_SCHEMA}, entries: [...] } with at least one entry`);
+    fail("SIGN_MAC_FILES_MANIFEST_INVALID", `sign manifest must be { schema: ${SIGN_MANIFEST_SCHEMA}, entries: [...] } with at least one entry`);
   }
   const absolute = raw.entries.map((entry, index) => {
-    if (!entry || typeof entry !== "object") fail("SIGN_DEV_ARTIFACT_MANIFEST_INVALID", `sign manifest entry ${index} must be an object`);
-    if (entry.identifier === undefined) fail("SIGN_DEV_ARTIFACT_IDENTIFIER_REQUIRED", `sign manifest entry ${index} (${entry.file}) needs a fixed identifier`);
+    if (!entry || typeof entry !== "object") fail("SIGN_MAC_FILES_MANIFEST_INVALID", `sign manifest entry ${index} must be an object`);
+    if (entry.identifier === undefined) fail("SIGN_MAC_FILES_IDENTIFIER_REQUIRED", `sign manifest entry ${index} (${entry.file}) needs a fixed identifier`);
     return {
       ...entry,
       file: contained(artifact, entry.file, `sign manifest entry ${index} file`),
@@ -35,34 +35,34 @@ export function readDevArtifactSignManifest(file, artifact) {
   const entries = parseSignManifest(JSON.stringify({ schema: SIGN_MANIFEST_SCHEMA, entries: absolute }));
   const seen = new Set();
   entries.forEach((entry, index) => {
-    if (seen.has(entry.file)) fail("SIGN_DEV_ARTIFACT_MANIFEST_INVALID", `sign manifest lists ${entry.file} twice`);
+    if (seen.has(entry.file)) fail("SIGN_MAC_FILES_MANIFEST_INVALID", `sign manifest lists ${entry.file} twice`);
     seen.add(entry.file);
     for (const earlier of entries.slice(0, index)) {
-      if (entry.file.startsWith(earlier.file + path.sep)) fail("SIGN_DEV_ARTIFACT_ORDER_INVALID", `${path.relative(artifact, earlier.file)} contains ${path.relative(artifact, entry.file)} but is listed first; sign nested code before its bundle`);
+      if (entry.file.startsWith(earlier.file + path.sep)) fail("SIGN_MAC_FILES_ORDER_INVALID", `${path.relative(artifact, earlier.file)} contains ${path.relative(artifact, entry.file)} but is listed first; sign nested code before its bundle`);
     }
   });
   return entries;
 }
 
-export function readDevArtifactRefreshPlan(file, artifact) {
+export function readMacRefreshPlan(file, artifact) {
   let raw;
-  try { raw = JSON.parse(readFileSync(file, "utf8")); } catch { fail("SIGN_DEV_ARTIFACT_MANIFEST_INVALID", `sign manifest is not readable JSON: ${file}`); }
+  try { raw = JSON.parse(readFileSync(file, "utf8")); } catch { fail("SIGN_MAC_FILES_MANIFEST_INVALID", `sign manifest is not readable JSON: ${file}`); }
   return readRefreshPlan(raw, artifact);
 }
 
-export function verifyDevArtifactPayload(artifact, metadataFile) {
+export function verifyPayloadHashes(artifact, metadataFile) {
   let metadata;
-  try { metadata = JSON.parse(readFileSync(metadataFile, "utf8")); } catch { fail("SIGN_DEV_ARTIFACT_METADATA_INVALID", `payload metadata is not readable JSON: ${metadataFile}`); }
-  if (metadata?.schema !== DEV_ARTIFACT_PAYLOAD_SCHEMA || !Array.isArray(metadata.files) || !metadata.files.length) {
-    fail("SIGN_DEV_ARTIFACT_METADATA_INVALID", `payload metadata must be { schema: ${DEV_ARTIFACT_PAYLOAD_SCHEMA}, files: [...] } with at least one file: ${metadataFile}`);
+  try { metadata = JSON.parse(readFileSync(metadataFile, "utf8")); } catch { fail("SIGN_MAC_FILES_METADATA_INVALID", `payload metadata is not readable JSON: ${metadataFile}`); }
+  if (metadata?.schema !== SIGN_PAYLOAD_SCHEMA || !Array.isArray(metadata.files) || !metadata.files.length) {
+    fail("SIGN_MAC_FILES_METADATA_INVALID", `payload metadata must be { schema: ${SIGN_PAYLOAD_SCHEMA}, files: [...] } with at least one file: ${metadataFile}`);
   }
   const recorded = new Map();
   for (const item of metadata.files) {
-    if (!/^[0-9a-f]{64}$/.test(item?.sha256 ?? "")) fail("SIGN_DEV_ARTIFACT_METADATA_INVALID", `payload metadata entry ${JSON.stringify(item?.path)} has no sha256`);
+    if (!/^[0-9a-f]{64}$/.test(item?.sha256 ?? "")) fail("SIGN_MAC_FILES_METADATA_INVALID", `payload metadata entry ${JSON.stringify(item?.path)} has no sha256`);
     const absolute = contained(artifact, item.path, "payload metadata path");
-    if (!existsSync(absolute)) fail("SIGN_DEV_ARTIFACT_MISSING", `payload file is missing: ${item.path}`);
+    if (!existsSync(absolute)) fail("SIGN_MAC_FILES_MISSING", `payload file is missing: ${item.path}`);
     const actual = fileEvidence(absolute).sha256;
-    if (actual !== item.sha256) fail("SIGN_DEV_ARTIFACT_HASH_MISMATCH", `recorded hash does not match ${item.path}: recorded ${item.sha256}, found ${actual}. Refusing to sign bytes that were not qualified.`);
+    if (actual !== item.sha256) fail("SIGN_MAC_FILES_HASH_MISMATCH", `recorded hash does not match ${item.path}: recorded ${item.sha256}, found ${actual}. Refusing to sign bytes that were not qualified.`);
     recorded.set(absolute, item);
   }
   return { metadata, recorded };
@@ -71,37 +71,37 @@ export function verifyDevArtifactPayload(artifact, metadataFile) {
 const defaultInspect = (run, env) => (command, args) => {
   const result = run(command, args, { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true, shell: false });
   const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
-  if (result.error || result.status !== 0) fail("SIGN_DEV_ARTIFACT_INSPECT_FAILED", `${command} ${args.join(" ")} failed: ${output.trim() || result.error?.message}`);
+  if (result.error || result.status !== 0) fail("SIGN_MAC_FILES_INSPECT_FAILED", `${command} ${args.join(" ")} failed: ${output.trim() || result.error?.message}`);
   return output;
 };
 
-export function signDevArtifact({
+export function signMacFiles({
   artifact, manifestPath, metadataPath, evidencePath, dryRun = false,
   env = process.env, run = spawnSync, platform = process.platform,
   resolveSigning = (options) => resolveMacosDevelopmentSigning(options),
   signOne = (codesignArgs) => runMacCodesignCommands([codesignArgs], { env, run })[0],
   inspect = defaultInspect(run, env), evidenceOf = fileEvidence,
 } = {}) {
-  if (!artifact || !manifestPath) fail("SIGN_DEV_ARTIFACT_USAGE", "usage: right-release sign-dev-artifact --artifact <dir> --manifest <sign-manifest.json> [--metadata <payload.json>] [--evidence <path>] [--dry-run]");
+  if (!artifact || !manifestPath) fail("SIGN_MAC_FILES_USAGE", "usage: right-release sign-mac-files --artifact <dir> --manifest <sign-manifest.json> [--metadata <payload.json>] [--evidence <path>] [--dry-run]");
   const root = path.resolve(artifact);
-  if (!existsSync(root)) fail("SIGN_DEV_ARTIFACT_MISSING", `artifact directory does not exist: ${root}`);
+  if (!existsSync(root)) fail("SIGN_MAC_FILES_MISSING", `artifact directory does not exist: ${root}`);
   const metadataFile = path.resolve(metadataPath ?? path.join(root, DEFAULT_PAYLOAD_METADATA));
-  const entries = readDevArtifactSignManifest(path.resolve(manifestPath), root);
-  const refreshPlan = readDevArtifactRefreshPlan(path.resolve(manifestPath), root);
+  const entries = readMacSignManifest(path.resolve(manifestPath), root);
+  const refreshPlan = readMacRefreshPlan(path.resolve(manifestPath), root);
   const plan = planRefresh(entries, refreshPlan.operations, metadataFile);
-  const before = verifyDevArtifactPayload(root, metadataFile);
+  const before = verifyPayloadHashes(root, metadataFile);
   for (const entry of entries) {
-    if (!existsSync(entry.file)) fail("SIGN_DEV_ARTIFACT_MISSING", `sign manifest file is missing: ${path.relative(root, entry.file)}`);
-    if (!before.recorded.has(entry.file)) fail("SIGN_DEV_ARTIFACT_NOT_RECORDED", `${path.relative(root, entry.file)} is not in the payload metadata, so its hash was never recorded`);
-    if (entry.entitlements && !existsSync(entry.entitlements)) fail("SIGN_DEV_ARTIFACT_MISSING", `entitlements file is missing: ${path.relative(root, entry.entitlements)}`);
+    if (!existsSync(entry.file)) fail("SIGN_MAC_FILES_MISSING", `sign manifest file is missing: ${path.relative(root, entry.file)}`);
+    if (!before.recorded.has(entry.file)) fail("SIGN_MAC_FILES_NOT_RECORDED", `${path.relative(root, entry.file)} is not in the payload metadata, so its hash was never recorded`);
+    if (entry.entitlements && !existsSync(entry.entitlements)) fail("SIGN_MAC_FILES_MISSING", `entitlements file is missing: ${path.relative(root, entry.entitlements)}`);
   }
-  if (dryRun) return { schema: DEV_ARTIFACT_EVIDENCE_SCHEMA, dryRun: true, files: entries.map((entry) => ({ path: toPosix(path.relative(root, entry.file)), identifier: entry.identifier })) };
-  if (platform !== "darwin") fail("SIGN_DEV_ARTIFACT_PLATFORM", "sign-dev-artifact must run on macOS");
-  if (!evidencePath) fail("SIGN_DEV_ARTIFACT_USAGE", "--evidence requires a path");
+  if (dryRun) return { schema: SIGN_EVIDENCE_SCHEMA, dryRun: true, files: entries.map((entry) => ({ path: toPosix(path.relative(root, entry.file)), identifier: entry.identifier })) };
+  if (platform !== "darwin") fail("SIGN_MAC_FILES_PLATFORM", "sign-mac-files must run on macOS");
+  if (!evidencePath) fail("SIGN_MAC_FILES_USAGE", "--evidence requires a path");
 
   const signing = resolveSigning({ root, bundle: root, descriptor: {}, config: {}, env, run });
   if (signing.adhoc || !/^Developer ID Application:/.test(signing.identity ?? "")) {
-    throw new MacosDevelopmentSigningError("DEV_MAC_SIGNING_DEVELOPER_ID_REQUIRED", `sign-dev-artifact needs the provisioned Developer ID Application identity; got ${JSON.stringify(signing.identity)}. There is no ad hoc or Apple Development fallback.`, { identity: signing.identity });
+    throw new MacosDevelopmentSigningError("DEV_MAC_SIGNING_DEVELOPER_ID_REQUIRED", `sign-mac-files needs the provisioned Developer ID Application identity; got ${JSON.stringify(signing.identity)}. There is no ad hoc or Apple Development fallback.`, { identity: signing.identity });
   }
   const { identity, teamIdentifier } = signing;
 
@@ -122,11 +122,11 @@ export function signDevArtifact({
     const details = inspect("codesign", ["-dvv", record.file]);
     const team = /^TeamIdentifier=(.+)$/m.exec(details)?.[1]?.trim();
     const identifier = /^Identifier=(.+)$/m.exec(details)?.[1]?.trim();
-    if (!team || team !== teamIdentifier) fail("SIGN_DEV_ARTIFACT_TEAM_MISMATCH", `${rel}: expected TeamIdentifier=${teamIdentifier}, found ${team ?? "missing"}`);
-    if (!identifier || identifier !== record.identifier) fail("SIGN_DEV_ARTIFACT_IDENTIFIER_MISMATCH", `${rel}: expected Identifier=${record.identifier}, found ${identifier ?? "missing"}`);
+    if (!team || team !== teamIdentifier) fail("SIGN_MAC_FILES_TEAM_MISMATCH", `${rel}: expected TeamIdentifier=${teamIdentifier}, found ${team ?? "missing"}`);
+    if (!identifier || identifier !== record.identifier) fail("SIGN_MAC_FILES_IDENTIFIER_MISMATCH", `${rel}: expected Identifier=${record.identifier}, found ${identifier ?? "missing"}`);
     const requirement = inspect("codesign", ["-d", "-r-", record.file]);
     const designatedRequirement = /^designated => (.+)$/m.exec(requirement)?.[1]?.trim();
-    if (!designatedRequirement || /\bcdhash\b/.test(designatedRequirement)) fail("SIGN_DEV_ARTIFACT_UNSTABLE_REQUIREMENT", `${rel}: designated requirement ${JSON.stringify(designatedRequirement)} is not identity-based, so privacy grants would not survive a rebuild`);
+    if (!designatedRequirement || /\bcdhash\b/.test(designatedRequirement)) fail("SIGN_MAC_FILES_UNSTABLE_REQUIREMENT", `${rel}: designated requirement ${JSON.stringify(designatedRequirement)} is not identity-based, so privacy grants would not survive a rebuild`);
     return { path: rel, sha256Before: sha256Before.get(record.file), sha256After: record.after.sha256, identifier, teamIdentifier: team, designatedRequirement };
   });
 
@@ -140,10 +140,10 @@ export function signDevArtifact({
   rmSync(staging, { force: true });
   writeFileSync(staging, `${JSON.stringify(metadata, null, 2)}\n`, { flag: "wx" });
   renameSync(staging, metadataFile);
-  verifyDevArtifactPayload(root, metadataFile);
+  verifyPayloadHashes(root, metadataFile);
 
   const result = {
-    schema: DEV_ARTIFACT_EVIDENCE_SCHEMA, signingContract: MACOS_PORTABLE_SIGNING_CONTRACT, identity, teamIdentifier, notarized: false, built: false, published: false,
+    schema: SIGN_EVIDENCE_SCHEMA, signingContract: MACOS_PORTABLE_SIGNING_CONTRACT, identity, teamIdentifier, notarized: false, built: false, published: false,
     artifact: root, metadata: { path: toPosix(path.relative(root, metadataFile)), sha256Before: metadataBefore, sha256After: evidenceOf(metadataFile).sha256 }, files,
     ...(refreshOps.length ? { refresh: refreshOps } : {}),
   };
@@ -158,17 +158,17 @@ export function main(args = process.argv.slice(2), options = {}) {
     const index = args.indexOf(flag);
     if (index < 0) return undefined;
     const value = args[index + 1];
-    if (!value || value.startsWith("--")) fail("SIGN_DEV_ARTIFACT_USAGE", `${flag} requires a value`);
+    if (!value || value.startsWith("--")) fail("SIGN_MAC_FILES_USAGE", `${flag} requires a value`);
     return value;
   };
   try {
-    const result = signDevArtifact({
+    const result = signMacFiles({
       artifact: take("--artifact"), manifestPath: take("--manifest"), metadataPath: take("--metadata"), evidencePath: take("--evidence"),
       dryRun: args.includes("--dry-run"), ...options,
     });
     console.log(result.dryRun ? `dry-run: recorded hashes verified; would sign ${result.files.map((file) => file.path).join(", ")}` : `signed ${result.files.length} file(s) as ${result.teamIdentifier}: ${result.files.map((file) => `${file.path} (${file.identifier})`).join(", ")}`);
   } catch (error) {
-    console.error(`right-release sign-dev-artifact: ${error.code ? `[${error.code}] ` : ""}${error.message}`);
+    console.error(`right-release sign-mac-files: ${error.code ? `[${error.code}] ` : ""}${error.message}`);
     process.exitCode = 1;
   }
 }

@@ -162,7 +162,7 @@
       "type": "object",
       "additionalProperties": false,
       "anyOf": [{ "required": ["privatePackages"] }, { "required": ["check"] }],
-      "description": "Opt-in read access to private Swift package mirrors. Renders a configure step before the first build or test step and an always-run cleanup step after the last one, in the ci job, the qualification job, the release-candidate candidate job, the regenerate job and the parallel dev-artifact-mac job. Needs at least one of the lanes ci, qualification, release-candidate, regenerate or swift-check. swift.check configures native iOS XCTest in the swift-check lane. Unset renders nothing.",
+      "description": "Opt-in read access to private Swift package mirrors. Renders a configure step before the first build or test step and an always-run cleanup step after the last one, in the ci job, the qualification job, the release-candidate candidate job and the regenerate job. Needs at least one of the lanes ci, qualification, release-candidate, regenerate or swift-check. swift.check configures native iOS XCTest in the swift-check lane. Unset renders nothing.",
       "properties": {
         "check": {
           "type": "object",
@@ -285,13 +285,12 @@
     },
     "signExisting": {
       "type": "object",
-      "description": "rust-hybrid only. Manual-only lane 'sign-existing': verifies an already-qualified artifact of another run of this repository (run id, artifact id or name, source sha) through the GitHub API and signs it per file with right-release sign-dev-artifact in the protected signing environment. Never builds. Requires lane 'sign-existing' and a macOS runner in matrix.os.",
+      "description": "rust-hybrid only. Manual-only lane 'sign-existing': verifies an already-qualified artifact of another run of this repository (run id, artifact id or name, source sha) through the GitHub API and signs it per file with right-release sign-mac-files in the protected signing environment. Never builds. Requires lane 'sign-existing' and a macOS runner in matrix.os.",
       "required": ["macSignManifest", "macPayloadMetadata"],
       "additionalProperties": false,
       "properties": {
         "macSignManifest": { "type": "string", "pattern": "^(?!.*\\.\\.)(?!.*\\s)[A-Za-z0-9][A-Za-z0-9._/-]*$", "description": "Repository-relative sign manifest JSON (per-file fixed codesign identifiers, paths relative to the extracted artifact)." },
         "macPayloadMetadata": { "type": "string", "pattern": "^(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._/ -]*$", "description": "Payload metadata JSON inside the artifact, relative to the extracted artifact root." },
-        "macPayloadMetadataSource": { "type": "string", "pattern": "^(?!.*\\.\\.)(?!.*\\s)[A-Za-z0-9][A-Za-z0-9._/-]*$", "description": "Optional repository-relative path of a generated payload metadata file (for example dist/dev-macos/payload.json). When set, the unsigned dev packaging step zips the .app (wrapper layout kept) plus this file at the inner-zip root, named by macPayloadMetadata (a bare file name); the step fails if the file is missing. Needs devArtifact.mac 'sign', 'notarize' or 'unsigned'." },
         "environment": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$", "description": "Protected GitHub environment holding the Developer ID secrets. Defaults to the candidate.releaseChain signing environment, else 'release'." }
       }
     },
@@ -330,23 +329,6 @@
       "then": { "required": ["reason"] },
       "else": { "not": { "required": ["reason"] } }
     },
-    "devArtifact": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "rust-hybrid only. Dev builds on push to the default branch (never PRs). mac 'sign' Developer ID-signs (no notarization) in a separate job using the release environment; windows 'unsigned' uploads built files as-is.",
-      "properties": {
-        "mac": { "enum": ["sign", "notarize", "unsigned", "none"] },
-        "windows": { "enum": ["unsigned", "none"] },
-        "parallel": { "type": "boolean", "default": false, "description": "When true, each platform builds and stages the dev app in its own dev-artifact-<platform> job beside the QA gate job, instead of after the gate in the ci job. Requires buildScript." },
-        "buildScript": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9:_-]*$", "description": "Package script that compiles the dev app. Required when parallel is true; rejected otherwise." },
-        "retentionDays": { "type": "integer", "minimum": 1, "maximum": 90, "default": 7 },
-        "macAppPath": { "type": "string", "pattern": "^(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._/ -]*\\.app$", "description": "Repository-relative path of the built .app (required when mac is 'sign')." },
-        "macEntitlements": { "type": "string", "pattern": "^(?!.*\\.\\.)(?!.*\\s)[A-Za-z0-9][A-Za-z0-9._/-]*$", "description": "Optional repository-relative entitlements plist for codesign." },
-        "macSignManifest": { "type": "string", "pattern": "^(?!.*\\.\\.)(?!.*\\s)[A-Za-z0-9][A-Za-z0-9._/-]*$", "description": "Optional repository-relative sign manifest JSON (right-release sign-dev-artifact: per-file fixed codesign identifier, paths relative to the extracted archive). With mac 'sign', replaces codesign --deep on the .app. Requires macPayloadMetadata; not combinable with macEntitlements or mac 'notarize'." },
-        "macPayloadMetadata": { "type": "string", "pattern": "^(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._/ -]*$", "description": "Path of the payload metadata JSON (recorded hashes) inside the staged archive, relative to the extracted archive root. Required with macSignManifest." },
-        "windowsGlob": { "type": "string", "pattern": "^(?!.*\\.\\.)[A-Za-z0-9][A-Za-z0-9._/*?-]*$", "description": "Repository-relative glob of built files to upload (required when windows is 'unsigned')." }
-      }
-    },
     "candidate": {
       "type": "object",
       "required": ["buildScript", "checkScript", "admissionScript", "stageSummaryScript", "artifactRoot", "os"],
@@ -378,16 +360,6 @@
               "platform": { "enum": ["windows", "macos", "linux"] },
               "architecture": { "enum": ["x86_64", "arm64"] }
             }
-          }
-        },
-        "devQualification": {
-          "type": "object",
-          "required": ["buildScript", "journeyScript"],
-          "additionalProperties": false,
-          "description": "Optional `dev-qualification` job (Orthic-Labs/rightkit#107): builds the dev build (QA surface on) from the admitted revision and runs the app's in-app journeys against it. Gates windows-sign and macos-sign. The sealed candidate stays QA-free. Unset renders nothing.",
-          "properties": {
-            "buildScript": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9:_-]*$", "description": "Package script that builds the dev build. Must differ from candidate.buildScript." },
-            "journeyScript": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9:_-]*$", "description": "Package script that runs the in-app journeys against the dev build." }
           }
         },
         "signWindows": { "type": "boolean" },

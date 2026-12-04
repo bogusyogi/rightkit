@@ -5,7 +5,7 @@ on:
   pull_request:
   push:
     branches: [${DEFAULT_BRANCH}]
-${CI_DISPATCH_TRIGGER}permissions:
+permissions:
   contents: read
 ${CI_CONCURRENCY_COMMENT}concurrency:
   group: ${CI_CONCURRENCY_GROUP}

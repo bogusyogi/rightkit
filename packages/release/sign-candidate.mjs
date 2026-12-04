@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "./background-process.mjs";
 import { fileEvidence } from "./macos-file-evidence.mjs";
 import { readMsixSignerSubject } from "./msix-signer.mjs";
-import { signDevArtifact, verifyDevArtifactPayload } from "./sign-dev-artifact.mjs";
+import { signMacFiles, verifyPayloadHashes } from "./sign-mac-files.mjs";
 
 export const SIGN_CANDIDATE_CONTRACT = "rightkit-sign-candidate-v1";
 export const SIGN_CANDIDATE_SCHEMA = 1;
@@ -37,7 +37,7 @@ export function signCandidate({
   env = process.env, run = spawnSync, hostPlatform = process.platform,
   evidenceOf = fileEvidence, readSigner = readMsixSignerSubject,
   signWindows = (options) => defaultSignWindows({ ...options, env, run }),
-  signMac = (options) => signDevArtifact(options),
+  signMac = (options) => signMacFiles(options),
 } = {}) {
   if (!platform || !artifact || !receiptPath || !outPath) fail("SIGN_CANDIDATE_USAGE", USAGE);
   if (platform !== "win" && platform !== "mac") fail("SIGN_CANDIDATE_USAGE", `--platform must be win or mac: ${JSON.stringify(platform)}`);
@@ -48,8 +48,8 @@ export function signCandidate({
   if (!existsSync(receiptFile)) fail("SIGN_CANDIDATE_MISSING", `candidate receipt does not exist: ${receiptFile}`);
 
   let candidate;
-  try { candidate = verifyDevArtifactPayload(root, receiptFile); } catch (error) {
-    fail(`SIGN_CANDIDATE_${String(error.code ?? "RECEIPT_INVALID").replace(/^SIGN_DEV_ARTIFACT_/, "")}`, error.message);
+  try { candidate = verifyPayloadHashes(root, receiptFile); } catch (error) {
+    fail(`SIGN_CANDIDATE_${String(error.code ?? "RECEIPT_INVALID").replace(/^SIGN_MAC_FILES_/, "")}`, error.message);
   }
   const candidateSha = new Map([...candidate.recorded].map(([file, item]) => [path.relative(root, file), item.sha256]));
   const receiptSha256 = evidenceOf(receiptFile).sha256;
