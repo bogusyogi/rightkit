@@ -160,10 +160,6 @@ impl Collector {
         }
     }
 
-    pub fn limits(&self) -> Limits {
-        self.limits
-    }
-
     pub fn note(&mut self, text: impl Into<String>) {
         let text = text.into();
         if !self.notes.contains(&text) {

@@ -55,7 +55,10 @@ const KNOWN_CODES: &[&str] = &[
     "unavailable",
 ];
 
-type Out = Result<ToolOutcome, ToolOutcome>;
+/// A refusal is boxed: a `ToolOutcome` is large, and most calls succeed.
+type Refused = Box<ToolOutcome>;
+
+type Out = Result<ToolOutcome, Refused>;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -109,10 +112,10 @@ fn text<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
     args.get(key).and_then(Value::as_str)
 }
 
-fn ident_arg<'a>(args: &'a Value, key: &str, max: usize) -> Result<&'a str, ToolOutcome> {
+fn ident_arg<'a>(args: &'a Value, key: &str, max: usize) -> Result<&'a str, Refused> {
     match text(args, key) {
         Some(value) if is_ident(value, max) => Ok(value),
-        _ => Err(invalid()),
+        _ => Err(Box::new(invalid())),
     }
 }
 
@@ -124,7 +127,7 @@ fn is_base64(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '='))
 }
 
-fn params_from(value: Option<&Value>) -> Result<BTreeMap<String, String>, ToolOutcome> {
+fn params_from(value: Option<&Value>) -> Result<BTreeMap<String, String>, Refused> {
     let mut out = BTreeMap::new();
     let Some(value) = value else {
         return Ok(out);
@@ -135,7 +138,7 @@ fn params_from(value: Option<&Value>) -> Result<BTreeMap<String, String>, ToolOu
             Value::String(s) => s.clone(),
             Value::Bool(b) => b.to_string(),
             Value::Number(n) => n.to_string(),
-            _ => return Err(invalid()),
+            _ => return Err(Box::new(invalid())),
         };
         out.insert(name.clone(), rendered);
     }
@@ -271,8 +274,9 @@ impl VaultToolProvider {
         Ok(session)
     }
 
-    fn open_session(&self) -> Result<Arc<Session>, ToolOutcome> {
-        self.session().map_err(engine_outcome)
+    fn open_session(&self) -> Result<Arc<Session>, Refused> {
+        self.session()
+            .map_err(|failure| Box::new(engine_outcome(failure)))
     }
 
     fn forget(&self, generation: u64) {
@@ -282,14 +286,14 @@ impl VaultToolProvider {
         }
     }
 
-    fn ask(&self, session: &Session, method: &str, params: Value) -> Result<Value, ToolOutcome> {
+    fn ask(&self, session: &Session, method: &str, params: Value) -> Result<Value, Refused> {
         match self.engine.call(session.generation, method, params) {
             Ok(value) => Ok(value),
             Err(failure) => {
                 if failure == EngineFailure::SessionLost {
                     self.forget(session.generation);
                 }
-                Err(engine_outcome(failure))
+                Err(Box::new(engine_outcome(failure)))
             }
         }
     }
@@ -297,7 +301,7 @@ impl VaultToolProvider {
     fn tool_list_services(&self, args: &Value) -> Out {
         let filter = match text(args, "service_filter") {
             Some(f) if is_ident(f, 64) => Some(f),
-            Some(_) => return Err(invalid()),
+            Some(_) => return Err(Box::new(invalid())),
             None => None,
         };
         let session = self.open_session()?;
@@ -330,7 +334,7 @@ impl VaultToolProvider {
         let reason = text(args, "reason").ok_or_else(invalid)?;
         let target = match text(args, "target") {
             Some(t) if is_target(t) => Some(t),
-            Some(_) => return Err(invalid()),
+            Some(_) => return Err(Box::new(invalid())),
             None => None,
         };
         let duration = match args.get("duration_seconds") {
@@ -422,7 +426,7 @@ impl VaultToolProvider {
         let view = view.cleaned();
         // Only this principal's own receipts, whatever the engine sent.
         if view.principal_id != session.principal_id || view.receipt_id != receipt_id {
-            return Err(ToolOutcome::failure(ToolStatus::Denied, "denied"));
+            return Err(Box::new(ToolOutcome::failure(ToolStatus::Denied, "denied")));
         }
         let mut outcome = ToolOutcome::new(ToolStatus::Ok);
         outcome.receipt_id = Some(view.receipt_id.clone());
@@ -497,7 +501,7 @@ impl VaultToolProvider {
         let task_id = ident_arg(args, "task_id", 128)?;
         let idempotency_key = match text(args, "idempotency_key") {
             Some(k) if is_ident(k, 128) => Some(k),
-            Some(_) => return Err(invalid()),
+            Some(_) => return Err(Box::new(invalid())),
             None => None,
         };
         let params = params_from(args.get("params"))?;
@@ -515,7 +519,7 @@ impl VaultToolProvider {
         )?;
         let answer: CallAnswer = serde_json::from_value(reply).map_err(|_| transport())?;
         if answer.status == ToolStatus::Cancelled {
-            return Err(transport());
+            return Err(Box::new(transport()));
         }
         let mut outcome = ToolOutcome::new(answer.status);
         outcome.request_id = answer.request_id.filter(|id| is_ident(id, 128));
@@ -527,19 +531,19 @@ impl VaultToolProvider {
         match answer.status {
             ToolStatus::Ok => {
                 let Some(result) = answer.result else {
-                    return Err(transport());
+                    return Err(Box::new(transport()));
                 };
                 if result.value.to_string().len() > MAX_RESULT_BYTES {
-                    return Err(ToolOutcome::failure(
+                    return Err(Box::new(ToolOutcome::failure(
                         ToolStatus::ResponseRejected,
                         "response_rejected",
-                    ));
+                    )));
                 }
                 outcome.result = Some(result.value);
                 outcome.truncated = Some(result.truncated);
             }
             ToolStatus::ApprovalRequired if outcome.request_id.is_none() => {
-                return Err(transport());
+                return Err(Box::new(transport()));
             }
             _ => {}
         }
@@ -583,7 +587,8 @@ impl ToolProvider for VaultToolProvider {
             _ => return Err(McpError::ToolNotFound(safe_name(name))),
         };
         let outcome = match outcome {
-            Ok(outcome) | Err(outcome) => outcome,
+            Ok(outcome) => outcome,
+            Err(outcome) => *outcome,
         };
         Ok(outcome.into_tool_result())
     }
