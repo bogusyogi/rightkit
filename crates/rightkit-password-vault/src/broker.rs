@@ -137,6 +137,51 @@ impl Handler for VaultHandler {
     }
 }
 
+/// The broker's vault as a `rightkit-job-queue` command set, for the window's own channel to the engine (stdio). It
+/// is the same vault the service serves, and every call through it counts as activity for the idle lock, so a vault
+/// unlocked from the window still locks when the window goes quiet. The window is the engine's own parent, so no
+/// signature check applies here.
+struct WindowCommands {
+    commands: Arc<VaultCommands>,
+    idle: Arc<Mutex<Idle>>,
+}
+
+impl crate::engine::CommandSet for WindowCommands {
+    fn methods(&self) -> Vec<String> {
+        METHODS.iter().map(|m| (*m).to_string()).collect()
+    }
+
+    fn call(
+        &self,
+        method: &str,
+        params: &Value,
+        dry_run: bool,
+        _emit: &crate::engine::Sink,
+    ) -> crate::engine::JobResult<Value> {
+        if dry_run {
+            return Ok(json!({ "dry_run": true, "method": method }));
+        }
+        let result = self.commands.dispatch(method, params);
+        if let Ok(mut idle) = self.idle.lock() {
+            idle.last_call = Instant::now();
+            idle.armed = method != "vault.lock";
+        }
+        result
+    }
+
+    fn shutdown(&self) {
+        let _locked = lock_commands(&self.commands, &self.idle).is_ok();
+    }
+}
+
+fn lock_commands(commands: &VaultCommands, idle: &Mutex<Idle>) -> Result<(), JobError> {
+    commands.dispatch("vault.lock", &Value::Null)?;
+    if let Ok(mut idle) = idle.lock() {
+        idle.armed = false;
+    }
+    Ok(())
+}
+
 /// A running broker. Dropping it stops the idle lock and the service and locks the vault.
 pub struct Broker {
     service: Service,
@@ -193,6 +238,15 @@ impl Broker {
     /// Drop the keys now. The host calls it on session lock, suspend and user switch.
     pub fn lock_now(&self) -> Result<(), ServiceError> {
         lock(&self.commands, &self.idle)
+    }
+
+    /// The same vault as a command set for the window's own channel to the engine. Calls through it keep the idle
+    /// lock's clock, as service calls do; it needs no signature check because only the engine's parent holds it.
+    pub fn command_set(&self) -> Arc<dyn crate::engine::CommandSet> {
+        Arc::new(WindowCommands {
+            commands: self.commands.clone(),
+            idle: self.idle.clone(),
+        })
     }
 
     /// Whether the idle lock is running. It is not when its thread could not start; the host should then

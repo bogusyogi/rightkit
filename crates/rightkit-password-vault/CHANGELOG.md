@@ -6,6 +6,7 @@
 - Proven by the registry consumer recipe: the broker starts, refuses an unsigned caller and a method off the CLI list, and locks on the host's signal.
 - Feature `client`: `client::VaultClient`, the CLI's side of the broker. It connects with `Client::connect_expecting`, so the program serving the vault must be the expected engine executable before any byte is sent; the suite root ignores the environment unless `ClientOptions::honour_env_overrides` is set; every connect and call is bounded (10 s by default); only the CLI methods are reachable. Answers are `client::Outcome`, the CLI output contract (`version`, `request_id`, `status`, `error_code?`, `result?`, `receipt_id?`, `expires_at?`) with exit codes ok 0, approval_required 10, denied 11, unavailable 12, expired 13, invalid_request 14, transport failure 15. An error carries a fixed code, never the host's message.
 - Proven by the registry consumer recipe: a client whose expectation names another program is refused with transport failure (exit 15), and the exit code table.
+- `Broker::command_set`: the broker's vault as a command set for the window's own channel to the engine, so the window and the service share one vault and window calls keep the idle lock's clock.
 
 ## 0.1.0
 
