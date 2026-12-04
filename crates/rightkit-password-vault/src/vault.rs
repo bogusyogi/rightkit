@@ -1,22 +1,67 @@
 //! The vault: one encrypted file, locked until the password and the Secret Key open it.
 //!
 //! On disk everything about an item is sealed: its kind, title, user name, origins and secrets. The file
-//! shows only ids, revision counters, timestamps and which collection an item is in. Nothing decrypted is
-//! written anywhere; `lock` drops every key.
+//! shows only ids, revision graph (revision ids, parents, key epochs, counters), timestamps and which collection an
+//! item is in. Nothing decrypted is written anywhere; `lock` drops every key.
+//!
+//! # Revisions, heads, tombstones (file format `rightkit-password-vault/2`)
+//!
+//! An item is a graph of revisions. Each revision has a random 128-bit id (`rev_` and 32 hex digits), the ids of its
+//! parents, the collection key epoch it is sealed under, and its own item key. Its two envelopes (item key wrapped
+//! by the epoch key, body sealed by the item key) are bound by `keys::RevAad`: vault id (the account id), collection
+//! id, item id, revision id and epoch. A **head** is a revision no other revision names as a parent; it is derived,
+//! never stored, so it cannot disagree with the graph. One head is the normal case. More than one is a conflict
+//! (an edit made on two devices, or an edit against a delete): the item stays readable through its newest live
+//! head, both heads are kept, [`Vault::conflicts`] lists them and only [`Vault::resolve`] merges them.
+//!
+//! Only heads keep sealed content. When a revision gains a child its key and body are dropped, leaving a stub (id,
+//! parents, epoch, counter, time) so the graph still knows it. This keeps the old guarantee that an overwritten
+//! secret is gone. A host that syncs must therefore export a revision right after writing it
+//! ([`Vault::export_revision`]).
+//!
+//! `delete` writes a tombstone revision (no content) that remembers when it may be purged. A tombstoned item reads
+//! as absent (`Error::Unknown("item")`), is not listed or counted, and cannot be saved over. [`Vault::purge_tombstones`]
+//! drops items whose every head is a tombstone past its retention time.
+//!
+//! # Migration from format 1
+//!
+//! A format 1 file holds one record per item with a revision counter. On `open` each record becomes an item with one
+//! revision, in memory only: its id is derived (SHA-256 over a fixed domain, the account, collection, item and
+//! counter, first 16 bytes, so every open of the same file derives the same id), its epoch is the epoch of its
+//! collection's only key (1 for every file this crate ever wrote), it has no parents and it is marked `legacy`. A legacy
+//! revision keeps opening under its old binding (the counter). The next write of any kind persists the file as
+//! format 2, which an older build refuses to open (unknown format) instead of misreading. A legacy revision is
+//! re-sealed under the format 2 binding when it is exported, and is replaced whenever the item is saved.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
 use crate::keys::{
-    account_unlock_key, new_salt, open, seal, unwrap_key, wrap_key, Aad, Envelope, KdfParams,
-    SecretKey, FORMAT,
+    account_unlock_key, keys_equal, new_salt, open, seal, unwrap_key, wrap_key, Aad, Envelope,
+    KdfParams, RevAad, SecretKey, FORMAT,
 };
 use crate::origin::{fills_on, Origin};
-use crate::secret::{random_id, Key, SecretString};
+use crate::secret::{hex_encode, random_id, Key, SecretString};
+
+/// The vault file's format string once it carries revision graphs. `keys::FORMAT` (format 1) stays in every AAD.
+const FILE_FORMAT_V2: &str = "rightkit-password-vault/2";
+/// The format string of an exported revision envelope.
+const ENVELOPE_FORMAT: &str = "rightkit-password-vault/revision/1";
+/// How long a tombstone is kept before `purge_tombstones` may drop it: 30 days.
+pub const TOMBSTONE_RETENTION_SECS: u64 = 30 * 24 * 60 * 60;
+/// Most parents one revision may name (the sync crate's limit).
+const MAX_PARENTS: usize = 16;
+/// Largest serialized revision envelope `RevisionEnvelope::from_bytes` reads.
+const MAX_ENVELOPE_BYTES: usize = 1024 * 1024;
+/// Stub revisions are compacted when an item holds more than this many revisions.
+const MAX_REVISIONS_PER_ITEM: usize = 256;
 
 /// What kind of credential an item is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -59,16 +104,65 @@ impl Drop for Body {
     }
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+struct StoredEpochKey {
+    epoch: u64,
+    key: Envelope,
+}
+
 #[derive(Serialize, Deserialize)]
 struct StoredCollection {
     id: String,
+    /// The current (newest) key epoch. `key` is that epoch's key.
     epoch: u64,
     key: Envelope,
+    /// Sealed by the current epoch's key, bound to the current epoch; re-sealed whenever the current epoch moves.
     name: Envelope,
+    /// Every earlier epoch's key, wrapped like `key`, so old revisions stay readable.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    old_keys: Vec<StoredEpochKey>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// One revision of an item. A revision that is not a head has no `key` and `body` (a stub); a tombstone never has.
+#[derive(Serialize, Deserialize)]
+struct StoredRevision {
+    /// `rev_` and 32 hex digits (random), or the derived id of a migrated format 1 record.
+    id: String,
+    /// The collection this revision was sealed for (part of its binding).
+    collection: String,
+    /// Sorted, unique.
+    parents: Vec<String>,
+    epoch: u64,
+    /// Depth counter for display (`ItemSummary::revision`). Bound by the AAD only for `legacy` revisions.
+    n: u64,
+    updated_at: u64,
+    #[serde(default, skip_serializing_if = "is_false")]
+    legacy: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    tombstone: bool,
+    /// For a tombstone: the Unix time after which `purge_tombstones` may drop it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    purge_after: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<Envelope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    body: Option<Envelope>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct StoredItem {
+    id: String,
+    collection: String,
+    revisions: Vec<StoredRevision>,
+}
+
+/// An item record of a format 1 file.
+#[derive(Deserialize)]
+struct LegacyItem {
     id: String,
     collection: String,
     revision: u64,
@@ -77,7 +171,14 @@ struct StoredItem {
     body: Envelope,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ItemRecord {
+    Current(StoredItem),
+    Legacy(LegacyItem),
+}
+
+#[derive(Serialize)]
 struct VaultFile {
     format: String,
     account: String,
@@ -86,6 +187,20 @@ struct VaultFile {
     root_key: Envelope,
     collections: Vec<StoredCollection>,
     items: Vec<StoredItem>,
+    #[serde(flatten)]
+    extra: BTreeMap<String, serde_json::Value>,
+}
+
+/// The file as read: either format's items.
+#[derive(Deserialize)]
+struct RawVaultFile {
+    format: String,
+    account: String,
+    kdf: KdfParams,
+    salt: String,
+    root_key: Envelope,
+    collections: Vec<StoredCollection>,
+    items: Vec<ItemRecord>,
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
 }
@@ -132,13 +247,213 @@ pub struct ItemDraft {
     pub secrets: BTreeMap<String, SecretString>,
 }
 
+/// One head revision of an item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadInfo {
+    /// The revision id.
+    pub revision: String,
+    pub parents: Vec<String>,
+    pub epoch: u64,
+    pub updated_at: u64,
+    pub tombstone: bool,
+    /// The non-secret view of this head. `None` for a tombstone.
+    pub summary: Option<ItemSummary>,
+}
+
+/// An item with more than one head that is still readable (at least one live head).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conflict {
+    pub item: String,
+    pub collection: String,
+    /// Oldest first (by time, then id).
+    pub heads: Vec<HeadInfo>,
+}
+
+/// What `import_revision` did with a revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportOutcome {
+    /// Stored. Its parents are all known (or it starts a new item), so it extends the item's history.
+    Attached,
+    /// Stored as a head that does not connect to what this vault holds (a parent is unknown, or it is a second root).
+    /// It shows as a conflict if the item already has another head.
+    Detached,
+    /// This revision was already held, unchanged. Nothing was written.
+    AlreadyKnown,
+}
+
+/// The result of `import_revision`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportReport {
+    pub item: String,
+    pub revision: String,
+    pub outcome: ImportOutcome,
+    /// How many heads the item has now.
+    pub heads: usize,
+}
+
+/// A collection key handed out for key distribution. Zeroed on drop; not `Clone`, `Display` or `Serialize`.
+pub struct CollectionKeyExport {
+    collection: String,
+    epoch: u64,
+    key: Zeroizing<[u8; 32]>,
+}
+
+impl CollectionKeyExport {
+    pub fn collection(&self) -> &str {
+        &self.collection
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// The raw key. Hand it only to the key distribution that wraps it to a device.
+    pub fn expose(&self) -> &[u8; 32] {
+        &self.key
+    }
+}
+
+impl core::fmt::Debug for CollectionKeyExport {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            f,
+            "CollectionKeyExport({}, epoch {}, 32 bytes)",
+            self.collection, self.epoch
+        )
+    }
+}
+
+/// One item revision as ciphertext, for another device. It holds the revision id, the parents, the epoch and the two
+/// sealed values; no plaintext. Serialize it with [`RevisionEnvelope::to_bytes`] and carry it as the sync
+/// operation's ciphertext. A tombstone envelope has no sealed values, so the vault cannot authenticate it by itself:
+/// the transport's signature must (the sync crate verifies it before the host imports).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevisionEnvelope {
+    format: String,
+    vault: String,
+    collection: String,
+    item: String,
+    revision: String,
+    parents: Vec<String>,
+    epoch: u64,
+    tombstone: bool,
+    updated_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key: Option<Envelope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    body: Option<Envelope>,
+}
+
+impl RevisionEnvelope {
+    pub fn collection(&self) -> &str {
+        &self.collection
+    }
+
+    pub fn item(&self) -> &str {
+        &self.item
+    }
+
+    /// The vault's revision id (not the sync operation's revision id).
+    pub fn revision(&self) -> &str {
+        &self.revision
+    }
+
+    pub fn parents(&self) -> &[String] {
+        &self.parents
+    }
+
+    /// The collection key epoch the content is sealed under. The sync operation's `key_epoch` must equal it.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    pub fn is_tombstone(&self) -> bool {
+        self.tombstone
+    }
+
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        serde_json::to_vec(self).map_err(|_| Error::Format("revision envelope"))
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<RevisionEnvelope> {
+        if bytes.len() > MAX_ENVELOPE_BYTES {
+            return Err(Error::Format("revision envelope too large"));
+        }
+        let envelope: RevisionEnvelope =
+            serde_json::from_slice(bytes).map_err(|_| Error::Format("revision envelope"))?;
+        envelope.check_shape()?;
+        Ok(envelope)
+    }
+
+    /// Everything that can be checked without a key.
+    fn check_shape(&self) -> Result<()> {
+        let bad = |reason: &'static str| Error::Invalid {
+            what: "revision envelope",
+            reason,
+        };
+        if self.format != ENVELOPE_FORMAT {
+            return Err(bad("unknown envelope version"));
+        }
+        if !valid_id(&self.vault)
+            || !valid_id(&self.collection)
+            || !valid_id(&self.item)
+            || !valid_id(&self.revision)
+        {
+            return Err(bad("an id is not well formed"));
+        }
+        if self.epoch == 0 {
+            return Err(bad("key epoch starts at 1"));
+        }
+        if self.parents.len() > MAX_PARENTS {
+            return Err(bad("too many parents"));
+        }
+        let mut previous: Option<&String> = None;
+        for parent in &self.parents {
+            if !valid_id(parent) || previous.is_some_and(|p| p >= parent) {
+                return Err(bad("parents must be valid, sorted and unique"));
+            }
+            if *parent == self.revision {
+                return Err(bad("a revision cannot be its own parent"));
+            }
+            previous = Some(parent);
+        }
+        if self.tombstone {
+            if self.key.is_some() || self.body.is_some() {
+                return Err(bad("a tombstone carries no content"));
+            }
+            if self.parents.is_empty() {
+                return Err(bad("a tombstone needs a parent"));
+            }
+        } else if self.key.is_none() || self.body.is_none() {
+            return Err(bad("a live revision carries its sealed content"));
+        }
+        Ok(())
+    }
+}
+
+struct CollectionKeys {
+    current: u64,
+    keys: BTreeMap<u64, Key>,
+}
+
+impl CollectionKeys {
+    fn key(&self, epoch: u64) -> Result<&Key> {
+        self.keys.get(&epoch).ok_or(Error::Authentication)
+    }
+
+    fn current_key(&self) -> Result<&Key> {
+        self.key(self.current)
+    }
+}
+
 struct Unlocked {
     root: Key,
-    collections: BTreeMap<String, Key>,
+    collections: BTreeMap<String, CollectionKeys>,
 }
 
 pub struct Vault {
-    path: PathBuf,
+    /// `None` for a vault that lives in memory only (`create_in_memory`, `open_from_bytes`): `persist` writes nothing.
+    path: Option<PathBuf>,
     file: VaultFile,
     unlocked: Option<Unlocked>,
 }
@@ -153,6 +468,255 @@ fn root_aad(account: &str) -> Aad<'_> {
     }
 }
 
+fn collection_key_aad<'a>(account: &'a str, collection: &'a str, epoch: u64) -> Aad<'a> {
+    Aad {
+        account,
+        purpose: "collection-key",
+        collection,
+        item: "",
+        revision: epoch,
+    }
+}
+
+fn collection_name_aad<'a>(account: &'a str, collection: &'a str, epoch: u64) -> Aad<'a> {
+    Aad {
+        account,
+        purpose: "collection-name",
+        collection,
+        item: "",
+        revision: epoch,
+    }
+}
+
+/// Ids are bound into associated data and written to the file and the wire: keep them short and plain.
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':'))
+}
+
+/// The id a migrated format 1 revision gets. Deterministic, so every open of one file agrees on it.
+fn legacy_revision_id(account: &str, collection: &str, item: &str, counter: u64) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(b"rightkit-password-vault/legacy-revision/1\0");
+    for field in [account, collection, item] {
+        hasher.update((field.len() as u32).to_be_bytes());
+        hasher.update(field.as_bytes());
+    }
+    hasher.update(counter.to_be_bytes());
+    let digest = hasher.finalize();
+    let bytes: &[u8] = digest.as_ref();
+    let mut id = String::from("rev_");
+    id.push_str(&hex_encode(bytes.get(..16).unwrap_or(bytes)));
+    id
+}
+
+fn conflict_error() -> Error {
+    Error::Invalid {
+        what: "item",
+        reason: "has conflicting revisions; resolve them first",
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn system_now() -> Result<u64> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .map_err(|_| Error::Invalid {
+            what: "clock",
+            reason: "the system clock is before 1970",
+        })
+}
+
+/// The heads of an item: revisions no revision names as a parent. Oldest first, by time then id.
+fn heads_of(item: &StoredItem) -> Vec<&StoredRevision> {
+    let named: BTreeSet<&str> = item
+        .revisions
+        .iter()
+        .flat_map(|r| r.parents.iter().map(String::as_str))
+        .collect();
+    let mut heads: Vec<&StoredRevision> = item
+        .revisions
+        .iter()
+        .filter(|r| !named.contains(r.id.as_str()))
+        .collect();
+    heads.sort_by(|a, b| (a.updated_at, &a.id).cmp(&(b.updated_at, &b.id)));
+    heads
+}
+
+/// The head the item reads as: the newest live one. `None` when every head is a tombstone.
+fn primary_live(item: &StoredItem) -> Option<&StoredRevision> {
+    heads_of(item).into_iter().rev().find(|r| !r.tombstone)
+}
+
+/// Drop the sealed content of every revision that is not a head, and compact old stubs.
+fn prune(item: &mut StoredItem) {
+    let head_ids: BTreeSet<String> = heads_of(item).iter().map(|r| r.id.clone()).collect();
+    for revision in item.revisions.iter_mut() {
+        if !head_ids.contains(&revision.id) {
+            revision.key = None;
+            revision.body = None;
+        }
+    }
+    if item.revisions.len() <= MAX_REVISIONS_PER_ITEM {
+        return;
+    }
+    // Keep the heads and the parents of heads (they anchor what a conflict diverged from); drop the oldest of the rest.
+    let anchored: BTreeSet<String> = item
+        .revisions
+        .iter()
+        .filter(|r| head_ids.contains(&r.id))
+        .flat_map(|r| r.parents.iter().cloned())
+        .chain(head_ids.iter().cloned())
+        .collect();
+    let mut removable: Vec<(u64, u64, String)> = item
+        .revisions
+        .iter()
+        .filter(|r| !anchored.contains(&r.id))
+        .map(|r| (r.n, r.updated_at, r.id.clone()))
+        .collect();
+    removable.sort();
+    let excess = item.revisions.len() - MAX_REVISIONS_PER_ITEM;
+    let drop_ids: BTreeSet<String> = removable
+        .into_iter()
+        .take(excess)
+        .map(|(_, _, id)| id)
+        .collect();
+    item.revisions.retain(|r| !drop_ids.contains(&r.id));
+}
+
+/// Would adding revision `new_id` with these parents close a loop in the graph the item already holds?
+fn would_cycle(item: &StoredItem, new_id: &str, parents: &[String]) -> bool {
+    let by_id: BTreeMap<&str, &StoredRevision> = item
+        .revisions
+        .iter()
+        .map(|r| (r.id.as_str(), r))
+        .collect();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    let mut stack: Vec<&str> = parents.iter().map(String::as_str).collect();
+    while let Some(id) = stack.pop() {
+        if id == new_id {
+            return true;
+        }
+        if !seen.insert(id) {
+            continue;
+        }
+        if let Some(revision) = by_id.get(id) {
+            stack.extend(revision.parents.iter().map(String::as_str));
+        }
+    }
+    false
+}
+
+/// Read either file format into the current shape. A format 1 file is converted in memory (see the module docs).
+fn migrate(raw: RawVaultFile) -> Result<VaultFile> {
+    let legacy_file = if raw.format == FORMAT {
+        true
+    } else if raw.format == FILE_FORMAT_V2 {
+        false
+    } else {
+        return Err(Error::Format("unknown format version"));
+    };
+    let RawVaultFile {
+        account,
+        kdf,
+        salt,
+        root_key,
+        collections,
+        items: records,
+        extra,
+        ..
+    } = raw;
+    let mut items = Vec::with_capacity(records.len());
+    for record in records {
+        match (record, legacy_file) {
+            (ItemRecord::Legacy(old), true) => {
+                let epoch = collections
+                    .iter()
+                    .find(|c| c.id == old.collection)
+                    .map_or(1, |c| c.epoch);
+                items.push(StoredItem {
+                    revisions: vec![StoredRevision {
+                        id: legacy_revision_id(&account, &old.collection, &old.id, old.revision),
+                        collection: old.collection.clone(),
+                        parents: Vec::new(),
+                        epoch,
+                        n: old.revision,
+                        updated_at: old.updated_at,
+                        legacy: true,
+                        tombstone: false,
+                        purge_after: None,
+                        key: Some(old.key),
+                        body: Some(old.body),
+                    }],
+                    id: old.id,
+                    collection: old.collection,
+                });
+            }
+            (ItemRecord::Current(item), false) => items.push(item),
+            _ => return Err(Error::Format("malformed")),
+        }
+    }
+    let file = VaultFile {
+        format: FILE_FORMAT_V2.to_string(),
+        account,
+        kdf,
+        salt,
+        root_key,
+        collections,
+        items,
+        extra,
+    };
+    validate(&file)?;
+    Ok(file)
+}
+
+/// Structure a hostile or damaged file must not be able to break: unique ids, sane epochs, an item that always has a
+/// head (a loop in the parent links would hide the item).
+fn validate(file: &VaultFile) -> Result<()> {
+    let bad = Error::Format("malformed");
+    let mut collection_ids = BTreeSet::new();
+    for c in &file.collections {
+        if !collection_ids.insert(c.id.as_str()) || c.epoch == 0 {
+            return Err(bad);
+        }
+        let mut epochs = BTreeSet::new();
+        for old in &c.old_keys {
+            if old.epoch == 0 || old.epoch >= c.epoch || !epochs.insert(old.epoch) {
+                return Err(bad);
+            }
+        }
+    }
+    let mut item_ids = BTreeSet::new();
+    for item in &file.items {
+        if !item_ids.insert(item.id.as_str())
+            || item.revisions.is_empty()
+            || item.revisions.len() > 4 * MAX_REVISIONS_PER_ITEM
+        {
+            return Err(bad);
+        }
+        let mut revision_ids = BTreeSet::new();
+        for r in &item.revisions {
+            let content = (r.key.is_some(), r.body.is_some());
+            let sound = content.0 == content.1
+                && !(r.tombstone && content.0)
+                && r.parents.len() <= MAX_PARENTS
+                && r.epoch != 0
+                && revision_ids.insert(r.id.as_str());
+            if !sound {
+                return Err(bad);
+            }
+        }
+        if heads_of(item).is_empty() {
+            return Err(bad);
+        }
+    }
+    Ok(())
+}
+
 impl Vault {
     /// Create a vault file with one collection and return it unlocked, with the Emergency Kit.
     /// Refuses to overwrite an existing file.
@@ -162,15 +726,30 @@ impl Vault {
         first_collection: &str,
         kdf: KdfParams,
     ) -> Result<(Vault, EmergencyKit)> {
-        if password.chars().count() < 8 {
-            return Err(Error::Invalid {
-                what: "password",
-                reason: "must be at least 8 characters",
-            });
-        }
+        check_password(password)?;
         if path.exists() {
             return Err(Error::AlreadyExists);
         }
+        Self::create_at(Some(path.to_path_buf()), password, first_collection, kdf)
+    }
+
+    /// A vault that lives in memory only: `create` without a path, a file or the exists check. Nothing is ever
+    /// written; [`Vault::to_bytes`] gives the sealed file for the caller to store.
+    pub fn create_in_memory(
+        password: &str,
+        first_collection: &str,
+        kdf: KdfParams,
+    ) -> Result<(Vault, EmergencyKit)> {
+        Self::create_at(None, password, first_collection, kdf)
+    }
+
+    fn create_at(
+        path: Option<PathBuf>,
+        password: &str,
+        first_collection: &str,
+        kdf: KdfParams,
+    ) -> Result<(Vault, EmergencyKit)> {
+        check_password(password)?;
         kdf.validate()?;
         let account = random_id("acct_")?;
         let secret_key = SecretKey::generate()?;
@@ -178,7 +757,7 @@ impl Vault {
         let unlock_key = account_unlock_key(password, &secret_key, &salt, kdf, &account)?;
         let root = Key::random()?;
         let file = VaultFile {
-            format: FORMAT.to_string(),
+            format: FILE_FORMAT_V2.to_string(),
             root_key: wrap_key(&unlock_key, &root_aad(&account), &root)?,
             account: account.clone(),
             kdf,
@@ -188,7 +767,7 @@ impl Vault {
             extra: BTreeMap::new(),
         };
         let mut vault = Vault {
-            path: path.to_path_buf(),
+            path,
             file,
             unlocked: Some(Unlocked {
                 root,
@@ -205,24 +784,49 @@ impl Vault {
         ))
     }
 
-    /// Read a vault file. The vault is locked until `unlock`.
+    /// Read a vault file (format 1 or 2; see the module docs for the migration). The vault is locked until `unlock`.
+    /// Opening writes nothing.
     pub fn open(path: &Path) -> Result<Vault> {
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Error::NotFound),
             Err(e) => return Err(Error::Io(e.kind().to_string())),
         };
-        let file: VaultFile =
-            serde_json::from_slice(&bytes).map_err(|_| Error::Format("malformed"))?;
-        if file.format != FORMAT {
-            return Err(Error::Format("unknown format version"));
-        }
+        let mut vault = Self::open_from_bytes(&bytes)?;
+        vault.path = Some(path.to_path_buf());
+        Ok(vault)
+    }
+
+    /// `open` over the bytes of a vault file (format 1 or 2): parse, migrate, validate the cost. Locked, and in
+    /// memory only: `persist` writes nothing.
+    pub fn open_from_bytes(bytes: &[u8]) -> Result<Vault> {
+        let raw: RawVaultFile =
+            serde_json::from_slice(bytes).map_err(|_| Error::Format("malformed"))?;
+        let file = migrate(raw)?;
         file.kdf.validate()?;
         Ok(Vault {
-            path: path.to_path_buf(),
+            path: None,
             file,
             unlocked: None,
         })
+    }
+
+    /// The vault file's bytes: compact JSON of sealed data only, the same content `persist` writes. Works locked.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        serde_json::to_vec(&self.file).map_err(|_| Error::Format("vault file"))
+    }
+
+    /// Ids of every head revision of an item, tombstone heads included. Decrypts nothing. `Unknown("item")` if absent.
+    pub fn head_ids(&self, id: &str) -> Result<Vec<String>> {
+        Ok(heads_of(self.stored(id)?)
+            .into_iter()
+            .map(|r| r.id.clone())
+            .collect())
+    }
+
+    /// The id of the head the item reads through. `Unknown("item")` if the item is deleted or absent.
+    pub fn primary_revision(&self, id: &str) -> Result<String> {
+        Ok(self.visible(id)?.1.id.clone())
     }
 
     pub fn account(&self) -> &str {
@@ -249,23 +853,37 @@ impl Vault {
     }
 
     /// Open the key hierarchy from an Account Root Key that something other than the password and the Secret Key
-    /// released (a device record, `device.rs`). Every collection key must open under it, so a root that is not this
-    /// vault's root (a stale or foreign device record) answers `UnlockFailed` and leaves the vault locked. A vault
-    /// always has at least one collection (`create` adds it and none can be removed), so that check always runs.
+    /// released (a device record, `device.rs`). Every collection key, at every epoch, must open under it, so a root
+    /// that is not this vault's root (a stale or foreign device record) answers `UnlockFailed` and leaves the vault
+    /// locked. A vault always has at least one collection (`create` adds it and none can be removed), so that check
+    /// always runs.
     pub(crate) fn unlock_with_root(&mut self, root: Key) -> Result<()> {
         let account = self.file.account.clone();
         let mut collections = BTreeMap::new();
         for c in &self.file.collections {
-            let aad = Aad {
-                account: &account,
-                purpose: "collection-key",
-                collection: &c.id,
-                item: "",
-                revision: c.epoch,
-            };
+            let mut keys = BTreeMap::new();
+            keys.insert(
+                c.epoch,
+                unwrap_key(&root, &collection_key_aad(&account, &c.id, c.epoch), &c.key)
+                    .map_err(|_| Error::UnlockFailed)?,
+            );
+            for old in &c.old_keys {
+                keys.insert(
+                    old.epoch,
+                    unwrap_key(
+                        &root,
+                        &collection_key_aad(&account, &c.id, old.epoch),
+                        &old.key,
+                    )
+                    .map_err(|_| Error::UnlockFailed)?,
+                );
+            }
             collections.insert(
                 c.id.clone(),
-                unwrap_key(&root, &aad, &c.key).map_err(|_| Error::UnlockFailed)?,
+                CollectionKeys {
+                    current: c.epoch,
+                    keys,
+                },
             );
         }
         self.unlocked = Some(Unlocked { root, collections });
@@ -309,31 +927,80 @@ impl Vault {
                 reason: "must be 1 to 120 characters",
             });
         }
-        let account = self.file.account.clone();
         let id = random_id("col_")?;
         let key = Key::random()?;
-        let key_aad = Aad {
-            account: &account,
-            purpose: "collection-key",
-            collection: &id,
-            item: "",
-            revision: 1,
-        };
-        let name_aad = Aad {
-            account: &account,
-            purpose: "collection-name",
-            collection: &id,
-            item: "",
-            revision: 1,
-        };
+        self.insert_collection(id, name, 1, key)
+    }
+
+    /// Add a collection that exists on another device, under its id, name and key epoch. The key is the one the
+    /// other device holds at `epoch` (from key distribution). Earlier epochs, if any, come with
+    /// `import_collection_key`. An id that is already here answers `AlreadyExists`.
+    pub fn adopt_collection(
+        &mut self,
+        id: &str,
+        name: &str,
+        epoch: u64,
+        key: &[u8; 32],
+    ) -> Result<Collection> {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 120 {
+            return Err(Error::Invalid {
+                what: "collection name",
+                reason: "must be 1 to 120 characters",
+            });
+        }
+        if !valid_id(id) {
+            return Err(Error::Invalid {
+                what: "collection id",
+                reason: "is not well formed",
+            });
+        }
+        if epoch == 0 {
+            return Err(Error::Invalid {
+                what: "key epoch",
+                reason: "starts at 1",
+            });
+        }
+        self.keys()?;
+        if self.file.collections.iter().any(|c| c.id == id) {
+            return Err(Error::AlreadyExists);
+        }
+        self.insert_collection(id.to_string(), name, epoch, Key::from_slice(key)?)
+    }
+
+    fn insert_collection(
+        &mut self,
+        id: String,
+        name: &str,
+        epoch: u64,
+        key: Key,
+    ) -> Result<Collection> {
+        let account = self.file.account.clone();
         let stored = StoredCollection {
             id: id.clone(),
-            epoch: 1,
-            key: wrap_key(&self.keys()?.root, &key_aad, &key)?,
-            name: seal(&key, &name_aad, name.as_bytes())?,
+            epoch,
+            key: wrap_key(
+                &self.keys()?.root,
+                &collection_key_aad(&account, &id, epoch),
+                &key,
+            )?,
+            name: seal(
+                &key,
+                &collection_name_aad(&account, &id, epoch),
+                name.as_bytes(),
+            )?,
+            old_keys: Vec::new(),
         };
         self.file.collections.push(stored);
-        self.keys_mut()?.collections.insert(id.clone(), key);
+        let mut keys = BTreeMap::new();
+        keys.insert(epoch, key);
+        self.keys_mut()?.collections.insert(
+            id.clone(),
+            CollectionKeys {
+                current: epoch,
+                keys,
+            },
+        );
         self.persist()?;
         Ok(Collection {
             id,
@@ -349,21 +1016,19 @@ impl Vault {
             .collections
             .iter()
             .map(|c| {
-                let key = keys.collections.get(&c.id).ok_or(Error::Authentication)?;
-                let aad = Aad {
-                    account,
-                    purpose: "collection-name",
-                    collection: &c.id,
-                    item: "",
-                    revision: c.epoch,
-                };
+                let key = keys
+                    .collections
+                    .get(&c.id)
+                    .ok_or(Error::Authentication)?
+                    .key(c.epoch)?;
+                let aad = collection_name_aad(account, &c.id, c.epoch);
                 let name = String::from_utf8(open(key, &aad, &c.name)?.to_vec())
                     .map_err(|_| Error::Authentication)?;
                 let items = self
                     .file
                     .items
                     .iter()
-                    .filter(|i| i.collection == c.id)
+                    .filter(|i| i.collection == c.id && primary_live(i).is_some())
                     .count();
                 Ok(Collection {
                     id: c.id.clone(),
@@ -374,22 +1039,221 @@ impl Vault {
             .collect()
     }
 
-    /// Every item's non-secret view, in file order.
+    // ---- collection key epochs ----------------------------------------------------------------------------
+
+    /// The epoch new revisions of this collection are sealed under.
+    pub fn collection_epoch(&self, collection: &str) -> Result<u64> {
+        Ok(self
+            .keys()?
+            .collections
+            .get(collection)
+            .ok_or(Error::Unknown("collection"))?
+            .current)
+    }
+
+    /// Every epoch whose key this vault holds for the collection, oldest first.
+    pub fn collection_epochs(&self, collection: &str) -> Result<Vec<u64>> {
+        Ok(self
+            .keys()?
+            .collections
+            .get(collection)
+            .ok_or(Error::Unknown("collection"))?
+            .keys
+            .keys()
+            .copied()
+            .collect())
+    }
+
+    /// Start the collection's next key epoch with a new random key and return the epoch. Nothing is re-encrypted:
+    /// existing revisions stay under their epoch (the old key is kept, wrapped under the root key) and the next
+    /// revision written to the collection uses the new one. The collection name is re-sealed under the new key. If the
+    /// file cannot be written nothing changes.
+    pub fn rotate_collection(&mut self, collection: &str) -> Result<u64> {
+        let next = self
+            .collection_epoch(collection)?
+            .checked_add(1)
+            .ok_or(Error::Invalid {
+                what: "key epoch",
+                reason: "cannot grow further",
+            })?;
+        self.install_epoch(collection, next, Key::random()?)?;
+        Ok(next)
+    }
+
+    /// The key of one epoch, for key distribution (the sync crate wraps it to each device's key). The only way a
+    /// collection key leaves the vault. A removed or never-held epoch answers `Unknown`.
+    pub fn export_collection_key(
+        &self,
+        collection: &str,
+        epoch: u64,
+    ) -> Result<CollectionKeyExport> {
+        let held = self
+            .keys()?
+            .collections
+            .get(collection)
+            .ok_or(Error::Unknown("collection"))?;
+        let key = held
+            .keys
+            .get(&epoch)
+            .ok_or(Error::Unknown("collection key epoch"))?;
+        Ok(CollectionKeyExport {
+            collection: collection.to_string(),
+            epoch,
+            key: Zeroizing::new(*key.expose()),
+        })
+    }
+
+    /// Keep a collection key received from another device. A newer epoch than the current one becomes current (the
+    /// name is re-sealed under it); an older one is kept so old revisions open. An epoch already held must carry the
+    /// same key: a different key at a held epoch is refused, whoever sent it. Returns whether the key was new.
+    pub fn import_collection_key(
+        &mut self,
+        collection: &str,
+        epoch: u64,
+        key: &[u8; 32],
+    ) -> Result<bool> {
+        if epoch == 0 {
+            return Err(Error::Invalid {
+                what: "key epoch",
+                reason: "starts at 1",
+            });
+        }
+        let incoming = Key::from_slice(key)?;
+        if let Some(held) = self
+            .keys()?
+            .collections
+            .get(collection)
+            .ok_or(Error::Unknown("collection"))?
+            .keys
+            .get(&epoch)
+        {
+            return if keys_equal(held, &incoming) {
+                Ok(false)
+            } else {
+                Err(Error::Invalid {
+                    what: "collection key",
+                    reason: "a different key already holds this epoch",
+                })
+            };
+        }
+        self.install_epoch(collection, epoch, incoming)?;
+        Ok(true)
+    }
+
+    /// Add `key` as the key of `epoch` (not yet held). If `epoch` is above the current one it becomes current.
+    /// The file is written before the in-memory keys change, and restored if the write fails.
+    fn install_epoch(&mut self, collection: &str, epoch: u64, key: Key) -> Result<()> {
+        let at = self
+            .file
+            .collections
+            .iter()
+            .position(|c| c.id == collection)
+            .ok_or(Error::Unknown("collection"))?;
+        let account = self.file.account.clone();
+        let replacement = {
+            let unlocked = self.keys()?;
+            let held = unlocked
+                .collections
+                .get(collection)
+                .ok_or(Error::Unknown("collection"))?;
+            let stored = self
+                .file
+                .collections
+                .get(at)
+                .ok_or(Error::Unknown("collection"))?;
+            let wrapped = wrap_key(
+                &unlocked.root,
+                &collection_key_aad(&account, collection, epoch),
+                &key,
+            )?;
+            let mut old_keys = stored.old_keys.clone();
+            if epoch > stored.epoch {
+                // The new key becomes current: the name moves with it, the previous current key becomes an old one.
+                let name = open(
+                    held.key(stored.epoch)?,
+                    &collection_name_aad(&account, collection, stored.epoch),
+                    &stored.name,
+                )?;
+                old_keys.push(StoredEpochKey {
+                    epoch: stored.epoch,
+                    key: stored.key.clone(),
+                });
+                old_keys.sort_by_key(|k| k.epoch);
+                StoredCollection {
+                    id: stored.id.clone(),
+                    epoch,
+                    key: wrapped,
+                    name: seal(
+                        &key,
+                        &collection_name_aad(&account, collection, epoch),
+                        &name,
+                    )?,
+                    old_keys,
+                }
+            } else {
+                old_keys.push(StoredEpochKey {
+                    epoch,
+                    key: wrapped,
+                });
+                old_keys.sort_by_key(|k| k.epoch);
+                StoredCollection {
+                    id: stored.id.clone(),
+                    epoch: stored.epoch,
+                    key: stored.key.clone(),
+                    name: stored.name.clone(),
+                    old_keys,
+                }
+            }
+        };
+        let slot = self
+            .file
+            .collections
+            .get_mut(at)
+            .ok_or(Error::Unknown("collection"))?;
+        let previous = std::mem::replace(slot, replacement);
+        if let Err(e) = self.persist() {
+            if let Some(slot) = self.file.collections.get_mut(at) {
+                *slot = previous;
+            }
+            return Err(e);
+        }
+        let held = self
+            .keys_mut()?
+            .collections
+            .get_mut(collection)
+            .ok_or(Error::Unknown("collection"))?;
+        held.keys.insert(epoch, key);
+        if epoch > held.current {
+            held.current = epoch;
+        }
+        Ok(())
+    }
+
+    // ---- reading ------------------------------------------------------------------------------------------
+
+    /// Every readable item's non-secret view, in file order. A tombstoned item is not listed.
     pub fn list(&self) -> Result<Vec<ItemSummary>> {
         self.file
             .items
             .iter()
-            .map(|item| self.summary(item))
+            .filter_map(|item| primary_live(item).map(|rev| self.summary_of(item, rev)))
             .collect()
     }
 
     pub fn get(&self, id: &str) -> Result<ItemSummary> {
-        self.summary(self.stored(id)?)
+        let (item, revision) = self.visible(id)?;
+        self.summary_of(item, revision)
+    }
+
+    /// The collection an item belongs to, tombstoned or not.
+    pub fn collection_of(&self, id: &str) -> Result<String> {
+        Ok(self.stored(id)?.collection.clone())
     }
 
     /// One secret field of one item. This is the only way a secret leaves the vault.
     pub fn reveal(&self, id: &str, field: &str) -> Result<SecretString> {
-        let mut body = self.body(self.stored(id)?)?;
+        let (item, revision) = self.visible(id)?;
+        let mut body = self.body(item, revision)?;
         body.secrets
             .remove(field)
             .map(SecretString::new)
@@ -413,7 +1277,57 @@ impl Vault {
             .collect())
     }
 
-    /// Create an item, or write a new revision of one. `now` is the caller's clock in Unix seconds.
+    /// Every head of an item, oldest first, with a tombstone head included. An item whose every head is a tombstone
+    /// reads as absent, like `get`.
+    pub fn heads(&self, id: &str) -> Result<Vec<HeadInfo>> {
+        let item = self.stored(id)?;
+        if primary_live(item).is_none() {
+            return Err(Error::Unknown("item"));
+        }
+        self.head_infos(item)
+    }
+
+    /// Items with more than one head that still have a live head, in file order. Resolve each with `resolve`.
+    pub fn conflicts(&self) -> Result<Vec<Conflict>> {
+        let mut out = Vec::new();
+        for item in &self.file.items {
+            if primary_live(item).is_none() || heads_of(item).len() < 2 {
+                continue;
+            }
+            out.push(Conflict {
+                item: item.id.clone(),
+                collection: item.collection.clone(),
+                heads: self.head_infos(item)?,
+            });
+        }
+        Ok(out)
+    }
+
+    fn head_infos(&self, item: &StoredItem) -> Result<Vec<HeadInfo>> {
+        heads_of(item)
+            .into_iter()
+            .map(|head| {
+                Ok(HeadInfo {
+                    revision: head.id.clone(),
+                    parents: head.parents.clone(),
+                    epoch: head.epoch,
+                    updated_at: head.updated_at,
+                    tombstone: head.tombstone,
+                    summary: if head.tombstone {
+                        None
+                    } else {
+                        Some(self.summary_of(item, head)?)
+                    },
+                })
+            })
+            .collect()
+    }
+
+    // ---- writing ------------------------------------------------------------------------------------------
+
+    /// Create an item, or write a new revision of one. `now` is the caller's clock in Unix seconds. The new
+    /// revision is sealed under the collection's current epoch and names the item's single head as its parent. An
+    /// item with conflicting heads refuses (`Invalid`): resolve first. A deleted item answers `Unknown`.
     pub fn save(&mut self, draft: ItemDraft, now: u64) -> Result<ItemSummary> {
         let title = draft.title.trim().to_string();
         if title.is_empty() || title.len() > 300 {
@@ -426,24 +1340,36 @@ impl Vault {
         for origin in &draft.origins {
             origins.push(Origin::parse(origin)?.to_string());
         }
-        let (id, revision, position) = match &draft.id {
+        let (item_id, parents, n, extra, existing) = match &draft.id {
             Some(id) => {
-                let at = self
-                    .file
-                    .items
-                    .iter()
-                    .position(|i| &i.id == id)
-                    .ok_or(Error::Unknown("item"))?;
-                (id.clone(), self.file.items[at].revision + 1, Some(at))
+                let at = self.item_at(id)?;
+                let item = self.file.items.get(at).ok_or(Error::Unknown("item"))?;
+                let heads = heads_of(item);
+                let head = *heads.last().ok_or(Error::Unknown("item"))?;
+                if primary_live(item).is_none() {
+                    return Err(Error::Unknown("item"));
+                }
+                if heads.len() > 1 {
+                    return Err(conflict_error());
+                }
+                // Fields a newer version wrote survive an edit made by this one.
+                let extra = self.body(item, head)?.extra.clone();
+                (
+                    id.clone(),
+                    vec![head.id.clone()],
+                    head.n.saturating_add(1),
+                    extra,
+                    Some(at),
+                )
             }
-            None => (random_id("item_")?, 1, None),
+            None => (random_id("item_")?, Vec::new(), 1, BTreeMap::new(), None),
         };
-        let account = self.file.account.clone();
-        let collection_key = self
+        let epoch = self
             .keys()?
             .collections
             .get(&draft.collection)
-            .ok_or(Error::Unknown("collection"))?;
+            .ok_or(Error::Unknown("collection"))?
+            .current;
         let body = Body {
             kind: draft.kind,
             title,
@@ -458,56 +1384,472 @@ impl Vault {
                 .iter()
                 .map(|(name, value)| (name.clone(), value.expose().to_string()))
                 .collect(),
-            extra: match position {
-                // Fields a newer version wrote survive an edit made by this one.
-                Some(at) => self.body(&self.file.items[at])?.extra.clone(),
-                None => BTreeMap::new(),
-            },
+            extra,
         };
-        let item_key = Key::random()?;
-        let key_aad = Aad {
-            account: &account,
-            purpose: "item-key",
-            collection: &draft.collection,
-            item: &id,
-            revision,
-        };
-        let body_aad = Aad {
-            account: &account,
-            purpose: "item-body",
-            collection: &draft.collection,
-            item: &id,
-            revision,
-        };
+        let revision_id = random_id("rev_")?;
         let plaintext =
             Zeroizing::new(serde_json::to_vec(&body).map_err(|_| Error::Format("item body"))?);
-        let stored = StoredItem {
-            id: id.clone(),
+        let (key, sealed) =
+            self.seal_new(&draft.collection, &item_id, &revision_id, epoch, &plaintext)?;
+        let revision = StoredRevision {
+            id: revision_id,
             collection: draft.collection.clone(),
-            revision,
+            parents,
+            epoch,
+            n,
             updated_at: now,
-            key: wrap_key(collection_key, &key_aad, &item_key)?,
-            body: seal(&item_key, &body_aad, &plaintext)?,
+            legacy: false,
+            tombstone: false,
+            purge_after: None,
+            key: Some(key),
+            body: Some(sealed),
         };
-        match position {
-            Some(at) => self.file.items[at] = stored,
-            None => self.file.items.push(stored),
+        match existing {
+            Some(at) => {
+                let item = self
+                    .file
+                    .items
+                    .get_mut(at)
+                    .ok_or(Error::Unknown("item"))?;
+                item.collection = draft.collection.clone();
+                item.revisions.push(revision);
+                prune(item);
+            }
+            None => self.file.items.push(StoredItem {
+                id: item_id.clone(),
+                collection: draft.collection.clone(),
+                revisions: vec![revision],
+            }),
         }
         self.persist()?;
-        self.get(&id)
+        self.get(&item_id)
     }
 
+    /// Delete an item: write a tombstone revision over its head, using the system clock for the retention time.
+    /// Not on wasm32, which has no system clock: use `delete_at`.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn delete(&mut self, id: &str) -> Result<()> {
-        let at = self
+        self.delete_at(id, system_now()?).map(|_| ())
+    }
+
+    /// `delete` with the caller's clock. The tombstone may be purged `TOMBSTONE_RETENTION_SECS` after `now`. The
+    /// content of the deleted revision is dropped at once. An item with conflicting heads refuses (`Invalid`).
+    /// Returns the tombstone's revision id, which the sync layer binds and signs.
+    pub fn delete_at(&mut self, id: &str, now: u64) -> Result<String> {
+        let at = self.item_at(id)?;
+        self.keys()?;
+        let (parent, n, collection, epoch) = {
+            let item = self.file.items.get(at).ok_or(Error::Unknown("item"))?;
+            if primary_live(item).is_none() {
+                return Err(Error::Unknown("item"));
+            }
+            let heads = heads_of(item);
+            if heads.len() > 1 {
+                return Err(conflict_error());
+            }
+            let head = *heads.first().ok_or(Error::Unknown("item"))?;
+            let epoch = self
+                .keys()?
+                .collections
+                .get(&item.collection)
+                .map_or(head.epoch, |c| c.current);
+            (
+                head.id.clone(),
+                head.n.saturating_add(1),
+                item.collection.clone(),
+                epoch,
+            )
+        };
+        let tombstone = StoredRevision {
+            id: random_id("rev_")?,
+            collection,
+            parents: vec![parent],
+            epoch,
+            n,
+            updated_at: now,
+            legacy: false,
+            tombstone: true,
+            purge_after: Some(now.saturating_add(TOMBSTONE_RETENTION_SECS)),
+            key: None,
+            body: None,
+        };
+        let item = self
             .file
             .items
-            .iter()
-            .position(|i| i.id == id)
+            .get_mut(at)
             .ok_or(Error::Unknown("item"))?;
+        let tombstone_id = tombstone.id.clone();
+        item.revisions.push(tombstone);
+        prune(item);
+        self.persist()?;
+        Ok(tombstone_id)
+    }
+
+    /// Drop every item whose heads are all tombstones past their retention time. Returns how many items went. The
+    /// vault enforces only the time window: a host that syncs calls this only after every active device has
+    /// acknowledged the tombstones. Needs the vault unlocked.
+    pub fn purge_tombstones(&mut self, now: u64) -> Result<usize> {
         self.keys()?;
-        self.file.items.remove(at);
+        let before = self.file.items.len();
+        self.file.items.retain(|item| {
+            let heads = heads_of(item);
+            let expired = !heads.is_empty()
+                && heads
+                    .iter()
+                    .all(|h| h.tombstone && h.purge_after.is_some_and(|t| t <= now));
+            !expired
+        });
+        let purged = before - self.file.items.len();
+        if purged > 0 {
+            self.persist()?;
+        }
+        Ok(purged)
+    }
+
+    /// Merge the heads of a conflicted item. `chosen` is the head whose content wins (a live head's content is
+    /// re-sealed under the current epoch; a tombstone head makes the merge a tombstone). The merge revision names
+    /// every head as a parent, so the item has one head again. Returns the item, or `None` when the merge is a
+    /// delete. `Invalid` if the item has no conflict, `Unknown("revision")` if `chosen` is not a current head.
+    pub fn resolve(&mut self, id: &str, chosen: &str, now: u64) -> Result<Option<ItemSummary>> {
+        let at = self.item_at(id)?;
+        self.keys()?;
+        let (parents, n, collection, tombstone, plaintext, epoch) = {
+            let item = self.file.items.get(at).ok_or(Error::Unknown("item"))?;
+            let heads = heads_of(item);
+            if heads.len() < 2 {
+                return Err(Error::Invalid {
+                    what: "item",
+                    reason: "has no conflict to resolve",
+                });
+            }
+            let pick = heads
+                .iter()
+                .copied()
+                .find(|h| h.id == chosen)
+                .ok_or(Error::Unknown("revision"))?;
+            if pick.collection != item.collection {
+                return Err(Error::Format("revision collection"));
+            }
+            let mut parents: Vec<String> = heads.iter().map(|h| h.id.clone()).collect();
+            parents.sort();
+            parents.dedup();
+            let n = heads
+                .iter()
+                .map(|h| h.n)
+                .max()
+                .unwrap_or(0)
+                .saturating_add(1);
+            let epoch = self
+                .keys()?
+                .collections
+                .get(&item.collection)
+                .ok_or(Error::Unknown("collection"))?
+                .current;
+            let plaintext = if pick.tombstone {
+                None
+            } else {
+                Some(self.plain(&item.id, pick)?)
+            };
+            (
+                parents,
+                n,
+                item.collection.clone(),
+                pick.tombstone,
+                plaintext,
+                epoch,
+            )
+        };
+        let revision_id = random_id("rev_")?;
+        let (key, body) = match &plaintext {
+            Some(plain) => {
+                let (k, b) = self.seal_new(&collection, id, &revision_id, epoch, plain)?;
+                (Some(k), Some(b))
+            }
+            None => (None, None),
+        };
+        let merge = StoredRevision {
+            id: revision_id,
+            collection,
+            parents,
+            epoch,
+            n,
+            updated_at: now,
+            legacy: false,
+            tombstone,
+            purge_after: if tombstone {
+                Some(now.saturating_add(TOMBSTONE_RETENTION_SECS))
+            } else {
+                None
+            },
+            key,
+            body,
+        };
+        let item = self
+            .file
+            .items
+            .get_mut(at)
+            .ok_or(Error::Unknown("item"))?;
+        item.revisions.push(merge);
+        prune(item);
+        self.persist()?;
+        if tombstone {
+            Ok(None)
+        } else {
+            Ok(Some(self.get(id)?))
+        }
+    }
+
+    // ---- revision export and import ----------------------------------------------------------------------
+
+    /// One head revision as a ciphertext envelope for another device. No plaintext and no key is in it. Only a head
+    /// has content to export; any other revision answers `Unknown("revision content")`. A revision sealed under the
+    /// format 1 binding is re-sealed under the format 2 binding first (same content, same id).
+    pub fn export_revision(&mut self, item: &str, revision: &str) -> Result<RevisionEnvelope> {
+        self.keys()?;
+        self.reseal_legacy(item, revision)?;
+        let stored = self.stored(item)?;
+        let rev = stored
+            .revisions
+            .iter()
+            .find(|r| r.id == revision)
+            .ok_or(Error::Unknown("revision"))?;
+        if !rev.tombstone && (rev.key.is_none() || rev.body.is_none()) {
+            return Err(Error::Unknown("revision content"));
+        }
+        Ok(RevisionEnvelope {
+            format: ENVELOPE_FORMAT.to_string(),
+            vault: self.file.account.clone(),
+            collection: rev.collection.clone(),
+            item: stored.id.clone(),
+            revision: rev.id.clone(),
+            parents: rev.parents.clone(),
+            epoch: rev.epoch,
+            tombstone: rev.tombstone,
+            updated_at: rev.updated_at,
+            key: rev.key.clone(),
+            body: rev.body.clone(),
+        })
+    }
+
+    /// Store a revision another device made. A live revision is verified first: its two envelopes must open under
+    /// the collection key of its epoch with the binding (vault, collection, item, revision id, epoch) built from the
+    /// envelope's own fields, and the body must be a well-formed item. A key this vault does not hold for the epoch
+    /// answers `Unknown("collection key epoch")` and stores nothing, so import the key first.
+    ///
+    /// It is stored as a head if its parents are known (or it starts a new item), otherwise as a detached head: a
+    /// second head if the item already has one, which then shows in `conflicts`. Refused: another vault's revision,
+    /// an unknown collection, an item that lives in another collection, a revision id already held with different
+    /// content, a loop in the parent links, and a live revision whose parents are all tombstones (no resurrection).
+    /// A parent that was already replaced loses its sealed content; a re-import of a known revision is a no-op.
+    pub fn import_revision(
+        &mut self,
+        envelope: &RevisionEnvelope,
+        now: u64,
+    ) -> Result<ImportReport> {
+        self.keys()?;
+        envelope.check_shape()?;
+        if envelope.vault != self.file.account {
+            return Err(Error::Invalid {
+                what: "revision",
+                reason: "belongs to another vault",
+            });
+        }
+        if !self
+            .keys()?
+            .collections
+            .contains_key(&envelope.collection)
+        {
+            return Err(Error::Unknown("collection"));
+        }
+        let existing = self.file.items.iter().position(|i| i.id == envelope.item);
+        if let Some(at) = existing {
+            let item = self.file.items.get(at).ok_or(Error::Unknown("item"))?;
+            if item.collection != envelope.collection {
+                return Err(Error::Invalid {
+                    what: "revision",
+                    reason: "its item is in another collection",
+                });
+            }
+            if let Some(known) = item.revisions.iter().find(|r| r.id == envelope.revision) {
+                let same = known.parents == envelope.parents
+                    && known.epoch == envelope.epoch
+                    && known.tombstone == envelope.tombstone
+                    && known.collection == envelope.collection
+                    && (known.legacy
+                        || known.key.is_none()
+                        || known.body.is_none()
+                        || (known.key == envelope.key && known.body == envelope.body));
+                return if same {
+                    Ok(ImportReport {
+                        item: envelope.item.clone(),
+                        revision: envelope.revision.clone(),
+                        outcome: ImportOutcome::AlreadyKnown,
+                        heads: heads_of(item).len(),
+                    })
+                } else {
+                    Err(Error::Invalid {
+                        what: "revision",
+                        reason: "that revision id already holds different content",
+                    })
+                };
+            }
+        }
+        if !envelope.tombstone {
+            self.verify_envelope(envelope)?;
+        }
+        let (n, attached) = match existing {
+            Some(at) => {
+                let item = self.file.items.get(at).ok_or(Error::Unknown("item"))?;
+                if would_cycle(item, &envelope.revision, &envelope.parents) {
+                    return Err(Error::Invalid {
+                        what: "revision",
+                        reason: "its parents form a loop",
+                    });
+                }
+                let known: Vec<&StoredRevision> = envelope
+                    .parents
+                    .iter()
+                    .filter_map(|p| item.revisions.iter().find(|r| &r.id == p))
+                    .collect();
+                if !envelope.tombstone
+                    && !envelope.parents.is_empty()
+                    && known.len() == envelope.parents.len()
+                    && known.iter().all(|r| r.tombstone)
+                {
+                    return Err(Error::Invalid {
+                        what: "revision",
+                        reason: "would bring a deleted item back",
+                    });
+                }
+                let depth = known.iter().map(|r| r.n).max().unwrap_or(0);
+                (
+                    depth.saturating_add(1),
+                    !envelope.parents.is_empty() && known.len() == envelope.parents.len(),
+                )
+            }
+            None => (1, envelope.parents.is_empty()),
+        };
+        let revision = StoredRevision {
+            id: envelope.revision.clone(),
+            collection: envelope.collection.clone(),
+            parents: envelope.parents.clone(),
+            epoch: envelope.epoch,
+            n,
+            updated_at: envelope.updated_at.min(now),
+            legacy: false,
+            tombstone: envelope.tombstone,
+            purge_after: if envelope.tombstone {
+                Some(now.saturating_add(TOMBSTONE_RETENTION_SECS))
+            } else {
+                None
+            },
+            key: envelope.key.clone(),
+            body: envelope.body.clone(),
+        };
+        let heads = match existing {
+            Some(at) => {
+                let item = self
+                    .file
+                    .items
+                    .get_mut(at)
+                    .ok_or(Error::Unknown("item"))?;
+                item.revisions.push(revision);
+                prune(item);
+                heads_of(item).len()
+            }
+            None => {
+                let mut item = StoredItem {
+                    id: envelope.item.clone(),
+                    collection: envelope.collection.clone(),
+                    revisions: vec![revision],
+                };
+                prune(&mut item);
+                let heads = heads_of(&item).len();
+                self.file.items.push(item);
+                heads
+            }
+        };
+        self.persist()?;
+        Ok(ImportReport {
+            item: envelope.item.clone(),
+            revision: envelope.revision.clone(),
+            outcome: if attached {
+                ImportOutcome::Attached
+            } else {
+                ImportOutcome::Detached
+            },
+            heads,
+        })
+    }
+
+    /// Open a live envelope under the binding its own fields claim. Nothing is kept.
+    fn verify_envelope(&self, envelope: &RevisionEnvelope) -> Result<()> {
+        let (Some(key_env), Some(body_env)) = (&envelope.key, &envelope.body) else {
+            return Err(Error::Authentication);
+        };
+        let epoch_key = self
+            .keys()?
+            .collections
+            .get(&envelope.collection)
+            .ok_or(Error::Unknown("collection"))?
+            .keys
+            .get(&envelope.epoch)
+            .ok_or(Error::Unknown("collection key epoch"))?;
+        let key_aad = RevAad {
+            vault: &envelope.vault,
+            purpose: "item-key",
+            collection: &envelope.collection,
+            item: &envelope.item,
+            revision: &envelope.revision,
+            epoch: envelope.epoch,
+        };
+        let body_aad = RevAad {
+            purpose: "item-body",
+            ..key_aad
+        };
+        let item_key = unwrap_key(epoch_key, &key_aad, key_env)?;
+        let plaintext = open(&item_key, &body_aad, body_env)?;
+        // A body that opens but is not an item would break every listing: refuse it here.
+        serde_json::from_slice::<Body>(&plaintext).map_err(|_| Error::Authentication)?;
+        Ok(())
+    }
+
+    /// Re-seal a format 1 revision under the format 2 binding, in place, if it still holds content.
+    fn reseal_legacy(&mut self, item_id: &str, revision_id: &str) -> Result<()> {
+        let at = self.item_at(item_id)?;
+        let (plaintext, collection, epoch) = {
+            let item = self.file.items.get(at).ok_or(Error::Unknown("item"))?;
+            let rev = item
+                .revisions
+                .iter()
+                .find(|r| r.id == revision_id)
+                .ok_or(Error::Unknown("revision"))?;
+            if !rev.legacy {
+                return Ok(());
+            }
+            if rev.key.is_none() || rev.body.is_none() {
+                return Err(Error::Unknown("revision content"));
+            }
+            (self.plain(item_id, rev)?, rev.collection.clone(), rev.epoch)
+        };
+        let (key, body) = self.seal_new(&collection, item_id, revision_id, epoch, &plaintext)?;
+        let item = self
+            .file
+            .items
+            .get_mut(at)
+            .ok_or(Error::Unknown("item"))?;
+        let rev = item
+            .revisions
+            .iter_mut()
+            .find(|r| r.id == revision_id)
+            .ok_or(Error::Unknown("revision"))?;
+        rev.key = Some(key);
+        rev.body = Some(body);
+        rev.legacy = false;
         self.persist()
     }
+
+    // ---- internals ----------------------------------------------------------------------------------------
 
     fn keys(&self) -> Result<&Unlocked> {
         self.unlocked.as_ref().ok_or(Error::Locked)
@@ -515,6 +1857,14 @@ impl Vault {
 
     fn keys_mut(&mut self) -> Result<&mut Unlocked> {
         self.unlocked.as_mut().ok_or(Error::Locked)
+    }
+
+    fn item_at(&self, id: &str) -> Result<usize> {
+        self.file
+            .items
+            .iter()
+            .position(|i| i.id == id)
+            .ok_or(Error::Unknown("item"))
     }
 
     fn stored(&self, id: &str) -> Result<&StoredItem> {
@@ -525,34 +1875,98 @@ impl Vault {
             .ok_or(Error::Unknown("item"))
     }
 
-    fn body(&self, item: &StoredItem) -> Result<Body> {
-        let account = &self.file.account;
-        let collection_key = self
+    /// The item and the head it reads as. A tombstoned item is `Unknown("item")`.
+    fn visible(&self, id: &str) -> Result<(&StoredItem, &StoredRevision)> {
+        let item = self.stored(id)?;
+        let revision = primary_live(item).ok_or(Error::Unknown("item"))?;
+        Ok((item, revision))
+    }
+
+    /// Seal a new item key and body for a revision: the key wrapped by the epoch key, both bound by `RevAad`.
+    fn seal_new(
+        &self,
+        collection: &str,
+        item: &str,
+        revision: &str,
+        epoch: u64,
+        plaintext: &[u8],
+    ) -> Result<(Envelope, Envelope)> {
+        let epoch_key = self
             .keys()?
             .collections
-            .get(&item.collection)
-            .ok_or(Error::Authentication)?;
-        let key_aad = Aad {
-            account,
+            .get(collection)
+            .ok_or(Error::Unknown("collection"))?
+            .key(epoch)?;
+        let key_aad = RevAad {
+            vault: &self.file.account,
             purpose: "item-key",
-            collection: &item.collection,
-            item: &item.id,
-            revision: item.revision,
+            collection,
+            item,
+            revision,
+            epoch,
         };
-        let body_aad = Aad {
-            account,
+        let body_aad = RevAad {
             purpose: "item-body",
-            collection: &item.collection,
-            item: &item.id,
-            revision: item.revision,
+            ..key_aad
         };
-        let item_key = unwrap_key(collection_key, &key_aad, &item.key)?;
-        let plaintext = open(&item_key, &body_aad, &item.body)?;
+        let item_key = Key::random()?;
+        Ok((
+            wrap_key(epoch_key, &key_aad, &item_key)?,
+            seal(&item_key, &body_aad, plaintext)?,
+        ))
+    }
+
+    /// The decrypted body bytes of a revision that holds content.
+    fn plain(&self, item_id: &str, rev: &StoredRevision) -> Result<Zeroizing<Vec<u8>>> {
+        let account = &self.file.account;
+        let (Some(key_env), Some(body_env)) = (&rev.key, &rev.body) else {
+            return Err(Error::Unknown("item"));
+        };
+        let epoch_key = self
+            .keys()?
+            .collections
+            .get(&rev.collection)
+            .ok_or(Error::Authentication)?
+            .key(rev.epoch)?;
+        if rev.legacy {
+            let key_aad = Aad {
+                account,
+                purpose: "item-key",
+                collection: &rev.collection,
+                item: item_id,
+                revision: rev.n,
+            };
+            let body_aad = Aad {
+                purpose: "item-body",
+                ..key_aad
+            };
+            let item_key = unwrap_key(epoch_key, &key_aad, key_env)?;
+            open(&item_key, &body_aad, body_env)
+        } else {
+            let key_aad = RevAad {
+                vault: account,
+                purpose: "item-key",
+                collection: &rev.collection,
+                item: item_id,
+                revision: &rev.id,
+                epoch: rev.epoch,
+            };
+            let body_aad = RevAad {
+                purpose: "item-body",
+                ..key_aad
+            };
+            let item_key = unwrap_key(epoch_key, &key_aad, key_env)?;
+            open(&item_key, &body_aad, body_env)
+        }
+    }
+
+    fn body(&self, item: &StoredItem, rev: &StoredRevision) -> Result<Body> {
+        let plaintext = self.plain(&item.id, rev)?;
         serde_json::from_slice(&plaintext).map_err(|_| Error::Authentication)
     }
 
-    fn summary(&self, item: &StoredItem) -> Result<ItemSummary> {
-        let body = self.body(item)?;
+    fn summary_of(&self, item: &StoredItem, rev: &StoredRevision) -> Result<ItemSummary> {
+        let body = self.body(item, rev)?;
         Ok(ItemSummary {
             id: item.id.clone(),
             collection: item.collection.clone(),
@@ -562,18 +1976,43 @@ impl Vault {
             origins: body.origins.clone(),
             fields: body.fields.clone(),
             secret_fields: body.secrets.keys().cloned().collect(),
-            revision: item.revision,
-            updated_at: item.updated_at,
+            revision: rev.n,
+            updated_at: rev.updated_at,
         })
     }
 
-    /// Write the file atomically with owner-only permissions. Only sealed data is written.
+    /// Write the file atomically with owner-only permissions. Only sealed data is written. An in-memory vault
+    /// writes nothing.
     fn persist(&self) -> Result<()> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
         let bytes =
             serde_json::to_vec_pretty(&self.file).map_err(|_| Error::Format("vault file"))?;
-        if let Some(parent) = self.path.parent() {
-            rightkit_fs::ensure_private_dir(parent).map_err(|e| Error::Io(e.to_string()))?;
-        }
-        rightkit_fs::atomic_write_private(&self.path, &bytes).map_err(|e| Error::Io(e.to_string()))
+        write_file(path, &bytes)
     }
+}
+
+fn check_password(password: &str) -> Result<()> {
+    if password.chars().count() < 8 {
+        return Err(Error::Invalid {
+            what: "password",
+            reason: "must be at least 8 characters",
+        });
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        rightkit_fs::ensure_private_dir(parent).map_err(|e| Error::Io(e.to_string()))?;
+    }
+    rightkit_fs::atomic_write_private(path, bytes).map_err(|e| Error::Io(e.to_string()))
+}
+
+/// A path-backed vault cannot exist on wasm32 (`open` and `create` fail there first); this keeps `persist` total.
+#[cfg(target_arch = "wasm32")]
+fn write_file(_path: &Path, _bytes: &[u8]) -> Result<()> {
+    Err(Error::Io("no filesystem".into()))
 }

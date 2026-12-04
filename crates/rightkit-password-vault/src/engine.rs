@@ -24,6 +24,15 @@
 //! | `vault.save` | `{id?, collection, kind, title, username?, origins?, fields?, secrets?}` | summary |
 //! | `vault.delete` | `{id}` | `{deleted}` |
 //! | `vault.generate` | `{length?, lower?, upper?, digits?, symbols?}` | `{value}` |
+//! | `vault.conflicts` | | `{conflicts: [{id, collection, heads: [head]}]}` |
+//! | `vault.resolve` | `{id, revision}` | `{resolved, item}` (`item` is a summary, or null when the merge is a delete) |
+//!
+//! `head` is `{revision, parents, epoch, updated_at, tombstone, summary}`: `revision` is the vault's revision id,
+//! `summary` is the non-secret view (null for a tombstone). An item with more than one head is a conflict; it stays
+//! readable through its newest live head, `vault.save` and `vault.delete` refuse it (`invalid`) and only
+//! `vault.resolve` merges it: `revision` names the head whose content wins, and the merge revision has every head
+//! as a parent. A deleted item answers `unknown` to `vault.get`, `vault.reveal` and `vault.save`. Neither method is
+//! a CLI or agent method, and both treat the reserved agent collection like the other item methods do.
 //!
 //! Device unlock (feature `protected-unlock`; without it the three device methods answer `device_unsupported`).
 //! `device_unlock.state` is `unsupported`, `available`, `enrolled`, `invalidated` or `unavailable`; `less_protected` is
@@ -52,8 +61,8 @@ use serde_json::{json, Map, Value};
 use zeroize::Zeroizing;
 
 use crate::{
-    Collection, Error, ItemDraft, ItemKind, ItemSummary, KdfParams, PasswordOptions, SecretKey,
-    SecretString, Vault,
+    Collection, Error, HeadInfo, ItemDraft, ItemKind, ItemSummary, KdfParams, PasswordOptions,
+    SecretKey, SecretString, Vault,
 };
 
 /// Where the host keeps the device Secret Key between runs. Errors are plain text safe to show; they never carry the key.
@@ -128,6 +137,8 @@ pub const METHODS: &[&str] = &[
     "vault.save",
     "vault.delete",
     "vault.generate",
+    "vault.conflicts",
+    "vault.resolve",
     "vault.agent.hello",
     "vault.agent.services",
     "vault.agent.call",
@@ -417,6 +428,17 @@ fn summary_json(item: &ItemSummary) -> Value {
 
 fn collection_json(c: &Collection) -> Value {
     json!({ "id": c.id, "name": c.name, "items": c.items })
+}
+
+fn head_json(head: &HeadInfo) -> Value {
+    json!({
+        "revision": head.revision,
+        "parents": head.parents,
+        "epoch": head.epoch,
+        "updated_at": head.updated_at,
+        "tombstone": head.tombstone,
+        "summary": head.summary.as_ref().map(summary_json),
+    })
 }
 
 /// The id of the reserved agent collection, if the vault has one. A locked vault answers `locked`.
@@ -713,6 +735,37 @@ impl VaultCommands {
                         }
                         vault.delete(text(params, "id")?).map_err(vault_error)?;
                         Ok(json!({ "deleted": true }))
+                    }
+                    "vault.conflicts" => {
+                        let hidden = agent_collection_id(vault)?;
+                        let conflicts = vault.conflicts().map_err(vault_error)?;
+                        Ok(json!({
+                            "conflicts": conflicts
+                                .iter()
+                                .filter(|c| hidden.as_deref() != Some(c.collection.as_str()))
+                                .map(|c| json!({
+                                    "id": c.item,
+                                    "collection": c.collection,
+                                    "heads": c.heads.iter().map(head_json).collect::<Vec<_>>(),
+                                }))
+                                .collect::<Vec<_>>()
+                        }))
+                    }
+                    "vault.resolve" => {
+                        let id = text(params, "id")?;
+                        let revision = text(params, "revision")?;
+                        // Judged by the item's collection, which a tombstoned item keeps too.
+                        if let Ok(collection) = vault.collection_of(id) {
+                            if agent_collection_id(vault)?.as_deref() == Some(collection.as_str())
+                            {
+                                return Err(reserved_item());
+                            }
+                        }
+                        let merged = vault.resolve(id, revision, now()).map_err(vault_error)?;
+                        Ok(json!({
+                            "resolved": true,
+                            "item": merged.as_ref().map(summary_json),
+                        }))
                     }
                     other => Err(refuse("unknown_method", format!("unknown method: {other}"))),
                 }

@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-password-vault"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Local encrypted credential vault for Right Suite apps: password plus device Secret Key unlock (Argon2id, HKDF), a key per collection and per item revision (XChaCha20-Poly1305), exact-origin matching, a pure agent policy decision and a password generator."
@@ -33,7 +33,6 @@ protected-unlock = ["dep:rightkit-credentials", "rightkit-credentials/protected-
 rightkit-job-queue = { version = "0.6.2", path = "../rightkit-job-queue", default-features = false, features = ["serve"], optional = true }
 rightkit-credentials = { version = "0.5.12", path = "../rightkit-credentials", optional = true }
 rightkit-daemon = { version = "0.9.5", path = "../rightkit-daemon", optional = true }
-rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
 thiserror = "2"
 getrandom = "0.4"
 zeroize = "1.9"
@@ -43,6 +42,10 @@ argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# The vault file API. wasm32 has no filesystem: there the vault is in memory only (`create_in_memory`, `open_from_bytes`).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
 
 [package.metadata.rightkit]
 continuous = true

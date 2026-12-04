@@ -16,6 +16,21 @@
 //! Every envelope is XChaCha20-Poly1305 with a fresh random nonce. Its associated data binds the
 //! format, the account, the purpose and the ids it belongs to, so a record moved to another slot fails.
 //!
+//! # Collection key epochs and revision binding (file format `rightkit-password-vault/2`)
+//!
+//! A collection has one key per epoch (1, 2, ...). Every epoch key is wrapped under the Account Root Key with
+//! [`Aad`] purpose `collection-key` and the epoch in the `revision` slot, exactly as the single epoch-1 key always
+//! was. Rotation adds an epoch; older epoch keys stay so older revisions open.
+//!
+//! An item revision made by this version is bound by [`RevAad`]: the vault id (the account id), the collection id, the
+//! item id, the revision id (random 128-bit) and the key epoch. No local counter is bound, so the same sealed
+//! revision opens on every device that holds the epoch key. [`RevAad::encode`] starts with its own domain string, so
+//! it can never equal an [`Aad`] encoding (which starts with `FORMAT`).
+//!
+//! Revisions sealed by an older build bind [`Aad`] with the revision counter. They are read with that binding until
+//! they are re-sealed (on export, or when the item is next saved). The `FORMAT` constant is part of every [`Aad`] and
+//! must never change; the vault FILE's own `format` string is `.../2` once it carries revision graphs (`vault.rs`).
+//!
 //! # Device unlock record (feature `protected-unlock`, `device.rs`)
 //!
 //! The vault file is not changed by device unlock: its `format` stays `rightkit-password-vault/1`, so an older
@@ -220,6 +235,63 @@ pub(crate) struct Aad<'a> {
     pub revision: u64,
 }
 
+/// The binding of an item revision (format 2): vault, collection, item, random revision id and key epoch.
+pub(crate) struct RevAad<'a> {
+    pub vault: &'a str,
+    pub purpose: &'a str,
+    pub collection: &'a str,
+    pub item: &'a str,
+    pub revision: &'a str,
+    pub epoch: u64,
+}
+
+const REV_AAD_DOMAIN: &str = "rightkit-password-vault/2 revision";
+
+impl RevAad<'_> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        for field in [
+            REV_AAD_DOMAIN,
+            self.vault,
+            self.purpose,
+            self.collection,
+            self.item,
+            self.revision,
+        ] {
+            out.extend_from_slice(&(field.len() as u32).to_be_bytes());
+            out.extend_from_slice(field.as_bytes());
+        }
+        out.extend_from_slice(&self.epoch.to_be_bytes());
+        out
+    }
+}
+
+/// Anything that can be the associated data of an envelope.
+pub(crate) trait AadEncode {
+    fn encode_aad(&self) -> Vec<u8>;
+}
+
+impl AadEncode for Aad<'_> {
+    fn encode_aad(&self) -> Vec<u8> {
+        self.encode()
+    }
+}
+
+impl AadEncode for RevAad<'_> {
+    fn encode_aad(&self) -> Vec<u8> {
+        self.encode()
+    }
+}
+
+/// Compare two keys without stopping at the first difference.
+pub(crate) fn keys_equal(a: &Key, b: &Key) -> bool {
+    let mut diff = 0u8;
+    for (x, y) in a.expose().iter().zip(b.expose().iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 impl Aad<'_> {
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
@@ -238,7 +310,7 @@ impl Aad<'_> {
     }
 }
 
-pub(crate) fn seal(key: &Key, aad: &Aad<'_>, plaintext: &[u8]) -> Result<Envelope> {
+pub(crate) fn seal(key: &Key, aad: &impl AadEncode, plaintext: &[u8]) -> Result<Envelope> {
     let cipher =
         XChaCha20Poly1305::new_from_slice(key.expose()).map_err(|_| Error::Authentication)?;
     let mut nonce = [0u8; NONCE_LEN];
@@ -248,7 +320,7 @@ pub(crate) fn seal(key: &Key, aad: &Aad<'_>, plaintext: &[u8]) -> Result<Envelop
             &XNonce::from(nonce),
             Payload {
                 msg: plaintext,
-                aad: &aad.encode(),
+                aad: &aad.encode_aad(),
             },
         )
         .map_err(|_| Error::Authentication)?;
@@ -258,7 +330,11 @@ pub(crate) fn seal(key: &Key, aad: &Aad<'_>, plaintext: &[u8]) -> Result<Envelop
     })
 }
 
-pub(crate) fn open(key: &Key, aad: &Aad<'_>, envelope: &Envelope) -> Result<Zeroizing<Vec<u8>>> {
+pub(crate) fn open(
+    key: &Key,
+    aad: &impl AadEncode,
+    envelope: &Envelope,
+) -> Result<Zeroizing<Vec<u8>>> {
     let nonce: [u8; NONCE_LEN] = hex_decode(&envelope.n)
         .and_then(|n| n.try_into().ok())
         .ok_or(Error::Authentication)?;
@@ -270,18 +346,22 @@ pub(crate) fn open(key: &Key, aad: &Aad<'_>, envelope: &Envelope) -> Result<Zero
             &XNonce::from(nonce),
             Payload {
                 msg: &sealed,
-                aad: &aad.encode(),
+                aad: &aad.encode_aad(),
             },
         )
         .map(Zeroizing::new)
         .map_err(|_| Error::Authentication)
 }
 
-pub(crate) fn wrap_key(wrapping: &Key, aad: &Aad<'_>, key: &Key) -> Result<Envelope> {
+pub(crate) fn wrap_key(wrapping: &Key, aad: &impl AadEncode, key: &Key) -> Result<Envelope> {
     seal(wrapping, aad, key.expose())
 }
 
-pub(crate) fn unwrap_key(wrapping: &Key, aad: &Aad<'_>, envelope: &Envelope) -> Result<Key> {
+pub(crate) fn unwrap_key(
+    wrapping: &Key,
+    aad: &impl AadEncode,
+    envelope: &Envelope,
+) -> Result<Key> {
     Key::from_slice(&open(wrapping, aad, envelope)?)
 }
 

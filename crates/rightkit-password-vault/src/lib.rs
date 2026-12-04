@@ -15,8 +15,15 @@
 //! * `broker` (feature `broker`): the engine's command set hosted as a local service. `client` (feature `client`): the
 //!   CLI's side of it, with the host verified and the CLI output contract.
 //!
-//! The file format (`rightkit-password-vault/1`) and the key hierarchy are described in `keys`. They have
-//! not had an independent cryptographic review; see the README before storing anything real.
+//! * Sync support. Each collection has a key per epoch ([`Vault::rotate_collection`], [`Vault::export_collection_key`],
+//!   [`Vault::import_collection_key`], [`Vault::adopt_collection`]); an item is a graph of revisions with random ids,
+//!   bound to (vault, collection, item, revision id, epoch); more than one head is a conflict
+//!   ([`Vault::conflicts`], [`Vault::resolve`]); [`Vault::delete`] writes a tombstone ([`Vault::purge_tombstones`]);
+//!   [`Vault::export_revision`] and [`Vault::import_revision`] move a revision as a ciphertext
+//!   [`RevisionEnvelope`].
+//!
+//! The file format (`rightkit-password-vault/2`, which still reads `/1`) and the key hierarchy are described in `keys`
+//! and `vault`. They have not had an independent cryptographic review; see the README before storing anything real.
 
 #[cfg(feature = "broker")]
 pub mod broker;
@@ -47,4 +54,7 @@ pub use matcher::{
 };
 pub use origin::{fills_on, Origin};
 pub use secret::SecretString;
-pub use vault::{Collection, EmergencyKit, ItemDraft, ItemKind, ItemSummary, Vault};
+pub use vault::{
+    Collection, CollectionKeyExport, Conflict, EmergencyKit, HeadInfo, ImportOutcome, ImportReport,
+    ItemDraft, ItemKind, ItemSummary, RevisionEnvelope, Vault, TOMBSTONE_RETENTION_SECS,
+};

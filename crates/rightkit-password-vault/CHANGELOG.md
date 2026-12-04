@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1
+
+- Sync support (RightPass W3-03). Additive API; no dependency added.
+- Epochs: each collection holds a key per epoch. `Vault::collection_epoch`, `collection_epochs`, `rotate_collection`, `export_collection_key` (`CollectionKeyExport`, zeroed on drop), `import_collection_key`, `adopt_collection` (a collection created on another device).
+- Revisions: an item is a graph of revisions with random ids. More than one head is a conflict: `Vault::heads`, `conflicts`, `resolve(item, chosen_revision, now)`, `head_ids`, `primary_revision`; types `HeadInfo`, `Conflict`. An item in conflict reads through its newest live head and refuses `save` and `delete` (`Invalid`) until resolved.
+- Tombstones: `delete` and `delete_at(id, now)` write a tombstone revision (`delete_at` returns its id); a deleted item answers `Unknown("item")`. `purge_tombstones(now)` drops tombstones `TOMBSTONE_RETENTION_SECS` (30 days) after deletion.
+- Transport: `export_revision(item, revision)` and `import_revision(&envelope, now)` move one revision as a ciphertext `RevisionEnvelope` (`to_bytes`, `from_bytes`); `ImportOutcome::{Attached, Detached, AlreadyKnown}`. Only heads keep sealed content, so a host exports each revision as it writes it. A tombstone envelope has nothing sealed: import one only after the sync layer verified its signature.
+- In memory: `Vault::create_in_memory`, `open_from_bytes` and `to_bytes`; an in-memory vault writes nothing. On wasm32 the crate has no filesystem dependency and no `delete` (no system clock); use `delete_at`.
+- File format `rightkit-password-vault/2`: a revision's encryption binds the vault id, purpose, collection, item, revision id and epoch. `open` still reads `/1` and migrates it in memory (each item becomes one legacy revision at its collection's epoch 1); the next write persists `/2`. Builds before 0.2.1 refuse a `/2` file.
+- Engine: `vault.conflicts` and `vault.resolve` (window only; not CLI or agent methods). The reserved agent collection stays hidden from both.
+- Proven by the registry consumer recipe: in-memory round trip, a revision carried between two devices, a conflict and its resolution, a tombstone that travels and is purged, and a revision of another vault refused. Not reviewed: the format has had no independent cryptographic review.
+
 ## 0.2.0
 
 - Feature `broker`: `broker::Broker` hosts `engine::VaultCommands` as a local Right Suite service over rightkit-daemon (RightPass W1-04). Owner-only socket or pipe; every call checks that the caller is signed by `BrokerConfig::signer`; the window app may call every `vault.*` method, the CLI app only `CLI_METHODS` (status, lock, list, matches, generate: no reveal, unlock, save or delete); the keys drop after `idle_lock` without a call (5 minutes by default), on `Broker::lock_now` (session lock, suspend, user switch) and when the broker drops.

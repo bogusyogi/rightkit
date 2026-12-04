@@ -1,8 +1,11 @@
-// rightkit-password-vault 0.2.0 consumed by exact registry pin, outside the workspace.
+// rightkit-password-vault 0.2.1 consumed by exact registry pin, outside the workspace.
 //
 // Proves the public API end to end on a vault file in a fresh temporary directory: create, lock, unlock
 // (and its refusals), collections, save, list, reveal, exact-origin matching, a second revision, delete,
 // password change, tamper detection, the Secret Key kit form, the generator, and the policy decision.
+// Sync (0.2.1): an in-memory vault round trip through `to_bytes`/`open_from_bytes`, a revision moved between two
+// devices of one vault as a `RevisionEnvelope`, a concurrent edit that becomes a conflict and its resolution, a
+// tombstone that travels and is purged, and an envelope of another vault that is refused.
 // With feature `engine`: the `vault.*` command set over an in-memory Secret Key store, the agent hook seam (a stub
 // hook that is told its channel and its lock; `agent_unavailable` without one) and the reserved agent collection
 // (hidden from list, collections and matches; get, reveal, delete, save and the collection name refused). The
@@ -25,8 +28,8 @@ use rightkit_password_vault::policy::{
     PrincipalStatus, PrincipalType, Request,
 };
 use rightkit_password_vault::{
-    fills_on, generate_password, Error, ItemDraft, ItemKind, KdfParams, Origin, PasswordOptions,
-    SecretKey, SecretString, Vault,
+    fills_on, generate_password, Error, ImportOutcome, ItemDraft, ItemKind, KdfParams, Origin,
+    PasswordOptions, RevisionEnvelope, SecretKey, SecretString, Vault, TOMBSTONE_RETENTION_SECS,
 };
 
 const PASSWORD: &str = "correct horse battery staple";
@@ -1326,9 +1329,156 @@ fn client() {
     std::fs::remove_dir_all(&dir).expect("clean up");
 }
 
+/// Two devices of one vault, both in memory, exchanging revisions the way the sync layer carries them.
+fn sync() {
+    let (mut a, kit) = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())
+        .expect("create in memory");
+    let personal = a.collections().expect("collections")[0].id.clone();
+    let mut b = Vault::open_from_bytes(&a.to_bytes().expect("to_bytes")).expect("open_from_bytes");
+    assert!(!b.is_unlocked(), "a vault opened from bytes starts locked");
+    b.unlock(PASSWORD, &kit.secret_key)
+        .expect("the second device unlocks");
+    assert!(
+        !String::from_utf8_lossy(&a.to_bytes().expect("bytes")).contains("Personal"),
+        "the bytes are sealed"
+    );
+
+    // A writes; the revision moves to B as an envelope.
+    let first = a
+        .save(login(&personal, None, "shared-secret"), 1_700_000_000)
+        .expect("save on A");
+    let rev1 = a.primary_revision(&first.id).expect("primary revision");
+    let envelope = a.export_revision(&first.id, &rev1).expect("export");
+    let bytes = envelope.to_bytes().expect("envelope bytes");
+    assert!(
+        !String::from_utf8_lossy(&bytes).contains("shared-secret"),
+        "an envelope carries ciphertext only"
+    );
+    let carried = RevisionEnvelope::from_bytes(&bytes).expect("envelope parses");
+    assert_eq!(carried.item(), first.id);
+    assert_eq!(carried.revision(), rev1);
+    assert!(!carried.is_tombstone());
+    let report = b
+        .import_revision(&carried, 1_700_000_001)
+        .expect("import on B");
+    assert_eq!(report.outcome, ImportOutcome::Attached);
+    assert_eq!(
+        b.reveal(&first.id, "password")
+            .expect("reveal on B")
+            .expose(),
+        "shared-secret"
+    );
+    assert_eq!(
+        b.import_revision(&carried, 1_700_000_002)
+            .expect("again")
+            .outcome,
+        ImportOutcome::AlreadyKnown,
+        "a replayed envelope changes nothing"
+    );
+
+    // Both edit the same revision offline: a conflict after the exchange.
+    a.save(
+        login(&personal, Some(first.id.clone()), "from-a"),
+        1_700_000_100,
+    )
+    .expect("edit on A");
+    b.save(
+        login(&personal, Some(first.id.clone()), "from-b"),
+        1_700_000_101,
+    )
+    .expect("edit on B");
+    let rev_a = a.primary_revision(&first.id).expect("A head");
+    let rev_b = b.primary_revision(&first.id).expect("B head");
+    assert_ne!(rev_a, rev_b);
+    // Export each head as it is written: a revision that gains a child keeps no sealed content to export.
+    let from_a = a.export_revision(&first.id, &rev_a).expect("export A");
+    let from_b = b.export_revision(&first.id, &rev_b).expect("export B");
+    assert_eq!(
+        b.import_revision(&from_a, 1_700_000_150)
+            .expect("import A on B")
+            .heads,
+        2
+    );
+    let report = a
+        .import_revision(&from_b, 1_700_000_200)
+        .expect("import B on A");
+    assert_eq!(report.heads, 2, "two heads after concurrent edits");
+    let conflicts = a.conflicts().expect("conflicts");
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].item, first.id);
+    assert_eq!(a.head_ids(&first.id).expect("head ids").len(), 2);
+    assert!(
+        matches!(
+            a.save(
+                login(&personal, Some(first.id.clone()), "blind"),
+                1_700_000_201
+            ),
+            Err(Error::Invalid { .. })
+        ),
+        "a conflicted item refuses a plain save"
+    );
+    a.resolve(&first.id, &rev_b, 1_700_000_300)
+        .expect("resolve to the head written on B");
+    assert!(a.conflicts().expect("conflicts").is_empty(), "resolved");
+    assert_eq!(
+        a.reveal(&first.id, "password").expect("reveal").expose(),
+        "from-b",
+        "the chosen head's content wins"
+    );
+
+    let merge = a.primary_revision(&first.id).expect("merge head");
+    let merge_env = a.export_revision(&first.id, &merge).expect("export merge");
+    assert_eq!(merge_env.parents().len(), 2, "the merge has every head as a parent");
+    let report = b
+        .import_revision(&merge_env, 1_700_000_301)
+        .expect("import merge on B");
+    assert_eq!(report.outcome, ImportOutcome::Attached);
+    assert!(b.conflicts().expect("conflicts").is_empty(), "the merge resolves B too");
+
+    // A deletes: the tombstone travels, the item disappears on B, and is purged after retention.
+    let tomb = a.delete_at(&first.id, 1_700_000_400).expect("delete");
+    assert!(
+        matches!(a.primary_revision(&first.id), Err(Error::Unknown(_))),
+        "a deleted item has no live head"
+    );
+    assert_eq!(a.head_ids(&first.id).expect("tombstone head"), vec![tomb.clone()]);
+    let tomb_env = a.export_revision(&first.id, &tomb).expect("export tombstone");
+    assert!(tomb_env.is_tombstone());
+    b.import_revision(&tomb_env, 1_700_000_402)
+        .expect("import tombstone");
+    assert!(
+        matches!(b.get(&first.id), Err(Error::Unknown(_))),
+        "the deleted item is gone on B"
+    );
+    assert_eq!(b.purge_tombstones(1_700_000_402).expect("early purge"), 0);
+    assert_eq!(
+        b.purge_tombstones(1_700_000_403 + TOMBSTONE_RETENTION_SECS)
+            .expect("purge"),
+        1,
+        "the tombstone is purged after retention"
+    );
+
+    // An envelope from another vault does not open here.
+    let (mut other, _) = Vault::create_in_memory(PASSWORD, "Personal", KdfParams::minimum())
+        .expect("other vault");
+    let other_col = other.collections().expect("collections")[0].id.clone();
+    let foreign = other
+        .save(login(&other_col, None, "foreign"), 1_700_000_500)
+        .expect("save in other");
+    let foreign_rev = other.primary_revision(&foreign.id).expect("rev");
+    let foreign_env = other
+        .export_revision(&foreign.id, &foreign_rev)
+        .expect("export foreign");
+    assert!(
+        b.import_revision(&foreign_env, 1_700_000_501).is_err(),
+        "a revision of another vault is refused"
+    );
+}
+
 fn main() {
     rightkit_password_vault::corpus_check().expect("matcher corpus");
     vault_file();
+    sync();
     origins();
     generator();
     policy();
