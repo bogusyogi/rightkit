@@ -2,6 +2,7 @@
 
 ## 0.6.97
 
+- `right-release --version` prints the version and nothing else. Before, the build command also started on the same arguments, printed `unknown argument: --version`, and the exit code was whichever child ended first (publish verification, run 47228686556).
 - bogusyogi/rightkit#2021: the merge-base rules of `rightkit-gate check` (commit citations G28, `lint-waiver-added` G30 and baseline growth) compare with the default branch the repository declares in `.rightgit.json` (`defaultBranch`), and with `origin/main` without one. Before, a repository whose default branch is `master` failed G30 with `Not a valid object name origin/main`.
 - bogusyogi/rightkit#1873: the gate runs `--to compile` on GitHub-hosted runners again.
   - In a genuine GitHub-hosted run (`genuineGithubRun`: GitHub's variables set and no managed broker on the host), the gate now keeps `RIGHTKIT_DATA_ROOT` and the other root variables. Before, it dropped them on every Mac and Windows host, so a hosted Mac runner fell back to `/Volumes/D/.rightkit-managed` and stopped on EACCES. A broker host still ignores them.

@@ -119,7 +119,9 @@ try {
 
 if (!helpOrVersion) await requireGreenCheck();
 
-if (first === "doctor") {
+if (first === "--version" || first === "-v") {
+  // The version child above owns the exit; no other command runs beside it.
+} else if (first === "doctor") {
   run("release.mjs", ["--doctor", ...args.slice(1)]);
 } else if (first === "check") {
   const { appDirectory } = await import("../app-check.mjs");

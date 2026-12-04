@@ -904,7 +904,7 @@ test("test work stays inside a third of 80% of the machine (3 concurrent apps): 
   const spawn = (file, args, opts) => { running += 1; peak = Math.max(peak, running); seen.push([path.posix.basename(file), opts.env.RUST_TEST_THREADS, args]); const c = new EventEmitter(); c.pid = 1; c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); setTimeout(() => { running -= 1; c.emit("close", 0, null); }, 5); return c; };
   const names = ["a", "b", "c", "d", "e", "f"];
   const crates = [...names.map((name) => ({ name, dir: "/s" })), { name: "q", dir: "/s", quiet: true }, { name: "s", dir: "/s", serialToo: true }];
-  const r = await runTests({ executables: crates.map((c) => ({ path: `/t/${c.name}`, sha256: "ab".repeat(32), package_id: `path+file:///s/crates/${c.name}#0.1.0`, target: c.name })), crates, env: {}, cpus: 20, hashOf: () => "ab".repeat(32), spawn, record: (c) => c });
+  const r = await runTests({ executables: crates.map((c) => ({ path: `/t/${c.name}`, sha256: "ab".repeat(32), package_id: `path+file:///s/crates/${c.name}#0.1.0`, target: c.name })), crates, env: {}, cpus: 20, totalMemBytes: 64 * 1024 ** 3, hashOf: () => "ab".repeat(32), spawn, record: (c) => c });
   assert.equal(r.counts.ran, 9);
   const of = (name) => seen.filter((x) => x[0] === name);
   for (const n of names) assert.equal(of(n)[0][1], "1", `${n}: 8 side-by-side programs on a budget of 5`);
