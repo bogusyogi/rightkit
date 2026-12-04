@@ -21,6 +21,9 @@ os-keystore = ["engine", "dep:rightkit-credentials"]
 # `broker::Broker`: the vault hosted as a local Right Suite service over rightkit-daemon (owner-only transport, the
 # caller's code signature checked per call, a CLI method list without reveal, idle and host-driven lock).
 broker = ["engine", "dep:rightkit-daemon"]
+# `client::VaultClient`: the CLI's side of the broker. Connects with the host verified as the expected engine executable
+# (`Client::connect_expecting`), asks only the CLI methods and answers with the CLI output contract (`client::Outcome`).
+client = ["dep:rightkit-daemon"]
 
 [dependencies]
 rightkit-job-queue = { version = "0.6.2", path = "../rightkit-job-queue", default-features = false, features = ["serve"], optional = true }

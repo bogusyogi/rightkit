@@ -8,12 +8,16 @@
 //! * [`policy`]: `authorize`, the pure decision for an agent or workload request against signed grants.
 //! * [`generate_password`].
 //! * `engine` (feature `engine`): the vault as a `rightkit-job-queue` command set for an app's engine process.
+//! * `broker` (feature `broker`): the engine's command set hosted as a local service. `client` (feature `client`): the
+//!   CLI's side of it, with the host verified and the CLI output contract.
 //!
 //! The file format (`rightkit-password-vault/1`) and the key hierarchy are described in `keys`. They have
 //! not had an independent cryptographic review; see the README before storing anything real.
 
 #[cfg(feature = "broker")]
 pub mod broker;
+#[cfg(feature = "client")]
+pub mod client;
 #[cfg(feature = "engine")]
 pub mod engine;
 mod error;

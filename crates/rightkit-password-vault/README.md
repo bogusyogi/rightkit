@@ -34,6 +34,35 @@ window and the CLI are thin clients.
   `vault.list`, `vault.matches`, `vault.generate`. It can never reveal, unlock, save or delete.
 - The keys drop after `idle_lock` without a call (5 minutes by default; checked every 5 s), on `Broker::lock_now` (call it
   on session lock, suspend and user switch) and when the broker drops.
+
+## Client (feature `client`)
+
+`client::VaultClient::connect(&ClientOptions::new(service, cli_app, expectation))` is the CLI's side of the broker.
+
+- **The host is checked first.** It connects with `rightkit-daemon`'s `Client::connect_expecting`: the OS names the process
+  on the listening end and its executable must be one `expectation` (a `HostExpectation`) names, before the first byte is
+  sent. Build the expectation from the CLI's own install layout, for example `HostExpectation::sibling_executable`. A
+  program that merely bound the socket gets a connection that closes empty, and the CLI reports transport failure.
+- **Release builds ignore the environment.** The suite root comes from the account database unless
+  `ClientOptions::honour_env_overrides(true)` is set (QA only) or an explicit `Suite` is passed.
+- **Only CLI methods.** `status`, `lock`, `list`, `matches(origin)`, `generate(options)`. No reveal, unlock, save or delete.
+- **Bounded, never prompting.** Every connect and call ends within `ClientOptions::deadline` (10 s by default).
+- **The output contract.** Each method returns an `Outcome`: `{ version, request_id, status, error_code?, result?,
+  receipt_id?, expires_at? }`, printed with `to_json()`, exit code from `exit_code()`:
+
+  | Status | Exit code |
+  | --- | --- |
+  | `ok` | 0 |
+  | `approval_required` | 10 |
+  | `denied` | 11 |
+  | `unavailable` (locked, no vault, no engine running) | 12 |
+  | `expired` | 13 |
+  | `invalid_request` | 14 |
+  | `transport_failure` (connect, timeout, wrong host) | 15 |
+
+- **No secret in an error.** A failure carries one of a fixed set of `error_code`s; `describe` gives its fixed text. The
+  host's own message is dropped. `Debug` of an `Outcome` hides `result`, which for `generate` holds the new password.
+
 ## Keys
 
 | Key | Made from | Protects |

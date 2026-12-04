@@ -4,6 +4,8 @@
 
 - Feature `broker`: `broker::Broker` hosts `engine::VaultCommands` as a local Right Suite service over rightkit-daemon (RightPass W1-04). Owner-only socket or pipe; every call checks that the caller is signed by `BrokerConfig::signer`; the window app may call every `vault.*` method, the CLI app only `CLI_METHODS` (status, lock, list, matches, generate: no reveal, unlock, save or delete); the keys drop after `idle_lock` without a call (5 minutes by default), on `Broker::lock_now` (session lock, suspend, user switch) and when the broker drops.
 - Proven by the registry consumer recipe: the broker starts, refuses an unsigned caller and a method off the CLI list, and locks on the host's signal.
+- Feature `client`: `client::VaultClient`, the CLI's side of the broker. It connects with `Client::connect_expecting`, so the program serving the vault must be the expected engine executable before any byte is sent; the suite root ignores the environment unless `ClientOptions::honour_env_overrides` is set; every connect and call is bounded (10 s by default); only the CLI methods are reachable. Answers are `client::Outcome`, the CLI output contract (`version`, `request_id`, `status`, `error_code?`, `result?`, `receipt_id?`, `expires_at?`) with exit codes ok 0, approval_required 10, denied 11, unavailable 12, expired 13, invalid_request 14, transport failure 15. An error carries a fixed code, never the host's message.
+- Proven by the registry consumer recipe: a client whose expectation names another program is refused with transport failure (exit 15), and the exit code table.
 
 ## 0.1.0
 

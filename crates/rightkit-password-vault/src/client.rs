@@ -1,0 +1,353 @@
+//! The CLI's side of the vault broker (feature `client`, RightPass work order W1-04).
+//!
+//! [`VaultClient`] is what a command-line tool links to talk to the app's engine, which hosts the vault through
+//! [`crate::broker`]. It answers every call with an [`Outcome`], the CLI output contract of `04_Agent_Access.md`
+//! section 6: `{ version, request_id, status, error_code?, result?, receipt_id?, expires_at? }`, with a stable exit
+//! code per [`Status`].
+//!
+//! * **Who the CLI trusts.** The service record and socket are files and paths any program running as the same user
+//!   can write or bind. So the client connects with [`rightkit_daemon::Client::connect_expecting`]: the OS names the
+//!   process on the listening end, and its executable must be the one in [`ClientOptions::new`]'s
+//!   [`HostExpectation`] before the first byte is written. A caller supplies that expectation from its own install
+//!   layout (for example [`HostExpectation::sibling_executable`]); nothing here reads an environment variable for
+//!   it. An impostor sees a connection that closes without a byte, and the CLI reports transport failure.
+//! * **Where it looks.** By default the suite root comes from the account database and never from the environment
+//!   (`ignore_env_overrides`), so a launcher that sets variables cannot redirect the CLI. QA builds opt out with
+//!   [`ClientOptions::honour_env_overrides`] or by passing an explicit [`Suite`].
+//! * **What it can ask.** Only the CLI methods of the broker: status, lock, list, matches and generate. There is no
+//!   method here that reveals, unlocks, saves or deletes, and no way to name another method.
+//! * **No hang, no prompt.** Every connect and call is bounded by [`ClientOptions::deadline`] (10 s by default). The
+//!   client never prompts; a locked vault is `unavailable`, an approval is the host's business.
+//! * **No secret in an error.** A failure carries one of a fixed set of codes and [`describe`] gives its fixed text.
+//!   The host's own message is dropped, never echoed. The only secret an [`Outcome`] can hold is the value
+//!   `generate` was asked to make, in `result`; its `Debug` form hides `result`.
+use std::fmt;
+use std::time::Duration;
+
+use rightkit_daemon::{
+    Client, ClientConfig, ConnectError, HostExpectation, ServiceError, Suite, ERROR_CONNECTION_CLOSED,
+    ERROR_FORBIDDEN, ERROR_HOST_HANDOFF, ERROR_HOST_IDENTITY, ERROR_NOT_ALLOWED, ERROR_RATE_LIMITED,
+    ERROR_SUITE_UNRESOLVED, ERROR_TIMEOUT, ERROR_UNAUTHENTICATED, ERROR_UNAVAILABLE,
+};
+use serde::Serialize;
+use serde_json::{json, Value};
+
+use crate::{Origin, PasswordOptions};
+
+/// The contract version in every [`Outcome`].
+pub const OUTCOME_VERSION: u32 = 1;
+
+/// The default bound on connecting and on each call.
+pub const DEFAULT_DEADLINE: Duration = Duration::from_secs(10);
+
+/// The longest origin or URL the client sends to be matched.
+const MAX_URL_BYTES: usize = 2048;
+
+// The broker's CLI methods (`broker::CLI_METHODS`). Nothing else is reachable through this client.
+const STATUS: &str = "vault.status";
+const LOCK: &str = "vault.lock";
+const LIST: &str = "vault.list";
+const MATCHES: &str = "vault.matches";
+const GENERATE: &str = "vault.generate";
+
+/// The result of a CLI command. Each status has one exit code ([`Status::exit_code`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// The call ran. Exit code 0.
+    Ok,
+    /// The owner must approve first. Exit code 10. The vault methods the CLI may call never need it; the status
+    /// exists for the contract and for calls other brokers gate.
+    ApprovalRequired,
+    /// The caller is not allowed. Exit code 11. Never retried automatically.
+    Denied,
+    /// Nothing to talk to or nothing to read: the vault is locked or absent, or the engine is not running. Exit
+    /// code 12.
+    Unavailable,
+    /// The approval or grant lapsed. Exit code 13.
+    Expired,
+    /// The request itself is malformed. Exit code 14.
+    InvalidRequest,
+    /// The connection failed, timed out, or reached a program that is not the expected host. Exit code 15.
+    TransportFailure,
+}
+
+impl Status {
+    /// The process exit code for this status.
+    pub fn exit_code(self) -> u8 {
+        match self {
+            Status::Ok => 0,
+            Status::ApprovalRequired => 10,
+            Status::Denied => 11,
+            Status::Unavailable => 12,
+            Status::Expired => 13,
+            Status::InvalidRequest => 14,
+            Status::TransportFailure => 15,
+        }
+    }
+}
+
+/// The CLI output contract. Optional fields are left out of the JSON when absent.
+#[derive(Clone, PartialEq, Serialize)]
+pub struct Outcome {
+    /// [`OUTCOME_VERSION`].
+    pub version: u32,
+    /// Generated per call, so a log line and a host record can be matched.
+    pub request_id: String,
+    pub status: Status,
+    /// One of a fixed set of codes (see [`describe`]). Present when `status` is not `ok`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_code: Option<String>,
+    /// The method's answer, present on `ok`. Never holds a stored secret; for `generate` it is the new value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    /// The audit receipt the host issued, when it issued one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receipt_id: Option<String>,
+    /// Unix seconds at which an approval or grant lapses, when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<u64>,
+}
+
+impl Outcome {
+    /// A successful call.
+    pub fn ok(request_id: String, result: Value) -> Outcome {
+        Outcome {
+            version: OUTCOME_VERSION,
+            request_id,
+            status: Status::Ok,
+            error_code: None,
+            result: Some(result),
+            receipt_id: None,
+            expires_at: None,
+        }
+    }
+
+    /// A failed call: `code` is one of this module's fixed codes.
+    pub fn failure(request_id: String, status: Status, code: &str) -> Outcome {
+        Outcome {
+            version: OUTCOME_VERSION,
+            request_id,
+            status,
+            error_code: Some(code.to_string()),
+            result: None,
+            receipt_id: None,
+            expires_at: None,
+        }
+    }
+
+    /// The exit code for this outcome's status.
+    pub fn exit_code(&self) -> u8 {
+        self.status.exit_code()
+    }
+
+    /// The JSON line to print. `None` only if serialising failed, which the field types cannot cause.
+    pub fn to_json(&self) -> Option<String> {
+        serde_json::to_string(self).ok()
+    }
+
+    /// The fixed description of `error_code`, for a human line next to the JSON.
+    pub fn description(&self) -> Option<&'static str> {
+        self.error_code.as_deref().map(describe)
+    }
+}
+
+impl fmt::Debug for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Outcome")
+            .field("version", &self.version)
+            .field("request_id", &self.request_id)
+            .field("status", &self.status)
+            .field("error_code", &self.error_code)
+            .field("result", &self.result.as_ref().map(|_| "<hidden>"))
+            .field("receipt_id", &self.receipt_id)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+/// The fixed text for an error code. An unknown code gets the text of `host_error`. Never includes anything the host
+/// said.
+pub fn describe(code: &str) -> &'static str {
+    match code {
+        "forbidden" => "the host refused this caller",
+        "not_allowed" => "this command is not allowed for the CLI",
+        "unauthenticated" => "the host did not accept the caller's credential",
+        "rate_limited" => "too many refused attempts; wait and try again",
+        "locked" => "the vault is locked",
+        "no_vault" => "there is no vault on this device",
+        "invalid" => "the request is not valid",
+        "service_unavailable" => "the vault engine is not running",
+        "host_identity" => "the program serving the vault is not the expected one",
+        "timeout" => "the vault engine did not answer in time",
+        "connection_closed" => "the connection to the vault engine closed",
+        "host_handoff" => "the vault engine is changing hosts; try again",
+        "suite_unresolved" => "the Right Suite data location could not be resolved",
+        _ => "the vault engine could not complete the request",
+    }
+}
+
+/// Map a wire error to a status and one of the fixed codes. The host's code selects; its message is dropped.
+fn classify(error: &ServiceError) -> (Status, &'static str) {
+    match error.code.as_str() {
+        ERROR_FORBIDDEN => (Status::Denied, "forbidden"),
+        ERROR_NOT_ALLOWED => (Status::Denied, "not_allowed"),
+        ERROR_UNAUTHENTICATED => (Status::Denied, "unauthenticated"),
+        ERROR_RATE_LIMITED => (Status::Denied, "rate_limited"),
+        "locked" => (Status::Unavailable, "locked"),
+        "no_vault" => (Status::Unavailable, "no_vault"),
+        ERROR_UNAVAILABLE => (Status::Unavailable, "service_unavailable"),
+        "invalid" => (Status::InvalidRequest, "invalid"),
+        ERROR_HOST_IDENTITY => (Status::TransportFailure, "host_identity"),
+        ERROR_TIMEOUT => (Status::TransportFailure, "timeout"),
+        ERROR_CONNECTION_CLOSED => (Status::TransportFailure, "connection_closed"),
+        ERROR_HOST_HANDOFF => (Status::TransportFailure, "host_handoff"),
+        ERROR_SUITE_UNRESOLVED => (Status::TransportFailure, "suite_unresolved"),
+        _ => (Status::TransportFailure, "host_error"),
+    }
+}
+
+/// 128 random bits as hex. If the OS refuses randomness, the clock's nanoseconds stand in: the id only correlates
+/// log lines, it is not a credential.
+fn new_request_id() -> String {
+    let mut bytes = [0u8; 16];
+    if getrandom::fill(&mut bytes).is_err() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        bytes = nanos.to_be_bytes();
+    }
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// How a [`VaultClient`] finds and checks the engine.
+#[derive(Debug, Clone)]
+pub struct ClientOptions {
+    service: String,
+    app: String,
+    expect: HostExpectation,
+    suite: Option<Suite>,
+    deadline: Duration,
+    honour_env_overrides: bool,
+}
+
+impl ClientOptions {
+    /// Talk to the broker `service` as the CLI `app` label (`BrokerConfig::cli_app`). The host must be the program
+    /// `expect` names; an expectation that names no path matches nothing and every connect fails.
+    ///
+    /// Defaults: the per-user suite root, the environment ignored, a [`DEFAULT_DEADLINE`] bound.
+    pub fn new(service: &str, app: &str, expect: HostExpectation) -> Self {
+        ClientOptions {
+            service: service.to_string(),
+            app: app.to_string(),
+            expect,
+            suite: None,
+            deadline: DEFAULT_DEADLINE,
+            honour_env_overrides: false,
+        }
+    }
+
+    /// Use this suite instead of resolving one. A suite that came from the environment is refused unless
+    /// [`honour_env_overrides`](Self::honour_env_overrides) is on.
+    pub fn suite(mut self, suite: Suite) -> Self {
+        self.suite = Some(suite);
+        self
+    }
+
+    /// Bound on connecting and on each call. At least one millisecond: no wait is unbounded.
+    pub fn deadline(mut self, deadline: Duration) -> Self {
+        self.deadline = deadline.max(Duration::from_millis(1));
+        self
+    }
+
+    /// Let `RIGHTKIT_SUITE_ROOT` and the other overrides pick the suite root. For QA builds and isolated test runs
+    /// only; a release CLI leaves this off.
+    pub fn honour_env_overrides(mut self, honour: bool) -> Self {
+        self.honour_env_overrides = honour;
+        self
+    }
+
+    fn config(&self) -> ClientConfig {
+        let config = ClientConfig::new(self.service.clone(), self.app.clone())
+            .deadline(Some(self.deadline))
+            .ignore_env_overrides(!self.honour_env_overrides);
+        match &self.suite {
+            Some(suite) => config.suite(suite.clone()),
+            None => config,
+        }
+    }
+}
+
+/// A connection to the vault broker whose host the OS identified as the expected engine. One call at a time.
+pub struct VaultClient {
+    client: Client,
+}
+
+impl VaultClient {
+    /// Connect and verify the host. On failure the [`Outcome`] is the answer to print:
+    /// `unavailable` when no engine is running, `transport_failure` for everything else, including a host that is
+    /// not the expected program (to which nothing was sent).
+    pub fn connect(options: &ClientOptions) -> Result<VaultClient, Outcome> {
+        match Client::connect_expecting(&options.config(), &options.expect) {
+            Ok(client) => Ok(VaultClient { client }),
+            Err(error) => {
+                let (status, code) = match &error {
+                    ConnectError::Service(e) => classify(e),
+                    // A refused host is never `unavailable`: something answered and it was the wrong program.
+                    _ => (Status::TransportFailure, "host_identity"),
+                };
+                Err(Outcome::failure(new_request_id(), status, code))
+            }
+        }
+    }
+
+    /// `vault.status`: whether a vault exists and is unlocked.
+    pub fn status(&self) -> Outcome {
+        self.call(STATUS, json!({}))
+    }
+
+    /// `vault.lock`: drop the keys. Locking is always allowed to the CLI.
+    pub fn lock(&self) -> Outcome {
+        self.call(LOCK, json!({}))
+    }
+
+    /// `vault.list`: item summaries, never secret values.
+    pub fn list(&self) -> Outcome {
+        self.call(LIST, json!({}))
+    }
+
+    /// `vault.matches`: summaries of the items that fill on `origin`, an exact https origin or a URL on one. A value
+    /// that is not one, or is over 2048 bytes, is `invalid_request` without a call.
+    pub fn matches(&self, origin: &str) -> Outcome {
+        if origin.len() > MAX_URL_BYTES || Origin::parse(origin).is_err() {
+            return Outcome::failure(new_request_id(), Status::InvalidRequest, "invalid");
+        }
+        self.call(MATCHES, json!({ "url": origin }))
+    }
+
+    /// `vault.generate`: a new random password. It is not stored; it is the one secret an [`Outcome`] carries.
+    pub fn generate(&self, options: PasswordOptions) -> Outcome {
+        self.call(
+            GENERATE,
+            json!({
+                "length": options.length,
+                "lower": options.lower,
+                "upper": options.upper,
+                "digits": options.digits,
+                "symbols": options.symbols,
+            }),
+        )
+    }
+
+    fn call(&self, method: &'static str, params: Value) -> Outcome {
+        let request_id = new_request_id();
+        match self.client.call(method, params) {
+            Ok(result) => Outcome::ok(request_id, result),
+            Err(error) => {
+                let (status, code) = classify(&error);
+                Outcome::failure(request_id, status, code)
+            }
+        }
+    }
+}
