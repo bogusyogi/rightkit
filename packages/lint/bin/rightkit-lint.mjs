@@ -4,6 +4,8 @@
 //   rightkit-lint check [--root <dir>] [--tier compile|release] [--json]
 //   rightkit-lint apply [--root <dir>]
 //   rightkit-lint rules
+//   rightkit-lint comments <check|list|strip|verify|count> [paths...] [--update] [--root <dir>]
+//   rightkit-lint docs <check|report> [--update] [--root <dir>]
 //
 // check exits 0 when nothing is refused, 1 when something is, 64 on usage errors.
 // At --tier compile (the default) an entry the app lists under `adopting` is reported
@@ -11,9 +13,34 @@
 // clean does not qualify or release.
 
 import path from "node:path";
-import { apply, check, loadConfig, loadRules } from "../lib/rust.mjs";
+import { CliError, usageError } from "../lib/cli-error.mjs";
+import { runComments } from "../lib/comments.mjs";
+import { runDocs } from "../lib/docs.mjs";
 
-const USAGE = "usage: rightkit-lint check [--root <dir>] [--tier compile|release] [--json] | apply [--root <dir>] | rules";
+const USAGE =
+  "usage: rightkit-lint check [--root <dir>] [--tier compile|release] [--json] | apply [--root <dir>] | rules | comments <check|list|strip|verify|count> [paths...] [--update] [--root <dir>] | docs <check|report> [--update] [--root <dir>]";
+
+function parseSub(argv) {
+  const [command, ...rest] = argv;
+  const options = { command, paths: [], update: false, root: process.cwd() };
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
+    if (arg === "--root") {
+      if (rest[i + 1] === undefined) return null;
+      options.root = path.resolve(rest[++i]);
+    } else if (arg === "--update") options.update = true;
+    else if (arg.startsWith("--")) return null;
+    else options.paths.push(arg);
+  }
+  return command ? options : null;
+}
+
+function runSub(group, argv) {
+  const options = parseSub(argv);
+  if (!options) throw usageError(USAGE);
+  const report = group === "comments" ? runComments(options.command, options) : runDocs(options.command, options);
+  return report.flush(process.stdout, process.stderr);
+}
 
 function parse(argv) {
   const [command, ...rest] = argv;
@@ -44,12 +71,15 @@ function describe(finding) {
   return `${where}: ${what}${tag}${finding.message ? `\n    ${finding.message}` : ""}`;
 }
 
-function main() {
-  const options = parse(process.argv.slice(2));
+async function main() {
+  const argv = process.argv.slice(2);
+  if (argv[0] === "comments" || argv[0] === "docs") return runSub(argv[0], argv.slice(1));
+  const options = parse(argv);
   if (!options) {
     process.stderr.write(`${USAGE}\n`);
     return 64;
   }
+  const { apply, check, loadConfig, loadRules } = await import("../lib/rust.mjs");
   const rules = loadRules();
   if (options.command === "rules") {
     process.stdout.write(`${JSON.stringify(rules, null, 2)}\n`);
@@ -76,8 +106,8 @@ function main() {
 }
 
 try {
-  process.exitCode = main();
+  process.exitCode = await main();
 } catch (error) {
-  process.stderr.write(`rightkit-lint: ${error.message}\n`);
-  process.exitCode = 2;
+  process.stderr.write(error instanceof CliError && error.exitCode === 64 ? `${error.message}\n` : `rightkit-lint: ${error.message}\n`);
+  process.exitCode = error instanceof CliError ? error.exitCode : 2;
 }
