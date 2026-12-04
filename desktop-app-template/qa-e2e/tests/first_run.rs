@@ -15,8 +15,13 @@ fn first_run_scenario(sc: &Scenario) -> Step<()> {
     let gate_shown = must("read the legal gate", app.count(LEGAL_GATE))? > 0;
     if gate_shown {
         let before = must("read the receipt before agreeing", data_file(RECEIPT))?;
-        if before.as_deref().is_some_and(|text| text.contains("individual")) {
-            return Err("a receipt with an eligibility basis exists before the user agreed".to_owned());
+        if before
+            .as_deref()
+            .is_some_and(|text| text.contains("individual"))
+        {
+            return Err(
+                "a receipt with an eligibility basis exists before the user agreed".to_owned(),
+            );
         }
     }
     must("reach the main view", app.enter_main_view())?;
@@ -24,19 +29,33 @@ fn first_run_scenario(sc: &Scenario) -> Step<()> {
     let receipt = must("read the receipt", data_file(RECEIPT))?
         .ok_or_else(|| format!("no {RECEIPT} in the app's data root after the agreement"))?;
     if !receipt.contains("individual") {
-        return Err(format!("{RECEIPT} does not record the individual eligibility basis"));
+        return Err(format!(
+            "{RECEIPT} does not record the individual eligibility basis"
+        ));
     }
     let settings = must("read the settings", data_file(SETTINGS))?
         .ok_or_else(|| format!("no {SETTINGS} in the app's data root after setup"))?;
     if !(settings.contains("onboarding.state") && settings.contains("legal")) {
-        return Err(format!("{SETTINGS} does not hold the onboarding progress with the legal step"));
+        return Err(format!(
+            "{SETTINGS} does not hold the onboarding progress with the legal step"
+        ));
     }
     must("stop the app", app.stop_checked())?;
 
     let mut app = must("launch the app again", App::launch(sc))?;
-    must("the owner door reports health after the restart", app.assert_healthy())?;
-    must("the main view is shown after the restart", app.wait_present(PLATFORM_TEXT))?;
-    if must("read the legal gate after the restart", app.count(LEGAL_GATE))? > 0 {
+    must(
+        "the owner door reports health after the restart",
+        app.assert_healthy(),
+    )?;
+    must(
+        "the main view is shown after the restart",
+        app.wait_present(PLATFORM_TEXT),
+    )?;
+    if must(
+        "read the legal gate after the restart",
+        app.count(LEGAL_GATE),
+    )? > 0
+    {
         return Err("the accepted agreement is shown again on relaunch".to_owned());
     }
     must("stop the app again", app.stop_checked())?;

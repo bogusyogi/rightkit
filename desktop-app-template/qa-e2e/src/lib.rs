@@ -38,7 +38,8 @@ const POLL: u64 = 120;
 
 pub const LEGAL_GATE: &str = "[data-testid=\"onboarding-legal\"]";
 pub const LEGAL_AGREE: &str = "[data-testid=\"onboarding-legal\"] .rk-legal-gate__agree";
-pub const LEGAL_INDIVIDUAL: &str = "input[name=\"rk-legal-gate-eligibility\"][value=\"individual\"]";
+pub const LEGAL_INDIVIDUAL: &str =
+    "input[name=\"rk-legal-gate-eligibility\"][value=\"individual\"]";
 pub const LEGAL_CHECKBOX: &str = ".rk-legal-gate__checkbox-row input";
 pub const SETUP_FINISH: &str = "[data-testid=\"onboarding\"] footer button:last-child";
 pub const PLATFORM_TEXT: &str = "[data-testid=\"platform\"]";
@@ -47,7 +48,9 @@ pub const DOCTOR_TEXT: &str = "[data-testid=\"doctor\"]";
 
 pub fn repo_root() -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    manifest.parent().map_or(manifest.clone(), |p| p.to_path_buf())
+    manifest
+        .parent()
+        .map_or(manifest.clone(), |p| p.to_path_buf())
 }
 
 fn qa_config() -> Step<QaConfig> {
@@ -197,12 +200,15 @@ impl App {
 
     pub fn wait_ui(&self, spec: WaitSpec) -> Step<()> {
         let spec = spec.timeout(UI);
-        self.running.wait_for(&spec, None).map(|_| ()).map_err(|error| {
-            format!(
-                "{error}; page text: {}",
-                rightkit_qa::util::tail(&self.page_text(), 600)
-            )
-        })
+        self.running
+            .wait_for(&spec, None)
+            .map(|_| ())
+            .map_err(|error| {
+                format!(
+                    "{error}; page text: {}",
+                    rightkit_qa::util::tail(&self.page_text(), 600)
+                )
+            })
     }
 
     pub fn wait_root_text(&self) -> Step<()> {

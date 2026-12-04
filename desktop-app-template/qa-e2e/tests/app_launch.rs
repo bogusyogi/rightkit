@@ -14,7 +14,10 @@ fn app_launch_scenario(sc: &Scenario) -> Step<()> {
         return Err("the native platform is not rendered".to_owned());
     }
 
-    must("run the engine doctor from the window", app.press(RUN_DOCTOR))?;
+    must(
+        "run the engine doctor from the window",
+        app.press(RUN_DOCTOR),
+    )?;
     must(
         "the supervised engine answered",
         wait_until("the doctor output to name the engine", UI, || {
