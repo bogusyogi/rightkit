@@ -2625,9 +2625,9 @@
       "pkId": "PK263",
       "id": "ci/consumers/rightkit-password-vault/src/main.rs",
       "files": {
-        "Cargo.toml": "b927229925bc120ecd1326256a1ef76da6a328d7376301c3bc869baea5112d1c",
-        "README.md": "30f3925630bfc29656f876ecc5f0109d6189b1079c0887ad61f5dbd2788441b4",
-        "src/main.rs": "b9ce8fbdf053e97a3f0ac68c6e01fdcc1e3b356715e44c6f7561529db4112b28"
+        "Cargo.toml": "7249b2d94cc165fc2fbab94ea780f32ff01d22a1d8acf23b7acf2836a9f12693",
+        "README.md": "f17e534c9fdee43d496bbd11e34560464e838f8dc7b1c006b43b28e96f0e9aa7",
+        "src/main.rs": "c4210e101e195310aca3dbdaab17f63c9abcaec74d3708248474c81cdf4833fc"
       }
     },
     "rightkit-sync-keys": {
