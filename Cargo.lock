@@ -13556,6 +13556,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rightkit-vault-wasm"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "getrandom 0.4.3",
+ "js-sys",
+ "rightkit-password-vault",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "wasm-bindgen",
+ "zeroize",
+]
+
+[[package]]
 name = "rightkit-video-project"
 version = "0.1.4"
 dependencies = [

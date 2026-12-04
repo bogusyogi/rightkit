@@ -2712,6 +2712,15 @@
         "src/main.rs": "f3242032948e71a90a606e373d664bc9c14e4981b6562ab46890e7e44f3919d3"
       }
     },
+    "rightkit-vault-wasm": {
+      "pkId": "PK272",
+      "id": "ci/consumers/rightkit-vault-wasm/src/main.rs",
+      "files": {
+        "Cargo.toml": "9be0093497bf49c13db1d5c78042eac15fe4f505ac0d4ac90fd4d8dfe2167baa",
+        "README.md": "0a92a81875ad1e173311cc0d02a14179e8d4acc47e1f30e837d5a8cf1dbb7bdc",
+        "src/main.rs": "0ca276792fd8e0f863da6666997e08ecb291d524ea9788b21db4084b27aa61b4"
+      }
+    },
     "rightkit-sync-keys": {
       "pkId": "PK256",
       "id": "ci/consumers/rightkit-sync-keys/src/main.rs",

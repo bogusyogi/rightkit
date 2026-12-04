@@ -1,0 +1,124 @@
+//! Errors at the boundary. The text is `code: message`, the form `web/src/crypto/wasm.ts` parses. Every message is a
+//! fixed string: no variant carries a password, a key, an item field or any vault content, so a message is safe to show.
+#![deny(unsafe_code)]
+
+use rightkit_password_vault::Error as VaultError;
+
+/// The codes of `CoreErrorCode` in `web/src/crypto/wasm.ts` that this crate can raise. (`abi` is raised by the web side.)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Code {
+    UnlockFailed,
+    SecretKeyNeeded,
+    KdfOutOfRange,
+    KdfUnsupported,
+    Format,
+    Locked,
+    Unknown,
+    Invalid,
+    Conflict,
+    Memory,
+    Internal,
+}
+
+impl Code {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Code::UnlockFailed => "unlock_failed",
+            Code::SecretKeyNeeded => "secret_key_needed",
+            Code::KdfOutOfRange => "kdf_out_of_range",
+            Code::KdfUnsupported => "kdf_unsupported",
+            Code::Format => "format",
+            Code::Locked => "locked",
+            Code::Unknown => "unknown",
+            Code::Invalid => "invalid",
+            Code::Conflict => "conflict",
+            Code::Memory => "memory",
+            Code::Internal => "internal",
+        }
+    }
+}
+
+/// A refusal with a stable code and a fixed message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CoreError {
+    code: Code,
+    message: &'static str,
+}
+
+impl CoreError {
+    pub const fn new(code: Code, message: &'static str) -> CoreError {
+        CoreError { code, message }
+    }
+
+    pub const fn code(&self) -> Code {
+        self.code
+    }
+
+    pub const fn message(&self) -> &'static str {
+        self.message
+    }
+
+    pub(crate) fn invalid(message: &'static str) -> CoreError {
+        CoreError::new(Code::Invalid, message)
+    }
+
+    pub(crate) fn format(message: &'static str) -> CoreError {
+        CoreError::new(Code::Format, message)
+    }
+
+    pub(crate) fn internal() -> CoreError {
+        CoreError::new(Code::Internal, "The vault core could not complete that.")
+    }
+
+    pub(crate) fn locked() -> CoreError {
+        CoreError::new(Code::Locked, "The vault is locked.")
+    }
+
+    /// Whether the vault may have changed in memory before this error was raised, so memory could differ from storage.
+    pub(crate) fn may_leave_changes(&self) -> bool {
+        matches!(self.code, Code::Format | Code::Internal | Code::Memory)
+    }
+}
+
+impl core::fmt::Display for CoreError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}: {}", self.code.as_str(), self.message)
+    }
+}
+
+impl std::error::Error for CoreError {}
+
+pub type Result<T> = core::result::Result<T, CoreError>;
+
+/// The vault's error as a boundary error. The vault's own messages are fixed strings and carry no content.
+pub(crate) fn from_vault(error: VaultError) -> CoreError {
+    match error {
+        VaultError::UnlockFailed => CoreError::new(
+            Code::UnlockFailed,
+            "The password or Secret Key is wrong, or the vault was altered.",
+        ),
+        VaultError::Locked => CoreError::locked(),
+        VaultError::Format(reason) => {
+            if reason.contains("key derivation parameters") {
+                CoreError::new(Code::KdfOutOfRange, reason)
+            } else {
+                CoreError::new(Code::Format, reason)
+            }
+        }
+        VaultError::Authentication => CoreError::format("A vault record failed authentication."),
+        VaultError::Unknown(_) => {
+            CoreError::new(Code::Unknown, "No such item, collection or field.")
+        }
+        VaultError::Invalid { reason, .. } => {
+            if reason.contains("conflicting") {
+                CoreError::new(Code::Conflict, reason)
+            } else {
+                CoreError::invalid(reason)
+            }
+        }
+        VaultError::Random
+        | VaultError::AlreadyExists
+        | VaultError::NotFound
+        | VaultError::Io(_) => CoreError::internal(),
+    }
+}

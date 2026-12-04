@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-vault-wasm",
+  "capabilities": [
+    {
+      "capability": "vault-wasm-binding",
+      "summary": "WebAssembly binding of the RightPass vault core for the web vault: wasm-bindgen VaultCore over rightkit-password-vault with an in-memory, no-filesystem vault; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

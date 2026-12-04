@@ -1,0 +1,876 @@
+//! `Core`: one unlocked vault, as plain Rust. The wasm-bindgen layer (`wasm.rs`) is a thin shell over exactly these
+//! functions, and the native consumer calls them directly, so what runs in a browser is what is tested natively.
+//!
+//! Boundary rules kept here:
+//! * Inputs that carry a secret (password, Secret Key kit, item draft) are taken as `Zeroizing<String>` and dropped, so
+//!   zeroed, as soon as they are used. The Secret Key leaves only in the one-time `create` result.
+//! * A secret leaves only as the return value of `reveal`, `totp`, `generate_password` or `create`, as `Zeroizing`.
+//!   Lists, items and deltas hold names and ciphertext, never secret values.
+//! * Everything stored by the browser is ciphertext: the header, the collection wraps and one revision envelope per head.
+//! * Every input is bounded before it is parsed.
+//! * A write that fails after the vault changed in memory poisons the `Core`: its keys are dropped and every later
+//!   call answers `locked`, so memory and storage can never disagree. The worker reopens from storage.
+#![deny(unsafe_code)]
+
+use std::collections::BTreeSet;
+use std::io::Write;
+
+use data_encoding::HEXLOWER;
+use rightkit_password_vault::{
+    generate_password as vault_generate_password, Error as VaultError, ImportOutcome, ItemDraft,
+    ItemKind, ItemSummary, KdfParams, PasswordOptions, RevisionEnvelope, SecretKey, Vault,
+};
+use serde::Serialize;
+use zeroize::Zeroizing;
+
+use crate::error::{from_vault, Code, CoreError, Result};
+use crate::totp;
+use crate::wire::{
+    Bytes, CollectionInfoWire, CollectionWire, DeltaWire, DraftWire, EnvelopeTime, EpochKeyWire,
+    FileCollection, FileEpochKey, FileKdf, FileKdfProbe, FileSkeleton, ImportResultWire, KdfWire,
+    MetaWire, OptionsWire, PendingOpWire, PersistedWire, RemoveResultWire, RevisionWire,
+    SaveResultWire, SummaryWire, TotpWire,
+};
+use crate::{
+    kdf_capacity_kib, FIRST_COLLECTION, HEAP_CEILING_BYTES, MAX_COLLECTIONS, MAX_DRAFT_BYTES,
+    MAX_ENVELOPE_BYTES, MAX_FIELD_BYTES, MAX_ID_BYTES, MAX_KIT_BYTES, MAX_OPTIONS_BYTES,
+    MAX_PASSWORD_BYTES, MAX_PERSISTED_BYTES, MAX_QUERY_CHARS, MAX_REVISIONS, MAX_SAFE_SECONDS,
+    MAX_SEARCH_HITS, MAX_SECRETS, MAX_SECRET_CHARS, MAX_TITLE_CHARS, VAULT_FORMAT,
+};
+
+/// Working memory beyond the key derivation while a vault is opened: copies of the input, the parsed records and the
+/// vault's own state. The input counts three times.
+const OPEN_OVERHEAD_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The whole wasm linear memory, in bytes: what the browser has given the module, which is what the ceiling limits.
+#[cfg(target_arch = "wasm32")]
+fn memory_bytes(_opened: u64) -> usize {
+    ::core::arch::wasm32::memory_size::<0>().saturating_mul(65536)
+}
+
+/// Natively there is no linear memory: the size of what was opened stands in for it.
+#[cfg(not(target_arch = "wasm32"))]
+fn memory_bytes(opened: u64) -> usize {
+    usize::try_from(opened).unwrap_or(usize::MAX)
+}
+
+fn to_json<T: Serialize>(value: &T) -> Result<String> {
+    serde_json::to_string(value).map_err(|_| CoreError::internal())
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_ID_BYTES
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':'))
+}
+
+fn check_id(id: &str) -> Result<()> {
+    if valid_id(id) {
+        Ok(())
+    } else {
+        Err(CoreError::invalid("An id is not well formed."))
+    }
+}
+
+fn check_field(name: &str) -> Result<()> {
+    if name.is_empty() || name.len() > MAX_FIELD_BYTES || name.chars().any(char::is_control) {
+        Err(CoreError::invalid("A field name is not valid."))
+    } else {
+        Ok(())
+    }
+}
+
+/// A time from the caller, in whole seconds. Refuses a negative, non-finite or unsafe-integer value.
+pub fn seconds(value: f64) -> Result<u64> {
+    if value.is_finite() && (0.0..=MAX_SAFE_SECONDS).contains(&value) {
+        Ok(value.floor() as u64)
+    } else {
+        Err(CoreError::invalid("The time is not valid."))
+    }
+}
+
+fn to_params(wire: KdfWire) -> Result<KdfParams> {
+    let params = KdfParams {
+        memory_kib: wire.memory_kib,
+        iterations: wire.iterations,
+        lanes: wire.lanes,
+    };
+    params.validate().map_err(from_vault)?;
+    Ok(params)
+}
+
+/// Refuse a cost this build cannot allocate. The cost is never lowered to fit.
+fn check_capacity(kdf: &KdfParams, input_bytes: usize) -> Result<()> {
+    if kdf.memory_kib > kdf_capacity_kib() {
+        return Err(CoreError::new(
+            Code::KdfUnsupported,
+            // No "memory" in this text: `coded()` in wasm.ts tests the whole message for it before it reads the code.
+            "This build cannot run the key derivation cost this vault asks for.",
+        ));
+    }
+    let needed = u64::from(kdf.memory_kib)
+        .saturating_mul(1024)
+        .saturating_add((input_bytes as u64).saturating_mul(3))
+        .saturating_add(OPEN_OVERHEAD_BYTES);
+    if needed > HEAP_CEILING_BYTES {
+        return Err(CoreError::new(
+            Code::Memory,
+            "This vault is too large to open with its key derivation cost in this build.",
+        ));
+    }
+    Ok(())
+}
+
+fn check_password(password: &str) -> Result<()> {
+    if password.len() > MAX_PASSWORD_BYTES {
+        Err(CoreError::invalid("The password is too long."))
+    } else {
+        Ok(())
+    }
+}
+
+/// The kit text, or `secret_key_needed` when there is none (an empty or blank kit is none).
+fn take_kit(kit: Option<Zeroizing<String>>) -> Result<Zeroizing<String>> {
+    match kit {
+        Some(text) if !text.trim().is_empty() => {
+            if text.len() > MAX_KIT_BYTES {
+                Err(CoreError::invalid("The Secret Key is not well formed."))
+            } else {
+                Ok(text)
+            }
+        }
+        _ => Err(CoreError::new(
+            Code::SecretKeyNeeded,
+            "This browser needs the Secret Key to open the vault.",
+        )),
+    }
+}
+
+fn unlock_with(
+    vault: &mut Vault,
+    password: Zeroizing<String>,
+    kit: Zeroizing<String>,
+) -> Result<()> {
+    let secret = SecretKey::parse(&kit).map_err(from_vault)?;
+    drop(kit);
+    let outcome = vault.unlock(&password, &secret).map_err(from_vault);
+    drop(secret);
+    drop(password);
+    outcome
+}
+
+fn random_op_id() -> Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| CoreError::internal())?;
+    Ok(format!("op_{}", HEXLOWER.encode(&bytes)))
+}
+
+fn collection_wire(c: FileCollection) -> CollectionWire {
+    CollectionWire {
+        id: c.id,
+        epoch: c.epoch,
+        key: c.key,
+        old_keys: c
+            .old_keys
+            .into_iter()
+            .map(|k| EpochKeyWire {
+                epoch: k.epoch,
+                key: k.key,
+            })
+            .collect(),
+        name: c.name,
+    }
+}
+
+fn file_collection(c: &CollectionWire) -> FileCollection {
+    FileCollection {
+        id: c.id.clone(),
+        epoch: c.epoch,
+        key: c.key.clone(),
+        name: c.name.clone(),
+        old_keys: c
+            .old_keys
+            .iter()
+            .map(|k| FileEpochKey {
+                epoch: k.epoch,
+                key: k.key.clone(),
+            })
+            .collect(),
+    }
+}
+
+fn summary_wire(item: ItemSummary, revision: String) -> SummaryWire {
+    SummaryWire {
+        id: item.id,
+        collection: item.collection,
+        kind: item.kind,
+        title: item.title,
+        username: item.username,
+        origins: item.origins,
+        fields: item.fields,
+        secret_fields: item.secret_fields,
+        revision,
+        updated_at: item.updated_at,
+    }
+}
+
+/// Counts bytes written, keeps none.
+struct Counter(usize);
+
+impl Write for Counter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The sealed body's shape, borrowed, to measure it without copying a secret.
+#[derive(Serialize)]
+struct BodyProbe<'a> {
+    kind: ItemKind,
+    title: &'a str,
+    username: Option<&'a str>,
+    origins: &'a [String],
+    fields: &'a std::collections::BTreeMap<String, String>,
+    secrets: &'a std::collections::BTreeMap<String, String>,
+}
+
+/// Bounds on a draft, and a check that its sealed envelope will fit what storage and sync accept.
+fn check_draft(draft: &DraftWire) -> Result<()> {
+    if let Some(id) = &draft.id {
+        check_id(id)?;
+    }
+    check_id(&draft.collection)?;
+    if draft.title.chars().count() > MAX_TITLE_CHARS {
+        return Err(CoreError::invalid("The title is too long."));
+    }
+    if draft.origins.len() > 32 || draft.origins.iter().any(|o| o.len() > 2048) {
+        return Err(CoreError::invalid("Too many or too long origins."));
+    }
+    if draft.fields.len() > 64 {
+        return Err(CoreError::invalid("Too many fields."));
+    }
+    for (name, value) in &draft.fields {
+        check_field(name)?;
+        if value.len() > 8192 {
+            return Err(CoreError::invalid("A field is too long."));
+        }
+    }
+    if draft.secrets.len() > MAX_SECRETS {
+        return Err(CoreError::invalid("Too many secret fields."));
+    }
+    for (name, value) in draft.secrets.map() {
+        check_field(name)?;
+        if value.len() > MAX_SECRET_CHARS * 4 || value.chars().count() > MAX_SECRET_CHARS {
+            return Err(CoreError::invalid("A secret is too long."));
+        }
+    }
+    let probe = BodyProbe {
+        kind: draft.kind,
+        title: &draft.title,
+        username: draft.username.as_deref(),
+        origins: &draft.origins,
+        fields: &draft.fields,
+        secrets: draft.secrets.map(),
+    };
+    let mut counter = Counter(0);
+    serde_json::to_writer(&mut counter, &probe).map_err(|_| CoreError::internal())?;
+    // The sealed body is hex of body plus tag, doubled; the rest of the envelope is a few KiB at most.
+    if counter.0.saturating_mul(2).saturating_add(8192) > MAX_ENVELOPE_BYTES {
+        return Err(CoreError::invalid("The item is too large to store."));
+    }
+    Ok(())
+}
+
+/// The password generator. Needs no vault.
+pub fn generate_password(options_json: &str) -> Result<Zeroizing<String>> {
+    if options_json.len() > MAX_OPTIONS_BYTES {
+        return Err(CoreError::invalid("The options are too long."));
+    }
+    let text = if options_json.trim().is_empty() {
+        "{}"
+    } else {
+        options_json
+    };
+    let wire: OptionsWire = serde_json::from_str(text)
+        .map_err(|_| CoreError::invalid("The password options are not readable."))?;
+    let default = PasswordOptions::default();
+    let options = PasswordOptions {
+        length: wire
+            .length
+            .map_or(default.length, |l| usize::try_from(l).unwrap_or(usize::MAX)),
+        lower: wire.lower.unwrap_or(default.lower),
+        upper: wire.upper.unwrap_or(default.upper),
+        digits: wire.digits.unwrap_or(default.digits),
+        symbols: wire.symbols.unwrap_or(default.symbols),
+    };
+    let secret = vault_generate_password(options).map_err(from_vault)?;
+    Ok(Zeroizing::new(secret.expose().to_string()))
+}
+
+/// One unlocked vault held in memory. Dropping it, or `lock`, drops every key (the vault's keys are zeroed on drop).
+pub struct Core {
+    vault: Vault,
+    poisoned: bool,
+    input_bytes: u64,
+}
+
+impl Core {
+    /// A new vault. Returns the core and the result JSON `{"kit": ..., "persisted": ...}`: the Secret Key kit string
+    /// (the only time it leaves) and the ciphertext the browser stores. The result text is zeroed when dropped.
+    pub fn create(
+        password: Zeroizing<String>,
+        kdf_json: &str,
+        device_id: &str,
+        now_seconds: f64,
+    ) -> Result<(Core, Zeroizing<String>)> {
+        seconds(now_seconds)?;
+        check_password(&password)?;
+        check_id(device_id)?;
+        if kdf_json.len() > MAX_OPTIONS_BYTES {
+            return Err(CoreError::invalid(
+                "The key derivation settings are too long.",
+            ));
+        }
+        let wire: KdfWire = serde_json::from_str(kdf_json)
+            .map_err(|_| CoreError::invalid("The key derivation settings are not readable."))?;
+        let kdf = to_params(wire)?;
+        check_capacity(&kdf, 0)?;
+
+        let (vault, kit) =
+            Vault::create_in_memory(&password, FIRST_COLLECTION, kdf).map_err(from_vault)?;
+        drop(password);
+        let bytes = vault.to_bytes().map_err(from_vault)?;
+        let file: FileSkeleton =
+            serde_json::from_slice(&bytes).map_err(|_| CoreError::internal())?;
+        if !file.items.is_empty() {
+            return Err(CoreError::internal());
+        }
+        let persisted = PersistedWire {
+            meta: MetaWire {
+                format: file.format,
+                vault_id: file.account,
+                kdf: KdfWire {
+                    memory_kib: file.kdf.memory_kib,
+                    iterations: file.kdf.iterations,
+                    lanes: file.kdf.lanes,
+                },
+                salt_hex: file.salt,
+                root_key: file.root_key,
+                device_id: device_id.to_string(),
+            },
+            collections: file.collections.into_iter().map(collection_wire).collect(),
+            revisions: Vec::new(),
+        };
+        let persisted_json = to_json(&persisted)?;
+
+        let kit_text = kit.secret_key.to_kit_string();
+        if !kit_text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return Err(CoreError::internal());
+        }
+        // Built once at its final size, so the kit is never copied into a buffer that is then outgrown and freed unzeroed.
+        let mut result = Zeroizing::new(String::with_capacity(
+            persisted_json.len() + kit_text.len() + 48,
+        ));
+        result.push_str("{\"kit\":\"");
+        result.push_str(&kit_text);
+        result.push_str("\",\"persisted\":");
+        result.push_str(&persisted_json);
+        result.push('}');
+        drop(kit_text);
+        drop(kit);
+        Ok((
+            Core {
+                vault,
+                poisoned: false,
+                input_bytes: 0,
+            },
+            result,
+        ))
+    }
+
+    /// Open a vault from the browser's ciphertext records. `secret_key_kit` of `None` answers `secret_key_needed`
+    /// before any work. Every stored revision is verified under the vault's keys; one that fails refuses the open.
+    pub fn open(
+        persisted_json: &str,
+        password: Zeroizing<String>,
+        secret_key_kit: Option<Zeroizing<String>>,
+    ) -> Result<Core> {
+        if persisted_json.len() > MAX_PERSISTED_BYTES {
+            return Err(CoreError::new(
+                Code::Memory,
+                "This vault has more stored data than this build will open.",
+            ));
+        }
+        check_password(&password)?;
+        let kit = take_kit(secret_key_kit)?;
+        let persisted: PersistedWire = serde_json::from_str(persisted_json)
+            .map_err(|_| CoreError::format("The stored vault is not readable."))?;
+        if persisted.meta.format != VAULT_FORMAT {
+            return Err(CoreError::format("The stored vault has an unknown format."));
+        }
+        if persisted.revisions.len() > MAX_REVISIONS
+            || persisted.collections.len() > MAX_COLLECTIONS
+        {
+            return Err(CoreError::new(
+                Code::Memory,
+                "This vault has more records than this build will open.",
+            ));
+        }
+        check_id(&persisted.meta.vault_id)?;
+        let kdf = to_params(persisted.meta.kdf)?;
+        check_capacity(&kdf, persisted_json.len())?;
+
+        let skeleton = FileSkeleton {
+            format: persisted.meta.format.clone(),
+            account: persisted.meta.vault_id.clone(),
+            kdf: FileKdf {
+                memory_kib: kdf.memory_kib,
+                iterations: kdf.iterations,
+                lanes: kdf.lanes,
+            },
+            salt: persisted.meta.salt_hex.clone(),
+            root_key: persisted.meta.root_key.clone(),
+            collections: persisted.collections.iter().map(file_collection).collect(),
+            items: Vec::new(),
+        };
+        let bytes = serde_json::to_vec(&skeleton).map_err(|_| CoreError::internal())?;
+        let mut vault = Vault::open_from_bytes(&bytes).map_err(from_vault)?;
+        unlock_with(&mut vault, password, kit)?;
+
+        for stored in &persisted.revisions {
+            replay(&mut vault, stored)?;
+        }
+        Ok(Core {
+            vault,
+            poisoned: false,
+            input_bytes: persisted_json.len() as u64,
+        })
+    }
+
+    /// The vault's own file form: ciphertext only, the same bytes `rightkit-password-vault` writes to disk. Keep it
+    /// in IndexedDB or a file; `from_bytes` opens it.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        self.ready()?;
+        self.vault.to_bytes().map_err(from_vault)
+    }
+
+    /// Open a vault from `to_bytes` output (or a vault file). Same checks and errors as `open`.
+    pub fn from_bytes(
+        bytes: &[u8],
+        password: Zeroizing<String>,
+        secret_key_kit: Option<Zeroizing<String>>,
+    ) -> Result<Core> {
+        if bytes.len() > MAX_PERSISTED_BYTES {
+            return Err(CoreError::new(
+                Code::Memory,
+                "This vault has more stored data than this build will open.",
+            ));
+        }
+        check_password(&password)?;
+        let kit = take_kit(secret_key_kit)?;
+        let probe: FileKdfProbe = serde_json::from_slice(bytes)
+            .map_err(|_| CoreError::format("The vault is not readable."))?;
+        let kdf = to_params(KdfWire {
+            memory_kib: probe.kdf.memory_kib,
+            iterations: probe.kdf.iterations,
+            lanes: probe.kdf.lanes,
+        })?;
+        check_capacity(&kdf, bytes.len())?;
+        let mut vault = Vault::open_from_bytes(bytes).map_err(from_vault)?;
+        unlock_with(&mut vault, password, kit)?;
+        Ok(Core {
+            vault,
+            poisoned: false,
+            input_bytes: bytes.len() as u64,
+        })
+    }
+
+    /// Drop every key now. Later calls answer `locked`.
+    pub fn lock(&mut self) {
+        self.vault.lock();
+    }
+
+    pub fn is_unlocked(&self) -> bool {
+        !self.poisoned && self.vault.is_unlocked()
+    }
+
+    /// The account id (the vault id in the header).
+    pub fn account(&self) -> &str {
+        self.vault.account()
+    }
+
+    /// The wasm linear memory in bytes (a browser build), or the size of what was opened (a native build).
+    pub fn heap_bytes(&self) -> usize {
+        memory_bytes(self.input_bytes)
+    }
+
+    fn ready(&self) -> Result<()> {
+        if self.poisoned {
+            Err(CoreError::locked())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn poison(&mut self) {
+        self.vault.lock();
+        self.poisoned = true;
+    }
+
+    /// A vault error from a write. One that can come after a change poisons the core.
+    fn guard<T>(&mut self, result: core::result::Result<T, VaultError>) -> Result<T> {
+        match result {
+            Ok(value) => Ok(value),
+            Err(error) => {
+                let error = from_vault(error);
+                if error.may_leave_changes() {
+                    self.poison();
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Serialize a result of a write that already changed the vault; if that fails, memory is ahead of storage.
+    fn seal<T: Serialize>(&mut self, value: &T) -> Result<String> {
+        let text = to_json(value);
+        if text.is_err() {
+            self.poison();
+        }
+        text
+    }
+
+    /// The head revisions an item has now. An item the vault does not know has none.
+    fn head_set(&self, item: &str) -> Result<BTreeSet<String>> {
+        match self.vault.head_ids(item) {
+            Ok(ids) => Ok(ids.into_iter().collect()),
+            Err(VaultError::Unknown(_)) => Ok(BTreeSet::new()),
+            Err(other) => Err(from_vault(other)),
+        }
+    }
+
+    // ---- reading -----------------------------------------------------------------------------------------------
+
+    /// Every item's non-secret view as JSON (`ItemSummary[]`).
+    pub fn list(&self) -> Result<String> {
+        self.ready()?;
+        let items = self.vault.list().map_err(from_vault)?;
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            let revision = self.vault.primary_revision(&item.id).map_err(from_vault)?;
+            out.push(summary_wire(item, revision));
+        }
+        to_json(&out)
+    }
+
+    /// Ids and titles of the items whose title, user name or origin holds every word of `query`, by title. At most 200.
+    /// Titles are not secret values in the vault's own model; nothing else leaves.
+    pub fn search_titles(&self, query: &str) -> Result<String> {
+        self.ready()?;
+        if query.chars().count() > MAX_QUERY_CHARS {
+            return Err(CoreError::invalid("The search is too long."));
+        }
+        let lowered = query.to_lowercase();
+        let terms: Vec<&str> = lowered.split_whitespace().collect();
+        let mut hits: Vec<(String, String)> = Vec::new();
+        for item in self.vault.list().map_err(from_vault)? {
+            let haystack = [
+                item.title.as_str(),
+                item.username.as_deref().unwrap_or(""),
+                &item.origins.join("\n"),
+            ]
+            .join("\n")
+            .to_lowercase();
+            if terms.iter().all(|t| haystack.contains(t)) {
+                hits.push((item.title, item.id));
+            }
+        }
+        hits.sort();
+        hits.truncate(MAX_SEARCH_HITS);
+        #[derive(Serialize)]
+        struct Hit {
+            id: String,
+            title: String,
+        }
+        let out: Vec<Hit> = hits
+            .into_iter()
+            .map(|(title, id)| Hit { id, title })
+            .collect();
+        to_json(&out)
+    }
+
+    pub fn get(&self, item_id: &str) -> Result<String> {
+        self.ready()?;
+        check_id(item_id)?;
+        let item = self.vault.get(item_id).map_err(from_vault)?;
+        let revision = self.vault.primary_revision(item_id).map_err(from_vault)?;
+        to_json(&summary_wire(item, revision))
+    }
+
+    /// One secret field of one item. The only call that returns a secret value besides `totp` and `generate_password`.
+    pub fn reveal(&self, item_id: &str, field: &str) -> Result<Zeroizing<String>> {
+        self.ready()?;
+        check_id(item_id)?;
+        check_field(field)?;
+        let secret = self.vault.reveal(item_id, field).map_err(from_vault)?;
+        Ok(Zeroizing::new(secret.expose().to_string()))
+    }
+
+    /// The item's current one-time code and the seconds it stays valid, as JSON.
+    pub fn totp(&self, item_id: &str, now_seconds: f64) -> Result<String> {
+        let now = seconds(now_seconds)?;
+        let seed = self.reveal(item_id, totp::SEED_FIELD)?;
+        let params = totp::parse(&seed)?;
+        drop(seed);
+        let (code, valid_for_seconds) = totp::code(&params, now)?;
+        to_json(&TotpWire {
+            code,
+            valid_for_seconds,
+        })
+    }
+
+    pub fn collections(&self) -> Result<String> {
+        self.ready()?;
+        let out: Vec<CollectionInfoWire> = self
+            .vault
+            .collections()
+            .map_err(from_vault)?
+            .into_iter()
+            .map(|c| CollectionInfoWire {
+                id: c.id,
+                name: c.name,
+                items: c.items,
+            })
+            .collect();
+        to_json(&out)
+    }
+
+    // ---- writing -----------------------------------------------------------------------------------------------
+
+    /// Create an item or write a new revision. Returns `{item, delta}` as JSON: the item's non-secret view and what to
+    /// store (the new head envelope, the head it replaced, one queued sync operation).
+    pub fn save(&mut self, draft_json: Zeroizing<String>, now_seconds: f64) -> Result<String> {
+        self.ready()?;
+        let now = seconds(now_seconds)?;
+        if draft_json.len() > MAX_DRAFT_BYTES {
+            return Err(CoreError::invalid("The item is too large."));
+        }
+        let draft: DraftWire = serde_json::from_str(&draft_json)
+            .map_err(|_| CoreError::invalid("The item could not be read."))?;
+        drop(draft_json);
+        check_draft(&draft)?;
+        let DraftWire {
+            id,
+            collection,
+            kind,
+            title,
+            username,
+            origins,
+            fields,
+            secrets,
+        } = draft;
+        let before = match &id {
+            Some(existing) => self.head_set(existing)?,
+            None => BTreeSet::new(),
+        };
+        let item_draft = ItemDraft {
+            id,
+            collection,
+            kind,
+            title,
+            username,
+            origins,
+            fields,
+            secrets: secrets.into_secret_strings(),
+        };
+        let saved = self.vault.save(item_draft, now);
+        let item = self.guard(saved)?;
+        let done = self.finish_save(item, &before, now);
+        let result = match done {
+            Ok(result) => result,
+            Err(error) => {
+                self.poison();
+                return Err(error);
+            }
+        };
+        self.seal(&result)
+    }
+
+    fn finish_save(
+        &mut self,
+        item: ItemSummary,
+        before: &BTreeSet<String>,
+        now: u64,
+    ) -> Result<SaveResultWire> {
+        let revision = self.vault.primary_revision(&item.id).map_err(from_vault)?;
+        let delta = self.build_delta(&item.id, before, now, true)?;
+        Ok(SaveResultWire {
+            item: summary_wire(item, revision),
+            delta,
+        })
+    }
+
+    /// Delete an item: a tombstone revision. Returns `{delta}` as JSON.
+    pub fn remove(&mut self, item_id: &str, now_seconds: f64) -> Result<String> {
+        self.ready()?;
+        check_id(item_id)?;
+        let now = seconds(now_seconds)?;
+        let before = self.head_set(item_id)?;
+        let deleted = self.vault.delete_at(item_id, now);
+        self.guard(deleted)?;
+        let delta = match self.build_delta(item_id, &before, now, true) {
+            Ok(delta) => delta,
+            Err(error) => {
+                self.poison();
+                return Err(error);
+            }
+        };
+        self.seal(&RemoveResultWire { delta })
+    }
+
+    /// Store a revision another device made (ciphertext envelope bytes, already verified by the sync layer for the
+    /// transport). The vault opens it under the collection key of its epoch before keeping it. Returns
+    /// `{outcome, delta}` as JSON.
+    pub fn import_revision(&mut self, bytes: &[u8], now_seconds: f64) -> Result<String> {
+        self.ready()?;
+        let now = seconds(now_seconds)?;
+        if bytes.len() > MAX_ENVELOPE_BYTES {
+            return Err(CoreError::invalid("The revision is too large."));
+        }
+        let envelope = RevisionEnvelope::from_bytes(bytes).map_err(from_vault)?;
+        let item = envelope.item().to_string();
+        let before = self.head_set(&item)?;
+        let report = self
+            .vault
+            .import_revision(&envelope, now)
+            .map_err(|error| match error {
+                VaultError::Authentication => {
+                    CoreError::invalid("The revision could not be verified.")
+                }
+                other => from_vault(other),
+            })?;
+        let outcome = match report.outcome {
+            ImportOutcome::Attached => "attached",
+            ImportOutcome::Detached => "detached",
+            ImportOutcome::AlreadyKnown => "already_known",
+        };
+        let delta = match self.build_delta(&item, &before, now, false) {
+            Ok(delta) => delta,
+            Err(error) => {
+                self.poison();
+                return Err(error);
+            }
+        };
+        self.seal(&ImportResultWire { outcome, delta })
+    }
+
+    /// One head revision as ciphertext envelope bytes for another device.
+    pub fn export_revision(&mut self, item_id: &str, revision_id: &str) -> Result<Vec<u8>> {
+        self.ready()?;
+        check_id(item_id)?;
+        check_id(revision_id)?;
+        let envelope = self
+            .vault
+            .export_revision(item_id, revision_id)
+            .map_err(from_vault)?;
+        let bytes = envelope.to_bytes().map_err(from_vault)?;
+        if bytes.len() > MAX_ENVELOPE_BYTES {
+            return Err(CoreError::format("The revision is too large to export."));
+        }
+        Ok(bytes)
+    }
+
+    /// What storage must change for an item whose head set went from `before` to what it is now: put the envelope of
+    /// every new head, delete every head that was replaced. The browser keeps one envelope per head, because only a
+    /// head holds sealed content.
+    fn build_delta(
+        &mut self,
+        item: &str,
+        before: &BTreeSet<String>,
+        now: u64,
+        enqueue: bool,
+    ) -> Result<DeltaWire> {
+        let after = self.head_set(item)?;
+        let mut delta = DeltaWire::default();
+        for id in after.difference(before) {
+            let envelope = self.vault.export_revision(item, id).map_err(from_vault)?;
+            let bytes = envelope.to_bytes().map_err(from_vault)?;
+            if bytes.len() > MAX_ENVELOPE_BYTES {
+                return Err(CoreError::format("The revision is too large to store."));
+            }
+            delta.put_revisions.push(RevisionWire {
+                revision_id: id.clone(),
+                item_id: item.to_string(),
+                collection_id: envelope.collection().to_string(),
+                epoch: envelope.epoch(),
+                tombstone: envelope.is_tombstone(),
+                parents: envelope.parents().to_vec(),
+                bytes: Bytes(bytes),
+            });
+            if enqueue {
+                delta.enqueue.push(PendingOpWire {
+                    op_id: random_op_id()?,
+                    revision_id: id.clone(),
+                    attempts: 0,
+                    created_at: now,
+                });
+            }
+        }
+        for id in before.difference(&after) {
+            delta.delete_revision_ids.push(id.clone());
+        }
+        Ok(delta)
+    }
+}
+
+/// Check one stored revision against its record, then hand it to the vault's verified import. The vault opens both
+/// of its sealed values under the collection key of its epoch, so a record that was altered, moved to another item or
+/// another vault, or sealed under a key this vault does not hold, refuses the open.
+fn replay(vault: &mut Vault, stored: &RevisionWire) -> Result<()> {
+    if stored.bytes.0.len() > MAX_ENVELOPE_BYTES {
+        return Err(CoreError::format("A stored revision is too large."));
+    }
+    let envelope = RevisionEnvelope::from_bytes(&stored.bytes.0)
+        .map_err(|_| CoreError::format("A stored revision is not readable."))?;
+    if envelope.revision() != stored.revision_id
+        || envelope.item() != stored.item_id
+        || envelope.collection() != stored.collection_id
+        || envelope.epoch() != stored.epoch
+        || envelope.is_tombstone() != stored.tombstone
+        || envelope.parents() != stored.parents.as_slice()
+    {
+        return Err(CoreError::format(
+            "A stored revision does not match its record.",
+        ));
+    }
+    // The envelope's own time keeps the original update time and tombstone retention.
+    let time: EnvelopeTime = serde_json::from_slice(&stored.bytes.0)
+        .map_err(|_| CoreError::format("A stored revision is not readable."))?;
+    vault
+        .import_revision(&envelope, time.updated_at)
+        .map_err(|_| CoreError::format("A stored revision could not be verified."))?;
+    Ok(())
+}
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        // Drops every key (each is `Zeroizing`); explicit so the intent survives a change of the vault's internals.
+        self.vault.lock();
+    }
+}
+
+impl core::fmt::Debug for Core {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Core(..)")
+    }
+}

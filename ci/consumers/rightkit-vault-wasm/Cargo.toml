@@ -1,0 +1,13 @@
+[package]
+name = "rightkit-vault-wasm-registry-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+# Runs the NATIVE build of the crate: the same `Core` that the wasm-bindgen layer wraps.
+[dependencies]
+rightkit-vault-wasm = { version = "=0.1.0" }
+serde_json = "1"
+zeroize = "1.9"

@@ -1,0 +1,47 @@
+[package]
+name = "rightkit-vault-wasm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "WebAssembly binding of the RightPass vault core for the web vault (W3-06): the exact surface of web/src/crypto/pkg.d.ts (VaultCore, generate_password, abi_version, kdf_capacity_kib) over rightkit-password-vault with no filesystem. Keys live in wasm linear memory and are zeroed on lock and on drop; a secret crosses the boundary only as the return value of an explicit reveal or generate call; the browser stores ciphertext only. The same API builds natively as a plain Rust library."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["wasm", "password-manager", "vault", "e2ee", "zeroize"]
+categories = ["cryptography", "wasm"]
+include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# No engine, broker, client, os-keystore or protected-unlock: none of them can exist in a browser.
+rightkit-password-vault = { version = "0.2.1", path = "../rightkit-password-vault", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = "1.9"
+sha1 = { version = "0.11", default-features = false }
+data-encoding = "2"
+getrandom = "0.4"
+
+# Browser-only. `wasm_js` is getrandom 0.4's JS entropy backend (crypto.getRandomValues); feature unification turns it on
+# for the vault crate's own getrandom 0.4 too. No `--cfg getrandom_backend` flag is needed with 0.4.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+wasm-bindgen = "0.2.130"
+js-sys = "0.3.107"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O3", "-all"]
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "no thread, timer, listener or clock read of its own: every call runs on the caller's thread and returns, and callers pass nowSeconds. The vault key derivation is one synchronous Argon2id call."
