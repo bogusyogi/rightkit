@@ -805,13 +805,11 @@ impl AppId {
             .map(|c| c.to_digit(16).and_then(|d| u8::try_from(d).ok()))
             .collect::<Option<Vec<u8>>>()
             .ok_or(Refusal::BadAppId)?;
-        let bytes: Vec<u8> = nibbles
-            .chunks_exact(2)
-            .filter_map(|pair| match pair {
-                [high, low] => Some(high * 16 + low),
-                _ => None,
-            })
-            .collect();
+        let (pairs, rest) = nibbles.as_chunks::<2>();
+        if !rest.is_empty() {
+            return Err(Refusal::BadAppId);
+        }
+        let bytes: Vec<u8> = pairs.iter().map(|[high, low]| high * 16 + low).collect();
         let cert_sha256: [u8; 32] = bytes.try_into().map_err(|_| Refusal::BadAppId)?;
         Ok(AppId(AppInner::Android {
             package: package.to_string(),
