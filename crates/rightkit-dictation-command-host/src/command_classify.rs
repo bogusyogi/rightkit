@@ -136,7 +136,7 @@ fn ends_with_conjunction(transcript: &str) -> bool {
 /// The steps of a chained command ("open Chrome and go to my dashboard", "play X", "open X in Y")
 /// when the whole transcript is one, or `None` for dictation, a single catalog command or any
 /// transcript with a part the grammar does not understand. Standalone commands are Pro only. This
-/// runs before [`classify_action`]: an "open <app> and ..." transcript is otherwise read as one
+/// runs before [`classify_action`]: an `"open <app> and ..."` transcript is otherwise read as one
 /// launch of an app with a long name.
 pub fn classify_chain(
     transcript: &str,
