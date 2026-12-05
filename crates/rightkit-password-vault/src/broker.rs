@@ -12,6 +12,9 @@
 //!   delete.
 //! * **The agent endpoint** ([`BrokerConfig::agent_app`]) gets [`AGENT_METHODS`] and nothing else; it can never decide,
 //!   pair, revoke, list approvals or read receipts of other principals.
+//! * **The browser extension** ([`BrokerConfig::extension_app`]) gets [`EXTENSION_METHODS`] and nothing else: status,
+//!   matches, a reveal that the engine limits to the password of a login the page matches exactly, and the capture
+//!   queue. It can never list, save, delete, lock, unlock, reach an agent method or take the queued captures.
 //! * **Locking.** The keys are dropped after [`BrokerConfig::idle_lock`] without a call (5 minutes by default), on
 //!   [`Broker::lock_now`] (the host calls it on session lock, suspend and user switch), and when the broker stops.
 use std::sync::{Arc, Mutex};
@@ -27,7 +30,11 @@ use rightkit_daemon::{
 };
 use serde_json::{json, Value};
 
-use crate::engine::{Caller, Channel, JobError, PeerCheck, VaultCommands, AGENT_METHODS, METHODS};
+pub use crate::engine::EXTENSION_METHODS;
+use crate::engine::{
+    Caller, Channel, JobError, PeerCheck, VaultCommands, AGENT_METHODS, EXTENSION_ONLY_METHODS,
+    METHODS,
+};
 
 /// What the CLI may call. No method here returns a secret or changes the vault's contents.
 pub const CLI_METHODS: &[&str] = &[
@@ -57,6 +64,9 @@ pub struct BrokerConfig {
     /// The `hello` app label of the agent endpoint (the MCP server), which may call [`AGENT_METHODS`] only. `None`
     /// means there is no agent endpoint.
     pub agent_app: Option<String>,
+    /// The `hello` app label of the browser extension's host, which may call [`EXTENSION_METHODS`] only. `None` means
+    /// there is no extension endpoint.
+    pub extension_app: Option<String>,
     /// The code-signing identity every caller must carry.
     pub signer: PeerPolicy,
     /// Lock after this long without a call.
@@ -77,6 +87,7 @@ impl BrokerConfig {
             window_app: window_app.to_string(),
             cli_app: cli_app.to_string(),
             agent_app: None,
+            extension_app: None,
             signer,
             idle_lock: DEFAULT_IDLE_LOCK,
         }
@@ -95,11 +106,29 @@ impl BrokerConfig {
         self
     }
 
+    /// The `hello` app label of the browser extension's host (`rightkit-vault-native-host`). It may call
+    /// [`EXTENSION_METHODS`] only. Unset, there is no extension endpoint. A label equal to the window's, the CLI's or
+    /// the agent endpoint's is ignored (fail closed, and the agent endpoint is dropped too, whichever was set first),
+    /// and so is an empty label or `*`.
+    pub fn extension_app(mut self, label: &str) -> Self {
+        self.extension_app = Some(label.to_string());
+        self
+    }
+
     fn agent_label(&self) -> Option<&str> {
         self.agent_app
             .as_deref()
             .filter(|a| !a.is_empty() && *a != "*")
             .filter(|a| *a != self.window_app && *a != self.cli_app)
+            .filter(|a| self.extension_app.as_deref() != Some(*a))
+    }
+
+    fn extension_label(&self) -> Option<&str> {
+        self.extension_app
+            .as_deref()
+            .filter(|a| !a.is_empty() && *a != "*")
+            .filter(|a| *a != self.window_app && *a != self.cli_app)
+            .filter(|a| self.agent_app.as_deref() != Some(*a))
     }
 
     fn method_table(&self) -> MethodTable {
@@ -109,10 +138,21 @@ impl BrokerConfig {
                     Some(app) => vec![app.to_string()],
                     None => return table,
                 }
-            } else if CLI_METHODS.contains(method) {
-                vec![self.window_app.clone(), self.cli_app.clone()]
+            } else if EXTENSION_ONLY_METHODS.contains(method) {
+                match self.extension_label() {
+                    Some(app) => vec![app.to_string()],
+                    None => return table,
+                }
             } else {
-                vec![self.window_app.clone()]
+                let mut apps = if CLI_METHODS.contains(method) {
+                    vec![self.window_app.clone(), self.cli_app.clone()]
+                } else {
+                    vec![self.window_app.clone()]
+                };
+                if EXTENSION_METHODS.contains(method) {
+                    apps.extend(self.extension_label().map(str::to_string));
+                }
+                apps
             };
             table.method(*method, MethodPolicy::local(apps))
         })
@@ -125,11 +165,15 @@ impl BrokerConfig {
                 METHODS
                     .iter()
                     .copied()
-                    .filter(|m| !AGENT_METHODS.contains(m)),
+                    .filter(|m| !AGENT_METHODS.contains(m) && !EXTENSION_ONLY_METHODS.contains(m)),
             )
             .allow(&self.cli_app, CLI_METHODS.iter().copied());
-        match self.agent_label() {
+        let list = match self.agent_label() {
             Some(app) => list.allow(app, AGENT_METHODS.iter().copied()),
+            None => list,
+        };
+        match self.extension_label() {
+            Some(app) => list.allow(app, EXTENSION_METHODS.iter().copied()),
             None => list,
         }
     }
@@ -147,6 +191,7 @@ struct VaultHandler {
     idle: Arc<Mutex<Idle>>,
     window_app: String,
     agent_label: Option<String>,
+    extension_label: Option<String>,
 }
 
 fn service_error(e: JobError) -> ServiceError {
@@ -208,6 +253,8 @@ impl Handler for VaultHandler {
             Channel::Window
         } else if self.agent_label.as_deref() == Some(cx.app()) {
             Channel::Agent
+        } else if self.extension_label.as_deref() == Some(cx.app()) {
+            Channel::Extension
         } else {
             Channel::Other
         };
@@ -246,11 +293,12 @@ struct WindowCommands {
 }
 
 impl crate::engine::CommandSet for WindowCommands {
-    /// The window's stdio channel has no agent endpoint: it lists every method except [`AGENT_METHODS`].
+    /// The window's stdio channel has no agent or extension endpoint: it lists every method except [`AGENT_METHODS`]
+    /// and [`EXTENSION_ONLY_METHODS`].
     fn methods(&self) -> Vec<String> {
         METHODS
             .iter()
-            .filter(|m| !AGENT_METHODS.contains(m))
+            .filter(|m| !AGENT_METHODS.contains(m) && !EXTENSION_ONLY_METHODS.contains(m))
             .map(|m| (*m).to_string())
             .collect()
     }
@@ -313,6 +361,7 @@ impl Broker {
             idle: idle.clone(),
             window_app: cfg.window_app.clone(),
             agent_label: cfg.agent_label().map(str::to_string),
+            extension_label: cfg.extension_label().map(str::to_string),
         });
         let service = Service::builder()
             .methods(cfg.method_table())

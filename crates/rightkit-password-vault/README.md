@@ -47,6 +47,7 @@ window and the CLI are thin clients.
   delete, and it gets no `vault.agent.*` method.
 - `BrokerConfig::agent_app(label)` adds the agent endpoint (the MCP server). That label may call `AGENT_METHODS` only and
   none of the window's or the CLI's methods; its calls do not refresh the idle lock. Unset, there is no agent endpoint.
+- `BrokerConfig::extension_app(label)` adds the browser extension's endpoint (the native messaging host). That label may call `EXTENSION_METHODS` only: `vault.status`, `vault.matches`, `vault.reveal` and `vault.capture`. The engine limits its `vault.reveal` to the `password` of a login the `url` parameter matches exactly, and `vault.capture` only queues a login in memory for the owner (the window empties the queue with `vault.capture.take`). An empty, `*` or colliding label is ignored. Unset, there is no extension endpoint.
 - The keys drop after `idle_lock` without a call (5 minutes by default; checked every 5 s), on `Broker::lock_now` (call it
   on session lock, suspend and user switch) and when the broker drops.
 

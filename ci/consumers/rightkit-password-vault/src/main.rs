@@ -1,4 +1,4 @@
-// rightkit-password-vault 0.2.2 consumed by exact registry pin, outside the workspace.
+// rightkit-password-vault 0.2.3 consumed by exact registry pin, outside the workspace.
 //
 // Proves the public API end to end on a vault file in a fresh temporary directory: create, lock, unlock
 // (and its refusals), collections, save, list, reveal, exact-origin matching, a second revision, delete,
@@ -10,7 +10,8 @@
 // hook that is told its channel and its lock; `agent_unavailable` without one) and the reserved agent collection
 // (hidden from list, collections and matches; get, reveal, delete, save and the collection name refused). The
 // broker's agent label (`agent_app`) may call exactly `AGENT_METHODS` and none of the window's or the CLI's methods;
-// the window and CLI labels get none of the agent endpoint's. With feature `broker`: the
+// the window and CLI labels get none of the agent endpoint's. The extension label (`extension_app`, 0.2.3) may call exactly
+// `EXTENSION_METHODS` and none of the window's, the CLI's or the agent's; a colliding, empty or `*` label gets no endpoint. With feature `broker`: the
 // command set hosted on rightkit-daemon under a temporary suite, refusing this unsigned process, and its host-driven lock.
 // With feature `client`: the CLI client refuses a host that is not the expected executable (exit 15) and the exit code table.
 // Does not prove: the `os-keystore` feature, any OS credential store, any network path, or the format against an independent review.
@@ -21,7 +22,8 @@ use std::sync::{Arc, Mutex};
 
 use rightkit_password_vault::engine::{
     AgentHook, Caller, Channel, CommandSet, JobError, JobResult, SecretKeyStore, Sink, VaultAccess,
-    VaultCommands, VaultHandle, AGENT_COLLECTION, AGENT_METHODS, AGENT_WINDOW_METHODS, METHODS,
+    VaultCommands, VaultHandle, AGENT_COLLECTION, AGENT_METHODS, AGENT_WINDOW_METHODS,
+    EXTENSION_METHODS, EXTENSION_ONLY_METHODS, METHODS,
 };
 use rightkit_password_vault::policy::{
     authorize, path_matches, ApprovalMode, Decision, DenyReason, Grant, Operation, Principal,
@@ -598,6 +600,21 @@ fn engine() {
     )
     .expect("save");
     let id = saved["id"].as_str().expect("id").to_string();
+    // The capture queue (0.2.3): the window channel cannot feed it, and the queue it may take from is empty.
+    assert_eq!(
+        code(call(
+            &commands,
+            "vault.capture",
+            serde_json::json!({ "origin": "https://login.example", "username": "a", "password": "p", "title": "t" }),
+        )),
+        "forbidden",
+        "only the extension channel may capture"
+    );
+    assert_eq!(
+        call(&commands, "vault.capture.take", serde_json::json!({})).expect("take")["captures"],
+        serde_json::json!([]),
+        "nothing was queued"
+    );
     assert!(
         !saved.to_string().contains(&generated),
         "a summary carries no secret value"
@@ -1029,7 +1046,8 @@ fn broker() {
         "rk-cli",
         PeerPolicy::default(),
     )
-    .agent_app("rk-agent");
+    .agent_app("rk-agent")
+    .extension_app("rk-extension");
     let broker = Broker::start(&suite, commands, cfg).expect("broker starts");
     assert!(broker.idle_lock_running(), "the idle lock runs");
     assert!(
@@ -1073,7 +1091,59 @@ fn broker() {
         Client::connect(&suite, "rk-vault-consumer", "rk-window").expect("connect as the window");
     let agent =
         Client::connect(&suite, "rk-vault-consumer", "rk-agent").expect("connect as the agent");
+    let extension = Client::connect(&suite, "rk-vault-consumer", "rk-extension")
+        .expect("connect as the extension");
 
+    assert_eq!(
+        listed(&extension),
+        owned(EXTENSION_METHODS),
+        "the extension label may call exactly EXTENSION_METHODS"
+    );
+    assert_eq!(EXTENSION_METHODS.len(), 4);
+    assert_eq!(EXTENSION_ONLY_METHODS, ["vault.capture"]);
+    for method in EXTENSION_METHODS {
+        assert_eq!(
+            METHODS.iter().filter(|m| *m == method).count(),
+            1,
+            "{method} is in METHODS once"
+        );
+        assert!(
+            !AGENT_METHODS.contains(method) && !AGENT_WINDOW_METHODS.contains(method),
+            "{method} is no agent method"
+        );
+    }
+    for method in METHODS {
+        if !EXTENSION_METHODS.contains(method) {
+            assert!(
+                !listed(&extension).contains(*method),
+                "the extension label does not get {method}"
+            );
+        }
+    }
+    for never in [
+        "vault.list",
+        "vault.get",
+        "vault.save",
+        "vault.delete",
+        "vault.unlock",
+        "vault.unlock_device",
+        "vault.lock",
+        "vault.generate",
+        "vault.create",
+        "vault.capture.take",
+    ] {
+        assert!(
+            !listed(&extension).contains(never),
+            "the extension label never gets {never}"
+        );
+    }
+    for method in CLI_METHODS {
+        assert_eq!(
+            listed(&extension).contains(*method),
+            EXTENSION_METHODS.contains(method),
+            "the extension shares only its own methods with the CLI: {method}"
+        );
+    }
     assert_eq!(
         listed(&agent),
         owned(AGENT_METHODS),
@@ -1094,10 +1164,22 @@ fn broker() {
     for method in METHODS {
         assert_eq!(
             window_methods.contains(*method),
-            !AGENT_METHODS.contains(method),
-            "the window label gets every method but the agent endpoint's: {method}"
+            !AGENT_METHODS.contains(method) && !EXTENSION_ONLY_METHODS.contains(method),
+            "the window label gets every method but the agent endpoint's and the extension's own: {method}"
         );
     }
+    for (who, methods) in [
+        ("window", &window_methods),
+        ("cli", &listed(&cli)),
+        ("agent", &listed(&agent)),
+    ] {
+        assert!(
+            !methods.contains("vault.capture"),
+            "the {who} label does not get vault.capture"
+        );
+    }
+    assert!(window_methods.contains("vault.capture.take"));
+    assert!(!listed(&agent).contains("vault.capture.take"));
     for method in AGENT_WINDOW_METHODS {
         assert!(
             window_methods.contains(*method),
@@ -1147,6 +1229,42 @@ fn broker() {
                 "{method} as the {who} label"
             );
         }
+    }
+    // The extension label cannot reach anything off its list: the daemon refuses before the handler runs.
+    for method in METHODS {
+        if EXTENSION_METHODS.contains(method) {
+            continue;
+        }
+        assert_eq!(
+            extension
+                .call(method, serde_json::json!({}))
+                .expect_err("the extension label is refused")
+                .code,
+            "request_not_allowed",
+            "{method} as the extension label"
+        );
+    }
+    // The window, the CLI and the agent cannot capture.
+    for (who, client) in [("window", &window), ("cli", &cli), ("agent", &agent)] {
+        assert_eq!(
+            client
+                .call("vault.capture", serde_json::json!({}))
+                .expect_err("refused")
+                .code,
+            "request_not_allowed",
+            "vault.capture as the {who} label"
+        );
+    }
+    // An on-list extension call reaches the handler, which refuses this unsigned process.
+    for method in EXTENSION_METHODS {
+        assert_eq!(
+            extension
+                .call(method, serde_json::json!({}))
+                .expect_err("unsigned")
+                .code,
+            ERROR_FORBIDDEN,
+            "{method} as the extension label"
+        );
     }
     // An agent method is allowed to the agent label, so it reaches the handler, which refuses this unsigned process.
     assert_eq!(
@@ -1201,9 +1319,61 @@ fn broker() {
         drop(second);
     }
 
+    // Extension labels that must give no endpoint: the window's, the CLI's, the agent's, empty and `*`. With the agent's
+    // label the agent endpoint is dropped as well, whichever call came first.
+    for (n, label) in ["rk-window", "rk-cli", "rk-agent", "", "*"]
+        .into_iter()
+        .enumerate()
+    {
+        for agent_first in [true, false] {
+            let service = format!("rk-vault-extension-{n}-{agent_first}");
+            let commands = VaultCommands::new(
+                dir.join(format!("vault-ext-{n}-{agent_first}.rkv")),
+                KdfParams::minimum(),
+                Box::new(MemoryKeys::default()),
+            );
+            let cfg = BrokerConfig::new(
+                &service,
+                "0.2.0",
+                "rk-window",
+                "rk-cli",
+                PeerPolicy::default(),
+            );
+            let cfg = if agent_first {
+                cfg.agent_app("rk-agent").extension_app(label)
+            } else {
+                cfg.extension_app(label).agent_app("rk-agent")
+            };
+            let second = Broker::start(&suite, commands, cfg).expect("extension broker starts");
+            let cli = Client::connect(&suite, &service, "rk-cli").expect("connect as the CLI");
+            let window =
+                Client::connect(&suite, &service, "rk-window").expect("connect as the window");
+            assert_eq!(
+                listed(&cli),
+                owned(CLI_METHODS),
+                "extension label {label:?}: the CLI list is unchanged"
+            );
+            assert!(
+                !listed(&window).contains("vault.capture"),
+                "extension label {label:?}: the window got vault.capture"
+            );
+            assert!(
+                Client::connect(&suite, &service, "rk-extension").is_err(),
+                "extension label {label:?}: an unlisted app cannot connect"
+            );
+            assert_eq!(
+                Client::connect(&suite, &service, "rk-agent").is_ok(),
+                label != "rk-agent",
+                "extension label {label:?}: the agent endpoint is dropped only on a collision"
+            );
+            drop((cli, window));
+            drop(second);
+        }
+    }
+
     broker.lock_now().expect("lock on the host's signal");
     assert_eq!(broker.idle_state()["armed"], false);
-    drop((cli, window, agent));
+    drop((cli, window, agent, extension));
     drop(broker);
     std::fs::remove_dir_all(&dir).expect("clean up");
 }

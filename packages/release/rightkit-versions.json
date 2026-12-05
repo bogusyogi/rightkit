@@ -745,7 +745,7 @@
     "rightkit-overlay-win": "0.1.7",
     "rightkit-owner-approvals": "0.1.5",
     "rightkit-ownership": "0.4.7",
-    "rightkit-password-vault": "0.2.2",
+    "rightkit-password-vault": "0.2.3",
     "rightkit-vault-agent": "0.1.0",
     "rightkit-vault-connectors": "0.1.0",
     "rightkit-vault-health": "0.1.0",
@@ -1786,7 +1786,8 @@
     "rightkit-password-vault": [
       "0.1.0",
       "0.2.0",
-      "0.2.1"
+      "0.2.1",
+      "0.2.2"
     ],
     "rightkit-pdf": [
       "0.1.0",

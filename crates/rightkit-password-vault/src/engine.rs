@@ -20,7 +20,9 @@
 //! | `vault.list` | | `{items: [summary]}` |
 //! | `vault.get` | `{id}` | summary |
 //! | `vault.matches` | `{url}` | `{items: [summary]}` |
-//! | `vault.reveal` | `{id, field}` | `{value}` |
+//! | `vault.reveal` | `{id, field}` (the extension adds `url`) | `{value}` |
+//! | `vault.capture` | `{origin, username, password, title, item_id?}` | `{queued: true}` (the browser extension only) |
+//! | `vault.capture.take` | | `{captures: [{id, origin, username, password, title, item_id?, at}]}` (window only; empties the queue) |
 //! | `vault.save` | `{id?, collection, kind, title, username?, origins?, fields?, secrets?}` | summary |
 //! | `vault.delete` | `{id}` | `{deleted}` |
 //! | `vault.generate` | `{length?, lower?, upper?, digits?, symbols?}` | `{value}` |
@@ -33,6 +35,15 @@
 //! `vault.resolve` merges it: `revision` names the head whose content wins, and the merge revision has every head
 //! as a parent. A deleted item answers `unknown` to `vault.get`, `vault.reveal` and `vault.save`. Neither method is
 //! a CLI or agent method, and both treat the reserved agent collection like the other item methods do.
+//!
+//! Browser extension ([`EXTENSION_METHODS`]). The extension's host (`rightkit-vault-native-host`) is a
+//! [`Channel::Extension`] caller. It may call `vault.status`, `vault.matches`, `vault.reveal` and `vault.capture` and
+//! nothing else; the engine refuses every other method on that channel whatever the transport allowed. On that channel
+//! `vault.reveal` answers only for the `password` of a login the page `url` matches exactly, never for an arbitrary
+//! item or field. `vault.capture` writes nothing to the vault: it keeps the login in a bounded queue in memory
+//! ([`MAX_CAPTURES`] entries, dropped on lock and shutdown) that only the window empties with `vault.capture.take`, and
+//! the owner confirms in the app before the window saves anything. A proposed update names an item that matches the
+//! page exactly.
 //!
 //! Device unlock (feature `protected-unlock`; without it the three device methods answer `device_unsupported`).
 //! `device_unlock.state` is `unsupported`, `available`, `enrolled`, `invalidated` or `unavailable`; `less_protected` is
@@ -61,8 +72,8 @@ use serde_json::{json, Map, Value};
 use zeroize::Zeroizing;
 
 use crate::{
-    Collection, Error, HeadInfo, ItemDraft, ItemKind, ItemSummary, KdfParams, PasswordOptions,
-    SecretKey, SecretString, Vault,
+    Collection, Error, HeadInfo, ItemDraft, ItemKind, ItemSummary, KdfParams, Origin,
+    PasswordOptions, SecretKey, SecretString, Vault,
 };
 
 /// Where the host keeps the device Secret Key between runs. Errors are plain text safe to show; they never carry the key.
@@ -134,6 +145,8 @@ pub const METHODS: &[&str] = &[
     "vault.get",
     "vault.matches",
     "vault.reveal",
+    "vault.capture",
+    "vault.capture.take",
     "vault.save",
     "vault.delete",
     "vault.generate",
@@ -155,6 +168,31 @@ pub const METHODS: &[&str] = &[
     "vault.agent.revoke",
     "vault.agent.receipts",
 ];
+
+/// What the browser extension's host may call, on the channel [`Channel::Extension`] and nowhere else.
+///
+/// * `vault.status`: whether a vault exists and is unlocked.
+/// * `vault.matches`: summaries of the items saved for one page origin.
+/// * `vault.reveal`: the `password` of one login the page `url` matches exactly. Any other field, or an item the page
+///   does not match, is refused.
+/// * `vault.capture`: queue a captured login for the owner to confirm in the app. Writes nothing to the vault.
+///
+/// No list, get, save, delete, unlock, lock, generate, device, sync, `vault.agent.*` or `vault.capture.take`.
+pub const EXTENSION_METHODS: &[&str] = &[
+    "vault.status",
+    "vault.matches",
+    "vault.reveal",
+    "vault.capture",
+];
+
+/// The methods of [`EXTENSION_METHODS`] that no other label may call, not even the window: they feed the capture queue.
+pub const EXTENSION_ONLY_METHODS: &[&str] = &["vault.capture"];
+
+/// The most captured logins the queue keeps. At the cap the oldest is dropped.
+pub const MAX_CAPTURES: usize = 16;
+
+const MAX_CAPTURE_TEXT_CHARS: usize = 300;
+const MAX_CAPTURE_PASSWORD_BYTES: usize = 1024;
 
 /// What the agent endpoint may call (`04_Agent_Access.md` section 8). None returns a secret or approves anything.
 pub const AGENT_METHODS: &[&str] = &[
@@ -186,11 +224,14 @@ pub const AGENT_COLLECTION: &str = "RightPass Agent Access (managed)";
 pub const WINDOW_STDIO_CONN: u64 = u64::MAX;
 
 /// Which endpoint a call arrived on. The host picks it from the connection's `hello` label, never from a
-/// parameter. `Other` (the CLI) may call no `vault.agent.*` method.
+/// parameter. `Other` (the CLI) may call no `vault.agent.*` method, and `Extension` only [`EXTENSION_METHODS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
     Window,
     Agent,
+    /// The browser extension's host, chosen from the `hello` label set with `BrokerConfig::extension_app`. It may call
+    /// [`EXTENSION_METHODS`] only.
+    Extension,
     Other,
 }
 
@@ -284,12 +325,31 @@ pub trait AgentHook: Send + Sync {
     fn attach_vault(&self, _handle: VaultHandle) {}
 }
 
+/// One captured login waiting for the owner. The password is zeroed when it is dropped.
+struct Capture {
+    id: u64,
+    origin: String,
+    username: String,
+    password: Zeroizing<String>,
+    title: String,
+    item_id: Option<String>,
+    at: u64,
+}
+
+#[derive(Default)]
+struct CaptureQueue {
+    next: u64,
+    list: Vec<Capture>,
+}
+
 pub struct VaultCommands {
     path: PathBuf,
     kdf: KdfParams,
     keys: Box<dyn SecretKeyStore>,
     vault: Arc<Mutex<Option<Vault>>>,
     agent: Option<Arc<dyn AgentHook>>,
+    /// Taken only while the vault lock is held, never the other way round.
+    captures: Mutex<CaptureQueue>,
     #[cfg(feature = "protected-unlock")]
     device_namespace: Option<rightkit_credentials::Namespace>,
     /// One device step (enrol, unlock, unenrol) at a time. Never held with `vault` taken first.
@@ -316,6 +376,7 @@ impl VaultCommands {
             keys,
             vault: Arc::new(Mutex::new(None)),
             agent: None,
+            captures: Mutex::new(CaptureQueue::default()),
             #[cfg(feature = "protected-unlock")]
             device_gate: Mutex::new(()),
             #[cfg(feature = "protected-unlock")]
@@ -471,6 +532,28 @@ fn reserved_collection() -> JobError {
     )
 }
 
+fn forbidden(message: &str) -> JobError {
+    refuse("forbidden", message)
+}
+
+/// The extension's reveal: the `password` of a login the page `url` matches exactly, and nothing else.
+fn check_extension_reveal(vault: &Vault, id: &str, field: &str, params: &Value) -> JobResult<()> {
+    if field != "password" {
+        return Err(forbidden("the extension may reveal only a password"));
+    }
+    let offered = vault
+        .matches_for(text(params, "url")?)
+        .map_err(vault_error)?;
+    if offered
+        .iter()
+        .any(|i| i.id == id && matches!(i.kind, ItemKind::Login))
+    {
+        Ok(())
+    } else {
+        Err(refuse("no_match", "no login for that page has that id"))
+    }
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -479,6 +562,95 @@ fn now() -> u64 {
 }
 
 impl VaultCommands {
+    /// Drop every captured login. A poisoned queue is cleared too: failing closed.
+    fn clear_captures(&self) {
+        let mut queue = self
+            .captures
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        queue.list.clear();
+    }
+
+    /// Queue one captured login. It needs an unlocked vault, and an update names an item the page matches exactly.
+    fn queue_capture(&self, vault: &Vault, params: &Value) -> JobResult<Value> {
+        let origin = Origin::parse(text(params, "origin")?)
+            .map_err(vault_error)?
+            .to_string();
+        let username = text(params, "username")?;
+        let title = text(params, "title")?;
+        let password = Zeroizing::new(text(params, "password")?.to_string());
+        let clean = |value: &str| {
+            value.chars().count() <= MAX_CAPTURE_TEXT_CHARS && !value.chars().any(char::is_control)
+        };
+        if !clean(username)
+            || !clean(title)
+            || title.trim().is_empty()
+            || password.is_empty()
+            || password.len() > MAX_CAPTURE_PASSWORD_BYTES
+            || password.contains('\0')
+        {
+            return Err(refuse("invalid", "the captured login is not valid"));
+        }
+        let item_id = match params.get("item_id") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(id)) => Some(id.clone()),
+            Some(_) => return Err(refuse("invalid", "`item_id` must be text")),
+        };
+        let hidden = agent_collection_id(vault)?;
+        let offered = vault.matches_for(&origin).map_err(vault_error)?;
+        if let Some(id) = &item_id {
+            let known = offered
+                .iter()
+                .any(|i| i.id == *id && hidden.as_deref() != Some(i.collection.as_str()));
+            if !known {
+                return Err(refuse("no_match", "no login for that page has that id"));
+            }
+        }
+        let mut queue = self
+            .captures
+            .lock()
+            .map_err(|_| refuse("engine", "capture queue is poisoned"))?;
+        if queue.list.len() >= MAX_CAPTURES {
+            queue.list.remove(0);
+        }
+        queue.next += 1;
+        let id = queue.next;
+        queue.list.push(Capture {
+            id,
+            origin,
+            username: username.to_string(),
+            password,
+            title: title.to_string(),
+            item_id,
+            at: now(),
+        });
+        Ok(json!({ "queued": true }))
+    }
+
+    /// Hand the window every captured login and empty the queue.
+    fn take_captures(&self) -> JobResult<Value> {
+        let mut queue = self
+            .captures
+            .lock()
+            .map_err(|_| refuse("engine", "capture queue is poisoned"))?;
+        let taken: Vec<Value> = queue
+            .list
+            .drain(..)
+            .map(|c| {
+                json!({
+                    "id": c.id,
+                    "origin": c.origin,
+                    "username": c.username,
+                    "password": c.password.as_str(),
+                    "title": c.title,
+                    "item_id": c.item_id,
+                    "at": c.at,
+                })
+            })
+            .collect();
+        Ok(json!({ "captures": taken }))
+    }
+
     fn stored_key(&self) -> JobResult<Option<SecretKey>> {
         match self.keys.load().map_err(|e| refuse("key_store", e))? {
             Some(bytes) => SecretKey::from_bytes(&bytes).map(Some).map_err(vault_error),
@@ -519,6 +691,16 @@ impl VaultCommands {
         method: &str,
         params: &Value,
     ) -> JobResult<Value> {
+        // The channel's own list, checked again here whatever the transport allowed.
+        if caller.channel == Channel::Extension && !EXTENSION_METHODS.contains(&method) {
+            return Err(forbidden("the extension may not call that method"));
+        }
+        if EXTENSION_ONLY_METHODS.contains(&method) && caller.channel != Channel::Extension {
+            return Err(forbidden("only the browser extension may call that method"));
+        }
+        if method == "vault.capture.take" && caller.channel != Channel::Window {
+            return Err(forbidden("only the window may take captured logins"));
+        }
         // Before the vault lock is taken: the hook takes it in short pieces and holds none while it waits
         // on the network.
         if method.starts_with("vault.agent.") {
@@ -608,6 +790,7 @@ impl VaultCommands {
                 if let Some(vault) = slot.as_mut() {
                     vault.lock();
                 }
+                self.clear_captures();
                 if let Some(hook) = &self.agent {
                     hook.on_lock();
                 }
@@ -680,11 +863,21 @@ impl VaultCommands {
                         if in_agent_collection(vault, text(params, "id")?)? {
                             return Err(reserved_item());
                         }
+                        if caller.channel == Channel::Extension {
+                            check_extension_reveal(
+                                vault,
+                                text(params, "id")?,
+                                text(params, "field")?,
+                                params,
+                            )?;
+                        }
                         let secret = vault
                             .reveal(text(params, "id")?, text(params, "field")?)
                             .map_err(vault_error)?;
                         Ok(json!({ "value": secret.expose() }))
                     }
+                    "vault.capture" => self.queue_capture(vault, params),
+                    "vault.capture.take" => self.take_captures(),
                     "vault.save" => {
                         let origins = match params.get("origins") {
                             None | Some(Value::Null) => Vec::new(),
@@ -912,6 +1105,7 @@ impl CommandSet for VaultCommands {
         if let Ok(mut slot) = self.vault.lock() {
             #[cfg(feature = "protected-unlock")]
             self.lock_epoch.fetch_add(1, Ordering::SeqCst);
+            self.clear_captures();
             if let Some(hook) = &self.agent {
                 hook.on_lock();
             }

@@ -1,6 +1,6 @@
-# rightkit-password-vault 0.2.2 registry consumer
+# rightkit-password-vault 0.2.3 registry consumer
 
-Standalone consumer, outside the workspace, pinning `rightkit-password-vault =0.2.2` exactly with features `engine`, `broker`, `client` and `root-key`. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed assertion.
+Standalone consumer, outside the workspace, pinning `rightkit-password-vault =0.2.3` exactly with features `engine`, `broker`, `client` and `root-key`. It installs the crate from the sealed archive through the offline directory registry and runs `src/main.rs`, which exits non-zero on the first failed assertion.
 
 ## What it proves
 
@@ -27,4 +27,5 @@ Standalone consumer, outside the workspace, pinning `rightkit-password-vault =0.
 
 State: one vault file in a fresh directory under the OS temporary directory, removed at the end; no network, no process, no user data.
 - `client`: the exit code table (ok 0, approval_required 10, denied 11, unavailable 12, expired 13, invalid_request 14, transport failure 15) and the snake_case status names; an `Outcome` leaves absent optional fields out of its JSON and hides `result` from `Debug`; a client with no broker running is `unavailable` (12); a client whose `HostExpectation` names a program that is not the one serving the vault (here, this process) is refused with `transport_failure` (15, `host_identity`), without a panic, and so is an expectation that names no path. Not proved here: a successful call to the genuine signed engine (needs the signed app).
+- `broker` extension endpoint (0.2.3): `BrokerConfig::extension_app` gives that label exactly `EXTENSION_METHODS` (`vault.status`, `vault.matches`, `vault.reveal`, `vault.capture`) and no window-only, CLI-only or agent method (and no `vault.capture.take`); the window, CLI and agent labels get no `vault.capture`; the window label keeps `vault.capture.take`; an empty, `*`, window, CLI or agent-colliding extension label gets no endpoint (a collision with the agent label drops the agent endpoint too); the CLI and agent lists are unchanged; the extension label calling a method off its list is refused by the daemon (`request_not_allowed`) and an on-list call reaches the handler, which refuses this unsigned process. Engine: the window channel cannot call `vault.capture` (`forbidden`) and `vault.capture.take` returns an empty queue. Not proved here: a signed extension host's reveal limit (password only, page-matched login) and a successful capture, which need a signed caller.
 - `broker`: the vault hosted on rightkit-daemon under a temporary suite starts with its idle lock running; this unsigned process is refused with `forbidden`; `vault.reveal` is not on the CLI list; `lock_now` drops the keys. Not proved here: a signed caller's successful call (needs a signed binary).
