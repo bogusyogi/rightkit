@@ -7,10 +7,12 @@ use rightkit_vault_native_host::frame::{
     read_frame, write_frame, FrameError, MAX_INBOUND_BYTES, MAX_OUTBOUND_BYTES,
 };
 use rightkit_vault_native_host::identity::{
-    admit, parse_caller, Allowlist, Browser, Caller, IdentityError,
+    admit, lockdown_from_manifests, parse_caller, Allowlist, Browser, Caller, IdentityError,
 };
 use rightkit_vault_native_host::protocol::Host;
-use rightkit_vault_native_host::upstream::{Upstream, UpstreamError};
+use rightkit_vault_native_host::upstream::{
+    BrokerLockdown, LockdownProbe, LockdownTarget, Upstream, UpstreamError,
+};
 use serde_json::{json, Value};
 
 const CHROME_ID: &str = "abcdefghijklmnopabcdefghijklmnop";
@@ -34,6 +36,10 @@ impl Upstream for Fake {
             "vault.matches" => Ok(json!({ "items": self.items })),
             "vault.reveal" => {
                 assert_eq!(params["field"], "password");
+                assert_eq!(
+                    params["url"], "https://example.com",
+                    "reveal names the page"
+                );
                 Ok(json!({ "value": "hunter2-fixture" }))
             }
             "vault.capture" => Ok(json!({ "queued": true })),
@@ -340,10 +346,206 @@ fn protocol() -> Result<(), String> {
     Ok(())
 }
 
+// A stand-in for the engine's lockdown service: one fixed answer.
+struct Probe(Result<Value, UpstreamError>);
+
+impl LockdownProbe for Probe {
+    fn ask(&self) -> Result<Value, UpstreamError> {
+        self.0.clone()
+    }
+}
+
+fn locked_reply(v: &Value) -> bool {
+    v["ok"] == true && v["result"] == json!({ "locked": true, "agent_sessions": 0, "epoch": 0 })
+}
+
+fn lockdown() -> Result<(), String> {
+    let with_probe = |answer: Result<Value, UpstreamError>| {
+        host(vec![], None).with_lockdown(Box::new(Probe(answer)))
+    };
+    take_log();
+
+    // The engine's whole, consistent answer is returned as it is, and only that.
+    let open = ask(
+        &with_probe(Ok(
+            json!({ "locked": false, "agent_sessions": 0, "epoch": 4 }),
+        )),
+        "lockdown",
+        json!({}),
+    );
+    assert_eq!(open["ok"], true);
+    assert_eq!(
+        open["result"],
+        json!({ "locked": false, "agent_sessions": 0, "epoch": 4 })
+    );
+    let shut = ask(
+        &with_probe(Ok(
+            json!({ "locked": true, "agent_sessions": 2, "epoch": 9 }),
+        )),
+        "lockdown",
+        Value::Null,
+    );
+    assert_eq!(
+        shut["result"],
+        json!({ "locked": true, "agent_sessions": 2, "epoch": 9 })
+    );
+
+    // No target configured: the host cannot ask, so it answers locked.
+    assert!(locked_reply(&ask(
+        &host(vec![], None),
+        "lockdown",
+        json!({})
+    )));
+
+    // Every upstream failure is locked, never an error code and never `locked: false`.
+    for error in [
+        UpstreamError::Locked,
+        UpstreamError::NoVault,
+        UpstreamError::Unavailable,
+        UpstreamError::Refused,
+        UpstreamError::Identity,
+        UpstreamError::Invalid,
+        UpstreamError::Internal,
+    ] {
+        assert!(
+            locked_reply(&ask(&with_probe(Err(error)), "lockdown", json!({}))),
+            "{error:?}"
+        );
+    }
+
+    // An answer that is not exactly the three consistent fields is locked.
+    for bad in [
+        json!({ "locked": false, "agent_sessions": 0, "epoch": 4, "extra": 1 }),
+        json!({ "locked": false, "agent_sessions": 0 }),
+        json!({ "locked": false, "epoch": 4 }),
+        json!({ "agent_sessions": 0, "epoch": 4 }),
+        json!({ "locked": "false", "agent_sessions": 0, "epoch": 4 }),
+        json!({ "locked": false, "agent_sessions": "0", "epoch": 4 }),
+        json!({ "locked": false, "agent_sessions": 0, "epoch": -1 }),
+        json!({ "locked": false, "agent_sessions": 0.5, "epoch": 4 }),
+        json!({ "locked": false, "agent_sessions": 1, "epoch": 4 }),
+        json!({ "locked": true, "agent_sessions": 0, "epoch": 4 }),
+        json!({ "locked": true, "agent_sessions": 4294967296u64, "epoch": 4 }),
+        json!({ "locked": false, "agent_sessions": 0, "epoch": 9007199254740992u64 }),
+        json!([false, 0, 4]),
+        json!("open"),
+        Value::Null,
+    ] {
+        assert!(
+            locked_reply(&ask(&with_probe(Ok(bad.clone())), "lockdown", json!({}))),
+            "{bad}"
+        );
+    }
+
+    // `lockdown` takes no params and never reaches the vault upstream.
+    let h = with_probe(Ok(
+        json!({ "locked": false, "agent_sessions": 0, "epoch": 4 }),
+    ));
+    assert_eq!(code(&ask(&h, "lockdown", json!({ "x": 1 }))), "bad_request");
+    assert!(take_log().is_empty(), "lockdown reached the vault upstream");
+
+    // A real broker connection to a service and an engine that are not there fails closed.
+    let target = LockdownTarget::new(
+        "rk-consumer-no-such-service",
+        "rk-consumer-app",
+        "x.lockdown",
+    )
+    .ok_or("a well-formed target")?;
+    let absent = BrokerLockdown::new(target, "rk-consumer-no-such-engine");
+    assert!(absent.ask().is_err(), "an absent engine answered");
+    let h = host(vec![], None).with_lockdown(Box::new(absent));
+    assert!(locked_reply(&ask(&h, "lockdown", json!({}))));
+    assert!(take_log().is_empty());
+
+    // The target: from the manifests only, no default, well formed, never a vault method, one answer.
+    let name = "com.rightpass.vault";
+    let chrome = |extra: &str| {
+        format!("{{\"name\":\"{name}\",\"allowed_origins\":[\"chrome-extension://{CHROME_ID}/\"]{extra}}}")
+    };
+    let firefox = |extra: &str| {
+        format!("{{\"name\":\"{name}\",\"allowed_extensions\":[\"rp@example.test\"]{extra}}}")
+    };
+    let key = |service: &str, app: &str, method: &str| {
+        format!(
+            ",\"rightkit_lockdown\":{{\"service\":\"{service}\",\"app\":\"{app}\",\"method\":\"{method}\"}}"
+        )
+    };
+    let named = key("svc-a", "app-a", "x.lockdown");
+    assert_eq!(
+        lockdown_from_manifests(Some(&chrome("")), Some(&firefox(""))),
+        Ok(None)
+    );
+    let expected = LockdownTarget::new("svc-a", "app-a", "x.lockdown");
+    assert!(expected.is_some());
+    assert_eq!(
+        lockdown_from_manifests(Some(&chrome(&named)), None),
+        Ok(expected.clone())
+    );
+    assert_eq!(
+        lockdown_from_manifests(None, Some(&firefox(&named))),
+        Ok(expected.clone())
+    );
+    assert_eq!(
+        lockdown_from_manifests(Some(&chrome(&named)), Some(&firefox(&named))),
+        Ok(expected.clone())
+    );
+    assert_eq!(
+        lockdown_from_manifests(Some(&chrome(&named)), Some(&firefox(""))),
+        Ok(expected)
+    );
+    assert_eq!(
+        lockdown_from_manifests(
+            Some(&chrome(&named)),
+            Some(&firefox(&key("svc-b", "app-a", "x.lockdown")))
+        ),
+        Err(IdentityError::BadManifest)
+    );
+    for bad in [
+        key("", "app-a", "x.lockdown"),
+        key("svc-a", "", "x.lockdown"),
+        key("svc-a", "app-a", ""),
+        key("svc a", "app-a", "x.lockdown"),
+        key("svc-a", "app/a", "x.lockdown"),
+        key("svc-a", "app-a", "x.lock down"),
+        key(&"s".repeat(65), "app-a", "x.lockdown"),
+        // A vault method is never the lockdown question.
+        key("svc-a", "app-a", "vault.reveal"),
+        key("svc-a", "app-a", "vault.capture"),
+        String::from(",\"rightkit_lockdown\":{\"service\":\"svc-a\",\"app\":\"app-a\"}"),
+        String::from(
+            ",\"rightkit_lockdown\":{\"service\":\"a\",\"app\":\"b\",\"method\":\"c\",\"d\":\"e\"}",
+        ),
+        String::from(",\"rightkit_lockdown\":\"svc-a\""),
+    ] {
+        assert_eq!(
+            lockdown_from_manifests(Some(&chrome(&bad)), None),
+            Err(IdentityError::BadManifest),
+            "{bad}"
+        );
+    }
+    // A manifest naming a target changes nothing about who is admitted.
+    let list = Allowlist::from_manifests(Some(&chrome(&named)), None).map_err(|e| e.to_string())?;
+    assert!(list.admits(
+        &parse_caller(&[format!("chrome-extension://{CHROME_ID}/")]).map_err(|e| e.to_string())?
+    ));
+
+    // A sub-frame fill is still refused: only frame 0 is served.
+    let h = host(vec![item("i1", &["https://example.com"])], None);
+    let sub = ask(
+        &h,
+        "fill",
+        json!({"origin":"https://example.com","top_origin":"https://example.com","frame_id":1,"item_id":"i1"}),
+    );
+    assert_eq!(code(&sub), "frame_refused");
+    assert!(take_log().is_empty());
+    Ok(())
+}
+
 fn main() -> Result<(), String> {
     frames()?;
     identities()?;
     protocol()?;
+    lockdown()?;
     println!("OK rightkit-vault-native-host (path consumer)");
     Ok(())
 }

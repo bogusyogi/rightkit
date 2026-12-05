@@ -9,9 +9,9 @@ use std::process::ExitCode;
 use rightkit_vault_native_host::frame::{
     read_frame, write_frame, FrameError, MAX_INBOUND_BYTES, MAX_OUTBOUND_BYTES,
 };
-use rightkit_vault_native_host::identity::{admit, load_allowlist};
+use rightkit_vault_native_host::identity::{admit, load_allowlist, load_lockdown};
 use rightkit_vault_native_host::protocol::Host;
-use rightkit_vault_native_host::upstream::{BrokerUpstream, UpstreamConfig};
+use rightkit_vault_native_host::upstream::{BrokerLockdown, BrokerUpstream, UpstreamConfig};
 use rightkit_vault_native_host::BROKER_APP;
 use zeroize::Zeroizing;
 
@@ -44,7 +44,10 @@ fn run() -> Result<(), (u8, String)> {
     let allowlist = load_allowlist(&dir).map_err(|e| (EXIT_REFUSED, e.to_string()))?;
     let caller = admit(&args, &allowlist).map_err(|e| (EXIT_REFUSED, e.to_string()))?;
 
-    let host = Host::new(
+    // The lockdown service, app and method come from the host manifests (`rightkit_lockdown`); none is built in.
+    let lockdown = load_lockdown(&dir).map_err(|e| (EXIT_REFUSED, e.to_string()))?;
+
+    let mut host = Host::new(
         BrokerUpstream::new(UpstreamConfig {
             service: SERVICE.to_string(),
             app: BROKER_APP.to_string(),
@@ -52,6 +55,9 @@ fn run() -> Result<(), (u8, String)> {
         }),
         caller,
     );
+    if let Some(target) = lockdown {
+        host = host.with_lockdown(Box::new(BrokerLockdown::new(target, ENGINE_FILE)));
+    }
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     loop {

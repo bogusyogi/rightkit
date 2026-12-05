@@ -19,6 +19,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use crate::upstream::LockdownTarget;
 use crate::HOST_NAME;
 
 /// The Chromium-family host manifest, next to the executable.
@@ -132,6 +133,17 @@ struct NativeManifest {
     allowed_origins: Vec<String>,
     #[serde(default)]
     allowed_extensions: Vec<String>,
+    /// Where the lockdown question goes (see [`LockdownTarget`]). Absent: the host cannot ask and answers locked.
+    #[serde(default)]
+    rightkit_lockdown: Option<ManifestLockdown>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ManifestLockdown {
+    service: String,
+    app: String,
+    method: String,
 }
 
 fn parse_manifest(text: &str) -> Result<NativeManifest, IdentityError> {
@@ -192,6 +204,27 @@ impl Allowlist {
     }
 }
 
+/// The lockdown target the manifests name in `rightkit_lockdown` (`service`, `app`, `method`), if any. A malformed target
+/// is a bad manifest; two manifests that both name one must name the same; neither naming one is `None`.
+pub fn lockdown_from_manifests(
+    chromium: Option<&str>,
+    firefox: Option<&str>,
+) -> Result<Option<LockdownTarget>, IdentityError> {
+    let mut found: Option<LockdownTarget> = None;
+    for text in [chromium, firefox].into_iter().flatten() {
+        let Some(named) = parse_manifest(text)?.rightkit_lockdown else {
+            continue;
+        };
+        let target = LockdownTarget::new(&named.service, &named.app, &named.method)
+            .ok_or(IdentityError::BadManifest)?;
+        if found.as_ref().is_some_and(|earlier| *earlier != target) {
+            return Err(IdentityError::BadManifest);
+        }
+        found = Some(target);
+    }
+    Ok(found)
+}
+
 fn read_manifest(path: &Path) -> Result<Option<String>, IdentityError> {
     let file = match File::open(path) {
         Ok(file) => file,
@@ -213,6 +246,13 @@ pub fn load_allowlist(dir: &Path) -> Result<Allowlist, IdentityError> {
     let chromium = read_manifest(&dir.join(CHROMIUM_MANIFEST_FILE))?;
     let firefox = read_manifest(&dir.join(FIREFOX_MANIFEST_FILE))?;
     Allowlist::from_manifests(chromium.as_deref(), firefox.as_deref())
+}
+
+/// Read the lockdown target from the manifests in `dir`, the directory of the host executable.
+pub fn load_lockdown(dir: &Path) -> Result<Option<LockdownTarget>, IdentityError> {
+    let chromium = read_manifest(&dir.join(CHROMIUM_MANIFEST_FILE))?;
+    let firefox = read_manifest(&dir.join(FIREFOX_MANIFEST_FILE))?;
+    lockdown_from_manifests(chromium.as_deref(), firefox.as_deref())
 }
 
 /// Parse the caller and require the allowlist to admit it.

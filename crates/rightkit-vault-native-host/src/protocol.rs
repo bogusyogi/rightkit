@@ -12,10 +12,17 @@
 //! | `matches` | page | `items`: `{ id, title, username }` of the logins the matcher offers for the page |
 //! | `fill` | page, `item_id` | `{ username, password }` of one item the matcher offers for the page |
 //! | `capture` | page, `username`, `password`, `title`?, `item_id`? | `{ queued: true }` |
+//! | `lockdown` | none | `{ locked, agent_sessions, epoch }`, exactly the engine's three fields |
 //!
 //! *page* is `origin`, `top_origin` and `frame_id`, all taken by the extension from the browser, never from the page.
 //! Only the top frame is served: `frame_id` must be 0 and `origin` must equal `top_origin`. A cross-origin frame, a
 //! sub-frame, an `http` page, a look-alike or mixed-script host, an IP literal, a userinfo origin: refused.
+//!
+//! `lockdown` asks the engine whether an agent session is active, on the service the manifests name (see
+//! [`crate::upstream::LockdownTarget`]). It fails closed: with no target configured, an engine that cannot be reached
+//! or verified, an engine error, or an answer that is not exactly `locked` (bool), `agent_sessions` (u32) and `epoch`
+//! (an integer below 2^53) with `locked` agreeing with `agent_sessions > 0`, the reply is `ok` with
+//! `{ locked: true, agent_sessions: 0, epoch: 0 }`. It is never `locked: false` unless the engine said so, whole.
 //!
 //! `capture` never writes the vault. It asks the engine to queue a pending login, which the owner confirms in the
 //! app. With an `item_id` it proposes an update of that item, which must be one the matcher offers for the page; the
@@ -27,7 +34,7 @@ use zeroize::Zeroizing;
 
 use crate::frame::MAX_OUTBOUND_BYTES;
 use crate::identity::{Browser, Caller};
-use crate::upstream::{Upstream, UpstreamError};
+use crate::upstream::{LockdownProbe, Upstream, UpstreamError};
 use crate::{HOST_NAME, PROTOCOL_VERSION};
 
 /// The most items one `matches` reply lists.
@@ -37,6 +44,8 @@ const MAX_ITEM_ID: usize = 128;
 const MAX_USERNAME_CHARS: usize = 256;
 const MAX_TITLE_CHARS: usize = 300;
 const MAX_PASSWORD_BYTES: usize = 1024;
+/// The largest epoch a browser can hold exactly (2^53 - 1).
+const MAX_SAFE_EPOCH: u64 = (1 << 53) - 1;
 
 /// The fixed error codes. Nothing else ever reaches the browser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,11 +201,51 @@ struct Offered {
 pub struct Host<U: Upstream> {
     upstream: U,
     caller: Caller,
+    lockdown: Option<Box<dyn LockdownProbe>>,
+}
+
+/// The lockdown answer when the engine's own cannot be had: locked, with nothing claimed about agents or epochs.
+fn locked_reply() -> Value {
+    json!({ "locked": true, "agent_sessions": 0, "epoch": 0 })
+}
+
+/// The engine's lockdown answer, only if it is exactly the three fields and they agree; rebuilt, never passed through.
+fn lockdown_answer(answer: &Value) -> Option<Value> {
+    let map = answer.as_object()?;
+    if map.len() != 3 {
+        return None;
+    }
+    let locked = map.get("locked")?.as_bool()?;
+    let sessions = map.get("agent_sessions")?.as_u64()?;
+    let epoch = map.get("epoch")?.as_u64()?;
+    if u32::try_from(sessions).is_err() || epoch > MAX_SAFE_EPOCH || locked != (sessions > 0) {
+        return None;
+    }
+    Some(json!({ "locked": locked, "agent_sessions": sessions, "epoch": epoch }))
 }
 
 impl<U: Upstream> Host<U> {
+    /// A host with no lockdown question configured: `lockdown` answers locked.
     pub fn new(upstream: U, caller: Caller) -> Host<U> {
-        Host { upstream, caller }
+        Host {
+            upstream,
+            caller,
+            lockdown: None,
+        }
+    }
+
+    /// Give the host the means to ask the engine the lockdown question.
+    pub fn with_lockdown(mut self, probe: Box<dyn LockdownProbe>) -> Host<U> {
+        self.lockdown = Some(probe);
+        self
+    }
+
+    fn lockdown(&self) -> Value {
+        self.lockdown
+            .as_ref()
+            .and_then(|probe| probe.ask().ok())
+            .and_then(|answer| lockdown_answer(&answer))
+            .unwrap_or_else(locked_reply)
     }
 
     /// Answer one request frame with one reply frame's bytes. Never panics and never fails: a request that cannot be
@@ -251,6 +300,10 @@ impl<U: Upstream> Host<U> {
                     .map(|o| json!({ "id": o.id, "title": o.title, "username": o.username }))
                     .collect();
                 Ok(json!({ "items": items }))
+            }
+            "lockdown" => {
+                no_params(&envelope.params)?;
+                Ok(self.lockdown())
             }
             "fill" => self.fill(parse_params(envelope.params)?),
             "capture" => self.capture(parse_params(envelope.params)?),
@@ -327,7 +380,7 @@ impl<U: Upstream> Host<U> {
             .ok_or(Code::NoMatch)?;
         let revealed = self.upstream.call(
             "vault.reveal",
-            json!({ "id": item.id, "field": "password" }),
+            json!({ "id": item.id, "field": "password", "url": page.to_string() }),
         )?;
         let password = revealed
             .get("value")

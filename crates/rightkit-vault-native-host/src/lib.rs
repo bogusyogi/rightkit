@@ -11,8 +11,9 @@
 //!   origin; Firefox: its id). That is checked against the allowlist in the host manifests next to the executable.
 //!   The command line is an assertion by whoever launched the process, not a credential: the allowlist keeps a
 //!   misconfigured browser or another extension out, and the vault's real gate is the engine (see the README).
-//! * [`protocol`]: the requests. `hello`, `status`, `matches`, `fill` and `capture`, nothing else. There is no
-//!   method that lists the vault, reveals by id, saves, deletes, locks or unlocks.
+//! * [`protocol`]: the requests. `hello`, `status`, `matches`, `fill`, `capture` and `lockdown`, nothing else. There
+//!   is no method that lists the vault, reveals by id, saves, deletes, locks or unlocks. `lockdown` asks the engine,
+//!   on a service the host manifests name, whether an agent session is active, and answers locked when it cannot know.
 //! * [`upstream`]: the broker connection, as the `rp-extension` app, with the engine's executable verified before the
 //!   first byte is written.
 //!

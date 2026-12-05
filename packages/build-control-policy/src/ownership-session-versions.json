@@ -751,7 +751,7 @@
     "rightkit-vault-health": "0.1.0",
     "rightkit-vault-import": "0.1.0",
     "rightkit-vault-mcp": "0.1.0",
-    "rightkit-vault-native-host": "0.1.0",
+    "rightkit-vault-native-host": "0.1.1",
     "rightkit-vault-ssh": "0.1.0",
     "rightkit-vault-sync": "0.1.1",
     "rightkit-vault-wasm": "0.1.1",
@@ -2054,6 +2054,9 @@
     "rightkit-vault": [
       "0.1.0",
       "0.2.0"
+    ],
+    "rightkit-vault-native-host": [
+      "0.1.0"
     ],
     "rightkit-vault-sync": [
       "0.1.0"

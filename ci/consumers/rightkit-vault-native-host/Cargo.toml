@@ -8,5 +8,5 @@ publish = false
 
 [dependencies]
 # Path dependencies until the crate is registered in the workspace and published; then pin it exactly like its siblings.
-rightkit-vault-native-host = { version = "=0.1.0" }
+rightkit-vault-native-host = { version = "=0.1.1" }
 serde_json = "1"

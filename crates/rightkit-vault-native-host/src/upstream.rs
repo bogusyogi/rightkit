@@ -5,6 +5,9 @@
 //! app and verifies the OS-reported executable of the listening process before the first byte is written
 //! (`Client::connect_expecting`), the same trust the CLI client uses. It reads no environment variable and never
 //! honours a suite override.
+//!
+//! [`BrokerLockdown`] is the second, separate connection: the one question "is an agent session active?", asked of a
+//! service, as an app, with a method that the host's manifests name ([`LockdownTarget`]). Nothing here names a product.
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -48,6 +51,48 @@ pub enum UpstreamError {
     /// The engine says the request is not valid.
     Invalid,
     Internal,
+}
+
+/// The longest service, app or method name a manifest may give the lockdown question.
+const MAX_TARGET_NAME: usize = 64;
+
+/// Where the lockdown question goes: the local service, the `hello` app label and the one method, all taken from the
+/// host manifests (`rightkit_lockdown`). The host has no default for them, so a host with none configured cannot ask
+/// and answers locked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockdownTarget {
+    pub service: String,
+    pub app: String,
+    pub method: String,
+}
+
+fn target_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_TARGET_NAME
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+impl LockdownTarget {
+    /// `None` unless every name is 1 to 64 characters of letters, digits, `.`, `_` and `-`, and the method is not one
+    /// of [`ALLOWED_METHODS`] (the lockdown connection never carries a vault call).
+    pub fn new(service: &str, app: &str, method: &str) -> Option<LockdownTarget> {
+        let valid = target_name(service)
+            && target_name(app)
+            && target_name(method)
+            && !ALLOWED_METHODS.contains(&method);
+        valid.then(|| LockdownTarget {
+            service: service.to_string(),
+            app: app.to_string(),
+            method: method.to_string(),
+        })
+    }
+}
+
+/// The lockdown question: one call, no parameters, the engine's answer unread. The protocol layer checks the shape.
+pub trait LockdownProbe {
+    fn ask(&self) -> Result<Value, UpstreamError>;
 }
 
 /// A call to the vault engine. One at a time.
@@ -97,18 +142,89 @@ impl BrokerUpstream {
             client: Mutex::new(None),
         }
     }
+}
 
-    fn connect(&self) -> Result<Client, UpstreamError> {
-        let expect = HostExpectation::sibling_executable(&self.config.engine_file_name)
-            .map_err(|_| UpstreamError::Identity)?;
-        let config = ClientConfig::new(self.config.service.clone(), self.config.app.clone())
-            .deadline(Some(DEADLINE))
-            .ignore_env_overrides(true);
-        Client::connect_expecting(&config, &expect).map_err(|e| match &e {
-            ConnectError::Service(service) => classify(service),
-            // A refused host is never "unavailable": something answered and it was the wrong program.
-            _ => UpstreamError::Identity,
-        })
+/// Connect to `service` as `app`, with the listening process verified as the sibling executable `engine_file_name`
+/// before the first byte is written.
+fn connect_engine(
+    service: &str,
+    app: &str,
+    engine_file_name: &str,
+) -> Result<Client, UpstreamError> {
+    let expect = HostExpectation::sibling_executable(engine_file_name)
+        .map_err(|_| UpstreamError::Identity)?;
+    let config = ClientConfig::new(service.to_string(), app.to_string())
+        .deadline(Some(DEADLINE))
+        .ignore_env_overrides(true);
+    Client::connect_expecting(&config, &expect).map_err(|e| match &e {
+        ConnectError::Service(service) => classify(service),
+        // A refused host is never "unavailable": something answered and it was the wrong program.
+        _ => UpstreamError::Identity,
+    })
+}
+
+/// One call on the connection in `slot`, connecting first when there is none. A lost or wrong engine empties the slot,
+/// so the next call connects and verifies again.
+fn call_in_slot(
+    slot: &Mutex<Option<Client>>,
+    connect: impl FnOnce() -> Result<Client, UpstreamError>,
+    method: &str,
+    params: Value,
+) -> Result<Value, UpstreamError> {
+    let mut slot = slot.lock().map_err(|_| UpstreamError::Internal)?;
+    if slot.is_none() {
+        *slot = Some(connect()?);
+    }
+    let outcome = match slot.as_ref() {
+        Some(client) => client.call(method, params),
+        None => return Err(UpstreamError::Internal),
+    };
+    match outcome {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            let mapped = classify(&error);
+            if matches!(mapped, UpstreamError::Unavailable | UpstreamError::Identity) {
+                // Reconnect, and re-verify the engine, on the next call.
+                *slot = None;
+            }
+            Err(mapped)
+        }
+    }
+}
+
+/// The engine's answer to the lockdown question, over a connection of its own.
+pub struct BrokerLockdown {
+    target: LockdownTarget,
+    engine_file_name: String,
+    client: Mutex<Option<Client>>,
+}
+
+impl BrokerLockdown {
+    /// Nothing connects until the first question. `engine_file_name` is the engine's bare file name, expected in this
+    /// host's own directory.
+    pub fn new(target: LockdownTarget, engine_file_name: &str) -> BrokerLockdown {
+        BrokerLockdown {
+            target,
+            engine_file_name: engine_file_name.to_string(),
+            client: Mutex::new(None),
+        }
+    }
+}
+
+impl LockdownProbe for BrokerLockdown {
+    fn ask(&self) -> Result<Value, UpstreamError> {
+        call_in_slot(
+            &self.client,
+            || {
+                connect_engine(
+                    &self.target.service,
+                    &self.target.app,
+                    &self.engine_file_name,
+                )
+            },
+            &self.target.method,
+            Value::Object(serde_json::Map::new()),
+        )
     }
 }
 
@@ -117,24 +233,17 @@ impl Upstream for BrokerUpstream {
         if !ALLOWED_METHODS.contains(&method) {
             return Err(UpstreamError::Refused);
         }
-        let mut slot = self.client.lock().map_err(|_| UpstreamError::Internal)?;
-        if slot.is_none() {
-            *slot = Some(self.connect()?);
-        }
-        let outcome = match slot.as_ref() {
-            Some(client) => client.call(method, params),
-            None => return Err(UpstreamError::Internal),
-        };
-        match outcome {
-            Ok(value) => Ok(value),
-            Err(error) => {
-                let mapped = classify(&error);
-                if matches!(mapped, UpstreamError::Unavailable | UpstreamError::Identity) {
-                    // Reconnect, and re-verify the engine, on the next call.
-                    *slot = None;
-                }
-                Err(mapped)
-            }
-        }
+        call_in_slot(
+            &self.client,
+            || {
+                connect_engine(
+                    &self.config.service,
+                    &self.config.app,
+                    &self.config.engine_file_name,
+                )
+            },
+            method,
+            params,
+        )
     }
 }

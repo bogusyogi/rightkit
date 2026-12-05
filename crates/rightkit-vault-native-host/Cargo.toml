@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-native-host"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Browser native-messaging host for the Right Suite password vault: bounded length-prefixed JSON on stdio, the calling extension checked against the host manifest's allowlist, and a four-method surface (matches, fill, capture, status) that decides every fill with the credential matcher."

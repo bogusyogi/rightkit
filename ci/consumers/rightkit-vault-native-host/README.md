@@ -1,7 +1,9 @@
-# rightkit-vault-native-host consumer (draft, W2-06)
+# rightkit-vault-native-host consumer (draft, W2-06, W4-07)
 
 Offline proof of the host's refusals, no browser, no engine, no files, no network. An in-memory `Upstream` stands in for the broker and records every call.
 
 Proves: frame codec (round trip, clean close, truncated header and body, empty frame, oversize header refused without reading a body, oversize write refused); caller parsing and allowlist (Chromium and Firefox forms, wrong-length and out-of-alphabet ids, extra arguments, a Chromium id never admitting Firefox and the reverse, wildcard and empty manifests refused); protocol (top-frame only, cross-origin top mismatch, http, userinfo, look-alike, a non-matching or unknown item id never reaching `vault.reveal`, an upstream that returns an extra non-matching item is filtered by the host's own matcher, unknown methods and fields never reaching the upstream, engine error text never echoed, update of a non-matching item refused, oversize password refused).
+
+Lockdown (0.1.1): `lockdown` returns exactly the engine's `{locked, agent_sessions, epoch}` when the answer is whole and consistent, and `{locked: true, agent_sessions: 0, epoch: 0}` (`ok`) with no target configured, for every upstream error, and for an answer that is malformed (extra, missing or mistyped field, `locked` disagreeing with `agent_sessions`, a count over u32, an epoch over 2^53, not an object); a real `BrokerLockdown` pointed at a service and an engine that are not there answers locked; `lockdown` takes no params and never reaches the vault upstream; the target comes from the manifests' `rightkit_lockdown` key (service, app, method), is absent by default, must be well formed, may not name a vault method, and must agree across the two manifests; `fill` sends the page origin as `url` with `vault.reveal`; a subframe fill is still refused.
 
 Does not prove: real native messaging in Chrome, Edge or Firefox, the host manifest registration, the broker connection or engine identity check, `vault.capture` in the engine, content-script behaviour (G0-06 needs real browsers).
