@@ -112,7 +112,7 @@ Routes for enrolling a new device, written against the RightPass client (`web/sr
 | `POST /v2/recovery/webauthn/session` `{account, challenge, assertion}` | none | as `session` |
 | `GET /v2/recovery/bundle` | recovery token | `{meta, roster, generation, statements}` |
 | `POST /v2/recovery/enroll` `{entry, statement, newVerifier}` | recovery token | `201 {outcome, generation}`; `403 recovery_consumed`, `422 verifier_reused`, roster refusals as `POST /v2/sync/roster` |
-| `POST /v2/recovery/register` `{verifier, meta, generation, webauthn?}` | sync token | `200 {generation}`; `409 generation_regressed` |
+| `POST /v2/recovery/register` `{verifier, meta, generation, webauthn?}` | sync token | `200 {generation}`; `409 generation_regressed`. An absent `webauthn` keeps the stored authenticators; `[]` clears them |
 
 `POST /v2/pair/{slot}` (open), `DELETE /v2/pair/{slot}` and `POST /v2/recovery/register` are not in the client contract. The first two are how the approver creates and ends a mailbox (the slot has to be tied to an account and to the invitation secret by someone who holds the account). `register` is how the verifier, the vault header (`meta`) and the authenticator keys get to the worker; no other route could supply them.
 

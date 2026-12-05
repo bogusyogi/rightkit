@@ -47,6 +47,7 @@ import { importable, verifyAssertion, type StoredCredential } from './webauthn.j
  *   GET  /v2/recovery/bundle              Bearer recovery token -> {meta, roster, generation, statements}
  *   POST /v2/recovery/enroll              Bearer recovery token {entry, statement, newVerifier}   -> 201
  *   POST /v2/recovery/register            Bearer SYNC token (a signed-in device) {verifier, meta, generation, webauthn?} -> 200
+ *                                         (webauthn absent: the stored authenticators are kept; [] clears them)
  *
  * `register` is not in the client contract: the verifier, the vault header and the authenticator keys have to reach the
  * worker from a device that already holds the account, and no route did that. Times are unix milliseconds.
@@ -435,6 +436,8 @@ async function register(env: Env, req: Request, nowMs: number): Promise<Response
   if (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 0) throw bad('generation must be a non-negative integer');
   const meta = JSON.stringify(body.meta);
   if (meta.length > RECOVERY_META_BYTES) throw new HttpError(413, 'body_too_large', 'meta too large');
+  // Absent `webauthn` keeps the stored authenticators (a desktop rotating the code has none to send); `[]` clears them.
+  const replaceWebauthn = body.webauthn !== undefined;
   const webauthn = JSON.stringify(await credentialsOf(body.webauthn));
 
   const db = await homeShard(env, appOf(env), principal.accountId);
@@ -442,10 +445,10 @@ async function register(env: Env, req: Request, nowMs: number): Promise<Response
     .prepare(
       `INSERT INTO v2_recovery (app, account_id, verifier, generation, state, meta, webauthn, updated_at) VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?6, ?7)
        ON CONFLICT (app, account_id) DO UPDATE SET verifier = excluded.verifier, generation = excluded.generation, state = 'active',
-         claimed_at = NULL, meta = excluded.meta, webauthn = excluded.webauthn, updated_at = excluded.updated_at
+         claimed_at = NULL, meta = excluded.meta, webauthn = CASE WHEN ?8 = 1 THEN excluded.webauthn ELSE v2_recovery.webauthn END, updated_at = excluded.updated_at
        WHERE excluded.generation >= v2_recovery.generation RETURNING generation`,
     )
-    .bind(appOf(env), principal.accountId, verifier, generation, meta, webauthn, nowMs)
+    .bind(appOf(env), principal.accountId, verifier, generation, meta, webauthn, nowMs, replaceWebauthn ? 1 : 0)
     .all<{ generation: number }>();
   if (res.results.length === 0) throw new HttpError(409, 'generation_regressed', 'generation is below the stored one');
   event('sync.v2.recovery_registered', { generation });
