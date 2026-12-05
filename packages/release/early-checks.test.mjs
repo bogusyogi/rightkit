@@ -201,6 +201,13 @@ test("lint-table-not-adopted: declared but not installed is reported as not adop
   assert.equal(lint(adopted(), { "node_modules/@rightkit/lint/rules/rust.toml": "version = 2\n" })[0].subject, "shipped-table-unreadable");
 });
 
+test("lint-table-not-adopted: a fetch-only install (virtual store, nothing linked) is read from the store's highest @rightkit/lint (rightkit#2097)", () => {
+  const store = (v) => Object.fromEntries(Object.entries(INSTALLED).map(([k, val]) => [`node_modules/.pnpm/@rightkit+lint@${v}/${k}`, val]));
+  assert.deepEqual(lint(adopted(), store("0.1.0")), [], "Pulse 1479117ab: the table exists only in node_modules/.pnpm");
+  const older = { ...store("0.10.0"), "node_modules/.pnpm/@rightkit+lint@0.9.0/node_modules/@rightkit/lint/rules/rust.toml": "version = 2\n" };
+  assert.deepEqual(lint(adopted(), older), [], "0.10.0 outranks 0.9.0 by number, not by string");
+});
+
 test("lint-table-not-adopted: a missing or looser table entry, a member that did not opt in, and a short clippy.toml are findings", () => {
   const missing = lint(adopted({ "Cargo.toml": WS.replace('unwrap_used = "deny"\n', "") }));
   assert.deepEqual(missing.map((f) => [f.file, f.subject]), [["Cargo.toml", "lint-missing"]]);

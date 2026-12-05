@@ -442,6 +442,22 @@ export function installedLintRules(repo, dirs) {
       return { file, text, version };
     }
   }
+  // A pnpm fetch fills only the virtual store (`.modules.yaml` virtualStoreOnly); the gate's own compile stage links it later, so Class A,
+  // which runs first, reads the table from the store's highest @rightkit/lint (rightkit#2097; Pulse 1479117ab was refused EC-04 for it).
+  const store = path.join(repo, "node_modules", ".pnpm");
+  let entries = [];
+  try { entries = fs.readdirSync(store).filter((name) => name.startsWith("@rightkit+lint@")); } catch { }
+  const versionOf = (name) => (name.slice("@rightkit+lint@".length).split("_")[0].split(".").map(Number));
+  entries.sort((a, b) => cmp(versionOf(b), versionOf(a)));
+  for (const entry of entries) {
+    const pkg = path.join(store, entry, "node_modules", "@rightkit", "lint");
+    const file = path.join(pkg, "rules", "rust.toml");
+    let text;
+    try { text = fs.readFileSync(file, "utf8"); } catch { continue; }
+    let version = "unknown";
+    try { version = JSON.parse(fs.readFileSync(path.join(pkg, "package.json"), "utf8")).version ?? version; } catch { }
+    return { file, text, version };
+  }
   return null;
 }
 
