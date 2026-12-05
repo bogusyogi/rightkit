@@ -2434,18 +2434,20 @@ fn proof_enroll() -> R<()> {
     let approver = dkeys(1)?;
     let joiner = dkeys(2)?;
     let stranger = dkeys(3)?;
-    let transcript = |joiner: &DeviceKeys| EnrollTranscript {
-        slot: "slot_demo0000000001",
-        account: ACCOUNT,
-        approver: approver.id().as_str(),
-        new_device: joiner.id().as_str(),
-        root_device: approver.id().as_str(),
-        nonce_new: [0x11; 16],
-        nonce_approver: [0x22; 16],
-        roster_seq: 3,
-        roster_head: [0x33; 32],
-    };
-    let t = transcript(&joiner);
+    fn transcript<'a>(approver: &'a DeviceKeys, joiner: &'a DeviceKeys) -> EnrollTranscript<'a> {
+        EnrollTranscript {
+            slot: "slot_demo0000000001",
+            account: ACCOUNT,
+            approver: approver.id().as_str(),
+            new_device: joiner.id().as_str(),
+            root_device: approver.id().as_str(),
+            nonce_new: [0x11; 16],
+            nonce_approver: [0x22; 16],
+            roster_seq: 3,
+            roster_head: [0x33; 32],
+        }
+    }
+    let t = transcript(&approver, &joiner);
 
     // The documented layout, independent of the crate's encoder.
     let mut m = Vec::new();
@@ -2517,7 +2519,7 @@ fn proof_enroll() -> R<()> {
         "a different transcript does not open the bundle",
     )?;
     refused_open(
-        open_bundle(&stranger, &transcript(&stranger), &sealed),
+        open_bundle(&stranger, &transcript(&approver, &stranger), &sealed),
         "another device does not open the bundle",
     )?;
     refused_open(
