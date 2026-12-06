@@ -3,7 +3,14 @@
 //! renewing and the lease expires on its own. Each lease is `<folder>/<client>`, rewritten on every
 //! renew and alive while its modification time is under [`TTL`] old, so expiry needs no message and
 //! readers in any language only list the folder and compare times.
+//!
+//! Only regular files whose names a lease can have are read or pruned: anything else in the
+//! folder (a directory, a link, another program's file) is left alone. A renew writes a
+//! temporary file and renames it over the lease, so a link planted at the lease path is
+//! replaced, never written through (since 0.6.4).
 
+use std::fs::{DirEntry, OpenOptions};
+use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -14,26 +21,66 @@ pub const PRUNE_AFTER: Duration = Duration::from_secs(60);
 /// The longest client name kept, after unsafe characters are dropped.
 pub const MAX_CLIENT_LEN: usize = 64;
 
-fn age(entry: &std::fs::DirEntry, now: SystemTime) -> Option<Duration> {
-    entry
-        .metadata()
-        .and_then(|m| m.modified())
+const TEMP_PREFIX: &str = ".lease-";
+const TEMP_SUFFIX: &str = ".tmp";
+
+fn safe_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '-' || c == '_'
+}
+
+/// A name [`client_file_name`] can produce.
+fn is_lease_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= MAX_CLIENT_LEN + 17 && name.chars().all(safe_char)
+}
+
+/// A temporary file a renew left behind (a crash between write and rename).
+fn is_temp_name(name: &str) -> bool {
+    name.strip_prefix(TEMP_PREFIX)
+        .and_then(|rest| rest.strip_suffix(TEMP_SUFFIX))
+        .is_some_and(|middle| !middle.is_empty() && middle.chars().all(safe_char))
+}
+
+/// Age of a regular file (links are not followed); `None` for anything else.
+fn regular_age(entry: &DirEntry, now: SystemTime) -> Option<Duration> {
+    let meta = std::fs::symlink_metadata(entry.path()).ok()?;
+    if !meta.file_type().is_file() {
+        return None;
+    }
+    meta.modified()
         .ok()
         .and_then(|t| now.duration_since(t).ok())
 }
 
-/// The file name a client's lease uses: ASCII letters, digits, `-` and `_` only, at most
-/// [`MAX_CLIENT_LEN`] characters. Empty when nothing usable is left.
-pub fn client_file_name(client: &str) -> String {
-    client
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .take(MAX_CLIENT_LEN)
-        .collect()
+/// 64-bit FNV-1a, enough to keep two clients that clean to the same name apart.
+fn fnv1a(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
-/// Renew `client`'s lease in `folder` (created when missing) and delete leases older than
-/// [`PRUNE_AFTER`]. Returns whether the lease was recorded.
+/// The file name a client's lease uses: ASCII letters, digits, `-` and `_` only. A client name
+/// that is already safe and at most [`MAX_CLIENT_LEN`] characters is used as it is. Any other
+/// name keeps its safe characters, cut to [`MAX_CLIENT_LEN`], followed by `-` and 16 hex digits
+/// of a hash of the whole original name (since 0.6.4), so two different clients never share
+/// a lease. Empty when the client name is empty.
+pub fn client_file_name(client: &str) -> String {
+    if client.is_empty() {
+        return String::new();
+    }
+    if client.len() <= MAX_CLIENT_LEN && client.chars().all(safe_char) {
+        return client.to_string();
+    }
+    let kept: String = client
+        .chars()
+        .filter(|c| safe_char(*c))
+        .take(MAX_CLIENT_LEN)
+        .collect();
+    format!("{kept}-{:016x}", fnv1a(client))
+}
+
+/// Renew `client`'s lease in `folder` (created when missing) and delete this module's own
+/// leases and temporary files older than [`PRUNE_AFTER`]. Returns whether the lease was
+/// recorded.
 pub fn renew(folder: &Path, client: &str) -> bool {
     let name = client_file_name(client);
     if name.is_empty() || std::fs::create_dir_all(folder).is_err() {
@@ -42,20 +89,56 @@ pub fn renew(folder: &Path, client: &str) -> bool {
     if let Ok(entries) = std::fs::read_dir(folder) {
         let now = SystemTime::now();
         for entry in entries.flatten() {
-            if age(&entry, now).is_some_and(|age| age > PRUNE_AFTER) {
+            let file_name = entry.file_name();
+            let Some(file_name) = file_name.to_str() else {
+                continue;
+            };
+            if !is_lease_name(file_name) && !is_temp_name(file_name) {
+                continue;
+            }
+            if regular_age(&entry, now).is_some_and(|age| age > PRUNE_AFTER) {
                 let _ = std::fs::remove_file(entry.path());
             }
         }
     }
-    std::fs::write(folder.join(name), b"1").is_ok()
+    write_replacing(folder, &name)
 }
 
-/// True while any client's lease in `folder` is alive.
+/// Write the lease through a new temporary file renamed over it, so an existing link at the
+/// lease path is replaced rather than followed.
+fn write_replacing(folder: &Path, name: &str) -> bool {
+    let temp = folder.join(format!(
+        "{TEMP_PREFIX}{name}-{}-{:x}{TEMP_SUFFIX}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    let written = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .and_then(|mut file| file.write_all(b"1"));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return false;
+    }
+    if std::fs::rename(&temp, folder.join(name)).is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return false;
+    }
+    true
+}
+
+/// True while any client's lease in `folder` is alive. Only regular files with lease names
+/// count.
 pub fn any_alive(folder: &Path) -> bool {
     let now = SystemTime::now();
     std::fs::read_dir(folder).is_ok_and(|entries| {
-        entries
-            .flatten()
-            .any(|entry| age(&entry, now).is_some_and(|age| age < TTL))
+        entries.flatten().any(|entry| {
+            entry.file_name().to_str().is_some_and(is_lease_name)
+                && regular_age(&entry, now).is_some_and(|age| age < TTL)
+        })
     })
 }

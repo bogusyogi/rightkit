@@ -12048,7 +12048,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-job-queue"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "rightkit-child-process",
  "rightkit-crash",
