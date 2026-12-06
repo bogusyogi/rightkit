@@ -35,6 +35,7 @@ let package = Package(
         .library(name: "RightKitVoiceCommand", targets: ["RightKitVoiceCommand"]),
         .library(name: "RightKitWatch", targets: ["RightKitWatch"]),
         .library(name: "RightKitUI", targets: ["RightKitUI"]),
+        .library(name: "RightKitDesign", targets: ["RightKitDesign"]),
         .library(name: "RightKitDB", targets: ["RightKitDB"]),
         .library(name: "RightKitFS", targets: ["RightKitFS"]),
         .library(name: "RightKitCredentials", targets: ["RightKitCredentials"]),
@@ -116,6 +117,7 @@ let package = Package(
         .target(name: "RightKitWatch", path: "swift/RightKitSwift/Sources/RightKitWatch"),
         .testTarget(name: "RightKitWatchTests", dependencies: ["RightKitWatch"], path: "swift/RightKitSwift/Tests/RightKitWatchTests"),
         .target(name: "RightKitUI", path: "swift/RightKitSwift/Sources/RightKitUI"),
+        .target(name: "RightKitDesign", path: "swift/RightKitSwift/Sources/RightKitDesign"),
         .testTarget(name: "RightKitUITests", dependencies: ["RightKitUI"], path: "swift/RightKitSwift/Tests/RightKitUITests"),
         // Pulse facade over the proposed rightkit-job-queue C ABI seam (design selection, not a qualified adoption).
         // Read-only reader for rightkit-db databases (Rust is the only writer); system SQLite3.
