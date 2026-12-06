@@ -11932,7 +11932,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-google-apis"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "base64 0.23.1",
  "futures",
@@ -12003,7 +12003,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-http"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "bytes",
  "futures-util",

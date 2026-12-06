@@ -6,9 +6,9 @@
 //! change to it atomically (temp file, flush, rename), so the schedule survives a restart.
 //!
 //! It never sleeps and never calls the network: the app asks [`QuotaSchedule::remaining`]
-//! before dispatching a job and re-queues the job for later when it is `Some`. Pair it with
-//! `RetryPolicy::defer_over_cap` so a `Retry-After` longer than the in-call cap comes back
-//! to the caller whole instead of being slept for.
+//! before dispatching a job and re-queues the job for later when it is `Some`. Since 0.5.0
+//! every `RetryPolicy` returns a `Retry-After` longer than its `max_retry_after` to the caller
+//! whole instead of sleeping a shortened wait, so record that wait here.
 
 use std::collections::BTreeMap;
 use std::io;

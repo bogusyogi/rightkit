@@ -1542,6 +1542,10 @@ impl Client {
 
     /// Build a client, failing when the proxy settings are invalid.
     pub fn try_new(config: ClientConfig) -> Result<Self, HttpError> {
+        config
+            .retry
+            .validate()
+            .map_err(|e| HttpError::InvalidRequest(e.to_string()))?;
         let (routing, used) = config.resolved_routing_with_mode()?;
         Ok(Self::build(config, routing, used))
     }
@@ -1877,6 +1881,9 @@ impl Client {
             .retry
             .clone()
             .unwrap_or_else(|| self.config.retry.clone());
+        policy
+            .validate()
+            .map_err(|e| HttpError::InvalidRequest(e.to_string()))?;
         let max = policy.max_attempts.max(1);
         let deadline = req.deadline.map(|d| Instant::now() + d);
         let mut budgets = AttemptBudgets::new();

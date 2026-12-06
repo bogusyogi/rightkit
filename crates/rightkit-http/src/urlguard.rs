@@ -189,7 +189,7 @@ pub fn public_web_client(
 }
 
 /// Retry policy for public page fetches: a 429 (rate limited) is retried with exponential
-/// backoff and jitter, honouring `Retry-After` (rightkit-http caps the wait). Other statuses
+/// backoff and jitter, honouring `Retry-After` (a wait over 30 s ends the retries and comes back to the caller). Other statuses
 /// and transport errors fail at once, so a caller's fallback ladder keeps its timing.
 /// rightkit-http only retries idempotent methods, and every caller here sends GET.
 pub fn rate_limit_retry_policy() -> crate::RetryPolicy {
