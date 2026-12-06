@@ -4,7 +4,9 @@ export { readAcceptance as readLegalAcceptance } from "./Onboarding.js";
 export { licenseStep, modelsStep, permissionsStep, signInStep } from "./steps.js";
 export type { LicenseStepCopy, LicenseStepOptions, ModelsStepOptions, ModelsStepView } from "./steps.js";
 export { nextEntryProgress, trackModelInstall } from "./model-progress.js";
+/** @deprecated Import from "@rightkit/onboarding/speech"; the root re-export is dropped at the next major (F08). */
 export { createInvokeRecognitionCheckPort, useRecognitionCheck } from "./recognition-check.js";
+/** @deprecated Import from "@rightkit/onboarding/speech"; the root re-export is dropped at the next major (F08). */
 export type {
   InvokeRecognitionCheckPortOptions,
   RecognitionCheckController,
@@ -34,7 +36,9 @@ export type {
   UseOnboardingPermissionsArgs,
   WindowsMicStatus,
 } from "./permissions-flow.js";
+/** @deprecated Import from "@rightkit/onboarding/speech"; the root re-export is dropped at the next major (F08). */
 export { useSetupRecording } from "./setup-recording.js";
+/** @deprecated Import from "@rightkit/onboarding/speech"; the root re-export is dropped at the next major (F08). */
 export type {
   MicCheckState,
   SetupRecordingCopy,
@@ -52,9 +56,13 @@ export {
 } from "./setup-flow.js";
 export { useAccessibilityWatch } from "./accessibility-watch.js";
 export type { AccessibilityWatchPort, UseAccessibilityWatchOptions } from "./accessibility-watch.js";
+/** @deprecated Import from "@rightkit/onboarding/speech"; the root re-export is dropped at the next major (F08). */
 export { clampMicLevel, micMeterActiveBars, micMeterBarHeight, useMicLevel } from "./mic-meter.js";
+/** @deprecated Import from "@rightkit/onboarding/speech"; the root re-export is dropped at the next major (F08). */
 export type { MicLevelSubscribe, MicMeterBarShape } from "./mic-meter.js";
+/** @deprecated Import from "@rightkit/onboarding/speech"; the root re-export is dropped at the next major (F08). */
 export { platformPttMatcher, resolvePttKey } from "./ptt.js";
+/** @deprecated Import from "@rightkit/onboarding/speech"; the root re-export is dropped at the next major (F08). */
 export type { PlatformPttMatchers, ResolvePttKeyConfig } from "./ptt.js";
 export {
   activateInstalledModel,

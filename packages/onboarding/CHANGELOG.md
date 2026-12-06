@@ -2,6 +2,7 @@
 
 ## 0.6.13
 
+- F08 (Adrian, 7 December 2026: "speech, push-to-talk and microphone modules move to @rightkit/onboarding/speech. The root re-exports them for one minor, then drops them at the next major."; bogusyogi/rightkit#2099): new subpath export `@rightkit/onboarding/speech` with the recognition check (`useRecognitionCheck`, `createInvokeRecognitionCheckPort`), setup recording (`useSetupRecording`, microphone check and shortcut capture), the microphone meter (`useMicLevel`, `clampMicLevel`, `micMeterActiveBars`, `micMeterBarHeight`) and push-to-talk matching (`platformPttMatcher`, `resolvePttKey`), with their types. The root still exports them, marked `@deprecated`; the next major drops them from the root. Consumers repoint: HeardRight and CodeRight (issues filed in their repositories).
 - F09 (audit R2 W2-05, bogusyogi/rightkit#2099): a host's `isAccepted` check no longer replaces the receipt rules. `isLegalAccepted` first requires a recorded acceptance with a canonical UTC time, the required documents hash and the required version, then applies the host check, which can only refuse. A throwing host check is a refusal. Before, a custom check returned before those rules, so it could accept a stale or malformed receipt.
 
 ## 0.6.12

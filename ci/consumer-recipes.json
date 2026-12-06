@@ -53,7 +53,8 @@
       "scenarios": 8,
       "surface": [
         ".",
-        "./onboarding.css"
+        "./onboarding.css",
+        "./speech"
       ],
       "closure": {
         "install": {
