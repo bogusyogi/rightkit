@@ -1,6 +1,7 @@
 //! The noticing poll: what a pass remembers between runs ([`PollState`]), one pass over new mail ([`poll_pass`]), the unfinished
 //! signals an earlier pass left (`backlog` runs inside it), one signal from the start ([`process`]) and the model-call gate
-//! ([`MODEL_CALLS_PER_DAY`], the daily cap and the "model cannot be asked now" wait).
+//! (the user's daily limit, [`PollHost::model_calls_per_day`], default [`DEFAULT_MODEL_CALLS_PER_DAY`], and the "model cannot be
+//! asked now" wait).
 //!
 //! Neutral logic only. The host supplies the mail source, the model call, the Inbox and the log through [`PollHost`], the records
 //! directory through [`Pass`], and the clock through `now`. Nothing here reads a clock, reaches a network or names a product.
@@ -30,8 +31,24 @@ pub const SLACK_MS: i64 = 5 * 60 * 1000;
 pub const FETCH_FAIL_MAX: u8 = 5;
 /// Most unfinished signals one pass takes up again.
 pub const BACKLOG_MAX: usize = 10;
-/// Model calls one UTC day may make.
-pub const MODEL_CALLS_PER_DAY: u32 = 200;
+/// The default of the user's daily limit on model calls (one UTC day), used when the host does not supply the user's
+/// setting through [`PollHost::model_calls_per_day`].
+pub const DEFAULT_MODEL_CALLS_PER_DAY: u32 = 200;
+/// The default daily limit, kept under its old name for source compatibility. Since 0.1.3 the limit is the user's setting
+/// ([`PollHost::model_calls_per_day`]); this is only its default.
+pub const MODEL_CALLS_PER_DAY: u32 = DEFAULT_MODEL_CALLS_PER_DAY;
+/// The wait code a pass ends on when today's model calls reached the user's daily limit.
+pub const DAILY_LIMIT_CODE: &str = "daily_cap";
+
+/// The sentence a host shows for [`DAILY_LIMIT_CODE`]: the limit is the user's own and `where_to_change` (the host's words
+/// for its setting, such as "Settings, Assistant") says where to change it. No product is named here.
+pub fn daily_limit_text(limit: u32, where_to_change: &str) -> String {
+    let calls = if limit == 1 { "call" } else { "calls" };
+    format!(
+        "You have used today's {limit} model {calls}, the daily limit you set. The limit resets at midnight UTC; \
+         you can change it in {where_to_change}."
+    )
+}
 /// How long a sign-in the mail source refused pauses the poll.
 pub const PAUSE_SIGN_IN_SECS: i64 = 30 * 60;
 /// The stable code a mail source returns from [`PollHost::discover`] when it no longer honours the cursor it was
@@ -66,6 +83,11 @@ pub trait PollHost {
     fn events(&self, from: i64, to: i64, owner: &[String]) -> Result<Vec<InboundEvent>, String>;
     /// Whether a request that reaches the model may be made at all.
     fn model_switch_on(&self) -> bool;
+    /// The user's daily limit on model calls (one UTC day), read from the host's setting. 0 means the model is never asked.
+    /// The default, for a host that has no such setting yet, is [`DEFAULT_MODEL_CALLS_PER_DAY`].
+    fn model_calls_per_day(&self) -> u32 {
+        DEFAULT_MODEL_CALLS_PER_DAY
+    }
     /// The one model call (no tools). `Err` is a stable code; `agent_not_installed` and `agent_not_signed_in` mean the model
     /// cannot be asked now, any other error counts as a bad answer.
     fn answer(&self, system: &str, input: &str) -> Result<String, String>;
@@ -190,8 +212,8 @@ fn ask_model<H: PollHost>(host: &H, pass: &mut Pass, request: &TriageRequest, no
         pass.poll.model_day = day;
         pass.poll.model_calls = 0;
     }
-    if pass.poll.model_calls >= MODEL_CALLS_PER_DAY {
-        return wait(pass, "daily_cap");
+    if pass.poll.model_calls >= host.model_calls_per_day() {
+        return wait(pass, DAILY_LIMIT_CODE);
     }
     pass.poll.model_calls += 1;
     pass.save(host);
