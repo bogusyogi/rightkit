@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.4.7
+
+- F07 (bogusyogi/rightkit#2099): `CTL_SPEECH_ROLE` is `HostRole::Neutral` (rightkit-speech-client 0.5.3) instead of `HostRole::CutRight`. `right-ctl` no longer borrows CutRight's takeover rank: with a Prana host running it planned a takeover it never performs and returned "no service"; it now uses the running host.
 ## 0.4.6
 
 - Additive, Breaking: none.

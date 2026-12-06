@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.5.3
+
+- F07 (Adrian, 7 December 2026: "add a neutral host role at the lowest rank that never takes over, and move CTL_SPEECH_ROLE to it. Additive."; bogusyogi/rightkit#2099): `HostRole::Neutral`, wire value `neutral`, rank 5, below every other role, also accepted by `from_wire`, `parse_env` and `rank_table`. A caller with this role never gets `HostPlan::TakeOver` (the daemon asks for a takeover only against a higher rank number), so it uses whichever host runs or starts the installed HeardRight. An exhaustive `match` over `HostRole` outside this crate needs an arm.
 All notable changes to `rightkit-speech-client`. Versions follow Cargo semver; while the
 version is `0.x`, a minor bump may carry breaking changes.
 

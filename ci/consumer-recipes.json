@@ -2304,7 +2304,7 @@
       "pkId": "PK15",
       "id": "ci/consumers/rightkit-agent-tools/src/main.rs",
       "files": {
-        "Cargo.toml": "ce8e0345fa2887f2c5c0f45ae9c002059b67e53a8eadbc7e514b7397abb962a6",
+        "Cargo.toml": "22243120e34049b3c92cb0c216d7ac7ca759c511a8b8a6f83941ff4ccf8330b2",
         "README.md": "aa7dbfb189d496b1407d4cac1a2404fcb167103e60f6fc5c1a3e22ab7c89fb3b",
         "src/main.rs": "246ff9cedf046c152af85101359688c37e1152696985b24b2f7b094963137c2d"
       }
@@ -2444,7 +2444,7 @@
       "gateEvidence": "no models or network; temp-root admission/takeover files & current-process liveness only; no host launch or transport connection",
       "consumes": "PK15 speech-client floor 0.4.0 per docs/plans/2026-10-20-rightkit-implementation/01-packages.md:341; role/discovery, options/preflight, SRT, TimedWord source_ms wire, schemas/capabilities & capture arbitration; no live transport proof",
       "files": {
-        "Cargo.toml": "7b6b3fec92c88c844d231584760cff2ebb8bdbfe6891a1055ab741bfc9a9cb43",
+        "Cargo.toml": "267bcb3c2a3226d7bb1edcaa091e1b381589fbb834852fe1b015f4608e0e0d86",
         "README.md": "dffc53b6e0528256205c91b28e38897efd145c505545cedc8bbe13867a9ad8cb",
         "src/main.rs": "549296eba61ec8dd7ca555f68cda7ca52cd915a844fd32142048ce4812a3d822"
       },

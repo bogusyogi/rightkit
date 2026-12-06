@@ -67,11 +67,13 @@ pub fn control_toolbox(suite: &Suite, apps: &[&str]) -> Result<Toolbox, ToolErro
     Ok(tb)
 }
 
-/// The speech role [`add_app`] presents to the speech service: the one `right-ctl` has always used.
-/// An app embedding its own toolbox passes its own role to [`add_app_as`].
+/// The speech role [`add_app`] presents to the speech service: the neutral role, ranked below
+/// every app, so `right-ctl` never asks a running host to yield and uses whichever one runs
+/// (finding F07; it presented CutRight's rank before 0.4.7, and so refused a Prana host as
+/// "no service"). An app embedding its own toolbox passes its own role to [`add_app_as`].
 #[cfg(feature = "speech")]
 pub const CTL_SPEECH_ROLE: rightkit_speech_client::HostRole =
-    rightkit_speech_client::HostRole::CutRight;
+    rightkit_speech_client::HostRole::Neutral;
 
 /// Register one app profile and grant [`CTL_CALLER`] its patterns. A profile with
 /// [`AppProfile::with_speech`] also gets `speech.*`, presenting [`CTL_SPEECH_ROLE`].

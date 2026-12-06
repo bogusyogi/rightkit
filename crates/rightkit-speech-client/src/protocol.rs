@@ -142,8 +142,13 @@ pub enum HostRole {
     HeardRightHeadless,
     ScrapeRight,
     CutRight,
-    /// Prana, hosting the engine only where no HeardRight is installed. Outranked by every other role.
+    /// Prana, hosting the engine only where no HeardRight is installed. Outranked by every role
+    /// except [`HostRole::Neutral`].
     Prana,
+    /// A caller that is no app's host, such as `right-ctl` (since 0.5.3, finding F07). Ranked
+    /// below every other role, so it never asks a running host to yield: it uses whichever host
+    /// runs, or starts the installed HeardRight. Wire value `neutral`.
+    Neutral,
 }
 
 impl HostRole {
@@ -154,6 +159,7 @@ impl HostRole {
             Self::ScrapeRight => 2,
             Self::CutRight => 3,
             Self::Prana => 4,
+            Self::Neutral => 5,
         }
     }
     pub fn outranks(self, other: Self) -> bool {
@@ -167,6 +173,7 @@ impl HostRole {
             Self::ScrapeRight => "scrape_right",
             Self::CutRight => "cut_right",
             Self::Prana => "prana",
+            Self::Neutral => "neutral",
         }
     }
     pub fn from_wire(s: &str) -> Option<Self> {
@@ -176,6 +183,7 @@ impl HostRole {
             Self::ScrapeRight,
             Self::CutRight,
             Self::Prana,
+            Self::Neutral,
         ]
         .into_iter()
         .find(|r| r.as_str() == s)
@@ -186,6 +194,7 @@ impl HostRole {
             "scraperight" => Some(Self::ScrapeRight),
             "cutright" => Some(Self::CutRight),
             "prana" => Some(Self::Prana),
+            "neutral" => Some(Self::Neutral),
             "heardright_shell" | "heardright" => Some(Self::HeardRightShell),
             "heardright_headless" => Some(Self::HeardRightHeadless),
             _ => None,
@@ -199,6 +208,7 @@ impl HostRole {
             Self::ScrapeRight,
             Self::CutRight,
             Self::Prana,
+            Self::Neutral,
         ]
         .into_iter()
         .map(|r| (r.as_str().to_string(), r.rank()))
