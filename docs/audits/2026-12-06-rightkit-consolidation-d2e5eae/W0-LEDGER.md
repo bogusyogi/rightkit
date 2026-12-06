@@ -1,0 +1,72 @@
+# W0 ledger — RightKit package audit R2
+
+Revision: RightKit `fcdf8c568045b0541c51d7fd8f453c9363844d17` (audit base `d2e5eaee2` is its parent; the only change between them is docs/). Blueprint fresh at that revision, generations `xxh128:d312fc5f68868264a20a022e854420cb` (lead) and `xxh128:6a40d865c86c37f470e2d66c68c7ef8c` (later re-index, same revision). App HEADs read: heardright c928d699, viewright a8dee07f, pulse 7ad3a2460, coderight 1415fbd13, genright 6013711, mailright 1a3874d, scraperight 97d991f6, cutright 8c28b99, postright 5754016.
+
+Evidence companion: `RightKit-audit-handoff-evidence.zip` SHA-256 `321e6e4d…9ae68b` and inner `RightKit-R2-source-evidence.zip` `1bdff303…19cf8d` verified, every member checksum OK. Not committed (handoff §6).
+
+Method: read-only. Finding verification by four agents, adoption matrix and inventory by one each; the lead re-read the cited lines for F02, F03, F04, F05, F06, F07, F09, F12, F14, F16b and A03 and confirmed them. Nothing was built, tested or run. Status values below are dispositions, not fixes.
+
+## 1. Inventory
+
+- Units at fcdf8c568: 250 Cargo, 52 npm (51 + `@rightkit/release`), 48 Swift source directories: 349 in scope. No unit added, removed, moved or re-versioned since d2e5eae.
+- 347 vs 349: R1 omits three Swift entries (`CRightKitDarwinNotify`, `CRightKitEngine`, `rightkit-engine-probe`) and includes `@rightkit/release`.
+- Swift convention: the audit counts 48 source directories; the manifest declares 47 non-test targets (2 C shims), 31 test targets, 45 library products. `rightkit-engine-probe` is a directory no manifest declares.
+- Metadata gaps: 159 of 250 crates and 39 of 52 npm packages lack manifest `rightkit` metadata; 29 crates and 1 npm package lack `rightkit-ownership.json`. Which of the two admits a new unit is not stated by any contract read — owner decision before W1 admission checks.
+- `docs/port-matrix.json` is stale: stamped 2026-12-04 at `917c1c8` (112 commits behind), 37 version differences, 9 vault crates missing, 8 of 9 apps marked not present.
+- Historical audit tools rerun read-only: on Windows `rk_metrics.py` and `rk_guard.py` mislabel test files (backslash paths). With paths normalised, all 349 units match the historical CSV on all 14 columns; zero metric delta.
+- App lag (units behind the published registry version): viewright 33/37, genright 38/47, mailright 40/49, scraperight 41/48, cutright 45/58, postright 36/44, coderight 20/86, heardright 15/64, pulse 9/106. All 17 Swift pins are behind 0.9.8.
+
+## 2. Findings
+
+| ID | Disposition | Sev. | Evidence at fcdf8c568 | Apps | Owner / next |
+|---|---|---|---|---|---|
+| F01 | verified mismatch (docs) | docs | root `README.md:126-232` documents the removed storage/fetch licence API; `packages/license/README.md` is correct | none at runtime | W2-04 |
+| F02 | verified defect | P2 | `packages/logs/src/index.ts:127-146` `sanitizeValue` has no depth, cycle or node cap; `log()` unguarded :188-199 | all nine (@rightkit/logs 0.1.6/0.1.7) | W2-01 |
+| F03 | verified defect (JS); native ordering unresolved | P2 | `index.ts:203-223` failed writes swallowed, not counted; `clear()` :239-244 does not await the in-flight flush | all nine | W2-01; read `crates/rightkit-logs` sink for native |
+| F04 | verified mismatch, latent | P3 | `packages/app-update/src/index.ts:406-409` legacy adapter emits `staged` without download; no app reaches it | none | W2-05 |
+| F05 | verified mismatch | P2 | `crates/rightkit-http/src/retry.rs:43-45,95` Retry-After clamped to 30 s, `defer_over_cap: false`; config unvalidated | all nine use the default | W2-02; default flip is Adrian's decision |
+| F06 | verified defect, conditional | P3 | `crates/rightkit-job-queue/src/lease.rs:27-50` name collision, prunes any stale file, plain write; no app calls it; Pulse's private copy `engine/src/activity_lease.rs` has the pattern | Pulse (own copy) | W2-03; Pulse owner for the copy |
+| F07 | verified mismatch (overgrant rejected: role is takeover rank) | P3 | `crates/rightkit-agent-tools/src/lib.rs:73-74` `CTL_SPEECH_ROLE = HostRole::CutRight` | none | doc comment now; neutral role is a speech-client design call |
+| F08 | verified mismatch (partial) | P3 | `packages/onboarding/src/index.ts` root export carries recognition/PTT/mic modules (~1,150 of 3,144 lines); orchestrator generic | HR 0.6.12, CR 0.6.10 | `/speech` subpath — design call + HeardRight owner |
+| F09 | conditional risk | legal | `packages/onboarding/src/Onboarding.tsx:78` custom check returns before hash/version/timestamp checks | no app passes it; `packages/document-workspace` does | W2-05 |
+| F10 | verified mismatch | P3 | `crates/rightkit-device/src/lib.rs:237-243` compat re-export of logs types | scraperight only | ScrapeRight owner repoint; removal later (major) |
+| F11 | mismatch (flag/RW default); conditional (Drop without reset); `expect` rejected | P3 | `crates/rightkit-db/src/lib.rs:235-240,390-393,1014-1034` | mostly unknown | W3 |
+| F12 | verified mismatch (ignored results); `expect` and "broad shell" rejected | P3 | `crates/rightkit-tauri-shell/src/lib.rs:1106,1136,1150` `let _ =` on open/restore/show | HR, Pulse on 0.8.14 | W2-05 |
+| F13 | conditional risk + verified raw status text | P3 | `strictInstallHeaders` strict by default; `String(error)` at app-update `index.ts:332,415,495` | unproven | W2-05 |
+| F14 | verified mismatch; root manifest drift is a verified defect | P2 | root `Package.swift` lacks `RightKitDesign` (inner manifest has it, #2018); `README.md:30`, `swift/README.md:5` say 15 products; `README.md:78` says private, live visibility PUBLIC | git-URL Swift consumers | W2-04 |
+| F15 | verified mismatch — release owner | P3 | `packages/release/ownership-mandatory-set.json:3-7` says registryMax = live; all 30 owners older than tree | n/a | send to release owner |
+| F16a | conditional + already fixed | P3 | device id blank-slot plain `set` (`credentials.rs:163-165`) can mint two ids on concurrent first launch | HR, VR, CU, PO | W2-06 |
+| F16b | verified mismatch | P3 | `crates/rightkit-http/src/secret.rs:14` `Secret(String)`, no zeroize | all | W2-02 |
+| F16c | conditional (two authorities, no link) | P2 | licence seats (`rightkit-license` account.rs) vs circle (`device-link-core`); removing in one leaves the other trusting | HR, Pulse | docs now; behaviour is Prana/product, held to H-1 |
+| F16d | unresolved with owner | P2 | four unlinked membership stores (circle, sync-keys, vault-sync roster, licence seats); two pairing short-code formats (`rightkit-identity` rk-pair/1, `device-link-core/src/pairing.rs:57`) | RightPass side, Pulse | written authority matrix; Prana + RightPass leads |
+| F17 | conditional risk | P3 | `packages/platform-ui/src/index.ts:98-100` caches result after failed plugin-os import | none observed | W2-05 |
+| F18 | conditional; native part already fixed | update | native install rechecks licence (`rightkit-tauri-shell/src/update.rs:1331,1450`); JS client `install()` does not call `isEligible` | PostRight conditional | W2-05 |
+| A01 | unresolved with owner | P4 | `rightkit-adapt-taste` is `pub use rightkit_adapt::*`; ci consumer text stale (0.1.2 vs =0.1.3) | none | crates.io reverse-dep check |
+| A02 | verified mismatch | P3 | dictation engine/runtime overlapping re-exports; unexplained lint waiver in runtime `lib.rs:3-9`; HR lock has runtime 0.3.0 + 0.2.10 | HR | comment now; API change with HR owner |
+| A03 | conditional risk | P3 | `rightkit-dictation-app-runtime` `OnceLock` config defaults silently; `rightkit-assist/src/poll.rs:33-34,188-195` `MODEL_CALLS_PER_DAY = 200` per UTC day, no setting | HR; Pulse (assist pin 0.1.1 lacks the const) | cap is a product decision for the Prana lead and Adrian |
+| A04 | unresolved with owner | P4 | `rightkit-device-link` (delivery, zero dependents) vs `-core` (pairing/circle): different layers | none | held to SERVICE-HOSTING H-1/H-3 (Prana, CIR-2) |
+
+## 3. Adoption matrix
+
+Full table and per-cell evidence: `ADOPTION-MATRIX-W0.md` beside this file. 90 cells: 24 direct, 18 partial, 5 competing, 1 bypass, 2 unknown, 40 not applicable. Owner corrections: quiet hours live in `rightkit-agent-engine-attention` and `rightkit-presence`, not `rightkit-notifications`; grants to outside agents are `rightkit-agent-tools` (M22) and `rightkit-agent-gateway`, not `rightkit-agent-policy`. New items: Pulse shells to the Membrane CLI beside `rightkit-memory-client`; MailRight, CutRight and HeardRight mobile keep their own AI key stores (F16); two grant systems (M22 allowlist and gateway registry); ScrapeRight's own CLI as M22 host, CutRight and PostRight lack M22 (W4); `device-link-core` defaults to `"pulse.device-link"` (APP-BOUNDARY rule 1); Pulse hub and CodeRight copy `agent-ui-*` views. Six missing customizable components are listed with owners.
+
+## 4. W1 blockers
+
+1. Admission source: manifest `rightkit` metadata vs `rightkit-ownership.json` — no contract names which admits a unit (owner decision).
+2. Metadata backfill: 159 crates, 39 npm packages (W5 closes; routine fixes are not blocked).
+3. Protected baseline and final-tree integration belong to the release owner; integration request not yet sent.
+4. Historical Python tools need path normalisation before any Windows baseline.
+5. `docs/port-matrix.json` must be regenerated before its consumer data is used.
+
+## 5. First work orders (source work under existing rules; no build, publish or pin without approval)
+
+| ID | Scope | Write set | Findings |
+|---|---|---|---|
+| W2-01 | logs: bounded, cycle-safe sanitisation; serialised flush/collect/clear; failed delivery counted | `packages/logs/src/index.ts`, CHANGELOG, package.json | F02, F03 |
+| W2-02 | http: zeroizing `Secret`; validate retry config; provider builders honour long Retry-After | `crates/rightkit-http/src/{secret.rs,retry.rs}`, CHANGELOG, Cargo.toml | F16b, F05 (no default flip) |
+| W2-03 | job-queue lease: collision-free names, prune only own regular files, no-follow write | `crates/rightkit-job-queue/src/lease.rs`, CHANGELOG, Cargo.toml | F06 |
+| W2-04 | Swift root manifest + README truth | `Package.swift`, `README.md`, `swift/README.md` | F14, F01 |
+| W2-05 | app-update/onboarding/shell/platform correctness | `packages/app-update/src/index.ts`, `packages/onboarding/src/Onboarding.tsx`, `crates/rightkit-tauri-shell/src/lib.rs`, `packages/platform-ui/src/index.ts` | F04, F09, F12, F13, F17, F18 |
+| W2-06 | device id first-launch race | `crates/rightkit-device` / `rightkit-credentials` | F16a |
+
+Held: F05 default flip (Adrian); A03 model-call cap (Prana lead + Adrian); F15 (release owner); F16c/F16d, A04 (Prana, H-1); F08 subpath, F07 neutral role, A02 API (design call + package owners); F10, F06 Pulse copy (app owners); A01 (crates.io check).
