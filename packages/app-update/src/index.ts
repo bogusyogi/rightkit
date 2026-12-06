@@ -78,6 +78,23 @@ export interface StagedUpdateHandle {
   readonly prepared: boolean;
 }
 
+/**
+ * Text for an error shown in a status: the message only, with URL user info, query and fragment
+ * removed and at most 300 characters, so a credential in a header-bearing URL or a raw server
+ * body never reaches the UI or its logs (finding F13).
+ */
+export function updateErrorMessage(error: unknown): string {
+  let text: string;
+  if (error instanceof Error) text = error.message;
+  else if (typeof error === 'string') text = error;
+  else text = 'update failed';
+  const scrubbed = text
+    .replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^\s/@]*@/g, '$1')
+    .replace(/([A-Za-z][A-Za-z0-9+.-]*:\/\/[^\s?#]*)[?#][^\s]*/g, '$1')
+    .replace(/(\bBearer\s+)\S+/gi, '$1[redacted]');
+  return (scrubbed.trim() || 'update failed').slice(0, 300);
+}
+
 export type DownloadAvailableResult =
   | { ok: true; handle: StagedUpdateHandle; status: AutoUpdateStatus }
   | { ok: false; status: AutoUpdateStatus };
@@ -329,7 +346,7 @@ export function createAutoUpdateClient(config: AutoUpdateClientConfig): AutoUpda
       available = null;
       ineligibleAvailable = null;
       config.onError?.(error);
-      return emit({ kind: 'error', message: String(error) });
+      return emit({ kind: 'error', message: updateErrorMessage(error) });
     }
   }
 
@@ -404,7 +421,10 @@ export function createAutoUpdateClient(config: AutoUpdateClientConfig): AutoUpda
       return { ok: false, status: ineligibleAvailable ? emit(ineligibleAvailable) : emit({ kind: 'up_to_date' }) };
     }
     if (!hasPreparedAdapter(record.update)) {
-      const status = emit({ kind: 'staged', version: handle.version, tier: handle.tier });
+      // A legacy adapter can only download and install in one step, so nothing is downloaded
+      // here and the status stays 'available' rather than claiming 'staged' (finding F04).
+      // installStaged(handle) downloads and installs.
+      const status = emit({ kind: 'available', version: handle.version, tier: handle.tier, eligible: true });
       return { ok: true, handle, status };
     }
     try {
@@ -412,7 +432,7 @@ export function createAutoUpdateClient(config: AutoUpdateClientConfig): AutoUpda
     } catch (error) {
       if (generation !== record.generation) return { ok: false, status: { kind: 'idle' } };
       config.onError?.(error);
-      return { ok: false, status: emit({ kind: 'error', message: String(error) }) };
+      return { ok: false, status: emit({ kind: 'error', message: updateErrorMessage(error) }) };
     }
     if (generation !== record.generation || available !== record) return { ok: false, status: { kind: 'idle' } };
     const preparedHandle = restagePrepared(record);
@@ -473,6 +493,21 @@ export function createAutoUpdateClient(config: AutoUpdateClientConfig): AutoUpda
         return emitForGeneration(deferredStatus, installGeneration);
       }
       if (generation !== installGeneration) return { kind: 'idle' };
+      // Eligibility can change between the check and the install (a licence revoked or
+      // lapsed), so it is asked again here; native install also rechecks (finding F18).
+      const stillEligible = await isEligible(tier, { headers: claimed.checkHeaders });
+      if (generation !== installGeneration) return { kind: 'idle' };
+      if (!stillEligible) {
+        const refused: Extract<AutoUpdateStatus, { kind: 'available' }> = {
+          kind: 'available',
+          version: update.version,
+          tier,
+          eligible: false,
+          reason: 'pro_required',
+        };
+        ineligibleAvailable = refused;
+        return emitForGeneration(refused, installGeneration);
+      }
 
       if (hasPreparedAdapter(update)) {
         // Prepared payload: install consumes it with zero network. Unprepared records
@@ -492,7 +527,7 @@ export function createAutoUpdateClient(config: AutoUpdateClientConfig): AutoUpda
       }
       return ready;
     } catch (error) {
-      const errorStatus: AutoUpdateStatus = { kind: 'error', message: String(error) };
+      const errorStatus: AutoUpdateStatus = { kind: 'error', message: updateErrorMessage(error) };
       if (generation !== installGeneration) return errorStatus;
       config.onError?.(error);
       return emit(errorStatus);

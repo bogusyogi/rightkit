@@ -1103,7 +1103,9 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
             match decision {
                 NavDecision::Allow => true,
                 NavDecision::External { url } => {
-                    let _ = opener::open_checked(opener_hook.as_ref(), &url);
+                    if let Err(e) = opener::open_checked(opener_hook.as_ref(), &url) {
+                        eprintln!("rightkit-tauri-shell: external link not opened: {e}");
+                    }
                     false
                 }
                 NavDecision::Block => false,
@@ -1133,7 +1135,9 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
             windows::with_placement_announced(&app, &label, || {
                 if restore_windows {
                     if let Some(state) = app.try_state::<ShellState>() {
-                        let _ = state.windows.restore(&app, &label);
+                        if let Err(e) = state.windows.restore(&app, &label) {
+                            eprintln!("rightkit-tauri-shell: window {label} not restored: {e}");
+                        }
                     }
                 }
             });
@@ -1147,12 +1151,14 @@ pub(crate) fn install(cfg: ShellBuilder) -> TauriPlugin<Wry> {
             {
                 if let Some(w) = app.get_webview_window(&label) {
                     // Through the guard: a never-show host gets nothing here.
-                    let _ = crate::windows::show_window(
+                    if let Err(e) = crate::windows::show_window(
                         &app,
                         &w,
                         lifecycle::RevealSource::ShowOnReady,
                         windows::RevealStyle::ShowOnly,
-                    );
+                    ) {
+                        eprintln!("rightkit-tauri-shell: window {label} not shown on ready: {e}");
+                    }
                 }
             }
         })

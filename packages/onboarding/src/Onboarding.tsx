@@ -75,7 +75,20 @@ export function isLegalAccepted(
 ): boolean {
   // A reopened agreement (`reopenLegalAcceptance`) is not accepted until the user agrees again, whatever the host's check says.
   if (state.legalReopened === true) return false;
-  if (custom) return custom(state);
+  // The receipt rules always apply; a host's `custom` check can only narrow them, never replace
+  // them (finding F09: before 0.6.13 a custom check returned before the hash, version and
+  // timestamp rules, so a host check could accept a stale or malformed receipt).
+  if (!receiptSatisfies(state, requiredVersion, requiredDocumentsHash)) return false;
+  if (!custom) return true;
+  try {
+    return custom(state) === true;
+  } catch {
+    // A failing host check is not an acceptance.
+    return false;
+  }
+}
+
+function receiptSatisfies(state: PersistedOnboardingState, requiredVersion?: string, requiredDocumentsHash?: string): boolean {
   // A stored record whose timestamp is not canonical UTC is not an acceptance,
   // even when the host passes no version/hash requirement (same rule as legal receipts).
   if (state.legalAcceptance !== undefined && !isCanonicalUtc(state.legalAcceptance.acceptedAt)) return false;

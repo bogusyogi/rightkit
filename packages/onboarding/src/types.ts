@@ -321,7 +321,7 @@ export interface OnboardingProps {
   className?: string;
   /** Version the user must have accepted. A different (or missing) stored version re-prompts with `variant: "re-acceptance"`. */
   requiredVersion?: string;
-  /** Custom acceptance check; takes precedence over `requiredVersion`. */
+  /** Extra acceptance check, applied after the receipt rules (`requiredVersion`, `requiredDocumentsHash`, a recorded UTC acceptance); it can refuse a receipt they accept, never accept one they refuse (since 0.6.13). A throwing check is a refusal. */
   isAccepted?: (state: PersistedOnboardingState) => boolean;
   /**
    * Hash the stored acceptance must carry. A stored acceptance with a different (or no) hash re-prompts even when

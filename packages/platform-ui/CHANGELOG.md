@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.6
+
+- F17 (audit R2 W2-05, bogusyogi/rightkit#2099): inside Tauri a failed `@tauri-apps/plugin-os` load is no longer cached for the life of the page. The next `loadPlatform` or `getPlatform` call tries again, up to three loads, and the host-injected or browser value applies meanwhile. Outside Tauri the fallback is cached as before.
+
 ## 0.4.5
 Additive.
 

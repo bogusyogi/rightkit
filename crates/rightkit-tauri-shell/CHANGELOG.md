@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.15
+
+- F12 (audit R2 W2-05, bogusyogi/rightkit#2099): opening an external link from navigation, restoring a window's saved placement and showing the main window on ready no longer discard their errors; each failure is written to stderr with the window label. Behaviour is otherwise unchanged.
+
 ## 0.8.14
 
 - Remove the launch-time read of the Apple sync consent marker (`adopt_account_sync_consent_if_unset`): it always resolved to `false` and only reported a read failure. `run_launch` no longer reads the marker or logs `apple_sync_consent_adopt_failed`. `ProBridgeHost::has_local_sync_choice` is no longer called and is kept only so existing hosts compile (HeardRight #97).

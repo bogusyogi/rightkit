@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.13
+
+- F09 (audit R2 W2-05, bogusyogi/rightkit#2099): a host's `isAccepted` check no longer replaces the receipt rules. `isLegalAccepted` first requires a recorded acceptance with a canonical UTC time, the required documents hash and the required version, then applies the host check, which can only refuse. A throwing host check is a refusal. Before, a custom check returned before those rules, so it could accept a stale or malformed receipt.
+
 ## 0.6.12
 
 - Added `frame="eyebrow"`: one centred column with the "Step n of N" eyebrow above the title and Back and Continue in the footer, with no rail and no pager. Additive.

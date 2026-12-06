@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.9
+
+Correctness fixes (audit R2 W2-05, bogusyogi/rightkit#2099).
+
+- F04: `downloadAvailable()` with a legacy adapter (one that only has `downloadAndInstall`) no longer reports `staged`, since nothing was downloaded. It keeps the status `available` (eligible) and returns the handle; `installStaged(handle)` downloads and installs.
+- F18: installing asks `isEligible` again before anything is downloaded or installed, so a licence revoked or lapsed after the check stops the install. The status becomes `available` with `eligible: false`, `reason: 'pro_required'`. Native install already rechecked.
+- F13: error statuses carry `updateErrorMessage(error)` (new export) instead of `String(error)`: the message only, with URL user info, query and fragment and any bearer token removed, at most 300 characters.
+
 ## 0.4.8
 Additive; existing `useModalDialog` callers compile and behave unchanged (the new option is off by default).
 

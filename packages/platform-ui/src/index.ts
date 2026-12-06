@@ -84,6 +84,13 @@ function withFallback(platform: Platform): Platform {
  * Resolves once and caches. If a host-injected value disagrees with the native one, the native value wins
  * and a warning is logged.
  */
+const NATIVE_LOAD_ATTEMPTS = 3;
+let nativeLoadFailures = 0;
+
+function insideTauri(): boolean {
+  return typeof globalThis === "object" && globalThis !== null && "__TAURI_INTERNALS__" in globalThis;
+}
+
 export function loadPlatform(): Promise<Platform> {
   if (nativePlatform !== undefined) return Promise.resolve(withFallback(nativePlatform));
   nativeLoad ??= import("@tauri-apps/plugin-os")
@@ -96,10 +103,19 @@ export function loadPlatform(): Promise<Platform> {
       nativePlatform = native;
     })
     .catch(() => {
-      // Outside Tauri (browser dev, previews) or plugin not installed. A host-injected value still applies.
-      nativePlatform = injectedPlatform() ?? browserPlatform();
+      const fallback = injectedPlatform() ?? browserPlatform();
+      // Outside Tauri (browser dev, previews) the answer cannot change, so it is kept. Inside Tauri a
+      // failed load (plugin not ready yet, a transient import failure) is not cached: the next call
+      // tries again, up to NATIVE_LOAD_ATTEMPTS loads (finding F17). A host-injected value applies meanwhile.
+      nativeLoadFailures += 1;
+      if (!insideTauri() || nativeLoadFailures >= NATIVE_LOAD_ATTEMPTS) {
+        nativePlatform = fallback;
+      } else {
+        nativeLoad = undefined;
+      }
+      return fallback;
     })
-    .then(() => withFallback(nativePlatform as Platform));
+    .then((fallback) => withFallback(nativePlatform ?? (fallback as Platform)));
   return nativeLoad;
 }
 
