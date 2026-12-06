@@ -8,6 +8,8 @@
 
 Read at: RightKit `d2e5eaee` (main) and `dafac39e` (this branch), Pulse `8936488e`, CodeRight `3720521a` and its PR #835 at `ea2648b5`. Reading only.
 
+Corrected on 6 December after three reviews, read at Pulse `7ad3a246`: rule 4's retry is limited to what is safe to repeat, Pulse's Membrane record is signed, and H-5 names the three work-order pages that must carry this file's rows.
+
 ## 1. Why
 
 Three shared background services follow three different lifetime rules.
@@ -27,13 +29,13 @@ It applies to the Membrane resident, the intelligence resident and the device ci
 1. **A visible app hosts.** A resident runs only while a Right app that may host it is open. For Pulse, open means the app is running. For CodeRight, open means its ServiceHost has at least one client holding presence (RL15 rule 2).
 2. **First to start owns.** The first eligible app to need the service starts it and owns it. One resident per service, per machine and per OS user, enforced by that service's own lock.
 3. **No takeover.** An app that opens later uses the resident that is already running, whatever app it is. Nothing is handed over while the owner is open.
-4. **The owner quits.** Its resident stops, after a bounded drain of requests in flight. The next app that needs the service starts its own at its next use. A caller that loses the host retries once through the existing client retry and is answered once.
+4. **The owner quits.** Its resident stops, after a bounded drain of requests in flight. The next app that needs the service starts its own at its next use. A caller that loses the host may retry once only where a repeat is safe: a read, a request known not to have been sent, or an operation with a durable idempotency key. Anything else comes back as uncertain and is settled by a read-back. A Membrane write whose outcome is unknown is never replayed.
 5. **Nothing runs with no app open.** Where the service supports it (Membrane, intelligence), a call with no resident is a one-shot that leaves no process and no lease.
 6. **One exception, already in the plan.** The always-on computer runs `pulse-engine` as a service with no desktop session (RK-D18; Prana SRV-0 and SRV-2). It is a persistent host, named as such in the circle's member list and in status. This file adds nothing to what that computer hosts, and no other machine runs a resident without a visible app.
 7. **Same payload, same state.** Each service has one verified, versioned payload per platform and one state root per OS user. Whichever app hosts opens that payload and that state. A host adds no device list, key store, grant store, index or model copy of its own.
 8. **Separate services stay separate.** Each keeps its own process, lock and lease. The rule is shared; the locks are not.
 9. **Say who hosts.** Each service's status carries a host field (`pulse`, `coderight`, another app's id, `none`), as RL15 rule 13 already gives Membrane. One view lists every service with its host, on the desktop and on the phone.
-10. **Hosting gives no authority.** Caller verification for the intelligence resident (RK-D5), payload verification for Membrane, and pairing approval, scopes and revocation for the circle all stand as written. A host sees only what it could see as a caller.
+10. **Hosting gives no authority.** Caller verification for the intelligence resident (RK-D5), payload verification for Membrane, and pairing approval, scopes and revocation for the circle all stand as written. A host sees only what it could see as a caller. Hosting the circle is transport and device identity only: it gives the host app no access to another app's records, so CodeRight hosting the circle reads nothing of Prana's task journal.
 
 Who may host: any host app for the intelligence resident (as R11 already says); Pulse or CodeRight for Membrane (as signed); Pulse or CodeRight for the circle (new). Another app becomes a circle host only by its own amendment.
 
@@ -43,9 +45,9 @@ Who may host: any host app for the intelligence resident (as R11 already says); 
 |---|---|---|
 | `docs/DECISION-SERVICE.md` section 5, row "Rank"; section 16, OD1 | Lower number wins and takes over at a request boundary | Every host of this service registers at one rank, 0. `rightkit-daemon` asks for a takeover only against a strictly higher number (`discovery.rs`, `should_request_takeover`), so none is ever asked for. No new mechanism |
 | `docs/DECISION-SERVICE.md` section 14, D-J11 and D-J14 | A takeover journey; retrieval "throughout a host takeover" | The host-change journey in section 7 below; retrieval throughout a host change |
-| `docs/DECISION-SERVICE-HANDOFF.md` RK-D1 | Lists the error `host_handoff` | `host_handoff` has no producer and is left out at the CW1 freeze. A stopped host is found by the client's existing retry |
+| `docs/DECISION-SERVICE-HANDOFF.md` RK-D1 | Lists the error `host_handoff` | `host_handoff` has no producer and is left out at the CW1 freeze. A stopped host is found by the client's existing retry, for reads and unsent requests only (rule 4) |
 | `docs/DECISION-SERVICE-HANDOFF.md` RK-D5 | "Rank, lower number wins, and only a strictly lower number takes over" | Rule 2 to rule 4 above |
-| Pulse `membrane/docs/decisions/2026-12-04-membrane-resident-hosting.md` | On Pulse main the status line still reads "draft, for Adrian's signature"; the R11 pack's copy reads signed | The signed text. Its rule is unchanged: it is the rule this file extends |
+| Pulse `membrane/docs/decisions/2026-12-04-membrane-resident-hosting.md` | Signed on Pulse main since 6 December: Adrian confirmed B3 to the Prana lead (Pulse `5cc3c50`). The 3 December record it amends still reads as before at lines 12, 47 and 57 | Unchanged: it is the rule this file extends. Its line changes to the 3 December record and to `membrane/AGENTS.md` are still to apply |
 | CodeRight RL3 (`BINDING_DELTA.md`), `ARCHITECTURE.md` section 3 and section 12, link contract L2 | CodeRight's daemon is an endpoint under the circle Pulse hosts | One circle. Pulse hosts it while Pulse is open. With Pulse not installed or not running and a CodeRight client attached, CodeRight's daemon hosts the same circle |
 | CodeRight `handoffs/FOR_PULSE_AGENT.md` P6; link contract G6 | Open: how a CodeRight-only machine joins or hosts the circle | Answered: the second of P6's three options, a host role the shared crates give any eligible endpoint |
 | `docs/ORTHIC-MASTER-IMPLEMENTATION-PLAN.md` section 6 | The three policies "must not share a lease or policy accidentally" | One policy, separate leases (rule 8) |
@@ -70,7 +72,7 @@ Each row rides an order that already opens the same files. No row is a new plan.
 | H-2 | Intelligence resident registers every host at rank 0; `host_handoff` left out of RK-D1 | Prana lead, RK-D5 and RK-D1 | With RK-D5 |
 | H-3 | Circle host role moves behind the RightKit entry point, so a second kind of host can use it. Pulse keeps its wiring, screens and copy. The role's logic is already RightKit's (`pulse_core::devicelink` re-exports `rightkit-device-link-core`); the host service is `pulse/engine/src/devicelink_host.rs`, 7,095 lines | Prana lead, CIR-2, the one package that opens that file | CW2b |
 | H-4 | CodeRight's daemon hosts the circle through that entry point when no host holds the lock and a client is attached. Behind one host option, off until its journey passes, as RL15 rule 14 does for Membrane | CodeRight lead, LNK-2 (ask R15) | After CW2b, as LNK-2 already is |
-| H-5 | Records in Pulse: the Membrane record's status line; this ruling added to `APPROVALS.md`; CIR-2's page amended for H-3 | Prana lead | With the addenda |
+| H-5 | Records in Pulse: the 4 December record's line changes applied to the 3 December record and `membrane/AGENTS.md`; this ruling added to `APPROVALS.md`; the pages of MSH-1, LMD-1 and CIR-2 amended for H-1 to H-3, and CIR-2's write set extended to the RightKit entry point. Each page says it is complete in itself, so an agent given one alone would not see this file | Prana lead | Before the CW1 freeze for H-1; before CIR-2 is issued for H-3 |
 | H-6 | Records in CodeRight: RL3's effect, P6 and G6 answered, in PR #835 while it is open | CodeRight lead | Before LNK-2 or MBR-1 is issued |
 | H-7 | The combined "who hosts what" view | Each app's own client, from the H-1 status shape | With each service |
 
