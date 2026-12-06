@@ -171,6 +171,10 @@ impl AsyncClient {
     pub fn new(config: ClientConfig) -> Result<Self, HttpError> {
         // Redirects are followed by this crate, hop by hop, so the address policy and
         // header stripping run on every hop. reqwest must never follow one itself.
+        config
+            .retry
+            .validate()
+            .map_err(|e| HttpError::InvalidRequest(e.to_string()))?;
         let (routing, proxy_mode_used) = config.resolved_routing_with_mode()?;
         let (proxy, system_routes) = match routing {
             crate::client::Routing::Fixed(proxy) => (proxy, None),
@@ -401,6 +405,9 @@ impl AsyncClient {
             .retry
             .clone()
             .unwrap_or_else(|| self.config.retry.clone());
+        policy
+            .validate()
+            .map_err(|e| HttpError::InvalidRequest(e.to_string()))?;
         let max = policy.max_attempts.max(1);
         let deadline = req.deadline.map(|d| Instant::now() + d);
         let cancel = req.cancel.as_ref();

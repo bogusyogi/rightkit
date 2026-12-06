@@ -10,14 +10,17 @@ pub struct RetryPolicy {
     /// Fraction (0.0..=1.0) of each delay randomly shaved off; 0 = deterministic.
     pub jitter: f64,
     pub retry_statuses: Vec<u16>,
+    /// Must be `true` since 0.5.0: a retry is never sent before the server's Retry-After, and
+    /// [`RetryPolicy::validate`] refuses `false`. Kept as a field for source compatibility.
     pub honor_retry_after: bool,
-    /// Upper bound applied to a server-supplied Retry-After.
+    /// The longest Retry-After the call waits out itself. A longer one is never shortened
+    /// (since 0.5.0): the call stops retrying and returns the response, or
+    /// `HttpError::Status` with the full `retry_after`, so the caller can schedule the next
+    /// try durably, for example with `QuotaSchedule`.
     pub max_retry_after: Duration,
-    /// When a server-supplied Retry-After is longer than `max_retry_after`, stop retrying
-    /// instead of sleeping the capped time and asking again too early. The call then returns
-    /// the response (or `HttpError::Status` with the full, uncapped `retry_after`) so the
-    /// caller can schedule the next try durably, for example with `QuotaSchedule`.
-    /// Default `false` (the old behaviour: sleep the capped delay and retry).
+    /// Ignored since 0.5.0, where a Retry-After over `max_retry_after` always ends the retry
+    /// loop (Adrian, 7 December 2026, finding F05). Kept for source compatibility; the
+    /// default is `true`, the behaviour every value now gets.
     pub defer_over_cap: bool,
     /// Opt-in separate budget for transport/timeout failures: the most attempts that may
     /// end in such a failure (`1` = the first transport failure is final). `None` (the
@@ -42,7 +45,7 @@ impl Default for RetryPolicy {
             retry_statuses: vec![408, 425, 429, 500, 502, 503, 504],
             honor_retry_after: true,
             max_retry_after: Duration::from_secs(30),
-            defer_over_cap: false,
+            defer_over_cap: true,
             max_transport_attempts: None,
             max_status_attempts: None,
         }
@@ -50,12 +53,45 @@ impl Default for RetryPolicy {
 }
 
 impl RetryPolicy {
-    /// True when `retry_after` is honoured, `defer_over_cap` is set and the server asked
-    /// for longer than `max_retry_after`: the retry loop should return, not sleep.
+    /// True when the server asked for longer than `max_retry_after`: the retry loop returns
+    /// the response with its full wait instead of sleeping, since it may never retry early.
     pub fn defers(&self, retry_after: Option<Duration>) -> bool {
-        self.defer_over_cap
-            && self.honor_retry_after
-            && retry_after.is_some_and(|ra| ra > self.max_retry_after)
+        retry_after.is_some_and(|ra| ra > self.max_retry_after)
+    }
+
+    /// Check the policy before it is used. Every client calls this for its configured policy
+    /// and for each request's own policy, and refuses an invalid one with
+    /// `HttpError::InvalidRequest` instead of retrying with nonsense values.
+    pub fn validate(&self) -> Result<(), RetryPolicyError> {
+        let bad = |field: &'static str, why: &'static str| Err(RetryPolicyError { field, why });
+        if self.max_attempts == 0 {
+            return bad("max_attempts", "must be at least 1 (1 = no retry)");
+        }
+        if !self.multiplier.is_finite() || self.multiplier < 1.0 {
+            return bad("multiplier", "must be a finite number of at least 1.0");
+        }
+        if !self.jitter.is_finite() || !(0.0..=1.0).contains(&self.jitter) {
+            return bad("jitter", "must be between 0.0 and 1.0");
+        }
+        if self.initial_backoff > self.max_backoff {
+            return bad("initial_backoff", "must not exceed max_backoff");
+        }
+        if !self.honor_retry_after {
+            return bad(
+                "honor_retry_after",
+                "must be true: a retry is never sent before the server's Retry-After",
+            );
+        }
+        if self.max_transport_attempts == Some(0) {
+            return bad("max_transport_attempts", "must be at least 1 when set");
+        }
+        if self.max_status_attempts == Some(0) {
+            return bad("max_status_attempts", "must be at least 1 when set");
+        }
+        if self.retry_statuses.iter().any(|s| !(100..=599).contains(s)) {
+            return bad("retry_statuses", "every status must be between 100 and 599");
+        }
+        Ok(())
     }
 
     pub fn none() -> Self {
@@ -88,15 +124,34 @@ impl RetryPolicy {
         Duration::try_from_secs_f64(shaved.max(0.0)).unwrap_or(self.max_backoff)
     }
 
-    /// Delay for a given failure: the larger of backoff and a (capped) Retry-After.
+    /// Delay for a given failure: the larger of backoff and the server's Retry-After, which
+    /// is never shortened (since 0.5.0; before it, a Retry-After was cut to
+    /// `max_retry_after`). The clients call this only when [`RetryPolicy::defers`] is false.
     pub fn delay(&self, retry: u32, retry_after: Option<Duration>) -> Duration {
         let base = self.backoff(retry);
-        match (self.honor_retry_after, retry_after) {
-            (true, Some(ra)) => base.max(ra.min(self.max_retry_after)),
-            _ => base,
+        match retry_after {
+            Some(ra) => base.max(ra),
+            None => base,
         }
     }
 }
+
+/// An invalid [`RetryPolicy`], from [`RetryPolicy::validate`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetryPolicyError {
+    /// The field at fault.
+    pub field: &'static str,
+    /// What the field must be.
+    pub why: &'static str,
+}
+
+impl std::fmt::Display for RetryPolicyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "retry policy {}: {}", self.field, self.why)
+    }
+}
+
+impl std::error::Error for RetryPolicyError {}
 
 /// Per-call failure counters behind [`RetryPolicy::max_transport_attempts`]. One instance
 /// lives for a whole call across both clients' retry loops. A recorded failure returns the

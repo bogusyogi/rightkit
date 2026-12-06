@@ -34,7 +34,8 @@ pub const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
 /// The outer rate-limit retry schedule, as the shared client's `RetryPolicy`: four tries in all
 /// (three retries) with sleeps of 1s, 2s, 4s (no jitter), and a server-advised Retry-After wins
-/// when it is longer, up to `MAX_BACKOFF`.
+/// when it is longer. A Retry-After over `MAX_BACKOFF` is never slept or shortened: the fetch
+/// returns the error with the server's wait instead (rightkit-http 0.4.2, finding F05).
 fn backoff_policy() -> rightkit_http::RetryPolicy {
     rightkit_http::RetryPolicy {
         max_attempts: 4,
@@ -48,14 +49,17 @@ fn backoff_policy() -> rightkit_http::RetryPolicy {
     }
 }
 
-/// Sleep before retry `attempt` (0-based): the policy's `delay`, i.e. `max(advised, scheduled)`
-/// capped at `MAX_BACKOFF`.
-pub fn backoff_for(attempt: usize, e: &GoogleError) -> Duration {
-    let advised = match e {
+fn advised_wait(e: &GoogleError) -> Option<Duration> {
+    match e {
         GoogleError::RateLimitedAfter { retry_after, .. } => Some(*retry_after),
         _ => None,
-    };
-    backoff_policy().delay(attempt as u32 + 1, advised)
+    }
+}
+
+/// Sleep before retry `attempt` (0-based): the policy's `delay`, i.e. `max(advised, scheduled)`.
+/// The batch loop never calls it for an advised wait over `MAX_BACKOFF`; it returns instead.
+pub fn backoff_for(attempt: usize, e: &GoogleError) -> Duration {
+    backoff_policy().delay(attempt as u32 + 1, advised_wait(e))
 }
 
 /// True when `e` is the kind of error Gmail uses to mean "you are asking too
@@ -128,7 +132,9 @@ where
         }
         match res {
             Err(e) if limited => {
-                if attempt < (backoff_policy().max_attempts - 1) as usize {
+                if attempt < (backoff_policy().max_attempts - 1) as usize
+                    && !backoff_policy().defers(advised_wait(&e))
+                {
                     sleeper(backoff_for(attempt, &e)).await;
                     attempt += 1;
                     continue;
