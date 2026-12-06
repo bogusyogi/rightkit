@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7
+
+- Additive (Prana LMD-1, `docs/SERVICE-HOSTING.md` rows H-1 and H-2, bogusyogi/pulse#835). `RESIDENT_HOST_RANK` (0: every host registers the intelligence resident at one rank, so none takes over; withdraws the OD1 host rank). `ResidentHostStatus` (`host`, `persistent`), with the same host values as every shared resident's status. `ResidentError` (`busy`, `deadline_exceeded`, `unavailable`): RK-D1's error set without `host_handoff`. No existing item changed; no backend.
+
 ## 0.1.6
 
 - Additive (Prana LMD-4). `step` module: S for hands. `StepRequest` (goal and a closed element list), `StepAnswer` with `StepVerdict` (`Pick`, `Done`, `Stuck`, `Destructive`, `NeedsText`; no text, never types), `step_gate` (code applies `DenyList`, `StepBudget`, the enabled precondition and the calibrated bar; shadow unless the switch is on, default off), and `StepReport::compute` scoring on the correct target, preconditions and verified result, not on agreement with the cloud agent. Still no backend. Not compiled or run here.

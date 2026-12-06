@@ -3867,7 +3867,7 @@
       "pkId": "PK213",
       "id": "ci/consumers/rightkit-agent-local-models/src/main.rs",
       "files": {
-        "Cargo.toml": "56ac7881d75a565573371cc8ba632250f4ace1ba1a86fda04ed64b1aef5c1379",
+        "Cargo.toml": "93def04259b9526c0abeec7057e792485dbcc5d0d92dd75fb4cb963c01418386",
         "README.md": "358c9b31e697f80dcb116ab7a7799c5f0ebe499a4bf4573004706bc152c8acf2",
         "src/main.rs": "ddc56e127ab10e25a51cbe8cb00aa2486da1a3cc2c1fa401b461f285b9b29ce6"
       }
@@ -4471,7 +4471,7 @@
       "pkId": "PK259",
       "id": "ci/consumers/rightkit-device-link-core/src/main.rs",
       "files": {
-        "Cargo.toml": "fe3b82440d8c38d20a7737439c06e9d63a89d96cbf79b1731b9e98fa370b4c60",
+        "Cargo.toml": "b893c3ca69420a760648cfc19f9b0733115ef482e9637932c9276e43aeab4b82",
         "README.md": "f41fc977cf8e3f8d7d8439d35a1808bf7218df840d2318c7fe6f1ad97f487905",
         "src/main.rs": "579064d71bad94a138714ffa8b7f2f0c31461f56abae67daa6505934b04c5349"
       }

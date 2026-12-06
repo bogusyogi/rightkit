@@ -1047,3 +1047,69 @@ fn gpu_vendor(name: &str) -> Option<String> {
         None
     }
 }
+
+/// The rank every host app registers the intelligence resident at. One hosting rule covers the
+/// Membrane resident, the intelligence resident and the device circle host (`docs/SERVICE-HOSTING.md`,
+/// confirmed by Adrian on 7 December 2026, row H-2): the first app to start the resident owns it and
+/// nothing takes over. `rightkit-daemon` asks for a takeover only against a strictly lower rank, so
+/// with every host at 0 none is ever asked for. The service's `known_roles` is empty or maps every
+/// role to this value, so a peer that writes no rank never resolves to a different one. This
+/// withdraws the OD1 host rank (Pulse 0, HeardRight 1, CodeRight 2, MailRight 3).
+pub const RESIDENT_HOST_RANK: u8 = 0;
+
+/// Who hosts the intelligence resident (row H-1). `host` is `pulse`, `coderight`, `heardright`,
+/// `mailright`, another app's id, or `none`, the same values every shared resident's status uses;
+/// `persistent` is true only on the always-on computer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResidentHostStatus {
+    pub host: String,
+    pub persistent: bool,
+}
+
+impl ResidentHostStatus {
+    pub const NONE: &'static str = "none";
+
+    /// No app hosts the resident.
+    pub fn unhosted() -> ResidentHostStatus {
+        ResidentHostStatus {
+            host: Self::NONE.to_string(),
+            persistent: false,
+        }
+    }
+
+    /// `host` is `none` or an app id: 1 to 32 of `a-z`, `0-9`, `-`, not starting or ending with `-`.
+    pub fn host_is_valid(&self) -> bool {
+        let bytes = self.host.as_bytes();
+        !bytes.is_empty()
+            && bytes.len() <= 32
+            && bytes
+                .iter()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+            && bytes.first() != Some(&b'-')
+            && bytes.last() != Some(&b'-')
+    }
+}
+
+/// The errors the resident returns (RK-D1). There is no `host_handoff`: with no takeover it has no
+/// producer. A caller that finds the host gone retries once only for a read or a request it knows
+/// was not sent; anything else comes back as uncertain and is settled by a read-back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResidentError {
+    Busy,
+    DeadlineExceeded,
+    Unavailable,
+}
+
+impl std::fmt::Display for ResidentError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::Busy => "busy",
+            Self::DeadlineExceeded => "deadline_exceeded",
+            Self::Unavailable => "unavailable",
+        })
+    }
+}
+
+impl std::error::Error for ResidentError {}
