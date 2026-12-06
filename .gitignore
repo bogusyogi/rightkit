@@ -22,3 +22,4 @@ target/
 
 # Written by the gate into its snapshots (rightkit#1504, GC-A23); never part of a commit.
 /.rightkit-source-identity.json
+.legion/
