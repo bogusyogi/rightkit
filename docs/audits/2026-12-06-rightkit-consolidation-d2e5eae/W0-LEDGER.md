@@ -86,3 +86,30 @@ Adrian, 7 December 2026, typed in the RightKit audit chat (claude.ai project "Ri
 - docs/SERVICE-HOSTING.md is confirmed, including withdrawing the host rank. Change its status line to say so.
 
 Owners after this decision: F05, A03 (rightkit-assist half), F07, F08 (RightKit half), A02 (RightKit half), A01 — this audit lane. A03 Pulse half and F06 Pulse copy — bogusyogi/pulse. F08 repoints — bogusyogi/heardright, bogusyogi/coderight. A02 HeardRight lock — bogusyogi/heardright. F10 repoint — bogusyogi/scraperight. F15 — release agent (issue in this repository). F16c, F16d, A04 — held to SERVICE-HOSTING H-1.
+
+## Status after the 7 December work (audit lane, cloud container)
+
+Written and committed on the audit branch (PR #2105), Class A by CI hygiene before each fast-forward of main. Nothing here was compiled locally: the container cannot install the pinned Rust 1.99.1 or Node 26.12.1, or reach api.osv.dev, so Rust compile, clippy and tests are CI's (bogusyogi/rightkit#2099). No app was installed or run, so no per-app finding is closed; each stays open until its installed proof (handoff section 5, W2).
+
+| Item | Package and version | Change | Probe evidence |
+|---|---|---|---|
+| hygiene | e2e-app lock and legal manifest | lock at rightkit-automation 0.7.9 (also fixed independently in 9de49a17b, #2113); manifest notice digest | CI hygiene `cargo-deny:e2e-app` pass on PR #2105 |
+| F02, F03 | @rightkit/logs 0.1.8 | bounded, cycle-safe sanitisation; serial write/collect/clear; failed writes counted | scratch probe: 0.1.7 overflows the stack on a cyclic field; 0.1.8 logs it |
+| F05, F16b | rightkit-http 0.4.2, rightkit-google-apis 0.2.5 | never retry before Retry-After; over the cap, return with the wait; `RetryPolicy::validate`; zeroizing `Secret` | source read; compile in CI |
+| F06 | rightkit-job-queue 0.6.4 | collision-free lease names; prune only own regular files; rename, never write through links | source read; Pulse copy: pulse#837 |
+| F14, F01 | root Package.swift, README.md, swift/README.md | RightKitDesign in the root manifest; counts, version, visibility, licence API | `scripts/swift-root-manifest.mjs` fails before, passes after |
+| F04, F13, F18 | @rightkit/app-update 0.4.9 | legacy adapter stays `available`; install rechecks eligibility; scrubbed error text | scratch probe: 0.4.8 reports `staged` and installs after revocation; 0.4.9 does neither |
+| F09 | @rightkit/onboarding 0.6.13 | host check narrows, never replaces, the receipt rules | source read |
+| F17 | @rightkit/platform-ui 0.4.6 | failed native load retried inside Tauri | typecheck |
+| F12 | rightkit-tauri-shell 0.8.15 | three ignored results reported | rustfmt; compile in CI |
+| F16a | rightkit-device 0.5.3 | blank slot: compare-then-delete and atomic add | source read |
+| A03 | rightkit-assist 0.1.2 (staged) | `PollHost::model_calls_per_day`, default 200; `daily_limit_text` | Pulse half: pulse#836 |
+| F07 | rightkit-speech-client 0.5.3, rightkit-agent-tools 0.4.7 | `HostRole::Neutral`, rank 5; `CTL_SPEECH_ROLE` moves to it | read against rightkit-daemon `plan_from` |
+| F08 | @rightkit/onboarding 0.6.13 | `./speech` subpath; root re-exports deprecated | repoints: heardright#649, coderight#842 |
+| A02 | dictation runtime and engine 0.3.0 (staged) | waivers explained; engine duplicates dated to next major | HeardRight lock: heardright#650 |
+| A01 | rightkit-adapt-taste | crates.io: 0 reverse dependencies; consumer README fixed; W7 candidate | crates.io API |
+| F10 | rightkit-device 0.5.3 | compatibility re-export dated to the next major | scraperight#296 |
+| F15 | release-owned | sent to the release agent | rightkit#2111 |
+| hygiene recurrence | release-owned preflight | rule for path-crate versions in consumer locks | rightkit#2110 |
+
+Still held: F16c, F16d and A04 to SERVICE-HOSTING H-1 (not frozen at 9de49a17b). "Minor bump" is read with this repository's 0.x convention (third digit compatible, second digit breaking), so F05 ships as rightkit-http 0.4.2.
