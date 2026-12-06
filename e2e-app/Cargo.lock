@@ -6203,7 +6203,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-automation"
-version = "0.7.8"
+version = "0.7.9"
 dependencies = [
  "windows 0.62.2",
 ]
