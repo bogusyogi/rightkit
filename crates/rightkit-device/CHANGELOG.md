@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3
+
+- F16a (audit R2 W2-06, bogusyogi/rightkit#2099): first-launch device id creation no longer overwrites a blank credential slot with a plain `set`. The blank entry is removed only while it is still that blank entry (`delete_if_equals`), and the id is added with the atomic `add_if_absent`, so two processes creating at once end with one id: the loser adopts the winner's. A store that cannot compare and delete in one step keeps the previous replace, under the creation lock.
+
 ## 0.5.2
 
 - Added `host_service::{LazyDeviceService, SharedDeviceService, device_id_reported, UnsupportedDeviceStore}` for native host integration. Failed store construction is retried on next call; device identity still comes from `DeviceService` & host storage policy. Errors retain existing event names & messages; no device id is logged.

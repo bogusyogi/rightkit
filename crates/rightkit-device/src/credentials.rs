@@ -1,7 +1,7 @@
 //! Opt-in OS credential adapter for native device storage.
 
 use crate::SecureStore;
-use rightkit_credentials::{windows_credential_identity, Error, Secret, Store};
+use rightkit_credentials::{windows_credential_identity, ConditionalDelete, Error, Secret, Store};
 
 /// One string credential in one pinned credential store.
 ///
@@ -155,16 +155,49 @@ impl SecureStore<String> for CredentialStore {
         if added {
             return Ok(true);
         }
-        // Something occupies the slot. Only a blank value is replaced; the caller holds the
-        // device creation lock (and the cross-process file lock when configured).
-        match SecureStore::get(self)? {
-            Some(_) => Ok(false),
-            None => {
-                self.store
-                    .set(&self.account, &secret)
-                    .map_err(|error| error.to_string())?;
-                Ok(true)
-            }
+        // Something occupies the slot. Only a blank value is replaced, and never with a plain
+        // `set`, which let two processes creating at once each keep their own id (finding
+        // F16a). The blank entry is removed only if it is still that blank entry, then the id
+        // goes in with the same atomic `add_if_absent`; a creator that loses either step adds
+        // nothing and adopts the winner. The caller holds the device creation lock (and the
+        // cross-process file lock when configured).
+        let Some(occupant) = self
+            .store
+            .get(&self.account)
+            .map_err(|error| error.to_string())?
+        else {
+            // Removed since the first attempt: try once more to add.
+            return self
+                .store
+                .add_if_absent(&self.account, &secret)
+                .map_err(|error| error.to_string());
+        };
+        let occupant_value = occupant.expose_str().map_err(|error| error.to_string())?;
+        if self
+            .decode(occupant_value)
+            .map_err(|error| error.to_string())?
+            .is_some()
+        {
+            return Ok(false);
+        }
+        match self
+            .store
+            .delete_if_equals(&self.account, &occupant)
+            .map_err(|error| error.to_string())?
+        {
+            ConditionalDelete::Deleted | ConditionalDelete::Absent => self
+                .store
+                .add_if_absent(&self.account, &secret)
+                .map_err(|error| error.to_string()),
+            // Another writer replaced the blank entry: leave it and let the caller adopt it.
+            ConditionalDelete::Changed => Ok(false),
+            // This store cannot compare and delete in one step. Replace the blank entry as
+            // before, under the caller's locks, rather than leave the install without an id.
+            ConditionalDelete::Unsupported => self
+                .store
+                .set(&self.account, &secret)
+                .map(|()| true)
+                .map_err(|error| error.to_string()),
         }
     }
 }
