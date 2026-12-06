@@ -3071,7 +3071,7 @@
       "id": "ci/consumers/rightkit-adapt-taste/src/main.rs",
       "files": {
         "Cargo.toml": "86399daacc0effcc0ec2e7a8872be1272bb2db77bf68697d20006cf100242834",
-        "README.md": "88d688fe363330f972dd668878bf8135f7945b829d19310cff774c9028a4bb17",
+        "README.md": "36708ed672f341a3367f3c3d4dba6c872999838ff11c80769f613ca263698699",
         "src/main.rs": "a12f3e398faf7fcd70f7a8f8105bb2d3fc96bc5a97e57cc7bb045fd55aee3d33"
       }
     },
