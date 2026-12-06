@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.12
+
+- F11, conditional part (audit R2 W3, bogusyogi/rightkit#2099): a pooled reader dropped while a transaction is still open is closed instead of parked idle, so the next checkout never inherits a stale snapshot and a held read transaction cannot keep the WAL from checkpointing. The pool opens a fresh reader under the same cap. The legacy `integrity_check_on_open` flag and the read-write reader default are unchanged here (their callers are unknown; W5).
+
 ## 0.5.11
 - Add `encrypted_lifecycle::support::{open_store_checked, rotate_with_new_key, lifecycle_error_text}`: the open sequence (orphan check, open, degraded note, after-open, secure-delete read-back) and mint-then-rotate with host closures and error mappings, and the key-store prefix mapping for a `LifecycleError`. Additive.
 

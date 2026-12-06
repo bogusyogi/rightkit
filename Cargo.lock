@@ -11322,7 +11322,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-db"
-version = "0.5.11"
+version = "0.5.12"
 dependencies = [
  "cc",
  "libc 0.2.191",

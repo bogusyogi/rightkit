@@ -1027,6 +1027,14 @@ impl Drop for PooledReadConnection {
             drop(conn);
             state.total -= 1;
             pool.drained.notify_all();
+        } else if !conn.is_autocommit() {
+            // A reader returned inside an open transaction would hand the next caller a stale
+            // snapshot and hold the WAL back (finding F11). It is closed, not parked; the next
+            // checkout opens a fresh reader under the cap.
+            drop(conn);
+            state.total -= 1;
+            pool.drained.notify_all();
+            pool.available.notify_one();
         } else {
             state.idle.push(conn);
             pool.available.notify_one();
