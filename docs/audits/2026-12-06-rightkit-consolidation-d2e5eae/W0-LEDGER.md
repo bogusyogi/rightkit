@@ -89,13 +89,13 @@ Owners after this decision: F05, A03 (rightkit-assist half), F07, F08 (RightKit 
 
 ## Status after the 7 December work (audit lane, cloud container)
 
-Written and committed on the audit branch (PR #2105), Class A by CI hygiene before each fast-forward of main. Nothing here was compiled locally: the container cannot install the pinned Rust 1.99.1 or Node 26.12.1, or reach api.osv.dev, so Rust compile, clippy and tests are CI's (bogusyogi/rightkit#2099). No app was installed or run, so no per-app finding is closed; each stays open until its installed proof (handoff section 5, W2).
+On main at f24fa7b2a (fast-forwarded from PR #2105 after CI hygiene ran Class A on the same tree: 518 class A change scans and 1,527 gate scans passed, 62 release-tier rules, 0 failed; push CI run 47712666439 success). F05, F16b and F11 are committed on branch `claude/rk-audit-held-http-db` (cca826de0) and held: rightkit-http and rightkit-db select 110 and 115 crates, and the hygiene fmt step runs `cargo fmt --all` once per selected crate (about 19 s each), past its 45-minute limit (bogusyogi/rightkit#2114, release agent). Push CI runs no Rust compile (native shards start only by broker dispatch), so the Rust changes on main are not compiled yet. Nothing here was compiled locally: the container cannot install the pinned Rust 1.99.1 or Node 26.12.1, or reach api.osv.dev, so Rust compile, clippy and tests are CI's (bogusyogi/rightkit#2099). No app was installed or run, so no per-app finding is closed; each stays open until its installed proof (handoff section 5, W2).
 
 | Item | Package and version | Change | Probe evidence |
 |---|---|---|---|
 | hygiene | e2e-app lock and legal manifest | lock at rightkit-automation 0.7.9 (also fixed independently in 9de49a17b, #2113); manifest notice digest | CI hygiene `cargo-deny:e2e-app` pass on PR #2105 |
 | F02, F03 | @rightkit/logs 0.1.8 | bounded, cycle-safe sanitisation; serial write/collect/clear; failed writes counted | scratch probe: 0.1.7 overflows the stack on a cyclic field; 0.1.8 logs it |
-| F05, F16b | rightkit-http 0.4.2, rightkit-google-apis 0.2.5 | never retry before Retry-After; over the cap, return with the wait; `RetryPolicy::validate`; zeroizing `Secret` | source read; compile in CI |
+| F05, F16b | rightkit-http 0.4.2, rightkit-google-apis 0.2.5 (held branch) | never retry before Retry-After; over the cap, return with the wait; `RetryPolicy::validate`; zeroizing `Secret` | source read; held on #2114 |
 | F06 | rightkit-job-queue 0.6.4 | collision-free lease names; prune only own regular files; rename, never write through links | source read; Pulse copy: pulse#837 |
 | F14, F01 | root Package.swift, README.md, swift/README.md | RightKitDesign in the root manifest; counts, version, visibility, licence API | `scripts/swift-root-manifest.mjs` fails before, passes after |
 | F04, F13, F18 | @rightkit/app-update 0.4.9 | legacy adapter stays `available`; install rechecks eligibility; scrubbed error text | scratch probe: 0.4.8 reports `staged` and installs after revocation; 0.4.9 does neither |
@@ -107,9 +107,23 @@ Written and committed on the audit branch (PR #2105), Class A by CI hygiene befo
 | F07 | rightkit-speech-client 0.5.3, rightkit-agent-tools 0.4.7 | `HostRole::Neutral`, rank 5; `CTL_SPEECH_ROLE` moves to it | read against rightkit-daemon `plan_from` |
 | F08 | @rightkit/onboarding 0.6.13 | `./speech` subpath; root re-exports deprecated | repoints: heardright#649, coderight#842 |
 | A02 | dictation runtime and engine 0.3.0 (staged) | waivers explained; engine duplicates dated to next major | HeardRight lock: heardright#650 |
+| F11 (conditional part) | rightkit-db 0.5.12 (held branch) | a pooled reader returned inside a transaction is closed, not parked | source read; held on #2114 |
+| F07 follow-up | rightkit-dictation-core 0.3.12 | exact pin on speech-client moves to =0.5.3 | CI run 47701525751 found it |
 | A01 | rightkit-adapt-taste | crates.io: 0 reverse dependencies; consumer README fixed; W7 candidate | crates.io API |
 | F10 | rightkit-device 0.5.3 | compatibility re-export dated to the next major | scraperight#296 |
 | F15 | release-owned | sent to the release agent | rightkit#2111 |
 | hygiene recurrence | release-owned preflight | rule for path-crate versions in consumer locks | rightkit#2110 |
 
 Still held: F16c, F16d and A04 to SERVICE-HOSTING H-1 (not frozen at 9de49a17b). "Minor bump" is read with this repository's 0.x convention (third digit compatible, second digit breaking), so F05 ships as rightkit-http 0.4.2.
+
+## W3 to W7 in this container (7 December)
+
+| Wave | Done here | Blocked on | First step when unblocked |
+|---|---|---|---|
+| W3 internal cleanup | F11 conditional part (held branch) | The R2 evidence companion (`RightKit-audit-handoff-evidence.zip`) is not in this container or the repository, and Blueprint is unavailable, so the ~5,500 dead-code lines and the 51 + 22 clone clusters have no per-unit evidence to verify against. With no compile here, no internal deletion can be shown to leave public contracts unchanged | On the Dell, with the companion and a fresh Blueprint graph, verify each candidate cluster and compile through the gate |
+| W4 pins and mandatory adoption | Issues filed for every app-side half (pulse#836, #837; heardright#649, #650; coderight#842; scraperight#296) | Each app's chat owns its pins (AGENTS.md). Packages from f24fa7b2a are not published yet (CI publication follows qualification). Installed negative journeys need installed apps | After publication, each app chat bumps and runs its installed journey; this lane re-reads their locks |
+| W5 canonical mandatory shape | F08 subpath with deprecated root re-exports (first shim) | W1 blocker 1, the owner decision on which metadata admits a unit, gates the metadata backfill (159 crates, 39 npm packages). Mixed-version qualification needs native builds | The owner decision, then backfill in batches that stay under the hygiene fmt budget |
+| W6 add-on families | none | The boundary test is measured build and runtime cost, which needs compiles. Device-link layers (A04) are held to H-1 | Measure on the Dell through the gate |
+| W7 retire and tighten | A01 recorded as a candidate | It needs W3 to W6 discovery and Adrian's approval for any destructive step. Yanking is a publication action | After W3 to W6 |
+
+GR-28 (cloud-container build governance), pulse, Blueprint and /Volumes are not reachable from this container.
