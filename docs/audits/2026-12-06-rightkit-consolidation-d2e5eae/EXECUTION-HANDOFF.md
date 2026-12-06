@@ -1,4 +1,6 @@
-# RightKit consolidation R2 — binding handoff for the local execution lead
+# RightKit consolidation R2 — engineering and audit workstream
+
+**Execution entrypoint:** [Orthic master implementation plan](../../ORTHIC-MASTER-IMPLEMENTATION-PLAN.md) is the proposed integrated cross-repository schedule. This document retains the R2-specific standard, findings and acceptance detail; its W0–W7 identifiers map into the master stages. Do not dispatch this as an independent competing plan. Existing locked contracts and approval requirements retain precedence.
 
 Date: 2026-12-06. Historical audit base: RightKit d2e5eae. This document is a plan for owner review and implementation, not a claim that code changes are complete or authorized for publication. Supersedes the proposed "RightKit consolidation plan" for this work, not the existing locked contracts.
 
