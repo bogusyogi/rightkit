@@ -72,7 +72,7 @@ Prioritize reproduced security, legal, persistence, update and process correctne
 
 ## 5. Dependency-ordered execution and dispatch
 
-W0 Baseline & consolidate: collect exact current RK and nine app SHAs/lockfiles, existing contracts and graph. Re-run audit tools on historical base when available and on current main; identify delta and unknown consumers. Merge per-unit evidence without treating R1 CSV guesses as truth. Check all 22 findings. Produce joined inventory, decision ledger, executable work orders and initial check-activation plan. Exit: reviewed revision-bound evidence, scope, unknowns and priorities. Missing sources block only dependent claims, not independent discovery.
+W0 Baseline & consolidate: collect exact current RK and nine app SHAs/lockfiles, existing contracts and graph. Re-run audit tools on historical base when available and on current main; identify delta and unknown consumers. Merge per-unit evidence without treating R1 CSV guesses as truth. Check all 22 findings. Produce joined inventory, decision ledger, executable work orders and initial check-activation plan. Exit: reviewed revision-bound evidence, scope, unknowns and priorities. Missing sources block only dependent claims, not independent discovery. Start the capability by application adoption matrix (below): rows, candidate owners confirmed from manifests, and every cell that import and pin evidence can fill; the rest marked unknown.
 
 W1 Package enforcement: validate high-confidence admission and baseline checks in non-release scope; stage broader checks by readiness. Before cleanup use the already-approved controls and validated standalone checks for audit changes without pretending they are a new gate. Supply the release owner integration requirements and exact negative probes; only that owner activates protected final-tree enforcement. Exit for audit lane: deterministic check evidence, protected-baseline design, coverage/blockers, explicit owner integration status. Do not claim active gate coverage or hold independent correctness work while the release migration is in progress.
 
@@ -80,13 +80,52 @@ W2 Correctness: resolve F01–F07/F09/F18 as applicable plus every other verifie
 
 W3 Internal cleanup: verify candidate ~5,500 lines of internal dead code, 51 control/QA clones, 22 health/ledger clones, SHA-256 duplicates, owner routing and long functions. Public/API retirements move to W5–W7; no claim of zero risk. Compare semantics, error/retry/cancellation/permissions/lifecycle, performance, data behavior and dependency direction. No arbitrary splitting. Exit: unchanged supported public contracts or separately approved migration; focused affected-app qualification.
 
-W4 Pin & mandatory adoption: measure current pins for all nine, including historical lag of ViewRight/ScrapeRight/PostRight, missing agent surface and M22 obligations. Bump to qualified compatible contract versions, not arbitrary "two minors behind" threshold. Close W2 per-app findings with installed negative journeys; verify missing mandatory contracts at real production call sites. Can overlap W2/W3 only with resolved dependency graph, no shared-file collisions and correct package publication/consumption sequencing.
+W4 Pin & mandatory adoption: measure current pins for all nine, including historical lag of ViewRight/ScrapeRight/PostRight, missing agent surface and M22 obligations. Bump to qualified compatible contract versions, not arbitrary "two minors behind" threshold. Close W2 per-app findings with installed negative journeys; verify missing mandatory contracts at real production call sites. Can overlap W2/W3 only with resolved dependency graph, no shared-file collisions and correct package publication/consumption sequencing. Fill the matrix's implementation cells from the production call sites read here.
 
-W5 Canonical mandatory shape: select one entry contract per authoritative row; introduce compatibility shims with explicit replacement, migration and removal criteria; move one-app features (speech/mic, hub window, vault protocol where confirmed) to justified optional RightKit components. Preserve app customization and direct mandatory composition. Upgrade all affected consumers; mixed-version and restart/rollback qualification. Backfill any remaining metadata before expanding receipt enforcement.
+W5 Canonical mandatory shape: select one entry contract per authoritative row; introduce compatibility shims with explicit replacement, migration and removal criteria; move one-app features (speech/mic, hub window, vault protocol where confirmed) to justified optional RightKit components. Preserve app customization and direct mandatory composition. Upgrade all affected consumers; mixed-version and restart/rollback qualification. Backfill any remaining metadata before expanding receipt enforcement. A bypass or competing cell in the matrix for a mandatory capability is input to the entry contract chosen here.
 
-W6 Add-on families: apply measured boundary test to all 14 families and each candidate; keep distinct device-link delivery/pairing if justified. One authority first, merge compilation units only if it improves or preserves measured build/runtime costs. No mandatory dependency bloat. Exit: recorded owner/boundary disposition and qualified affected consumers.
+W6 Add-on families: apply measured boundary test to all 14 families and each candidate; keep distinct device-link delivery/pairing if justified. One authority first, merge compilation units only if it improves or preserves measured build/runtime costs. No mandatory dependency bloat. Exit: recorded owner/boundary disposition and qualified affected consumers. Apply the same matrix cells to the add-on capabilities.
 
 W7 Retire & tighten: remove shim/park candidate only after full dependency/feature/ABI/IPC/CLI/script/config/Swift/FFI/dynamic discovery and supported deployed version review; zero name matches alone is insufficient. Treat 49 reported unadopted units as candidates, not approved deletions. Record reversible archive/retirement and recovery path. Destructive action requires applicable owner approval. Tighten validated ratchets and verify docs/generation. Close all findings only with evidence or explicit accepted residual risk.
+
+### Capability by application adoption matrix (W0, W4, W5, W6)
+
+The per-unit inventory shows which packages exist and who pins them. It does not show whether each app reaches each shared capability through its canonical owner. Generate one matrix for that, beside the disposition ledger. It is evidence for the existing waves and adds no work IDs: a cell that needs work goes to the finding or work order that already owns it. It is not a new workstream and not an architecture.
+
+Rows are capabilities. The owners below are candidates named from crate and package names at d2e5eae; confirm each from its manifest and exports at W0 and replace any that is wrong.
+
+| Capability | Candidate canonical owner |
+|---|---|
+| Approvals | `rightkit-approvals`, `@rightkit/agent-ui-approvals` |
+| Attention and human requests | `rightkit-agent-task-contract`, `rightkit-notifications`; Prana's ATT-1 shape once frozen |
+| Device identity and pairing | `rightkit-device-link-core`, `rightkit-device-link`, `rightkit-mesh` |
+| Account and licence devices | `rightkit-license` |
+| Scheduling and recurring work | `rightkit-scheduler`, `rightkit-assist` |
+| Model routes, sign-ins and keys | `rightkit-agent-config`, `rightkit-ai-accounts`, `rightkit-credentials` |
+| Grants to outside agents | `rightkit-approvals`, `rightkit-agent-policy` |
+| Quiet hours and notification policy | `rightkit-notifications` |
+| Shared resident hosting and status | `rightkit-daemon`; `docs/SERVICE-HOSTING.md` |
+| Memory and skills | `rightkit-memory-client`, `rightkit-agent-skills` |
+
+Columns are the nine apps in scope. Each applicable cell carries two values, each with its evidence (path, symbol, pin, revision):
+
+- **Implementation:** direct (the app calls the owner's canonical entry point at its production call site), partial, bypass (it depends on the owner but goes around its entry point for some operation), competing (its own implementation), not applicable, or unknown. A missing checkout is unknown.
+- **Presentation:** shared (the app uses RightKit's customizable component, card layout and state words), own, none (no screen), or unknown. Read from source; no app is run for this.
+
+How to read it:
+
+- A bypass or competing implementation is an audit finding. Attach it to the existing F or A finding, or to its W4, W5 or W6 order.
+- A different presentation alone is not a defect and is not evidence of duplicated code. `docs/APP-BOUNDARY.md` keeps an app's look, copy and composition with the app, and it wins. Record the cell, send it to the app's owner as a product item, and change no app screen under this assignment.
+- Where several apps share the implementation but each built its own screen because RightKit has no generic component for it, record a missing customizable component for W5 or W6, with the owner.
+- One capability can have more than one justified authority (section 1). Record the boundary reason instead of forcing one.
+
+Check these three first. They are leads from the UX review of 6 December, read against source for this handoff; each is a place to look, not a verdict.
+
+1. **Two device lists inside RightKit.** HeardRight's Devices settings and its Windows link codes come from `rightkit-license` (`@rightkit/license/react` `useAccountDevices`; `client/account.rs` `list_devices`, `remove_device`), read at HeardRight `51a62dd0`. Paired devices and the circle are `rightkit-device-link-core`. Establish whether licence seats and trusted devices are two justified authorities or an overlap, and whether removing a device in one leaves the other still trusting it. It belongs with F16 and A04.
+2. **RightPass enrolment.** Its public design describes device enrolment of its own. RightPass is outside the nine apps and was not read for this handoff. Check only the RightKit side (`rightkit-sync-keys` and the vault crates) against the circle, together with R11's RK-D29.
+3. **A fixed daily model-call cap in a shared crate.** `rightkit-assist/src/poll.rs` sets `MODEL_CALLS_PER_DAY` to 200 for each UTC day, and Pulse shows it as "today's limit of model calls is used". It is a compiled-in default, not a provider quota and not a user setting. Record it under A03. Whether it becomes a limit the user sets is a product decision for the Prana lead and Adrian, not a cleanup.
+
+Exit: every applicable cell has both values with evidence, or says unknown with an owner and a next step.
 
 Dispatch before touching production source: use existing task/issue machinery, stable Wn-xxx IDs; each work order lists source evidence (SHA/path/symbol), exact write set, owner, dependencies, parallel conflict set, consumer pins, risk/change class, intended contract, receipt, static checks/negative probes, affected installed journeys, compile window, baseline/performance budget, publication and rollback plan, exit evidence. Group independent compatible changes into measured broker-managed compile windows; no compile/CI without existing Class A and approval/cross-approval contracts. Preserve measured build wall time/cache and invalidation, binary size, startup/latency, memory and relevant behavior; agree meaningful regression budgets from baseline, not invented numbers. Do not invent a new dispatch board implementation; a generated view or existing issue board is enough. Each app chat owns its package writes and qualification; local RK lead coordinates shared conflicts and gate changes. No wave-level green substitutes for per-app installed receipts.
 
