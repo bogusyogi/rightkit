@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- F05 (audit R2 W2-02, bogusyogi/rightkit#2099): the Gmail batch fetch no longer retries before Google's Retry-After. When the advised wait is over `MAX_BACKOFF` (60 s) it returns the `RateLimitedAfter` error with the full wait instead of sleeping a shortened one. Requires rightkit-http 0.4.2, whose `RetryPolicy::delay` no longer shortens a Retry-After.
+
 ## 0.2.4
 
 - Added `gmail::run_delta_sync_typed<A: IncrementalSyncApi>(g, start_history_id) -> Result<DeltaOutcome, GoogleError>` (additive; Pulse issue #657): `run_delta_sync` with the failure kept as the typed `GoogleError`, so a caller matches on `Auth`, `RateLimited`, `Http { status, .. }`, `Parse` or `Transient` instead of the text of its `Display`. `run_delta_sync` stays with its `Result<_, String>` signature and now calls it.

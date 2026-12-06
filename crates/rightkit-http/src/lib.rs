@@ -54,7 +54,7 @@ pub use netpolicy::{
 pub use quota::{defer_in, remaining_in, QuotaSchedule, QuotaStore};
 pub use retry::{
     parse_rate_limit_reset, parse_rate_limit_reset_at, parse_retry_after, parse_retry_after_at,
-    RetryPolicy,
+    RetryPolicy, RetryPolicyError,
 };
 pub use secret::{MemorySecretStore, Secret, SecretError, SecretStore};
 pub use sse::{EofPolicy, SseDecoder, SseEvent, SseReader};

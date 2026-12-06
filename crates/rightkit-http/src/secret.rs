@@ -9,9 +9,20 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Mutex;
 
-/// A string that never prints itself.
+/// A string that never prints itself, and whose bytes are overwritten with zeros when it is
+/// dropped (since 0.5.0). Copies the caller made before handing the value over, and copies
+/// a `String` left behind when it grew, are outside its reach.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        let mut bytes = std::mem::take(&mut self.0).into_bytes();
+        bytes.iter_mut().for_each(|b| *b = 0);
+        // Keep the writes: the optimiser may not drop stores to memory that is observed.
+        std::hint::black_box(&bytes);
+    }
+}
 
 impl Secret {
     pub fn new(value: impl Into<String>) -> Self {
