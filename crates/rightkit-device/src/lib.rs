@@ -237,7 +237,8 @@ where
 // Deprecated since 0.4.2: the log and diagnostic bridges moved to `rightkit-logs`
 // (`rightkit_logs::{LogHost, LogService, DiagnosticHost, DiagnosticService, HostOperation,
 // HostOperationError}`). rustc ignores `#[deprecated]` on a re-export, so this is a compatibility
-// re-export only; it goes in the next release.
+// re-export only. It is removed at this crate's next major (finding F10; Adrian, 7 December 2026);
+// its one known user, ScrapeRight, repoints to `rightkit_logs` (bogusyogi/scraperight#296).
 pub use rightkit_logs::{
     DiagnosticHost, DiagnosticService, HostOperation, HostOperationError, LogHost, LogService,
 };

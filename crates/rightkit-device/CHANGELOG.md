@@ -2,6 +2,7 @@
 
 ## 0.5.3
 
+- F10 (bogusyogi/rightkit#2099): the compatibility re-export of the `rightkit-logs` bridges is removed at the next major, not "the next release" as its comment said; ScrapeRight repoints first (bogusyogi/scraperight#296). Comment only.
 - F16a (audit R2 W2-06, bogusyogi/rightkit#2099): first-launch device id creation no longer overwrites a blank credential slot with a plain `set`. The blank entry is removed only while it is still that blank entry (`delete_if_equals`), and the id is added with the atomic `add_if_absent`, so two processes creating at once end with one id: the loser adopts the winner's. A store that cannot compare and delete in one step keeps the previous replace, under the creation lock.
 
 ## 0.5.2
