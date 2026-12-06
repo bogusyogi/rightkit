@@ -124,34 +124,62 @@ export function scrubLogText(text: string): string {
   return bearer.replace(/[^\s"'`()<>,;=[\]{}]+/g, (word) => scrubWord(word));
 }
 
-function sanitizeValue(value: unknown, allowed: Set<string>): LogFieldValue | undefined {
-  if (value === null || typeof value === 'number' || typeof value === 'boolean') return value;
+/** Deepest nesting kept below a top-level field; deeper values are dropped. */
+const MAX_FIELD_DEPTH = 6;
+/** Values visited per event across all fields; the rest are dropped. */
+const MAX_FIELD_NODES = 512;
+/** Keys read from one object; the rest are not visited. */
+const MAX_OBJECT_KEYS = 64;
+
+interface SanitizeBudget {
+  nodes: number;
+  readonly ancestors: Set<object>;
+}
+
+function sanitizeValue(
+  value: unknown,
+  allowed: Set<string>,
+  budget: SanitizeBudget,
+  depth: number,
+): LogFieldValue | undefined {
+  if (budget.nodes >= MAX_FIELD_NODES) return undefined;
+  budget.nodes += 1;
+  if (value === null || typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   // Scrub before truncating, so a secret cannot survive as a truncated prefix.
-  if (typeof value === 'string') return scrubLogText(value).slice(0, 200);
-  if (Array.isArray(value)) {
-    return value
-      .slice(0, 16)
-      .map((item) => sanitizeValue(item, allowed))
-      .filter((item): item is LogFieldValue => item !== undefined);
-  }
-  if (typeof value === 'object') {
+  if (typeof value === 'string') return scrubLogText(value.slice(0, 4096)).slice(0, 200);
+  if (typeof value !== 'object') return undefined;
+  // A cycle or a value nested past the limit is dropped, never walked.
+  if (depth >= MAX_FIELD_DEPTH || budget.ancestors.has(value)) return undefined;
+  budget.ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const output: LogFieldValue[] = [];
+      for (const item of value.slice(0, 16)) {
+        const sanitized = sanitizeValue(item, allowed, budget, depth + 1);
+        if (sanitized !== undefined) output.push(sanitized);
+      }
+      return output;
+    }
     const output: Record<string, LogFieldValue> = {};
-    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+    for (const key of Object.keys(value).slice(0, MAX_OBJECT_KEYS)) {
       if (!allowed.has(key) || RESERVED_FIELDS.has(key) || sensitiveKey(key)) continue;
-      const sanitized = sanitizeValue(child, allowed);
+      const sanitized = sanitizeValue((value as Record<string, unknown>)[key], allowed, budget, depth + 1);
       if (sanitized !== undefined) output[key] = sanitized;
     }
     return output;
+  } finally {
+    budget.ancestors.delete(value);
   }
-  return undefined;
 }
 
 function sanitizeFields(fields: LogFields | undefined, allowed: Set<string>): Record<string, LogFieldValue> {
   const output: Record<string, LogFieldValue> = {};
-  if (!fields) return output;
-  for (const [key, value] of Object.entries(fields)) {
+  if (!fields || typeof fields !== 'object') return output;
+  const budget: SanitizeBudget = { nodes: 0, ancestors: new Set([fields]) };
+  for (const key of Object.keys(fields).slice(0, MAX_OBJECT_KEYS)) {
     if (!allowed.has(key) || RESERVED_FIELDS.has(key) || sensitiveKey(key)) continue;
-    const sanitized = sanitizeValue(value, allowed);
+    const sanitized = sanitizeValue(fields[key], allowed, budget, 0);
     if (sanitized !== undefined) output[key] = sanitized;
   }
   return output;
@@ -169,8 +197,17 @@ export function createLogsClient(config: LogsClientConfig): LogsClient {
   const now = config.now ?? Date.now;
   let queue: StructuredLogEvent[] = [];
   let dropped = 0;
+  let failedWrites = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let activeFlush: Promise<void> | undefined;
+  // Every write, collect and clear runs on this chain, one after another, so clear()
+  // cannot race an in-flight write and collect sees every event logged before it.
+  let tail: Promise<void> = Promise.resolve();
+
+  function serial<T>(operation: () => Promise<T>): Promise<T> {
+    const run = tail.then(operation, operation);
+    tail = run.then(() => undefined, () => undefined);
+    return run;
+  }
 
   function cancelTimer(): void {
     if (timer !== undefined) clearTimeout(timer);
@@ -185,62 +222,75 @@ export function createLogsClient(config: LogsClientConfig): LogsClient {
     }, flushIntervalMs);
   }
 
-  function log(level: LogLevel, event: string, fields?: LogFields): void {
+  function enqueue(event: StructuredLogEvent): void {
     if (queue.length >= maxBufferedEvents) {
       queue.shift();
       dropped += 1;
     }
-    queue.push({
-      schema_version: 1,
-      ts_ms: now(),
-      level,
-      event: safeEventName(event),
-      ...sanitizeFields(fields, allowedFields),
-    });
+    queue.push(event);
     scheduleFlush();
   }
 
-  async function flushBatch(): Promise<void> {
+  function log(level: LogLevel, event: string, fields?: LogFields): void {
+    let sanitized: Record<string, LogFieldValue>;
+    try {
+      sanitized = sanitizeFields(fields, allowedFields);
+    } catch {
+      // A throwing getter or proxy must not break the caller; the event keeps no fields.
+      sanitized = {};
+    }
+    enqueue({ schema_version: 1, ts_ms: now(), level, event: safeEventName(event), ...sanitized });
+  }
+
+  async function writeQueued(): Promise<void> {
     cancelTimer();
-    if (queue.length === 0 && dropped === 0) return;
+    if (queue.length === 0 && dropped === 0 && failedWrites === 0) return;
     const events = queue;
     queue = [];
-    if (dropped > 0) {
+    if (dropped > 0 || failedWrites > 0) {
       events.unshift({
         schema_version: 1,
         ts_ms: now(),
         level: 'warn',
         event: 'logs_dropped',
-        dropped_count: dropped,
+        dropped_count: dropped + failedWrites,
+        ...(failedWrites > 0 ? { failed_write_count: failedWrites } : {}),
       });
-      dropped = 0;
     }
+    const priorLost = dropped + failedWrites;
+    dropped = 0;
+    failedWrites = 0;
     try {
       await config.invoke(RIGHTKIT_LOGS_WRITE_COMMAND, { events });
     } catch {
-      // Local logging must never break the user action that emitted the event.
+      // Local logging must never break the user action that emitted the event. The lost
+      // events are counted and reported by the next batch's logs_dropped marker.
+      failedWrites += priorLost + events.length - (priorLost > 0 ? 1 : 0);
     }
   }
 
   function flush(): Promise<void> {
-    if (activeFlush) return activeFlush;
-    activeFlush = flushBatch().finally(() => {
-      activeFlush = undefined;
+    return serial(writeQueued).finally(() => {
       if (queue.length > 0) scheduleFlush();
     });
-    return activeFlush;
   }
 
-  async function collectDiagnostics<T = unknown>(): Promise<T> {
-    await flush();
-    return config.invoke<T>(RIGHTKIT_LOGS_COLLECT_COMMAND, undefined);
+  function collectDiagnostics<T = unknown>(): Promise<T> {
+    return serial(async () => {
+      await writeQueued();
+      return config.invoke<T>(RIGHTKIT_LOGS_COLLECT_COMMAND, undefined);
+    });
   }
 
-  async function clear(): Promise<void> {
+  function clear(): Promise<void> {
     cancelTimer();
     queue = [];
     dropped = 0;
-    await config.invoke(RIGHTKIT_LOGS_CLEAR_COMMAND, undefined);
+    failedWrites = 0;
+    return serial(async () => {
+      // Events logged after clear() was called but before it ran stay queued.
+      await config.invoke(RIGHTKIT_LOGS_CLEAR_COMMAND, undefined);
+    });
   }
 
   return {

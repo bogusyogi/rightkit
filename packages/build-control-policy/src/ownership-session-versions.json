@@ -38,7 +38,7 @@
     "@rightkit/library-ui": "0.2.6",
     "@rightkit/license": "0.3.6",
     "@rightkit/lint": "0.2.2",
-    "@rightkit/logs": "0.1.7",
+    "@rightkit/logs": "0.1.8",
     "@rightkit/mail-ui": "0.2.2",
     "@rightkit/markdown-editor": "0.2.0",
     "@rightkit/media-gen-ui": "0.2.1",
@@ -200,7 +200,8 @@
     "@rightkit/logs": [
       "0.1.4",
       "0.1.5",
-      "0.1.6"
+      "0.1.6",
+      "0.1.7"
     ],
     "@rightkit/mail-ui": [
       "0.2.1"

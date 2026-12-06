@@ -297,7 +297,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `@rightkit/library-ui` | npm | 0.2.6 | 0.2.6 | 0.2.6 | ok |  | library-ui | Library list and reader over a host-supplied LibrarySource (no IPC); ScrapeRight queue screens on ./queue. |
 | `@rightkit/license` | npm | 0.3.6 | 0.3.6 | 0.3.6 | ok |  | licensing | Native licence invoke client & safe display views for Right Suite apps. |
 | `@rightkit/lint` | npm | 0.2.2 | 0.2.2 | 0.2.2 | ok | rightkit-lint |  | The RightKit lint rule set, the no-comments ratchet and the agent-prose ratchet every app runs. |
-| `@rightkit/logs` | npm | 0.1.7 | 0.1.7 | 0.1.7 | ok |  | structured-logging | Local-only structured logging and diagnostics client for Right Suite apps. |
+| `@rightkit/logs` | npm | 0.1.8 | 0.1.7 | 0.1.8 | staged, not yet published |  | structured-logging | Local-only structured logging and diagnostics client for Right Suite apps. |
 | `@rightkit/mail-ui` | npm | 0.2.2 | 0.2.2 | 0.2.2 | ok |  | mail-ui | Mail client UI: inbox, reader, compose editor, recipients, attachments, account switcher and the mail store. |
 | `@rightkit/markdown-editor` | npm | 0.2.0 | 0.2.0 | 0.2.0 | ok |  | markdown-editor | Markdown and MDX editor: ProseMirror WYSIWYG, source mode, math, diagrams and properties panel. |
 | `@rightkit/media-gen-ui` | npm | 0.2.1 | 0.2.1 | 0.2.1 | ok |  | media-gen-ui | Media-generation UI components (generate form, jobs, gallery, voices, models, recipes and production panels) over a host-supplied engine client. |

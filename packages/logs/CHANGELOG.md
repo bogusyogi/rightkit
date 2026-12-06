@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.8
+Correctness fixes (audit R2 W2-01, findings F02 and F03, bogusyogi/rightkit#2099). No export or option changes.
+
+- F02: field sanitisation is bounded and cycle-safe. A value is dropped past 6 levels of nesting, after 512 values in one event, or when it refers back to an object that contains it; an object is read for at most 64 keys and a string is scrubbed from its first 4,096 characters. Non-finite numbers become `null`. A getter or proxy that throws no longer breaks the caller: the event is kept without its fields. Before this, a cyclic or very deep field overflowed the stack inside `log()`.
+- F03: writes, `collectDiagnostics()` and `clear()` run one after another. `clear()` waits for a write already in flight, so cleared events cannot reappear, and `collectDiagnostics()` includes every event logged before it was called, even while a flush was running. A failed write is no longer silent: its events are counted and the next batch starts with a `logs_dropped` marker whose `dropped_count` includes them and whose `failed_write_count` names them.
+
 ## 0.1.7
 Additive; existing exports unchanged.
 
