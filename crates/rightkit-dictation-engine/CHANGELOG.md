@@ -2,6 +2,7 @@
 
 ## 0.3.0
 
+- A02 (Adrian, 7 December 2026; bogusyogi/rightkit#2099): `rightkit-dictation-runtime` is the one canonical path for the inference, command-host and runtime modules. This crate's re-exports of them are duplicates, documented as such in `lib.rs`, and are removed at its next major. Publishing this version is also what lets HeardRight lock one runtime: the published 0.2.1 still requires runtime `^0.2`, so HeardRight's lock carries runtime 0.3.0 and 0.2.10.
 - Breaking for dependents: dependency requirement `rightkit-dictation-runtime` 0.2 -> 0.3. 4ba45d868 raised the requirement to 0.3.0 without a version bump, so the published 0.2.1 still requires `^0.2.4` and an app on runtime 0.3.0 resolved both runtimes (HeardRight, 3 Dec). No source change in this crate since 0.2.1.
 
 ## 0.2.1

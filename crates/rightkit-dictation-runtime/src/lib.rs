@@ -1,5 +1,16 @@
 //! Sidecar worker, runtime state machine, JSON-RPC host, and diagnostics.
 
+// Crate-wide lint waivers, explained (finding A02; Adrian, 7 December 2026: "Explain or drop the
+// lint waiver now"). They came in with the engine moved from HeardRight, which is built and linted
+// only on macOS and Windows; this file cannot drop one without a clippy run on both, so each stays
+// with its reason and is reviewed at the next native clippy run (bogusyogi/rightkit#2099).
+// - too_many_arguments: `worker::capture_recovery::windows_capture_lifecycle_payload` and
+//   `worker::probe_decisions::observe_voice_chunk_with_terminal_silence` take more than seven
+//   parameters (counted from source on 7 December 2026).
+// - result_large_err, large_enum_variant, doc_lazy_continuation, manual_clamp: not yet traced to
+//   the items they cover (no native clippy run was possible when this note was written). They stay
+//   so that the macOS and Windows clippy rows, which deny warnings, do not go red unverified; the
+//   next native run with each removed in turn either drops it or names its items here.
 #![allow(
     clippy::result_large_err,
     clippy::large_enum_variant,

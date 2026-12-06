@@ -16,6 +16,12 @@
 pub mod host;
 pub use host::{configure_host, EngineHostConfig};
 
+// Canonical path (finding A02; Adrian, 7 December 2026: "one canonical path through
+// rightkit-dictation-runtime. Duplicate re-exports go at the next major."): every module below is
+// also re-exported by `rightkit_dictation_runtime`, which is the path to import from. These
+// duplicates stay for source compatibility and are removed at this crate's next major; a host that
+// still names `rightkit_dictation_engine::<module>` changes the crate name only.
+
 pub use rightkit_dictation_runtime::{crash_capture, owner_diagnostics};
 // The resident engine exists only where the runtime does (macOS and Windows).
 #[cfg(any(target_os = "macos", target_os = "windows"))]
