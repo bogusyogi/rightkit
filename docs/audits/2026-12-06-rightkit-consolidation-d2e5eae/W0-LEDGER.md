@@ -70,3 +70,19 @@ Full table and per-cell evidence: `ADOPTION-MATRIX-W0.md` beside this file. 90 c
 | W2-06 | device id first-launch race | `crates/rightkit-device` / `rightkit-credentials` | F16a |
 
 Held: F05 default flip (Adrian); A03 model-call cap (Prana lead + Adrian); F15 (release owner); F16c/F16d, A04 (Prana, H-1); F08 subpath, F07 neutral role, A02 API (design call + package owners); F10, F06 Pulse copy (app owners); A01 (crates.io check).
+
+## Held items decided, 7 December 2026
+
+Adrian, 7 December 2026, typed in the RightKit audit chat (claude.ai project "RightKit"). Recorded verbatim; tracking issue bogusyogi/rightkit#2099. These replace the "Held" line of section 5 for the items named.
+
+- F05: never retry before the server's Retry-After. Over the cap, return the error with the wait time. Validate the retry config. Minor bump.
+- A03: MODEL_CALLS_PER_DAY becomes a setting, default 200, worded as the user's own limit with where to change it.
+- F07: add a neutral host role at the lowest rank that never takes over, and move CTL_SPEECH_ROLE to it. Additive.
+- F08: speech, push-to-talk and microphone modules move to @rightkit/onboarding/speech. The root re-exports them for one minor, then drops them at the next major.
+- A02: one canonical path through rightkit-dictation-runtime. Explain or drop the lint waiver now. Duplicate re-exports go at the next major. HeardRight locks one version.
+- F10: ScrapeRight repoints to rightkit-logs. The compatibility path goes at the next major.
+- A01: check crates.io and act on the result.
+- F15 goes to the release agent. F16c, F16d and A04 follow docs/SERVICE-HOSTING.md row H-1.
+- docs/SERVICE-HOSTING.md is confirmed, including withdrawing the host rank. Change its status line to say so.
+
+Owners after this decision: F05, A03 (rightkit-assist half), F07, F08 (RightKit half), A02 (RightKit half), A01 — this audit lane. A03 Pulse half and F06 Pulse copy — bogusyogi/pulse. F08 repoints — bogusyogi/heardright, bogusyogi/coderight. A02 HeardRight lock — bogusyogi/heardright. F10 repoint — bogusyogi/scraperight. F15 — release agent (issue in this repository). F16c, F16d, A04 — held to SERVICE-HOSTING H-1.

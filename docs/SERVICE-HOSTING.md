@@ -2,7 +2,7 @@
 
 6 December 2026. An amendment to the R11 decision service, the Membrane hosting record and CodeRight's device-link plan. Documents only: nothing here is built, compiled or run, and this file is not permission to build, push, publish or install.
 
-**Status.** Adrian, 6 December 2026, in a claude.ai review chat: "We should have that hosted, like everything standardized." and, asked what the amendment was waiting for: "Why don't we just finish it now and do it and change the PR". Those words were typed outside the Pulse-linked chats, so each owning lead confirms them with him before applying this file, as with the rulings of 4 December. A document carries no approval.
+**Status.** Confirmed by Adrian, 7 December 2026, in the RightKit audit chat: "docs/SERVICE-HOSTING.md is confirmed, including withdrawing the host rank. Change its status line to say so." This includes the reversal of the OD1 host rank named below. His earlier words of 6 December: "We should have that hosted, like everything standardized." and "Why don't we just finish it now and do it and change the PR". Recorded in bogusyogi/rightkit#2099. A document still carries no build, push, publish or install approval.
 
 **The one thing this reverses.** The host rank in OD1, which he ratified on 4 December (`docs/DECISION-SERVICE.md` section 5 and section 16). It is named here so that he confirms the reversal knowingly. Everything else below restates what he has already ruled: the Membrane hosting record of 4 December and RL15 of 6 December.
 
