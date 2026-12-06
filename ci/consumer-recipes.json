@@ -3304,7 +3304,7 @@
       "pkId": "PK91",
       "id": "ci/consumers/rightkit-dictation-core/src/main.rs",
       "files": {
-        "Cargo.toml": "f716e1d8aecd00fcc502b0178d4b2b9a88dcb823a7e469075906af1acc17beec",
+        "Cargo.toml": "60b5bc7f07ed0b43e0d9cabb39b88fd68b2a18333d8394d45b462f8f23d5124b",
         "README.md": "d8bafb727a742ad45273efab4a6f466d74b0d6c2c6125212030818ef811f0195",
         "src/main.rs": "6c635537622a8598397ae3b0a963206a4745d9ec4fa0fdbbe0ff5725bbe9c7a9"
       },

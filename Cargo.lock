@@ -11437,7 +11437,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-dictation-core"
-version = "0.3.11"
+version = "0.3.12"
 dependencies = [
  "rightkit-credentials",
  "rightkit-fs",

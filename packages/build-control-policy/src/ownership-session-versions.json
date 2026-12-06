@@ -674,7 +674,7 @@
     "rightkit-device-link-types": "0.1.4",
     "rightkit-dictation-app-runtime": "0.3.3",
     "rightkit-dictation-command-host": "0.3.7",
-    "rightkit-dictation-core": "0.3.11",
+    "rightkit-dictation-core": "0.3.12",
     "rightkit-dictation-engine": "0.3.0",
     "rightkit-dictation-ffi": "0.2.1",
     "rightkit-dictation-inference": "0.2.5",
@@ -1456,7 +1456,8 @@
       "0.3.5",
       "0.3.7",
       "0.3.9",
-      "0.3.10"
+      "0.3.10",
+      "0.3.11"
     ],
     "rightkit-dictation-engine": [
       "0.2.1"
