@@ -141,7 +141,7 @@ test("GC-A35: broker builds are submitted before web-build runs and settle only 
 });
 
 test("GC-A35: the compile stage orders warm-up, web-build, identity, settle, sidecar staging and the app compile as the contract says", () => {
-  const gate = read("./bin/rightkit-gate.mjs");
+  const gate = read("./gate/legacy-main.mjs");
   const stageAt = gate.indexOf('else if (stage === "compile") {');
   const packageAt = gate.indexOf('else if (stage === "package") {', stageAt);
   const body = gate.slice(stageAt, packageAt);
@@ -169,7 +169,7 @@ test("GC-A35: the compile stage orders warm-up, web-build, identity, settle, sid
 test("AA04: a clippy/doc pass first starts the warm-up parked beside it and releases it as the pass's last broker job is sent", () => {
   // Pulse Tier 1 t8 (gate 0.6.97 c098aecd3): the warm-up started only after that pass returned; its startup, preflight and five
   // serial metadata calls left the broker idle 9.0 s before pulse-windows was sent.
-  const gate = read("./bin/rightkit-gate.mjs");
+  const gate = read("./gate/legacy-main.mjs");
   const stageAt = gate.indexOf('else if (stage === "compile") {');
   const body = gate.slice(stageAt, gate.indexOf('else if (stage === "package") {', stageAt));
   const parked = body.indexOf("parked: true }");

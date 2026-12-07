@@ -63,7 +63,7 @@ test("build-release and the gate honor RK_GATE_IGNORE_SEALED", () => {
   assert.match(build, /const sealedExists = !ignoreSealed && existsSync\(sealedManifestPath\);/);
   assert.match(build, /const sealed = !ignoreSealed && config\?\.app/);
   assert.match(build, /renameSync\(sealedDir, aside\);\s+\}\s+sealRelease\(/);
-  const gate = read("./bin/rightkit-gate.mjs");
+  const gate = read("./gate/legacy-main.mjs");
   assert.match(gate, /!ignoreSealed && receipt\.stages\.compile\?\.ok && compileStageReuse/);
   assert.match(gate, /stage === "compile" && !ignoreSealed && receipt\.stages\.compile\?\.ok/);
 });
@@ -95,7 +95,7 @@ test("packageHook signed-in-place receipt records changed binaries only, and the
 test("the worker records the hook's in-place signing; the gate reads both receipts and still verifies Authenticode; a dead parked build stops staging", () => {
   const worker = read("./release.mjs");
   assert.match(worker, /const hookBinaries = packageHookBinaries\(nativeAssembly\.packageHook, root\);\s+await runCommand\(nativeAssembly\.packageHook, root\);\s+if \(!opts\.dryRun\) writePackageHookSignedReceipt\(root, hookBinaries\);/);
-  const gate = read("./bin/rightkit-gate.mjs");
+  const gate = read("./gate/legacy-main.mjs");
   assert.match(gate, /for \(const receiptName of \["external-bin\.json", "package-hook-signed\.json"\]\)[^\n]+\n\s+await assertSignedInPlaceSigned\(o, ds\.path, packageSigned\);/);
   const web = gate.indexOf("ok = await stageWebBuildOnce(");
   const identity = gate.indexOf("ok = await stageWindowsIdentityOnce(");

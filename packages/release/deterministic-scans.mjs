@@ -581,7 +581,7 @@ export const ancestorConfigChanged = (ws, changed, pattern = ANCESTOR_RUST_CONFI
   const rel = dir === "." ? f : f.startsWith(`${dir}/`) ? f.slice(dir.length + 1) : null;
   return rel !== null && pattern.test(rel);
 }));
-export const SHARED_RUST_SCOPE_FILE = /^(ci\/rk-pipeline\.json|packages\/release\/(bin\/rightkit-gate|deterministic-scans|scan-digest|advisory-exceptions|crate-workspaces|lock-graph|cargo-target-shim)\.mjs)$/;
+export const SHARED_RUST_SCOPE_FILE = /^(ci\/rk-pipeline\.json|packages\/release\/(bin\/rightkit-gate|gate\/legacy-main|deterministic-scans|scan-digest|advisory-exceptions|crate-workspaces|lock-graph|cargo-target-shim)\.mjs)$/;
 const WORKSPACE_JS_FILE = /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc)$/;
 export const ESLINT_CONFIG_FILES = Object.freeze([
   "eslint.config.js", "eslint.config.mjs", ".eslintrc.json",
