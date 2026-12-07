@@ -13,6 +13,8 @@
 // tracked file is.
 
 import fs from "node:fs";
+import os from "node:os";
+import crypto from "node:crypto";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { planScans, runScans, scanFailures, scanDeferrals, scanToolPolicyFromPipeline } from "../deterministic-scans.mjs";
@@ -59,6 +61,38 @@ export function trackedFiles(root) {
   }
 }
 
+// A whole-tree plan is the same for every check of one commit, so `scan` keeps it beside the temp folder,
+// keyed by the commit's tree, the host and the planner's own bytes. The gate runs a few hundred scans of
+// one commit; each would otherwise plan every tracked file again. Never used when files are named.
+function treeId(root) {
+  try {
+    const status = execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: root, encoding: "utf8", windowsHide: true });
+    if (status.trim()) return null;
+    return execFileSync("git", ["rev-parse", "HEAD^{tree}"], { cwd: root, encoding: "utf8", windowsHide: true }).trim();
+  } catch { return null; }
+}
+const PLANNER_DIGEST = (() => {
+  const hash = crypto.createHash("sha256");
+  for (const f of ["../deterministic-scans.mjs", "./scan-steps.mjs"]) { try { hash.update(fs.readFileSync(new URL(f, import.meta.url))); } catch { hash.update(f); } }
+  return hash.digest("hex").slice(0, 16);
+})();
+
+export function memoPlan(root, { platform = process.platform, includeTests = false, dir = path.join(os.tmpdir(), "rk-scan-plans") } = {}) {
+  const tree = treeId(root);
+  const file = tree ? path.join(dir, `${tree}-${platform}-${includeTests ? "t" : "n"}-${PLANNER_DIGEST}-${crypto.createHash("sha256").update(path.resolve(root)).digest("hex").slice(0, 12)}.json`) : null;
+  if (file) { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { /* plan it */ } }
+  const planned = plan(root, { platform, includeTests });
+  if (file) {
+    try {
+      fs.mkdirSync(dir, { recursive: true });
+      const tmp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(planned));
+      fs.renameSync(tmp, file);
+    } catch { /* a plan not kept is planned again next time */ }
+  }
+  return planned;
+}
+
 export function plan(root, { files = null, platform = process.platform, includeTests = false } = {}) {
   return planScans({
     changed: files ?? trackedFiles(root), contentRoot: root, liveRoot: root, platform, includeTests,
@@ -90,7 +124,7 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
   awaitedEnrolment ??= await import("../scan-tool-enrolment.mjs");
   awaitedRoots ??= await import("../managed-roots.mjs");
   const root = path.resolve(cwd);
-  const planned = plan(root, { files: files.length ? files.map((f) => f.split(path.sep).join("/")) : null });
+  const planned = files.length ? plan(root, { files: files.map((f) => f.split(path.sep).join("/")) }) : memoPlan(root);
   const rows = planned.scans.filter((s) => s.class === "A" && (s.id === id || (ruleOf(s.id) === id && !id.includes(":"))));
   if (!rows.length) { out(`scan ${id}: nothing to check`); return 0; }
   const deferred = rows.filter((s) => s.deferred);
