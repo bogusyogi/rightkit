@@ -15,7 +15,7 @@ use std::sync::Mutex;
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
 
-impl Drop for Secret {
+impl   Drop   for Secret{
     fn drop(&mut self) {
         let mut bytes = std::mem::take(&mut self.0).into_bytes();
         bytes.iter_mut().for_each(|b| *b = 0);
