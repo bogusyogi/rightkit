@@ -130,6 +130,12 @@ pub const KEY_ASSISTANT_QUIET_HOURS: &str = "assistantQuietHours";
 pub const DEFAULT_ASSISTANT_RECENT_INPUT: u64 = 120;
 pub const DEFAULT_ASSISTANT_ESCALATE: u64 = 180;
 pub const HARD_ASSISTANT_SECONDS: u64 = 3600;
+/// Your own daily limit on the assistant's model calls, one UTC day (A03, Adrian 7 December 2026). Default 200, owner-only,
+/// because raising it lets the assistant spend more. The noticing poll stops asking the model for the rest of the day at it.
+pub const KEY_ASSISTANT_MODEL_CALLS_PER_DAY: &str = "assistantModelCallsPerDay";
+/// The default and ceiling of `assistantModelCallsPerDay`. A value below 1 or unreadable is the default.
+pub const DEFAULT_ASSISTANT_MODEL_CALLS_PER_DAY: u64 = 200;
+pub const HARD_ASSISTANT_MODEL_CALLS_PER_DAY: u64 = 10_000;
 /// `screen.observe`'s switch, needed in addition to `remoteTools`. Off by default.
 pub const KEY_SCREEN_OBSERVE: &str = "remoteScreenObserve";
 /// `screen.act`'s own tier-3 switch, needed in addition to `remoteTools`. Off by default.
@@ -285,6 +291,7 @@ pub const PROTECTED_KEYS: &[&str] = &[
     KEY_ASSISTANT_RECENT_INPUT,
     KEY_ASSISTANT_ESCALATE,
     KEY_ASSISTANT_QUIET_HOURS,
+    KEY_ASSISTANT_MODEL_CALLS_PER_DAY,
     KEY_TOOLS,
     KEY_AGENT_SPECIALISTS,
     KEY_AGENT_MEMORY_SCOPED,
@@ -457,6 +464,8 @@ pub struct Settings {
     pub assistant_escalate_secs: u64,
     /// `assistantQuietHours`: `HH:MM-HH:MM zone` lines.
     pub assistant_quiet_hours: Vec<String>,
+    /// `assistantModelCallsPerDay`: your own daily limit on the assistant's model calls. Default 200.
+    pub assistant_model_calls_per_day: u64,
 }
 
 impl Default for Settings {
@@ -492,6 +501,7 @@ impl Default for Settings {
             assistant_recent_input_secs: DEFAULT_ASSISTANT_RECENT_INPUT,
             assistant_escalate_secs: DEFAULT_ASSISTANT_ESCALATE,
             assistant_quiet_hours: Vec::new(),
+            assistant_model_calls_per_day: DEFAULT_ASSISTANT_MODEL_CALLS_PER_DAY,
             terminals: false,
             term_standing: false,
             term_allow: Vec::new(),
@@ -639,6 +649,11 @@ impl Settings {
                 HARD_ASSISTANT_SECONDS,
             ),
             assistant_quiet_hours: text_list(&published[KEY_ASSISTANT_QUIET_HOURS]),
+            assistant_model_calls_per_day: cap(
+                &published[KEY_ASSISTANT_MODEL_CALLS_PER_DAY],
+                DEFAULT_ASSISTANT_MODEL_CALLS_PER_DAY,
+                HARD_ASSISTANT_MODEL_CALLS_PER_DAY,
+            ),
             terminals: published[KEY_TERMINALS].as_bool() == Some(true),
             term_standing: published[KEY_TERM_STANDING].as_bool() == Some(true),
             term_allow: text_list(&published[KEY_TERM_ALLOW]),
