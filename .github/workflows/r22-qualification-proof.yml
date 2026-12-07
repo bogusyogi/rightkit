@@ -1,0 +1,40 @@
+name: R2.2 migration baseline proof
+on:
+  push:
+    branches: [qualification/release-gate-r22]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: rightkit
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: bogusyogi/rustright
+          ref: 3a2d0bb4b01343dbac2d5b9525caf9e22094d346
+          persist-credentials: false
+          path: rustright
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
+        with:
+          components: rustfmt, clippy
+      - name: Verify the unchanged audit and run its real Cargo proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd rightkit/docs/audits/2026-12-06-release-gate-R2.2
+          sha256sum -c SHA256SUMS.txt
+          git -C "$GITHUB_WORKSPACE/rustright" rev-parse HEAD
+          go version
+          cargo --version
+          cargo fmt --version
+          cargo clippy --version
+          sh proof/assert.sh "$GITHUB_WORKSPACE/rustright/qualification-gate/src" "$RUNNER_TEMP/r22-proof" || { cat "$RUNNER_TEMP/r22-proof/assert-transcript.txt"; exit 1; }
