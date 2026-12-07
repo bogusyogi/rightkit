@@ -13,6 +13,12 @@ Compiled and clippy-clean on Linux (stable, ignoring the 1.98 floor). Not instal
   - `key_values_need_approval` is true when any payee, amount, recipient or target traces to a third party.
 - `principal::still_open(journal_open, journal_revision, acting_on_revision)` is the liveness read before acting from stored state (`01` section 8).
 
+- R11 A8 (intent-and-work `03` section 1).
+  - `Period` and `PeriodKind` cover monthly, quarterly and yearly periods, with keys like `2026-11`, `2026-Q4` and `2026`. A period is the business period, not the month of filing.
+  - `periods_owed(kind, watermark, today)` returns every period after the watermark up to the current one, so one catch-up run skips no owed period.
+  - `DueRule::resolve` gives the day N months after the period ends, clamped to the month's length, in the jurisdiction's time zone. Without a source the date is `Unverified` and never invented.
+  - `PeriodEvidence::complete` needs a filing acknowledgment plus either a payment receipt or nil-liability evidence; filing and payment are kept apart.
+
 ## 0.1.4
 
 Compiled and clippy-clean on Linux (stable, ignoring the 1.98 floor). Not installed; no journey run. Additive: every existing type, field and wire form is unchanged, and `TaskLinks` and `Responsibility` are not touched.

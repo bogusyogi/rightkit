@@ -633,3 +633,216 @@ impl IndependentReview {
         Ok(())
     }
 }
+
+/// How long one period of a recurring duty is (R11 A8; intent-and-work `03` section 1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PeriodKind {
+    /// `YYYY-MM`.
+    Monthly,
+    /// `YYYY-Qn`.
+    Quarterly,
+    /// `YYYY`.
+    Yearly,
+}
+
+/// One business period: the year and its first month. A tax period, not the month of filing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Period {
+    pub kind: PeriodKind,
+    pub year: i32,
+    /// 1 to 12: the period's first month.
+    pub first_month: u8,
+}
+
+impl Period {
+    /// The period that contains `year`-`month`.
+    pub fn containing(kind: PeriodKind, year: i32, month: u8) -> Option<Period> {
+        if !(1..=12).contains(&month) {
+            return None;
+        }
+        let first_month = match kind {
+            PeriodKind::Monthly => month,
+            PeriodKind::Quarterly => (month - 1) / 3 * 3 + 1,
+            PeriodKind::Yearly => 1,
+        };
+        Some(Period {
+            kind,
+            year,
+            first_month,
+        })
+    }
+
+    /// The period key: `2026-11`, `2026-Q4` or `2026`.
+    pub fn key(&self) -> String {
+        match self.kind {
+            PeriodKind::Monthly => format!("{:04}-{:02}", self.year, self.first_month),
+            PeriodKind::Quarterly => {
+                format!("{:04}-Q{}", self.year, (self.first_month - 1) / 3 + 1)
+            }
+            PeriodKind::Yearly => format!("{:04}", self.year),
+        }
+    }
+
+    /// Reads a key back; `None` for one that is not of this kind.
+    pub fn parse(kind: PeriodKind, key: &str) -> Option<Period> {
+        let year = |text: &str| -> Option<i32> {
+            (text.len() == 4 && text.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| text.parse().ok())
+                .flatten()
+        };
+        match kind {
+            PeriodKind::Monthly => {
+                let (y, m) = key.split_once('-')?;
+                let month: u8 = (m.len() == 2).then(|| m.parse().ok()).flatten()?;
+                Period::containing(kind, year(y)?, month).filter(|p| p.first_month == month)
+            }
+            PeriodKind::Quarterly => {
+                let (y, q) = key.split_once("-Q")?;
+                let quarter: u8 = (q.len() == 1).then(|| q.parse().ok()).flatten()?;
+                (1..=4)
+                    .contains(&quarter)
+                    .then(|| Period::containing(kind, year(y)?, (quarter - 1) * 3 + 1))
+                    .flatten()
+            }
+            PeriodKind::Yearly => Period::containing(kind, year(key)?, 1),
+        }
+    }
+
+    fn months(&self) -> u8 {
+        match self.kind {
+            PeriodKind::Monthly => 1,
+            PeriodKind::Quarterly => 3,
+            PeriodKind::Yearly => 12,
+        }
+    }
+
+    /// The period after this one.
+    pub fn next(&self) -> Period {
+        let (year, month) = add_months(self.year, self.first_month, self.months());
+        Period {
+            kind: self.kind,
+            year,
+            first_month: month,
+        }
+    }
+
+    /// The year and month of the period's last month.
+    pub fn last_month(&self) -> (i32, u8) {
+        add_months(self.year, self.first_month, self.months() - 1)
+    }
+}
+
+fn add_months(year: i32, month: u8, add: u8) -> (i32, u8) {
+    let zero_based = i32::from(month) - 1 + i32::from(add);
+    (
+        year + zero_based.div_euclid(12),
+        (zero_based.rem_euclid(12) + 1) as u8,
+    )
+}
+
+fn days_in_month(year: i32, month: u8) -> u8 {
+    match month {
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Every period owed after the watermark (the last period created), up to and including the
+/// period that contains today (`today_year`, `today_month`). With no watermark only the current
+/// period is owed. One catch-up run creates one occurrence per period, so none is skipped.
+pub fn periods_owed(
+    kind: PeriodKind,
+    watermark: Option<&str>,
+    today_year: i32,
+    today_month: u8,
+) -> Vec<Period> {
+    let Some(current) = Period::containing(kind, today_year, today_month) else {
+        return Vec::new();
+    };
+    let mut next = match watermark.and_then(|key| Period::parse(kind, key)) {
+        Some(last) => last.next(),
+        None => current,
+    };
+    let mut owed = Vec::new();
+    while next <= current && owed.len() < 1200 {
+        owed.push(next);
+        next = next.next();
+    }
+    owed
+}
+
+/// A due-date rule: the given day of the month that falls `months_after_period_end` after the
+/// period's last month, in a jurisdiction's time zone (R11 A8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DueRule {
+    pub months_after_period_end: u8,
+    pub day: u8,
+    pub time_zone: String,
+    /// Where the rule comes from (a statute, a notification, a portal guide). Without one the
+    /// date is never shown as known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    pub version: u32,
+}
+
+/// A resolved due date.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum DueResolution {
+    /// `YYYY-MM-DD` in `time_zone`, from a rule with a source.
+    Verified {
+        date: String,
+        time_zone: String,
+        source: String,
+        version: u32,
+    },
+    /// No verified source: shown as "due date unverified", never a made-up date.
+    Unverified,
+}
+
+impl DueRule {
+    pub fn resolve(&self, period: &Period) -> DueResolution {
+        let Some(source) = self.source.as_ref().filter(|s| !s.trim().is_empty()) else {
+            return DueResolution::Unverified;
+        };
+        if self.day == 0 {
+            return DueResolution::Unverified;
+        }
+        let (end_year, end_month) = period.last_month();
+        let (year, month) = add_months(end_year, end_month, self.months_after_period_end);
+        let day = self.day.min(days_in_month(year, month));
+        DueResolution::Verified {
+            date: format!("{year:04}-{month:02}-{day:02}"),
+            time_zone: self.time_zone.clone(),
+            source: source.clone(),
+            version: self.version,
+        }
+    }
+}
+
+/// What has been accepted as evidence for one period, with filing and payment kept apart.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeriodEvidence {
+    pub period_key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filing_ack: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment_receipt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nil_liability: Option<String>,
+}
+
+impl PeriodEvidence {
+    /// Done only with a filing acknowledgment and either a payment receipt or nil-liability
+    /// evidence. Payment does not prove filing, filing does not prove payment, and a reminder's
+    /// acknowledgment is not evidence.
+    pub fn complete(&self) -> bool {
+        self.filing_ack.is_some()
+            && (self.payment_receipt.is_some() || self.nil_liability.is_some())
+    }
+}
