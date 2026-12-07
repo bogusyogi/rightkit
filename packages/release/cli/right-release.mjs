@@ -117,6 +117,12 @@ try {
   process.exit(125);
 }
 
+// R2.2 step 1: the rule runner and the step list the gate runs. They are the check itself, so no green check guards them.
+if (first === "scan" || first === "steps") {
+  const { scanCommand, stepsCommand } = await import("../gate/scan-steps.mjs");
+  process.exit(await (first === "scan" ? scanCommand : stepsCommand)(args.slice(1)));
+}
+
 if (!helpOrVersion) await requireGreenCheck();
 
 if (first === "--version" || first === "-v") {
