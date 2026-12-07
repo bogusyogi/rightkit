@@ -11727,7 +11727,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-embed"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "objc2",
  "objc2-core-ml",

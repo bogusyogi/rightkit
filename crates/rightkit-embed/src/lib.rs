@@ -40,4 +40,7 @@ pub use fusion::{reciprocal_rank_fusion, RRF_K};
 #[cfg(feature = "vector")]
 pub use resident::ResidentIndex;
 #[cfg(feature = "vector")]
-pub use vector::{cosine_similarity, Nearest, VectorError, VectorStore, DEFAULT_VECTOR_DIM};
+pub use vector::{
+    cosine_similarity, ExecutionIdentity, IdentifiedPut, IdentifiedVector, Nearest, Purged,
+    VectorError, VectorIdentity, VectorStore, DEFAULT_VECTOR_DIM,
+};

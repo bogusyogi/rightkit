@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.2
+
+Compiled and clippy-clean on Linux with the `vector` feature (stable, ignoring the 1.98 floor); not installed, no journey run. Additive: the existing `rightkit_vectors` table and every method on it are unchanged.
+
+- RK-D25, two vector keys (binding section 7, B-J16). `VectorStore::put_identified(record_id, revision, &VectorIdentity, vector, &ExecutionIdentity)` stores the vector once under its identity and keeps a separate association from record id and revision to that identity. The identity is scope, content hash, `pipeline_id` and stored form, so deduplication stops at a scope partition. When a record moves to a new identity, an old vector that no other record uses is removed.
+- `purge_record(scope, record_id)` removes the association, then the vector if it is orphaned. Both happen in one transaction.
+- `get_identified` returns the vector with its revision and execution identity: backend, binary, accelerator and parity result, stored beside it.
+- `nearest_identified(scope, pipeline_id, query, limit)` searches records inside one scope.
+- `identity_count` returns the number of stored identities.
+
 ## 0.7.1
 
 - Released with the `rightkit-fs` 0.5 dependency already on main (the published previous version still required `rightkit-fs` ^0.4, so consumers carried two `rightkit-fs` versions; bogusyogi/pulse#643).

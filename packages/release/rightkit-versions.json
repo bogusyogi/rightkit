@@ -688,7 +688,7 @@
     "rightkit-docs": "0.1.6",
     "rightkit-doctor": "0.2.0",
     "rightkit-document-workspace": "0.2.1",
-    "rightkit-embed": "0.7.1",
+    "rightkit-embed": "0.7.2",
     "rightkit-engine-host": "0.2.1",
     "rightkit-evidence": "0.1.1",
     "rightkit-evidence-application": "0.2.0",
@@ -1529,7 +1529,8 @@
       "0.5.0",
       "0.6.0",
       "0.6.1",
-      "0.7.0"
+      "0.7.0",
+      "0.7.1"
     ],
     "rightkit-ffmpeg": [
       "0.2.6",
