@@ -10459,12 +10459,13 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-tools"
-version = "0.4.7"
+version = "0.4.8"
 dependencies = [
  "object",
  "rightkit-automation",
  "rightkit-browser",
  "rightkit-daemon",
+ "rightkit-db",
  "rightkit-fs",
  "rightkit-logs",
  "rightkit-mcp",

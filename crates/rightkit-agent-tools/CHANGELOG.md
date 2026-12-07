@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.8
+
+- Additive, Breaking: none.
+- Added (Grants decision, 7 December 2026, bogusyogi/rightkit#2126 step 1): `grants`, the one grant record. A `Grant` holds a caller's level, scopes, tool patterns and enabled skills (`SkillGrant`, pinned to version and digest) and is revocable. `GrantView` is the read-only view other crates consume (the agent gateway's levels and scopes become views of it; no second grant store). Every change goes to the `GrantJournal`s as a content-free `GrantEvent`. `Toolbox::allow_grant` applies an active grant's tool patterns to the allowlist.
+- Added, feature `grants-sqlite` (off by default): `grants::SqliteGrants` keeps the record in the host's SQLite database (`GRANTS_SCHEMA`: `tool_grants`, `tool_grant_scopes`, `tool_grant_tools`, `tool_grant_skills`) with `create`, `import` (a one-time migration keeping times), `set_level`, `set_scopes`, `set_tools`, `enable_skill`, `disable_skill` and `revoke`, one transaction per write.
+
 ## 0.4.7
 
 - R11 A24 (Prana TGW-2, bogusyogi/pulse#835): receipts at the tool boundary are kept as typed episodes for Ledger (Membrane memory/03 section 4). `Toolbox::add_episode_sink` and `Toolbox::call_in_episode(caller, name, args, cancel, &EpisodeContext)`; `call` and `call_cancellable` are unchanged and send an episode with an empty context. A `ToolEpisode` records the task reference, objective, expected state, inputs by reference and revision, caller, agent, tool, subject, effect, `EffectStatus` (intended, done, uncertain, reconciled), argument and output key names and output size (never values), versions, `FailureClass`, predecessors and whether they were verified. Unknown stays unknown: a tool that changes something and fails after it started is `Uncertain`, and `verified_postcondition` is left empty for a verifier to fill. With no sink, no episodes are made. Compiled and clippy-clean on Linux.

@@ -635,6 +635,10 @@
         [
           "--features",
           "demo"
+        ],
+        [
+          "--features",
+          "grants-sqlite"
         ]
       ],
       "checkFeatureSets": [

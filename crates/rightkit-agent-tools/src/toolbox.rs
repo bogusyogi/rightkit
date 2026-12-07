@@ -277,6 +277,14 @@ impl Toolbox {
         self
     }
 
+    /// Let the grant's caller use the grant's tool patterns. A revoked grant adds nothing.
+    pub fn allow_grant(&mut self, grant: &crate::grants::Grant) -> &mut Self {
+        if grant.is_active() {
+            self.allow(&grant.caller, grant.tools.iter().cloned());
+        }
+        self
+    }
+
     pub fn set_admission(&mut self, hook: Arc<dyn ToolAdmission>) -> &mut Self {
         self.admission = Some(hook);
         self
