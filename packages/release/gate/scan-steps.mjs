@@ -201,9 +201,15 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   // step installs them from the frozen lockfile, keyed on the lockfile and every manifest it covers.
   const tracked = trackedFiles(root);
   const setup = [];
-  if (tracked.includes("pnpm-lock.yaml")) {
-    const reads = tracked.filter((f) => f === "pnpm-lock.yaml" || f === "pnpm-workspace.yaml" || f === ".npmrc" || f === "package.json" || (f.endsWith("/package.json") && !f.includes("node_modules/")));
-    setup.push({ cmd: "pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile", reads });
+  // One install per pnpm lock root (RightKit has four: the root, e2e-app, desktop-app-template, sync-worker).
+  const lockRoots = tracked.filter((f) => f === "pnpm-lock.yaml" || f.endsWith("/pnpm-lock.yaml")).map((f) => path.posix.dirname(f)).sort();
+  const rootOf = (f) => lockRoots.filter((r) => r === "." || f.startsWith(`${r}/`)).sort((a, b) => b.length - a.length)[0];
+  for (const lockRoot of lockRoots) {
+    const prefix = lockRoot === "." ? "" : `${lockRoot}/`;
+    const own = ["pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc", "package.json"].map((n) => `${prefix}${n}`);
+    const reads = tracked.filter((f) => own.includes(f) || (f.endsWith("/package.json") && f.startsWith(prefix) && rootOf(f) === lockRoot));
+    const dir = lockRoot === "." ? "" : ` --dir ${lockRoot}`;
+    setup.push({ cmd: `pnpm${dir} install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`, reads });
   }
   for (const w of workspaces.values()) if (setup.length) w.setup = setup;
   const list = {
@@ -216,7 +222,8 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   return { list, notes, rows: planned.scans.length };
 }
 
-export async function stepsCommand(argv, { cwd = process.cwd(), out = (l) => process.stdout.write(l), err = (l) => console.error(l) } = {}) {
+// Written synchronously: the CLI exits right after, and an asynchronous write to a pipe is cut at 64 KiB.
+export async function stepsCommand(argv, { cwd = process.cwd(), out = (l) => fs.writeSync(1, l), err = (l) => console.error(l) } = {}) {
   const value = (flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
   const host = value("--host");
   const root = path.resolve(cwd, value("--root") ?? ".");
