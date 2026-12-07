@@ -2562,7 +2562,7 @@
       "files": {
         "Cargo.toml": "f7e832b5a7f7644b84d9cb06af88d8c4d2d234844a2540c05c68fd6c1117eb21",
         "README.md": "88ef4a07a2bd563cdb00ab9cb3a40214eee67892928d26fb7f09d2e4caf16ef0",
-        "src/main.rs": "b484a5172fd6af0adfeb6df7ebdb84178cd0befee514ca9afdb3a6b44cbcefcc"
+        "src/main.rs": "a459fd9ad0a42c412d5a3593472e45fe1fedf1644f609322dab7f5580b57d91e"
       },
       "aggregateSha256": "c8fd67709a77fcac12ca27cfd2035d2aba0f2291d6dc03a99eaba968df7c63d0"
     },
