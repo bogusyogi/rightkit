@@ -15,9 +15,9 @@ Status values compare each pin with the latest published version (registry-recor
 
 ## Summary
 
-- Packages in RightKit: 293 (241 crates, 52 npm packages).
-- Packages with at least one app pin: 0.
-- App pins: 0. Stale: 0. Ahead of published: 0. Unpublished: 0. Local: 0. Git: 0. Unparsed: 0.
+- Packages in RightKit: 302 (250 crates, 52 npm packages).
+- Packages with at least one app pin: 146.
+- App pins: 412. Stale: 233. Ahead of published: 0. Unpublished: 0. Local: 0. Git: 0. Unparsed: 0.
 - Vendored copies of RightKit packages inside app repos: 0.
 - App and package pairs with more than one requirement: 0.
 
@@ -27,69 +27,69 @@ Status values compare each pin with the latest published version (registry-recor
 |---|---|---|---|---|---|---|
 | `rightkit-adapt` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
 | `rightkit-adapt-taste` | crates.io | 0.1.3 | 0.1.3 | 0 | none | - |
-| `rightkit-agent-coding-tools` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
-| `rightkit-agent-config` | crates.io | 0.1.6 | 0.1.6 | 0 | none | - |
-| `rightkit-agent-daemon` | crates.io | 0.2.0 | 0.2.0 | 0 | none | - |
+| `rightkit-agent-coding-tools` | crates.io | 0.2.1 | 0.2.1 | 1 | coderight | - |
+| `rightkit-agent-config` | crates.io | 0.1.6 | 0.1.6 | 1 | coderight | - |
+| `rightkit-agent-daemon` | crates.io | 0.2.0 | 0.2.0 | 1 | coderight | - |
 | `rightkit-agent-demo` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
 | `rightkit-agent-engine` | crates.io | 0.2.0 | 0.2.0 | 0 | none | - |
 | `rightkit-agent-engine-api-integrations` | crates.io | 0.1.6 | 0.1.6 | 0 | none | - |
-| `rightkit-agent-engine-api-platform` | crates.io | 0.1.3 | 0.1.3 | 0 | none | - |
+| `rightkit-agent-engine-api-platform` | crates.io | 0.1.3 | 0.1.3 | 1 | coderight | - |
 | `rightkit-agent-engine-api-sessions` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
 | `rightkit-agent-engine-api-workflows` | crates.io | 0.2.2 | 0.2.2 | 0 | none | - |
-| `rightkit-agent-engine-attention` | crates.io | 0.2.3 | 0.2.2 | 0 | none | - |
-| `rightkit-agent-engine-cli` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
-| `rightkit-agent-engine-core` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
-| `rightkit-agent-engine-history` | crates.io | 0.1.6 | 0.1.6 | 0 | none | - |
-| `rightkit-agent-engine-mobile-runtime` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
-| `rightkit-agent-engine-protocol` | crates.io | 0.4.1 | 0.4.1 | 0 | none | - |
-| `rightkit-agent-engine-runtime-middleware` | crates.io | 0.1.4 | 0.1.4 | 0 | none | - |
-| `rightkit-agent-engine-runtime-resources` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
-| `rightkit-agent-engine-storage` | crates.io | 0.3.1 | 0.3.1 | 0 | none | - |
-| `rightkit-agent-engine-tasks` | crates.io | 0.3.0 | 0.3.0 | 0 | none | - |
-| `rightkit-agent-gateway` | crates.io | 0.3.2 | 0.3.1 | 0 | none | - |
-| `rightkit-agent-host-traits` | crates.io | 0.1.3 | 0.1.3 | 0 | none | - |
+| `rightkit-agent-engine-attention` | crates.io | 0.2.4 | 0.2.4 | 1 | coderight | 1 stale |
+| `rightkit-agent-engine-cli` | crates.io | 0.1.1 | 0.1.1 | 1 | coderight | - |
+| `rightkit-agent-engine-core` | crates.io | 0.2.1 | 0.2.1 | 1 | coderight | - |
+| `rightkit-agent-engine-history` | crates.io | 0.1.6 | 0.1.6 | 1 | coderight | - |
+| `rightkit-agent-engine-mobile-runtime` | crates.io | 0.1.2 | 0.1.2 | 1 | coderight | - |
+| `rightkit-agent-engine-protocol` | crates.io | 0.4.1 | 0.4.1 | 1 | coderight | - |
+| `rightkit-agent-engine-runtime-middleware` | crates.io | 0.1.4 | 0.1.4 | 1 | coderight | - |
+| `rightkit-agent-engine-runtime-resources` | crates.io | 0.1.2 | 0.1.2 | 1 | coderight | - |
+| `rightkit-agent-engine-storage` | crates.io | 0.3.1 | 0.3.1 | 1 | coderight | - |
+| `rightkit-agent-engine-tasks` | crates.io | 0.3.0 | 0.3.0 | 1 | coderight | - |
+| `rightkit-agent-gateway` | crates.io | 0.3.3 | 0.3.3 | 0 | none | - |
+| `rightkit-agent-host-traits` | crates.io | 0.1.3 | 0.1.3 | 1 | coderight | - |
 | `rightkit-agent-learning` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
-| `rightkit-agent-local-models` | crates.io | 0.1.5 | 0.1.3 | 0 | none | - |
-| `rightkit-agent-orchestration` | crates.io | 0.1.9 | 0.1.8 | 0 | none | - |
+| `rightkit-agent-local-models` | crates.io | 0.1.7 | 0.1.7 | 0 | none | - |
+| `rightkit-agent-orchestration` | crates.io | 0.1.9 | 0.1.9 | 1 | coderight | 1 stale |
 | `rightkit-agent-orchestration-handoff` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
 | `rightkit-agent-plugins` | crates.io | 0.1.4 | 0.1.4 | 0 | none | - |
-| `rightkit-agent-policy` | crates.io | 0.2.4 | 0.2.4 | 0 | none | - |
-| `rightkit-agent-recipes` | crates.io | 0.1.3 | 0.1.3 | 0 | none | - |
-| `rightkit-agent-server` | crates.io | 0.3.3 | 0.3.3 | 0 | none | - |
-| `rightkit-agent-skills` | crates.io | 0.2.0 | 0.2.0 | 0 | none | - |
-| `rightkit-agent-task-contract` | crates.io | 0.1.3 | 0.1.2 | 0 | none | - |
-| `rightkit-agent-task-journal` | crates.io | 0.1.2 | 0.1.1 | 0 | none | - |
-| `rightkit-agent-telemetry` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
-| `rightkit-agent-tools` | crates.io | 0.4.5 | 0.4.4 | 0 | none | - |
+| `rightkit-agent-policy` | crates.io | 0.2.4 | 0.2.4 | 1 | coderight | - |
+| `rightkit-agent-recipes` | crates.io | 0.1.4 | 0.1.4 | 1 | coderight | 1 stale |
+| `rightkit-agent-server` | crates.io | 0.3.3 | 0.3.3 | 1 | coderight | - |
+| `rightkit-agent-skills` | crates.io | 0.2.1 | 0.2.1 | 1 | coderight | 1 stale |
+| `rightkit-agent-task-contract` | crates.io | 0.1.3 | 0.1.3 | 0 | none | - |
+| `rightkit-agent-task-journal` | crates.io | 0.1.3 | 0.1.2 | 0 | none | - |
+| `rightkit-agent-telemetry` | crates.io | 0.1.1 | 0.1.1 | 1 | coderight | - |
+| `rightkit-agent-tools` | crates.io | 0.4.7 | 0.4.4 | 2 | coderight, heardright | - |
 | `rightkit-agent-transcript` | crates.io | 0.1.4 | 0.1.4 | 0 | none | - |
-| `rightkit-agents` | crates.io | 0.3.0 | 0.3.0 | 0 | none | - |
+| `rightkit-agents` | crates.io | 0.3.0 | 0.3.0 | 1 | coderight | - |
 | `rightkit-ai-accounts` | crates.io | 0.1.6 | 0.1.6 | 0 | none | - |
-| `rightkit-ai-keys` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
+| `rightkit-ai-keys` | crates.io | 0.1.1 | 0.1.1 | 1 | heardright | - |
 | `rightkit-align` | private | 0.1.0 | none recorded | 0 | none | - |
-| `rightkit-android` | crates.io | 0.3.5 | 0.3.3 | 0 | none | - |
+| `rightkit-android` | crates.io | 0.3.5 | 0.3.5 | 0 | none | - |
 | `rightkit-app-host` | crates.io | 0.1.3 | 0.1.3 | 0 | none | - |
-| `rightkit-app-icon` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
-| `rightkit-app-lock` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
+| `rightkit-app-icon` | crates.io | 0.1.1 | 0.1.1 | 1 | heardright | - |
+| `rightkit-app-lock` | crates.io | 0.1.2 | 0.1.2 | 1 | mailright | 1 stale |
 | `rightkit-app-manager` | crates.io | 0.2.5 | 0.2.5 | 0 | none | - |
-| `rightkit-app-settings` | crates.io | 0.4.5 | 0.4.5 | 0 | none | - |
-| `rightkit-app-update` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
+| `rightkit-app-settings` | crates.io | 0.4.5 | 0.4.5 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 6 stale |
+| `rightkit-app-update` | crates.io | 0.2.1 | 0.2.1 | 1 | coderight | - |
 | `rightkit-apple-ops` | crates.io | 0.2.0 | 0.2.0 | 0 | none | - |
-| `rightkit-approvals` | crates.io | 0.2.3 | 0.2.2 | 0 | none | - |
-| `rightkit-asr` | crates.io | 0.5.4 | 0.5.4 | 0 | none | - |
+| `rightkit-approvals` | crates.io | 0.2.4 | 0.2.4 | 0 | none | - |
+| `rightkit-asr` | crates.io | 0.5.4 | 0.5.4 | 1 | heardright | - |
 | `rightkit-assist` | crates.io | 0.1.2 | 0.1.1 | 0 | none | - |
-| `rightkit-audio` | crates.io | 0.4.6 | 0.4.6 | 0 | none | - |
+| `rightkit-audio` | crates.io | 0.4.7 | 0.4.7 | 2 | coderight, heardright | 2 stale |
 | `rightkit-autoedit` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
-| `rightkit-automation` | crates.io | 0.7.9 | 0.7.6 | 0 | none | - |
+| `rightkit-automation` | crates.io | 0.7.9 | 0.7.8 | 1 | heardright | 3 stale |
 | `rightkit-autostart` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
-| `rightkit-bench` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
-| `rightkit-bot-messaging` | crates.io | 0.3.2 | 0.3.2 | 0 | none | - |
-| `rightkit-browser` | crates.io | 0.3.15 | 0.3.14 | 0 | none | - |
-| `rightkit-cache` | crates.io | 0.2.5 | 0.2.5 | 0 | none | - |
+| `rightkit-bench` | crates.io | 0.2.1 | 0.2.1 | 1 | scraperight | - |
+| `rightkit-bot-messaging` | crates.io | 0.3.2 | 0.3.2 | 1 | coderight | - |
+| `rightkit-browser` | crates.io | 0.3.16 | 0.3.15 | 1 | scraperight | 2 stale |
+| `rightkit-cache` | crates.io | 0.2.5 | 0.2.5 | 2 | coderight, mailright | 1 stale |
 | `rightkit-captions` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
 | `rightkit-catalog` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
-| `rightkit-channel-memory` | crates.io | 0.2.3 | 0.2.3 | 0 | none | - |
-| `rightkit-chat-bridge` | crates.io | 0.2.12 | 0.2.12 | 0 | none | - |
-| `rightkit-child-process` | crates.io | 0.5.17 | 0.5.17 | 0 | none | - |
+| `rightkit-channel-memory` | crates.io | 0.2.3 | 0.2.3 | 1 | postright | - |
+| `rightkit-chat-bridge` | crates.io | 0.2.13 | 0.2.12 | 0 | none | - |
+| `rightkit-child-process` | crates.io | 0.5.17 | 0.5.17 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 6 stale |
 | `rightkit-clipboard` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
 | `rightkit-clipboard-history` | crates.io | 0.4.1 | 0.4.1 | 0 | none | - |
 | `rightkit-code-audit-commands` | crates.io | 0.2.0 | 0.2.0 | 0 | none | - |
@@ -100,50 +100,50 @@ Status values compare each pin with the latest published version (registry-recor
 | `rightkit-compose` | crates.io | 0.2.4 | 0.2.4 | 0 | none | - |
 | `rightkit-compositor` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
 | `rightkit-connector-gen` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
-| `rightkit-content-plan` | crates.io | 0.2.2 | 0.2.2 | 0 | none | - |
-| `rightkit-content-proof` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
+| `rightkit-content-plan` | crates.io | 0.2.2 | 0.2.2 | 1 | postright | 1 stale |
+| `rightkit-content-proof` | crates.io | 0.1.1 | 0.1.1 | 1 | postright | - |
 | `rightkit-context` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
 | `rightkit-context-client` | crates.io | 0.2.0 | 0.2.0 | 0 | none | - |
 | `rightkit-context-core` | crates.io | 0.2.0 | 0.2.0 | 0 | none | - |
-| `rightkit-context-federation` | crates.io | 0.2.2 | 0.2.1 | 0 | none | - |
-| `rightkit-context-protocol` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
+| `rightkit-context-federation` | crates.io | 0.2.2 | 0.2.2 | 0 | none | - |
+| `rightkit-context-protocol` | crates.io | 0.2.1 | 0.2.1 | 1 | coderight | - |
 | `rightkit-context-provider-sdk` | crates.io | 0.2.0 | 0.2.0 | 0 | none | - |
-| `rightkit-context-runtime` | crates.io | 0.1.6 | 0.1.5 | 0 | none | - |
-| `rightkit-contracts` | crates.io | 0.1.11 | 0.1.11 | 0 | none | - |
+| `rightkit-context-runtime` | crates.io | 0.1.6 | 0.1.6 | 0 | none | - |
+| `rightkit-contracts` | crates.io | 0.1.11 | 0.1.11 | 1 | postright | - |
 | `rightkit-contrast` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
-| `rightkit-control` | crates.io | 0.6.3 | 0.6.3 | 0 | none | - |
-| `rightkit-crash` | crates.io | 0.4.4 | 0.4.4 | 0 | none | - |
-| `rightkit-credentials` | crates.io | 0.5.13 | 0.5.12 | 0 | none | - |
-| `rightkit-crypto` | crates.io | 0.1.4 | 0.1.4 | 0 | none | - |
-| `rightkit-daemon` | crates.io | 0.9.5 | 0.9.5 | 0 | none | - |
+| `rightkit-control` | crates.io | 0.6.3 | 0.6.3 | 2 | coderight, heardright | 1 stale |
+| `rightkit-crash` | crates.io | 0.4.4 | 0.4.4 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 7 stale |
+| `rightkit-credentials` | crates.io | 0.5.14 | 0.5.14 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 13 stale |
+| `rightkit-crypto` | crates.io | 0.1.4 | 0.1.4 | 4 | coderight, heardright, mailright, postright | 2 stale |
+| `rightkit-daemon` | crates.io | 0.9.5 | 0.9.5 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 6 stale |
 | `rightkit-daemon-remote` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
-| `rightkit-db` | crates.io | 0.5.11 | 0.5.11 | 0 | none | - |
+| `rightkit-db` | crates.io | 0.5.12 | 0.5.11 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 4 stale |
 | `rightkit-decimal` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
 | `rightkit-deep-link` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
 | `rightkit-desktop-tweaks` | crates.io | 0.3.1 | 0.3.1 | 0 | none | - |
-| `rightkit-device` | crates.io | 0.5.2 | 0.5.2 | 0 | none | - |
+| `rightkit-device` | crates.io | 0.5.3 | 0.5.2 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 4 stale |
 | `rightkit-device-link` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
-| `rightkit-device-link-core` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
+| `rightkit-device-link-core` | crates.io | 0.1.3 | 0.1.3 | 1 | coderight | 1 stale |
 | `rightkit-device-link-types` | crates.io | 0.1.4 | 0.1.4 | 0 | none | - |
-| `rightkit-dictation-app-runtime` | crates.io | 0.3.3 | 0.3.3 | 0 | none | - |
-| `rightkit-dictation-command-host` | crates.io | 0.3.6 | 0.3.5 | 0 | none | - |
-| `rightkit-dictation-core` | crates.io | 0.3.10 | 0.3.9 | 0 | none | - |
-| `rightkit-dictation-engine` | crates.io | 0.3.0 | 0.2.1 | 0 | none | - |
+| `rightkit-dictation-app-runtime` | crates.io | 0.3.3 | 0.3.3 | 1 | heardright | - |
+| `rightkit-dictation-command-host` | crates.io | 0.3.7 | 0.3.6 | 1 | heardright | 1 stale |
+| `rightkit-dictation-core` | crates.io | 0.3.12 | 0.3.11 | 1 | heardright | 3 stale |
+| `rightkit-dictation-engine` | crates.io | 0.3.0 | 0.2.1 | 1 | heardright | - |
 | `rightkit-dictation-ffi` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
-| `rightkit-dictation-inference` | crates.io | 0.2.5 | 0.2.5 | 0 | none | - |
-| `rightkit-dictation-models` | crates.io | 0.3.6 | 0.3.5 | 0 | none | - |
-| `rightkit-dictation-pill` | crates.io | 0.3.1 | 0.2.0 | 0 | none | - |
-| `rightkit-dictation-runtime` | crates.io | 0.3.0 | 0.3.0 | 0 | none | - |
-| `rightkit-dictation-tauri` | crates.io | 0.4.2 | 0.4.2 | 0 | none | - |
-| `rightkit-dictation-telemetry` | crates.io | 0.2.4 | 0.2.4 | 0 | none | - |
-| `rightkit-dictation-text-pipeline` | crates.io | 0.2.8 | 0.2.8 | 0 | none | - |
+| `rightkit-dictation-inference` | crates.io | 0.2.5 | 0.2.5 | 1 | heardright | - |
+| `rightkit-dictation-models` | crates.io | 0.3.6 | 0.3.5 | 1 | heardright | - |
+| `rightkit-dictation-pill` | crates.io | 0.3.1 | 0.3.1 | 1 | heardright | 2 stale |
+| `rightkit-dictation-runtime` | crates.io | 0.3.2 | 0.3.1 | 1 | heardright | 1 stale |
+| `rightkit-dictation-tauri` | crates.io | 0.4.2 | 0.4.2 | 1 | heardright | - |
+| `rightkit-dictation-telemetry` | crates.io | 0.2.4 | 0.2.4 | 1 | heardright | - |
+| `rightkit-dictation-text-pipeline` | crates.io | 0.2.8 | 0.2.8 | 1 | heardright | - |
 | `rightkit-disk-cleanup` | crates.io | 0.2.5 | 0.2.5 | 0 | none | - |
-| `rightkit-docs` | crates.io | 0.1.6 | 0.1.6 | 0 | none | - |
-| `rightkit-doctor` | crates.io | 0.2.0 | 0.2.0 | 0 | none | - |
-| `rightkit-document-workspace` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
-| `rightkit-embed` | crates.io | 0.7.1 | 0.7.1 | 0 | none | - |
+| `rightkit-docs` | crates.io | 0.1.6 | 0.1.6 | 1 | viewright | 1 stale |
+| `rightkit-doctor` | crates.io | 0.2.0 | 0.2.0 | 2 | coderight, mailright | - |
+| `rightkit-document-workspace` | crates.io | 0.2.1 | 0.2.1 | 1 | viewright | 1 stale |
+| `rightkit-embed` | crates.io | 0.7.1 | 0.7.1 | 1 | mailright | 1 stale |
 | `rightkit-engine-host` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
-| `rightkit-evidence` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
+| `rightkit-evidence` | crates.io | 0.1.1 | 0.1.1 | 1 | coderight | - |
 | `rightkit-evidence-application` | crates.io | 0.2.0 | 0.2.0 | 0 | none | - |
 | `rightkit-evidence-commands` | crates.io | 0.2.0 | 0.2.0 | 0 | none | - |
 | `rightkit-evidence-contracts` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
@@ -152,177 +152,598 @@ Status values compare each pin with the latest published version (registry-recor
 | `rightkit-evidence-governance` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
 | `rightkit-evidence-report` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
 | `rightkit-feed` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
-| `rightkit-ffmpeg` | crates.io | 0.3.5 | 0.3.5 | 0 | none | - |
-| `rightkit-file-watch` | crates.io | 0.4.4 | 0.4.4 | 0 | none | - |
-| `rightkit-fs` | crates.io | 0.5.3 | 0.5.3 | 0 | none | - |
+| `rightkit-ffmpeg` | crates.io | 0.3.5 | 0.3.5 | 2 | coderight, scraperight | 2 stale |
+| `rightkit-file-watch` | crates.io | 0.4.4 | 0.4.4 | 2 | coderight, viewright | 1 stale |
+| `rightkit-fs` | crates.io | 0.5.3 | 0.5.3 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 8 stale |
 | `rightkit-fsindex` | crates.io | 0.6.5 | 0.6.5 | 0 | none | - |
-| `rightkit-github` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
-| `rightkit-google-apis` | crates.io | 0.2.4 | 0.2.4 | 0 | none | - |
+| `rightkit-github` | crates.io | 0.2.1 | 0.2.1 | 1 | coderight | - |
+| `rightkit-google-apis` | crates.io | 0.2.4 | 0.2.4 | 1 | mailright | 1 stale |
 | `rightkit-google-identity` | crates.io | 0.3.0 | 0.3.0 | 0 | none | - |
 | `rightkit-gpu` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
-| `rightkit-health` | private | 0.1.0 | none recorded | 0 | none | - |
-| `rightkit-hooks` | crates.io | 0.3.1 | 0.3.1 | 0 | none | - |
-| `rightkit-hotkeys` | crates.io | 0.1.8 | 0.1.8 | 0 | none | - |
-| `rightkit-http` | crates.io | 0.4.1 | 0.4.1 | 0 | none | - |
+| `rightkit-health` | private | 0.1.1 | none recorded | 0 | none | - |
+| `rightkit-hooks` | crates.io | 0.3.1 | 0.3.1 | 1 | coderight | - |
+| `rightkit-hotkeys` | crates.io | 0.1.8 | 0.1.8 | 1 | heardright | - |
+| `rightkit-http` | crates.io | 0.4.1 | 0.4.1 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 5 stale |
 | `rightkit-i18n` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
 | `rightkit-identity` | crates.io | 0.1.3 | 0.1.3 | 0 | none | - |
 | `rightkit-instance` | crates.io | 0.2.0 | 0.2.0 | 0 | none | - |
-| `rightkit-job-queue` | crates.io | 0.6.2 | 0.6.2 | 0 | none | - |
+| `rightkit-job-queue` | crates.io | 0.6.4 | 0.6.2 | 5 | coderight, heardright, mailright, postright, scraperight | 5 stale |
 | `rightkit-launcher` | crates.io | 0.2.2 | 0.2.2 | 0 | none | - |
 | `rightkit-launcher-win` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
-| `rightkit-ledger` | private | 0.1.0 | none recorded | 0 | none | - |
-| `rightkit-library` | crates.io | 0.3.1 | 0.3.1 | 0 | none | - |
-| `rightkit-license` | crates.io | 0.3.6 | 0.3.6 | 0 | none | - |
-| `rightkit-llm` | crates.io | 0.7.2 | 0.7.2 | 0 | none | - |
+| `rightkit-ledger` | private | 0.1.1 | none recorded | 0 | none | - |
+| `rightkit-library` | crates.io | 0.3.1 | 0.3.1 | 1 | scraperight | 2 stale |
+| `rightkit-license` | crates.io | 0.3.6 | 0.3.6 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 5 stale |
+| `rightkit-llm` | crates.io | 0.7.2 | 0.7.2 | 2 | coderight, mailright | 1 stale |
 | `rightkit-local-gen` | crates.io | 0.1.4 | 0.1.4 | 0 | none | - |
-| `rightkit-logs` | crates.io | 0.4.5 | 0.4.5 | 0 | none | - |
-| `rightkit-mail` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
-| `rightkit-mail-gateway` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
-| `rightkit-mail-store` | crates.io | 0.2.2 | 0.2.2 | 0 | none | - |
-| `rightkit-mcp` | crates.io | 0.10.1 | 0.10.1 | 0 | none | - |
-| `rightkit-media-control` | crates.io | 0.1.3 | 0.1.3 | 0 | none | - |
-| `rightkit-media-fetch` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
+| `rightkit-logs` | crates.io | 0.4.5 | 0.4.5 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 6 stale |
+| `rightkit-mail` | crates.io | 0.1.2 | 0.1.2 | 1 | mailright | - |
+| `rightkit-mail-gateway` | crates.io | 0.1.1 | 0.1.1 | 1 | mailright | 1 stale |
+| `rightkit-mail-store` | crates.io | 0.2.2 | 0.2.2 | 1 | mailright | 1 stale |
+| `rightkit-mcp` | crates.io | 0.10.1 | 0.10.1 | 1 | coderight | - |
+| `rightkit-media-control` | crates.io | 0.1.3 | 0.1.3 | 1 | heardright | - |
+| `rightkit-media-fetch` | crates.io | 0.2.1 | 0.2.1 | 1 | scraperight | 3 stale |
 | `rightkit-media-gen` | crates.io | 0.2.4 | 0.2.4 | 0 | none | - |
 | `rightkit-media-gen-approvals` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
 | `rightkit-media-gen-client` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
 | `rightkit-media-gen-models` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
 | `rightkit-media-pipeline` | crates.io | 0.2.2 | 0.2.2 | 0 | none | - |
 | `rightkit-memory` | crates.io | 0.3.1 | 0.3.1 | 0 | none | - |
-| `rightkit-memory-client` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
+| `rightkit-memory-client` | crates.io | 0.1.2 | 0.1.2 | 1 | coderight | - |
 | `rightkit-memory-core` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
-| `rightkit-memory-store` | crates.io | 0.2.2 | 0.2.2 | 0 | none | - |
-| `rightkit-mesh` | crates.io | 0.2.4 | 0.2.3 | 0 | none | - |
+| `rightkit-memory-store` | crates.io | 0.2.4 | 0.2.4 | 0 | none | - |
+| `rightkit-mesh` | crates.io | 0.2.5 | 0.2.5 | 1 | coderight | 1 stale |
 | `rightkit-mesh-ffi` | private | 0.1.0 | none recorded | 0 | none | - |
-| `rightkit-models` | crates.io | 0.7.6 | 0.7.3 | 0 | none | - |
+| `rightkit-models` | crates.io | 0.7.6 | 0.7.6 | 3 | coderight, mailright, scraperight | 5 stale |
 | `rightkit-motion` | crates.io | 0.4.1 | 0.4.1 | 0 | none | - |
-| `rightkit-notch-ui` | crates.io | 0.2.5 | 0.2.4 | 0 | none | - |
+| `rightkit-notch-ui` | crates.io | 0.2.5 | 0.2.5 | 0 | none | - |
 | `rightkit-notifications` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
 | `rightkit-now-playing` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
-| `rightkit-oauth` | crates.io | 0.11.1 | 0.11.1 | 0 | none | - |
-| `rightkit-ocr` | crates.io | 0.3.0 | 0.3.0 | 0 | none | - |
-| `rightkit-onnx` | crates.io | 0.3.2 | 0.3.2 | 0 | none | - |
-| `rightkit-overlay` | crates.io | 0.2.4 | 0.2.4 | 0 | none | - |
-| `rightkit-overlay-win` | crates.io | 0.1.7 | 0.1.7 | 0 | none | - |
-| `rightkit-owner-approvals` | crates.io | 0.1.4 | 0.1.4 | 0 | none | - |
+| `rightkit-oauth` | crates.io | 0.11.1 | 0.11.1 | 2 | coderight, mailright | 1 stale |
+| `rightkit-ocr` | crates.io | 0.3.0 | 0.3.0 | 3 | coderight, scraperight, viewright | 1 stale |
+| `rightkit-onnx` | crates.io | 0.3.2 | 0.3.2 | 3 | heardright, mailright, scraperight | 2 stale |
+| `rightkit-overlay` | crates.io | 0.2.4 | 0.2.4 | 1 | heardright | - |
+| `rightkit-overlay-win` | crates.io | 0.1.7 | 0.1.7 | 1 | heardright | - |
+| `rightkit-owner-approvals` | crates.io | 0.1.5 | 0.1.5 | 0 | none | - |
 | `rightkit-ownership` | crates.io | 0.4.7 | 0.4.7 | 0 | none | - |
-| `rightkit-passkeys` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
-| `rightkit-password-vault` | crates.io | 0.1.0 | none recorded | 0 | none | - |
-| `rightkit-pdf` | crates.io | 0.3.6 | 0.3.6 | 0 | none | - |
-| `rightkit-people` | private | 0.1.0 | none recorded | 0 | none | - |
+| `rightkit-passkeys` | crates.io | 0.2.0 | 0.1.0 | 0 | none | - |
+| `rightkit-password-vault` | crates.io | 0.2.3 | 0.1.0 | 0 | none | - |
+| `rightkit-pdf` | crates.io | 0.3.6 | 0.3.6 | 1 | viewright | 2 stale |
+| `rightkit-people` | private | 0.1.1 | none recorded | 0 | none | - |
 | `rightkit-pipeline` | crates.io | 0.2.0 | 0.2.0 | 0 | none | - |
-| `rightkit-platform-rules` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
-| `rightkit-playback` | crates.io | 0.3.2 | 0.3.2 | 0 | none | - |
+| `rightkit-platform-rules` | crates.io | 0.1.1 | 0.1.1 | 1 | postright | - |
+| `rightkit-playback` | crates.io | 0.3.2 | 0.3.2 | 1 | scraperight | 1 stale |
 | `rightkit-policy-rules` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
-| `rightkit-power` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
+| `rightkit-power` | crates.io | 0.2.0 | 0.2.0 | 0 | none | - |
 | `rightkit-presence` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
 | `rightkit-privileged-helper` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
-| `rightkit-profile` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
+| `rightkit-profile` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
 | `rightkit-prompt-recipes` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
 | `rightkit-pty` | crates.io | 0.1.3 | 0.1.3 | 0 | none | - |
-| `rightkit-qa` | crates.io | 0.10.23 | 0.10.22 | 0 | none | - |
+| `rightkit-qa` | crates.io | 0.10.23 | 0.10.23 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 9 stale |
 | `rightkit-qa-driver` | private | 0.7.2 | 0.7.0 | 0 | none | - |
 | `rightkit-record` | crates.io | 0.4.1 | 0.4.1 | 0 | none | - |
 | `rightkit-reframe` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
 | `rightkit-remote-compute` | crates.io | 0.2.2 | 0.2.2 | 0 | none | - |
-| `rightkit-remote-gateway` | crates.io | 0.1.8 | 0.1.7 | 0 | none | - |
-| `rightkit-repo-graph` | crates.io | 0.4.0 | 0.3.6 | 0 | none | - |
+| `rightkit-remote-gateway` | crates.io | 0.1.10 | 0.1.10 | 0 | none | - |
+| `rightkit-repo-graph` | crates.io | 0.4.1 | 0.4.0 | 1 | coderight | 1 stale |
 | `rightkit-repo-graph-grammars` | crates.io | 0.1.1 | 0.1.1 | 0 | none | - |
 | `rightkit-research` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
-| `rightkit-review` | crates.io | 0.6.1 | 0.6.1 | 0 | none | - |
-| `rightkit-roots` | crates.io | 0.3.0 | 0.3.0 | 0 | none | - |
-| `rightkit-sandbox` | crates.io | 0.7.0 | 0.7.0 | 0 | none | - |
-| `rightkit-scheduler` | crates.io | 0.3.2 | 0.3.1 | 0 | none | - |
-| `rightkit-search` | crates.io | 0.4.6 | 0.4.6 | 0 | none | - |
+| `rightkit-review` | crates.io | 0.6.1 | 0.6.1 | 1 | postright | 1 stale |
+| `rightkit-roots` | crates.io | 0.3.0 | 0.3.0 | 4 | coderight, heardright, mailright, postright | 4 stale |
+| `rightkit-sandbox` | crates.io | 0.7.0 | 0.7.0 | 1 | coderight | - |
+| `rightkit-scheduler` | crates.io | 0.3.2 | 0.3.2 | 1 | coderight | 1 stale |
+| `rightkit-search` | crates.io | 0.4.6 | 0.4.6 | 1 | mailright | 1 stale |
 | `rightkit-send` | crates.io | 0.5.0 | 0.4.3 | 0 | none | - |
 | `rightkit-shorts` | crates.io | 0.2.5 | 0.2.5 | 0 | none | - |
-| `rightkit-sidecar` | crates.io | 0.3.4 | 0.3.4 | 0 | none | - |
+| `rightkit-sidecar` | crates.io | 0.3.4 | 0.3.4 | 5 | coderight, heardright, mailright, postright, scraperight | 3 stale |
 | `rightkit-signal` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
-| `rightkit-social-analytics` | crates.io | 0.3.1 | 0.3.1 | 0 | none | - |
-| `rightkit-social-inbox` | crates.io | 0.3.1 | 0.3.1 | 0 | none | - |
-| `rightkit-social-publish` | crates.io | 0.2.1 | 0.2.1 | 0 | none | - |
-| `rightkit-speech-client` | crates.io | 0.5.1 | 0.5.0 | 0 | none | - |
-| `rightkit-spend` | crates.io | 0.2.4 | 0.2.4 | 0 | none | - |
-| `rightkit-sync` | crates.io | 0.4.4 | 0.4.4 | 0 | none | - |
+| `rightkit-social-analytics` | crates.io | 0.3.1 | 0.3.1 | 1 | postright | 1 stale |
+| `rightkit-social-inbox` | crates.io | 0.3.1 | 0.3.1 | 1 | postright | - |
+| `rightkit-social-publish` | crates.io | 0.2.1 | 0.2.1 | 1 | postright | 2 stale |
+| `rightkit-speech-client` | crates.io | 0.5.3 | 0.5.2 | 2 | coderight, scraperight | 2 stale |
+| `rightkit-spend` | crates.io | 0.2.4 | 0.2.4 | 1 | postright | 1 stale |
+| `rightkit-sync` | crates.io | 0.4.5 | 0.4.5 | 2 | heardright, scraperight | 6 stale |
 | `rightkit-sync-keys` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
-| `rightkit-sysmem` | crates.io | 0.1.0 | 0.1.0 | 0 | none | - |
+| `rightkit-sysmem` | crates.io | 0.1.0 | 0.1.0 | 1 | heardright | - |
 | `rightkit-system-monitor` | crates.io | 0.3.3 | 0.3.3 | 0 | none | - |
-| `rightkit-tauri-shell` | crates.io | 0.8.14 | 0.8.14 | 0 | none | - |
-| `rightkit-terminal-ui` | crates.io | 0.2.0 | 0.2.0 | 0 | none | - |
-| `rightkit-text-polish` | crates.io | 0.1.4 | 0.1.4 | 0 | none | - |
-| `rightkit-theme` | crates.io | 0.1.2 | 0.1.1 | 0 | none | - |
-| `rightkit-time` | crates.io | 0.1.5 | 0.1.5 | 0 | none | - |
+| `rightkit-tauri-shell` | crates.io | 0.8.15 | 0.8.14 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 4 stale |
+| `rightkit-terminal-ui` | crates.io | 0.2.0 | 0.2.0 | 1 | coderight | - |
+| `rightkit-text-polish` | crates.io | 0.1.4 | 0.1.4 | 1 | heardright | - |
+| `rightkit-theme` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
+| `rightkit-time` | crates.io | 0.1.5 | 0.1.5 | 5 | coderight, heardright, mailright, postright, scraperight | 4 stale |
 | `rightkit-timeline` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
-| `rightkit-transcript` | crates.io | 0.4.2 | 0.4.2 | 0 | none | - |
-| `rightkit-transcript-library` | crates.io | 0.1.9 | 0.1.9 | 0 | none | - |
+| `rightkit-transcript` | crates.io | 0.4.2 | 0.4.2 | 1 | scraperight | - |
+| `rightkit-transcript-library` | crates.io | 0.1.9 | 0.1.9 | 1 | heardright | - |
 | `rightkit-tts` | crates.io | 0.3.2 | 0.3.2 | 0 | none | - |
 | `rightkit-tts-qwen` | crates.io | 0.3.0 | 0.3.0 | 0 | none | - |
 | `rightkit-tts-qwen-sys` | crates.io | 0.1.5 | 0.1.5 | 0 | none | - |
 | `rightkit-typeset` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
 | `rightkit-vad` | crates.io | 0.2.0 | 0.2.0 | 0 | none | - |
 | `rightkit-vault` | crates.io | 0.3.0 | 0.3.0 | 0 | none | - |
+| `rightkit-vault-agent` | crates.io | 0.1.0 | none recorded | 0 | none | - |
+| `rightkit-vault-connectors` | crates.io | 0.1.0 | none recorded | 0 | none | - |
+| `rightkit-vault-health` | crates.io | 0.1.0 | none recorded | 0 | none | - |
+| `rightkit-vault-import` | crates.io | 0.1.0 | none recorded | 0 | none | - |
+| `rightkit-vault-mcp` | crates.io | 0.1.0 | none recorded | 0 | none | - |
+| `rightkit-vault-native-host` | crates.io | 0.1.1 | none recorded | 0 | none | - |
+| `rightkit-vault-ssh` | crates.io | 0.1.0 | none recorded | 0 | none | - |
+| `rightkit-vault-sync` | crates.io | 0.1.1 | none recorded | 0 | none | - |
+| `rightkit-vault-wasm` | crates.io | 0.1.1 | none recorded | 0 | none | - |
 | `rightkit-video-project` | crates.io | 0.1.4 | 0.1.4 | 0 | none | - |
-| `rightkit-voice-commands` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
-| `rightkit-web-extract` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
-| `rightkit-web-session` | crates.io | 0.1.2 | 0.1.2 | 0 | none | - |
+| `rightkit-voice-commands` | crates.io | 0.1.3 | 0.1.3 | 1 | heardright | 1 stale |
+| `rightkit-web-extract` | crates.io | 0.1.2 | 0.1.2 | 1 | scraperight | - |
+| `rightkit-web-session` | crates.io | 0.1.3 | 0.1.2 | 0 | none | - |
 | `rightkit-win-ui` | crates.io | 0.1.3 | 0.1.3 | 0 | none | - |
-| `rightkit-workflow` | crates.io | 0.2.4 | 0.2.4 | 0 | none | - |
-| `@rightkit/agent-ui-approvals` | npm | 0.2.1 | 0.2.1 | 0 | none | - |
+| `rightkit-workflow` | crates.io | 0.2.4 | 0.2.4 | 1 | coderight | - |
+| `@rightkit/agent-ui-approvals` | npm | 0.2.1 | 0.2.1 | 1 | mailright | - |
 | `@rightkit/agent-ui-components` | npm | 0.1.2 | 0.1.2 | 0 | none | - |
 | `@rightkit/agent-ui-core` | npm | 0.1.4 | 0.1.4 | 0 | none | - |
 | `@rightkit/agent-ui-hooks` | npm | 0.1.1 | 0.1.1 | 0 | none | - |
 | `@rightkit/agent-ui-settings` | npm | 0.1.1 | 0.1.1 | 0 | none | - |
 | `@rightkit/agent-ui-web` | npm | 0.1.0 | 0.1.0 | 0 | none | - |
 | `@rightkit/agent-ui-workbench` | npm | 0.1.1 | 0.1.1 | 0 | none | - |
-| `@rightkit/app-update` | npm | 0.4.8 | 0.4.8 | 0 | none | - |
+| `@rightkit/app-update` | npm | 0.4.9 | 0.4.8 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 4 stale |
 | `@rightkit/ax` | npm | 0.3.2 | 0.3.2 | 0 | none | - |
 | `@rightkit/blender-worker` | npm | 0.1.1 | 0.1.1 | 0 | none | - |
 | `@rightkit/build-control-policy` | private | 0.1.5-phase1 | none recorded | 0 | none | - |
-| `@rightkit/ci` | npm | 0.3.12 | 0.3.10 | 0 | none | - |
-| `@rightkit/config` | npm | 0.1.1 | 0.1.1 | 0 | none | - |
-| `@rightkit/doc-render` | npm | 0.2.2 | 0.2.2 | 0 | none | - |
+| `@rightkit/ci` | npm | 0.4.0 | 0.4.0 | 0 | none | - |
+| `@rightkit/config` | npm | 0.1.1 | 0.1.1 | 1 | scraperight | - |
+| `@rightkit/doc-render` | npm | 0.2.2 | 0.2.2 | 3 | coderight, scraperight, viewright | 2 stale |
 | `@rightkit/document-core` | npm | 0.2.0 | 0.2.0 | 0 | none | - |
 | `@rightkit/document-workspace` | npm | 0.2.1 | 0.2.1 | 0 | none | - |
 | `@rightkit/docx-editor` | npm | 0.1.2 | 0.1.2 | 0 | none | - |
 | `@rightkit/hooks` | npm | 0.1.2 | 0.1.2 | 0 | none | - |
 | `@rightkit/html-editor` | npm | 0.2.0 | 0.2.0 | 0 | none | - |
-| `@rightkit/i18n` | npm | 0.2.1 | 0.2.1 | 0 | none | - |
-| `@rightkit/issues-tracker` | npm | 0.1.0 | 0.1.0 | 0 | none | - |
-| `@rightkit/legal` | npm | 0.6.4 | 0.6.4 | 0 | none | - |
-| `@rightkit/legal-ui` | npm | 0.4.2 | 0.4.2 | 0 | none | - |
-| `@rightkit/library-ui` | npm | 0.2.6 | 0.2.6 | 0 | none | - |
-| `@rightkit/license` | npm | 0.3.6 | 0.3.6 | 0 | none | - |
-| `@rightkit/lint` | npm | 0.1.0 | 0.1.0 | 0 | none | - |
-| `@rightkit/logs` | npm | 0.1.7 | 0.1.7 | 0 | none | - |
-| `@rightkit/mail-ui` | npm | 0.2.2 | 0.2.2 | 0 | none | - |
+| `@rightkit/i18n` | npm | 0.2.1 | 0.2.1 | 1 | coderight | - |
+| `@rightkit/issues-tracker` | npm | 0.1.0 | 0.1.0 | 4 | heardright, mailright, postright, scraperight | - |
+| `@rightkit/legal` | npm | 0.6.4 | 0.6.4 | 7 | coderight, heardright, mailright, postright, rightsites, scraperight, viewright | 5 stale |
+| `@rightkit/legal-ui` | npm | 0.4.2 | 0.4.2 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 2 stale |
+| `@rightkit/library-ui` | npm | 0.2.6 | 0.2.6 | 2 | heardright, scraperight | 1 stale |
+| `@rightkit/license` | npm | 0.3.6 | 0.3.6 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 4 stale |
+| `@rightkit/lint` | npm | 0.2.2 | 0.2.2 | 2 | coderight, heardright | 1 stale |
+| `@rightkit/logs` | npm | 0.1.8 | 0.1.7 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 4 stale |
+| `@rightkit/mail-ui` | npm | 0.2.2 | 0.2.2 | 1 | mailright | 1 stale |
 | `@rightkit/markdown-editor` | npm | 0.2.0 | 0.2.0 | 0 | none | - |
 | `@rightkit/media-gen-ui` | npm | 0.2.1 | 0.2.1 | 0 | none | - |
-| `@rightkit/media-ui` | npm | 0.3.6 | 0.3.6 | 0 | none | - |
+| `@rightkit/media-ui` | npm | 0.3.6 | 0.3.6 | 2 | scraperight, viewright | 2 stale |
 | `@rightkit/ml-lab` | private | 0.2.0 | none recorded | 0 | none | - |
-| `@rightkit/onboarding` | npm | 0.6.12 | 0.6.12 | 0 | none | - |
+| `@rightkit/onboarding` | npm | 0.6.13 | 0.6.12 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 4 stale |
 | `@rightkit/outdated` | npm | 0.3.1 | 0.3.1 | 0 | none | - |
-| `@rightkit/pdf-ui` | npm | 0.3.1 | 0.3.1 | 0 | none | - |
-| `@rightkit/platform-ui` | npm | 0.4.5 | 0.4.5 | 0 | none | - |
-| `@rightkit/qa` | npm | 0.7.0 | 0.7.0 | 0 | none | - |
-| `@rightkit/qa-chrome` | npm | 0.1.12 | 0.1.12 | 0 | none | - |
-| `@rightkit/react-shell` | npm | 0.7.10 | 0.7.10 | 0 | none | - |
-| `@rightkit/release` | npm | 0.6.97 | 0.6.96 | 0 | none | - |
+| `@rightkit/pdf-ui` | npm | 0.3.1 | 0.3.1 | 1 | viewright | - |
+| `@rightkit/platform-ui` | npm | 0.4.6 | 0.4.5 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 4 stale |
+| `@rightkit/qa` | npm | 0.7.0 | 0.7.0 | 5 | coderight, heardright, mailright, postright, viewright | 2 stale |
+| `@rightkit/qa-chrome` | npm | 0.1.12 | 0.1.12 | 5 | coderight, heardright, mailright, postright, viewright | - |
+| `@rightkit/react-shell` | npm | 0.7.10 | 0.7.10 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 4 stale |
+| `@rightkit/release` | npm | 0.6.99 | 0.6.98 | 7 | coderight, heardright, mailright, postright, scraperight, viewright, voiceright | 7 stale |
 | `@rightkit/send-ui` | npm | 0.1.0 | 0.1.0 | 0 | none | - |
-| `@rightkit/settings-ui` | npm | 0.7.9 | 0.7.9 | 0 | none | - |
+| `@rightkit/settings-ui` | npm | 0.7.9 | 0.7.9 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 4 stale |
 | `@rightkit/social-ui` | npm | 0.2.1 | 0.2.1 | 0 | none | - |
-| `@rightkit/sync-worker` | private | 0.1.0 | none recorded | 0 | none | - |
+| `@rightkit/sync-worker` | private | 0.2.0 | none recorded | 0 | none | - |
 | `@rightkit/system-ui` | npm | 0.2.2 | 0.2.2 | 0 | none | - |
-| `@rightkit/tauri` | npm | 0.4.7 | 0.4.7 | 0 | none | - |
-| `@rightkit/tauri-shell` | npm | 0.1.4 | 0.1.4 | 0 | none | - |
+| `@rightkit/tauri` | npm | 0.4.7 | 0.4.7 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 4 stale |
+| `@rightkit/tauri-shell` | npm | 0.1.4 | 0.1.4 | 4 | coderight, postright, scraperight, viewright | 3 stale |
 | `@rightkit/terminal-ui` | npm | 0.1.0 | 0.1.0 | 0 | none | - |
-| `@rightkit/theme` | npm | 0.3.5 | 0.3.4 | 0 | none | - |
+| `@rightkit/theme` | npm | 0.3.5 | 0.3.5 | 6 | coderight, heardright, mailright, postright, scraperight, viewright | 6 stale |
 | `@rightkit/video-ui` | npm | 0.2.2 | 0.2.2 | 0 | none | - |
-| `@rightkit/waitlist-worker` | npm | 0.1.0 | 0.1.0 | 0 | none | - |
-| `@rightkit/workspace-ui` | npm | 0.2.1 | 0.2.1 | 0 | none | - |
+| `@rightkit/waitlist-worker` | npm | 0.1.0 | 0.1.0 | 1 | viewright | - |
+| `@rightkit/workspace-ui` | npm | 0.2.1 | 0.2.1 | 1 | mailright | - |
 
 ## Pins
 
 | Package | App | Manifest | Section | Requirement | Latest published | Status |
 |---|---|---|---|---|---|---|
+| `rightkit-agent-coding-tools` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.2.1` | 0.2.1 | current |
+| `rightkit-agent-config` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.6` | 0.1.6 | current |
+| `rightkit-agent-daemon` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.2.0` | 0.2.0 | current |
+| `rightkit-agent-engine-api-platform` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.3` | 0.1.3 | current |
+| `rightkit-agent-engine-attention` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.2.2` | 0.2.4 | stale |
+| `rightkit-agent-engine-cli` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.1` | 0.1.1 | current |
+| `rightkit-agent-engine-core` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.2.1` | 0.2.1 | current |
+| `rightkit-agent-engine-history` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.6` | 0.1.6 | current |
+| `rightkit-agent-engine-mobile-runtime` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.2` | 0.1.2 | current |
+| `rightkit-agent-engine-protocol` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.4.1` | 0.4.1 | current |
+| `rightkit-agent-engine-runtime-middleware` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.4` | 0.1.4 | current |
+| `rightkit-agent-engine-runtime-resources` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.2` | 0.1.2 | current |
+| `rightkit-agent-engine-storage` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.3.1` | 0.3.1 | current |
+| `rightkit-agent-engine-tasks` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.3.0` | 0.3.0 | current |
+| `rightkit-agent-host-traits` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.3` | 0.1.3 | current |
+| `rightkit-agent-orchestration` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.8` | 0.1.9 | stale |
+| `rightkit-agent-policy` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.2.4` | 0.2.4 | current |
+| `rightkit-agent-recipes` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.3` | 0.1.4 | stale |
+| `rightkit-agent-server` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.3.3` | 0.3.3 | current |
+| `rightkit-agent-skills` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.2.0` | 0.2.1 | stale |
+| `rightkit-agent-telemetry` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.1` | 0.1.1 | current |
+| `rightkit-agent-tools` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.4.4` | 0.4.4 | current |
+| `rightkit-agent-tools` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.4.4` | 0.4.4 | current |
+| `rightkit-agents` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.3.0` | 0.3.0 | current |
+| `rightkit-ai-keys` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.1.1` | 0.1.1 | current |
+| `rightkit-app-icon` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.1.1` | 0.1.1 | current |
+| `rightkit-app-lock` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.1.0` | 0.1.2 | stale |
+| `rightkit-app-settings` | coderight | `coderight/apps/coderight-tauri/src-tauri/Cargo.toml` | dependencies | `=0.4.5` | 0.4.5 | current |
+| `rightkit-app-settings` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.4.5` | 0.4.5 | current |
+| `rightkit-app-settings` | heardright | `heardright/tauri-app-next/heardright_core/Cargo.toml` | dependencies | `=0.4.5` | 0.4.5 | current |
+| `rightkit-app-settings` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.4.5` | 0.4.5 | current |
+| `rightkit-app-settings` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.4.1` | 0.4.5 | stale |
+| `rightkit-app-settings` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.4.1` | 0.4.5 | stale |
+| `rightkit-app-settings` | postright | `postright/src-tauri/Cargo.toml` | dependencies | `=0.4.1` | 0.4.5 | stale |
+| `rightkit-app-settings` | scraperight | `scraperight/crates/protocol/Cargo.toml` | dependencies | `=0.3.1` | 0.4.5 | stale |
+| `rightkit-app-settings` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.3.1` | 0.4.5 | stale |
+| `rightkit-app-settings` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.3.1` | 0.4.5 | stale |
+| `rightkit-app-update` | coderight | `coderight/apps/coderight-tauri/src-tauri/Cargo.toml` | dependencies | `=0.2.1` | 0.2.1 | current |
+| `rightkit-asr` | heardright | `heardright/tauri-app-next/heardright_core/Cargo.toml` | dependencies | `=0.5.4` | 0.5.4 | current |
+| `rightkit-audio` | coderight | `coderight/apps/coderight-tauri/src-tauri/crates/voice/Cargo.toml` | dependencies | `=0.4.6` | 0.4.7 | stale |
+| `rightkit-audio` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.4.6` | 0.4.7 | stale |
+| `rightkit-automation` | heardright | `heardright/tauri-app-next/heardright_platform/Cargo.toml` | dependencies | `=0.7.6` | 0.7.8 | stale |
+| `rightkit-automation` | heardright | `heardright/tauri-app-next/qa-e2e/Cargo.toml` | dependencies | `=0.7.6` | 0.7.8 | stale |
+| `rightkit-automation` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.7.6` | 0.7.8 | stale |
+| `rightkit-bench` | scraperight | `scraperight/benchmarks/article-quality/Cargo.toml` | dependencies | `=0.2.1` | 0.2.1 | current |
+| `rightkit-bot-messaging` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.3.2` | 0.3.2 | current |
+| `rightkit-browser` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.3.6` | 0.3.15 | stale |
+| `rightkit-browser` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.3.6` | 0.3.15 | stale |
+| `rightkit-cache` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.2.5` | 0.2.5 | current |
+| `rightkit-cache` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.2.4` | 0.2.5 | stale |
+| `rightkit-channel-memory` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.2.3` | 0.2.3 | current |
+| `rightkit-child-process` | coderight | `coderight/apps/coderight-tauri/src-tauri/Cargo.toml` | dependencies | `=0.5.17` | 0.5.17 | current |
+| `rightkit-child-process` | coderight | `coderight/apps/coderight-tauri/src-tauri/crates/daemon-client/Cargo.toml` | dependencies | `=0.5.17` | 0.5.17 | current |
+| `rightkit-child-process` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.5.17` | 0.5.17 | current |
+| `rightkit-child-process` | heardright | `heardright/tauri-app-next/qa-e2e/Cargo.toml` | dependencies | `=0.5.17` | 0.5.17 | current |
+| `rightkit-child-process` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | build-dependencies | `=0.5.17` | 0.5.17 | current |
+| `rightkit-child-process` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.5.17` | 0.5.17 | current |
+| `rightkit-child-process` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.5.12` | 0.5.17 | stale |
+| `rightkit-child-process` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.5.12` | 0.5.17 | stale |
+| `rightkit-child-process` | postright | `postright/src-tauri/Cargo.toml` | dependencies | `=0.5.12` | 0.5.17 | stale |
+| `rightkit-child-process` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.5.12` | 0.5.17 | stale |
+| `rightkit-child-process` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.5.12` | 0.5.17 | stale |
+| `rightkit-child-process` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.5.7` | 0.5.17 | stale |
+| `rightkit-content-plan` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.2.1` | 0.2.2 | stale |
+| `rightkit-content-proof` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.1.1` | 0.1.1 | current |
+| `rightkit-context-protocol` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.2.1` | 0.2.1 | current |
+| `rightkit-contracts` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.1.11` | 0.1.11 | current |
+| `rightkit-control` | coderight | `coderight/apps/coderight-tauri/src-tauri/Cargo.toml` | dependencies | `=0.6.3` | 0.6.3 | current |
+| `rightkit-control` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.6.0` | 0.6.3 | stale |
+| `rightkit-crash` | coderight | `coderight/apps/coderight-tauri/src-tauri/Cargo.toml` | dependencies | `=0.4.4` | 0.4.4 | current |
+| `rightkit-crash` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.4.4` | 0.4.4 | current |
+| `rightkit-crash` | heardright | `heardright/tauri-app-next/heardright-dump-helper/Cargo.toml` | dependencies | `=0.4.4` | 0.4.4 | current |
+| `rightkit-crash` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.4.4` | 0.4.4 | current |
+| `rightkit-crash` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.4.1` | 0.4.4 | stale |
+| `rightkit-crash` | mailright | `mailright/src-tauri/engine/Cargo.toml` | dependencies | `=0.4.1` | 0.4.4 | stale |
+| `rightkit-crash` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.4.1` | 0.4.4 | stale |
+| `rightkit-crash` | postright | `postright/src-tauri/Cargo.toml` | dependencies | `=0.4.1` | 0.4.4 | stale |
+| `rightkit-crash` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.3.6` | 0.4.4 | stale |
+| `rightkit-crash` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.3.6` | 0.4.4 | stale |
+| `rightkit-crash` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.3.6` | 0.4.4 | stale |
+| `rightkit-credentials` | coderight | `coderight/apps/coderight-tauri/src-tauri/Cargo.toml` | dependencies | `=0.5.12` | 0.5.14 | stale |
+| `rightkit-credentials` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.5.12` | 0.5.14 | stale |
+| `rightkit-credentials` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.5.12` | 0.5.14 | stale |
+| `rightkit-credentials` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.5.12` | 0.5.14 | stale |
+| `rightkit-credentials` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.5.12` | 0.5.14 | stale |
+| `rightkit-credentials` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.5.4` | 0.5.14 | stale |
+| `rightkit-credentials` | mailright | `mailright/src-tauri/engine/Cargo.toml` | dependencies | `=0.5.4` | 0.5.14 | stale |
+| `rightkit-credentials` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.5.4` | 0.5.14 | stale |
+| `rightkit-credentials` | postright | `postright/src-tauri/Cargo.toml` | dependencies | `=0.5.4` | 0.5.14 | stale |
+| `rightkit-credentials` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.4.3` | 0.5.14 | stale |
+| `rightkit-credentials` | scraperight | `scraperight/crates/protocol/Cargo.toml` | dependencies | `=0.4.3` | 0.5.14 | stale |
+| `rightkit-credentials` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.4.3` | 0.5.14 | stale |
+| `rightkit-credentials` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.4.3` | 0.5.14 | stale |
+| `rightkit-crypto` | coderight | `coderight/apps/coderight-tauri/src-tauri/crates/daemon-client/Cargo.toml` | dependencies | `=0.1.4` | 0.1.4 | current |
+| `rightkit-crypto` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.4` | 0.1.4 | current |
+| `rightkit-crypto` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.1.4` | 0.1.4 | current |
+| `rightkit-crypto` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.1.3` | 0.1.4 | stale |
+| `rightkit-crypto` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.1.3` | 0.1.4 | stale |
+| `rightkit-daemon` | coderight | `coderight/apps/coderight-tauri/src-tauri/crates/daemon-client/Cargo.toml` | dependencies | `=0.9.5` | 0.9.5 | current |
+| `rightkit-daemon` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.9.5` | 0.9.5 | current |
+| `rightkit-daemon` | heardright | `heardright/tauri-app-next/heardright_platform/Cargo.toml` | dependencies | `=0.9.5` | 0.9.5 | current |
+| `rightkit-daemon` | heardright | `heardright/tauri-app-next/qa-e2e/Cargo.toml` | dependencies | `=0.9.5` | 0.9.5 | current |
+| `rightkit-daemon` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.9.5` | 0.9.5 | current |
+| `rightkit-daemon` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.9.0` | 0.9.5 | stale |
+| `rightkit-daemon` | mailright | `mailright/src-tauri/engine/Cargo.toml` | dependencies | `=0.9.0` | 0.9.5 | stale |
+| `rightkit-daemon` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.9.0` | 0.9.5 | stale |
+| `rightkit-daemon` | postright | `postright/src-tauri/Cargo.toml` | dependencies | `=0.9.0` | 0.9.5 | stale |
+| `rightkit-daemon` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.5.1` | 0.9.5 | stale |
+| `rightkit-daemon` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.5.1` | 0.9.5 | stale |
+| `rightkit-db` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.5.11` | 0.5.11 | current |
+| `rightkit-db` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.5.11` | 0.5.11 | current |
+| `rightkit-db` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.5.11` | 0.5.11 | current |
+| `rightkit-db` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.5.11` | 0.5.11 | current |
+| `rightkit-db` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.5.8` | 0.5.11 | stale |
+| `rightkit-db` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.5.8` | 0.5.11 | stale |
+| `rightkit-db` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.5.8` | 0.5.11 | stale |
+| `rightkit-db` | viewright | `viewright/src-tauri/qa-e2e/Cargo.toml` | dev-dependencies | `=0.5.3` | 0.5.11 | stale |
+| `rightkit-device` | coderight | `coderight/apps/coderight-tauri/src-tauri/Cargo.toml` | dependencies | `=0.5.2` | 0.5.2 | current |
+| `rightkit-device` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.5.2` | 0.5.2 | current |
+| `rightkit-device` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.5.1` | 0.5.2 | stale |
+| `rightkit-device` | postright | `postright/src-tauri/Cargo.toml` | dependencies | `=0.5.0` | 0.5.2 | stale |
+| `rightkit-device` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.4.0` | 0.5.2 | stale |
+| `rightkit-device` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.4.0` | 0.5.2 | stale |
+| `rightkit-device-link-core` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.2` | 0.1.3 | stale |
+| `rightkit-dictation-app-runtime` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.3.3` | 0.3.3 | current |
+| `rightkit-dictation-command-host` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.3.5` | 0.3.6 | stale |
+| `rightkit-dictation-core` | heardright | `heardright/tauri-app-next/heardright-text-pipeline/Cargo.toml` | dependencies | `=0.3.9` | 0.3.11 | stale |
+| `rightkit-dictation-core` | heardright | `heardright/tauri-app-next/heardright_core/Cargo.toml` | dependencies | `=0.3.9` | 0.3.11 | stale |
+| `rightkit-dictation-core` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.3.9` | 0.3.11 | stale |
+| `rightkit-dictation-engine` | heardright | `heardright/tauri-app-next/heardright-engine/Cargo.toml` | dependencies | `=0.2.1` | 0.2.1 | current |
+| `rightkit-dictation-inference` | heardright | `heardright/tauri-app-next/heardright-engine/Cargo.toml` | dependencies | `=0.2.5` | 0.2.5 | current |
+| `rightkit-dictation-models` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.3.5` | 0.3.5 | current |
+| `rightkit-dictation-pill` | heardright | `heardright/tauri-app-next/heardright-swift-bridge/Cargo.toml` | dependencies | `=0.2.0` | 0.3.1 | stale |
+| `rightkit-dictation-pill` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.2.0` | 0.3.1 | stale |
+| `rightkit-dictation-runtime` | heardright | `heardright/tauri-app-next/heardright-engine/Cargo.toml` | dependencies | `=0.3.0` | 0.3.1 | stale |
+| `rightkit-dictation-tauri` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.4.2` | 0.4.2 | current |
+| `rightkit-dictation-telemetry` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.2.4` | 0.2.4 | current |
+| `rightkit-dictation-text-pipeline` | heardright | `heardright/tauri-app-next/heardright-text-pipeline/Cargo.toml` | dependencies | `=0.2.8` | 0.2.8 | current |
+| `rightkit-docs` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.1.3` | 0.1.6 | stale |
+| `rightkit-doctor` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.2.0` | 0.2.0 | current |
+| `rightkit-doctor` | mailright | `mailright/src-tauri/engine/Cargo.toml` | dependencies | `=0.2.0` | 0.2.0 | current |
+| `rightkit-document-workspace` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.1.3` | 0.2.1 | stale |
+| `rightkit-embed` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.7.0` | 0.7.1 | stale |
+| `rightkit-evidence` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.1` | 0.1.1 | current |
+| `rightkit-ffmpeg` | coderight | `coderight/engine/crates/media/Cargo.toml` | dependencies | `=0.3.5` | 0.3.5 | current |
+| `rightkit-ffmpeg` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.3.1` | 0.3.5 | stale |
+| `rightkit-ffmpeg` | scraperight | `scraperight/crates/protocol/Cargo.toml` | dependencies | `=0.3.1` | 0.3.5 | stale |
+| `rightkit-file-watch` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.4.4` | 0.4.4 | current |
+| `rightkit-file-watch` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.4.2` | 0.4.4 | stale |
+| `rightkit-fs` | coderight | `coderight/apps/coderight-tauri/src-tauri/Cargo.toml` | dependencies | `=0.5.3` | 0.5.3 | current |
+| `rightkit-fs` | coderight | `coderight/apps/coderight-tauri/src-tauri/crates/daemon-client/Cargo.toml` | dependencies | `=0.5.3` | 0.5.3 | current |
+| `rightkit-fs` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.5.3` | 0.5.3 | current |
+| `rightkit-fs` | heardright | `heardright/tauri-app-next/qa-e2e/Cargo.toml` | dependencies | `=0.5.3` | 0.5.3 | current |
+| `rightkit-fs` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.5.3` | 0.5.3 | current |
+| `rightkit-fs` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.4.16` | 0.5.3 | stale |
+| `rightkit-fs` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.4.15` | 0.5.3 | stale |
+| `rightkit-fs` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.4.16` | 0.5.3 | stale |
+| `rightkit-fs` | scraperight | `scraperight/crates/protocol/Cargo.toml` | dependencies | `=0.4.16` | 0.5.3 | stale |
+| `rightkit-fs` | scraperight | `scraperight/crates/scraperight-ui-e2e/Cargo.toml` | dependencies | `=0.4.16` | 0.5.3 | stale |
+| `rightkit-fs` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.4.16` | 0.5.3 | stale |
+| `rightkit-fs` | viewright | `viewright/src-tauri/Cargo.toml` | build-dependencies | `=0.4.9` | 0.5.3 | stale |
+| `rightkit-fs` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.4.9` | 0.5.3 | stale |
+| `rightkit-github` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.2.1` | 0.2.1 | current |
+| `rightkit-google-apis` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.2.0` | 0.2.4 | stale |
+| `rightkit-hooks` | coderight | `coderight/engine/crates/hooks/Cargo.toml` | dependencies | `=0.3.1` | 0.3.1 | current |
+| `rightkit-hotkeys` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.1.8` | 0.1.8 | current |
+| `rightkit-http` | coderight | `coderight/apps/coderight-tauri/src-tauri/Cargo.toml` | dependencies | `=0.4.1` | 0.4.1 | current |
+| `rightkit-http` | coderight | `coderight/apps/coderight-tauri/src-tauri/crates/daemon-client/Cargo.toml` | dependencies | `=0.4.1` | 0.4.1 | current |
+| `rightkit-http` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.4.1` | 0.4.1 | current |
+| `rightkit-http` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.4.1` | 0.4.1 | current |
+| `rightkit-http` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.4.0` | 0.4.1 | stale |
+| `rightkit-http` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.4.0` | 0.4.1 | stale |
+| `rightkit-http` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.4.0` | 0.4.1 | stale |
+| `rightkit-http` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.4.0` | 0.4.1 | stale |
+| `rightkit-http` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.4.0` | 0.4.1 | stale |
+| `rightkit-job-queue` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.6.2` | 0.6.2 | current |
+| `rightkit-job-queue` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.6.2` | 0.6.2 | current |
+| `rightkit-job-queue` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.6.0` | 0.6.2 | stale |
+| `rightkit-job-queue` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.6.0` | 0.6.2 | stale |
+| `rightkit-job-queue` | postright | `postright/src-tauri/Cargo.toml` | dependencies | `=0.6.0` | 0.6.2 | stale |
+| `rightkit-job-queue` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.5.1` | 0.6.2 | stale |
+| `rightkit-job-queue` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.5.1` | 0.6.2 | stale |
+| `rightkit-library` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.3.0` | 0.3.1 | stale |
+| `rightkit-library` | scraperight | `scraperight/crates/protocol/Cargo.toml` | dependencies | `=0.3.0` | 0.3.1 | stale |
+| `rightkit-license` | coderight | `coderight/apps/coderight-tauri/src-tauri/Cargo.toml` | dependencies | `=0.3.6` | 0.3.6 | current |
+| `rightkit-license` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.3.6` | 0.3.6 | current |
+| `rightkit-license` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.3.6` | 0.3.6 | current |
+| `rightkit-license` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.3.1` | 0.3.6 | stale |
+| `rightkit-license` | postright | `postright/src-tauri/Cargo.toml` | dependencies | `=0.3.1` | 0.3.6 | stale |
+| `rightkit-license` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.2.6` | 0.3.6 | stale |
+| `rightkit-license` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.2.6` | 0.3.6 | stale |
+| `rightkit-license` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.2.6` | 0.3.6 | stale |
+| `rightkit-llm` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.7.2` | 0.7.2 | current |
+| `rightkit-llm` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.3.6` | 0.7.2 | stale |
+| `rightkit-logs` | coderight | `coderight/apps/coderight-tauri/src-tauri/Cargo.toml` | dependencies | `=0.4.5` | 0.4.5 | current |
+| `rightkit-logs` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.4.5` | 0.4.5 | current |
+| `rightkit-logs` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.4.5` | 0.4.5 | current |
+| `rightkit-logs` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.4.1` | 0.4.5 | stale |
+| `rightkit-logs` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.4.1` | 0.4.5 | stale |
+| `rightkit-logs` | postright | `postright/src-tauri/Cargo.toml` | dependencies | `=0.4.1` | 0.4.5 | stale |
+| `rightkit-logs` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.4.2` | 0.4.5 | stale |
+| `rightkit-logs` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.4.2` | 0.4.5 | stale |
+| `rightkit-logs` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.3.7` | 0.4.5 | stale |
+| `rightkit-mail` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.1.2` | 0.1.2 | current |
+| `rightkit-mail-gateway` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.1.0` | 0.1.1 | stale |
+| `rightkit-mail-store` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.2.1` | 0.2.2 | stale |
+| `rightkit-mcp` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.10.1` | 0.10.1 | current |
+| `rightkit-media-control` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.1.3` | 0.1.3 | current |
+| `rightkit-media-fetch` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.2.0` | 0.2.1 | stale |
+| `rightkit-media-fetch` | scraperight | `scraperight/crates/protocol/Cargo.toml` | dependencies | `=0.2.0` | 0.2.1 | stale |
+| `rightkit-media-fetch` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.2.0` | 0.2.1 | stale |
+| `rightkit-memory-client` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.2` | 0.1.2 | current |
+| `rightkit-mesh` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.2.3` | 0.2.5 | stale |
+| `rightkit-models` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.7.3` | 0.7.6 | stale |
+| `rightkit-models` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.7.1` | 0.7.6 | stale |
+| `rightkit-models` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.7.1` | 0.7.6 | stale |
+| `rightkit-models` | scraperight | `scraperight/crates/ocr/Cargo.toml` | dependencies | `=0.7.1` | 0.7.6 | stale |
+| `rightkit-models` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.7.1` | 0.7.6 | stale |
+| `rightkit-oauth` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.11.1` | 0.11.1 | current |
+| `rightkit-oauth` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.11.0` | 0.11.1 | stale |
+| `rightkit-ocr` | coderight | `coderight/engine/crates/media/Cargo.toml` | dependencies | `=0.3.0` | 0.3.0 | current |
+| `rightkit-ocr` | scraperight | `scraperight/crates/ocr/Cargo.toml` | dependencies | `=0.3.0` | 0.3.0 | current |
+| `rightkit-ocr` | scraperight | `scraperight/crates/ocr/Cargo.toml` | dependencies | `=0.3.0` | 0.3.0 | current |
+| `rightkit-ocr` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.2.3` | 0.3.0 | stale |
+| `rightkit-onnx` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.3.2` | 0.3.2 | current |
+| `rightkit-onnx` | mailright | `mailright/src-tauri/Cargo.toml` | build-dependencies | `=0.3.0` | 0.3.2 | stale |
+| `rightkit-onnx` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.3.0` | 0.3.2 | stale |
+| `rightkit-onnx` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.3.2` | 0.3.2 | current |
+| `rightkit-onnx` | scraperight | `scraperight/crates/ocr/Cargo.toml` | dependencies | `=0.3.2` | 0.3.2 | current |
+| `rightkit-onnx` | scraperight | `scraperight/crates/ort_common/Cargo.toml` | dependencies | `=0.3.2` | 0.3.2 | current |
+| `rightkit-onnx` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.3.2` | 0.3.2 | current |
+| `rightkit-overlay` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.2.4` | 0.2.4 | current |
+| `rightkit-overlay-win` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.1.7` | 0.1.7 | current |
+| `rightkit-pdf` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.3.4` | 0.3.6 | stale |
+| `rightkit-pdf` | viewright | `viewright/src-tauri/qa-e2e/Cargo.toml` | dev-dependencies | `=0.3.4` | 0.3.6 | stale |
+| `rightkit-platform-rules` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.1.1` | 0.1.1 | current |
+| `rightkit-playback` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.3.1` | 0.3.2 | stale |
+| `rightkit-qa` | coderight | `coderight/apps/coderight-tauri/qa-e2e/Cargo.toml` | dependencies | `=0.10.22` | 0.10.23 | stale |
+| `rightkit-qa` | heardright | `heardright/tauri-app-next/qa-e2e/Cargo.toml` | dependencies | `=0.10.19` | 0.10.23 | stale |
+| `rightkit-qa` | mailright | `mailright/qa/native-e2e/Cargo.toml` | dependencies | `=0.10.6` | 0.10.23 | stale |
+| `rightkit-qa` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.10.6` | 0.10.23 | stale |
+| `rightkit-qa` | postright | `postright/src-tauri/Cargo.toml` | dependencies | `=0.10.6` | 0.10.23 | stale |
+| `rightkit-qa` | scraperight | `scraperight/crates/scraperight-ui-e2e/Cargo.toml` | dependencies | `=0.10.0` | 0.10.23 | stale |
+| `rightkit-qa` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.10.0` | 0.10.23 | stale |
+| `rightkit-qa` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.10.0` | 0.10.23 | stale |
+| `rightkit-qa` | viewright | `viewright/src-tauri/qa-e2e/Cargo.toml` | dev-dependencies | `=0.10.0` | 0.10.23 | stale |
+| `rightkit-repo-graph` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.3.6` | 0.4.0 | stale |
+| `rightkit-review` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.5.0` | 0.6.1 | stale |
+| `rightkit-roots` | coderight | `coderight/apps/coderight-tauri/src-tauri/crates/voice/Cargo.toml` | dependencies | `=0.3.0` | 0.3.0 | current |
+| `rightkit-roots` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.3.0` | 0.3.0 | current |
+| `rightkit-roots` | heardright | `heardright/tauri-app-next/heardright_core/Cargo.toml` | dependencies | `=0.3.0` | 0.3.0 | current |
+| `rightkit-roots` | heardright | `heardright/tauri-app-next/qa-e2e/Cargo.toml` | dependencies | `=0.3.0` | 0.3.0 | current |
+| `rightkit-roots` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.2.0` | 0.3.0 | stale |
+| `rightkit-roots` | mailright | `mailright/src-tauri/engine/Cargo.toml` | dependencies | `=0.2.0` | 0.3.0 | stale |
+| `rightkit-roots` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.2.0` | 0.3.0 | stale |
+| `rightkit-roots` | postright | `postright/src-tauri/Cargo.toml` | dependencies | `=0.2.0` | 0.3.0 | stale |
+| `rightkit-sandbox` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.7.0` | 0.7.0 | current |
+| `rightkit-scheduler` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.3.1` | 0.3.2 | stale |
+| `rightkit-search` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.4.5` | 0.4.6 | stale |
+| `rightkit-sidecar` | coderight | `coderight/apps/coderight-tauri/src-tauri/Cargo.toml` | dependencies | `=0.3.4` | 0.3.4 | current |
+| `rightkit-sidecar` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.3.4` | 0.3.4 | current |
+| `rightkit-sidecar` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.3.4` | 0.3.4 | current |
+| `rightkit-sidecar` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.3.4` | 0.3.4 | current |
+| `rightkit-sidecar` | postright | `postright/src-tauri/Cargo.toml` | dependencies | `=0.3.4` | 0.3.4 | current |
+| `rightkit-sidecar` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.3.0` | 0.3.4 | stale |
+| `rightkit-sidecar` | scraperight | `scraperight/crates/protocol/Cargo.toml` | dependencies | `=0.3.0` | 0.3.4 | stale |
+| `rightkit-sidecar` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.3.0` | 0.3.4 | stale |
+| `rightkit-social-analytics` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.3.0` | 0.3.1 | stale |
+| `rightkit-social-inbox` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.3.1` | 0.3.1 | current |
+| `rightkit-social-publish` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.2.0` | 0.2.1 | stale |
+| `rightkit-social-publish` | postright | `postright/crates/protocol/Cargo.toml` | dependencies | `=0.2.0` | 0.2.1 | stale |
+| `rightkit-speech-client` | coderight | `coderight/apps/coderight-tauri/src-tauri/crates/voice/Cargo.toml` | dependencies | `=0.5.0` | 0.5.2 | stale |
+| `rightkit-speech-client` | scraperight | `scraperight/crates/speech/Cargo.toml` | dependencies | `=0.4.1` | 0.5.2 | stale |
+| `rightkit-spend` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.2.3` | 0.2.4 | stale |
+| `rightkit-sync` | heardright | `heardright/tauri-app-next/heardright-swift-bridge/Cargo.toml` | dependencies | `=0.4.4` | 0.4.5 | stale |
+| `rightkit-sync` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.4.4` | 0.4.5 | stale |
+| `rightkit-sync` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.4.4` | 0.4.5 | stale |
+| `rightkit-sync` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.2.2` | 0.4.5 | stale |
+| `rightkit-sync` | scraperight | `scraperight/crates/protocol/Cargo.toml` | dependencies | `=0.2.2` | 0.4.5 | stale |
+| `rightkit-sync` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.2.2` | 0.4.5 | stale |
+| `rightkit-sysmem` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.1.0` | 0.1.0 | current |
+| `rightkit-tauri-shell` | coderight | `coderight/apps/coderight-tauri/src-tauri/Cargo.toml` | dependencies | `=0.8.14` | 0.8.14 | current |
+| `rightkit-tauri-shell` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.8.14` | 0.8.14 | current |
+| `rightkit-tauri-shell` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.8.2` | 0.8.14 | stale |
+| `rightkit-tauri-shell` | postright | `postright/src-tauri/Cargo.toml` | dependencies | `=0.8.0` | 0.8.14 | stale |
+| `rightkit-tauri-shell` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.7.0` | 0.8.14 | stale |
+| `rightkit-tauri-shell` | viewright | `viewright/src-tauri/Cargo.toml` | dependencies | `=0.7.0` | 0.8.14 | stale |
+| `rightkit-terminal-ui` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.2.0` | 0.2.0 | current |
+| `rightkit-text-polish` | heardright | `heardright/tauri-app-next/heardright_core/Cargo.toml` | dependencies | `=0.1.4` | 0.1.4 | current |
+| `rightkit-text-polish` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.1.4` | 0.1.4 | current |
+| `rightkit-time` | coderight | `coderight/apps/coderight-tauri/src-tauri/Cargo.toml` | dependencies | `=0.1.5` | 0.1.5 | current |
+| `rightkit-time` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.1.5` | 0.1.5 | current |
+| `rightkit-time` | heardright | `heardright/tauri-app-next/heardright_core/Cargo.toml` | dependencies | `=0.1.5` | 0.1.5 | current |
+| `rightkit-time` | mailright | `mailright/src-tauri/Cargo.toml` | build-dependencies | `=0.1.4` | 0.1.5 | stale |
+| `rightkit-time` | mailright | `mailright/src-tauri/Cargo.toml` | dependencies | `=0.1.4` | 0.1.5 | stale |
+| `rightkit-time` | postright | `postright/crates/engine/Cargo.toml` | dependencies | `=0.1.4` | 0.1.5 | stale |
+| `rightkit-time` | scraperight | `scraperight/src-tauri/Cargo.toml` | dependencies | `=0.1.1` | 0.1.5 | stale |
+| `rightkit-transcript` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.4.2` | 0.4.2 | current |
+| `rightkit-transcript` | scraperight | `scraperight/crates/speech/Cargo.toml` | dependencies | `=0.4.2` | 0.4.2 | current |
+| `rightkit-transcript-library` | heardright | `heardright/tauri-app-next/heardright_core/Cargo.toml` | dependencies | `=0.1.9` | 0.1.9 | current |
+| `rightkit-transcript-library` | heardright | `heardright/tauri-app-next/src-tauri/Cargo.toml` | dependencies | `=0.1.9` | 0.1.9 | current |
+| `rightkit-voice-commands` | heardright | `heardright/tauri-app-next/heardright_core/Cargo.toml` | dependencies | `=0.1.2` | 0.1.3 | stale |
+| `rightkit-web-extract` | scraperight | `scraperight/crates/engine/Cargo.toml` | dependencies | `=0.1.2` | 0.1.2 | current |
+| `rightkit-workflow` | coderight | `coderight/engine/Cargo.toml` | workspace.dependencies | `=0.2.4` | 0.2.4 | current |
+| `@rightkit/agent-ui-approvals` | mailright | `mailright/package.json` | dependencies | `0.2.1` | 0.2.1 | current |
+| `@rightkit/app-update` | coderight | `coderight/apps/coderight-tauri/package.json` | dependencies | `0.4.8` | 0.4.8 | current |
+| `@rightkit/app-update` | heardright | `heardright/tauri-app-next/package.json` | dependencies | `0.4.8` | 0.4.8 | current |
+| `@rightkit/app-update` | mailright | `mailright/package.json` | dependencies | `0.4.4` | 0.4.8 | stale |
+| `@rightkit/app-update` | postright | `postright/package.json` | dependencies | `0.4.2` | 0.4.8 | stale |
+| `@rightkit/app-update` | scraperight | `scraperight/package.json` | dependencies | `0.4.2` | 0.4.8 | stale |
+| `@rightkit/app-update` | viewright | `viewright/package.json` | dependencies | `0.4.2` | 0.4.8 | stale |
+| `@rightkit/config` | scraperight | `scraperight/package.json` | devDependencies | `0.1.1` | 0.1.1 | current |
+| `@rightkit/doc-render` | coderight | `coderight/apps/coderight-tauri/package.json` | dependencies | `0.2.2` | 0.2.2 | current |
+| `@rightkit/doc-render` | scraperight | `scraperight/package.json` | dependencies | `0.2.1` | 0.2.2 | stale |
+| `@rightkit/doc-render` | viewright | `viewright/package.json` | dependencies | `0.2.1` | 0.2.2 | stale |
+| `@rightkit/i18n` | coderight | `coderight/apps/coderight-tauri/package.json` | dependencies | `0.2.1` | 0.2.1 | current |
+| `@rightkit/issues-tracker` | heardright | `heardright/package.json` | devDependencies | `0.1.0` | 0.1.0 | current |
+| `@rightkit/issues-tracker` | mailright | `mailright/package.json` | devDependencies | `0.1.0` | 0.1.0 | current |
+| `@rightkit/issues-tracker` | postright | `postright/package.json` | devDependencies | `0.1.0` | 0.1.0 | current |
+| `@rightkit/issues-tracker` | scraperight | `scraperight/package.json` | devDependencies | `0.1.0` | 0.1.0 | current |
+| `@rightkit/legal` | coderight | `coderight/apps/coderight-tauri/package.json` | dependencies | `0.6.4` | 0.6.4 | current |
+| `@rightkit/legal` | heardright | `heardright/tauri-app-next/package.json` | dependencies | `0.6.4` | 0.6.4 | current |
+| `@rightkit/legal` | mailright | `mailright/package.json` | dependencies | `0.6.3` | 0.6.4 | stale |
+| `@rightkit/legal` | postright | `postright/package.json` | dependencies | `0.6.3` | 0.6.4 | stale |
+| `@rightkit/legal` | rightsites | `rightsites/packages/rightsuite-api-plugin/package.json` | dependencies | `0.3.1` | 0.6.4 | stale |
+| `@rightkit/legal` | scraperight | `scraperight/package.json` | dependencies | `0.6.3` | 0.6.4 | stale |
+| `@rightkit/legal` | viewright | `viewright/package.json` | dependencies | `0.6.3` | 0.6.4 | stale |
+| `@rightkit/legal-ui` | coderight | `coderight/apps/coderight-tauri/package.json` | dependencies | `0.4.2` | 0.4.2 | current |
+| `@rightkit/legal-ui` | heardright | `heardright/tauri-app-next/package.json` | dependencies | `0.4.2` | 0.4.2 | current |
+| `@rightkit/legal-ui` | mailright | `mailright/package.json` | dependencies | `0.4.2` | 0.4.2 | current |
+| `@rightkit/legal-ui` | postright | `postright/package.json` | dependencies | `0.4.1` | 0.4.2 | stale |
+| `@rightkit/legal-ui` | scraperight | `scraperight/package.json` | dependencies | `0.4.1` | 0.4.2 | stale |
+| `@rightkit/legal-ui` | viewright | `viewright/package.json` | dependencies | `0.4.2` | 0.4.2 | current |
+| `@rightkit/library-ui` | heardright | `heardright/tauri-app-next/package.json` | dependencies | `0.2.6` | 0.2.6 | current |
+| `@rightkit/library-ui` | scraperight | `scraperight/package.json` | dependencies | `0.1.0` | 0.2.6 | stale |
+| `@rightkit/license` | coderight | `coderight/apps/coderight-tauri/package.json` | dependencies | `0.3.6` | 0.3.6 | current |
+| `@rightkit/license` | heardright | `heardright/tauri-app-next/package.json` | dependencies | `0.3.6` | 0.3.6 | current |
+| `@rightkit/license` | mailright | `mailright/package.json` | dependencies | `0.3.2` | 0.3.6 | stale |
+| `@rightkit/license` | postright | `postright/package.json` | dependencies | `0.3.0` | 0.3.6 | stale |
+| `@rightkit/license` | scraperight | `scraperight/package.json` | dependencies | `0.3.0` | 0.3.6 | stale |
+| `@rightkit/license` | viewright | `viewright/package.json` | dependencies | `0.3.2` | 0.3.6 | stale |
+| `@rightkit/lint` | coderight | `coderight/apps/coderight-tauri/package.json` | devDependencies | `0.2.2` | 0.2.2 | current |
+| `@rightkit/lint` | heardright | `heardright/tauri-app-next/package.json` | devDependencies | `0.1.0` | 0.2.2 | stale |
+| `@rightkit/logs` | coderight | `coderight/apps/coderight-tauri/package.json` | dependencies | `0.1.7` | 0.1.7 | current |
+| `@rightkit/logs` | heardright | `heardright/tauri-app-next/package.json` | dependencies | `0.1.7` | 0.1.7 | current |
+| `@rightkit/logs` | mailright | `mailright/package.json` | dependencies | `0.1.6` | 0.1.7 | stale |
+| `@rightkit/logs` | postright | `postright/package.json` | dependencies | `0.1.6` | 0.1.7 | stale |
+| `@rightkit/logs` | scraperight | `scraperight/package.json` | dependencies | `0.1.6` | 0.1.7 | stale |
+| `@rightkit/logs` | viewright | `viewright/package.json` | dependencies | `0.1.6` | 0.1.7 | stale |
+| `@rightkit/mail-ui` | mailright | `mailright/package.json` | dependencies | `0.2.1` | 0.2.2 | stale |
+| `@rightkit/media-ui` | scraperight | `scraperight/package.json` | dependencies | `0.3.4` | 0.3.6 | stale |
+| `@rightkit/media-ui` | viewright | `viewright/package.json` | dependencies | `0.3.4` | 0.3.6 | stale |
+| `@rightkit/onboarding` | coderight | `coderight/apps/coderight-tauri/package.json` | dependencies | `0.6.12` | 0.6.12 | current |
+| `@rightkit/onboarding` | heardright | `heardright/tauri-app-next/package.json` | dependencies | `0.6.12` | 0.6.12 | current |
+| `@rightkit/onboarding` | mailright | `mailright/package.json` | dependencies | `0.6.5` | 0.6.12 | stale |
+| `@rightkit/onboarding` | postright | `postright/package.json` | dependencies | `0.6.3` | 0.6.12 | stale |
+| `@rightkit/onboarding` | scraperight | `scraperight/package.json` | dependencies | `0.6.3` | 0.6.12 | stale |
+| `@rightkit/onboarding` | viewright | `viewright/package.json` | dependencies | `0.6.3` | 0.6.12 | stale |
+| `@rightkit/pdf-ui` | viewright | `viewright/package.json` | dependencies | `0.3.1` | 0.3.1 | current |
+| `@rightkit/platform-ui` | coderight | `coderight/apps/coderight-tauri/package.json` | dependencies | `0.4.5` | 0.4.5 | current |
+| `@rightkit/platform-ui` | heardright | `heardright/tauri-app-next/package.json` | dependencies | `0.4.5` | 0.4.5 | current |
+| `@rightkit/platform-ui` | mailright | `mailright/package.json` | dependencies | `0.4.1` | 0.4.5 | stale |
+| `@rightkit/platform-ui` | postright | `postright/package.json` | dependencies | `0.4.0` | 0.4.5 | stale |
+| `@rightkit/platform-ui` | scraperight | `scraperight/package.json` | dependencies | `0.4.0` | 0.4.5 | stale |
+| `@rightkit/platform-ui` | viewright | `viewright/package.json` | dependencies | `0.4.0` | 0.4.5 | stale |
+| `@rightkit/qa` | coderight | `coderight/apps/coderight-tauri/package.json` | devDependencies | `0.7.0` | 0.7.0 | current |
+| `@rightkit/qa` | heardright | `heardright/tauri-app-next/package.json` | devDependencies | `0.7.0` | 0.7.0 | current |
+| `@rightkit/qa` | mailright | `mailright/package.json` | devDependencies | `0.7.0` | 0.7.0 | current |
+| `@rightkit/qa` | postright | `postright/package.json` | devDependencies | `0.6.1` | 0.7.0 | stale |
+| `@rightkit/qa` | viewright | `viewright/package.json` | devDependencies | `0.6.1` | 0.7.0 | stale |
+| `@rightkit/qa-chrome` | coderight | `coderight/apps/coderight-tauri/package.json` | devDependencies | `0.1.12` | 0.1.12 | current |
+| `@rightkit/qa-chrome` | heardright | `heardright/tauri-app-next/package.json` | devDependencies | `0.1.12` | 0.1.12 | current |
+| `@rightkit/qa-chrome` | mailright | `mailright/package.json` | devDependencies | `0.1.12` | 0.1.12 | current |
+| `@rightkit/qa-chrome` | postright | `postright/package.json` | devDependencies | `0.1.12` | 0.1.12 | current |
+| `@rightkit/qa-chrome` | viewright | `viewright/package.json` | devDependencies | `0.1.12` | 0.1.12 | current |
+| `@rightkit/react-shell` | coderight | `coderight/apps/coderight-tauri/package.json` | dependencies | `0.7.10` | 0.7.10 | current |
+| `@rightkit/react-shell` | heardright | `heardright/tauri-app-next/package.json` | dependencies | `0.7.10` | 0.7.10 | current |
+| `@rightkit/react-shell` | mailright | `mailright/package.json` | dependencies | `0.7.4` | 0.7.10 | stale |
+| `@rightkit/react-shell` | postright | `postright/package.json` | dependencies | `0.7.2` | 0.7.10 | stale |
+| `@rightkit/react-shell` | scraperight | `scraperight/package.json` | dependencies | `0.7.2` | 0.7.10 | stale |
+| `@rightkit/react-shell` | viewright | `viewright/package.json` | dependencies | `0.7.2` | 0.7.10 | stale |
+| `@rightkit/release` | coderight | `coderight/apps/coderight-tauri/package.json` | devDependencies | `0.6.96` | 0.6.98 | stale |
+| `@rightkit/release` | heardright | `heardright/tauri-app-next/package.json` | devDependencies | `0.6.96` | 0.6.98 | stale |
+| `@rightkit/release` | mailright | `mailright/package.json` | devDependencies | `0.6.57` | 0.6.98 | stale |
+| `@rightkit/release` | postright | `postright/package.json` | devDependencies | `0.6.40` | 0.6.98 | stale |
+| `@rightkit/release` | scraperight | `scraperight/package.json` | devDependencies | `0.6.38` | 0.6.98 | stale |
+| `@rightkit/release` | viewright | `viewright/package.json` | devDependencies | `0.6.40` | 0.6.98 | stale |
+| `@rightkit/release` | voiceright | `voiceright/package.json` | devDependencies | `0.2.109` | 0.6.98 | stale |
+| `@rightkit/settings-ui` | coderight | `coderight/apps/coderight-tauri/package.json` | dependencies | `0.7.9` | 0.7.9 | current |
+| `@rightkit/settings-ui` | heardright | `heardright/tauri-app-next/package.json` | dependencies | `0.7.9` | 0.7.9 | current |
+| `@rightkit/settings-ui` | mailright | `mailright/package.json` | dependencies | `0.7.2` | 0.7.9 | stale |
+| `@rightkit/settings-ui` | postright | `postright/package.json` | dependencies | `0.7.0` | 0.7.9 | stale |
+| `@rightkit/settings-ui` | scraperight | `scraperight/package.json` | dependencies | `0.7.0` | 0.7.9 | stale |
+| `@rightkit/settings-ui` | viewright | `viewright/package.json` | dependencies | `0.7.2` | 0.7.9 | stale |
+| `@rightkit/tauri` | coderight | `coderight/apps/coderight-tauri/package.json` | dependencies | `0.4.7` | 0.4.7 | current |
+| `@rightkit/tauri` | heardright | `heardright/tauri-app-next/package.json` | dependencies | `0.4.7` | 0.4.7 | current |
+| `@rightkit/tauri` | mailright | `mailright/package.json` | dependencies | `0.4.2` | 0.4.7 | stale |
+| `@rightkit/tauri` | postright | `postright/package.json` | dependencies | `0.3.0` | 0.4.7 | stale |
+| `@rightkit/tauri` | scraperight | `scraperight/package.json` | dependencies | `0.3.0` | 0.4.7 | stale |
+| `@rightkit/tauri` | viewright | `viewright/package.json` | dependencies | `0.3.0` | 0.4.7 | stale |
+| `@rightkit/tauri-shell` | coderight | `coderight/apps/coderight-tauri/package.json` | dependencies | `0.1.4` | 0.1.4 | current |
+| `@rightkit/tauri-shell` | postright | `postright/package.json` | dependencies | `0.1.3` | 0.1.4 | stale |
+| `@rightkit/tauri-shell` | scraperight | `scraperight/package.json` | dependencies | `0.1.3` | 0.1.4 | stale |
+| `@rightkit/tauri-shell` | viewright | `viewright/package.json` | dependencies | `0.1.3` | 0.1.4 | stale |
+| `@rightkit/theme` | coderight | `coderight/apps/coderight-tauri/package.json` | dependencies | `0.3.4` | 0.3.5 | stale |
+| `@rightkit/theme` | heardright | `heardright/tauri-app-next/package.json` | dependencies | `0.3.4` | 0.3.5 | stale |
+| `@rightkit/theme` | mailright | `mailright/package.json` | dependencies | `0.3.3` | 0.3.5 | stale |
+| `@rightkit/theme` | postright | `postright/package.json` | dependencies | `0.3.1` | 0.3.5 | stale |
+| `@rightkit/theme` | scraperight | `scraperight/package.json` | dependencies | `0.3.1` | 0.3.5 | stale |
+| `@rightkit/theme` | viewright | `viewright/package.json` | dependencies | `0.3.4` | 0.3.5 | stale |
+| `@rightkit/waitlist-worker` | viewright | `viewright/workers/waitlist/package.json` | dependencies | `0.1.0` | 0.1.0 | current |
+| `@rightkit/workspace-ui` | mailright | `mailright/package.json` | dependencies | `0.2.1` | 0.2.1 | current |
 
 ## Duplicate copies and split pins
 
@@ -340,15 +761,15 @@ None.
 |---|---|---|---|---|
 | cutright | **missing** | 0 | 0 | 0 |
 | genright | **missing** | 0 | 0 | 0 |
-| scraperight | **missing** | 0 | 0 | 0 |
-| viewright | **missing** | 0 | 0 | 0 |
-| heardright | **missing** | 0 | 0 | 0 |
-| coderight | **missing** | 0 | 0 | 0 |
-| mailright | **missing** | 0 | 0 | 0 |
-| postright | **missing** | 0 | 0 | 0 |
+| scraperight | yes | 10 | 0 | 76 |
+| viewright | yes | 5 | 0 | 40 |
+| heardright | yes | 13 | 0 | 84 |
+| coderight | yes | 26 | 0 | 101 |
+| mailright | yes | 6 | 0 | 56 |
+| postright | yes | 6 | 0 | 53 |
 | cockpit | **missing** | 0 | 0 | 0 |
-| workright | **missing** | 0 | 0 | 0 |
+| workright | yes | 16 | 0 | 0 |
 | sellright | **missing** | 0 | 0 | 0 |
-| rightsites | **missing** | 0 | 0 | 0 |
-| voiceright | **missing** | 0 | 0 | 0 |
+| rightsites | yes | 12 | 0 | 1 |
+| voiceright | yes | 2 | 0 | 1 |
 | legion | **missing** | 0 | 0 | 0 |
