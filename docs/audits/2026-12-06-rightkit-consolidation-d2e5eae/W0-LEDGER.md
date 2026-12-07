@@ -136,3 +136,12 @@ GR-28 (cloud-container build governance), pulse, Blueprint and /Volumes are not 
 - F05/F16b (rightkit-http 0.4.2): alone it still exceeds the hygiene job limit (PR #2115, run 47768198971, cancelled at 45:12 after Class A and fmt passed). It waits on #2114.
 - Publication and Mac/Windows native verification (publish.yml) of the qualified units need Adrian's express approval in this chat. A publish dispatch was refused here as unapproved.
 - W3: health/ledger kernel duplication measured and sent to its owner lane (#2117).
+
+## W1 blocker 1 decided, 7 December 2026
+
+Adrian, 7 December 2026, 21:23 Bangkok, in the RightKit audit chat: "W1 blocker 1 is decided: rightkit-ownership.json is the one admission source. A unit's manifest metadata is optional and, where present, is checked against it and never admits a unit on its own."
+
+Consequences, applied by the audit lane:
+- Admission: a crate under `crates/` or a package under `packages/` is admitted only by its own `rightkit-ownership.json`, whose `package` equals the manifest name. A new unit's candidate must carry that file.
+- Manifest metadata (`[package.metadata.rightkit]`, package.json `rightkit`) is optional. Today it holds only operational keys (`continuous`, `continuous_reason`, `resources`, `permissions`, `supported_targets`, `consumer_patches`, `helpers`, `publishCheck`) and no ownership or admission key, so the check is: where it is present, it names no admission field, and its unit has an ownership file. It never admits a unit by itself.
+- The 159-crate and 39-package metadata backfill is dropped. What the check needs is an ownership file for the units that lack one: 29 crates and `@rightkit/build-control-policy`. The crates get declaration-only records (W5 backfill). `@rightkit/build-control-policy` is release-owned, so it goes to the release agent.
