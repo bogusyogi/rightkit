@@ -222,7 +222,7 @@ pub fn verify_key<P: Level>(conn: &Connection, key: &str) -> Result<Verified<P>,
     }
     match hit {
         None => Ok(Verified::Unknown),
-        Some(row) if row.5.is_some() => Ok(Verified::Revoked {
+        Some(row) if row.4.is_some() => Ok(Verified::Revoked {
             id: row.0,
             name: row.1,
         }),
