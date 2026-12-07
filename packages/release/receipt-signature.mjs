@@ -116,3 +116,25 @@ export function verifyPublicationClaim(doc, pins, jobId) {
   if (typeof jobId !== "string" || payload.jobId !== jobId || doc.id !== jobId) refuse("job", "the claim is for another job");
   return payload;
 }
+
+// R2.2 request identity: the caller retains these values before submission.
+// Never derive expected identity from an untrusted receipt or publication bundle.
+export function consolidatedRequestDigest({ repoKey, commit, workspace, to, nonce }) {
+  if (!/^[0-9a-f]{16}$/.test(repoKey ?? "") || !/^[0-9a-f]{40}$/.test(commit ?? "") ||
+      typeof workspace !== "string" || !workspace || !["check", "b", "build", "package"].includes(to) ||
+      typeof nonce !== "string" || !nonce) refuse("request", "incomplete independently retained request identity");
+  return sha256Hex(canonicalJson({ repoKey, commit, workspace, to, nonce }));
+}
+
+// A publication claim is intentionally path-free. Its payload hash must come
+// from a previously verified full job, not from the claim being verified.
+export function verifyConsolidatedPublicationClaim(doc, pins, expected) {
+  consolidatedRequestDigest(expected);
+  const payload = verifyPublicationClaim(doc, pins, expected.jobId);
+  if (payload.nonce !== expected.nonce) refuse("nonce", "claim is for another request");
+  if (payload.command !== expected.to) refuse("request", "claim is for another stage");
+  if (!/^[0-9a-f]{40}$/.test(expected.tree ?? "") || payload.gate?.commit !== expected.commit || payload.gate?.tree !== expected.tree) refuse("evidence", "claim commit or tree differs");
+  if (!/^[0-9a-f]{64}$/.test(expected.payloadSha256 ?? "") || payload.payloadSha256 !== expected.payloadSha256) refuse("evidence", "claim does not bind the independently verified provenance");
+  if (payload.result?.status !== expected.status || payload.result?.exitCode !== expected.exitCode) refuse("evidence", "claim ending differs from the verified job");
+  return payload;
+}

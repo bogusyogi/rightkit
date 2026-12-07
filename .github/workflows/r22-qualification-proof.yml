@@ -65,3 +65,40 @@ jobs:
       - run: pnpm --filter @rightkit/release test
       - run: node --test packages/release/gate-extraction.test.mjs
       - run: node scripts/ci/exports-import-effects.mjs --root . --no-export packages/release
+  signed-consumer:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: rightkit
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: bogusyogi/rustright
+          ref: 5ea2a585a48d4c90e570c77a1868ec63808e0329
+          persist-credentials: false
+          path: rustright
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '26.8.1'
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
+        with:
+          components: rustfmt, clippy
+      - name: Compile actual producer and qualify shadow consumers
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd rustright/qualification-gate/src
+          go build -o "$GITHUB_WORKSPACE/gate.exe" .
+          cd "$GITHUB_WORKSPACE/rightkit"
+          node scripts/ci/r22-receipt-proof.mjs "$GITHUB_WORKSPACE/gate.exe"

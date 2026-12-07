@@ -189,3 +189,7 @@ export function admitAppAcceptanceResult({ result, readJob, archiveBytes, commit
   for (const name of requiredApps) if (listedNames.includes(name) && !appsSigned.has(name)) problems.push(`no verified broker job is signed for ${name}`);
   return { ok: problems.length === 0, problems, facts };
 }
+
+// R2.2 shadow: stage claims correspond to retained requests, not cargo commands.
+// Does not satisfy the legacy app acceptance admission.
+export { verifyConsolidatedPublicationClaim as verifyConsolidatedAppClaim } from "./receipt-signature.mjs";

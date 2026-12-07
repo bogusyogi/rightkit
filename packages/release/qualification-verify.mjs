@@ -1,5 +1,6 @@
 import path from "node:path";
-import { ProvenanceError, verifyProvenanceSignature } from "./receipt-signature.mjs";
+import { createHash } from "node:crypto";
+import { ProvenanceError, verifyProvenanceSignature, canonicalJson, consolidatedRequestDigest, verifyConsolidatedPublicationClaim } from "./receipt-signature.mjs";
 import { assignJobs, describeCommand, expectedStageCommands, rootOfWorkspace } from "./stage-commands.mjs";
 
 export const ATTESTED_STAGES = ["compile", "package"];
@@ -124,4 +125,35 @@ function verifyReceiptStages(q, { sha, git, stages }) {
     verified[stage] = list.map((receipt) => summaries.get(receipt.id));
   }
   return verified;
+}
+
+// Shadow-only R2.2 consumer. expected is the retained request and independently
+// sealed policy inventory, never a projection of the job under examination.
+// Existing authoritative consumers remain unchanged until checkpoint 6.
+export function verifyConsolidatedQualificationJob(receipt, { pins, expected, readClassA }) {
+  const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const requestDigest = consolidatedRequestDigest(expected);
+  const payload = verifyProvenanceSignature(receipt, pins, expected.jobId);
+  requireThat(payload.requestDigest === requestDigest && payload.nonce === expected.nonce, "job answers a different request");
+  requireThat(payload.repoKey === expected.repoKey && payload.workspace === expected.workspace && payload.to === expected.to, "job repository, workspace or stage differs");
+  requireThat(receipt.job === expected.jobId && receipt.commit === expected.commit && receipt.workspace === expected.workspace && receipt.status === "pass" && receipt.outcome === "pass", "open job fields differ from signed success");
+  requireThat(payload.result?.status === "SUCCEEDED" && payload.result.exitCode === 0 && payload.result.outcome === "pass", "job did not succeed");
+  const gate = payload.gate;
+  requireThat(GIT_ID.test(expected.tree ?? "") && gate?.commit === expected.commit && gate.tree === expected.tree && gate.snapshotUnchanged === true, "job commit, tree or snapshot integrity differs");
+  requireThat(isAbsolutePath(gate.snapshot) && isAbsolutePath(gate.classA), "job lacks absolute evidence paths");
+  requireThat(SHA256_HEX.test(expected.policyDigest ?? "") && payload.policy?.digest === expected.policyDigest && SHA256_HEX.test(payload.policy?.toolchain ?? ""), "job policy or toolchain is not bound");
+  const verdict = hostPathKey(gate.classA, pins.platform);
+  requireThat(verdict.endsWith(`/verdicts/${expected.repoKey}/${expected.commit}.json`), "Class A verdict is not the requested repository and commit");
+  requireThat(SHA256_HEX.test(gate.classASha256 ?? "") && typeof readClassA === "function", "Class A evidence bytes unavailable");
+  const raw = readClassA(gate.classA);
+  requireThat(digest(raw) === gate.classASha256, "Class A evidence digest differs");
+  let a; try { a = JSON.parse(String(raw)); } catch { refuse("Class A verdict is not JSON"); }
+  requireThat(a?.schema === "rightkit.class-a-verdict/1" && a.commit === expected.commit && a.tree === expected.tree && a.repoKey === expected.repoKey && a.workspace === "." && a.status === "pass" && a.policyDigest === expected.policyDigest, "Class A verdict identity or result differs");
+  const distinct = (xs) => Array.isArray(xs) && xs.every(x => typeof x === "string" && x) && new Set(xs).size === xs.length;
+  requireThat(distinct(expected.checkIds) && expected.checkIds.length > 0 && Array.isArray(a.scans) && a.scanCount === a.scans.length && a.scans.length === expected.checkIds.length && distinct(a.scans.map(s => s.id)) && a.scans.every(s => s.status === "pass" && expected.checkIds.includes(s.id)), "Class A has missing, duplicate, unexpected or failing checks");
+  const steps = payload.result.steps;
+  requireThat(distinct(expected.stepNames) && expected.stepNames.length > 0 && Array.isArray(steps) && steps.length === expected.stepNames.length && steps.every((s, i) => s.name === expected.stepNames[i] && ["pass", "cached"].includes(s.status) && SHA256_HEX.test(s.inputs ?? "")), "job has missing, unexpected, reordered or failing sealed steps");
+  const claimExpectation = { ...expected, payloadSha256: digest(canonicalJson(payload)), status: "SUCCEEDED", exitCode: 0 };
+  verifyConsolidatedPublicationClaim(receipt, pins, claimExpectation);
+  return { authority: "shadow", jobId: expected.jobId, requestDigest, payload, claimExpectation };
 }
