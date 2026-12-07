@@ -364,8 +364,9 @@ pub fn raise_with(
     let deferred = options.deferred.filter(|d| d.until > now);
     let mut receipt = options.receipt;
     if let Some(deferral) = &deferred {
-        receipt.get_or_insert_with(AttentionReceipt::default).deferred_reason =
-            Some(deferral.reason.clone());
+        receipt
+            .get_or_insert_with(AttentionReceipt::default)
+            .deferred_reason = Some(deferral.reason.clone());
     }
     let facts: BTreeSet<String> = new.fact_ids.into_iter().collect();
     let expired = new.expires_at.is_some_and(|at| at <= now);
@@ -929,7 +930,8 @@ impl<S: InboxStore> Inbox<S> {
         options: RaiseOptions,
         now: i64,
     ) -> Result<RaiseOutcome, String> {
-        self.store.update(|items| raise_with(items, new, options, now))?
+        self.store
+            .update(|items| raise_with(items, new, options, now))?
     }
 
     pub fn dismiss(&self, id: &str, now: i64) -> Result<Transition, String> {
