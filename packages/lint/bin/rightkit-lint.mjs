@@ -6,6 +6,10 @@
 //   rightkit-lint rules
 //   rightkit-lint comments <check|list|strip|verify|count> [paths...] [--update] [--root <dir>]
 //   rightkit-lint docs <check|report> [--update] [--root <dir>]
+//   rightkit-lint admission [--root <dir>] [--json]
+//
+// admission checks every crate and npm package against its rightkit-ownership.json, the one admission
+// source; manifest rightkit metadata is optional and never admits a unit (W1 blocker 1, 7 December 2026).
 //
 // check exits 0 when nothing is refused, 1 when something is, 64 on usage errors.
 // At --tier compile (the default) an entry the app lists under `adopting` is reported
@@ -18,7 +22,7 @@ import { runComments } from "../lib/comments.mjs";
 import { runDocs } from "../lib/docs.mjs";
 
 const USAGE =
-  "usage: rightkit-lint check [--root <dir>] [--tier compile|release] [--json] | apply [--root <dir>] | rules | comments <check|list|strip|verify|count> [paths...] [--update] [--root <dir>] | docs <check|report> [--update] [--root <dir>]";
+  "usage: rightkit-lint check [--root <dir>] [--tier compile|release] [--json] | apply [--root <dir>] | rules | comments <check|list|strip|verify|count> [paths...] [--update] [--root <dir>] | docs <check|report> [--update] [--root <dir>] | admission [--root <dir>] [--json]";
 
 function parseSub(argv) {
   const [command, ...rest] = argv;
@@ -71,9 +75,32 @@ function describe(finding) {
   return `${where}: ${what}${tag}${finding.message ? `\n    ${finding.message}` : ""}`;
 }
 
+async function runAdmission(argv) {
+  let root = process.cwd();
+  let json = false;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--root" && argv[i + 1] !== undefined) root = path.resolve(argv[++i]);
+    else if (argv[i] === "--json") json = true;
+    else {
+      process.stderr.write(`${USAGE}\n`);
+      return 64;
+    }
+  }
+  const { checkAdmission } = await import("../lib/admission.mjs");
+  const result = checkAdmission(root);
+  if (json) {
+    process.stdout.write(`${JSON.stringify({ units: result.units.length, findings: result.findings }, null, 2)}\n`);
+  } else {
+    for (const finding of result.findings) process.stdout.write(`${finding.file}: ${finding.kind}: ${finding.message}\n`);
+    process.stdout.write(`rightkit-lint admission: ${result.units.length} unit(s); ${result.findings.length} finding(s)\n`);
+  }
+  return result.findings.length ? 1 : 0;
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   if (argv[0] === "comments" || argv[0] === "docs") return runSub(argv[0], argv.slice(1));
+  if (argv[0] === "admission") return runAdmission(argv.slice(1));
   const options = parse(argv);
   if (!options) {
     process.stderr.write(`${USAGE}\n`);
