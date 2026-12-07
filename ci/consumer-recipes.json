@@ -2287,7 +2287,7 @@
       "pkId": "PK12",
       "id": "ci/consumers/rightkit-models/src/main.rs",
       "files": {
-        "Cargo.toml": "4af754f4832bb5eced7d1f87502e0bac9108b5a72be95340d5ae0f417e03ab69",
+        "Cargo.toml": "8a00c6c061ac224d88eef47433403a61775d041629eb0de537d432b1b8dafbc9",
         "README.md": "724628f98df342af4288b5eeae1edd8faab410c12c5aebbee63aa27868698c10",
         "src/main.rs": "898a0003b7cb92ef926a691d954b7b531166587723c9cca4f47574cdb881d8c5"
       }
@@ -2560,7 +2560,7 @@
       "gateEvidence": "no assets needed; deterministic, in-process; no ci/asset-gated.json entry needed",
       "consumes": "no app pins this version yet; publication unblocks adoption (recipe exercises the public API family named in its README)",
       "files": {
-        "Cargo.toml": "31fcdc962be966de92f25b68be0fe298a6d5e99a2800986d8befbef8a2f35b79",
+        "Cargo.toml": "f7e832b5a7f7644b84d9cb06af88d8c4d2d234844a2540c05c68fd6c1117eb21",
         "README.md": "88ef4a07a2bd563cdb00ab9cb3a40214eee67892928d26fb7f09d2e4caf16ef0",
         "src/main.rs": "b484a5172fd6af0adfeb6df7ebdb84178cd0befee514ca9afdb3a6b44cbcefcc"
       },

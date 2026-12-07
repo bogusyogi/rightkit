@@ -40,6 +40,7 @@ pub mod paths;
 pub mod refs;
 pub mod store;
 pub mod variant;
+pub mod verified;
 pub mod whisper;
 
 pub use crate::lock;
@@ -75,6 +76,10 @@ pub use store::{
     SeedOutcome, SetStatus,
 };
 pub use variant::{parakeet_variant_descriptor, VariantDescriptor};
+pub use verified::{
+    install_verdict, read_verification, verified_dir_at, verify_install, InstallVerdict,
+    VerificationRecord,
+};
 pub use whisper::{
     ensure_whisper_model, ensure_whisper_model_at, resolve_whisper_model, resolve_whisper_model_at,
     WhisperKind,
