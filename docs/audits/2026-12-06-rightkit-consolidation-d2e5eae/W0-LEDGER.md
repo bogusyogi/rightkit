@@ -127,3 +127,12 @@ Still held: F16c, F16d and A04 to SERVICE-HOSTING H-1 (not frozen at 9de49a17b).
 | W7 retire and tighten | A01 recorded as a candidate | It needs W3 to W6 discovery and Adrian's approval for any destructive step. Yanking is a publication action | After W3 to W6 |
 
 GR-28 (cloud-container build governance), pulse, Blueprint and /Volumes are not reachable from this container.
+
+## Update, 7 December 15:40 (Bangkok)
+
+- F11 (rightkit-db 0.5.12) is on main (4e6c5610b): PR #2116 hygiene green, rebased over three other lanes' commits with only shared feed and generated files touched in common; push CI 8e6e0e15f success. Linux direct qualification (qualify-direct run 47780477289): fmt, clippy -D warnings on both feature sets, 6 tests, check and doc pass.
+- Linux direct qualification of the batch 1 units (run 47774438501, no publish): rightkit-assist, -device, -speech-client, -job-queue, -dictation-engine, -tauri-shell and the npm units logs, app-update, onboarding, platform-ui pass. rightkit-dictation-core (13 tests) and rightkit-agent-tools (32 tests) compile and test green, and only packaging waits on rightkit-speech-client 0.5.3 reaching crates.io. rightkit-dictation-runtime compiles; its version is unchanged (comment-only change), so it is not re-released.
+- ADOPTION.md and the port matrix are regenerated from app heads (8e6e0e15f): CodeRight, HeardRight, MailRight, PostRight, Pulse, ScrapeRight and ViewRight present. CutRight and GenRight could not be attached from this session.
+- F05/F16b (rightkit-http 0.4.2): alone it still exceeds the hygiene job limit (PR #2115, run 47768198971, cancelled at 45:12 after Class A and fmt passed). It waits on #2114.
+- Publication and Mac/Windows native verification (publish.yml) of the qualified units need Adrian's express approval in this chat. A publish dispatch was refused here as unapproved.
+- W3: health/ledger kernel duplication measured and sent to its owner lane (#2117).
