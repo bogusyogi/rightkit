@@ -7,6 +7,12 @@ Compiled and clippy-clean on Linux (stable, ignoring the 1.98 floor). Not instal
 - R11 A14. `EvaluationOutcome` has five values: act, wait, look for more, satisfied, no longer valid. An `Evaluation` record holds the work, the revision judged, the outcome and the evidence ids, so staying quiet is recorded rather than absent.
 - R11 A25. `needs_independent_check(has_typed_check, reversible)` is true only for work with no typed check that cannot be undone. `AcceptanceTerms` fixes the terms digest and the doer before the work starts. `IndependentReview::admits` refuses each of these: a review of other work, changed terms, terms fixed after the review, a self-graded review, a review not run in a clean context, and a rejection.
 
+- R11 A16 (binding section 4b). `principal::RecordOrigin` has four levels, lowest to highest: third party, agent, system of record, owner.
+  - `inherit` gives a derived record the lowest origin among its inputs; a record with no inputs counts as third party.
+  - `may_be_accepted`, `may_satisfy_precondition` and `may_authorise` state the 4b table. Only the owner authorises.
+  - `key_values_need_approval` is true when any payee, amount, recipient or target traces to a third party.
+- `principal::still_open(journal_open, journal_revision, acting_on_revision)` is the liveness read before acting from stored state (`01` section 8).
+
 ## 0.1.4
 
 Compiled and clippy-clean on Linux (stable, ignoring the 1.98 floor). Not installed; no journey run. Additive: every existing type, field and wire form is unchanged, and `TaskLinks` and `Responsibility` are not touched.
