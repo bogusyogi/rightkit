@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.4
+
+Compiled and clippy-clean on Linux (stable, ignoring the 1.98 floor). Not installed; no journey run. Additive: every existing type, field and wire form is unchanged, and `TaskLinks` and `Responsibility` are not touched.
+
+- R11 A7. `responsibility::WorkLinks` is a separate record keyed by `WorkRef::{Task, Duty}`, so no frozen record changes. It carries:
+  - a required `WorkOrigin` (Push receipt, rule, message or parent work);
+  - a typed `CheckRef` (check id, arguments, target);
+  - `WorkDue` (due time, period key, jurisdiction time zone);
+  - Membrane entity ids;
+  - a `ProgressBasis` (measured, checklist, weighted leaves, manual estimate, unknown). `percent` never shows 100 before the final check passes, and unknown shows none;
+  - durable `blocked_by` edges. A record that blocks itself is refused.
+- R11 A21. `responsibility::DurableWait` carries the earliest and latest times, `CancelCondition`s, the satisfaction `CheckRef`, the last event assessed and the next check. `decide` returns one of: not yet, waiting, resume after re-validation, expired or cancelled. Cancellation wins, then expiry, so a signal after the latest time never resumes the work. Resuming tells the host to re-validate the claim generation, any revocation and the starting authority first.
+
 ## 0.1.3
 
 Written, not compiled, not installed, no journey run. Additive: every existing type, field, constant and wire form is unchanged, so the crates that depend on `0.1` keep building, and a host that pins `=0.1.2` is untouched until it repins. New behaviour is data and pure rules only; no switch is needed here (the protected request kinds are refused by `HumanRequest::check_create` unless the host passes `protected_kinds_enabled`). Package CON-1 of the Prana plan, binding delta C01, C15, C40.

@@ -226,3 +226,308 @@ impl Responsibility {
                 .is_some_and(|q| q.contains(minute))
     }
 }
+
+/// Version of the [`WorkLinks`] record.
+pub const WORK_LINKS_SCHEMA_VERSION: u32 = 1;
+
+/// Version of the [`DurableWait`] record.
+pub const DURABLE_WAIT_SCHEMA_VERSION: u32 = 1;
+
+/// Most entity ids, blocking edges, cancel conditions or check arguments one record carries.
+pub const MAX_WORK_LINKS: usize = 64;
+
+/// The piece of work a [`WorkLinks`] or [`DurableWait`] belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+pub enum WorkRef {
+    Task(String),
+    Duty(String),
+}
+
+impl WorkRef {
+    pub fn id(&self) -> &str {
+        match self {
+            WorkRef::Task(id) | WorkRef::Duty(id) => id,
+        }
+    }
+}
+
+/// What created a piece of work (R11 A7; `01` section 8). Required, so "why is this here" always
+/// has an answer and the work can be retired when its origin changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkOrigin {
+    pub kind: WorkOriginKind,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkOriginKind {
+    /// A Push receipt: the decision the owner made.
+    PushReceipt,
+    /// An approved standing instruction (rule) at its revision.
+    Rule,
+    /// A thread message.
+    Message,
+    /// Another piece of work it was split from.
+    Work,
+}
+
+/// A typed check that decides "done" in code, beside the text success condition.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckRef {
+    pub check_id: String,
+    #[serde(default)]
+    pub args: serde_json::Map<String, serde_json::Value>,
+    /// What the check runs against, for example a branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+/// When the work is due.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkDue {
+    pub due_at_ms: i64,
+    /// For a recurring duty, the period this occurrence belongs to (for example `2026-11`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period_key: Option<String>,
+    /// The time zone the due date is set in, when a jurisdiction sets it; it does not move when
+    /// the owner travels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+}
+
+/// How progress is known (`02` section 6). No model invents a percentage.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "basis", rename_all = "snake_case")]
+pub enum ProgressBasis {
+    Measured {
+        remaining: u32,
+        initial: u32,
+    },
+    Checklist {
+        done_weight: u32,
+        total_weight: u32,
+    },
+    WeightedLeaves {
+        done_weight: u32,
+        total_weight: u32,
+    },
+    /// Shown as an estimate; never decides completion.
+    ManualEstimate {
+        percent: u8,
+    },
+    Unknown,
+}
+
+impl ProgressBasis {
+    /// The percentage to show, or `None` for unknown. Never 100 until `final_check_passed`.
+    pub fn percent(&self, final_check_passed: bool) -> Option<u8> {
+        let ratio = |done: u32, total: u32| {
+            (total > 0).then(|| ((u64::from(done.min(total)) * 100) / u64::from(total)) as u8)
+        };
+        let raw = match *self {
+            ProgressBasis::Measured { remaining, initial } => {
+                ratio(initial.saturating_sub(remaining), initial)
+            }
+            ProgressBasis::Checklist {
+                done_weight,
+                total_weight,
+            }
+            | ProgressBasis::WeightedLeaves {
+                done_weight,
+                total_weight,
+            } => ratio(done_weight, total_weight),
+            ProgressBasis::ManualEstimate { percent } => Some(percent.min(100)),
+            ProgressBasis::Unknown => None,
+        }?;
+        Some(if final_check_passed { raw } else { raw.min(99) })
+    }
+}
+
+/// The links R11 A7 adds to a task or duty, kept as their own record keyed by the work so no
+/// frozen record changes. Where it is stored is the host's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkLinks {
+    pub schema_version: u32,
+    pub work: WorkRef,
+    pub origin: WorkOrigin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<CheckRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<WorkDue>,
+    /// The Membrane entity ids the work is about.
+    #[serde(default)]
+    pub entity_ids: Vec<String>,
+    #[serde(default = "unknown_progress")]
+    pub progress: ProgressBasis,
+    /// Work this work waits for: durable "B waits for A" across days.
+    #[serde(default)]
+    pub blocked_by: Vec<WorkRef>,
+}
+
+fn unknown_progress() -> ProgressBasis {
+    ProgressBasis::Unknown
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum WorkLinkError {
+    #[error(transparent)]
+    Id(#[from] IdError),
+    #[error("schema version {0} is not one this build reads")]
+    SchemaVersion(u32),
+    #[error("{0} holds more than {MAX_WORK_LINKS} entries")]
+    TooMany(&'static str),
+    #[error("work cannot block itself")]
+    SelfBlocked,
+    #[error("the earliest time is after the latest time")]
+    WindowInverted,
+    #[error("a manual estimate is a percentage from 0 to 100")]
+    EstimateOutOfRange,
+}
+
+fn check_check(check: &CheckRef) -> Result<(), WorkLinkError> {
+    check_id("check_id", &check.check_id)?;
+    if check.args.len() > MAX_WORK_LINKS {
+        return Err(WorkLinkError::TooMany("check args"));
+    }
+    if let Some(target) = &check.target {
+        check_id("check target", target)?;
+    }
+    Ok(())
+}
+
+impl WorkLinks {
+    pub fn validate(&self) -> Result<(), WorkLinkError> {
+        if self.schema_version != WORK_LINKS_SCHEMA_VERSION {
+            return Err(WorkLinkError::SchemaVersion(self.schema_version));
+        }
+        check_id("work id", self.work.id())?;
+        check_id("origin id", &self.origin.id)?;
+        if let Some(check) = &self.check {
+            check_check(check)?;
+        }
+        if let Some(period) = self.due.as_ref().and_then(|d| d.period_key.as_deref()) {
+            check_id("period_key", period)?;
+        }
+        if self.entity_ids.len() > MAX_WORK_LINKS {
+            return Err(WorkLinkError::TooMany("entity_ids"));
+        }
+        if self.blocked_by.len() > MAX_WORK_LINKS {
+            return Err(WorkLinkError::TooMany("blocked_by"));
+        }
+        for id in &self.entity_ids {
+            check_id("entity id", id)?;
+        }
+        for blocker in &self.blocked_by {
+            check_id("blocked_by id", blocker.id())?;
+            if *blocker == self.work {
+                return Err(WorkLinkError::SelfBlocked);
+            }
+        }
+        if let ProgressBasis::ManualEstimate { percent } = self.progress
+            && percent > 100
+        {
+            return Err(WorkLinkError::EstimateOutOfRange);
+        }
+        Ok(())
+    }
+}
+
+/// A condition that ends a wait without acting (R11 A21).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "when", rename_all = "snake_case")]
+pub enum CancelCondition {
+    /// The origin was withdrawn or revised.
+    OriginChanged,
+    /// The entity reached this state (for example an order `cancelled`).
+    EntityState { entity_id: String, state: String },
+    /// The owner cancelled it.
+    Owner,
+}
+
+/// A durable wait on a task or duty (R11 A21; intent-and-work `06`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DurableWait {
+    pub schema_version: u32,
+    pub work: WorkRef,
+    /// Not before this time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earliest_ms: Option<i64>,
+    /// No use after this time: a signal after it ends the wait as expired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_ms: Option<i64>,
+    #[serde(default)]
+    pub cancel_when: Vec<CancelCondition>,
+    /// How code knows the work is already done.
+    pub satisfied_by: CheckRef,
+    /// The last event assessed and the next check, so a restart loses nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_event_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_check_ms: Option<i64>,
+}
+
+/// What a wait says at one moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WaitDecision {
+    /// Before the earliest time; nothing is checked.
+    NotYet,
+    /// Inside the window and the check has not passed.
+    Waiting,
+    /// The check passed inside the window. The host re-validates the claim's generation, any
+    /// revocation and the authority the work started under before anything acts.
+    ResumeAfterRevalidation,
+    /// Past the latest time; ended with that reason, and no obsolete alert is replayed.
+    Expired,
+    /// A cancel condition matched.
+    Cancelled,
+}
+
+impl DurableWait {
+    pub fn validate(&self) -> Result<(), WorkLinkError> {
+        if self.schema_version != DURABLE_WAIT_SCHEMA_VERSION {
+            return Err(WorkLinkError::SchemaVersion(self.schema_version));
+        }
+        check_id("work id", self.work.id())?;
+        if let (Some(earliest), Some(latest)) = (self.earliest_ms, self.latest_ms)
+            && earliest > latest
+        {
+            return Err(WorkLinkError::WindowInverted);
+        }
+        if self.cancel_when.len() > MAX_WORK_LINKS {
+            return Err(WorkLinkError::TooMany("cancel_when"));
+        }
+        for condition in &self.cancel_when {
+            if let CancelCondition::EntityState { entity_id, state } = condition {
+                check_id("cancel entity id", entity_id)?;
+                check_id("cancel state", state)?;
+            }
+        }
+        check_check(&self.satisfied_by)?;
+        Ok(())
+    }
+
+    /// Decides the wait at `now_ms`. `cancelled` is whether a cancel condition matched, and
+    /// `check_passed` is the satisfaction check's result when it was run. Cancellation wins,
+    /// then expiry, so a signal after the latest time never resumes the work.
+    pub fn decide(&self, now_ms: i64, cancelled: bool, check_passed: bool) -> WaitDecision {
+        if cancelled {
+            WaitDecision::Cancelled
+        } else if self.latest_ms.is_some_and(|latest| now_ms > latest) {
+            WaitDecision::Expired
+        } else if self.earliest_ms.is_some_and(|earliest| now_ms < earliest) {
+            WaitDecision::NotYet
+        } else if check_passed {
+            WaitDecision::ResumeAfterRevalidation
+        } else {
+            WaitDecision::Waiting
+        }
+    }
+}
