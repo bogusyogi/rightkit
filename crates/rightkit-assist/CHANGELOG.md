@@ -2,6 +2,11 @@
 
 ## 0.1.2
 
+- R11 A1 (intent-and-work `01` section 5). `signal::Source::Repository` and `repository_signal(repository, branch, revision, seen_at)` add a repository signal source: one signal per new revision on a watched branch, admitted as `Outside`.
+  - A refresh that sees the same revision again dedupes to the same signal.
+  - The watcher that calls it (Blueprint's refresh, later GitHub webhooks) is the host's.
+  - Today's pipeline steps act only on mail and calendar signals, so a repository signal is admitted and waits until a check handles it.
+
 - R11 A2 (intent-and-work `01` section 5). The new `decision_checks` module adds checks that take a decision's parameters, plus a registry for them.
   - A `DecisionCheck` names its typed parameters (`ParamSpec`: text, integer, boolean, date) and whether it needs a target.
   - `DecisionCheckRegistry::run(&CheckRef, &CheckInput)` validates the reference before running anything. It refuses an unknown check, a missing or unknown argument, a wrong type and a missing target.

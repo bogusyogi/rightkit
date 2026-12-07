@@ -14,6 +14,9 @@ pub enum Source {
     Calendar,
     Schedule,
     Ask,
+    /// A new revision on a watched branch (R11 A1). Read from the repository host; not the owner's
+    /// words, so it is admitted as `Outside`.
+    Repository,
 }
 
 impl Source {
@@ -23,6 +26,7 @@ impl Source {
             Source::Calendar => "calendar",
             Source::Schedule => "schedule",
             Source::Ask => "ask",
+            Source::Repository => "repository",
         }
     }
 }
@@ -157,5 +161,22 @@ impl Signal {
         self.settled_by = None;
         self.triage_attempts = 0;
         self.last_error = None;
+    }
+}
+
+/// The signal for a new revision on a watched branch (R11 A1). One signal per repository, branch
+/// and revision, so a refresh that sees the same revision again admits nothing new.
+pub fn repository_signal(
+    repository: &str,
+    branch: &str,
+    revision: &str,
+    seen_at: i64,
+) -> NewSignal {
+    NewSignal {
+        source: Source::Repository,
+        account: repository.to_string(),
+        message_id: format!("{branch}@{revision}"),
+        seen_at,
+        trust: Trust::Outside,
     }
 }
