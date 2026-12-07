@@ -1,0 +1,16 @@
+{
+  "package": "rightkit-deep-link",
+  "capabilities": [
+    {
+      "capability": "deep-link",
+      "summary": "Deep-link queue without Tauri: scheme validation, argv extraction and a bounded queue that holds links until the app is ready to take them.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    }
+  ]
+}

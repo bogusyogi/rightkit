@@ -1,0 +1,16 @@
+{
+  "package": "rightkit-passkeys",
+  "capabilities": [
+    {
+      "capability": "passkeys",
+      "summary": "Platform-neutral passkey authenticator core for Right Suite apps: ES256 (P-256) discoverable credentials, none attestation, exact CTAP2/WebAuthn authenticator data and COSE bytes, origin and relying-party checks through the credential matcher, truthful UP/UV/BE/BS flags, and a versioned stored-credential record.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "package": "rightkit-daemon-remote",
+  "capabilities": [
+    {
+      "capability": "daemon-remote",
+      "summary": "Remote side of a Right Suite daemon: the daemon-api v1 HTTPS host for enrolled devices, the blocking rk-link/1 device client and the rk-relay/1 blind relay protocol.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "package": "rightkit-control",
+  "capabilities": [
+    {
+      "capability": "control",
+      "summary": "One control service in every Right app: a public door for product commands and an owner door for QA, opened only by an owner pass signed in this computer's security chip.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    }
+  ]
+}
