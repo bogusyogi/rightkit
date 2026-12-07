@@ -1,0 +1,15 @@
+{
+  "package": "rightkit-roots",
+  "capabilities": [
+    {
+      "capability": "app-data-roots",
+      "summary": "Where a Right Suite app keeps its data: the one run-mode decision, the per-user suite root, app roots with their one-time legacy migration, and the crash-safe root cutover.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Moved unchanged from rightkit-daemon 0.7.0; rightkit-daemon re-exports these items under their old paths for one release.",
+        "A dependency declaration alone does not establish that an app resolves its stores through these roots."
+      ]
+    }
+  ]
+}
