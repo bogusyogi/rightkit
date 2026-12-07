@@ -122,6 +122,27 @@
           },
           "idempotent": {
             "type": "boolean"
+          },
+          "required_scopes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          },
+          "cancellable": {
+            "type": "boolean"
+          },
+          "verification": {
+            "enum": [
+              "none",
+              "receipt",
+              "read_back"
+            ]
+          },
+          "schema_revision": {
+            "type": "integer",
+            "minimum": 1
           }
         },
         "allOf": [
@@ -164,6 +185,45 @@
             }
           }
         ]
+      }
+    },
+    "obligations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "emits_events",
+        "states_origin",
+        "keeps_raw_record",
+        "accepts_delegation",
+        "answers_read_back",
+        "honours_forget",
+        "holds_no_secret"
+      ],
+      "properties": {
+        "emits_events": {
+          "type": "boolean"
+        },
+        "replays_events": {
+          "type": "boolean"
+        },
+        "states_origin": {
+          "type": "boolean"
+        },
+        "keeps_raw_record": {
+          "type": "boolean"
+        },
+        "accepts_delegation": {
+          "type": "boolean"
+        },
+        "answers_read_back": {
+          "type": "boolean"
+        },
+        "honours_forget": {
+          "type": "boolean"
+        },
+        "holds_no_secret": {
+          "type": "boolean"
+        }
       }
     }
   }

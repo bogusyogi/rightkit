@@ -2,6 +2,7 @@
 
 ## 0.4.7
 
+- R11 A20 (Prana TGW-1, bogusyogi/pulse#835): the seven obligations and the capability fields join the app contract that exists, each optional so every earlier contract still parses. `AppContract.obligations` (`AppObligations`: emits_events, replays_events, states_origin, keeps_raw_record, accepts_delegation, answers_read_back, honours_forget, holds_no_secret; `role()` -> `AppRole::{Sense, Hand, Outside}`); `AppTool.required_scopes`, `cancellable`, `verification` (`AppVerification::{None, Receipt, ReadBack}`), `schema_revision`. The JSON schema gains the same optional properties. **A struct literal of `AppContract` or `AppTool` needs the new fields** (`obligations: None`, and on a tool `required_scopes: vec![]`, the rest `None`).
 - F07 (bogusyogi/rightkit#2099): `CTL_SPEECH_ROLE` is `HostRole::Neutral` (rightkit-speech-client 0.5.3) instead of `HostRole::CutRight`. `right-ctl` no longer borrows CutRight's takeover rank: with a Prana host running it planned a takeover it never performs and returned "no service"; it now uses the running host.
 ## 0.4.6
 

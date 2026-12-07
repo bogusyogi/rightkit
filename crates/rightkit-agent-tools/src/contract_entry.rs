@@ -56,6 +56,7 @@ mod tests {
             exit_codes: json!({}),
             conventions: json!({"padding": ""}),
             tools: vec![],
+            obligations: None,
         };
         let size = contract.export().unwrap().len();
         contract.conventions["padding"] = json!("x".repeat(APP_CONTRACT_MAX_BYTES - size));
