@@ -80,7 +80,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: bogusyogi/rustright
-          ref: 48b5038e99df3c392bce2b0cd4fcaa6699440f41
+          ref: 9aeb601ffa37dfe4ccb3991d0c08d42d1e7919e0
           persist-credentials: false
           path: rustright
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
