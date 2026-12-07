@@ -23,7 +23,7 @@ test("AA04: without a skip reason the census is taken as before", () => {
 });
 
 test("AA04: the compile stage skips the census on a broker host only when the package stage follows", () => {
-  const gate = fs.readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
+  const gate = fs.readFileSync(new URL("./gate/legacy-main.mjs", import.meta.url), "utf8");
   assert.match(gate, /const censusSkip = executor\.kind === "broker" && stages\.includes\("package"\) \?/);
   assert.match(gate, /compileOutputsRecord\(\{ dirs: compiledDirs, env: o\.env, builtBins: compiledBins, skip: censusSkip \}\)/);
 });

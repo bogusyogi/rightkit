@@ -44,13 +44,13 @@ test("bogusyogi/rightkit#1873: a genuine GitHub-hosted run keeps its root variab
   assert.equal(ignoredCallerVariable("RIGHTKIT_DATA_ROOT", "darwin", genuineGithubRun({ env: gh, platform: "darwin", exists: broker })), true, "a host with the managed broker keeps fixed roots even with GitHub's variables set");
 });
 test("F2: exception records are read from the protected branch, never from the selected commit", () => {
-  const gate = fs.readFileSync(path.join(here, "bin", "rightkit-gate.mjs"), "utf8");
+  const gate = fs.readFileSync(path.join(here, "gate", "legacy-main.mjs"), "utf8");
   assert.equal(PROTECTED_RECORD_REF, "refs/remotes/origin/main");
   assert.doesNotMatch(gate, /git\("show", `\$\{pinned\.commit\}:\$\{(ALL_UNITS_EXCEPTIONS_FILE|BROKER_EXCEPTIONS_FILE)\}`\)/);
   assert.match(gate, /\$\{PROTECTED_RECORD_REF\}:\$\{BROKER_EXCEPTIONS_FILE\}/); assert.match(gate, /\$\{PROTECTED_RECORD_REF\}:\$\{ALL_UNITS_EXCEPTIONS_FILE\}/);
 });
 test("F4: a check that skipped executing scans says PARTIAL and never prints a full pass line; it exits 0 for its callers (rightkit#1695)", () => {
-  const gate = fs.readFileSync(path.join(here, "bin", "rightkit-gate.mjs"), "utf8");
+  const gate = fs.readFileSync(path.join(here, "gate", "legacy-main.mjs"), "utf8");
   assert.match(gate, /if \(notRun\.length\) o\.out\(.*PARTIAL: .*executing check\(s\) did not run/);
   assert.doesNotMatch(gate, /PARTIAL: \$\{notRun\.length\}[^\n]*return 3;/);
   const branch = gate.slice(gate.indexOf("if (classAOnly) {\n      const notRun = plan.scans.filter"), gate.indexOf("if (!recordHistory()) return 1;\n    o.out(`${tag} pass ("));
@@ -63,7 +63,7 @@ test("a run from the command line has every default file function (0.6.68 lost r
   const errs = []; const spawn = (c, a) => ({ status: c === "git" && a[1] === "--show-toplevel" ? 0 : 1, stdout: c === "git" && a[1] === "--show-toplevel" ? `${dir}\n` : "", stderr: "stub" });
   await main(["--to", "check", "--units-file", file, "--commit", "0".repeat(40)], { cwd: dir, out: () => {}, err: (s) => errs.push(String(s)), spawn });
   assert.equal(errs.filter((e) => /is not a function/.test(e)).length, 0, errs.join("\n"));
-  const src = fs2.readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
+  const src = fs2.readFileSync(new URL("./gate/legacy-main.mjs", import.meta.url), "utf8");
   assert.match(src, /spawn: defaultSpawn, exists: fs\.existsSync, readFile: \(f\) => fs\.readFileSync\(f, "utf8"\), writeFile: fs\.writeFileSync, mkdir: fs\.mkdirSync, chmod: fs\.chmodSync, readdir: fs\.readdirSync,/);
   fs2.rmSync(dir, { recursive: true, force: true });
 });

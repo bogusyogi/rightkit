@@ -362,7 +362,7 @@ test("NN22: a sync that removes anything names what it removed (a build output l
 test("GC-A29: takeSnapshotLockForRun and lock wait loops are absent from snapshot.mjs and bin/rightkit-gate.mjs", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const snapSrc = fs.readFileSync(path.join(here, "snapshot.mjs"), "utf8");
-  const gateSrc = fs.readFileSync(path.join(here, "bin", "rightkit-gate.mjs"), "utf8");
+  const gateSrc = fs.readFileSync(path.join(here, "gate", "legacy-main.mjs"), "utf8");
   const clippySrc = fs.readFileSync(path.join(here, "clippy-route.mjs"), "utf8");
   for (const src of [snapSrc, gateSrc, clippySrc]) {
     assert.equal(src.includes("takeSnapshotLockForRun"), false);

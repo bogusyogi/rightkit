@@ -38,3 +38,30 @@ jobs:
           cargo fmt --version
           cargo clippy --version
           sh proof/assert.sh "$GITHUB_WORKSPACE/rustright/qualification-gate/src" "$RUNNER_TEMP/r22-proof" || { cat "$RUNNER_TEMP/r22-proof/assert-transcript.txt"; exit 1; }
+  release-parity:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '26.8.1'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.16.1
+          package_json_file: package.json
+          run_install: false
+      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
+        with:
+          components: rustfmt, clippy
+      - run: pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts
+      - run: pnpm --filter @rightkit/release test
+      - run: node --test packages/release/gate-extraction.test.mjs
+      - run: node scripts/ci/exports-import-effects.mjs --root . --no-export packages/release

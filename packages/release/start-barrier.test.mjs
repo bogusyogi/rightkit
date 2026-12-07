@@ -34,7 +34,7 @@ test("start barrier: build-release and the worker resolve, create and check the 
 // 2026-12-02 RustRight c6a66a4e on dacd0563: --to compile with no --platform ran the registry admission for the host's
 // platform, which loads right-release.config.mjs; RustRight has none, so the compile refused before compiling.
 test("the registry admission runs only for a commit that holds a release config, beside the check stage and in the compile stage alike", () => {
-  const gate = fs.readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
+  const gate = fs.readFileSync(new URL("./gate/legacy-main.mjs", import.meta.url), "utf8");
   assert.match(gate, /const releaseConfigCommitted = \["right-release\.config\.mjs", "right-release\.config\.json"\]\.some/);
   assert.match(gate, /if \(\(compileRuns \|\| checkOnly\) && releaseConfigCommitted && ds && executor\.kind === "broker"/);
   assert.match(gate, /if \(earlyAdmission && checkOnlyRun\) \{/, "a --to check run takes the live-registry verdict too (rightkit#2053)");
