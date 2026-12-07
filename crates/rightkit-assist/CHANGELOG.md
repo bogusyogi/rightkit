@@ -2,6 +2,11 @@
 
 ## 0.1.2
 
+- R11 A2 (intent-and-work `01` section 5). The new `decision_checks` module adds checks that take a decision's parameters, plus a registry for them.
+  - A `DecisionCheck` names its typed parameters (`ParamSpec`: text, integer, boolean, date) and whether it needs a target.
+  - `DecisionCheckRegistry::run(&CheckRef, &CheckInput)` validates the reference before running anything. It refuses an unknown check, a missing or unknown argument, a wrong type and a missing target.
+  - Findings come back as `NewInboxItem`, like the compiled-in checks, which are unchanged.
+
 - R11 A16 (RK-D21; binding section 4b). `Fact::record_origin` places a fact on the shared `RecordOrigin` scale from `rightkit-agent-task-contract` 0.1.5. The owner's channel read by code counts as owner; a model's answer counts as agent; any other sender counts as third party, whoever extracted it.
   - `record_origin_of(Provenance)` converts a provenance value.
   - `inherited_origin(facts)` gives a finding, occurrence or summary the lowest origin among its facts.
