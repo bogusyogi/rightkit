@@ -273,7 +273,17 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     const dir = lockRoot === "." ? "" : ` --dir ${lockRoot}`;
     setup.push({ cmd: `pnpm${dir} install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`, reads });
   }
-  for (const w of workspaces.values()) if (setup.length) w.setup = setup;
+  // A workspace's steps run in its own folder, so its setup installs the lock roots inside that folder, named
+  // relative to it; the checks' setup (run at the repository root) installs every lock root.
+  for (const w of workspaces.values()) {
+    const inside = lockRoots.filter((r) => w.dir === "." || r === w.dir || r.startsWith(`${w.dir}/`));
+    const own = inside.map((r) => {
+      const rel = w.dir === "." ? r : path.posix.relative(w.dir, r) || ".";
+      const step = setup[lockRoots.indexOf(r)];
+      return { cmd: `pnpm${rel === "." ? "" : ` --dir ${rel}`} install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`, reads: step.reads };
+    });
+    if (own.length) w.setup = own;
+  }
   const list = {
     env: ["RUSTDOCFLAGS"],
     setup,

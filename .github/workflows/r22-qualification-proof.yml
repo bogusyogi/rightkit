@@ -303,4 +303,6 @@ jobs:
         if: failure()
         shell: bash
         run: |
-          for f in "$GATE_HOME"/jobs/*/*.log "$GATE_HOME"/logs/checks/*/*/*.log; do [ -f "$f" ] && grep -qi "error\|FAIL" "$f" && { echo "== $f"; tail -40 "$f"; }; done | head -600
+          jq -r '.results[]? | .steps[]? | select(.status == "fail") | .log // empty' "$RUNNER_TEMP/build.json" | while read -r f; do
+            echo "== $f"; grep -v -E '^ +(Running|Compiling|Checking|Fresh) ' "$f" | tail -80
+          done
