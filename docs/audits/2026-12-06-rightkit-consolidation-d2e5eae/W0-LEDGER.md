@@ -145,3 +145,21 @@ Consequences, applied by the audit lane:
 - Admission: a crate under `crates/` or a package under `packages/` is admitted only by its own `rightkit-ownership.json`, whose `package` equals the manifest name. A new unit's candidate must carry that file.
 - Manifest metadata (`[package.metadata.rightkit]`, package.json `rightkit`) is optional. Today it holds only operational keys (`continuous`, `continuous_reason`, `resources`, `permissions`, `supported_targets`, `consumer_patches`, `helpers`, `publishCheck`) and no ownership or admission key, so the check is: where it is present, it names no admission field, and its unit has an ownership file. It never admits a unit by itself.
 - The 159-crate and 39-package metadata backfill is dropped. What the check needs is an ownership file for the units that lack one: 29 crates and `@rightkit/build-control-policy`. The crates get declaration-only records (W5 backfill). `@rightkit/build-control-policy` is release-owned, so it goes to the release agent.
+
+## W5 progress, 7 December 2026 (evening)
+
+On main at a78bcaa88. PR #2123's hygiene ran Class A on the same tree: 160 class A change scans and 1,528 gate scans pass, 62 release-tier rules, 0 fail.
+
+- Admission backfill: 28 crates gained declaration-only `rightkit-ownership.json`. `rightkit-roots` follows on its own: it selects 104 crates, past the hygiene fmt budget, so it waits on #2114. `@rightkit/build-control-policy` and the catalog regeneration (222 of 302 units listed; new capabilities need the release owner's approval flag) are with the release agent (#2122).
+- The check: `rightkit-lint admission` (@rightkit/lint 0.2.3, staged, not published) reports a unit without its ownership file, a `package` that differs from the manifest name, a missing capability or summary, and manifest metadata that names an admission or ownership key. At a78bcaa88 it gives 302 units, 2 findings (the two above). It is report-only until the release owner wires it in.
+
+| W5 row | Disposition | Owner, issue |
+|---|---|---|
+| Speech, push-to-talk and microphone (F08) | `@rightkit/onboarding/speech`, root re-exports deprecated; published in 0.6.13 | HeardRight heardright#649; CodeRight imports none (coderight#842) |
+| Memory (Pulse membrane CLI wrapper) | Record the boundary reason or move to `rightkit-memory-client` | pulse#838 |
+| Hub remote views (Pulse) | Compose `@rightkit/agent-ui-approvals` remote views with customization points | pulse#838 |
+| Agent UI copies (CodeRight) | Compose `@rightkit/agent-ui-components` | coderight#844 |
+| Model keys (MailRight; HeardRight mobile; CutRight) | Move to `rightkit-ai-keys`, or record the mobile boundary | mailright#96, heardright#651; CutRight could not be attached from this session |
+| Approvals and scheduling (PostRight, MailRight) | Record the boundary reasons (likely justified) | postright#446, mailright#96 |
+| Grants | Two grant systems inside RightKit: the `rightkit-agent-gateway` registry (pairing keys, levels, scopes, audit) and the M22 owner `rightkit-agent-tools` (owner allowlist, journal). Proposed entry contract: `rightkit-agent-tools` stays the M22 owner, and `rightkit-agent-gateway` is the add-on gate for paired remote agents (W6 boundary). Owner decision; unchanged until then | #2099 |
+| Device-link product names | `DEFAULT_VAULT_SERVICE = "pulse.device-link"` | held to SERVICE-HOSTING H-1 (device-link*) |
