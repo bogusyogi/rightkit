@@ -170,7 +170,9 @@ export function verifyConsolidatedQualificationJob(receipt, { pins, expected, re
   requireThat(gate.snapshotUnchanged === true && isAbsolutePath(gate.snapshot) && isAbsolutePath(gate.classA), "job lacks an unchanged snapshot or absolute evidence paths");
   requireThat(SHA256_HEX.test(expected.policyDigest ?? "") && payload.policy?.digest === expected.policyDigest && SHA256_HEX.test(payload.policy?.toolchain ?? ""), "job policy or toolchain is not bound");
   requireThat(SHA256_HEX.test(gate.classASha256 ?? "") && typeof readClassA === "function", "Class A evidence bytes unavailable");
-  // Use only the signed path. Its layout is the producer’s policy, not a lookup key.
+  // Owner ruling, 7 December 2026 (RustRight 9aeb601): a receipt names a write-once verdict keyed by its digest,
+  // <GATE_HOME>/verdicts/<repoKey>/<commit>/<classASha256>.json, which gate trim keeps while any receipt names it.
+  requireThat(hostPathKey(gate.classA, pins.platform).endsWith(`/verdicts/${expected.repoKey}/${expected.commit}/${gate.classASha256}.json`), "Class A verdict is not the requested repository and commit's write-once verdict");
   const raw = readClassA(gate.classA);
   requireThat(evidenceDigest(raw) === gate.classASha256, "Class A evidence digest differs");
   let a; try { a = JSON.parse(String(raw)); } catch { refuse("Class A verdict is not JSON"); }
