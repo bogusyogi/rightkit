@@ -184,7 +184,9 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
   awaitedEnrolment ??= await import("../scan-tool-enrolment.mjs");
   awaitedRoots ??= await import("../managed-roots.mjs");
   const root = path.resolve(cwd);
-  const planned = files.length ? plan(root, { files: files.map((f) => f.split(path.sep).join("/")) }) : memoPlan(root);
+  let planned;
+  try { planned = files.length ? plan(root, { files: files.map((f) => f.split(path.sep).join("/")) }) : memoPlan(root); }
+  catch (error) { err(`scan ${id}: could not run: the planner failed: ${error.message}`); return 2; }
   const rows = planned.scans.filter((s) => s.class === "A" && (s.id === id || (ruleOf(s.id) === id && !id.includes(":"))));
   if (!rows.length) { out(`scan ${id}: nothing to check`); return 0; }
   const deferred = rows.filter((s) => s.deferred);
