@@ -1,3 +1,11 @@
 {
-  "exceptions": []
+  "exceptions": [
+    {
+      "id": "ci-hygiene-2114",
+      "approvedBy": "Adrian",
+      "quote": "#2114: land the hygiene fix (patch f01410fb8 on claude/rk-audit-fmt-fix) by an all-units qualification run in CI, not the Mac or Dell broker.",
+      "issue": "bogusyogi/rightkit#2114",
+      "expires": "2026-12-09T00:00:00Z"
+    }
+  ]
 }
