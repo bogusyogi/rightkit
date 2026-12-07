@@ -10188,9 +10188,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-gateway"
-version = "0.3.3"
+version = "0.4.0"
 dependencies = [
  "getrandom 0.4.3",
+ "rightkit-agent-tools",
  "rightkit-approvals",
  "rightkit-crypto",
  "rightkit-db",
@@ -12207,7 +12208,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-mail-gateway"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
@@ -12900,7 +12901,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-remote-gateway"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "libc 0.2.191",
  "portable-pty",

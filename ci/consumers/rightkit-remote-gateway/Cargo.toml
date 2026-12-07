@@ -7,5 +7,5 @@ publish = false
 [workspace]
 
 [dependencies]
-rightkit-remote-gateway = { version = "=0.1.10" }
+rightkit-remote-gateway = { version = "=0.1.11" }
 serde_json = "1"

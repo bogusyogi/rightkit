@@ -594,7 +594,7 @@
     "rightkit-agent-engine-runtime-resources": "0.1.2",
     "rightkit-agent-engine-storage": "0.3.1",
     "rightkit-agent-engine-tasks": "0.3.0",
-    "rightkit-agent-gateway": "0.3.3",
+    "rightkit-agent-gateway": "0.4.0",
     "rightkit-agent-host-traits": "0.1.3",
     "rightkit-agent-learning": "0.1.2",
     "rightkit-agent-local-models": "0.1.7",
@@ -722,7 +722,7 @@
     "rightkit-local-gen": "0.1.4",
     "rightkit-logs": "0.4.5",
     "rightkit-mail": "0.1.2",
-    "rightkit-mail-gateway": "0.1.1",
+    "rightkit-mail-gateway": "0.2.0",
     "rightkit-mail-store": "0.2.2",
     "rightkit-mcp": "0.10.1",
     "rightkit-media-control": "0.1.3",
@@ -775,7 +775,7 @@
     "rightkit-record": "0.4.1",
     "rightkit-reframe": "0.2.1",
     "rightkit-remote-compute": "0.2.2",
-    "rightkit-remote-gateway": "0.1.10",
+    "rightkit-remote-gateway": "0.1.11",
     "rightkit-repo-graph": "0.4.1",
     "rightkit-repo-graph-grammars": "0.1.1",
     "rightkit-research": "0.1.2",
@@ -2116,7 +2116,8 @@
       "0.1.6",
       "0.1.7",
       "0.1.8",
-      "0.1.9"
+      "0.1.9",
+      "0.1.10"
     ],
     "rightkit-web-session": [
       "0.1.1",
@@ -2204,7 +2205,8 @@
     "rightkit-agent-gateway": [
       "0.3.0",
       "0.3.1",
-      "0.3.2"
+      "0.3.2",
+      "0.3.3"
     ],
     "rightkit-agent-orchestration": [
       "0.1.6",
@@ -2251,7 +2253,8 @@
       "0.1.3"
     ],
     "rightkit-mail-gateway": [
-      "0.1.0"
+      "0.1.0",
+      "0.1.1"
     ],
     "rightkit-mail-store": [
       "0.2.1"

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Breaking (Grants decision, 7 December 2026, bogusyogi/rightkit#2126 step 2): an agent's level, scopes, tools and enabled skills are views of its grant in `rightkit-agent-tools` 0.4.8, the one grant record. This crate keeps pairing, keys and transport only; the public functions keep their signatures. `create_agent` writes the `agents` row without a `profile` and creates the grant at `Level::LOWEST`; `set_profile`, `set_scopes`, `set_tools`, `enable_skill` and `disable_skill` write through to the grant; `revoke` also revokes the grant; `get_agent`, `list_agents`, `verify_key`, `tools_of` and `skills_of` read it. **A host runs `registry::migrate_to_grants::<Level>(conn)` once at start-up, after its own schema**: it creates the grant tables (`GRANTS_SCHEMA`), moves each agent's `profile`, `agent_accounts`, `agent_tools` and `agent_skills` rows into its grant with their times, then drops those tables and the `agents.profile` column (`GrantMigration` reports what it did). It skips agents that already have a grant, so it is safe to run every start and after an interrupted run.
+- Deprecated: `registry::AGENT_TOOLS_DDL` and `registry::AGENT_SKILLS_DDL` (the migration moves and drops those tables).
+- The gate's refusal codes are unchanged. Tests: the migration keeps every agent's level, scopes, times, tools and skills and is idempotent; the setters write through to the grant; a fresh host needs no old tables.
+
 ## 0.3.3
 
 - Additive, Breaking: none.

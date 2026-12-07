@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.11
+
+- Requires `rightkit-agent-gateway` 0.4.0 (bogusyogi/rightkit#2126). This crate uses the gateway without its `sql` registry, so nothing changes for it or for Pulse.
+
 ## 0.1.10
 
 - Added (A03, Adrian 7 December 2026; bogusyogi/pulse#835): the owner-only setting `assistantModelCallsPerDay` (`settings::KEY_ASSISTANT_MODEL_CALLS_PER_DAY`, in `PROTECTED_KEYS`), your own daily limit on the assistant's model calls, one UTC day. Default 200 (`DEFAULT_ASSISTANT_MODEL_CALLS_PER_DAY`), ceiling 10,000; a value below 1 or unreadable reads as the default. `Settings` gains `assistant_model_calls_per_day`. A host passes it to `rightkit-assist` 0.1.2's `PollHost::model_calls_per_day`. Owner-only because raising it lets the assistant spend more.
