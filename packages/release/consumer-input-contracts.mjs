@@ -191,7 +191,11 @@ export function repositoryName(repo) {
   if (!repo) return null;
   const r = spawnSync("git", ["-C", String(repo), "config", "--get", "remote.origin.url"], { encoding: "utf8", windowsHide: true });
   const m = /github\.com[:/]+[^/\s]+\/([^/\s]+?)(?:\.git)?\/?$/i.exec(String(r.stdout ?? "").trim());
-  return r.status === 0 && m ? m[1] : null;
+  if (r.status === 0 && m) return m[1];
+  // The RustRight gate checks a copy of the commit with no remote; its step list names the repository instead
+  // (gate/scan-steps.mjs writes RK_REPOSITORY_NAME from the checkout's origin).
+  const named = process.env.RK_REPOSITORY_NAME;
+  return typeof named === "string" && /^[A-Za-z0-9_.-]+$/.test(named) ? named : null;
 }
 
 export function overLongPaths(files, prefix, sparse = null) {

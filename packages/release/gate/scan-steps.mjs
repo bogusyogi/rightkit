@@ -22,6 +22,7 @@ import * as legacyMain from "./legacy-main.mjs";
 import * as appCheck from "../app-check.mjs";
 import * as lockGraph from "../lock-graph.mjs";
 import * as crateWorkspaces from "../crate-workspaces.mjs";
+import { repositoryName } from "../consumer-input-contracts.mjs";
 
 // The Class A rules today's planner can emit. `scan --list` prints these, and the generator refuses a planned
 // Class A row whose rule is not here (gate/scan-steps.test.mjs holds the two in step).
@@ -231,7 +232,8 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     byRule.get(rule).push(s);
   }
   const posix = (p) => String(p).split(path.sep).join("/");
-  checks.push({ id: "app-rules", cmd: `${runner} scan app-rules`, dir: ".", reads: ["."] });
+  const repoName = repositoryName(root);
+  checks.push({ id: "app-rules", cmd: `${repoName ? `RK_REPOSITORY_NAME=${repoName} ` : ""}${runner} scan app-rules`, dir: ".", reads: ["."] });
   for (const [rule, rows] of [...byRule].sort(([a], [b]) => a.localeCompare(b))) {
     if (PER_FILE[rule]) {
       checks.push({ id: rule, cmd: `${runner} scan ${rule}`, dir: ".", reads: ["."], files: PER_FILE[rule] });
@@ -257,7 +259,9 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   };
   for (const r of planned.scans.filter((x) => x.class === "B")) {
     const w = ws(r.cwd);
-    if (r.tool === "cargo" && r.args[0] === "test") {
+    if (r.tool === "cargo" && r.args[0] === "test" && r.args.includes("--no-run")) {
+      w.b.push(words(r)); // a test row that only builds (an end-to-end crate's binaries) is a build step
+    } else if (r.tool === "cargo" && r.args[0] === "test") {
       const dd = r.args.indexOf("--");
       const head = dd >= 0 ? r.args.slice(0, dd) : r.args;
       const tail = dd >= 0 ? r.args.slice(dd) : [];

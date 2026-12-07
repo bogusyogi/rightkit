@@ -22,12 +22,14 @@ test("T57: the step list carries every planned row: each Class A row is a check 
     const planned = plan(ROOT, { platform: host, includeTests: true });
     const { list, notes } = generateSteps(ROOT, { host });
     const checkIds = new Set(list.checks.map((c) => c.id));
+    assert.ok(checkIds.has("app-rules"), `${host}: the app check is a check`);
     for (const s of planned.scans.filter((x) => x.class === "A")) {
       if (s.deferred) { assert.ok(notes.some((n) => n.startsWith(`${s.id}:`)), `${host}: deferred ${s.id} is named in the notes`); continue; }
       assert.ok(checkIds.has(s.id) || checkIds.has(s.id.split(":")[0]), `${host}: ${s.id} has a check`);
     }
     const stepCount = list.workspaces.reduce((n, w) => n + w.b.length + w.tests.length, 0);
-    const rustTests = planned.scans.filter((x) => x.class === "B" && x.tool === "cargo" && x.args[0] === "test").length;
+    for (const w of list.workspaces) for (const step of w.b) assert.ok((step.match(/ --no-run\b/g) ?? []).length <= 1, `${host}: ${step}`);
+    const rustTests = planned.scans.filter((x) => x.class === "B" && x.tool === "cargo" && x.args[0] === "test" && !x.args.includes("--no-run")).length;
     assert.equal(stepCount, planned.scans.filter((x) => x.class === "B").length + rustTests, `${host}: one step per Class B row, and a Rust test row twice (built, then run)`);
   }
 });
