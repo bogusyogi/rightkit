@@ -2024,7 +2024,7 @@
       "pkId": "PK82",
       "id": "ci/consumers/npm/lint/consumer.mjs",
       "recipeId": "lint-rules-check-apply-bin-consumer",
-      "scenarios": 17,
+      "scenarios": 18,
       "surface": [
         ".",
         "./comments",
@@ -2039,8 +2039,8 @@
         "declaredOnly": []
       },
       "files": {
-        "ci/consumers/npm/lint/README.md": "f6b5c6356265f7ceba8a9af7f101e76ad7ebea796a08c02cf440b34b4206b447",
-        "ci/consumers/npm/lint/consumer.mjs": "d6fe829aeb3c08e84860ae88c97acf214d03de28014b3b8d10d23ad3e57d3dbe",
+        "ci/consumers/npm/lint/README.md": "109e8d52a6f9f9ea9e32e5751af51e99d5e967e2423e112ef39902eb8e5ad5e1",
+        "ci/consumers/npm/lint/consumer.mjs": "3b30d42b22dd99d4d6c7c08c894b2a9189ade60ac25330c2f87affb725ff5a9c",
         "ci/consumers/npm/lint/package.json": "54130dd7f3e36d54789a2977e9f55c0c43027fba0a0a3cfec6b153f257afa98e",
         "ci/consumers/npm/lint/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
