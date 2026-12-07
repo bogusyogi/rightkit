@@ -197,8 +197,18 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
       w.b.push(words(r));
     }
   }
+  // The rules and the tests need the repository's Node dependencies, which a commit does not carry: one setup
+  // step installs them from the frozen lockfile, keyed on the lockfile and every manifest it covers.
+  const tracked = trackedFiles(root);
+  const setup = [];
+  if (tracked.includes("pnpm-lock.yaml")) {
+    const reads = tracked.filter((f) => f === "pnpm-lock.yaml" || f === "pnpm-workspace.yaml" || f === ".npmrc" || f === "package.json" || (f.endsWith("/package.json") && !f.includes("node_modules/")));
+    setup.push({ cmd: "pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile", reads });
+  }
+  for (const w of workspaces.values()) if (setup.length) w.setup = setup;
   const list = {
     env: ["RUSTDOCFLAGS"],
+    setup,
     fingerprints: [...fingerprints],
     checks,
     workspaces: [...workspaces.values()].filter((w) => w.b.length).map((w) => ({ ...w, build: w.build, tests: w.tests })),
