@@ -61,6 +61,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:
           components: rustfmt, clippy
+      # Install the pinned toolchain once: the release tests start cargo in parallel, and each first call would
+      # auto-install it and race in rustup (run 47916275652: 'cargo' is not installed for the toolchain).
+      - run: rustup toolchain install && cargo --version
+        shell: bash
       - run: pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts
       - run: pnpm --filter @rightkit/release test
       - run: node --test packages/release/gate-extraction.test.mjs
