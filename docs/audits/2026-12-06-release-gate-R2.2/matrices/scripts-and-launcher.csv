@@ -1,0 +1,52 @@
+area,file,lines,imports_from_release,old_broker_calls,work,approved
+scripts,scripts/ci/archive-secret-scan.mjs,199,publish-cargo.mjs (KEEP): by path,,NONE,
+scripts,scripts/ci/candidate-source.mjs,160,committed-cargo-workspace.mjs (KEEP): candidateWorkspace,,NONE,
+scripts,scripts/ci/ci-plan.mjs,165,ci-compile-admission.mjs (HOLD): by path,,CHANGE: follow the file it imports,no
+scripts,scripts/ci/ci-scans-contract.mjs,122,deterministic-scans.mjs (EXTRACT): by path,,CHANGE: follow the file it imports,no
+scripts,scripts/ci/crate-scan-workspaces.mjs,43,,,CHECK: names the gate; confirm after the door is thinned,
+scripts,scripts/ci/gate.mjs,784,"crate-workspaces.mjs (VERIFY): crateWorkspaces, pathDependencies, reverseDependents | cross-targets.mjs (EDIT): crossCompileEnv, crossTargetsFor, oneOutput | deterministic-scans.mjs (EXTRACT): checkArgs, clippyArgs, planScans, runScans, scanDeferrals, scanFailures, scanToolPolicyFromPipeline | feature-sets.mjs (EDIT): crossFeatureSets, defaultCheckFeatureSets, hostFeatureSets | local-publish.mjs (EXTRACT): by path",,CHANGE: follow the file it imports,no
+scripts,scripts/ci/last-green.mjs,338,crate-workspaces.mjs (VERIFY): by path,,CHANGE: follow the file it imports,no
+scripts,scripts/ci/local-admission.mjs,397,"committed-cargo-workspace.mjs (KEEP): candidateWorkspace | crate-graph.mjs (KEEP): readCargoPackage | local-publish.mjs (EXTRACT): cargoPackageArgs, localTestPlan | publication-gate.mjs (KEEP): batchClippyMissingForHost, batchReceiptProblems, validatePublicationEvidence",,CHANGE: follow the file it imports,no
+scripts,scripts/ci/local-runtime-proof.mjs,192,local-runtime.mjs (EXTRACT): by path,,CHANGE: follow the file it imports,no
+scripts,scripts/ci/npm-recipe-consumer.mjs,471,app-check.mjs (KEEP): FIRST_PARTY_TRUST_POLICY_EXCLUDE,,NONE,
+scripts,scripts/ci/provision-zig.mjs,161,"cross-targets.mjs (EDIT): CROSS_CC_ENV, CROSS_TARGETS, ZIG_TARGETS | local-publish.mjs (EXTRACT): by path",,CHANGE: follow the file it imports,no
+scripts,scripts/ci/publish-admission.mjs,398,"direct-origin.mjs (HOLD): RIGHTKIT_REPOSITORY, verifyDirectOrigin | pack-digest.mjs (KEEP): SWAP_HELPER_ARCHIVE_BIN, SWAP_HELPER_ARCHIVE_RECEIPT, exclusionsFor, npmContentDigest | qualification-verify.mjs (HOLD): ATTESTED_STAGES, enrolledPins, verifyQualificationReceipts | swap-helper-bundle.mjs (KEEP): SWAP_HELPER_PACKAGE",,CHANGE: follow the file it imports,no
+scripts,scripts/ci/publish.mjs,887,crate-workspaces.mjs (VERIFY): crateWorkspaces | local-publish.mjs (EXTRACT): cargoPackageArgs | rightkit-sync.mjs (EDIT): stageSourceVersions,,CHANGE: follow the file it imports,no
+scripts,scripts/ci/release-version-pins.mjs,155,rightkit-sync.mjs (EDIT): by path,,NONE,
+scripts,scripts/ci/rightkit-dispatch.mjs,611,broker-client.mjs (DELETE-AFTER): by path | ci-compile-admission.mjs (HOLD): by path | workflow-yaml.mjs (EDIT): by path,,CHANGE: stop using what is deleted,no
+scripts,scripts/ci/rk-npm-preflight.mjs,329,broker-client.mjs (DELETE-AFTER): brokerClientInvocation | rightkit-sync.mjs (EDIT): by path,"brokerClientInvocation, rustright verify-receipt",CHANGE: stop using what is deleted,no
+scripts,scripts/ci/rk-pipeline.mjs,955,"broker-client.mjs (DELETE-AFTER): brokerClientInvocation | control-plane.mjs (DELETE-AFTER): controlPlaneProblem | lock-identity.mjs (VERIFY): lockBootTimeMs, lockProcessIdentity | managed-roots.mjs (EDIT): resolveManagedRoots",brokerClientInvocation,CHANGE: stop using what is deleted,no
+scripts,scripts/ci/rk-preflight.mjs,672,"broker-client.mjs (DELETE-AFTER): brokerClientInvocation | feature-sets.mjs (EDIT): defaultCheckFeatureSets, hostFeatureSets","brokerClientInvocation, rustright cargo, rustright run, rustright status, rustright verify-receipt",CHANGE: stop using what is deleted,no
+scripts,scripts/ci/rk-release-canary-leg.mjs,637,release.mjs (EDIT): by path,,CHECK: names the gate; confirm after the door is thinned,
+scripts,scripts/ci/rk-release-canary.mjs,574,deterministic-scans.mjs (EXTRACT): resolveInvocation,,CHANGE: follow the file it imports,no
+scripts,scripts/ci/run-deterministic-scans.mjs,121,"bin/rightkit-gate.mjs (REPLACE): externalInputs | cargo-contract.mjs (EDIT): brokerManagedHost | deterministic-scans.mjs (EXTRACT): planScans, runScans, scanDeferrals, scanFailures, scanToolPolicyFromPipeline",,CHANGE: follow the file it imports,no
+scripts,scripts/ci/runtime-qualify.mjs,485,local-runtime.mjs (EXTRACT): by path | runtime-budgets.mjs (EDIT): by path,,CHANGE: follow the file it imports,no
+scripts,scripts/ci/runtime-supplement.mjs,349,"deterministic-scans.mjs (EXTRACT): by path | local-publish.mjs (EXTRACT): by path | local-runtime.mjs (EXTRACT): by path | runtime-budgets.mjs (EDIT): BUDGET_FIGURES, evaluateRuntimeBudget, parseBudgetResult, syncRuntimeBudgetReadme | workflow-yaml.mjs (EDIT): by path",,CHANGE: follow the file it imports,no
+scripts,scripts/ci/scan-receipt.mjs,343,"feature-coverage.mjs (EDIT): allFeatureNamesOf, effectiveCrateFeatures | scan-digest.mjs (EDIT): digestScanSet, requiredScanIds, requiredScanProblems",,CHECK: names the gate; confirm after the door is thinned,
+scripts,scripts/ci/secret-scan.mjs,49,publish-cargo.mjs (KEEP): by path,,NONE,
+scripts,scripts/ci/select.mjs,221,crate-workspaces.mjs (VERIFY): by path,,CHANGE: follow the file it imports,no
+scripts,scripts/ci/semantic-admission.mjs,339,"committed-cargo-workspace.mjs (KEEP): candidateWorkspace | crate-graph.mjs (KEEP): readCargoPackage | publication-gate.mjs (KEEP): validatePublicationEvidence | runtime-budgets.mjs (EDIT): RUNTIME_BUDGET_CRATES, crateClass, runtimeBudgetCheck, runtimeBudgetStructureCheck",,NONE,
+scripts,scripts/ci/shards.mjs,438,"cross-targets.mjs (EDIT): crossTargetsFor, oneOutput | deterministic-scans.mjs (EXTRACT): clippyArgs | feature-sets.mjs (EDIT): crossFeatureSets, defaultCheckFeatureSets, hostFeatureSets",,CHANGE: follow the file it imports,no
+scripts,scripts/ci/test-support/provenance-signer.mjs,20,receipt-signature.mjs (KEEP): signedBytes,,NONE,
+scripts,scripts/ci/upload.mjs,957,gate-release-admission.mjs (HOLD): by path | local-runtime.mjs (EXTRACT): by path | publication-outcomes.mjs (HOLD): by path | runtime-budget-crates.mjs (EDIT): by path,,CHANGE: follow the file it imports,no
+scripts,scripts/ci/workflow-contract.mjs,1063,deterministic-scans.mjs (EXTRACT): by path,,CHANGE: follow the file it imports,no
+scripts,scripts/ci/workflow-yaml.mjs,4,workflow-yaml.mjs (EDIT): by path,,CHECK: names the gate; confirm after the door is thinned,
+scripts,scripts/gen-suite-api.mjs,341,suite-api.generated.mjs (KEEP): by path,,NONE,
+scripts,scripts/generate-index.mjs,697,ownership-availability.mjs (KEEP): ownershipDetection,,NONE,
+scripts,scripts/generate-port-matrix.mjs,1437,"ownership-mandatory-set.mjs (KEEP): loadAppDeclaration, ratifyNotApplicable, validateApplicabilityRecord",,NONE,
+scripts,scripts/generate-shell-contract-bridge.mjs,29,shell-contract.mjs (KEEP): bridgeMap,,NONE,
+scripts,scripts/hooks/commit-msg.mjs,22,app-check.mjs (KEEP): commitMessageProblems,,NONE,
+scripts,scripts/install-right-ctl.sh,53,,rustright cargo,CHANGE: stop using what is deleted,no
+scripts,scripts/linux-cloud-setup.sh,99,bin/rightkit-gate.mjs (REPLACE): by path,,CHANGE: follow the file it imports,no
+scripts,scripts/preflight.mjs,653,"app-check.mjs (KEEP): COMPILE_TIER_IDS, RETIRED_ALIAS_EXEMPT, RULES, applyBaseline, baselineKnown, cargoTestTargets, isGeneratedFile, main, readJson, readText, retireAliasText, runRules | performance-diagnostic.mjs (DELETE-AFTER): writePerformanceDiagnostic",,CHANGE: stop using what is deleted,no
+scripts,scripts/run-ui-tests.sh,25,,rustright cargo,CHANGE: stop using what is deleted,no
+scripts,scripts/sim/door-lifecycle.mjs,278,background-process.mjs (KEEP): spawnSync | bin/rightkit-gate.mjs (REPLACE): main,,CHANGE: follow the file it imports,no
+scripts,scripts/sim/door-policy.mjs,206,background-process.mjs (KEEP): spawnSync | cli/right-release.mjs (KEEP): by path | door-policy.mjs (EDIT): doorViolation,,CHECK: names the gate; confirm after the door is thinned,
+packages/build-control-policy,packages/build-control-policy/package.json,10,,,CHECK: names the gate; confirm after the door is thinned,
+packages/build-control-policy,packages/build-control-policy/src/host-gate.mjs,194,bin/rightkit-gate.mjs (REPLACE): by path,"rustright-install, trusted-gate",CHANGE: stop using what is deleted,no
+packages/build-control-policy,packages/build-control-policy/src/index.mjs,511,bin/rightkit-gate.mjs (REPLACE): by path,"rustright cargo, rustright status, trusted-gate",CHANGE: stop using what is deleted,no
+packages/build-control-policy,packages/build-control-policy/src/ownership-fingerprints.json,6216,fixtures/ownership/source-fingerprint-samples.mjs (not in the 429): by path,,NONE,
+packages/build-control-policy,packages/build-control-policy/src/ownership-session-catalog.json,6216,fixtures/ownership/source-fingerprint-samples.mjs (not in the 429): by path,,NONE,
+packages/ci,packages/ci/manifest.mjs,1965,,,CHECK: names the gate; confirm after the door is thinned,
+packages/ci,packages/ci/sync.mjs,228,,,CHECK: names the gate; confirm after the door is thinned,
+packages/outdated,packages/outdated/update.schema.json,259,,,CHECK: names the gate; confirm after the door is thinned,

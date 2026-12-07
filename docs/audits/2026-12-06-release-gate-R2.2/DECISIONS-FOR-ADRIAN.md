@@ -1,0 +1,31 @@
+# Decisions for Adrian
+
+Twelve. Each has a recommendation. Nothing in this pack is built on an answer that has not been given.
+
+R2.1 changed four recommendations after GPT's and Gemini's reviews of R2: numbers 4, 7, 10 and 11. GPT's own verdict on each is in the last column. Both then reviewed R2.1: Gemini passed it clean, and GPT approved it for implementation with three clarifications, which R2.2 applies (authority only after checkpoint 6; signing only by the sealed release operation; the staging ledger kept until full parity). GPT approves all twelve as recommended, and the eight candidates conditionally. One sentence answers them: "Decide all twelve as recommended", or the same with exceptions by number.
+
+| # | Decision | Recommended | Why | GPT's verdict on R2 | Where |
+|---|---|---|---|---|---|
+| 1 | **The gate's line cap.** It is at 6,100 on `main` and 6,084 on the qualification branch (16 lines of room), and signed receipts and claims, stored enrolment, caller-bound authorisation, validated reuse and a final CI result all have to fit | Trim inside the gate first. Then approve a stated increase for what is left, with the number agreed before the work. Do not put signing in a separate program | The handoff asks for trimming first and forbids new infrastructure | Approve | `04` section 4.2 |
+| 2 | **Class B in the release profile.** Today's lint, test and doc calls have no `--release`; the gate refuses anything else | Accept, after the shadow week shows which lints and tests change, and row parity (T57) shows nothing required is lost | Release-only is the handoff's binding rule | Approve; prove coverage | `03` section 3.2 |
+| 3 | **Who signs step lists, and how often** | By hand at first. Move to approving the generator and its bounds only after the first cutover | A RightKit upgrade changes every list, so this happens at each upgrade | Approve initially | `02` section 2.1 |
+| 4 | **The release door** | Hold the package switch until the gate can confirm the caller, not just the lease (RR-3 as strengthened): bound to the job's process tree, the job, the stage and the operation, with signing allowed only to the sealed release operation | A copied live lease would otherwise reach signing. R2 asked only that the lease be live | Strengthen RR-3 before switching | `02` section 2.2 |
+| 5 | **Which RightKit copy hosted CI uses** to generate and verify step lists and run rules | A copy pinned by digest, with the pin held where an agent cannot change it | A commit must not supply the program that decides what the commit must pass | Approve, with protected pins | `02` section 2.1; T85 |
+| 6 | **The host launcher** (`rightkit-host-gate`, in `build-control-policy`) | Keep it as the door apps call. Add a check that the sealed RightKit copy and the Go gate on the host are a matching pair | Apps and Legion name it; it already supplies the sealed copy decision 5 needs | Approve | `01` section 1.5; `03` section 3.7 |
+| 7 | **Advisories** | Move the advisory audits out of Class A to upload and publish admission, **and** add a scheduled advisory audit for each app in the same change, so that notice is not later than today | A reused Class A pass would hide a new advisory. R2 made the scheduled audit optional, which would have reduced protection | Modify: do not silently reduce protection | `02` section 2.5; T66 |
+| 8 | **The 11 acceptance files** (3,038 lines), with which RightKit judges real apps itself | Keep until the gate's acceptance suite has been read and shown to cover them | The handoff says RightKit's reference app through the gate is the proof of the whole system | Approve retention | `03` section 3.8 |
+| 9 | **The seven behaviours D proposes to drop** (negative-result caching, the early package start, the quiet-test lease and four more) | Drop each only after its cost is measured in the shadow week | The handoff's failure conditions are about wasted work and time | Approve | `03` section 3.9 |
+| 10 | **Native build tools** (`xcodebuild`, `gradle`, `cmake`, Clang, MSVC) | Enforcement is not optional: no bypass, and counting under the one allowance, proven before a build path that uses them is migrated. Only finer scheduling waits for measurement | The handoff's first failure condition is a build that bypasses the gate. R2 treated this as a question of speed | Reject R2's optional enforcement | `04` RR-7; T81 |
+| 11 | **Six release-side files with no caller**: `install-tauri-authenticode.mjs`, `install-tauri-devid.mjs`, `ios-dev.mjs`, `android-dev.mjs`, `asr-artifact-adoption.mjs`, and the two to read first, `pipeline-receipts.mjs` and `verifier.mjs` | Keep each until Adrian says its capability is retired. Then delete with the candidates | "No caller" may mean "not wired yet". R2 would have deleted five of them at once | Keep pending verified retirement | `03` section 3.8 |
+| 12 | **When the compiler stand-in starts refusing direct compiles** on a host | At the compile switch (step 4), on an isolated qualification host first, and with no gap between the old guard stopping and the new one starting | Refusing earlier would break the gate still in use; a gap would leave nothing refusing | Approve, with no enforcement gap | `05` step 4 |
+
+## One approval that is separate
+
+**The eight deletion candidates.** `android-test-fixtures.mjs`, `ownership-dependency-allowlist-seed.mjs`, `payload-root-install.mjs`, `pipeline-scan.mjs`, `portable-development.mjs`, `pub-upload.mjs`, `qa-web-pairing.mjs`, `qualify-reuse.mjs` (754 lines). No importer, not exported, no caller by name in RightKit or in fourteen app repositories. They are deleted at step 7 only if Adrian approves the list.
+
+## Not decisions, but worth knowing
+
+- **The plan has grown.** RightKit's own CI scripts (26 files to change) and the host launcher are part of this migration.
+- **Legion is not touched.** It needs signed receipts from the gate, which is RR-1.
+- **This pack is not in any repository.** The gate's repository is public and its handoff forbids committing private history to it. Where this pack should live is yours to say.
+- **Both reviewers say the same thing about what comes next:** no further design; fix what they listed and proceed with the handoff on the qualification branches. Neither approves production cutover, and nor does this pack.
