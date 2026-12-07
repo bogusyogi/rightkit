@@ -49,6 +49,9 @@ const PER_FILE = Object.freeze({
 // Rules whose planned row lists every file it reads (`files`), so the row's reads can be that list.
 const READS_ARE_FILES = new Set(["changelog-version", "ownership-catalog", "rightkit-version-feed", "signing-receipt-in-snapshot", "swift-lock"]);
 
+// App rules that read the history between the trunk and the commit.
+export const HISTORY_RULES = Object.freeze(["commit-citations", "lint-waiver-added"]);
+
 const ruleOf = (id) => String(id).split(":")[0];
 
 export function trackedFiles(root) {
@@ -186,7 +189,16 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
   if (!CLASS_A_RULES.includes(ruleOf(id))) { err(`right-release scan: ${id} is not a Class A rule (right-release scan --list)`); return 2; }
   if (id === "app-rules") {
     const tier = process.env.RK_RULE_TIER ?? "release";
-    const r = appCheck.runAppCheck({ repo: path.resolve(cwd), mode: "commit", commit: "HEAD", tier });
+    const repo = path.resolve(cwd);
+    // The gate's copy of the commit has no history. The rules that compare with the trunk (which commits are new,
+    // which waivers they add) cannot run there; they run where the history is: scripts/preflight.mjs on every
+    // RightKit push, and `right-release check` in an app's checkout.
+    let rules = appCheck.RULES;
+    if (spawnSync("git", ["rev-parse", "--verify", "--quiet", "origin/main^{commit}"], { cwd: repo, windowsHide: true }).status !== 0) {
+      rules = appCheck.RULES.filter((rule) => !HISTORY_RULES.includes(rule.id));
+      out(`scan app-rules: no trunk history in this copy; ${HISTORY_RULES.join(", ")} run where the history is (preflight, right-release check)`);
+    }
+    const r = appCheck.runAppCheck({ repo, mode: "commit", commit: "HEAD", tier, rules });
     for (const l of r.lines ?? []) out(l);
     for (const l of r.errLines ?? []) err(l);
     return r.exitCode === 0 ? 0 : r.exitCode === 1 ? 1 : 2;
