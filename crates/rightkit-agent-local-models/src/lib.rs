@@ -364,6 +364,58 @@ pub struct DecisionRequest {
     pub choices: Vec<String>,
     #[serde(default)]
     pub mode: DecisionMode,
+    /// The common request fields (RK-D1) and the work class, cost ceiling and deadline (RK-D22).
+    #[serde(default)]
+    pub budget: RequestBudget,
+}
+
+/// How urgent a request is and what it may spend (RK-D22). The resident's scheduler admits a request before it
+/// loads anything and refuses it `busy` or `deadline_exceeded` rather than run it past these bounds. Every field
+/// has a default, so a request written before 0.1.7 reads as tactical, unbounded and anonymous.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RequestBudget {
+    /// The calling app or component, as the host authenticated it (never a value the caller asserts alone).
+    #[serde(default)]
+    pub caller: String,
+    #[serde(default)]
+    pub work_class: WorkClass,
+    /// Higher runs first within a work class.
+    #[serde(default)]
+    pub priority: u8,
+    /// Milliseconds since the Unix epoch after which the answer is no use; past it the request is refused.
+    #[serde(default)]
+    pub deadline_ms: Option<u64>,
+    /// What the request may spend.
+    #[serde(default)]
+    pub cost_ceiling: CostCeiling,
+    /// The subject area, for routing and calibration (for example `mail`, `code`).
+    #[serde(default)]
+    pub domain: String,
+}
+
+/// The four work classes (RK-D22): a reflex answers within a frame, tactical within a task step, strategic may
+/// take minutes, maintenance runs only when nothing else waits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkClass {
+    Reflex,
+    #[default]
+    Tactical,
+    Strategic,
+    Maintenance,
+}
+
+/// What one request may spend. `None` is no bound on that axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CostCeiling {
+    /// Compute time on this machine, in milliseconds.
+    #[serde(default)]
+    pub max_compute_ms: Option<u64>,
+    /// Money a hand-up to a paid model may spend, in US cents.
+    #[serde(default)]
+    pub max_cloud_cents: Option<u64>,
 }
 
 /// A span of the request's input, in bytes, for a `Slots` decision.
