@@ -2,6 +2,11 @@
 
 ## 0.1.2
 
+- R11 A16 (RK-D21; binding section 4b). `Fact::record_origin` places a fact on the shared `RecordOrigin` scale from `rightkit-agent-task-contract` 0.1.5. The owner's channel read by code counts as owner; a model's answer counts as agent; any other sender counts as third party, whoever extracted it.
+  - `record_origin_of(Provenance)` converts a provenance value.
+  - `inherited_origin(facts)` gives a finding, occurrence or summary the lowest origin among its facts.
+  - Requires task-contract 0.1.5.
+
 Written, not compiled, not installed, no journey run. Prana package AST-2 (binding delta C15, R5 B-06 and the noticing half of C-02). Adds dependency `rightkit-agent-task-contract` 0.1.3 (default features); the lock file is not updated, which needs a cargo run. No unit tests (end-to-end journeys only). Additive for source that builds against 0.1.1 except the two items marked.
 
 - `facts`: `Bill` (biller, amount in minor units, currency, due date), `Bill::from_batch` (each money fact the owner owes, above zero, with a due date, billed by the first vendor party of the same signal), `FactBody::Bill`, `Fact::bill()`, `FactBody::is_kept_once()`. A new enum variant: an exhaustive match over `FactBody` or `instruction::FactKind` in a host needs an arm. Nothing here pays or compares a bill with a mandate; that is B-04's check.
