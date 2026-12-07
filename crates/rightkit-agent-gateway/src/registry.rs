@@ -586,9 +586,10 @@ mod tests {
         Ok(conn)
     }
 
-    fn snapshot(
-        conn: &Connection,
-    ) -> Result<Vec<(Agent<P>, Vec<String>, Vec<EnabledSkill>)>, String> {
+    /// One agent's whole access as the gateway reads it.
+    type Access = (Agent<P>, Vec<String>, Vec<EnabledSkill>);
+
+    fn snapshot(conn: &Connection) -> Result<Vec<Access>, String> {
         list_agents::<P>(conn)?
             .into_iter()
             .map(|a| {
