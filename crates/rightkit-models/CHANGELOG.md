@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.7
+
+Compiled and clippy-clean on Linux (stable, ignoring the 1.98 floor). Not installed; no journey run. Additive: `EntryState`, `status_at` and every install path are unchanged.
+
+- RK-D23, installed means verified (rule S24, D-J16). The new `suite::verified` module records one verification request per model at `<models-root>/.verified/<id>.json`; the store's GC skips that folder. Each record holds the model version, the hardware profile (`Hardware::profile_id()`), the runtime, elapsed time and budget, and whether the request passed.
+- `verify_install(models_root, spec, hardware_profile, runtime, budget, run)` runs the caller's own runtime call only once the files are `Ready` at full depth. A pass that runs over budget is recorded as failed. The installer runs no inference.
+- `install_verdict` returns `Installed` only when the files are `Ready` and a passing record exists for this version on this hardware. Otherwise it returns `NotReady`, `AwaitingVerification` or `FailedVerification`.
+
 ## 0.7.6
 
 - Additive. `hardware::memory_snapshot()` and `hardware::available_memory_bytes()`: installed memory, available memory and a `MemoryPressure` level (`Normal`, `Warning`, `Critical`), read in-process with no child process. macOS: free pages plus reclaimable file cache and purgeable pages from `sysctlbyname`, and the kernel's own level (`kern.memorystatus_vm_pressure_level`). Windows: `GlobalMemoryStatusEx` available physical memory. Elsewhere: `MemAvailable`. Where the OS gives no level, `hardware::pressure_from_available` sets Warning at 10 percent or less of installed memory available and Critical at 5 percent or less (`PRESSURE_WARNING_AVAILABLE_PERCENT`, `PRESSURE_CRITICAL_AVAILABLE_PERCENT`; provisional). `total_memory_bytes()` is unchanged; its Windows body now shares one helper with the new reader.

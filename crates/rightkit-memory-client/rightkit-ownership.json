@@ -2,7 +2,7 @@
   "package": "rightkit-memory-client",
   "capabilities": [
     {
-      "capability": "agent-memory",
+      "capability": "agent-memory-client",
       "summary": "Agent memory: durable memory store, write screening, adaptive retrieval routing and a typed backend over an external membrane CLI; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",

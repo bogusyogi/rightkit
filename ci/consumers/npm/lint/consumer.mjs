@@ -45,7 +45,7 @@ const DOCS_EXPORTS = [
   'BASELINE_PATH', 'BASELINE_RULE', 'DEFAULT_GLOBS', 'MIN_BULLET_LENGTH', 'REF_EXTENSIONS', 'check', 'deadRefs', 'duplicateBullets', 'globToRegExp',
   'listRepoFiles', 'measure', 'normaliseBullet', 'proseFiles', 'proseLines', 'renderBaseline', 'report', 'runDocs', 'loadBaseline',
 ].sort();
-const USAGE = 'usage: rightkit-lint check [--root <dir>] [--tier compile|release] [--json] | apply [--root <dir>] | rules | comments <check|list|strip|verify|count> [paths...] [--update] [--root <dir>] | docs <check|report> [--update] [--root <dir>]\n';
+const USAGE = 'usage: rightkit-lint check [--root <dir>] [--tier compile|release] [--json] | apply [--root <dir>] | rules | comments <check|list|strip|verify|count> [paths...] [--update] [--root <dir>] | docs <check|report> [--update] [--root <dir>] | admission [--root <dir>] [--json]\n';
 const SUMMARY = /^rightkit-lint: (\d+) Cargo workspace\(s\); (\d+) finding\(s\), (\d+) refused at (compile|release)/;
 
 try {
@@ -135,7 +135,7 @@ try {
     for (const field of ['optionalDependencies', 'peerDependencies']) assert.equal(installed[field], undefined);
     assert.deepEqual(installed.rightkit.publishCheck.binSmoke, { 'rightkit-lint': { args: [], exitCode: 64, output: 'usage: rightkit-lint' } });
     assert.ok(readFileSync(bin, 'utf8').startsWith('#!/usr/bin/env node'));
-    for (const shipped of ['bin/rightkit-lint.mjs', 'lib/rust.mjs', 'lib/waivers.mjs', 'lib/comments.mjs', 'lib/docs.mjs', 'lib/cli-error.mjs', 'rules/rust.toml', 'README.md', 'CHANGELOG.md']) assert.ok(existsSync(path.join(packageRoot, shipped)), shipped);
+    for (const shipped of ['bin/rightkit-lint.mjs', 'lib/rust.mjs', 'lib/waivers.mjs', 'lib/comments.mjs', 'lib/docs.mjs', 'lib/cli-error.mjs', 'lib/admission.mjs', 'rules/rust.toml', 'README.md', 'CHANGELOG.md']) assert.ok(existsSync(path.join(packageRoot, shipped)), shipped);
     // The `./rules/rust.toml` export is the installed rule file, byte for byte what loadRules reads.
     assert.equal(realpathSync(fileURLToPath(import.meta.resolve('@rightkit/lint/rules/rust.toml'))), realpathSync(path.join(packageRoot, 'rules', 'rust.toml')));
     assert.deepEqual(Object.keys(lint).sort(), ['apply', 'check', 'discover', 'loadConfig', 'loadRules']);
@@ -633,6 +633,38 @@ try {
     assert.ok(duplicated.stderr.includes('AGENTS.md:1, sub/AGENTS.md:1') || duplicated.stderr.includes('sub/AGENTS.md:1, AGENTS.md:1'));
     assert.equal(docs.globToRegExp('**/SKILL.md').test('a/b/SKILL.md'), true);
     return { baselineWritten: size, overBudget: true, deadReference: 1, raiseRefused: true, duplicateRule: 1 };
+  });
+
+  await run('admission-from-the-ownership-file-only', async () => {
+    const owned = (name) => JSON.stringify({ package: name, capabilities: [{ capability: 'fixture', summary: 'a fixture unit' }] });
+    const dir = write(path.join(scratch, 'admission-tree'), {
+      'crates/good/Cargo.toml': '[package]\nname = "good"\nversion = "0.1.0"\n',
+      'crates/good/rightkit-ownership.json': owned('good'),
+      'crates/metadata-only/Cargo.toml': '[package]\nname = "metadata-only"\nversion = "0.1.0"\n\n[package.metadata.rightkit]\nowner = "someone"\n',
+      'packages/web/package.json': JSON.stringify({ name: '@fixture/web', version: '0.1.0' }),
+      'packages/web/rightkit-ownership.json': owned('@fixture/other'),
+    });
+    const bin = (...args) => cli(['admission', ...args, '--root', dir]);
+    const report = bin('--json');
+    assert.equal(report.code, 1);
+    const parsed = JSON.parse(report.stdout);
+    assert.equal(parsed.units, 3);
+    const kinds = parsed.findings.map(f => `${f.unit}:${f.kind}`).sort();
+    assert.deepEqual(kinds, ['@fixture/web:ownership-name', 'metadata-only:metadata-admission-key', 'metadata-only:ownership-missing']);
+    const text = bin();
+    assert.equal(text.code, 1);
+    assert.ok(text.stdout.endsWith('rightkit-lint admission: 3 unit(s); 3 finding(s)\n'));
+    write(dir, {
+      'crates/metadata-only/Cargo.toml': '[package]\nname = "metadata-only"\nversion = "0.1.0"\n',
+      'crates/metadata-only/rightkit-ownership.json': owned('metadata-only'),
+      'packages/web/rightkit-ownership.json': owned('@fixture/web'),
+    });
+    const clean = bin();
+    assert.equal(clean.code, 0);
+    assert.equal(clean.stdout, 'rightkit-lint admission: 3 unit(s); 0 finding(s)\n');
+    const bad = cli(['admission', '--bogus']);
+    assert.equal(bad.code, 64);
+    return { units: 3, findings: 3, metadataNeverAdmits: true, clean: 0 };
   });
 
   stage = 'qualification-complete';

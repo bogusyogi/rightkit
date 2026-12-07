@@ -1,0 +1,14 @@
+{
+  "package": "@rightkit/build-control-policy",
+  "capabilities": [
+    {
+      "capability": "build-control-policy",
+      "summary": "Host gate launcher, agent policy installation, and secondary ownership and build-control hook feedback.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

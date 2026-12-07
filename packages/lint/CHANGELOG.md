@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- `rightkit-lint admission [--root <dir>] [--json]` (W1 blocker 1, decided by Adrian on 7 December 2026: "rightkit-ownership.json is the one admission source. A unit's manifest metadata is optional and, where present, is checked against it and never admits a unit on its own."; bogusyogi/rightkit#2099). Files only. It reports a unit without an ownership file, an ownership file whose `package` is not the manifest name, one with no capability or with a capability lacking `capability` or `summary`, and manifest metadata that names an admission or ownership key. Not yet wired into a gate: activation belongs to the release owner. At RightKit main it reports 2 findings, rightkit-roots (backfill pending #2114) and @rightkit/build-control-policy (#2122).
+
 ## 0.2.2
 
 - `comments` uses git only when `git rev-parse --is-inside-work-tree` says the root is in a work tree; a stub `.git/` (the gate snapshot keeps one holding only `config`) now gets the `.gitignore` walk.

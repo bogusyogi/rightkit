@@ -1,0 +1,26 @@
+{
+  "package": "rightkit-adapt-taste",
+  "capabilities": [
+    {
+      "capability": "adapt-taste",
+      "summary": "Deprecated name of rightkit-adapt (governed behavioural learning: taste and insights); re-exports it unchanged.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "capability": "adaptive-learning",
+      "summary": "Governed behavioural learning from agent transcripts (taste preferences and insights), deterministic and model-free.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    }
+  ]
+}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.6
+
+Requires `rightkit-models` =0.7.7, which adds RK-D23's verified-install records. Nothing here changes; the exact pin moves so the workspace resolves. Not compiled for Android here.
+
 ## 0.3.5
 
 - The optional `models` feature pins `rightkit-models` `=0.7.6` (additive memory snapshot in that release). No code change.

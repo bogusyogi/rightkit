@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-agent-tools"
-version = "0.4.7"
+version = "0.4.8"
 edition = "2021"
 rust-version = "1.98.0"
 description = "One typed tool interface for agents over rightkit-automation, rightkit-browser and each app's engine commands (via rightkit-daemon), plus the `right-ctl <app> <command>` CLI."
@@ -20,6 +20,8 @@ speech = ["dep:rightkit-speech-client"]
 mcp-provider = ["dep:rightkit-mcp"]
 # Agent demo mode (`demo.*` tools, `right-ctl demo`). Non-default: release builds omit it entirely.
 demo = []
+# The grant record in the host's SQLite database (`grants::SqliteGrants`, rightkit#2126).
+grants-sqlite = ["dep:rightkit-db"]
 
 [dependencies]
 rightkit-logs = { version = "0.4.3", path = "../rightkit-logs", default-features = false }
@@ -31,12 +33,15 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 tokio = { version = "1", features = ["rt-multi-thread", "time"], optional = true }
 rightkit-mcp = {version = "0.10.0", path = "../rightkit-mcp", optional = true}
+rightkit-db = { version = "0.5.12", default-features = false, path = "../rightkit-db", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 object = { version = "0.39.1", default-features = false, features = ["pe", "read_core", "std"] }
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
 
 [dev-dependencies]
+# Grant-store tests link SQLite through the bundled build; the library leaves the provider to the host.
+rightkit-db = { version = "0.5.12", default-features = false, features = ["bundled"], path = "../rightkit-db" }
 tempfile = "3"
 tokio = {version = "1", features = ["full", "test-util"]}
 

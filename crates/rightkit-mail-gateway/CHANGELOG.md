@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- Breaking: on `rightkit-agent-gateway` 0.4.0 (bogusyogi/rightkit#2126). An agent's profile and accounts are views of its grant in `rightkit-agent-tools`. Added `registry::migrate_to_grants(conn)` and `GrantMigration`: the host (MailRight) runs it once at start-up, after the mail store's schema, before any agent call. The registry functions keep their signatures.
+
 ## 0.1.1
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.1.0 requires 0.4.7. The 0.1.0 manifest on crates.io stays as published; this version carries the new requirements.

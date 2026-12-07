@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as logs from '@rightkit/logs';
 
-const expected = ['RIGHTKIT_LOGS_WRITE_COMMAND', 'RIGHTKIT_LOGS_COLLECT_COMMAND', 'RIGHTKIT_LOGS_CLEAR_COMMAND', 'RIGHTKIT_CRASH_WINDOW_ERROR_COMMAND', 'createLogsClient', 'createDiagnosticsRecorder', 'installWindowCrashCapture', 'scrubLogText', 'scrubWindowCrashText'];
+const expected = ['RIGHTKIT_LOGS_WRITE_COMMAND', 'RIGHTKIT_LOGS_COLLECT_COMMAND', 'RIGHTKIT_LOGS_CLEAR_COMMAND', 'RIGHTKIT_CRASH_WINDOW_ERROR_COMMAND', 'createLogsClient', 'createDiagnosticsRecorder', 'installWindowCrashCapture', 'reportRenderCrash', 'scrubLogText', 'scrubWindowCrashText'];
 assert.deepEqual(Object.keys(logs).sort(), expected.sort());
 const vectors = JSON.parse(fs.readFileSync(new URL('./parity.json', import.meta.url)));
 assert.equal(vectors.schema, 1);

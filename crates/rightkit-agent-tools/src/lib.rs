@@ -23,6 +23,7 @@ pub mod applicability;
 pub mod backends;
 pub mod contract_entry;
 pub mod exposure;
+pub mod grants;
 #[cfg(windows)]
 pub mod installed_windows;
 mod journal;

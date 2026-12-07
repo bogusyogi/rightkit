@@ -2,6 +2,7 @@
 
 use crate::digest;
 use crate::signal::{Signal, Trust};
+use rightkit_agent_task_contract::principal::RecordOrigin;
 use rightkit_time::Date;
 use serde::{Deserialize, Serialize};
 
@@ -390,6 +391,13 @@ impl Fact {
         }
     }
 
+    /// The fact's origin on the shared scale (R11 A16; binding section 4b). The owner's own
+    /// channel read by code is the owner's; a model's answer about it is the agent's; anything
+    /// from another sender is third-party, whoever extracted it.
+    pub fn record_origin(&self) -> RecordOrigin {
+        RecordOrigin::inherit([record_origin_of(self.provenance), origin_level(self.origin)])
+    }
+
     pub fn booking(&self) -> Option<&Booking> {
         match &self.body {
             FactBody::Booking(b) => Some(b),
@@ -410,4 +418,25 @@ impl Fact {
             _ => None,
         }
     }
+}
+
+/// A signal's provenance on the shared origin scale (R11 A16).
+pub fn record_origin_of(provenance: Provenance) -> RecordOrigin {
+    match provenance {
+        Provenance::Owner => RecordOrigin::Owner,
+        Provenance::KnownSender | Provenance::Untrusted => RecordOrigin::ThirdParty,
+    }
+}
+
+fn origin_level(origin: Origin) -> RecordOrigin {
+    match origin {
+        Origin::Code => RecordOrigin::Owner,
+        Origin::Model => RecordOrigin::Agent,
+    }
+}
+
+/// The origin a finding, occurrence or summary made from `facts` inherits: the lowest among them.
+/// Made from no fact, it is third-party.
+pub fn inherited_origin<'a, I: IntoIterator<Item = &'a Fact>>(facts: I) -> RecordOrigin {
+    RecordOrigin::inherit(facts.into_iter().map(Fact::record_origin))
 }

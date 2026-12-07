@@ -32,7 +32,9 @@ Every Cargo workspace an app builds carries every entry. An app may be stricter,
 | `@rightkit/lint/waivers` | `lib/waivers.mjs`: `waiverKindOf(file)`, `waiversIn(text, kind)` |
 | `@rightkit/lint/comments` | `lib/comments.mjs`: `commentsOf`, `analyse`, `stripText`, `codeOnly`, `check`, `list`, `strip`, `verify`, `count`, `runComments` |
 | `@rightkit/lint/docs` | `lib/docs.mjs`: `proseFiles`, `deadRefs`, `duplicateBullets`, `check`, `report`, `runDocs` |
-| `rightkit-lint` (bin) | `check [--root <dir>] [--tier compile\|release] [--json]`, `apply [--root <dir>]`, `rules`, `comments <check\|list\|strip\|verify\|count>`, `docs <check\|report>` |
+| `rightkit-lint` (bin) | `check [--root <dir>] [--tier compile\|release] [--json]`, `apply [--root <dir>]`, `rules`, `comments <check\|list\|strip\|verify\|count>`, `docs <check\|report>`, `admission [--root <dir>] [--json]` |
+
+`admission` checks every crate (`crates/*`) and npm package (`packages/*`) against its `rightkit-ownership.json`, the one admission source (Adrian, 7 December 2026): the file must exist, name the manifest's package and list at least one capability with a summary. Manifest `rightkit` metadata is optional; where present it may not carry an admission or ownership key, and it never admits a unit on its own. Files only; it exits 1 on any finding. `packages/release` declares itself in `ownership-declaration.json`, because its `rightkit-ownership.json` is the generated catalog.
 
 `check` finds every Cargo workspace among the repository's tracked files (git), plus any crate that no workspace lists, and checks:
 

@@ -1,11 +1,15 @@
 //! The core agent registry (`rightkit_agent_gateway::registry`) at this adapter's [`Profile`]
-//! levels; an agent's scopes are the mail accounts it may use.
+//! levels; an agent's scopes are the mail accounts it may use. Its level and accounts are views of
+//! its grant in `rightkit-agent-tools` (rightkit#2126); the host runs [`migrate_to_grants`] once at
+//! start-up, after the mail store's schema.
 
 use super::outcome::Profile;
 use rightkit_agent_gateway::registry as core;
 use rightkit_db::rusqlite::Connection;
 
-pub use core::{hash_key, invisible_or_control, revoke, set_scopes as set_accounts};
+pub use core::{
+    hash_key, invisible_or_control, revoke, set_scopes as set_accounts, GrantMigration,
+};
 
 /// An agent as the gate sees it; `scopes` are its allowed account ids.
 pub type Agent = core::Agent<Profile>;
@@ -31,4 +35,10 @@ pub fn set_profile(conn: &Connection, id: &str, profile: Profile) -> Result<(), 
 
 pub fn verify_key(conn: &Connection, key: &str) -> Result<Verified, String> {
     core::verify_key(conn, key)
+}
+
+/// Move every agent's level and accounts into its grant and drop the old `profile` column and
+/// `agent_accounts` table. Run once at start-up on the writer; safe to run again.
+pub fn migrate_to_grants(conn: &Connection) -> Result<GrantMigration, String> {
+    core::migrate_to_grants::<Profile>(conn)
 }

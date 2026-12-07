@@ -2,7 +2,7 @@
   "package": "rightkit-i18n",
   "capabilities": [
     {
-      "capability": "localization",
+      "capability": "localization-catalog-rust-runtime",
       "summary": "Rust runtime for the shared @rightkit/i18n catalogs: locale tag resolution, catalog merge over English, dotted-key lookup with fallback.",
       "fingerprints": [],
       "detection": "declaration-only",

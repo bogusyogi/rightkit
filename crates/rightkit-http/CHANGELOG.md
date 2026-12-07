@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.2
+
+Behaviour fixes (audit R2 W2-02; findings F05 and F16b; Adrian, 7 December 2026: "F05: never retry before the server's Retry-After. Over the cap, return the error with the wait time. Validate the retry config. Minor bump."; bogusyogi/rightkit#2099).
+
+- F05: a retry is never sent before the server's `Retry-After`. `RetryPolicy::delay` no longer cuts a Retry-After to `max_retry_after`, and a Retry-After longer than `max_retry_after` always ends the retry loop: the call returns the response, or `HttpError::Status` with the full `retry_after`, for the caller to schedule (`QuotaSchedule`). `defer_over_cap` is ignored and now defaults to `true`; `defers()` no longer reads it. Before, the default slept 30 s and asked again, early, while the server's wait was still running.
+- `RetryPolicy::validate()` and `RetryPolicyError` (additive). Both clients validate the configured policy when built (`Client::try_new`, `AsyncClient::new`; `Client::new` records it as its configuration error) and each request's own policy before the first attempt, and refuse an invalid one with `HttpError::InvalidRequest`: `max_attempts` 0, a multiplier below 1.0 or not finite, jitter outside 0.0 to 1.0, `initial_backoff` above `max_backoff`, a per-kind budget of 0, a retry status outside 100 to 599, or `honor_retry_after: false`.
+- F16b: `Secret` overwrites its bytes with zeros when dropped.
+
 ## 0.4.1
 
 - Released with the `rightkit-fs` 0.5 dependency already on main (the published previous version still required `rightkit-fs` ^0.4, so consumers carried two `rightkit-fs` versions; bogusyogi/pulse#643).

@@ -127,3 +127,50 @@ Still held: F16c, F16d and A04 to SERVICE-HOSTING H-1 (not frozen at 9de49a17b).
 | W7 retire and tighten | A01 recorded as a candidate | It needs W3 to W6 discovery and Adrian's approval for any destructive step. Yanking is a publication action | After W3 to W6 |
 
 GR-28 (cloud-container build governance), pulse, Blueprint and /Volumes are not reachable from this container.
+
+## Update, 7 December 15:40 (Bangkok)
+
+- F11 (rightkit-db 0.5.12) is on main (4e6c5610b): PR #2116 hygiene green, rebased over three other lanes' commits with only shared feed and generated files touched in common; push CI 8e6e0e15f success. Linux direct qualification (qualify-direct run 47780477289): fmt, clippy -D warnings on both feature sets, 6 tests, check and doc pass.
+- Linux direct qualification of the batch 1 units (run 47774438501, no publish): rightkit-assist, -device, -speech-client, -job-queue, -dictation-engine, -tauri-shell and the npm units logs, app-update, onboarding, platform-ui pass. rightkit-dictation-core (13 tests) and rightkit-agent-tools (32 tests) compile and test green, and only packaging waits on rightkit-speech-client 0.5.3 reaching crates.io. rightkit-dictation-runtime compiles; its version is unchanged (comment-only change), so it is not re-released.
+- ADOPTION.md and the port matrix are regenerated from app heads (8e6e0e15f): CodeRight, HeardRight, MailRight, PostRight, Pulse, ScrapeRight and ViewRight present. CutRight and GenRight could not be attached from this session.
+- F05/F16b (rightkit-http 0.4.2): alone it still exceeds the hygiene job limit (PR #2115, run 47768198971, cancelled at 45:12 after Class A and fmt passed). It waits on #2114.
+- Publication and Mac/Windows native verification (publish.yml) of the qualified units need Adrian's express approval in this chat. A publish dispatch was refused here as unapproved.
+- W3: health/ledger kernel duplication measured and sent to its owner lane (#2117).
+
+## W1 blocker 1 decided, 7 December 2026
+
+Adrian, 7 December 2026, 21:23 Bangkok, in the RightKit audit chat: "W1 blocker 1 is decided: rightkit-ownership.json is the one admission source. A unit's manifest metadata is optional and, where present, is checked against it and never admits a unit on its own."
+
+Consequences, applied by the audit lane:
+- Admission: a crate under `crates/` or a package under `packages/` is admitted only by its own `rightkit-ownership.json`, whose `package` equals the manifest name. A new unit's candidate must carry that file.
+- Manifest metadata (`[package.metadata.rightkit]`, package.json `rightkit`) is optional. Today it holds only operational keys (`continuous`, `continuous_reason`, `resources`, `permissions`, `supported_targets`, `consumer_patches`, `helpers`, `publishCheck`) and no ownership or admission key, so the check is: where it is present, it names no admission field, and its unit has an ownership file. It never admits a unit by itself.
+- The 159-crate and 39-package metadata backfill is dropped. What the check needs is an ownership file for the units that lack one: 29 crates and `@rightkit/build-control-policy`. The crates get declaration-only records (W5 backfill). `@rightkit/build-control-policy` is release-owned, so it goes to the release agent.
+
+## W5 progress, 7 December 2026 (evening)
+
+On main at a78bcaa88. PR #2123's hygiene ran Class A on the same tree: 160 class A change scans and 1,528 gate scans pass, 62 release-tier rules, 0 fail.
+
+- Admission backfill: 28 crates gained declaration-only `rightkit-ownership.json`. `rightkit-roots` follows on its own: it selects 104 crates, past the hygiene fmt budget, so it waits on #2114. `@rightkit/build-control-policy` and the catalog regeneration (222 of 302 units listed; new capabilities need the release owner's approval flag) are with the release agent (#2122).
+- The check: `rightkit-lint admission` (@rightkit/lint 0.2.3, staged, not published) reports a unit without its ownership file, a `package` that differs from the manifest name, a missing capability or summary, and manifest metadata that names an admission or ownership key. At a78bcaa88 it gives 302 units, 2 findings (the two above). It is report-only until the release owner wires it in.
+
+| W5 row | Disposition | Owner, issue |
+|---|---|---|
+| Speech, push-to-talk and microphone (F08) | `@rightkit/onboarding/speech`, root re-exports deprecated; published in 0.6.13 | HeardRight heardright#649; CodeRight imports none (coderight#842) |
+| Memory (Pulse membrane CLI wrapper) | Record the boundary reason or move to `rightkit-memory-client` | pulse#838 |
+| Hub remote views (Pulse) | Compose `@rightkit/agent-ui-approvals` remote views with customization points | pulse#838 |
+| Agent UI copies (CodeRight) | Compose `@rightkit/agent-ui-components` | coderight#844 |
+| Model keys (MailRight; HeardRight mobile; CutRight) | Move to `rightkit-ai-keys`, or record the mobile boundary | mailright#96, heardright#651; CutRight could not be attached from this session |
+| Approvals and scheduling (PostRight, MailRight) | Record the boundary reasons (likely justified) | postright#446, mailright#96 |
+| Grants | Two grant systems inside RightKit: the `rightkit-agent-gateway` registry (pairing keys, levels, scopes, audit) and the M22 owner `rightkit-agent-tools` (owner allowlist, journal). Proposed entry contract: `rightkit-agent-tools` stays the M22 owner, and `rightkit-agent-gateway` is the add-on gate for paired remote agents (W6 boundary). Owner decision; unchanged until then | #2099 |
+| Device-link product names | `DEFAULT_VAULT_SERVICE = "pulse.device-link"` | held to SERVICE-HOSTING H-1 (device-link*) |
+
+## Decisions, 7 December 2026, 23:43 Bangkok
+
+Adrian, in the RightKit audit chat:
+- "Grants: rightkit-agent-tools stays the one grant owner and record. rightkit-agent-gateway keeps pairing, keys and transport for paired remote agents; its permission levels and scopes become views of agent-tools grants, with no second grant store."
+- "Publish @rightkit/lint 0.2.3 through qualify-direct, qualified first, the same way as the earlier 11."
+- "Make the two-line fix in #2121 yourself and publish @rightkit/logs 0.1.8."
+- "The \"release agent\" for scripts/ci and packages/release is now the GPT RightKit migration agent. I've handed it #2114, #2122 and wiring rightkit-lint admission into the gate. Don't wait on anyone else for those."
+- "The CutRight model-key item: file it in RightKit, naming CutRight, until a session can attach that repo." Filed as #2125.
+
+Grants entry contract (W5): `rightkit-agent-tools` is the one grant owner and the one grant record (allowlist and journal). `rightkit-agent-gateway` keeps pairing, the hashed pairing keys and the transport for paired remote agents. Its `profile` level, `scopes`, `tools` and enabled skills stop being stored rows: they become views computed from agent-tools grants. Consumers: `rightkit-mail-gateway` (MailRight) and `rightkit-remote-gateway` (Pulse). The work order is in #2126.

@@ -14,6 +14,7 @@ pub mod calendar;
 pub mod calendar_checks;
 pub mod calendar_poll;
 pub mod checks;
+pub mod decision_checks;
 pub mod digest;
 pub mod facts;
 pub mod file_store;

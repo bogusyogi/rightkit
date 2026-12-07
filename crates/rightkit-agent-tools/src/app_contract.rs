@@ -23,6 +23,59 @@ pub struct AppContract {
     pub exit_codes: Value,
     pub conventions: Value,
     pub tools: Vec<AppTool>,
+    /// The seven obligations an Orthic app meets to be part of Prana (R11 A20; RightKit
+    /// `docs/NATIVE-APP-CONTRACT.md` section 1). Absent on a contract written before them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obligations: Option<AppObligations>,
+}
+
+/// What an app promises Prana. Lines 1 to 3 make a sense, 4 and 5 a hand; 6 and 7 bind both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AppObligations {
+    /// 1. One event per thing that happens, with a stable key.
+    pub emits_events: bool,
+    /// Events can be replayed from a durable cursor after a gap; without it Prana reads the app's
+    /// state back instead of assuming it missed nothing (section 2, rule 9).
+    #[serde(default)]
+    pub replays_events: bool,
+    /// 2. Origin on everything handed over: Adrian, a system of record, an agent or a third party.
+    pub states_origin: bool,
+    /// 3. The raw record stays reachable by reference on the user's machine.
+    pub keeps_raw_record: bool,
+    /// 4. Work only as a delegation with a scoped result, each act under the effect key given.
+    pub accepts_delegation: bool,
+    /// 5. Answers "did this happen, and what is the state now?".
+    pub answers_read_back: bool,
+    /// 6. Purges by source id and confirms.
+    pub honours_forget: bool,
+    /// 7. Holds no secret and no authority of its own for Prana.
+    pub holds_no_secret: bool,
+}
+
+/// What an app's obligations make it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppRole {
+    /// Lines 1 to 3, 6 and 7.
+    Sense,
+    /// A sense that also meets 4 and 5.
+    Hand,
+    /// Neither: Prana treats it as not part of the loop.
+    Outside,
+}
+
+impl AppObligations {
+    pub fn role(&self) -> AppRole {
+        let binding = self.honours_forget && self.holds_no_secret;
+        let sense = self.emits_events && self.states_origin && self.keeps_raw_record && binding;
+        if sense && self.accepts_delegation && self.answers_read_back {
+            AppRole::Hand
+        } else if sense {
+            AppRole::Sense
+        } else {
+            AppRole::Outside
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -40,6 +93,27 @@ pub struct AppTool {
     pub licence: String,
     pub long_running: bool,
     pub idempotent: bool,
+    /// Capability fields (R11 A20, `docs/NATIVE-APP-CONTRACT.md` section 2), each absent on a
+    /// contract written before them. The scopes a call must hold.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_scopes: Vec<String>,
+    /// Whether a running call can be cancelled (requested, stopped before any effect, or too late).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancellable: Option<bool>,
+    /// How an effect is settled: by the app's receipt, by a read-back, or not at all (a read).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification: Option<AppVerification>,
+    /// The schema revision a call names; an app refuses a revision it does not support by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_revision: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppVerification {
+    None,
+    Receipt,
+    ReadBack,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]

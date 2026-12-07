@@ -115,6 +115,14 @@ pub struct OwnerApproval {
     pub approved_at: i64,
     /// A host reference to the proof (a chat turn id, an approval id).
     pub reference: String,
+    /// The digest of the rule's content that was approved ([`StandingInstruction::content_digest`]), so an approval
+    /// applies to that content and nothing else, wherever the rule travels (R11 A13). Empty on an approval written
+    /// before 0.1.2; such an approval still activates the rule on the computer that holds it, but never travels.
+    #[serde(default)]
+    pub content_digest: String,
+    /// What the approval covers, in the host's words (for example the owner's own mail, or one account).
+    #[serde(default)]
+    pub scope: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,20 +164,45 @@ impl StandingInstruction {
         }
     }
 
-    /// Inert until the owner approved this revision and switched it on.
-    pub fn is_active(&self) -> bool {
-        self.enabled
-            && self
-                .approval
-                .as_ref()
-                .map(|a| a.revision == self.revision)
-                .unwrap_or(false)
+    /// The digest of what the rule does: its id, revision, trigger, condition and action. Whether it is switched
+    /// on, built in or approved is not part of it.
+    pub fn content_digest(&self) -> String {
+        let part = |value: serde_json::Result<String>| value.unwrap_or_default();
+        digest::digest(&[
+            "rightkit.standing-instruction/1",
+            &self.id,
+            &self.revision.to_string(),
+            &part(serde_json::to_string(&self.trigger)),
+            &part(serde_json::to_string(&self.condition)),
+            &part(serde_json::to_string(&self.action)),
+        ])
     }
 
-    /// Record the owner's approval of the current revision. An approval for another revision is refused.
-    pub fn approve(&mut self, approval: OwnerApproval) -> Result<(), String> {
+    /// Whether the approval held names this exact content. An approval with no digest (written before 0.1.2)
+    /// counts only for its revision.
+    pub fn approval_matches(&self) -> bool {
+        self.approval.as_ref().is_some_and(|a| {
+            a.revision == self.revision
+                && (a.content_digest.is_empty() || a.content_digest == self.content_digest())
+        })
+    }
+
+    /// Inert until the owner approved this revision's content and switched it on.
+    pub fn is_active(&self) -> bool {
+        self.enabled && self.approval_matches()
+    }
+
+    /// Record the owner's approval of the current revision. An approval for another revision, or naming other
+    /// content, is refused; an approval with no digest is stamped with this content's digest.
+    pub fn approve(&mut self, mut approval: OwnerApproval) -> Result<(), String> {
         if approval.revision != self.revision {
             return Err("the approval is for a different revision".to_string());
+        }
+        let content = self.content_digest();
+        if approval.content_digest.is_empty() {
+            approval.content_digest = content;
+        } else if approval.content_digest != content {
+            return Err("the approval is for different content".to_string());
         }
         self.approval = Some(approval);
         Ok(())
@@ -246,6 +279,74 @@ impl StandingInstruction {
                 true
             }
             _ => false,
+        }
+    }
+}
+
+/// What to do with a rule that arrived from another of the owner's computers ([`merge_synced`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncedRule {
+    /// Store this rule in place of the local one (or as new).
+    Take(StandingInstruction),
+    /// Keep the local rule as it is.
+    Keep,
+    /// The two computers hold the same revision with different content. Keep the local rule and raise the
+    /// conflict to the owner; neither side activates the other's content.
+    Conflict {
+        local_digest: String,
+        incoming_digest: String,
+    },
+}
+
+/// Merge a rule from another computer (R11 A13): an approval travels with the content it names and is applied
+/// by digest, never by revision alone.
+///
+/// * A built-in rule never syncs.
+/// * A higher revision replaces the local rule. Its approval is kept only when it names that revision and
+///   carries the digest of exactly that content; otherwise it arrives unapproved.
+/// * The same revision with the same content keeps the local rule, and takes the incoming approval when the
+///   local rule has none that matches and the incoming one names this content.
+/// * The same revision with different content is a conflict.
+/// * A lower revision is ignored.
+pub fn merge_synced(
+    local: Option<&StandingInstruction>,
+    mut incoming: StandingInstruction,
+) -> SyncedRule {
+    if incoming.builtin {
+        return SyncedRule::Keep;
+    }
+    let incoming_digest = incoming.content_digest();
+    let carried = |rule: &StandingInstruction| {
+        rule.approval.as_ref().is_some_and(|a| {
+            a.revision == rule.revision
+                && !a.content_digest.is_empty()
+                && a.content_digest == incoming_digest
+        })
+    };
+    match local {
+        Some(local) if local.builtin => SyncedRule::Keep,
+        Some(local) if incoming.revision < local.revision => SyncedRule::Keep,
+        Some(local) if incoming.revision == local.revision => {
+            let local_digest = local.content_digest();
+            if local_digest != incoming_digest {
+                return SyncedRule::Conflict {
+                    local_digest,
+                    incoming_digest,
+                };
+            }
+            if !local.approval_matches() && carried(&incoming) {
+                let mut taken = local.clone();
+                taken.approval = incoming.approval;
+                SyncedRule::Take(taken)
+            } else {
+                SyncedRule::Keep
+            }
+        }
+        _ => {
+            if !carried(&incoming) {
+                incoming.approval = None;
+            }
+            SyncedRule::Take(incoming)
         }
     }
 }

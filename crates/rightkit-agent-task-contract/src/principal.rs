@@ -206,3 +206,65 @@ impl ConnectorAccount {
         }
     }
 }
+
+/// Where a record came from, fixed by the channel it arrived on and never by what it says
+/// (R11 A16; binding section 4b). Ordered from lowest to highest, so `min` is the inherited
+/// origin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordOrigin {
+    /// Mail received, a web page, a document, someone else's words in a transcript.
+    ThirdParty,
+    /// A summary, an inference, an entity page, a model's typed answer.
+    Agent,
+    /// A read-back from the system that holds the record.
+    SystemOfRecord,
+    /// The owner's own words in the owner's own channel, or the owner's approval of an exact act.
+    Owner,
+}
+
+impl RecordOrigin {
+    /// The origin a derived record inherits: the lowest among its inputs. A record with no
+    /// recorded input is third-party. Summarising, paging, embedding or a tool's echo never
+    /// raises it.
+    pub fn inherit<I: IntoIterator<Item = RecordOrigin>>(inputs: I) -> RecordOrigin {
+        inputs.into_iter().min().unwrap_or(RecordOrigin::ThirdParty)
+    }
+
+    /// Whether a record of this origin may become an accepted fact. A system-of-record read
+    /// counts only while fresh, which the caller checks.
+    pub const fn may_be_accepted(self) -> bool {
+        matches!(self, RecordOrigin::Owner | RecordOrigin::SystemOfRecord)
+    }
+
+    /// Whether a record of this origin may satisfy a precondition on its own.
+    pub const fn may_satisfy_precondition(self) -> bool {
+        matches!(self, RecordOrigin::Owner | RecordOrigin::SystemOfRecord)
+    }
+
+    /// Only the owner's approval of the exact act authorises it; memory never does.
+    pub const fn may_authorise(self) -> bool {
+        matches!(self, RecordOrigin::Owner)
+    }
+}
+
+/// Whether an act needs the owner's approval bound to it because one of its key values (a payee,
+/// an amount, a recipient, a target) traces to a third-party origin, however it reached the plan.
+pub fn key_values_need_approval<I: IntoIterator<Item = RecordOrigin>>(
+    key_value_origins: I,
+) -> bool {
+    key_value_origins
+        .into_iter()
+        .any(|origin| origin == RecordOrigin::ThirdParty)
+}
+
+/// Whether stored work may still be acted on: it is open and the revision acted on is the one in
+/// the journal now. The journal is the status; a remembered status is a hint (R11 A14,
+/// intent-and-work `01` section 8).
+pub const fn still_open(
+    journal_open: bool,
+    journal_revision: u32,
+    acting_on_revision: u32,
+) -> bool {
+    journal_open && journal_revision == acting_on_revision
+}

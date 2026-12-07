@@ -167,6 +167,23 @@ pub struct Toolbox {
     dictation_apps: std::collections::HashSet<String>,
     /// The reviewed table, once switched on; every registered spec has a row.
     exposure: Option<ExposureTable>,
+    episodes: Vec<Arc<dyn EpisodeSink>>,
+    episode_seq: AtomicU64,
+}
+
+/// What one call did, gathered as it runs, for its episode.
+#[derive(Default)]
+struct Trace {
+    known: bool,
+    subject: Option<String>,
+    effect: Option<Effect>,
+    arg_keys: Vec<String>,
+    started: bool,
+    cancelled_before_start: bool,
+    denied: Option<(DeniedBy, String)>,
+    output_keys: Vec<String>,
+    output_bytes: usize,
+    millis: u64,
 }
 
 impl Default for Toolbox {
@@ -185,7 +202,16 @@ impl Toolbox {
             counters: Counters::default(),
             dictation_apps: Default::default(),
             exposure: None,
+            episodes: vec![],
+            episode_seq: AtomicU64::new(0),
         }
+    }
+
+    /// Send a typed episode for every call to `sink` (R11 A24). No sink, no episodes, so a
+    /// toolbox built today behaves as before.
+    pub fn add_episode_sink(&mut self, sink: Arc<dyn EpisodeSink>) -> &mut Self {
+        self.episodes.push(sink);
+        self
     }
 
     /// Switch on the reviewed exposure table ([`ExposureTable`]): from now on every call is also
@@ -248,6 +274,14 @@ impl Toolbox {
             .entry(caller.to_string())
             .or_default()
             .extend(patterns.into_iter().map(Into::into));
+        self
+    }
+
+    /// Let the grant's caller use the grant's tool patterns. A revoked grant adds nothing.
+    pub fn allow_grant(&mut self, grant: &crate::grants::Grant) -> &mut Self {
+        if grant.is_active() {
+            self.allow(&grant.caller, grant.tools.iter().cloned());
+        }
         self
     }
 
@@ -328,6 +362,7 @@ impl Toolbox {
 
     fn deny(
         &self,
+        trace: &mut Trace,
         caller: &str,
         tool: &str,
         by: DeniedBy,
@@ -335,6 +370,7 @@ impl Toolbox {
         reason: String,
     ) -> ToolError {
         self.counters.denied.fetch_add(1, Ordering::SeqCst);
+        trace.denied = Some((by, code.to_string()));
         self.emit(ToolEvent::Denied {
             caller: caller.into(),
             tool: tool.into(),
@@ -355,6 +391,109 @@ impl Toolbox {
         args: Value,
         cancel: &CancelToken,
     ) -> Result<Value, ToolError> {
+        self.call_in_episode(caller, name, args, cancel, &EpisodeContext::default())
+    }
+
+    /// [`Toolbox::call_cancellable`] with what the caller knows about the step, kept on the
+    /// episode each sink receives (R11 A24).
+    pub fn call_in_episode(
+        &self,
+        caller: &Caller,
+        name: &str,
+        args: Value,
+        cancel: &CancelToken,
+        context: &EpisodeContext,
+    ) -> Result<Value, ToolError> {
+        let mut trace = Trace::default();
+        let res = self.call_traced(caller, name, args, cancel, &mut trace);
+        if !self.episodes.is_empty() {
+            let episode = self.episode(caller, name, context, trace, &res);
+            for sink in &self.episodes {
+                sink.record(&episode);
+            }
+        }
+        res
+    }
+
+    fn episode(
+        &self,
+        caller: &Caller,
+        name: &str,
+        context: &EpisodeContext,
+        trace: Trace,
+        res: &Result<Value, ToolError>,
+    ) -> ToolEpisode {
+        let (status, failure) = match res {
+            Ok(_) => (EffectStatus::Done, None),
+            Err(_) if !trace.known => (EffectStatus::Intended, Some(FailureClass::UnknownTool)),
+            Err(_) if trace.denied.is_some() => {
+                let (by, code) = trace
+                    .denied
+                    .clone()
+                    .unwrap_or((DeniedBy::Admission, String::new()));
+                (
+                    EffectStatus::Intended,
+                    Some(FailureClass::Denied {
+                        by: format!("{by:?}").to_lowercase(),
+                        code,
+                    }),
+                )
+            }
+            Err(_) if trace.cancelled_before_start => {
+                (EffectStatus::Intended, Some(FailureClass::Cancelled))
+            }
+            Err(e) => {
+                let status = if trace.effect == Some(Effect::Observe) {
+                    EffectStatus::Intended
+                } else {
+                    EffectStatus::Uncertain
+                };
+                let failure = if e.code == ERR_CANCELLED {
+                    FailureClass::Cancelled
+                } else {
+                    FailureClass::Failed {
+                        code: e.code.clone(),
+                    }
+                };
+                (status, Some(failure))
+            }
+        };
+        let episode_id = context.episode_id.clone().unwrap_or_else(|| {
+            format!("ep-{}", self.episode_seq.fetch_add(1, Ordering::SeqCst) + 1)
+        });
+        ToolEpisode {
+            episode_id,
+            task_ref: context.task_ref.clone(),
+            objective: context.objective.clone(),
+            expected_state: context.expected_state.clone(),
+            inputs: context.inputs.clone(),
+            caller: caller.app.clone(),
+            agent: caller.agent.clone(),
+            tool: name.to_string(),
+            subject: trace.subject,
+            effect: trace.effect.map(|e| format!("{e:?}").to_lowercase()),
+            status,
+            arg_keys: trace.arg_keys,
+            output_keys: trace.output_keys,
+            output_bytes: trace.output_bytes,
+            versions: context.versions.clone(),
+            verified_postcondition: None,
+            failure,
+            predecessors: context.predecessors.clone(),
+            predecessors_verified: context.predecessors_verified
+                && !context.predecessors.is_empty(),
+            millis: trace.millis,
+        }
+    }
+
+    fn call_traced(
+        &self,
+        caller: &Caller,
+        name: &str,
+        args: Value,
+        cancel: &CancelToken,
+        trace: &mut Trace,
+    ) -> Result<Value, ToolError> {
         self.counters.calls.fetch_add(1, Ordering::SeqCst);
         let tool = self
             .tools
@@ -362,13 +501,27 @@ impl Toolbox {
             .cloned()
             .ok_or_else(|| ToolError::new(ERR_UNKNOWN_TOOL, format!("no tool `{name}`")))?;
         let subject = tool.subject(&args);
+        trace.known = true;
+        trace.subject = subject.clone();
+        trace.effect = Some(tool.spec().effect);
+        trace.arg_keys = args
+            .as_object()
+            .map(|o| o.keys().cloned().collect())
+            .unwrap_or_default();
 
         if let Some(why) = self.exposure_forbidden(name, name).or_else(|| {
             subject
                 .as_deref()
                 .and_then(|s| self.exposure_forbidden(name, s))
         }) {
-            return Err(self.deny(&caller.app, name, DeniedBy::Exposure, ERR_NOT_EXPOSED, why));
+            return Err(self.deny(
+                trace,
+                &caller.app,
+                name,
+                DeniedBy::Exposure,
+                ERR_NOT_EXPOSED,
+                why,
+            ));
         }
         let mut asks_once = false;
         if let Some(table) = &self.exposure {
@@ -380,7 +533,7 @@ impl Toolbox {
                     } else {
                         DeniedBy::Allowlist
                     };
-                    return Err(self.deny(&caller.app, name, by, &e.code, e.message));
+                    return Err(self.deny(trace, &caller.app, name, by, &e.code, e.message));
                 }
             }
         }
@@ -390,6 +543,7 @@ impl Toolbox {
                 .map(|s| format!("{name}:{s}"))
                 .unwrap_or_else(|| name.to_string());
             return Err(self.deny(
+                trace,
                 &caller.app,
                 name,
                 DeniedBy::Allowlist,
@@ -398,7 +552,14 @@ impl Toolbox {
             ));
         }
         if let Err(e) = validate_args(&tool.spec().input_schema, &args) {
-            return Err(self.deny(&caller.app, name, DeniedBy::Arguments, ERR_INVALID_ARGS, e));
+            return Err(self.deny(
+                trace,
+                &caller.app,
+                name,
+                DeniedBy::Arguments,
+                ERR_INVALID_ARGS,
+                e,
+            ));
         }
 
         let req = ToolRequest {
@@ -421,6 +582,7 @@ impl Toolbox {
             Some(h) => {
                 if let Verdict::Deny(reason) = h.approve(&req) {
                     return Err(self.deny(
+                        trace,
                         &caller.app,
                         name,
                         DeniedBy::Admission,
@@ -431,6 +593,7 @@ impl Toolbox {
             }
             None if asks_once => {
                 return Err(self.deny(
+                    trace,
                     &caller.app,
                     name,
                     DeniedBy::Admission,
@@ -448,10 +611,20 @@ impl Toolbox {
         let started = Instant::now();
         let ctx = CallCtx { caller, cancel };
         let res = if cancel.is_cancelled() {
+            trace.cancelled_before_start = true;
             Err(ToolError::new(ERR_CANCELLED, "cancelled before start"))
         } else {
+            trace.started = true;
             tool.call(&ctx, args)
         };
+        if let Ok(value) = &res {
+            trace.output_keys = value
+                .as_object()
+                .map(|o| o.keys().cloned().collect())
+                .unwrap_or_default();
+            trace.output_bytes = value.to_string().len();
+        }
+        trace.millis = started.elapsed().as_millis() as u64;
         let (ok, code) = match &res {
             Ok(_) => (true, None),
             Err(e) => (false, Some(e.code.clone())),

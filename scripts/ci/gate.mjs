@@ -467,11 +467,23 @@ async function rustGate(selection, config, consumers = new Map()) {
   }
 
   // rustfmt does not depend on the OS, so every selected crate is formatted wherever the step runs (CI runs it once, on Linux).
-  // One command per crate workspace: there is no root workspace to name the crates with -p. Every crate runs even if one fails;
-  // each failure is recorded by run().
+  // One command per Cargo workspace, naming its selected crates with -p. Most crates share the root workspace (rightkit#1505),
+  // where `--manifest-path <crate> --all` formatted the whole workspace once per selected crate: about 19 s each, past the
+  // hygiene job's 45-minute limit for a change to a widely used crate (rightkit#2114). A crate with its own workspace still
+  // gets its own command. Every workspace runs even if one fails; each failure is recorded by run().
   const formatted = STEPS.has("fmt") ? rust.test : [];
   if (formatted.length) {
-    for (const name of formatted) await run("fmt", "cargo", ["fmt", "--manifest-path", workspaceOf(name).manifest, "--all"], { timeoutMinutes: 10 });
+    const byWorkspace = new Map();
+    for (const name of formatted) {
+      const manifest = workspaceOf(name).manifest;
+      const located = spawnSync("cargo", ["locate-project", "--workspace", "--message-format", "plain", "--manifest-path", manifest], { cwd: ROOT, encoding: "utf8" });
+      const root = located.status === 0 && located.stdout.trim() ? path.relative(ROOT, located.stdout.trim()) || manifest : manifest;
+      if (!byWorkspace.has(root)) byWorkspace.set(root, []);
+      byWorkspace.get(root).push(name);
+    }
+    for (const [root, names] of byWorkspace) {
+      await run("fmt", "cargo", ["fmt", "--manifest-path", root, ...names.flatMap((name) => ["-p", name])], { timeoutMinutes: 10 });
+    }
     const dirty = git("diff", "--name-only").stdout.split("\n").filter((p) => p.endsWith(".rs"));
     if (dirty.length) {
       savePatch("fmt.patch", dirty);

@@ -58,6 +58,89 @@ Rules that hold whatever the final field names are:
 11. **A cancellation has three answers**: requested; confirmed stopped before any effect; too late, because the effect was committed or its state is uncertain, in which case it is read back. A request to cancel is never recorded as cancelled.
 12. **Authorship is verified, inferred or unknown, and the app says which.** A speaker label from diarisation is inferred: it tells voices apart and authenticates nobody. Only verified authorship by Adrian carries Adrian's origin; inferred authorship is recorded as "attributed to" and is never his instruction or approval. A page read by ScrapeRight counts as a system of record only when the signed-in account, the object and its revision are established; otherwise it is third-party content.
 
+### 2a. G0 field map (RK-D27, Prana lead, 7 December 2026)
+
+Read from RightKit main on 7 December 2026: `rightkit-agent-tools` `app_contract.rs` (0.4.7 staged), `rightkit-agent-task-contract` `task.rs`, `effect.rs` and `artifact.rs` (0.1.5 staged). Statuses:
+- **Has** means the field exists under the name shown, and that name is kept (rule above section 2's table).
+- **Missing** means no record carries it.
+
+**`Capability`** maps to `AppContract` and `AppTool`.
+
+| Field | Existing field | Status |
+|---|---|---|
+| `id` | `AppTool.name` | Has |
+| `schema_revision` | `AppTool.schema_revision` | Has (0.4.7) |
+| `app_id` | `AppContract.app` (OS identity: `bundle_id`) | Has |
+| `app_build` | `AppContract.app_version` | Has |
+| `device_id` | none | Missing: belongs on the signed advert |
+| `supported` | `AppTool.availability` | Has |
+| `required_scopes` | `AppTool.required_scopes` | Has (0.4.7) |
+| `effect_class` | `AppTool.effect` (read, write, external, spend, destroy) | Has |
+| `auth_route` | `AppTool.approval` covers the approval, not the sign-in route | Missing: advert. RightPass is the only source of sign-ins (A19) |
+| `input_schema` | `AppTool.input_schema` | Has |
+| `result_schema` | `AppTool.output_schema` | Has |
+| `resource_class` | `AppTool.long_running` only | Missing: advert |
+| `cancellable` | `AppTool.cancellable` | Has (0.4.7) |
+| `checkpoint_kind` | none | Missing: advert |
+| `verification_kind` | `AppTool.verification` | Has (0.4.7) |
+
+**`Invocation`** maps to a `HandoffEnvelope` of kind `delegation`, plus `Effect`.
+
+| Field | Existing field | Status |
+|---|---|---|
+| `task_id` | `HandoffEnvelope.task_id` | Has |
+| `assignment_id` | `HandoffEnvelope.handoff_id` | Has |
+| `operation_id` | `HandoffEnvelope.effect_keys[]`, `Effect.effect_key` | Has |
+| `capability_id` | `Effect.operation` | Has |
+| `schema_revision` | none on the envelope | Missing |
+| `person_scope` | `HandoffEnvelope.scope` | Has |
+| `purpose` | the task's goal on `TaskEnvelope` | Has, by `task_id` |
+| `device_generation` | `HandoffEnvelope.claim_generation` | Has |
+| `membership_revision` | `HandoffEnvelope.membership_revision` | Has |
+| `input_refs` | `HandoffEnvelope.context_refs`, `artifact_refs` | Has |
+| `input_digest` | `Effect.digest` | Has |
+| `expected_domain_revision` | none | Missing |
+| `grant_ref` | `ApprovalBinding` (`approval.rs`) | Has |
+| `deadline` | `HandoffEnvelope.expires_at_ms` | Has |
+| `budget` | `RequestBudget` (agent-local-models 0.1.7) covers model calls only | Missing for app calls |
+| `idempotency_key` | `Effect.effect_key`, which is the provider's idempotency key | Has |
+
+**`Result`** maps to `Effect` and `ObservedOutcome`.
+
+| Field | Existing field | Status |
+|---|---|---|
+| `operation_id` | `Effect.effect_key` | Has |
+| `state` | `Effect.state` (intended, done, failed, uncertain, reconciled) | Has |
+| `observed_domain_revision` | none | Missing |
+| `artifact_refs` | `HandoffEnvelope.artifact_refs` | Has |
+| `postcondition_evidence_refs` | `ToolEpisode.verified_postcondition` (agent-tools 0.4.7) at the tool boundary | Missing on the effect |
+| `effect_receipt` | `Effect.outside_ref` | Has |
+| `uncertainty` | `EffectState::Uncertain`, then `Effect.observed` after the read-back | Has |
+| `costs` | none | Missing |
+| `next_cursor` | none (rule 9) | Missing |
+
+**`ArtifactRef`** maps to `ArtifactRef` in `artifact.rs`. This is the one reference type for both uses; Ledger's source reference uses it rather than adding a second type.
+
+| Field | Existing field | Status |
+|---|---|---|
+| `owner_app` | none (`agent_id` names an agent, not an app) | Missing |
+| `object_id` | `ArtifactRef.artifact_id` | Has |
+| `revision` | `ArtifactRef.revision` | Has |
+| `digest` | `ArtifactRef.digest` | Has |
+| `media_type` | `ArtifactRef.media_type` | Has |
+| `scoped_locator` | `ArtifactRef.scope` (`ArtifactScope`, checked on every access) | Has |
+| `evidence_ranges` | none (Membrane `memory/03` section 3) | Missing |
+| `retention_class` | none | Missing |
+
+**What G0 adds**, and nothing else. Every addition is optional, so every record written today still reads.
+
+1. A signed, expiring advert per app build per device: `device_id`, `auth_route`, `resource_class`, `checkpoint_kind`, and whether events replay (from `AppObligations`). This is a new record, because the declaration is per app and the advert is per device (rule 2).
+2. Optional `schema_revision`, `expected_domain_revision` and an app-call `budget` on a delegation. They are added to `HandoffEnvelope` only when the first app call needs them; MailRight's read-back (A19) is first.
+3. Optional `observed_domain_revision`, `postcondition_evidence_refs`, `costs` and `next_cursor` on the effect's observed outcome.
+4. Optional `owner_app`, `evidence_ranges` and `retention_class` on `ArtifactRef`.
+
+Each app's agent confirms its own methods against this map before its additions are written.
+
 ## 3. App by app
 
 "State" is what each pack could read on 5 December; it is not a claim about shipped function. Exact method names are settled at G0.

@@ -11,6 +11,104 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS rightkit_vectors (
     vector BLOB NOT NULL
 );";
 
+const IDENTITY_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS rightkit_vector_identities (
+    identity TEXT PRIMARY KEY NOT NULL,
+    scope TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    pipeline_id TEXT NOT NULL,
+    stored_form TEXT NOT NULL,
+    dimensions INTEGER NOT NULL,
+    vector BLOB NOT NULL,
+    backend TEXT NOT NULL,
+    binary TEXT NOT NULL,
+    accelerator TEXT NOT NULL,
+    parity INTEGER
+);
+CREATE TABLE IF NOT EXISTS rightkit_vector_links (
+    scope TEXT NOT NULL,
+    record_id TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    identity TEXT NOT NULL,
+    PRIMARY KEY (scope, record_id)
+);
+CREATE INDEX IF NOT EXISTS rightkit_vector_links_identity ON rightkit_vector_links(identity);";
+
+/// What a vector is, apart from any record that uses it (RK-D25): the content it was made
+/// from, the pipeline that made it and the form it is stored in, inside one scope partition.
+/// Two records with the same identity share one stored vector; deduplication never crosses a
+/// scope.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct VectorIdentity {
+    pub scope: String,
+    pub content_hash: String,
+    pub pipeline_id: String,
+    pub stored_form: String,
+}
+
+impl VectorIdentity {
+    /// The stored key: the four parts with `\` and `|` escaped, so two different identities
+    /// never share a key.
+    pub fn key(&self) -> String {
+        let mut key = String::new();
+        for (i, part) in [
+            &self.scope,
+            &self.content_hash,
+            &self.pipeline_id,
+            &self.stored_form,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if i > 0 {
+                key.push('|');
+            }
+            for ch in part.chars() {
+                if ch == '\\' || ch == '|' {
+                    key.push('\\');
+                }
+                key.push(ch);
+            }
+        }
+        key
+    }
+}
+
+/// How the vector was computed, stored beside it (RK-D25).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ExecutionIdentity {
+    pub backend: String,
+    pub binary: String,
+    pub accelerator: String,
+    /// The parity check against the reference run: passed, failed, or not run.
+    pub parity: Option<bool>,
+}
+
+/// What [`VectorStore::put_identified`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdentifiedPut {
+    pub identity: String,
+    /// The vector was already stored under this identity, so none was written.
+    pub reused: bool,
+    /// The record's previous vector had no other user and was removed.
+    pub orphan_removed: bool,
+}
+
+/// What [`VectorStore::purge_record`] removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Purged {
+    pub association_removed: bool,
+    pub vector_removed: bool,
+}
+
+/// A record's association: the revision it was made from and the identity it points to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IdentifiedVector {
+    pub identity: String,
+    pub revision: String,
+    pub vector: Vec<f32>,
+    pub execution: ExecutionIdentity,
+}
+
 #[derive(Debug, Error)]
 pub enum VectorError {
     #[error("SQLite: {0}")]
@@ -69,6 +167,7 @@ impl VectorStore {
             });
         }
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(IDENTITY_SCHEMA)?;
         Ok(Self { conn, dimension })
     }
 
@@ -235,6 +334,208 @@ impl VectorStore {
             params![model_id],
         )?)
     }
+
+    /// Stores `vector` under its identity and points `record_id` at `revision` of it (RK-D25).
+    /// The vector is written only if no vector has that identity yet. If the record pointed at
+    /// another identity that nothing else uses, that vector is removed. One transaction.
+    pub fn put_identified(
+        &mut self,
+        record_id: &str,
+        revision: &str,
+        identity: &VectorIdentity,
+        vector: &[f32],
+        execution: &ExecutionIdentity,
+    ) -> Result<IdentifiedPut, VectorError> {
+        validate(vector, self.dimension)?;
+        let key = identity.key();
+        let tx = self.conn.transaction()?;
+        let inserted = tx.execute(
+            "INSERT INTO rightkit_vector_identities(identity, scope, content_hash, pipeline_id,
+             stored_form, dimensions, vector, backend, binary, accelerator, parity)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             ON CONFLICT(identity) DO NOTHING",
+            params![
+                key,
+                identity.scope,
+                identity.content_hash,
+                identity.pipeline_id,
+                identity.stored_form,
+                self.dimension as i64,
+                encode(vector),
+                execution.backend,
+                execution.binary,
+                execution.accelerator,
+                execution.parity.map(i64::from),
+            ],
+        )?;
+        let previous: Option<String> = tx
+            .query_row(
+                "SELECT identity FROM rightkit_vector_links WHERE scope=?1 AND record_id=?2",
+                params![identity.scope, record_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        tx.execute(
+            "INSERT INTO rightkit_vector_links(scope, record_id, revision, identity)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(scope, record_id) DO UPDATE SET revision=excluded.revision,
+             identity=excluded.identity",
+            params![identity.scope, record_id, revision, key],
+        )?;
+        let orphan_removed = match previous.filter(|old| *old != key) {
+            Some(old) => remove_orphan(&tx, &old)?,
+            None => false,
+        };
+        tx.commit()?;
+        Ok(IdentifiedPut {
+            identity: key,
+            reused: inserted == 0,
+            orphan_removed,
+        })
+    }
+
+    /// The vector a record points to in `scope`, with the revision and how it was computed.
+    pub fn get_identified(
+        &self,
+        scope: &str,
+        record_id: &str,
+    ) -> Result<Option<IdentifiedVector>, VectorError> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT l.identity, l.revision, v.dimensions, v.vector, v.backend, v.binary,
+                 v.accelerator, v.parity
+                 FROM rightkit_vector_links l
+                 JOIN rightkit_vector_identities v ON v.identity = l.identity
+                 WHERE l.scope=?1 AND l.record_id=?2",
+                params![scope, record_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, Vec<u8>>(3)?,
+                        ExecutionIdentity {
+                            backend: row.get(4)?,
+                            binary: row.get(5)?,
+                            accelerator: row.get(6)?,
+                            parity: row.get::<_, Option<i64>>(7)?.map(|p| p != 0),
+                        },
+                    ))
+                },
+            )
+            .optional()?;
+        row.map(|(identity, revision, dimensions, bytes, execution)| {
+            if dimensions != self.dimension as i64 {
+                return Err(VectorError::Malformed { key: identity });
+            }
+            let vector = decode(&bytes, self.dimension).map_err(|_| VectorError::Malformed {
+                key: identity.clone(),
+            })?;
+            Ok(IdentifiedVector {
+                identity,
+                revision,
+                vector,
+                execution,
+            })
+        })
+        .transpose()
+    }
+
+    /// Removes the record's association in `scope`, then its vector if no other record uses
+    /// it (RK-D25). One transaction.
+    pub fn purge_record(&mut self, scope: &str, record_id: &str) -> Result<Purged, VectorError> {
+        let tx = self.conn.transaction()?;
+        let identity: Option<String> = tx
+            .query_row(
+                "SELECT identity FROM rightkit_vector_links WHERE scope=?1 AND record_id=?2",
+                params![scope, record_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(identity) = identity else {
+            return Ok(Purged::default());
+        };
+        tx.execute(
+            "DELETE FROM rightkit_vector_links WHERE scope=?1 AND record_id=?2",
+            params![scope, record_id],
+        )?;
+        let vector_removed = remove_orphan(&tx, &identity)?;
+        tx.commit()?;
+        Ok(Purged {
+            association_removed: true,
+            vector_removed,
+        })
+    }
+
+    /// The records in `scope` made by `pipeline_id` nearest to `query`, one entry per record
+    /// (`Nearest::key` is the record id). Records sharing a vector score the same and are
+    /// ordered by id.
+    pub fn nearest_identified(
+        &self,
+        scope: &str,
+        pipeline_id: &str,
+        query: &[f32],
+        limit: usize,
+    ) -> Result<Vec<Nearest>, VectorError> {
+        validate(query, self.dimension)?;
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare(
+            "SELECT l.record_id, v.dimensions, v.vector
+             FROM rightkit_vector_links l
+             JOIN rightkit_vector_identities v ON v.identity = l.identity
+             WHERE l.scope=?1 AND v.pipeline_id=?2 ORDER BY l.record_id",
+        )?;
+        let rows = stmt.query_map(params![scope, pipeline_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, Vec<u8>>(2)?,
+            ))
+        })?;
+        let mut candidates = Vec::new();
+        for row in rows {
+            let (key, dimensions, bytes) = row?;
+            if dimensions != self.dimension as i64 {
+                return Err(VectorError::Malformed { key });
+            }
+            let vector = decode(&bytes, self.dimension)
+                .map_err(|_| VectorError::Malformed { key: key.clone() })?;
+            candidates.push(Nearest {
+                score: cosine_similarity(query, &vector),
+                key,
+                vector,
+            });
+        }
+        candidates.sort_by(|left, right| {
+            right
+                .score
+                .total_cmp(&left.score)
+                .then_with(|| left.key.cmp(&right.key))
+        });
+        candidates.truncate(limit);
+        Ok(candidates)
+    }
+
+    /// The number of distinct stored identities.
+    pub fn identity_count(&self) -> Result<usize, VectorError> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM rightkit_vector_identities",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(count as usize)
+    }
+}
+
+fn remove_orphan(conn: &Connection, identity: &str) -> Result<bool, VectorError> {
+    Ok(conn.execute(
+        "DELETE FROM rightkit_vector_identities WHERE identity=?1
+         AND NOT EXISTS (SELECT 1 FROM rightkit_vector_links WHERE identity=?1)",
+        params![identity],
+    )? != 0)
 }
 
 pub fn cosine_similarity(left: &[f32], right: &[f32]) -> f32 {

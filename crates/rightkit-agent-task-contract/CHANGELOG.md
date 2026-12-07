@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.1.5
+
+Compiled and clippy-clean on Linux (stable, ignoring the 1.98 floor). Not installed; no journey run. Additive.
+
+- R11 A14. `EvaluationOutcome` has five values: act, wait, look for more, satisfied, no longer valid. An `Evaluation` record holds the work, the revision judged, the outcome and the evidence ids, so staying quiet is recorded rather than absent.
+- R11 A25. `needs_independent_check(has_typed_check, reversible)` is true only for work with no typed check that cannot be undone. `AcceptanceTerms` fixes the terms digest and the doer before the work starts. `IndependentReview::admits` refuses each of these: a review of other work, changed terms, terms fixed after the review, a self-graded review, a review not run in a clean context, and a rejection.
+
+- R11 A16 (binding section 4b). `principal::RecordOrigin` has four levels, lowest to highest: third party, agent, system of record, owner.
+  - `inherit` gives a derived record the lowest origin among its inputs; a record with no inputs counts as third party.
+  - `may_be_accepted`, `may_satisfy_precondition` and `may_authorise` state the 4b table. Only the owner authorises.
+  - `key_values_need_approval` is true when any payee, amount, recipient or target traces to a third party.
+- `principal::still_open(journal_open, journal_revision, acting_on_revision)` is the liveness read before acting from stored state (`01` section 8).
+
+- R11 A8 (intent-and-work `03` section 1).
+  - `Period` and `PeriodKind` cover monthly, quarterly and yearly periods, with keys like `2026-11`, `2026-Q4` and `2026`. A period is the business period, not the month of filing.
+  - `periods_owed(kind, watermark, today)` returns every period after the watermark up to the current one, so one catch-up run skips no owed period.
+  - `DueRule::resolve` gives the day N months after the period ends, clamped to the month's length, in the jurisdiction's time zone. Without a source the date is `Unverified` and never invented.
+  - `PeriodEvidence::complete` needs a filing acknowledgment plus either a payment receipt or nil-liability evidence; filing and payment are kept apart.
+
+## 0.1.4
+
+Compiled and clippy-clean on Linux (stable, ignoring the 1.98 floor). Not installed; no journey run. Additive: every existing type, field and wire form is unchanged, and `TaskLinks` and `Responsibility` are not touched.
+
+- R11 A7. `responsibility::WorkLinks` is a separate record keyed by `WorkRef::{Task, Duty}`, so no frozen record changes. It carries:
+  - a required `WorkOrigin` (Push receipt, rule, message or parent work);
+  - a typed `CheckRef` (check id, arguments, target);
+  - `WorkDue` (due time, period key, jurisdiction time zone);
+  - Membrane entity ids;
+  - a `ProgressBasis` (measured, checklist, weighted leaves, manual estimate, unknown). `percent` never shows 100 before the final check passes, and unknown shows none;
+  - durable `blocked_by` edges. A record that blocks itself is refused.
+- R11 A21. `responsibility::DurableWait` carries the earliest and latest times, `CancelCondition`s, the satisfaction `CheckRef`, the last event assessed and the next check. `decide` returns one of: not yet, waiting, resume after re-validation, expired or cancelled. Cancellation wins, then expiry, so a signal after the latest time never resumes the work. Resuming tells the host to re-validate the claim generation, any revocation and the starting authority first.
+
 ## 0.1.3
 
 Written, not compiled, not installed, no journey run. Additive: every existing type, field, constant and wire form is unchanged, so the crates that depend on `0.1` keep building, and a host that pins `=0.1.2` is untouched until it repins. New behaviour is data and pure rules only; no switch is needed here (the protected request kinds are refused by `HumanRequest::check_create` unless the host passes `protected_kinds_enabled`). Package CON-1 of the Prana plan, binding delta C01, C15, C40.

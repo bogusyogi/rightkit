@@ -13,6 +13,59 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="${XDG_STATE_HOME:-$HOME/.local/state}/rightkit"
 RELEASE="$REPO/packages/release"
 
+# 4. Scan tools the quick checks require, each pinned by archive and binary sha256, then enrolled for this host.
+enrol() { # tool version path; a tool already enrolled with this binary is left alone, so the script can be run again
+  local sha="$4"
+  echo "$sha  $3" | sha256sum -c - >/dev/null
+  if node "$RELEASE/scan-tool-enrolment.mjs" show --platform linux --data-root "$DATA" 2>/dev/null | node -e 'const t=JSON.parse(require("fs").readFileSync(0,"utf8")).tools?.[process.argv[1]];process.exit(t&&t.sha256===process.argv[2]&&t.path===process.argv[3]&&t.version===process.argv[4]?0:1)' "$1" "$sha" "$3" "$2" 2>/dev/null; then return 0; fi
+  node "$RELEASE/scan-tool-enrolment.mjs" enroll --platform linux --data-root "$DATA" --tool "$1" --path "$3" --sha256 "$sha" --version "$2"
+}
+fetch_tool() { # tool version url archive-sha256 binary-sha256 binary-name
+  local tool=$1 ver=$2 url=$3 asha=$4 bsha=$5 bin=$6 work dest found
+  dest="$DATA/tools/$tool-$ver"
+  if [ "$tool" = actionlint ]; then dest="$DATA/tools/actionlint/actionlint-bin"; fi
+  if [ ! -x "$dest/$bin" ]; then
+    work="$(mktemp -d)"
+    curl -fsSL -o "$work/archive" "$url"
+    echo "$asha  $work/archive" | sha256sum -c - >/dev/null
+    mkdir "$work/x"
+    tar -xf "$work/archive" -C "$work/x"
+    found="$(find "$work/x" -type f -name "$bin" | head -1)"
+    [ -n "$found" ] || { echo "no $bin in the $tool archive" >&2; exit 4; }
+    echo "$bsha  $found" | sha256sum -c - >/dev/null
+    mkdir -p "$dest"
+    install -m 0755 "$found" "$dest/$bin"
+    rm -rf "$work"
+  fi
+  enrol "$tool" "$ver" "$dest/$bin" "$bsha"
+}
+provision_scan_tools() {
+  if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
+    echo "linux-cloud-setup: no enrolled scan-tool artifacts for this OS/architecture" >&2; return 4
+  fi
+  fetch_tool shellcheck 0.11.0 https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz \
+    8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198 4da528ddb3a4d1b7b24a59d4e16eb2f5fd960f4bd9a3708a15baddbdf1d5a55b shellcheck
+  fetch_tool cargo-deny 0.20.2 https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-x86_64-unknown-linux-musl.tar.gz \
+    9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f b329e25933d01c36dd7c47d84ea5716694f9b7caf53a5003d45674703a8ed54a cargo-deny
+  fetch_tool cargo-audit 0.22.2 https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.22.2/cargo-audit-x86_64-unknown-linux-musl-v0.22.2.tgz \
+    7fb9497f8594b389e5fce5ef9b92db08432996895b2e0c5a0167a69ed445c428 66f9c8f530950d106c1869ce27ef5a4008bcea53c7716c3ed8117586337ee7d8 cargo-audit
+
+  # Actionlint uses the same existing pipeline archive and executable pins.
+  fetch_tool actionlint 1.7.12 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+    8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 c872d6db8c6bf83a8eaa704fc93999f027d55dffbc63b8a6abdccb47df5f4cd4 actionlint
+}
+
+# Class A provisioning does not install Node, Rust, system packages, or cross targets.
+if [ "${1:-}" = --scan-only ]; then
+  [ "$#" = 1 ] || { echo "usage: $0 [--scan-only]" >&2; exit 2; }
+  command -v node >/dev/null || { echo "scan-only requires Node on PATH" >&2; exit 4; }
+  provision_scan_tools
+  node "$RELEASE/scan-tool-enrolment.mjs" show --platform linux --data-root "$DATA"
+  echo "Scan tools enrolled. This is not a Class A pass; the gate must still run with the repository-pinned toolchain."
+  exit 0
+fi
+[ "$#" = 0 ] || { echo "usage: $0 [--scan-only]" >&2; exit 2; }
+
 # 0. System libraries the Tauri crates link against (rightkit-tauri-shell, rightkit-qa, the WebView consumer): without them
 # gdk-sys, pango-sys, atk-sys and gdk-pixbuf-sys fail their build scripts. The list is the one CI installs
 # (.github/workflows/publish-owner.yml, qualify-direct.yml).
@@ -55,41 +108,7 @@ node "$RELEASE/bin/rightkit-linux-setup.mjs" --root "$REPO"
 # 3. The other operating systems' targets: the gate lints every crate for macOS and Windows from Linux.
 rustup target add aarch64-apple-darwin x86_64-pc-windows-msvc x86_64-pc-windows-gnu
 
-# 4. Scan tools the quick checks require, each pinned by archive and binary sha256, then enrolled for this host.
-enrol() { # tool version path; a tool already enrolled with this binary is left alone, so the script can be run again
-  local sha; sha="$(sha256sum "$3" | cut -c1-64)"
-  if node "$RELEASE/scan-tool-enrolment.mjs" show --platform linux --data-root "$DATA" 2>/dev/null | node -e 'const t=JSON.parse(require("fs").readFileSync(0,"utf8")).tools?.[process.argv[1]];process.exit(t&&t.sha256===process.argv[2]?0:1)' "$1" "$sha" 2>/dev/null; then return 0; fi
-  node "$RELEASE/scan-tool-enrolment.mjs" enroll --platform linux --data-root "$DATA" --tool "$1" --path "$3" --sha256 "$(sha256sum "$3" | cut -c1-64)" --version "$2"
-}
-fetch_tool() { # tool version url archive-sha256 binary-sha256 binary-name
-  local tool=$1 ver=$2 url=$3 asha=$4 bsha=$5 bin=$6 work dest found
-  dest="$DATA/tools/$tool-$ver"
-  if [ ! -x "$dest/$bin" ]; then
-    work="$(mktemp -d)"
-    curl -fsSL -o "$work/archive" "$url"
-    echo "$asha  $work/archive" | sha256sum -c - >/dev/null
-    mkdir "$work/x"
-    tar -xf "$work/archive" -C "$work/x"
-    found="$(find "$work/x" -type f -name "$bin" | head -1)"
-    [ -n "$found" ] || { echo "no $bin in the $tool archive" >&2; exit 4; }
-    echo "$bsha  $found" | sha256sum -c - >/dev/null
-    mkdir -p "$dest"
-    install -m 0755 "$found" "$dest/$bin"
-    rm -rf "$work"
-  fi
-  enrol "$tool" "$ver" "$dest/$bin"
-}
-fetch_tool shellcheck 0.11.0 https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz \
-  8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198 4da528ddb3a4d1b7b24a59d4e16eb2f5fd960f4bd9a3708a15baddbdf1d5a55b shellcheck
-fetch_tool cargo-deny 0.20.2 https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-x86_64-unknown-linux-musl.tar.gz \
-  9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f b329e25933d01c36dd7c47d84ea5716694f9b7caf53a5003d45674703a8ed54a cargo-deny
-fetch_tool cargo-audit 0.22.2 https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.22.2/cargo-audit-x86_64-unknown-linux-musl-v0.22.2.tgz \
-  7fb9497f8594b389e5fce5ef9b92db08432996895b2e0c5a0167a69ed445c428 66f9c8f530950d106c1869ce27ef5a4008bcea53c7716c3ed8117586337ee7d8 cargo-audit
-
-# 5. actionlint, pinned in ci/actionlint.json and installed by the repository's own script.
-mkdir -p "$DATA/tools/actionlint"
-RUNNER_TEMP="$DATA/tools/actionlint" node "$REPO/scripts/ci/provision-actionlint.mjs"
-enrol actionlint "$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).version)' "$REPO/ci/actionlint.json")" "$DATA/tools/actionlint/actionlint-bin/actionlint"
+provision_scan_tools
 
 # 6. The zig C toolchain the cross-target lint needs for crates with C code.
 node "$REPO/scripts/ci/provision-zig.mjs" "$DATA/zig"

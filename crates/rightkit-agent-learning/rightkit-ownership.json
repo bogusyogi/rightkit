@@ -2,7 +2,7 @@
   "package": "rightkit-agent-learning",
   "capabilities": [
     {
-      "capability": "adapt",
+      "capability": "post-session-agent-learning",
       "summary": "Post-session learning for a coding agent: proposal extraction, evaluation and promotion, instincts, workflow proposals and skill optimisation; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
