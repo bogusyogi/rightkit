@@ -25,8 +25,10 @@ import * as crateWorkspaces from "../crate-workspaces.mjs";
 
 // The Class A rules today's planner can emit. `scan --list` prints these, and the generator refuses a planned
 // Class A row whose rule is not here (gate/scan-steps.test.mjs holds the two in step).
+// `app-rules` is the app check of `right-release check` (app-check.mjs RULES at the release tier), which the old
+// gate runs with its Class A; it is one check of its own here.
 export const CLASS_A_RULES = Object.freeze([
-  "actionlint", "advisory-exceptions", "biome", "cargo-audit", "cargo-deny", "cargo-metadata", "cargo-package-list",
+  "actionlint", "app-rules", "advisory-exceptions", "biome", "cargo-audit", "cargo-deny", "cargo-metadata", "cargo-package-list",
   "changelog-version", "dependency-freshness", "eslint", "feature-coverage", "generated-docs", "ghsa-audit",
   "gradle-lock", "json-parse", "license", "node-check", "ownership-catalog", "oxlint", "path-policy", "pnpm-audit",
   "pnpm-lockfile", "python-lock", "qa-runner-version", "rightkit-version-feed", "rustfmt", "secret-scan",
@@ -181,6 +183,13 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
   const [id, ...files] = argv;
   if (!id || id.startsWith("-")) { err("usage: right-release scan --list | right-release scan <id> [files...]"); return 2; }
   if (!CLASS_A_RULES.includes(ruleOf(id))) { err(`right-release scan: ${id} is not a Class A rule (right-release scan --list)`); return 2; }
+  if (id === "app-rules") {
+    const tier = process.env.RK_RULE_TIER ?? "release";
+    const r = appCheck.runAppCheck({ repo: path.resolve(cwd), mode: "commit", commit: "HEAD", tier });
+    for (const l of r.lines ?? []) out(l);
+    for (const l of r.errLines ?? []) err(l);
+    return r.exitCode === 0 ? 0 : r.exitCode === 1 ? 1 : 2;
+  }
   awaitedEnrolment ??= await import("../scan-tool-enrolment.mjs");
   awaitedRoots ??= await import("../managed-roots.mjs");
   const root = path.resolve(cwd);
@@ -222,6 +231,7 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     byRule.get(rule).push(s);
   }
   const posix = (p) => String(p).split(path.sep).join("/");
+  checks.push({ id: "app-rules", cmd: `${runner} scan app-rules`, dir: ".", reads: ["."] });
   for (const [rule, rows] of [...byRule].sort(([a], [b]) => a.localeCompare(b))) {
     if (PER_FILE[rule]) {
       checks.push({ id: rule, cmd: `${runner} scan ${rule}`, dir: ".", reads: ["."], files: PER_FILE[rule] });
