@@ -163,3 +163,14 @@ On main at a78bcaa88. PR #2123's hygiene ran Class A on the same tree: 160 class
 | Approvals and scheduling (PostRight, MailRight) | Record the boundary reasons (likely justified) | postright#446, mailright#96 |
 | Grants | Two grant systems inside RightKit: the `rightkit-agent-gateway` registry (pairing keys, levels, scopes, audit) and the M22 owner `rightkit-agent-tools` (owner allowlist, journal). Proposed entry contract: `rightkit-agent-tools` stays the M22 owner, and `rightkit-agent-gateway` is the add-on gate for paired remote agents (W6 boundary). Owner decision; unchanged until then | #2099 |
 | Device-link product names | `DEFAULT_VAULT_SERVICE = "pulse.device-link"` | held to SERVICE-HOSTING H-1 (device-link*) |
+
+## Decisions, 7 December 2026, 23:43 Bangkok
+
+Adrian, in the RightKit audit chat:
+- "Grants: rightkit-agent-tools stays the one grant owner and record. rightkit-agent-gateway keeps pairing, keys and transport for paired remote agents; its permission levels and scopes become views of agent-tools grants, with no second grant store."
+- "Publish @rightkit/lint 0.2.3 through qualify-direct, qualified first, the same way as the earlier 11."
+- "Make the two-line fix in #2121 yourself and publish @rightkit/logs 0.1.8."
+- "The \"release agent\" for scripts/ci and packages/release is now the GPT RightKit migration agent. I've handed it #2114, #2122 and wiring rightkit-lint admission into the gate. Don't wait on anyone else for those."
+- "The CutRight model-key item: file it in RightKit, naming CutRight, until a session can attach that repo." Filed as #2125.
+
+Grants entry contract (W5): `rightkit-agent-tools` is the one grant owner and the one grant record (allowlist and journal). `rightkit-agent-gateway` keeps pairing, the hashed pairing keys and the transport for paired remote agents. Its `profile` level, `scopes`, `tools` and enabled skills stop being stored rows: they become views computed from agent-tools grants. Consumers: `rightkit-mail-gateway` (MailRight) and `rightkit-remote-gateway` (Pulse). The work order is in #2126.
