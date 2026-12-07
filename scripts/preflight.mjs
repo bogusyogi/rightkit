@@ -53,6 +53,7 @@
 // Exit 0: every rule passed. 1: at least one FAIL. 2: preflight itself could not run.
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
+import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -597,6 +598,24 @@ function releaseSwitchReads({ root, files }) {
     .map((p) => ({ subject: p.subject, problem: p.problem, fix: "take the option from the owner session or the per-run launch file, never from a deny-listed environment name; QA-only code goes behind #[cfg(test)] or into rightkit-qa" }));
 }
 
+// Execute the frozen registry command against the same committed tree as the
+// other Class A rules. Scope to RightKit's own unit inventory, not app repos.
+function unitAdmission({ root, files }) {
+  if (!files.includes("scripts/preflight.mjs") || !files.includes("packages/release/package.json")) return [];
+  const require = createRequire(import.meta.url);
+  const pkg = path.dirname(path.dirname(require.resolve("@rightkit/lint")));
+  if (pkg === path.join(REPO, "packages", "lint")) throw new Error("Class A requires the lockfile-pinned npm artifact, not the workspace lint source");
+  const manifest = JSON.parse(fs.readFileSync(path.join(pkg, "package.json"), "utf8"));
+  if (manifest.name !== "@rightkit/lint" || manifest.version !== "0.2.3") throw new Error("Class A requires published @rightkit/lint 0.2.3");
+  const command = path.join(pkg, manifest.bin["rightkit-lint"]);
+  const result = spawnSync(process.execPath, [command, "admission", "--root", root], {
+    cwd: root, encoding: "utf8", windowsHide: true, timeout: 30_000,
+  });
+  if (result.status === 0) return [];
+  // No baseline identity: a missing ownership declaration cannot be waived by the ratchet.
+  return [{ problem: `rightkit-lint admission: ${result.error?.message ?? ([result.stdout, result.stderr].filter(Boolean).join("\n").trim() || "command failed")}`, fix: "add or correct the unit's own ownership declaration, or restore the frozen lint installation" }];
+}
+
 const appRule = (id) => APP_RULES.find((rule) => rule.id === id) ?? (() => { throw new Error(`packages/release/app-check.mjs has no rule ${id}`); })();
 const APP_RULES_FIRST = ["eol-policy", "file-url", "retired-alias"];
 
@@ -613,6 +632,7 @@ export const RULES = Object.freeze([
   { id: "consumer-locks", gap: "G08", run: consumerLocks },
   appRule("file-url"),
   { id: "generated-docs", gap: "G10", run: generatedDocs },
+  { id: "unit-admission", run: unitAdmission },
   { id: "shared-behavior-presentation", run: sharedBehaviorPresentation },
   { id: "tmpdir-realpath", gap: "G26", run: tmpdirRealpath },
   { id: "release-switch-reads", gap: "G32", run: releaseSwitchReads },

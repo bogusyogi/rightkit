@@ -173,6 +173,9 @@ importers:
       '@rightkit/ci':
         specifier: workspace:*
         version: link:packages/ci
+      '@rightkit/lint':
+        specifier: https://registry.npmjs.org/@rightkit/lint/-/lint-0.2.3.tgz
+        version: 0.2.3
       '@rightkit/release':
         specifier: workspace:*
         version: link:packages/release
@@ -2460,6 +2463,10 @@ packages:
 
   '@rightkit/ci@0.3.2':
     resolution: {integrity: sha512-XZ+kvBRB8JSWVBpcqKQ0rr1WXCqK2q2g0Q4sYj/Nlp0HKhet3SZ35CJ0OvHCLi7Drj7EcmMdmMJNJ7cDwXSBfw==}
+    hasBin: true
+
+  '@rightkit/lint@0.2.3':
+    resolution: {integrity: sha512-o8ACTJ0szyULqGX6ahT70yxjPHaWJ8cLA+UXMdwgzsXk1oNpgUr9XN3MfRa90laDBV9NUWK1vfF1UHlsyh/Uww==}
     hasBin: true
 
   '@rightkit/outdated@0.3.0':
@@ -5255,6 +5262,10 @@ snapshots:
   '@radix-ui/rect@1.1.3': {}
 
   '@rightkit/ci@0.3.2': {}
+
+  '@rightkit/lint@0.2.3':
+    dependencies:
+      smol-toml: 1.9.1
 
   '@rightkit/outdated@0.3.0':
     dependencies:

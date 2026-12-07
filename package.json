@@ -16,6 +16,7 @@
   },
   "devDependencies": {
     "@rightkit/ci": "workspace:*",
+    "@rightkit/lint": "https://registry.npmjs.org/@rightkit/lint/-/lint-0.2.3.tgz",
     "@rightkit/release": "workspace:*",
     "es-module-lexer": "3.0.4"
   }
