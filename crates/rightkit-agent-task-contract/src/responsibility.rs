@@ -531,3 +531,105 @@ impl DurableWait {
         }
     }
 }
+
+/// What one evaluation of a rule or duty concluded (R11 A14; intent-and-work `01` section 8).
+/// Staying quiet is a recorded outcome, never an absence of one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvaluationOutcome {
+    /// The condition holds and the moment is right: the action runs.
+    Act,
+    /// The condition does not hold yet: the rule stays armed.
+    Wait,
+    /// Not enough evidence to tell: a check or a read of the source runs, and nothing is raised.
+    LookForMore,
+    /// The world already matches: the occurrence ends done.
+    Satisfied,
+    /// The decision was reversed or its subject is gone: the duty and rule are retired.
+    NoLongerValid,
+}
+
+/// One evaluation, with the evidence it read (ids only) and the revision it judged.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Evaluation {
+    pub work: WorkRef,
+    pub revision: u32,
+    pub outcome: EvaluationOutcome,
+    #[serde(default)]
+    pub evidence_ids: Vec<String>,
+    pub at_ms: i64,
+}
+
+/// Whether finished delegated work needs an independent check before it shows done (R11 A25):
+/// only when no typed check decides it and it cannot be undone.
+pub const fn needs_independent_check(has_typed_check: bool, reversible: bool) -> bool {
+    !has_typed_check && !reversible
+}
+
+/// Acceptance terms fixed before the work started, by digest, and who did the work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcceptanceTerms {
+    pub work: WorkRef,
+    /// sha256 of the terms text, recorded when the work was handed out.
+    pub terms_digest: String,
+    pub fixed_at_ms: i64,
+    /// The agent that does the work. It never grades it.
+    pub doer: String,
+}
+
+/// The second pass's verdict, made in a clean context.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IndependentReview {
+    pub work: WorkRef,
+    pub terms_digest: String,
+    pub reviewer: String,
+    /// The reviewer's context held the terms and the result only.
+    pub clean_context: bool,
+    pub accepted: bool,
+    pub at_ms: i64,
+}
+
+/// Why a review cannot let the work show done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ReviewRefusal {
+    #[error("the review is for other work")]
+    OtherWork,
+    #[error("the review judged different terms from those fixed at the start")]
+    TermsChanged,
+    #[error("the terms were fixed after the review")]
+    TermsAfterReview,
+    #[error("the agent that did the work cannot grade it")]
+    SelfGraded,
+    #[error("the review did not run in a clean context")]
+    NotClean,
+    #[error("the review did not accept the result")]
+    Rejected,
+}
+
+impl IndependentReview {
+    /// Whether this review lets the work under `terms` show done.
+    pub fn admits(&self, terms: &AcceptanceTerms) -> Result<(), ReviewRefusal> {
+        if self.work != terms.work {
+            return Err(ReviewRefusal::OtherWork);
+        }
+        if self.terms_digest != terms.terms_digest {
+            return Err(ReviewRefusal::TermsChanged);
+        }
+        if terms.fixed_at_ms > self.at_ms {
+            return Err(ReviewRefusal::TermsAfterReview);
+        }
+        if self.reviewer.trim().is_empty() || self.reviewer == terms.doer {
+            return Err(ReviewRefusal::SelfGraded);
+        }
+        if !self.clean_context {
+            return Err(ReviewRefusal::NotClean);
+        }
+        if !self.accepted {
+            return Err(ReviewRefusal::Rejected);
+        }
+        Ok(())
+    }
+}
