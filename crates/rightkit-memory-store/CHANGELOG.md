@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+- Fixed (Prana MEM-2, bogusyogi/pulse#814): rows written before scopes existed (no subject, no household) were invisible to every caller once scopes were enforced, contrary to Membrane's `docs/contracts/memory-scope.md` ("existing memories stay visible to their owner exactly as today"). `CallerScopeV1` gains `owner` (serde default false) and `as_owner()`; `can_read` and `visibility_filter` show those rows to the owner only. `mint` is unchanged and mints a non-owner. Additive.
+
 ## 0.2.3
 
 - Added to `scope` (Prana MEM-1; additive, nothing existing changes): `CallerScopeV1` (subject, household, agent, workspace descriptor, purpose, cleared sensitive domains; `mint` validates, `can_read` and `visibility_filter` apply one rule in code and as a SQL predicate over the row columns, `agent_namespace` is the private namespace per agent), `RowScopeV1` (the row columns), `ProfileGrantV1` with `resolve_profile_access` (identity card only unless an active grant names the specialist), `PurgeLineageV1` with `PURGE_SURFACES`, and `SensitivePartitionV1` (own file, own key label per sensitive domain). Re-exported from the crate root. Written, not compiled. No unit tests, per the 2026-11-03 rule.

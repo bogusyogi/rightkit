@@ -270,6 +270,10 @@ pub struct CallerScopeV1 {
     pub purpose: String,
     #[serde(default)]
     pub cleared_domains: Vec<String>,
+    /// True only for the store's owner. Rows written before scopes existed carry no subject and no household; they stay
+    /// visible to the owner, as `docs/contracts/memory-scope.md` (Membrane) promises, and to no one else.
+    #[serde(default)]
+    pub owner: bool,
 }
 
 /// The scope columns a stored row carries. Empty text means "not restricted on this axis".
@@ -313,9 +317,17 @@ impl CallerScopeV1 {
             workspace,
             purpose: purpose.into(),
             cleared_domains,
+            owner: false,
         };
         scope.validate()?;
         Ok(scope)
+    }
+
+    /// Mark this caller as the store's owner, so rows written before scopes existed (no subject, no household) are
+    /// visible to it. The host sets it only for the authenticated owner.
+    pub fn as_owner(mut self) -> Self {
+        self.owner = true;
+        self
     }
 
     pub fn validate(&self) -> Result<(), CallerScopeError> {
@@ -342,7 +354,8 @@ impl CallerScopeV1 {
         let person = row.subject_id == self.subject_id
             || (row.subject_id.is_empty()
                 && !row.household_id.is_empty()
-                && self.household_id.as_deref() == Some(row.household_id.as_str()));
+                && self.household_id.as_deref() == Some(row.household_id.as_str()))
+            || (self.owner && row.subject_id.is_empty() && row.household_id.is_empty());
         let namespace =
             row.agent_namespace.is_empty() || row.agent_namespace == self.agent_namespace();
         let purpose = row.purpose.is_empty() || row.purpose == self.purpose;
@@ -364,9 +377,14 @@ impl CallerScopeV1 {
             first_index + 2,
             first_index + 3,
         );
+        let legacy = if self.owner {
+            " OR (subject_id = '' AND household_id = '')"
+        } else {
+            ""
+        };
         let clause = format!(
             "(sensitive_domain = '' \
-             AND (subject_id = ?{s} OR (subject_id = '' AND household_id <> '' AND household_id = ?{h})) \
+             AND (subject_id = ?{s} OR (subject_id = '' AND household_id <> '' AND household_id = ?{h}){legacy}) \
              AND (agent_namespace = '' OR agent_namespace = ?{a}) \
              AND (purpose = '' OR purpose = ?{p}))"
         );

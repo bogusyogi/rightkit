@@ -12433,7 +12433,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-memory-store"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "libc 0.2.191",
  "rightkit-context-protocol",

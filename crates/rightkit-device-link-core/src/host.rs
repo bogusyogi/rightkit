@@ -28,9 +28,6 @@ pub const CIRCLE_PRODUCT_DIR_NAME: &str = "DeviceLink";
 /// migrates it once into [`circle_state_root`] and never deletes it.
 pub const LEGACY_PULSE_CIRCLE_DIR: &str = "devicelink";
 
-/// The folder a migrated legacy circle is renamed to when it could not be moved in one rename.
-pub const LEGACY_PULSE_CIRCLE_MIGRATED_DIR: &str = "devicelink.migrated";
-
 /// The environment variable naming the relay's allow file on the computer that decides relay
 /// admission. [`LEGACY_RELAY_ADMIT_FILE_ENV`] is still read when this one is unset.
 pub const RELAY_ADMIT_FILE_ENV: &str = "RIGHTKIT_RELAY_ADMIT_FILE";
@@ -65,6 +62,60 @@ pub fn relay_admit_file() -> Option<PathBuf> {
         .filter_map(|key| std::env::var_os(key))
         .map(PathBuf::from)
         .find(|path| path.is_absolute())
+}
+
+/// What [`migrate_legacy_circle`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CircleMigration {
+    /// There is no legacy folder; nothing to do.
+    NoLegacy,
+    /// The circle state root already exists; the legacy folder, if any, is left alone and not read.
+    AlreadyMigrated,
+    /// The legacy folder was moved to the circle state root in one rename.
+    Moved,
+    /// The two folders are on different volumes, so one rename cannot move it. Nothing changed: the host keeps using the
+    /// legacy folder, and status says so, until the owner moves it. Copying and deleting is never done here, because the
+    /// old folder is the owner's data.
+    LeftInPlace,
+}
+
+/// Move Pulse's legacy circle folder (`legacy`, normally `<Pulse app root>/devicelink`) to the circle state root
+/// (`target`, from [`circle_state_root`]), once, while the caller holds the circle lock. Only a single rename on one
+/// volume is used, so a crash leaves the whole tree at one place or the other and nothing is ever half-moved, merged,
+/// overwritten or deleted. A legacy path that is a symlink or not a directory is refused.
+pub fn migrate_legacy_circle(
+    legacy: &std::path::Path,
+    target: &std::path::Path,
+) -> std::io::Result<CircleMigration> {
+    use std::io::{Error, ErrorKind};
+    if std::fs::symlink_metadata(target).is_ok() {
+        return Ok(CircleMigration::AlreadyMigrated);
+    }
+    let meta = match std::fs::symlink_metadata(legacy) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(CircleMigration::NoLegacy),
+        Err(error) => return Err(error),
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "the legacy circle folder is not a real directory",
+        ));
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    match std::fs::rename(legacy, target) {
+        Ok(()) => Ok(CircleMigration::Moved),
+        Err(error) if is_cross_device(&error) => Ok(CircleMigration::LeftInPlace),
+        Err(error) => Err(error),
+    }
+}
+
+fn is_cross_device(error: &std::io::Error) -> bool {
+    // EXDEV on Unix; ERROR_NOT_SAME_DEVICE on Windows.
+    let code = error.raw_os_error();
+    (cfg!(unix) && code == Some(18)) || (cfg!(windows) && code == Some(17))
 }
 
 /// Which app hosts a service: `pulse`, `coderight`, another app's id, or `none`. The same values
