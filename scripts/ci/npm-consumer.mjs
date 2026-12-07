@@ -10,7 +10,7 @@ import { isWithin } from './registry-consumer.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 export const RECIPE_FILES = ['ci/consumers/npm-logs/package.json', 'ci/consumers/npm-logs/README.md', 'ci/consumers/npm-logs/consumer.mjs', 'scripts/ci/npm-consumer.mjs'];
 export const SOURCE_FILES = ['ci/consumer-recipes.json', 'package.json', 'packages/logs/package.json', 'packages/logs/README.md', 'packages/logs/src/index.ts', 'packages/logs/src/crash.ts', 'packages/logs/src/recorder.ts', 'crates/rightkit-logs/tests/scrub-parity.v1.json'];
-export const RUNTIME_EXPORTS = ['RIGHTKIT_LOGS_WRITE_COMMAND', 'RIGHTKIT_LOGS_COLLECT_COMMAND', 'RIGHTKIT_LOGS_CLEAR_COMMAND', 'RIGHTKIT_CRASH_WINDOW_ERROR_COMMAND', 'createLogsClient', 'createDiagnosticsRecorder', 'installWindowCrashCapture', 'scrubLogText', 'scrubWindowCrashText'];
+export const RUNTIME_EXPORTS = ['RIGHTKIT_LOGS_WRITE_COMMAND', 'RIGHTKIT_LOGS_COLLECT_COMMAND', 'RIGHTKIT_LOGS_CLEAR_COMMAND', 'RIGHTKIT_CRASH_WINDOW_ERROR_COMMAND', 'createLogsClient', 'createDiagnosticsRecorder', 'installWindowCrashCapture', 'reportRenderCrash', 'scrubLogText', 'scrubWindowCrashText'];
 export function validateVectors(doc) {
   if (doc?.schema !== 1 || !Array.isArray(doc.vectors) || doc.vectors.length !== 37) throw new Error('expected schema-1 source parity document with exactly 37 vectors');
   const names = new Set();
@@ -34,7 +34,7 @@ export function validateSurface(pkg, readme) {
   return RUNTIME_EXPORTS.length;
 }
 export function validateRuntime(result, vectors) {
-  const counts = { exportNames: 9, parity: 37, crashParity: vectors.vectors.filter(row => row.windowCrash).length, diagnostics: 10, crashCapture: 3, logsExample: 1 };
+  const counts = { exportNames: 10, parity: 37, crashParity: vectors.vectors.filter(row => row.windowCrash).length, diagnostics: 10, crashCapture: 3, logsExample: 1 };
   if (result?.schema !== 1 || result.recipe !== 'PK11-npm-logs' || result.passed !== true || JSON.stringify(Object.keys(result).sort()) !== '["counts","passed","recipe","schema"]' || JSON.stringify(result.counts) !== JSON.stringify(counts)) throw new Error('missing/unknown runtime proof or counts');
   return counts;
 }
