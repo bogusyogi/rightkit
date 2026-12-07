@@ -176,6 +176,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/gate-home/owner"
           node packages/release/cli/right-release.mjs steps --host linux --runner "node packages/release/cli/right-release.mjs" > "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
           jq '{checks: (.checks|length), workspaces: [.workspaces[] | {id, b: (.b|length), tests: (.tests|length)}]}' "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
+      - name: Install the pinned toolchain once, before the gate's checks run cargo in parallel
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          cargo --version
       - name: rightkit-gate --to check through the RustRight gate (cold)
         run: node packages/release/bin/rightkit-gate.mjs --to check --commit "$GITHUB_SHA"
       - name: The same request again runs nothing

@@ -16,8 +16,12 @@ import fs from "node:fs";
 import os from "node:os";
 import crypto from "node:crypto";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { planScans, runScans, scanFailures, scanDeferrals, scanToolPolicyFromPipeline } from "../deterministic-scans.mjs";
+import * as legacyMain from "./legacy-main.mjs";
+import * as appCheck from "../app-check.mjs";
+import * as lockGraph from "../lock-graph.mjs";
+import * as crateWorkspaces from "../crate-workspaces.mjs";
 
 // The Class A rules today's planner can emit. `scan --list` prints these, and the generator refuses a planned
 // Class A row whose rule is not here (gate/scan-steps.test.mjs holds the two in step).
@@ -26,7 +30,7 @@ export const CLASS_A_RULES = Object.freeze([
   "changelog-version", "dependency-freshness", "eslint", "feature-coverage", "generated-docs", "ghsa-audit",
   "gradle-lock", "json-parse", "license", "node-check", "ownership-catalog", "oxlint", "path-policy", "pnpm-audit",
   "pnpm-lockfile", "python-lock", "qa-runner-version", "rightkit-version-feed", "rustfmt", "secret-scan",
-  "shellcheck", "signing-notary-readiness", "signing-receipt-in-snapshot", "suite-api", "swift-lock", "toml-parse",
+  "shellcheck", "signing-notary-readiness", "signing-receipt-in-snapshot", "suite-api", "swift-lock", "test", "toml-parse",
   "tsc", "yaml-parse",
 ]);
 
@@ -77,6 +81,18 @@ const PLANNER_DIGEST = (() => {
   return hash.digest("hex").slice(0, 16);
 })();
 
+// One JSON value per clean commit tree, host and planner, kept beside the temp folder (see memoPlan).
+function memoJson(root, what, make, dir = path.join(os.tmpdir(), "rk-scan-plans")) {
+  const tree = treeId(root);
+  const file = tree ? path.join(dir, `${tree}-${what}-${PLANNER_DIGEST}-${crypto.createHash("sha256").update(path.resolve(root)).digest("hex").slice(0, 12)}.json`) : null;
+  if (file) { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { /* make it */ } }
+  const value = make();
+  if (file) {
+    try { fs.mkdirSync(dir, { recursive: true }); const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(value)); fs.renameSync(tmp, file); } catch { /* made again next time */ }
+  }
+  return value;
+}
+
 export function memoPlan(root, { platform = process.platform, includeTests = false, dir = path.join(os.tmpdir(), "rk-scan-plans") } = {}) {
   const tree = treeId(root);
   const file = tree ? path.join(dir, `${tree}-${platform}-${includeTests ? "t" : "n"}-${PLANNER_DIGEST}-${crypto.createHash("sha256").update(path.resolve(root)).digest("hex").slice(0, 12)}.json`) : null;
@@ -93,10 +109,54 @@ export function memoPlan(root, { platform = process.platform, includeTests = fal
   return planned;
 }
 
+// The planner's inputs, as the old gate's whole-commit check builds them (gate/legacy-main.mjs main): the
+// Cargo workspaces and their units (with the gate config's fixtures left out), the npm units and pnpm roots,
+// ci/gate.config.json's feature sets, the end-to-end crates, each lock, the crates' reverse dependents and
+// vendored inputs, and ci/shards.json's solo list. Without them the planner would see other units and
+// other feature sets than the gate it replaces (T57).
+export function planContext(root, { files = trackedFiles(root), platform = process.platform } = {}) {
+  const legacy = legacyMain;
+  const read = (f) => fs.readFileSync(path.isAbsolute(f) ? f : path.join(root, f), "utf8");
+  const exists = (f) => fs.existsSync(path.isAbsolute(f) ? f : path.join(root, f));
+  const tracked = (name) => files.filter((f) => f === name || f.endsWith(`/${name}`));
+  let fixtures = [];
+  try { const f = JSON.parse(read("ci/gate.config.json")).fixtures; if (Array.isArray(f)) fixtures = f.filter((d) => typeof d === "string"); } catch { /* none */ }
+  const spawn = (cmd, args, opts = {}) => spawnSync(cmd, args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 30, windowsHide: true, ...opts });
+  const npmUnits = legacy.discoverNpmUnits({ root, tracked, readFile: read, exists });
+  const npmRoots = legacy.discoverPnpmRoots({ root, tracked, exists });
+  const rust = memoJson(root, `rust-${platform}`, () => legacy.discoverRustWorkspaces({ root, spawn, cargoCommand: ["cargo"], tracked, fixtures, readFile: read }));
+  let crateFeatures = {}; let packageFeatures = {}; let swiftPackages = {};
+  try { const c = JSON.parse(read("ci/gate.config.json")); crateFeatures = c.rust ?? {}; packageFeatures = c.npm ?? {}; swiftPackages = c.swift && typeof c.swift === "object" ? c.swift : {}; } catch { /* none */ }
+  const e2eCrateDirs = rust.units.length ? new Set(appCheck.e2eCrates(root, files).crates.map((c) => c.dir)) : null;
+  const rustLocks = {};
+  for (const ws of rust.workspaces) {
+    try { rustLocks[ws.cargoDir] = lockGraph.parseLock(read(ws.cargoDir === "." ? "Cargo.lock" : `${ws.cargoDir}/Cargo.lock`)); } catch { /* no lock */ }
+  }
+  let crateDependents = null; let externalInputs = null;
+  const crateUnits = rust.units.filter((u) => u.cargoDir === `crates/${u.crate}` && u.name === u.crate);
+  if (crateUnits.length) {
+    const io = { readFile: (f) => read(f), exists: (f) => exists(f), readdir: (d) => fs.readdirSync(path.isAbsolute(d) ? d : path.join(root, d)) };
+    const known = new Set(crateUnits.map((u) => u.name));
+    const graph = new Map();
+    for (const [name, set] of crateWorkspaces.pathDependencies(root, io, crateWorkspaces.crateWorkspaces(root, io))) if (known.has(name)) graph.set(name, new Set([...set].filter((d) => known.has(d))));
+    crateDependents = (names) => crateWorkspaces.reverseDependents([...names].filter((n) => known.has(n)), graph);
+    externalInputs = legacy.vendorOwners(crateUnits, (u) => read(path.join(u.dir, "Cargo.toml")));
+  }
+  let shardSolo = [];
+  try { const solo = JSON.parse(read("ci/shards.json")).solo; if (Array.isArray(solo)) shardSolo = solo.filter((n) => typeof n === "string"); } catch { /* none */ }
+  return { rustUnits: rust.units, npmUnits, npmRoots, crateFeatures, packageFeatures, swiftPackages, e2eCrateDirs, rustLocks, crateDependents, externalInputs, shardSolo, skipped: rust.skipped, platform };
+}
+
 export function plan(root, { files = null, platform = process.platform, includeTests = false } = {}) {
+  const all = trackedFiles(root);
+  const ctx = planContext(root, { files: all, platform });
   return planScans({
-    changed: files ?? trackedFiles(root), contentRoot: root, liveRoot: root, platform, includeTests,
-    cargoCommand: ["cargo"], readBytes: (f) => fs.readFileSync(f),
+    changed: files ?? all, contentRoot: root, liveRoot: root, trustedRoot: root, platform, includeTests,
+    tier: "release", quietTests: "ci", cargoCommand: ["cargo"], cargoDir: ".", localCompile: true, classBBatching: true,
+    rustUnits: ctx.rustUnits, npmUnits: ctx.npmUnits, npmRoots: ctx.npmRoots, crateFeatures: ctx.crateFeatures,
+    packageFeatures: ctx.packageFeatures, swiftPackages: ctx.swiftPackages, e2eCrateDirs: ctx.e2eCrateDirs,
+    rustLocks: ctx.rustLocks, crateDependents: ctx.crateDependents, externalInputs: ctx.externalInputs, shardSolo: ctx.shardSolo,
+    readBytes: (f) => fs.readFileSync(f),
   });
 }
 
