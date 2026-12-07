@@ -59,7 +59,7 @@ pub fn circle_state_root() -> Option<PathBuf> {
 pub fn relay_admit_file() -> Option<PathBuf> {
     [RELAY_ADMIT_FILE_ENV, LEGACY_RELAY_ADMIT_FILE_ENV]
         .iter()
-        .filter_map(|key| std::env::var_os(key))
+        .filter_map(std::env::var_os)
         .map(PathBuf::from)
         .find(|path| path.is_absolute())
 }
