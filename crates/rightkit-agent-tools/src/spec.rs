@@ -511,3 +511,134 @@ pub fn validate_args(schema: &Value, args: &Value) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// What happened to a call's effect, as far as the tool boundary knows (R11 A24). An outcome is
+/// never inferred: a call that failed after it started on a tool that changes something is
+/// `Uncertain` until a reconciler checks the target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectStatus {
+    /// Asked for and not carried out: refused, unknown, or cancelled before it started.
+    Intended,
+    /// The tool returned success.
+    Done,
+    /// The tool started and did not return success; whether the target changed is not known.
+    Uncertain,
+    /// A later check settled an uncertain call. Only a reconciler sets this.
+    Reconciled,
+}
+
+/// How a call failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "class", rename_all = "snake_case")]
+pub enum FailureClass {
+    UnknownTool,
+    /// Refused before any effect, by the named layer (exposure, allowlist, arguments, admission).
+    Denied {
+        by: String,
+        code: String,
+    },
+    Cancelled,
+    /// The tool returned this error code.
+    Failed {
+        code: String,
+    },
+}
+
+/// An input the step read, by reference and revision; never its content.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputRef {
+    pub reference: String,
+    #[serde(default)]
+    pub revision: Option<String>,
+}
+
+/// The versions in force for the call.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpisodeVersions {
+    #[serde(default)]
+    pub tool: Option<String>,
+    #[serde(default)]
+    pub model_route: Option<String>,
+    #[serde(default)]
+    pub policy: Option<String>,
+}
+
+/// What the caller knows about a step before it calls the tool. Everything is optional; an empty
+/// context still yields an episode.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EpisodeContext {
+    /// Set by the caller to tie the episode to its own record; otherwise the toolbox numbers it.
+    #[serde(default)]
+    pub episode_id: Option<String>,
+    /// The task or assignment, by reference; never the task list.
+    #[serde(default)]
+    pub task_ref: Option<String>,
+    #[serde(default)]
+    pub objective: Option<String>,
+    #[serde(default)]
+    pub expected_state: Option<String>,
+    #[serde(default)]
+    pub inputs: Vec<InputRef>,
+    #[serde(default)]
+    pub versions: EpisodeVersions,
+    /// Episodes this step depended on. A link the caller has not verified is labelled a guess.
+    #[serde(default)]
+    pub predecessors: Vec<String>,
+    #[serde(default)]
+    pub predecessors_verified: bool,
+}
+
+/// One tool call kept as a typed record for Ledger (R11 A24; Membrane memory/03 section 4).
+/// Content-free: argument and output key names and sizes, never values. No reasoning trace.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolEpisode {
+    pub episode_id: String,
+    #[serde(default)]
+    pub task_ref: Option<String>,
+    #[serde(default)]
+    pub objective: Option<String>,
+    #[serde(default)]
+    pub expected_state: Option<String>,
+    #[serde(default)]
+    pub inputs: Vec<InputRef>,
+    pub caller: String,
+    #[serde(default)]
+    pub agent: Option<String>,
+    pub tool: String,
+    #[serde(default)]
+    pub subject: Option<String>,
+    /// `None` when the tool was unknown.
+    #[serde(default)]
+    pub effect: Option<String>,
+    pub status: EffectStatus,
+    #[serde(default)]
+    pub arg_keys: Vec<String>,
+    #[serde(default)]
+    pub output_keys: Vec<String>,
+    #[serde(default)]
+    pub output_bytes: usize,
+    #[serde(default)]
+    pub versions: EpisodeVersions,
+    /// The check that passed, on which target. The tool boundary verifies nothing, so it leaves
+    /// this empty; a verifier fills it.
+    #[serde(default)]
+    pub verified_postcondition: Option<String>,
+    #[serde(default)]
+    pub failure: Option<FailureClass>,
+    #[serde(default)]
+    pub predecessors: Vec<String>,
+    #[serde(default)]
+    pub predecessors_verified: bool,
+    #[serde(default)]
+    pub millis: u64,
+}
+
+/// Where the toolbox sends each episode. Added with `Toolbox::add_episode_sink`.
+pub trait EpisodeSink: Send + Sync {
+    fn record(&self, episode: &ToolEpisode);
+}
