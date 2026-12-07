@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import path from "node:path";
 import { runGoDoor, wantsGoGate, locateGate, SWITCHED_STAGES } from "./go-door.mjs";
+
+const REPO = path.resolve("/repo");
 
 const quiet = () => {};
 const fakeGate = (status, reply) => {
@@ -8,7 +11,7 @@ const fakeGate = (status, reply) => {
   const spawn = (cmd, args) => { calls.push([cmd, ...args]); return { status, stdout: reply === undefined ? "" : JSON.stringify(reply), stderr: "" }; };
   return { spawn, calls };
 };
-const io = (spawn, env = { RK_GATE: "/opt/gate/gate", PATH: "" }) => ({ cwd: "/repo", env, spawn, exists: () => true, out: quiet, err: quiet });
+const io = (spawn, env = { RK_GATE: "/opt/gate/gate", PATH: "" }) => ({ cwd: REPO, env, spawn, exists: () => true, out: quiet, err: quiet });
 
 test("step 3: only --to check is switched; compile and package still run the old gate", () => {
   assert.deepEqual(SWITCHED_STAGES, ["check"]);
@@ -22,7 +25,7 @@ test("step 3: only --to check is switched; compile and package still run the old
 test("door: a pass is 0, a failed check is 1, and a local host asks the running service", () => {
   const pass = fakeGate(0, { status: "pass", class_a: { checks: [] } });
   assert.equal(runGoDoor(["--to", "check"], io(pass.spawn)), 0);
-  assert.deepEqual(pass.calls[0], ["/opt/gate/gate", "run", "/repo", "--to", "check", "--commit", "HEAD", "--json"]);
+  assert.deepEqual(pass.calls[0], ["/opt/gate/gate", "run", REPO, "--to", "check", "--commit", "HEAD", "--json"]);
   const fail = fakeGate(1, { status: "class-a-failed", class_a: { checks: [{ id: "rustfmt", status: "fail", log: "/l" }] } });
   assert.equal(runGoDoor(["--to", "check"], io(fail.spawn)), 1);
 });
@@ -47,7 +50,8 @@ test("door: no gate on the host is 2 with nothing run, and refused flags are ref
   assert.equal(runGoDoor(["--to", "check"], { ...io(g.spawn, { PATH: "" }), exists: () => false }), 2);
   for (const flag of ["--no-broker", "--all-units-exception", "--worktree"]) assert.equal(runGoDoor(["--to", "check", flag, "x"], io(g.spawn)), 2, flag);
   assert.equal(g.calls.length, 0);
-  assert.equal(locateGate({ env: { PATH: "/a:/b" }, platform: "linux", exists: (p) => p === "/b/gate" }), "/b/gate");
+  const b = path.resolve("/b");
+  assert.equal(locateGate({ env: { PATH: [path.resolve("/a"), b].join(path.delimiter) }, platform: process.platform, exists: (p) => p === path.join(b, process.platform === "win32" ? "gate.exe" : "gate") }), path.join(b, process.platform === "win32" ? "gate.exe" : "gate"));
 });
 
 test("T75: names others import still resolve after the door changed", async () => {

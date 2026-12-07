@@ -81,6 +81,7 @@ export const APP_CALLERS = Object.freeze({
     "packages/ci/sync.mjs": "the version floor of the rendered check job (consumer-check-job)",
     "packages/outdated/src/gate.ts": "runs the gate commands an app configures (exit 0 needed); the same plain check the exit0 callers prove",
     "packages/outdated/update.schema.json": "schema text",
+    ".github/workflows/r22-qualification-proof.yml": "R2.2 qualification branch only: runs rightkit-gate --to check through the RustRight door as the step 3 parity proof; not an app check caller",
     ".github/workflows/publish.yml": "reads the gate's qualification receipt and the admission receipt; publish-admission is the caller",
     ".github/workflows/qualify-direct.yml": "runs --to release --unit and keeps its exit with `|| true` (not a check caller; open review item: its exit is swallowed)",
     "scripts/ci/crate-scan-workspaces.mjs": "a comment",
