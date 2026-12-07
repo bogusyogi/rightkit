@@ -13,3 +13,13 @@ Qualification only. Base: PR #2118 head a724c0a8df3987bd65f8710d6790a5919319c07e
 Ran the unchanged proof/assert.sh locally against source-built RustRight 3a2d0bb. Cases 1, 2, 8 were blocked by missing cargo fmt in the local toolchain; the negative cases alone are not evidence of success. Hosted qualification-only proof workflow installs the complete Rust toolchain. No proof code was changed. The Blueprint CLI is unavailable in the cloud checkout, so direct source inspection was used; no graph freshness asserted.
 
 Checkpoint 0 is not closed: complete hosted proof and reconcile caller inventory/remaining file-map drift before any switch. Do not change the checksummed audit. Owner resolution of the identified contradictory step is required under the supplied handoff. No live deployment, publication, deletion, or authoritative status.
+
+## Step 0a — owner approved extraction
+
+Implementation 8a3db5c3a6319a4f9545c8a25c87c44fdc195e69, exact tree 270c710f8e62620171a93faf828e5dd668d5c81e. The 5,224-line old executable was relocated into shared legacy-main (5,165 lines) and hook extraction (72 lines), leaving an 8-line public wrapper; no retired legacy behavior removed. Existing source assertions were redirected to actual implementation; both hash identity inventories include the moved code. Release CLI dispatches through shared check and hook modules, preserving snapshot/scan semantics and the stable gate identity. Three new local parity witnesses passed. Full local release suite: 657 total, 597 pass, 59 fail, 1 skip; missing pnpm dependencies and denied Unix sockets prevent local qualification. Hosted run [47787001442](https://github.com/bogusyogi/rightkit/actions/runs/47787001442) is in progress for the unaltered audit proof plus release suite and T67 on Linux, Windows and macOS. No acceptance claim before hosted results.
+
+Producer coordination: #2120. #2114 is open, its files not touched. No main, deployment, deletion, stage switch or authority change.
+
+## Step 1 contradiction — STOP for owner decision
+
+R2.2 T57 requires old row parity; G40/T81 requires no native compile in Class A. The existing planner at deterministic-scans.mjs:1477 classifies swift-typecheck as A with executes:true; the actual handler at :2404 runs swift build --disable-automatic-resolution (not merely syntax/type checking). CHANGELOG confirms full build/link is deliberate. Cannot retain this in Class A under the new contract; cannot silently remove the check. Recommended: preserve the Swift compile diagnostic in a resource-controlled Class B/build row, retain Swift manifest/lock checks in A, record the explicit stage change under T57, and require native containment before switching. Await owner decision. 
