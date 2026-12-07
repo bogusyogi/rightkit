@@ -139,6 +139,12 @@ pub struct InboxItem {
     /// protected sessions. `None` for every ordinary finding. See [`HumanRecord`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human: Option<HumanRecord>,
+    /// Why the item was raised, deferred or held back (R11 A22). Absent on an item stored before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<AttentionReceipt>,
+    /// Related events raised with the same key inside [`MERGE_WINDOW_SECS`] join this item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_key: Option<String>,
 }
 
 /// What a check hands over to raise an item. The host mints the id.
@@ -161,6 +167,79 @@ pub struct NewInboxItem {
     pub urgent: bool,
     #[serde(default)]
     pub expires_at: Option<i64>,
+}
+
+/// What [`raise_with`] adds to a [`NewInboxItem`] (R11 A17, A22). Kept apart so every existing
+/// `NewInboxItem` literal still compiles.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RaiseOptions {
+    /// Raise the item already deferred to a stated time, with the reason (A17). Deferral is an
+    /// outcome, not a failure to act.
+    #[serde(default)]
+    pub deferred: Option<Deferral>,
+    #[serde(default)]
+    pub receipt: Option<AttentionReceipt>,
+    /// Events with the same merge key, raised while an open item with that key is younger than
+    /// [`MERGE_WINDOW_SECS`], become one item with all their evidence (A22).
+    #[serde(default)]
+    pub merge_key: Option<String>,
+}
+
+/// How long after an item is raised a related event still joins it.
+pub const MERGE_WINDOW_SECS: i64 = 15 * 60;
+
+/// A finding raised already deferred.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Deferral {
+    /// Unix seconds when the item returns as open.
+    pub until: i64,
+    pub reason: String,
+}
+
+/// Why an item was raised, deferred or held back, so the owner can open it and cancel (R11 A22).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttentionReceipt {
+    /// The condition that matched, in words.
+    #[serde(default)]
+    pub condition: String,
+    /// The evidence read before raising it (ids, never content).
+    #[serde(default)]
+    pub evidence_read: Vec<String>,
+    /// What is still missing.
+    #[serde(default)]
+    pub missing: Vec<String>,
+    /// Unix seconds when Prana looks again, if it will.
+    #[serde(default)]
+    pub look_again_at: Option<i64>,
+    /// Why it was deferred, when it was.
+    #[serde(default)]
+    pub deferred_reason: Option<String>,
+}
+
+/// The three computed views of the one Inbox (R11 A22); no store behind them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InboxView {
+    /// Needs the owner's decision: a human request, or an urgent item.
+    Decide,
+    /// Work has been prepared for the owner to review.
+    Review,
+    /// Only being watched.
+    Watch,
+}
+
+/// The view an item belongs to.
+pub fn view(item: &InboxItem) -> InboxView {
+    if item.human.is_some() || item.urgent {
+        InboxView::Decide
+    } else if !item.proposed_actions.is_empty() {
+        InboxView::Review
+    } else {
+        InboxView::Watch
+    }
 }
 
 fn escape_key_part(part: &str, out: &mut String) {
@@ -219,6 +298,18 @@ pub fn raise(
     new: NewInboxItem,
     now: i64,
 ) -> Result<RaiseOutcome, String> {
+    raise_with(items, new, RaiseOptions::default(), now)
+}
+
+/// [`raise`] with a deferral, an attention receipt and a merge key (R11 A17, A22). An event whose
+/// merge key matches an open item raised within [`MERGE_WINDOW_SECS`] adds its evidence and facts
+/// to that item and reports `AlreadyOpen`.
+pub fn raise_with(
+    items: &mut Vec<InboxItem>,
+    new: NewInboxItem,
+    options: RaiseOptions,
+    now: i64,
+) -> Result<RaiseOutcome, String> {
     if new.id.trim().is_empty() {
         return Err("inbox item id is empty".to_string());
     }
@@ -238,10 +329,44 @@ pub fn raise(
             }
         });
     }
+    let merge_into = options
+        .merge_key
+        .as_deref()
+        .filter(|k| !k.trim().is_empty())
+        .and_then(|merge_key| {
+            items.iter().position(|i| {
+                !i.state.is_terminal()
+                    && i.merge_key.as_deref() == Some(merge_key)
+                    && now.saturating_sub(i.created_at) <= MERGE_WINDOW_SECS
+            })
+        });
+    if let Some(index) = merge_into {
+        let existing = &mut items[index];
+        for evidence in new.evidence_ids {
+            if !existing.evidence_ids.contains(&evidence) {
+                existing.evidence_ids.push(evidence);
+            }
+        }
+        for fact in new.fact_ids {
+            if !existing.fact_ids.contains(&fact) {
+                existing.fact_ids.push(fact);
+            }
+        }
+        existing.fact_ids.sort();
+        return Ok(RaiseOutcome::AlreadyOpen {
+            id: existing.id.clone(),
+        });
+    }
     if items.iter().any(|i| i.id == new.id) {
         return Err(format!("inbox item id '{}' is already in use", new.id));
     }
     let id = new.id.clone();
+    let deferred = options.deferred.filter(|d| d.until > now);
+    let mut receipt = options.receipt;
+    if let Some(deferral) = &deferred {
+        receipt.get_or_insert_with(AttentionReceipt::default).deferred_reason =
+            Some(deferral.reason.clone());
+    }
     let facts: BTreeSet<String> = new.fact_ids.into_iter().collect();
     let expired = new.expires_at.is_some_and(|at| at <= now);
     items.push(InboxItem {
@@ -256,17 +381,21 @@ pub fn raise(
         missing_information: new.missing_information,
         state: if expired {
             InboxState::Expired
+        } else if deferred.is_some() {
+            InboxState::Snoozed
         } else {
             InboxState::Open
         },
         dedupe_key: key,
         urgent: new.urgent,
         created_at: now,
-        snooze_until: None,
+        snooze_until: deferred.as_ref().map(|d| d.until),
         expires_at: new.expires_at,
         resolved_at: if expired { Some(now) } else { None },
         deliveries: Vec::new(),
         human: None,
+        receipt,
+        merge_key: options.merge_key,
     });
     Ok(if expired {
         RaiseOutcome::Suppressed {
@@ -792,6 +921,15 @@ impl<S: InboxStore> Inbox<S> {
 
     pub fn raise(&self, new: NewInboxItem, now: i64) -> Result<RaiseOutcome, String> {
         self.store.update(|items| raise(items, new, now))?
+    }
+
+    pub fn raise_with(
+        &self,
+        new: NewInboxItem,
+        options: RaiseOptions,
+        now: i64,
+    ) -> Result<RaiseOutcome, String> {
+        self.store.update(|items| raise_with(items, new, options, now))?
     }
 
     pub fn dismiss(&self, id: &str, now: i64) -> Result<Transition, String> {
