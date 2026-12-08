@@ -789,6 +789,13 @@ pub trait TurnHost: Send + Sync + 'static {
         None
     }
 
+    /// R26 (rightkit#2104; CodeRight RL15 rule 13): who hosts Membrane's resident, for the
+    /// footer: `pulse`, this host's own id, `other` or `none`. `None` when this host does not
+    /// take part (its `membrane_resident_host` option is off), and the footer then says nothing.
+    fn context_host(&self) -> Option<String> {
+        None
+    }
+
     /// D6: a prompt the host wants submitted as the next turn right after a
     /// command ran (`/goal set` starts working toward the goal).
     fn take_followup_prompt(&self) -> Option<String> {
@@ -5558,7 +5565,18 @@ fn context_off_note(reason: &str) -> String {
     }
 }
 
+/// The footer's note of who hosts Membrane's resident (R26).
+fn context_host_note(host: &str) -> String {
+    format!("context host \u{b7} {host}")
+}
+
 fn context_off_code(reason: &str) -> String {
+    // R21: a typed reason (`off: absent: ...`) shows its token, not the bare `off`.
+    if let Some(outcome) =
+        rightkit_memory_client::membrane::MembraneOutcome::from_off_reason(reason)
+    {
+        return outcome.as_str().to_string();
+    }
     let code = reason.split(':').next().unwrap_or(reason).trim();
     let code = if code.is_empty() { "unavailable" } else { code };
     code.chars().take(24).collect()
@@ -10705,6 +10723,8 @@ struct FooterContent<'a> {
     crumb: Option<&'a str>,
     warning: Option<&'a str>,
     goal: Option<&'a str>,
+    /// R26: who hosts Membrane's resident. Shown last, when nothing else claims the slot.
+    context_host: Option<&'a str>,
 }
 
 /// The one persistent footer row: `<cwd> · <branch> · <Mode>` on the left,
@@ -10727,6 +10747,7 @@ fn footer_line(
         crumb,
         warning,
         goal,
+        context_host,
     } = content;
     use rightkit_agent_policy::PermissionMode;
     use rightkit_terminal_ui::component::Role;
@@ -10758,7 +10779,10 @@ fn footer_line(
             "✗ Context unavailable · submit to retry".to_string(),
             Role::Attention,
         )),
-        _ => None,
+        // R26: with context running and nothing else to say, who hosts the resident.
+        (None, None | Some(HostReadiness::Ready)) => {
+            context_host.map(|host| (context_host_note(host), Role::Dim))
+        }
     };
     let mode_label = permission_mode_footer_label(mode);
     let mode_style = match mode {
@@ -11641,6 +11665,7 @@ fn render(
                                     .or_else(|| host.permission_warning().map(str::to_string))
                                     .as_deref(),
                                 goal: goal_chip.as_deref(),
+                                context_host: host.context_host().as_deref(),
                             },
                             composer.shortcut_overlay_visible(),
                             session.started_at.elapsed().as_secs(),
@@ -11744,4 +11769,33 @@ pub(crate) fn render_session_tree(rows: &[serde_json::Value], current: &str) -> 
     }
     walk(&root, 0, current, &by_id, &children, &mut out);
     out
+}
+
+#[cfg(test)]
+mod context_host_footer_tests {
+    use super::{context_host_note, context_off_code, context_off_note};
+
+    #[test]
+    fn a_typed_reason_shows_its_token_in_the_footer() {
+        use rightkit_memory_client::membrane::MembraneOutcome;
+        assert_eq!(
+            context_off_note(MembraneOutcome::Absent.off_reason()),
+            "\u{26a0} context off \u{b7} absent"
+        );
+        assert_eq!(
+            context_off_code(
+                "off: untrusted: Membrane did not verify (the payload belongs to another user)"
+            ),
+            "untrusted"
+        );
+        // Reasons that are not typed read as before.
+        assert_eq!(context_off_note("off"), "\u{26a0} context off");
+        assert_eq!(context_off_code("not enrolled: run setup"), "not enrolled");
+    }
+
+    #[test]
+    fn the_host_note_names_who_hosts() {
+        assert_eq!(context_host_note("pulse"), "context host \u{b7} pulse");
+        assert_eq!(context_host_note("none"), "context host \u{b7} none");
+    }
 }

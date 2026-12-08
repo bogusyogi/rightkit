@@ -111,7 +111,12 @@ impl DaemonSessionClient {
         self.http.send_any(&request).await
     }
 
-    pub(crate) async fn context_degraded_reason(&self) -> Result<Option<String>, String> {
+    /// The daemon's context status in one read: why context is off, if it is, and who hosts
+    /// Membrane's resident (R26: `pulse`, the daemon's own host id, `other`, `none`). The host is
+    /// `None` from a daemon that predates the field.
+    pub(crate) async fn context_reason_and_host(
+        &self,
+    ) -> Result<(Option<String>, Option<String>), String> {
         let response = self
             .send(self.req(DaemonVerb::Get, "/runtime/context/status"))
             .await
@@ -125,10 +130,16 @@ impl DaemonSessionClient {
         let body = response
             .json::<Value>()
             .map_err(|error| format!("decode daemon context status: {error}"))?;
-        Ok(body
-            .get("degradedReason")
-            .and_then(Value::as_str)
-            .map(str::to_string))
+        let text = |key: &str| body.get(key).and_then(Value::as_str).map(str::to_string);
+        Ok((text("degradedReason"), text("host")))
+    }
+
+    /// Who hosts Membrane's resident, as the daemon reports it now.
+    pub(crate) async fn context_host(&self) -> Option<String> {
+        self.context_reason_and_host()
+            .await
+            .ok()
+            .and_then(|(_, host)| host)
     }
 
     pub(crate) async fn hooks_status(&self) -> Result<Value, String> {

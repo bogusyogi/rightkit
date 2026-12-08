@@ -2441,6 +2441,9 @@ mod interactive_session {
         /// InlineHost never resolves or reuses a daemon connection.
         daemon: std::sync::Mutex<Option<std::sync::Arc<super::DaemonSessionClient>>>,
         service_context_reason: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+        /// R26: who the daemon says hosts Membrane's resident, for the footer under an
+        /// explicit ServiceHost. Read at start and again every 30 s while the option is on.
+        service_context_host: std::sync::Arc<std::sync::Mutex<Option<String>>>,
         /// Base URL + token captured when the daemon client resolves, so the
         /// P2-5 scrollback pager can call the shared page helper directly.
         stream_endpoint: std::sync::Mutex<Option<(String, String)>>,
@@ -2632,6 +2635,7 @@ mod interactive_session {
                 input_drain_pending: std::sync::atomic::AtomicBool::new(false),
                 daemon: std::sync::Mutex::new(None),
                 service_context_reason: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                service_context_host: std::sync::Arc::new(std::sync::Mutex::new(None)),
                 stream_endpoint: std::sync::Mutex::new(None),
                 active_session_id: std::sync::Mutex::new(String::new()),
                 turn_cancellation: std::sync::Mutex::new(None),
@@ -3611,14 +3615,28 @@ mod interactive_session {
                     .readiness_tx
                     .send_replace(crate::tui_host::HostReadiness::Ready);
                 let cached = self.service_context_reason.clone();
+                let cached_host = self.service_context_host.clone();
                 tokio::spawn(async move {
                     if let Some((base_url, token)) =
                         crate::cli_presence::resolve_daemon_or_autostart().await
                     {
                         let client = super::DaemonSessionClient::new(base_url, token);
-                        if let Ok(Some(reason)) = client.context_degraded_reason().await {
-                            if let Ok(mut slot) = cached.lock() {
+                        if let Ok((reason, context_host)) = client.context_reason_and_host().await {
+                            if let (Some(reason), Ok(mut slot)) = (reason, cached.lock()) {
                                 *slot = Some(reason);
+                            }
+                            if let Ok(mut slot) = cached_host.lock() {
+                                *slot = context_host;
+                            }
+                        }
+                        // R26: the daemon starts and stops hosting while this app runs, so the
+                        // footer's host is read again. Only a host that takes part asks.
+                        while crate::host_options::membrane_resident_host() {
+                            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                            if let Some(context_host) = client.context_host().await {
+                                if let Ok(mut slot) = cached_host.lock() {
+                                    *slot = Some(context_host);
+                                }
                             }
                         }
                     }
@@ -6873,6 +6891,20 @@ mod interactive_session {
             }
             super::SessionExecutionHost::select_if_ready()
                 .and_then(|host| host.context_degraded_reason())
+        }
+
+        fn context_host(&self) -> Option<String> {
+            if !crate::host_options::membrane_resident_host() {
+                return None;
+            }
+            if crate::main_runtime::service_host_explicitly_selected() {
+                return self
+                    .service_context_host
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .clone();
+            }
+            super::SessionExecutionHost::select_if_ready().and_then(|host| host.context_host())
         }
 
         async fn workspace_trust(
