@@ -204,6 +204,15 @@ impl Commitment {
     }
 }
 
+/// Equality is the constant-time comparison, so an `Invite` holding a commitment compares in constant time too.
+impl PartialEq for Commitment {
+    fn eq(&self, other: &Self) -> bool {
+        self.matches(other)
+    }
+}
+
+impl Eq for Commitment {}
+
 impl<'de> ::serde::Deserialize<'de> for Commitment {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
