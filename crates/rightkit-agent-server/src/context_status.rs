@@ -69,6 +69,39 @@ fn component(name: &str, state: ComponentState, reason: Option<&str>) -> Context
 /// bounded `membrane where` check passed), never that a file exists. `off` is no Pulse binary;
 /// `unusable` is a binary that failed the check, with the handle's reason as the note.
 pub(crate) fn cli_binding_json() -> Value {
+    let mut binding = cli_binding_base();
+    // R20/R21: the decision of this runtime epoch, typed. R26: who hosts the resident.
+    let decision = crate::membrane_binding::current_decision();
+    let host = crate::membrane_binding::resident_host::report();
+    if let Some(object) = binding.as_object_mut() {
+        object.insert("epoch".into(), serde_json::json!(decision.epoch));
+        object.insert(
+            "decisionBound".into(),
+            serde_json::json!(decision.is_bound()),
+        );
+        object.insert(
+            "outcome".into(),
+            serde_json::to_value(decision.off_reason).unwrap_or(Value::Null),
+        );
+        object.insert(
+            "outcomeLabel".into(),
+            serde_json::json!(decision.off_reason.map(|reason| reason.label())),
+        );
+        object.insert(
+            "artifactDigest".into(),
+            serde_json::json!(decision.artifact_digest),
+        );
+        object.insert("host".into(), serde_json::json!(host.host));
+        object.insert(
+            "residentHostOption".into(),
+            serde_json::json!(host.resident_host_option),
+        );
+        object.insert("hostNote".into(), serde_json::json!(host.note));
+    }
+    binding
+}
+
+fn cli_binding_base() -> Value {
     let handle = rightkit_memory_client::backend::MembraneHandle::shared();
     match handle.verified_cli() {
         Some(cli) => serde_json::json!({

@@ -31,3 +31,7 @@ async-trait = "0.1"
 tokio-util = "0.7"
 tokio = { version = "1", features = ["rt", "time", "macros"] }
 rightkit-memory-core = { version = "0.2.0", path = "../rightkit-memory-core" }
+
+[target.'cfg(unix)'.dependencies]
+# R20: the effective user id a payload's owner is checked against.
+libc = "0.2"

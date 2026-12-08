@@ -1,13 +1,19 @@
 //! CodeRight's client-presence contract (v1), kept as it is on the wire:
 //!
 //! ```text
-//! POST   /clients            {"kind":"app"|"cli","pid":<int>,"label":"..."}
+//! POST   /clients            {"kind":"app"|"cli","pid":<int>,"label":"...","hostingClient":<bool>}
 //!                            -> 200 {"clientId","heartbeatSeconds","expirySeconds"} | 409 | 400
 //! POST   /clients/{id}/heartbeat -> 204 | 404
 //! DELETE /clients/{id}           -> 204 | 404
 //! GET    /clients                -> 200 {"clients":[{"clientId","kind","pid","label",
-//!                                                    "attachedAt","lastSeenAt"}]}
+//!                                                    "hostingClient","attachedAt","lastSeenAt"}]}
 //! ```
+//!
+//! `hostingClient` (additive, R26, rightkit#2104; CodeRight RL15 rule 2) marks a client a person can
+//! see: the desktop window, the interactive terminal app, an interactive run on a terminal. A
+//! shared resident (Membrane's) is hosted only while one holds presence. An `app` client always is
+//! one. For a `cli` client the attaching code decides it from its own command and a terminal check
+//! and states it at attach; absent means `false`. It ends like any presence: by detach or by expiry.
 //!
 //! One live `app` client at a time (a second attach is 409), any number of `cli` clients. A client
 //! that stops heartbeating for `expirySeconds` is gone. The exit rule is CodeRight's
@@ -50,6 +56,8 @@ pub struct ClientRecord {
     pub kind: String,
     pub pid: i64,
     pub label: Option<String>,
+    /// A client a person can see (R26). Always true for `app`.
+    pub hosting_client: bool,
     pub attached_at_ms: u64,
     pub last_seen_ms: u64,
 }
@@ -149,11 +157,26 @@ impl Presence {
         }
     }
 
+    /// Attach a client that is a hosting client only if it is an `app`
+    /// ([`Self::attach_as`] with `hosting_client` false).
     pub fn attach(
         &self,
         kind: &str,
         pid: i64,
         label: Option<String>,
+        now: Instant,
+    ) -> Result<AttachGrant, AttachError> {
+        self.attach_as(kind, pid, label, false, now)
+    }
+
+    /// Attach a client. `hosting_client` is the attach site's own decision that a person can see
+    /// this client (R26); an `app` client is one whatever is passed.
+    pub fn attach_as(
+        &self,
+        kind: &str,
+        pid: i64,
+        label: Option<String>,
+        hosting_client: bool,
         now: Instant,
     ) -> Result<AttachGrant, AttachError> {
         let kind = kind.trim().to_ascii_lowercase();
@@ -174,6 +197,7 @@ impl Presence {
         }
         let client_id = Self::new_id(&mut inner.counter);
         let wall = wall_ms();
+        let hosting_client = hosting_client || kind == "app";
         inner.clients.insert(
             client_id.clone(),
             Entry {
@@ -182,6 +206,7 @@ impl Presence {
                     kind,
                     pid,
                     label,
+                    hosting_client,
                     attached_at_ms: wall,
                     last_seen_ms: wall,
                 },
@@ -224,6 +249,17 @@ impl Presence {
     pub fn live_count(&self, now: Instant) -> usize {
         let inner = self.lock();
         self.live_in(&inner, now)
+    }
+
+    /// How many live clients are hosting clients (R26). An expired lease does not count, so a
+    /// client that crashed stops counting when its presence expires.
+    pub fn hosting_count(&self, now: Instant) -> usize {
+        let inner = self.lock();
+        inner
+            .clients
+            .values()
+            .filter(|entry| entry.record.hosting_client && !self.expired(entry, now))
+            .count()
     }
 
     /// The live clients, oldest attachment first.
@@ -299,6 +335,7 @@ impl ClientRecord {
             "clientId": self.client_id,
             "kind": self.kind,
             "pid": self.pid,
+            "hostingClient": self.hosting_client,
             "attachedAt": iso8601_utc(self.attached_at_ms),
             "lastSeenAt": iso8601_utc(self.last_seen_ms),
         });
@@ -336,4 +373,48 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
     let month = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
     (if month <= 2 { year + 1 } else { year }, month, day)
+}
+
+#[cfg(test)]
+mod hosting_client_tests {
+    use super::*;
+
+    #[test]
+    fn an_app_is_always_a_hosting_client_and_a_cli_only_when_its_attach_says_so() {
+        let presence = Presence::new(PresenceConfig::default());
+        let now = Instant::now();
+        assert_eq!(presence.hosting_count(now), 0);
+        presence
+            .attach("cli", 1, Some("mcp-server".into()), now)
+            .expect("cli");
+        assert_eq!(presence.hosting_count(now), 0);
+        let run = presence
+            .attach_as("cli", 2, Some("run".into()), true, now)
+            .expect("run on a terminal");
+        assert_eq!(presence.hosting_count(now), 1);
+        presence.attach("app", 3, None, now).expect("app");
+        assert_eq!(presence.hosting_count(now), 2);
+        let listed = presence.list(now);
+        assert_eq!(
+            listed.iter().filter(|client| client.hosting_client).count(),
+            2
+        );
+        assert!(listed
+            .iter()
+            .all(|client| client.to_json()["hostingClient"].is_boolean()));
+        assert!(presence.detach(&run.client_id, now));
+        assert_eq!(presence.hosting_count(now), 1);
+    }
+
+    #[test]
+    fn a_hosting_client_that_stops_heartbeating_stops_counting() {
+        let presence = Presence::new(PresenceConfig::default());
+        let start = Instant::now();
+        presence
+            .attach_as("cli", 2, Some("interactive".into()), true, start)
+            .expect("attach");
+        assert_eq!(presence.hosting_count(start), 1);
+        let later = start + Duration::from_secs(31);
+        assert_eq!(presence.hosting_count(later), 0);
+    }
 }

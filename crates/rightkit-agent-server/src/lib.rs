@@ -313,6 +313,8 @@ pub fn run(identity: HostIdentity) {
     // licence-named variable from this process's environment, so no child process inherits one.
     // The names carry the host's environment prefix, which the host set before calling `run`.
     license::capture_launch_locators();
+    // R20: the Membrane client's host checks, before anything can ask for Membrane.
+    membrane_binding::install_membrane_host_checks();
     // One name for the state folder: every path in this crate is built from
     // `rightkit_agent_config::state_dir_name()`, so an identity that declares another one would
     // name a folder nothing reads.

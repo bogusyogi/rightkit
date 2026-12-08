@@ -250,9 +250,7 @@ impl HostRequestAuthority {
             let mut receipt = ContextReceiptV1::context_off(
                 identity.session_id.clone(),
                 identity.request_id.clone(),
-                // MARKER: the runtime epoch comes from MBR-3's binding decision once it is
-                // wired; until then every receipt names epoch 0.
-                0,
+                crate::membrane_binding::receipt_epoch(),
                 outcome,
                 Some(reason.to_string()),
             );
@@ -440,6 +438,9 @@ impl HostRequestAuthority {
                 .saturating_sub(memory.as_ref().map_or(0, |memory| memory.tokens))
                 .max(1)
         });
+        // R26: the first Membrane use while a hosting client is attached may start the resident
+        // (off unless the host option is set). It returns at once; this pull stays one-shot.
+        crate::membrane_binding::resident_host::on_membrane_use(&input.identity.session_id);
         let first_pull = match backend.context_pull(root, task, pull_budget, Some(root)) {
             Ok(pull) => pull,
             Err(error) => {
@@ -554,8 +555,7 @@ impl HostRequestAuthority {
                 ContextReceiptV1::delivered(
                     input.identity.session_id.clone(),
                     input.identity.request_id.clone(),
-                    // MARKER: epoch 0 until MBR-3's binding decision is wired.
-                    0,
+                    crate::membrane_binding::receipt_epoch(),
                     context_envelope_digest(&envelope),
                     drop_marker.clone(),
                 )
