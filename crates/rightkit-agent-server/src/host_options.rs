@@ -483,6 +483,18 @@ host_option!(
 );
 
 host_option!(
+    /// This host's daemon hosts Membrane's resident when no resident is serving and a hosting
+    /// client holds presence (R26, rightkit#2104; CodeRight RL15 rule 14): it starts
+    /// `membrane serve` as an owned child at the first Membrane use and stops it with the last
+    /// hosting client. A compiled value only: no config key, environment variable or command
+    /// flag reads it. Default `false`: nothing is started, and calls are one-shot as before.
+    MEMBRANE_RESIDENT_HOST,
+    set_membrane_resident_host,
+    membrane_resident_host,
+    default = false
+);
+
+host_option!(
     /// Membrane binding decisions are made once per runtime epoch and every request leaves a
     /// binding receipt (MBR-3). Default `false`.
     MEMBRANE_BINDING_RECEIPTS,

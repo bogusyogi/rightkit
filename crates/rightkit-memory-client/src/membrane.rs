@@ -8,20 +8,74 @@
 //! unreachable). A cursor conflict on `transcript append` is exit 2 with a conflict document on
 //! stdout; it is returned as [`TranscriptAppend::Conflict`], not as an error.
 //!
-//! Discovery: env override, `notch-state.json` `membraneBinary.path`
-//! (`{"path": null, "reason": ..}` means not installed), a fresh `resident.json` `binary`, then
-//! the installed Helpers path; [`MembraneCli::backend`] verifies the candidate with
-//! `membrane where --json` (`binary` must equal the path that was run).
+//! Discovery (R20, rightkit#2101; Pulse `membrane/docs/implementation/membrane-delivery-proposal.md`,
+//! "Which copy runs"): the binary a fresh `resident.json` names, then Pulse's installed Helpers
+//! copy, then the shared runtime at `<suite>/tools/membrane-runtime/current`. No environment
+//! variable and no file another program publishes (`notch-state.json`) names a binary.
+//!
+//! Verification ([`verify_payload`]): a binary's own word is not enough. Before a candidate is
+//! run its owner is checked, then its artifact (the OS code signature against the suite's
+//! signing identity, and for the shared runtime its SHA-256 against the installed manifest);
+//! only then is `membrane where --json` asked for the protocol, and its `binary` must equal the
+//! path that was run. A refusal is typed ([`MembraneOutcome`], R21, rightkit#2102): absent,
+//! incompatible, untrusted or unavailable. [`MembraneCli::new`] stays for an explicit adapter (a
+//! test binary, a custom timeout); [`locate_verified`], [`MembraneCli::backend`] and the shared
+//! handle apply the trust checks.
+//!
+//! Three checks need crates this one does not link (the suite root, SHA-256, Authenticode), so
+//! the host supplies them once with [`install_host_checks`]. Until it does, this crate fails
+//! closed: the shared runtime is not a candidate and a Windows payload is untrusted. A macOS
+//! payload from Pulse verifies without them.
 
 use serde_json::Value;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Environment override for the binary location.
-pub const BIN_ENV: &str = "RIGHTKIT_MEMBRANE_BIN";
-/// Reason reported when Pulse's Membrane is not installed.
-pub const OFF_REASON: &str = "off: pulse not installed";
+/// Reason text of [`MembraneOutcome::Absent`]: no Membrane payload is on this machine. Before
+/// R21 this was the one reason, `off: pulse not installed`. A reader that needs the cause reads
+/// [`MembraneOutcome::from_off_reason`], never this text.
+pub const OFF_REASON: &str = "off: absent: Membrane is not installed";
+/// The shared-runtime kind of the Membrane payload: `<suite>/tools/membrane-runtime/current`.
+pub const SHARED_RUNTIME_KIND: &str = "membrane-runtime";
+/// File name of the payload's executable.
+pub const BINARY_NAME: &str = if cfg!(windows) {
+    "membrane.exe"
+} else {
+    "membrane"
+};
+/// Orthic Labs Apple Developer team (`docs/SIGNING.md`; the identity `rightkit-dictation-runtime`
+/// admits peers by).
+#[cfg(target_os = "macos")]
+const ORTHIC_MAC_TEAM_ID: &str = "6KLGD3LLKF";
+/// Common name of the suite's Authenticode signer (`docs/WINDOWS-SIGNING.md`).
+#[cfg(windows)]
+const ORTHIC_WINDOWS_SIGNER_CN: &str = "Damned Ventures LLC";
+
+/// A host's SHA-256: lowercase hex of a file, and its length.
+pub type Sha256File = fn(&Path) -> std::io::Result<(String, u64)>;
+
+/// The checks a host supplies because they need crates this one does not link. Plain function
+/// pointers: a host passes its own crates' functions.
+#[derive(Debug, Clone)]
+pub struct HostChecks {
+    /// `<suite>/tools/membrane-runtime/current`, from the suite root no environment variable
+    /// moves. `None` when the suite root cannot be resolved.
+    pub shared_runtime_dir: Option<PathBuf>,
+    /// Lowercase hex SHA-256 of a file, and its length.
+    pub sha256_file: Sha256File,
+    /// Windows: `Ok` only when the file's Authenticode signature is trusted and its signer's
+    /// common name is the one given. Never called on another platform.
+    pub authenticode: fn(&Path, &str) -> Result<(), String>,
+}
+
+static HOST_CHECKS: std::sync::OnceLock<HostChecks> = std::sync::OnceLock::new();
+
+/// Supply the host's checks, once, before the first Membrane use. Returns `false` when they
+/// were already supplied (the first stay).
+pub fn install_host_checks(checks: HostChecks) -> bool {
+    HOST_CHECKS.set(checks).is_ok()
+}
 /// Default hard timeout for one invocation.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The only schema major version this adapter understands.
@@ -265,17 +319,58 @@ pub trait MembraneBackend {
     fn transcript_tip(&self, session: &str) -> Result<TranscriptTip, MembraneError>;
 }
 
-/// Backend used when Pulse is not installed: empty context, explicit errors.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Unavailable;
+/// Backend used when no Membrane payload is in use: empty context, explicit errors, and the typed
+/// reason why (R21).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Off {
+    outcome: MembraneOutcome,
+    reason: String,
+}
 
-impl Unavailable {
-    fn err() -> MembraneError {
-        MembraneError::Unavailable(OFF_REASON.to_owned())
+impl Off {
+    /// `detail` follows the outcome's reason text in brackets.
+    pub fn new(outcome: MembraneOutcome, detail: Option<&str>) -> Self {
+        let reason = match detail.filter(|detail| !detail.is_empty()) {
+            Some(detail) => format!("{} ({detail})", outcome.off_reason()),
+            None => outcome.off_reason().to_owned(),
+        };
+        Self { outcome, reason }
+    }
+
+    /// No payload on the machine.
+    pub fn absent() -> Self {
+        Self::new(MembraneOutcome::Absent, None)
+    }
+
+    pub fn outcome(&self) -> MembraneOutcome {
+        self.outcome
+    }
+
+    /// The `off: <token>: ...` reason text.
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+
+    fn err(&self) -> MembraneError {
+        MembraneError::Unavailable(self.reason.clone())
     }
 }
 
-impl MembraneBackend for Unavailable {
+impl From<&PayloadRefusal> for Off {
+    fn from(refusal: &PayloadRefusal) -> Self {
+        Self {
+            outcome: refusal.outcome,
+            reason: refusal.reason(),
+        }
+    }
+}
+
+/// [`Off`] with [`MembraneOutcome::Absent`]: the backend of a machine with no payload. Kept as
+/// the unit type it was before the outcomes were typed.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Unavailable;
+
+impl MembraneBackend for Off {
     fn context_pull(
         &self,
         _: &Path,
@@ -285,13 +380,13 @@ impl MembraneBackend for Unavailable {
     ) -> Result<ContextPull, MembraneError> {
         Ok(ContextPull {
             text: String::new(),
-            off_reason: Some(OFF_REASON.to_owned()),
+            off_reason: Some(self.reason.clone()),
             reason: None,
             detail: Value::Null,
         })
     }
     fn memory_push(&self, _: &str) -> Result<Value, MembraneError> {
-        Err(Self::err())
+        Err(self.err())
     }
     fn memory_list(&self, limit: usize, _: Option<&Path>) -> Result<MemoryList, MembraneError> {
         Ok(MemoryList {
@@ -311,7 +406,7 @@ impl MembraneBackend for Unavailable {
         Ok(empty_search(query, limit))
     }
     fn memory_delete(&self, _: &str) -> Result<MemoryDelete, MembraneError> {
-        Err(Self::err())
+        Err(self.err())
     }
     fn blueprint_search(
         &self,
@@ -319,10 +414,14 @@ impl MembraneBackend for Unavailable {
         _: usize,
         _: Option<&Path>,
     ) -> Result<BlueprintAnswer, MembraneError> {
-        Err(Self::err())
+        Err(self.err())
     }
     fn status(&self) -> Result<StatusInfo, MembraneError> {
-        let raw = serde_json::json!({"mode": "off", "reason": OFF_REASON});
+        let raw = serde_json::json!({
+            "mode": "off",
+            "reason": self.reason,
+            "outcome": self.outcome.as_str(),
+        });
         Ok(StatusInfo {
             product_version: String::new(),
             mode: "off".to_owned(),
@@ -335,7 +434,7 @@ impl MembraneBackend for Unavailable {
         })
     }
     fn adapt_observe(&self, _: &Value) -> Result<Value, MembraneError> {
-        Err(Self::err())
+        Err(self.err())
     }
     fn adapt_recall(
         &self,
@@ -344,13 +443,13 @@ impl MembraneBackend for Unavailable {
         _: &str,
         _: &[String],
     ) -> Result<Value, MembraneError> {
-        Err(Self::err())
+        Err(self.err())
     }
     fn adapt_apply_insights(&self, _: &Path, _: &str, _: bool) -> Result<Value, MembraneError> {
-        Err(Self::err())
+        Err(self.err())
     }
     fn adapt_apply_manifest(&self, _: &Path, _: bool) -> Result<Value, MembraneError> {
-        Err(Self::err())
+        Err(self.err())
     }
     fn adapt_taste_review(
         &self,
@@ -359,7 +458,7 @@ impl MembraneBackend for Unavailable {
         _: &str,
         _: Option<&str>,
     ) -> Result<Value, MembraneError> {
-        Err(Self::err())
+        Err(self.err())
     }
     fn transcript_append(
         &self,
@@ -368,10 +467,95 @@ impl MembraneBackend for Unavailable {
         _: Option<&str>,
         _: &Value,
     ) -> Result<TranscriptAppend, MembraneError> {
-        Err(Self::err())
+        Err(self.err())
     }
     fn transcript_tip(&self, _: &str) -> Result<TranscriptTip, MembraneError> {
-        Err(Self::err())
+        Err(self.err())
+    }
+}
+
+impl MembraneBackend for Unavailable {
+    fn context_pull(
+        &self,
+        cwd: &Path,
+        prompt: &str,
+        budget: Option<usize>,
+        repo: Option<&Path>,
+    ) -> Result<ContextPull, MembraneError> {
+        Off::absent().context_pull(cwd, prompt, budget, repo)
+    }
+    fn memory_push(&self, text: &str) -> Result<Value, MembraneError> {
+        Off::absent().memory_push(text)
+    }
+    fn memory_list(&self, limit: usize, repo: Option<&Path>) -> Result<MemoryList, MembraneError> {
+        Off::absent().memory_list(limit, repo)
+    }
+    fn memory_search(
+        &self,
+        query: &str,
+        tiers: &[String],
+        limit: usize,
+        repo: Option<&Path>,
+    ) -> Result<MemorySearch, MembraneError> {
+        Off::absent().memory_search(query, tiers, limit, repo)
+    }
+    fn memory_delete(&self, id: &str) -> Result<MemoryDelete, MembraneError> {
+        Off::absent().memory_delete(id)
+    }
+    fn blueprint_search(
+        &self,
+        q: &str,
+        limit: usize,
+        repo: Option<&Path>,
+    ) -> Result<BlueprintAnswer, MembraneError> {
+        Off::absent().blueprint_search(q, limit, repo)
+    }
+    fn status(&self) -> Result<StatusInfo, MembraneError> {
+        Off::absent().status()
+    }
+    fn adapt_observe(&self, request: &Value) -> Result<Value, MembraneError> {
+        Off::absent().adapt_observe(request)
+    }
+    fn adapt_recall(
+        &self,
+        query: &str,
+        k: usize,
+        scope: &str,
+        dimensions: &[String],
+    ) -> Result<Value, MembraneError> {
+        Off::absent().adapt_recall(query, k, scope, dimensions)
+    }
+    fn adapt_apply_insights(
+        &self,
+        insights: &Path,
+        installation_id: &str,
+        dry_run: bool,
+    ) -> Result<Value, MembraneError> {
+        Off::absent().adapt_apply_insights(insights, installation_id, dry_run)
+    }
+    fn adapt_apply_manifest(&self, manifest: &Path, dry_run: bool) -> Result<Value, MembraneError> {
+        Off::absent().adapt_apply_manifest(manifest, dry_run)
+    }
+    fn adapt_taste_review(
+        &self,
+        input: &Path,
+        installation_id: &str,
+        created_at: &str,
+        canonical_pool_sha256: Option<&str>,
+    ) -> Result<Value, MembraneError> {
+        Off::absent().adapt_taste_review(input, installation_id, created_at, canonical_pool_sha256)
+    }
+    fn transcript_append(
+        &self,
+        session: &str,
+        cursor: u64,
+        scope: Option<&str>,
+        events: &Value,
+    ) -> Result<TranscriptAppend, MembraneError> {
+        Off::absent().transcript_append(session, cursor, scope, events)
+    }
+    fn transcript_tip(&self, session: &str) -> Result<TranscriptTip, MembraneError> {
+        Off::absent().transcript_tip(session)
     }
 }
 
@@ -419,63 +603,21 @@ impl MembraneCli {
         &self.binary
     }
 
-    /// Discovery order: env override, `notch-state.json`
-    /// `membraneBinary.path`, a fresh `resident.json` `binary`, then Pulse's installed
-    /// Helpers path; `None` when Pulse is not installed.
+    /// The first candidate of [`candidates`], unverified; `None` when no payload is on the
+    /// machine. Touches the filesystem only. [`locate_verified`] is what decides whether it runs.
     pub fn locate() -> Option<PathBuf> {
-        Self::locate_with(
-            std::env::var_os(BIN_ENV),
-            std::env::var_os("LOCALAPPDATA"),
-            std::env::var_os("HOME"),
-        )
+        candidates(&LocatorRoots::installed())
+            .into_iter()
+            .next()
+            .map(|candidate| candidate.binary)
     }
 
-    pub fn locate_with(
-        env_bin: Option<OsString>,
-        local_app_data: Option<OsString>,
-        home: Option<OsString>,
-    ) -> Option<PathBuf> {
-        if let Some(bin) = env_bin.filter(|b| !b.is_empty()) {
-            let path = PathBuf::from(bin);
-            return path.is_file().then_some(path);
-        }
-        if let Some(path) = notch_state_binary(local_app_data.as_deref(), home.as_deref()) {
-            return Some(path);
-        }
-        if let Some(path) = resident_binary(local_app_data.as_deref(), home.as_deref()) {
-            return Some(path);
-        }
-        let mut candidates: Vec<PathBuf> = Vec::new();
-        if cfg!(windows) {
-            if let Some(base) = local_app_data {
-                // pulse.nsi: InstallDir "$LOCALAPPDATA\Programs\Pulse"; Helpers\membrane.exe
-                candidates.push(PathBuf::from(base).join("Programs/Pulse/Helpers/membrane.exe"));
-            }
-        } else if cfg!(target_os = "macos") {
-            candidates.push(PathBuf::from(
-                "/Applications/Pulse.app/Contents/Helpers/membrane",
-            ));
-            if let Some(h) = home {
-                candidates.push(
-                    PathBuf::from(h).join("Applications/Pulse.app/Contents/Helpers/membrane"),
-                );
-            }
-        }
-        candidates.into_iter().find(|p| p.is_file())
-    }
-
-    /// A real backend when the binary is found, else [`Unavailable`].
+    /// A real backend when a payload is found and verified ([`locate_verified`]), else the
+    /// typed [`Off`] backend that names why not.
     pub fn backend() -> Box<dyn MembraneBackend> {
-        match Self::locate() {
-            Some(bin) => {
-                let cli = Self::new(bin);
-                if cli.verify().is_ok() {
-                    Box::new(cli)
-                } else {
-                    Box::new(Unavailable)
-                }
-            }
-            None => Box::new(Unavailable),
+        match locate_verified() {
+            Ok(payload) => Box::new(Self::new(payload.binary)),
+            Err(refusal) => Box::new(Off::from(&refusal)),
         }
     }
 
@@ -566,8 +708,7 @@ impl MembraneCli {
     }
 }
 
-/// Typed reason Membrane context is not in use (R21). Additive: [`OFF_REASON`] and the
-/// [`MembraneError`] variants stay as they are; this is derived from them.
+/// Typed reason Membrane context is not in use (R21, rightkit#2102).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MembraneOutcome {
     /// Turned off by the person or the host.
@@ -582,12 +723,57 @@ pub enum MembraneOutcome {
     Unavailable,
 }
 
+impl MembraneOutcome {
+    /// The stable token of this outcome, as status documents carry it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Absent => "absent",
+            Self::Incompatible => "incompatible",
+            Self::Untrusted => "untrusted",
+            Self::Unavailable => "unavailable",
+        }
+    }
+
+    /// The reason text of this outcome: `off: <token>` and, after a second colon, what it
+    /// means. [`Self::from_off_reason`] reads the token back, so a detail may follow the text.
+    pub const fn off_reason(self) -> &'static str {
+        match self {
+            Self::Disabled => "off: disabled: Membrane context is turned off",
+            Self::Absent => OFF_REASON,
+            Self::Incompatible => "off: incompatible: Membrane speaks another protocol version",
+            Self::Untrusted => "off: untrusted: Membrane did not verify",
+            Self::Unavailable => "off: unavailable: Membrane did not answer",
+        }
+    }
+
+    /// The outcome an `off: <token>...` reason text names; `None` for any other text.
+    pub fn from_off_reason(reason: &str) -> Option<Self> {
+        let rest = reason.trim_start().strip_prefix("off:")?.trim_start();
+        let token = rest
+            .split(|c: char| c == ':' || c.is_whitespace())
+            .next()
+            .unwrap_or("");
+        [
+            Self::Disabled,
+            Self::Absent,
+            Self::Incompatible,
+            Self::Untrusted,
+            Self::Unavailable,
+        ]
+        .into_iter()
+        .find(|outcome| outcome.as_str() == token)
+    }
+}
+
 impl MembraneError {
-    /// The typed outcome of this error. MARKER (R20, Pulse P1): `Untrusted` is produced once the
-    /// neutral locator verifies owner, artifact and protocol; until then no error maps to it.
+    /// The typed outcome of this error. [`MembraneError::Unavailable`] carries an off reason and
+    /// its token decides: a payload that was refused is untrusted or incompatible, not absent.
     pub fn outcome(&self) -> MembraneOutcome {
         match self {
-            Self::Unavailable(_) => MembraneOutcome::Absent,
+            Self::Unavailable(reason) => {
+                MembraneOutcome::from_off_reason(reason).unwrap_or(MembraneOutcome::Absent)
+            }
             Self::UnsupportedSchema { .. } => MembraneOutcome::Incompatible,
             Self::NotAvailable(_)
             | Self::Spawn(_)
@@ -601,14 +787,10 @@ impl MembraneError {
     }
 }
 
-/// Typed outcome for the `off_reason` text of a [`ContextPull`]: [`OFF_REASON`] is absent, any
-/// other reason is unavailable.
+/// Typed outcome for the `off_reason` text of a [`ContextPull`]: the token of an `off: <token>`
+/// reason, and unavailable for any other text (Membrane's own exit-3 reasons).
 pub fn off_reason_outcome(reason: &str) -> MembraneOutcome {
-    if reason == OFF_REASON {
-        MembraneOutcome::Absent
-    } else {
-        MembraneOutcome::Unavailable
-    }
+    MembraneOutcome::from_off_reason(reason).unwrap_or(MembraneOutcome::Unavailable)
 }
 
 /// Exit code to error (README "Exit codes"); stderr is one `membrane: <reason>` line.
@@ -1079,54 +1261,691 @@ fn adapt_result(out: &str, base: &str) -> Result<Value, MembraneError> {
         .ok_or_else(|| MembraneError::Parse("missing field `result`".to_owned()))
 }
 
-/// Pulse's notch state folder: Windows `%LOCALAPPDATA%\Pulse`, Mac
-/// `~/Library/Application Support/Pulse` (`pulse/core/src/usage_snapshot.rs`,
-/// `app_manager.rs`).
-fn notch_state_path(
-    local_app_data: Option<&std::ffi::OsStr>,
-    home: Option<&std::ffi::OsStr>,
-) -> Option<PathBuf> {
-    if cfg!(windows) {
-        local_app_data.map(|b| PathBuf::from(b).join("Pulse/notch-state.json"))
-    } else {
-        home.map(|h| PathBuf::from(h).join("Library/Application Support/Pulse/notch-state.json"))
+/// Where a payload candidate was found, in discovery order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PayloadSource {
+    /// The binary a fresh `resident.json` names: the one that is serving.
+    Resident,
+    /// Pulse's installed Helpers copy.
+    PulseHelpers,
+    /// The shared runtime, `<suite>/tools/membrane-runtime/current`.
+    SharedRuntime,
+}
+
+impl PayloadSource {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Resident => "resident",
+            Self::PulseHelpers => "pulse_helpers",
+            Self::SharedRuntime => "shared_runtime",
+        }
     }
 }
 
-/// `membraneBinary.path` of `notch-state.json`, when it names an existing file
-/// (`{"path": null, "reason": ..}` means not installed).
-fn notch_state_binary(
-    local_app_data: Option<&std::ffi::OsStr>,
-    home: Option<&std::ffi::OsStr>,
-) -> Option<PathBuf> {
-    let text = std::fs::read_to_string(notch_state_path(local_app_data, home)?).ok()?;
-    let doc: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
-    let path = PathBuf::from(doc.pointer("/membraneBinary/path")?.as_str()?);
-    path.is_file().then_some(path)
+/// A payload found on disk, not yet verified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PayloadCandidate {
+    pub binary: PathBuf,
+    pub source: PayloadSource,
 }
 
-/// `binary` of a fresh `resident.json` (README "Finding the binary" step 1). Staleness is
-/// judged by `ts` (Unix ms) only; a dead pid with a fresh `ts` cannot occur within 30 s of
-/// the resident's 10 s refresh except right after a crash, and the `is_file` check still holds.
-fn resident_binary(
-    local_app_data: Option<&std::ffi::OsStr>,
-    home: Option<&std::ffi::OsStr>,
-) -> Option<PathBuf> {
-    let state = match std::env::var_os("MEMBRANE_STATE_ROOT") {
-        Some(root) if !root.is_empty() => PathBuf::from(root),
-        _ if cfg!(windows) => PathBuf::from(local_app_data?).join("Orthic Labs/Membrane/state"),
-        _ => PathBuf::from(home?).join("Library/Application Support/Orthic Labs/Membrane/state"),
-    };
-    let text = std::fs::read_to_string(state.join("resident.json")).ok()?;
+/// The folders discovery reads. [`LocatorRoots::installed`] is the machine's own; a test passes
+/// folders of its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocatorRoots {
+    /// Membrane's state root (`<data base>/Orthic Labs/Membrane/state`), which holds
+    /// `resident.json`.
+    pub membrane_state: Option<PathBuf>,
+    /// Folders that hold Pulse's installed copy.
+    pub pulse_helpers: Vec<PathBuf>,
+    /// `<suite>/tools/membrane-runtime/current`.
+    pub shared_runtime: Option<PathBuf>,
+}
+
+impl LocatorRoots {
+    /// The installed locations. The Membrane state root and Pulse's per-user install follow the
+    /// profile folders (`LOCALAPPDATA` on Windows, `HOME` elsewhere), as Membrane and Pulse's
+    /// installer resolve them; the shared runtime is where the host's checks say the suite root
+    /// puts it ([`install_host_checks`]). No variable names a binary.
+    pub fn installed() -> Self {
+        let profile = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+        let local_app_data = profile("LOCALAPPDATA");
+        let home = profile("HOME");
+        let membrane_state = if cfg!(windows) {
+            local_app_data
+                .as_ref()
+                .map(|base| PathBuf::from(base).join("Orthic Labs/Membrane/state"))
+        } else {
+            home.as_ref().map(|home| {
+                PathBuf::from(home).join("Library/Application Support/Orthic Labs/Membrane/state")
+            })
+        };
+        let mut pulse_helpers = Vec::new();
+        if cfg!(windows) {
+            // pulse.nsi: InstallDir "$LOCALAPPDATA\Programs\Pulse"; Helpers\membrane.exe
+            if let Some(base) = &local_app_data {
+                pulse_helpers.push(PathBuf::from(base).join("Programs/Pulse/Helpers"));
+            }
+        } else if cfg!(target_os = "macos") {
+            pulse_helpers.push(PathBuf::from("/Applications/Pulse.app/Contents/Helpers"));
+            if let Some(home) = &home {
+                pulse_helpers
+                    .push(PathBuf::from(home).join("Applications/Pulse.app/Contents/Helpers"));
+            }
+        }
+        let shared_runtime = HOST_CHECKS
+            .get()
+            .and_then(|checks| checks.shared_runtime_dir.clone());
+        Self {
+            membrane_state,
+            pulse_helpers,
+            shared_runtime,
+        }
+    }
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+/// The payloads on this machine, in discovery order: the serving resident's binary first (a
+/// `membrane` call reaches a resident only when it is the caller's own executable, so the copy
+/// that serves is the copy to run), then Pulse's installed copy, then the shared runtime. Each
+/// is an existing file; none is verified.
+pub fn candidates(roots: &LocatorRoots) -> Vec<PayloadCandidate> {
+    let mut wanted: Vec<PayloadCandidate> = Vec::new();
+    if let Some(binary) = roots.membrane_state.as_deref().and_then(resident_binary) {
+        wanted.push(PayloadCandidate {
+            binary,
+            source: PayloadSource::Resident,
+        });
+    }
+    for helpers in &roots.pulse_helpers {
+        wanted.push(PayloadCandidate {
+            binary: helpers.join(BINARY_NAME),
+            source: PayloadSource::PulseHelpers,
+        });
+    }
+    if let Some(current) = &roots.shared_runtime {
+        wanted.push(PayloadCandidate {
+            binary: current.join(BINARY_NAME),
+            source: PayloadSource::SharedRuntime,
+        });
+    }
+    let mut found: Vec<PayloadCandidate> = Vec::new();
+    for candidate in wanted {
+        if candidate.binary.is_file()
+            && !found
+                .iter()
+                .any(|kept| same_file(&kept.binary, &candidate.binary))
+        {
+            found.push(candidate);
+        }
+    }
+    found
+}
+
+/// Whether `resident.json` under `state_root` is fresh: a resident wrote it within the last 30 s
+/// (it refreshes every 10 s), so one is serving.
+pub fn resident_is_fresh(state_root: &Path) -> bool {
+    fresh_resident_document(state_root).is_some()
+}
+
+fn fresh_resident_document(state_root: &Path) -> Option<Value> {
+    let text = std::fs::read_to_string(state_root.join("resident.json")).ok()?;
     let doc: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
     let ts = u128::from(doc.get("ts")?.as_u64()?);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()?
         .as_millis();
-    if now.saturating_sub(ts) > RESIDENT_STALE_MS {
-        return None;
+    (now.saturating_sub(ts) <= RESIDENT_STALE_MS).then_some(doc)
+}
+
+/// `binary` of a fresh `resident.json`. Staleness is judged by `ts` (Unix ms) only; the name is
+/// a claim like any other and passes [`verify_payload`] before it is run.
+fn resident_binary(state_root: &Path) -> Option<PathBuf> {
+    let doc = fresh_resident_document(state_root)?;
+    Some(PathBuf::from(doc.get("binary")?.as_str()?))
+}
+
+/// What verification established about a candidate. All three must hold before it is used.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TrustCheck {
+    /// The file belongs to the current user (or root) and no other user can write it.
+    pub owner_verified: bool,
+    /// The OS code signature is the suite's, and a shared runtime matches its manifest.
+    pub artifact_verified: bool,
+    /// `membrane where --json` answered a protocol this adapter speaks, for this binary.
+    pub protocol_verified: bool,
+}
+
+impl TrustCheck {
+    /// `None` when all three hold, else the typed refusal: a failed owner or artifact check is
+    /// untrusted; a protocol mismatch alone is incompatible.
+    pub const fn refusal(self) -> Option<MembraneOutcome> {
+        if !self.owner_verified || !self.artifact_verified {
+            Some(MembraneOutcome::Untrusted)
+        } else if !self.protocol_verified {
+            Some(MembraneOutcome::Incompatible)
+        } else {
+            None
+        }
     }
-    let path = PathBuf::from(doc.get("binary")?.as_str()?);
-    path.is_file().then_some(path)
+}
+
+/// A payload that passed [`verify_payload`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedPayload {
+    /// The canonical path that was verified. Run this one, not the candidate's spelling of it.
+    pub binary: PathBuf,
+    pub source: PayloadSource,
+    /// `sha256:<hex>` of the executable as it was verified. `None` only when no host checks
+    /// are installed, which a shared runtime never passes.
+    pub artifact_digest: Option<String>,
+    pub trust: TrustCheck,
+    /// What `membrane where --json` reported.
+    pub info: WhereInfo,
+}
+
+/// Why no payload is in use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PayloadRefusal {
+    pub outcome: MembraneOutcome,
+    /// How far verification got.
+    pub trust: TrustCheck,
+    /// What failed, in words. Empty for [`MembraneOutcome::Absent`].
+    pub detail: String,
+    /// The candidate that was refused; `None` when there was none.
+    pub binary: Option<PathBuf>,
+    pub source: Option<PayloadSource>,
+}
+
+impl PayloadRefusal {
+    /// No payload is on the machine.
+    pub fn absent() -> Self {
+        Self {
+            outcome: MembraneOutcome::Absent,
+            trust: TrustCheck::default(),
+            detail: String::new(),
+            binary: None,
+            source: None,
+        }
+    }
+
+    /// The reason text: the outcome's `off: <token>: ...`, with the detail in brackets.
+    pub fn reason(&self) -> String {
+        if self.detail.is_empty() {
+            self.outcome.off_reason().to_owned()
+        } else {
+            format!("{} ({})", self.outcome.off_reason(), self.detail)
+        }
+    }
+}
+
+#[cfg(unix)]
+fn owner_check(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(path)
+        .map_err(|error| format!("cannot read the payload's owner ({})", error.kind()))?;
+    // SAFETY: geteuid takes no arguments and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    if meta.uid() != me && meta.uid() != 0 {
+        return Err("the payload belongs to another user".to_owned());
+    }
+    if meta.mode() & 0o022 != 0 {
+        return Err("the payload can be written by other users".to_owned());
+    }
+    Ok(())
+}
+
+/// Windows: the payload must lie inside this user's local application data, where Pulse's
+/// per-user install and the suite root are. That is a placement check; the file's security
+/// descriptor is not read here, and the Authenticode check that follows is what binds the bytes.
+#[cfg(windows)]
+fn owner_check(path: &Path) -> Result<(), String> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "this user's local application data folder is unknown".to_owned())?;
+    let base = PathBuf::from(base).canonicalize().map_err(|error| {
+        format!(
+            "cannot resolve this user's local application data folder ({})",
+            error.kind()
+        )
+    })?;
+    if path.starts_with(&base) {
+        Ok(())
+    } else {
+        Err("the payload is outside this user's local application data".to_owned())
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn owner_check(_: &Path) -> Result<(), String> {
+    Err("the payload's owner cannot be checked on this platform".to_owned())
+}
+
+/// The OS code signature against the suite's identity. Returns the path to run.
+#[cfg(target_os = "macos")]
+fn signature_check(path: &Path) -> Result<PathBuf, String> {
+    rightkit_child_process::verify_team_signature(path, ORTHIC_MAC_TEAM_ID)
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(windows)]
+fn signature_check(path: &Path) -> Result<PathBuf, String> {
+    let checks = HOST_CHECKS
+        .get()
+        .ok_or_else(|| "the host installed no Authenticode check".to_owned())?;
+    (checks.authenticode)(path, ORTHIC_WINDOWS_SIGNER_CN).map(|()| path.to_path_buf())
+}
+
+/// No signed Membrane payload exists for another platform, so none is trusted there.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn signature_check(_: &Path) -> Result<PathBuf, String> {
+    Err("no signing identity exists for Membrane on this platform".to_owned())
+}
+
+/// `sha256:<hex>` of the executable. A shared runtime must also match the SHA-256 (and the
+/// size, when recorded) its installed `manifest.json` gives for [`BINARY_NAME`]; Pulse's own
+/// copy has no per-file manifest and stands on its code signature.
+fn artifact_digest(binary: &Path, source: PayloadSource) -> Result<Option<String>, String> {
+    artifact_digest_with(
+        binary,
+        source,
+        HOST_CHECKS.get().map(|checks| checks.sha256_file),
+    )
+}
+
+fn artifact_digest_with(
+    binary: &Path,
+    source: PayloadSource,
+    sha256_file: Option<Sha256File>,
+) -> Result<Option<String>, String> {
+    let Some(sha256_file) = sha256_file else {
+        return if source == PayloadSource::SharedRuntime {
+            Err("the host installed no SHA-256 check for the shared runtime".to_owned())
+        } else {
+            Ok(None)
+        };
+    };
+    let (digest, size) = sha256_file(binary)
+        .map_err(|error| format!("cannot hash the payload ({})", error.kind()))?;
+    if source == PayloadSource::SharedRuntime {
+        let manifest = binary
+            .parent()
+            .map(|dir| dir.join("manifest.json"))
+            .ok_or_else(|| "the shared runtime has no folder".to_owned())?;
+        let text = std::fs::read_to_string(&manifest).map_err(|error| {
+            format!(
+                "the shared runtime has no readable manifest ({})",
+                error.kind()
+            )
+        })?;
+        let doc: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+            .map_err(|_| "the shared runtime's manifest is not JSON".to_owned())?;
+        let entry = doc
+            .get("files")
+            .and_then(Value::as_array)
+            .and_then(|files| {
+                files
+                    .iter()
+                    .find(|file| file.get("path").and_then(Value::as_str) == Some(BINARY_NAME))
+            })
+            .ok_or_else(|| "the shared runtime's manifest does not list the payload".to_owned())?;
+        let recorded = entry.get("sha256").and_then(Value::as_str).ok_or_else(|| {
+            "the shared runtime's manifest gives the payload no SHA-256".to_owned()
+        })?;
+        if !recorded.eq_ignore_ascii_case(&digest) {
+            return Err("the payload does not match its manifest's SHA-256".to_owned());
+        }
+        if entry
+            .get("size")
+            .and_then(Value::as_u64)
+            .is_some_and(|recorded| recorded != size)
+        {
+            return Err("the payload does not match its manifest's size".to_owned());
+        }
+    }
+    Ok(Some(format!("sha256:{digest}")))
+}
+
+/// Verify one candidate: owner, then artifact, and only then run it to ask its protocol
+/// (`membrane where --json`, whose `binary` must be the path that was run). Nothing unverified
+/// is executed.
+pub fn verify_payload(candidate: &PayloadCandidate) -> Result<VerifiedPayload, PayloadRefusal> {
+    let refuse = |trust: TrustCheck, outcome: MembraneOutcome, detail: String| PayloadRefusal {
+        outcome,
+        trust,
+        detail,
+        binary: Some(candidate.binary.clone()),
+        source: Some(candidate.source),
+    };
+    let mut trust = TrustCheck::default();
+    let canonical = match candidate.binary.canonicalize() {
+        Ok(path) if path.is_file() => path,
+        Ok(_) => {
+            return Err(refuse(
+                trust,
+                MembraneOutcome::Untrusted,
+                "the payload is not a regular file".to_owned(),
+            ))
+        }
+        Err(error) => {
+            return Err(refuse(
+                trust,
+                MembraneOutcome::Untrusted,
+                format!("cannot resolve the payload path ({})", error.kind()),
+            ))
+        }
+    };
+    if let Err(detail) = owner_check(&canonical) {
+        return Err(refuse(trust, MembraneOutcome::Untrusted, detail));
+    }
+    trust.owner_verified = true;
+    let binary = match signature_check(&canonical) {
+        Ok(binary) => binary,
+        Err(detail) => return Err(refuse(trust, MembraneOutcome::Untrusted, detail)),
+    };
+    let artifact_digest = match artifact_digest(&binary, candidate.source) {
+        Ok(digest) => digest,
+        Err(detail) => return Err(refuse(trust, MembraneOutcome::Untrusted, detail)),
+    };
+    trust.artifact_verified = true;
+    match MembraneCli::new(binary.clone()).verify() {
+        Ok(info) => {
+            trust.protocol_verified = true;
+            Ok(VerifiedPayload {
+                binary,
+                source: candidate.source,
+                artifact_digest,
+                trust,
+                info,
+            })
+        }
+        // An answer this adapter cannot read, or one that names another binary, is a protocol
+        // mismatch; no answer at all is a verified payload that is not available.
+        Err(error @ (MembraneError::UnsupportedSchema { .. } | MembraneError::Parse(_))) => Err(
+            refuse(trust, MembraneOutcome::Incompatible, error.to_string()),
+        ),
+        Err(error) => Err(refuse(
+            trust,
+            MembraneOutcome::Unavailable,
+            error.to_string(),
+        )),
+    }
+}
+
+/// The first candidate that verifies. When none does, the refusal of the first one tried (the
+/// one discovery preferred), or [`PayloadRefusal::absent`] when there was no candidate.
+pub fn verify_candidates(
+    candidates: &[PayloadCandidate],
+) -> Result<VerifiedPayload, PayloadRefusal> {
+    let mut first: Option<PayloadRefusal> = None;
+    for candidate in candidates {
+        match verify_payload(candidate) {
+            Ok(payload) => return Ok(payload),
+            Err(refusal) => {
+                if first.is_none() {
+                    first = Some(refusal);
+                }
+            }
+        }
+    }
+    Err(first.unwrap_or_else(PayloadRefusal::absent))
+}
+
+/// Find the installed payload and verify it (R20).
+pub fn locate_verified() -> Result<VerifiedPayload, PayloadRefusal> {
+    verify_candidates(&candidates(&LocatorRoots::installed()))
+}
+
+#[cfg(test)]
+mod locator_tests {
+    use super::*;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rk-membrane-locator-{label}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    fn now_ms() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn outcome_tokens_round_trip_through_the_reason_text() {
+        for outcome in [
+            MembraneOutcome::Disabled,
+            MembraneOutcome::Absent,
+            MembraneOutcome::Incompatible,
+            MembraneOutcome::Untrusted,
+            MembraneOutcome::Unavailable,
+        ] {
+            assert_eq!(
+                MembraneOutcome::from_off_reason(outcome.off_reason()),
+                Some(outcome)
+            );
+            let with_detail = format!("{} (some detail: here)", outcome.off_reason());
+            assert_eq!(
+                MembraneOutcome::from_off_reason(&with_detail),
+                Some(outcome)
+            );
+        }
+        assert_eq!(
+            MembraneOutcome::from_off_reason("off: pulse not installed"),
+            None
+        );
+        assert_eq!(MembraneOutcome::from_off_reason("recall is off"), None);
+        assert_eq!(
+            off_reason_outcome("not enrolled"),
+            MembraneOutcome::Unavailable
+        );
+        assert_eq!(off_reason_outcome(OFF_REASON), MembraneOutcome::Absent);
+    }
+
+    #[test]
+    fn a_refused_payload_is_not_reported_absent() {
+        let refusal = PayloadRefusal {
+            outcome: MembraneOutcome::Untrusted,
+            trust: TrustCheck::default(),
+            detail: "the payload belongs to another user".to_owned(),
+            binary: None,
+            source: None,
+        };
+        let error = MembraneError::Unavailable(refusal.reason());
+        assert_eq!(error.outcome(), MembraneOutcome::Untrusted);
+        assert_eq!(
+            MembraneError::Unavailable(OFF_REASON.to_owned()).outcome(),
+            MembraneOutcome::Absent
+        );
+        assert_eq!(Off::from(&refusal).outcome(), MembraneOutcome::Untrusted);
+    }
+
+    #[test]
+    fn trust_check_refusals_are_typed() {
+        let all = TrustCheck {
+            owner_verified: true,
+            artifact_verified: true,
+            protocol_verified: true,
+        };
+        assert_eq!(all.refusal(), None);
+        assert_eq!(
+            TrustCheck {
+                protocol_verified: false,
+                ..all
+            }
+            .refusal(),
+            Some(MembraneOutcome::Incompatible)
+        );
+        assert_eq!(
+            TrustCheck {
+                artifact_verified: false,
+                ..all
+            }
+            .refusal(),
+            Some(MembraneOutcome::Untrusted)
+        );
+        assert_eq!(
+            TrustCheck::default().refusal(),
+            Some(MembraneOutcome::Untrusted)
+        );
+    }
+
+    #[test]
+    fn discovery_prefers_the_serving_resident_then_pulse_then_the_shared_runtime() {
+        let root = temp_dir("order");
+        let state = root.join("state");
+        let helpers = root.join("Helpers");
+        let shared = root.join("tools/membrane-runtime/current");
+        let serving = root.join("serving");
+        for dir in [&state, &helpers, &shared, &serving] {
+            std::fs::create_dir_all(dir).expect("dir");
+        }
+        for dir in [&helpers, &shared, &serving] {
+            std::fs::write(dir.join(BINARY_NAME), b"x").expect("binary");
+        }
+        let roots = LocatorRoots {
+            membrane_state: Some(state.clone()),
+            pulse_helpers: vec![helpers.clone()],
+            shared_runtime: Some(shared.clone()),
+        };
+        // No resident.json: Pulse's copy, then the shared runtime.
+        let sources: Vec<PayloadSource> = candidates(&roots).iter().map(|c| c.source).collect();
+        assert_eq!(
+            sources,
+            vec![PayloadSource::PulseHelpers, PayloadSource::SharedRuntime]
+        );
+        // A fresh resident.json naming a third copy comes first.
+        let doc = serde_json::json!({
+            "ts": now_ms(),
+            "binary": serving.join(BINARY_NAME).to_string_lossy(),
+        });
+        std::fs::write(state.join("resident.json"), doc.to_string()).expect("resident.json");
+        assert!(resident_is_fresh(&state));
+        let found = candidates(&roots);
+        assert_eq!(found.len(), 3);
+        assert_eq!(found[0].source, PayloadSource::Resident);
+        // A resident serving Pulse's own copy is one candidate, not two.
+        let doc = serde_json::json!({
+            "ts": now_ms(),
+            "binary": helpers.join(BINARY_NAME).to_string_lossy(),
+        });
+        std::fs::write(state.join("resident.json"), doc.to_string()).expect("resident.json");
+        let found = candidates(&roots);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].source, PayloadSource::Resident);
+        // A stale record names nothing.
+        let doc = serde_json::json!({
+            "ts": now_ms().saturating_sub(120_000),
+            "binary": serving.join(BINARY_NAME).to_string_lossy(),
+        });
+        std::fs::write(state.join("resident.json"), doc.to_string()).expect("resident.json");
+        assert!(!resident_is_fresh(&state));
+        assert_eq!(candidates(&roots)[0].source, PayloadSource::PulseHelpers);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn no_candidate_is_absent_and_an_unsigned_file_is_never_run() {
+        assert_eq!(
+            verify_candidates(&[]).expect_err("absent").outcome,
+            MembraneOutcome::Absent
+        );
+        let root = temp_dir("unsigned");
+        let binary = root.join(BINARY_NAME);
+        std::fs::write(&binary, b"#!/bin/sh\nexit 0\n").expect("binary");
+        let refusal = verify_payload(&PayloadCandidate {
+            binary,
+            source: PayloadSource::PulseHelpers,
+        })
+        .expect_err("an unsigned file is refused");
+        assert_eq!(refusal.outcome, MembraneOutcome::Untrusted);
+        assert!(!refusal.trust.artifact_verified);
+        assert!(!refusal.trust.protocol_verified);
+        assert_eq!(
+            MembraneOutcome::from_off_reason(&refusal.reason()),
+            Some(MembraneOutcome::Untrusted)
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_payload_other_users_can_write_fails_the_owner_check() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_dir("owner");
+        let binary = root.join(BINARY_NAME);
+        std::fs::write(&binary, b"x").expect("binary");
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o777)).expect("chmod");
+        let refusal = verify_payload(&PayloadCandidate {
+            binary: binary.clone(),
+            source: PayloadSource::PulseHelpers,
+        })
+        .expect_err("refused");
+        assert_eq!(refusal.outcome, MembraneOutcome::Untrusted);
+        assert!(!refusal.trust.owner_verified);
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert!(owner_check(&binary.canonicalize().expect("canonical")).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_shared_runtime_must_match_its_manifest() {
+        // A stand-in for the host's SHA-256: the length decides the digest.
+        fn fake_sha256(path: &Path) -> std::io::Result<(String, u64)> {
+            let len = std::fs::metadata(path)?.len();
+            Ok((format!("{len:064x}"), len))
+        }
+        let hash: Option<Sha256File> = Some(fake_sha256);
+        let root = temp_dir("manifest");
+        let binary = root.join(BINARY_NAME);
+        std::fs::write(&binary, b"payload bytes").expect("binary");
+        // No manifest.
+        assert!(artifact_digest_with(&binary, PayloadSource::SharedRuntime, hash).is_err());
+        // Pulse's copy needs none.
+        let digest = artifact_digest_with(&binary, PayloadSource::PulseHelpers, hash)
+            .expect("digest")
+            .expect("a digest");
+        assert!(digest.starts_with("sha256:"));
+        let hex = digest.trim_start_matches("sha256:").to_owned();
+        let write = |sha: &str, size: u64| {
+            let doc = serde_json::json!({
+                "id": SHARED_RUNTIME_KIND,
+                "version": "1",
+                "files": [{"path": BINARY_NAME, "sha256": sha, "size": size}],
+            });
+            std::fs::write(root.join("manifest.json"), doc.to_string()).expect("manifest");
+        };
+        write(&hex, 13);
+        assert_eq!(
+            artifact_digest_with(&binary, PayloadSource::SharedRuntime, hash).expect("matches"),
+            Some(digest)
+        );
+        write(&hex, 14);
+        assert!(artifact_digest_with(&binary, PayloadSource::SharedRuntime, hash).is_err());
+        write(&"0".repeat(64), 13);
+        assert!(artifact_digest_with(&binary, PayloadSource::SharedRuntime, hash).is_err());
+        // With no host checks a shared runtime is refused and Pulse's copy has no digest.
+        assert!(artifact_digest_with(&binary, PayloadSource::SharedRuntime, None).is_err());
+        assert_eq!(
+            artifact_digest_with(&binary, PayloadSource::PulseHelpers, None),
+            Ok(None)
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

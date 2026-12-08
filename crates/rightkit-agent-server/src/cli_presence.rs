@@ -50,6 +50,22 @@ fn presence_allowed_for_label(label: &str, service_host_selected: bool) -> bool 
     label != "run" || service_host_selected
 }
 
+/// Whether this process is a hosting client (R26, rightkit#2104; CodeRight RL15 rule 2): one a
+/// person can see, which is what lets a daemon host Membrane's resident. Decided here, at the
+/// attach site, from the command (`label` is passed by the code that attaches, never by the
+/// user) and a terminal check; no argument, environment variable or setting is read. The
+/// interactive terminal app and an interactive `run` are hosting clients when they are on a
+/// terminal. `mcp-server`, `acp-server`, `recipe-run`, anything else, and any attach that is not
+/// on a terminal (a pipe, a schedule) never are.
+fn hosting_client_for(label: &str, on_terminal: bool) -> bool {
+    on_terminal && matches!(label, "interactive" | "run")
+}
+
+fn on_terminal() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+}
+
 /// One CLI process's registration with the daemon's client-presence tracker (the shared
 /// `rightkit_daemon::loopback::PresenceClient`: `POST /clients`, heartbeats on the granted
 /// cadence, a re-attach when the daemon forgot the client, `DELETE /clients/{id}` on detach).
@@ -104,11 +120,18 @@ fn loopback_record(
 
 async fn attach_cli_presence_to(base_url: &str, token: &str, label: &str) -> Option<PresenceGuard> {
     let record = loopback_record(base_url, token)?;
+    let hosting_client = hosting_client_for(label, on_terminal());
     let label = label.to_string();
     // The presence client is blocking (bounded retries and timeouts), so it attaches off the
     // async runtime.
     let client = tokio::task::spawn_blocking(move || {
-        rightkit_daemon::loopback::PresenceClient::attach(&record, "cli", Some(&label)).ok()
+        rightkit_daemon::loopback::PresenceClient::attach_as(
+            &record,
+            "cli",
+            Some(&label),
+            hosting_client,
+        )
+        .ok()
     })
     .await
     .ok()??;
@@ -583,6 +606,30 @@ fn acquire_autostart_claim() -> Option<rightkit_fs::FileLock> {
                 app = crate::host_identity::app()
             );
             None
+        }
+    }
+}
+
+#[cfg(test)]
+mod hosting_client_tests {
+    use super::hosting_client_for;
+
+    #[test]
+    fn only_the_terminal_app_and_an_interactive_run_on_a_terminal_are_hosting_clients() {
+        assert!(hosting_client_for("interactive", true));
+        assert!(hosting_client_for("run", true));
+        // Not on a terminal: a pipe, a schedule, a script.
+        assert!(!hosting_client_for("interactive", false));
+        assert!(!hosting_client_for("run", false));
+        // Commands with no window never are, terminal or not.
+        for label in [
+            "mcp-server",
+            "acp-server",
+            "recipe-run",
+            "anything-else",
+            "",
+        ] {
+            assert!(!hosting_client_for(label, true));
         }
     }
 }

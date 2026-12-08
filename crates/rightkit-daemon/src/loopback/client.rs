@@ -341,6 +341,7 @@ pub struct PresenceClient {
     record: LoopbackRecord,
     kind: String,
     label: Option<String>,
+    hosting_client: bool,
     state: Mutex<Option<Attachment>>,
 }
 
@@ -352,10 +353,24 @@ impl PresenceClient {
         kind: &str,
         label: Option<&str>,
     ) -> Result<Self, PresenceError> {
+        Self::attach_as(record, kind, label, false)
+    }
+
+    /// As [`Self::attach`], stating whether this client is a hosting client: one a person can see
+    /// (R26). The caller decides that in code, from its own command and a terminal check, never
+    /// from an argument, an environment variable or anything else a user can set. The statement is
+    /// repeated on every re-attach.
+    pub fn attach_as(
+        record: &LoopbackRecord,
+        kind: &str,
+        label: Option<&str>,
+        hosting_client: bool,
+    ) -> Result<Self, PresenceError> {
         let client = Self {
             record: record.clone(),
             kind: kind.to_string(),
             label: label.map(str::to_string),
+            hosting_client,
             state: Mutex::new(None),
         };
         let first = client.attach_once();
@@ -396,12 +411,16 @@ impl PresenceClient {
     }
 
     fn attach_once(&self) -> Result<Attachment, PresenceError> {
-        let body = json!({
+        let mut body = json!({
             "kind": self.kind,
             "pid": std::process::id(),
             "label": self.label,
-        })
-        .to_string();
+        });
+        // Sent only when true, so a client that is not one sends the body it always sent.
+        if self.hosting_client {
+            body["hostingClient"] = Value::Bool(true);
+        }
+        let body = body.to_string();
         let reply = self.call("POST", "/clients", Some(body.as_bytes()))?;
         match reply.status {
             200 => {

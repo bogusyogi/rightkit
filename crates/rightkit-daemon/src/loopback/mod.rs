@@ -646,6 +646,8 @@ struct AttachBody {
     pid: i64,
     #[serde(default)]
     label: Option<String>,
+    #[serde(default, rename = "hostingClient")]
+    hosting_client: bool,
 }
 
 fn valid_client_id(id: &str) -> bool {
@@ -796,7 +798,7 @@ fn attach_client(presence: &Presence, request: &Request, now: Instant) -> Respon
     let Ok(body) = serde_json::from_slice::<AttachBody>(&request.body) else {
         return Response::empty(400);
     };
-    match presence.attach(&body.kind, body.pid, body.label, now) {
+    match presence.attach_as(&body.kind, body.pid, body.label, body.hosting_client, now) {
         Ok(grant) => Response::json(200, &grant.to_json()),
         Err(AttachError::BadKind) => Response::empty(400),
         Err(AttachError::Conflict) => Response::empty(409),

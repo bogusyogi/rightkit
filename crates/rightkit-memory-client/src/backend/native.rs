@@ -26,7 +26,9 @@ use crate::backend::types::{
     MemoryId, MemoryListRow, MemoryTier, Score,
 };
 use crate::membrane::{
-    ContextPull, MembraneBackend, MembraneCli, MembraneError, MemoryItem, Unavailable, OFF_REASON,
+    candidates, verify_candidates, ContextPull, LocatorRoots, MembraneBackend, MembraneCli,
+    MembraneError, MembraneOutcome, MemoryItem, Off, PayloadCandidate, PayloadRefusal, Unavailable,
+    VerifiedPayload, OFF_REASON,
 };
 use async_trait::async_trait;
 use serde_json::Value;
@@ -39,20 +41,53 @@ pub const NOT_AVAILABLE_VIA_CLI: &str = "not available via Membrane CLI (Orthic-
 
 static OFF: Unavailable = Unavailable;
 
+/// A payload that passed verification, with the adapter that runs it.
+struct Resolved {
+    cli: MembraneCli,
+    payload: VerifiedPayload,
+}
+
 enum Inner {
+    /// An explicit adapter (a test binary, a custom timeout): only the `where` check applies.
     Cli {
         cli: MembraneCli,
         /// `membrane where --json` check, run once on first use (never at construction).
         verified: OnceLock<Result<(), String>>,
     },
-    /// Pulse is not installed.
+    /// The installed payload: found at construction, verified (owner, artifact, protocol) once
+    /// on first use.
+    Located {
+        candidates: Vec<PayloadCandidate>,
+        resolved: OnceLock<Result<Resolved, PayloadRefusal>>,
+    },
+    /// No payload is on the machine.
     Off,
 }
 
 impl Inner {
+    fn resolved(&self) -> Option<&Result<Resolved, PayloadRefusal>> {
+        match self {
+            Inner::Located {
+                candidates,
+                resolved,
+            } => Some(resolved.get_or_init(|| {
+                verify_candidates(candidates).map(|payload| Resolved {
+                    cli: MembraneCli::new(payload.binary.clone()),
+                    payload,
+                })
+            })),
+            _ => None,
+        }
+    }
+
     fn backend(&self) -> Result<&dyn MembraneBackend, String> {
         match self {
             Inner::Off => Ok(&OFF),
+            Inner::Located { .. } => match self.resolved() {
+                Some(Ok(resolved)) => Ok(&resolved.cli),
+                Some(Err(refusal)) => Err(refusal.reason()),
+                None => Ok(&OFF),
+            },
             Inner::Cli { cli, verified } => {
                 match verified.get_or_init(|| cli.verify().map(|_| ()).map_err(|e| e.to_string())) {
                     Ok(()) => Ok(cli),
@@ -68,6 +103,10 @@ impl Inner {
     ) -> Result<T, MembraneError> {
         match self.backend() {
             Ok(backend) => f(backend),
+            // A refused payload carries its typed `off: <token>` reason as it is.
+            Err(reason) if MembraneOutcome::from_off_reason(&reason).is_some() => {
+                Err(MembraneError::Unavailable(reason))
+            }
             Err(reason) => Err(MembraneError::Unavailable(format!(
                 "off: membrane unusable: {reason}"
             ))),
@@ -82,14 +121,21 @@ pub struct MembraneHandle {
 }
 
 impl MembraneHandle {
-    /// Locate Pulse's `membrane` (env override, notch state, resident file, installed path).
-    /// Touches the filesystem only; the binary is verified lazily on first call.
+    /// Find the Membrane payload (R20): the serving resident's binary, Pulse's installed copy,
+    /// then the shared runtime. Touches the filesystem only; the payload is verified (owner,
+    /// artifact, protocol) lazily on first call, and nothing unverified is run.
     pub fn connect() -> Self {
-        match MembraneCli::locate() {
-            Some(binary) => Self::from_cli(MembraneCli::new(binary)),
-            None => Self {
-                inner: Arc::new(Inner::Off),
-            },
+        let candidates = candidates(&LocatorRoots::installed());
+        let inner = if candidates.is_empty() {
+            Inner::Off
+        } else {
+            Inner::Located {
+                candidates,
+                resolved: OnceLock::new(),
+            }
+        };
+        Self {
+            inner: Arc::new(inner),
         }
     }
 
@@ -100,19 +146,63 @@ impl MembraneHandle {
         SHARED.get_or_init(Self::connect).clone()
     }
 
-    /// The verified adapter, or `None` when Pulse is absent or the binary failed verification.
+    /// The verified adapter, or `None` when no payload is present or it failed verification.
     pub fn verified_cli(&self) -> Option<MembraneCli> {
         match &*self.inner {
             Inner::Off => None,
             Inner::Cli { cli, .. } => self.inner.backend().ok().map(|_| cli.clone()),
+            Inner::Located { .. } => match self.inner.resolved() {
+                Some(Ok(resolved)) => Some(resolved.cli.clone()),
+                _ => None,
+            },
         }
     }
 
-    /// Shareable `MembraneBackend`: the verified CLI, else `Unavailable`.
+    /// The payload in use, as verification established it (its canonical path, where it was
+    /// found and its digest). `None` for an explicit adapter, an absent payload and a refused
+    /// one. May run the verification (bounded).
+    pub fn verified_payload(&self) -> Option<VerifiedPayload> {
+        match self.inner.resolved() {
+            Some(Ok(resolved)) => Some(resolved.payload.clone()),
+            _ => None,
+        }
+    }
+
+    /// Why the installed payload is not in use: absent, or the refusal verification gave.
+    /// `None` when a payload is bound and for an explicit adapter. May run the verification.
+    pub fn refusal(&self) -> Option<PayloadRefusal> {
+        match &*self.inner {
+            Inner::Off => Some(PayloadRefusal::absent()),
+            Inner::Cli { .. } => None,
+            Inner::Located { .. } => match self.inner.resolved() {
+                Some(Err(refusal)) => Some(refusal.clone()),
+                _ => None,
+            },
+        }
+    }
+
+    /// The typed reason context is off (R21); `None` when a payload is bound. An explicit
+    /// adapter that failed its `where` check is unavailable. May run the verification.
+    pub fn outcome(&self) -> Option<MembraneOutcome> {
+        match &*self.inner {
+            Inner::Cli { .. } => self
+                .inner
+                .backend()
+                .err()
+                .map(|_| MembraneOutcome::Unavailable),
+            _ => self.refusal().map(|refusal| refusal.outcome),
+        }
+    }
+
+    /// Shareable `MembraneBackend`: the verified CLI, else the typed [`Off`] backend (which is
+    /// `Unavailable`'s behaviour with the real reason).
     pub fn backend_arc(&self) -> Arc<dyn MembraneBackend + Send + Sync> {
         match self.verified_cli() {
             Some(cli) => Arc::new(cli),
-            None => Arc::new(Unavailable),
+            None => match self.refusal() {
+                Some(refusal) => Arc::new(Off::from(&refusal)),
+                None => Arc::new(Unavailable),
+            },
         }
     }
 
@@ -126,15 +216,18 @@ impl MembraneHandle {
         }
     }
 
-    /// True when no Pulse binary was found.
+    /// True when no payload was found on the machine (the typed outcome `absent`). A payload that
+    /// was found and refused is not off in this sense: see [`Self::outcome`].
     pub fn is_off(&self) -> bool {
         matches!(*self.inner, Inner::Off)
     }
 
-    /// `off: pulse not installed`, or the verify failure. May run `membrane where` (bounded).
+    /// The `off: <token>: ...` reason (absent, or the refusal's), or an explicit adapter's verify
+    /// failure. May run the verification (bounded).
     pub fn off_reason(&self) -> Option<String> {
         match &*self.inner {
             Inner::Off => Some(OFF_REASON.to_owned()),
+            Inner::Located { .. } => self.refusal().map(|refusal| refusal.reason()),
             Inner::Cli { .. } => self
                 .inner
                 .backend()
@@ -608,13 +701,13 @@ impl MemoryBackend for MembraneMemoryBackend {
     }
 }
 
-/// True when no Pulse binary was found, so context runs off (`OFF_REASON`).
+/// True when no Membrane payload was found, so context runs off (`OFF_REASON`).
 pub fn context_is_off() -> bool {
     MembraneHandle::shared().is_off()
 }
 
-/// Connect to Pulse's Membrane. Pulse absent yields the explicit unavailable backend
-/// (`off: pulse not installed`); sessions keep running without memory.
+/// Connect to Membrane. No payload yields the explicit unavailable backend with the absent
+/// reason ([`OFF_REASON`]); sessions keep running without memory.
 pub fn connect_from_environment() -> Result<Arc<dyn MemoryBackend>, MemoryBackendError> {
     let handle = MembraneHandle::shared();
     if handle.is_off() {
