@@ -35,6 +35,20 @@ host_option!(
 );
 
 host_option!(
+    /// The browser client gets its own credential, never the daemon token (SBX-2,
+    /// rightkit#2109). With `true`, `{app} web` asks the daemon for a web credential and puts
+    /// that in the page URL's fragment: minted by the daemon, live for an hour (renewable by the
+    /// page, twelve hours at most), limited to the session routes and the workspace reads the
+    /// page uses, accepted only in the `Authorization` header and never on the LAN listener.
+    /// `POST /web/credential` and `POST /web/credential/renew` exist only with it on. `false`
+    /// (the default) is the earlier behaviour: the page URL carries the daemon token.
+    WEB_SCOPED_CREDENTIAL,
+    set_web_scoped_credential,
+    web_scoped_credential,
+    default = false
+);
+
+host_option!(
     /// The global `--yes` flag also means `--auto-approve` on `run`, `review` and `recipe run`.
     /// `true` (the default) keeps that meaning; `false` makes `--yes` only confirm destructive
     /// verbs and never change the permission mode.

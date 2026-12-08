@@ -113,6 +113,9 @@ pub fn build_router(state: DaemonState) -> Router {
     if crate::host_options::guest_shares() {
         management_routes = management_routes.merge(crate::guest_shares::share_routes());
     }
+    if crate::host_options::web_scoped_credential() && crate::api_web::web_client_enabled() {
+        management_routes = management_routes.merge(crate::web_credentials::credential_routes());
+    }
     let management_routes = management_routes
         .with_state(state)
         .layer(middleware::from_fn(
