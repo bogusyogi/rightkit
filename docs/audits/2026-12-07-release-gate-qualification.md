@@ -26,3 +26,27 @@ R2.2 T57 requires old row parity; G40/T81 requires no native compile in Class A.
 
 ## Owner resolution, December 7
 Step 0a run 47787454962: all four jobs green, including T67. Owner approved moving Swift diagnostic compilation to Class B and retaining noncompiling lock and manifest checks in A. The planner and classifier now place both Swift rows in the compile lane, release profile, using the existing broker seam; direct or obsolete internal Swift build rows fail closed. The existing diagnostic formatter is retained. No qualification stage changed authority. Actual T81 native admission/allowance remains unproved until producer RR-7 and hosted/native tests; no claim that Swift builds were executed here. #2114 files untouched. Standing owner rulings apply to subsequent contradictions; record in #2118. No added unit tests.
+
+## Go-live, 8 December (the RightKit audit lane owns the R2.2 migration from 03:05 Bangkok)
+
+Adrian's decision: go live with no week of shadow. Steps 3, 3b, 4, 5 and 6 run back to back, each as soon as its acceptance passes. Step 7 follows. One revert commit per step is kept until the first real release has gone through the new gate.
+
+- **Shadow, retention:** the receipt verifier requires the write-once `verdicts/<repoKey>/<commit>/<classASha256>.json` (RustRight 9aeb601). Proof run 47907402742: "First signed receipt still verifies after a second successful request for the same commit". At 48b5038 the same proof failed with `Class A evidence digest differs` (47903912850).
+- **Checkpoint 0 at the current head:** 24 of 24 audit checksums pass and all 429 mapped files exist. Seven files changed size since the audit. The eight candidates have no code caller by file name in RightKit or in 10 app clones.
+- **Step 1, `right-release scan` and `right-release steps` (main 57e13299c):** the step list is planned with the old gate's own context. For RightKit on Linux: 566 checks and 4 Cargo workspaces. Named differences (T57):
+  - `generated-docs` is left out; preflight G10 runs it.
+  - In the gate's copy, which carries no history, G28 and G30 run in preflight instead.
+- **Step 3, `--to check` through the RustRight gate (main ac3729684):** run 47916275652, RightKit cold, pass in 15 min 38 s. The same request again: cached 565 of 565, ran 0. With the app rules included it passes again (47953356023 on the tree that landed, 1af278b6).
+- **Step 3b, RightKit CI's Class A through the gate (main df1e1bbbd):** `scripts/ci/gate.mjs` no longer imports the scan runner.
+  - Named difference: the publish scans receipt (`run-deterministic-scans.mjs`) moves with publication at step 6.
+  - The landing push changed CI's global inputs, so its own plan job refused it, as every `ci.yml` change is. Acceptance is the next push's run.
+- **Found only in the new gate, and fixed:**
+  - missing planner context
+  - one dependency install per lock root
+  - a workspace's install relative to its folder
+  - the repository name in a copy with no remote
+  - history rules in a history-less copy
+  - a Tauri front end built as workspace setup
+  - a double `--no-run`
+- **Found by the new gate, failing in both gates:** clippy `manual_checked_ops` in `rightkit-agent-engine-core`. Fixed on main (a7770639e).
+- **Steps 4 to 6:** in progress. See #2118.
