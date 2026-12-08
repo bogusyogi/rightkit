@@ -2,7 +2,7 @@ use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{
-        sse::{Event, KeepAlive, KeepAliveStream, Sse},
+        sse::{Event, KeepAlive, Sse},
         IntoResponse, Json,
     },
 };
@@ -58,16 +58,13 @@ pub(crate) async fn get_events_sse(
     Path(id): Path<String>,
     Query(q): Query<AfterQuery>,
     headers: HeaderMap,
-) -> Result<
-    Sse<KeepAliveStream<tokio_stream::wrappers::ReceiverStream<Result<Event, Infallible>>>>,
-    axum::response::Response,
-> {
+) -> axum::response::Response {
     let Some(live) = state.get_session(&id) else {
         if !crate::auth::strict_owner_auth() {
             // Off: the bare 404 of before.
-            return Err(StatusCode::NOT_FOUND.into_response());
+            return StatusCode::NOT_FOUND.into_response();
         }
-        return Err(not_live_stream_answer(&state, &id).await.into_response());
+        return not_live_stream_answer(&state, &id).await.into_response();
     };
     // A negative cursor means "from the start", as `/events/replay` already treats it.
     // A standard SSE client reconnects with `Last-Event-ID` (the `id:` of the last frame it
@@ -234,7 +231,9 @@ pub(crate) async fn get_events_sse(
     });
 
     let stream = tokio_stream::wrappers::ReceiverStream::new(rx);
-    Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+    Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response()
 }
 /// The answer for a stream request on a session that is not live in memory (idle eviction or a
 /// restart; client API D14). Still `404`, now with a typed body so a client can tell "resume it"
