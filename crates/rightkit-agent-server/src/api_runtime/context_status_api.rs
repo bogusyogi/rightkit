@@ -53,9 +53,7 @@ async fn get_context_status(State(state): State<DaemonState>) -> Json<serde_json
         );
         object.insert(
             "host".into(),
-            serde_json::json!(host
-                .as_ref()
-                .map_or("none", |report| report.host.as_str())),
+            serde_json::json!(host.as_ref().map_or("none", |report| report.host.as_str())),
         );
         object.insert(
             "residentHostOption".into(),
