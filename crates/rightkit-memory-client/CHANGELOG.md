@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 (unpublished: waits for the owner's ruling on orthic#27)
+
+- **Breaking.** The Membrane locator is neutral and verified (R20, R21, rightkit#2101 #2102). The `pulse`-named lookup is gone: `BIN_ENV`, `OFF_REASON`, `Unavailable` and `locate_with` are removed.
+  - Locating Membrane answers typed outcomes instead of an off reason.
+  - On Unix, a payload's owner is checked against the effective user id (new dependency: `libc`, on Unix only).
+- CTX-2, LNK-2 and MBR-3 code paths, written behind options that are off (#2025).
+- The resident host is behind an option that is off by default (R26, rightkit#2104).
+
 ## 0.1.2
 
 - `memory_save` (feature `agent_host`) asks for approval for anything that did not come from the user's own session (`rightkit_agent_policy::memory_write_is_authorized`), tool output included. It asked only for content from outside (web or MCP). Stricter for every host.
