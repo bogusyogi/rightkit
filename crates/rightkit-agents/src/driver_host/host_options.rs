@@ -12,6 +12,11 @@
 //! `rightkit_agent_coding_tools::shell::set_strip_parent_claude_session_env` and
 //! `set_anchor_children_to_parent` to `true`.
 //!
+//! [`set_windows_job_best_effort`] is the one of these that weakens a guarantee: with it on, a
+//! vendor child whose process-limit job cannot be assigned runs without the cap. SBX-2
+//! (rightkit#2108) asks a host whose sandbox rests on that cap to leave it off, which is the
+//! default; a host that keeps it on reads [`uncapped_children`] and shows the sandbox as degraded.
+//!
 //! Two behaviours of the driver host follow options that `rightkit-agent-coding-tools` already
 //! owns, so this module has no copy of them: a vendor launch removes the variables of a parent
 //! Claude Code session when the host called
@@ -59,14 +64,81 @@ host_option!(
 
 host_option!(
     /// Windows: a failure to put a vendor CLI into the process-limit job object (the job is
-    /// already nested in another one, or the limit cannot be applied) is logged and the vendor
-    /// runs without that extra limit; the job still ends the process tree when it can be created.
+    /// already nested in another one, or the limit cannot be applied) lets the vendor run without
+    /// that extra limit; the job still ends the process tree when it can be created. Such a launch
+    /// is never silent: it is counted and kept ([`uncapped_children`]) so the host shows a
+    /// degraded sandbox, and logged as an error (SBX-2, rightkit#2108).
     /// `false` (the default) fails the launch when the job cannot be created or assigned, so a
-    /// vendor never runs unconfined by the job. Other platforms are unaffected.
+    /// vendor never runs unconfined by the job. A host whose sandbox guarantee rests on the cap
+    /// leaves this off. Other platforms are unaffected.
     WINDOWS_JOB_BEST_EFFORT,
     set_windows_job_best_effort,
     windows_job_best_effort
 );
+
+/// Vendor children that were launched without the engine's process-limit job since this process
+/// started, because the host chose [`set_windows_job_best_effort`] and the job could not be
+/// assigned. Any count above zero is a degraded sandbox: the process-tree cap did not apply to
+/// those children.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UncappedChildren {
+    /// How many launches ran uncapped.
+    pub launched: u64,
+    /// The most recent one.
+    pub last_pid: Option<u32>,
+    /// Why its job could not be assigned.
+    pub last_reason: Option<String>,
+}
+
+static UNCAPPED_CHILDREN: std::sync::Mutex<UncappedChildren> =
+    std::sync::Mutex::new(UncappedChildren {
+        launched: 0,
+        last_pid: None,
+        last_reason: None,
+    });
+
+/// Note a vendor child that runs without the process-limit job. Called by the launch paths at
+/// the moment they let it run; a host does not call it.
+pub fn record_uncapped_child(pid: u32, reason: &str) {
+    let mut uncapped = UNCAPPED_CHILDREN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    uncapped.launched = uncapped.launched.saturating_add(1);
+    uncapped.last_pid = Some(pid);
+    uncapped.last_reason = Some(reason.to_owned());
+}
+
+/// The uncapped launches so far (see [`UncappedChildren`]). Always zero where the option is off
+/// and on platforms other than Windows.
+pub fn uncapped_children() -> UncappedChildren {
+    UNCAPPED_CHILDREN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+#[cfg(test)]
+mod uncapped_children_tests {
+    use super::*;
+
+    #[test]
+    fn an_uncapped_launch_is_counted_and_keeps_its_reason() {
+        let before = uncapped_children().launched;
+        record_uncapped_child(4242, "the process is already in a job that refuses nesting");
+        let after = uncapped_children();
+        assert_eq!(after.launched, before + 1);
+        assert_eq!(after.last_pid, Some(4242));
+        assert_eq!(
+            after.last_reason.as_deref(),
+            Some("the process is already in a job that refuses nesting")
+        );
+    }
+
+    #[test]
+    fn best_effort_is_off_unless_a_host_turns_it_on() {
+        assert!(!windows_job_best_effort());
+    }
+}
 
 host_option!(
     /// Claude Code housekeeping messages: the Agent SDK messages `tool_progress`,
