@@ -229,7 +229,7 @@ const HOSTS = { linux: "linux", darwin: "darwin", win32: "win32", windows: "win3
 
 // The step list for one host, in the shape of RustRight's qualification gate (qualification-gate/src/config.go):
 // `checks` (Class A, one per rule or per row) and `workspaces` with `b`, `build`, `package` and `tests`.
-export function generateSteps(root, { host, runner = "right-release", fingerprints = [], includeApps = false } = {}) {
+export function generateSteps(root, { host, runner = "right-release", fingerprints = [], includeApps = false, skipCrates = [] } = {}) {
   const platform = HOSTS[host];
   if (!platform) throw new Error(`right-release steps: --host must be linux, darwin or win32 (got ${JSON.stringify(host)})`);
   const planned = plan(root, { platform, includeTests: true });
@@ -329,6 +329,16 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     const app = w.dir !== "." && [...nestedAppDirs].some((d) => w.dir === d || w.dir.startsWith(`${d}/`));
     if (app && !includeApps) { notes.push(`workspace ${w.dir}: a nested app; its compile is its own release (--include-apps to list it)`); workspaces.delete(key); }
   }
+  // A crate named with --skip-crate (a unit red on main in both gates, with its issue) is left out of the Class B
+  // and test steps, and said; never used to make a list pass in place of a fix.
+  for (const name of skipCrates) {
+    const named = new RegExp(`(^| )-p ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`);
+    for (const w of workspaces.values()) {
+      const before = w.b.length + w.tests.length;
+      w.b = w.b.filter((c) => !named.test(c)); w.tests = w.tests.filter((c) => !named.test(c));
+      if (before !== w.b.length + w.tests.length) notes.push(`crate ${name}: ${before - w.b.length - w.tests.length} step(s) left out (--skip-crate)`);
+    }
+  }
   const list = {
     env: ["RUSTDOCFLAGS"],
     setup,
@@ -347,7 +357,8 @@ export async function stepsCommand(argv, { cwd = process.cwd(), out = (l) => fs.
   const runner = value("--runner") ?? "right-release";
   const fingerprints = argv.flatMap((a, i) => (a === "--fingerprint" ? [argv[i + 1]] : []));
   try {
-    const { list, notes } = generateSteps(root, { host, runner, fingerprints, includeApps: argv.includes("--include-apps") });
+    const skipCrates = argv.flatMap((a, i) => (a === "--skip-crate" ? [argv[i + 1]] : []));
+    const { list, notes } = generateSteps(root, { host, runner, fingerprints, includeApps: argv.includes("--include-apps"), skipCrates });
     for (const n of notes) err(`right-release steps: note: ${n}`);
     out(`${JSON.stringify(list, null, 2)}\n`);
     return 0;
