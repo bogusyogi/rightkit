@@ -24,6 +24,10 @@ pub enum MembraneOutcomeV1 {
     Unavailable,
 }
 
+#[expect(
+    dead_code,
+    reason = "contract written ahead of its caller (#2025); the typed status of R21 (#2102) shows the label and the per-epoch decision reads `retryable`, and this expectation fails the moment it does (#2135)"
+)]
 impl MembraneOutcomeV1 {
     /// Text shown after `context off`.
     pub const fn label(self) -> &'static str {
@@ -44,6 +48,10 @@ impl MembraneOutcomeV1 {
 }
 
 /// Result of verifying a candidate before it is trusted; a binary's own word is not enough (R20).
+#[expect(
+    dead_code,
+    reason = "contract written ahead of its caller (#2025); the neutral locator of R20 (#2101) fills it, and this expectation fails the moment it does (#2135)"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TrustCheckV1 {
@@ -52,6 +60,10 @@ pub struct TrustCheckV1 {
     pub protocol_verified: bool,
 }
 
+#[expect(
+    dead_code,
+    reason = "contract written ahead of its caller (#2025); the neutral locator of R20 (#2101) fills it, and this expectation fails the moment it does (#2135)"
+)]
 impl TrustCheckV1 {
     /// `None` when all three hold, else the typed refusal. A protocol mismatch alone is
     /// incompatible; a failed owner or artifact check is untrusted.
@@ -67,6 +79,10 @@ impl TrustCheckV1 {
 }
 
 /// The one decision for a runtime epoch.
+#[expect(
+    dead_code,
+    reason = "contract written ahead of its caller (#2025); the R26 resident host (#2104) is the first to build one, and this expectation fails the moment it does (#2135)"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BindingDecisionV1 {
@@ -77,6 +93,10 @@ pub struct BindingDecisionV1 {
     pub artifact_digest: Option<String>,
 }
 
+#[expect(
+    dead_code,
+    reason = "contract written ahead of its caller (#2025); the R26 resident host (#2104) is the first to build one, and this expectation fails the moment it does (#2135)"
+)]
 impl BindingDecisionV1 {
     pub fn bound(epoch: u64, artifact_digest: String) -> Self {
         Self {
@@ -100,6 +120,10 @@ impl BindingDecisionV1 {
 }
 
 /// Binding identity a delegated agent carries, so its requests join the parent's epoch.
+#[expect(
+    dead_code,
+    reason = "contract written ahead of its caller (#2025); a delegated agent joins its parent's epoch under MBR-3, and this expectation fails the moment it does (#2135)"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DelegatedBindingV1 {
@@ -108,6 +132,10 @@ pub struct DelegatedBindingV1 {
     pub artifact_digest: Option<String>,
 }
 
+#[expect(
+    dead_code,
+    reason = "contract written ahead of its caller (#2025); a delegated agent joins its parent's epoch under MBR-3, and this expectation fails the moment it does (#2135)"
+)]
 impl BindingDecisionV1 {
     /// Identity handed to a delegated agent of `parent_session_id`.
     pub fn for_delegate(&self, parent_session_id: impl Into<String>) -> DelegatedBindingV1 {

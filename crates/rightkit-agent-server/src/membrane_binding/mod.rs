@@ -8,9 +8,9 @@ mod context_receipt;
 mod review;
 mod unavailable;
 
-pub use binding_decision::{
-    BindingDecisionV1, DelegatedBindingV1, MembraneOutcomeV1, TrustCheckV1,
-};
+// `BindingDecisionV1`, `DelegatedBindingV1` and `TrustCheckV1` are re-exported with their first
+// caller (R20 #2101, R26 #2104); until then nothing outside `binding_decision` names them.
+pub use binding_decision::MembraneOutcomeV1;
 pub use context_receipt::{profile_requested_budget, ContextDropMarkerV1, ContextReceiptV1};
 
 pub use review::{

@@ -297,7 +297,9 @@ async fn start_session_once(
         Err(error) if status_of(&error) == StatusCode::CONFLICT => {}
         Err(error) => return Err(status_of(&error)),
     }
-    super::messages::post_message(
+    // The accepted-message body is the caller's receipt on the message route; this route
+    // answers with the delegation receipt below, so only the refusal is carried on.
+    let Json(_accepted) = super::messages::post_message(
         State(state),
         Path(session_id.clone()),
         headers,
