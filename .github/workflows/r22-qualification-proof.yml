@@ -195,6 +195,27 @@ jobs:
           "$RK_GATE" ci . --to check --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/again.json"
           jq '{status, counts: .class_a.counts}' "$RUNNER_TEMP/again.json"
           jq -e '.status == "pass" and .class_a.counts.ran == 0 and .class_a.counts.cached == .class_a.counts.total' "$RUNNER_TEMP/again.json"
+      - name: A different commit reuses every check whose inputs did not change
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Commit Y is this commit plus one line in one leaf crate's source. Every check whose reads do not cover that
+          # file must come back cached from commit X's run; only the checks that read it (and the per-file checks, for
+          # that one file) run again.
+          edit=crates/rightkit-media-control/src/lib.rs
+          printf '// R2.2 reuse proof: a second commit\n' >> "$edit"
+          git -c user.name=r22-proof -c user.email=r22-proof@invalid commit -q -m "R2.2 reuse proof (not pushed)" -- "$edit"
+          y=$(git rev-parse HEAD)
+          owner="$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
+          jq -r --arg p "$edit" '.checks[] | select((.files // []) | length == 0)
+            | select([.reads[] | . as $r | ($r == "." or $p == $r or ($p | startswith($r + "/")))] | any | not) | .id' "$owner" | sort > "$RUNNER_TEMP/must-reuse.txt"
+          "$RK_GATE" ci . --to check --commit "$y" --json > "$RUNNER_TEMP/other.json"
+          jq '{status, commit, counts: .class_a.counts}' "$RUNNER_TEMP/other.json"
+          jq -r '.class_a.checks[] | select(.status == "cached") | .id' "$RUNNER_TEMP/other.json" | sort > "$RUNNER_TEMP/reused.txt"
+          echo "checks that must be reused: $(wc -l < "$RUNNER_TEMP/must-reuse.txt"); reused: $(wc -l < "$RUNNER_TEMP/reused.txt")"
+          missing=$(comm -23 "$RUNNER_TEMP/must-reuse.txt" "$RUNNER_TEMP/reused.txt")
+          if [ -n "$missing" ]; then echo "::error::ran again although its inputs did not change:"; echo "$missing" | head -50; exit 1; fi
+          jq -e --arg y "$y" '.status == "pass" and .commit == $y and .class_a.counts.ran > 0 and .class_a.counts.cached > 0' "$RUNNER_TEMP/other.json"
       - name: Failing check logs
         if: failure()
         shell: bash

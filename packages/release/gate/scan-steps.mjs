@@ -153,9 +153,9 @@ export function planContext(root, { files = trackedFiles(root), platform = proce
   return { rustUnits: rust.units, npmUnits, npmRoots, crateFeatures, packageFeatures, swiftPackages, e2eCrateDirs, rustLocks, crateDependents, externalInputs, shardSolo, skipped: rust.skipped, platform };
 }
 
-export function plan(root, { files = null, platform = process.platform, includeTests = false } = {}) {
+export function plan(root, { files = null, platform = process.platform, includeTests = false, context = null } = {}) {
   const all = trackedFiles(root);
-  const ctx = planContext(root, { files: all, platform });
+  const ctx = context ?? planContext(root, { files: all, platform });
   return planScans({
     changed: files ?? all, contentRoot: root, liveRoot: root, trustedRoot: root, platform, includeTests,
     tier: "release", quietTests: "ci", cargoCommand: ["cargo"], cargoDir: ".", localCompile: true, classBBatching: true,
@@ -232,7 +232,9 @@ const HOSTS = { linux: "linux", darwin: "darwin", win32: "win32", windows: "win3
 export function generateSteps(root, { host, runner = "right-release", fingerprints = [], includeApps = false, skipCrates = [] } = {}) {
   const platform = HOSTS[host];
   if (!platform) throw new Error(`right-release steps: --host must be linux, darwin or win32 (got ${JSON.stringify(host)})`);
-  const planned = plan(root, { platform, includeTests: true });
+  const tracked = trackedFiles(root);
+  const context = planContext(root, { files: tracked, platform });
+  const planned = plan(root, { platform, includeTests: true, context });
   const notes = [];
   const checks = [];
   const byRule = new Map();
@@ -245,6 +247,13 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   }
   const posix = (p) => String(p).split(path.sep).join("/");
   const repoName = repositoryName(root);
+  // Narrow reads let one commit reuse another commit's Class A result for a row whose inputs did not change. A row the
+  // repository's own CLI runs also reads that CLI and the CI configuration it plans from, so a rule's code change reruns it.
+  const runnerReads = /(^|\s)(node\s+)?packages\/release\//.test(runner) ? ["ci", "package.json", "packages/release"].filter((f) => tracked.some((t) => t === f || t.startsWith(`${f}/`))) : [];
+  // `cargo package -p <crate> --list --locked` reads the crate's own folder, every manifest and lock the resolve loads,
+  // and the toolchain and Cargo configuration; nothing else in the repository changes its answer.
+  const cargoInputs = tracked.filter((f) => /(^|\/)Cargo\.(toml|lock)$/.test(f) || /^(rust-toolchain(\.toml)?|\.cargo\/config(\.toml)?)$/.test(f)).map(posix);
+  const crateDirs = new Map((context.rustUnits ?? []).map((u) => [u.name, u.dir]));
   checks.push({ id: "app-rules", cmd: `${repoName ? `RK_REPOSITORY_NAME=${repoName} ` : ""}${runner} scan app-rules`, dir: ".", reads: ["."] });
   for (const [rule, rows] of [...byRule].sort(([a], [b]) => a.localeCompare(b))) {
     if (PER_FILE[rule]) {
@@ -252,7 +261,11 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
       continue;
     }
     const perRow = rows.length > 1 && rows.every((r) => r.id.includes(":"));
-    const readsOf = (r) => (READS_ARE_FILES.has(rule) && Array.isArray(r.files) && r.files.length ? [...new Set(r.files.map(posix))].sort() : ["."]);
+    const readsOf = (r) => {
+      if (READS_ARE_FILES.has(rule) && Array.isArray(r.files) && r.files.length) return [...new Set([...r.files.map(posix), ...runnerReads])].sort();
+      const dir = rule === "cargo-package-list" ? crateDirs.get(r.id.slice(rule.length + 1)) : null;
+      return dir ? [...new Set([posix(dir), ...cargoInputs, ...runnerReads])].sort() : ["."];
+    };
     if (perRow) for (const r of rows) checks.push({ id: r.id, cmd: `${runner} scan ${r.id}`, dir: ".", reads: readsOf(r) });
     else checks.push({ id: rule, cmd: `${runner} scan ${rule}`, dir: ".", reads: rows.length === 1 ? readsOf(rows[0]) : ["."] });
   }
@@ -287,7 +300,6 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   }
   // The rules and the tests need the repository's Node dependencies, which a commit does not carry: one setup
   // step installs them from the frozen lockfile, keyed on the lockfile and every manifest it covers.
-  const tracked = trackedFiles(root);
   const nestedAppDirs = new Set(tracked.filter((f) => f.endsWith("/right-release.config.json")).map((f) => path.posix.dirname(f)));
   const setup = [];
   // One install per pnpm lock root (RightKit has four: the root, e2e-app, desktop-app-template, sync-worker).
