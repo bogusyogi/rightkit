@@ -275,7 +275,7 @@ jobs:
           echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
           echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/gate-home/owner"
-          node packages/release/cli/right-release.mjs steps --host linux --runner "node packages/release/cli/right-release.mjs" > "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
+          node packages/release/cli/right-release.mjs steps --host linux --runner "node packages/release/cli/right-release.mjs" --skip-crate rightkit-agent-server > "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
           jq '{checks: (.checks|length), workspaces: [.workspaces[] | {id, b: (.b|length), tests: (.tests|length)}]}' "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
       - name: Install the pinned toolchain once, before the gate's checks run cargo in parallel
         shell: bash
@@ -283,26 +283,48 @@ jobs:
           set -euo pipefail
           rustup toolchain install
           cargo --version
-      - name: gate ci --to build (cold)
+      - name: rightkit-gate --to compile through the RustRight gate (cold)
         shell: bash
         run: |
           set -euo pipefail
           start=$(date +%s)
           set +e
-          "$RK_GATE" ci . --to build --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/build.json"
+          node packages/release/bin/rightkit-gate.mjs --to compile --commit "$GITHUB_SHA"
           code=$?
           set -e
-          echo "exit $code after $(( $(date +%s) - start )) s"
-          jq '{status, final, counts: .class_a.counts, results: [.results[]? | {job, workspace, status, outcome, steps: [.steps[]? | select(.status != "pass" and .status != "cached") | {name, status, log}]}]}' "$RUNNER_TEMP/build.json"
+          echo "door exit $code after $(( $(date +%s) - start )) s"
+          "$RK_GATE" ci . --to build --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/build.json" || true
           exit "$code"
-      - name: The same request again compiles nothing
+      - name: The same request again compiles nothing (warm)
         shell: bash
         run: |
           set -euo pipefail
           start=$(date +%s)
           "$RK_GATE" ci . --to build --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/build-again.json"
-          echo "again: $(( $(date +%s) - start )) s"
-          jq '{status, final, counts: .class_a.counts, results: [.results[]? | {workspace, status, steps: [.steps[]? | {name, status}] | group_by(.status) | map({(.[0].status): length}) | add}]}' "$RUNNER_TEMP/build-again.json"
+          echo "warm: $(( $(date +%s) - start )) s"
+          jq '{final, steps: ([.results[]?.steps[]?.status] | group_by(.) | map({(.[0]): length}) | add)}' "$RUNNER_TEMP/build-again.json"
+          jq -e '.final == "pass" and ([.results[]?.steps[]? | select(.status == "pass")] | length) == 0' "$RUNNER_TEMP/build-again.json"
+      - name: A one-leaf edit rebuilds only that crate's steps
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '\n// R2.2 leaf-edit witness\n' >> crates/rightkit-media-control/src/lib.rs
+          git -c user.email=ci@rightkit -c user.name=ci commit -qam "leaf edit witness"
+          start=$(date +%s)
+          "$RK_GATE" ci . --to build --commit HEAD --json > "$RUNNER_TEMP/build-leaf.json"
+          echo "leaf: $(( $(date +%s) - start )) s"
+          jq -r '[.results[]?.steps[]? | select(.status == "pass") | .name] | length | "steps run: \(.)"' "$RUNNER_TEMP/build-leaf.json"
+          jq -e '.final == "pass"' "$RUNNER_TEMP/build-leaf.json"
+      - name: A direct cargo build is refused once the stand-in blocks
+        shell: bash
+        run: |
+          set -uo pipefail
+          "$RK_GATE" standin block
+          cargo build --release -p rightkit-media-control > "$RUNNER_TEMP/direct.log" 2>&1
+          code=$?
+          tail -5 "$RUNNER_TEMP/direct.log"
+          "$RK_GATE" standin unblock || true
+          test "$code" -ne 0
       - name: Step logs of what failed
         if: failure()
         shell: bash

@@ -13,11 +13,11 @@ const fakeGate = (status, reply) => {
 };
 const io = (spawn, env = { RK_GATE: "/opt/gate/gate", PATH: "" }) => ({ cwd: REPO, env, spawn, exists: () => true, out: quiet, err: quiet });
 
-test("step 3: only --to check is switched; compile and package still run the old gate", () => {
-  assert.deepEqual(SWITCHED_STAGES, ["check"]);
+test("step 4: --to check and --to compile are switched; package still runs the old gate", () => {
+  assert.deepEqual(SWITCHED_STAGES, ["check", "compile"]);
   assert.equal(wantsGoGate(["--to", "check"]), "check");
   assert.equal(wantsGoGate(["--to=check"]), "check");
-  assert.equal(wantsGoGate(["--to", "compile"]), null);
+  assert.equal(wantsGoGate(["--to", "compile"]), "compile");
   assert.equal(wantsGoGate(["--to", "package"]), null);
   assert.equal(wantsGoGate(["check", "--commit", "abc"]), null);
 });
@@ -60,4 +60,26 @@ test("T75: names others import still resolve after the door changed", async () =
   assert.equal(typeof gateFile.externalInputs, "function", "scripts/ci/run-deterministic-scans.mjs imports externalInputs");
   const door = await import("../door.mjs");
   assert.equal(typeof door.requireDoor, "function", "ScrapeRight imports requireDoor");
+});
+
+test("step 4: --to compile asks for the gate's build stage; a queued answer waits for every named job", () => {
+  const calls = [];
+  const spawn = (cmd, args) => {
+    calls.push(args);
+    if (args[0] === "run") return { status: 0, stdout: JSON.stringify({ status: "queued", jobs: [{ job: "j1" }, { job: "j2" }] }), stderr: "" };
+    return { status: calls.length === 2 ? 0 : 1, stdout: "", stderr: "" };
+  };
+  assert.equal(runGoDoor(["--to", "compile"], io(spawn)), 0);
+  assert.deepEqual(calls[0].slice(0, 4), ["run", REPO, "--to", "build"]);
+  assert.deepEqual(calls[1].slice(0, 3), ["wait", "j1", "j2"]);
+  const failing = (cmd, args) => (args[0] === "run" ? { status: 0, stdout: JSON.stringify({ status: "queued", jobs: [{ job: "j" }] }), stderr: "" } : { status: 1, stdout: "", stderr: "" });
+  assert.equal(runGoDoor(["--to", "compile"], io(failing)), 1);
+  const none = (cmd, args) => ({ status: 0, stdout: JSON.stringify({ status: "queued", jobs: [] }), stderr: "" });
+  assert.equal(runGoDoor(["--to", "compile"], io(none)), 2);
+  const hosted = fakeGate(1, { status: "queued", final: "fail", results: [{ status: "fail" }] });
+  assert.equal(runGoDoor(["--to", "compile"], io(hosted.spawn, { RK_GATE: "/g", GITHUB_ACTIONS: "true", GATE_HOME: "/h" })), 1);
+  assert.equal(hosted.calls[0][1], "ci");
+  const hostedPass = fakeGate(0, { status: "queued", final: "pass", results: [{ status: "pass" }] });
+  assert.equal(runGoDoor(["--to", "compile"], io(hostedPass.spawn, { RK_GATE: "/g", GITHUB_ACTIONS: "true", GATE_HOME: "/h" })), 0);
+  assert.equal(hostedPass.calls.length, 1, "gate ci waited itself: no gate wait");
 });
