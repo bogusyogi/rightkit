@@ -10103,7 +10103,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-mobile-runtime"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "async-trait",
  "git2",
@@ -10323,7 +10323,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -11278,7 +11278,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-daemon"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "core-foundation 0.10.1",
  "getrandom 0.4.3",
@@ -12401,7 +12401,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-memory-client"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "axum",

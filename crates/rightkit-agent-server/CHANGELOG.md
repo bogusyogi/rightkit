@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.4 (unpublished: waits for the owner's ruling on orthic#27)
+
+- Builds against `rightkit-memory-client` 0.2.0.
+- Clean under clippy 1.99 `-D warnings` at default features (#2135). The uncalled Membrane binding types are removed; `MembraneOutcomeV1` and its conversion stay.
+- R26: the host field in the terminal footer, headless output and stream event; the host id is the host's identity, not its state folder name (#2104).
+- WIR-2, APR-3, PSH-3, DEL-3, CCH-2, TUI-2, KRN-2 (R6, R24), CTX-2, LNK-2 and MBR-3: written behind switches that are off (#2025).
+- EFX-2: effect receipts are stored before the effect and read as unknown until it finishes; durable storage is behind a host option (#2106).
+- SBX-2: a Windows job's best-effort mode is never silent; uncapped vendor launches are counted and reported as a degraded sandbox (#2108).
+- SBX-2: the browser client gets a scoped, short-lived credential instead of the daemon token, behind a host option (#2109).
+
 ## 0.3.3
 
 - The seeded `default` session starts on the configured default model, as a session created over HTTP does, so its provider id resolves from a `[provider-routes]` entry. Before, it reported the default model with no provider id, and a client that requires one for a config route (CodeRight desktop) showed the model as unavailable and sent nothing.

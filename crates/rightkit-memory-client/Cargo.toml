@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-memory-client"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Client of the RightKit memory engine: the typed MemoryBackend over the external membrane CLI, durable-write screening and a small in-memory store, on the engine's own types."

@@ -2461,7 +2461,7 @@
       "gateEvidence": "per-run private temp suites removed on drop; local current-user IPC to same process for PK07 R2; no TCP or real user data",
       "consumes": "PK07 named consumers per docs/plans/2026-10-20-rightkit-implementation/01-packages.md: HeardRight and ScrapeRight data-folder move; Pulse migrated_app_root() retirement (PK07-3); CutoverParticipant surface at crates/rightkit-roots/src/root_cutover.rs:231 (re-exported by rightkit-daemon since 0.8.0); PK07 R2 Service builder/local host, Client::connect_expecting, echo, method/app denial & executable mismatch",
       "files": {
-        "Cargo.toml": "798a3120e0f6c02a24d04d30aadacf7d75a4f2012ab2d1a5dee5ce9db3e8fedf",
+        "Cargo.toml": "6e71de001fbe03cccc114c9dae7435a4928f820311e548bd8850fab01737dce7",
         "README.md": "f22334339f3882d892f14678425f5bf1b4e975607ad9e181dcc01240bba7c7f0",
         "src/main.rs": "d2b85600d65982f5bb4236e90206e6e9133dc8d2031815fc3abf2e24ad1abd62"
       },
@@ -3814,7 +3814,7 @@
       "pkId": "PK155",
       "id": "ci/consumers/rightkit-agent-engine-mobile-runtime/src/main.rs",
       "files": {
-        "Cargo.toml": "42518278c97ffc3b2435b2479139aee93b8af8ef1657178f4a2c6d5cc43dda4b",
+        "Cargo.toml": "68a2a79ee0286a6985fa41e34cbd73945ae5d848a079f7b997786c69d59ae27f",
         "README.md": "f17ba8cec47b768bdcb4a3b33b3d66d079b337a8d15a6d8f2395e56d89a152fd",
         "src/main.rs": "fddaf293530f847e22b223976664f3e5be4ccff6ccdaf7fc296d6026287e9f92"
       }
@@ -4012,7 +4012,7 @@
       "pkId": "PK172",
       "id": "ci/consumers/rightkit-agent-server/src/main.rs",
       "files": {
-        "Cargo.toml": "7a70c728cce6d70df8d3dea93bee43fce393f3ea26d168ca0f7b5571d4e8f972",
+        "Cargo.toml": "70c2311e582629db557aaab6152684ad876479a04b5093bf3583c5649bc84f0a",
         "README.md": "ad9496a48ad63d85236486a2dab9f9016965fdb5c119cceba0ed835e4bbe881f",
         "src/main.rs": "be762334bd5b257424fc1337723f25f0d5b589b5abcadd1634c4e4dbdd7b227b"
       }
@@ -4382,7 +4382,7 @@
       "pkId": "PK220",
       "id": "ci/consumers/rightkit-memory-client/src/main.rs",
       "files": {
-        "Cargo.toml": "8a4ff2d3ae08dae1819ad71c0b0b70549eaf94884156709f68c2df4b5faae3e1",
+        "Cargo.toml": "1a801ac4cc33f442f19465098791f405d2ee21a3ea3398946e8c5dca1e308d56",
         "README.md": "a4009abfca40ff9c69ecfca26304776856dc980112b4442271c7fb0236a9c48b",
         "src/main.rs": "48df64f9a0a4fb691d327b75f951e30d0409278e620a788cd1e8915c4be53e10"
       }

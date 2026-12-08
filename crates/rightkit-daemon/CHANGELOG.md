@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.6 (unpublished: waits for the owner's ruling on orthic#27)
+
+- Additive. A loopback client's attach can say it is a hosting client (`"hostingClient": true` in the attach body; `Presence::attach_as`). The presence record keeps that, and SERVICE-HOSTING H-1 reads it. Existing attaches are unchanged; the field defaults to false (R20, R26, #2147).
+- `lan_discovery`'s module docs name `Resolved`, `advertise`, `Advertisement` and `browse` by path, so `cargo doc --no-deps -D warnings` passes.
+
 ## 0.9.5
 
 - Added `verify_held_windows_pinned_publisher` with `WindowsPinnedPublisher`, `WindowsNameAttribute` and `WindowsPublisherRefusal`: `WinVerifyTrust` on an open file with revocation checked over the whole chain except the root, then the primary signer's four-certificate chain pinned by the leaf's whole subject (common name, organization, locality, state, country), a publisher identity EKU plus code signing, the issuing CA's name prefix and organization, and the SHA-1 thumbprints of the parent CA and root. The refusal says whether revocation could not be confirmed, the signature is invalid, or the signer is not the pinned one. Taken from Pulse's updater installer check (windows/src/update.rs), which carried its own copy of this FFI (bogusyogi/pulse#643). Additive: `verify_held_windows_publisher` and every other item are unchanged. Source only: not compiled or run here.
