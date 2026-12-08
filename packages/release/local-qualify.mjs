@@ -12,6 +12,7 @@ import { pathDependencyDirs, readCargoPackage } from "./crate-graph.mjs";
 import { deriveCrateLayers } from "./local-publish.mjs";
 import { RUNTIME_BUDGET_CRATES } from "./runtime-budget-crates.mjs";
 import { measureRuntimeCrate, bindRuntimeManifest } from "./local-runtime.mjs";
+import { gateIdentity, gateScanResult, runGateBuild } from "./gate/gate-qualify.mjs";
 
 export const REPOSITORY = "bogusyogi/rightkit";
 export class QualifyError extends Error {
@@ -327,8 +328,35 @@ const cliOf = (root) => {
   return path.join(root, "packages", "release", "cli", "right-release.mjs");
 };
 
+// R2.2 step 6: on a host where the RustRight gate is installed, the gate runs Class A, Class B and the tests for the
+// commit, from the owner's signed step list; this reads its answer back into the same record. The list is generated
+// again here, with the runner the owner list names, and must equal the owner list, so every row maps to what ran.
+export async function gateScanRecord({ root, commit, crates, gate, deps, log, modules }) {
+  const env = deps.env ?? process.env;
+  if (!env.GATE_HOME) refuse("the RustRight gate is installed but GATE_HOME is not set; the owner step list cannot be found");
+  const ownerFile = path.join(env.GATE_HOME, "owner", `${path.basename(root)}.json`);
+  let owner;
+  try { owner = JSON.parse(fs.readFileSync(ownerFile, "utf8")); } catch (error) { refuse(`the owner step list ${ownerFile} cannot be read (${error.code ?? error.message}); write it with right-release steps and have it signed`); }
+  const appRules = (owner.checks ?? []).find((c) => c.id === "app-rules")?.cmd ?? "";
+  const runner = appRules.replace(/^RK_REPOSITORY_NAME=\S+ /, "").replace(/ scan app-rules$/, "");
+  if (!runner || runner === appRules) refuse(`the owner step list ${ownerFile} has no app-rules check to name its runner`);
+  const { generateSteps } = await import("./gate/scan-steps.mjs");
+  const generated = (deps.generateSteps ?? generateSteps)(root, { host: deps.platform ?? process.platform, runner, fingerprints: owner.fingerprints ?? [] });
+  if (JSON.stringify(generated.list) !== JSON.stringify(owner)) refuse(`the owner step list ${ownerFile} is not this commit's step list (right-release steps writes a different one); regenerate it at ${commit.slice(0, 12)} and have it signed`);
+  log(`[local-qualify] scans: through the RustRight gate ${gate.client} (${generated.carried.length} rows)`);
+  const ran = (deps.runGateBuild ?? runGateBuild)({ gate: gate.client, repo: root, commit, env });
+  if (ran.error) refuse(`the RustRight gate did not answer for ${commit.slice(0, 12)}: ${ran.error}`);
+  const result = gateScanResult({ carried: generated.carried, reply: ran.reply, results: ran.results });
+  const ids = new Set(generated.carried.map((r) => r.id));
+  const planned = generated.planned.filter((r) => ids.has(r.id));
+  const cargoLocks = Object.fromEntries([...crates].sort().map((name) => [name, { path: `crates/${name}/Cargo.lock`, sha256: sha256(fs.readFileSync(path.join(root, "crates", name, "Cargo.lock"))) }]));
+  return modules.buildLocalScanRecord({ result, planned, sourceCommit: commit, headCommit: commit, cargoLocks, observedTools: modules.observeToolVersions(), units: crates, files: (deps.git ?? defaultGit)(["ls-files", "-z"], root).split("\0").filter(Boolean).length });
+}
+
 async function localScanRecord({ root, commit, crates, jobs, scratch, deps, log }) {
   const modules = await (deps.loadScanModules ?? ((workspace) => loadFromRoot(workspace, "scan-receipt.mjs")))(root);
+  const gate = (deps.gateIdentity ?? gateIdentity)({ env: deps.env ?? process.env });
+  if (gate) return gateScanRecord({ root, commit, crates, gate, deps, log, modules });
   const run = deps.run ?? spawnSync;
   const exportRoot = fs.mkdtempSync(path.join(scratch, "export-"));
   try {
@@ -370,7 +398,8 @@ export async function qualifyHost(options, deps = {}) {
   const tree = git(["rev-parse", "HEAD^{tree}"], root);
   const dirty = git(["status", "--porcelain"], root);
   if (!SHA40.test(tree ?? "") || dirty !== "") refuse(`${hostKey}: the checkout is not clean at ${commit.slice(0, 12)}${dirty ? `:\n${dirty}` : ""}`);
-  const broker = brokerIdentity(deps);
+  // The runner that qualified: the RustRight gate where it is installed (step 6), else the old broker.
+  const broker = (deps.gateIdentity ?? gateIdentity)({ env: deps.env ?? process.env }) ?? brokerIdentity(deps);
   if (fs.existsSync(out)) refuse(`host output already exists: ${out}`);
   fs.mkdirSync(out, { recursive: true });
   const readJson = deps.readJson ?? defaultReadJson;
