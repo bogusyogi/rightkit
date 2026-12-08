@@ -394,7 +394,7 @@ fn decode_png(bytes: &[u8], limits: PassiveImageLimits) -> Result<(Raster, Orien
     // png outputs 16-bit samples in network order. The image encoder accepts
     // native endian and converts them back when writing.
     if cfg!(target_endian = "little") && frame.bit_depth == png::BitDepth::Sixteen {
-        for sample in bytes.chunks_exact_mut(2) {
+        for sample in bytes.as_chunks_mut::<2>().0 {
             sample.swap(0, 1);
         }
     }
@@ -443,7 +443,11 @@ impl PngFormat {
         } else {
             256
         };
-        if matches!(self.color, 0 | 4) || size % 3 != 0 || entries == 0 || entries > maximum {
+        if matches!(self.color, 0 | 4)
+            || !size.is_multiple_of(3)
+            || entries == 0
+            || entries > maximum
+        {
             return Err(Malformed);
         }
         Ok(())
@@ -459,7 +463,7 @@ impl PngFormat {
         }
         if !matches!(self.color, 0 | 2)
             || data.len() != self.channels * 2
-            || !data.chunks_exact(2).all(|sample| {
+            || !data.as_chunks::<2>().0.iter().all(|sample| {
                 u32::from(u16::from_be_bytes([sample[0], sample[1]])) < 1 << self.depth
             })
         {
@@ -754,7 +758,7 @@ impl JpegFrame {
             return Err(Malformed);
         }
         let mut ids = [0; 4];
-        for (index, sample) in sampling.chunks_exact(3).enumerate() {
+        for (index, sample) in sampling.as_chunks::<3>().0.iter().enumerate() {
             if ids[..index].contains(&sample[0])
                 || !matches!(sample[1] >> 4, 1 | 2 | 4)
                 || !matches!(sample[1] & 15, 1 | 2 | 4)
@@ -788,7 +792,7 @@ impl JpegFrame {
         }
         let (selectors, spectral) = parameters.split_at(count * 2);
         let mut scan = 0;
-        for selector in selectors.chunks_exact(2) {
+        for selector in selectors.as_chunks::<2>().0 {
             let index = self.ids[..self.components]
                 .iter()
                 .position(|id| *id == selector[0])
@@ -869,7 +873,7 @@ fn record_exif(exif: &mut Option<Orientation>, tiff: &[u8]) -> Result<()> {
         return Err(Malformed);
     }
     let mut found = None;
-    for entry in ifd[2..end].chunks_exact(12) {
+    for entry in ifd[2..end].as_chunks::<12>().0 {
         if read_short([entry[0], entry[1]]) == 0x0112 {
             if found.is_some()
                 || read_short([entry[2], entry[3]]) != 3
