@@ -195,6 +195,27 @@ jobs:
           "$RK_GATE" ci . --to check --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/again.json"
           jq '{status, counts: .class_a.counts}' "$RUNNER_TEMP/again.json"
           jq -e '.status == "pass" and .class_a.counts.ran == 0 and .class_a.counts.cached == .class_a.counts.total' "$RUNNER_TEMP/again.json"
+      - name: A different commit reuses every check whose inputs did not change
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Commit Y is this commit plus one line in one leaf crate's source. Every check whose reads do not cover that
+          # file must come back cached from commit X's run; only the checks that read it (and the per-file checks, for
+          # that one file) run again.
+          edit=crates/rightkit-media-control/src/lib.rs
+          printf '// R2.2 reuse proof: a second commit\n' >> "$edit"
+          git -c user.name=r22-proof -c user.email=r22-proof@invalid commit -q -m "R2.2 reuse proof (not pushed)" -- "$edit"
+          y=$(git rev-parse HEAD)
+          owner="$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
+          jq -r --arg p "$edit" '.checks[] | select((.files // []) | length == 0)
+            | select([.reads[] | . as $r | ($r == "." or $p == $r or ($p | startswith($r + "/")))] | any | not) | .id' "$owner" | sort > "$RUNNER_TEMP/must-reuse.txt"
+          "$RK_GATE" ci . --to check --commit "$y" --json > "$RUNNER_TEMP/other.json"
+          jq '{status, commit, counts: .class_a.counts}' "$RUNNER_TEMP/other.json"
+          jq -r '.class_a.checks[] | select(.status == "cached") | .id' "$RUNNER_TEMP/other.json" | sort > "$RUNNER_TEMP/reused.txt"
+          echo "checks that must be reused: $(wc -l < "$RUNNER_TEMP/must-reuse.txt"); reused: $(wc -l < "$RUNNER_TEMP/reused.txt")"
+          missing=$(comm -23 "$RUNNER_TEMP/must-reuse.txt" "$RUNNER_TEMP/reused.txt")
+          if [ -n "$missing" ]; then echo "::error::ran again although its inputs did not change:"; echo "$missing" | head -50; exit 1; fi
+          jq -e --arg y "$y" '.status == "pass" and .commit == $y and .class_a.counts.ran > 0 and .class_a.counts.cached > 0' "$RUNNER_TEMP/other.json"
       - name: Failing check logs
         if: failure()
         shell: bash
@@ -283,30 +304,98 @@ jobs:
           set -euo pipefail
           rustup toolchain install
           cargo --version
-      - name: gate ci --to build (cold)
+      - name: rightkit-gate --to compile through the RustRight gate (cold)
         shell: bash
         run: |
           set -euo pipefail
           start=$(date +%s)
           set +e
-          "$RK_GATE" ci . --to build --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/build.json"
+          # The door keeps the gate's own answer: a second request would rerun the failed steps and overwrite their logs.
+          RK_GATE_REPLY="$RUNNER_TEMP/build.json" node packages/release/bin/rightkit-gate.mjs --to compile --commit "$GITHUB_SHA"
           code=$?
           set -e
-          echo "exit $code after $(( $(date +%s) - start )) s"
-          jq '{status, final, counts: .class_a.counts, results: [.results[]? | {job, workspace, status, outcome, steps: [.steps[]? | select(.status != "pass" and .status != "cached") | {name, status, log}]}]}' "$RUNNER_TEMP/build.json"
+          echo "door exit $code after $(( $(date +%s) - start )) s"
           exit "$code"
-      - name: The same request again compiles nothing
+      - name: What changed in the build target after the gate marked it (a warm repeat reuses b steps only while it is intact)
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          for m in "$GATE_HOME"/builds/*/target/*/.gate-last-built.json; do
+            [ -f "$m" ] || continue
+            d=$(dirname "$m"); echo "== $d (marker written $(date -u -r "$m" +%FT%TZ))"
+            find "$d" -type f -newer "$m" ! -name .gate-last-built.json | sed "s|^$d/||" | awk -F/ '{print $1"/"$2"/"$3}' | sort | uniq -c | sort -rn | head -30
+          done
+      - name: The same request again compiles nothing (warm)
         shell: bash
         run: |
           set -euo pipefail
           start=$(date +%s)
-          "$RK_GATE" ci . --to build --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/build-again.json"
-          echo "again: $(( $(date +%s) - start )) s"
-          jq '{status, final, counts: .class_a.counts, results: [.results[]? | {workspace, status, steps: [.steps[]? | {name, status}] | group_by(.status) | map({(.[0].status): length}) | add}]}' "$RUNNER_TEMP/build-again.json"
+          code=0
+          "$RK_GATE" ci . --to build --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/build-again.json" || code=$?
+          echo "warm: gate exit $code after $(( $(date +%s) - start )) s"
+          # Whatever ran again, and why the gate says it did: a warm request must compile nothing.
+          jq -r '.results[]?.steps[]? | select(.status != "cached") | "\(.status)\t\(.cmd)\t\(.why // .reason // "")\t\(.tail // "" | tostring | .[0:400])"' "$RUNNER_TEMP/build-again.json" > "$RUNNER_TEMP/reran.txt" || true
+          echo "steps not reused: $(wc -l < "$RUNNER_TEMP/reran.txt")"; head -40 "$RUNNER_TEMP/reran.txt"
+          jq -r '.results[]?.steps[]? | select(.status == "fail") | .log // empty' "$RUNNER_TEMP/build-again.json" | while read -r f; do echo "== $f"; tail -40 "$f"; done
+          jq '{final, steps: ([.results[]?.steps[]?.status] | group_by(.) | map({(.[0]): length}) | add)}' "$RUNNER_TEMP/build-again.json"
+          jq -e '.final == "pass" and ([.results[]?.steps[]? | select(.status == "pass")] | length) == 0' "$RUNNER_TEMP/build-again.json"
+      - name: A one-leaf edit rebuilds only that crate's steps
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '\n// R2.2 leaf-edit witness\n' >> crates/rightkit-media-control/src/lib.rs
+          git -c user.email=ci@rightkit -c user.name=ci commit -qam "leaf edit witness"
+          start=$(date +%s)
+          "$RK_GATE" ci . --to build --commit HEAD --json > "$RUNNER_TEMP/build-leaf.json"
+          echo "leaf: $(( $(date +%s) - start )) s"
+          jq -r '[.results[]?.steps[]? | select(.status == "pass") | .name] | length | "steps run: \(.)"' "$RUNNER_TEMP/build-leaf.json"
+          jq -e '.final == "pass"' "$RUNNER_TEMP/build-leaf.json"
+      - name: A direct cargo build is refused once the stand-in blocks
+        shell: bash
+        run: |
+          set -uo pipefail
+          "$RK_GATE" standin block
+          cargo build --release -p rightkit-media-control > "$RUNNER_TEMP/direct.log" 2>&1
+          code=$?
+          tail -5 "$RUNNER_TEMP/direct.log"
+          "$RK_GATE" standin unblock || true
+          test "$code" -ne 0
       - name: Step logs of what failed
         if: failure()
         shell: bash
         run: |
           jq -r '.results[]? | .steps[]? | select(.status == "fail") | .log // empty' "$RUNNER_TEMP/build.json" | while read -r f; do
-            echo "== $f"; grep -v -E '^ +(Running|Compiling|Checking|Fresh) ' "$f" | tail -80
+            echo "== $f"; head -2 "$f"
+            echo "-- errors"; grep -n -E '^(error|warning: unused|thread .* panicked)|could not compile|^test .* FAILED' "$f" | grep -v 'rightkit-repo-graph-grammars' | head -60
+            echo "-- tail"; grep -v -E '^ +(Running|Compiling|Checking|Fresh|Dirty) |^warning: rightkit-repo-graph-grammars' "$f" | tail -60
           done
+  # R2.2 step 4 helper: the build measurement stops at a workspace's first failing step, so pre-existing lint
+  # failures surface one per run. This lists every crate that fails clippy -D warnings at default features on the
+  # pinned toolchain in one pass (diagnostic only; it gates nothing).
+  clippy-census:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Linux system libraries the desktop crates link
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends pkg-config libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libdbus-1-dev libxdo-dev
+      - name: Every crate that fails clippy -D warnings (root workspace, default features, release profile)
+        shell: bash
+        run: |
+          # bash -e would stop at the first grep that matches nothing (exit 1) and hide every line after it.
+          set -u +e
+          rustup toolchain install && rustup component add clippy || exit 1
+          code=0
+          cargo clippy --workspace --all-targets --profile release --keep-going --locked --message-format=short -- -D warnings > "$RUNNER_TEMP/census.txt" 2>&1 || code=$?
+          echo "clippy exit $code"
+          grep -E '^error: could not compile' "$RUNNER_TEMP/census.txt" | sort -u
+          grep -E '^crates/[^:]+:[0-9]+:[0-9]+: error' "$RUNNER_TEMP/census.txt" | sort -u | head -400
+          # Any other error line (a build script, the lock, a link), so an exit without a crate error is never blind.
+          grep -E '^error' "$RUNNER_TEMP/census.txt" | grep -v '^error: could not compile' | sort -u | head -40
+          [ "$code" -eq 0 ] || tail -40 "$RUNNER_TEMP/census.txt"
+          exit "$code"

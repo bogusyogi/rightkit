@@ -19,7 +19,7 @@ export const GO_STAGES = Object.freeze({ check: "check", compile: "build", packa
 
 // The stages the door sends to the RustRight gate. A stage not listed here still runs through the old gate:
 // each cut step adds one, and its revert removes it again.
-export const SWITCHED_STAGES = Object.freeze(["check"]);
+export const SWITCHED_STAGES = Object.freeze(["check", "compile"]);
 
 const REFUSED_FLAGS = Object.freeze({
   "--no-broker": "the RustRight gate has no broker exception: every build goes through it",
@@ -57,6 +57,12 @@ function failingChecks(reply) {
   return checks.filter((c) => c && (c.status === "fail" || c.status === "not-run"));
 }
 
+// A compile that fails names its failing job steps (each with its log), not only failing Class A checks.
+function failingSteps(reply) {
+  const results = Array.isArray(reply?.results) ? reply.results : [];
+  return results.flatMap((r) => (Array.isArray(r?.steps) ? r.steps : []).filter((st) => st && st.status === "fail"));
+}
+
 export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platform = process.platform, spawn = spawnSync, out = (l) => console.log(l), err = (l) => console.error(l), exists = fs.existsSync } = {}) {
   const stage = wantsGoGate(argv);
   if (!stage) { err("rightkit-gate: the RustRight door was asked for a stage it does not serve"); return 2; }
@@ -76,16 +82,31 @@ export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platfo
   if (r.error) { err(`rightkit-gate: the RustRight gate could not be started (${r.error.code ?? r.error.message}); nothing ran`); return 2; }
   if (r.stderr) process.stderr.write(r.stderr);
   const reply = parseJson(r.stdout);
+  // RK_GATE_REPLY names a file that keeps the gate's own answer, so CI reads the logs of this run and not of a second request.
+  if (env.RK_GATE_REPLY && r.stdout) { try { fs.writeFileSync(env.RK_GATE_REPLY, r.stdout); } catch (e) { err(`rightkit-gate: could not keep the gate's answer in ${env.RK_GATE_REPLY} (${e.code ?? e.message})`); } }
   if (r.status === 3) { err("rightkit-gate: the RustRight gate service is not running on this host; start it with `gate serve` and `gate broker` (INSTALL.md)"); return 2; }
   if (r.status === 4) { err(`rightkit-gate: the RustRight gate gave no answer in time${reply?.request ? ` (request ${reply.request}; \`gate status ${reply.request}\` gives its answer)` : ""}; not asked again`); return 2; }
-  const status = reply?.status ?? reply?.final;
+  // gate ci answers once, when every job has ended: its `final` is the ending; a running service answers `status`.
+  const status = hosted ? (reply?.final ?? reply?.status) : (reply?.status ?? reply?.final);
   if (status === "pass" && r.status === 0) { out(`rightkit-gate: --to ${stage}: pass (RustRight gate, ${GO_STAGES[stage]})`); return 0; }
   if (status === "class-a-failed" || status === "fail" || r.status === 1) {
-    const failed = failingChecks(reply);
+    const failed = [...failingChecks(reply), ...failingSteps(reply)];
     err(`rightkit-gate: --to ${stage}: the code failed${failed.length ? `: ${failed.map((c) => `${c.id ?? c.name}${c.log ? ` (log ${c.log})` : ""}`).join(", ")}` : ""}`);
     return 1;
   }
-  if (status === "queued") { err("rightkit-gate: --to check queued a job; a check queues nothing, so this is refused rather than read as a pass"); return 2; }
+  if (status === "queued") {
+    if (stage === "check") { err("rightkit-gate: --to check queued a job; a check queues nothing, so this is refused rather than read as a pass"); return 2; }
+    // A local host's service queued the compile: wait for every job it named, and pass only when each ended in a pass.
+    const jobs = (Array.isArray(reply?.jobs) ? reply.jobs : []).map((j) => j?.job).filter(Boolean);
+    if (!jobs.length) { err("rightkit-gate: the gate queued no job it named; nothing is read as a pass"); return 2; }
+    const w = spawn(gate, ["wait", ...jobs, "--timeout", value(argv, "--timeout") ?? "86400"], { cwd: repo, env, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
+    if (w.stdout) process.stdout.write(w.stdout);
+    if (w.stderr) process.stderr.write(w.stderr);
+    if (w.status === 0) { out(`rightkit-gate: --to ${stage}: pass (RustRight gate, ${GO_STAGES[stage]}; jobs ${jobs.join(", ")})`); return 0; }
+    if (w.status === 1) { err(`rightkit-gate: --to ${stage}: the code failed (jobs ${jobs.join(", ")}; \`gate status <job>\` gives each step's log)`); return 1; }
+    err(`rightkit-gate: --to ${stage}: jobs ${jobs.join(", ")} did not settle (gate wait exited ${w.status}); not asked again`);
+    return 2;
+  }
   const problems = Array.isArray(reply?.problems) ? reply.problems : [];
   err(`rightkit-gate: --to ${stage}: ${status ?? `the gate exited ${r.status}`}${problems.length ? `: ${problems.join("; ")}` : reply?.reason ? `: ${reply.reason}` : ""}`);
   return 2;
