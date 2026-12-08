@@ -371,7 +371,8 @@ pub(crate) fn report() -> HostReport {
         .as_deref()
         .is_some_and(client::resident_is_fresh);
     let host = if hosting && serving {
-        rightkit_agent_config::app_name().to_ascii_lowercase()
+        // The host's own id (`HostIdentity::new`), which is what its status readers expect.
+        crate::host_identity::app().to_ascii_lowercase()
     } else if serving {
         let pulse = client::candidates(&roots)
             .first()
