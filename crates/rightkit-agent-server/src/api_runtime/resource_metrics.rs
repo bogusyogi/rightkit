@@ -488,6 +488,9 @@ pub(crate) async fn resource_metrics_json(state: &DaemonState) -> serde_json::Va
             "note": "host-owned mechanical observations only; each row carries schema version, provenance, estimator basis, or typed unavailable gaps; provider rows contain bounded identities/digests only, never request content",
         },
         "membraneBinding": membrane_binding_json,
+        // SBX-2 (rightkit#2108): vendor children launched without the process-limit job because
+        // the host chose best-effort. `degraded` is true as soon as there is one.
+        "vendorSandbox": vendor_sandbox_json(),
         // OPS-009: resource claims must distinguish incremental host app cost
         // from combined host app + canonical Membrane steady state. This is
         // the production consumer of that contract - the endpoint reports the
@@ -913,4 +916,18 @@ fn daemon_rss_bytes() -> Option<u64> {
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 fn daemon_rss_bytes() -> Option<u64> {
     None
+}
+
+/// The vendor sandbox's state for `/runtime/resource-metrics`: how many vendor children ran
+/// without the Windows process-limit job, and why the last one did.
+fn vendor_sandbox_json() -> serde_json::Value {
+    let uncapped = rightkit_agents::driver_host::host_options::uncapped_children();
+    serde_json::json!({
+        "degraded": uncapped.launched > 0,
+        "windowsJobBestEffort":
+            rightkit_agents::driver_host::host_options::windows_job_best_effort(),
+        "uncappedChildren": uncapped.launched,
+        "lastUncappedPid": uncapped.last_pid,
+        "lastUncappedReason": uncapped.last_reason,
+    })
 }
