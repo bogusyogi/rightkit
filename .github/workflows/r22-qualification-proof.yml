@@ -372,8 +372,9 @@ jobs:
       - name: Every crate that fails clippy -D warnings (root workspace, default features, release profile)
         shell: bash
         run: |
-          set -u
-          rustup toolchain install && rustup component add clippy
+          # bash -e would stop at the first grep that matches nothing (exit 1) and hide every line after it.
+          set -u +e
+          rustup toolchain install && rustup component add clippy || exit 1
           code=0
           cargo clippy --workspace --exclude rightkit-agent-server --all-targets --profile release --keep-going --locked --message-format=short -- -D warnings > "$RUNNER_TEMP/census.txt" 2>&1 || code=$?
           echo "clippy exit $code"
@@ -382,3 +383,4 @@ jobs:
           # Any other error line (a build script, the lock, a link), so an exit without a crate error is never blind.
           grep -E '^error' "$RUNNER_TEMP/census.txt" | grep -v '^error: could not compile' | sort -u | head -40
           [ "$code" -eq 0 ] || tail -40 "$RUNNER_TEMP/census.txt"
+          exit "$code"
