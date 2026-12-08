@@ -229,7 +229,7 @@ const HOSTS = { linux: "linux", darwin: "darwin", win32: "win32", windows: "win3
 
 // The step list for one host, in the shape of RustRight's qualification gate (qualification-gate/src/config.go):
 // `checks` (Class A, one per rule or per row) and `workspaces` with `b`, `build`, `package` and `tests`.
-export function generateSteps(root, { host, runner = "right-release", fingerprints = [] } = {}) {
+export function generateSteps(root, { host, runner = "right-release", fingerprints = [], includeApps = false } = {}) {
   const platform = HOSTS[host];
   if (!platform) throw new Error(`right-release steps: --host must be linux, darwin or win32 (got ${JSON.stringify(host)})`);
   const planned = plan(root, { platform, includeTests: true });
@@ -288,6 +288,7 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   // The rules and the tests need the repository's Node dependencies, which a commit does not carry: one setup
   // step installs them from the frozen lockfile, keyed on the lockfile and every manifest it covers.
   const tracked = trackedFiles(root);
+  const nestedAppDirs = new Set(tracked.filter((f) => f.endsWith("/right-release.config.json")).map((f) => path.posix.dirname(f)));
   const setup = [];
   // One install per pnpm lock root (RightKit has four: the root, e2e-app, desktop-app-template, sync-worker).
   const lockRoots = tracked.filter((f) => f === "pnpm-lock.yaml" || f.endsWith("/pnpm-lock.yaml")).map((f) => path.posix.dirname(f)).sort();
@@ -320,6 +321,14 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     }
     if (own.length) w.setup = own;
   }
+  // A nested app (a folder below the root with its own right-release.config.json, as RightKit's e2e-app and
+  // desktop-app-template are) is its own release: its compile goes through its own door with its own step list
+  // (checkpoint 5 takes the reference app through rightkit-gate). The repository's list keeps its Class A rows
+  // and leaves its workspaces out unless asked (--include-apps), as RightKit's own CI never compiled them.
+  for (const [key, w] of [...workspaces]) {
+    const app = w.dir !== "." && [...nestedAppDirs].some((d) => w.dir === d || w.dir.startsWith(`${d}/`));
+    if (app && !includeApps) { notes.push(`workspace ${w.dir}: a nested app; its compile is its own release (--include-apps to list it)`); workspaces.delete(key); }
+  }
   const list = {
     env: ["RUSTDOCFLAGS"],
     setup,
@@ -338,7 +347,7 @@ export async function stepsCommand(argv, { cwd = process.cwd(), out = (l) => fs.
   const runner = value("--runner") ?? "right-release";
   const fingerprints = argv.flatMap((a, i) => (a === "--fingerprint" ? [argv[i + 1]] : []));
   try {
-    const { list, notes } = generateSteps(root, { host, runner, fingerprints });
+    const { list, notes } = generateSteps(root, { host, runner, fingerprints, includeApps: argv.includes("--include-apps") });
     for (const n of notes) err(`right-release steps: note: ${n}`);
     out(`${JSON.stringify(list, null, 2)}\n`);
     return 0;
