@@ -321,8 +321,12 @@ jobs:
         run: |
           set -euo pipefail
           start=$(date +%s)
-          "$RK_GATE" ci . --to build --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/build-again.json"
-          echo "warm: $(( $(date +%s) - start )) s"
+          code=0
+          "$RK_GATE" ci . --to build --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/build-again.json" || code=$?
+          echo "warm: gate exit $code after $(( $(date +%s) - start )) s"
+          # Whatever ran again, and why the gate says it did: a warm request must compile nothing.
+          jq -r '.results[]?.steps[]? | select(.status != "cached") | "\(.status)\t\(.cmd)\t\(.why // .reason // "")\t\(.tail // "" | tostring | .[0:400])"' "$RUNNER_TEMP/build-again.json" | head -40
+          jq -r '.results[]?.steps[]? | select(.status == "fail") | .log // empty' "$RUNNER_TEMP/build-again.json" | while read -r f; do echo "== $f"; tail -40 "$f"; done
           jq '{final, steps: ([.results[]?.steps[]?.status] | group_by(.) | map({(.[0]): length}) | add)}' "$RUNNER_TEMP/build-again.json"
           jq -e '.final == "pass" and ([.results[]?.steps[]? | select(.status == "pass")] | length) == 0' "$RUNNER_TEMP/build-again.json"
       - name: A one-leaf edit rebuilds only that crate's steps
