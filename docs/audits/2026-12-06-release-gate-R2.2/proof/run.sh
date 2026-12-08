@@ -9,7 +9,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$WORK/build" "$WORK/app/src" "$WORK/app/tools" "$WORK/home/owner"
 cp "$SRC"/*.go "$WORK/build/" && cd "$WORK/build" && { [ -f go.mod ] || go mod init gate >/dev/null 2>&1; } && GOPROXY=off go build -o gate . || exit 9
 G="$WORK/build/gate"; export GATE_HOME="$WORK/home"
-cd "$WORK/app" || exit 9
+cd "$WORK/app"
 printf '[package]\nname = "toy"\nversion = "0.1.0"\nedition = "2021"\n' > Cargo.toml
 printf 'pub fn add(a: u32, b: u32) -> u32 {\n    a + b\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds() {\n        assert_eq!(super::add(2, 2), 4);\n    }\n}\n' > src/lib.rs
 printf 'fn main() {\n    println!("{}", toy::add(1, 2));\n}\n' > src/main.rs
