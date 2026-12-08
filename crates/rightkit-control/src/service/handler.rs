@@ -145,7 +145,7 @@ impl<R: Runtime> Handler for PublicDoor<R> {
     ) -> Result<Value, ServiceError> {
         match method {
             "health" => Ok(self.health()),
-            "command" => self.public_command(cx, params),
+            "command" => self.public_command(cx, params).map_err(|e| *e),
             _ => Err(not_allowed(&format!("method `{method}`"), self.app)),
         }
     }
@@ -162,32 +162,37 @@ impl<R: Runtime> PublicDoor<R> {
         })
     }
 
-    fn public_command(&self, cx: &CallContext, params: &Value) -> Result<Value, ServiceError> {
+    // The error is boxed: ServiceError is large (clippy result_large_err); handle() unboxes it.
+    fn public_command(&self, cx: &CallContext, params: &Value) -> Result<Value, Box<ServiceError>> {
         let name = params
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or_default();
         if name.is_empty() {
-            return Err(ServiceError::new(ERR_INVALID_ARGS, "missing 'name'"));
+            return Err(Box::new(ServiceError::new(
+                ERR_INVALID_ARGS,
+                "missing 'name'",
+            )));
         }
         let refuse = || not_allowed(&format!("command `{name}`"), self.app);
         if !self.profile.command_permitted(name) {
-            return Err(refuse());
+            return Err(Box::new(refuse()));
         }
         if cx.app() != CLIENT_APP {
             let Some(entry) = self.signed_apps.iter().find(|e| e.app == cx.app()) else {
-                return Err(refuse());
+                return Err(Box::new(refuse()));
             };
             if !entry.commands.contains(&name) {
-                return Err(refuse());
+                return Err(Box::new(refuse()));
             }
             if cx.verify_peer_signed(&entry.signer).is_err() {
-                return Err(refuse());
+                return Err(Box::new(refuse()));
             }
         }
         let Some(f) = self.commands.get(name) else {
-            return Err(refuse());
+            return Err(Box::new(refuse()));
         };
-        f(&self.handle, command_args(params)).map_err(|e| ServiceError::new(e.code, e.message))
+        f(&self.handle, command_args(params))
+            .map_err(|e| Box::new(ServiceError::new(e.code, e.message)))
     }
 }

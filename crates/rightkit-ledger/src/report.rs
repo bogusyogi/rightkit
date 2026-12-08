@@ -387,7 +387,7 @@ pub fn subscriptions(
             last_on: last.posted_on.clone(),
         });
     }
-    found.sort_by(|a, b| a.amount.minor.cmp(&b.amount.minor));
+    found.sort_by_key(|s| s.amount.minor);
     Ok(SubscriptionReport {
         subscriptions: found,
         coverage: coverage(kept.iter().map(|t| &t.as_of))?,
