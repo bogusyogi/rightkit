@@ -290,19 +290,15 @@ impl RuntimeMiddlewareRegistry {
 
     fn insert_span(&mut self, span: RuntimeSpan) {
         let id = span.id.clone();
-        if self.spans.insert(id.clone(), span).is_none() {
-            if self.journal_enabled {
-                self.span_order.push_back(id);
-            }
+        if self.spans.insert(id.clone(), span).is_none() && self.journal_enabled {
+            self.span_order.push_back(id);
         }
     }
 
     fn insert_observation(&mut self, observation: RuntimeObservation) {
         let id = observation.id.clone();
-        if self.observations.insert(id.clone(), observation).is_none() {
-            if self.journal_enabled {
-                self.observation_order.push_back(id);
-            }
+        if self.observations.insert(id.clone(), observation).is_none() && self.journal_enabled {
+            self.observation_order.push_back(id);
         }
     }
 
