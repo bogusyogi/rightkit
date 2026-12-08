@@ -153,9 +153,9 @@ export function planContext(root, { files = trackedFiles(root), platform = proce
   return { rustUnits: rust.units, npmUnits, npmRoots, crateFeatures, packageFeatures, swiftPackages, e2eCrateDirs, rustLocks, crateDependents, externalInputs, shardSolo, skipped: rust.skipped, platform };
 }
 
-export function plan(root, { files = null, platform = process.platform, includeTests = false } = {}) {
+export function plan(root, { files = null, platform = process.platform, includeTests = false, context = null } = {}) {
   const all = trackedFiles(root);
-  const ctx = planContext(root, { files: all, platform });
+  const ctx = context ?? planContext(root, { files: all, platform });
   return planScans({
     changed: files ?? all, contentRoot: root, liveRoot: root, trustedRoot: root, platform, includeTests,
     tier: "release", quietTests: "ci", cargoCommand: ["cargo"], cargoDir: ".", localCompile: true, classBBatching: true,
@@ -229,10 +229,12 @@ const HOSTS = { linux: "linux", darwin: "darwin", win32: "win32", windows: "win3
 
 // The step list for one host, in the shape of RustRight's qualification gate (qualification-gate/src/config.go):
 // `checks` (Class A, one per rule or per row) and `workspaces` with `b`, `build`, `package` and `tests`.
-export function generateSteps(root, { host, runner = "right-release", fingerprints = [] } = {}) {
+export function generateSteps(root, { host, runner = "right-release", fingerprints = [], includeApps = false, skipCrates = [] } = {}) {
   const platform = HOSTS[host];
   if (!platform) throw new Error(`right-release steps: --host must be linux, darwin or win32 (got ${JSON.stringify(host)})`);
-  const planned = plan(root, { platform, includeTests: true });
+  const tracked = trackedFiles(root);
+  const context = planContext(root, { files: tracked, platform });
+  const planned = plan(root, { platform, includeTests: true, context });
   const notes = [];
   const checks = [];
   const byRule = new Map();
@@ -245,6 +247,14 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   }
   const posix = (p) => String(p).split(path.sep).join("/");
   const repoName = repositoryName(root);
+  // Narrow reads let one commit reuse another commit's Class A result for a row whose inputs did not change. A row the
+  // repository's own CLI runs also reads that CLI and the CI configuration it plans from, so a rule's code change reruns it.
+  const runnerReads = /(^|\s)(node\s+)?packages\/release\//.test(runner) ? ["ci", "package.json", "packages/release"].filter((f) => tracked.some((t) => t === f || t.startsWith(`${f}/`))) : [];
+  // `cargo package -p <crate> --list --locked` reads the crate's own folder, every manifest and lock the resolve loads,
+  // and the toolchain and Cargo configuration; nothing else in the repository changes its answer.
+  const cargoInputs = tracked.filter((f) => /(^|\/)Cargo\.(toml|lock)$/.test(f) || /^(rust-toolchain(\.toml)?|\.cargo\/config(\.toml)?)$/.test(f)).map(posix);
+  const crateDirs = new Map((context.rustUnits ?? []).map((u) => [u.name, u.dir]));
+  const nestedAppDirs = new Set(tracked.filter((f) => f.endsWith("/right-release.config.json")).map((f) => path.posix.dirname(f)));
   checks.push({ id: "app-rules", cmd: `${repoName ? `RK_REPOSITORY_NAME=${repoName} ` : ""}${runner} scan app-rules`, dir: ".", reads: ["."] });
   for (const [rule, rows] of [...byRule].sort(([a], [b]) => a.localeCompare(b))) {
     if (PER_FILE[rule]) {
@@ -252,7 +262,11 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
       continue;
     }
     const perRow = rows.length > 1 && rows.every((r) => r.id.includes(":"));
-    const readsOf = (r) => (READS_ARE_FILES.has(rule) && Array.isArray(r.files) && r.files.length ? [...new Set(r.files.map(posix))].sort() : ["."]);
+    const readsOf = (r) => {
+      if (READS_ARE_FILES.has(rule) && Array.isArray(r.files) && r.files.length) return [...new Set([...r.files.map(posix), ...runnerReads])].sort();
+      const dir = rule === "cargo-package-list" ? crateDirs.get(r.id.slice(rule.length + 1)) : null;
+      return dir ? [...new Set([posix(dir), ...cargoInputs, ...runnerReads])].sort() : ["."];
+    };
     if (perRow) for (const r of rows) checks.push({ id: r.id, cmd: `${runner} scan ${r.id}`, dir: ".", reads: readsOf(r) });
     else checks.push({ id: rule, cmd: `${runner} scan ${rule}`, dir: ".", reads: rows.length === 1 ? readsOf(rows[0]) : ["."] });
   }
@@ -269,25 +283,34 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     const quote = (a) => (/^[A-Za-z0-9@%+=:,./_-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `'"'"'`)}'`);
     return [...env, r.tool, ...r.args.map(quote)].join(" ");
   };
+  const rowSteps = [];
   for (const r of planned.scans.filter((x) => x.class === "B")) {
+    // A row the root workspace runs inside a nested app (`pnpm --dir desktop-app-template run test`) belongs to that
+    // app's own release, like the app's workspace (below): its test calls the app's own tools.
+    const at = r.args.indexOf("--dir");
+    const inApp = at >= 0 && typeof r.args[at + 1] === "string" ? posix(r.args[at + 1]).replace(/\/+$/, "") : null;
+    if (inApp && !includeApps && [...nestedAppDirs].some((d) => inApp === d || inApp.startsWith(`${d}/`))) { notes.push(`${r.id}: runs in the nested app ${inApp}; its own release runs it (--include-apps to list it)`); continue; }
     const w = ws(r.cwd);
+    // Which steps carry this row, so a reader of the gate's job results (step 6, qualify) can name each row's ending.
+    const carried = { id: r.id, class: "B", workspace: w.id, cmds: [] };
+    rowSteps.push(carried);
+    const put = (list, cmd) => { list.push(cmd); carried.cmds.push(cmd); };
     if (r.tool === "cargo" && r.args[0] === "test" && r.args.includes("--no-run")) {
-      w.b.push(words(r)); // a test row that only builds (an end-to-end crate's binaries) is a build step
+      put(w.b, words(r)); // a test row that only builds (an end-to-end crate's binaries) is a build step
     } else if (r.tool === "cargo" && r.args[0] === "test") {
       const dd = r.args.indexOf("--");
       const head = dd >= 0 ? r.args.slice(0, dd) : r.args;
       const tail = dd >= 0 ? r.args.slice(dd) : [];
-      w.b.push(words({ ...r, args: [...head.filter((a) => a !== "--no-fail-fast"), "--no-run"] }));
-      w.tests.push(words({ ...r, args: [...head, ...tail] }));
+      put(w.b, words({ ...r, args: [...head.filter((a) => a !== "--no-fail-fast"), "--no-run"] }));
+      put(w.tests, words({ ...r, args: [...head, ...tail] }));
     } else if (r.kind === "test") {
-      w.tests.push(words(r));
+      put(w.tests, words(r));
     } else {
-      w.b.push(words(r));
+      put(w.b, words(r));
     }
   }
   // The rules and the tests need the repository's Node dependencies, which a commit does not carry: one setup
   // step installs them from the frozen lockfile, keyed on the lockfile and every manifest it covers.
-  const tracked = trackedFiles(root);
   const setup = [];
   // One install per pnpm lock root (RightKit has four: the root, e2e-app, desktop-app-template, sync-worker).
   const lockRoots = tracked.filter((f) => f === "pnpm-lock.yaml" || f.endsWith("/pnpm-lock.yaml")).map((f) => path.posix.dirname(f)).sort();
@@ -320,6 +343,24 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     }
     if (own.length) w.setup = own;
   }
+  // A nested app (a folder below the root with its own right-release.config.json, as RightKit's e2e-app and
+  // desktop-app-template are) is its own release: its compile goes through its own door with its own step list
+  // (checkpoint 5 takes the reference app through rightkit-gate). The repository's list keeps its Class A rows
+  // and leaves its workspaces out unless asked (--include-apps), as RightKit's own CI never compiled them.
+  for (const [key, w] of [...workspaces]) {
+    const app = w.dir !== "." && [...nestedAppDirs].some((d) => w.dir === d || w.dir.startsWith(`${d}/`));
+    if (app && !includeApps) { notes.push(`workspace ${w.dir}: a nested app; its compile is its own release (--include-apps to list it)`); workspaces.delete(key); }
+  }
+  // A crate named with --skip-crate (a unit red on main in both gates, with its issue) is left out of the Class B
+  // and test steps, and said; never used to make a list pass in place of a fix.
+  for (const name of skipCrates) {
+    const named = new RegExp(`(^| )-p ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`);
+    for (const w of workspaces.values()) {
+      const before = w.b.length + w.tests.length;
+      w.b = w.b.filter((c) => !named.test(c)); w.tests = w.tests.filter((c) => !named.test(c));
+      if (before !== w.b.length + w.tests.length) notes.push(`crate ${name}: ${before - w.b.length - w.tests.length} step(s) left out (--skip-crate)`);
+    }
+  }
   const list = {
     env: ["RUSTDOCFLAGS"],
     setup,
@@ -327,7 +368,16 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     checks,
     workspaces: [...workspaces.values()].filter((w) => w.b.length).map((w) => ({ ...w, build: w.build, tests: w.tests })),
   };
-  return { list, notes, rows: planned.scans.length };
+  // A Class A row is carried by the check of its own id, or by its rule's one check.
+  for (const r of planned.scans.filter((x) => x.class === "A" && !x.deferred)) {
+    const id = checks.some((c) => c.id === r.id) ? r.id : ruleOf(r.id);
+    rowSteps.push({ id: r.id, class: "A", check: id });
+  }
+  const kept = new Set(list.workspaces.map((w) => w.id));
+  // A Class B row left out (a nested app, --skip-crate) is not carried; a reader finds it missing, never passed.
+  const stepsOf = new Map(list.workspaces.map((w) => [w.id, new Set([...w.b, ...w.tests])]));
+  const carriedRows = rowSteps.filter((r) => r.class === "A" || (kept.has(r.workspace) && r.cmds.every((c) => stepsOf.get(r.workspace).has(c))));
+  return { list, notes, rows: planned.scans.length, carried: carriedRows, planned: planned.scans };
 }
 
 // Written synchronously: the CLI exits right after, and an asynchronous write to a pipe is cut at 64 KiB.
@@ -338,7 +388,8 @@ export async function stepsCommand(argv, { cwd = process.cwd(), out = (l) => fs.
   const runner = value("--runner") ?? "right-release";
   const fingerprints = argv.flatMap((a, i) => (a === "--fingerprint" ? [argv[i + 1]] : []));
   try {
-    const { list, notes } = generateSteps(root, { host, runner, fingerprints });
+    const skipCrates = argv.flatMap((a, i) => (a === "--skip-crate" ? [argv[i + 1]] : []));
+    const { list, notes } = generateSteps(root, { host, runner, fingerprints, includeApps: argv.includes("--include-apps"), skipCrates });
     for (const n of notes) err(`right-release steps: note: ${n}`);
     out(`${JSON.stringify(list, null, 2)}\n`);
     return 0;
