@@ -12,10 +12,11 @@
 //! behind it in CW2b (row H-3). Hosting is transport and device identity only: it gives the host app
 //! no access to another app's records.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rightkit_fs::app_dirs::{AppDirs, AppId, Options};
+use rightkit_fs::lock::{FileLock, LockOptions};
 use serde::{Deserialize, Serialize};
 
 /// The service name every host reports in its status and locks under.
@@ -231,4 +232,84 @@ pub trait CircleHost: Send + Sync {
     /// Stop hosting: refuse new requests, let requests in flight finish for at most `drain`, then
     /// release the circle lock.
     fn stop(&self, drain: Duration);
+}
+
+/// The circle lock's file, inside the circle state root.
+pub const CIRCLE_LOCK_FILE: &str = "circle.lock";
+
+const LOCK_LABEL_PREFIX: &str = "device-circle host=";
+
+fn lock_label(host: &HostName, persistent: bool) -> String {
+    format!(
+        "{LOCK_LABEL_PREFIX}{} persistent={}",
+        host.as_str(),
+        u8::from(persistent)
+    )
+}
+
+fn status_from_label(label: &str) -> Option<ServiceHostStatus> {
+    let rest = label.strip_prefix(LOCK_LABEL_PREFIX)?;
+    let (host, persistent) = rest.split_once(" persistent=")?;
+    Some(ServiceHostStatus {
+        service: CIRCLE_SERVICE.to_owned(),
+        host: HostName::new(host).ok()?,
+        persistent: persistent == "1",
+    })
+}
+
+/// The circle lock, held by the one host of the circle on this machine and OS user for as long as
+/// it hosts. Taken without waiting: when another host holds it, that host keeps the circle and the
+/// caller uses it (no takeover). Released when dropped or when the process ends.
+pub struct CircleLock {
+    _lock: FileLock,
+    status: ServiceHostStatus,
+}
+
+impl CircleLock {
+    /// Takes the circle lock under `state_root` for `host`. `Ok(None)` when another host holds it.
+    /// The holder's name and `persistent` are recorded beside the lock, so any app can read who
+    /// hosts with [`circle_host`].
+    pub fn try_acquire(
+        state_root: &Path,
+        host: HostName,
+        persistent: bool,
+    ) -> std::io::Result<Option<CircleLock>> {
+        if host.is_none() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "a circle host must name its app",
+            ));
+        }
+        std::fs::create_dir_all(state_root)?;
+        let options = LockOptions::wait(Duration::ZERO).labeled(&lock_label(&host, persistent));
+        match FileLock::acquire(&state_root.join(CIRCLE_LOCK_FILE), &options) {
+            Ok(lock) => Ok(Some(CircleLock {
+                _lock: lock,
+                status: ServiceHostStatus {
+                    service: CIRCLE_SERVICE.to_owned(),
+                    host,
+                    persistent,
+                },
+            })),
+            Err(rightkit_fs::FsError::Locked { .. }) => Ok(None),
+            Err(error) => Err(std::io::Error::other(error.to_string())),
+        }
+    }
+
+    /// The status this host reports.
+    pub fn status(&self) -> &ServiceHostStatus {
+        &self.status
+    }
+}
+
+/// Who hosts the circle under `state_root`, read without taking the lock: the holder recorded
+/// beside the lock while its process is alive on this machine, otherwise `none`. For status only;
+/// the lock itself decides who hosts.
+pub fn circle_host(state_root: &Path) -> ServiceHostStatus {
+    rightkit_fs::lock::probe_owner(&state_root.join(CIRCLE_LOCK_FILE))
+        .filter(|owner| {
+            owner.hostname == rightkit_fs::lock::hostname() && rightkit_fs::process_alive(owner.pid)
+        })
+        .and_then(|owner| status_from_label(&owner.label))
+        .unwrap_or_else(ServiceHostStatus::unhosted)
 }
