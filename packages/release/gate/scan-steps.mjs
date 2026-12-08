@@ -254,6 +254,7 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   // and the toolchain and Cargo configuration; nothing else in the repository changes its answer.
   const cargoInputs = tracked.filter((f) => /(^|\/)Cargo\.(toml|lock)$/.test(f) || /^(rust-toolchain(\.toml)?|\.cargo\/config(\.toml)?)$/.test(f)).map(posix);
   const crateDirs = new Map((context.rustUnits ?? []).map((u) => [u.name, u.dir]));
+  const nestedAppDirs = new Set(tracked.filter((f) => f.endsWith("/right-release.config.json")).map((f) => path.posix.dirname(f)));
   checks.push({ id: "app-rules", cmd: `${repoName ? `RK_REPOSITORY_NAME=${repoName} ` : ""}${runner} scan app-rules`, dir: ".", reads: ["."] });
   for (const [rule, rows] of [...byRule].sort(([a], [b]) => a.localeCompare(b))) {
     if (PER_FILE[rule]) {
@@ -283,6 +284,11 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     return [...env, r.tool, ...r.args.map(quote)].join(" ");
   };
   for (const r of planned.scans.filter((x) => x.class === "B")) {
+    // A row the root workspace runs inside a nested app (`pnpm --dir desktop-app-template run test`) belongs to that
+    // app's own release, like the app's workspace (below): its test calls the app's own tools.
+    const at = r.args.indexOf("--dir");
+    const inApp = at >= 0 && typeof r.args[at + 1] === "string" ? posix(r.args[at + 1]).replace(/\/+$/, "") : null;
+    if (inApp && !includeApps && [...nestedAppDirs].some((d) => inApp === d || inApp.startsWith(`${d}/`))) { notes.push(`${r.id}: runs in the nested app ${inApp}; its own release runs it (--include-apps to list it)`); continue; }
     const w = ws(r.cwd);
     if (r.tool === "cargo" && r.args[0] === "test" && r.args.includes("--no-run")) {
       w.b.push(words(r)); // a test row that only builds (an end-to-end crate's binaries) is a build step
@@ -300,7 +306,6 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   }
   // The rules and the tests need the repository's Node dependencies, which a commit does not carry: one setup
   // step installs them from the frozen lockfile, keyed on the lockfile and every manifest it covers.
-  const nestedAppDirs = new Set(tracked.filter((f) => f.endsWith("/right-release.config.json")).map((f) => path.posix.dirname(f)));
   const setup = [];
   // One install per pnpm lock root (RightKit has four: the root, e2e-app, desktop-app-template, sync-worker).
   const lockRoots = tracked.filter((f) => f === "pnpm-lock.yaml" || f.endsWith("/pnpm-lock.yaml")).map((f) => path.posix.dirname(f)).sort();

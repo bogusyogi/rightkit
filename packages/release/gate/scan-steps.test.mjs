@@ -27,8 +27,13 @@ test("T57: the step list carries every planned row: each Class A row is a check 
       if (s.deferred) { assert.ok(notes.some((n) => n.startsWith(`${s.id}:`)), `${host}: deferred ${s.id} is named in the notes`); continue; }
       assert.ok(checkIds.has(s.id) || checkIds.has(s.id.split(":")[0]), `${host}: ${s.id} has a check`);
     }
-    const apps = notes.filter((n) => n.includes("a nested app")).map((n) => n.replace(/^workspace (\S+):.*$/, "$1"));
-    const inApp = (x) => apps.some((d) => (x.cwd ?? ".") === d || String(x.cwd ?? ".").startsWith(`${d}/`));
+    const apps = [...new Set([
+      ...notes.filter((n) => n.includes("a nested app;")).map((n) => n.replace(/^workspace (\S+):.*$/, "$1")),
+      ...notes.filter((n) => n.includes(": runs in the nested app ")).map((n) => n.replace(/^.*: runs in the nested app (\S+);.*$/, "$1")),
+    ])];
+    const dirOf = (x) => { const at = x.args.indexOf("--dir"); return at >= 0 ? String(x.args[at + 1]) : String(x.cwd ?? "."); };
+    const inApp = (x) => apps.some((d) => dirOf(x) === d || dirOf(x).startsWith(`${d}/`));
+    for (const w of list.workspaces) for (const step of [...w.b, ...w.tests]) for (const d of apps) assert.ok(!step.includes(`--dir ${d} `), `${host}: ${step} runs in the nested app ${d}`);
     const stepCount = list.workspaces.reduce((n, w) => n + w.b.length + w.tests.length, 0);
     for (const w of list.workspaces) for (const step of w.b) assert.ok((step.match(/ --no-run\b/g) ?? []).length <= 1, `${host}: ${step}`);
     const rustTests = planned.scans.filter((x) => x.class === "B" && !inApp(x) && x.tool === "cargo" && x.args[0] === "test" && !x.args.includes("--no-run")).length;
