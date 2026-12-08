@@ -177,12 +177,12 @@ impl SessionEngine {
             .saturating_add(u64::from(cache_read_tokens))
             .saturating_add(u64::from(cache_creation_tokens));
         if let Some(estimate) = pending_estimates().remove(sid) {
-            if receipt_tokens > 0 {
+            if let Some(permille) = estimate.saturating_mul(1000).checked_div(receipt_tokens) {
                 tracing::debug!(
                     session_id = %sid,
                     estimate_tokens = estimate,
                     receipt_tokens,
-                    estimate_permille_of_receipt = estimate.saturating_mul(1000) / receipt_tokens,
+                    estimate_permille_of_receipt = permille,
                     basis = COVERAGE_ESTIMATE_BASIS,
                     "[PROMPT SIZE] estimate vs provider receipt"
                 );

@@ -308,6 +308,16 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
       const step = setup[lockRoots.indexOf(r)];
       return { cmd: `pnpm${rel === "." ? "" : ` --dir ${rel}`} install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`, reads: step.reads };
     });
+    // A Tauri app's crate embeds its built front end (tauri.conf.json build.frontendDist); the old gate builds it
+    // before the compile (the app's beforeBuildCommand). Here it is a setup step of the workspace, after the install.
+    for (const conf of tracked.filter((f) => f.endsWith("/tauri.conf.json") && (w.dir === "." ? !lockRoots.some((r) => r !== "." && f.startsWith(`${r}/`)) : f.startsWith(`${w.dir}/`)))) {
+      let build = null;
+      try { build = JSON.parse(fs.readFileSync(path.join(root, conf), "utf8")).build ?? null; } catch { build = null; }
+      if (!build?.beforeBuildCommand || !build.frontendDist || tracked.some((f) => f.startsWith(`${path.posix.normalize(path.posix.join(path.posix.dirname(conf), build.frontendDist))}/`))) continue;
+      const appRoot = path.posix.dirname(path.posix.dirname(conf)); // the folder above src-tauri, where beforeBuildCommand runs
+      const rel = w.dir === "." ? appRoot : path.posix.relative(w.dir, appRoot) || ".";
+      own.push({ cmd: rel === "." ? build.beforeBuildCommand : `cd ${rel} && ${build.beforeBuildCommand}`, reads: [appRoot] });
+    }
     if (own.length) w.setup = own;
   }
   const list = {
