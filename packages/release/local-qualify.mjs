@@ -334,9 +334,16 @@ const cliOf = (root) => {
 export async function gateScanRecord({ root, commit, crates, gate, deps, log, modules }) {
   const env = deps.env ?? process.env;
   if (!env.GATE_HOME) refuse("the RustRight gate is installed but GATE_HOME is not set; the owner step list cannot be found");
-  const ownerFile = path.join(env.GATE_HOME, "owner", `${path.basename(root)}.json`);
+  // The gate reads an owner list in GATE_HOME when there is one, else (owner's ruling G10) gate.json in the commit.
+  let ownerFile = path.join(env.GATE_HOME, "owner", `${path.basename(root)}.json`);
   let owner;
-  try { owner = JSON.parse(fs.readFileSync(ownerFile, "utf8")); } catch (error) { refuse(`the owner step list ${ownerFile} cannot be read (${error.code ?? error.message}); write it with right-release steps and have it signed`); }
+  if (fs.existsSync(ownerFile)) {
+    try { owner = JSON.parse(fs.readFileSync(ownerFile, "utf8")); } catch (error) { refuse(`the owner step list ${ownerFile} cannot be read (${error.code ?? error.message})`); }
+  } else {
+    ownerFile = `gate.json at ${commit.slice(0, 12)}`;
+    const text = (deps.git ?? defaultGit)(["show", `${commit}:gate.json`], root);
+    try { owner = JSON.parse(String(text ?? "")); } catch { refuse(`no owner step list in ${env.GATE_HOME}/owner and no readable gate.json in commit ${commit.slice(0, 12)}; write it with right-release steps and commit it`); }
+  }
   const appRules = (owner.checks ?? []).find((c) => c.id === "app-rules")?.cmd ?? "";
   const runner = appRules.replace(/^RK_REPOSITORY_NAME=\S+ /, "").replace(/ scan app-rules$/, "");
   if (!runner || runner === appRules) refuse(`the owner step list ${ownerFile} has no app-rules check to name its runner`);
@@ -381,6 +388,30 @@ async function localScanRecord({ root, commit, crates, jobs, scratch, deps, log 
   } finally { fs.rmSync(exportRoot, { recursive: true, force: true }); }
 }
 
+// R2.2 step 6, gate mode: the gate has built, linted and tested every crate of this commit (the scan record says so,
+// row by row). A unit is then packed without compiling again (cargo package --locked --no-verify: no compiler runs, so
+// nothing passes the stand-in), and its evidence is the gate's own rows for that crate, never a count it did not see.
+export async function gatePackUnit({ root, commit, unit, bundle, file, scans, run = spawnSync }) {
+  const rows = (scans.scans ?? []).filter((r) => r.class === "B" && r.id.split(":").includes(unit.name));
+  if (!rows.length) return { status: 1, stdout: "", stderr: `no Class B row of the gate's record names ${unit.name}; it was not built through the gate` };
+  const failed = rows.filter((r) => r.status !== "pass");
+  if (failed.length) return { status: 1, stdout: "", stderr: `the gate did not pass ${failed.map((r) => r.id).join(", ")}` };
+  fs.mkdirSync(bundle, { recursive: true });
+  const target = path.join(bundle, "target");
+  const packed = run("cargo", ["package", "-p", unit.name, "--locked", "--no-verify"], { cwd: root, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, CARGO_TARGET_DIR: target } });
+  if (packed.error || packed.status !== 0) return { status: packed.status ?? 1, stdout: packed.stdout ?? "", stderr: `${packed.stderr ?? ""}${packed.error ? packed.error.message : ""}` };
+  fs.copyFileSync(path.join(target, "package", file), path.join(bundle, file));
+  fs.rmSync(target, { recursive: true, force: true });
+  const tests = rows.filter((r) => r.id.startsWith("test:"));
+  const evidence = {
+    schema: "rightkit.gate-unit-evidence/1", runner: "rustright-gate", name: unit.name, version: unit.version, commit,
+    artifactSha256: sha256(fs.readFileSync(path.join(bundle, file))),
+    runs: [{ commit, passed: tests.length, ignored: 0, skipped: 0, counts: "test rows the gate passed for this crate, not test cases", steps: rows.map((r) => r.id) }],
+  };
+  fs.writeFileSync(path.join(bundle, "gate.json"), `${JSON.stringify(evidence, null, 2)}\n`);
+  return { status: 0, stdout: `packed ${file} from the gate's passed rows (${rows.length})`, stderr: "" };
+}
+
 function repositoryOf({ git, root }) {
   const repository = repositoryFromOrigin(git(["remote", "get-url", "origin"], root));
   return repository ?? refuse("cannot derive owner/name from the origin remote; pass --repository owner/name");
@@ -399,7 +430,9 @@ export async function qualifyHost(options, deps = {}) {
   const dirty = git(["status", "--porcelain"], root);
   if (!SHA40.test(tree ?? "") || dirty !== "") refuse(`${hostKey}: the checkout is not clean at ${commit.slice(0, 12)}${dirty ? `:\n${dirty}` : ""}`);
   // The runner that qualified: the RustRight gate where it is installed (step 6), else the old broker.
-  const broker = (deps.gateIdentity ?? gateIdentity)({ env: deps.env ?? process.env }) ?? brokerIdentity(deps);
+  const gateRunner = (deps.gateIdentity ?? gateIdentity)({ env: deps.env ?? process.env });
+  const gateMode = Boolean(gateRunner);
+  const broker = gateRunner ?? brokerIdentity(deps);
   if (fs.existsSync(out)) refuse(`host output already exists: ${out}`);
   fs.mkdirSync(out, { recursive: true });
   const readJson = deps.readJson ?? defaultReadJson;
@@ -421,7 +454,9 @@ export async function qualifyHost(options, deps = {}) {
         const bundle = path.join(out, unit.name);
         const argv = [cli, "publish", "cargo", "--crate", unit.name, "--local", "--qualify-only", "--bundle", bundle, "--workspace", root, ...(allowIgnoredUnits.includes(unit.name) ? ["--allow-ignored"] : []), ...(jobs === undefined ? [] : ["--jobs", String(jobs)])];
         log(`[local-qualify] ${hostKey}: qualify ${unit.name}@${unit.version}`);
-        const result = await run(process.execPath, argv, { cwd: root, encoding: "utf8", windowsHide: true, maxBuffer: 512 * 1024 * 1024, timeout: HOST_TIMEOUT_MS, env: process.env });
+        const result = gateMode
+          ? await (deps.gatePackUnit ?? gatePackUnit)({ root, commit, unit, bundle, file, scans, run: deps.runSync ?? spawnSync })
+          : await run(process.execPath, argv, { cwd: root, encoding: "utf8", windowsHide: true, maxBuffer: 512 * 1024 * 1024, timeout: HOST_TIMEOUT_MS, env: process.env });
         if (result.error || result.status !== 0) refuse(`${unit.name}: qualify-only failed (${result.error?.message ?? `exit ${result.status}`})\n${tail(`${result.stdout ?? ""}\n${result.stderr ?? ""}`)}`);
         const crateFile = path.join(bundle, file);
         const bytes = fs.readFileSync(crateFile);
@@ -443,6 +478,7 @@ export async function qualifyHost(options, deps = {}) {
   if (failures.length) refuse(`${hostKey}: qualification failed:\n  - ${failures.join("\n  - ")}`);
   let runtime;
   const runtimeRows = rows.filter((row) => RUNTIME_BUDGET_CRATES.includes(row.name));
+  if (runtimeRows.length && gateMode) refuse(`${hostKey}: ${runtimeRows.map((r) => r.name).join(", ")} need the runtime proof, which still runs through the old broker; qualify them on a host without the gate until it moves (R2.2 step 6, rightkit#2118)`);
   if (runtimeRows.length) {
     const excluded = runtimeRows.filter((row) => row.status === "allowed-exclusion").map((row) => row.name);
     if (excluded.length) refuse(`${hostKey}: ${excluded.join(", ")} ${excluded.length > 1 ? "are runtime owners" : "is a runtime owner"}; the runtime proof needs both native hosts, so it cannot be excluded from one`);
