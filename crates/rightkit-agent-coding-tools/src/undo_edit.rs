@@ -106,7 +106,9 @@ impl Tool for UndoEditTool {
                 &ctx.session_id,
                 &path,
                 target_receipt_id,
-            ) {
+            )
+            .await
+            {
                 return ToolResult::error(format!(
                     "Refusing to undo '{}': a later mutation has already been applied to this \
                      path since receipt {target_receipt_id}. Re-read the file and use edit_file \
@@ -171,11 +173,35 @@ impl Tool for UndoEditTool {
                 let current = std::fs::read(&path).unwrap_or_default();
                 let current = String::from_utf8_lossy(&current);
                 let intent = crate::file_service::MutationIntent::restore(&path, expected);
+                // EFX-2: the receipt is stored before the file is touched. If it cannot be stored the
+                // effect is not attempted, because a crash could not then be told from a finished write.
+                let receipt_id = match crate::effect_receipt_store::begin_effect(
+                    &ctx.session_id,
+                    vec![path.clone()],
+                    "undo_edit begun",
+                )
+                .await
+                {
+                    Ok(id) => id,
+                    Err(error) => {
+                        return ToolResult::error(format!(
+                            "'{}' was not changed: its effect receipt could not be stored first ({error}).",
+                            path.display()
+                        ))
+                    }
+                };
                 match ctx
                     .file_service
                     .apply_byte_intent(intent, &snapshot.content)
                 {
                     Err(e) => {
+                        crate::effect_receipt_store::finish_effect(
+                            &ctx.session_id,
+                            receipt_id,
+                            format!("undo_edit failed: {e}"),
+                            crate::effect_receipt_store::EffectResult::Error(e.to_string()),
+                        )
+                        .await;
                         ToolResult::error(format!("Failed to restore '{}': {}", path.display(), e))
                     }
                     Ok(_) => {
@@ -197,12 +223,13 @@ impl Tool for UndoEditTool {
                         if !diff.is_empty() {
                             msg.push_str(&format!("\n```diff\n{diff}```"));
                         }
-                        crate::effect_receipt_store::record_effect(
+                        crate::effect_receipt_store::finish_effect(
                             &ctx.session_id,
-                            vec![path.clone()],
+                            receipt_id,
                             diff,
                             crate::effect_receipt_store::EffectResult::Success,
-                        );
+                        )
+                        .await;
                         crate::lsp_notify::document_mutated(&ctx.workspace_root, &path).await;
                         ToolResult::ok(msg)
                     }

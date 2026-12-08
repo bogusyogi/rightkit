@@ -145,6 +145,8 @@ impl DaemonState {
         ));
         self.cli_bridge = Some(cli_bridge);
         self.cli_launch_contexts = Some(launch_contexts);
+        // EFX-2: the tools' effect receipts go to this store when the host turned that on.
+        crate::effect_receipt_sink::install(&storage);
         self.storage = Some(storage);
         self
     }

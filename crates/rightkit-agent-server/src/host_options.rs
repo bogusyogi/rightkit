@@ -490,3 +490,15 @@ host_option!(
     membrane_binding_receipts,
     default = false
 );
+
+host_option!(
+    /// Effect receipts (the undo conflict ledger, and the record that an effect was begun) are
+    /// written to the session store before each file effect and read back at start, so an effect
+    /// whose outcome is unknown is recognised after a crash (EFX-2, rightkit#2106). With `false`
+    /// (the default) the ledger lives in memory, as before. A host turns it on when its journey
+    /// passes; with it on, a file tool refuses to write when its receipt cannot be stored first.
+    DURABLE_EFFECT_RECEIPTS,
+    set_durable_effect_receipts,
+    durable_effect_receipts,
+    default = false
+);
