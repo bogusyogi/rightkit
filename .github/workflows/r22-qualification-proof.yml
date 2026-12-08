@@ -379,3 +379,6 @@ jobs:
           echo "clippy exit $code"
           grep -E '^error: could not compile' "$RUNNER_TEMP/census.txt" | sort -u
           grep -E '^crates/[^:]+:[0-9]+:[0-9]+: error' "$RUNNER_TEMP/census.txt" | sort -u | head -400
+          # Any other error line (a build script, the lock, a link), so an exit without a crate error is never blind.
+          grep -E '^error' "$RUNNER_TEMP/census.txt" | grep -v '^error: could not compile' | sort -u | head -40
+          [ "$code" -eq 0 ] || tail -40 "$RUNNER_TEMP/census.txt"
