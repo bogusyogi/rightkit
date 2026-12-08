@@ -584,9 +584,10 @@ impl Worker {
     }
 }
 
+// ServiceError is boxed: clippy's result_large_err counts it as large when a sibling enables a larger serde_json::Value.
 enum CallError {
     TimedOut,
-    Service(ServiceError),
+    Service(Box<ServiceError>),
 }
 
 fn svc_err(e: ServiceError) -> Error {
@@ -633,7 +634,7 @@ fn call_bounded(
         }
     }
     match rx.recv_timeout(timeout) {
-        Ok(r) => r.map_err(CallError::Service),
+        Ok(r) => r.map_err(|e| CallError::Service(Box::new(e))),
         Err(_) => {
             client.abort();
             *slot.lock().unwrap() = None;
@@ -829,10 +830,10 @@ impl OwnerApp {
                 None => {
                     let (suite, service) = (self.suite.clone(), self.service.clone());
                     let connected = bounded(request_timeout, move || {
-                        Client::connect(&suite, &service, CLIENT_APP)
+                        Client::connect(&suite, &service, CLIENT_APP).map_err(Box::new)
                     });
                     let c = match connected {
-                        Some(r) => Arc::new(r.map_err(svc_err)?),
+                        Some(r) => Arc::new(r.map_err(|e| svc_err(*e))?),
                         None => {
                             return err(format!(
                                 "connecting to {} did not finish within {}ms",
@@ -879,7 +880,7 @@ impl OwnerApp {
                     if e.retryable {
                         *g = None;
                     }
-                    let mut m = svc_err(e);
+                    let mut m = svc_err(*e);
                     if !replayable {
                         m = Error(format!(
                             "{} (not replayed: {method} has effects and the first attempt may have been applied)",
@@ -1140,8 +1141,8 @@ impl OwnerApp {
     pub fn probe_token_required(&self) -> Result<String> {
         let (suite, service, timeout) = (self.suite.clone(), self.service.clone(), self.timeout);
         let reply = bounded(timeout, move || {
-            let client = Client::connect(&suite, &service, CLIENT_APP)?;
-            client.call("health", json!({}))
+            let client = Client::connect(&suite, &service, CLIENT_APP).map_err(Box::new)?;
+            client.call("health", json!({})).map_err(Box::new)
         });
         match reply {
             None => err(format!(
