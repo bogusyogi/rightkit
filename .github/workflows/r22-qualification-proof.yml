@@ -61,6 +61,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
         with:
           components: rustfmt, clippy
+      # Install the pinned toolchain once: the release tests start cargo in parallel, and each first call would
+      # auto-install it and race in rustup (run 47916275652: 'cargo' is not installed for the toolchain).
+      - run: rustup toolchain install && cargo --version
+        shell: bash
       - run: pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts
       - run: pnpm --filter @rightkit/release test
       - run: node --test packages/release/gate-extraction.test.mjs
@@ -102,3 +106,207 @@ jobs:
           go build -o "$GITHUB_WORKSPACE/gate.exe" .
           cd "$GITHUB_WORKSPACE/rightkit"
           node scripts/ci/r22-receipt-proof.mjs "$GITHUB_WORKSPACE/gate.exe"
+  # R2.2 step 3 parity: RightKit's own commit through `rightkit-gate --to check`, which the door sends to the
+  # RustRight gate (`gate ci` on hosted CI). Class A must pass as the old gate's hygiene does on the same tree, and
+  # a second request for the same commit must run nothing.
+  rightkit-through-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NODE_VERSION: '26.8.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/rk-setup
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          rust: "true"
+          install-filter: --filter @rightkit/release...
+          ignore-install-scripts: "true"
+          cache-key: rk-ubuntu-r22-gate
+          rust-workspaces: ". -> target"
+          save-cache: "false"
+          restore-cache: "false"
+      - name: Install the pinned Cargo scan tools
+        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283
+        with:
+          tool: cargo-deny@0.20.2,cargo-audit@0.22.2
+      - name: Install the pinned workflow linter
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl --fail --silent --show-error --location --output "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/actionlint-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/actionlint-bin" actionlint
+          echo "$RUNNER_TEMP/actionlint-bin" >> "$GITHUB_PATH"
+      - name: Install the pinned ShellCheck analyzer
+        env:
+          SHELLCHECK_VERSION: "0.11.0"
+          SHELLCHECK_SHA256: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/shellcheck.tar.xz"
+          curl --fail --silent --show-error --location --output "$archive" "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          echo "${SHELLCHECK_SHA256}  ${archive}" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/shellcheck-bin"
+          tar -xJf "$archive" -C "$RUNNER_TEMP/shellcheck-bin" --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+          chmod +x "$RUNNER_TEMP/shellcheck-bin/shellcheck"
+          "$RUNNER_TEMP/shellcheck-bin/shellcheck" --version | grep -Fx "version: ${SHELLCHECK_VERSION}"
+          echo "$RUNNER_TEMP/shellcheck-bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: bogusyogi/rustright
+          ref: 9aeb601ffa37dfe4ccb3991d0c08d42d1e7919e0
+          persist-credentials: false
+          path: .rustright-gate
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - name: Build the RustRight gate and write RightKit's owner step list
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-bin/gate" .)
+          rm -rf .rustright-gate
+          echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
+          echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/gate-home/owner"
+          node packages/release/cli/right-release.mjs steps --host linux --runner "node packages/release/cli/right-release.mjs" > "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
+          jq '{checks: (.checks|length), workspaces: [.workspaces[] | {id, b: (.b|length), tests: (.tests|length)}]}' "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
+      - name: Install the pinned toolchain once, before the gate's checks run cargo in parallel
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          cargo --version
+      - name: rightkit-gate --to check through the RustRight gate (cold)
+        run: node packages/release/bin/rightkit-gate.mjs --to check --commit "$GITHUB_SHA"
+      - name: The same request again runs nothing
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RK_GATE" ci . --to check --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/again.json"
+          jq '{status, counts: .class_a.counts}' "$RUNNER_TEMP/again.json"
+          jq -e '.status == "pass" and .class_a.counts.ran == 0 and .class_a.counts.cached == .class_a.counts.total' "$RUNNER_TEMP/again.json"
+      - name: Failing check logs
+        if: failure()
+        shell: bash
+        run: |
+          for f in "$GATE_HOME"/logs/checks/*/*/*.log; do grep -q "FAIL\|could not run\|Error" "$f" && { echo "== $f"; tail -20 "$f"; }; done | head -400
+  # R2.2 step 4 measurement: RightKit's Class B, build and tests through the RustRight gate (gate ci --to build),
+  # cold on a hosted runner, then the same request again must compile nothing.
+  rightkit-build-through-gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      NODE_VERSION: '26.8.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/rk-setup
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          rust: "true"
+          install-filter: --filter @rightkit/release...
+          ignore-install-scripts: "true"
+          cache-key: rk-ubuntu-r22-build
+          rust-workspaces: ". -> target"
+          save-cache: "false"
+          restore-cache: "false"
+      - name: Install the pinned Cargo scan tools
+        uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283
+        with:
+          tool: cargo-deny@0.20.2,cargo-audit@0.22.2
+      - name: Install the pinned workflow linter
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl --fail --silent --show-error --location --output "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/actionlint-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/actionlint-bin" actionlint
+          echo "$RUNNER_TEMP/actionlint-bin" >> "$GITHUB_PATH"
+      - name: Install the pinned ShellCheck analyzer
+        env:
+          SHELLCHECK_VERSION: "0.11.0"
+          SHELLCHECK_SHA256: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/shellcheck.tar.xz"
+          curl --fail --silent --show-error --location --output "$archive" "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          echo "${SHELLCHECK_SHA256}  ${archive}" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/shellcheck-bin"
+          tar -xJf "$archive" -C "$RUNNER_TEMP/shellcheck-bin" --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+          chmod +x "$RUNNER_TEMP/shellcheck-bin/shellcheck"
+          "$RUNNER_TEMP/shellcheck-bin/shellcheck" --version | grep -Fx "version: ${SHELLCHECK_VERSION}"
+          echo "$RUNNER_TEMP/shellcheck-bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: bogusyogi/rustright
+          ref: 9aeb601ffa37dfe4ccb3991d0c08d42d1e7919e0
+          persist-credentials: false
+          path: .rustright-gate
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - name: Linux system libraries the desktop crates link (as qualify-direct and publish install them)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends pkg-config libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libdbus-1-dev libxdo-dev
+      - name: Build the RustRight gate and write RightKit's owner step list
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-bin/gate" .)
+          rm -rf .rustright-gate
+          echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
+          echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/gate-home/owner"
+          node packages/release/cli/right-release.mjs steps --host linux --runner "node packages/release/cli/right-release.mjs" > "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
+          jq '{checks: (.checks|length), workspaces: [.workspaces[] | {id, b: (.b|length), tests: (.tests|length)}]}' "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
+      - name: Install the pinned toolchain once, before the gate's checks run cargo in parallel
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          cargo --version
+      - name: gate ci --to build (cold)
+        shell: bash
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          set +e
+          "$RK_GATE" ci . --to build --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/build.json"
+          code=$?
+          set -e
+          echo "exit $code after $(( $(date +%s) - start )) s"
+          jq '{status, final, counts: .class_a.counts, results: [.results[]? | {job, workspace, status, outcome, steps: [.steps[]? | select(.status != "pass" and .status != "cached") | {name, status, log}]}]}' "$RUNNER_TEMP/build.json"
+          exit "$code"
+      - name: The same request again compiles nothing
+        shell: bash
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          "$RK_GATE" ci . --to build --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/build-again.json"
+          echo "again: $(( $(date +%s) - start )) s"
+          jq '{status, final, counts: .class_a.counts, results: [.results[]? | {workspace, status, steps: [.steps[]? | {name, status}] | group_by(.status) | map({(.[0].status): length}) | add}]}' "$RUNNER_TEMP/build-again.json"
+      - name: Step logs of what failed
+        if: failure()
+        shell: bash
+        run: |
+          jq -r '.results[]? | .steps[]? | select(.status == "fail") | .log // empty' "$RUNNER_TEMP/build.json" | while read -r f; do
+            echo "== $f"; grep -v -E '^ +(Running|Compiling|Checking|Fresh) ' "$f" | tail -80
+          done
