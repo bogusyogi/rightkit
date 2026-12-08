@@ -1497,7 +1497,21 @@ async fn async_main(mut cli: Cli) {
             else {
                 cli_exit(host_unreachable_exit(false));
             };
-            let url = crate::api_web::web_url(&base_url, &token);
+            // SBX-2 (rightkit#2109): with the option on, the page gets a credential the daemon
+            // mints for it, never the daemon token. If none can be minted there is no URL: the
+            // daemon token is not the fallback.
+            let page_token = if crate::host_options::web_scoped_credential() {
+                match mint_web_credential(&base_url, &token).await {
+                    Ok(credential) => credential,
+                    Err(error) => {
+                        eprintln!("no web credential: {error}");
+                        cli_exit(1);
+                    }
+                }
+            } else {
+                token
+            };
+            let url = crate::api_web::web_url(&base_url, &page_token);
             println!("{url}");
             if open {
                 let opened = crate::open_url::open_url(&url);
@@ -1978,6 +1992,32 @@ async fn cli_share(command: crate::cli::ShareCommand) -> i32 {
             0
         }
     }
+}
+
+/// Ask the daemon for a web credential (`POST /web/credential`, owner bearer).
+async fn mint_web_credential(base_url: &str, token: &str) -> Result<String, String> {
+    let url = format!(
+        "{}{}",
+        base_url.trim_end_matches('/'),
+        crate::web_credentials::MINT_ROUTE
+    );
+    let reply = rightkit_agent_daemon::http_client::daemon_call(
+        rightkit_http::Method::Post,
+        &url,
+        token,
+        Some(&serde_json::json!({})),
+    )
+    .await
+    .map_err(|error| format!("the daemon could not be reached ({error})"))?;
+    if !rightkit_agent_daemon::http_client::is_success(reply.status) {
+        return Err(format!("the daemon answered {}", reply.status));
+    }
+    reply
+        .json::<serde_json::Value>()
+        .ok()
+        .and_then(|value| value.get("token")?.as_str().map(str::to_owned))
+        .filter(|credential| !credential.is_empty())
+        .ok_or_else(|| "the daemon's answer carried no credential".to_string())
 }
 
 #[cfg(test)]

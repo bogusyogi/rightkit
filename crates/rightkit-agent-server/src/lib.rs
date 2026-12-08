@@ -197,6 +197,7 @@ mod tui_projects;
 mod tui_status_script;
 mod unattended_guard;
 mod vendor_mcp_pipe;
+mod web_credentials;
 mod workflow;
 
 /// Crash capture for the engine process (M16, `rightkit-crash`).
