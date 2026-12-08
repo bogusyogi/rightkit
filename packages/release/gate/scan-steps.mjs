@@ -283,6 +283,7 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     const quote = (a) => (/^[A-Za-z0-9@%+=:,./_-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `'"'"'`)}'`);
     return [...env, r.tool, ...r.args.map(quote)].join(" ");
   };
+  const rowSteps = [];
   for (const r of planned.scans.filter((x) => x.class === "B")) {
     // A row the root workspace runs inside a nested app (`pnpm --dir desktop-app-template run test`) belongs to that
     // app's own release, like the app's workspace (below): its test calls the app's own tools.
@@ -290,18 +291,22 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     const inApp = at >= 0 && typeof r.args[at + 1] === "string" ? posix(r.args[at + 1]).replace(/\/+$/, "") : null;
     if (inApp && !includeApps && [...nestedAppDirs].some((d) => inApp === d || inApp.startsWith(`${d}/`))) { notes.push(`${r.id}: runs in the nested app ${inApp}; its own release runs it (--include-apps to list it)`); continue; }
     const w = ws(r.cwd);
+    // Which steps carry this row, so a reader of the gate's job results (step 6, qualify) can name each row's ending.
+    const carried = { id: r.id, class: "B", workspace: w.id, cmds: [] };
+    rowSteps.push(carried);
+    const put = (list, cmd) => { list.push(cmd); carried.cmds.push(cmd); };
     if (r.tool === "cargo" && r.args[0] === "test" && r.args.includes("--no-run")) {
-      w.b.push(words(r)); // a test row that only builds (an end-to-end crate's binaries) is a build step
+      put(w.b, words(r)); // a test row that only builds (an end-to-end crate's binaries) is a build step
     } else if (r.tool === "cargo" && r.args[0] === "test") {
       const dd = r.args.indexOf("--");
       const head = dd >= 0 ? r.args.slice(0, dd) : r.args;
       const tail = dd >= 0 ? r.args.slice(dd) : [];
-      w.b.push(words({ ...r, args: [...head.filter((a) => a !== "--no-fail-fast"), "--no-run"] }));
-      w.tests.push(words({ ...r, args: [...head, ...tail] }));
+      put(w.b, words({ ...r, args: [...head.filter((a) => a !== "--no-fail-fast"), "--no-run"] }));
+      put(w.tests, words({ ...r, args: [...head, ...tail] }));
     } else if (r.kind === "test") {
-      w.tests.push(words(r));
+      put(w.tests, words(r));
     } else {
-      w.b.push(words(r));
+      put(w.b, words(r));
     }
   }
   // The rules and the tests need the repository's Node dependencies, which a commit does not carry: one setup
@@ -375,7 +380,16 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     checks,
     workspaces: [...workspaces.values()].filter((w) => w.b.length).map((w) => ({ ...w, build: w.build, tests: w.tests })),
   };
-  return { list, notes, rows: planned.scans.length };
+  // A Class A row is carried by the check of its own id, or by its rule's one check.
+  for (const r of planned.scans.filter((x) => x.class === "A" && !x.deferred)) {
+    const id = checks.some((c) => c.id === r.id) ? r.id : ruleOf(r.id);
+    rowSteps.push({ id: r.id, class: "A", check: id });
+  }
+  const kept = new Set(list.workspaces.map((w) => w.id));
+  // A Class B row left out (a nested app, --skip-crate) is not carried; a reader finds it missing, never passed.
+  const stepsOf = new Map(list.workspaces.map((w) => [w.id, new Set([...w.b, ...w.tests])]));
+  const carriedRows = rowSteps.filter((r) => r.class === "A" || (kept.has(r.workspace) && r.cmds.every((c) => stepsOf.get(r.workspace).has(c))));
+  return { list, notes, rows: planned.scans.length, carried: carriedRows, planned: planned.scans };
 }
 
 // Written synchronously: the CLI exits right after, and an asynchronous write to a pipe is cut at 64 KiB.
