@@ -349,9 +349,10 @@ jobs:
       - name: Every crate that fails clippy -D warnings (root workspace, default features, release profile)
         shell: bash
         run: |
-          set -uo pipefail
+          set -u
           rustup toolchain install && rustup component add clippy
-          cargo clippy --workspace --exclude rightkit-agent-server --all-targets --profile release --keep-going --locked --message-format=short -- -D warnings > "$RUNNER_TEMP/census.txt" 2>&1
-          echo "exit $?"
+          code=0
+          cargo clippy --workspace --exclude rightkit-agent-server --all-targets --profile release --keep-going --locked --message-format=short -- -D warnings > "$RUNNER_TEMP/census.txt" 2>&1 || code=$?
+          echo "clippy exit $code"
           grep -E '^error: could not compile' "$RUNNER_TEMP/census.txt" | sort -u
           grep -E '^crates/[^:]+:[0-9]+:[0-9]+: error' "$RUNNER_TEMP/census.txt" | sort -u | head -400
