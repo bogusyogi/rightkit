@@ -45,6 +45,31 @@ impl ClientError {
     pub fn is_not_running(&self) -> bool {
         matches!(self, Self::NotRunning { .. })
     }
+
+    /// Whether the request certainly never reached a resident (R22, rightkit#2103). Only
+    /// [`ClientError::NotRunning`] says so: it is raised before a byte of the request is
+    /// written. Every other error is raised after the endpoint was connected.
+    pub fn certainly_not_sent(&self) -> bool {
+        self.is_not_running()
+    }
+
+    /// Whether the caller may run the same request in process against the stores (the
+    /// same-store path). A request that was certainly not sent may, read or write. After that
+    /// only a read may: repeating a read is safe, and whether an answered refusal of a read is
+    /// final is the caller's own rule. A write that may have been sent is never repeated.
+    pub fn may_run_in_process(&self, write: bool) -> bool {
+        self.certainly_not_sent() || !write
+    }
+
+    /// Whether a write's outcome is unknown after this error: it may have been applied, so it
+    /// is reported as uncertain and settled by a read-back, never replayed
+    /// (`docs/SERVICE-HOSTING.md` rule 4). A refusal is a known outcome: nothing was written.
+    pub fn write_outcome_unknown(&self) -> bool {
+        matches!(
+            self,
+            Self::Timeout { .. } | Self::Transport { .. } | Self::Protocol { .. }
+        )
+    }
 }
 
 impl fmt::Display for ClientError {
@@ -66,3 +91,63 @@ impl fmt::Display for ClientError {
 }
 
 impl std::error::Error for ClientError {}
+
+#[cfg(test)]
+mod tests {
+    use super::ClientError;
+
+    fn all() -> Vec<ClientError> {
+        vec![
+            ClientError::NotRunning {
+                reason: "no record".into(),
+            },
+            ClientError::Timeout {
+                message: "deadline".into(),
+            },
+            ClientError::Transport {
+                message: "closed".into(),
+            },
+            ClientError::Refused {
+                code: "busy".into(),
+                message: "busy".into(),
+                retryable: true,
+            },
+            ClientError::Protocol {
+                message: "bad frame".into(),
+            },
+        ]
+    }
+
+    #[test]
+    fn only_a_request_that_was_never_sent_may_repeat_a_write() {
+        for error in all() {
+            assert_eq!(
+                error.may_run_in_process(true),
+                error.certainly_not_sent(),
+                "{error}"
+            );
+            assert_eq!(error.certainly_not_sent(), error.is_not_running());
+        }
+    }
+
+    #[test]
+    fn a_read_may_always_take_the_same_store_path() {
+        for error in all() {
+            assert!(error.may_run_in_process(false), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_unanswered_write_is_uncertain_and_a_refused_one_is_not() {
+        let unknown: Vec<bool> = all()
+            .iter()
+            .map(ClientError::write_outcome_unknown)
+            .collect();
+        assert_eq!(unknown, vec![false, true, true, false, true]);
+        // An uncertain write never takes the same-store path, whatever a refusal's own
+        // `retryable` says.
+        for error in all() {
+            assert!(!(error.write_outcome_unknown() && error.may_run_in_process(true)));
+        }
+    }
+}

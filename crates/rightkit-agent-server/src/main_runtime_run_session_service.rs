@@ -42,6 +42,8 @@ pub(super) struct RunOutputState {
     schema_retry_prompt: Option<String>,
     /// Set when Membrane context was unavailable and the run is degraded.
     context_degraded: Option<String>,
+    /// R26: who hosts Membrane's resident, when this host takes part (`membrane_resident_host`).
+    context_host: Option<String>,
     /// The text of the failure that ended the run, for the stderr error object of `--json`.
     failure_message: Option<String>,
     /// The last `final` assistant answer. `--json` reports it as `terminal_event` when the
@@ -698,6 +700,10 @@ fn process_daemon_event_with_mode(
                     };
                     if let Some(reason) = state.context_degraded.as_deref() {
                         envelope["context_degraded"] = serde_json::json!({ "reason": reason });
+                    }
+                    // R26: the host field of the context status, on the headless result.
+                    if let Some(host) = state.context_host.as_deref() {
+                        envelope["context_host"] = host.into();
                     }
                     emit_cli_json_line(&envelope)
                 }

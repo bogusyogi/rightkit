@@ -121,6 +121,32 @@ pub(crate) struct AttachClientRequest {
     pid: i64,
     #[serde(default)]
     label: Option<String>,
+    /// R26: the attaching code's statement that a person can see this client. Additive; absent
+    /// is `false`.
+    #[serde(default)]
+    hosting_client: bool,
+}
+
+/// Whether an attach is a hosting client (R26; CodeRight RL15 rule 2). `app` always is. A `cli`
+/// client is one only when its own attach code said so (`cli_presence`, from the command and a
+/// terminal check) and its label is not one of the commands that never host, whatever the body
+/// says: `mcp-server`, `acp-server` and `recipe-run` have no window a person sees.
+///
+/// Known gap against rule 2 ("never from anything a caller can set"): the attach site is another
+/// process, so its decision arrives in the request body, and this route cannot tell that body
+/// from one a holder of the daemon token wrote by hand. Such a caller can state the flag for a
+/// label that is not refused here and so keep a hosted resident alive for as long as it
+/// heartbeats. It cannot start one without a Membrane use, and it gains nothing the daemon token
+/// does not already give. Closing it needs the daemon to identify the attaching process itself.
+fn attach_is_hosting_client(kind: &str, label: Option<&str>, stated: bool) -> bool {
+    if kind.trim().eq_ignore_ascii_case("app") {
+        return true;
+    }
+    stated
+        && !matches!(
+            label.map(str::trim),
+            Some("mcp-server" | "acp-server" | "recipe-run")
+        )
 }
 
 pub fn client_routes() -> Router<DaemonState> {
@@ -134,9 +160,17 @@ async fn attach_client(
     State(state): State<DaemonState>,
     Json(req): Json<AttachClientRequest>,
 ) -> Result<Json<serde_json::Value>, StatusCode> {
+    let hosting_client =
+        attach_is_hosting_client(&req.kind, req.label.as_deref(), req.hosting_client);
     let grant = state
         .presence
-        .attach(&req.kind, req.pid, req.label, Instant::now())
+        .attach_as(
+            &req.kind,
+            req.pid,
+            req.label,
+            hosting_client,
+            Instant::now(),
+        )
         .map_err(|error| match error {
             AttachError::BadKind => StatusCode::BAD_REQUEST,
             AttachError::Conflict => StatusCode::CONFLICT,
@@ -195,6 +229,8 @@ async fn list_clients(State(state): State<DaemonState>) -> Json<serde_json::Valu
 pub(crate) fn reap_expired_clients(state: &DaemonState) -> usize {
     let now = Instant::now();
     let reaped = state.presence.reap(now);
+    // R26: a hosted Membrane resident stops with the last hosting client.
+    crate::membrane_binding::resident_host::tick(&state.presence);
     let live: std::collections::HashSet<String> = state
         .presence
         .list(now)
@@ -615,4 +651,26 @@ pub(crate) fn supervisor_client_is_live(client_id: &str) -> bool {
         .lock()
         .map(|supervisor| supervisor.client_is_live(&ClientId(client_id.to_string())))
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod hosting_client_tests {
+    use super::attach_is_hosting_client;
+
+    #[test]
+    fn the_desktop_always_hosts_and_a_cli_only_when_its_attach_code_said_so() {
+        assert!(attach_is_hosting_client("app", None, false));
+        assert!(attach_is_hosting_client("APP", Some("desktop"), false));
+        assert!(attach_is_hosting_client("cli", Some("interactive"), true));
+        assert!(attach_is_hosting_client("cli", Some("run"), true));
+        assert!(!attach_is_hosting_client("cli", Some("run"), false));
+        assert!(!attach_is_hosting_client("cli", None, false));
+    }
+
+    #[test]
+    fn a_command_with_no_window_never_hosts_whatever_the_body_says() {
+        for label in ["mcp-server", "acp-server", "recipe-run", " mcp-server "] {
+            assert!(!attach_is_hosting_client("cli", Some(label), true));
+        }
+    }
 }

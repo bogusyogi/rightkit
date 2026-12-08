@@ -689,6 +689,8 @@ async fn serve(
     // Keep idle minimization resident from daemon birth, including the
     // zero-client case. The loop is scope-owned so shutdown aborts its timer
     // instead of leaving a background wakeup behind.
+    // R26: only this path, the daemon's, can host Membrane's resident.
+    crate::membrane_binding::resident_host::bind_presence(state.presence.clone());
     let idle_state = state.clone();
     // RA-003: the sweep itself now runs for real (see
     // `api_clients::run_daemon_idle_eviction_sweep`) instead of only reaping
@@ -991,6 +993,9 @@ async fn serve(
         shutdown_runtime_middleware,
     )
     .await;
+    // R26: a hosted Membrane resident never outlives the daemon: close its pipe, wait up to
+    // 2 s, then kill it.
+    let _ = tokio::task::spawn_blocking(crate::membrane_binding::resident_host::shutdown).await;
     match tokio::time::timeout(
         SHUTDOWN_DRAIN_TIMEOUT,
         tokio::task::spawn_blocking(move || host.shutdown()),

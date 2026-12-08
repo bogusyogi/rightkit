@@ -3,7 +3,7 @@
 async fn get_context_status(State(state): State<DaemonState>) -> Json<serde_json::Value> {
     let degraded_reason = state.context_degraded_reason().map(str::to_string);
     let backend = state.membrane.clone();
-    match tokio::task::spawn_blocking(move || backend.status()).await {
+    let Json(mut status) = match tokio::task::spawn_blocking(move || backend.status()).await {
         Ok(Ok(info)) if info.mode == "off" => Json(serde_json::json!({
             "schemaVersion": crate::host_identity::schema("context-status.v1"),
             "state": "unavailable",
@@ -33,5 +33,34 @@ async fn get_context_status(State(state): State<DaemonState>) -> Json<serde_json
             "contextDegraded": degraded_reason.is_some(),
             "degradedReason": degraded_reason,
         })),
+    };
+    // R21: the typed outcome of the binding decision. R26 (rightkit#2104): who hosts Membrane's
+    // resident (`pulse`, this host's id, `other`, `none`) and whether this host may host it.
+    let (decision, host) = tokio::task::spawn_blocking(|| {
+        (
+            crate::membrane_binding::current_decision(),
+            crate::membrane_binding::resident_host::report(),
+        )
+    })
+    .await
+    .map(|(decision, host)| (Some(decision), Some(host)))
+    .unwrap_or((None, None));
+    if let Some(object) = status.as_object_mut() {
+        object.insert(
+            "outcome".into(),
+            serde_json::to_value(decision.and_then(|decision| decision.off_reason))
+                .unwrap_or(serde_json::Value::Null),
+        );
+        object.insert(
+            "host".into(),
+            serde_json::json!(host.as_ref().map_or("none", |report| report.host.as_str())),
+        );
+        object.insert(
+            "residentHostOption".into(),
+            serde_json::json!(host
+                .as_ref()
+                .is_some_and(|report| report.resident_host_option)),
+        );
     }
+    Json(status)
 }
