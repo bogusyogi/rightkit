@@ -13,12 +13,12 @@ const fakeGate = (status, reply) => {
 };
 const io = (spawn, env = { RK_GATE: "/opt/gate/gate", PATH: "" }) => ({ cwd: REPO, env, spawn, exists: () => true, out: quiet, err: quiet });
 
-test("step 4: --to check and --to compile are switched; package still runs the old gate", () => {
-  assert.deepEqual(SWITCHED_STAGES, ["check", "compile"]);
+test("step 5: --to check, --to compile and --to package are switched", () => {
+  assert.deepEqual(SWITCHED_STAGES, ["check", "compile", "package"]);
   assert.equal(wantsGoGate(["--to", "check"]), "check");
   assert.equal(wantsGoGate(["--to=check"]), "check");
   assert.equal(wantsGoGate(["--to", "compile"]), "compile");
-  assert.equal(wantsGoGate(["--to", "package"]), null);
+  assert.equal(wantsGoGate(["--to", "package"]), "package");
   assert.equal(wantsGoGate(["check", "--commit", "abc"]), null);
 });
 
@@ -96,4 +96,16 @@ test("step 4: a failed compile names each failing step with its log, and RK_GATE
   assert.match(said.join("\n"), /192-b-192 \(log \/h\/jobs\/j\/192-b-192\.log\)/);
   assert.doesNotMatch(said.join("\n"), /\b193\b/);
   assert.deepEqual(JSON.parse(fs.readFileSync(keep, "utf8")), reply);
+});
+
+test("step 5: --to package asks for the gate's package stage, and a queued answer waits for every named job", () => {
+  const calls = [];
+  const spawn = (cmd, args) => {
+    calls.push(args);
+    if (args[0] === "run") return { status: 0, stdout: JSON.stringify({ status: "queued", jobs: [{ job: "j1" }] }), stderr: "" };
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  assert.equal(runGoDoor(["--to", "package", "--platform", "mac"], io(spawn)), 0);
+  assert.deepEqual(calls[0].slice(0, 4), ["run", REPO, "--to", "package"]);
+  assert.deepEqual(calls[1].slice(0, 2), ["wait", "j1"]);
 });

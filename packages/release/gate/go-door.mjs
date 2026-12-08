@@ -19,7 +19,7 @@ export const GO_STAGES = Object.freeze({ check: "check", compile: "build", packa
 
 // The stages the door sends to the RustRight gate. A stage not listed here still runs through the old gate:
 // each cut step adds one, and its revert removes it again.
-export const SWITCHED_STAGES = Object.freeze(["check", "compile"]);
+export const SWITCHED_STAGES = Object.freeze(["check", "compile", "package"]);
 
 const REFUSED_FLAGS = Object.freeze({
   "--no-broker": "the RustRight gate has no broker exception: every build goes through it",

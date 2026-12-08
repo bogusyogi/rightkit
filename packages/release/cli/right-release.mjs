@@ -123,7 +123,16 @@ if (first === "scan" || first === "steps") {
   process.exit(await (first === "scan" ? scanCommand : stepsCommand)(args.slice(1)));
 }
 
-if (!helpOrVersion) await requireGreenCheck();
+// R2.2 step 5: inside the gate's package step, the gate's own Class A for this commit (asked, not assumed) stands in
+// for the app check; anywhere else the check guards as before.
+let gatePackage = null;
+if (!helpOrVersion && first === "build" && process.env.GATE_LEASE) {
+  const { gatePackageAuthority } = await import("../gate/package-authority.mjs");
+  gatePackage = gatePackageAuthority();
+  if (gatePackage.allowed) console.error(`right-release build: inside the gate's package step (job ${gatePackage.job}, commit ${String(gatePackage.commit).slice(0, 12)}); the gate checked this commit before it queued the job`);
+  else console.error(`right-release build: ${gatePackage.why}; the app check runs instead`);
+}
+if (!helpOrVersion && !gatePackage?.allowed) await requireGreenCheck();
 
 if (first === "--version" || first === "-v") {
   // The version child above owns the exit; no other command runs beside it.

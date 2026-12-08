@@ -356,6 +356,18 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
       if (before !== w.b.length + w.tests.length) notes.push(`crate ${name}: ${before - w.b.length - w.tests.length} step(s) left out (--skip-crate)`);
     }
   }
+  // Step 5 (--to package): an app is packaged by its own release command inside the gate's job, after its build and
+  // tests: `right-release build --platform mac|win` in the folder with the app's right-release.config.json. Only the
+  // hosts that package (macOS, Windows) get the step; a nested app gets it only with --include-apps, like its build.
+  const PACKAGE_PLATFORM = { darwin: "mac", win32: "win" };
+  if (PACKAGE_PLATFORM[platform]) {
+    const appDirs = [...(tracked.includes("right-release.config.json") ? ["."] : []), ...(includeApps ? [...nestedAppDirs] : [])];
+    for (const dir of appDirs) {
+      const w = workspaces.get(dir);
+      if (!w || !w.b.length) { notes.push(`app ${dir}: no Class B steps, so no package step (the gate packages only what it built)`); continue; }
+      w.package = [`${runner} build --platform ${PACKAGE_PLATFORM[platform]}`];
+    }
+  }
   const list = {
     env: ["RUSTDOCFLAGS"],
     setup,

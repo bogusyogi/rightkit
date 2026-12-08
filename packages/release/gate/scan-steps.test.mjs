@@ -64,3 +64,14 @@ test("scan: an unknown rule cannot run (2), a broken file is a finding (1), a go
     assert.equal(await scanCommand(["json-parse", "bad.json"], { cwd: dir, ...quiet }), 1);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("step 5: an app's package step is its release build, on the hosts that package, after its build", () => {
+  const withApps = (host) => generateSteps(ROOT, { host, includeApps: true }).list;
+  for (const [host, platform] of [["darwin", "mac"], ["win32", "win"]]) {
+    const packaged = withApps(host).workspaces.filter((w) => (w.package ?? []).length);
+    assert.ok(packaged.length > 0, `${host}: a nested app listed with --include-apps is packaged`);
+    for (const w of packaged) assert.deepEqual(w.package, [`right-release build --platform ${platform}`], `${host}: ${w.dir}`);
+  }
+  assert.equal(withApps("linux").workspaces.filter((w) => (w.package ?? []).length).length, 0, "linux packages nothing");
+  assert.equal(generateSteps(ROOT, { host: "darwin" }).list.workspaces.filter((w) => (w.package ?? []).length).length, 0, "RightKit's own list (no app at its root, nested apps left out) packages nothing");
+});
