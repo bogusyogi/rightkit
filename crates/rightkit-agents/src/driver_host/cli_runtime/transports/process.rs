@@ -344,7 +344,12 @@ impl StdioProcessIo {
             match limit {
                 Ok(job) => Arc::new(Mutex::new(Some(job))),
                 Err(error) if crate::driver_host::host_options::windows_job_best_effort() => {
-                    tracing::warn!(%error, pid, "vendor CLI runs without the engine's process-limit job");
+                    // Never silent (rightkit#2108): counted for the host's degraded-sandbox status.
+                    crate::driver_host::host_options::record_uncapped_child(
+                        pid,
+                        &error.to_string(),
+                    );
+                    tracing::error!(%error, pid, "sandbox degraded: vendor CLI runs without the engine's process-limit job");
                     Arc::new(Mutex::new(None))
                 }
                 Err(error) => {
