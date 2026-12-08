@@ -559,7 +559,9 @@ function publishedManifestFrozen({ repo = REPO, commit = "HEAD" }) {
   const head = one(["rev-parse", "--verify", `${commit}^{commit}`]);
   if (!head) return [];
   const named = String(process.env.RK_PUSH_BEFORE ?? "").trim();
-  const base = (/^[0-9a-f]{40,64}$/.test(named) && !/^0+$/.test(named) && one(["rev-parse", "--verify", `${named}^{commit}`])) || one(["merge-base", head, "origin/main"]);
+  // The previous tip counts only when it is an ancestor of the head (not after a force push or on a pull request's synchronize).
+  const ancestor = (rev) => run(["merge-base", "--is-ancestor", rev, head]).status === 0;
+  const base = (/^[0-9a-f]{40,64}$/.test(named) && !/^0+$/.test(named) && one(["rev-parse", "--verify", `${named}^{commit}`]) && ancestor(named) && named) || one(["merge-base", head, "origin/main"]);
   if (!base || base === head) return [];
   const changed = (one(["diff", "--name-only", base, head, "--", "Cargo.toml", "crates/*/Cargo.toml"]) ?? "").split("\n").filter(Boolean);
   if (!changed.length) return [];

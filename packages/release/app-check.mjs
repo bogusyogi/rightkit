@@ -1035,7 +1035,9 @@ function pendingCommits(repo, commit, env = process.env) {
     if (gitLookup(["cat-file", "-t", commit], { cwd: repo }).trim() !== "commit") return [];
     const named = String(env.RK_PUSH_BEFORE ?? "").trim();
     let base = null;
-    if (/^[0-9a-f]{40,64}$/.test(named) && !/^0+$/.test(named)) { try { git(["cat-file", "-e", `${named}^{commit}`], { cwd: repo }); base = named; } catch { base = null; } }
+    // The previous tip counts only when it is an ancestor: a force-pushed branch (or a pull request's synchronize event,
+    // whose `before` is the old head) would otherwise judge every trunk commit between the old base and the new one.
+    if (/^[0-9a-f]{40,64}$/.test(named) && !/^0+$/.test(named)) { try { git(["cat-file", "-e", `${named}^{commit}`], { cwd: repo }); git(["merge-base", "--is-ancestor", named, commit], { cwd: repo }); base = named; } catch { base = null; } }
     base ??= gitLookup(["merge-base", commit, trunkRef(repo)], { cwd: repo }).trim();
     if (!base) return [];
     return git(["rev-list", "--no-merges", "--reverse", `${base}..${commit}`], { cwd: repo }).split("\n").filter(Boolean);
