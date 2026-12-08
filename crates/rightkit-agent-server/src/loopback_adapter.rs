@@ -97,7 +97,8 @@ impl RouterSlot {
     }
 }
 
-/// Resolves a presented guest link (`{app} share`) as the host's capability.
+/// Resolves a presented guest link (`{app} share`) or web credential (`{app} web`) as the host's
+/// capability.
 struct GuestVerifier;
 
 impl CapabilityVerifier for GuestVerifier {
@@ -107,14 +108,30 @@ impl CapabilityVerifier for GuestVerifier {
         presented: &str,
         request: &Request,
     ) -> Result<CapabilityGrant, ServiceError> {
-        let Some(guest) = crate::guest_shares::resolve(presented) else {
-            return Err(ServiceError::new("unauthenticated", "unauthorized"));
-        };
         let Ok(method) = axum::http::Method::from_bytes(request.method.as_str().as_bytes()) else {
             return Err(ServiceError::new(
                 "forbidden",
-                "a guest link cannot do this",
+                "this credential cannot do this",
             ));
+        };
+        // The browser client's credential (rightkit#2109): its own scope, which
+        // `auth::require_token` checks again before the handler runs.
+        if crate::host_options::web_scoped_credential()
+            && crate::web_credentials::is_live(presented)
+        {
+            if !crate::web_credentials::allows(&method, &request.path) {
+                return Err(ServiceError::new(
+                    "forbidden",
+                    "a web credential cannot do this",
+                ));
+            }
+            return Ok(CapabilityGrant {
+                subject: "web-client".to_string(),
+                scopes: vec!["web".to_string()],
+            });
+        }
+        let Some(guest) = crate::guest_shares::resolve(presented) else {
+            return Err(ServiceError::new("unauthenticated", "unauthorized"));
         };
         if !crate::guest_shares::guest_allows(&method, &request.path, &guest) {
             return Err(ServiceError::new(
@@ -273,8 +290,9 @@ pub(crate) fn start(
     if crate::host_options::legacy_token_header() {
         config = config.legacy_token_header(&crate::host_identity::header("token"));
     }
-    if crate::host_options::guest_shares() {
-        // The owner bearer or a guest-link bearer on the same session routes.
+    if crate::host_options::guest_shares() || crate::host_options::web_scoped_credential() {
+        // The owner bearer, a guest-link bearer or the browser client's credential on the same
+        // session routes.
         config = config
             .capability_verifier(std::sync::Arc::new(GuestVerifier))
             .bearer_grants(true);

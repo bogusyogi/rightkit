@@ -184,6 +184,27 @@ pub(crate) async fn require_token(
             }
             next.run(req).await
         }
+        // The browser client's credential (rightkit#2109): its own scope, header only, never on
+        // the LAN listener, and never the owner stamp.
+        Some((token, from_query))
+            if crate::host_options::web_scoped_credential()
+                && crate::web_credentials::is_live(&token) =>
+        {
+            if from_query {
+                return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+            }
+            if on_lan {
+                return (
+                    StatusCode::FORBIDDEN,
+                    "a web credential is refused on the LAN listener",
+                )
+                    .into_response();
+            }
+            if !crate::web_credentials::allows(req.method(), req.uri().path()) {
+                return (StatusCode::FORBIDDEN, "a web credential cannot do this").into_response();
+            }
+            next.run(req).await
+        }
         // Guest links: one session, read and (if granted) approve, nothing else.
         Some((token, _)) => match crate::guest_shares::resolve(&token) {
             Some(guest) => {
