@@ -1129,6 +1129,9 @@ pub(crate) fn governed_child_process_launcher(
 struct ServiceHost {
     client: Arc<DaemonSessionClient>,
     context_degraded_reason: Option<String>,
+    /// R26: who hosted Membrane's resident when this host connected. A snapshot;
+    /// [`SessionExecutionHost::refresh_context_host`] reads it again.
+    context_host: Option<String>,
 }
 
 impl ServiceHost {
@@ -1146,10 +1149,14 @@ impl ServiceHost {
 
     async fn with_daemon(base_url: String, token: String) -> Self {
         let client = Arc::new(DaemonSessionClient::new(base_url, token));
-        let context_degraded_reason = client.context_degraded_reason().await.ok().flatten();
+        let (context_degraded_reason, context_host) = client
+            .context_reason_and_host()
+            .await
+            .unwrap_or((None, None));
         Self {
             client,
             context_degraded_reason,
+            context_host,
         }
     }
 }
@@ -1988,6 +1995,36 @@ impl SessionExecutionHost {
             ));
         }
         Ok(Self::Inline(Box::new(InlineHost::shared().await?)))
+    }
+
+    /// R26 (CodeRight RL15 rule 13): who hosts Membrane's resident, for the surfaces that show
+    /// the context state. `None` when this host's `membrane_resident_host` option is off: those
+    /// surfaces then say nothing, as before. Under a daemon this is what the daemon reported at
+    /// connect; inline it is what this process can see now.
+    fn context_host(&self) -> Option<String> {
+        if !crate::host_options::membrane_resident_host() {
+            return None;
+        }
+        match self {
+            Self::Inline(_) => crate::membrane_binding::resident_host::host_for_display(),
+            Self::Service(host) => host.context_host.clone(),
+        }
+    }
+
+    /// As [`Self::context_host`], read again: a daemon starts hosting at the first Membrane use,
+    /// which is after a run connected.
+    async fn refresh_context_host(&self) -> Option<String> {
+        if !crate::host_options::membrane_resident_host() {
+            return None;
+        }
+        match self {
+            Self::Inline(_) => crate::membrane_binding::resident_host::host_for_display(),
+            Self::Service(host) => host
+                .client
+                .context_host()
+                .await
+                .or_else(|| host.context_host.clone()),
+        }
     }
 
     /// Why Membrane context is off for this host, when turns run degraded.

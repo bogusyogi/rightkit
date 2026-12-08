@@ -278,22 +278,53 @@ mod hosted_run_session {
             schema_retries_left: SCHEMA_RETRIES.load(std::sync::atomic::Ordering::Relaxed),
             ..Default::default()
         };
+        // R26 (CodeRight RL15 rule 13): the host field travels with the context state. `None`
+        // unless this host's `membrane_resident_host` option is on, so nothing below changes
+        // for a host that does not take part.
+        let context_host = host.context_host();
         if let Some(reason) = host.context_degraded_reason() {
             // D18: typed degraded signal, never a silent shadow store.
             if matches!(output_mode, RunOutputMode::StreamJson) {
+                let mut data = serde_json::json!({ "$kind": "contextDegraded", "reason": reason });
+                if let Some(context_host) = context_host.as_deref() {
+                    data["host"] = context_host.into();
+                }
                 emit_cli_json_line(&serde_json::json!({
                     "schema_version": crate::host_identity::schema("cli.stream_event.v1"),
                     "event": "contextDegraded",
                     "seq": 0,
                     "session_id": session_id,
                     "ts": "",
-                    "data": { "$kind": "contextDegraded", "reason": reason },
+                    "data": data,
                 }));
             } else if !matches!(output_mode, RunOutputMode::Silent | RunOutputMode::Json) {
-                eprintln!("warning: context off ({reason}); running without context");
+                match context_host.as_deref() {
+                    Some(context_host) => eprintln!(
+                        "warning: context off ({reason}; host {context_host}); running without context"
+                    ),
+                    None => eprintln!("warning: context off ({reason}); running without context"),
+                }
             }
             output_state.context_degraded = Some(reason);
+        } else if let Some(context_host) = context_host.as_deref() {
+            // Context is on: the stream says who hosts; plain output says it only when asked
+            // to be verbose.
+            if matches!(output_mode, RunOutputMode::StreamJson) {
+                emit_cli_json_line(&serde_json::json!({
+                    "schema_version": crate::host_identity::schema("cli.stream_event.v1"),
+                    "event": "contextHost",
+                    "seq": 0,
+                    "session_id": session_id,
+                    "ts": "",
+                    "data": { "$kind": "contextHost", "host": context_host },
+                }));
+            } else if RUN_VERBOSE.load(std::sync::atomic::Ordering::Relaxed)
+                && !matches!(output_mode, RunOutputMode::Silent | RunOutputMode::Json)
+            {
+                eprintln!("context host: {context_host}");
+            }
         }
+        output_state.context_host = context_host;
         let mut reconnects = 0_u8;
         let host_label = host.label();
         // A TUI presents cards to a person (tools rule 1): its stream is a human
@@ -512,6 +543,13 @@ mod hosted_run_session {
                         after = after.max(daemon_event_seq(&event));
                     }
                     control.push_live_projection(&event);
+                    // R26: a daemon starts hosting at the first Membrane use, after this run
+                    // connected, so the result's host is read again as the turn ends.
+                    if output_state.context_host.is_some()
+                        && daemon_event_kind(&event) == Some("sessionTurnFinished")
+                    {
+                        output_state.context_host = host.refresh_context_host().await;
+                    }
                     process_daemon_event_with_mode(
                         &event,
                         &session_id,

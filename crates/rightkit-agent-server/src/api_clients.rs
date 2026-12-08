@@ -131,6 +131,13 @@ pub(crate) struct AttachClientRequest {
 /// client is one only when its own attach code said so (`cli_presence`, from the command and a
 /// terminal check) and its label is not one of the commands that never host, whatever the body
 /// says: `mcp-server`, `acp-server` and `recipe-run` have no window a person sees.
+///
+/// Known gap against rule 2 ("never from anything a caller can set"): the attach site is another
+/// process, so its decision arrives in the request body, and this route cannot tell that body
+/// from one a holder of the daemon token wrote by hand. Such a caller can state the flag for a
+/// label that is not refused here and so keep a hosted resident alive for as long as it
+/// heartbeats. It cannot start one without a Membrane use, and it gains nothing the daemon token
+/// does not already give. Closing it needs the daemon to identify the attaching process itself.
 fn attach_is_hosting_client(kind: &str, label: Option<&str>, stated: bool) -> bool {
     if kind.trim().eq_ignore_ascii_case("app") {
         return true;

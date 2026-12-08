@@ -393,6 +393,34 @@ pub(crate) fn report() -> HostReport {
     }
 }
 
+/// The host value a surface of this process shows (footer, headless output, stream event), or
+/// `None` when this host does not take part: with `membrane_resident_host` off those surfaces
+/// say nothing, as before. Read at most once every [`DISPLAY_MAX_AGE`], because a footer asks on
+/// every frame and [`report`] reads a file.
+///
+/// Only the daemon knows that it is the host. A process without one (the inline host) reports
+/// what it can see: `pulse` when the serving resident runs Pulse's copy, `other`, or `none`. A
+/// client of a daemon asks the daemon instead (`GET /runtime/context/status`).
+pub(crate) fn host_for_display() -> Option<String> {
+    const DISPLAY_MAX_AGE: Duration = Duration::from_secs(5);
+    static SHOWN: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+    if !crate::host_options::membrane_resident_host() {
+        return None;
+    }
+    let mut shown = SHOWN
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let now = Instant::now();
+    if let Some((at, host)) = shown.as_ref() {
+        if now.saturating_duration_since(*at) < DISPLAY_MAX_AGE {
+            return Some(host.clone());
+        }
+    }
+    let host = report().host;
+    *shown = Some((now, host.clone()));
+    Some(host)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -519,6 +547,11 @@ mod tests {
             }),
             Err(NoStart::TaskAlreadyRestarted)
         );
+    }
+
+    #[test]
+    fn with_the_option_off_no_surface_shows_a_host() {
+        assert_eq!(host_for_display(), None);
     }
 
     #[test]
