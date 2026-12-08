@@ -1,6 +1,10 @@
 # Changelog
 
-## 0.1.6 (unpublished)
+## 0.1.7
+
+- Moves calamine to 0.39. calamine 0.38 carries RUSTSEC-2026-0628 (pulse#839, orthic#19). No API change.
+
+## 0.1.6
 
 - Added opt-in `passive-image` canonicalization from static PNG or JPEG to fresh PNG with per-call size limits & EXIF orientation applied to pixels.
 - Added bounded APNG preview encoding with original frame controls, loop count & separate poster.

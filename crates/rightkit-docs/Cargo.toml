@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-docs"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2021"
 rust-version = "1.98.0"
 license = "MIT OR Apache-2.0"
@@ -44,7 +44,7 @@ lopdf = { version = "0.47", default-features = false, features = ["rayon"] }
 # The one writer behind every write (temp sibling, flush, rename, directory sync).
 rightkit-fs = { version = "0.5.0", path = "../rightkit-fs", default-features = false, features = ["fs"] }
 # XLSX read (typed cells, cached formula results) and XLSX create. Both pull zip 9.x.
-calamine = "0.38"
+calamine = "0.39"
 rust_xlsxwriter = "0.102"
 # Package layer and in-place part edits. Same zip line as calamine and rust_xlsxwriter so one copy links.
 zip = { version = "9", default-features = false, features = ["deflate"] }
