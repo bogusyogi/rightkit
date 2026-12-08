@@ -244,7 +244,7 @@ fn normalize_transparency<'a>(
         let normalized = color_key.get_mut(..data.len()).ok_or(Malformed)?;
         normalized.copy_from_slice(data);
         let mask = (1u16 << format.depth) - 1;
-        for sample in normalized.chunks_exact_mut(2) {
+        for sample in normalized.as_chunks_mut::<2>().0 {
             let value = u16::from_be_bytes([sample[0], sample[1]]) & mask;
             sample.copy_from_slice(&value.to_be_bytes());
         }
