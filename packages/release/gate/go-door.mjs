@@ -57,6 +57,12 @@ function failingChecks(reply) {
   return checks.filter((c) => c && (c.status === "fail" || c.status === "not-run"));
 }
 
+// A compile that fails names its failing job steps (each with its log), not only failing Class A checks.
+function failingSteps(reply) {
+  const results = Array.isArray(reply?.results) ? reply.results : [];
+  return results.flatMap((r) => (Array.isArray(r?.steps) ? r.steps : []).filter((st) => st && st.status === "fail"));
+}
+
 export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platform = process.platform, spawn = spawnSync, out = (l) => console.log(l), err = (l) => console.error(l), exists = fs.existsSync } = {}) {
   const stage = wantsGoGate(argv);
   if (!stage) { err("rightkit-gate: the RustRight door was asked for a stage it does not serve"); return 2; }
@@ -76,13 +82,15 @@ export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platfo
   if (r.error) { err(`rightkit-gate: the RustRight gate could not be started (${r.error.code ?? r.error.message}); nothing ran`); return 2; }
   if (r.stderr) process.stderr.write(r.stderr);
   const reply = parseJson(r.stdout);
+  // RK_GATE_REPLY names a file that keeps the gate's own answer, so CI reads the logs of this run and not of a second request.
+  if (env.RK_GATE_REPLY && r.stdout) { try { fs.writeFileSync(env.RK_GATE_REPLY, r.stdout); } catch (e) { err(`rightkit-gate: could not keep the gate's answer in ${env.RK_GATE_REPLY} (${e.code ?? e.message})`); } }
   if (r.status === 3) { err("rightkit-gate: the RustRight gate service is not running on this host; start it with `gate serve` and `gate broker` (INSTALL.md)"); return 2; }
   if (r.status === 4) { err(`rightkit-gate: the RustRight gate gave no answer in time${reply?.request ? ` (request ${reply.request}; \`gate status ${reply.request}\` gives its answer)` : ""}; not asked again`); return 2; }
   // gate ci answers once, when every job has ended: its `final` is the ending; a running service answers `status`.
   const status = hosted ? (reply?.final ?? reply?.status) : (reply?.status ?? reply?.final);
   if (status === "pass" && r.status === 0) { out(`rightkit-gate: --to ${stage}: pass (RustRight gate, ${GO_STAGES[stage]})`); return 0; }
   if (status === "class-a-failed" || status === "fail" || r.status === 1) {
-    const failed = failingChecks(reply);
+    const failed = [...failingChecks(reply), ...failingSteps(reply)];
     err(`rightkit-gate: --to ${stage}: the code failed${failed.length ? `: ${failed.map((c) => `${c.id ?? c.name}${c.log ? ` (log ${c.log})` : ""}`).join(", ")}` : ""}`);
     return 1;
   }

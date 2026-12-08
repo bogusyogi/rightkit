@@ -289,11 +289,11 @@ jobs:
           set -euo pipefail
           start=$(date +%s)
           set +e
-          node packages/release/bin/rightkit-gate.mjs --to compile --commit "$GITHUB_SHA"
+          # The door keeps the gate's own answer: a second request would rerun the failed steps and overwrite their logs.
+          RK_GATE_REPLY="$RUNNER_TEMP/build.json" node packages/release/bin/rightkit-gate.mjs --to compile --commit "$GITHUB_SHA"
           code=$?
           set -e
           echo "door exit $code after $(( $(date +%s) - start )) s"
-          "$RK_GATE" ci . --to build --commit "$GITHUB_SHA" --json > "$RUNNER_TEMP/build.json" || true
           exit "$code"
       - name: The same request again compiles nothing (warm)
         shell: bash
@@ -330,7 +330,9 @@ jobs:
         shell: bash
         run: |
           jq -r '.results[]? | .steps[]? | select(.status == "fail") | .log // empty' "$RUNNER_TEMP/build.json" | while read -r f; do
-            echo "== $f"; grep -v -E '^ +(Running|Compiling|Checking|Fresh) ' "$f" | tail -80
+            echo "== $f"; head -2 "$f"
+            echo "-- errors"; grep -n -E '^(error|warning: unused|thread .* panicked)|could not compile|^test .* FAILED' "$f" | grep -v 'rightkit-repo-graph-grammars' | head -60
+            echo "-- tail"; grep -v -E '^ +(Running|Compiling|Checking|Fresh|Dirty) |^warning: rightkit-repo-graph-grammars' "$f" | tail -60
           done
   # R2.2 step 4 helper: the build measurement stops at a workspace's first failing step, so pre-existing lint
   # failures surface one per run. This lists every crate that fails clippy -D warnings at default features on the

@@ -83,3 +83,17 @@ test("step 4: --to compile asks for the gate's build stage; a queued answer wait
   assert.equal(runGoDoor(["--to", "compile"], io(hostedPass.spawn, { RK_GATE: "/g", GITHUB_ACTIONS: "true", GATE_HOME: "/h" })), 0);
   assert.equal(hostedPass.calls.length, 1, "gate ci waited itself: no gate wait");
 });
+
+test("step 4: a failed compile names each failing step with its log, and RK_GATE_REPLY keeps the gate's own answer", async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const keep = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "rk-door-")), "reply.json");
+  const reply = { final: "fail", results: [{ status: "fail", steps: [{ id: "192-b-192", status: "fail", log: "/h/jobs/j/192-b-192.log" }, { id: "193", status: "pass" }] }] };
+  const g = fakeGate(1, reply);
+  const said = [];
+  const code = runGoDoor(["--to", "compile"], { ...io(g.spawn, { RK_GATE: "/g", GITHUB_ACTIONS: "true", GATE_HOME: "/h", RK_GATE_REPLY: keep }), err: (l) => said.push(l) });
+  assert.equal(code, 1);
+  assert.match(said.join("\n"), /192-b-192 \(log \/h\/jobs\/j\/192-b-192\.log\)/);
+  assert.doesNotMatch(said.join("\n"), /\b193\b/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(keep, "utf8")), reply);
+});
