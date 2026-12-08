@@ -42,7 +42,7 @@ import { fileURLToPath } from "node:url";
 import { crateWorkspaces, pathDependencies, reverseDependents } from "../../packages/release/crate-workspaces.mjs";
 import { crossCompileEnv, crossTargetsFor, oneOutput } from "../../packages/release/cross-targets.mjs";
 import { crossFeatureSets, defaultCheckFeatureSets, hostFeatureSets } from "../../packages/release/feature-sets.mjs";
-import { checkArgs, clippyArgs, planScans, runScans, scanDeferrals, scanFailures, scanToolPolicyFromPipeline } from "../../packages/release/deterministic-scans.mjs";
+import { checkArgs, clippyArgs } from "../../packages/release/deterministic-scans.mjs";
 import { scanGatePassed } from "./scan-receipt.mjs";
 import { scanRustUnits } from "./crate-scan-workspaces.mjs";
 import { judgeUnit, mergeCounts, ResultScanner, TEST_COMMAND } from "./test-results.mjs";
@@ -582,32 +582,11 @@ function scanPaths(selection) {
  * `cargo`. Class B (clippy, check, tests, tsc) stays with the compile and test steps below, which run only when this
  * step passed: a failed scan stops them.
  */
-async function scansGate(selection) {
-  const started = Date.now();
-  // The npm units are the workspace's (npmPackages honours pnpm-workspace.yaml exclusions): a parked package is never installed, so a
-  // scan planned for it (tsc on packages/sync-worker) could never pass. Unit names stay the directory names the scan ids use.
-  const npmUnits = npmPackages().map((p) => ({ name: path.basename(p.dir), dir: p.dir }));
-  const planned = planScans({ changed: scanPaths(selection), contentRoot: ROOT, liveRoot: ROOT, includeTests: false, cargoCommand: ["cargo"], rustUnits: scanRustUnits(ROOT, workspaces()), npmUnits, readBytes: (f) => fs.readFileSync(f) });
-  // generated-docs needs a trusted root to run the generator, which this job (one checkout of the candidate) cannot provide, so the
-  // planner can only defer it here, and a deferred scan is never a pass. The same check runs in the plan job every job here needs:
-  // scripts/preflight.mjs rule G10 runs scripts/generate-index.mjs --check. So this job does not plan the deferred copy.
-  const plan = { ...planned, scans: planned.scans.filter((s) => !(s.id === "generated-docs" && s.deferred)) };
-  if (plan.scans.length !== planned.scans.length) console.log("generated-docs: checked by scripts/preflight.mjs (rule G10) in the plan job; this job has no trusted root to run the generator");
-  console.log(`::group::scans: class A (${plan.scans.filter((x) => x.class === "A").length} scans)`);
-  // actionlint, shellcheck, cargo-deny and cargo-audit run only from an enrolled executable (TRUSTED_SCAN_TOOLS). The hosted enrolment is
-  // ci/rk-pipeline.json tools.<name>.<platform> of this checkout, the commit the job tests: the path the hygiene job's install steps
-  // put each binary at, its sha256 and its version (rightkit#1323). Without it every such scan is TOOL_UNTRUSTED.
-  const toolPolicy = scanToolPolicyFromPipeline(readJson("ci/rk-pipeline.json", {}).tools, process.platform);
-  const result = await runScans(plan, { classes: ["A"], toolPolicy });
-  for (const line of scanDeferrals(result)) console.log(line);
-  const failures = scanFailures(result);
-  for (const line of failures) console.log(`FAIL ${line}`);
-  console.log("::endgroup::");
-  const seconds = Math.round((Date.now() - started) / 1000);
-  for (const row of result.scans) results.push({ unit: "scans", command: `scan ${row.id}`, ok: row.status === "pass", code: row.status === "pass" ? 0 : 1, seconds: 0 });
-  if (!result.scans.length) results.push({ unit: "scans", command: "scan (none selected)", ok: true, code: 0, seconds });
-  // Success means every planned class A scan ran and passed: a deferred, not-run, failed or missing scan is not success.
-  return scanGatePassed(plan.scans.filter((x) => x.class === "A"), result) && failures.length === 0;
+// R2.2 step 3b (#2118): Class A runs in the RustRight gate (rightkit-gate --to check in the hygiene job); this script no
+// longer runs the scan runner (T68).
+async function scansGate() {
+  results.push({ unit: "scans", command: "class A runs in the RustRight gate: rightkit-gate --to check (ci.yml hygiene)", ok: false, code: 2, seconds: 0 });
+  return false;
 }
 
 async function npmGate(selection) {

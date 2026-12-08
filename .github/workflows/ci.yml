@@ -550,12 +550,32 @@ jobs:
           RK_REQUEST_ID: ${{ inputs.request_id }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci/ci-plan.mjs --verify-admission
-      - name: Class A deterministic scans (every change)
+      # R2.2 step 3b (#2118): Class A runs in the RustRight gate. The door (rightkit-gate --to check) runs gate ci with
+      # RightKit's owner step list (right-release steps): every planned rule and the app rules, over the whole commit.
+      # The rules that read history (G28, G30) run in the plan job's preflight. Revert this commit to point CI back.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: bogusyogi/rustright
+          ref: 9aeb601ffa37dfe4ccb3991d0c08d42d1e7919e0
+          persist-credentials: false
+          path: .rustright-gate
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - name: Build the RustRight gate and write RightKit's owner step list
         shell: bash
-        env:
-          HYGIENE_TOKENS: ${{ needs.plan.outputs.hygiene_tokens }}
-          SCAN_BASE: ${{ needs.plan.outputs.scan_base }}
-        run: node scripts/ci/gate.mjs --select "$HYGIENE_TOKENS" --steps scans ${SCAN_BASE:+--base "$SCAN_BASE"}
+        run: |
+          set -euo pipefail
+          (cd .rustright-gate/qualification-gate/src && go build -trimpath -o "$RUNNER_TEMP/gate-bin/gate" .)
+          rm -rf .rustright-gate
+          rustup toolchain install
+          echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"
+          echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/gate-home/owner"
+          node packages/release/cli/right-release.mjs steps --host linux --runner "node packages/release/cli/right-release.mjs" > "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
+      - name: Class A through the RustRight gate (rightkit-gate --to check, every change)
+        run: node packages/release/bin/rightkit-gate.mjs --to check --commit "${{ github.sha }}"
       - name: Cargo.lock and rustfmt (selected crates)
         if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || steps.ci_admission.outcome == 'success') && needs.plan.outputs.hygiene_tokens != '' }}
         shell: bash
@@ -569,28 +589,6 @@ jobs:
           SCAN_CRATES: ${{ needs.plan.outputs.scan_crates }}
           SCAN_PACKAGES: ${{ needs.plan.outputs.scan_packages }}
         run: node scripts/ci/secret-scan.mjs --crates "$SCAN_CRATES" --dirs "$SCAN_PACKAGES"
-      # GATE-CONTRACT GC-A03 (Adrian, 2026-10-29): publication admission and the per-unit gate run the workspace scans (cargo-deny, cargo-audit and
-      # its `cargo fetch --locked`, pnpm lockfile install and audit) for the unit's closure only. THIS step is where every workspace is held, on
-      # every push to main and pull request: the gate's whole-commit class A pass covers every Cargo workspace and pnpm root the commit holds
-      # (the crates, e2e-app, desktop-app-template, ...), which the token-selected scans above do not. A red lock or advisory in any of them
-      # fails the push here, never the publication of an unrelated unit.
-      - name: Class A over the whole commit (every Cargo workspace and pnpm root, not a unit's closure)
-        if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || steps.ci_admission.outcome == 'success') }}
-        shell: bash
-        env:
-          npm_config_ignore_scripts: "true"
-          npm_config_ignore_pnpmfile: "true"
-          pnpm_config_ignore_scripts: "true"
-          pnpm_config_ignore_pnpmfile: "true"
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
-          # The gate's import-effects check installs each exported tree offline from the store: fill it for every committed lockroot first
-          # (the install above is filtered to @rightkit/release...).
-          for lockroot in $(git ls-files -- 'pnpm-lock.yaml' '*/pnpm-lock.yaml' | xargs -n1 dirname); do
-            pnpm --dir "$lockroot" fetch
-          done
-          pnpm exec rightkit-gate check --repo . --commit "${{ github.sha }}" --rule-tier release
       # Importing an export executes candidate code: this runs only after every file-only class A step (scans, Cargo.lock/rustfmt, secret scan) passed. Hygiene gates every
       # native shard, so a module that runs at import stops the run before any runner starts.
       - name: Fetch every package of the lockfile into the store (the import check installs the exported tree offline from it)
