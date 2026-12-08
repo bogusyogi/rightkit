@@ -128,6 +128,7 @@ mod daemon_self_review;
 mod daemon_state;
 mod doctor;
 mod driver_host_runtime;
+mod effect_receipt_sink;
 mod evo_db;
 mod github_signin;
 mod goal_terminal;

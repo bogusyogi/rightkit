@@ -49,7 +49,9 @@ pub struct EffectReceiptStoreRow {
     pub id: i64,
     pub paths_json: String,
     pub summary: String,
-    /// `success` or `error`.
+    /// `success`, `error`, or `unknown`: the effect was begun and its outcome never recorded
+    /// (EFX-2). The writer stores the receipt as `unknown` before the effect and replaces it with
+    /// the outcome after; a reader treats any other value as `unknown`.
     pub result_kind: String,
     pub result_error: Option<String>,
     /// Nanoseconds since the Unix epoch, as decimal text (a u128 does not fit an integer column).

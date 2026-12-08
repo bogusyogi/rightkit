@@ -221,6 +221,23 @@ impl Tool for EditFileTool {
         // The restore point was written by the engine before this call ran
         // (`write_targets`, sessions rule 41).
 
+        // EFX-2: the receipt is stored before the file is touched. If it cannot be stored the
+        // effect is not attempted, because a crash could not then be told from a finished write.
+        let receipt_id = match crate::effect_receipt_store::begin_effect(
+            &ctx.session_id,
+            vec![path.clone()],
+            "edit_file begun",
+        )
+        .await
+        {
+            Ok(id) => id,
+            Err(error) => {
+                return ToolResult::error(format!(
+                    "'{}' was not changed: its effect receipt could not be stored first ({error}).",
+                    path.display()
+                ))
+            }
+        };
         match ctx.file_service.write_with_receipt_intent_from(
             crate::file_service::MutationIntentKind::Update,
             &path,
@@ -255,22 +272,24 @@ impl Tool for EditFileTool {
                     kind: WorkspaceMutationKind::Modified,
                     previous_content: Some(content),
                 };
-                crate::effect_receipt_store::record_effect(
+                crate::effect_receipt_store::finish_effect(
                     &ctx.session_id,
-                    vec![path.clone()],
+                    receipt_id,
                     diff,
                     crate::effect_receipt_store::EffectResult::Success,
-                );
+                )
+                .await;
                 crate::lsp_notify::document_mutated(&ctx.workspace_root, &path).await;
                 ToolResult::ok(msg).with_mutations(vec![mutation])
             }
             Err(e) => {
-                crate::effect_receipt_store::record_effect(
+                crate::effect_receipt_store::finish_effect(
                     &ctx.session_id,
-                    vec![path.clone()],
+                    receipt_id,
                     format!("edit_file failed: {e}"),
                     crate::effect_receipt_store::EffectResult::Error(e.to_string()),
-                );
+                )
+                .await;
                 ToolResult::error(format!("Failed to write '{}': {}", path.display(), e))
             }
         }

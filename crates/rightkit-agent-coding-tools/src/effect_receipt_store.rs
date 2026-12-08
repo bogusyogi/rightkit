@@ -25,8 +25,17 @@
 //! reference `crate::effect_receipt_store::*`. That line is outside this
 //! lane's exclusive file allowlist; see the dispatch report for this lane.
 //!
-//! Wanted verification (not run in this lane): `rustright cargo test
-//! --manifest-path engine/Cargo.toml -p host_tools effect_receipt_store`.
+//! Crash safety (EFX-2, rightkit#2106). A mutating tool calls [`begin_effect`] before it touches
+//! the file and [`finish_effect`] after. `begin_effect` stores the receipt with
+//! [`EffectResult::Unknown`]; with a durable sink installed it is on disk before the effect is
+//! attempted, and if it cannot be stored the effect is not attempted. A process that dies between
+//! the two leaves the receipt unknown, and the ledger read back at the next start still says so:
+//! [`unknown_outcomes`] lists them, and an undo across one is refused like any later effect. The
+//! store never retries an effect; a caller that would must read [`unknown_outcomes`] first.
+//!
+//! The sink is asynchronous because the host's session store sits behind an async lock, and the
+//! tools that record run on the async runtime. No sink call is made while the registry lock is
+//! held.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -38,6 +47,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub enum EffectResult {
     Success,
     Error(String),
+    /// The effect was begun and its outcome was never recorded: the process stopped in between,
+    /// or the result could not be stored. It may or may not have been applied. It is never
+    /// retried; a read of the file settles it.
+    Unknown,
 }
 
 /// One durable record of a mutation attempt.
@@ -72,13 +85,20 @@ pub const MAX_RECEIPTS_PER_SESSION: usize = 500;
 /// session store (`Storage::append_effect_receipt`, `list_effect_receipts_for_session`,
 /// `delete_effect_receipts_for_session`) and installs it once with [`set_effect_receipt_sink`].
 /// With no sink installed (the default) the ledger is the in-memory map it always was.
+#[async_trait::async_trait]
 pub trait EffectReceiptSink: Send + Sync {
-    /// Store `receipt`; keep only the newest `keep` receipts of the session.
-    fn append(&self, session_id: &str, receipt: &EffectReceipt, keep: usize) -> Result<(), String>;
+    /// Store `receipt`, replacing a stored receipt of the same id (a begun effect being
+    /// finished); keep only the newest `keep` receipts of the session.
+    async fn append(
+        &self,
+        session_id: &str,
+        receipt: &EffectReceipt,
+        keep: usize,
+    ) -> Result<(), String>;
     /// The newest `limit` receipts of the session, oldest first.
-    fn load(&self, session_id: &str, limit: usize) -> Result<Vec<EffectReceipt>, String>;
+    async fn load(&self, session_id: &str, limit: usize) -> Result<Vec<EffectReceipt>, String>;
     /// Drop every receipt of the session.
-    fn retire(&self, session_id: &str) -> Result<(), String>;
+    async fn retire(&self, session_id: &str) -> Result<(), String>;
 }
 
 static SINK: OnceLock<Arc<dyn EffectReceiptSink>> = OnceLock::new();
@@ -100,33 +120,28 @@ struct SessionLedger {
 }
 
 impl SessionLedger {
-    /// Read the session's durable receipts once, so a ledger built after a restart still knows the
-    /// edits that landed before it. A failed read is retried on the next call.
-    fn hydrate(&mut self, session_id: &str) {
-        let Some(sink) = SINK.get() else {
-            return;
-        };
-        if self.hydrated {
-            return;
+    /// Put the durable receipts under the ones recorded in memory before the read.
+    fn absorb(&mut self, loaded: Vec<EffectReceipt>) {
+        let next = loaded.iter().map(|r| r.id + 1).max().unwrap_or(0);
+        self.next_id = self.next_id.max(next);
+        let mut merged: VecDeque<EffectReceipt> = loaded.into();
+        for receipt in self.receipts.drain(..) {
+            // A receipt begun and stored while the read was in flight is in both.
+            if let Some(stored) = merged.iter_mut().find(|r| r.id == receipt.id) {
+                *stored = receipt;
+            } else {
+                merged.push_back(receipt);
+            }
         }
-        match sink.load(session_id, MAX_RECEIPTS_PER_SESSION) {
-            Ok(loaded) => {
-                let next = loaded.iter().map(|r| r.id + 1).max().unwrap_or(0);
-                self.next_id = self.next_id.max(next);
-                // Receipts recorded in memory before the first read are newer than any loaded.
-                let mut merged: VecDeque<EffectReceipt> = loaded.into();
-                merged.extend(self.receipts.drain(..));
-                self.receipts = merged;
-                while self.receipts.len() > MAX_RECEIPTS_PER_SESSION {
-                    self.receipts.pop_front();
-                }
-                self.hydrated = true;
-                self.unreadable = false;
-            }
-            Err(error) => {
-                tracing::warn!(%error, "effect receipts could not be read from the session store");
-                self.unreadable = true;
-            }
+        self.receipts = merged;
+        self.trim();
+        self.hydrated = true;
+        self.unreadable = false;
+    }
+
+    fn trim(&mut self) {
+        while self.receipts.len() > MAX_RECEIPTS_PER_SESSION {
+            self.receipts.pop_front();
         }
     }
 }
@@ -136,90 +151,199 @@ fn registry() -> &'static Mutex<HashMap<String, SessionLedger>> {
     REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Record one mutation attempt for `session_id` and return its receipt id.
-/// The id is what a later `undo_edit` call must pass to
-/// [`has_conflicting_effect_after`] to check whether anything else touched
-/// the same path since.
-pub fn record_effect(
+fn with_ledger<R>(session_id: &str, act: impl FnOnce(&mut SessionLedger) -> R) -> R {
+    let mut guard = registry()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    act(guard.entry(session_id.to_string()).or_default())
+}
+
+/// Read the session's durable receipts once, so a ledger built after a restart still knows the
+/// effects recorded before it, the unknown ones included. A failed read marks the ledger
+/// unreadable and is retried on the next call. The sink is read with the registry unlocked.
+async fn hydrate(session_id: &str) {
+    let Some(sink) = SINK.get() else {
+        return;
+    };
+    if with_ledger(session_id, |ledger| ledger.hydrated) {
+        return;
+    }
+    match sink.load(session_id, MAX_RECEIPTS_PER_SESSION).await {
+        Ok(loaded) => with_ledger(session_id, |ledger| {
+            if !ledger.hydrated {
+                ledger.absorb(loaded);
+            }
+        }),
+        Err(error) => {
+            tracing::warn!(%error, "effect receipts could not be read from the session store");
+            with_ledger(session_id, |ledger| ledger.unreadable = true);
+        }
+    }
+}
+
+fn now_ns() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+}
+
+/// Record that a mutation of `paths` is about to be attempted, and return its receipt id. The
+/// receipt is stored with [`EffectResult::Unknown`] before this returns: call it before the first
+/// byte is written, and [`finish_effect`] after.
+///
+/// With a durable sink installed, `Err` means the receipt could not be stored. The caller must
+/// then not attempt the effect: an effect with no stored receipt could not be recognised after a
+/// crash. With no sink the receipt is kept in memory and this never fails.
+pub async fn begin_effect(
+    session_id: &str,
+    paths: Vec<PathBuf>,
+    summary: impl Into<String>,
+) -> Result<u64, String> {
+    hydrate(session_id).await;
+    let receipt = with_ledger(session_id, |ledger| {
+        let id = ledger.next_id;
+        ledger.next_id += 1;
+        EffectReceipt {
+            id,
+            paths,
+            summary: summary.into(),
+            result: EffectResult::Unknown,
+            recorded_at_ns: now_ns(),
+        }
+    });
+    if let Some(sink) = SINK.get() {
+        sink.append(session_id, &receipt, MAX_RECEIPTS_PER_SESSION)
+            .await?;
+    }
+    let id = receipt.id;
+    with_ledger(session_id, |ledger| {
+        ledger.receipts.push_back(receipt);
+        ledger.trim();
+    });
+    Ok(id)
+}
+
+/// Record the outcome of the effect [`begin_effect`] returned `id` for. If the outcome cannot be
+/// stored, the stored receipt stays unknown, which is the safe reading after a restart; the
+/// ledger in memory has the real outcome for the rest of this process.
+pub async fn finish_effect(
+    session_id: &str,
+    id: u64,
+    summary: impl Into<String>,
+    result: EffectResult,
+) {
+    let summary = summary.into();
+    let finished = with_ledger(session_id, |ledger| {
+        let receipt = ledger.receipts.iter_mut().find(|r| r.id == id)?;
+        receipt.summary = summary;
+        receipt.result = result;
+        receipt.recorded_at_ns = now_ns();
+        Some(receipt.clone())
+    });
+    let (Some(receipt), Some(sink)) = (finished, SINK.get()) else {
+        return;
+    };
+    if let Err(error) = sink
+        .append(session_id, &receipt, MAX_RECEIPTS_PER_SESSION)
+        .await
+    {
+        tracing::warn!(%error, "an effect's outcome was not stored; a restart will read it as unknown");
+    }
+}
+
+/// Record one mutation attempt whose outcome is already known and return its receipt id. For a
+/// caller with no point before the effect; a tool that writes uses [`begin_effect`] and
+/// [`finish_effect`] so the receipt exists first. The id is what a later `undo_edit` call must
+/// pass to [`has_conflicting_effect_after`].
+pub async fn record_effect(
     session_id: &str,
     paths: Vec<PathBuf>,
     summary: impl Into<String>,
     result: EffectResult,
 ) -> u64 {
-    let mut guard = registry()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let ledger = guard.entry(session_id.to_string()).or_default();
-    ledger.hydrate(session_id);
-    let id = ledger.next_id;
-    ledger.next_id += 1;
-    let recorded_at_ns = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let receipt = EffectReceipt {
-        id,
-        paths,
-        summary: summary.into(),
-        result,
-        recorded_at_ns,
-    };
+    hydrate(session_id).await;
+    let receipt = with_ledger(session_id, |ledger| {
+        let id = ledger.next_id;
+        ledger.next_id += 1;
+        let receipt = EffectReceipt {
+            id,
+            paths,
+            summary: summary.into(),
+            result,
+            recorded_at_ns: now_ns(),
+        };
+        ledger.receipts.push_back(receipt.clone());
+        ledger.trim();
+        receipt
+    });
     if let Some(sink) = SINK.get() {
-        if let Err(error) = sink.append(session_id, &receipt, MAX_RECEIPTS_PER_SESSION) {
+        if let Err(error) = sink
+            .append(session_id, &receipt, MAX_RECEIPTS_PER_SESSION)
+            .await
+        {
             tracing::warn!(%error, "effect receipt was not stored; a restart will not see it");
         }
     }
-    ledger.receipts.push_back(receipt);
-    while ledger.receipts.len() > MAX_RECEIPTS_PER_SESSION {
-        ledger.receipts.pop_front();
-    }
-    id
+    receipt.id
 }
 
 /// The most recent receipt touching `path` for `session_id`, if any.
-pub fn latest_effect_for_path(session_id: &str, path: &Path) -> Option<EffectReceipt> {
-    let mut guard = registry()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let ledger = guard.entry(session_id.to_string()).or_default();
-    ledger.hydrate(session_id);
-    ledger
-        .receipts
-        .iter()
-        .rev()
-        .find(|r| r.touches(path))
-        .cloned()
+pub async fn latest_effect_for_path(session_id: &str, path: &Path) -> Option<EffectReceipt> {
+    hydrate(session_id).await;
+    with_ledger(session_id, |ledger| {
+        ledger
+            .receipts
+            .iter()
+            .rev()
+            .find(|r| r.touches(path))
+            .cloned()
+    })
 }
 
 /// `true` when some receipt touching `path` was recorded strictly after
 /// `after_id` — i.e. a later, potentially conflicting effect landed on this
 /// path since the receipt being undone. `undo_edit` uses this to refuse an
-/// undo that would silently discard that later effect.
-pub fn has_conflicting_effect_after(session_id: &str, path: &Path, after_id: u64) -> bool {
-    let mut guard = registry()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let ledger = guard.entry(session_id.to_string()).or_default();
-    ledger.hydrate(session_id);
-    // A ledger that cannot be read refuses the undo rather than assume nothing conflicts.
-    ledger.unreadable
-        || ledger
+/// undo that would silently discard that later effect. A later effect whose outcome is unknown
+/// counts: it may have been applied.
+pub async fn has_conflicting_effect_after(session_id: &str, path: &Path, after_id: u64) -> bool {
+    hydrate(session_id).await;
+    with_ledger(session_id, |ledger| {
+        // A ledger that cannot be read refuses the undo rather than assume nothing conflicts.
+        ledger.unreadable
+            || ledger
+                .receipts
+                .iter()
+                .any(|r| r.id > after_id && r.touches(path))
+    })
+}
+
+/// The session's receipts whose outcome is unknown, oldest first: effects that were begun and
+/// never finished (the process stopped in between). After a restart this is how such an effect
+/// is recognised. None of them may be retried; each is settled by reading the paths it names.
+pub async fn unknown_outcomes(session_id: &str) -> Vec<EffectReceipt> {
+    hydrate(session_id).await;
+    with_ledger(session_id, |ledger| {
+        ledger
             .receipts
             .iter()
-            .any(|r| r.id > after_id && r.touches(path))
+            .filter(|r| r.result == EffectResult::Unknown)
+            .cloned()
+            .collect()
+    })
 }
 
 /// Drop all receipts for `session_id`. Callers should invoke this alongside
 /// other per-session cleanup (see `retire_cloudflare_credential` in
 /// `context.rs` for the established pattern) so a long-running daemon does
 /// not accumulate one ledger per session forever.
-pub fn retire_session_effects(session_id: &str) {
+pub async fn retire_session_effects(session_id: &str) {
     registry()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .remove(session_id);
     if let Some(sink) = SINK.get() {
-        if let Err(error) = sink.retire(session_id) {
+        if let Err(error) = sink.retire(session_id).await {
             tracing::warn!(%error, "effect receipts of a retired session were not deleted");
         }
     }
@@ -299,5 +423,102 @@ pub fn check_rewind_allowed(workspace: &Path, session_id: &str) -> Result<(), Re
         Ok(holders) if holders.is_empty() => Ok(()),
         Ok(holders) => Err(RewindRefusal::LeaseHeld { holders }),
         Err(error) => Err(RewindRefusal::LeaseCheckFailed(error)),
+    }
+}
+
+#[cfg(test)]
+mod crash_safety_tests {
+    use super::*;
+
+    fn session(label: &str) -> String {
+        format!("efx2-{label}-{}-{}", std::process::id(), now_ns())
+    }
+
+    #[tokio::test]
+    async fn a_begun_effect_is_unknown_until_it_is_finished() {
+        let session = session("begin");
+        let path = PathBuf::from("/w/a.rs");
+        let id = begin_effect(&session, vec![path.clone()], "write_file")
+            .await
+            .expect("begun");
+        let unknown = unknown_outcomes(&session).await;
+        assert_eq!(unknown.len(), 1);
+        assert_eq!(unknown[0].id, id);
+        assert_eq!(unknown[0].result, EffectResult::Unknown);
+        finish_effect(&session, id, "diff", EffectResult::Success).await;
+        assert!(unknown_outcomes(&session).await.is_empty());
+        let latest = latest_effect_for_path(&session, &path)
+            .await
+            .expect("receipt");
+        assert_eq!(latest.result, EffectResult::Success);
+        assert_eq!(latest.summary, "diff");
+    }
+
+    #[tokio::test]
+    async fn an_unfinished_effect_blocks_an_undo_across_it() {
+        let session = session("undo");
+        let path = PathBuf::from("/w/b.rs");
+        let first =
+            record_effect(&session, vec![path.clone()], "edit", EffectResult::Success).await;
+        assert!(!has_conflicting_effect_after(&session, &path, first).await);
+        let begun = begin_effect(&session, vec![path.clone()], "edit_file")
+            .await
+            .expect("begun");
+        assert!(begun > first);
+        // Never finished: it may have been applied, so the undo of `first` is refused.
+        assert!(has_conflicting_effect_after(&session, &path, first).await);
+        assert_eq!(unknown_outcomes(&session).await.len(), 1);
+    }
+
+    #[test]
+    fn durable_receipts_read_back_keep_their_unknown_outcome_and_their_ids() {
+        // What `hydrate` does with the rows a sink returns after a restart.
+        let stored = vec![
+            EffectReceipt {
+                id: 4,
+                paths: vec![PathBuf::from("/w/c.rs")],
+                summary: "done".into(),
+                result: EffectResult::Success,
+                recorded_at_ns: 1,
+            },
+            EffectReceipt {
+                id: 5,
+                paths: vec![PathBuf::from("/w/c.rs")],
+                summary: "write_file".into(),
+                result: EffectResult::Unknown,
+                recorded_at_ns: 2,
+            },
+        ];
+        let mut ledger = SessionLedger::default();
+        ledger.absorb(stored);
+        assert!(ledger.hydrated);
+        assert_eq!(ledger.next_id, 6);
+        assert_eq!(
+            ledger
+                .receipts
+                .iter()
+                .filter(|r| r.result == EffectResult::Unknown)
+                .map(|r| r.id)
+                .collect::<Vec<_>>(),
+            vec![5]
+        );
+        // A receipt finished in memory while the read was in flight wins over its stored copy.
+        let mut racing = SessionLedger::default();
+        racing.receipts.push_back(EffectReceipt {
+            id: 5,
+            paths: vec![PathBuf::from("/w/c.rs")],
+            summary: "diff".into(),
+            result: EffectResult::Success,
+            recorded_at_ns: 3,
+        });
+        racing.absorb(vec![EffectReceipt {
+            id: 5,
+            paths: vec![PathBuf::from("/w/c.rs")],
+            summary: "write_file".into(),
+            result: EffectResult::Unknown,
+            recorded_at_ns: 2,
+        }]);
+        assert_eq!(racing.receipts.len(), 1);
+        assert_eq!(racing.receipts[0].result, EffectResult::Success);
     }
 }
