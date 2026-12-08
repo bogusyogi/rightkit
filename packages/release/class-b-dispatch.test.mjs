@@ -35,7 +35,7 @@ test("every workspace has its own chain, started at the same time", async () => 
   await done;
 });
 test("the gate hands commands over without a per-workspace limit and without a window of its own, and ci/shards.json solo is no reason to split a compile", () => {
-  const gate = fs.readFileSync(path.join(here, "bin", "rightkit-gate.mjs"), "utf8"); const scansSrc = fs.readFileSync(path.join(here, "deterministic-scans.mjs"), "utf8");
+  const gate = fs.readFileSync(path.join(here, "gate", "legacy-main.mjs"), "utf8"); const scansSrc = fs.readFileSync(path.join(here, "deterministic-scans.mjs"), "utf8");
   assert.match(gate, /classBPipeline: Number.POSITIVE_INFINITY, \.\.\.\(brokerHost/); assert.doesNotMatch(gate, /classBWindow|BROKER_CLASS_B_WINDOW/); assert.doesNotMatch(scansSrc, /classBWindow|BROKER_CLASS_B_WINDOW/);
   assert.doesNotMatch(scansSrc, /why = "ci\/shards\.json solo"/); assert.doesNotMatch(scansSrc, /clippyBatchPlan\(clippyEntries, \{ solo: shardSolo/);
   assert.doesNotMatch(gate, /solo\.includes\(unit\) \|\| sidecarBoundCrate/);

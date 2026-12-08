@@ -125,15 +125,15 @@ if (first === "--version" || first === "-v") {
   run("release.mjs", ["--doctor", ...args.slice(1)]);
 } else if (first === "check") {
   const { appDirectory } = await import("../app-check.mjs");
-  const { main } = await import("../bin/rightkit-gate.mjs");
-  process.exit(await main(["check", ...args.slice(1)], { cwd: appDirectory(args, process.cwd()) }));
+  const { runReleaseCheck } = await import("../gate/legacy-main.mjs");
+  process.exit(await runReleaseCheck(args.slice(1), { cwd: appDirectory(args, process.cwd()) }));
 } else if (first === "hooks" && args[1] === "install") {
   const app = args.indexOf("--app");
   if (app >= 0 && (!args[app + 1] || args[app + 1].startsWith("-"))) {
     console.error("right-release hooks install: --app needs a directory");
     process.exit(2);
   }
-  run("bin/rightkit-gate.mjs", ["install-hook"], { cwd: app >= 0 ? path.resolve(args[app + 1]) : process.cwd() });
+  run("gate/install-hook-command.mjs", ["install-hook"], { cwd: app >= 0 ? path.resolve(args[app + 1]) : process.cwd() });
 } else if (first === "hooks") {
   run("ownership-hooks.mjs", args.slice(1));
 } else if (first === "cache") {

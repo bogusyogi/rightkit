@@ -1,0 +1,104 @@
+name: R2.2 migration baseline proof
+on:
+  push:
+    branches: [qualification/release-gate-r22]
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: rightkit
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: bogusyogi/rustright
+          ref: 3a2d0bb4b01343dbac2d5b9525caf9e22094d346
+          persist-credentials: false
+          path: rustright
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
+        with:
+          components: rustfmt, clippy
+      - name: Verify the unchanged audit and run its real Cargo proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd rightkit/docs/audits/2026-12-06-release-gate-R2.2
+          sha256sum -c SHA256SUMS.txt
+          git -C "$GITHUB_WORKSPACE/rustright" rev-parse HEAD
+          go version
+          cargo --version
+          cargo fmt --version
+          cargo clippy --version
+          sh proof/assert.sh "$GITHUB_WORKSPACE/rustright/qualification-gate/src" "$RUNNER_TEMP/r22-proof" || { cat "$RUNNER_TEMP/r22-proof/assert-transcript.txt"; exit 1; }
+  release-parity:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '26.8.1'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 12.16.1
+          package_json_file: package.json
+          run_install: false
+      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
+        with:
+          components: rustfmt, clippy
+      - run: pnpm install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts
+      - run: pnpm --filter @rightkit/release test
+      - run: node --test packages/release/gate-extraction.test.mjs
+      - run: node scripts/ci/exports-import-effects.mjs --root . --no-export packages/release
+  signed-consumer:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: rightkit
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: bogusyogi/rustright
+          ref: 9aeb601ffa37dfe4ccb3991d0c08d42d1e7919e0
+          persist-credentials: false
+          path: rustright
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version: '1.24.4'
+          cache: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '26.8.1'
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@516c5a67e611cdaf2ef0bb5d78620e3c7d245fe6
+        with:
+          components: rustfmt, clippy
+      - name: Compile actual producer and qualify shadow consumers
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd rustright/qualification-gate/src
+          go build -o "$GITHUB_WORKSPACE/gate.exe" .
+          cd "$GITHUB_WORKSPACE/rightkit"
+          node scripts/ci/r22-receipt-proof.mjs "$GITHUB_WORKSPACE/gate.exe"

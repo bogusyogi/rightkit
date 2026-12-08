@@ -1,0 +1,20 @@
+{
+  "checks": [
+    { "id": "rustfmt", "cmd": "cargo fmt --check" },
+    { "id": "steps-current", "cmd": "sh tools/provider.sh steps --verify --digest 0000" },
+    { "id": "secret-scan", "cmd": "sh tools/provider.sh scan secret-scan {files}", "files": ["*.rs", "*.toml"] }
+  ],
+  "workspaces": [
+    {
+      "id": "app",
+      "dir": ".",
+      "reads": ["."],
+      "b": ["cargo clippy --release --all-targets --locked -- -D warnings"],
+      "build": ["cargo test --release --no-run --locked", "cargo build --release --locked"],
+      "package": [{ "cmd": "sh tools/provider.sh package", "outputs": ["sealed"] }],
+      "tests": ["cargo test --release --locked"]
+    }
+  ],
+  "fingerprints": ["rustc --version", "cargo --version"],
+  "env": []
+}

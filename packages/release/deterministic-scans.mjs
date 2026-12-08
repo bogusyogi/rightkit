@@ -94,11 +94,11 @@ export const CLASS_A_SCAN_PREFIXES = Object.freeze([
   "actionlint", "shellcheck", "pnpm-lockfile", "swift-lock", "gradle-lock", "python-lock", "pnpm-audit", "cargo-metadata", "cargo-deny", "cargo-audit", "cargo-package-list",
   "changelog-version", "license", "secret-scan", "path-policy", "advisory-exceptions", "suite-api", "build-helpers",
   "tsc", "eslint", "biome", "oxlint", "generated-docs",
-  "ghsa-audit", "dependency-freshness", "swift-typecheck", "feature-coverage",
+  "ghsa-audit", "dependency-freshness", "feature-coverage",
   "qa-runner-version", "signing-receipt-in-snapshot", "rightkit-version-feed", "signing-notary-readiness", "broker-admission-probe",
 ]);
 export const CLASS_B_SCAN_PREFIXES = Object.freeze([
-  "clippy", "check", "check-all-features", "check-features", "check-dependent", "doc", "swift-build",
+  "clippy", "check", "check-all-features", "check-features", "check-dependent", "doc", "swift-typecheck", "swift-build",
 ]);
 export const TEST_SCAN_CLASS = Object.freeze({ "test:rust": "B", "test:rust-serial": "B", "test:npm": "B" });
 
@@ -581,7 +581,7 @@ export const ancestorConfigChanged = (ws, changed, pattern = ANCESTOR_RUST_CONFI
   const rel = dir === "." ? f : f.startsWith(`${dir}/`) ? f.slice(dir.length + 1) : null;
   return rel !== null && pattern.test(rel);
 }));
-export const SHARED_RUST_SCOPE_FILE = /^(ci\/rk-pipeline\.json|packages\/release\/(bin\/rightkit-gate|deterministic-scans|scan-digest|advisory-exceptions|crate-workspaces|lock-graph|cargo-target-shim)\.mjs)$/;
+export const SHARED_RUST_SCOPE_FILE = /^(ci\/rk-pipeline\.json|packages\/release\/(bin\/rightkit-gate|gate\/legacy-main|deterministic-scans|scan-digest|advisory-exceptions|crate-workspaces|lock-graph|cargo-target-shim)\.mjs)$/;
 const WORKSPACE_JS_FILE = /^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc)$/;
 export const ESLINT_CONFIG_FILES = Object.freeze([
   "eslint.config.js", "eslint.config.mjs", ".eslintrc.json",
@@ -1474,11 +1474,11 @@ export function planScans({
       const reason = typeof declared?.reason === "string" && declared.reason.trim() !== "" ? declared.reason.replace(/\s+/g, " ").trim() : null;
       if (declared && !reason) notes.push(`ci/gate.config.json swift.${dir}.qualifyOnly is ignored: it must be { "reason": "<why this package cannot build from the bare snapshot>" } with a non-empty reason; ${id} is planned`);
       if (!reason) {
-        if (platform === "darwin") add({ id: dir === "" || dir === "." ? "swift-typecheck" : `swift-typecheck:${dir}`, class: A, internal: "swift-typecheck", dir: dir === "" ? "." : dir, executes: true });
+        if (platform === "darwin") add({ id: dir === "" || dir === "." ? "swift-typecheck" : `swift-typecheck:${dir}`, class: B, tool: "swift", args: ["build", "--configuration", "release", "--disable-automatic-resolution"], root: "cargoLive", cwd: dir || ".", timeoutMs: 10 * 60_000, executes: true });
         else notes.push(`swift-typecheck skipped for ${dir === "" || dir === "." ? "the root package" : dir}: the Swift type-check runs on the Mac host only (platform ${platform})`);
       }
       if (reason) { qualifyOwed.push({ id, kind: "swift-build", dir: dir === "" ? "." : dir, reason }); notes.push(`${id} is not built by class B (ci/gate.config.json swift.${dir}.qualifyOnly: ${reason}); it is owed to the qualify stage`); }
-      else if (platform === "darwin") add({ id, class: B, tool: "swift", args: ["build", "--disable-automatic-resolution"], ...(dir === "" || dir === "." ? {} : { cwd: dir }) });
+      else if (platform === "darwin") add({ id, class: B, tool: "swift", args: ["build", "--configuration", "release", "--disable-automatic-resolution"], root: "cargoLive", ...(dir === "" || dir === "." ? {} : { cwd: dir }) });
       else notes.push(`swift files changed in ${dir === "" || dir === "." ? "the root package" : dir}; \`swift build\` is required on the Mac host before its push`);
     }
   }
@@ -2204,7 +2204,7 @@ export async function scheduleBrokerHostClassB({ scans, lanes, carried, localJob
 }
 
 export function laneOf(scan) {
-  if (scan.publisherPhase === "compile") return "compile";
+  if (scan.publisherPhase === "compile" || scan.tool === "swift") return "compile";
   if (/^(clippy|check|check-features|check-dependent):/.test(scan.id)) return "compile";
   if (/^doc:/.test(scan.id)) return "doc";
   return scan.quiet === true ? "quiet" : "tests";
@@ -2221,6 +2221,12 @@ export function failureDetail(r) {
   const missing = [...out, ...err].map((l) => l.match(/^error: no such command: `(audit|deny)`/)?.[1]).find(Boolean);
   const lead = missing ? [`required tool cargo-${missing} is missing or not runnable (cargo has no \`${missing}\` subcommand); a required scan is never skipped`] : [];
   return [...new Set([...lead, ...auditVulnerabilities(r?.stdout), ...named, ...ends])].join(" | ");
+}
+function swiftDiagnosticProblems(r, dir) {
+    const output = `${r?.stdout ?? ""}\n${r?.stderr ?? ""}`.replace(/\x1b\[[0-9;]*m/g, "");
+    const diagnostics = [...new Set(output.split(/\r?\n/).filter((l) => /\.swift:\d+:\d+: error:/.test(l)).map((l) => l.trim().replace(/^.*?(?=[^/\\\s]+\.swift:\d+:\d+: error:)/, "")))];
+    if (diagnostics.length) return diagnostics.slice(0, 8).map((d) => `${dir === "." ? "" : `${dir}: `}${d}`);
+    return [`${dir === "." ? "swift package" : dir}: the Swift type-check did not complete (exit ${r?.status ?? "none"}) and printed no Swift diagnostic: ${failureDetail(r)}`];
 }
 function auditVulnerabilities(text) {
   const out = [];
@@ -2400,22 +2406,6 @@ const INTERNAL = {
     const unjudged = report.entries.filter((e) => e.status === "unknown" || e.error).length;
     const named = behind.slice(0, 5).map((e) => `${e.name} ${e.pinned ?? "?"} -> ${e.latest ?? "?"}`).join(", ");
     return remember({ advice: `${behind.length} behind latest${named ? ` (${named}${behind.length > 5 ? ", ..." : ""})` : ""}${unjudged ? `; ${unjudged} not judged` : ""}` });
-  },
-  "swift-typecheck": async (s, ctx) => {
-    let scratch;
-    try { scratch = swiftScratchPath({ tmpRoot: ctx.tmpRoot, roots: [ctx.contentRoot, ctx.liveRoot, ctx.cargoLiveRoot], id: s.id }); }
-    catch (e) { return { code: "SWIFT_SCRATCH", detail: `${s.id}: ${e.message}` }; }
-    fs.mkdirSync(scratch, { recursive: true });
-    const packageDir = path.join(ctx.contentRoot, s.dir === "." ? "" : s.dir);
-    let r;
-    try { r = await ctx.deps.spawn("swift", ["build", "--disable-automatic-resolution", "--package-path", packageDir, "--scratch-path", scratch], { cwd: packageDir, encoding: "utf8", env: { ...ctx.deps.env, ...PNPM_NO_HOOKS_ENV }, timeout: 10 * 60_000, maxBuffer: 1 << 26 }); }
-    catch (e) { return { code: "TOOL_MISSING", detail: `${s.id}: swift could not be started (${e.message}); the Swift type-check is required on the Mac host and is never skipped` }; }
-    if (r?.error) return { code: "TOOL_MISSING", detail: `${s.id}: swift could not be started (${r.error.message}); the Swift type-check is required on the Mac host and is never skipped` };
-    if (r?.status === 0) return [];
-    const output = `${r?.stdout ?? ""}\n${r?.stderr ?? ""}`.replace(/\x1b\[[0-9;]*m/g, "");
-    const diagnostics = [...new Set(output.split(/\r?\n/).filter((l) => /\.swift:\d+:\d+: error:/.test(l)).map((l) => l.trim().replace(/^.*?(?=[^/\\\s]+\.swift:\d+:\d+: error:)/, "")))];
-    if (diagnostics.length) return diagnostics.slice(0, 8).map((d) => `${s.dir === "." ? "" : `${s.dir}: `}${d}`);
-    return [`${s.dir === "." ? "swift package" : s.dir}: the Swift type-check did not complete (exit ${r?.status ?? "none"}) and printed no Swift diagnostic: ${failureDetail(r)}`];
   },
   "feature-coverage": (s, ctx) => s.crates.flatMap((c) => featureCoverageProblems({ name: c.name, manifestText: ctx.read(c.manifest), sets: c.sets, unlinted: c.unlinted })),
   "swift-lock": (s, ctx) => {
@@ -3362,7 +3352,7 @@ export async function runScans(plan, options = {}) {
       if (options.cacheLookupOnly && s.internal) return { ...row, status: "not-run", lookupMiss: Boolean(internalKey), detail: internalKey ? "would miss the cache" : "has no cache key" };
       if (s.internal) {
         markScanDispatch(s, row, admission);
-        const out = await INTERNAL[s.internal](s, ctx);
+        const out = s.internal === "swift-typecheck" ? { code: "RK_NATIVE_ALLOWANCE_REQUIRED", detail: "obsolete Class A Swift build row; regenerate the plan for Class B" } : await INTERNAL[s.internal](s, ctx);
         if (out && out.missing) { status = "fail"; code = "TOOL_MISSING"; detail = out.missing; }
         else if (out && !Array.isArray(out) && out.code) { status = "fail"; code = out.code; detail = out.detail; }
         else if (out && !Array.isArray(out) && typeof out.advice === "string") { advice = out.advice; }
@@ -3403,6 +3393,7 @@ export async function runScans(plan, options = {}) {
           const carriedScan = isBrokerCarriedScan(s, carriedCtx);
           const viaSeam = Boolean(deps.gateSeam) && s.class === SCAN_CLASS.B && s.root === "cargoLive" && (s.tool === "rustright" || s.tool === "cargo" || (s.tool === "swift" && carriedScan));
           if (viaSeam) row.seam = true;
+          if (s.tool === "swift" && s.args[0] === "build" && !viaSeam) return { ...row, status: "fail", code: "RK_NATIVE_ALLOWANCE_REQUIRED", detail: `${s.id}: Swift compilation requires the resource-controlled broker route; no compiler started` };
           const cacheStarted = performance.now();
           const observedBinding = admission ? observedCommand(s.tool, p.command) : null;
           if (observedBinding && s.class === SCAN_CLASS.B) commandIdentity(observedBinding);
@@ -3671,7 +3662,7 @@ export async function runScans(plan, options = {}) {
               const down = classifyNetworkUnavailable(`${r.stdout ?? ""}\n${r.stderr ?? ""}`);
               return { ...row, status: "not-run", code: down.code, detail: `${s.id}: ${down.detail}; this is not a verdict, is not stored, and runs again next time${tail(r) ? `\n${tail(r)}` : ""}` };
             }
-            else { status = "fail"; code = "EXIT"; detail = tail(r) || `exit ${r.status}`; }
+            else { status = "fail"; code = "EXIT"; detail = /^swift-typecheck(?::|$)/.test(s.id) ? swiftDiagnosticProblems(r, s.cwd ?? ".").join("; ") : tail(r) || `exit ${r.status}`; }
           }
           if (sentinel) {
             let written = [];
@@ -3703,7 +3694,7 @@ export async function runScans(plan, options = {}) {
             if (contractTag) { try { recordContractJob(contractTag, { argv: sentArgv, cwd: path.join(deps.gateSeam.snapshot, s.cwd ?? ""), requestId: judged.evidence?.requestId ?? judged.result?.requestId ?? null, receipt: judged.evidence?.receiptPath ?? null, receiptSha256: judged.evidence?.receiptSha256 ?? null, status: r?.status ?? null }); } catch {  } }
             if (judged.evidence) row.snapshotEvidence = { receiptSha256: judged.evidence.receiptSha256, receiptPath: judged.evidence.receiptPath, requestId: judged.evidence.requestId, outputDir: judged.evidence.outputDir, targetTriple: judged.evidence.targetTriple ?? null, cargoDir: s.cwd ?? ".", seam: true, testExecutables: judged.evidence.testExecutables ?? null, testExecutablesReason: judged.evidence.testExecutablesReason ?? null, receiptStatus: judged.evidence.receiptStatus ?? null };
             row.seamSettled = seamSettled(judged);
-            if (judged.status === "fail") { status = "fail"; code = judged.code; detail = `${s.id}: ${judged.detail}`; }
+            if (judged.status === "fail") { status = "fail"; code = judged.code; detail = `${s.id}: ${judged.detail}${/^swift-typecheck(?::|$)/.test(s.id) && r?.status !== 0 ? `; ${swiftDiagnosticProblems(r, s.cwd ?? ".").join("; ")}` : ""}`; }
           }
           } finally {
             if (tscProject) fs.rmSync(tscProject.dir, { recursive: true, force: true });

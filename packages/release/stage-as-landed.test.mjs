@@ -45,7 +45,7 @@ test("AA04: the warm-up keeps each result the moment its group lands and writes 
 });
 
 test("AA04: the gate stages beside the warm-up, then settles it, and the staging walk takes the watcher's scope", () => {
-  const gate = fs.readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
+  const gate = fs.readFileSync(new URL("./gate/legacy-main.mjs", import.meta.url), "utf8");
   const stageAt = gate.indexOf('else if (stage === "compile") {');
   const body = gate.slice(stageAt, gate.indexOf('else if (stage === "package") {', stageAt));
   const identity = body.indexOf("ok = await stageWindowsIdentityOnce(");

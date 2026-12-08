@@ -1,0 +1,82 @@
+caller,package_files_named,files_that_change,needs_work
+.cargo/audit.toml,1,,
+.claude/settings.json,1,,
+.gitattributes,2,local-publish.mjs (EXTRACT),yes
+.github/actionlint.yaml,1,deterministic-scans.mjs (EXTRACT),yes
+.github/actions/rk-setup/action.yml,1,,
+.github/workflows/publish-direct.yml,113,adapter-env.mjs (DELETE-AFTER); app-acceptance-run.mjs (HOLD); broker-client.mjs (DELETE-AFTER); broker-pins.mjs (DELETE-AFTER); cargo-ledger.mjs (DELETE-AFTER); cargo-target-shim.mjs (DELETE-AFTER); direct-origin.mjs (HOLD); gate-executor.mjs (DELETE-AFTER); gate-release-admission.mjs (HOLD); gate-seam.mjs (DELETE-AFTER); gate-stages.mjs (DELETE-AFTER); local-publish.mjs (EXTRACT); managed-cargo.mjs (REPLACE); native-adapters.mjs (DELETE-AFTER); qualification-verify.mjs (HOLD); release-cache-mode.mjs (HOLD); rustright-names.mjs (DELETE-AFTER); seam-broker.mjs (DELETE-AFTER); snapshot-metadata.mjs (DELETE-AFTER); stage-commands.mjs (HOLD); stage-seam.mjs (DELETE-AFTER); start-barrier.mjs (DELETE-AFTER),yes
+.github/workflows/publish-owner.yml,1,,
+.github/workflows/publish.yml,1,,
+.github/workflows/qualify-direct.yml,2,bin/rightkit-gate.mjs (REPLACE),yes
+.rightkit/advisory-exceptions.json,1,,
+ci/app-check-baseline.json,1,,
+ci/consumers/npm/release/consumer.mjs,7,,
+ci/gate.config.json,3,rustright-stage.mjs (HOLD),yes
+ci/oxlint.json,1,deterministic-scans.mjs (EXTRACT),yes
+ci/rk-pipeline.json,1,deterministic-scans.mjs (EXTRACT),yes
+ci/runtime-budget-deferred.json,1,,
+ci/zig.json,1,local-publish.mjs (EXTRACT),yes
+crates/rightkit-ffmpeg/src/native.rs,1,,
+crates/rightkit-ffmpeg/third-party/BUILD-NOTES-smartctl-macos-arm64.txt,1,,
+crates/rightkit-ownership/src/admission.rs,1,,
+crates/rightkit-qa/src/binary.rs,1,,
+crates/rightkit-qa/src/embedded/mod.rs,1,,
+crates/rightkit-qa/src/guard.rs,1,,
+crates/rightkit-tauri-shell/src/devtools.rs,2,,
+deny.toml,1,,
+native-artifacts/smartmontools/build-macos.sh,1,,
+ownership-approval/adapters/private-local.mjs,3,,
+ownership-approval/adapters/private-verifier.mjs,4,,
+ownership-approval/adapters/public-check-producer.mjs,4,,
+ownership-approval/adapters/receipt.mjs,1,,
+ownership-approval/migrations/prepare-migration-drafts.mjs,4,,
+ownership-approval/migrations/validate-migration-drafts.mjs,2,,
+ownership-approval/prepare-enrollment.mjs,1,,
+ownership-approval/prepare-trust-floor.mjs,2,,
+packages/ax/cli/right-ax.mjs,1,,
+packages/build-control-policy/src/host-gate.mjs,1,bin/rightkit-gate.mjs (REPLACE),yes
+packages/build-control-policy/src/index.mjs,1,bin/rightkit-gate.mjs (REPLACE),yes
+packages/ci/templates/publish-npm.yml,1,,
+packages/legal/bin/rust-licenses.mjs,1,,
+scripts/ci/archive-secret-scan.mjs,1,,
+scripts/ci/candidate-source.mjs,2,,
+scripts/ci/ci-plan.mjs,1,ci-compile-admission.mjs (HOLD),yes
+scripts/ci/ci-scans-contract.mjs,2,deterministic-scans.mjs (EXTRACT),yes
+scripts/ci/gate.mjs,5,crate-workspaces.mjs (VERIFY); deterministic-scans.mjs (EXTRACT); local-publish.mjs (EXTRACT),yes
+scripts/ci/last-green.mjs,1,crate-workspaces.mjs (VERIFY),yes
+scripts/ci/local-admission.mjs,4,local-publish.mjs (EXTRACT),yes
+scripts/ci/local-runtime-proof.mjs,1,local-runtime.mjs (EXTRACT),yes
+scripts/ci/npm-recipe-consumer.mjs,1,,
+scripts/ci/provision-zig.mjs,2,local-publish.mjs (EXTRACT),yes
+scripts/ci/publish-admission.mjs,4,direct-origin.mjs (HOLD); qualification-verify.mjs (HOLD),yes
+scripts/ci/publish-route.test.mjs,1,,
+scripts/ci/publish.mjs,3,crate-workspaces.mjs (VERIFY); local-publish.mjs (EXTRACT),yes
+scripts/ci/release-version-pins.mjs,1,,
+scripts/ci/rightkit-dispatch.mjs,3,broker-client.mjs (DELETE-AFTER); ci-compile-admission.mjs (HOLD),yes
+scripts/ci/rk-npm-preflight.mjs,2,broker-client.mjs (DELETE-AFTER),yes
+scripts/ci/rk-pipeline.mjs,4,broker-client.mjs (DELETE-AFTER); control-plane.mjs (DELETE-AFTER); lock-identity.mjs (VERIFY),yes
+scripts/ci/rk-preflight.mjs,3,broker-client.mjs (DELETE-AFTER),yes
+scripts/ci/rk-release-canary-leg.mjs,1,,
+scripts/ci/rk-release-canary.mjs,1,deterministic-scans.mjs (EXTRACT),yes
+scripts/ci/run-deterministic-scans.mjs,3,bin/rightkit-gate.mjs (REPLACE); deterministic-scans.mjs (EXTRACT),yes
+scripts/ci/runtime-qualify.mjs,2,local-runtime.mjs (EXTRACT),yes
+scripts/ci/runtime-supplement.mjs,5,deterministic-scans.mjs (EXTRACT); local-publish.mjs (EXTRACT); local-runtime.mjs (EXTRACT),yes
+scripts/ci/scan-receipt.mjs,2,,
+scripts/ci/secret-scan.mjs,1,,
+scripts/ci/select.mjs,1,crate-workspaces.mjs (VERIFY),yes
+scripts/ci/semantic-admission.mjs,4,,
+scripts/ci/shards.mjs,3,deterministic-scans.mjs (EXTRACT),yes
+scripts/ci/test-support/provenance-signer.mjs,1,,
+scripts/ci/upload.mjs,4,gate-release-admission.mjs (HOLD); local-runtime.mjs (EXTRACT); publication-outcomes.mjs (HOLD),yes
+scripts/ci/workflow-contract.mjs,2,deterministic-scans.mjs (EXTRACT),yes
+scripts/ci/workflow-yaml.mjs,1,,
+scripts/gen-suite-api.mjs,1,,
+scripts/generate-index.mjs,1,,
+scripts/generate-port-matrix.mjs,1,,
+scripts/generate-shell-contract-bridge.mjs,1,,
+scripts/hooks/commit-msg.mjs,1,,
+scripts/linux-cloud-setup.sh,1,bin/rightkit-gate.mjs (REPLACE),yes
+scripts/preflight.mjs,2,performance-diagnostic.mjs (DELETE-AFTER),yes
+scripts/sim/door-lifecycle.mjs,2,bin/rightkit-gate.mjs (REPLACE),yes
+scripts/sim/door-policy.mjs,3,,
+vendor/upstream-files.json,1,deterministic-scans.mjs (EXTRACT),yes

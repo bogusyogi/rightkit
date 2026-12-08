@@ -150,3 +150,7 @@ export function main(argv = process.argv.slice(2), { out = console.log } = {}) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exit(main());
+
+// R2.2 shadow: caller must supply the retained request and verified payload hash.
+// Does not satisfy the legacy release admission or authorize publication.
+export { verifyConsolidatedPublicationClaim as verifyConsolidatedGateClaim } from "./receipt-signature.mjs";

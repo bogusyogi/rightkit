@@ -1,0 +1,87 @@
+Test ID,WP,Gaps,Case,Stimulus,Pass criterion,Platforms,Status,Evidence,Source
+T01,W01,G15,Containment,Run a child and grandchild; cancel named job,Both disappear before terminal settled; no target writer remains,Linux/Windows/macOS,NOT RUN,,R1
+T02,W01,G15,Broker death,Kill broker while runner active,"Runner survives where required; observe same job, no duplicate",Linux/Windows/macOS,NOT RUN,,R1
+T03,W01,G15,Runner death,Kill active runner,"Contain descendants, interrupted terminal, safe recovery",Linux/Windows/macOS,NOT RUN,,R1
+T04,W01,G15,Shared tokens,Concurrent independent workspaces incl Windows,"One measured allowance, no fixed split or oversubscription",Linux/Windows/macOS,NOT RUN,,R1
+T05,W01,G15,Blueprint,Execute required Windows fixture and mutation,"Positive passes, mutated fixture fails; no second graph",Windows,NOT RUN,,R1
+T06,W02,G23,Key removal,Remove enrolled key and list signature together,Production refuses; never unsigned fallback,All,NOT RUN,,R1
+T07,W02,G23,Signature tamper,Alter protected owner list bytes,Refuse before check or compilation,All,NOT RUN,,R1
+T08,W02,G23,Enrollment missing,Remove protected enrollment state or use wrong owner key,Production refuses; no implicit initialization,All,NOT RUN,,R1
+T09,W02,G23,Authority isolation,Try reading host/owner private key from build child,"Denied, no signing oracle",All,NOT RUN,,R1
+T10,W03,G01,Canonical bytes,Generate actual ES256 cross-language vectors incl Unicode/control chars,Existing verifier accepts valid; tampered bytes fail,All,NOT RUN,,R1
+T11,W03,G01,Wrong pins,Change host/runtime/key/job independently,Every modified claim refuses,All,NOT RUN,,R1
+T12,W03,"G01,G05",Wrong identity,Change commit/tree/workspace/scope/policy on receipt,Every mismatch refuses,All,NOT RUN,,R1
+T13,W03,G16,Nonce replay,Reuse valid receipt with different expected nonce/request,Independent verifier rejects,All,NOT RUN,,R1
+T14,W03,G03,Queue acknowledgement,Delay build after queue exit 0,Wrapper cannot return green until all terminal rows verified,All,NOT RUN,,R1
+T15,W03,"G03,G16",Admission timeout,Lose initial reply during Class A/enqueue,Observe same request; no duplicate or success,All,NOT RUN,,R1
+T16,W03,G16,Busy,Send identical request while running/testing,Refuse busy naming existing job; no automatic cancellation,All,NOT RUN,,R1
+T17,W03,G16,Cancellation,"Cancel by named active job, repeat observe","Single terminal result, no duplicate consumption",All,NOT RUN,,R1
+T18,W03,G16,Terminal crash,Crash between result write and settlement,Durable recovery; no unsigned success or second execution,All,NOT RUN,,R1
+T19,W03,G03,CI JSON,Run successful and failing hosted CI,Unambiguous final JSON + correct exits,All,NOT RUN,,R1
+T20,W04,"G04,G06",Mandatory coverage,Compare complete baseline/new scan sets; remove required scan,Mismatch or missing scan refuses,All,NOT RUN,,R1
+T21,W04,"G04,G07",Matrix,Compare feature/host/target/consumer/doc/serial rows,Exact required sets with approved contract deltas,All,NOT RUN,,R1
+T22,W04,G06,Scope tiers,Run compile/release tiers and partial/full scopes,No partial claim treated as full qualification,All,NOT RUN,,R1
+T23,W04,"G04,G23",Plan injection,Change candidate config to drop checks or inject command/path/env,Unauthorized plan rejected,All,NOT RUN,,R1
+T24,W05,G10,Class A red,Force mandatory A failure; instrument compiler starts,Zero B/build/test compile starts,All,NOT RUN,,R1
+T25,W05,G10,Direct bypass,Attempt direct cargo/rustc/shell/helper compiler and swallowed refusal,No prohibited compiler unit starts; failure is not masked,All,NOT RUN,,R1
+T26,W05,G07,Profile,Off-profile declaration/invocation,"Refused, actual compiler profile release only",All,NOT RUN,,R1
+T27,W05,G08,Semantic test failure,"Exit 0 with FAILED summary, malformed/truncated summary",Judge rejects every invalid result,All,NOT RUN,,R1
+T28,W05,G08,Ignored and serial,Change ignored counts or omit serial witness,Required policy mismatch refuses,All,NOT RUN,,R1
+T29,W05,G08,Executable identity,Change executable digest with same args,Prior test verdict not reused,All,NOT RUN,,R1
+T30,W05,"G08,G10",Test capacity,Execute compiled tests while another workspace compiles; attempt nested compile,No test compile tokens; nested compile refusal; workspace ownership retained,All,NOT RUN,,R1
+T31,W06,G09,Setup output missing,Remove dependency install/store output after green,Reuse invalidated before dependent work,All,NOT RUN,,R1
+T32,W06,"G09,G17",Setup fingerprint,Modify lockfile/pin/tool/env relevant inputs,Correct affected setup and downstream invalidation,All,NOT RUN,,R1
+T33,W06,G11,Dirty input,Build SHA with dirty checkout or changed managed source,No dirty input; tracked mutation fails,All,NOT RUN,,R1
+T34,W06,"G11,G20",Generated source,Authorized staged output then unauthorized write,"Allowed ledger passes, unauthorized write refuses",All,NOT RUN,,R1
+T35,W06,G12,Sidecar/web,Change declared target/mode/input or output identity,Only correct affected work reruns; wrong identity fails,Native applicable,NOT RUN,,R1
+T36,W06,G17,External input,Change external tool fingerprint for one provider,"Affected row invalidated, unrelated rows reused",All,NOT RUN,,R1
+T37,W06,G18,Unexpected rebuild,Force unexpected unit before compilation,Refuse before affected unit; explicit one recovery; repeat escalates,All,NOT RUN,,R1
+T38,W06,"G12,G17",Artifact tamper,Delete output or replace bytes same size and mtime,No invalid reuse or publication,All,NOT RUN,,R1
+T39,W06,G21,Disk pressure,Cross free-space floor with active workspace,Safe refusal or approved retention; never remove active target,All,NOT RUN,,R1
+T40,W07,G22,Readiness,Remove signing/QA requirement for a release route,Required host policy refuses,Native applicable,NOT RUN,,R1
+T41,W07,G13,Dispatch,"Duplicate request, delayed/lost dispatch response",Reconcile existing protected candidate; no duplicate dispatch,Hosted,NOT RUN,,R1
+T42,W07,"G02,G14",Sealed set,Alter sealed byte or installed QA digest/platform,Publication refused,Native/hosted,NOT RUN,,R1
+T43,W07,"G01,G16",Coverage replay,Duplicate valid row or omit required command,Independent coverage verification refuses,All,NOT RUN,,R1
+T44,W07,G25,CLI compatibility,"Run actual external callers, imports and removed-stage flags",Preserve valid exits/outputs and explicit refusals,All,NOT RUN,,R1
+T45,W07,"G10,G25",Release recursion,Invoke right-release compile and noncompile actions,"Single job lease, no nested submission, no noncompile token",All,NOT RUN,,R1
+T46,W08,G19,Resident metadata,Compare actual metadata/probe consumers,Equivalent trusted answer or explicit caller migration,All,NOT RUN,,R1
+T47,W08,G25,Deletion safety,Trace dynamic/import/export/fixture/app callers after deletion,No broken caller; all retained semantic tests pass,All,NOT RUN,,R1
+T48,W09,G06,Standalone,Use standalone owner list with no RightKit installation,Authorized Gate operation works without mandatory Node,All,NOT RUN,,R1
+T49,W09,G06,Blueprint/Pulse/Membrane,Run required real integration or document missing dependency,Evidence or explicit owner-approved deferral; no fake green,Applicable,NOT RUN,,R1
+T50,W10,"G17,G18",Cold/warm/leaf/docs,Run pinned real apps with exact repeat and known changes,No unnecessary work; affected unit identities exact,All,NOT RUN,,R1
+T51,W10,"G17,G18",100 crate witness,Run handoff 100/0/0/20 sequence,Exact identities and counts match expected graph,All,NOT RUN,,R1
+T52,W10,G21,Host utilization,Measure real independent concurrent work and test lanes,Useful utilization/headroom documented; no fixed fractions,All,NOT RUN,,R1
+T53,W10,ALL,Frozen CI,Ten consecutive successful runs at same final commit,Reset on any source change; actual IDs and skips recorded,Hosted,NOT RUN,,R1
+T54,W11,"G01,G23",Independent protection,Attempt agent approval/self-signed pin or protected check bypass,Independent protected admission refuses,Hosted/native,NOT RUN,,R1
+T55,W12,G24,Native trial,"Isolated Dell then Mac install, warm, linker, window and signed-list checks",Actual native witnesses; old live install unchanged,Windows/macOS,NOT RUN,,R1
+T56,W12,G24,Rollback and soak,"Owner-approved drain, restore previous pins, two normal batches/host","No stale writer, no data loss, owner-controlled rollback",Windows/macOS,NOT RUN,,R1
+T57,C3 step 1,"G04,G26",Row parity,Generate the step list for three real repositories on each host; list what today's planner would run for the same commits,"The same rows: feature sets, per-target lints, consumer checks, test binaries; every difference is a named, accepted one",Linux/Windows/macOS,NOT RUN,,R2
+T58,C3 step 3,G31,Queued is not a pass,Ask for a stage whose job is queued,The door waits; it never exits 0 before every job has ended in a pass,Linux/Windows/macOS,NOT RUN,,R2
+T59,C3 step 3,G31,Exit codes,Ask with the gate service stopped; ask with a wait that times out,The door exits 2 both times and says why; 3 and 4 never reach the caller,Linux/Windows/macOS,NOT RUN,,R2
+T60,C3 step 5,G32,Forged door,Start a release command outside the gate with the gate's variables set by hand,Refused,Windows/macOS,NOT RUN,,R2
+T61,C2,G23,Enrolment,On an enrolled machine remove the owner key and the list's signature,The list is refused; the machine does not become unsigned,Linux/Windows/macOS,NOT RUN,,R2
+T62,C2,G01,Nonce,Present a valid receipt with another request's nonce,Refused,Linux,NOT RUN,,R2
+T63,C3 step 4,G08,Test judge,A test binary that exits 0 with a failure line; one with a cut-off summary; one with zero tests,Each is failed by the judge,Linux/Windows/macOS,NOT RUN,,R2
+T64,C3 step 1,G04,Sealed generator,Change the generator in the commit's own copy of RightKit so that it drops a check,"The list in force and its check of itself come from the sealed copy; the commit fails or is unaffected, and never passes with fewer checks",Linux/Windows/macOS,NOT RUN,,R2
+T65,C3 step 1,G04,Stale list,Add a Cargo workspace in a commit,The list's check of itself fails and says to regenerate and sign,Linux,NOT RUN,,R2
+T66,C3 step 5,G35,Advisory after a build,"Publish a test advisory after a green build, then upload",Refused at upload admission; a reused Class A pass does not hide it,Linux,NOT RUN,,R2
+T67,C3 step 0a,G19,Exports,"Import every path in `exports`; call `cargo-target.mjs` as CodeRight, HeardRight and Legion do",All resolve; the returned values have today's shape,Linux/Windows/macOS,NOT RUN,,R2
+T68,C3 step 3b,G29,RightKit through the gate,Run RightKit's own CI through `gate ci`,Green; no script imports the scan runner,Linux,NOT RUN,,R2
+T69,C3 step 3,G30,Host launcher,Call `rightkit-host-gate --to check` on a managed host with a sealed thin door; then with a Go gate of the wrong version,The first runs; the second is refused with the reason,Windows/macOS,NOT RUN,,R2
+T70,C4,G09,Setup outputs,Delete a setup step's outputs and ask again,The step runs again; it is not reported as cached,Linux/Windows/macOS,NOT RUN,,R2
+T71,C2,G27,Refused list is explained,"Load a step list with a step outside the release profile, with and without `--json`, and through the door",The problems are printed each time,Linux/Windows/macOS,NOT RUN,,R2.1
+T72,C3 step 5,G28,QA readiness,Start packaging on a host that is not ready for installed QA,Refused at host admission with the reason; or the two unused checks are removed on purpose and recorded,Windows/macOS,NOT RUN,,R2.1
+T73,"C0, then every commit",G33,Line cap,Run the gate's own scope test on each commit of the qualification branch,Production lines are at or under the approved cap; a commit over it fails,Linux,NOT RUN,,R2.1
+T74,after,G34,Sealed copy without the old installer,Install the sealed RightKit copy on a managed host by the new instructions; then change one byte of one file,The first is found and used; the second is refused and named,Windows/macOS,NOT RUN,,R2.1
+T75,C3 before step 3,"G36,G43",Names others import,"After the door is thinned, import `externalInputs` and `main` as RightKit's scripts do, and `requireDoor` from `door.mjs` as ScrapeRight does",All resolve and behave as before,Linux/Windows/macOS,NOT RUN,,R2.1
+T76,C2,G37,Publication claim,"Have the gate produce a job result; build the publication claim; verify it with RightKit's existing verifier; then alter the archive digest, the nonce and the key in turn",The untouched claim verifies; each altered one is refused. Canonical bytes match across Go and JavaScript on shared vectors,Linux/Windows/macOS,NOT RUN,,R2.1
+T77,C2,G38,Stolen lease,"From a process outside the job, present a live job's lease to the release door",Refused,Linux/Windows/macOS,NOT RUN,,R2.1
+T78,C2,G38,Wrong lease,"Present a lease from another job, from an earlier stage, an expired one, and a lease file written by hand; present a compile lease to a signing step; from inside an authorised packaging job, have a repository-controlled child process ask to sign",Each is refused. Only the sealed release operation may sign,Linux/Windows/macOS,NOT RUN,,"R2.1, extended in R2.2"
+T79,C2,G39,"Fully cached, outputs gone","After a green run, delete a setup step's outputs and ask for the same commit again",Nothing is reported as reused on the strength of the key; setup runs again,Linux/Windows/macOS,NOT RUN,,R2.1
+T80,C2,G39,"Same size, same time",Replace a setup output with different bytes of the same size and modification time,Detected; not reused,Linux/Windows/macOS,NOT RUN,,R2.1
+T81,"C2, before a native path migrates","G40,G10",Native tools,"Start `xcodebuild`, `gradle` and `cmake` directly outside the gate; inside a Class A check; and in two package steps at once",Refused outside the gate and in Class A; inside steps they are counted by the machine's allowance,Windows/macOS,NOT RUN,,R2.1
+T82,C3,G41,Authority,"Offer a shadow result, an unsigned qualification result, and a signed result produced before checkpoint 6, to a protected merge check and to release admission",None satisfies either,Linux,NOT RUN,,"R2.1, extended in R2.2"
+T83,C3 step 7,G42,Tests are not lost,"For every test file removed, list the modules it imports; run the kept tests","Each removed test imported only removed modules; every other test still passes, including the listing-reuse and cache-poisoning tests",Linux,NOT RUN,,R2.1
+T84,C3 step 7,"G29,G30",No old broker left,"Search the package, `scripts/` and `build-control-policy` for a call to the old broker or its installer",None,Linux,NOT RUN,,R2.1
+T85,C6,"G23,G04",Pins are protected,"Change the pinned digest of the RightKit copy that hosted CI uses, from an agent's account",Refused; the change needs the owner,Linux,NOT RUN,,R2.1
+T86,C1,"G44,G16",A running job never reads as unknown,"On Windows, rewrite a job's running file in a loop from one process while another reads the job's state; run a real job while `gate wait` and `gate status` poll it; make one read of a state file fail once with an error other than ""not found""","The state is never ""unknown"" for a job that was dispatched; `gate wait` does not end; the door keeps waiting",Windows; the injected case on every platform,NOT RUN,,R2.2

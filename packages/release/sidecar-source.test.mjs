@@ -53,7 +53,7 @@ test("the commit's own listing and blobs, read by full id, are remembered within
   assert.equal(isRememberedRead("git", ["ls-tree", C, "--", "a"]), false);
 });
 test("sidecar staging is told its build mode; a caller's RIGHTKIT_BUILD_MODE never reaches it (the key names the mode the gate chose)", async () => {
-  const { readFileSync } = await import("node:fs"); const src = readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
+  const { readFileSync } = await import("node:fs"); const src = readFileSync(new URL("./gate/legacy-main.mjs", import.meta.url), "utf8");
   assert.match(src, /RIGHTKIT_BUILD_MODE: "release" \}/);
   assert.doesNotMatch(src, /RIGHTKIT_BUILD_MODE: stage === "dev"/, "the dev stage is retired (NN-5): sidecars stage in release mode only");
   assert.doesNotMatch(src, /\.\.\.\(stage === "dev" \? \{ RIGHTKIT_BUILD_MODE: "dev" \} : \{\}\)/);
@@ -70,7 +70,7 @@ test("the staged files are compared by path and sha256, not by when the receipt 
   fs.rmSync(dir, { recursive: true, force: true });
 });
 test("a staging the sync removed is put back from its kept copy when the sources match, and kept after each staging", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
+  const src = (await import("node:fs")).readFileSync(new URL("./gate/legacy-main.mjs", import.meta.url), "utf8");
   assert.match(src, /keyOf\(nowParts\) === prior\.key && Array\.isArray\(prior\.kept\) && typeof prior\.receipt === "string" && !fs\.existsSync\(path\.join\(ds\.path, prior\.receipt\)\)/);
   assert.match(src, /const files = \[\.\.\.new Set\(\[receiptAbs, \.\.\.\[\.\.\.reportedPaths\(result\)\]\.map\(underApp\)\]\)\]/); assert.match(src, /\.\.\.\(kept \? \{ kept \} : \{\}\)/);
 });
@@ -94,7 +94,7 @@ test("a staging of pinned libraries beside Cargo binaries is recorded for the co
   assert.equal(treeScopedStaging({ files: [{ kind: "remote", archiveSha256: "a".repeat(64), latest: { checkedAt: "x" } }] }), false, "a remote that follows a latest release is not");
   assert.equal(treeScopedStaging({ files: [{ kind: "something-new" }] }), false, "a kind this gate does not know is not assumed to be pinned");
   assert.equal(treeScopedStaging({ files: [] }), false); assert.equal(treeScopedStaging(null), false);
-  const src = fs.readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
+  const src = fs.readFileSync(new URL("./gate/legacy-main.mjs", import.meta.url), "utf8");
   assert.match(src, /prior\.scope === "tree" \? treeParts\(\) : partsNow\(prior\.dirs\)/);
   assert.match(src, /\.\.\.\(byTree \? \{ scope: "tree" \} : \{\}\)/);
 });

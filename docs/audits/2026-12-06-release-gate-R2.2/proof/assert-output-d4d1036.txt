@@ -1,0 +1,11 @@
+ok   case 1 exits 0
+ok   case 2 exits 0
+ok   case 3 exits 1
+ok   case 4 exits 2
+ok   case 4b exits 2
+ok   case 5 exits 1
+ok   case 6 exits 2
+ok   case 7 exits 1
+ok   case 8 exits 0
+ok   case 9 exits 3
+PASS: 10 cases, 3 content checks. Transcript: <work>/assert-transcript.txt

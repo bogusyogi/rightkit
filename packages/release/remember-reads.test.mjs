@@ -38,7 +38,7 @@ test("the asynchronous path answers a remembered read from the same memory", asy
 });
 
 test("the gate runs with defaultSpawn itself, so the pnpm answers kept across runs (NN25, which test spawn === defaultSpawn) stay on", async () => {
-  const src = (await import("node:fs")).readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
+  const src = (await import("node:fs")).readFileSync(new URL("./gate/legacy-main.mjs", import.meta.url), "utf8");
   assert.match(src, /spawn: defaultSpawn, exists: fs\.existsSync/); assert.doesNotMatch(src, /spawn: rememberReads\(defaultSpawn\)/);
 });
 test("a rustup proxy's or pnpm's version keeps its folder in the key; a fixed tool's does not", () => {
@@ -54,7 +54,7 @@ test("NN08: a snapshot run does not ask the snapshot for its top level, and the 
   const ctx = { contentRoot: "D:\\snap", trackedFiles: ["a.rs"], deps: { env: {}, spawn: async (c, a) => { asked.push(a.join(" ")); return { status: 1, stdout: "" }; } } };
   await ignoredPathSkip(ctx).catch(() => null);
   assert.equal(asked.includes("rev-parse --show-toplevel"), false, "the gate already knows the content root is a snapshot");
-  const src = (await import("node:fs")).readFileSync(new URL("./bin/rightkit-gate.mjs", import.meta.url), "utf8");
+  const src = (await import("node:fs")).readFileSync(new URL("./gate/legacy-main.mjs", import.meta.url), "utf8");
   assert.match(src, /snapshotBCommit\?\.commit \?\? \(\/\^\[0-9a-f\]\{40\}\$\/\.test\(named \?\? ""\) \? named :/);
 });
 
