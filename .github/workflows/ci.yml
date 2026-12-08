@@ -574,8 +574,33 @@ jobs:
           echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/gate-home/owner"
           node packages/release/cli/right-release.mjs steps --host linux --runner "node packages/release/cli/right-release.mjs" > "$RUNNER_TEMP/gate-home/owner/$(basename "$GITHUB_WORKSPACE").json"
+      # The gate keys every Class A pass on its command and the bytes it reads (and on what its setup left), so an earlier
+      # run's home is safe to start from: only checks whose inputs changed run again (GC-A27: no repeated work).
+      - name: Restore the gate's Class A results from an earlier run
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ${{ runner.temp }}/gate-home/cache
+            ${{ runner.temp }}/gate-home/artifacts
+            ${{ runner.temp }}/gate-home/builds
+          key: rk-gate-class-a-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'pnpm-lock.yaml', '*/pnpm-lock.yaml', 'packages/*/pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            rk-gate-class-a-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'pnpm-lock.yaml', '*/pnpm-lock.yaml', 'packages/*/pnpm-lock.yaml') }}-
+            rk-gate-class-a-${{ runner.os }}-
       - name: Class A through the RustRight gate (rightkit-gate --to check, every change)
         run: node packages/release/bin/rightkit-gate.mjs --to check --commit "${{ github.sha }}"
+      - name: Size of the gate's Class A home
+        if: ${{ always() }}
+        run: du -sh "$GATE_HOME"/cache "$GATE_HOME"/artifacts "$GATE_HOME"/builds 2>/dev/null || true
+      - name: Keep the gate's Class A results for the next run (pushes to main only)
+        if: ${{ success() && github.event_name == 'push' }}
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ${{ runner.temp }}/gate-home/cache
+            ${{ runner.temp }}/gate-home/artifacts
+            ${{ runner.temp }}/gate-home/builds
+          key: rk-gate-class-a-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'pnpm-lock.yaml', '*/pnpm-lock.yaml', 'packages/*/pnpm-lock.yaml') }}-${{ github.sha }}
       - name: Cargo.lock and rustfmt (selected crates)
         if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || steps.ci_admission.outcome == 'success') && needs.plan.outputs.hygiene_tokens != '' }}
         shell: bash
