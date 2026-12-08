@@ -332,3 +332,26 @@ jobs:
           jq -r '.results[]? | .steps[]? | select(.status == "fail") | .log // empty' "$RUNNER_TEMP/build.json" | while read -r f; do
             echo "== $f"; grep -v -E '^ +(Running|Compiling|Checking|Fresh) ' "$f" | tail -80
           done
+  # R2.2 step 4 helper: the build measurement stops at a workspace's first failing step, so pre-existing lint
+  # failures surface one per run. This lists every crate that fails clippy -D warnings at default features on the
+  # pinned toolchain in one pass (diagnostic only; it gates nothing).
+  clippy-census:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Linux system libraries the desktop crates link
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends pkg-config libglib2.0-dev libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libdbus-1-dev libxdo-dev
+      - name: Every crate that fails clippy -D warnings (root workspace, default features, release profile)
+        shell: bash
+        run: |
+          set -uo pipefail
+          rustup toolchain install && rustup component add clippy
+          cargo clippy --workspace --exclude rightkit-agent-server --all-targets --profile release --keep-going --locked --message-format=short -- -D warnings > "$RUNNER_TEMP/census.txt" 2>&1
+          echo "exit $?"
+          grep -E '^error: could not compile' "$RUNNER_TEMP/census.txt" | sort -u
+          grep -E '^crates/[^:]+:[0-9]+:[0-9]+: error' "$RUNNER_TEMP/census.txt" | sort -u | head -400
