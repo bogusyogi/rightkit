@@ -4,6 +4,11 @@
 //! `ClientError::NotRunning` means nothing answered and nothing was sent; the
 //! caller then runs the same request in process against the stores. Any other
 //! error means the resident was reached, so a write must not be replayed.
+//!
+//! That rule is R22 (rightkit#2103) and is the caller's to keep, so it is stated once, on the
+//! error: [`ClientError::may_run_in_process`] answers whether a failed request may take the
+//! same-store path, and [`ClientError::write_outcome_unknown`] whether a write is uncertain. This
+//! client never retries a request itself.
 
 use rightkit_context_protocol::{
     ResidentAnswerV1, ResidentOp, ResidentRequestV1, RESIDENT_APP, RESIDENT_ENDPOINT_VERSION,
