@@ -734,22 +734,22 @@
         "install": {
           "react": "19.3.1",
           "react-dom": "19.3.1",
-          "@rightkit/app-update": "0.4.4",
+          "@rightkit/app-update": "0.4.9",
           "@rightkit/ci": "0.3.2",
           "@rightkit/legal": "0.6.3",
           "@rightkit/legal-ui": "0.4.2",
-          "@rightkit/license": "0.3.2",
+          "@rightkit/license": "0.3.6",
           "@rightkit/logs": "0.1.6",
-          "@rightkit/mail-ui": "0.2.1",
-          "@rightkit/onboarding": "0.6.5",
+          "@rightkit/mail-ui": "0.2.2",
+          "@rightkit/onboarding": "0.6.13",
           "@rightkit/outdated": "0.3.1",
-          "@rightkit/pdf-ui": "0.3.0",
-          "@rightkit/platform-ui": "0.4.1",
-          "@rightkit/react-shell": "0.7.4",
+          "@rightkit/pdf-ui": "0.3.1",
+          "@rightkit/platform-ui": "0.4.6",
+          "@rightkit/react-shell": "0.7.10",
           "@rightkit/release": "0.6.52",
-          "@rightkit/settings-ui": "0.7.2",
-          "@rightkit/system-ui": "0.2.1",
-          "@rightkit/theme": "0.3.3",
+          "@rightkit/settings-ui": "0.7.9",
+          "@rightkit/system-ui": "0.2.2",
+          "@rightkit/theme": "0.3.5",
           "@rightkit/workspace-ui": "0.2.1"
         },
         "declaredOnly": [
@@ -758,9 +758,9 @@
         ]
       },
       "files": {
-        "ci/consumers/npm/agent-ui-approvals/README.md": "808899395e10f230c4f5f3241e6747c62d20449223d60bd82f620477a37e093c",
+        "ci/consumers/npm/agent-ui-approvals/README.md": "96ab82d722b3b66370f68f595b6752d91e696ba64f27b2fccc9919f41f523ff8",
         "ci/consumers/npm/agent-ui-approvals/consumer.mjs": "fc6710db18c95cd7104428f66d383afaff68069facb6cbb0723202b1cc503b71",
-        "ci/consumers/npm/agent-ui-approvals/package.json": "ded9675b19b97597a4fa90c098015ab32e88c4b121360f1e4a2cea8829164453",
+        "ci/consumers/npm/agent-ui-approvals/package.json": "3fea13bb8d888f9c5b96d9235d49dd997a481688198dd98c6457c70e0775ee38",
         "ci/consumers/npm/agent-ui-approvals/provenance.mjs": "914e28c39f87c94fb8cc8fbcaf4d975791ec968efa065ac221621f5d2427516d",
         "scripts/ci/npm-recipe-consumer.mjs": "a0e235cbb1540000a57f1af3b603e5f81c6c14322ad481bf189c497d8358e98f"
       }

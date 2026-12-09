@@ -63,6 +63,7 @@ import { fileURLToPath } from "node:url";
 import { RULES as APP_RULES, COMPILE_TIER_IDS, main as appCheckMain, readJson, readText, runRules as runAppRules } from "../packages/release/app-check.mjs";
 import { writePerformanceDiagnostic } from "../packages/release/performance-diagnostic.mjs";
 import { cargoRecipe } from "./ci/consumer-recipes.mjs";
+import { satisfies } from "./generate-index.mjs";
 import { validatePackedClosure, validateRecipeEntry } from "./ci/npm-recipe-consumer.mjs";
 import { npmRecipePolicy } from "./ci/rk-npm-preflight.mjs";
 import { consumerRecipePolicy } from "./ci/rk-preflight.mjs";
@@ -206,9 +207,31 @@ function npmRecipes({ root }) {
   return [...out, ...coverageProblems(root, "npm", publishable, new Set(Object.keys(inventory?.npm ?? {})))];
 }
 
+/** Closure pins of a unit's direct dependencies that fall outside the range the unit declares (`workspace:` read as the
+ *  workspace package's version, the way pnpm packs it). */
+export function closurePinsOutsideRanges(manifest, entry, packages) {
+  const out = [];
+  const install = entry?.closure?.install ?? {};
+  for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) for (const [dep, spec] of Object.entries(manifest[field] ?? {})) {
+    const pin = install[dep];
+    if (typeof pin !== "string") continue;
+    let range = String(spec);
+    const workspace = /^workspace:(.*)$/.exec(range);
+    if (workspace) {
+      const local = packages.get(dep)?.manifest?.version;
+      if (!local) continue;
+      const kind = workspace[1];
+      range = kind === "^" || kind === "~" ? `${kind}${local}` : kind === "*" || kind === "" ? local : kind;
+    }
+    if (!range.split("||").some((alt) => satisfies(pin, alt.trim() || "*", "npm"))) out.push({ dep, pin, range });
+  }
+  return out;
+}
+
 function npmSurface({ root }) {
   const inventory = readJson(root, "ci/consumer-recipes.json");
   const packages = workspacePackages(root);
+  const pending = new Set(pendingPublication(root).npm);
   const out = [];
   // @rightkit/logs is the reviewed closure dependency, not a recipe-qualified unit (npm-recipe-consumer hasReviewedNpmEntry).
   for (const [unit, entry] of Object.entries(inventory?.npm ?? {}).sort()) {
@@ -220,6 +243,15 @@ function npmSurface({ root }) {
       validatePackedClosure(pkg.manifest, entry, unit, pkg.manifest.version);
     } catch (error) {
       out.push({ problem: `${unit}: ${error.message}`, fix: `make ci/consumer-recipes.json npm["${unit}"] (surface, importClosures, closure) match ${pkg.file} exports and dependencies` });
+    }
+    // The consumer installs the closure's exact pins over the unit's own ranges, so a stale pin passes install and fails only
+    // at import on the verify hosts (bogusyogi/orthic#36: agent-ui-approvals 0.2.2 needs platform-ui ^0.4.6 for ./countdown;
+    // the closure pinned 0.4.1, and publish run 48393649888 failed on Windows).
+    // Only a unit whose version is not yet published: its consumer runs at the next publish. A published unit's pins were
+    // checked when it went out (83 stale pins across 22 recipes today, none of them blocking until that unit is bumped).
+    if (!pending.has(unit)) continue;
+    for (const { dep, pin, range } of closurePinsOutsideRanges(pkg.manifest, entry, packages)) {
+      out.push({ problem: `${unit}: reviewed closure pins ${dep} ${pin}, outside the ${range} that ${pkg.file} declares`, fix: `pin ${dep} in ci/consumer-recipes.json npm["${unit}"].closure.install and ci/consumers/npm/*/package.json to a published version inside ${range}` });
     }
   }
   return out;
