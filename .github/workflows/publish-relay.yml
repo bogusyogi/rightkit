@@ -79,7 +79,11 @@ jobs:
             relay_pass
             busy=0
             for state in queued in_progress waiting pending requested; do
-              n=$(gh api -X GET "repos/$REPO/actions/workflows/publish.yml/runs" -f status=$state -f per_page=1 --jq '.total_count')
+              # A run GitHub never started within six hours is stranded (the 7 Dec outage left 47899481662 queued; GitHub
+              # refuses to cancel it). It cannot publish, so it does not keep the relay, and the publish lock, busy.
+              cut=$(date -u -d '6 hours ago' +%FT%TZ)
+              n=$(gh api -X GET "repos/$REPO/actions/workflows/publish.yml/runs" -f status=$state -f per_page=100 \
+                --jq "[.workflow_runs[] | select(.created_at > \"$cut\")] | length")
               busy=$((busy + n))
             done
             # Also keep going while an upload waits out crates.io's rate limit, so the retry is not left to the cron.

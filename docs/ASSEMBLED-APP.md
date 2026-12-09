@@ -42,7 +42,7 @@ assembly: { mac: {
   },
   nested: [                              // optional. Built apps nested into the outer bundle
     { built: "tauri", manifestPath: "hub/src-tauri/Cargo.toml", productName: "Pulse", to: "Contents/Helpers/Pulse.app" },
-    // also accepted: bundleDirectory (relative) instead of manifestPath. Dev and release both read <target>/<triple>/release/bundle/macos (the dev copy is the release build plus `qa-native`, GC-A07; no debug profile exists)
+    // also accepted: bundleDirectory (relative) instead of manifestPath. Dev and release both read <target>/<triple>/release/bundle/macos (there is one build, GC-A07 as updated 2026-12-04: no dev copy, no `qa-native` build and no debug profile exist)
   ],
   helpers: [                             // optional. Loose executables, chmod 755. `to` defaults to Contents/Helpers/<name>
     { product: "PulseHelper" },          // from the xcodebuild Products folder (beside the outer app)

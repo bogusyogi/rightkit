@@ -107,13 +107,26 @@ impl BindingDecisionV1 {
 }
 
 /// Give `rightkit-memory-client` the checks that need this crate's dependencies (R20): where the
-/// suite root puts the shared runtime, SHA-256, and Authenticode. Called once, first thing in
+/// suite root puts the shared runtime, SHA-256, Authenticode, and the signed-manifest check of
+/// a platform with no OS code signature. Called once, first thing in
 /// [`crate::run`], before any Membrane use; without it the client fails closed.
 pub(crate) fn install_membrane_host_checks() {
     fn authenticode(path: &std::path::Path, common_name: &str) -> Result<(), String> {
         rightkit_daemon::verify_authenticode(path, Some(common_name))
             .map(|_| ())
             .map_err(|error| error.to_string())
+    }
+    /// Linux has no OS code signature, so the payload is trusted by the signed runtime-artifact
+    /// manifest it was installed from. The app pins the runtime-artifact key and hands the check
+    /// in ([`crate::host_options::set_membrane_signed_manifest_check`]); an app that set none
+    /// has no trusted Membrane on Linux.
+    fn signed_manifest(
+        folder: &std::path::Path,
+    ) -> Result<rightkit_memory_client::membrane::SignedPayloadRecord, String> {
+        match crate::host_options::membrane_signed_manifest_check() {
+            Some(check) => check(folder),
+            None => Err("this app pinned no runtime-artifact key".to_owned()),
+        }
     }
     let shared_runtime_dir = rightkit_daemon::Suite::resolve().ok().map(|suite| {
         suite
@@ -127,6 +140,7 @@ pub(crate) fn install_membrane_host_checks() {
             shared_runtime_dir,
             sha256_file: rightkit_fs::digest::sha256_file_with_len,
             authenticode,
+            signed_manifest,
         },
     );
 }

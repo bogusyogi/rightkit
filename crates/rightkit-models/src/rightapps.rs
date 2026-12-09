@@ -7,12 +7,22 @@ use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    fmt,
+    fmt, fs,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use url::Url;
 
 pub const RUNTIME_ARTIFACT_TRUSTED_KEY_ID: &str = "rightkit-runtime-artifacts-2026-07";
+/// The Membrane payload's artifact kind, and its shared-runtime kind:
+/// `<suite>/tools/membrane-runtime/current`.
+pub const MEMBRANE_RUNTIME_KIND: &str = "membrane-runtime";
+/// Kinds that are executable code. Only these install as a shared runtime
+/// ([`RuntimeArtifactClient::install_shared_runtime`]).
+const EXECUTABLE_KINDS: &[&str] = &["ort-runtime", "media-runtime", MEMBRANE_RUNTIME_KIND];
+/// File name, inside an installed shared runtime's folder, of the signed envelope it was
+/// installed from. [`read_installed_envelope`] reads it back.
+pub const INSTALLED_ENVELOPE_FILE: &str = "runtime-artifact.json";
 const APPS: &[&str] = &[
     "viewright",
     "heardright",
@@ -22,6 +32,7 @@ const APPS: &[&str] = &[
     "screenright",
     "genright",
     "voiceright",
+    "pulse",
 ];
 const KINDS: &[&str] = &[
     "asr-model",
@@ -29,6 +40,7 @@ const KINDS: &[&str] = &[
     "ocr-model",
     "ort-runtime",
     "media-runtime",
+    "membrane-runtime",
     "tokenizer",
     "preprocessing",
 ];
@@ -43,12 +55,17 @@ pub enum RuntimeArtifactError {
     Network,
     InvalidManifest,
     NotFound,
+    /// An executable was refused before activation: its OS code signature did not verify, no
+    /// signature check was supplied on a platform that has one, or (with no OS code signature)
+    /// the signed manifest does not record the executable itself.
+    Untrusted(String),
     Store(crate::Error),
 }
 impl fmt::Display for RuntimeArtifactError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Store(e) => write!(f, "model store: {e}"),
+            Self::Untrusted(why) => write!(f, "Untrusted: {why}"),
             _ => write!(f, "{self:?}"),
         }
     }
@@ -318,38 +335,100 @@ impl RuntimeArtifactClient {
         self.resolve_inner(app_key, artifact_id, license_token, target, true)
     }
 
-    /// Mirror JS canonical sorted-key Ed25519 envelope verification.
-    pub fn verify_envelope(&self, value: &Value) -> Result<RuntimeArtifactEnvelope> {
-        match value.pointer("/manifest/artifactId") {
-            Some(Value::String(id)) if artifact_id_valid(id) => {}
-            Some(_) => return Err(RuntimeArtifactError::InvalidManifest),
-            None => {}
-        }
-        if value.pointer("/manifest/pointerKey").is_none()
-            || value.pointer("/manifest/object/r2Key").is_none()
-            || value.pointer("/manifest/distribution/bucket").is_none()
+    /// Resolve a `public-r2` artifact with no licence: anyone may download it (orthic#27 P3).
+    /// `public_base` is the public bucket's HTTPS origin. The stable pointer
+    /// `<app>/runtime-artifacts/<kind>[/<artifact id>]/<os>/<arch>/current/manifest.json` is
+    /// fetched from it (an exact target first, then `any/any`), and the signed envelope it
+    /// holds is verified against the pinned key exactly as a licensed resolve is. Nothing the
+    /// bucket says is trusted beyond that signature: the manifest must be the public lane's,
+    /// for this app, kind, artifact id and target, and must name the pointer that was asked
+    /// for. No token is sent and none is needed for the object, so the result does not expire.
+    ///
+    /// The signature proves the manifest was promoted, not that it is the newest one: a
+    /// replayed pointer yields an older promoted artifact, never an unsigned one.
+    pub fn resolve_public(
+        &self,
+        public_base: &str,
+        app_key: &str,
+        artifact_kind: &str,
+        artifact_id: Option<&str>,
+        target: &RuntimeArtifactTarget,
+    ) -> Result<ResolvedRuntimeArtifact> {
+        if !APPS.contains(&app_key)
+            || !KINDS.contains(&artifact_kind)
+            || artifact_id.is_some_and(|id| !artifact_id_valid(id))
+            || !target.valid()
+            || target.os == "any"
         {
             return Err(RuntimeArtifactError::InvalidManifest);
         }
-        let envelope: RuntimeArtifactEnvelope = serde_json::from_value(value.clone())
-            .map_err(|_| RuntimeArtifactError::InvalidManifest)?;
-        validate_manifest(&envelope.manifest)?;
-        let s = &envelope.signature;
-        if s.algorithm != "Ed25519" || s.key_id != RUNTIME_ARTIFACT_TRUSTED_KEY_ID {
-            return Err(RuntimeArtifactError::SignatureMismatch);
+        let mut base = secure_url(public_base)?;
+        if base.query().is_some() || base.fragment().is_some() {
+            return Err(RuntimeArtifactError::InvalidManifest);
         }
-        let bytes = URL_SAFE_NO_PAD
-            .decode(&s.value)
-            .map_err(|_| RuntimeArtifactError::SignatureMismatch)?;
-        let signature =
-            Signature::from_slice(&bytes).map_err(|_| RuntimeArtifactError::SignatureMismatch)?;
-        // Verify original JSON values: absent fields & numeric coercions cannot
-        // be silently rewritten into a different signed manifest.
-        let canonical = canonical_json(&value["manifest"])?;
-        self.key
-            .verify_strict(canonical.as_bytes(), &signature)
-            .map_err(|_| RuntimeArtifactError::SignatureMismatch)?;
-        Ok(envelope)
+        base.set_path(&format!("{}/", base.path().trim_end_matches('/')));
+        let any = RuntimeArtifactTarget::new("any", "any");
+        let mut last = RuntimeArtifactError::NotFound;
+        for slot in [target, &any] {
+            let pointer = pointer_key(app_key, artifact_kind, artifact_id, slot);
+            let url = base
+                .join(&pointer)
+                .map_err(|_| RuntimeArtifactError::InvalidManifest)?;
+            let mut response = self
+                .agent
+                .get(url.as_str())
+                .call()
+                .map_err(|_| RuntimeArtifactError::Network)?;
+            match response.status().as_u16() {
+                200 => {}
+                403 | 404 => {
+                    last = RuntimeArtifactError::NotFound;
+                    continue;
+                }
+                _ => return Err(RuntimeArtifactError::Network),
+            }
+            let body = response
+                .body_mut()
+                .with_config()
+                .limit(1_048_576)
+                .read_to_string()
+                .map_err(|_| RuntimeArtifactError::Network)?;
+            let value: Value =
+                serde_json::from_str(&body).map_err(|_| RuntimeArtifactError::InvalidManifest)?;
+            let envelope = self.verify_envelope(&value)?;
+            let m = &envelope.manifest;
+            if m.distribution.delivery != "public-r2"
+                || m.entitlement.tier != "public"
+                || m.entitlement.app_key != app_key
+                || m.promotion.authority_app_key != app_key
+                || m.artifact_kind != artifact_kind
+                || m.artifact_id.as_deref() != artifact_id
+                || m.target.os != slot.os
+                || m.target.arch != slot.arch
+                || m.pointer_key.as_deref() != Some(pointer.as_str())
+            {
+                return Err(RuntimeArtifactError::InvalidManifest);
+            }
+            let object = m
+                .object
+                .r2_key
+                .as_deref()
+                .ok_or(RuntimeArtifactError::InvalidManifest)?;
+            let download_url = base
+                .join(object)
+                .map_err(|_| RuntimeArtifactError::InvalidManifest)?;
+            return Ok(ResolvedRuntimeArtifact {
+                envelope,
+                download_url: download_url.into(),
+                expires_at: u64::MAX,
+            });
+        }
+        Err(last)
+    }
+
+    /// Mirror JS canonical sorted-key Ed25519 envelope verification.
+    pub fn verify_envelope(&self, value: &Value) -> Result<RuntimeArtifactEnvelope> {
+        verify_envelope_with(&self.key, value)
     }
 
     /// Download pinned raw bytes into a revisioned model store. Reuses its
@@ -407,6 +486,288 @@ impl RuntimeArtifactClient {
                 _ => RuntimeArtifactError::Store(e),
             })
     }
+
+    /// Install a resolved executable artifact as the suite's shared runtime of its kind and
+    /// activate it at `<tools root>/<kind>/current` (Route A of Pulse's
+    /// `membrane-delivery-proposal.md`). Returns that folder.
+    ///
+    /// In order, and nothing runs or is loaded before the last step:
+    /// 1. The object is downloaded and checked against the signed manifest's SHA-256 and size
+    ///    ([`Self::install`], into `store` under the kind's name).
+    /// 2. `files` are laid out in a staging folder: the object itself when it is the one file,
+    ///    else each file as a member of the object (zip or tar). The signed envelope is written
+    ///    beside them as [`INSTALLED_ENVELOPE_FILE`].
+    /// 3. On POSIX every file marked `executable` gets mode `0o755`; the rest get `0o644`.
+    /// 4. Every `executable` file is checked before activation. Windows and macOS: by
+    ///    `os_signature` (Authenticode chain and publisher; Developer ID team), which the caller
+    ///    supplies because this crate links neither. It is required there: `None` is refused.
+    ///    A platform with no OS code signature (Linux): the object must be the executable
+    ///    itself, so that the signed manifest's SHA-256 is the executable's, which is the rule
+    ///    the Membrane locator re-checks on every use. An archive is refused there.
+    /// 5. The staging folder becomes `<tools root>/<kind>/<version>` (a version is immutable: an
+    ///    existing one must hold the same envelope), is activated in place
+    ///    ([`Store::activate_shared_runtime`]), and `app` is registered as using it.
+    pub fn install_shared_runtime(
+        &self,
+        resolved: &ResolvedRuntimeArtifact,
+        store: &Store,
+        install: &SharedRuntimeInstall<'_>,
+        options: &InstallOptions,
+        sink: impl FnMut(Event),
+    ) -> Result<PathBuf> {
+        let m = &resolved.envelope.manifest;
+        let kind = m.artifact_kind.clone();
+        if !EXECUTABLE_KINDS.contains(&kind.as_str())
+            || install.files.is_empty()
+            || !install.files.iter().any(|file| file.executable)
+            || !m.target.matches(&RuntimeArtifactTarget::current())
+        {
+            return Err(RuntimeArtifactError::InvalidManifest);
+        }
+        let signature_platform = cfg!(any(windows, target_os = "macos"));
+        let raw = install.files.len() == 1 && install.files[0].path == m.object.filename;
+        if signature_platform && install.os_signature.is_none() {
+            return Err(RuntimeArtifactError::Untrusted(
+                "no OS code-signature check was supplied".into(),
+            ));
+        }
+        if !signature_platform && !raw {
+            return Err(RuntimeArtifactError::Untrusted(
+                "this platform has no OS code signature, so the signed manifest must record the \
+                 executable itself, not an archive"
+                    .into(),
+            ));
+        }
+        let (kind, version) = crate::suite::paths::parse_shared_runtime(&kind, install.version)
+            .map_err(RuntimeArtifactError::Store)?;
+        let outcome = self.install(resolved, store, &kind, options, sink)?;
+        let object = outcome.dir.join(&m.object.filename);
+
+        let io = |path: &Path, e: std::io::Error| {
+            RuntimeArtifactError::Store(crate::Error::io(path.display(), e))
+        };
+        let kind_dir = store.tools_root().join(&kind);
+        let version_dir = kind_dir.join(&version);
+        let staging = kind_dir.join(format!(".{version}.staging-{}", std::process::id()));
+        let envelope_text = serde_json::to_string(&resolved.envelope)
+            .map_err(|_| RuntimeArtifactError::InvalidManifest)?;
+        let staged = (|| -> Result<()> {
+            if fs::symlink_metadata(&staging).is_ok() {
+                fs::remove_dir_all(&staging).map_err(|e| io(&staging, e))?;
+            }
+            fs::create_dir_all(&staging).map_err(|e| io(&staging, e))?;
+            for file in install.files {
+                let dest = staging.join(safe_member(file.path)?);
+                if raw {
+                    fs::copy(&object, &dest).map_err(|e| io(&dest, e))?;
+                } else {
+                    crate::archive::extract_member(&object, file.path, &dest)
+                        .map_err(RuntimeArtifactError::Store)?;
+                }
+                set_mode(&dest, file.executable).map_err(|e| io(&dest, e))?;
+            }
+            let envelope_path = staging.join(INSTALLED_ENVELOPE_FILE);
+            fs::write(&envelope_path, format!("{envelope_text}\n"))
+                .map_err(|e| io(&envelope_path, e))?;
+            set_mode(&envelope_path, false).map_err(|e| io(&envelope_path, e))?;
+            for file in install.files.iter().filter(|file| file.executable) {
+                let path = staging.join(file.path);
+                match install.os_signature {
+                    Some(check) if signature_platform => {
+                        check(&path).map_err(RuntimeArtifactError::Untrusted)?;
+                    }
+                    _ => {
+                        // No OS code signature: the staged executable must be the signed object.
+                        let digest = crate::hash::sha256_file(&path)
+                            .map_err(|e| RuntimeArtifactError::Untrusted(e.to_string()))?;
+                        if digest != m.object.sha256 {
+                            return Err(RuntimeArtifactError::DigestMismatch);
+                        }
+                    }
+                }
+            }
+            if fs::symlink_metadata(&version_dir).is_ok() {
+                // A version is immutable. The same artifact again is a no-op; another artifact
+                // under the same version is refused, never written over.
+                let held = fs::read_to_string(version_dir.join(INSTALLED_ENVELOPE_FILE))
+                    .unwrap_or_default();
+                if held.trim() != envelope_text {
+                    return Err(RuntimeArtifactError::Store(crate::Error::new(
+                        crate::ErrorCode::Conflict,
+                        format!("shared runtime {kind}@{version} already holds another artifact"),
+                    )));
+                }
+                fs::remove_dir_all(&staging).map_err(|e| io(&staging, e))
+            } else {
+                fs::rename(&staging, &version_dir).map_err(|e| io(&version_dir, e))
+            }
+        })();
+        if let Err(error) = staged {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(error);
+        }
+        let current = store
+            .activate_shared_runtime(&kind, &version)
+            .map_err(RuntimeArtifactError::Store)?;
+        store
+            .register_shared(install.app, &kind, &version)
+            .map_err(RuntimeArtifactError::Store)?;
+        Ok(current)
+    }
+}
+
+/// One file of a shared runtime.
+#[derive(Debug, Clone, Copy)]
+pub struct RuntimeFile<'a> {
+    /// Path inside the runtime folder, with `/` separators. For an archive it is also the
+    /// member's path in the archive.
+    pub path: &'a str,
+    /// An executable or a library that is loaded as code: it gets the exec bit on POSIX and is
+    /// checked before activation.
+    pub executable: bool,
+}
+
+/// A caller's OS code-signature check of one staged file: `Ok` only when the file is signed by
+/// the suite's identity.
+pub type OsSignatureCheck<'a> = &'a dyn Fn(&Path) -> std::result::Result<(), String>;
+
+/// What [`RuntimeArtifactClient::install_shared_runtime`] installs.
+pub struct SharedRuntimeInstall<'a> {
+    /// The version folder name: `<tools root>/<kind>/<version>`.
+    pub version: &'a str,
+    /// The app to record as using it ([`Store::register_shared`]).
+    pub app: &'a str,
+    /// The files of the runtime. At least one is executable.
+    pub files: &'a [RuntimeFile<'a>],
+    /// Required on Windows and macOS; not called on a platform with no OS code signature.
+    pub os_signature: Option<OsSignatureCheck<'a>>,
+}
+
+/// What a signed envelope records about one installed file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledArtifact {
+    /// Lowercase hex SHA-256 of the file.
+    pub sha256: String,
+    /// Its length in bytes.
+    pub size: u64,
+    /// The manifest's runtime version.
+    pub version: String,
+}
+
+/// Read back the signed envelope an installed shared runtime carries
+/// ([`INSTALLED_ENVELOPE_FILE`] in `folder`) and verify it offline against the pinned key.
+/// `Ok` only when the signature holds and the manifest names `artifact_kind`, this machine's
+/// target, and `file_name` as its object. The caller then compares the record with the file on
+/// disk. This is the artifact check of a platform with no OS code signature: the Membrane
+/// locator (`rightkit-memory-client`) calls it through the host on every verification.
+pub fn read_installed_envelope(
+    folder: &Path,
+    public_key: [u8; 32],
+    artifact_kind: &str,
+    file_name: &str,
+) -> Result<InstalledArtifact> {
+    let key = VerifyingKey::from_bytes(&public_key)
+        .map_err(|_| RuntimeArtifactError::SignatureMismatch)?;
+    let path = folder.join(INSTALLED_ENVELOPE_FILE);
+    let meta = fs::symlink_metadata(&path).map_err(|_| RuntimeArtifactError::NotFound)?;
+    if !meta.file_type().is_file() || meta.len() > 1_048_576 {
+        return Err(RuntimeArtifactError::InvalidManifest);
+    }
+    let text = fs::read_to_string(&path).map_err(|_| RuntimeArtifactError::InvalidManifest)?;
+    let value: Value =
+        serde_json::from_str(&text).map_err(|_| RuntimeArtifactError::InvalidManifest)?;
+    let envelope = verify_envelope_with(&key, &value)?;
+    let m = envelope.manifest;
+    if m.artifact_kind != artifact_kind
+        || !m.target.matches(&RuntimeArtifactTarget::current())
+        || m.object.filename != file_name
+    {
+        return Err(RuntimeArtifactError::InvalidManifest);
+    }
+    Ok(InstalledArtifact {
+        sha256: m.object.sha256,
+        size: m.object.size_bytes,
+        version: m.versions.runtime,
+    })
+}
+
+/// A runtime file's path: relative, `/`-separated, no empty, `.` or `..` segment, and never the
+/// envelope's own name.
+fn safe_member(path: &str) -> Result<PathBuf> {
+    let ok = !path.is_empty()
+        && path != INSTALLED_ENVELOPE_FILE
+        && !path.contains(['\\', ':', '\0'])
+        && path
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..");
+    if ok {
+        Ok(path.split('/').collect())
+    } else {
+        Err(RuntimeArtifactError::InvalidManifest)
+    }
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, executable: bool) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if executable { 0o755 } else { 0o644 };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+}
+
+#[cfg(not(unix))]
+fn set_mode(_: &Path, _: bool) -> std::io::Result<()> {
+    Ok(())
+}
+
+fn pointer_key(
+    app_key: &str,
+    artifact_kind: &str,
+    artifact_id: Option<&str>,
+    target: &RuntimeArtifactTarget,
+) -> String {
+    match artifact_id {
+        Some(id) => format!(
+            "{app_key}/runtime-artifacts/{artifact_kind}/{id}/{}/{}/current/manifest.json",
+            target.os, target.arch
+        ),
+        None => format!(
+            "{app_key}/runtime-artifacts/{artifact_kind}/{}/{}/current/manifest.json",
+            target.os, target.arch
+        ),
+    }
+}
+
+/// Canonical sorted-key Ed25519 envelope verification against one pinned key.
+fn verify_envelope_with(key: &VerifyingKey, value: &Value) -> Result<RuntimeArtifactEnvelope> {
+    match value.pointer("/manifest/artifactId") {
+        Some(Value::String(id)) if artifact_id_valid(id) => {}
+        Some(_) => return Err(RuntimeArtifactError::InvalidManifest),
+        None => {}
+    }
+    if value.pointer("/manifest/pointerKey").is_none()
+        || value.pointer("/manifest/object/r2Key").is_none()
+        || value.pointer("/manifest/distribution/bucket").is_none()
+    {
+        return Err(RuntimeArtifactError::InvalidManifest);
+    }
+    let envelope: RuntimeArtifactEnvelope =
+        serde_json::from_value(value.clone()).map_err(|_| RuntimeArtifactError::InvalidManifest)?;
+    validate_manifest(&envelope.manifest)?;
+    let s = &envelope.signature;
+    if s.algorithm != "Ed25519" || s.key_id != RUNTIME_ARTIFACT_TRUSTED_KEY_ID {
+        return Err(RuntimeArtifactError::SignatureMismatch);
+    }
+    let bytes = URL_SAFE_NO_PAD
+        .decode(&s.value)
+        .map_err(|_| RuntimeArtifactError::SignatureMismatch)?;
+    let signature =
+        Signature::from_slice(&bytes).map_err(|_| RuntimeArtifactError::SignatureMismatch)?;
+    // Verify original JSON values: absent fields & numeric coercions cannot
+    // be silently rewritten into a different signed manifest.
+    let canonical = canonical_json(&value["manifest"])?;
+    key.verify_strict(canonical.as_bytes(), &signature)
+        .map_err(|_| RuntimeArtifactError::SignatureMismatch)?;
+    Ok(envelope)
 }
 
 /// Buckets a `private-r2` manifest may name: current first, then legacy.
@@ -607,4 +968,488 @@ fn canonical_json(value: &Value) -> Result<String> {
         }
     }
     serde_json::to_string(&sorted(value)).map_err(|_| RuntimeArtifactError::InvalidManifest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+    use std::collections::BTreeMap;
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+
+    const CONTENT: &[u8] = b"#!/bin/sh\necho membrane\n";
+
+    fn signing_key() -> SigningKey {
+        SigningKey::from_bytes(&[7u8; 32])
+    }
+
+    fn public_key() -> [u8; 32] {
+        signing_key().verifying_key().to_bytes()
+    }
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rk-models-rightapps-{label}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    fn sha256(bytes: &[u8]) -> String {
+        let dir = temp_dir("sha");
+        let file = dir.join("content");
+        fs::write(&file, bytes).expect("content");
+        let digest = crate::hash::sha256_file(&file).expect("sha256");
+        let _ = fs::remove_dir_all(&dir);
+        digest
+    }
+
+    /// A public-lane manifest for `content`, as `model promote` writes one.
+    fn manifest(
+        kind: &str,
+        filename: &str,
+        content: &[u8],
+        target: &RuntimeArtifactTarget,
+    ) -> Value {
+        let digest = sha256(content);
+        serde_json::json!({
+            "schema": 1,
+            "artifactKind": kind,
+            "entitlement": {"appKey": "pulse", "tier": "public"},
+            "distribution": {"delivery": "public-r2", "bucket": "rightapps-downloads"},
+            "target": {"os": target.os, "arch": target.arch},
+            "object": {
+                "r2Key": format!("pulse/runtime-artifacts/objects/sha256/{digest}/{filename}"),
+                "filename": filename,
+                "sha256": digest,
+                "sizeBytes": content.len(),
+            },
+            "pointerKey": pointer_key("pulse", kind, None, target),
+            "versions": {
+                "runtime": "1.4.0", "model": "none", "tokenizer": "none",
+                "preprocessing": "none", "license": "Proprietary", "provenance": "1",
+            },
+            "provenance": {
+                "source": "https://example.invalid/pulse",
+                "sourceRevision": "0123abcd",
+                "licenseId": "proprietary",
+                "noticeSha256": "a".repeat(64),
+            },
+            "promotion": {
+                "authorityAppKey": "pulse",
+                "promotionId": "p-1",
+                "promotedAt": "2026-12-09T00:00:00.000Z",
+                "evidenceSha256": "b".repeat(64),
+            },
+        })
+    }
+
+    fn sign(manifest: &Value) -> Value {
+        let canonical = canonical_json(manifest).expect("canonical");
+        let signature = signing_key().sign(canonical.as_bytes());
+        serde_json::json!({
+            "manifest": manifest,
+            "signature": {
+                "algorithm": "Ed25519",
+                "keyId": RUNTIME_ARTIFACT_TRUSTED_KEY_ID,
+                "value": URL_SAFE_NO_PAD.encode(signature.to_bytes()),
+            },
+        })
+    }
+
+    type Routes = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
+
+    /// A loopback stand-in for the public bucket: `GET` and `HEAD` of the routes it holds, and
+    /// 404 for anything else. It also records whether any request carried an `Authorization`.
+    fn serve(routes: Routes, saw_authorization: Arc<Mutex<bool>>) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let base = format!(
+            "http://127.0.0.1:{}",
+            listener.local_addr().expect("addr").port()
+        );
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut request = Vec::new();
+                let mut byte = [0u8; 1];
+                while !request.ends_with(b"\r\n\r\n") {
+                    match stream.read(&mut byte) {
+                        Ok(1) => request.push(byte[0]),
+                        _ => break,
+                    }
+                }
+                let request = String::from_utf8_lossy(&request).to_string();
+                if request.to_ascii_lowercase().contains("\r\nauthorization:") {
+                    *saw_authorization.lock().expect("lock") = true;
+                }
+                let mut first = request.lines().next().unwrap_or("").split(' ');
+                let (method, path) = (first.next().unwrap_or(""), first.next().unwrap_or(""));
+                let body = routes.lock().expect("lock").get(path).cloned();
+                let response = match body {
+                    Some(body) => {
+                        let mut head = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        )
+                        .into_bytes();
+                        if method != "HEAD" {
+                            head.extend_from_slice(&body);
+                        }
+                        head
+                    }
+                    None => {
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                            .to_vec()
+                    }
+                };
+                let _ = stream.write_all(&response);
+            }
+        });
+        base
+    }
+
+    fn client() -> RuntimeArtifactClient {
+        RuntimeArtifactClient::new("https://api.example.invalid", public_key()).expect("client")
+    }
+
+    fn publish(routes: &Routes, envelope: &Value, content: &[u8]) {
+        let pointer = envelope["manifest"]["pointerKey"]
+            .as_str()
+            .expect("pointer");
+        let object = envelope["manifest"]["object"]["r2Key"]
+            .as_str()
+            .expect("object");
+        let mut routes = routes.lock().expect("lock");
+        routes.insert(format!("/{pointer}"), envelope.to_string().into_bytes());
+        routes.insert(format!("/{object}"), content.to_vec());
+    }
+
+    #[test]
+    fn pulse_and_the_membrane_runtime_kind_are_admitted() {
+        let target = RuntimeArtifactTarget::current();
+        let envelope = sign(&manifest(
+            MEMBRANE_RUNTIME_KIND,
+            "membrane",
+            CONTENT,
+            &target,
+        ));
+        let verified = client().verify_envelope(&envelope).expect("verifies");
+        assert_eq!(verified.manifest.artifact_kind, "membrane-runtime");
+        assert_eq!(verified.manifest.entitlement.app_key, "pulse");
+        // An app or a kind outside the lists is still refused.
+        let mut other = manifest(MEMBRANE_RUNTIME_KIND, "membrane", CONTENT, &target);
+        other["artifactKind"] = "membrane".into();
+        assert!(matches!(
+            client().verify_envelope(&sign(&other)),
+            Err(RuntimeArtifactError::InvalidManifest)
+        ));
+    }
+
+    #[test]
+    fn a_public_artifact_resolves_with_no_licence_and_only_under_the_pinned_signature() {
+        let target = RuntimeArtifactTarget::current();
+        let routes: Routes = Arc::default();
+        let saw_authorization = Arc::new(Mutex::new(false));
+        let base = serve(routes.clone(), saw_authorization.clone());
+        let resolve =
+            || client().resolve_public(&base, "pulse", MEMBRANE_RUNTIME_KIND, None, &target);
+
+        // Nothing promoted for this app, kind and target.
+        assert!(matches!(resolve(), Err(RuntimeArtifactError::NotFound)));
+
+        let good = manifest(MEMBRANE_RUNTIME_KIND, "membrane", CONTENT, &target);
+        let envelope = sign(&good);
+        publish(&routes, &envelope, CONTENT);
+        let resolved = resolve().expect("resolves");
+        assert_eq!(resolved.envelope().manifest.object.filename, "membrane");
+        assert_eq!(
+            resolved.download_url(),
+            format!("{base}/{}", good["object"]["r2Key"].as_str().expect("key"))
+        );
+        assert_eq!(resolved.expires_at(), u64::MAX);
+        assert!(
+            !*saw_authorization.lock().expect("lock"),
+            "no token is sent"
+        );
+
+        // A manifest changed after signing is refused.
+        let mut tampered = envelope.clone();
+        tampered["manifest"]["object"]["sha256"] = "c".repeat(64).into();
+        tampered["manifest"]["object"]["r2Key"] = format!(
+            "pulse/runtime-artifacts/objects/sha256/{}/membrane",
+            "c".repeat(64)
+        )
+        .into();
+        let pointer = format!("/{}", good["pointerKey"].as_str().expect("pointer"));
+        routes
+            .lock()
+            .expect("lock")
+            .insert(pointer.clone(), tampered.to_string().into_bytes());
+        assert!(matches!(
+            resolve(),
+            Err(RuntimeArtifactError::SignatureMismatch)
+        ));
+
+        // A validly signed manifest of another kind, parked at this pointer, is refused: the
+        // pointer it names is not the one that was asked for.
+        let other = sign(&manifest("ort-runtime", "membrane", CONTENT, &target));
+        routes
+            .lock()
+            .expect("lock")
+            .insert(pointer.clone(), other.to_string().into_bytes());
+        assert!(matches!(
+            resolve(),
+            Err(RuntimeArtifactError::InvalidManifest)
+        ));
+
+        // A signed private-lane manifest is not public.
+        let mut private = good.clone();
+        private["entitlement"]["tier"] = "pro".into();
+        private["distribution"] =
+            serde_json::json!({"delivery": "private-r2", "bucket": "rightapps-updates"});
+        routes
+            .lock()
+            .expect("lock")
+            .insert(pointer, sign(&private).to_string().into_bytes());
+        assert!(matches!(
+            resolve(),
+            Err(RuntimeArtifactError::InvalidManifest)
+        ));
+
+        // The public base must be HTTPS (loopback HTTP is the test allowance).
+        assert!(matches!(
+            client().resolve_public(
+                "http://downloads.example.invalid",
+                "pulse",
+                MEMBRANE_RUNTIME_KIND,
+                None,
+                &target
+            ),
+            Err(RuntimeArtifactError::InvalidManifest)
+        ));
+    }
+
+    #[test]
+    fn an_any_target_pointer_serves_a_concrete_target() {
+        let any = RuntimeArtifactTarget::new("any", "any");
+        let routes: Routes = Arc::default();
+        let base = serve(routes.clone(), Arc::default());
+        publish(
+            &routes,
+            &sign(&manifest("media-runtime", "media.bin", CONTENT, &any)),
+            CONTENT,
+        );
+        let resolved = client()
+            .resolve_public(
+                &base,
+                "pulse",
+                "media-runtime",
+                None,
+                &RuntimeArtifactTarget::current(),
+            )
+            .expect("resolves through any/any");
+        assert_eq!(resolved.envelope().manifest.target.os, "any");
+    }
+
+    fn loopback_store(root: &Path, base: &str) -> Store {
+        Store::new(root.join("models"), "coderight")
+            .with_url_rewrite(base)
+            .expect("loopback rewrite")
+    }
+
+    /// The Linux route end to end: resolve with no licence, install, activate, and read the
+    /// signed record back the way the Membrane locator's host check does.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_installs_the_executable_itself_with_the_exec_bit_and_its_signed_envelope() {
+        use std::os::unix::fs::PermissionsExt;
+        let target = RuntimeArtifactTarget::current();
+        let routes: Routes = Arc::default();
+        let base = serve(routes.clone(), Arc::default());
+        let envelope = sign(&manifest(
+            MEMBRANE_RUNTIME_KIND,
+            "membrane",
+            CONTENT,
+            &target,
+        ));
+        publish(&routes, &envelope, CONTENT);
+        let root = temp_dir("install");
+        let store = loopback_store(&root, &base);
+        let client = client();
+        let resolved = client
+            .resolve_public(&base, "pulse", MEMBRANE_RUNTIME_KIND, None, &target)
+            .expect("resolves");
+        let files = [RuntimeFile {
+            path: "membrane",
+            executable: true,
+        }];
+        let install = SharedRuntimeInstall {
+            version: "1.4.0",
+            app: "coderight",
+            files: &files,
+            os_signature: None,
+        };
+        let current = client
+            .install_shared_runtime(
+                &resolved,
+                &store,
+                &install,
+                &InstallOptions::default(),
+                |_| {},
+            )
+            .expect("installs");
+        assert_eq!(
+            current,
+            store.tools_root().join("membrane-runtime").join("current")
+        );
+        let binary = current.join("membrane");
+        assert_eq!(fs::read(&binary).expect("payload"), CONTENT);
+        let mode = fs::metadata(&binary).expect("meta").permissions().mode();
+        assert_eq!(mode & 0o777, 0o755, "the exec bit is set");
+        let envelope_mode = fs::metadata(current.join(INSTALLED_ENVELOPE_FILE))
+            .expect("meta")
+            .permissions()
+            .mode();
+        assert_eq!(envelope_mode & 0o777, 0o644);
+
+        // The signed record the locator compares the payload with.
+        let record =
+            read_installed_envelope(&current, public_key(), MEMBRANE_RUNTIME_KIND, "membrane")
+                .expect("the installed envelope verifies");
+        assert_eq!(record.sha256, sha256(CONTENT));
+        assert_eq!(record.size, CONTENT.len() as u64);
+        assert_eq!(record.version, "1.4.0");
+        // Another key, another kind or another file name does not verify.
+        assert!(matches!(
+            read_installed_envelope(&current, [9u8; 32], MEMBRANE_RUNTIME_KIND, "membrane"),
+            Err(RuntimeArtifactError::SignatureMismatch)
+        ));
+        assert!(matches!(
+            read_installed_envelope(&current, public_key(), "ort-runtime", "membrane"),
+            Err(RuntimeArtifactError::InvalidManifest)
+        ));
+        assert!(matches!(
+            read_installed_envelope(&current, public_key(), MEMBRANE_RUNTIME_KIND, "other"),
+            Err(RuntimeArtifactError::InvalidManifest)
+        ));
+        // An envelope edited on disk no longer verifies.
+        let path = current.join(INSTALLED_ENVELOPE_FILE);
+        let edited = fs::read_to_string(&path)
+            .expect("envelope")
+            .replace(&sha256(CONTENT), &"d".repeat(64));
+        fs::write(&path, edited).expect("envelope");
+        assert!(
+            read_installed_envelope(&current, public_key(), MEMBRANE_RUNTIME_KIND, "membrane")
+                .is_err()
+        );
+        // No envelope at all is not found.
+        fs::remove_file(&path).expect("remove");
+        assert!(matches!(
+            read_installed_envelope(&current, public_key(), MEMBRANE_RUNTIME_KIND, "membrane"),
+            Err(RuntimeArtifactError::NotFound)
+        ));
+
+        // The same artifact again is a no-op on the version; the reference is recorded once.
+        client
+            .install_shared_runtime(
+                &resolved,
+                &store,
+                &install,
+                &InstallOptions::default(),
+                |_| {},
+            )
+            .expect("idempotent");
+        assert_eq!(
+            store.unregister_shared("coderight").expect("refs"),
+            vec![("membrane-runtime".to_owned(), "1.4.0".to_owned())]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// With no OS code signature the signed manifest must record the executable itself, so an
+    /// archive (whose inner files no signature covers) is refused before anything is fetched.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_refuses_an_archive_before_anything_is_fetched() {
+        let target = RuntimeArtifactTarget::current();
+        let routes: Routes = Arc::default();
+        let base = serve(routes.clone(), Arc::default());
+        publish(
+            &routes,
+            &sign(&manifest(
+                MEMBRANE_RUNTIME_KIND,
+                "membrane.zip",
+                CONTENT,
+                &target,
+            )),
+            CONTENT,
+        );
+        let root = temp_dir("archive");
+        let store = loopback_store(&root, &base);
+        let client = client();
+        let resolved = client
+            .resolve_public(&base, "pulse", MEMBRANE_RUNTIME_KIND, None, &target)
+            .expect("resolves");
+        let files = [RuntimeFile {
+            path: "membrane",
+            executable: true,
+        }];
+        let mut install = SharedRuntimeInstall {
+            version: "1.4.0",
+            app: "coderight",
+            files: &files,
+            os_signature: None,
+        };
+        let refused = client.install_shared_runtime(
+            &resolved,
+            &store,
+            &install,
+            &InstallOptions::default(),
+            |_| {},
+        );
+        assert!(matches!(refused, Err(RuntimeArtifactError::Untrusted(_))));
+        assert!(!store.tools_root().join("membrane-runtime").exists());
+        // A kind that is not executable code never installs as a shared runtime, and neither
+        // does a list with no executable in it.
+        let none: [RuntimeFile<'_>; 0] = [];
+        install.files = &none;
+        assert!(matches!(
+            client.install_shared_runtime(
+                &resolved,
+                &store,
+                &install,
+                &InstallOptions::default(),
+                |_| {}
+            ),
+            Err(RuntimeArtifactError::InvalidManifest)
+        ));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_runtime_file_stays_inside_its_folder() {
+        assert_eq!(
+            safe_member("bin/membrane").expect("nested"),
+            PathBuf::from("bin").join("membrane")
+        );
+        for bad in [
+            "",
+            "../membrane",
+            "bin/../../x",
+            "./membrane",
+            "/membrane",
+            "bin//membrane",
+            "c:membrane",
+            "bin\\membrane",
+            INSTALLED_ENVELOPE_FILE,
+        ] {
+            assert!(safe_member(bad).is_err(), "{bad:?} is refused");
+        }
+    }
 }

@@ -67,10 +67,12 @@ pub mod desktop_win;
 pub mod dialog;
 /// macOS display accessibility preferences and the scroller style, read and required for QA.
 pub mod display_prefs;
-/// QA-only in-app control server. Compiled only with the explicit `control` feature, which only an
-/// app's `qa-native` feature enables. A dev build is the release profile plus `qa-native`
-/// (GATE-CONTRACT GC-A07); `right-release` refuses to seal or
-/// upload a release or update build whose binary carries `QA_CONTROL_MARKER`.
+/// The legacy in-app QA control server, withdrawn by ADR-0005 revision 6: an app is now driven
+/// through the owner door of `rightkit-control`, which ships, and no QA build exists. This module
+/// stays for an app that has not moved. It is compiled only with the explicit `control` feature,
+/// which only such an app's `qa-native` feature enables, and it is never in a release:
+/// `right-release` refuses to seal or upload a release or update build whose binary carries
+/// `QA_CONTROL_MARKER`.
 #[cfg(feature = "control")]
 pub mod embedded;
 pub mod engine;

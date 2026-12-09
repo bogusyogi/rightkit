@@ -10,6 +10,7 @@ export const RUNTIME_ARTIFACT_KINDS = Object.freeze([
   "tokenizer",
   "preprocessing",
   "image-model",
+  "membrane-runtime",
 ]);
 export const RIGHT_SUITE_APP_KEYS = Object.freeze([
   "viewright",
@@ -21,6 +22,7 @@ export const RIGHT_SUITE_APP_KEYS = Object.freeze([
   "genright",
   "voiceright",
   "ember",
+  "pulse",
 ]);
 
 const TARGET_OSES = new Set(["windows", "darwin", "linux", "ios", "any"]);
