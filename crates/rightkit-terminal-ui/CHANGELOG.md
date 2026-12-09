@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- The prompt-cache meter (TUI-2, partly written behind an option that is off by default, #2025): `parse_expected_cache_break_notice`, `set_last_expected_cache_break`, `cache_meter_line`. Additive.
+- Released because `main` carried these changes unpublished under the 0.2.0 version number, and `rightkit-agent-server` 0.3.4 uses them: its package verify against crates.io failed (qualify run 48271050836).
+
 ## 0.2.0
 
 Breaking: public shapes change so that this crate's types equal CodeRight's. Stage 7 of moving CodeRight's terminal UI crate onto this one (bogusyogi/coderight#567). A host that matches `DaemonEvent` or `NavIntent` without a wildcard arm, builds `DaemonEvent::Usage` or `nav::SessionDetail` with a literal, names every field of `Usage` in a pattern, or calls `terminal::query_background` must change.
