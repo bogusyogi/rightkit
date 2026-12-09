@@ -609,14 +609,23 @@ fn identity_file_record(root: &Path, path: &str, digest: &str) -> graph::FileRec
     }
 }
 
-fn identity_symbol_stub(id: String, name: String, path: String) -> crate::model::GraphNode {
+fn identity_symbol_stub(
+    id: String,
+    name: String,
+    path: String,
+    labels: Vec<String>,
+) -> crate::model::GraphNode {
     crate::model::GraphNode {
         id,
         kind: "symbol".into(),
         path: Some(path),
         name: Some(name),
         generation_id: String::new(),
-        evidence: Vec::new(),
+        evidence: if labels.is_empty() {
+            Vec::new()
+        } else {
+            vec![json!({ "labels": labels })]
+        },
     }
 }
 
@@ -1245,8 +1254,8 @@ fn repair_pending_dependents(
         // own symbols did not change, so the stored rows are the resolution set.
         let mut stand_ins: Vec<crate::model::GraphNode> = Vec::new();
         for (name, entries) in view.symbols_named(&call_names)? {
-            for (id, path) in entries {
-                stand_ins.push(identity_symbol_stub(id, name.clone(), path));
+            for (id, path, labels) in entries {
+                stand_ins.push(identity_symbol_stub(id, name.clone(), path, labels));
             }
         }
         for path in &after_paths {
@@ -1820,7 +1829,7 @@ fn incremental_partial(
             let untouched = others.get(name).map_or(0, |entries| {
                 entries
                     .iter()
-                    .filter(|(_, path)| {
+                    .filter(|(_, path, _)| {
                         !changed_set.contains(path.as_str()) || surface_unchanged.contains(path)
                     })
                     .count()
@@ -1896,9 +1905,9 @@ fn incremental_partial(
     }
     let mut stand_ins: Vec<crate::model::GraphNode> = Vec::new();
     for (name, entries) in view.symbols_named(&call_names)? {
-        for (id, path) in entries {
+        for (id, path, labels) in entries {
             if !target_events.contains_key(&path) {
-                stand_ins.push(identity_symbol_stub(id, name.clone(), path));
+                stand_ins.push(identity_symbol_stub(id, name.clone(), path, labels));
             }
         }
     }
@@ -1913,6 +1922,7 @@ fn incremental_partial(
                     node.id.clone(),
                     name.clone(),
                     path.clone(),
+                    graph::node_labels(node),
                 ));
             }
         }
