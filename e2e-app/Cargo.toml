@@ -13,7 +13,6 @@ debug-assertions = true
 overflow-checks = true
 lto = "off"
 panic = "unwind"
-strip = "symbols"
 incremental = true
 codegen-units = 256
 rpath = false
