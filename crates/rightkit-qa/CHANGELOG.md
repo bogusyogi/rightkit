@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.25
+
+- A Linux run's private session (no `DISPLAY` and `DBUS_SESSION_BUS_ADDRESS` from the caller) also starts an unlocked Secret Service (`gnome-keyring-daemon --foreground --unlock --components=secrets`) on its private bus, and gives the app its own `0700` `XDG_RUNTIME_DIR`, removed when the runner exits. An app that saves a secret through `rightkit-credentials` no longer answers `keychain_unavailable`, and a first-run journey keeps the hidden-run focus report that the caller's session loses (orthic#36 item 4).
+- The keyring lives in the account's data folder (`$XDG_DATA_HOME/rightkit-qa/keyring`, else `~/.local/share/rightkit-qa/keyring`), beside the data the app's engine keeps under the account, so a secret saved in one run is there in the next. Its unlock password is random, made on first use, kept in a `0600` file in that folder and handed to the daemon on stdin; nothing prints it. A run on the caller's session is unchanged.
+- Host packages for a Linux run add `gnome-keyring` (which brings `dbus-send` through `dbus`).
+
 ## 0.10.24
 
 - Linux is a QA host (ruling K9, orthic#36). `util::platform()` answers `linux`; `[ui] binaries`, `[engine] binary` and every per-platform table take a `linux` key.
