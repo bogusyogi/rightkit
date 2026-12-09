@@ -1,0 +1,80 @@
+# Measurement only (bogusyogi/orthic#33, step 1 on Windows and macOS; Linux was measured locally). One runner per OS:
+# a cold build of Membrane with `--timings`, then four rounds of a one-line edit in rightkit-context rebuilt with each
+# linker in turn. The linker is chosen through a wrapper from K33_LD, which cargo does not fingerprint, so every rebuild
+# recompiles only rightkit-context and relinks. Runs only on pushes to claude/k13-bench-* branches; publishes nothing.
+name: k33-link-bench
+on:
+  push:
+    branches: ["claude/k13-bench-*"]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "3"
+  CARGO_PROFILE_RELEASE_STRIP: symbols
+  CARGO_PROFILE_RELEASE_PANIC: unwind
+  CARGO_PROFILE_RELEASE_LTO: thin
+jobs:
+  membrane-link:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ["windows-2025", "xcode-27"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Linkers
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/k33"; mkdir -p "$OUT"; echo "OUT=$OUT" >> "$GITHUB_ENV"; echo "K33_LOG=$OUT/link.log" >> "$GITHUB_ENV"
+          SYSROOT=$(rustc --print sysroot); HOST=$(rustc -vV | sed -n 's/^host: //p')
+          if [ "$RUNNER_OS" = Windows ]; then
+            VS=$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath)
+            VER=$(cat "$VS/VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt" | tr -d '\r\n ')
+            LINKEXE="$VS\\VC\\Tools\\MSVC\\$VER\\bin\\Hostx64\\x64\\link.exe"
+            echo "K33_LINKEXE=$LINKEXE" >> "$GITHUB_ENV"
+            echo "K33_RUSTLLD=$(cygpath -w "$SYSROOT/lib/rustlib/$HOST/bin/rust-lld.exe")" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$(cygpath -w "$GITHUB_WORKSPACE/.github/k33/link.cmd")" >> "$GITHUB_ENV"
+            echo "K33_LINKERS=default lld" >> "$GITHUB_ENV"
+          else
+            brew install lld >/dev/null
+            echo "K33_LLD=$(brew --prefix lld)/bin/ld64.lld" >> "$GITHUB_ENV"
+            echo "CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER=$GITHUB_WORKSPACE/.github/k33/cc-wrap.sh" >> "$GITHUB_ENV"
+            echo "K33_LINKERS=default lld" >> "$GITHUB_ENV"
+          fi
+      - name: Cold build with --timings, then edit-and-relink rounds
+        run: |
+          set -uo pipefail
+          R="$OUT/results.txt"; : > "$R"
+          now() { node -e 'process.stdout.write((Date.now()/1000).toFixed(3))'; }
+          el() { node -e "process.stdout.write(($2-$1).toFixed(1))"; }
+          EXE=membrane; [ "$RUNNER_OS" = Windows ] && EXE=membrane.exe
+          B() { local s e rc; s=$(now); cargo build --release --locked -p rightkit-context --bin membrane "$@" >> "$OUT/cargo.log" 2>&1; rc=$?; e=$(now); echo "rc=$rc $(el $s $e) s"; [ $rc = 0 ] || tail -40 "$OUT/cargo.log"; }
+          export K33_LD=default
+          echo "cold default $(B --timings)" | tee -a "$R"
+          cp target/cargo-timings/cargo-timing.html "$OUT/" 2>/dev/null || true
+          F=crates/rightkit-context/src/lib.rs; cp $F "$OUT/lib.rs.orig"
+          for rep in 1 2 3 4; do
+            for LD in $K33_LINKERS; do
+              if grep -q K33_EDIT $F; then cp "$OUT/lib.rs.orig" $F; else echo "pub const K33_EDIT: u32 = $rep;" >> $F; fi
+              export K33_LD=$LD; r=$(B)
+              ok=$("target/release/$EXE" --version >/dev/null 2>&1 && echo runs || echo BROKEN)
+              echo "rep$rep $LD rebuild $r; $(tail -1 "$K33_LOG"); size $(wc -c < "target/release/$EXE"); binary $ok" | tee -a "$R"
+            done
+          done
+          cp "$OUT/lib.rs.orig" $F
+          { echo '```'; cat "$R"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: k33-link-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/k33/*.txt
+            ${{ runner.temp }}/k33/*.log
+            ${{ runner.temp }}/k33/*.html

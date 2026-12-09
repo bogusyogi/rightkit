@@ -4,8 +4,7 @@
 # run each. Runs only on pushes to claude/k13-bench-* branches. Publishes nothing and changes no profile.
 name: k13-lto-bench
 on:
-  push:
-    branches: ["claude/k13-bench-*"]
+  workflow_dispatch:
 permissions:
   contents: read
 env:
