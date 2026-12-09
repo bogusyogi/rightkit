@@ -846,7 +846,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -2975,7 +2975,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-control"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "libc",
  "ring",
@@ -3030,9 +3030,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.10.23"
+version = "0.10.24"
 dependencies = [
  "getrandom 0.4.3",
+ "libc",
  "png",
  "rightkit-automation",
  "rightkit-child-process",
@@ -3042,6 +3043,7 @@ dependencies = [
  "rightkit-fs",
  "rightkit-roots",
  "rightkit-sidecar",
+ "ring",
  "serde",
  "serde_json",
  "tauri",
@@ -3957,7 +3959,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
