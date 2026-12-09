@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.3
+
+Harness calibration, first part (bogusyogi/orthic#42 HRN-5). Additive; with the new option off the tools behave as 0.2.2.
+
+- `tool_options::set_sequential_thinking_on_request`: `sequentialthinking` becomes a deferred tool, loaded through `tool_search` when the model asks for it, instead of shipping its schema on every request. Off by default.
+
 ## 0.2.2
 
 A defect that destroyed user work (bogusyogi/orthic#42, EFF-013). `git_write` `discard` forced a checkout of the given paths and stored no restore point, so the uncommitted work it overwrote could not be put back.

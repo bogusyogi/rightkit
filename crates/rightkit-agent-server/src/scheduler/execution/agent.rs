@@ -179,6 +179,7 @@ async fn fire_schedule_inner(
     options.active_skills = clean_skill_ids(&entry.skills);
     options.execution_backend = clean_optional_string(entry.execution_backend.as_deref());
     options.mcp_channel = "schedule".to_string();
+    options.wall_clock_limit_s = Some(scheduled_timeout_seconds(&metadata));
     options.budget_ceiling_usd = metadata
         .profile
         .as_ref()
@@ -258,12 +259,7 @@ async fn fire_schedule_inner(
                     let entry = entry.clone();
                     let session_id = session_id.to_string();
                     let interaction_required = interaction_required.clone();
-                    let timeout_seconds = metadata
-                        .profile
-                        .as_ref()
-                        .and_then(|profile| profile.budget.max_seconds)
-                        .unwrap_or(300)
-                        .clamp(1, 900);
+                    let timeout_seconds = scheduled_timeout_seconds(&metadata);
                     let verifier_binding = metadata
                         .profile
                         .as_ref()
@@ -369,6 +365,17 @@ async fn fire_schedule_inner(
 
 /// R9: stop the turn of a scheduled run that exceeded its timeout, so it no longer runs on after
 /// the run is recorded as failed. Returns whether a live session was signalled.
+/// How long a scheduled agent run may take before it is interrupted: the profile's `max_seconds`, 300 s by
+/// default, between 1 s and 900 s. The session is told the same figure in its posture (`wall_clock_limit_s`).
+fn scheduled_timeout_seconds(metadata: &ScheduleRuntimeMetadata) -> u64 {
+    metadata
+        .profile
+        .as_ref()
+        .and_then(|profile| profile.budget.max_seconds)
+        .unwrap_or(300)
+        .clamp(1, 900)
+}
+
 fn interrupt_timed_out_session(state: &DaemonState, session_id: &str) -> bool {
     let Some(live) = state.get_session(session_id) else {
         return false;

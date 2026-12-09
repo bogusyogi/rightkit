@@ -412,3 +412,14 @@ host_option!(
     set_workspace_trust_store_env_disabled,
     workspace_trust_store_env_disabled
 );
+
+host_option!(
+    /// `sequentialthinking` is a deferred tool: its schema is not in the default tool block, and
+    /// the model loads it through `tool_search` when it wants it. Models with native reasoning
+    /// (adaptive thinking and an effort setting) do not need a think tool on every request, and
+    /// some providers refuse its prompt (bogusyogi/orthic#42 HRN-5). `false` (the default) ships
+    /// its schema like any other tool.
+    SEQUENTIAL_THINKING_ON_REQUEST,
+    set_sequential_thinking_on_request,
+    sequential_thinking_on_request
+);

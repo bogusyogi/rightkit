@@ -415,10 +415,11 @@ pub(crate) async fn post_message(
         }
     }
 
-    let reminder = crate::api::user_turn_reminder_with_state_at(
+    let reminder = crate::api::user_turn_reminder_in_session(
         &user_created_at,
         &[],
         crate::api::session_state_note(&live, &id).as_deref(),
+        Some(live.created_at.as_str()),
     );
     let direct_engine_content =
         direct_message_engine_payload(&engine_content, &transcript_trust, &reminder);
