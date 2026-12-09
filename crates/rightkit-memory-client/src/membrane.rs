@@ -2073,11 +2073,13 @@ mod locator_tests {
     /// Stand-ins for the host's checks: the length decides the digest, and the signed record is
     /// whatever `record.txt` in the folder says (`<sha256> <size>`); no such file is a manifest
     /// that does not verify.
+    #[cfg(unix)]
     fn length_sha256(path: &Path) -> std::io::Result<(String, u64)> {
         let len = std::fs::metadata(path)?.len();
         Ok((format!("{len:064x}"), len))
     }
 
+    #[cfg(unix)]
     fn record_from_folder(folder: &Path) -> Result<SignedPayloadRecord, String> {
         let text = std::fs::read_to_string(folder.join("record.txt"))
             .map_err(|_| "the signed manifest does not verify".to_owned())?;
