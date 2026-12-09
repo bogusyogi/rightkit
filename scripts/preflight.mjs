@@ -19,9 +19,12 @@
 //                         package.json: reviewed surface, importClosures and dependencies match the exports
 //   version-pins     G03  scripts/ci/release-version-pins.mjs versionPinProblems: every hand-written copy of a unit's version
 //   dispatch-pins    G05  the helper digests pinned in scripts/ci/rightkit-dispatch.mjs match the committed helpers
-//   consumer-locks   G08  every crates/<x>/Cargo.lock (one workspace and lock per crate, rightkit#1285) and ci/consumers/** Cargo.lock list
-//                         each path crate at its crates/<name>/Cargo.toml version: a sibling version bump leaves each dependent's lock stale
-//                         (cargo --locked refuses a stale one: tauri-shell consumer-0-0, wv2-0_39, 2026-10-23)
+//   consumer-locks   G08  every tracked Cargo.lock (the root, each crate's own, ci/consumers/**, desktop-app-template, e2e-app, the example
+//                         apps and the spikes) lists each path crate at its crates/<name>/Cargo.toml version: a sibling version bump leaves
+//                         each dependent's lock stale (cargo --locked refuses a stale one: tauri-shell consumer-0-0, wv2-0_39, 2026-10-23;
+//                         e2e-app at cargo-deny's fetch, rightkit#2174)
+//   published-contents-frozen G33  scripts/ci/published-contents.mjs: a push that changes a file a published crate's package ships, at
+//                         that version, is refused (bogusyogi/orthic#36)
 //   generated-docs   G10  scripts/generate-index.mjs --check: INDEX.md and docs/CAPABILITY-MAP.md match the committed sources, and the
 //                         port matrix's MD and HTML are the rendering of its JSON (offline: reads manifests and the version feed only)
 //   eol-pinned       G25  a tracked text file whose .gitattributes entry leaves eol to core.autocrlf: a Windows checkout writes CRLF into it,
@@ -63,6 +66,7 @@ import { validatePackedClosure, validateRecipeEntry } from "./ci/npm-recipe-cons
 import { npmRecipePolicy } from "./ci/rk-npm-preflight.mjs";
 import { consumerRecipePolicy } from "./ci/rk-preflight.mjs";
 import { versionPinProblems } from "./ci/release-version-pins.mjs";
+import { frozenContentProblems } from "./ci/published-contents.mjs";
 import { frozenManifestProblems } from "./ci/published-manifest.mjs";
 import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
 
@@ -269,10 +273,10 @@ function dispatchPins({ root }) {
   return out;
 }
 
-// The locks a gate builds with --locked: every crate's own lock, the consumers and desktop-app-template (its own workspace, discovered by
-// rightkit-gate). The spikes and the crates' example apps are built by no gate (scripts/ci/gate.mjs "Not covered by this gate")
-// and keep whatever versions they were last locked at.
-const LOCKED_BUILDS = /^(?:crates\/[^/]+\/Cargo\.lock|ci\/consumers\/.+\/Cargo\.lock|desktop-app-template\/Cargo\.lock)$/;
+// Every locked workspace in the repository: the root, each crate's own lock, the consumers, desktop-app-template, e2e-app, the crates'
+// example apps and the spikes. A gate discovers the locked workspaces it scans (e2e-app's stale lock failed rightkit#2174's cargo-deny at
+// `cargo fetch --locked`), and one left stale trips the next lane that builds it, so none is exempt (bogusyogi/orthic#36, 12:24 UTC item 4).
+const LOCKED_BUILDS = /(?:^|\/)Cargo\.lock$/;
 
 function consumerLocks({ root, files }) {
   const crates = workspaceCrates(root);
@@ -553,22 +557,19 @@ function feedLegacy({ root, files = [] }) {
 /** G29: a published crate's manifest is frozen at its version (scripts/ci/published-manifest.mjs). Compares the push's base (RK_PUSH_BEFORE, else the
  * merge base with origin/main) with the checked commit: a crate whose RightKit requirements changed, directly or through the root's
  * [workspace.dependencies], while it kept a version the feed records as published, is refused. */
-function publishedManifestFrozen({ repo = REPO, commit = "HEAD" }) {
+/** The push a G29/G33 check compares: its base (RK_PUSH_BEFORE when that is an ancestor of the head, else the merge base with origin/main)
+ * and head, with git helpers bound to the repository. null when there is nothing to compare. */
+function pushRange({ repo, commit }) {
   const run = (args, input) => spawnSync("git", args, { cwd: repo, env: gitEnv(), input, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   const one = (args) => { const r = run(args); return r.status === 0 ? r.stdout.trim() : null; };
   const head = one(["rev-parse", "--verify", `${commit}^{commit}`]);
-  if (!head) return [];
+  if (!head) return null;
   const named = String(process.env.RK_PUSH_BEFORE ?? "").trim();
   // The previous tip counts only when it is an ancestor of the head (not after a force push or on a pull request's synchronize).
   const ancestor = (rev) => run(["merge-base", "--is-ancestor", rev, head]).status === 0;
   const base = (/^[0-9a-f]{40,64}$/.test(named) && !/^0+$/.test(named) && one(["rev-parse", "--verify", `${named}^{commit}`]) && ancestor(named) && named) || one(["merge-base", head, "origin/main"]);
-  if (!base || base === head) return [];
-  const changed = (one(["diff", "--name-only", base, head, "--", "Cargo.toml", "crates/*/Cargo.toml"]) ?? "").split("\n").filter(Boolean);
-  if (!changed.length) return [];
-  const rootChanged = changed.includes("Cargo.toml");
-  const dirsAt = (rev) => (one(["ls-tree", "-d", "--name-only", `${rev}:crates`]) ?? "").split("\n").filter(Boolean).map((d) => `crates/${d}`);
-  const dirs = rootChanged ? dirsAt(head) : changed.filter((f) => f !== "Cargo.toml").map((f) => f.slice(0, -"/Cargo.toml".length));
-  // One git process per revision: `cat-file --batch` answers every manifest in order.
+  if (!base || base === head) return null;
+  // One git process per revision: `cat-file --batch` answers every file in order.
   const readAll = (rev, files) => {
     const r = spawnSync("git", ["cat-file", "--batch"], { cwd: repo, env: gitEnv(), input: files.map((f) => `${rev}:${f}`).join("\n") + "\n", maxBuffer: 256 * 1024 * 1024 });
     const bytes = r.stdout ?? Buffer.alloc(0); const out = new Map(); let at = 0;
@@ -581,13 +582,45 @@ function publishedManifestFrozen({ repo = REPO, commit = "HEAD" }) {
     }
     return out;
   };
+  let published = {};
+  try { published = JSON.parse(one(["show", `${head}:packages/release/rightkit-versions.json`]) ?? "{}").registry?.cargo ?? {}; } catch { published = {}; }
+  return { run, one, head, base, readAll, published };
+}
+
+function publishedManifestFrozen({ repo = REPO, commit = "HEAD" }) {
+  const range = pushRange({ repo, commit });
+  if (!range) return [];
+  const { one, head, base, readAll, published } = range;
+  const changed = (one(["diff", "--name-only", base, head, "--", "Cargo.toml", "crates/*/Cargo.toml"]) ?? "").split("\n").filter(Boolean);
+  if (!changed.length) return [];
+  const rootChanged = changed.includes("Cargo.toml");
+  const dirsAt = (rev) => (one(["ls-tree", "-d", "--name-only", `${rev}:crates`]) ?? "").split("\n").filter(Boolean).map((d) => `crates/${d}`);
+  const dirs = rootChanged ? dirsAt(head) : changed.filter((f) => f !== "Cargo.toml").map((f) => f.slice(0, -"/Cargo.toml".length));
   const files = ["Cargo.toml", ...dirs.map((d) => `${d}/Cargo.toml`)];
   const before = readAll(base, files); const after = readAll(head, files);
   const crates = (m) => new Map(dirs.filter((d) => m.has(`${d}/Cargo.toml`)).map((d) => [d, m.get(`${d}/Cargo.toml`)]));
-  let published = {};
-  try { published = JSON.parse(one(["show", `${head}:packages/release/rightkit-versions.json`]) ?? "{}").registry?.cargo ?? {}; } catch { published = {}; }
   return frozenManifestProblems({ before: { root: before.get("Cargo.toml") ?? "", crates: crates(before) }, after: { root: after.get("Cargo.toml") ?? "", crates: crates(after) }, published })
     .map((p) => ({ subject: p.crate, problem: `${p.dir}/Cargo.toml: ${p.crate} ${p.version} is published, and this push changes its RightKit requirements at that version (${p.changed.join("; ")}); crates.io keeps ${p.version}'s old manifest, so consumers would lock the old requirements`, fix: `raise ${p.crate}'s version (a patch is enough) in the same push, and stage it in packages/release/rightkit-versions.json stagedCargo` }));
+}
+
+/** G33: a published crate's packaged contents are frozen at its version (scripts/ci/published-contents.mjs). Same push range as G29: a crate
+ * folder with a changed file `cargo package` ships, at a version the feed records as published (registry.cargo), is refused. */
+function publishedContentsFrozen({ repo = REPO, commit = "HEAD" }) {
+  const range = pushRange({ repo, commit });
+  if (!range) return [];
+  const { one, head, base, readAll, published } = range;
+  const changes = new Map();
+  for (const f of (one(["diff", "--no-renames", "--name-only", base, head, "--", "crates/"]) ?? "").split("\n").filter(Boolean)) {
+    const m = /^(crates\/[^/]+)\/(.+)$/.exec(f); if (!m) continue;
+    if (!changes.has(m[1])) changes.set(m[1], []);
+    changes.get(m[1]).push(m[2]);
+  }
+  if (!changes.size) return [];
+  const files = ["Cargo.toml", ...[...changes.keys()].map((d) => `${d}/Cargo.toml`)];
+  const before = readAll(base, files); const after = readAll(head, files);
+  const manifests = (m) => new Map([...changes.keys()].filter((d) => m.has(`${d}/Cargo.toml`)).map((d) => [d, m.get(`${d}/Cargo.toml`)]));
+  return frozenContentProblems({ changes, before: manifests(before), after: manifests(after), beforeRoot: before.get("Cargo.toml") ?? "", afterRoot: after.get("Cargo.toml") ?? "", published })
+    .map((p) => ({ subject: p.crate, problem: `${p.dir}: ${p.crate} ${p.version} is published, and this push changes files its package ships at that version (${p.files.slice(0, 5).join(", ")}${p.files.length > 5 ? `, and ${p.files.length - 5} more` : ""}); crates.io keeps ${p.version}'s files, so package verify and every consumer build the old ones`, fix: `raise ${p.crate}'s version (a patch is enough) in the same push, with its CHANGELOG entry, and stage it in packages/release/rightkit-versions.json stagedCargo; or keep the change out of the package (a test outside its include list)` }));
 }
 
 // G32: no crate an app ships reads a release-switch selector in non-test source (scripts/ci/release-switch-reads.mjs). Gate 0.6.97 Tier 1
@@ -611,6 +644,7 @@ export const RULES = Object.freeze([
   { id: "version-pins", gap: "G03", run: versionPins },
   { id: "feed-legacy", gap: "G27", run: feedLegacy },
   { id: "published-manifest-frozen", gap: "G29", run: publishedManifestFrozen },
+  { id: "published-contents-frozen", gap: "G33", run: publishedContentsFrozen },
   { id: "dispatch-pins", gap: "G05", run: dispatchPins },
   { id: "consumer-locks", gap: "G08", run: consumerLocks },
   appRule("file-url"),
