@@ -347,8 +347,12 @@ jobs:
           printf '\n// R2.2 leaf-edit witness\n' >> crates/rightkit-media-control/src/lib.rs
           git -c user.email=ci@rightkit -c user.name=ci commit -qam "leaf edit witness"
           start=$(date +%s)
-          "$RK_GATE" ci . --to build --commit HEAD --json > "$RUNNER_TEMP/build-leaf.json"
-          echo "leaf: $(( $(date +%s) - start )) s"
+          code=0
+          "$RK_GATE" ci . --to build --commit "$(git rev-parse HEAD)" --json > "$RUNNER_TEMP/build-leaf.json" || code=$?
+          echo "leaf: gate exit $code after $(( $(date +%s) - start )) s"
+          jq -c '{final, status, error, reason, refused}' "$RUNNER_TEMP/build-leaf.json" || head -c 2000 "$RUNNER_TEMP/build-leaf.json"
+          jq -r '.results[]?.steps[]? | select(.status != "cached") | "\(.status)\t\(.cmd)"' "$RUNNER_TEMP/build-leaf.json" > "$RUNNER_TEMP/leaf-ran.txt" || true
+          echo "steps run again: $(wc -l < "$RUNNER_TEMP/leaf-ran.txt")"; head -60 "$RUNNER_TEMP/leaf-ran.txt"
           jq -r '[.results[]?.steps[]? | select(.status == "pass") | .name] | length | "steps run: \(.)"' "$RUNNER_TEMP/build-leaf.json"
           jq -e '.final == "pass"' "$RUNNER_TEMP/build-leaf.json"
       - name: A direct cargo build is refused once the stand-in blocks
