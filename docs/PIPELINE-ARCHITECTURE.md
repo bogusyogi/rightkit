@@ -51,7 +51,7 @@ seconds and proves the rules held for exactly the bytes in hand, so no receipt h
 `--snapshot`) and reports every finding in one run, each with rule, file, reason and fix. A rule that throws is a
 FAIL; a question it cannot decide from files is "needs step 2", never a pass. Rules switch on by what the repository
 contains: every repository (line endings vs `.gitattributes`, lockfile path versions, file-URL paths); RightKit
-(consumer recipes G01, npm surface G02, version copies G03, dispatcher pins G05, consumer locks G08 over every tracked lock, published contents G33, generated docs
+(consumer recipes G01, npm surface G02, version copies G03, dispatcher pins G05, consumer locks G08 over every tracked lock, published contents G34, generated docs
 G10); apps (release config, `switches.json`, DevTools declaration, relative paths, no secrets or environment at load,
 project type vs package root, declared host inputs, ownership fingerprints; 0.6.5). The one place it runs repository
 code is RightKit checking itself with its own scripts.

@@ -1,4 +1,4 @@
-// G33: a published crate's packaged contents are frozen at its version. crates.io keeps each version's files forever, so a change to a
+// G34: a published crate's packaged contents are frozen at its version. crates.io keeps each version's files forever, so a change to a
 // file `cargo package` ships, made while the crate keeps a version the feed records as published (registry.cargo), leaves main and the
 // registry disagreeing at one version number: package verify builds dependents against the registry's copy, not main's (2026-12-09:
 // seven crates under rightkit-agent-server sat on main with changed contents under published versions, so its verify could not
