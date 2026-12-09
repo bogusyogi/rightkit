@@ -3040,7 +3040,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.10.24"
+version = "0.10.25"
 dependencies = [
  "getrandom 0.4.3",
  "libc",
