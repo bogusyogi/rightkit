@@ -150,6 +150,8 @@ export function cargoManifestIssues(manifestText, label = "Cargo.toml", { allowD
   }
   const tauri = dependencies.get("tauri");
   if (!allowDevtools && tauri?.features.includes("devtools")) issues.push(`${label}: dependency \`tauri\` lists feature \`devtools\` unconditionally (inspector ships in release builds)`);
+  // The old QA driver had the `qa-control` feature, under both its names (`rightkit-control`, later `rightkit-qa-driver`).
+  // The rightkit-control service of ADR-0005 revision 6 has no such feature and ships: only `qa-control` is refused.
   for (const name of ["rightkit-qa-driver", "rightkit-control"]) {
     const control = dependencies.get(name);
     if (control && !control.optional && control.features.includes("qa-control")) issues.push(`${label}: dependency \`${name}\` lists \`qa-control\` unconditionally`);

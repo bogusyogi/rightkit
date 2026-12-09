@@ -12,9 +12,13 @@ const ENV_WINDOW_LINES = 12;
 const SOURCE_SKIP = new Set(["tests", "examples", "benches", "reference"]);
 const ENV_READ = /env::var|var_os|env::set_var|env::remove_var|\benv!\s*\(|option_env!|_env\(|env_var|env_nonempty/;
 
+// Every key of the template's [profile.release] is required, with the template's value, in every app's [profile.release]:
+// `panic` (one panic behaviour suite-wide) and `strip` (no function names in a shipped binary, Adrian's ruling K7, orthic#35).
+// Other keys in an app's [profile.release] (opt-level, lto, codegen-units) are the app's until orthic#32 rules on them.
 export function loadCargoProfileTemplate(file = CARGO_PROFILE_TEMPLATE) {
   const profile = parse(readFileSync(file, "utf8")).profile ?? {};
-  return { releasePanic: profile.release?.panic };
+  const release = isTable(profile.release) ? { ...profile.release } : {};
+  return { releasePanic: release.panic, releaseStrip: release.strip, release };
 }
 
 const isTable = (value) => value && typeof value === "object" && !Array.isArray(value);
@@ -36,7 +40,10 @@ export function checkManifestProfiles(manifest, template, file) {
   for (const name of Object.keys(profiles)) {
     if (name !== "release" && name !== RETIRED_PROFILE) finding("profile-extra", `[profile.${name}] is not allowed: every gate build uses [profile.release] for the host target (one output directory, GATE-CONTRACT GC-A07); delete the table`);
   }
-  if (profiles.release?.panic !== template.releasePanic) finding("panic", `[profile.release] panic must be ${show(template.releasePanic)} (found ${show(profiles.release?.panic)})`);
+  const required = template.release ?? { panic: template.releasePanic };
+  for (const [key, value] of Object.entries(required)) {
+    if (profiles.release?.[key] !== value) finding(key, `[profile.release] ${key} must be ${show(value)} (found ${show(profiles.release?.[key])})`);
+  }
   if (RETIRED_PROFILE in profiles) finding("retired-profile", `[profile.${RETIRED_PROFILE}] is retired; delete it and its package overrides`);
   for (const [name, table] of Object.entries(profiles)) {
     if (isTable(table) && table.inherits === RETIRED_PROFILE) finding("retired-profile", `[profile.${name}] inherits the retired ${RETIRED_PROFILE} profile`);

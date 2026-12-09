@@ -13,7 +13,9 @@ const MARKER = Buffer.from(QA_CONTROL_MARKER, "latin1");
 const CHUNK = 4 * 1024 * 1024;
 
 export const QA_RULES = Object.freeze([
-  { id: "qa-control-server", min: 1, label: "RightKit QA control server (rightkit-qa control, or rightkit-qa-driver qa-control)",
+  // The old embedded QA server carries QA_CONTROL_MARKER. The rightkit-control service (ADR-0005 revision 6) does not, and
+  // ships in every app; it is not refused here (qa-control-service.test.mjs).
+  { id: "qa-control-server", min: 1, label: "legacy embedded RightKit QA control server (rightkit-qa control, or rightkit-qa-driver qa-control)",
     signatures: [{ id: "marker", text: QA_CONTROL_MARKER }] },
   { id: "shell-dev-inspect", min: 1, marker: DEV_INSPECT_MARKER, label: "rightkit-tauri-shell developer inspection (rightkit-tauri-shell dev-inspect)",
     signatures: [{ id: "marker", text: DEV_INSPECT_MARKER }] },
@@ -328,7 +330,7 @@ export function assertNoQaControl(paths, label = "release", { requireBinary = fa
   }
   if (findings.length === 0) return stats;
   throw new Error(
-    `${label}: the QA control server and every other test-automation or debugging surface must never ship (wdio WebDriver plugin, remote debugging, Tauri devtools); `
+    `${label}: the legacy embedded QA control server and every other test-automation or debugging surface must never ship (wdio WebDriver plugin, remote debugging, Tauri devtools); the rightkit-control service is not one of them; `
     + `${findings.length} finding(s):\n${findings.map((f) => `- ${f.file}: ${f.reason}`).join("\n")}\n`
     + "Build release and update tiers without the app's qa-native, dev-native, qa-control and devtools features.",
   );
