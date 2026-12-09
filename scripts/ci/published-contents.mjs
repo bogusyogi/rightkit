@@ -49,30 +49,64 @@ export function globMatcher(pattern) {
 }
 
 /** Whether `cargo package` ships the crate-relative path `rel` under these globs: Cargo.toml always; with `include`, what it matches;
- * otherwise everything but `exclude` and target/. */
+ * otherwise everything but `exclude` and target/. Patterns apply in order and the last match wins, so `!pattern` re-includes (for
+ * `exclude`) or drops (for `include`), as Cargo's gitignore-style matching does. */
 export function isPackaged(rel, { include, exclude }) {
   if (rel === "Cargo.toml") return true;
-  if (include) return include.some((g) => globMatcher(g)(rel));
+  const lastMatch = (patterns) => {
+    let hit = null;
+    for (const raw of patterns) {
+      const negated = raw.startsWith("!");
+      if (globMatcher(negated ? raw.slice(1) : raw)(rel)) hit = !negated;
+    }
+    return hit === true;
+  };
+  if (include) return lastMatch(include);
   if (rel === "target" || rel.startsWith("target/")) return false;
-  return !(exclude ?? []).some((g) => globMatcher(g)(rel));
+  return !lastMatch(exclude ?? []);
+}
+
+const semver = (v) => String(v).split(/[.+-]/).slice(0, 3).map(Number);
+const lower = (a, b) => { const x = semver(a), y = semver(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false; };
+
+/** The versions a feed records as published for each crate: registry.cargo plus legacyCargo (older published versions). */
+export function publishedVersions(...feeds) {
+  const out = new Map();
+  const add = (name, version) => { if (!out.has(name)) out.set(name, new Set()); out.get(name).add(version); };
+  for (const feed of feeds) {
+    for (const [name, version] of Object.entries(feed?.registry?.cargo ?? {})) add(name, version);
+    for (const [name, versions] of Object.entries(feed?.legacyCargo ?? {})) for (const version of versions ?? []) add(name, version);
+  }
+  return out;
 }
 
 /**
- * The published crates whose packaged files changed at the same version. `changes` maps a crate folder (crates/<dir>) to the
- * crate-relative paths that differ between the two revisions; `before`/`after` map the folder to its Cargo.toml text (absent when the
- * crate does not exist there), with the root Cargo.toml as `beforeRoot`/`afterRoot` for an inherited version; `published` is the feed's
- * registry.cargo. Returns [{ dir, crate, version, files }].
+ * The published crates a push changes illegitimately. `pairs` holds one entry per crate that exists at both revisions, paired by
+ * package name (so a moved folder is still the same crate): { beforeDir, afterDir, before, after, files } with each revision's
+ * Cargo.toml text and the crate-relative paths whose content differs. `published` is publishedVersions() over BOTH revisions' feeds,
+ * so a push cannot unpublish a version by editing the feed. Refused:
+ *  - contents: a packaged file changed while the version stayed at a published one;
+ *  - onto-published: the version moved onto a version already published (a second push undoing a bump);
+ *  - lowered: the version went down.
+ * Returns [{ kind, dir, crate, version, was, files }].
  */
-export function frozenContentProblems({ changes, before, after, beforeRoot = "", afterRoot = "", published }) {
+export function frozenContentProblems({ pairs, beforeRoot = "", afterRoot = "", published }) {
   const out = [];
-  for (const [dir, rels] of changes) {
-    if (!before.has(dir) || !after.has(dir)) continue;
-    const was = packageIdentity(before.get(dir), beforeRoot); const now = packageIdentity(after.get(dir), afterRoot);
-    if (!now.name || !now.version || was.version !== now.version || published?.[now.name] !== now.version) continue;
+  const isPublished = (name, version) => published.get(name)?.has(version) ?? false;
+  for (const pair of pairs) {
+    const was = packageIdentity(pair.before, beforeRoot); const now = packageIdentity(pair.after, afterRoot);
+    if (!now.name || !now.version) continue;
+    const dir = pair.afterDir;
+    if (was.version && now.version !== was.version) {
+      if (lower(now.version, was.version)) out.push({ kind: "lowered", dir, crate: now.name, version: now.version, was: was.version, files: [] });
+      else if (isPublished(now.name, now.version)) out.push({ kind: "onto-published", dir, crate: now.name, version: now.version, was: was.version, files: [] });
+      continue;
+    }
+    if (!isPublished(now.name, now.version)) continue;
     // Both revisions' globs: a file the old package carried and the new one drops changes the package too.
-    const globs = [packageGlobs(before.get(dir)), packageGlobs(after.get(dir))];
-    const files = rels.filter((rel) => globs.some((g) => isPackaged(rel, g))).sort();
-    if (files.length) out.push({ dir, crate: now.name, version: now.version, files });
+    const globs = [packageGlobs(pair.before), packageGlobs(pair.after)];
+    const files = pair.files.filter((rel) => globs.some((g) => isPackaged(rel, g))).sort();
+    if (files.length) out.push({ kind: "contents", dir, crate: now.name, version: now.version, was: was.version, files });
   }
   return out;
 }
