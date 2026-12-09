@@ -22,7 +22,8 @@
 //! binaries = { darwin = "target/debug/genright", windows = "target/debug/genright.exe" }
 //! window_label = "main"
 //! mode = "hidden"
-//! feature = "qa-native"
+//! # door = "owner"                     # ADR-0005 revision 6: drive the installed app through rightkit-control's
+//! #                                    # owner door; `binaries` is then the installed file and nothing below applies
 //! # Finding the dev build (`QaConfig::resolve_ui_binary`, see `binary`): env RIGHTKIT_QA_APP_BINARY,
 //! # then `ui.binary_env`, then the pointer file, then the broker's target root, then `binaries`.
 //! # bin = "genright"                     # default: package, else the `binaries` file stem
@@ -98,6 +99,9 @@ pub struct UiConfig {
     /// Default for `ui_launch` `focus`: make the window key and focused (off by default).
     #[serde(default)]
     pub focus: bool,
+    /// Legacy in-app service only: the app's cargo feature that compiled the QA server
+    /// (`qa-native`). The runner does not read it; it is kept so an older config still parses.
+    /// Empty by default.
     #[serde(default = "default_feature")]
     pub feature: String,
     /// Build command for the app itself (a debug build with the control feature).
@@ -180,8 +184,9 @@ fn default_label() -> String {
 fn default_mode() -> String {
     "hidden".into()
 }
+/// No feature: the one build of ADR-0005 revision 6 has none to name.
 fn default_feature() -> String {
-    "qa-native".into()
+    String::new()
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]

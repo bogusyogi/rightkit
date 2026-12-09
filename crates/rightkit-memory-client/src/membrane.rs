@@ -22,10 +22,18 @@
 //! test binary, a custom timeout); [`locate_verified`], [`MembraneCli::backend`] and the shared
 //! handle apply the trust checks.
 //!
-//! Three checks need crates this one does not link (the suite root, SHA-256, Authenticode), so
-//! the host supplies them once with [`install_host_checks`]. Until it does, this crate fails
-//! closed: the shared runtime is not a candidate and a Windows payload is untrusted. A macOS
-//! payload from Pulse verifies without them.
+//! A platform with no OS code signature (Linux) has its own artifact rule, with the same owner
+//! check before it and the same protocol check after it: the payload must be the shared
+//! runtime's copy, and its SHA-256 and size must be the ones the signed runtime-artifact
+//! manifest stored beside it records ([`SIGNED_MANIFEST_FILE`], verified against the suite's
+//! pinned key by the host's [`HostChecks::signed_manifest`]). Nothing else is trusted there: not
+//! a resident's word, not an unsigned `manifest.json`, and no environment variable, argument or
+//! build switch stands in for the check.
+//!
+//! Four checks need crates this one does not link (the suite root, SHA-256, Authenticode, the
+//! runtime-artifact signature), so the host supplies them once with [`install_host_checks`].
+//! Until it does, this crate fails closed: the shared runtime is not a candidate, and a Windows
+//! or Linux payload is untrusted. A macOS payload from Pulse verifies without them.
 
 use serde_json::Value;
 use std::ffi::OsString;
@@ -38,6 +46,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub const OFF_REASON: &str = "off: absent: Membrane is not installed";
 /// The shared-runtime kind of the Membrane payload: `<suite>/tools/membrane-runtime/current`.
 pub const SHARED_RUNTIME_KIND: &str = "membrane-runtime";
+/// File name, inside the shared runtime's folder, of the signed runtime-artifact envelope the
+/// payload was installed from (`rightkit-models` writes it at install).
+pub const SIGNED_MANIFEST_FILE: &str = "runtime-artifact.json";
 /// File name of the payload's executable.
 pub const BINARY_NAME: &str = if cfg!(windows) {
     "membrane.exe"
@@ -55,6 +66,22 @@ const ORTHIC_WINDOWS_SIGNER_CN: &str = "Damned Ventures LLC";
 /// A host's SHA-256: lowercase hex of a file, and its length.
 pub type Sha256File = fn(&Path) -> std::io::Result<(String, u64)>;
 
+/// What a verified signed runtime-artifact manifest records about the payload's executable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedPayloadRecord {
+    /// Lowercase hex SHA-256 of the executable.
+    pub sha256: String,
+    /// Its length in bytes.
+    pub size: u64,
+}
+
+/// A host's signed-manifest check. Given the shared runtime's folder, `Ok` only when the
+/// envelope in [`SIGNED_MANIFEST_FILE`] there carries a valid signature by the suite's pinned
+/// runtime-artifact key and names the kind [`SHARED_RUNTIME_KIND`], this machine's OS and
+/// architecture, and the file [`BINARY_NAME`]. The key is compiled into the host; nothing on
+/// the machine supplies it.
+pub type SignedManifest = fn(&Path) -> Result<SignedPayloadRecord, String>;
+
 /// The checks a host supplies because they need crates this one does not link. Plain function
 /// pointers: a host passes its own crates' functions.
 #[derive(Debug, Clone)]
@@ -67,6 +94,9 @@ pub struct HostChecks {
     /// Windows: `Ok` only when the file's Authenticode signature is trusted and its signer's
     /// common name is the one given. Never called on another platform.
     pub authenticode: fn(&Path, &str) -> Result<(), String>,
+    /// The signed runtime-artifact manifest's record of the payload. It is the artifact check
+    /// on a platform with no OS code signature (Linux), and is not called on Windows or macOS.
+    pub signed_manifest: SignedManifest,
 }
 
 static HOST_CHECKS: std::sync::OnceLock<HostChecks> = std::sync::OnceLock::new();
@@ -1315,10 +1345,22 @@ impl LocatorRoots {
             local_app_data
                 .as_ref()
                 .map(|base| PathBuf::from(base).join("Orthic Labs/Membrane/state"))
-        } else {
+        } else if cfg!(target_os = "macos") {
             home.as_ref().map(|home| {
                 PathBuf::from(home).join("Library/Application Support/Orthic Labs/Membrane/state")
             })
+        } else {
+            // Linux: `$XDG_DATA_HOME` when absolute, else `~/.local/share`, as Membrane's own
+            // state root resolves (`rightkit-fs` app dirs). Pulse has no Linux install, so
+            // there is no Helpers copy to look for.
+            profile("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .filter(|base| base.is_absolute())
+                .or_else(|| {
+                    home.as_ref()
+                        .map(|home| PathBuf::from(home).join(".local/share"))
+                })
+                .map(|base| base.join("Orthic Labs/Membrane/state"))
         };
         let mut pulse_helpers = Vec::new();
         if cfg!(windows) {
@@ -1543,21 +1585,100 @@ fn signature_check(path: &Path) -> Result<PathBuf, String> {
     (checks.authenticode)(path, ORTHIC_WINDOWS_SIGNER_CN).map(|()| path.to_path_buf())
 }
 
-/// No signed Membrane payload exists for another platform, so none is trusted there.
+/// A platform with no OS code signature. Nothing is checked here: [`artifact_digest`] applies
+/// the signed-manifest rule ([`signed_manifest_digest`]) to every candidate instead.
 #[cfg(not(any(target_os = "macos", windows)))]
-fn signature_check(_: &Path) -> Result<PathBuf, String> {
-    Err("no signing identity exists for Membrane on this platform".to_owned())
+fn signature_check(path: &Path) -> Result<PathBuf, String> {
+    Ok(path.to_path_buf())
+}
+
+/// The artifact rule of a platform with no OS code signature (Adrian, 9 December 2026,
+/// orthic#27 P5). `binary` is canonical and has passed the owner check. It is trusted only when
+/// all of these hold:
+/// - it is the shared runtime's copy, `<suite>/tools/membrane-runtime/current/membrane`,
+///   whoever named it (a resident that runs that copy is the same file);
+/// - that folder belongs to this user (or root) and no other user can write it, so the file
+///   cannot be swapped between the check and the run;
+/// - the host's [`SignedManifest`] check accepts the envelope stored in the folder;
+/// - the executable's SHA-256 and size are the ones that envelope records.
+fn signed_manifest_digest(
+    binary: &Path,
+    shared_runtime: Option<&Path>,
+    sha256_file: Sha256File,
+    signed_manifest: SignedManifest,
+) -> Result<String, String> {
+    let shared = shared_runtime
+        .ok_or_else(|| "the suite's shared runtime folder is unknown".to_owned())?
+        .canonicalize()
+        .map_err(|_| {
+            "no OS code signature exists on this platform, and the payload is not the shared \
+             runtime's copy"
+                .to_owned()
+        })?;
+    if binary.parent() != Some(shared.as_path())
+        || binary.file_name() != Some(std::ffi::OsStr::new(BINARY_NAME))
+    {
+        return Err(
+            "no OS code signature exists on this platform, and the payload is not the shared \
+             runtime's copy"
+                .to_owned(),
+        );
+    }
+    folder_owner_check(&shared)?;
+    let record = signed_manifest(&shared)?;
+    let (digest, size) = sha256_file(binary)
+        .map_err(|error| format!("cannot hash the payload ({})", error.kind()))?;
+    if !record.sha256.eq_ignore_ascii_case(&digest) {
+        return Err("the payload does not match the signed manifest's SHA-256".to_owned());
+    }
+    if record.size != size {
+        return Err("the payload does not match the signed manifest's size".to_owned());
+    }
+    Ok(format!("sha256:{digest}"))
+}
+
+#[cfg(unix)]
+fn folder_owner_check(folder: &Path) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(folder)
+        .map_err(|error| format!("cannot read the shared runtime's owner ({})", error.kind()))?;
+    // SAFETY: geteuid takes no arguments and cannot fail.
+    let me = unsafe { libc::geteuid() };
+    if meta.uid() != me && meta.uid() != 0 {
+        return Err("the shared runtime folder belongs to another user".to_owned());
+    }
+    if meta.mode() & 0o022 != 0 {
+        return Err("the shared runtime folder can be written by other users".to_owned());
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn folder_owner_check(_: &Path) -> Result<(), String> {
+    Err("the shared runtime folder's owner cannot be checked on this platform".to_owned())
 }
 
 /// `sha256:<hex>` of the executable. A shared runtime must also match the SHA-256 (and the
 /// size, when recorded) its installed `manifest.json` gives for [`BINARY_NAME`]; Pulse's own
 /// copy has no per-file manifest and stands on its code signature.
 fn artifact_digest(binary: &Path, source: PayloadSource) -> Result<Option<String>, String> {
-    artifact_digest_with(
+    let checks = HOST_CHECKS.get();
+    if cfg!(any(target_os = "macos", windows)) {
+        return artifact_digest_with(binary, source, checks.map(|checks| checks.sha256_file));
+    }
+    // No OS code signature on this platform: the signed manifest is the artifact check, for
+    // every source.
+    let checks = checks.ok_or_else(|| {
+        "the host installed no signed-manifest check, and this platform has no OS code signature"
+            .to_owned()
+    })?;
+    signed_manifest_digest(
         binary,
-        source,
-        HOST_CHECKS.get().map(|checks| checks.sha256_file),
+        checks.shared_runtime_dir.as_deref(),
+        checks.sha256_file,
+        checks.signed_manifest,
     )
+    .map(Some)
 }
 
 fn artifact_digest_with(
@@ -1947,5 +2068,169 @@ mod locator_tests {
             Ok(None)
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Stand-ins for the host's checks: the length decides the digest, and the signed record is
+    /// whatever `record.txt` in the folder says (`<sha256> <size>`); no such file is a manifest
+    /// that does not verify.
+    fn length_sha256(path: &Path) -> std::io::Result<(String, u64)> {
+        let len = std::fs::metadata(path)?.len();
+        Ok((format!("{len:064x}"), len))
+    }
+
+    fn record_from_folder(folder: &Path) -> Result<SignedPayloadRecord, String> {
+        let text = std::fs::read_to_string(folder.join("record.txt"))
+            .map_err(|_| "the signed manifest does not verify".to_owned())?;
+        let (sha256, size) = text.trim().split_once(' ').ok_or("bad record")?;
+        Ok(SignedPayloadRecord {
+            sha256: sha256.to_owned(),
+            size: size.parse().map_err(|_| "bad record")?,
+        })
+    }
+
+    #[cfg(unix)]
+    fn shared_folder(label: &str, payload: &[u8]) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = temp_dir(label).canonicalize().expect("canonical");
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let binary = folder.join(BINARY_NAME);
+        std::fs::write(&binary, payload).expect("payload");
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        (folder, binary)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn with_no_os_signature_only_the_shared_copy_that_matches_the_signed_manifest_is_trusted() {
+        use std::os::unix::fs::PermissionsExt;
+        let (folder, binary) = shared_folder("signed", b"thirteen byte");
+        let check = |binary: &Path, shared: Option<&Path>| {
+            signed_manifest_digest(binary, shared, length_sha256, record_from_folder)
+        };
+        let good = format!("{:064x} 13", 13);
+
+        // No verified envelope beside the payload: refused, whatever else holds.
+        assert_eq!(
+            check(&binary, Some(&folder)),
+            Err("the signed manifest does not verify".to_owned())
+        );
+        // An unsigned `manifest.json` that agrees with the payload is not a signed manifest.
+        let unsigned = serde_json::json!({
+            "files": [{"path": BINARY_NAME, "sha256": format!("{:064x}", 13), "size": 13}],
+        });
+        std::fs::write(folder.join("manifest.json"), unsigned.to_string()).expect("manifest");
+        assert!(check(&binary, Some(&folder)).is_err());
+
+        std::fs::write(folder.join("record.txt"), &good).expect("record");
+        assert_eq!(
+            check(&binary, Some(&folder)),
+            Ok(format!("sha256:{:064x}", 13))
+        );
+
+        // The signed record must be this payload's: another digest or size is refused.
+        std::fs::write(folder.join("record.txt"), format!("{:064x} 13", 14)).expect("record");
+        assert_eq!(
+            check(&binary, Some(&folder)),
+            Err("the payload does not match the signed manifest's SHA-256".to_owned())
+        );
+        std::fs::write(folder.join("record.txt"), format!("{:064x} 14", 13)).expect("record");
+        assert_eq!(
+            check(&binary, Some(&folder)),
+            Err("the payload does not match the signed manifest's size".to_owned())
+        );
+        std::fs::write(folder.join("record.txt"), &good).expect("record");
+
+        // The same bytes anywhere else are not the shared runtime's copy, even with a record
+        // beside them, and neither is another file name inside the shared folder.
+        let (elsewhere, copy) = shared_folder("signed-elsewhere", b"thirteen byte");
+        std::fs::write(elsewhere.join("record.txt"), &good).expect("record");
+        assert!(check(&copy, Some(&folder))
+            .expect_err("refused")
+            .contains("not the shared runtime's copy"));
+        let other_name = folder.join("membrane-other");
+        std::fs::write(&other_name, b"thirteen byte").expect("payload");
+        assert!(check(&other_name, Some(&folder)).is_err());
+        // With no suite root there is no shared runtime to be the copy of.
+        assert!(check(&binary, None).is_err());
+
+        // A folder other users can write lets the file be swapped after the check.
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o777)).expect("chmod");
+        assert_eq!(
+            check(&binary, Some(&folder)),
+            Err("the shared runtime folder can be written by other users".to_owned())
+        );
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        assert!(check(&binary, Some(&folder)).is_ok());
+
+        let _ = std::fs::remove_dir_all(&folder);
+        let _ = std::fs::remove_dir_all(&elsewhere);
+    }
+
+    /// The whole rule through [`verify_payload`], on the platform it is for. The payload is a
+    /// script that answers `where --json`; the host checks are this test's stand-ins, installed
+    /// once for the process (the other tests in this module pass folders of their own, which
+    /// are never the shared runtime, so they read the same with or without them).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_trusts_the_shared_runtime_by_its_signed_manifest_and_nothing_else() {
+        let (folder, binary) = shared_folder("linux-rule", b"");
+        let script = format!(
+            "#!/bin/sh\necho '{{\"schema\":\"membrane.where.v1\",\"binary\":\"{}\"}}'\n",
+            binary.display()
+        );
+        std::fs::write(&binary, &script).expect("payload");
+        let size = script.len() as u64;
+        assert!(install_host_checks(HostChecks {
+            shared_runtime_dir: Some(folder.clone()),
+            sha256_file: length_sha256,
+            authenticode: |_, _| Err("not Windows".to_owned()),
+            signed_manifest: record_from_folder,
+        }));
+        let shared = PayloadCandidate {
+            binary: binary.clone(),
+            source: PayloadSource::SharedRuntime,
+        };
+
+        // Installed but with no signed manifest: untrusted, and the script is not run.
+        let refusal = verify_payload(&shared).expect_err("no signed manifest");
+        assert_eq!(refusal.outcome, MembraneOutcome::Untrusted);
+        assert!(refusal.trust.owner_verified && !refusal.trust.artifact_verified);
+
+        std::fs::write(folder.join("record.txt"), format!("{size:064x} {size}")).expect("record");
+        let payload = verify_payload(&shared).expect("the signed shared runtime verifies");
+        assert_eq!(payload.binary, binary);
+        assert_eq!(payload.artifact_digest, Some(format!("sha256:{size:064x}")));
+        assert_eq!(payload.trust.refusal(), None);
+        // A resident that runs the shared copy names the same file, and it verifies the same.
+        assert!(verify_payload(&PayloadCandidate {
+            binary: binary.clone(),
+            source: PayloadSource::Resident,
+        })
+        .is_ok());
+
+        // A resident (or anything else) naming a binary outside the shared runtime is refused
+        // before it is run.
+        let (elsewhere, copy) = shared_folder("linux-rule-elsewhere", script.as_bytes());
+        std::fs::write(elsewhere.join("record.txt"), format!("{size:064x} {size}"))
+            .expect("record");
+        let refusal = verify_payload(&PayloadCandidate {
+            binary: copy,
+            source: PayloadSource::Resident,
+        })
+        .expect_err("not the shared copy");
+        assert_eq!(refusal.outcome, MembraneOutcome::Untrusted);
+        assert!(!refusal.trust.artifact_verified && !refusal.trust.protocol_verified);
+
+        // The payload changes after install: the signed record no longer matches.
+        std::fs::write(&binary, format!("{script}# changed\n")).expect("payload");
+        let refusal = verify_payload(&shared).expect_err("changed payload");
+        assert_eq!(refusal.outcome, MembraneOutcome::Untrusted);
+        assert_eq!(
+            refusal.detail,
+            "the payload does not match the signed manifest's SHA-256"
+        );
+
+        let _ = std::fs::remove_dir_all(&folder);
+        let _ = std::fs::remove_dir_all(&elsewhere);
     }
 }

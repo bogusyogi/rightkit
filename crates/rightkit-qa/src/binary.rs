@@ -32,9 +32,11 @@
 //! runs from a broker generation path.
 //!
 //! Every candidate must exist, be a regular file, be named `<bin>` (or `<bin>.exe`) and not be an installed app.
-//! A dev build is the `release` Cargo profile plus `qa-native` (GATE-CONTRACT GC-A07), so a `release` profile
-//! directory is accepted. What keeps a shipping artifact out is the control marker every candidate must carry:
-//! `right-release` refuses to seal or upload a build that has it, so a release-tier build has none.
+//! This lookup serves the legacy in-app service only (`door = "service"`). ADR-0005 revision 6 has one build and no
+//! QA copy: with `door = "owner"` the installed package output is launched in place and nothing here runs. For an
+//! app that has not moved, its QA build is the `release` Cargo profile plus its `qa-native` feature, so a `release`
+//! profile directory is accepted. What keeps a shipping artifact out is the control marker every candidate must
+//! carry: `right-release` refuses to seal or upload a build that has it, so a release-tier build has none.
 //!
 //! # Broker format
 //!
@@ -58,9 +60,9 @@ pub const QA_CONTROL_MARKER: &str = "RIGHTKIT-QA-CONTROL-SERVER-PRESENT";
 pub const STASH_DIR: &str = ".rightkit-qa-bin";
 /// Default pointer file name, relative to the app root.
 pub const POINTER_FILE: &str = ".rightkit-qa-app-binary";
-/// Profile directories the broker lookup reads. The dev build is the `release` profile plus `qa-native`
-/// (GATE-CONTRACT GC-A07); the older dev profiles stay readable. The control marker, not the directory,
-/// tells a QA build from a plain one.
+/// Profile directories the broker lookup reads, for the legacy in-app service: its QA build is the `release`
+/// profile plus the app's `qa-native` feature, and the older dev profiles stay readable. The control marker, not
+/// the directory, tells such a build from a plain one. The one build of ADR-0005 revision 6 is not looked up here.
 pub const DEV_PROFILES: [&str; 4] = ["release", "release-iterate", "debug", "dev"];
 
 /// Which source produced the path.

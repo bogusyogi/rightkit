@@ -1,8 +1,9 @@
 # Changelog
 
-## 0.3.4 (unpublished: waits for the owner's ruling on orthic#27)
+## 0.3.4 (unpublished: goes out with the Linux trust rule, orthic#27 P6)
 
 - Builds against `rightkit-memory-client` 0.2.0.
+- Linux trust for Membrane (orthic#27 P5): `host_options::set_membrane_signed_manifest_check` takes the app's check of the signed runtime-artifact manifest, which the Membrane locator uses on a platform with no OS code signature. A compiled value; an app that sets none has no trusted Membrane on Linux.
 - Clean under clippy 1.99 `-D warnings` at default features (#2135). The uncalled Membrane binding types are removed; `MembraneOutcomeV1` and its conversion stay.
 - R26: the host field in the terminal footer, headless output and stream event; the host id is the host's identity, not its state folder name (#2104).
 - WIR-2, APR-3, PSH-3, DEL-3, CCH-2, TUI-2, KRN-2 (R6, R24), CTX-2, LNK-2 and MBR-3: written behind switches that are off (#2025).

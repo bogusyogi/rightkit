@@ -15,16 +15,14 @@ build = ["rustright", "cargo", "build", "-p", "genright-engine"]
 # the runner takes the executable from the build's compiler-artifact message
 # (`rightkit-qa run --build`) or from --engine / RIGHTKIT_QA_ENGINE.
 
+# ADR-0005 revision 6: one build. The installed app is driven through the owner door of rightkit-control
+# (`control-<app>-owner`), which needs an owner pass for this machine (`right-ctl-pass mint`). There is no QA
+# build of the app, so no cargo feature and no `[ui] build`. Name the installed executable with `--ui-binary`,
+# `RIGHTKIT_QA_UI_BINARY` or `[ui] binaries`.
 [ui]
-binaries = { darwin = "target/debug/genright", windows = "target/debug/genright.exe" }
+door = "owner"
 window_label = "main"
 mode = "hidden"
-feature = "qa-native"
-package = "genright"
-build = ["rustright", "cargo", "build", "-p", "genright", "--features", "qa-native"]
-cargo_toml = "src-tauri/Cargo.toml"
-rust_sources = ["src-tauri/src/lib.rs"]
-package_json = "package.json"
 
 [audio]
 system_mute = true          # macOS: mute output for the run, restored afterwards
