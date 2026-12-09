@@ -5,7 +5,7 @@ The coding agent's host tools: file read, write, edit and patch, shell and PTY, 
 This is a different surface from `rightkit-agent-tools`, which is the synchronous tool contract, gate and `right-ctl` CLI every app uses over its control service. The two do not depend on each other.
 
 ```toml
-rightkit-agent-coding-tools = "0.1"
+rightkit-agent-coding-tools = "0.2"
 ```
 
 ```rust
