@@ -233,10 +233,13 @@ function helperFor(run) {
   if (!platform) throw new Error(`ownership key management unsupported platform: ${process.platform}`);
   const config = parse(readFileSync(path.join(here, "ownership-helper-paths.json"), "utf8"), "ownership helper config");
   const item = config?.schema === 1 ? config[platform] : null;
-  if (!item || !path.isAbsolute(item.path) || !HEX.test(item.sha256 ?? "")) throw new Error(`ownership helper config lacks a valid ${platform} entry`);
-  const bytes = readFileSync(item.path);
+  // The published package names the helper relative to the user's home ("~/..."), never by one machine's path;
+  // its pinned SHA-256 is what proves it is the helper.
+  const where = typeof item?.path === "string" && item.path.startsWith("~/") ? path.join(os.homedir(), ...item.path.slice(2).split("/")) : item?.path;
+  if (!item || typeof where !== "string" || !path.isAbsolute(where) || !HEX.test(item.sha256 ?? "")) throw new Error(`ownership helper config lacks a valid ${platform} entry`);
+  const bytes = readFileSync(where);
   if (sha(bytes) !== item.sha256) throw new Error("ownership native helper hash does not match pinned config");
-  return item.path;
+  return where;
 }
 function invokeHelper(run, helper, args, interactiveRun = run) {
   const interactive = ["--key-operation", "--enroll", "--enroll-root"].includes(args[0]);
