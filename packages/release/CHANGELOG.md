@@ -11,7 +11,7 @@ Bare-minimum hardening, Adrian's ruling K7 (orthic#35). One build: nothing here 
 
 The Linux owner key, Adrian's ruling K12 (bogusyogi/orthic#48): "we can do without owner key as long as that step is done before release without fail".
 
-- **`linux-owner-key.json` and `linux-owner-key.mjs`.** `packLinuxArtifacts` and `publishLinuxArtifacts` read the shipped bytes and refuse a Linux release that carries the development key `rightkit-control` trusts on Linux, or that lacks the owner's real Linux key. Until the owner has made that key, the record's `owner` is `null` and every Linux release is refused. Publishing re-reads each approved archive uncompressed, so an archive packed by an older version is refused too, and nothing is uploaded. A test holds the record's development key to the bytes compiled into `rightkit-control` (`linux-owner-key.test.mjs`).
+- **`linux-owner-key.json` and `linux-owner-key.mjs`.** `packLinuxArtifacts` and `publishLinuxArtifacts` read the shipped bytes and refuse a Linux release that carries any of the development keys `rightkit-control` trusts on Linux (one per cloud lane, listed with its lane in the record), or that lacks the owner's real Linux key. Until the owner has made that key, the record's `owner` is `null` and every Linux release is refused. Publishing re-reads each approved archive uncompressed, so an archive packed by an older version is refused too, and nothing is uploaded. A test holds the record's development keys to the list compiled into `rightkit-control`, in order (`linux-owner-key.test.mjs`).
 
 ## 0.6.99
 

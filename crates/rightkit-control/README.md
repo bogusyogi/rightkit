@@ -83,11 +83,17 @@ The home folder comes from the account database, never from `HOME` or `XDG_*`, s
 
 Linux has no security chip to hold a key, so the Linux key is a P-256 key whose private half is given to the QA runner as `RIGHTKIT_OWNER_KEY` (PKCS#8 DER, base64) on the machine or cloud environment that runs QA. Only the runner reads the variable: `rightkit-qa` signs a one-day pass bound to this machine id and user id (`right-ctl-pass mint`, or automatically at an owner-door launch) and starts the app with the variable removed. The app reads no variable of that name, and the check above is the same on all three systems. Without the variable no pass is minted and the door stays shut; a pass copied to another machine or account, an expired pass and a pass signed by any other key are refused by the app itself.
 
-While the Linux build is in development the key compiled in is a **development key** made in the cloud (ruling K12, bogusyogi/orthic#48), not the owner's. Three things keep it off released apps:
+While the Linux build is in development the keys compiled in are **development keys** (ruling K12, bogusyogi/orthic#48), not the owner's: `pass::LINUX_DEVELOPMENT_KEYS`, one per cloud lane that runs Linux journeys. `pass::verify` accepts a pass signed by an `OWNER_KEYS` key or, on Linux, by one of these. Three things keep them off released apps:
 
-- It is in `OWNER_KEYS` on Linux only, so no Windows or macOS build carries it or trusts it.
-- `@rightkit/release` refuses to pack or publish a Linux artifact whose bytes contain it, and refuses one that does not contain the owner's real Linux key (`linux-owner-key.json`, whose `owner` is empty until that key exists). Every Linux release is refused until then.
-- Before the first Linux release the owner makes the real key, its public half replaces the development key here and in `linux-owner-key.json`, and a new `rightkit-control` is published. Cloud runs then need a pass from the owner's key, as K9 says.
+- They are compiled in on Linux only, so no Windows or macOS build carries them or trusts them.
+- `@rightkit/release` refuses to pack or publish a Linux artifact whose bytes contain any of them, and refuses one that does not contain the owner's real Linux key (`linux-owner-key.json`, which lists the same development keys and whose `owner` is empty until that key exists). Every Linux release is refused until then.
+- Before the first Linux release the owner makes the real key, its public half goes in `OWNER_KEYS` and `linux-owner-key.json`, the development keys are removed, and a new `rightkit-control` is published. Cloud runs then need a pass from the owner's key, as K9 says.
+
+A lane adds its development key like this; the private half never leaves its session, and a lane that loses its session adds a new key and removes its old entry:
+
+1. `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -outform DER | base64 -w0 > k.b64` in the lane's own session; set `RIGHTKIT_OWNER_KEY="$(cat k.b64)"` for its QA runs.
+2. Print the public half with `base64 -d k.b64 | openssl pkey -inform DER -pubout -outform DER | tail -c 65 | od -An -v -tx1 | tr -d ' \n'`, and add it in one pull request: a commented entry in `LINUX_DEVELOPMENT_KEYS` (`src/pass/verify.rs`) and the same hex, with the lane's name, in `packages/release/linux-owner-key.json`. The release test fails if the two lists differ.
+3. The keys collected so far ship together in one `rightkit-control` release; the lane re-pins to it.
 
 ### Hidden windows on Linux
 

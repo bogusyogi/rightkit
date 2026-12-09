@@ -4,14 +4,7 @@ use std::time::SystemTime;
 use super::record::{OwnerPass, PassRecord};
 use super::{MachineFacts, PassError};
 
-/// The keys a pass may be signed with on this system. The Linux development key is trusted on
-/// Linux only, so no Windows or macOS build carries it.
-#[cfg(target_os = "linux")]
-pub const OWNER_KEYS: &[[u8; 65]] = &[DELL_TPM_KEY, MAC_SECURE_ENCLAVE_KEY, LINUX_DEVELOPMENT_KEY];
-
-/// The keys a pass may be signed with on this system. The Linux development key is trusted on
-/// Linux only, so no Windows or macOS build carries it.
-#[cfg(not(target_os = "linux"))]
+/// The owner's keys: a pass signed with one of them opens the owner door on every system.
 pub const OWNER_KEYS: &[[u8; 65]] = &[DELL_TPM_KEY, MAC_SECURE_ENCLAVE_KEY];
 
 const DELL_TPM_KEY: [u8; 65] = [
@@ -30,20 +23,28 @@ const MAC_SECURE_ENCLAVE_KEY: [u8; 65] = [
     0x80,
 ];
 
-/// The Linux development key (ruling K12, bogusyogi/orthic#48). While the Linux build is in
-/// development, cloud runs open the door with it: its private half is made in the cloud and given to
-/// the runner as `RIGHTKIT_OWNER_KEY`. It is not the owner's key, and no Linux release may carry it:
-/// `@rightkit/release` (`linux-owner-key.json`) refuses to pack or publish a Linux artifact that
-/// contains these bytes, and refuses one that lacks the owner's real Linux key. Before the first
-/// Linux release the owner makes that key and it replaces this one here.
+/// The Linux development keys (ruling K12, bogusyogi/orthic#48), trusted on Linux only, so no Windows
+/// or macOS build carries them. While the Linux build is in development, each cloud lane that runs
+/// Linux journeys makes its own key in its own session and adds only the public half here, one entry
+/// per lane with a comment naming it; the private half never leaves that session. A lane that loses
+/// its session adds a new key and its old entry is removed. No Linux release may carry any of these:
+/// `@rightkit/release` (`linux-owner-key.json`, which lists the same keys) refuses to pack or publish
+/// a Linux artifact that contains one, and refuses one that lacks the owner's real Linux key.
 #[cfg(target_os = "linux")]
-const LINUX_DEVELOPMENT_KEY: [u8; 65] = [
-    0x04, 0x11, 0x05, 0x9e, 0x23, 0xb8, 0xfc, 0x87, 0x26, 0x71, 0xc6, 0x48, 0x4b, 0xbd, 0x54, 0xe3,
-    0x66, 0x5c, 0x93, 0x90, 0x80, 0x71, 0x8f, 0xcc, 0x98, 0xb3, 0x5d, 0xaa, 0x2a, 0x85, 0x4b, 0x42,
-    0x22, 0x2d, 0x23, 0xf0, 0x99, 0x51, 0x3b, 0x5d, 0xa3, 0xc5, 0x54, 0xf7, 0x7b, 0x8b, 0x19, 0x13,
-    0x0a, 0x88, 0xff, 0x4e, 0xda, 0x5a, 0xf8, 0x42, 0x45, 0xd9, 0x3d, 0xf6, 0x99, 0x52, 0xb5, 0x4b,
-    0xdb,
+pub const LINUX_DEVELOPMENT_KEYS: &[[u8; 65]] = &[
+    // CodeRight cloud
+    [
+        0x04, 0x11, 0x05, 0x9e, 0x23, 0xb8, 0xfc, 0x87, 0x26, 0x71, 0xc6, 0x48, 0x4b, 0xbd, 0x54,
+        0xe3, 0x66, 0x5c, 0x93, 0x90, 0x80, 0x71, 0x8f, 0xcc, 0x98, 0xb3, 0x5d, 0xaa, 0x2a, 0x85,
+        0x4b, 0x42, 0x22, 0x2d, 0x23, 0xf0, 0x99, 0x51, 0x3b, 0x5d, 0xa3, 0xc5, 0x54, 0xf7, 0x7b,
+        0x8b, 0x19, 0x13, 0x0a, 0x88, 0xff, 0x4e, 0xda, 0x5a, 0xf8, 0x42, 0x45, 0xd9, 0x3d, 0xf6,
+        0x99, 0x52, 0xb5, 0x4b, 0xdb,
+    ],
 ];
+
+/// The Linux development keys: none outside Linux.
+#[cfg(not(target_os = "linux"))]
+pub const LINUX_DEVELOPMENT_KEYS: &[[u8; 65]] = &[];
 
 pub fn verify(
     record: &[u8],
@@ -52,7 +53,12 @@ pub fn verify(
     app: &str,
     now: SystemTime,
 ) -> Result<OwnerPass, PassError> {
-    verify_with_keys(OWNER_KEYS, record, signature, this, app, now)
+    let trusted: Vec<[u8; 65]> = OWNER_KEYS
+        .iter()
+        .chain(LINUX_DEVELOPMENT_KEYS)
+        .copied()
+        .collect();
+    verify_with_keys(&trusted, record, signature, this, app, now)
 }
 
 pub fn verify_with_keys(
