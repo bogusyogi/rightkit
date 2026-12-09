@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.2
+
+A defect that destroyed user work (bogusyogi/orthic#42, EFF-013). `git_write` `discard` forced a checkout of the given paths and stored no restore point, so the uncommitted work it overwrote could not be put back.
+
+- `discard` now stores a restore point for every file it overwrites before the checkout, in the session's history store, where file writes keep theirs. `undo_edit` on a discarded path writes the uncommitted bytes back exactly; a session rewind restores every discarded file and removes again a file the discard brought back.
+- With no restore point nothing is discarded: the call fails with `history_unavailable`. A changed path that is not a regular file (a symlink, a folder where a file was) is refused by name. Before 0.2.2 both were overwritten.
+- The checkout is limited to exactly the files that got a restore point: the tracked files under the given paths that are edited or deleted in the working tree. Untracked files are not touched, as before.
+- The discard stores an effect receipt before the first file is touched and finishes it after, like a file write (EFX-2), so a bounded `undo_edit` of an earlier receipt is refused once a discard has touched the path.
+- Result: `effect` gains `discarded` (the files overwritten, relative to the repository), `restorePoints` and `undo`. `paths` and `applied` are unchanged. A discard of paths with nothing to discard answers `applied: true` with `discarded: []`.
+- The full tool description no longer says a discard loses uncommitted edits permanently.
+
+No public item is removed or re-typed. Compiled and tested on Linux by GitHub CI only; not run on Windows or macOS when written.
+
 ## 0.2.1
 
 Additive: no public item is removed or re-typed, and a host that sets none of the new options behaves exactly as 0.2.0 does, except where an item below says otherwise. Written and reviewed by reading; not compiled when written.

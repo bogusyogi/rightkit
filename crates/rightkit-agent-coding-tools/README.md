@@ -5,7 +5,7 @@ The coding agent's host tools: file read, write, edit and patch, shell and PTY, 
 This is a different surface from `rightkit-agent-tools`, which is the synchronous tool contract, gate and `right-ctl` CLI every app uses over its control service. The two do not depend on each other.
 
 ```toml
-rightkit-agent-coding-tools = "0.1"
+rightkit-agent-coding-tools = "0.2"
 ```
 
 ```rust
@@ -23,6 +23,16 @@ use rightkit_agent_coding_tools::registry::ToolRegistry;
 | `test-support` | Test doubles for dependents |
 
 A host that must not let the environment choose a program, an endpoint, a data folder or weaken a control turns the read off once at start-up: `tool_options::{set_node_env_disabled, set_browser_no_sandbox_env_disabled, set_context7_api_base_env_disabled, set_web_search_url_env_disabled, set_skills_dir_env_disabled, set_resource_profile_env_disabled, set_workspace_trust_store_env_disabled, set_send_message_fixed_dir}` and `shell::set_sandbox_tier_env_disabled`. The variable is then not read at all. Each setter returns `false` when a choice was already made. See CHANGELOG 0.2.1 for every environment name the crate can read.
+
+## Git discard and undo
+
+`git_write` `discard` overwrites working-tree files with their staged content, so it destroys uncommitted work unless a restore point exists. The rule:
+
+- Before the forced checkout, a restore point is stored for every file the discard overwrites (a tracked file that is edited or deleted in the working tree), in the session's history store (`rightkit-agent-engine-history`), where file writes keep theirs. The tool stores it itself, so the rule holds for a caller that is not the engine's write path.
+- With no restore point, nothing is discarded: the call fails with `history_unavailable`, or with a refusal that names the file when it is not a regular file.
+- The checkout is limited to exactly the files that got a restore point. Untracked files are never touched.
+- `undo_edit` on a discarded path writes the uncommitted bytes back exactly, under its usual checks (it refuses if the file changed since the discard). A session rewind restores every discarded file and removes again a file the discard brought back.
+- The discard has an effect receipt stored before the first file is touched, like a file write.
 
 Moved from `rightkit-agent-tools::coding_tools` (see CHANGELOG).
 

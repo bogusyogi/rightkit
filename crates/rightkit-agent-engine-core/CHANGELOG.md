@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- Prompt-cache plumbing (CCH-2, behind options that are off by default, #2025): `WarmStartPolicy`, `set_concurrent_sharing` and `concurrent_sharing_enabled`, `answer_side_question`, `elided_read_notice`; registration lines for the CodeRight halves; a checked division for the prompt-size permille (clippy 1.99). Additive.
+- Released because `main` carried these changes unpublished under the 0.2.1 version number, and `rightkit-agent-server` 0.3.4 uses them: its package verify against crates.io failed (qualify run 48271050836).
+
 ## 0.2.1
 
 - New host option `verify_path_env_disabled` (default `false`, behaviour unchanged): when set, the verifiers do not read `<PREFIX>_VERIFY_PATH` and resolve executables on `PATH` only, so a host's release build can refuse an environment variable that chooses which programs the verifiers run.

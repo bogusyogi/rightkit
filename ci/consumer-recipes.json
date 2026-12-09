@@ -2562,7 +2562,7 @@
       "files": {
         "Cargo.toml": "404148d5004b5e59bd506c1c4000e17c59e8610b63d753e3d8e7a8c5d2867e02",
         "README.md": "88ef4a07a2bd563cdb00ab9cb3a40214eee67892928d26fb7f09d2e4caf16ef0",
-        "src/main.rs": "a459fd9ad0a42c412d5a3593472e45fe1fedf1644f609322dab7f5580b57d91e"
+        "src/main.rs": "0753109093b9d045cdd485b669731915d79d50ee3c694ffa9cd121dea6370415"
       },
       "aggregateSha256": "c8fd67709a77fcac12ca27cfd2035d2aba0f2291d6dc03a99eaba968df7c63d0"
     },
@@ -2735,7 +2735,7 @@
       "pkId": "PK26",
       "id": "ci/consumers/rightkit-llm/src/main.rs",
       "files": {
-        "Cargo.toml": "a3409badef5dae9b19f099efd4b0f9dbf759f0ce6d56afdd5d7ba3540143fad3",
+        "Cargo.toml": "7fd499a986f6d32c31dc34599adebb9ec8ae521a0dce279f07147bc2abb5ab33",
         "README.md": "b6615409fe6230ce89f536708e07002b33df0b9712c828baca6335480662e47a",
         "src/main.rs": "af9e5de71bcd646a770d34f76853e42621347b156f0a5cd6e440f138022c36fa"
       }
@@ -2744,7 +2744,7 @@
       "pkId": "PK28",
       "id": "ci/consumers/rightkit-agents/src/main.rs",
       "files": {
-        "Cargo.toml": "db63a6ac1aec69838d9882838888ad67edaf3e95da685cd59457295255110531",
+        "Cargo.toml": "93566cbebce8e2368e8a72ad20a4e644c0dcebbdbc8ccc4adc604964ec2e9181",
         "README.md": "a67aa3abc0e051a43df83f7379b20291d9187b0b1f89454ef8f471ed292668d3",
         "src/main.rs": "ecefa9a7d508dfb7efa7ffd77f10ac4bee2332a5ee827cf03cde6aecb5f58fee"
       }
@@ -3151,7 +3151,7 @@
       "pkId": "PK70",
       "id": "ci/consumers/rightkit-agent-engine-runtime-middleware/src/main.rs",
       "files": {
-        "Cargo.toml": "041ea5dfc57fe2b18a1bdac307cf3d01b0b00b4eee3d82771e0a9375d0d3047e",
+        "Cargo.toml": "1501f70d3db9db6f6cf25d7e69aec6cdbdd19271c276cbad2b2990638c3ebe16",
         "README.md": "5347c55dd098253a2bac59ffc13cabaa887b142bafb061060d2dc6a4ea80e8b1",
         "src/main.rs": "5d5b6741db83d4a77ac24f5834d93c54988acddd83f761c398332118548c1669"
       }
@@ -3169,7 +3169,7 @@
       "pkId": "PK72",
       "id": "ci/consumers/rightkit-agent-engine-storage/src/main.rs",
       "files": {
-        "Cargo.toml": "366af1e094d947f4c33d181d70b08315103c3c72a92b2d8bbbbbd0af8d9b0120",
+        "Cargo.toml": "a740caebc240b69e2a9c6d0a6526f15643f91fd47c75dc4fd28fc107f14ec6f1",
         "README.md": "87416d0dd7f08d0d3414ecd4dcd45b2b3d4578de79b5718dc6705ecf52f2f223",
         "src/main.rs": "34c4f1d01e4517ccec978d423dd5aa14db206470a14ba37017a6d45a4455cfd8"
       }
@@ -3205,7 +3205,7 @@
       "pkId": "PK76",
       "id": "ci/consumers/rightkit-agent-policy/src/main.rs",
       "files": {
-        "Cargo.toml": "f491696032c2584d46e3567ef77442ac3a450c220397b4495eb539d2600fdc46",
+        "Cargo.toml": "32057d9fd0eec2a04fd07e3e77e7816beb78880bda0cd6fd41bc19708330f886",
         "README.md": "0d56bc71f8d661798528b7155ef64b35aa5aeb57eb2989dbf4e5e61e06f3e8da",
         "src/main.rs": "9c3d91141942b148bd5c04aeee1c469ceb7b7fe7f934f60436ffd9e8685599b3"
       }
@@ -3558,7 +3558,7 @@
       "pkId": "PK119",
       "id": "ci/consumers/rightkit-terminal-ui/src/main.rs",
       "files": {
-        "Cargo.toml": "9eddcca7a46dd72a469331dd467dd3e43efaa54602720c28010685def0baf523",
+        "Cargo.toml": "f9b2fac64620c2bb05e65d29ecff72facdc8bcd331807eaaa95e5ab9fe78d0c0",
         "README.md": "e76b805aff8f58bf541d4bdbf4f09d376673115f77ba4b479241df4107cc3335",
         "src/main.rs": "088859e4a5f4473575e8980cb07d25b618c4e907d636ed7f8884b710c0fae7c5"
       }
@@ -3805,7 +3805,7 @@
       "pkId": "PK154",
       "id": "ci/consumers/rightkit-agent-engine-core/src/main.rs",
       "files": {
-        "Cargo.toml": "0eabfa3df4596c6a61892f1f2ea0e3d362372d7f27f1575b2002f9f90457fc81",
+        "Cargo.toml": "0a2adb37dd821ffb7cd2660f5791b9f19d8ec2efee23e6d25e875960ef15b91e",
         "README.md": "fec1f84333d677725e9c5f37281264f6e94f98573a36c1c71bd61f3af940d318",
         "src/main.rs": "02b9514066b4ac2d5bc5f6a2b43592073330373b8e14d3f06046ca2422c18da8"
       }
@@ -4418,7 +4418,7 @@
       "pkId": "PK251",
       "id": "ci/consumers/rightkit-agent-coding-tools/src/main.rs",
       "files": {
-        "Cargo.toml": "29b5e76d0992b2ef768ee66bd8953fe9f27565862c5d568dd6a5d9ed5f07e64d",
+        "Cargo.toml": "bb5ced869d05665cfe115f8bffc8d4bfc53617e20b5e9a79d031502a8f8d0860",
         "README.md": "869a94a5e9d713d8a403923427381947e95f3b61ab0ebea9ec8d28a851b036b7",
         "src/main.rs": "84a6ef8ee020b776525e6efd185c1e649458f162e44450a3d5df504951d37273"
       }

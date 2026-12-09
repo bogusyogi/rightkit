@@ -63,8 +63,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rightkit_android::supported_abis(),
         vec!["arm64-v8a".to_string(), "x86_64".to_string()]
     );
-    assert_eq!(rightkit_android::bridge_version(), "0.3.6");
+    assert_eq!(rightkit_android::bridge_version(), "0.3.7");
 
-    println!("OK rightkit-android 0.3.6 (registry consumer)");
+    println!("OK rightkit-android 0.3.7 (registry consumer)");
     Ok(())
 }

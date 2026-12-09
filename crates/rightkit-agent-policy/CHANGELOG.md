@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.5
+
+- Daemon self-protection: `set_daemon_self_protection`, `daemon_self_protection`, `register_protected_state_path`, `daemon_self_protection_reason` and `daemon_self_protection_exec_reason` (SBX-2, written behind a switch that is off by default, #2025). `sandbox_denial_prompt` and `SandboxDenialPrompt` (DLG-3, same). Additive: with the switch off, behaviour is that of 0.2.4. `rightkit-agent-coding-tools` 0.2.2 calls the new functions, so it needs this release.
+- Released because `main` carried these changes unpublished under the 0.2.4 version number, and `rightkit-agent-server` 0.3.4 uses them: its package verify against crates.io failed (qualify run 48271050836).
+
 ## 0.2.4
 
 - New `exec_reason(program, args, cwd)` checks what is about to be executed (the script file an interpreter will run, or the program file itself) with the destructive guard, so write-then-run forms through `split` or an interpreter are refused at launch (CodeRight #457 item 3, decision D6).

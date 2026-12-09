@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+- Windows job best effort is never silent (rightkit#2108, rightkit#2149): uncapped vendor launches are counted and reported (`UncappedChildren`, `set_windows_suspended_launch`). Delegate capability reports (`delegate_capabilities`: `DelegateCapabilityReport`, `DelegateCapability`, `CapabilitySupport`, `DELEGATE_CAPABILITY_NAMES`) and registration lines for the CodeRight halves (DLG-3, #2025). Additive.
+- Released because `main` carried these changes unpublished under the 0.3.0 version number, and `rightkit-agent-server` 0.3.4 uses them: its package verify against crates.io failed (qualify run 48271050836).
+
 ## 0.3.0
 
 Breaking, with no call site in this repository: `driver_host::claude_harness::HarnessSpawner` and `ClaudeHarnessSupervisor` take CodeRight's `ChildSupervisor` design (below), so `ClaudeRootRuntime::open` takes the new spawner type; `driver_host::cli_runtime::account_identity::SubscriptionAccount` gains three public fields. `rightkit-agent-server`, the only dependent that uses `driver_host`, builds none of these and names no re-typed item. The `driver_host` module is now a superset of CodeRight's private crate `coderight-driver-host` for a host that sets the options below. Nothing here was compiled or run; the gate is the first compile.

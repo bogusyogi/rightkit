@@ -20,7 +20,7 @@ impl Tool for GitWriteTool {
 
     fn description(&self) -> &str {
         if crate::tool_options::git_write_full_description() {
-            "Guarded Git mutations (stage, unstage, discard, commit, push, init, set_remote, branch_create, branch_switch, branch_delete) with exact repository/path/ref/remote inputs and machine-readable approval/effect receipts. Destructive: discard overwrites the working-tree files at the given paths with their staged content, permanently losing uncommitted edits; branch_delete with force deletes an unmerged branch. Force and wildcard pushes are refused."
+            "Guarded Git mutations (stage, unstage, discard, commit, push, init, set_remote, branch_create, branch_switch, branch_delete) with exact repository/path/ref/remote inputs and machine-readable approval/effect receipts. discard overwrites the working-tree files at the given paths with their staged content; it first stores a restore point for every file it overwrites, so undo_edit on that path (or a session rewind) puts the uncommitted content back, and it is refused when no restore point can be stored. Destructive: branch_delete with force deletes an unmerged branch. Force and wildcard pushes are refused."
         } else {
             "Guarded Git stage, commit, and push with exact repository/path/ref/remote inputs and machine-readable approval/effect receipts. Force and wildcard pushes are refused."
         }
@@ -106,6 +106,27 @@ impl Tool for GitWriteTool {
             };
         }
 
+        if operation == "discard" {
+            // Its own path: it awaits the effect receipt, and no repository handle is held
+            // across an await.
+            return match discard(&args, ctx).await {
+                Ok((repository, effect)) => ToolResult::ok(
+                    json!({
+                        "operation": operation,
+                        "repository": repository,
+                        "approval": {
+                            "permissionMode": format!("{:?}", ctx.permission_mode),
+                            "explicit": ctx.durable_write_approved,
+                            "policySource": verdict.policy_source
+                        },
+                        "effect": effect
+                    })
+                    .to_string(),
+                ),
+                Err(error) => ToolResult::error(error),
+            };
+        }
+
         let repo = match crate::git_read::open_workspace_repository(args["repo_path"].as_str(), ctx)
         {
             Ok(repo) => repo,
@@ -114,7 +135,6 @@ impl Tool for GitWriteTool {
         let result = match operation {
             "stage" => stage(&repo, &args),
             "unstage" => unstage(&repo, &args),
-            "discard" => discard(&repo, &args),
             "commit" => commit(&repo, &args),
             "push" => push(&repo, &args, ctx.github_token.as_deref()),
             "set_remote" => set_remote(&repo, &args),
@@ -441,22 +461,290 @@ fn unstage(repo: &Repository, args: &Value) -> Result<Value, String> {
     Ok(json!({"paths": requested, "applied": true}))
 }
 
-/// ENG-50: discard exact working-tree paths back to the index (staged) content.
-/// A path with no index entry is simply left alone rather than guessed at.
-fn discard(repo: &Repository, args: &Value) -> Result<Value, String> {
-    let requested = paths(args)?;
-    let preview = args["preview"].as_bool().unwrap_or(false);
-    if preview {
-        return Ok(json!({"paths": requested, "preview": true, "applied": false}));
+/// One working-tree file a discard overwrites.
+struct DiscardFile {
+    /// Relative to the repository root, as libgit2 names it.
+    repo_path: String,
+    /// The same file as the file tools name it (below the session's workspace root), so its
+    /// restore point and receipts are the ones `undo_edit` looks up.
+    path: std::path::PathBuf,
+    /// What the file held before the discard; `Missing` when it was deleted in the working tree.
+    before: crate::file_service::ExpectedPreimage,
+}
+
+/// What a discard of the requested paths will do, worked out before anything is touched.
+struct DiscardPlan {
+    repository: String,
+    requested: Vec<String>,
+    files: Vec<DiscardFile>,
+}
+
+/// The tracked working-tree files under `requested` that differ from the index (edited, deleted
+/// or changed type): exactly what a forced checkout of those paths overwrites. Untracked files
+/// are not touched by the checkout and are not listed.
+fn discard_files(repo: &Repository, requested: &[String]) -> Result<Vec<String>, String> {
+    let mut options = git2::StatusOptions::new();
+    options
+        .show(git2::StatusShow::Workdir)
+        .include_untracked(false)
+        .include_ignored(false);
+    for path in requested {
+        options.pathspec(path.as_str());
     }
+    let statuses = repo
+        .statuses(Some(&mut options))
+        .map_err(|error| format!("Read status: {error}"))?;
+    let overwritten = git2::Status::WT_MODIFIED
+        | git2::Status::WT_DELETED
+        | git2::Status::WT_TYPECHANGE
+        | git2::Status::WT_RENAMED;
+    let mut files = Vec::new();
+    for entry in statuses.iter() {
+        if !entry.status().intersects(overwritten) {
+            continue;
+        }
+        let path = entry.path().map_err(|_| {
+            "Discard: a changed path is not valid UTF-8, so no restore point could name it; nothing was discarded.".to_string()
+        })?;
+        files.push(path.to_string());
+    }
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
+fn discard_plan(args: &Value, ctx: &ToolContext) -> Result<DiscardPlan, String> {
+    let repo = crate::git_read::open_workspace_repository(args["repo_path"].as_str(), ctx)?;
+    let requested = paths(args)?;
+    let repository = repository_identity(&repo);
+    if args["preview"].as_bool().unwrap_or(false) {
+        return Ok(DiscardPlan {
+            repository,
+            requested,
+            files: Vec::new(),
+        });
+    }
+    let workdir = repo
+        .workdir()
+        .ok_or_else(|| "Discard: the repository has no working tree.".to_string())?
+        .to_path_buf();
+    // Where the repository sits below the session's workspace root, so each file is named as the
+    // file tools name it: `<workspace root>/<relative path>`, whatever form libgit2 reports.
+    let canonical_root = ctx
+        .workspace_root
+        .canonicalize()
+        .unwrap_or_else(|_| ctx.workspace_root.clone());
+    let below_root = workdir
+        .canonicalize()
+        .map_err(|error| format!("Resolve repository '{}': {error}", workdir.display()))?
+        .strip_prefix(&canonical_root)
+        .map_err(|_| "Discard: the repository is outside the workspace root.".to_string())?
+        .to_path_buf();
+    let mut files = Vec::new();
+    for repo_path in discard_files(&repo, &requested)? {
+        let on_disk = workdir.join(&repo_path);
+        // A restore point holds a regular file's bytes. Anything else (a symlink, a folder where
+        // a file was) is refused rather than overwritten with nothing to restore it from.
+        match std::fs::symlink_metadata(&on_disk) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => {
+                return Err(format!(
+                    "Discard refused: '{repo_path}' is not a regular file, so no restore point can be stored for it; nothing was discarded."
+                ))
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // The file is gone. Where one of its folders is now something else (a file
+                // sits where the folder was), bringing the file back would remove that thing,
+                // and it has no restore point. Unix reports this case as an error above;
+                // Windows reports the file as missing, so it is checked here.
+                let mut folder = on_disk.parent();
+                while let Some(current) = folder {
+                    if current == workdir.as_path() || !current.starts_with(&workdir) {
+                        break;
+                    }
+                    let replaced = std::fs::symlink_metadata(current)
+                        .is_ok_and(|metadata| !metadata.is_dir());
+                    if replaced {
+                        return Err(format!(
+                            "Discard refused: a folder of '{repo_path}' is no longer a folder, so no restore point can be stored for what is there; nothing was discarded."
+                        ));
+                    }
+                    folder = current.parent();
+                }
+            }
+            Err(error) => {
+                return Err(format!(
+                    "Discard refused: '{repo_path}' could not be inspected ({error}); nothing was discarded."
+                ))
+            }
+        }
+        let path = crate::read_file::resolve_in_workspace(
+            &below_root.join(&repo_path).to_string_lossy(),
+            &ctx.workspace_root,
+        )?;
+        let before = ctx
+            .file_service
+            .observe_preimage(&path)
+            .map_err(|error| format!("Discard refused: {error}; nothing was discarded."))?;
+        files.push(DiscardFile {
+            repo_path,
+            path,
+            before,
+        });
+    }
+    Ok(DiscardPlan {
+        repository,
+        requested,
+        files,
+    })
+}
+
+/// The forced checkout itself, limited to the exact files the plan stored restore points for.
+fn discard_checkout(args: &Value, ctx: &ToolContext, files: &[DiscardFile]) -> Result<(), String> {
+    let repo = crate::git_read::open_workspace_repository(args["repo_path"].as_str(), ctx)?;
     let mut checkout = git2::build::CheckoutBuilder::new();
-    checkout.force();
-    for path in &requested {
-        checkout.path(path.as_str());
+    checkout.force().disable_pathspec_match(true);
+    for file in files {
+        checkout.path(file.repo_path.as_str());
     }
     repo.checkout_index(None, Some(&mut checkout))
-        .map_err(|error| format!("Discard: {error}"))?;
-    Ok(json!({"paths": requested, "applied": true}))
+        .map_err(|error| format!("Discard: {error}"))
+}
+
+/// ENG-50: discard exact working-tree paths back to the index (staged) content.
+/// A path with no index entry is simply left alone rather than guessed at.
+///
+/// EFF-013: the discard overwrites uncommitted work, so it stores a restore point for every file
+/// it overwrites before the forced checkout, in the session's history store, where file writes
+/// keep theirs. `undo_edit` on such a path, or a session rewind, puts the uncommitted bytes back.
+/// The tool stores the restore point itself (it does not rely on `Tool::write_targets`): the files
+/// are known only once the repository's status is read, and a caller that is not the engine's
+/// write path must not be able to discard without one. With no restore point nothing is discarded.
+async fn discard(args: &Value, ctx: &ToolContext) -> Result<(String, Value), String> {
+    let plan = discard_plan(args, ctx)?;
+    if args["preview"].as_bool().unwrap_or(false) {
+        return Ok((
+            plan.repository,
+            json!({"paths": plan.requested, "preview": true, "applied": false}),
+        ));
+    }
+    if plan.files.is_empty() {
+        // Nothing under these paths differs from the index: there is nothing to overwrite.
+        return Ok((
+            plan.repository,
+            json!({"paths": plan.requested, "applied": true, "discarded": []}),
+        ));
+    }
+    let targets: Vec<std::path::PathBuf> =
+        plan.files.iter().map(|file| file.path.clone()).collect();
+    let store = rightkit_agent_engine_history::HistoryStore::new(
+        &ctx.workspace_root,
+        rightkit_agent_config::state_dir_name(),
+        &ctx.session_id,
+    );
+    if let Err(error) = store.snapshot_targets(&targets) {
+        // Entries written for earlier files of this call hold what is still on disk; recording
+        // the unchanged state drops them.
+        let _ = store.record_after_targets(&targets);
+        return Err(error);
+    }
+    // EFX-2: the receipt is stored before a file is touched. If it cannot be stored the effect is
+    // not attempted, because a crash could not then be told from a finished discard.
+    let receipt_id = match crate::effect_receipt_store::begin_effect(
+        &ctx.session_id,
+        targets.clone(),
+        "git_write discard begun",
+    )
+    .await
+    {
+        Ok(id) => id,
+        Err(error) => {
+            let _ = store.record_after_targets(&targets);
+            return Err(format!(
+                "Nothing was discarded: the effect receipt could not be stored first ({error})."
+            ));
+        }
+    };
+    let outcome = discard_checkout(args, ctx, &plan.files);
+    // Whatever the checkout did, record the state it left: a rewind checks it, and an entry
+    // for a file the checkout did not change is dropped.
+    for path in store.record_after_targets(&targets) {
+        tracing::warn!(
+            session_id = %ctx.session_id,
+            path = %path.display(),
+            "history: the state after a discard was not recorded; a rewind will not verify this file"
+        );
+    }
+    // The file service's own ledger, so undo_edit can tell that a file still holds what this
+    // discard left before it writes the restore point back.
+    let mut unrecorded = Vec::new();
+    for file in &plan.files {
+        let changed = ctx
+            .file_service
+            .observe_preimage(&file.path)
+            .map(|now| now != file.before)
+            .unwrap_or(true);
+        if !changed {
+            continue;
+        }
+        let before = match &file.before {
+            crate::file_service::ExpectedPreimage::Revision(revision) => Some(revision.clone()),
+            crate::file_service::ExpectedPreimage::Missing => None,
+        };
+        if ctx
+            .file_service
+            .record_external_mutation(
+                crate::file_service::MutationIntentKind::Restore,
+                &file.path,
+                before,
+            )
+            .is_err()
+        {
+            unrecorded.push(file.repo_path.clone());
+        }
+    }
+    let discarded: Vec<&str> = plan
+        .files
+        .iter()
+        .map(|file| file.repo_path.as_str())
+        .collect();
+    match outcome {
+        Ok(()) => {
+            crate::effect_receipt_store::finish_effect(
+                &ctx.session_id,
+                receipt_id,
+                format!("git_write discard: {}", discarded.join(", ")),
+                crate::effect_receipt_store::EffectResult::Success,
+            )
+            .await;
+            for file in &plan.files {
+                crate::lsp_notify::document_mutated(&ctx.workspace_root, &file.path).await;
+            }
+            let mut effect = json!({
+                "paths": plan.requested,
+                "applied": true,
+                "discarded": discarded,
+                "restorePoints": plan.files.len(),
+                "undo": "undo_edit on a discarded path restores its uncommitted content (a file the discard brought back is removed again by a session rewind)."
+            });
+            if !unrecorded.is_empty() {
+                effect["undoUnavailable"] = json!(unrecorded);
+            }
+            Ok((plan.repository, effect))
+        }
+        Err(error) => {
+            crate::effect_receipt_store::finish_effect(
+                &ctx.session_id,
+                receipt_id,
+                format!("git_write discard failed: {error}"),
+                crate::effect_receipt_store::EffectResult::Error(error.clone()),
+            )
+            .await;
+            Err(format!(
+                "{error}. A restore point was stored for each file first; undo_edit restores any file the discard did overwrite."
+            ))
+        }
+    }
 }
 
 fn is_dirty(repo: &Repository) -> Result<bool, String> {
@@ -555,4 +843,234 @@ fn repository_identity(repo: &Repository) -> String {
         .unwrap_or_else(|_| repo.path().to_path_buf())
         .display()
         .to_string()
+}
+
+#[cfg(test)]
+mod discard_restore_point_tests {
+    //! EFF-013: the agent's git discard overwrites uncommitted work. It must leave a restore point
+    //! first, as file writes do, so an undo puts the work back exactly.
+    use super::*;
+    use rightkit_agent_engine_history::HistoryStore;
+    use rightkit_agent_policy::WorkspaceTrust;
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    const COMMITTED: &[u8] = b"committed\n";
+    /// Not valid UTF-8, so the restore is shown to be byte-exact.
+    const UNCOMMITTED: &[u8] = b"uncommitted work \xff\xfe\n";
+
+    fn session(label: &str) -> String {
+        let ns = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        format!("eff013-{label}-{}-{ns}", std::process::id())
+    }
+
+    fn now_ns() -> u128 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    }
+
+    /// A repository with `a.txt` and `b.txt` committed, then `a.txt` edited and `b.txt` deleted in
+    /// the working tree, neither staged.
+    fn repo_with_uncommitted_work() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // Canonical, as the engine's workspace root is: macOS answers /private/var for /var.
+        let root = dir.path().canonicalize().expect("canonical root");
+        let repo = Repository::init(&root).expect("init");
+        // A machine-wide core.autocrlf (Git for Windows sets it) would rewrite line endings on
+        // checkout and change the bytes these tests compare.
+        repo.config()
+            .expect("config")
+            .set_bool("core.autocrlf", false)
+            .expect("autocrlf off");
+        std::fs::write(root.join("a.txt"), COMMITTED).expect("write a");
+        std::fs::write(root.join("b.txt"), COMMITTED).expect("write b");
+        let mut index = repo.index().expect("index");
+        index.add_path(Path::new("a.txt")).expect("add a");
+        index.add_path(Path::new("b.txt")).expect("add b");
+        index.write().expect("write index");
+        let tree = repo
+            .find_tree(index.write_tree().expect("write tree"))
+            .expect("tree");
+        let who = git2::Signature::now("Test", "test@example.invalid").expect("signature");
+        repo.commit(Some("HEAD"), &who, &who, "first", &tree, &[])
+            .expect("commit");
+        std::fs::write(root.join("a.txt"), UNCOMMITTED).expect("edit a");
+        std::fs::remove_file(root.join("b.txt")).expect("delete b");
+        (dir, root)
+    }
+
+    fn ctx(root: &Path, label: &str) -> ToolContext {
+        ToolContext::new(
+            session(label),
+            root,
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        )
+    }
+
+    fn history(root: &Path, ctx: &ToolContext) -> HistoryStore {
+        HistoryStore::new(
+            root,
+            rightkit_agent_config::state_dir_name(),
+            &ctx.session_id,
+        )
+    }
+
+    #[tokio::test]
+    async fn undo_edit_restores_what_a_discard_overwrote() {
+        let (_dir, root) = repo_with_uncommitted_work();
+        let ctx = ctx(&root, "undo");
+
+        let discarded = GitWriteTool
+            .execute(json!({"operation": "discard", "paths": ["a.txt"]}), &ctx)
+            .await;
+        assert!(!discarded.is_error, "{}", discarded.content);
+        assert_eq!(
+            std::fs::read(root.join("a.txt")).expect("read a"),
+            COMMITTED
+        );
+
+        let undone = crate::undo_edit::UndoEditTool
+            .execute(json!({"path": "a.txt"}), &ctx)
+            .await;
+        assert!(!undone.is_error, "{}", undone.content);
+        assert_eq!(
+            std::fs::read(root.join("a.txt")).expect("read a"),
+            UNCOMMITTED,
+            "the undo must put back the uncommitted bytes exactly"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rewind_restores_what_a_discard_overwrote_and_removes_what_it_brought_back() {
+        let (_dir, root) = repo_with_uncommitted_work();
+        let ctx = ctx(&root, "direct");
+        let cutoff = now_ns();
+
+        let discarded = GitWriteTool
+            .execute(
+                json!({"operation": "discard", "paths": ["a.txt", "b.txt"]}),
+                &ctx,
+            )
+            .await;
+        assert!(!discarded.is_error, "{}", discarded.content);
+        assert_eq!(
+            std::fs::read(root.join("a.txt")).expect("read a"),
+            COMMITTED
+        );
+        assert_eq!(
+            std::fs::read(root.join("b.txt")).expect("read b"),
+            COMMITTED
+        );
+
+        let report = history(&root, &ctx).restore_since(&root, cutoff);
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(
+            std::fs::read(root.join("a.txt")).expect("read a"),
+            UNCOMMITTED
+        );
+        assert!(
+            !root.join("b.txt").exists(),
+            "the file the discard brought back is deleted again by the rewind"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_discard_stores_one_restore_point_per_file_and_only_for_changed_files() {
+        let (_dir, root) = repo_with_uncommitted_work();
+        std::fs::write(root.join("untracked.txt"), b"mine\n").expect("untracked");
+        let ctx = ctx(&root, "single");
+        let store = history(&root, &ctx);
+
+        // a.txt (edited) and b.txt (deleted) are overwritten; the untracked file is not.
+        let discarded = GitWriteTool
+            .execute(
+                json!({"operation": "discard", "paths": ["a.txt", "b.txt", "untracked.txt"]}),
+                &ctx,
+            )
+            .await;
+        assert!(!discarded.is_error, "{}", discarded.content);
+        let body: Value = serde_json::from_str(&discarded.content).expect("json");
+        assert_eq!(body["effect"]["discarded"], json!(["a.txt", "b.txt"]));
+        assert_eq!(
+            std::fs::read(root.join("untracked.txt")).expect("read untracked"),
+            b"mine\n",
+            "an untracked file is not the discard's to touch"
+        );
+
+        let snapshot = store
+            .peek_latest_bytes(&root.join("a.txt"))
+            .expect("history")
+            .expect("a restore point");
+        assert_eq!(snapshot.content, UNCOMMITTED);
+        store.consume_snapshot_bytes(&snapshot).expect("consume");
+        assert!(
+            store
+                .peek_latest_bytes(&root.join("a.txt"))
+                .expect("history")
+                .is_none(),
+            "one restore point per discarded file"
+        );
+
+        // A second discard finds nothing that differs and stores nothing.
+        let again = GitWriteTool
+            .execute(json!({"operation": "discard", "paths": ["a.txt"]}), &ctx)
+            .await;
+        assert!(!again.is_error, "{}", again.content);
+        let body: Value = serde_json::from_str(&again.content).expect("json");
+        assert_eq!(body["effect"]["discarded"], json!([]));
+        assert!(store
+            .peek_latest_bytes(&root.join("a.txt"))
+            .expect("history")
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn a_preview_changes_nothing_and_stores_nothing() {
+        let (_dir, root) = repo_with_uncommitted_work();
+        let ctx = ctx(&root, "preview");
+        let args = json!({"operation": "discard", "paths": ["a.txt"], "preview": true});
+        let result = GitWriteTool.execute(args, &ctx).await;
+        assert!(!result.is_error, "{}", result.content);
+        assert_eq!(
+            std::fs::read(root.join("a.txt")).expect("read a"),
+            UNCOMMITTED
+        );
+        assert!(history(&root, &ctx)
+            .peek_latest_bytes(&root.join("a.txt"))
+            .expect("history")
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn a_discard_is_refused_when_no_restore_point_can_be_stored() {
+        let (_dir, root) = repo_with_uncommitted_work();
+        let ctx = ctx(&root, "refused");
+        // The history folder cannot be created: a file sits where it would go.
+        let state = root.join(rightkit_agent_config::state_dir_name());
+        std::fs::create_dir_all(&state).expect("state dir");
+        std::fs::write(state.join("history"), b"not a folder").expect("block history");
+
+        let result = GitWriteTool
+            .execute(json!({"operation": "discard", "paths": ["a.txt"]}), &ctx)
+            .await;
+        assert!(result.is_error, "{}", result.content);
+        assert!(
+            result
+                .content
+                .contains(rightkit_agent_engine_history::HISTORY_UNAVAILABLE),
+            "{}",
+            result.content
+        );
+        assert_eq!(
+            std::fs::read(root.join("a.txt")).expect("read a"),
+            UNCOMMITTED,
+            "with no restore point the uncommitted work must be left as it is"
+        );
+    }
 }
