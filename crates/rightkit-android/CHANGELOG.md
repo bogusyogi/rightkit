@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7
+
+Requires `rightkit-models` =0.7.8, which adds the public Membrane runtime download and the shared-runtime install (feature `rightapps`, not enabled here). Nothing here changes; the exact pin moves so the workspace resolves. Not compiled for Android here.
+
 ## 0.3.6
 
 Requires `rightkit-models` =0.7.7, which adds RK-D23's verified-install records. Nothing here changes; the exact pin moves so the workspace resolves. Not compiled for Android here.

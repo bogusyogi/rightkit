@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.3 (unpublished: waits for the owner's ruling on orthic#27)
+## 0.1.3
 
 - Builds against `rightkit-memory-client` 0.2.0. No change to this crate's own API or behaviour.
 - OUT-2, EFX-2 and AND-3: written behind switches that are off (#2025).

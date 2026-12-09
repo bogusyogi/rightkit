@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (additive; the version is set when it is staged for release)
+## 0.7.8
 
 Membrane delivery, Route A of Pulse's `membrane-delivery-proposal.md` (orthic#27 P2, P3: one shared copy from R2, and anyone may download it). Feature `rightapps`.
 

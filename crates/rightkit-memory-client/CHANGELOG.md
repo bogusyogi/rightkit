@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unpublished: goes out with the Linux trust rule, orthic#27 P6)
+## 0.2.0
 
 - **Breaking.** The Membrane locator is neutral and verified (R20, R21, rightkit#2101 #2102). The `pulse`-named lookup is gone: `BIN_ENV`, `OFF_REASON`, `Unavailable` and `locate_with` are removed.
   - Locating Membrane answers typed outcomes instead of an off reason.
