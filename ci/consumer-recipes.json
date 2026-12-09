@@ -2590,7 +2590,7 @@
       "gateEvidence": "no assets needed; deterministic, in-process; no ci/asset-gated.json entry needed",
       "consumes": "no app pins this version yet; publication unblocks adoption (recipe exercises the public API family named in its README)",
       "files": {
-        "Cargo.toml": "bf51c503c701fd9736d76afd5239101e30ca567cc327840c586be90ed25f3848",
+        "Cargo.toml": "929d164feddbaf5e239c939150d15e87cbe1bb20e1b4a44bec95edaff74ce0de",
         "README.md": "7a52692ebbd8dface04b6f3c0318f9a055221bc9eabb2d923bbc308dc1c70688",
         "src/main.rs": "4c675c6f52fc8a84fe516e3803bf1a916b0a0670126a46102defaa8087b2ade8"
       },
