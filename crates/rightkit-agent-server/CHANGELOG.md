@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.4 (unpublished: goes out with the Linux trust rule, orthic#27 P6)
+## 0.3.4
 
 - Builds against `rightkit-memory-client` 0.2.0.
 - Linux trust for Membrane (orthic#27 P5): `host_options::set_membrane_signed_manifest_check` takes the app's check of the signed runtime-artifact manifest, which the Membrane locator uses on a platform with no OS code signature. A compiled value; an app that sets none has no trusted Membrane on Linux.

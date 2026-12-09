@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.6 (unpublished: waits for the owner's ruling on orthic#27)
+## 0.9.6
 
 - Additive. A loopback client's attach can say it is a hosting client (`"hostingClient": true` in the attach body; `Presence::attach_as`). The presence record keeps that, and SERVICE-HOSTING H-1 reads it. Existing attaches are unchanged; the field defaults to false (R20, R26, #2147).
 - `lan_discovery`'s module docs name `Resolved`, `advertise`, `Advertisement` and `browse` by path, so `cargo doc --no-deps -D warnings` passes.
