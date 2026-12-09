@@ -759,8 +759,24 @@ fn log_tail(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// How long a Linux app may take to quit on SIGTERM before it is killed. GTK does not turn SIGTERM
+/// into an exit request, so an app that handles the signal runs its own quit (detaching from its
+/// engine, saving window state) only if it is given the time; a Tauri app's quit budget is 15 s.
+#[cfg(target_os = "linux")]
+const LINUX_QUIT_GRACE: Duration = Duration::from_secs(20);
+
 fn stop_process(child: &mut Option<OwnedChild>, pid: u32) {
     if let Some(mut c) = child.take() {
+        #[cfg(target_os = "linux")]
+        let outcome = c.terminate_tree_bounded_with_options(
+            LINUX_QUIT_GRACE + crate::process::TERMINATE_REAP_TIMEOUT,
+            rightkit_child_process::TerminationOptions::default().with_grace(LINUX_QUIT_GRACE),
+        );
+        #[cfg(target_os = "linux")]
+        if let Err(error) = outcome {
+            eprintln!("[rightkit-qa] stopping pid {pid} on SIGTERM failed: {error}");
+        }
+        #[cfg(not(target_os = "linux"))]
         if let (_, Some(note)) = crate::process::terminate_bounded(&mut c) {
             eprintln!("{note}");
         }
