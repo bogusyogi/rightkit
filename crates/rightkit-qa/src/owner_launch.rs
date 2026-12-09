@@ -773,6 +773,16 @@ const LINUX_QUIT_GRACE: Duration = Duration::from_secs(20);
 
 fn stop_process(child: &mut Option<OwnedChild>, pid: u32) {
     if let Some(mut c) = child.take() {
+        // TERM the app alone first and let it quit: its own children (WebKit's network process,
+        // which writes localStorage late) are shut down by the app. The tree is ended after.
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: sends SIGTERM to the app's own pid; no memory effects.
+            unsafe {
+                libc::kill(pid as libc::pid_t, libc::SIGTERM);
+            }
+            let _ = c.wait_timeout(LINUX_QUIT_GRACE);
+        }
         #[cfg(target_os = "linux")]
         let outcome = c.terminate_tree_bounded_with_options(
             LINUX_QUIT_GRACE + crate::process::TERMINATE_REAP_TIMEOUT,

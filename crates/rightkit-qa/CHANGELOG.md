@@ -6,6 +6,7 @@
 - The keyring lives in the account's data folder (`$XDG_DATA_HOME/rightkit-qa/keyring`, else `~/.local/share/rightkit-qa/keyring`), beside the data the app's engine keeps under the account, so a secret saved in one run is there in the next. Its unlock password is random, made on first use, kept in a `0600` file in that folder and handed to the daemon on stdin; nothing prints it. A run on the caller's session is unchanged.
 - The Linux app's private home is now kept per QA home (`rkqa-linux-home` beside the run directory), not per launch. Each launch had a new run directory and so a new, empty home, and a restart lost the app's own state, for example the first-run legal receipt. A fresh start still empties it.
 - A fresh start on Linux also holds the snapshot's data roots aside, as on Windows and macOS, so an app whose engine keeps its data in the account's real root starts a first-run journey on empty data. It needs an armed snapshot, as on the other systems.
+- A Linux stop or restart sends SIGTERM to the app alone first and waits up to 20 s for it to quit, then ends whatever is left of its tree. TERM to the whole tree at once also stopped WebKit's network process before it wrote the page's late `localStorage` changes, so a setting saved just before a restart was lost (CodeRight `settings_persist_restart`).
 - Host packages for a Linux run add `gnome-keyring` (which brings `dbus-send` through `dbus`).
 
 ## 0.10.24
