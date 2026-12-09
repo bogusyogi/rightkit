@@ -1,10 +1,15 @@
 # Changelog
 
-## 0.2.0 (unpublished: waits for the owner's ruling on orthic#27)
+## 0.2.0 (unpublished: goes out with the Linux trust rule, orthic#27 P6)
 
 - **Breaking.** The Membrane locator is neutral and verified (R20, R21, rightkit#2101 #2102). The `pulse`-named lookup is gone: `BIN_ENV`, `OFF_REASON`, `Unavailable` and `locate_with` are removed.
   - Locating Membrane answers typed outcomes instead of an off reason.
   - On Unix, a payload's owner is checked against the effective user id (new dependency: `libc`, on Unix only).
+- Linux has a trust rule (orthic#27 P5, Adrian, 9 December 2026: Linux carries the same context). R20 as first written read every Linux machine as `untrusted`, because no OS code signature exists there. Now a platform with no OS code signature trusts a payload when the owner check passes and the payload is the shared runtime's copy whose SHA-256 and size are the ones the signed runtime-artifact manifest beside it (`runtime-artifact.json`) records.
+  - The host verifies that manifest against its pinned runtime-artifact key: `HostChecks` gains `signed_manifest`. Without host checks, Linux stays `untrusted`.
+  - Any other binary on Linux is `untrusted`, including one a resident names. No environment variable, argument or build switch names a payload or skips the check. The test seam CodeRight asked for is declined (same ruling).
+  - Windows and macOS are unchanged: the OS code signature is the rule there.
+  - Membrane's state root on Linux is `$XDG_DATA_HOME` (when absolute) or `~/.local/share`, then `Orthic Labs/Membrane/state`, as Membrane resolves it. It was read from the macOS path.
 - CTX-2, LNK-2 and MBR-3 code paths, written behind options that are off (#2025).
 - The resident host is behind an option that is off by default (R26, rightkit#2104).
 
