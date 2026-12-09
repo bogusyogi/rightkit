@@ -7,6 +7,7 @@
 - The Linux app's private home is now kept per QA home (`rkqa-linux-home` beside the run directory), not per launch. Each launch had a new run directory and so a new, empty home, and a restart lost the app's own state, for example the first-run legal receipt. A fresh start still empties it.
 - A fresh start on Linux also holds the snapshot's data roots aside, as on Windows and macOS, so an app whose engine keeps its data in the account's real root starts a first-run journey on empty data. It needs an armed snapshot, as on the other systems.
 - A Linux stop or restart sends SIGTERM to the app alone first and waits up to 20 s for it to quit, then ends whatever is left of its tree. TERM to the whole tree at once also stopped WebKit's network process before it wrote the page's late `localStorage` changes, so a setting saved just before a restart was lost (CodeRight `settings_persist_restart`).
+- A Linux set-up profile (`owner_launch::linux_profile_dir`): a launch that is not a fresh start, whose QA home has no app home yet, starts from a copy of `$XDG_DATA_HOME/rightkit-qa/profiles/<app>` (else `~/.local/share/...`) when the owner has prepared one, for example a home that has passed the app's first-run screens. A fresh start never uses it, so a first-run journey still starts empty. Without the folder nothing changes.
 - Host packages for a Linux run add `gnome-keyring` (which brings `dbus-send` through `dbus`).
 
 ## 0.10.24

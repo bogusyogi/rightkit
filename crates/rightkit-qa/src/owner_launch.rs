@@ -341,6 +341,25 @@ fn check_env(spec: &OwnerLaunch) -> Result<()> {
     Ok(())
 }
 
+/// The set-up profile of `app` on Linux: a home the owner prepared once (for example one that has
+/// passed the app's first-run screens), kept in the account's data folder at
+/// `rightkit-qa/profiles/<app>`. A launch that is not a fresh start and whose QA home has no app
+/// home yet starts from a copy of it; a fresh start never uses it, so a first-run journey still
+/// starts empty. Without the folder a launch starts from an empty home, as before.
+pub fn linux_profile_dir(app: &str) -> Option<PathBuf> {
+    let data = std::env::var("XDG_DATA_HOME")
+        .ok()
+        .filter(|v| v.starts_with('/'))
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .filter(|v| v.starts_with('/'))
+                .map(|home| Path::new(&home).join(".local/share"))
+        })?;
+    Some(data.join("rightkit-qa").join("profiles").join(app))
+}
+
 fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     let meta = std::fs::symlink_metadata(from)?;
     if meta.file_type().is_symlink() {
@@ -841,6 +860,10 @@ impl RunningApp {
                     std::fs::remove_dir_all(spec.linux_home())?;
                 }
                 hold_data_roots()?;
+            } else if !spec.linux_home().exists() {
+                if let Some(profile) = linux_profile_dir(&spec.app).filter(|p| p.is_dir()) {
+                    copy_tree(&profile, &spec.linux_home())?;
+                }
             }
         } else {
             refuse_running(&spec)?;
