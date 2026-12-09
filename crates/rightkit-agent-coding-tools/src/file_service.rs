@@ -550,6 +550,44 @@ impl FileService {
             .map_err(|_| "mutation receipt ledger is unavailable".to_string())
     }
 
+    /// Record a mutation of `path` that was applied outside this service (libgit2's checkout for
+    /// `git_write discard`), with the state it left read from disk now. `before` is the revision
+    /// the caller observed before the mutation, `None` when the file did not exist. The receipt
+    /// is what `undo_edit` reads to tell that the file still holds what the agent's call left.
+    pub(crate) fn record_external_mutation(
+        &self,
+        kind: MutationIntentKind,
+        path: &Path,
+        before: Option<FileRevision>,
+    ) -> Result<MutationReceipt, MutationError> {
+        let after = match self.observe_preimage(path)? {
+            ExpectedPreimage::Missing => None,
+            ExpectedPreimage::Revision(revision) => Some(revision),
+        };
+        let receipt = MutationReceipt {
+            intent: kind,
+            path: path.to_path_buf(),
+            destination: None,
+            before,
+            destination_before: None,
+            after,
+            durability_warning: None,
+        };
+        self.mutation_receipts
+            .lock()
+            .map_err(|_| MutationError::Io("mutation receipt ledger is unavailable".to_string()))?
+            .push(receipt.clone());
+        // What the session last read of this file is no longer what it holds.
+        self.receipts
+            .lock()
+            .map_err(|_| {
+                MutationError::Io("file receipt ledger is unavailable after mutation".to_string())
+            })?
+            .remove(path);
+        canonical_workspace_generation().fetch_add(1, Ordering::AcqRel);
+        Ok(receipt)
+    }
+
     fn recheck_intent_immediately_before_commit(
         &self,
         intent: &MutationIntent,
