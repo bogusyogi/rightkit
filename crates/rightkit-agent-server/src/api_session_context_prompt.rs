@@ -81,19 +81,50 @@ Do not optimize for speed or brevity of effort; optimize for being correct and c
 - Exhaust the task. When you think you're finished, ask \"what did I miss?\" once more.
 </fable_mode>";
 
-/// Force high effort and append [`FABLE_DIRECTIVE`] when `fable` is set.
+/// The fable directive with host option `fable_directive_plain`: what fable mode asks for, as
+/// goals and a finishing criterion, once each.
+pub(crate) const FABLE_DIRECTIVE_PLAIN: &str = "\
+<fable_mode>
+This session asks for depth over speed. Work out the whole problem, edge cases included, before \
+changing code. Find facts by reading and running rather than assuming them, and support claims \
+with file:line, command output or test results. Finish the complete change, not a partial one; \
+it is finished when the request is met and the checks that show it have run.
+</fable_mode>";
+
+/// Force high effort and append [`FABLE_DIRECTIVE`] (or [`FABLE_DIRECTIVE_PLAIN`] with host option
+/// `fable_directive_plain`) when `fable` is set.
 /// Returns `(effort, system_prompt)` unchanged when off. Pure — unit-tested.
 pub(crate) fn apply_fable_mode(
     fable: bool,
     effort: Option<String>,
     system_prompt: Option<String>,
 ) -> (Option<String>, Option<String>) {
+    fable_mode_with(
+        fable,
+        crate::host_options::fable_directive_plain(),
+        effort,
+        system_prompt,
+    )
+}
+
+/// [`apply_fable_mode`] with the host option passed in.
+fn fable_mode_with(
+    fable: bool,
+    plain: bool,
+    effort: Option<String>,
+    system_prompt: Option<String>,
+) -> (Option<String>, Option<String>) {
     if !fable {
         return (effort, system_prompt);
     }
+    let directive = if plain {
+        FABLE_DIRECTIVE_PLAIN
+    } else {
+        FABLE_DIRECTIVE
+    };
     let prompt = match system_prompt {
-        Some(p) if !p.trim().is_empty() => Some(format!("{p}\n\n{FABLE_DIRECTIVE}")),
-        _ => Some(FABLE_DIRECTIVE.to_string()),
+        Some(p) if !p.trim().is_empty() => Some(format!("{p}\n\n{directive}")),
+        _ => Some(directive.to_string()),
     };
     (Some("high".to_string()), prompt)
 }
@@ -375,5 +406,28 @@ mod plugin_prompt_truncation_tests {
         let mut block = "\u{e9}\u{e9}".to_string();
         truncate_plugin_prompt_block(&mut block, 12_000);
         assert_eq!(block, "\u{e9}\u{e9}");
+    }
+}
+
+#[cfg(test)]
+mod fable_mode_tests {
+    use super::{fable_mode_with, FABLE_DIRECTIVE, FABLE_DIRECTIVE_PLAIN};
+
+    #[test]
+    fn off_changes_nothing() {
+        let out = fable_mode_with(false, true, Some("low".into()), Some("base".into()));
+        assert_eq!(out, (Some("low".into()), Some("base".into())));
+    }
+
+    #[test]
+    fn the_plain_directive_keeps_high_effort_and_drops_the_rituals() {
+        let (effort, prompt) = fable_mode_with(true, true, Some("low".into()), Some("base".into()));
+        assert_eq!(effort.as_deref(), Some("high"));
+        assert_eq!(prompt.as_deref(), Some(format!("base\n\n{FABLE_DIRECTIVE_PLAIN}").as_str()));
+        for ritual in ["Adversarially", "what did I miss", "maximum reasoning depth", "FABLE MODE"] {
+            assert!(!FABLE_DIRECTIVE_PLAIN.contains(ritual), "{ritual}");
+        }
+        let (_, longer) = fable_mode_with(true, false, None, None);
+        assert_eq!(longer.as_deref(), Some(FABLE_DIRECTIVE));
     }
 }

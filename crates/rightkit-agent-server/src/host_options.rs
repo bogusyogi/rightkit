@@ -550,3 +550,27 @@ host_option!(
     durable_effect_receipts,
     default = false
 );
+
+host_option!(
+    /// Fable mode keeps its high effort but adds a short directive instead of the
+    /// longer directive: the depth and evidence it asks for, stated once as goals, without the
+    /// self-review rituals ("adversarially critique", "ask what did I miss once more") and
+    /// emphasis words that cost tokens without measured gain (bogusyogi/orthic#42 HRN-5). `false`
+    /// (the default) appends the longer directive.
+    FABLE_DIRECTIVE_PLAIN,
+    set_fable_directive_plain,
+    fable_directive_plain,
+    default = false
+);
+
+host_option!(
+    /// The session posture (cached prefix) states the iteration budget as it is charged (a round
+    /// of read-only tool calls with no text costs a quarter) and, for a session with a wall-clock
+    /// limit (a scheduled run's `max_seconds`), that limit; the reminder on each user turn adds
+    /// the time elapsed since the session started (bogusyogi/orthic#42 HRN-5). `false` (the
+    /// default) keeps the earlier posture and reminder text byte for byte.
+    POSTURE_STATES_LIMITS,
+    set_posture_states_limits,
+    posture_states_limits,
+    default = false
+);

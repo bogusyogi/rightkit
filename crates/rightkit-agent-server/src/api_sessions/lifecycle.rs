@@ -1103,6 +1103,7 @@ async fn create_session_checked(
             permission_mode,
             max_iterations: body.max_iterations,
             budget_ceiling_usd: body.budget_ceiling_usd,
+            wall_clock_limit_s: None,
             system_prompt: body.system_prompt,
             append_system_prompt: body.append_system_prompt,
             output_schema: body.output_schema,
