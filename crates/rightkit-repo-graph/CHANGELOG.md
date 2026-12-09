@@ -9,7 +9,7 @@ Invariant B5, an incremental refresh equals a full build (rightkit#2170), found 
 - Framework intelligence on refresh (new private module `framework_refresh`). The full build's post-pass ran only on a full build, so a changed file lost its `READS`, `USES` and component `REFERENCES` edges and its entry-point and `Screen` marks. The refresh now runs the same pass for the changed files against the stored graph and stores what each file owns as a provider batch. A framework edge whose target a change removes is dropped, as a full build would not make it, instead of being left unresolved.
 - A domain node no edge uses is removed when a refresh applies (`delta_store::apply_file_deltas_on`); a full build makes one only beside an edge.
 - The delta writer stores `files.content_hash` with the `xxh128:` prefix, as the full build does; the Merkle ledger leaves now agree.
-- Cost: a one-file refresh of the Pulse repository (3,556 files, 219,669 edges) on a 2-vCPU Linux container went from 1.3 s to 7.8 s; a full build takes 43 s. The framework pass reads every stored symbol; narrowing that read is the next step.
+- Cost: a one-file refresh of the Pulse repository (3,556 files, 219,669 edges) on a 2-vCPU Linux container takes about 1.8 s, of which the framework pass is about 0.76 s (1.3 s before); a full build takes 43 s. The first refresh on a store written by 0.4.1 took 7.8 s once. The framework pass reads every stored symbol; narrowing that read is the next step.
 
 ## 0.4.1
 
