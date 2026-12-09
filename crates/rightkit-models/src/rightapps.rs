@@ -20,6 +20,11 @@ pub const MEMBRANE_RUNTIME_KIND: &str = "membrane-runtime";
 /// Kinds that are executable code. Only these install as a shared runtime
 /// ([`RuntimeArtifactClient::install_shared_runtime`]).
 const EXECUTABLE_KINDS: &[&str] = &["ort-runtime", "media-runtime", MEMBRANE_RUNTIME_KIND];
+/// The shared skill library's artifact kind, and its folder: `<suite>/tools/skill-library/current`.
+pub const SKILL_LIBRARY_KIND: &str = "skill-library";
+/// Kinds that are a folder of files nobody executes. Only these install with
+/// [`RuntimeArtifactClient::install_shared_tree`].
+const TREE_KINDS: &[&str] = &[SKILL_LIBRARY_KIND];
 /// File name, inside an installed shared runtime's folder, of the signed envelope it was
 /// installed from. [`read_installed_envelope`] reads it back.
 pub const INSTALLED_ENVELOPE_FILE: &str = "runtime-artifact.json";
@@ -41,6 +46,7 @@ const KINDS: &[&str] = &[
     "ort-runtime",
     "media-runtime",
     "membrane-runtime",
+    "skill-library",
     "tokenizer",
     "preprocessing",
 ];
@@ -614,6 +620,103 @@ impl RuntimeArtifactClient {
             .map_err(RuntimeArtifactError::Store)?;
         Ok(current)
     }
+
+    /// Install a resolved tree artifact (a folder of files that are never executed, such as the
+    /// skill library) as the suite's one shared copy of its kind and activate it at
+    /// `<tools root>/<kind>/current`. Returns that folder.
+    ///
+    /// The object is a tar (gzip or plain) whose members all live under the one top-level
+    /// folder `wrapper`. It is downloaded and checked against the signed manifest's SHA-256 and
+    /// size, so the signature covers every member. It is unpacked into a staging folder as
+    /// `<wrapper>/...`, with the archive module's path-escape and member-type checks, and the
+    /// signed envelope is written beside it as [`INSTALLED_ENVELOPE_FILE`]. No file gets the
+    /// exec bit. A version is immutable: the same artifact again is a no-op, another artifact
+    /// under the same version is refused. `app` is registered as using it.
+    pub fn install_shared_tree(
+        &self,
+        resolved: &ResolvedRuntimeArtifact,
+        store: &Store,
+        install: &SharedTreeInstall<'_>,
+        options: &InstallOptions,
+        sink: impl FnMut(Event),
+    ) -> Result<PathBuf> {
+        let m = &resolved.envelope.manifest;
+        if !TREE_KINDS.contains(&m.artifact_kind.as_str())
+            || !m.target.matches(&RuntimeArtifactTarget::current())
+        {
+            return Err(RuntimeArtifactError::InvalidManifest);
+        }
+        let wrapper = safe_member(install.wrapper)?;
+        if wrapper.components().count() != 1 {
+            return Err(RuntimeArtifactError::InvalidManifest);
+        }
+        let (kind, version) =
+            crate::suite::paths::parse_shared_runtime(&m.artifact_kind, install.version)
+                .map_err(RuntimeArtifactError::Store)?;
+        let outcome = self.install(resolved, store, &kind, options, sink)?;
+        let object = outcome.dir.join(&m.object.filename);
+
+        let io = |path: &Path, e: std::io::Error| {
+            RuntimeArtifactError::Store(crate::Error::io(path.display(), e))
+        };
+        let kind_dir = store.tools_root().join(&kind);
+        let version_dir = kind_dir.join(&version);
+        let staging = kind_dir.join(format!(".{version}.staging-{}", std::process::id()));
+        let envelope_text = serde_json::to_string(&resolved.envelope)
+            .map_err(|_| RuntimeArtifactError::InvalidManifest)?;
+        let staged = (|| -> Result<()> {
+            if fs::symlink_metadata(&staging).is_ok() {
+                fs::remove_dir_all(&staging).map_err(|e| io(&staging, e))?;
+            }
+            fs::create_dir_all(&staging).map_err(|e| io(&staging, e))?;
+            crate::archive::unpack_wrapped_expecting(
+                &object,
+                &staging.join(&wrapper),
+                install.wrapper,
+            )
+            .map_err(RuntimeArtifactError::Store)?;
+            plain_files(&staging.join(&wrapper)).map_err(|e| io(&staging, e))?;
+            let envelope_path = staging.join(INSTALLED_ENVELOPE_FILE);
+            fs::write(&envelope_path, format!("{envelope_text}\n"))
+                .map_err(|e| io(&envelope_path, e))?;
+            set_mode(&envelope_path, false).map_err(|e| io(&envelope_path, e))?;
+            if fs::symlink_metadata(&version_dir).is_ok() {
+                let held = fs::read_to_string(version_dir.join(INSTALLED_ENVELOPE_FILE))
+                    .unwrap_or_default();
+                if held.trim() != envelope_text {
+                    return Err(RuntimeArtifactError::Store(crate::Error::new(
+                        crate::ErrorCode::Conflict,
+                        format!("shared {kind}@{version} already holds another artifact"),
+                    )));
+                }
+                fs::remove_dir_all(&staging).map_err(|e| io(&staging, e))
+            } else {
+                fs::rename(&staging, &version_dir).map_err(|e| io(&version_dir, e))
+            }
+        })();
+        if let Err(error) = staged {
+            let _ = fs::remove_dir_all(&staging);
+            return Err(error);
+        }
+        let current = store
+            .activate_shared_runtime(&kind, &version)
+            .map_err(RuntimeArtifactError::Store)?;
+        store
+            .register_shared(install.app, &kind, &version)
+            .map_err(RuntimeArtifactError::Store)?;
+        Ok(current)
+    }
+}
+
+/// What [`RuntimeArtifactClient::install_shared_tree`] installs.
+#[derive(Debug, Clone, Copy)]
+pub struct SharedTreeInstall<'a> {
+    /// The version folder name: `<tools root>/<kind>/<version>`.
+    pub version: &'a str,
+    /// The app to record as using it ([`Store::register_shared`]).
+    pub app: &'a str,
+    /// The archive's one top-level folder, kept as the folder's name under the version.
+    pub wrapper: &'a str,
 }
 
 /// One file of a shared runtime.
@@ -705,6 +808,23 @@ fn safe_member(path: &str) -> Result<PathBuf> {
     } else {
         Err(RuntimeArtifactError::InvalidManifest)
     }
+}
+
+/// Gives every file below `dir` the plain-file mode: an archive's exec bits are not kept.
+fn plain_files(dir: &Path) -> std::io::Result<()> {
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        for entry in fs::read_dir(&current)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_file() {
+                set_mode(&entry.path(), false)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -1369,6 +1489,157 @@ mod tests {
             store.unregister_shared("coderight").expect("refs"),
             vec![("membrane-runtime".to_owned(), "1.4.0".to_owned())]
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A plain tar holding `library/manifest.json` and one skill file.
+    fn library_tar() -> Vec<u8> {
+        let mut builder = tar::Builder::new(Vec::new());
+        for (path, body) in [
+            ("library/manifest.json", &b"{}"[..]),
+            ("library/engineering/build/SKILL.md", &b"# build\n"[..]),
+        ] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, path, body)
+                .expect("member");
+        }
+        builder.into_inner().expect("tar")
+    }
+
+    #[test]
+    fn the_skill_library_installs_as_one_shared_tree_with_its_signed_envelope() {
+        let target = RuntimeArtifactTarget::current();
+        let routes: Routes = Arc::default();
+        let base = serve(routes.clone(), Arc::default());
+        let content = library_tar();
+        let envelope = sign(&manifest(
+            SKILL_LIBRARY_KIND,
+            "skill-library-1.0.1.tar",
+            &content,
+            &target,
+        ));
+        publish(&routes, &envelope, &content);
+        let root = temp_dir("tree");
+        let store = loopback_store(&root, &base);
+        let client = client();
+        let resolved = client
+            .resolve_public(&base, "pulse", SKILL_LIBRARY_KIND, None, &target)
+            .expect("resolves");
+        let install = SharedTreeInstall {
+            version: "1.0.1",
+            app: "pulse",
+            wrapper: "library",
+        };
+        let current = client
+            .install_shared_tree(
+                &resolved,
+                &store,
+                &install,
+                &InstallOptions::default(),
+                |_| {},
+            )
+            .expect("installs");
+        assert_eq!(
+            current,
+            store.tools_root().join("skill-library").join("current")
+        );
+        assert_eq!(
+            fs::read(current.join("library/engineering/build/SKILL.md")).expect("skill"),
+            b"# build\n"
+        );
+        assert!(current.join("library/manifest.json").is_file());
+        assert!(current.join(INSTALLED_ENVELOPE_FILE).is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(current.join("library/engineering/build/SKILL.md"))
+                .expect("meta")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o111, 0, "no file of a tree is executable");
+        }
+
+        // The same artifact again is a no-op; the reference is recorded once.
+        client
+            .install_shared_tree(
+                &resolved,
+                &store,
+                &install,
+                &InstallOptions::default(),
+                |_| {},
+            )
+            .expect("idempotent");
+        assert_eq!(
+            store.unregister_shared("pulse").expect("refs"),
+            vec![("skill-library".to_owned(), "1.0.1".to_owned())]
+        );
+
+        // A tree whose top folder is not the one named is refused and nothing is activated.
+        let other = SharedTreeInstall {
+            version: "1.0.2",
+            app: "pulse",
+            wrapper: "skills",
+        };
+        assert!(client
+            .install_shared_tree(
+                &resolved,
+                &store,
+                &other,
+                &InstallOptions::default(),
+                |_| {}
+            )
+            .is_err());
+        assert!(!store
+            .tools_root()
+            .join("skill-library")
+            .join("1.0.2")
+            .exists());
+
+        // An executable kind does not install as a tree, and a tree does not install as a runtime.
+        let runtime = sign(&manifest(
+            MEMBRANE_RUNTIME_KIND,
+            "membrane",
+            CONTENT,
+            &target,
+        ));
+        publish(&routes, &runtime, CONTENT);
+        let runtime = client
+            .resolve_public(&base, "pulse", MEMBRANE_RUNTIME_KIND, None, &target)
+            .expect("resolves");
+        assert!(matches!(
+            client.install_shared_tree(
+                &runtime,
+                &store,
+                &install,
+                &InstallOptions::default(),
+                |_| {}
+            ),
+            Err(RuntimeArtifactError::InvalidManifest)
+        ));
+        let files = [RuntimeFile {
+            path: "library/manifest.json",
+            executable: true,
+        }];
+        let as_runtime = SharedRuntimeInstall {
+            version: "1.0.1",
+            app: "pulse",
+            files: &files,
+            os_signature: None,
+        };
+        assert!(matches!(
+            client.install_shared_runtime(
+                &resolved,
+                &store,
+                &as_runtime,
+                &InstallOptions::default(),
+                |_| {}
+            ),
+            Err(RuntimeArtifactError::InvalidManifest)
+        ));
         let _ = fs::remove_dir_all(&root);
     }
 
