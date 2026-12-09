@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.2
+
+Invariant B5, an incremental refresh equals a full build (rightkit#2170), found by Pulse journeys J-040 and J-041. After this version both pass on Linux: J-040 over 25 random edit sequences on real Pulse sources, and J-041's same-size rewrite, rename storm, deleted directory, killed refresh and branch switch.
+
+- Call resolution on refresh (`graph::resolve_file_facts_edges_with_modules`). The refresh cleared the target of every call edge of a changed file and resolved it again, so a same-file lexical call a full build leaves at `resolved=0` came back `resolved=1`, with a second copy of the resolver's evidence. It now undoes only the resolver's own work (evidence entries that carry no `path`) and restores a rebound edge's id, so a target extraction gave survives as in a full build.
+- Ambiguous calls bound through imports on refresh, with the full build's function (`bind_ambiguous_calls`), over stand-in symbols that now carry their labels (`refresh_view::symbols_named` reads `labels`).
+- Framework intelligence on refresh (new private module `framework_refresh`). The full build's post-pass ran only on a full build, so a changed file lost its `READS`, `USES` and component `REFERENCES` edges and its entry-point and `Screen` marks. The refresh now runs the same pass for the changed files against the stored graph and stores what each file owns as a provider batch. A framework edge whose target a change removes is dropped, as a full build would not make it, instead of being left unresolved.
+- A domain node no edge uses is removed when a refresh applies (`delta_store::apply_file_deltas_on`); a full build makes one only beside an edge.
+- The delta writer stores `files.content_hash` with the `xxh128:` prefix, as the full build does; the Merkle ledger leaves now agree.
+- Cost: a one-file refresh of the Pulse repository (3,556 files, 219,669 edges) on a 2-vCPU Linux container went from 1.3 s to 7.8 s; a full build takes 43 s. The framework pass reads every stored symbol; narrowing that read is the next step.
+
 ## 0.4.1
 
 Blueprint package 01, remaining engine items 01.1, 01.2 and 01.4, written to the 4 December 2026 pack. Every existing verb keeps its name, flags and JSON fields.

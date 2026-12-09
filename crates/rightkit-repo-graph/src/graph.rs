@@ -1070,10 +1070,8 @@ pub fn resolve_file_facts_edges_with_modules(
 /// and is left alone: a full build does not resolve it again, so neither may a refresh.
 fn undo_call_resolution(edge: &mut GraphEdge) {
     let from_resolver = |evidence: &Value| evidence.get("path").is_none();
-    if !edge.evidence.iter().any(from_resolver) {
-        if edge.target.is_some() {
-            return;
-        }
+    if !edge.evidence.iter().any(from_resolver) && edge.target.is_some() {
+        return;
     }
     let resolver_set_target = edge.evidence.iter().any(|evidence| {
         from_resolver(evidence)

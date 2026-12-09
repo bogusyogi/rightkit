@@ -667,6 +667,20 @@ pub fn apply_file_deltas_on(
         )?
         .execute(params![path])?;
     }
+    if !deltas.is_empty() {
+        // A full build makes a domain node only beside an edge that uses it (B5, rightkit#2170):
+        // when a refresh removes the last such edge, the node goes too.
+        let orphan = "SELECT id FROM symbols WHERE kind = 'domain' \
+             AND NOT EXISTS (SELECT 1 FROM edges WHERE edges.target = symbols.id OR edges.source = symbols.id)";
+        for table in [
+            "DELETE FROM node_provider WHERE node_id IN (ORPHANS)",
+            "DELETE FROM annotation_nodes WHERE id IN (ORPHANS)",
+            "DELETE FROM fact_owner WHERE fact_kind = 'node' AND fact_id IN (ORPHANS)",
+            "DELETE FROM symbols WHERE id IN (ORPHANS)",
+        ] {
+            tx.execute(&table.replace("ORPHANS", orphan), [])?;
+        }
+    }
     if let Some(update) = options.dependent_repairs.as_ref() {
         crate::store_delta::update_dependent_repairs(tx, update)?;
     }

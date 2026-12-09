@@ -1213,6 +1213,13 @@ fn repair_pending_dependents(
         for path in &batch {
             context.check()?;
             if let Some(mut facts) = view.facts(path)? {
+                facts.edges.retain(|edge| {
+                    !(crate::framework_refresh::is_framework_edge(edge)
+                        && edge
+                            .target
+                            .as_deref()
+                            .is_some_and(|target| vanished.contains(target)))
+                });
                 for edge in facts.edges.iter_mut() {
                     if edge.kind != "CALLS"
                         && edge
@@ -1954,6 +1961,13 @@ fn incremental_partial(
             if changed_set.contains(path.as_str()) {
                 continue;
             }
+            facts.edges.retain(|edge| {
+                !(crate::framework_refresh::is_framework_edge(edge)
+                    && edge
+                        .target
+                        .as_deref()
+                        .is_some_and(|target| vanished.contains(target)))
+            });
             for edge in facts.edges.iter_mut() {
                 if edge.kind != "CALLS"
                     && edge
@@ -2007,6 +2021,35 @@ fn incremental_partial(
             }
         }
     }
+    let mut framework: HashMap<String, FactBatch> = HashMap::new();
+    {
+        let scope: Vec<String> = facts_by_path
+            .keys()
+            .filter(|path| changed_set.contains(path.as_str()))
+            .cloned()
+            .collect();
+        if !scope.is_empty() {
+            let mut files = Vec::with_capacity(scope.len());
+            for path in &scope {
+                match observed.get(path).or_else(|| hydrated.get(path)) {
+                    Some(file) => files.push(file.clone()),
+                    None => {
+                        if let Some(file) = stable_explicit_file(root, path)? {
+                            files.push(file);
+                        }
+                    }
+                }
+            }
+            framework = crate::framework_refresh::batches(
+                view.connection(),
+                &mut facts_by_path,
+                &scope,
+                &files,
+                &after_paths,
+            )?;
+        }
+    }
+    log.mark("framework", framework.len() as u64);
     drop(view);
 
     let mut deltas = Vec::with_capacity(ordered.len() + noop_paths.len());
@@ -2033,6 +2076,9 @@ fn incremental_partial(
             provider_batches_for_path(root, provider_file, &provider_file_map)?
         };
         if let Some(batch) = structural.remove(target) {
+            provider_batches.push(batch);
+        }
+        if let Some(batch) = framework.remove(target) {
             provider_batches.push(batch);
         }
         // Raw reference rows (02.6) follow the file's own facts: the delta replaces the file's old
