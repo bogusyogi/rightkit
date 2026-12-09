@@ -423,8 +423,16 @@ mod fable_mode_tests {
     fn the_plain_directive_keeps_high_effort_and_drops_the_rituals() {
         let (effort, prompt) = fable_mode_with(true, true, Some("low".into()), Some("base".into()));
         assert_eq!(effort.as_deref(), Some("high"));
-        assert_eq!(prompt.as_deref(), Some(format!("base\n\n{FABLE_DIRECTIVE_PLAIN}").as_str()));
-        for ritual in ["Adversarially", "what did I miss", "maximum reasoning depth", "FABLE MODE"] {
+        assert_eq!(
+            prompt.as_deref(),
+            Some(format!("base\n\n{FABLE_DIRECTIVE_PLAIN}").as_str())
+        );
+        for ritual in [
+            "Adversarially",
+            "what did I miss",
+            "maximum reasoning depth",
+            "FABLE MODE",
+        ] {
             assert!(!FABLE_DIRECTIVE_PLAIN.contains(ritual), "{ritual}");
         }
         let (_, longer) = fable_mode_with(true, false, None, None);
