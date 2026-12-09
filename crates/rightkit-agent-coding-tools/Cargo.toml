@@ -40,7 +40,7 @@ rightkit-agent-engine-runtime-resources = { version = "0.1.0", path = "../rightk
 rightkit-fs = { version = "0.5.0", features = ["fs", "lock", "json", "digest", "transaction"], path = "../rightkit-fs" }
 rightkit-crypto = { version = "0.1.0", path = "../rightkit-crypto" }
 rightkit-time = { version = "0.1.1", path = "../rightkit-time" }
-rightkit-agent-policy = { version = "0.2.0", path = "../rightkit-agent-policy" }
+rightkit-agent-policy = { version = "0.2.5", path = "../rightkit-agent-policy" }
 rightkit-agent-config = { version = "0.1.5", path = "../rightkit-agent-config" }
 rightkit-mcp = { version = "0.10.0", path = "../rightkit-mcp", features = ["agent_mcp"] }
 rightkit-agent-engine-history = { version = "0.1.6", path = "../rightkit-agent-engine-history" }
