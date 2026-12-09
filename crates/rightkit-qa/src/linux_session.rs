@@ -8,7 +8,7 @@
 //!
 //! The Secret Service keeps its keyring in the account's data folder
 //! (`$XDG_DATA_HOME/rightkit-qa/keyring`, else `~/.local/share/rightkit-qa/keyring`), so a secret an
-//! app saved in one run is there in the next, beside the data the app keeps under the account. Its
+//! app saved in one run is there in the next. Its
 //! unlock password is random, made on first use and kept in a `0600` file in that folder; it goes
 //! to the daemon on stdin and is never printed. The private session also gets its own
 //! `XDG_RUNTIME_DIR`, which the Secret Service and the credential store need.

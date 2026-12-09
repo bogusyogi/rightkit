@@ -859,7 +859,6 @@ impl RunningApp {
                 if spec.linux_home().exists() {
                     std::fs::remove_dir_all(spec.linux_home())?;
                 }
-                hold_data_roots()?;
             } else if !spec.linux_home().exists() {
                 if let Some(profile) = linux_profile_dir(&spec.app).filter(|p| p.is_dir()) {
                     copy_tree(&profile, &spec.linux_home())?;
