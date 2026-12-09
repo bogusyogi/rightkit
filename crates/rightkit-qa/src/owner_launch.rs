@@ -145,10 +145,16 @@ impl OwnerLaunch {
         self
     }
 
-    /// The private home a Linux run gives the app (`HOME` and the XDG base directories): the
-    /// app starts from an empty profile.
+    /// The private home a Linux run gives the app (`HOME` and the XDG base directories). It is
+    /// beside the run directory, in the QA home's scratch folder, so every launch and relaunch of
+    /// one QA home (one test process) finds the profile the last launch left, as the real
+    /// profile is kept on Windows and macOS. A fresh start empties it; a new QA home starts
+    /// empty.
     pub fn linux_home(&self) -> PathBuf {
-        self.run_dir.join("home")
+        match self.run_dir.parent() {
+            Some(parent) => parent.join("rkqa-linux-home"),
+            None => self.run_dir.join("home"),
+        }
     }
 
     fn process_names(&self) -> Vec<String> {
