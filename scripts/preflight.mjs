@@ -560,15 +560,21 @@ function feedLegacy({ root, files = [] }) {
  * [workspace.dependencies], while it kept a version the feed records as published, is refused. */
 /** The push a G29/G34 check compares: its base (RK_PUSH_BEFORE when that is an ancestor of the head, else the merge base with origin/main)
  * and head, with git helpers bound to the repository. null when there is nothing to compare. */
-function pushRange({ repo, commit }) {
+export function pushRange({ repo, commit, trunk = "origin/main", env = process.env }) {
   const run = (args, input) => spawnSync("git", args, { cwd: repo, env: gitEnv(), input, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   const one = (args) => { const r = run(args); return r.status === 0 ? r.stdout.trim() : null; };
   const head = one(["rev-parse", "--verify", `${commit}^{commit}`]);
   if (!head) return null;
-  const named = String(process.env.RK_PUSH_BEFORE ?? "").trim();
+  const named = String(env.RK_PUSH_BEFORE ?? "").trim();
   // The previous tip counts only when it is an ancestor of the head (not after a force push or on a pull request's synchronize).
   const ancestor = (rev) => run(["merge-base", "--is-ancestor", rev, head]).status === 0;
-  const base = (/^[0-9a-f]{40,64}$/.test(named) && !/^0+$/.test(named) && one(["rev-parse", "--verify", `${named}^{commit}`]) && ancestor(named) && named) || one(["merge-base", head, "origin/main"]);
+  // A branch is judged against where it leaves the trunk, never against its own previous tip: after it merges the
+  // trunk in, before..head carries the trunk's own changes, which were judged when they landed (bogusyogi/orthic#36:
+  // #2179's merge from main was refused for #2180's build.rs). A push to the trunk keeps before..head. Same rule as G28.
+  const trunkTip = one(["rev-parse", "--verify", "--quiet", `${trunk}^{commit}`]);
+  const onTrunk = !trunkTip || run(["merge-base", "--is-ancestor", head, trunkTip]).status === 0;
+  const fromTrunk = trunkTip ? one(["merge-base", head, trunkTip]) : null;
+  const base = (onTrunk && /^[0-9a-f]{40,64}$/.test(named) && !/^0+$/.test(named) && one(["rev-parse", "--verify", `${named}^{commit}`]) && ancestor(named) && named) || fromTrunk;
   if (!base || base === head) return null;
   // One git process per revision: `cat-file --batch` answers every file in order.
   const readAll = (rev, files) => {
