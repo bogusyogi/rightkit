@@ -1040,7 +1040,18 @@ function pendingCommits(repo, commit, env = process.env) {
     if (/^[0-9a-f]{40,64}$/.test(named) && !/^0+$/.test(named)) { try { git(["cat-file", "-e", `${named}^{commit}`], { cwd: repo }); git(["merge-base", "--is-ancestor", named, commit], { cwd: repo }); base = named; } catch { base = null; } }
     base ??= gitLookup(["merge-base", commit, trunkRef(repo)], { cwd: repo }).trim();
     if (!base) return [];
-    return git(["rev-list", "--no-merges", "--reverse", `${base}..${commit}`], { cwd: repo }).split("\n").filter(Boolean);
+    // A branch that merged the trunk in brings the trunk's own commits into base..commit; they were judged when they
+    // landed (bogusyogi/orthic#36: #2171's merge from main re-flagged c1362c6). Leave them out, but only when the
+    // commit is not itself on the trunk (a push to the trunk keeps its whole range) and the trunk resolves.
+    const trunk = trunkRef(repo);
+    let notTrunk = [];
+    try {
+      const resolved = git(["rev-parse", "--verify", "--quiet", `${trunk}^{commit}`], { cwd: repo }).trim();
+      let onTrunk = false;
+      try { git(["merge-base", "--is-ancestor", commit, resolved], { cwd: repo }); onTrunk = true; } catch { onTrunk = false; }
+      if (resolved && !onTrunk) notTrunk = ["--not", resolved];
+    } catch { notTrunk = []; }
+    return git(["rev-list", "--no-merges", "--reverse", `${base}..${commit}`, ...notTrunk], { cwd: repo }).split("\n").filter(Boolean);
   } catch { return []; }
 }
 
