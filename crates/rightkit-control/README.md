@@ -91,7 +91,7 @@ While the Linux build is in development the keys compiled in are **development k
 
 A lane adds its development key like this; the private half never leaves its session, and a lane that loses its session adds a new key and removes its old entry:
 
-1. `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -outform DER | base64 -w0 > k.b64` in the lane's own session; set `RIGHTKIT_OWNER_KEY="$(cat k.b64)"` for its QA runs.
+1. `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 | openssl pkcs8 -topk8 -nocrypt -outform DER | base64 -w0 > k.b64` (the `pkcs8` step matters: OpenSSL 3.0's `genpkey -outform DER` writes a SEC1 key, which `rightkit-qa` refuses as "not a P-256 PKCS#8 key") in the lane's own session; set `RIGHTKIT_OWNER_KEY="$(cat k.b64)"` for its QA runs.
 2. Print the public half with `base64 -d k.b64 | openssl pkey -inform DER -pubout -outform DER | tail -c 65 | od -An -v -tx1 | tr -d ' \n'`, and add it in one pull request: a commented entry in `LINUX_DEVELOPMENT_KEYS` (`src/pass/verify.rs`) and the same hex, with the lane's name, in `packages/release/linux-owner-key.json`. The release test fails if the two lists differ.
 3. The keys collected so far ship together in one `rightkit-control` release; the lane re-pins to it.
 
