@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.2
 
 - Customization points on the three remote views Pulse copied (pulse#838, rightkit#2099 W5), so an app composes them instead of copying:
   - `RemoteApprovals({ strings, transport, classNames })`: `strings` takes any subset of `RemoteApprovalsStrings` (English defaults from `defaultRemoteApprovalsStrings()`, which reads `hostAppName()`); `transport` replaces the four calls (`pending` returns parsed requests, `decide`, `unlockPinStatus`, `unlockDecide`) for a host whose commands take another argument shape (Pulse sends the approval's fields nested under `item`) or that reads the pending list more strictly; `classNames` replaces `ck-set`, `ck-set ck-stack`, `ck-approval-summary`, `ck-text`, `ck-ctl`, `ck-sub` and `ck-input`. The poll does not restart when a host passes a new transport object each render.
@@ -10,7 +10,6 @@
 
 - Settings hotkey recorders (`Settings.tsx` clipboard strip shortcut and settings hotkey rows, `LauncherSettings.tsx` shortcut line) capture keys through `useNativeShortcutCapture` from `@rightkit/react-shell/react` instead of the local `keydown` listener.
 - Removed the now-unused `windowShortcutFrom` helper from `remote/views/settingsKit.tsx`.
-- No version bump until a publish is approved; `package.json` stays at 0.2.1, matching `rightkit-versions.json`.
 - The QR encoder (`remote/lib/qr.ts`, deleted) and the countdown helpers come from `@rightkit/platform-ui/qr` and `@rightkit/platform-ui/countdown` (0.4.4). `PhonePairing`, `Guests` and `Devices` keep their rounding, ceiling and expiry copy; `approvalQueue` uses the shared countdown clamp. Existing countdown exports of this package are preserved.
 
 ## 0.2.1
