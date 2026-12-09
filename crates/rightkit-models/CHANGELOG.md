@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased (additive; the version is set when it is staged for release)
+
+Membrane delivery, Route A of Pulse's `membrane-delivery-proposal.md` (orthic#27 P2, P3: one shared copy from R2, and anyone may download it). Feature `rightapps`.
+
+- `pulse` is a Right Suite app and `membrane-runtime` an artifact kind (`MEMBRANE_RUNTIME_KIND`).
+- `RuntimeArtifactClient::resolve_public`: a `public-r2` artifact resolves with no licence. The stable pointer is read from the public bucket (exact target, then `any/any`), and its envelope is verified against the pinned key as a licensed resolve is. It must be the public lane's, for this app, kind, artifact id and target, and name the pointer that was asked for.
+- `RuntimeArtifactClient::install_shared_runtime`: installs an executable kind at `<tools>/<kind>/<version>`, activates it at `<tools>/<kind>/current` and registers the app. Executables get mode `0o755` on POSIX. Before activation each one is checked: Windows and macOS by the caller's OS code-signature check, which is required there; Linux, which has no OS code signature, only when the signed object is the executable itself, so the manifest's SHA-256 is the executable's. The signed envelope is kept beside the files as `runtime-artifact.json`.
+- `read_installed_envelope`: reads that envelope back and verifies it offline against the pinned key, for the Membrane locator's Linux rule.
+- New error `RuntimeArtifactError::Untrusted`.
+
 ## 0.7.7
 
 Compiled and clippy-clean on Linux (stable, ignoring the 1.98 floor). Not installed; no journey run. Additive: `EntryState`, `status_at` and every install path are unchanged.
