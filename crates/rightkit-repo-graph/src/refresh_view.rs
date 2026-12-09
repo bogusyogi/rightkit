@@ -17,7 +17,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 /// Symbol ids and owning paths, keyed by symbol name.
-pub(crate) type SymbolsByName = HashMap<String, Vec<(String, String)>>;
+pub(crate) type SymbolsByName = HashMap<String, Vec<(String, String, Vec<String>)>>;
 
 /// The sealed identity of the stored generation, read from the envelope only.
 pub(crate) struct StoredEnvelope {
@@ -313,7 +313,7 @@ impl RefreshView {
         }
         let mut statement = db(self
             .conn
-            .prepare("SELECT name, id, path FROM symbols WHERE kind = 'symbol'"))?;
+            .prepare("SELECT name, id, path, labels FROM symbols WHERE kind = 'symbol'"))?;
         let mut rows = db(statement.query([]))?;
         while let Some(row) = db(rows.next())? {
             let name: String = db(row.get(0))?;
@@ -323,7 +323,12 @@ impl RefreshView {
             found
                 .entry(name)
                 .or_default()
-                .push((db(row.get(1))?, db(row.get(2))?));
+                .push((db(row.get(1))?, db(row.get(2))?, {
+                    let labels: Option<String> = db(row.get(3))?;
+                    labels
+                        .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
+                        .unwrap_or_default()
+                }));
         }
         Ok(found)
     }

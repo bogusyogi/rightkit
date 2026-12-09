@@ -721,9 +721,7 @@ pub fn upsert_parsed_node(
                 .and_then(Value::as_str)
                 .ok_or("file node.path is required")?,
         );
-        let content_hash = source_digest
-            .strip_prefix("xxh128:")
-            .unwrap_or(source_digest);
+        let content_hash = crate::delta_store::normalize_digest(source_digest);
         let name = object
             .get("name")
             .and_then(Value::as_str)

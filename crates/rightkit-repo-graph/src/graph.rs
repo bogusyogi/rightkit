@@ -1050,23 +1050,54 @@ pub fn resolve_file_facts_edges_with_modules(
     }
     for edge in &mut facts.edges {
         if edge.kind == "CALLS" || (edge.kind == "TESTS" && carries_call_name(edge)) {
-            edge.target = None;
-            edge.evidence.retain(|evidence| {
-                evidence.get("confidenceTier").and_then(Value::as_str)
-                    != Some("CROSS_FILE_HEURISTIC")
-            });
-            edge.evidence.iter_mut().for_each(|evidence| {
-                if let Some(object) = evidence.as_object_mut() {
-                    object.insert("resolved".into(), Value::Bool(false));
-                }
-            });
+            undo_call_resolution(edge);
         }
     }
     // The index already contains this file's post-change nodes. Do not
     // append them again: duplicate candidates make same-file calls look
     // ambiguous even when their lexical target is unique.
+    let mut seen = HashSet::new();
+    facts.edges.retain(|edge| seen.insert(edge.id.clone()));
     facts.edges = resolve_edges_with_index(std::mem::take(&mut facts.edges), functions);
+    bind_ambiguous_calls(&mut facts.edges, functions.values().flatten().copied());
     facts.edges.sort_by(|a, b| a.id.cmp(&b.id));
+}
+
+/// Return a call edge to the state extraction gave it, before `resolve_edges_with_index` ran, so
+/// re-resolving it gives what a full build gives (invariant B5, rightkit#2170). Extraction
+/// evidence always names its `path`; the resolver's own entries never do. An edge that carries
+/// none of the resolver's entries kept the target extraction gave it (a same-file lexical call)
+/// and is left alone: a full build does not resolve it again, so neither may a refresh.
+fn undo_call_resolution(edge: &mut GraphEdge) {
+    let from_resolver = |evidence: &Value| evidence.get("path").is_none();
+    if !edge.evidence.iter().any(from_resolver) {
+        if edge.target.is_some() {
+            return;
+        }
+    }
+    let resolver_set_target = edge.evidence.iter().any(|evidence| {
+        from_resolver(evidence)
+            && (evidence.get("resolverStep").is_some()
+                || evidence.get("confidenceTier").and_then(Value::as_str)
+                    == Some("CROSS_FILE_HEURISTIC"))
+    });
+    edge.evidence.retain(|evidence| !from_resolver(evidence));
+    if resolver_set_target || edge.target.is_none() {
+        if let Some(name) = edge
+            .evidence
+            .first()
+            .and_then(|evidence| evidence.get("callName"))
+            .and_then(Value::as_str)
+        {
+            edge.id = format!("edge:{}:{}->{}", edge.kind, edge.source, name);
+        }
+        edge.target = None;
+        edge.evidence.iter_mut().for_each(|evidence| {
+            if let Some(object) = evidence.as_object_mut() {
+                object.insert("resolved".into(), Value::Bool(false));
+            }
+        });
+    }
 }
 
 /// Compute source identity from an already collected scan without running any
@@ -2119,7 +2150,36 @@ fn carries_call_name(edge: &GraphEdge) -> bool {
 /// A call left ambiguous by name alone is bound to the candidates its own file imports, as the
 /// legacy resolver preferred an imported-file match to a repository-wide one. Each bound edge
 /// keeps the call name and carries the cross-file heuristic tier.
+/// The labels a symbol node's first evidence names (`Function`, `Method`, ...).
+pub(crate) fn node_labels(node: &GraphNode) -> Vec<String> {
+    node.evidence
+        .first()
+        .and_then(|evidence| evidence.get("labels"))
+        .and_then(Value::as_array)
+        .map(|labels| {
+            labels
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn is_callable(node: &GraphNode) -> bool {
+    node_labels(node)
+        .iter()
+        .any(|label| label == "Function" || label == "Method")
+}
+
 fn bind_ambiguous_calls_to_imports(edges: &mut Vec<GraphEdge>, nodes: &[GraphNode]) {
+    bind_ambiguous_calls(edges, nodes.iter());
+}
+
+fn bind_ambiguous_calls<'a>(
+    edges: &mut Vec<GraphEdge>,
+    callables: impl Iterator<Item = &'a GraphNode>,
+) {
     let mut imported: HashMap<&str, HashSet<&str>> = HashMap::new();
     for edge in edges.iter() {
         if edge.kind != "IMPORTS" {
@@ -2139,19 +2199,8 @@ fn bind_ambiguous_calls_to_imports(edges: &mut Vec<GraphEdge>, nodes: &[GraphNod
         return;
     }
     let mut by_name: HashMap<&str, Vec<&GraphNode>> = HashMap::new();
-    for node in nodes.iter().filter(|node| node.kind == "symbol") {
-        let callable = node
-            .evidence
-            .first()
-            .and_then(|evidence| evidence.get("labels"))
-            .and_then(Value::as_array)
-            .is_some_and(|labels| {
-                labels
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .any(|label| label == "Function" || label == "Method")
-            });
-        if let (true, Some(name)) = (callable, node.name.as_deref()) {
+    for node in callables.filter(|node| node.kind == "symbol" && is_callable(node)) {
+        if let Some(name) = node.name.as_deref() {
             by_name.entry(name).or_default().push(node);
         }
     }
