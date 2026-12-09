@@ -99,7 +99,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-context-federation` | crates.io | 0.2.2 | 0.2.2 | 0.2.2 | ok | context-federation | Context federation coordinator: immutable provider registry, fan-out of context operations across providers, and skill ranking. |
 | `rightkit-context-protocol` | crates.io | 0.2.1 | 0.2.1 | 0.2.1 | ok | context-protocol | Context protocol contract: typed scope-grant, candidate-set, packet, receipt and knowledge-emission shapes, their canonical JSON Schemas, and the canonical byte/digest contract. |
 | `rightkit-context-provider-sdk` | crates.io | 0.2.0 | 0.2.0 | 0.2.0 | ok | context-provider-sdk | Context provider SDK: the typed Provider trait, the canonical Fixture shape and the run_conformance harness for adapters implementing context operations. |
-| `rightkit-context-runtime` | crates.io | 0.1.8 | 0.1.7 | 0.1.8 | staged, not yet published | context-runtime | Context runtime: pull/push context packets, durable memory service, ledger, freshness, planning, background review and the resident service. |
+| `rightkit-context-runtime` | crates.io | 0.1.8 | 0.1.8 | 0.1.8 | ok | context-runtime | Context runtime: pull/push context packets, durable memory service, ledger, freshness, planning, background review and the resident service. |
 | `rightkit-contracts` | crates.io | 0.1.11 | 0.1.11 | 0.1.11 | ok | content-contracts | Versioned content-pipeline contracts for the Right Suite: content brief, delivery envelope, record session and event, demo plan and daemon API. JSON Schema validation, serde types, and major-version negotiation. |
 | `rightkit-contrast` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | color-contrast | Colour contrast owner: WCAG relative luminance, contrast ratio and readable ink on a background for sRGB colours, std only. |
 | `rightkit-control` | crates.io | 0.6.4 | 0.6.3 | 0.6.4 | staged, not yet published | control | One control service in every Right app: a public door for product commands and an owner door for QA, opened only by an owner pass signed in this computer's security chip. |
@@ -271,7 +271,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 
 | Package | Registry | Source | Published | Staged | Flag | CLI | Owns | What it is |
 |---|---|---|---|---|---|---|---|---|
-| `@rightkit/agent-ui-approvals` | npm | 0.2.1 | 0.2.1 | 0.2.1 | ok |  | agent-ui-approvals | Agent approval queue and cards, agent settings, remote approvals, owner PIN and secure-box settings views. |
+| `@rightkit/agent-ui-approvals` | npm | 0.2.2 | 0.2.1 | 0.2.2 | staged, not yet published |  | agent-ui-approvals | Agent approval queue and cards, agent settings, remote approvals, owner PIN and secure-box settings views. |
 | `@rightkit/agent-ui-components` | npm | 0.1.2 | 0.1.2 | 0.1.2 | ok |  | agent-ui-components | Coding-agent UI components: app frame, chat, composer, review, panels, delivery, remote and usage. |
 | `@rightkit/agent-ui-core` | npm | 0.1.4 | 0.1.4 | 0.1.4 | ok |  | agent-ui-core | Coding-agent UI core: daemon client, session and transcript types, stores and helpers. |
 | `@rightkit/agent-ui-hooks` | npm | 0.1.1 | 0.1.1 | 0.1.1 | ok |  | agent-ui-hooks | React hooks for coding-agent UIs: sessions, composer, workspace files, approvals and runtime. |
