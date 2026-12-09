@@ -33,7 +33,7 @@ fn app_ok(app: &str) -> bool {
 }
 
 fn sid_ok(sid: &str) -> bool {
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "macos", target_os = "linux")) {
         return !sid.is_empty() && sid.bytes().all(|b| b.is_ascii_digit());
     }
     sid.starts_with("S-")
@@ -239,13 +239,96 @@ fn sign(record: &[u8]) -> Result<Vec<u8>> {
     result
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+/// The variable that holds the Linux owner key: a P-256 private key, PKCS#8 DER, standard
+/// base64. Only the runner reads it; a launched app never receives it.
+pub const OWNER_KEY_ENV: &str = "RIGHTKIT_OWNER_KEY";
+
+/// How long a pass the Linux runner mints for itself lasts.
+pub const LINUX_RUN_DAYS: u32 = 1;
+
+#[cfg(target_os = "linux")]
+fn base64_decode(text: &str) -> Option<Vec<u8>> {
+    let value = |c: u8| -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return None,
+        } as u32)
+    };
+    let clean: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    let body = clean
+        .strip_suffix(b"==")
+        .or_else(|| clean.strip_suffix(b"="))
+        .unwrap_or(&clean);
+    let mut out = Vec::with_capacity(body.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for &c in body {
+        acc = (acc << 6) | value(c)?;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+#[cfg(target_os = "linux")]
+fn sign(record: &[u8]) -> Result<Vec<u8>> {
+    use ring::signature::{EcdsaKeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+    let _ = digest;
+    let text = std::env::var(OWNER_KEY_ENV)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .ok_or_else(|| {
+            Error(format!(
+                "{OWNER_KEY_ENV} is not set: without the owner key no pass is minted and the owner door stays shut"
+            ))
+        })?;
+    let der =
+        base64_decode(&text).ok_or_else(|| Error(format!("{OWNER_KEY_ENV} is not base64")))?;
+    let rng = ring::rand::SystemRandom::new();
+    let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &der, &rng)
+        .map_err(|_| Error(format!("{OWNER_KEY_ENV} is not a P-256 PKCS#8 key")))?;
+    let signature = pair
+        .sign(&rng, record)
+        .map_err(|_| Error("signing the pass failed".into()))?;
+    Ok(signature.as_ref().to_vec())
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn sign(record: &[u8]) -> Result<Vec<u8>> {
     let _ = digest(record);
     err(
-        "minting needs a Windows TPM key or a Mac Secure Enclave key; this platform has neither"
+        "minting needs a Windows TPM key, a Mac Secure Enclave key or the Linux owner key; this platform has none"
             .to_string(),
     )
+}
+
+/// The pass a Linux run needs: the one on disk when it still verifies for `app`, otherwise a fresh
+/// one-day pass minted with the owner key in [`OWNER_KEY_ENV`].
+#[cfg(target_os = "linux")]
+pub fn ensure_linux_pass(app: &str) -> Result<()> {
+    let dir = pass::pass_path()
+        .ok_or_else(|| Error("this platform has no owner pass location".into()))?;
+    let facts = pass::machine_facts()
+        .map_err(|e| Error(format!("cannot read this machine's identity: {e:?}")))?;
+    if let (Ok(record), Ok(signature)) = (
+        std::fs::read(dir.join(RECORD_FILE)),
+        std::fs::read(dir.join(SIGNATURE_FILE)),
+    ) {
+        if pass::verify(&record, &signature, &facts, app, SystemTime::now()).is_ok() {
+            return Ok(());
+        }
+    }
+    mint(&MintRequest {
+        apps: vec![app.to_string()],
+        days: LINUX_RUN_DAYS,
+    })
+    .map(|_| ())
 }
 
 fn self_check(

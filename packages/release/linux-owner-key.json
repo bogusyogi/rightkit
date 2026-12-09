@@ -1,0 +1,11 @@
+{
+  "schema": "rightkit.linux-owner-key/2",
+  "ruling": "K12, bogusyogi/orthic#48: the real Linux owner key must be in place before any release, without fail",
+  "development": [
+    {
+      "lane": "CodeRight cloud",
+      "key": "04cef7c9946aeee9dc8064e43e6bfeab0ed4b2d12b55ee429d6e754a9d82d9914e6e97557c70b62f69dfcca13a496a64f178c5bc7c8669ecc83c6de0bc33d36c6b"
+    }
+  ],
+  "owner": null
+}

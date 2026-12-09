@@ -1,12 +1,32 @@
 # ADR-0005: One build; QA drives the shipped app on real data, unlocked by an owner pass
 
-- **Status:** accepted, revision 6. Adrian, 2026-12-04 (rightpass chat, 09:25Z): "that doesn't need approval, that was already decided and closed. what makes you think it's open? HR, pulse, cr would've already built their qa etc on the new design." Recorded 2026-12-04 (bogusyogi/rightkit#2053). Was: proposed, revision 6, 2026-11-30 (the phone is out of the door; see "Revision 6"). Was: revision 5, 2026-11-30. Revision 4 was reviewed adversarially by the RR chat over 31 messages
+- **Status:** accepted, revision 7 (Linux, K9, 2026-12-09); revision 6. Adrian, 2026-12-04 (rightpass chat, 09:25Z): "that doesn't need approval, that was already decided and closed. what makes you think it's open? HR, pulse, cr would've already built their qa etc on the new design." Recorded 2026-12-04 (bogusyogi/rightkit#2053). Was: proposed, revision 6, 2026-11-30 (the phone is out of the door; see "Revision 6"). Was: revision 5, 2026-11-30. Revision 4 was reviewed adversarially by the RR chat over 31 messages
   (`D:\scratch\rr-debate-2026-11-30\`); revision 5 records what that review changed. Adrian's go: see Status.
 - **Decision authority:** Adrian.
 - **Tracks:** fix-list items 8, 12 and O1; bogusyogi/rightkit#1514; bogusyogi/pulse#645.
 - **Earlier revisions:** 1 and 2 (a QA library loaded by a hook) and 3 (three grant levels with an in-app prompt) are
   withdrawn. The revision 3 review is `docs/design/ADR-0005-review-rev3.md` (copied from scratch in this commit). Its
   findings C1 to C5 and H1 to H8 are answered in "Review findings answered" below.
+
+## Revision 7: the owner door on Linux
+
+Adrian, 2026-12-09 (ruling K9, bogusyogi/orthic OWNER-DECISIONS.md), asked whether to allow WebDriver on Linux: "No
+what are you saying? I meant the owner key can be set as env variable, without ir, just like mac and win, the thing is
+useless". How the variable's key is checked was left to the builder; the proposal is on bogusyogi/orthic#36.
+
+- **Apps are driven on Linux through the same owner door.** No WebDriver, no accessibility-tree driver, no second build.
+  `rightkit-control` 0.6.4 hosts `control-<app>-owner` on Linux under the rule of revision 6, and drives the WebKitGTK
+  view as the Mac door drives WKWebView.
+- **The Linux owner key** is a P-256 key whose private half exists only in the owner's environment variable
+  `RIGHTKIT_OWNER_KEY` on the machine or cloud environment that runs QA. Linux has no security chip, so this is the one
+  owner key that is a copyable secret; the variable is the owner's to set and to remove. Its public half is in
+  `OWNER_KEYS` beside the Dell and Mac keys.
+- **The pass, the files and the check do not change.** `rightkit-qa` signs an ordinary pass (one day, this machine id from
+  `/etc/machine-id`, this user id, the app) into `~/.config/RightKit/owner-pass`; the app verifies it as on the other two
+  systems and again on every order. The app is started without the variable and reads no variable of that name.
+- **What is lost, said plainly:** anyone who copies the variable's value can mint a pass for any Linux machine they control
+  and drive their own copy of an app there, until a release ships a new public half. That is the trade K9 makes; a pass
+  copied without the key still opens nothing on another machine or account, and expires in a day.
 
 ## Revision 6: the phone and Pulse are out of the door
 

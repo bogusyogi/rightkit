@@ -123,15 +123,17 @@ pub fn require_text(value: &str, name: &str) -> Result<String> {
     Ok(v.to_string())
 }
 
-/// `darwin` or `windows`; QA runs on those two desktops only.
+/// `darwin`, `windows` or `linux`: the desktops QA runs on, each through the owner door.
 pub fn platform() -> Result<&'static str> {
     if cfg!(target_os = "macos") {
         Ok("darwin")
     } else if cfg!(target_os = "windows") {
         Ok("windows")
+    } else if cfg!(target_os = "linux") {
+        Ok("linux")
     } else {
         err(format!(
-            "rightkit-qa supports macOS and Windows, received {}",
+            "rightkit-qa supports macOS, Windows and Linux, received {}",
             std::env::consts::OS
         ))
     }
