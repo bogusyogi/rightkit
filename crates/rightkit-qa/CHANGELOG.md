@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.24
+
+- Linux is a QA host (ruling K9, orthic#36). `util::platform()` answers `linux`; `[ui] binaries`, `[engine] binary` and every per-platform table take a `linux` key.
+- The owner door on Linux, through `rightkit-control` 0.6.4 (pinned): `OwnerLaunch` and `RunningApp` launch, relaunch and quit the app as on Windows and macOS, and every `OwnerApp` order and `ui_*` step works unchanged. The app binary is `RIGHTKIT_QA_APP_BINARY`, the app's `[ui] binary_env`, or an absolute `[ui] binaries.linux`. The app starts in its own process group with a private home (`HOME` and the XDG base folders under the run directory; a fresh start empties it), on the run's display and session bus (`linux_session`: the caller's when `DISPLAY` and `DBUS_SESSION_BUS_ADDRESS` are both set, otherwise a private `Xvfb` and `dbus-daemon` for the life of the runner). `TAURI_AUTOMATION`, `TAURI_WEBVIEW_AUTOMATION`, `WEBKIT_INSPECTOR_SERVER` and `WAYLAND_DISPLAY` are removed from its environment.
+- The Linux pass: `right-ctl-pass mint` signs with the Linux owner key from `RIGHTKIT_OWNER_KEY` (`pass_mint::OWNER_KEY_ENV`; PKCS#8 DER, base64). An owner-door launch on Linux keeps a pass that still verifies for the app and otherwise mints a one-day pass for it (`pass_mint::ensure_linux_pass`). Without the variable the launch refuses: "without the owner key no pass is minted and the owner door stays shut". The variable is a key the launch owns: the app never receives it and a caller cannot pass it.
+- A launch waits out `window_not_found` from a door that answers before the app has created its window, within the startup timeout, on every system.
+- Host packages for a Linux run: `xvfb`, `dbus-x11`, and the WebKitGTK 4.1 runtime the app links.
+
 ## 0.10.23
 
 - Journeys can be declared before their feature is built (additive; every earlier `journeys.toml` keeps its meaning). `Journey` gains `state` (`"runnable"`, the default, or `"declared"`) and `class` (optional, `"core"` or `"gate:<name>"`, lowercase letters, digits and `-`; the runner does not interpret it). `entry` is optional in the file when `state = "declared"` (the Rust field stays a `String`, empty when absent); a runnable journey still needs an `entry` that exists, and `journeys check` says so by name.

@@ -658,7 +658,7 @@
     "rightkit-context-runtime": "0.1.6",
     "rightkit-contracts": "0.1.11",
     "rightkit-contrast": "0.1.0",
-    "rightkit-control": "0.6.3",
+    "rightkit-control": "0.6.4",
     "rightkit-crash": "0.4.4",
     "rightkit-credentials": "0.5.14",
     "rightkit-crypto": "0.1.4",
@@ -771,7 +771,7 @@
     "rightkit-profile": "0.1.2",
     "rightkit-prompt-recipes": "0.2.1",
     "rightkit-pty": "0.1.3",
-    "rightkit-qa": "0.10.23",
+    "rightkit-qa": "0.10.24",
     "rightkit-record": "0.4.1",
     "rightkit-reframe": "0.2.1",
     "rightkit-remote-compute": "0.2.2",
@@ -1371,7 +1371,8 @@
       "0.5.1",
       "0.6.0",
       "0.6.1",
-      "0.6.2"
+      "0.6.2",
+      "0.6.3"
     ],
     "rightkit-crash": [
       "0.1.0",
@@ -1876,7 +1877,8 @@
       "0.10.18",
       "0.10.19",
       "0.10.21",
-      "0.10.22"
+      "0.10.22",
+      "0.10.23"
     ],
     "rightkit-qa-driver": [
       "0.3.0",

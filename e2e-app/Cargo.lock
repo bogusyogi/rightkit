@@ -6307,7 +6307,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-control"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "libc",
  "ring",
@@ -6759,9 +6759,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.10.23"
+version = "0.10.24"
 dependencies = [
  "getrandom 0.4.3",
+ "libc",
  "png",
  "rightkit-automation",
  "rightkit-child-process",
@@ -6771,6 +6772,7 @@ dependencies = [
  "rightkit-fs",
  "rightkit-roots",
  "rightkit-sidecar",
+ "ring",
  "serde",
  "serde_json",
  "tauri",

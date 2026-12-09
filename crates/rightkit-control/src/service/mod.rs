@@ -1,34 +1,34 @@
 mod handler;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod input;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod native;
 #[cfg(windows)]
 mod native_input;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "native_input_other.rs"]
 mod native_input;
 #[cfg(windows)]
 mod native_window;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[path = "native_window_other.rs"]
 mod native_window;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod orders;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod owner;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod probe;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod session;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod token;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod viewport;
 
 #[cfg(windows)]
 use native_window::Finder;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use native_window::NativeTarget;
 use rightkit_daemon::PeerPolicy;
 use serde_json::Value;
@@ -37,7 +37,7 @@ use std::sync::Arc;
 use tauri::plugin::TauriPlugin;
 use tauri::{AppHandle, Runtime};
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 const MUTE_JS: &str = include_str!("../mute_media.js");
 
 type CommandFn<R> = Box<dyn Fn(&AppHandle<R>, Value) -> Result<Value, CommandError> + Send + Sync>;
@@ -54,12 +54,12 @@ pub struct OwnerSession {
     pub mute: bool,
 }
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub fn owner_session() -> Option<OwnerSession> {
     session::current()
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn owner_session() -> Option<OwnerSession> {
     None
 }
@@ -74,18 +74,18 @@ pub struct Control<R: Runtime> {
     app: &'static str,
     commands: HashMap<&'static str, CommandFn<R>>,
     signed_apps: Vec<SignedApp>,
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     natives: Vec<NativeTarget>,
 }
 
 pub fn builder<R: Runtime>(app: &'static str) -> Control<R> {
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     session::open(app);
     Control {
         app,
         commands: HashMap::new(),
         signed_apps: Vec::new(),
-        #[cfg(any(windows, target_os = "macos"))]
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         natives: Vec::new(),
     }
 }
@@ -149,7 +149,7 @@ impl<R: Runtime> Control<R> {
         self
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     pub fn build(self) -> TauriPlugin<R> {
         let Control {
             app,
@@ -181,7 +181,7 @@ impl<R: Runtime> Control<R> {
             .build()
     }
 
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     pub fn build(self) -> TauriPlugin<R> {
         let Control {
             app,

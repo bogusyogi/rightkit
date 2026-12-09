@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.4
+
+- The owner door on Linux (ruling K9, orthic#36): `control-<app>-owner` is hosted under the same rule as on Windows and macOS (owner pass verified, then the run's token file, the pass checked again on every order). Page orders, input, wheel, viewport, screenshot and focus drive the WebKitGTK view: input is GDK events delivered to the view (button, motion, key, smooth scroll); JavaScript runs through `webkit_web_view_run_javascript`, and a wait's promise is read back without needing WebKitGTK 2.40; screenshots come from the view's own snapshot. Native-window orders answer `no_such_target` on Linux, as on macOS.
+- A hidden run's window is mapped off every screen (transparent, skip-taskbar, no window-manager focus), because WebKitGTK takes input only in a mapped view; see "Hidden windows on Linux" in the README.
+- `pass::pass_path` and `pass::machine_facts` on Linux: `~/.config/RightKit/owner-pass` (home from the account database), SHA-256 of `/etc/machine-id`, the decimal user id.
+- `OWNER_KEYS` gains the Linux owner key, whose private half lives only in the owner's `RIGHTKIT_OWNER_KEY` for the QA runner.
+- Linux dependencies of the `service` feature: `webkit2gtk`, `webkit2gtk-sys` (`v2_22`), `gtk`, `gtk-sys`, `gdk-sys`, `cairo-rs` (`png`) and `javascriptcore-rs-sys`, the versions Tauri 2 already links; and `libc`. JavaScript runs through the C call `webkit_web_view_run_javascript`, present in every WebKitGTK 2.x, so the crate builds the same whether or not the 2.40 binding is enabled in the graph.
+
 ## 0.6.3
 
 - Release code reads no QA option variable (rightkit#2003). Gate 0.6.97 Tier 1 t8 refused pulse-hub.exe because the binary held the deny-listed selector name `RIGHTKIT_QA_HIDDEN`. The owner session now takes hidden, mute and the window label from the per-run control token file it already reads: the first line is the token, then optional `hidden=0|1`, `mute=0|1` and `label=<window>` lines. Any other line refuses the door. `RIGHTKIT_QA_HIDDEN`, `RIGHTKIT_QA_MUTE` and `RIGHTKIT_QA_WINDOW_LABEL` are gone; `RIGHTKIT_QA_CONTROL_TOKEN_FILE` alone names the file. `token::parse` and `token::Launch` are public, and `token::load` returns `Option<Launch>`.

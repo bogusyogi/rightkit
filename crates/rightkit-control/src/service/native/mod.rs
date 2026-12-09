@@ -1,8 +1,15 @@
+#[cfg(target_os = "linux")]
+mod linux_view;
 #[cfg(target_os = "macos")]
 mod mac_view;
 #[cfg(windows)]
 mod win_view;
 
+#[cfg(target_os = "linux")]
+pub use linux_view::{
+    apply_viewport, eval, focus_window, keys, mouse, mouse_batch, read_viewport,
+    requires_exact_size, screenshot_masked, wait_slice, wheel,
+};
 #[cfg(target_os = "macos")]
 pub use mac_view::{
     apply_viewport, eval, focus_window, keys, mouse, mouse_batch, read_viewport,
