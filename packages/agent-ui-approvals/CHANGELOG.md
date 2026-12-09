@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Customization points on the three remote views Pulse copied (pulse#838, rightkit#2099 W5), so an app composes them instead of copying:
+  - `RemoteApprovals({ strings, transport, classNames })`: `strings` takes any subset of `RemoteApprovalsStrings` (English defaults from `defaultRemoteApprovalsStrings()`, which reads `hostAppName()`); `transport` replaces the four calls (`pending` returns parsed requests, `decide`, `unlockPinStatus`, `unlockDecide`) for a host whose commands take another argument shape (Pulse sends the approval's fields nested under `item`) or that reads the pending list more strictly; `classNames` replaces `ck-set`, `ck-set ck-stack`, `ck-approval-summary`, `ck-text`, `ck-ctl`, `ck-sub` and `ck-input`. The poll does not restart when a host passes a new transport object each render.
+  - `PhonePairing({ ..., strings, classNames, setSetting, children })`: `PhonePairingStrings`, group, rows and row class names, `setSetting` for turning on Accept device links (a host whose save reports a refusal passes its own), and `children` after the paired phones. The send countdown uses `secondsLeft` from `@rightkit/platform-ui/countdown`. `PhonePairingProps` is exported.
+  - `DevicesSection({ ..., strings, classNames, setSetting, ownerCheck, phonePairing, guests, browserLogins })`: `DevicesStrings`, group and rows class names, `setSetting`, `ownerCheck` (`"pin"` skips Touch ID and Windows Hello; default `"both"`), props passed to the embedded `PhonePairing`, and replacements for the embedded guests group and browser logins list.
+- Product names in the defaults of these three views come from `hostAppName()` instead of the hard-coded "Pulse"; with `setHostAppName("Pulse")` the text is unchanged. The pairing URI scheme (`pulse://pair`) and the join prefix placeholder (`pulse-join:1:...`) are wire formats and are unchanged.
+
 - Settings hotkey recorders (`Settings.tsx` clipboard strip shortcut and settings hotkey rows, `LauncherSettings.tsx` shortcut line) capture keys through `useNativeShortcutCapture` from `@rightkit/react-shell/react` instead of the local `keydown` listener.
 - Removed the now-unused `windowShortcutFrom` helper from `remote/views/settingsKit.tsx`.
 - No version bump until a publish is approved; `package.json` stays at 0.2.1, matching `rightkit-versions.json`.
