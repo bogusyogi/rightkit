@@ -141,7 +141,7 @@ function argvViolation(argv, depth = 0, stdin = null) {
       if (!a[i].startsWith("-") && !a[i].startsWith("+")) { sub = a[i]; break; }
     }
     if (sub === "tauri" && TAURI_BUILDS.has(a[a.indexOf("tauri") + 1])) return `cargo tauri ${a[a.indexOf("tauri") + 1]}`;
-    if (sub && CARGO_COMPILES.has(sub) && sub !== "tauri") return `cargo ${sub}`;
+    if (sub && CARGO_COMPILES.has(sub) && sub !== "tauri") return passing?.has(`cargo ${sub}`) ? null : `cargo ${sub}`;
     return null;
   }
   const releaseArgs = tool === "right-release" ? a.slice(1) : tool === "node" && a[1] && /right-release(\.mjs)?$/.test(a[1]) ? a.slice(2) : null;
@@ -229,9 +229,24 @@ export function doorDenial(violation) {
   return `[HOOK:one-door:block]\nWhy: \`${violation}\` builds outside the one door. Every check, compile and package goes through rightkit-gate, class A first.\nRequired: rightkit-gate --to ${stage}${tail} (or rustright cargo ... on a broker host, which runs class A first).`;
 }
 
-export function claudeDoorDecision(input) {
+// Adrian, 9 December 2026 (O3; SSOT D12, Linux runs direct): "On Linux, the cloud agents can compile". In a Linux cloud
+// container, and nowhere else, plain cargo check, test, clippy and build pass the hook. The Dell and the Mac are unchanged, and
+// so is every other tool on Linux. Class A still runs in CI before anything lands or publishes.
+let passing = null;
+const LINUX_CLOUD_CARGO = new Set(["cargo check", "cargo c", "cargo test", "cargo t", "cargo clippy", "cargo build", "cargo b"]);
+
+export function linuxCloudContainer(host = {}) {
+  const platform = host.platform ?? process.platform;
+  const env = host.env ?? process.env;
+  return platform === "linux" && env.CLAUDE_CODE_REMOTE === "true";
+}
+
+export function claudeDoorDecision(input, host = {}) {
   const command = input?.tool_input?.command ?? input?.tool_input?.cmd ?? input?.command ?? null;
-  const violation = doorViolation(typeof command === "string" ? command : "");
+  // Each plain cargo call is passed where it is found, so a refused command beside it in the same text is still found.
+  passing = linuxCloudContainer(host) ? LINUX_CLOUD_CARGO : null;
+  let violation;
+  try { violation = doorViolation(typeof command === "string" ? command : ""); } finally { passing = null; }
   return violation
     ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: doorDenial(violation) } }
     : {};

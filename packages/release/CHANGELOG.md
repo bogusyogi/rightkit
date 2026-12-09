@@ -2,6 +2,7 @@
 
 ## 0.6.99
 
+- bogusyogi/orthic#45 (Adrian's O3, SSOT D12): in a Linux cloud container (`CLAUDE_CODE_REMOTE=true` on Linux) the one-door agent hook lets plain `cargo check`, `test`, `clippy` and `build` through. Nothing changes on Windows or macOS, or for any other tool; Class A still runs in CI before anything lands or publishes.
 - bogusyogi/rightkit#2097 (EC-04): a fetch-only install (pnpm virtual store, nothing linked yet) is read from the store's highest `@rightkit/lint`, so Class A no longer demands a `pnpm install` that only the compile stage may run.
 - bogusyogi/rightkit#2088 (GC-A31): a Class B unit key names the toolchain the broker resolves (rustc and cargo versions), not the text of `rust-toolchain(.toml)`.
 - bogusyogi/rightkit#2089 (GC-A29): Class A (`--to check`, app, unit and unit list) syncs its own snapshot root, `<build root>-class-a`, under its own lock; it never takes, waits on or co-holds the lock a compile or package run holds.
