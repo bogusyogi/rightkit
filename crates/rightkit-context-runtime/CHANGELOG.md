@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7
+
+- `build.rs` no longer watches the repository root directory. Cargo reran the build script, and rebuilt the crate and its dependents, whenever any file in the root changed; it now watches only the inputs it reads (bogusyogi/rightkit#2118). No API or behaviour change.
+
 ## 0.1.6
 
 - Requires `rightkit-repo-graph` 0.4.0 (dependency requirement raised; no API change here).
