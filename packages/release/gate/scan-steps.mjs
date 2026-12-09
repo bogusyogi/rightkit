@@ -23,6 +23,7 @@ import * as appCheck from "../app-check.mjs";
 import * as lockGraph from "../lock-graph.mjs";
 import * as crateWorkspaces from "../crate-workspaces.mjs";
 import { repositoryName } from "../consumer-input-contracts.mjs";
+import { crateRunsOn } from "../cross-targets.mjs";
 
 // The Class A rules today's planner can emit. `scan --list` prints these, and the generator refuses a planned
 // Class A row whose rule is not here (gate/scan-steps.test.mjs holds the two in step).
@@ -361,6 +362,42 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
       if (before !== w.b.length + w.tests.length) notes.push(`crate ${name}: ${before - w.b.length - w.tests.length} step(s) left out (--skip-crate)`);
     }
   }
+  // Step 6 (orthic#34, option B): each publishable crate of the root workspace is packed with cargo's verify build
+  // (`cargo package --locked -p <crate>`) as a package step of that workspace. The verify build compiles the packed
+  // crate against crates.io, which catches a crate whose path dependencies changed under their published versions.
+  // Its reads are the crate's own folder, every path dependency's folder (transitively) and the root's Cargo and
+  // toolchain files, so a gate that keys a step on its own reads reruns only the crates whose inputs changed. Steps
+  // are in dependency order: the gate runs no step after a failed one, so a crate that waits on an unpublished
+  // dependency stops only what comes after it, and qualification publishes in the same order. A crate that does not
+  // build on this host (ci/gate.config.json platforms) is verified on its own hosts.
+  const rootWorkspace = workspaces.get(".");
+  if (rootWorkspace) {
+    const graph = crateWorkspaces.pathDependencies(root);
+    const dirOf = new Map(crateWorkspaces.crateWorkspaces(root).map((w) => [w.name, posix(w.dir)]));
+    const rootInputs = tracked.filter((f) => /^(Cargo\.(toml|lock)|rust-toolchain(\.toml)?|\.cargo\/config(\.toml)?)$/.test(f)).map(posix);
+    const closure = (name) => {
+      const seen = new Set(); const queue = [...(graph.get(name) ?? [])];
+      while (queue.length) { const n = queue.shift(); if (!seen.has(n)) { seen.add(n); queue.push(...(graph.get(n) ?? [])); } }
+      return seen;
+    };
+    const units = (context.rustUnits ?? []).filter((u) => u.publish && u.cargoDir === "." && !skipCrates.includes(u.name) && crateRunsOn(context.crateFeatures?.[u.name] ?? {}, platform));
+    const byName = new Map(units.map((u) => [u.name, u]));
+    const ordered = []; const placed = new Set();
+    const place = (name, path = new Set()) => {
+      if (placed.has(name) || !byName.has(name)) return;
+      if (path.has(name)) throw new Error(`right-release steps: the path dependencies of ${name} form a cycle`);
+      path.add(name);
+      for (const dep of [...(graph.get(name) ?? [])].sort()) place(dep, path);
+      path.delete(name); placed.add(name); ordered.push(byName.get(name));
+    };
+    for (const name of [...byName.keys()].sort()) place(name);
+    for (const u of ordered) {
+      const reads = [...new Set([posix(u.dir), ...[...closure(u.name)].map((d) => dirOf.get(d)).filter(Boolean), ...rootInputs])].sort();
+      const cmd = `cargo package --locked -p ${u.name}`;
+      (rootWorkspace.package ??= []).push({ cmd, reads });
+      rowSteps.push({ id: `package:${u.name}`, class: "B", workspace: rootWorkspace.id, cmds: [cmd] });
+    }
+  }
   // Step 5 (--to package): an app is packaged by its own release command inside the gate's job, after its build and
   // tests: `right-release build --platform mac|win` in the folder with the app's right-release.config.json. Only the
   // hosts that package (macOS, Windows) get the step; a nested app gets it only with --include-apps, like its build.
@@ -370,7 +407,7 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     for (const dir of appDirs) {
       const w = workspaces.get(dir);
       if (!w || !w.b.length) { notes.push(`app ${dir}: no Class B steps, so no package step (the gate packages only what it built)`); continue; }
-      w.package = [`${runner} build --platform ${PACKAGE_PLATFORM[platform]}`];
+      w.package = [`${runner} build --platform ${PACKAGE_PLATFORM[platform]}`, ...(w.package ?? [])];
     }
   }
   const list = {
@@ -387,7 +424,7 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   }
   const kept = new Set(list.workspaces.map((w) => w.id));
   // A Class B row left out (a nested app, --skip-crate) is not carried; a reader finds it missing, never passed.
-  const stepsOf = new Map(list.workspaces.map((w) => [w.id, new Set([...w.b, ...w.tests])]));
+  const stepsOf = new Map(list.workspaces.map((w) => [w.id, new Set([...w.b, ...w.tests, ...(w.package ?? []).map((step) => (typeof step === "string" ? step : step.cmd))])]));
   const carriedRows = rowSteps.filter((r) => r.class === "A" || (kept.has(r.workspace) && r.cmds.every((c) => stepsOf.get(r.workspace).has(c))));
   return { list, notes, rows: planned.scans.length, carried: carriedRows, planned: planned.scans };
 }

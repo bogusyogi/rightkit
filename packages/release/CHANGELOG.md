@@ -2,6 +2,7 @@
 
 ## 0.6.99
 
+- bogusyogi/orthic#34 (R2.2 step 6, option B): each publishable crate of the root workspace is packed with cargo's verify build inside the gate. `right-release steps` adds a `package` step per crate (`cargo package --locked -p <crate>`), in path-dependency order. Its `reads` are the crate's folder, its path dependencies' folders and the root's Cargo and toolchain files; a gate that keys a step on its own reads verifies only the crates whose inputs changed. Qualification asks the gate `--to package`, keeps these rows out of the commit's scan record, and packs a crate only when its own verified pack passed or was reused on a host it builds on. The crate is still packed `--no-verify` to collect the archive, since cargo's pack of one commit is byte-identical each time. A crate whose verify build fails, for example because a dependency is not yet on crates.io, blocks only its own qualification and the steps after it.
 - bogusyogi/rightkit#2097 (EC-04): a fetch-only install (pnpm virtual store, nothing linked yet) is read from the store's highest `@rightkit/lint`, so Class A no longer demands a `pnpm install` that only the compile stage may run.
 - bogusyogi/rightkit#2088 (GC-A31): a Class B unit key names the toolchain the broker resolves (rustc and cargo versions), not the text of `rust-toolchain(.toml)`.
 - bogusyogi/rightkit#2089 (GC-A29): Class A (`--to check`, app, unit and unit list) syncs its own snapshot root, `<build root>-class-a`, under its own lock; it never takes, waits on or co-holds the lock a compile or package run holds.

@@ -67,11 +67,36 @@ test("scan: an unknown rule cannot run (2), a broken file is a finding (1), a go
 
 test("step 5: an app's package step is its release build, on the hosts that package, after its build", () => {
   const withApps = (host) => generateSteps(ROOT, { host, includeApps: true }).list;
+  // An app's package step is a plain command; a crate's verified pack (step 6) is a step with its own reads.
+  const appSteps = (w) => (w.package ?? []).filter((s) => typeof s === "string");
   for (const [host, platform] of [["darwin", "mac"], ["win32", "win"]]) {
-    const packaged = withApps(host).workspaces.filter((w) => (w.package ?? []).length);
+    const packaged = withApps(host).workspaces.filter((w) => appSteps(w).length);
     assert.ok(packaged.length > 0, `${host}: a nested app listed with --include-apps is packaged`);
-    for (const w of packaged) assert.deepEqual(w.package, [`right-release build --platform ${platform}`], `${host}: ${w.dir}`);
+    for (const w of packaged) assert.deepEqual(appSteps(w), [`right-release build --platform ${platform}`], `${host}: ${w.dir}`);
   }
-  assert.equal(withApps("linux").workspaces.filter((w) => (w.package ?? []).length).length, 0, "linux packages nothing");
-  assert.equal(generateSteps(ROOT, { host: "darwin" }).list.workspaces.filter((w) => (w.package ?? []).length).length, 0, "RightKit's own list (no app at its root, nested apps left out) packages nothing");
+  assert.equal(withApps("linux").workspaces.filter((w) => appSteps(w).length).length, 0, "linux packages no app");
+  assert.equal(generateSteps(ROOT, { host: "darwin" }).list.workspaces.filter((w) => appSteps(w).length).length, 0, "RightKit's own list (no app at its root, nested apps left out) packages no app");
+});
+
+test("step 6 (orthic#34 B): every publishable root crate is packed with cargo's verify build, in dependency order, keyed on its own reads", () => {
+  const { list, carried } = generateSteps(ROOT, { host: "linux" });
+  const root = list.workspaces.find((w) => w.dir === ".");
+  const packs = (root.package ?? []).filter((s) => typeof s === "object");
+  assert.ok(packs.length > 0, "the root workspace verifies its crates");
+  const crateOf = (s) => /^cargo package --locked -p (\S+)$/.exec(s.cmd)?.[1];
+  for (const s of packs) {
+    assert.ok(crateOf(s), `a verified pack runs cargo package with its verify build (no --no-verify): ${s.cmd}`);
+    assert.ok(s.reads.includes(`crates/${crateOf(s)}`) && s.reads.includes("Cargo.lock") && s.reads.includes("Cargo.toml"), `${s.cmd}: reads its own folder and the root's Cargo files`);
+    assert.ok(!s.reads.includes("."), `${s.cmd}: never the whole repository`);
+  }
+  const order = packs.map(crateOf);
+  const at = (name) => order.indexOf(name);
+  // rightkit-agent-coding-tools requires rightkit-agent-policy by path: the dependency is verified first, and read.
+  assert.ok(at("rightkit-agent-policy") >= 0 && at("rightkit-agent-policy") < at("rightkit-agent-coding-tools"));
+  assert.ok(packs[at("rightkit-agent-coding-tools")].reads.includes("crates/rightkit-agent-policy"));
+  assert.equal(new Set(order).size, order.length, "one verified pack per crate");
+  const rows = carried.filter((r) => r.id.startsWith("package:"));
+  assert.deepEqual(rows.map((r) => r.id.slice("package:".length)), order, "each verified pack is a carried row qualification can read");
+  const skipped = generateSteps(ROOT, { host: "linux", skipCrates: ["rightkit-agent-policy"] }).list.workspaces.find((w) => w.dir === ".");
+  assert.ok(!(skipped.package ?? []).some((s) => s.cmd?.endsWith(" rightkit-agent-policy")), "--skip-crate leaves its verified pack out too");
 });

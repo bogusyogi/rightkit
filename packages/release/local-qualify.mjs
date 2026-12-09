@@ -13,6 +13,7 @@ import { deriveCrateLayers } from "./local-publish.mjs";
 import { RUNTIME_BUDGET_CRATES } from "./runtime-budget-crates.mjs";
 import { measureRuntimeCrate, bindRuntimeManifest } from "./local-runtime.mjs";
 import { gateIdentity, gateScanResult, runGateBuild } from "./gate/gate-qualify.mjs";
+import { crateRunsOn } from "./cross-targets.mjs";
 
 export const REPOSITORY = "bogusyogi/rightkit";
 export class QualifyError extends Error {
@@ -351,14 +352,23 @@ export async function gateScanRecord({ root, commit, crates, gate, deps, log, mo
   const generated = (deps.generateSteps ?? generateSteps)(root, { host: deps.platform ?? process.platform, runner, fingerprints: owner.fingerprints ?? [] });
   if (JSON.stringify(generated.list) !== JSON.stringify(owner)) refuse(`the owner step list ${ownerFile} is not this commit's step list (right-release steps writes a different one); regenerate it at ${commit.slice(0, 12)} and have it signed`);
   log(`[local-qualify] scans: through the RustRight gate ${gate.client} (${generated.carried.length} rows)`);
-  const ran = (deps.runGateBuild ?? runGateBuild)({ gate: gate.client, repo: root, commit, env });
+  const ran = (deps.runGateBuild ?? runGateBuild)({ gate: gate.client, repo: root, commit, to: "package", env });
   if (ran.error) refuse(`the RustRight gate did not answer for ${commit.slice(0, 12)}: ${ran.error}`);
-  const result = gateScanResult({ carried: generated.carried, reply: ran.reply, results: ran.results });
-  const ids = new Set(generated.carried.map((r) => r.id));
+  // Each crate's verified pack (`package:<crate>`, orthic#34 option B) is judged for that crate alone, in gatePackUnit:
+  // a crate waiting on a dependency that is not yet on crates.io must not stop the qualification of that dependency.
+  const isPack = (r) => r.class === "B" && r.id.startsWith("package:");
+  const result = gateScanResult({ carried: generated.carried.filter((r) => !isPack(r)), reply: ran.reply, results: ran.results });
+  const packs = gateScanResult({ carried: generated.carried.filter(isPack), reply: ran.reply, results: ran.results });
+  const ids = new Set(generated.carried.filter((r) => !isPack(r)).map((r) => r.id));
   const planned = generated.planned.filter((r) => ids.has(r.id));
   const cargoLocks = Object.fromEntries([...crates].sort().map((name) => [name, { path: `crates/${name}/Cargo.lock`, sha256: sha256(fs.readFileSync(path.join(root, "crates", name, "Cargo.lock"))) }]));
-  return modules.buildLocalScanRecord({ result, planned, sourceCommit: commit, headCommit: commit, cargoLocks, observedTools: modules.observeToolVersions(), units: crates, files: (deps.git ?? defaultGit)(["ls-files", "-z"], root).split("\0").filter(Boolean).length });
+  const record = modules.buildLocalScanRecord({ result, planned, sourceCommit: commit, headCommit: commit, cargoLocks, observedTools: modules.observeToolVersions(), units: crates, files: (deps.git ?? defaultGit)(["ls-files", "-z"], root).split("\0").filter(Boolean).length });
+  PACKED_ROWS.set(record, new Map(packs.scans.map((s) => [s.id.slice("package:".length), s.status])));
+  return record;
 }
+
+// The gate's verified-pack ending per crate, kept beside a scan record without entering it (the record is sealed as before).
+const PACKED_ROWS = new WeakMap();
 
 async function localScanRecord({ root, commit, crates, jobs, scratch, deps, log }) {
   const modules = await (deps.loadScanModules ?? ((workspace) => loadFromRoot(workspace, "scan-receipt.mjs")))(root);
@@ -389,13 +399,25 @@ async function localScanRecord({ root, commit, crates, jobs, scratch, deps, log 
 }
 
 // R2.2 step 6, gate mode: the gate has built, linted and tested every crate of this commit (the scan record says so,
-// row by row). A unit is then packed without compiling again (cargo package --locked --no-verify: no compiler runs, so
-// nothing passes the stand-in), and its evidence is the gate's own rows for that crate, never a count it did not see.
-export async function gatePackUnit({ root, commit, unit, bundle, file, scans, run = spawnSync }) {
+// row by row), and packed each crate with cargo's verify build in its package step (`package:<crate>`, orthic#34
+// option B), which compiles the packed crate against crates.io. A unit is then packed here without compiling again
+// (cargo package --locked --no-verify: no compiler runs, so nothing passes the stand-in). Cargo's pack of one commit
+// is byte-identical each time, so these are the bytes the gate verified. Its evidence is the gate's own rows for that
+// crate, never a count it did not see. A crate that does not build on this host (ci/gate.config.json platforms) is
+// verified on its own hosts, as before.
+export async function gatePackUnit({ root, commit, unit, bundle, file, scans, run = spawnSync, packed: packedRows = PACKED_ROWS.get(scans), runsHere }) {
   const rows = (scans.scans ?? []).filter((r) => r.class === "B" && r.id.split(":").includes(unit.name));
   if (!rows.length) return { status: 1, stdout: "", stderr: `no Class B row of the gate's record names ${unit.name}; it was not built through the gate` };
   const failed = rows.filter((r) => r.status !== "pass");
   if (failed.length) return { status: 1, stdout: "", stderr: `the gate did not pass ${failed.map((r) => r.id).join(", ")}` };
+  let here = runsHere;
+  if (here === undefined) {
+    let features = {};
+    try { features = JSON.parse(fs.readFileSync(path.join(root, "ci", "gate.config.json"), "utf8")).rust?.[unit.name] ?? {}; } catch { features = {}; }
+    here = crateRunsOn(features, process.platform);
+  }
+  const verified = packedRows?.get(unit.name);
+  if (here && verified !== "pass") return { status: 1, stdout: "", stderr: verified === undefined ? `the gate's step list has no verified pack of ${unit.name} (package:${unit.name}); regenerate it with right-release steps` : `the gate did not verify the pack of ${unit.name} (package:${unit.name}: ${verified}); cargo's verify build compiles the packed crate against crates.io, so a dependency it needs may not be published yet` };
   fs.mkdirSync(bundle, { recursive: true });
   const target = path.join(bundle, "target");
   const packed = run("cargo", ["package", "-p", unit.name, "--locked", "--no-verify"], { cwd: root, encoding: "utf8", windowsHide: true, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, CARGO_TARGET_DIR: target } });
@@ -406,7 +428,8 @@ export async function gatePackUnit({ root, commit, unit, bundle, file, scans, ru
   const evidence = {
     schema: "rightkit.gate-unit-evidence/1", runner: "rustright-gate", name: unit.name, version: unit.version, commit,
     artifactSha256: sha256(fs.readFileSync(path.join(bundle, file))),
-    runs: [{ commit, passed: tests.length, ignored: 0, skipped: 0, counts: "test rows the gate passed for this crate, not test cases", steps: rows.map((r) => r.id) }],
+    runs: [{ commit, passed: tests.length, ignored: 0, skipped: 0, counts: "test rows the gate passed for this crate, not test cases", steps: [...rows.map((r) => r.id), ...(here ? [`package:${unit.name}`] : [])] }],
+    verifiedPack: here ? `package:${unit.name}` : "not on this host: its own hosts verify it (ci/gate.config.json platforms)",
   };
   fs.writeFileSync(path.join(bundle, "gate.json"), `${JSON.stringify(evidence, null, 2)}\n`);
   return { status: 0, stdout: `packed ${file} from the gate's passed rows (${rows.length})`, stderr: "" };

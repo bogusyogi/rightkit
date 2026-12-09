@@ -16,10 +16,11 @@ export function gateIdentity({ env = process.env, readFile = fs.readFileSync, lo
   return { name: "rustright-gate", client: String(gate).replaceAll("\\", "/"), sha256: crypto.createHash("sha256").update(readFile(gate)).digest("hex") };
 }
 
-/** Ask the running gate service for the commit up to its build stage (Class A, Class B, tests) and wait for every job. */
-export function runGateBuild({ gate, repo, commit, env = process.env, spawn = spawnSync, timeoutS = 86400 }) {
+/** Ask the running gate service for the commit up to a stage (build: Class A, Class B, tests; package: also each
+ * crate's verified pack) and wait for every job. */
+export function runGateBuild({ gate, repo, commit, to = "build", env = process.env, spawn = spawnSync, timeoutS = 86400 }) {
   const opts = { cwd: repo, env, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true };
-  const asked = spawn(gate, ["run", repo, "--to", "build", "--commit", commit, "--json"], opts);
+  const asked = spawn(gate, ["run", repo, "--to", to, "--commit", commit, "--json"], opts);
   if (asked.error) return { error: `the gate could not be started (${asked.error.code ?? asked.error.message})` };
   const reply = parse(asked.stdout);
   if (!reply) return { error: `the gate gave no answer (exit ${asked.status})` };
