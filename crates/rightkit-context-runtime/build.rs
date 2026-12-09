@@ -169,17 +169,16 @@ fn env_identity() -> Option<(String, String)> {
     (lowercase_hex(&commit, 40) && lowercase_hex(&tree, 64)).then_some((commit, tree))
 }
 
-// The engine root: RIGHTKIT_CONTEXT_ENGINE_ROOT when the host names it, else the directory holding
-// `crates/` when this crate sits in an engine checkout or snapshot (`<engine>/crates/<this crate>`).
-// A registry build has neither and identifies itself from its own sources.
-fn engine_root(manifest: &std::path::Path) -> Option<PathBuf> {
+// The engine root: RIGHTKIT_CONTEXT_ENGINE_ROOT when the host names it. Without it the build
+// identifies itself from this crate's own sources, as a registry build does. The crate is not
+// guessed to sit in an engine checkout from a `crates/` parent: in RightKit's own checkout that
+// guess named RightKit's root, stamped RightKit's commit into the binary and watched git's HEAD,
+// so every commit rebuilt this crate and everything above it (bogusyogi/rightkit#2118).
+fn engine_root(_manifest: &std::path::Path) -> Option<PathBuf> {
     println!("cargo:rerun-if-env-changed=RIGHTKIT_CONTEXT_ENGINE_ROOT");
-    if let Some(root) = env::var_os("RIGHTKIT_CONTEXT_ENGINE_ROOT").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(root));
-    }
-    let names: Vec<std::path::Component> = manifest.components().collect();
-    let holder = names.len().checked_sub(2)?;
-    (names[holder].as_os_str() == "crates").then(|| names[..holder].iter().collect())
+    env::var_os("RIGHTKIT_CONTEXT_ENGINE_ROOT")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
 }
 
 fn main() {
