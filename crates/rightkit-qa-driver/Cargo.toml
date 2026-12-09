@@ -21,7 +21,9 @@ default = []
 # Tauri window helpers only (`offscreen::start_for_window` / `start_from_env`). It does NOT compile
 # `embedded::Control`; no server, no control socket.
 tauri-plugin = ["dep:tauri"]
-# QA ONLY, NEVER SHIPPED. Maps onto `rightkit-qa/control`: the `embedded` module is re-exported from
+# LEGACY, QA ONLY, NEVER SHIPPED. Withdrawn by ADR-0005 revision 6 (one build; rightkit-control's owner door
+# drives the installed app). Kept for an app that has not moved yet.
+# Maps onto `rightkit-qa/control`: the `embedded` module is re-exported from
 # `rightkit-qa`. Name it only from an app feature that is off by default
 # (`qa-native = ["rightkit-qa-driver/qa-control", ...]`). A binary that carries it contains the marker
 # `RIGHTKIT-QA-CONTROL-SERVER-PRESENT`, and `right-release` refuses to seal or upload a release or update

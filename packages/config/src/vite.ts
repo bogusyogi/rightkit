@@ -36,6 +36,10 @@ export const DEFAULT_WATCH_IGNORED: readonly string[] = [
  * fixed string `RIGHTKIT-QA-WEB-COMPILED`; `right-release` refuses a release bundle that contains the string, the define or a retired
  * per-app flag, and checks in the dev lane that the web and native (`qa-native`) halves are produced together. Declare it for
  * TypeScript with `declare const __RIGHTKIT_QA__: boolean;`.
+ *
+ * ADR-0005 revision 6 (accepted 2026-12-04): there is one build and no dev lane, so nothing sets RIGHTKIT_BUILD_MODE=dev for a
+ * package any more and this define is `false` in every build. It stays so that existing `if (__RIGHTKIT_QA__)` branches keep
+ * compiling away; each such branch is to be deleted or made unconditional (the ADR's A-4), and then this define goes too.
  */
 export function rightkitQaDefine(env: Record<string, string | undefined> = process.env): { __RIGHTKIT_QA__: string } {
   return { __RIGHTKIT_QA__: JSON.stringify(env.RIGHTKIT_BUILD_MODE === "dev") };

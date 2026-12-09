@@ -16,7 +16,9 @@ default = []
 android = []
 # Chrome (CDP) targets through rightkit-browser. Off by default: it pulls tokio + chromiumoxide.
 browser = ["dep:rightkit-browser", "dep:tokio"]
-# QA ONLY, NEVER SHIPPED. The embedded Tauri control server (`embedded` module): input injection, DOM and
+# LEGACY, QA ONLY, NEVER SHIPPED. Withdrawn by ADR-0005 revision 6 (one build; the installed app is driven
+# through the owner door of rightkit-control, which ships). Kept for an app that has not moved yet.
+# The embedded Tauri control server (`embedded` module): input injection, DOM and
 # accessibility reads, screenshots, JS evaluate, and `rightkit_automation::in_app::InApp` for tier 2.
 # Moved from `rightkit-qa-driver/qa-control`. Name it only from an app feature that is off by default
 # (`qa-native = ["dep:rightkit-qa", "rightkit-qa/control", ...]`). A binary that carries it contains the

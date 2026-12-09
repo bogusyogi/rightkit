@@ -225,7 +225,7 @@ The pane, frame and paint helpers take a driver object with `execute` (paint als
 
 This package drives no native app and no WebView2 window it never replaces the Rust crate for them.
 
-**QA is a development tool, not a user automation surface.** The native rows drive only builds compiled with `rightkit-qa-driver`'s `qa-control` feature (the app's `qa-native` build). A shipped app contains no such server and `right-release` refuses to seal or upload one that does; this package's `QaBrowserSession.attach` connects only to a debugging port that the browser or app was already started with. The only supported automation surface for users is an app's own command line or plugin. See `crates/rightkit-qa-driver/README.md`, "QA control never ships".
+**QA is a development tool, not a user automation surface.** The native rows are the Rust runner's: since ADR-0005 revision 6 (accepted 2026-12-04) it drives the installed app through the owner door of `rightkit-control`, which opens only for an owner pass on that machine. The older in-app server (`rightkit-qa-driver`'s `qa-control` feature, an app's `qa-native` build) is withdrawn; a shipped app contains no such server and `right-release` refuses to seal or upload one that does; this package's `QaBrowserSession.attach` connects only to a debugging port that the browser or app was already started with. The only supported automation surface for users is an app's own command line or plugin. See `crates/rightkit-qa-driver/README.md`, "QA control never ships".
 
 ## Known issues
 
