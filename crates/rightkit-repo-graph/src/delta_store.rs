@@ -668,8 +668,17 @@ pub fn apply_file_deltas_on(
         .execute(params![path])?;
     }
     if !deltas.is_empty() {
-        // A full build makes a domain node only beside an edge that uses it (B5, rightkit#2170):
-        // when a refresh removes the last such edge, the node goes too.
+        // A full build makes a framework edge only between nodes that exist, and a domain node
+        // only beside an edge that uses it (B5, rightkit#2170): a refresh that removes one end of
+        // such an edge removes the edge, and then any domain node left with no edge.
+        tx.execute(
+            "DELETE FROM edges WHERE id LIKE '%:blueprint-framework-intelligence:%' AND ( \
+               (target IS NOT NULL AND NOT EXISTS (SELECT 1 FROM symbols WHERE symbols.id = edges.target) \
+                  AND NOT EXISTS (SELECT 1 FROM files WHERE edges.target LIKE 'file:%' AND files.path = substr(edges.target, 6))) \
+               OR (NOT EXISTS (SELECT 1 FROM symbols WHERE symbols.id = edges.source) \
+                  AND NOT EXISTS (SELECT 1 FROM files WHERE edges.source LIKE 'file:%' AND files.path = substr(edges.source, 6))))",
+            [],
+        )?;
         let orphan = "SELECT id FROM symbols WHERE kind = 'domain' \
              AND NOT EXISTS (SELECT 1 FROM edges WHERE edges.target = symbols.id OR edges.source = symbols.id)";
         for table in [
