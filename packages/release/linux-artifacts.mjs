@@ -3,6 +3,7 @@ import nodeFs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
 import { readSourceSplit } from "./source-split.mjs";
+import { readLinuxOwnerKeys, requireLinuxOwnerKey } from "./linux-owner-key.mjs";
 
 export const LINUX_ARTIFACTS_SCHEMA = "rightkit.linux-artifacts/1";
 export const LINUX_ARCHES = Object.freeze(["x86_64", "aarch64"]);
@@ -56,12 +57,14 @@ export function linuxArtifactsOutDir({ root, split, env = process.env, run = spa
   return path.join(found ? found.checkoutAppRoot : root, ".right-release", "linux");
 }
 
-export function packLinuxArtifacts({ root, archive, app, version, commit, split, env = process.env, outDir = linuxArtifactsOutDir({ root, split, env }), run = spawnSync, fs = nodeFs, log = console.log }) {
+export function packLinuxArtifacts({ root, archive, app, version, commit, split, env = process.env, outDir = linuxArtifactsOutDir({ root, split, env }), run = spawnSync, fs = nodeFs, log = console.log, ownerKeys = readLinuxOwnerKeys() }) {
   if (!/^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$/.test(String(version ?? ""))) throw new Error(`linux artifacts: version ${JSON.stringify(version)} is not semver`);
   if (!/^[0-9a-f]{40}$/.test(String(commit ?? ""))) throw new Error("linux artifacts: commit must be the 40-hex source commit");
   const arch = linuxArch(run);
   for (const item of archive.include) if (!fs.existsSync(path.join(root, item))) throw new Error(`linux artifacts: ${item} does not exist; build it before packing`);
-  const glibc = glibcFloor(archive.include.flatMap((item) => listFiles(fs, root, item)), { run, fs });
+  const shipped = archive.include.flatMap((item) => listFiles(fs, root, item));
+  requireLinuxOwnerKey(shipped.map((file) => ({ name: path.relative(root, file), bytes: fs.readFileSync(file) })), ownerKeys);
+  const glibc = glibcFloor(shipped, { run, fs });
   fs.mkdirSync(outDir, { recursive: true });
   const file = `${archive.name}-${version}-linux-${arch}.tar.gz`;
   const target = path.join(outDir, file);

@@ -75,13 +75,19 @@ The signature is checked before the record is parsed. The check reads no file, n
 |---|---|---|---|---|
 | Windows | `%LOCALAPPDATA%\RightKit\owner-pass` | SHA-256 of `MachineGuid` | the account SID | the Dell's TPM key |
 | macOS | `~/Library/Application Support/RightKit/owner-pass` | SHA-256 of the hardware UUID text | the decimal user id | the Mac's Secure Enclave key |
-| Linux | `~/.config/RightKit/owner-pass` | SHA-256 of `/etc/machine-id` | the decimal user id | the Linux owner key |
+| Linux | `~/.config/RightKit/owner-pass` | SHA-256 of `/etc/machine-id` | the decimal user id | the Linux development key (K12) |
 
 The home folder comes from the account database, never from `HOME` or `XDG_*`, so a launcher that gives the app a private home cannot move the pass. Each folder holds `pass.json` (the record) and `pass.sig` (the signature).
 
-### The Linux owner key
+### The Linux key (development)
 
-Linux has no security chip to hold a key, so the Linux owner key is a P-256 key whose private half exists only in the owner's environment variable `RIGHTKIT_OWNER_KEY` (PKCS#8 DER, base64) on the machine or cloud environment that runs QA. The public half is in `OWNER_KEYS`. Only the QA runner reads the variable: `rightkit-qa` signs a one-day pass bound to this machine id and user id (`right-ctl-pass mint`, or automatically at an owner-door launch) and starts the app with the variable removed. The app reads no variable of that name, and the check above is the same on all three systems. Without the variable no pass is minted and the door stays shut; a pass copied to another machine or account, an expired pass and a pass signed by any other key are refused by the app itself. Rotating the key means a release with the new public half.
+Linux has no security chip to hold a key, so the Linux key is a P-256 key whose private half is given to the QA runner as `RIGHTKIT_OWNER_KEY` (PKCS#8 DER, base64) on the machine or cloud environment that runs QA. Only the runner reads the variable: `rightkit-qa` signs a one-day pass bound to this machine id and user id (`right-ctl-pass mint`, or automatically at an owner-door launch) and starts the app with the variable removed. The app reads no variable of that name, and the check above is the same on all three systems. Without the variable no pass is minted and the door stays shut; a pass copied to another machine or account, an expired pass and a pass signed by any other key are refused by the app itself.
+
+While the Linux build is in development the key compiled in is a **development key** made in the cloud (ruling K12, bogusyogi/orthic#48), not the owner's. Three things keep it off released apps:
+
+- It is in `OWNER_KEYS` on Linux only, so no Windows or macOS build carries it or trusts it.
+- `@rightkit/release` refuses to pack or publish a Linux artifact whose bytes contain it, and refuses one that does not contain the owner's real Linux key (`linux-owner-key.json`, whose `owner` is empty until that key exists). Every Linux release is refused until then.
+- Before the first Linux release the owner makes the real key, its public half replaces the development key here and in `linux-owner-key.json`, and a new `rightkit-control` is published. Cloud runs then need a pass from the owner's key, as K9 says.
 
 ### Hidden windows on Linux
 

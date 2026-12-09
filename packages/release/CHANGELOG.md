@@ -9,6 +9,10 @@ Bare-minimum hardening, Adrian's ruling K7 (orthic#35). One build: nothing here 
 - **The rightkit-control service is not the old QA server.** `rightkit-control` is no longer listed as renamed away (the name was the QA driver's first name; since ADR-0005 revision 6 it is the service every app ships). The scans keep refusing the legacy embedded server, its selector, `qa-native` and the wdio plugin, and the refusal text says so (`qa-control-service.test.mjs`).
 - The profile template's comment no longer describes a dev installer with `qa-native`.
 
+The Linux owner key, Adrian's ruling K12 (bogusyogi/orthic#48): "we can do without owner key as long as that step is done before release without fail".
+
+- **`linux-owner-key.json` and `linux-owner-key.mjs`.** `packLinuxArtifacts` and `publishLinuxArtifacts` read the shipped bytes and refuse a Linux release that carries the development key `rightkit-control` trusts on Linux, or that lacks the owner's real Linux key. Until the owner has made that key, the record's `owner` is `null` and every Linux release is refused. Publishing re-reads each approved archive uncompressed, so an archive packed by an older version is refused too, and nothing is uploaded. A test holds the record's development key to the bytes compiled into `rightkit-control` (`linux-owner-key.test.mjs`).
+
 ## 0.6.99
 
 - bogusyogi/orthic#45 (Adrian's O3, SSOT D12): in a Linux cloud container (`CLAUDE_CODE_REMOTE=true` on Linux) the one-door agent hook lets plain `cargo check`, `test`, `clippy` and `build` through. Nothing changes on Windows or macOS, or for any other tool; Class A still runs in CI before anything lands or publishes.

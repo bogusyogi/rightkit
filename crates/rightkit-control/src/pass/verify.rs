@@ -4,7 +4,15 @@ use std::time::SystemTime;
 use super::record::{OwnerPass, PassRecord};
 use super::{MachineFacts, PassError};
 
-pub const OWNER_KEYS: &[[u8; 65]] = &[DELL_TPM_KEY, MAC_SECURE_ENCLAVE_KEY, LINUX_ENV_KEY];
+/// The keys a pass may be signed with on this system. The Linux development key is trusted on
+/// Linux only, so no Windows or macOS build carries it.
+#[cfg(target_os = "linux")]
+pub const OWNER_KEYS: &[[u8; 65]] = &[DELL_TPM_KEY, MAC_SECURE_ENCLAVE_KEY, LINUX_DEVELOPMENT_KEY];
+
+/// The keys a pass may be signed with on this system. The Linux development key is trusted on
+/// Linux only, so no Windows or macOS build carries it.
+#[cfg(not(target_os = "linux"))]
+pub const OWNER_KEYS: &[[u8; 65]] = &[DELL_TPM_KEY, MAC_SECURE_ENCLAVE_KEY];
 
 const DELL_TPM_KEY: [u8; 65] = [
     0x04, 0x39, 0x2e, 0x0f, 0x92, 0x70, 0x97, 0x2c, 0xd1, 0x21, 0x90, 0x86, 0x69, 0x50, 0xc4, 0xe1,
@@ -22,9 +30,14 @@ const MAC_SECURE_ENCLAVE_KEY: [u8; 65] = [
     0x80,
 ];
 
-/// The Linux owner key. Its private half lives only in the runner's `RIGHTKIT_OWNER_KEY` variable,
-/// which the owner sets on a Linux machine or cloud environment; the runner mints a pass with it.
-const LINUX_ENV_KEY: [u8; 65] = [
+/// The Linux development key (ruling K12, bogusyogi/orthic#48). While the Linux build is in
+/// development, cloud runs open the door with it: its private half is made in the cloud and given to
+/// the runner as `RIGHTKIT_OWNER_KEY`. It is not the owner's key, and no Linux release may carry it:
+/// `@rightkit/release` (`linux-owner-key.json`) refuses to pack or publish a Linux artifact that
+/// contains these bytes, and refuses one that lacks the owner's real Linux key. Before the first
+/// Linux release the owner makes that key and it replaces this one here.
+#[cfg(target_os = "linux")]
+const LINUX_DEVELOPMENT_KEY: [u8; 65] = [
     0x04, 0x11, 0x05, 0x9e, 0x23, 0xb8, 0xfc, 0x87, 0x26, 0x71, 0xc6, 0x48, 0x4b, 0xbd, 0x54, 0xe3,
     0x66, 0x5c, 0x93, 0x90, 0x80, 0x71, 0x8f, 0xcc, 0x98, 0xb3, 0x5d, 0xaa, 0x2a, 0x85, 0x4b, 0x42,
     0x22, 0x2d, 0x23, 0xf0, 0x99, 0x51, 0x3b, 0x5d, 0xa3, 0xc5, 0x54, 0xf7, 0x7b, 0x8b, 0x19, 0x13,

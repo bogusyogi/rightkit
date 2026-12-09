@@ -1,0 +1,6 @@
+{
+  "schema": "rightkit.linux-owner-key/1",
+  "ruling": "K12, bogusyogi/orthic#48: the real Linux owner key must be in place before any release, without fail",
+  "development": "0411059e23b8fc872671c6484bbd54e3665c939080718fcc98b35daa2a854b42222d23f099513b5da3c554f77b8b19130a88ff4eda5af84245d93df69952b54bdb",
+  "owner": null
+}
