@@ -556,3 +556,233 @@ fn repository_identity(repo: &Repository) -> String {
         .display()
         .to_string()
 }
+
+#[cfg(test)]
+mod discard_restore_point_tests {
+    //! EFF-013: the agent's git discard overwrites uncommitted work. It must leave a restore point
+    //! first, as file writes do, so an undo puts the work back exactly.
+    use super::*;
+    use rightkit_agent_engine_history::HistoryStore;
+    use rightkit_agent_policy::WorkspaceTrust;
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    const COMMITTED: &[u8] = b"committed\n";
+    /// Not valid UTF-8, so the restore is shown to be byte-exact.
+    const UNCOMMITTED: &[u8] = b"uncommitted work \xff\xfe\n";
+
+    fn session(label: &str) -> String {
+        let ns = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        format!("eff013-{label}-{}-{ns}", std::process::id())
+    }
+
+    fn now_ns() -> u128 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    }
+
+    /// A repository with `a.txt` and `b.txt` committed, then `a.txt` edited and `b.txt` deleted in
+    /// the working tree, neither staged.
+    fn repo_with_uncommitted_work() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        // Canonical, as the engine's workspace root is: macOS answers /private/var for /var.
+        let root = dir.path().canonicalize().expect("canonical root");
+        let repo = Repository::init(&root).expect("init");
+        // A machine-wide core.autocrlf (Git for Windows sets it) would rewrite line endings on
+        // checkout and change the bytes these tests compare.
+        repo.config()
+            .expect("config")
+            .set_bool("core.autocrlf", false)
+            .expect("autocrlf off");
+        std::fs::write(root.join("a.txt"), COMMITTED).expect("write a");
+        std::fs::write(root.join("b.txt"), COMMITTED).expect("write b");
+        let mut index = repo.index().expect("index");
+        index.add_path(Path::new("a.txt")).expect("add a");
+        index.add_path(Path::new("b.txt")).expect("add b");
+        index.write().expect("write index");
+        let tree = repo
+            .find_tree(index.write_tree().expect("write tree"))
+            .expect("tree");
+        let who = git2::Signature::now("Test", "test@example.invalid").expect("signature");
+        repo.commit(Some("HEAD"), &who, &who, "first", &tree, &[])
+            .expect("commit");
+        std::fs::write(root.join("a.txt"), UNCOMMITTED).expect("edit a");
+        std::fs::remove_file(root.join("b.txt")).expect("delete b");
+        (dir, root)
+    }
+
+    fn ctx(root: &Path, label: &str) -> ToolContext {
+        ToolContext::new(
+            session(label),
+            root,
+            PermissionMode::Bypass,
+            WorkspaceTrust::Trusted,
+        )
+    }
+
+    fn history(root: &Path, ctx: &ToolContext) -> HistoryStore {
+        HistoryStore::new(
+            root,
+            rightkit_agent_config::state_dir_name(),
+            &ctx.session_id,
+        )
+    }
+
+    #[tokio::test]
+    async fn undo_edit_restores_what_a_discard_overwrote() {
+        let (_dir, root) = repo_with_uncommitted_work();
+        let ctx = ctx(&root, "undo");
+
+        let discarded = GitWriteTool
+            .execute(json!({"operation": "discard", "paths": ["a.txt"]}), &ctx)
+            .await;
+        assert!(!discarded.is_error, "{}", discarded.content);
+        assert_eq!(
+            std::fs::read(root.join("a.txt")).expect("read a"),
+            COMMITTED
+        );
+
+        let undone = crate::undo_edit::UndoEditTool
+            .execute(json!({"path": "a.txt"}), &ctx)
+            .await;
+        assert!(!undone.is_error, "{}", undone.content);
+        assert_eq!(
+            std::fs::read(root.join("a.txt")).expect("read a"),
+            UNCOMMITTED,
+            "the undo must put back the uncommitted bytes exactly"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rewind_restores_what_a_discard_overwrote_and_removes_what_it_brought_back() {
+        let (_dir, root) = repo_with_uncommitted_work();
+        let ctx = ctx(&root, "direct");
+        let cutoff = now_ns();
+
+        let discarded = GitWriteTool
+            .execute(
+                json!({"operation": "discard", "paths": ["a.txt", "b.txt"]}),
+                &ctx,
+            )
+            .await;
+        assert!(!discarded.is_error, "{}", discarded.content);
+        assert_eq!(
+            std::fs::read(root.join("a.txt")).expect("read a"),
+            COMMITTED
+        );
+        assert_eq!(
+            std::fs::read(root.join("b.txt")).expect("read b"),
+            COMMITTED
+        );
+
+        let report = history(&root, &ctx).restore_since(&root, cutoff);
+        assert!(report.failed.is_empty(), "{:?}", report.failed);
+        assert_eq!(
+            std::fs::read(root.join("a.txt")).expect("read a"),
+            UNCOMMITTED
+        );
+        assert!(
+            !root.join("b.txt").exists(),
+            "the file the discard brought back is deleted again by the rewind"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_discard_stores_one_restore_point_per_file_and_only_for_changed_files() {
+        let (_dir, root) = repo_with_uncommitted_work();
+        std::fs::write(root.join("untracked.txt"), b"mine\n").expect("untracked");
+        let ctx = ctx(&root, "single");
+        let store = history(&root, &ctx);
+
+        // a.txt (edited) and b.txt (deleted) are overwritten; the untracked file is not.
+        let discarded = GitWriteTool
+            .execute(
+                json!({"operation": "discard", "paths": ["a.txt", "b.txt", "untracked.txt"]}),
+                &ctx,
+            )
+            .await;
+        assert!(!discarded.is_error, "{}", discarded.content);
+        let body: Value = serde_json::from_str(&discarded.content).expect("json");
+        assert_eq!(body["effect"]["discarded"], json!(["a.txt", "b.txt"]));
+        assert_eq!(
+            std::fs::read(root.join("untracked.txt")).expect("read untracked"),
+            b"mine\n",
+            "an untracked file is not the discard's to touch"
+        );
+
+        let snapshot = store
+            .peek_latest_bytes(&root.join("a.txt"))
+            .expect("history")
+            .expect("a restore point");
+        assert_eq!(snapshot.content, UNCOMMITTED);
+        store.consume_snapshot_bytes(&snapshot).expect("consume");
+        assert!(
+            store
+                .peek_latest_bytes(&root.join("a.txt"))
+                .expect("history")
+                .is_none(),
+            "one restore point per discarded file"
+        );
+
+        // A second discard finds nothing that differs and stores nothing.
+        let again = GitWriteTool
+            .execute(json!({"operation": "discard", "paths": ["a.txt"]}), &ctx)
+            .await;
+        assert!(!again.is_error, "{}", again.content);
+        let body: Value = serde_json::from_str(&again.content).expect("json");
+        assert_eq!(body["effect"]["discarded"], json!([]));
+        assert!(store
+            .peek_latest_bytes(&root.join("a.txt"))
+            .expect("history")
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn a_preview_changes_nothing_and_stores_nothing() {
+        let (_dir, root) = repo_with_uncommitted_work();
+        let ctx = ctx(&root, "preview");
+        let args = json!({"operation": "discard", "paths": ["a.txt"], "preview": true});
+        let result = GitWriteTool.execute(args, &ctx).await;
+        assert!(!result.is_error, "{}", result.content);
+        assert_eq!(
+            std::fs::read(root.join("a.txt")).expect("read a"),
+            UNCOMMITTED
+        );
+        assert!(history(&root, &ctx)
+            .peek_latest_bytes(&root.join("a.txt"))
+            .expect("history")
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn a_discard_is_refused_when_no_restore_point_can_be_stored() {
+        let (_dir, root) = repo_with_uncommitted_work();
+        let ctx = ctx(&root, "refused");
+        // The history folder cannot be created: a file sits where it would go.
+        let state = root.join(rightkit_agent_config::state_dir_name());
+        std::fs::create_dir_all(&state).expect("state dir");
+        std::fs::write(state.join("history"), b"not a folder").expect("block history");
+
+        let result = GitWriteTool
+            .execute(json!({"operation": "discard", "paths": ["a.txt"]}), &ctx)
+            .await;
+        assert!(result.is_error, "{}", result.content);
+        assert!(
+            result
+                .content
+                .contains(rightkit_agent_engine_history::HISTORY_UNAVAILABLE),
+            "{}",
+            result.content
+        );
+        assert_eq!(
+            std::fs::read(root.join("a.txt")).expect("read a"),
+            UNCOMMITTED,
+            "with no restore point the uncommitted work must be left as it is"
+        );
+    }
+}
