@@ -149,6 +149,15 @@ function resolveApps({ data, workspace, appDirs = {}, extraApps = [], carried = 
   return apps;
 }
 
+// The directory each app of the port matrix is read from, without carried-over directories (write mode), and whether it is
+// one. generate-index.mjs refuses to write the matrix when an app it needs is missing (bogusyogi/orthic#36, proposal 6).
+export function portMatrixApps(options = {}) {
+  const root = path.resolve(options.root);
+  const workspace = resolveWorkspace(options.workspace, root);
+  return resolveApps({ data: loadMandatorySet(root), workspace, appDirs: options.appDirs, extraApps: options.extraApps })
+    .map(({ name, dir, explicitlySelected }) => ({ name, dir, explicitlySelected, present: isDirectory(dir) }));
+}
+
 // ---------- git ----------
 
 function git(dir, args) {

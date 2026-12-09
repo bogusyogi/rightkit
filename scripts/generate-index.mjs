@@ -8,19 +8,24 @@
 // Inputs: crates/*/Cargo.toml, packages/*/package.json, packages/release/rightkit-versions.json,
 // packages/release/rightkit-ownership.json, packages/release/ownership-mandatory-set.json, and the app repos under the workspace root.
 // Run:   node rightkit/scripts/generate-index.mjs           (writes the three files and the port matrix)
+//        node rightkit/scripts/generate-index.mjs --local-only  (writes INDEX.md and docs/CAPABILITY-MAP.md only; needs no app repo)
+// A write refuses docs/ADOPTION.md and the port matrix, all of them and before writing any, when an app they read is missing: one the
+// committed outputs recorded as present (every app when there is no committed output to read), or one named by --app-dir. INDEX.md
+// and docs/CAPABILITY-MAP.md are still written, and the exit code is 3 (bogusyogi/orthic#36, proposal 6: in a container without
+// the app repos the matrix shrank from 412 pins to 84).
 //        node rightkit/scripts/generate-index.mjs --check   (exit 1 when committed files differ; the port matrix is checked for
 //                                                            internal consistency only: its MD and HTML must be the rendering of its JSON)
 // --check-adoption   same comparison for docs/ADOPTION.md and the port matrix, which read the app repos (not run by the test suite)
 // Port matrix options: --app-dir <app>=<dir> (repeatable), --with-check (run scripts/preflight.mjs per app), --triage <rows.json>
 // Workspace: --workspace <dir>; without it DEFAULT_WORKSPACE when that exists, else the parent directory of the RightKit root.
 // Test-only options: --root <rightkit dir> --workspace <dir with app repos> --now <iso time>
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { ownershipDetection } from "../packages/release/ownership-availability.mjs";
 // generate-port-matrix.mjs imports helpers back from this file. The cycle is safe: both modules use each other's exports only
 // inside functions, never while they are being evaluated.
-import { PORT_MATRIX_OUTPUTS, checkPortMatrixConsistency, generatePortMatrix, parseAppDirArg, printPortMatrixSummary, resolveWorkspace } from "./generate-port-matrix.mjs";
+import { PORT_MATRIX_JSON, PORT_MATRIX_OUTPUTS, checkPortMatrixConsistency, generatePortMatrix, parseAppDirArg, portMatrixApps, printPortMatrixSummary, resolveWorkspace } from "./generate-port-matrix.mjs";
 
 export const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const DEFAULT_WORKSPACE = "/Volumes/D/claude";
@@ -618,6 +623,50 @@ export function generate(options = {}) {
   return { ...generateLocal(options), ...generateAdoption(options) };
 }
 
+const isDirectory = (dir) => { try { return statSync(dir).isDirectory(); } catch { return false; } };
+
+// Apps the committed outputs recorded as present, per output; null for an output that is not committed or cannot be read.
+export function recordedPresentApps(root) {
+  let adoption = null;
+  const adoptionFile = path.join(root, ADOPTION_OUTPUTS[0]);
+  if (existsSync(adoptionFile)) {
+    adoption = new Set();
+    for (const m of readFileSync(adoptionFile, "utf8").matchAll(/^\| ([^|\s]+) \| yes \| \d+ \| \d+ \| \d+ \|\r?$/gm)) adoption.add(m[1]);
+  }
+  let matrix = null;
+  try {
+    const apps = readJson(path.join(root, PORT_MATRIX_JSON)).apps;
+    if (Array.isArray(apps)) matrix = new Set(apps.filter((a) => a?.present === true).map((a) => a.name));
+  } catch { matrix = null; }
+  return { adoption, matrix };
+}
+
+// Apps the adoption report and the port matrix need but cannot read: written as they are, those outputs would shrink to what this
+// machine holds. An app the committed output recorded as missing stays allowed to be missing; with no committed output, every app
+// is needed. An --app-dir that names no directory is always refused.
+export function missingApps({ root = DEFAULT_ROOT, workspace = DEFAULT_WORKSPACE, apps = APP_REPOS, appDirs = {} } = {}) {
+  const recorded = recordedPresentApps(root);
+  const missing = [];
+  for (const app of apps) {
+    const dir = path.join(workspace, app);
+    if ((recorded.adoption === null || recorded.adoption.has(app)) && !isDirectory(dir)) missing.push({ app, dir, output: ADOPTION_OUTPUTS[0] });
+  }
+  for (const app of portMatrixApps({ root, workspace, appDirs })) {
+    if (app.present) continue;
+    if (app.explicitlySelected) missing.push({ app: app.name, dir: app.dir, output: "--app-dir" });
+    else if (recorded.matrix === null || recorded.matrix.has(app.name)) missing.push({ app: app.name, dir: app.dir, output: "port matrix" });
+  }
+  return missing;
+}
+
+function writeOutputs(root, outputs, describe) {
+  for (const [rel, content] of Object.entries(outputs)) {
+    mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    writeFileSync(path.join(root, rel), content);
+    console.log(`${rel}: ${describe(content)}`);
+  }
+}
+
 export function driftOf(root, outputs) {
   return Object.keys(outputs).filter((rel) => {
     const file = path.join(root, rel);
@@ -634,6 +683,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--check") options.mode = "check";
     else if (argv[i] === "--check-adoption") options.mode = "check-adoption";
+    else if (argv[i] === "--local-only") options.mode = "local-only";
     else if (argv[i] === "--root") options.root = path.resolve(argv[++i]);
     else if (argv[i] === "--workspace") { options.workspace = path.resolve(argv[++i]); options.workspaceExplicit = true; }
     else if (argv[i] === "--app-dir") Object.assign(options.appDirs, parseAppDirArg(argv[++i]));
@@ -676,17 +726,21 @@ export function main(argv) {
     return reportDrift(options.root, { ...generateAdoption(options), ...matrix.outputs },
       "Run: node rightkit/scripts/generate-index.mjs (regenerates all three files and the port matrix)");
   }
-  for (const [rel, content] of Object.entries(generate(options))) {
-    mkdirSync(path.dirname(path.join(options.root, rel)), { recursive: true });
-    writeFileSync(path.join(options.root, rel), content);
-    console.log(`${rel}: ${content.split("\n").length} lines`);
+  const lines = (content) => `${content.split("\n").length} lines`;
+  // Repo-local outputs need no app repo.
+  writeOutputs(options.root, generateLocal(options), lines);
+  if (options.mode === "local-only") return 0;
+  const missing = missingApps(options);
+  if (missing.length) {
+    for (const { app, dir, output } of missing) console.error(`MISSING ${app} (${output}): ${dir} is not a directory`);
+    console.error(`REFUSED: ${[...ADOPTION_OUTPUTS, ...PORT_MATRIX_OUTPUTS].join(", ")} not written; they would shrink to the apps this machine holds. INDEX.md and docs/CAPABILITY-MAP.md were written. Run where every app is checked out (--workspace, --app-dir), or use --local-only.`);
+    return 3;
   }
+  // Everything is generated before anything of the app-reading outputs is written.
+  const adoption = generateAdoption(options);
   const matrix = generatePortMatrix(matrixOptions(options));
-  for (const [rel, content] of Object.entries(matrix.outputs)) {
-    mkdirSync(path.dirname(path.join(options.root, rel)), { recursive: true });
-    writeFileSync(path.join(options.root, rel), content);
-    console.log(`${rel}: ${content.split("\n").length} lines, ${Buffer.byteLength(content)} bytes`);
-  }
+  writeOutputs(options.root, adoption, lines);
+  writeOutputs(options.root, matrix.outputs, (content) => `${lines(content)}, ${Buffer.byteLength(content)} bytes`);
   printPortMatrixSummary(matrix.model);
   return 0;
 }
