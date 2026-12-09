@@ -324,6 +324,7 @@ jobs:
           for m in "$GATE_HOME"/builds/*/target/*/.gate-last-built.json; do
             [ -f "$m" ] || continue
             d=$(dirname "$m"); echo "== $d (marker written $(date -u -r "$m" +%FT%TZ))"
+            echo "target size: $(du -sb "$d" | cut -f1) bytes, $(find "$d" -type f | wc -l) files (the G3 hashing cost scales with these)"
             find "$d" -type f -newer "$m" ! -name .gate-last-built.json | sed "s|^$d/||" | awk -F/ '{print $1"/"$2"/"$3}' | sort | uniq -c | sort -rn | head -30
           done
       - name: The same request again compiles nothing (warm)
@@ -354,6 +355,10 @@ jobs:
           jq -r '.results[]?.steps[]? | select(.status != "cached") | "\(.status)\t\(.cmd)"' "$RUNNER_TEMP/build-leaf.json" > "$RUNNER_TEMP/leaf-ran.txt" || true
           echo "steps run again: $(wc -l < "$RUNNER_TEMP/leaf-ran.txt")"; head -60 "$RUNNER_TEMP/leaf-ran.txt"
           jq -r '[.results[]?.steps[]? | select(.status == "pass") | .name] | length | "steps run: \(.)"' "$RUNNER_TEMP/build-leaf.json"
+          # Run 48258271052 failed here with no failing step named: every ending, then each failed step, its reason and its log.
+          jq -c '[.results[]? | {workspace, status, steps: ([.steps[]?.status] | group_by(.) | map({(.[0]): length}) | add)}]' "$RUNNER_TEMP/build-leaf.json" || true
+          jq -r '.results[]?.steps[]? | select(.status == "fail") | "FAILED \(.name)\t\(.cmd)\t\(.reason // .why // "")\t\(.tail // "" | tostring | .[0:1500])"' "$RUNNER_TEMP/build-leaf.json" || true
+          jq -r '.results[]?.steps[]? | select(.status == "fail") | .log // empty' "$RUNNER_TEMP/build-leaf.json" | while read -r f; do echo "== $f"; grep -n -E '^(error|warning)|could not compile|panicked|FAILED|Dirty' "$f" | head -40; tail -40 "$f"; done || true
           jq -e '.final == "pass"' "$RUNNER_TEMP/build-leaf.json"
       - name: A direct cargo build is refused once the stand-in blocks
         shell: bash
