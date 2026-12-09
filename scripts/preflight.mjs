@@ -23,7 +23,7 @@
 //                         apps and the spikes) lists each path crate at its crates/<name>/Cargo.toml version: a sibling version bump leaves
 //                         each dependent's lock stale (cargo --locked refuses a stale one: tauri-shell consumer-0-0, wv2-0_39, 2026-10-23;
 //                         e2e-app at cargo-deny's fetch, rightkit#2174)
-//   published-contents-frozen G33  scripts/ci/published-contents.mjs: a push that changes a file a published crate's package ships, at
+//   published-contents-frozen G34  scripts/ci/published-contents.mjs: a push that changes a file a published crate's package ships, at
 //                         that version, that moves a crate onto a published version, or that lowers one, is refused; "published" is
 //                         either revision's feed, and crates pair by name so a moved folder is still checked (bogusyogi/orthic#36)
 //   generated-docs   G10  scripts/generate-index.mjs --check: INDEX.md and docs/CAPABILITY-MAP.md match the committed sources, and the
@@ -558,7 +558,7 @@ function feedLegacy({ root, files = [] }) {
 /** G29: a published crate's manifest is frozen at its version (scripts/ci/published-manifest.mjs). Compares the push's base (RK_PUSH_BEFORE, else the
  * merge base with origin/main) with the checked commit: a crate whose RightKit requirements changed, directly or through the root's
  * [workspace.dependencies], while it kept a version the feed records as published, is refused. */
-/** The push a G29/G33 check compares: its base (RK_PUSH_BEFORE when that is an ancestor of the head, else the merge base with origin/main)
+/** The push a G29/G34 check compares: its base (RK_PUSH_BEFORE when that is an ancestor of the head, else the merge base with origin/main)
  * and head, with git helpers bound to the repository. null when there is nothing to compare. */
 function pushRange({ repo, commit }) {
   const run = (args, input) => spawnSync("git", args, { cwd: repo, env: gitEnv(), input, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
@@ -604,7 +604,7 @@ function publishedManifestFrozen({ repo = REPO, commit = "HEAD" }) {
     .map((p) => ({ subject: p.crate, problem: `${p.dir}/Cargo.toml: ${p.crate} ${p.version} is published, and this push changes its RightKit requirements at that version (${p.changed.join("; ")}); crates.io keeps ${p.version}'s old manifest, so consumers would lock the old requirements`, fix: `raise ${p.crate}'s version (a patch is enough) in the same push, and stage it in packages/release/rightkit-versions.json stagedCargo` }));
 }
 
-/** G33: a published crate's packaged contents are frozen at its version (scripts/ci/published-contents.mjs). Same push range as G29: a crate
+/** G34: a published crate's packaged contents are frozen at its version (scripts/ci/published-contents.mjs). Same push range as G29: a crate
  * folder with a changed file `cargo package` ships, at a version the feed records as published (registry.cargo), is refused. */
 function publishedContentsFrozen({ repo = REPO, commit = "HEAD" }) {
   const range = pushRange({ repo, commit });
@@ -669,7 +669,7 @@ export const RULES = Object.freeze([
   { id: "version-pins", gap: "G03", run: versionPins },
   { id: "feed-legacy", gap: "G27", run: feedLegacy },
   { id: "published-manifest-frozen", gap: "G29", run: publishedManifestFrozen },
-  { id: "published-contents-frozen", gap: "G33", run: publishedContentsFrozen },
+  { id: "published-contents-frozen", gap: "G34", run: publishedContentsFrozen },
   { id: "dispatch-pins", gap: "G05", run: dispatchPins },
   { id: "consumer-locks", gap: "G08", run: consumerLocks },
   appRule("file-url"),
