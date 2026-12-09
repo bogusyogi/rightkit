@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3
+
+Harness calibration, first part (bogusyogi/orthic#42 HRN-5). Additive; with the new option off the engine behaves as 0.2.2.
+
+- `host_options::set_rounds_left_note`: once per turn, when three full rounds or fewer of the iteration budget are left, the engine adds a note before the next model call saying how many are left, that a read-only round costs a quarter, and that the turn stops when none are left (`IterationBudget::low_budget_note`). Off by default: the model hears nothing until the budget is spent.
+- The doc of `EngineConfig::effort` described a thinking token budget per level; it now says the provider adapter shapes the hint (`output_config.effort` beside adaptive thinking on Anthropic).
+
 ## 0.2.2
 
 - Prompt-cache plumbing (CCH-2, behind options that are off by default, #2025): `WarmStartPolicy`, `set_concurrent_sharing` and `concurrent_sharing_enabled`, `answer_side_question`, `elided_read_notice`; registration lines for the CodeRight halves; a checked division for the prompt-size permille (clippy 1.99). Additive.

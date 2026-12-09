@@ -61,6 +61,9 @@ const COST_FULL_TURN: f64 = 1.0;
 /// Four programmatic turns cost one full turn.
 const COST_PROGRAMMATIC_TURN: f64 = 0.25;
 
+/// Rounds left at or below which [`IterationBudget::low_budget_note`] speaks.
+const LOW_BUDGET_ROUNDS: f64 = 3.0;
+
 /// Nudge injected as a user turn on budget exhaustion. The model is
 /// told to summarize and stop calling tools; any tool calls it still
 /// emits are stripped before the response is recorded.
@@ -100,6 +103,19 @@ impl IterationBudget {
     /// Maximum number of full turns the budget was configured for.
     pub fn max(&self) -> usize {
         self.max as usize
+    }
+
+    /// The note the engine adds once a turn's budget runs low (host option
+    /// `rounds_left_note`): `Some` when three full rounds or fewer are left, at
+    /// least one charge has been made, and the budget is not spent.
+    pub fn low_budget_note(&self) -> Option<String> {
+        if self.exhausted || self.remaining >= self.max || self.remaining > LOW_BUDGET_ROUNDS {
+            return None;
+        }
+        let left = (self.remaining * 4.0).round() / 4.0;
+        Some(format!(
+            "[Engine note] {left} model rounds are left in this turn (a round that only runs read-only tools and writes no text costs a quarter). When none are left the turn stops, so finish or summarize before then."
+        ))
     }
 
     /// `true` once a charge has driven the remaining balance to `0.0`
@@ -258,4 +274,37 @@ pub async fn attempt_graceful_summary(
         };
     }
     GracefulSummaryOutcome::Completed(text)
+}
+
+#[cfg(test)]
+mod iteration_budget_tests {
+    use super::IterationBudget;
+
+    #[test]
+    fn low_budget_note_speaks_only_when_three_rounds_or_fewer_are_left() {
+        let mut budget = IterationBudget::new(5);
+        assert_eq!(budget.low_budget_note(), None, "nothing spent yet");
+        budget.charge(false);
+        assert_eq!(budget.low_budget_note(), None, "4 rounds left");
+        budget.charge(true);
+        assert_eq!(budget.low_budget_note(), None, "3.75 rounds left");
+        budget.charge(false);
+        let note = budget.low_budget_note().expect("2.75 rounds left is low");
+        assert!(note.contains("2.75 model rounds are left"), "{note}");
+        assert!(note.contains("costs a quarter"), "{note}");
+        budget.charge(false);
+        budget.charge(false);
+        budget.charge(false);
+        assert!(budget.is_exhausted());
+        assert_eq!(budget.low_budget_note(), None, "spent");
+    }
+
+    #[test]
+    fn a_small_budget_is_low_after_the_first_round() {
+        let mut budget = IterationBudget::new(2);
+        assert_eq!(budget.low_budget_note(), None);
+        budget.charge(true);
+        let note = budget.low_budget_note().expect("1.75 rounds left");
+        assert!(note.contains("1.75 model rounds"), "{note}");
+    }
 }

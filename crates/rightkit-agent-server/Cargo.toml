@@ -2,7 +2,7 @@
 autotests = false
 autobins = false
 name = "rightkit-agent-server"
-version = "0.3.4"
+version = "0.3.5"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Agent server host: HTTP/daemon API routes, CLI and interactive-session runtime, session hosting and orchestration glue for coding-agent applications"
@@ -39,14 +39,14 @@ rightkit-agent-plugins = { version = "0.1.4", path = "../rightkit-agent-plugins"
 rightkit-agent-recipes = { version = "0.1.3", path = "../rightkit-agent-recipes" }
 rightkit-onnx = { version = "0.3.0", path = "../rightkit-onnx", features = ["agent_ort"], default-features = false }
 rightkit-agent-engine-protocol = { version = "0.4.1", path = "../rightkit-agent-engine-protocol" }
-rightkit-agent-engine-core = { version = "0.2.2", path = "../rightkit-agent-engine-core" }
+rightkit-agent-engine-core = { version = "0.2.3", path = "../rightkit-agent-engine-core" }
 rightkit-hooks = { version = "0.3.1", path = "../rightkit-hooks", features = ["agent_hooks", "agent_hooks-host-env"] }
 rightkit-llm = { version = "0.7.3", path = "../rightkit-llm", features = ["agent_providers", "agent_providers-os-keyring", "agent_providers-host-env", "agent_router", "agent_router-os-keyring"] }
 rightkit-memory-client = { version = "0.2.0", path = "../rightkit-memory-client", features = ["agent_host"] }
 rightkit-agent-policy = { version = "0.2.5", path = "../rightkit-agent-policy" }
 rightkit-logs = { version = "0.4.5", path = "../rightkit-logs", features = ["tracing"], default-features = false }
 rightkit-agent-telemetry = { version = "0.1.1", path = "../rightkit-agent-telemetry" }
-rightkit-agent-coding-tools = { version = "0.2.2", path = "../rightkit-agent-coding-tools", features = ["host"] }
+rightkit-agent-coding-tools = { version = "0.2.3", path = "../rightkit-agent-coding-tools", features = ["host"] }
 rightkit-agent-config = { version = "0.1.6", path = "../rightkit-agent-config", features = ["host-env"] }
 rightkit-agent-orchestration = { version = "0.1.8", path = "../rightkit-agent-orchestration" , features = ["coding", "coding-host"] }
 rightkit-agent-learning = { version = "0.1.2", path = "../rightkit-agent-learning" }
