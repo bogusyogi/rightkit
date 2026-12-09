@@ -1,13 +1,22 @@
-//! The guard that keeps the in-app QA control surface out of builds that must not carry it.
+//! The guard that keeps the legacy in-app QA control server out of builds that must not carry it.
 //!
-//! Two backends are understood: `control` (the in-app `rightkit-qa` `control` server (or the legacy `rightkit-qa-driver` shim),
-//! the default) and `wdio` (the legacy `tauri-plugin-wdio-webdriver`, kept so an
-//! app mid-migration still validates).
+//! ADR-0005 revision 6 (accepted 2026-12-04): there is one build. An app is driven through the
+//! owner door of `rightkit-control`, which ships, and carries no QA server, no `qa-native`
+//! feature and no QA build. Such an app has nothing for this guard to gate, and [`validate`]
+//! asks nothing of it beyond the checks that apply to every app (developer inspection, package
+//! scripts).
 //!
-//! The rule: the server is compiled only behind an explicit `qa-native` cargo feature.
-//! `qa-native` is off by default and only dev lanes enable it. A dev build may contain the
-//! server (it may use a release-derived profile).
-//! A release or update build must not contain it; `right-release` refuses to seal one that does.
+//! The rest of this file is the contract of the server the ADR withdraws: `rightkit-qa`'s
+//! `control` feature (`embedded`), the older `rightkit-qa-driver` shim, and the `wdio` plugin.
+//! An app that has not moved yet still carries one, and while it does the rule stands: the server
+//! is compiled only behind an explicit `qa-native` cargo feature that is off by default, and a
+//! release or update build never contains it; `right-release` refuses to seal one that does. Any
+//! trace of the legacy server (the dependency with its feature, a `qa-native` feature, a
+//! registration) puts the app under the whole legacy contract, so a half-removed server is
+//! reported, not passed.
+//!
+//! Two backends are understood: `control` (the default) and `wdio` (the legacy
+//! `tauri-plugin-wdio-webdriver`).
 //!
 //! [`validate`] judges a [`ContractInput`] (Cargo.toml, Rust source, package scripts).
 //! [`validate_app`] adds what needs the app's other files: `tauri.conf.json` (the dev server, the
@@ -251,9 +260,57 @@ fn control_target(cargo: &str) -> (&'static str, &'static str, &'static str) {
     }
 }
 
+/// The registration paths of the legacy in-app server, under either crate name.
+const LEGACY_REGISTRATIONS: [&str; 2] = [
+    "rightkit_qa::embedded::Control",
+    "rightkit_qa_driver::embedded::Control",
+];
+
+/// Whether the app carries no trace of the legacy in-app QA server: the one-build shape of
+/// ADR-0005 revision 6. True only when the `rightkit-qa-driver` shim is not a dependency,
+/// `rightkit-qa` (if present at all, for example as the journey runner) does not name `control`,
+/// no `qa-native` feature exists, no feature enables the server, and no registration is in the
+/// source. One trace makes it false, and the legacy contract then applies in full.
+fn carries_no_in_app_server(input: &ContractInput) -> bool {
+    if dependency_body(input.cargo_toml, "rightkit-qa-driver").is_some() {
+        return false;
+    }
+    if dependency_body(input.cargo_toml, "rightkit-qa")
+        .map(|body| compact(&body))
+        .is_some_and(|body| body.contains("\"control\""))
+    {
+        return false;
+    }
+    let entries = feature_entries(input.cargo_toml);
+    if entries.iter().any(|(name, list)| {
+        name.as_str() == "qa-native"
+            || list_items(list).iter().any(|item| {
+                matches!(
+                    item.as_str(),
+                    "rightkit-qa/control"
+                        | "rightkit-qa?/control"
+                        | "rightkit-qa-driver/qa-control"
+                        | "rightkit-qa-driver?/qa-control"
+                )
+            })
+    }) {
+        return false;
+    }
+    !LEGACY_REGISTRATIONS.iter().any(|registration| {
+        input
+            .rust_source
+            .match_indices(registration)
+            .any(|(at, _)| is_code_at(input.rust_source, at))
+    })
+}
+
 pub fn validate(input: &ContractInput) -> Vec<String> {
     let mut issues = vec![];
     let control = input.backend == Backend::Control;
+    // One build (ADR-0005 revision 6): with no in-app server there is nothing that must be
+    // declared, gated or registered. Every check below that only reports what is present still
+    // runs; the four that demand the legacy shape do not.
+    let legacy_shape_required = !(control && carries_no_in_app_server(input));
     let (dep, qa_feat, registration) = if control {
         control_target(input.cargo_toml)
     } else {
@@ -268,10 +325,13 @@ pub fn validate(input: &ContractInput) -> Vec<String> {
         .as_deref()
         .is_some_and(|b| b.contains(&format!("\"{qa_feat}\"")));
     match &dep_body {
+        None if !legacy_shape_required => {}
         None => issues.push(format!(
             "Cargo.toml must declare {dep} under [dependencies] as an optional dependency: \
              `{dep} = {{ version = \"...\", optional = true, default-features = false }}`"
         )),
+        // On the one build a plain `rightkit-qa` dependency is the journey runner, not a server.
+        Some(_) if !legacy_shape_required => {}
         Some(body) => {
             if !body.contains("optional=true") {
                 issues.push(format!(
@@ -293,6 +353,7 @@ pub fn validate(input: &ContractInput) -> Vec<String> {
     let dep_feature = format!("dep:{dep}");
     let qa_control_feature = format!("{dep}/{qa_feat}");
     match entries.iter().find(|(k, _)| k.as_str() == "qa-native") {
+        None if !legacy_shape_required => {}
         None => issues.push(format!(
             "Cargo.toml must define the qa-native feature under [features], for example \
              `qa-native = [\"dep:{dep}\", \"{dep}/{qa_feat}\"]`"
@@ -365,7 +426,7 @@ pub fn validate(input: &ContractInput) -> Vec<String> {
         .map(|(at, _)| at)
         .filter(|&at| is_code_at(input.rust_source, at))
         .collect();
-    if sites.is_empty() {
+    if sites.is_empty() && legacy_shape_required {
         issues.push(format!(
             "the app must register {dep} in its Rust source: `{registration}` inside \
              `#[cfg(feature = \"qa-native\")]`"
@@ -390,7 +451,7 @@ pub fn validate(input: &ContractInput) -> Vec<String> {
     let rust_compact = compact(input.rust_source);
     let runtime_gated = rust_compact.contains(input.backend.runtime_flag())
         || (control && rust_compact.contains("build_if_enabled"));
-    if !runtime_gated {
+    if !runtime_gated && legacy_shape_required {
         issues.push(format!(
             "registration must also require the {} runtime flag",
             input.backend.runtime_flag()
@@ -843,4 +904,123 @@ pub fn scripts_from_package_json(text: &str) -> Result<BTreeMap<String, String>>
                 .collect()
         })
         .unwrap_or_default())
+}
+
+#[cfg(test)]
+mod one_build_tests {
+    use super::*;
+
+    fn judge(cargo_toml: &str, rust_source: &str) -> Vec<String> {
+        let scripts = BTreeMap::new();
+        validate(&ContractInput {
+            cargo_toml,
+            rust_source,
+            package_scripts: &scripts,
+            backend: Backend::Control,
+        })
+    }
+
+    const ONE_BUILD_CARGO: &str = r#"
+[dependencies]
+tauri = { version = "2" }
+rightkit-control = { version = "0.6.3" }
+
+[features]
+default = []
+custom-protocol = ["tauri/custom-protocol"]
+"#;
+
+    const LEGACY_CARGO: &str = r#"
+[dependencies]
+tauri = { version = "2" }
+rightkit-qa = { version = "0.10", optional = true, default-features = false }
+
+[features]
+default = []
+qa-native = ["dep:rightkit-qa", "rightkit-qa/control"]
+"#;
+
+    const LEGACY_SOURCE: &str = r#"
+fn run() {
+    #[cfg(feature = "qa-native")]
+    let builder = match rightkit_qa::embedded::Control::<tauri::Wry>::new().build_if_enabled() {
+        Some(control) => builder.plugin(control),
+        None => builder,
+    };
+}
+"#;
+
+    #[test]
+    fn an_app_on_the_one_build_has_nothing_to_gate() {
+        let source = "fn run() { rightkit_control::serve(); }";
+        assert_eq!(judge(ONE_BUILD_CARGO, source), Vec::<String>::new());
+        // The journey runner as a plain dependency is not the in-app server.
+        let with_runner = format!(
+            "{ONE_BUILD_CARGO}\n[dev-dependencies]\nrightkit-qa = {{ version = \"0.10\" }}\n"
+        );
+        assert_eq!(judge(&with_runner, source), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_legacy_server_behind_qa_native_still_passes() {
+        assert_eq!(judge(LEGACY_CARGO, LEGACY_SOURCE), Vec::<String>::new());
+    }
+
+    #[test]
+    fn any_trace_of_the_legacy_server_brings_the_whole_contract_back() {
+        // The feature is left but the registration is gone.
+        let issues = judge(LEGACY_CARGO, "fn run() {}");
+        assert!(
+            issues.iter().any(|issue| issue.contains("must register")),
+            "{issues:?}"
+        );
+        // The registration is left, ungated, with no feature.
+        let issues = judge(
+            ONE_BUILD_CARGO,
+            "fn run() { rightkit_qa::embedded::Control::<tauri::Wry>::new().build_if_enabled(); }",
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.contains("must define the qa-native feature")),
+            "{issues:?}"
+        );
+        assert!(
+            issues.iter().any(|issue| issue.contains("must declare")),
+            "{issues:?}"
+        );
+        // The dependency names `control` but nothing gates it.
+        let ungated = r#"
+[dependencies]
+rightkit-qa = { version = "0.10", features = ["control"] }
+"#;
+        let issues = judge(ungated, "fn run() {}");
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.contains("must be optional")),
+            "{issues:?}"
+        );
+    }
+
+    #[test]
+    fn a_release_script_that_names_qa_native_is_refused_whatever_the_shape() {
+        let mut scripts = BTreeMap::new();
+        scripts.insert(
+            "build:release".to_string(),
+            "tauri build --features qa-native".to_string(),
+        );
+        let issues = validate(&ContractInput {
+            cargo_toml: ONE_BUILD_CARGO,
+            rust_source: "fn run() {}",
+            package_scripts: &scripts,
+            backend: Backend::Control,
+        });
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.contains("must not enable qa-native")),
+            "{issues:?}"
+        );
+    }
 }

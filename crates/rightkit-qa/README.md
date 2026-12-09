@@ -1,5 +1,11 @@
 # rightkit-qa
 
+## Status: one build (ADR-0005 revision 6, accepted 2026-12-04)
+
+There is one build of an app, and QA drives the installed package output of it. The app links `rightkit-control`, which ships: its owner door (`control-<app>-owner`) opens only for an owner pass on that machine and offers eyes and hands, with no script evaluation, no fixtures and no mock. This crate is the runner side: snapshot and restore of the real data, journeys, receipts, and scenarios with `door = "owner"` ("Scenarios on the owner door" below).
+
+Everything in this file that names `qa-native`, the `control` feature, `rightkit_qa::embedded`, a dev or QA build, `--build-ui`, the IPC fixture or the mock server describes the **legacy in-app service** (`door = "service"`), which the ADR withdraws. Those sections are marked "legacy in-app service". The code behind them stays in this crate only so an app that has not moved still builds; it is refused in every release, and no app should adopt it. The sections are: "Migrating from `rightkit-qa-driver`", "Per-app QA inputs", "Finding the dev build", "Windows: driving a real Tauri app" and "Mocks and validators".
+
 ## In-app screenshots (0.10.10)
 
 Opt-in `in-app-shot` exports `rightkit_qa::in_app_shot::{ShotHost, ShotWindowSpec, ShotOptions, capture, options_from_env, parse_args, parse_window, parse_delay, default_path}` & `command_args::{parse, text, non_blank, flag}`. Keep window labels, title aliases, file names, delay & command handlers in app code. Grammar supports `--shot [path]`, `--shot=<path>`, `--shot-window`, `--shot-delay-ms` & `--shot-foreground`.
@@ -18,7 +24,7 @@ Integration prerequisites: independently signed runner identity & immutable rele
 
 This version provides the app-side library. A signed runner & proven native snapshot-store isolation are required before enabling owner-bound snapshot & restore.
 
-> **Migrating from `rightkit-qa-driver` (0.6.0).** The embedded QA control server moved here, behind the dev-only `control` feature. It never ships: it carries the same release marker (`RIGHTKIT-QA-CONTROL-SERVER-PRESENT`) and `right-release` refuses it in both its binary and its source layer. `rightkit-qa-driver` 0.5.0 is a deprecated shim, so a version bump alone compiles; do the change below to leave it.
+> **Legacy in-app service. Migrating from `rightkit-qa-driver` (0.6.0).** The embedded QA control server moved here, behind the dev-only `control` feature. It never ships: it carries the same release marker (`RIGHTKIT-QA-CONTROL-SERVER-PRESENT`) and `right-release` refuses it in both its binary and its source layer. `rightkit-qa-driver` 0.5.0 is a deprecated shim, so a version bump alone compiles; do the change below to leave it.
 >
 > In the app's `Cargo.toml`, replace
 > `rightkit-qa-driver = { version = "0.4", optional = true, default-features = false, features = ["qa-control", "wv2-0_38"] }`
@@ -84,7 +90,7 @@ A test chooses its runner by its target.
 
 ## Examples
 
-`examples/control-test-app` and `examples/genright` are compiled examples. Run them through `rustright cargo run -p rightkit-qa --example <name>`.
+`examples/control-test-app` and `examples/genright` are example apps and configs. `examples/genright/rightkit-qa.toml` is the one-build shape (`door = "owner"`). `examples/control-test-app` exercises the legacy in-app service and is kept for it only. The `tauri-custom-protocol` recipe (a second, QA build of the UI) is removed: the one build embeds its frontend.
 
 `sidecar_command` picks its frame shape from the sidecar's hello. A `contract_version` field means the rightkit-job-queue contract (`request {id, method, params}` → `response {id, ok, result | error}`); an `rpc_version` field means GenRight's legacy frames (`method:{method:"command", params:{name,input}}`, answered by `status: ok|err`). A hello with neither uses the jobs contract, and a silent engine then gets an error that names the shape. Set `legacy_status_frames = true` on `sidecar_start` or on one `sidecar_command` to force the legacy frames, or `legacy_status_frames = false` on either to force the jobs contract.
 
@@ -244,11 +250,13 @@ Hidden launches: the app must not take focus itself. When `rightkit_control::own
 
 `Control::wait_for_text(Some("#status"), "Ready", timeout)` waits for visible text (`None` searches the whole body).
 
-## Per-app QA inputs
+## Per-app QA inputs (legacy in-app service)
+
+> Legacy: withdrawn by ADR-0005 revision 6. See "Status" at the top. An app on the one build uses none of this.
 
 An app sometimes needs a QA-only input that a scenario chooses, such as which data source a QA build reads. Three parts make it safe:
 
-1. **The app reads it itself, behind its own `qa-native` feature.** `rightkit_daemon::test_selector!` and the daemon's `test-mode` are gone (rightkit-daemon 0.5.3, rightkit#1437), so a release build must carry neither the read nor the name: fence the `std::env::var` read with the app's QA feature.
+1. **The app reads it itself, behind its own `qa-native` feature (legacy in-app service only; an app on the one build reads no QA input, and classes S1 to S4 are refused in its binary).** `rightkit_daemon::test_selector!` and the daemon's `test-mode` are gone (rightkit-daemon 0.5.3, rightkit#1437), so a release build must carry neither the read nor the name: fence the `std::env::var` read with the app's QA feature.
 2. **The app declares the key in its `switches.json`** as a QA switch (class S1 to S4 with `compiledOut` naming the app's QA feature; see `packages/release/README.md`).
 3. **A scenario sets it in an `[inputs]` table**, or `inputs = { .. }`, placed before the first `[[step]]` (an inline `inputs = { .. }` written after one belongs to that step and is ignored):
 
@@ -274,7 +282,9 @@ The `RIGHTKIT_` prefix is required because a macOS launch carries only `RIGHTKIT
 
 `ui_launch` applies them to the launched app's environment, in this order, a later layer replacing an earlier value for the same key: `[ui].env`, the config `env`, the data-dir variable (`[engine].data_dir_env`), the scenario `inputs`, then the step's own `env`. So a step can still override an input for one launch. Inputs reach the app only through `ui_launch`; an engine `cli` or sidecar step takes its own `env`. The launch guards still apply to the result: an absolute path value must lie inside the QA app home, and a key the harness already gave the app a different value for is refused at launch.
 
-## Finding the dev build
+## Finding the dev build (legacy in-app service)
+
+> Legacy: withdrawn by ADR-0005 revision 6. See "Status" at the top. An app on the one build uses none of this.
 
 `right-release dev` builds into the RightKit build broker's own target root, and the managed test runner scrubs the environment, so a journey cannot assume `target/debug/<app>`. `QaConfig::resolve_ui_binary()` (module `binary`) returns the first valid of: `RIGHTKIT_QA_APP_BINARY` / `RIGHTKIT_QA_UI_BINARY` / `ui.binary_env`; the pointer file `.rightkit-qa-app-binary` (or `ui.pointer_file`) under the app root, one path on its first non-empty line; the newest dev-profile executable (`release`, `release-iterate`, `debug`, `dev`) in the broker workspace `<managed root>/rightkit-build-control/ws/<key>/g/<gen>/<t|target>/[<triple>/]<profile>/` whose `identity.json` `canonicalRoot` is the app's cargo workspace (`ui.workspace_root`, default `src-tauri` then the app root); then `ui.binaries`. The result carries a `BinarySource` saying which won. Add the pointer file to the app's `.gitignore`. The broker's receipts name no artifact paths, so the target tree is what is read. A `release` directory is accepted (the dev build is the release profile plus `qa-native`, GC-A07); the control marker, not the directory, separates a QA build from a shipping one. Every candidate must also carry the control marker `RIGHTKIT-QA-CONTROL-SERVER-PRESENT` (Latin-1 or UTF-16LE): with one dev profile a plain dev build and the control build both write `target/<triple>/debug/<bin>`, so a binary without the marker is skipped (broker, app root) or an error (env, pointer). `--build-ui` copies the built executable (and a sibling `.pdb`) to `<app root>/.rightkit-qa-bin/<triple-or-host>/<bin>` (outside the broker target tree, which is garbage-collected) through a temp file and rename, and writes `.rightkit-qa-app-binary` under the app root pointing at it. **Git-ignore `.rightkit-qa-app-binary` and `.rightkit-qa-bin/` in the app** (the crate never edits an app's `.gitignore`).
 
@@ -323,18 +333,9 @@ A scenario drives the **installed** app through the owner door of `rightkit-cont
 
 **Assertions.** `[[step.expect]]` takes `gte`, `lte`, `len_gte`, `len_lte`, `len_eq`, `not_contains`, `box_inside` and `box_disjoint` besides `eq`, `ne`, `contains`, `exists` and `not_empty`; each operand may be `"${name.path}"`. `gte` and `lte` compare a number; `len_*` count an array, string (bytes) or object (keys); `not_contains` is the opposite of `contains`; `box_inside` takes a box (`{x, y, width, height}`, `[x, y, w, h]`, or an element with a `box`) and passes when the value at `path` (a box, or an element) lies inside it to within 0.5 px, for example `{ path = "elements[0]", box_inside = "${panel.elements[0].box}" }`. `box_disjoint` takes a box in the same shapes and passes when the value at `path` does not intersect it, that is when the two are apart on the x axis or on the y axis (edges that only touch pass; an overlap of 0.5 px or less is forgiven), for example `{ path = "elements[0]", box_disjoint = "${ring.elements[0].box}" }`.
 
-## Tauri custom-protocol build with an external engine
+## Windows: driving a real Tauri app (legacy in-app service)
 
-A Tauri app that serves its UI over the custom protocol and starts a separate sidecar engine needs two builds, in this order. `examples/tauri-custom-protocol/` holds the config and a scenario.
-
-1. Build the frontend into `build.frontendDist`.
-2. `rightkit-qa run --build` builds the engine from `[engine].build`.
-3. `rightkit-qa run --build-ui` builds the app from `[ui].build` with `--features qa-native,custom-protocol`. Without `custom-protocol` the debug build points at `build.devUrl` and a dev server that a hidden run does not have, and the window stays blank. `qa-native` adds the control server (never in a shipped build). The built executable is copied to `<app root>/.rightkit-qa-bin/<triple>/<bin>` and `.rightkit-qa-app-binary` points at it.
-4. Give the app the engine's path on `ui_launch`: `env = { POSTRIGHT_ENGINE_PATH = "${engine}" }` (`${engine}` is the engine binary the run resolved). An app that finds its sidecar next to its own executable needs that copy made by its own QA build step.
-
-`rightkit-qa run --build --build-ui` does steps 2 and 3 in one run, engine first. Or build both yourself and pass `--engine` and `--ui-binary`.
-
-## Windows: driving a real Tauri app
+> Legacy: withdrawn by ADR-0005 revision 6. See "Status" at the top. An app on the one build uses none of this.
 
 The Windows leg drives a real Tauri app through the app's own in-app control server. Pulse's hub runs it on its Windows CI runner (`scripts/gate.sh` in the Pulse repository, test `hub/qa-e2e/tests/ui.rs`), so the pattern is in use, not only planned.
 
@@ -406,7 +407,9 @@ Unmatched commands reach the real engine. Rules live in the page, so a reload or
 - Pressed-state checks on Windows are advisory. Pulse's `tests/ui.rs` reports a control with no pressed state as advisory, because whether a hidden WebView2 produces `:active` is unmeasured.
 - Installed-package lane: shipped and proven on macOS only; the Windows installed run (sealed NSIS installer) is not proven in this dispatch and is tracked in #424. `right-release qa --stage installed` mounts the sealed DMG or runs the sealed NSIS installer into throwaway folders and runs `rightkit-qa journeys run` against it (`packages/release/release-qa-installed.mjs`, installed-QA mode `RIGHT_RELEASE_QA_STAGE=installed`, `installed.rs`); `journeys run` drives the installed dev copy at its fixed path under a mandatory snapshot and restore (GATE-CONTRACT GC-A10; `run-tests --credential-owner <installed executable>` binds the owner identity into the restore marker). Gap ledger row 56 is closed.
 
-## Mocks and validators
+## Mocks and validators (legacy in-app service)
+
+> Legacy: withdrawn by ADR-0005 revision 6. See "Status" at the top. An app on the one build uses none of this.
 
 - `mock::MockServer::start_with(|req, base| Reply)` serves dynamic, stateful and binary (`Reply::bytes`) responses for paid-provider contracts. `MockServer::start(routes)` keeps the static JSON routes; `MockServer::start_static(vec![(method, path, Reply)])` serves static binary replies.
 - Every `200` reply to `GET`/`HEAD` honours a single HTTP `Range` (`bytes=a-b`, `a-`, suffix `-n`): `206` with `Content-Range`, `416` when unsatisfiable, the full `200` when `Range` is absent, malformed, multi-range or its `If-Range` does not match the reply's `ETag`. `Reply::ignore_range()` models a server without resume; `Reply::cut_after(n)` drops the connection after `n` body bytes.

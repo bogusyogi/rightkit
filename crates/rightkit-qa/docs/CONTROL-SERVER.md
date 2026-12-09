@@ -1,5 +1,8 @@
 # The embedded QA control server (`rightkit-qa` feature `control`)
 
+> **Legacy. Withdrawn by ADR-0005 revision 6 (accepted 2026-12-04, `docs/design/ADR-0005-one-control-service-in-every-app.md`).**
+> There is one build. An app is driven through the owner door of `rightkit-control`, which ships in the release build and opens only for an owner pass on that machine; it has no `eval`, no fixtures and no QA build. This page describes the server that design replaces. The server stays in this crate only for an app that has not moved yet, behind that app's `qa-native` feature, and it is still refused in every release ("QA control never ships" below). Do not add it to an app. For the current design read `crates/rightkit-control/README.md` and "Scenarios on the owner door" in [`../README.md`](../README.md).
+
 The in-app Tauri control server, its admission gate, input lease and wire protocol. It moved here from `rightkit-qa-driver` (`qa-control`) in `rightkit-qa` 0.6.0, behind the dev-only `control` feature; `rightkit-qa-driver` 0.5.0 is a deprecated shim that re-exports it. Background native input, the lease store and the admission gate live in `rightkit-automation`. Every effectful request passes one admission gate, and input is fenced by an epoch-based lease.
 
 Catalog capability: `desktop-control`. See the migration note at the top of [`../README.md`](../README.md).

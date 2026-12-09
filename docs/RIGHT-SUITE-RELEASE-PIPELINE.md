@@ -21,12 +21,15 @@ without a new written decision from Adrian.
 ## Dev loop
 
 **There is no separate hot-reload loop.** GATE-CONTRACT GC-A07 (Adrian, 2026-11-02): "Dev is the installed app; there is no debug copy; QA journeys
-run after the build." The development loop is `right-release dev --platform <mac|win>`: the release Cargo profile plus `qa-native`, built through the
-gate, signed with the product identity and installed over the previous copy at the same path and id. QA runs against that installed copy, never a
-dev server. So the release tooling does not start a Vite dev server, does not hand a `TAURI_CONFIG` to `build.rs`, and does not watch files; an
+run after the build." Since 2026-12-04 (GC-A07 as updated by Step 1C; ADR-0005 revision 6) there is one build and no dev copy: the gate ends at
+package, no `qa-native` build exists, and QA runs outside the gate against the installed sealed package through the owner door of `rightkit-control`,
+never a dev server. So the release tooling does not start a Vite dev server, does not hand a `TAURI_CONFIG` to `build.rs`, and does not watch files; an
 app's own `pnpm dev` is the app's, outside the gate, and proves nothing about a build, QA or a release.
 
-What the dev lane proves about itself after the install (rightkit#397, #1480; see `packages/release/README.md`, "Release switch scan"):
+The two checks below are the dev lane's, from before 2026-12-04. With no dev copy they have nothing to run on. The code that implements them is
+still in `packages/release` (`qa-web-pairing.mjs`, the `devFeatures` list of `stage-sidecar.mjs`, the dev self-check) and is the release lane's to
+delete or reduce (ADR-0005, "Contract and rule changes"). What the dev lane proved about itself after the install (rightkit#397, #1480; see
+`packages/release/README.md`, "Release switch scan"):
 
 1. the installed dev binary carries the QA control marker (and any `releaseSwitches.devSelfCheck.expectPresent` name), so the release scan's deny
    strings are proven visible (`dev-expect-absent`);
