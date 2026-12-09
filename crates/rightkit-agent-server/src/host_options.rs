@@ -484,6 +484,28 @@ pub fn membrane_profile_share_permille() -> Option<u32> {
     MEMBRANE_PROFILE_SHARE_PERMILLE.get().copied()
 }
 
+static MEMBRANE_SIGNED_MANIFEST_CHECK: OnceLock<rightkit_memory_client::membrane::SignedManifest> =
+    OnceLock::new();
+
+/// The app's check of the signed runtime-artifact manifest a Membrane payload was installed
+/// from: the artifact rule on a platform with no OS code signature (Linux; orthic#27 P5). The app
+/// compiles in the runtime-artifact public key and passes a function that verifies
+/// `runtime-artifact.json` in the folder it is given against that key, for example a wrapper of
+/// `rightkit_models::rightapps::read_installed_envelope`. A compiled value only: no config key,
+/// environment variable or command flag reads it. Set it before [`crate::run`]; the first value
+/// stays. Without it Membrane is `untrusted` on Linux; Windows and macOS do not use it.
+pub fn set_membrane_signed_manifest_check(
+    check: rightkit_memory_client::membrane::SignedManifest,
+) -> bool {
+    MEMBRANE_SIGNED_MANIFEST_CHECK.set(check).is_ok()
+}
+
+/// The app's signed-manifest check, or `None` when it set none.
+pub fn membrane_signed_manifest_check() -> Option<rightkit_memory_client::membrane::SignedManifest>
+{
+    MEMBRANE_SIGNED_MANIFEST_CHECK.get().copied()
+}
+
 host_option!(
     /// The daemon joins the device link: ServiceHost opens a mesh endpoint whose trust comes from
     /// the device circle (`PeerTrust`) and whose method table is the link contract's (LNK-2).
