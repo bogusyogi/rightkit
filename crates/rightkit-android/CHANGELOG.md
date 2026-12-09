@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.7
+
+Requires `rightkit-models` =0.7.8 (the public Membrane download path, orthic#27). Nothing here changes; the exact pin moves so the workspace resolves. Not compiled for Android here.
+
 ## 0.3.6
 
 Requires `rightkit-models` =0.7.7, which adds RK-D23's verified-install records. Nothing here changes; the exact pin moves so the workspace resolves. Not compiled for Android here.
