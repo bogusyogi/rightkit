@@ -145,10 +145,16 @@ impl OwnerLaunch {
         self
     }
 
-    /// The private home a Linux run gives the app (`HOME` and the XDG base directories): the
-    /// app starts from an empty profile.
+    /// The private home a Linux run gives the app (`HOME` and the XDG base directories). It is
+    /// beside the run directory, in the QA home's scratch folder, so every launch and relaunch of
+    /// one QA home (one test process) finds the profile the last launch left, as the real
+    /// profile is kept on Windows and macOS. A fresh start empties it; a new QA home starts
+    /// empty.
     pub fn linux_home(&self) -> PathBuf {
-        self.run_dir.join("home")
+        match self.run_dir.parent() {
+            Some(parent) => parent.join("rkqa-linux-home"),
+            None => self.run_dir.join("home"),
+        }
     }
 
     fn process_names(&self) -> Vec<String> {
@@ -333,6 +339,25 @@ fn check_env(spec: &OwnerLaunch) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The set-up profile of `app` on Linux: a home the owner prepared once (for example one that has
+/// passed the app's first-run screens), kept in the account's data folder at
+/// `rightkit-qa/profiles/<app>`. A launch that is not a fresh start and whose QA home has no app
+/// home yet starts from a copy of it; a fresh start never uses it, so a first-run journey still
+/// starts empty. Without the folder a launch starts from an empty home, as before.
+pub fn linux_profile_dir(app: &str) -> Option<PathBuf> {
+    let data = std::env::var("XDG_DATA_HOME")
+        .ok()
+        .filter(|v| v.starts_with('/'))
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var("HOME")
+                .ok()
+                .filter(|v| v.starts_with('/'))
+                .map(|home| Path::new(&home).join(".local/share"))
+        })?;
+    Some(data.join("rightkit-qa").join("profiles").join(app))
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<()> {
@@ -767,6 +792,16 @@ const LINUX_QUIT_GRACE: Duration = Duration::from_secs(20);
 
 fn stop_process(child: &mut Option<OwnedChild>, pid: u32) {
     if let Some(mut c) = child.take() {
+        // TERM the app alone first and let it quit: its own children (WebKit's network process,
+        // which writes localStorage late) are shut down by the app. The tree is ended after.
+        #[cfg(target_os = "linux")]
+        {
+            // SAFETY: sends SIGTERM to the app's own pid; no memory effects.
+            unsafe {
+                libc::kill(pid as libc::pid_t, libc::SIGTERM);
+            }
+            let _ = c.wait_timeout(LINUX_QUIT_GRACE);
+        }
         #[cfg(target_os = "linux")]
         let outcome = c.terminate_tree_bounded_with_options(
             LINUX_QUIT_GRACE + crate::process::TERMINATE_REAP_TIMEOUT,
@@ -820,8 +855,14 @@ impl RunningApp {
         std::fs::create_dir_all(&spec.run_dir)?;
         check_env(&spec)?;
         if linux {
-            if spec.fresh_start && spec.linux_home().exists() {
-                std::fs::remove_dir_all(spec.linux_home())?;
+            if spec.fresh_start {
+                if spec.linux_home().exists() {
+                    std::fs::remove_dir_all(spec.linux_home())?;
+                }
+            } else if !spec.linux_home().exists() {
+                if let Some(profile) = linux_profile_dir(&spec.app).filter(|p| p.is_dir()) {
+                    copy_tree(&profile, &spec.linux_home())?;
+                }
             }
         } else {
             refuse_running(&spec)?;
