@@ -11222,8 +11222,13 @@ version = "0.1.0"
 
 [[package]]
 name = "rightkit-control"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
+ "cairo-rs",
+ "gdk-sys",
+ "gtk",
+ "gtk-sys",
+ "javascriptcore-rs-sys",
  "libc 0.2.191",
  "rightkit-agent-tools",
  "rightkit-automation",
@@ -11235,6 +11240,8 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tauri",
+ "webkit2gtk",
+ "webkit2gtk-sys",
  "webview2-com 0.38.2",
  "webview2-com 0.39.1",
  "windows 0.61.3",
@@ -12828,9 +12835,10 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.10.23"
+version = "0.10.24"
 dependencies = [
  "getrandom 0.4.3",
+ "libc 0.2.191",
  "png",
  "rightkit-automation",
  "rightkit-browser",
@@ -12841,6 +12849,7 @@ dependencies = [
  "rightkit-fs",
  "rightkit-roots",
  "rightkit-sidecar",
+ "ring",
  "serde",
  "serde_json",
  "tauri",

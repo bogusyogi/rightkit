@@ -4,7 +4,7 @@ mod verify;
 
 pub use facts::{machine_facts, pass_path};
 pub use record::{OwnerPass, PassRecord, SCHEMA};
-pub use verify::{verify, verify_with_keys, OWNER_KEYS};
+pub use verify::{verify, verify_with_keys, LINUX_DEVELOPMENT_KEYS, OWNER_KEYS};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MachineFacts {

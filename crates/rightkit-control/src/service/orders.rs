@@ -56,11 +56,11 @@ impl<R: Runtime> ViewportWindow for NativeWindow<'_, R> {
         native::read_viewport(self.0, timeout)
     }
     fn requires_exact_size(&self) -> Result<bool, String> {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             native::requires_exact_size(self.0)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             Ok(false)
         }

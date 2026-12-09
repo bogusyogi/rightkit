@@ -4,6 +4,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { LINUX_ARCHES, LINUX_ARTIFACTS_SCHEMA } from "./linux-artifacts.mjs";
+import { readLinuxOwnerKeys, requireLinuxOwnerKey, tarGzParts } from "./linux-owner-key.mjs";
 import { PublicationError } from "./publication-artifacts.mjs";
 import { resolveCloudflareApiToken } from "./protected-credentials.mjs";
 import { deriveR2S3Credentials, presignGetUrl } from "./r2-s3-multipart.mjs";
@@ -44,7 +45,7 @@ export function readLinuxManifest({ outDir, app, fs = { existsSync, readFileSync
   return { manifest, manifestPath, sha256: createHash("sha256").update(bytes).digest("hex") };
 }
 
-export async function publishLinuxArtifacts({ outDir, app, approve, dryRun = false, env = process.env, credentialStore, upload = uploadVerifiedR2File, fs = { existsSync, readFileSync, statSync }, log = (line) => console.log(line) }) {
+export async function publishLinuxArtifacts({ outDir, app, approve, dryRun = false, env = process.env, credentialStore, upload = uploadVerifiedR2File, fs = { existsSync, readFileSync, statSync }, log = (line) => console.log(line), ownerKeys = readLinuxOwnerKeys() }) {
   if (!HEX64.test(approve ?? "")) fail("--approve must be the sha256 of the linux-artifacts.json Adrian named (publication of any build needs his go naming it)");
   const { manifest, manifestPath, sha256 } = readLinuxManifest({ outDir, app, fs });
   if (sha256 !== approve) fail(`linux-artifacts.json is ${sha256}, not the approved ${approve}; nothing was uploaded`);
@@ -55,6 +56,7 @@ export async function publishLinuxArtifacts({ outDir, app, approve, dryRun = fal
     const bytes = fs.readFileSync(file);
     const actual = createHash("sha256").update(bytes).digest("hex");
     if (actual !== entry.sha256 || bytes.length !== entry.size) fail(`${entry.file} is ${actual} (${bytes.length} bytes), the manifest says ${entry.sha256} (${entry.size}); nothing was uploaded`);
+    try { requireLinuxOwnerKey(tarGzParts(entry.file, bytes), ownerKeys); } catch (error) { fail(`${error.message}\nnothing was uploaded`); }
     return { file, evidence: { sha256: entry.sha256, sizeBytes: entry.size }, key: linuxObjectKey(app, manifest.version, entry.file) };
   });
   planned.push({ file: manifestPath, evidence: { sha256, sizeBytes: statSync(manifestPath).size }, key: linuxObjectKey(app, manifest.version, "linux-artifacts.json") });

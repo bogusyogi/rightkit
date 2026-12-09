@@ -4,6 +4,7 @@ use std::time::SystemTime;
 use super::record::{OwnerPass, PassRecord};
 use super::{MachineFacts, PassError};
 
+/// The owner's keys: a pass signed with one of them opens the owner door on every system.
 pub const OWNER_KEYS: &[[u8; 65]] = &[DELL_TPM_KEY, MAC_SECURE_ENCLAVE_KEY];
 
 const DELL_TPM_KEY: [u8; 65] = [
@@ -22,6 +23,29 @@ const MAC_SECURE_ENCLAVE_KEY: [u8; 65] = [
     0x80,
 ];
 
+/// The Linux development keys (ruling K12, bogusyogi/orthic#48), trusted on Linux only, so no Windows
+/// or macOS build carries them. While the Linux build is in development, each cloud lane that runs
+/// Linux journeys makes its own key in its own session and adds only the public half here, one entry
+/// per lane with a comment naming it; the private half never leaves that session. A lane that loses
+/// its session adds a new key and its old entry is removed. No Linux release may carry any of these:
+/// `@rightkit/release` (`linux-owner-key.json`, which lists the same keys) refuses to pack or publish
+/// a Linux artifact that contains one, and refuses one that lacks the owner's real Linux key.
+#[cfg(target_os = "linux")]
+pub const LINUX_DEVELOPMENT_KEYS: &[[u8; 65]] = &[
+    // CodeRight cloud
+    [
+        0x04, 0xce, 0xf7, 0xc9, 0x94, 0x6a, 0xee, 0xe9, 0xdc, 0x80, 0x64, 0xe4, 0x3e, 0x6b, 0xfe,
+        0xab, 0x0e, 0xd4, 0xb2, 0xd1, 0x2b, 0x55, 0xee, 0x42, 0x9d, 0x6e, 0x75, 0x4a, 0x9d, 0x82,
+        0xd9, 0x91, 0x4e, 0x6e, 0x97, 0x55, 0x7c, 0x70, 0xb6, 0x2f, 0x69, 0xdf, 0xcc, 0xa1, 0x3a,
+        0x49, 0x6a, 0x64, 0xf1, 0x78, 0xc5, 0xbc, 0x7c, 0x86, 0x69, 0xec, 0xc8, 0x3c, 0x6d, 0xe0,
+        0xbc, 0x33, 0xd3, 0x6c, 0x6b,
+    ],
+];
+
+/// The Linux development keys: none outside Linux.
+#[cfg(not(target_os = "linux"))]
+pub const LINUX_DEVELOPMENT_KEYS: &[[u8; 65]] = &[];
+
 pub fn verify(
     record: &[u8],
     signature: &[u8],
@@ -29,7 +53,12 @@ pub fn verify(
     app: &str,
     now: SystemTime,
 ) -> Result<OwnerPass, PassError> {
-    verify_with_keys(OWNER_KEYS, record, signature, this, app, now)
+    let trusted: Vec<[u8; 65]> = OWNER_KEYS
+        .iter()
+        .chain(LINUX_DEVELOPMENT_KEYS)
+        .copied()
+        .collect();
+    verify_with_keys(&trusted, record, signature, this, app, now)
 }
 
 pub fn verify_with_keys(

@@ -58,12 +58,14 @@ pub struct PerPlatform {
     pub darwin: Option<String>,
     #[serde(alias = "win32")]
     pub windows: Option<String>,
+    pub linux: Option<String>,
 }
 
 impl PerPlatform {
     pub fn for_current(&self) -> Result<Option<&str>> {
         Ok(match platform()? {
             "darwin" => self.darwin.as_deref(),
+            "linux" => self.linux.as_deref(),
             _ => self.windows.as_deref(),
         })
     }

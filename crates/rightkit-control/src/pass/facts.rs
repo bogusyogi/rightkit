@@ -23,7 +23,17 @@ pub fn pass_path() -> Option<PathBuf> {
     )
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+pub fn pass_path() -> Option<PathBuf> {
+    Some(
+        account_home()?
+            .join(".config")
+            .join("RightKit")
+            .join("owner-pass"),
+    )
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn pass_path() -> Option<PathBuf> {
     None
 }
@@ -66,7 +76,7 @@ pub fn machine_facts() -> Result<MachineFacts, PassError> {
     })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn account_home() -> Option<PathBuf> {
     use std::ffi::{CStr, OsStr};
     use std::os::unix::ffi::OsStrExt;
@@ -92,7 +102,23 @@ fn account_home() -> Option<PathBuf> {
     Some(PathBuf::from(OsStr::from_bytes(home)))
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+pub fn machine_facts() -> Result<MachineFacts, PassError> {
+    let text = std::fs::read_to_string("/etc/machine-id").map_err(|_| PassError::Missing)?;
+    let id = text.trim();
+    if id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(PassError::Missing);
+    }
+    let digest = ring::digest::digest(&ring::digest::SHA256, id.as_bytes());
+    let mut machine_id_sha256 = [0u8; 32];
+    machine_id_sha256.copy_from_slice(digest.as_ref());
+    Ok(MachineFacts {
+        machine_id_sha256,
+        os_account_sid: unsafe { libc::getuid() }.to_string(),
+    })
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn machine_facts() -> Result<MachineFacts, PassError> {
     Err(PassError::Missing)
 }

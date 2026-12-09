@@ -1,4 +1,4 @@
-//! rightkit-qa: the Rust QA harness for Right Suite apps (macOS and Windows).
+//! rightkit-qa: the Rust QA harness for Right Suite apps (macOS, Windows and Linux).
 //!
 //! This crate and the Node packages `@rightkit/qa` / `@rightkit/qa-chrome` are two runners
 //! that coexist; neither replaces the other. This one drives native Rust, Tauri and engine
@@ -29,8 +29,8 @@
 //!
 //! Validators: [`media`] (WAV stats, PNG/frame non-uniformity) and [`loudness`]
 //! (BS.1770 integrated loudness, range, true peak), pure Rust except where a compressed
-// Linux is no supported QA host (`util::platform` refuses it) and its unit tests are desktop-only, so desktop-only
-// helpers read as unused there.
+// On Linux the snapshot, installed-app and native-window helpers of the other two desktops read as
+// unused.
 #![cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))]
 //! container needs a caller-supplied ffmpeg. [`mock::MockServer`] stands in for paid providers.
 /// Accessibility evidence for UI scenarios: contrast, focus indicator, role/name assertions.
@@ -95,6 +95,9 @@ pub mod interactive;
 /// End-to-end journeys: `journeys.toml`, adapter protocol v1 and the `rightkit.journeys.receipt/1` validator.
 pub mod journeys;
 /// A journey session against the owner's real installed app: snapshot arming, run lock, state seeding, launch, relaunch and JS driving.
+/// The display and session bus of a Linux owner-door run.
+#[cfg(target_os = "linux")]
+pub mod linux_session;
 pub mod live_app;
 pub mod lock;
 pub mod loudness;
