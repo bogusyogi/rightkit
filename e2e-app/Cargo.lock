@@ -6759,7 +6759,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-qa"
-version = "0.10.23"
+version = "0.10.24"
 dependencies = [
  "getrandom 0.4.3",
  "png",
@@ -6779,6 +6779,7 @@ dependencies = [
  "windows 0.61.3",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+ "zbus 5.19.0",
 ]
 
 [[package]]

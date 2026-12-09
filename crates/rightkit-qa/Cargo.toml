@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-qa"
-version = "0.10.23"
+version = "0.10.24"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Rust QA harness for Right Suite apps: engine black-box scenarios, hidden native UI driving (the in-app control server is the dev-only `control` feature), Rust-test scenario wrapper, dynamic paid-provider mocks, loudness/WAV/PNG/frame validators, run lock, orphan sweep, hashed evidence."
@@ -87,5 +87,9 @@ windows_061 = { package = "windows", version = "0.61", features = ["Win32_Founda
 webview2_com_038 = { package = "webview2-com", version = "0.38", optional = true }
 windows_062 = { package = "windows", version = "0.62", optional = true }
 webview2_com_039 = { package = "webview2-com", version = "0.39", optional = true }
+
+# Linux: the accessibility bus (AT-SPI) is read over D-Bus, with no system libdbus link.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
 # One Cargo workspace and lock per crate (rightkit#1285).

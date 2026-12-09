@@ -6,6 +6,21 @@ There is one build of an app, and QA drives the installed package output of it. 
 
 Everything in this file that names `qa-native`, the `control` feature, `rightkit_qa::embedded`, a dev or QA build, `--build-ui`, the IPC fixture or the mock server describes the **legacy in-app service** (`door = "service"`), which the ADR withdraws. Those sections are marked "legacy in-app service". The code behind them stays in this crate only so an app that has not moved still builds; it is refused in every release, and no app should adopt it. The sections are: "Migrating from `rightkit-qa-driver`", "Per-app QA inputs", "Finding the dev build", "Windows: driving a real Tauri app" and "Mocks and validators".
 
+## Linux (0.10.24)
+
+The owner door of `rightkit-control` opens on Windows and macOS only. On Linux the same `OwnerLaunch`, `RunningApp` and `OwnerApp` calls are answered by `rightkit_qa::linux_door`: the app is found on the accessibility bus (AT-SPI), controls are located by role and name, input is real X input, and every assertion reads what the accessibility tree shows. A journey written with `Locator::role` and `Locator::text` runs on all three desktops with no platform branch.
+
+| Need | Linux answer |
+|---|---|
+| Host packages | `xvfb`, `dbus`, `at-spi2-core`, `xdotool`, `imagemagick` |
+| App binary | `RIGHTKIT_QA_APP_BINARY`, then `[ui] binary_env`, then an absolute `[ui] binaries.linux` |
+| Display and bus | the caller's `DISPLAY` and `DBUS_SESSION_BUS_ADDRESS` when both are set; otherwise a private `Xvfb` and `dbus-daemon` per run |
+| App data | a private home under the run directory (`OwnerLaunch::linux_home()`); no owner pass, no snapshot |
+| Manifest | add `"linux"` to a journey's `platforms` in `journeys.toml`; a scenario requires `platform:linux` |
+| Locators | role and name, or text. `css` is refused by name, except `body`, `html`, `#root`, `:root`, `body *` and `#root *` |
+
+Refused by name on Linux: computed style, page timings, DOM attributes beyond role, `aria-label` and the checked, pressed, selected and expanded states, masked or element screenshots, native-window orders and the lease. A control without an accessible name cannot be located there; that is a defect of the control. A service that keeps one lock per user account (an engine, a daemon) needs one Linux user per concurrent run.
+
 ## In-app screenshots (0.10.10)
 
 Opt-in `in-app-shot` exports `rightkit_qa::in_app_shot::{ShotHost, ShotWindowSpec, ShotOptions, capture, options_from_env, parse_args, parse_window, parse_delay, default_path}` & `command_args::{parse, text, non_blank, flag}`. Keep window labels, title aliases, file names, delay & command handlers in app code. Grammar supports `--shot [path]`, `--shot=<path>`, `--shot-window`, `--shot-delay-ms` & `--shot-foreground`.

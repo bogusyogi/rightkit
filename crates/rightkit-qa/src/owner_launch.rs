@@ -144,6 +144,12 @@ impl OwnerLaunch {
         self
     }
 
+    /// The private home a Linux run gives the app (`HOME` and the XDG base directories): the
+    /// app starts from an empty profile and no owner data is in reach.
+    pub fn linux_home(&self) -> PathBuf {
+        self.run_dir.join("home")
+    }
+
     fn process_names(&self) -> Vec<String> {
         let mut names = self.helper_processes.clone();
         if let Some(own) = self.binary.file_name().and_then(|n| n.to_str()) {
@@ -161,7 +167,34 @@ fn local_app_data() -> Result<PathBuf> {
     }
 }
 
+/// The app binary of a Linux run: `RIGHTKIT_QA_APP_BINARY`, then the app's own variable
+/// (`[ui] binary_env`), then an absolute `[ui] binaries.linux`. Linux has no installed-apps
+/// location to search, so the run names the built package output itself.
+fn linux_binary(cfg: &QaConfig) -> Result<PathBuf> {
+    let from_env = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
+    let named = from_env(crate::binary::APP_BINARY_ENV)
+        .or_else(|| cfg.ui.binary_env.as_deref().and_then(from_env))
+        .map(PathBuf::from);
+    let configured = match named {
+        Some(path) => Some(path),
+        None => cfg.ui_binary()?.filter(|path| path.is_absolute()),
+    };
+    let binary = configured.ok_or_else(|| {
+        Error(format!(
+            "no app binary for Linux: set {} to the built app, or give [ui] binaries.linux an absolute path",
+            crate::binary::APP_BINARY_ENV
+        ))
+    })?;
+    if !binary.is_file() {
+        return err(format!("the app binary {} is not a file", binary.display()));
+    }
+    Ok(binary)
+}
+
 pub fn installed_binary(cfg: &QaConfig) -> Result<PathBuf> {
+    if cfg!(target_os = "linux") {
+        return linux_binary(cfg);
+    }
     let configured = cfg.ui_binary()?.ok_or_else(|| {
         Error("the QA config names no [ui] binaries entry for this platform".into())
     })?;
@@ -624,6 +657,68 @@ fn spawn(
     err("the owner door has an installed-app launch on Windows and macOS only")
 }
 
+/// The display and session bus a Linux relaunch keeps; nothing on the other desktops.
+#[cfg(target_os = "linux")]
+type LinuxSession = Option<std::sync::Arc<crate::linux_door::Session>>;
+#[cfg(not(target_os = "linux"))]
+type LinuxSession = Option<()>;
+
+/// Starts the app on Linux with a private home, the accessibility bridge on and the run's display
+/// and session bus, then attaches to it on the accessibility bus.
+#[cfg(target_os = "linux")]
+fn linux_start(
+    spec: &OwnerLaunch,
+    tracker: &Tracker,
+    log_path: &Path,
+    deadline: Instant,
+    session: LinuxSession,
+) -> Result<Started> {
+    use crate::linux_door::{LinuxDoor, Session};
+    use rightkit_child_process::OwnedCommand;
+    use std::process::{Command, Stdio};
+    let session = match session {
+        Some(session) => session,
+        None => std::sync::Arc::new(Session::open()?),
+    };
+    let home = spec.linux_home();
+    std::fs::create_dir_all(&home)?;
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)?;
+    let log_err = log.try_clone()?;
+    let mut cmd = Command::new(&spec.binary);
+    cmd.current_dir(&spec.run_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(log_err))
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("XDG_DATA_HOME", home.join(".local/share"))
+        .env("XDG_CACHE_HOME", home.join(".cache"))
+        .env("XDG_STATE_HOME", home.join(".local/state"));
+    session.apply(&mut cmd);
+    for (key, value) in &spec.env {
+        cmd.env(key, value);
+    }
+    let child = OwnedCommand::from_command(cmd)
+        .spawn()
+        .map_err(|e| Error(format!("failed to start {}: {e}", spec.binary.display())))?;
+    let pid = child.id();
+    let mut child = Some(child);
+    tracker.register(pid, &spec.app);
+    let attached = LinuxDoor::attach(&spec.app, pid, session, deadline)
+        .and_then(|door| OwnerApp::linux(&spec.app, door));
+    match attached {
+        Ok(owner) => Ok(Started { owner, child, pid }),
+        Err(e) => {
+            stop_process(&mut child, pid);
+            tracker.forget(pid);
+            err(format!("{e}; log tail: {}", log_tail(log_path)))
+        }
+    }
+}
+
 fn await_door(
     spec: &OwnerLaunch,
     token: &str,
@@ -664,12 +759,21 @@ fn log_tail(path: &Path) -> String {
 }
 
 fn stop_process(child: &mut Option<OwnedChild>, pid: u32) {
+    #[cfg(target_os = "linux")]
+    let descendants = crate::process::descendant_images(pid);
     if let Some(mut c) = child.take() {
         if let (_, Some(note)) = crate::process::terminate_bounded(&mut c) {
             eprintln!("{note}");
         }
     }
     kill_tree(pid);
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux_door::kill_group(pid);
+        for (left, _) in descendants {
+            kill_tree(left);
+        }
+    }
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline && is_alive(pid) {
         sleep_ms(50);
@@ -684,9 +788,19 @@ impl RunningApp {
                 spec.app
             ));
         }
-        crate::snapshot::require_armed()?;
-        require_installed(&spec.binary, &spec.product_dirs)?;
-        require_pass_files()?;
+        let linux = cfg!(target_os = "linux");
+        if linux {
+            if !spec.binary.is_file() {
+                return err(format!(
+                    "the app binary {} is not a file",
+                    spec.binary.display()
+                ));
+            }
+        } else {
+            crate::snapshot::require_armed()?;
+            require_installed(&spec.binary, &spec.product_dirs)?;
+            require_pass_files()?;
+        }
         if !spec.run_dir.is_absolute() {
             return err(format!(
                 "the run directory must be absolute: {}",
@@ -695,9 +809,15 @@ impl RunningApp {
         }
         std::fs::create_dir_all(&spec.run_dir)?;
         check_env(&spec)?;
-        refuse_running(&spec)?;
-        if spec.fresh_start {
-            hold_data_roots()?;
+        if linux {
+            if spec.fresh_start && spec.linux_home().exists() {
+                std::fs::remove_dir_all(spec.linux_home())?;
+            }
+        } else {
+            refuse_running(&spec)?;
+            if spec.fresh_start {
+                hold_data_roots()?;
+            }
         }
         let given = match &spec.token_file {
             Some(path) => Some(token::read_file(path)?),
@@ -713,7 +833,7 @@ impl RunningApp {
         )?;
         let owns_token = true;
         let log_path = spec.run_dir.join(format!("app-{}.log", spec.app));
-        let focus = spec.hidden.then(|| FocusWatch::start(true));
+        let focus = (spec.hidden && !linux).then(|| FocusWatch::start(true));
         let started = match RunningApp::start(
             &spec,
             tracker,
@@ -721,6 +841,7 @@ impl RunningApp {
             &token_file,
             &log_path,
             focus.as_ref(),
+            None,
         ) {
             Ok(started) => started,
             Err(e) => {
@@ -758,8 +879,18 @@ impl RunningApp {
         token_file: &Path,
         log_path: &Path,
         focus: Option<&FocusWatch>,
+        session: LinuxSession,
     ) -> Result<Started> {
         let deadline = Instant::now() + spec.startup_timeout;
+        #[cfg(target_os = "linux")]
+        {
+            let _ = (token, token_file, focus);
+            if cfg!(target_os = "linux") {
+                return linux_start(spec, tracker, log_path, deadline, session);
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let () = session.unwrap_or(());
         let (pid, mut child) = spawn(spec, token_file, log_path, deadline, focus)?;
         if let Some(watch) = focus {
             watch.track_primary(pid);
@@ -842,7 +973,9 @@ impl RunningApp {
                 self.spec.app
             ));
         }
-        crate::snapshot::require_armed()?;
+        if !cfg!(target_os = "linux") {
+            crate::snapshot::require_armed()?;
+        }
         let on_disk = token::read_file(&self.token_file)?;
         if on_disk != self.token {
             return err(format!(
@@ -850,7 +983,13 @@ impl RunningApp {
                 self.token_file.display()
             ));
         }
-        require_pass_files()?;
+        if !cfg!(target_os = "linux") {
+            require_pass_files()?;
+        }
+        #[cfg(target_os = "linux")]
+        let session: LinuxSession = self.owner.linux_session();
+        #[cfg(not(target_os = "linux"))]
+        let session: LinuxSession = None;
         let started = RunningApp::start(
             &self.spec,
             &self.tracker,
@@ -858,6 +997,7 @@ impl RunningApp {
             &self.token_file,
             &self.log_path,
             self.focus.as_ref(),
+            session,
         )?;
         self.owner = started.owner;
         self.child = started.child;

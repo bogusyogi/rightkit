@@ -694,6 +694,8 @@ pub struct OwnerApp {
     pace_ms: u64,
     pid: AtomicU32,
     lease: Mutex<Option<(u64, u64)>>,
+    #[cfg(target_os = "linux")]
+    linux: Option<Arc<crate::linux_door::LinuxDoor>>,
 }
 
 impl OwnerApp {
@@ -719,7 +721,25 @@ impl OwnerApp {
                 .unwrap_or(0),
             pid: AtomicU32::new(0),
             lease: Mutex::new(None),
+            #[cfg(target_os = "linux")]
+            linux: None,
         })
+    }
+
+    /// The Linux backend: an app found on the accessibility bus answers the door's orders
+    /// (see [`crate::linux_door`]). No pass, token or endpoint is involved.
+    #[cfg(target_os = "linux")]
+    pub fn linux(app: &str, door: crate::linux_door::LinuxDoor) -> Result<OwnerApp> {
+        let mut owner = OwnerApp::with_token(app, String::new())?;
+        owner.pid.store(door.pid(), Ordering::SeqCst);
+        owner.linux = Some(Arc::new(door));
+        Ok(owner)
+    }
+
+    /// The display and session bus of a Linux run, kept for a relaunch.
+    #[cfg(target_os = "linux")]
+    pub fn linux_session(&self) -> Option<Arc<crate::linux_door::Session>> {
+        self.linux.as_ref().map(|door| door.session())
     }
 
     pub fn connect(app: &str, token_file: &Path) -> Result<OwnerApp> {
@@ -811,6 +831,11 @@ impl OwnerApp {
             return err(format!(
                 "{method}: the app (pid {pid}) has exited; the order was not sent"
             ));
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(door) = &self.linux {
+            let _ = request_timeout;
+            return door.order(method, &params);
         }
         let replayable = matches!(
             method,
