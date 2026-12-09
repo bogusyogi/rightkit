@@ -18,7 +18,12 @@ test("the record's development keys are the ones rightkit-control compiles in, i
   const source = readFileSync(new URL("../../crates/rightkit-control/src/pass/verify.rs", import.meta.url), "utf8");
   const list = /#\[cfg\(target_os = "linux"\)\]\npub const LINUX_DEVELOPMENT_KEYS: &\[\[u8; 65\]\] = &\[([\s\S]*?)\n\];/.exec(source);
   assert.ok(list, "verify.rs names LINUX_DEVELOPMENT_KEYS for Linux");
-  const compiled = [...list[1].matchAll(/\[([^\]]*)\]/g)].map((entry) => Buffer.from([...entry[1].matchAll(/0x([0-9a-f]{2})/gi)].map((m) => parseInt(m[1], 16))));
+  // Every entry must be an inline byte array: a key named by a constant, a macro or anything else this test cannot read
+  // would be trusted by rightkit-control yet missing from the record, so the release check would never look for it.
+  const body = list[1].replace(/^\s*\/\/.*$/gm, "");
+  const inline = /\[\s*(?:0x[0-9a-f]{2}\s*,\s*)*0x[0-9a-f]{2}\s*,?\s*\]/gi;
+  assert.equal(body.replace(inline, "").replace(/[\s,]/g, ""), "", "LINUX_DEVELOPMENT_KEYS holds only inline [0x.., ...] arrays");
+  const compiled = [...body.matchAll(inline)].map((entry) => Buffer.from([...entry[0].matchAll(/0x([0-9a-f]{2})/gi)].map((m) => parseInt(m[1], 16))));
   assert.deepEqual(compiled, devKeys.map((key) => key.bytes));
   for (const key of compiled) assert.equal(key.length, 65);
 });
