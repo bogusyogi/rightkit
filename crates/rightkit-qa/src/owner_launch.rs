@@ -826,8 +826,11 @@ impl RunningApp {
         std::fs::create_dir_all(&spec.run_dir)?;
         check_env(&spec)?;
         if linux {
-            if spec.fresh_start && spec.linux_home().exists() {
-                std::fs::remove_dir_all(spec.linux_home())?;
+            if spec.fresh_start {
+                if spec.linux_home().exists() {
+                    std::fs::remove_dir_all(spec.linux_home())?;
+                }
+                hold_data_roots()?;
             }
         } else {
             refuse_running(&spec)?;
