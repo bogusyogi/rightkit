@@ -1,10 +1,8 @@
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
+import { hardeningAllowanceRules, loadHardeningBlocklist } from "./hardening-blocklist.mjs";
 
-export const HARDENING_RULES = Object.freeze({
-  "system-prompt-marker": Object.freeze({ exact: "system_prompt" }),
-});
 
 function hashFile(path) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -18,9 +16,10 @@ function containedPath(root, candidate, label) {
   return canonical;
 }
 
-export function materializeHardeningEvidence({ root, allowances, outputPath }) {
+// Which rules may be allowed, and with which exact token, comes from the private blocklist (hardening-blocklist.mjs).
+export function materializeHardeningEvidence({ root, allowances, outputPath, rules = hardeningAllowanceRules(loadHardeningBlocklist()) }) {
   const normalized = (allowances ?? []).map((allowance) => {
-    const rule = HARDENING_RULES[allowance.rule];
+    const rule = rules[allowance.rule];
     if (!rule) throw new Error("unknown hardening allowance rule: " + allowance.rule);
     if (allowance.exact !== rule.exact) throw new Error(allowance.rule + " allowance must use exact token " + rule.exact);
     if (typeof allowance.file !== "string" || !allowance.file) throw new Error("hardening allowance file is required");

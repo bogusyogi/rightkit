@@ -1,9 +1,13 @@
 # RightKit standard Cargo profile for every app workspace (Adrian, 2026-10-16; GATE-CONTRACT GC-A01, GC-A07).
 # One build output and one warm cache per app per host: every gate compile (check, clippy, rustdoc, the test compile and
-# both installers, dev and release) uses [profile.release] for the host's target (cross-targets.mjs oneOutput). The dev
-# installer is the release profile plus `qa-native`. An app carries no [profile.dev], [profile.test] or other custom
-# profile: the RightKit ownership scanner refuses them. `release-iterate` is retired. Panic behaviour is the same in every
-# app: unwind. Keep the app's existing [profile.release] optimization keys, but set panic = "unwind".
+# the installer) uses [profile.release] for the host's target (cross-targets.mjs oneOutput). There is one build: the
+# artifact QA drives is the artifact shipped (ADR-0005 revision 6). An app carries no [profile.dev], [profile.test] or other
+# custom profile: the RightKit ownership scanner refuses them. `release-iterate` is retired.
+# Every key below is required with this value in every app's [profile.release]:
+# - panic = "unwind": panic behaviour is the same in every app.
+# - strip = "symbols": no function names in a shipped binary (Adrian's ruling K7, orthic#35). Crash decoding: orthic#35.
+# Keep the app's other [profile.release] keys (optimization is orthic#32's, by benchmark).
 
 [profile.release]
 panic = "unwind"
+strip = "symbols"

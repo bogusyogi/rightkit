@@ -8,3 +8,4 @@ members = ["src-tauri", "crates/protocol", "crates/engine"]
 # One build output (GATE-CONTRACT GC-A07): every gate build uses [profile.release]; no other profile table.
 [profile.release]
 panic = "unwind"
+strip = "symbols"

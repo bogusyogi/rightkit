@@ -13,5 +13,13 @@ export default defineConfig({
     strictPort: true,
     watch: { ignored: ["**/.cache/**", "**/dist/**", "**/target/**", "**/src-tauri/binaries/**"] },
   },
-  build: { outDir: "dist", target: "es2021", emptyOutDir: true },
+  // Production build: `debugger` statements are dropped (Adrian's ruling K7, orthic#35); `console` stays. Vite 8's Oxc
+  // minifier drops them by default; this keeps it so if the defaults change.
+  build: {
+    outDir: "dist",
+    target: "es2021",
+    emptyOutDir: true,
+    minify: "oxc",
+    rolldownOptions: { output: { minify: { compress: { dropDebugger: true, dropConsole: false } } } },
+  },
 });

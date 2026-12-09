@@ -1,7 +1,8 @@
 export const RENAMED_AWAY = new Map([
   ["rightkit-shell", "rightkit-tauri-shell"],
   ["rightkit-tauri", "rightkit-device"],
-  ["rightkit-control", "rightkit-qa-driver"],
+  // `rightkit-control` was the QA driver's first name (now `rightkit-qa-driver`). Since ADR-0005 revision 6 the name is
+  // the control service every app ships (public door, owner door), so it is a live crate, not a renamed one.
   ["rightkit-jobs", "rightkit-job-queue"],
   ["rightkit-process", "rightkit-child-process"],
   ["rightkit-framed-sidecar", "rightkit-sidecar"],

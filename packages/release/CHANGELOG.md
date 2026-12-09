@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Bare-minimum hardening, Adrian's ruling K7 (orthic#35). One build: nothing here adds a build variant.
+
+- **Profile rule.** Every key of the template's `[profile.release]` is required in every app, with the template's value: `panic = "unwind"` as before, and now `strip = "symbols"` (no function names in a shipped binary). An app without it fails `cargo-profile-contract` at release. Crash decoding for stripped builds: orthic#35.
+- **Leak scan blocklist is private.** `hardeningscan`'s local-path, prompt-marker and internal-model-name rules are no longer in this package. Each release machine keeps them in `<build control root>/hardening-blocklist.json`, or a run passes `--blocklist <file>`. Without a valid file the scan fails: it stays mandatory. `HARDENING_RULES` is gone from `hardening-evidence.mjs`; the allowable exact tokens come from the blocklist (`allowExact`).
+- **The rightkit-control service is not the old QA server.** `rightkit-control` is no longer listed as renamed away (the name was the QA driver's first name; since ADR-0005 revision 6 it is the service every app ships). The scans keep refusing the legacy embedded server, its selector, `qa-native` and the wdio plugin, and the refusal text says so (`qa-control-service.test.mjs`).
+- The profile template's comment no longer describes a dev installer with `qa-native`.
+
 ## 0.6.99
 
 - bogusyogi/rightkit#2097 (EC-04): a fetch-only install (pnpm virtual store, nothing linked yet) is read from the store's highest `@rightkit/lint`, so Class A no longer demands a `pnpm install` that only the compile stage may run.

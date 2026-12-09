@@ -3,21 +3,36 @@ import { createHash } from "node:crypto";
 import { createReadStream, readFileSync, realpathSync } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
-import { HARDENING_RULES } from "./hardening-evidence.mjs";
+import { defaultHardeningBlocklistPath, hardeningAllowanceRules, loadHardeningBlocklist } from "./hardening-blocklist.mjs";
 import { QA_CONTROL_MARKER } from "./qa-control-scan.mjs";
 
 const rawArgs = process.argv.slice(2);
 if (rawArgs.length === 0 || rawArgs.includes("-h") || rawArgs.includes("--help")) {
-  console.error("usage: node hardeningscan.mjs [--allow-evidence <json>] <artifact-path>...");
+  console.error("usage: node hardeningscan.mjs [--blocklist <json>] [--allow-evidence <json>] <artifact-path>...");
   process.exit(rawArgs.length === 0 ? 2 : 0);
 }
-const allowIndex = rawArgs.indexOf("--allow-evidence");
-const allowEvidencePath = allowIndex >= 0 ? rawArgs[allowIndex + 1] : null;
-if (allowIndex >= 0 && !allowEvidencePath) throw new Error("--allow-evidence requires a JSON path");
-const args = allowIndex >= 0
-  ? rawArgs.filter((_, index) => index !== allowIndex && index !== allowIndex + 1)
-  : rawArgs;
+function takeOption(list, name) {
+  const index = list.indexOf(name);
+  if (index < 0) return { value: null, rest: list };
+  const value = list[index + 1];
+  if (!value) throw new Error(`${name} requires a JSON path`);
+  return { value, rest: list.filter((_, i) => i !== index && i !== index + 1) };
+}
+const allowOption = takeOption(rawArgs, "--allow-evidence");
+const blocklistOption = takeOption(allowOption.rest, "--blocklist");
+const allowEvidencePath = allowOption.value;
+const args = blocklistOption.rest;
 if (!args.length) throw new Error("at least one artifact path is required");
+// The private patterns (local paths, prompt markers, internal model names) are not in this package (orthic#35). Without them
+// the scan refuses to run: it is mandatory.
+let blocklist;
+try {
+  blocklist = loadHardeningBlocklist(blocklistOption.value ? path.resolve(blocklistOption.value) : defaultHardeningBlocklistPath());
+} catch (error) {
+  console.error(`hardeningscan: ${error.message}`);
+  process.exit(1);
+}
+const HARDENING_RULES = hardeningAllowanceRules(blocklist);
 
 const root = realpathSync(process.cwd());
 const findings = [];
@@ -48,26 +63,20 @@ const fileNameRules = [
   [/\.pdb$/i, "Windows debug symbols shipped"],
   [/\.dSYM(?:$|[/\\])/i, "macOS debug symbols shipped"],
   [/\.mlpackage(?:$|[/\\])/i, "raw CoreML package shipped"],
-  [/[/\\]docs[/\\]experiments(?:$|[/\\])/i, "experiment docs shipped"],
   [/[/\\]\.scratch(?:$|[/\\])/i, "scratch directory shipped"],
   [/[/\\]\.git(?:$|[/\\])/i, "git metadata shipped"],
   [/[/\\]node_modules(?:$|[/\\])/i, "node_modules shipped"],
   [/[/\\](?:src|tests?|benches|benchmarks)(?:$|[/\\])/i, "source/test tree shipped"],
-  [/[/\\]tdt_w15_p6(?:$|[/\\])/i, "stale TDT p6 model shipped"],
+  ...blocklist.paths.map((rule) => [new RegExp(rule.regex.source, rule.regex.flags.replace("g", "")), rule.message]),
 ];
 
+// Public rules: names that are not private (secret variable names, licence flags, the legacy QA server's marker). The private
+// rules come from the blocklist.
 const contentRules = [
-  ["local-source-path", /\/Users\/adrdsouza\/claude/gi, "local source path leaked"],
-  ["local-cargo-path", /\/Users\/adrdsouza\/\.cargo/gi, "local cargo path leaked"],
-  ["local-windows-path", /C:\\Users\\adrdsouza\\(?:claude|\.cargo)/gi, "local Windows source path leaked"],
-  ["experiment-path", /docs\/experiments/gi, "experiment path leaked"],
-  ["cleanup-prompt-marker", /l3_cleanup_prompt/gi, "L3 cleanup prompt marker leaked"],
-  ["system-prompt-marker", /SYSTEM_PROMPT/gi, "system prompt marker leaked"],
   ["secret-env-name", /OPENAI_API_KEY|ANTHROPIC_API_KEY|APPLE_PASSWORD|NOTARY_PROFILE/gi, "secret/env key name leaked"],
   ["gpl-flag", /--enable-gpl|--enable-nonfree/gi, "GPL/nonfree ffmpeg flag leaked"],
-  ["stale-model", /tdt_w15_p6/gi, "stale TDT p6 string leaked"],
-  ["qa-control-marker", new RegExp(QA_CONTROL_MARKER, "g"), "QA control server shipped (rightkit-qa control, or rightkit-qa-driver qa-control)"],
-  ["experiment-model", /Canary-Qwen|Nemotron|dqlstm|bias-experiments/gi, "experiment/model-history marker leaked"],
+  ["qa-control-marker", new RegExp(QA_CONTROL_MARKER, "g"), "legacy embedded QA control server shipped (rightkit-qa control, or rightkit-qa-driver qa-control)"],
+  ...blocklist.content.map((rule) => [rule.id, rule.regex, rule.message]),
 ];
 
 const maxPatternLen = Math.max(...contentRules.map(([, rule]) => String(rule).length), 256);
