@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { agentDoorViolation } from "../build-control-policy/src/index.mjs";
-import { doorDenial } from "./door-policy.mjs";
+import { claudeDoorDecision, doorDenial } from "./door-policy.mjs";
 
 const GATE = "D:/.rightkit-managed/trusted-gates/abc/node_modules/@rightkit/release/bin/rightkit-gate.mjs";
 const OTHER = "D:/somewhere/else/rightkit-gate.mjs";
@@ -55,4 +55,19 @@ test("the door denial names only stages that exist: compile and package", () => 
   assert.match(doorDenial("right-release dev"), /--to compile(?! --platform)/);
   assert.match(doorDenial("right-release build"), /--to package --platform mac\|win/);
   assert.match(doorDenial("xcodebuild archive"), /--to package --platform ios/);
+});
+
+test("plain cargo passes the hook in a Linux cloud container and nowhere else (O3, D12)", () => {
+  const cloud = { platform: "linux", env: { CLAUDE_CODE_REMOTE: "true" } };
+  const ask = (command, host) => claudeDoorDecision({ tool_input: { command } }, host)?.hookSpecificOutput?.permissionDecision ?? "allow";
+  for (const command of ["cargo check -p rightkit-fs", "cargo test -p rightkit-fs", "cargo clippy --all-targets -- -D warnings", "cargo build --release", "cd crates/x && cargo t"]) {
+    assert.equal(ask(command, cloud), "allow", `${command}: allowed in a Linux cloud container`);
+    assert.equal(ask(command, { platform: "linux", env: {} }), "deny", `${command}: refused on a Linux machine that is not a cloud container`);
+    assert.equal(ask(command, { platform: "darwin", env: { CLAUDE_CODE_REMOTE: "true" } }), "deny", `${command}: refused on the Mac`);
+    assert.equal(ask(command, { platform: "win32", env: { CLAUDE_CODE_REMOTE: "true" } }), "deny", `${command}: refused on Windows`);
+  }
+  for (const command of ["cargo run", "cargo install cargo-audit", "cargo tauri build", "cargo doc", "cargo bench", "pnpm build", "right-release build", "vite build"]) {
+    assert.equal(ask(command, cloud), "deny", `${command}: still refused in a Linux cloud container`);
+  }
+  assert.equal(ask("cargo test && cargo tauri build", cloud), "deny", "a refused command beside an allowed one stays refused");
 });

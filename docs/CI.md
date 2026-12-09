@@ -144,6 +144,10 @@ qualification.
 
 A native dispatch of `ci.yml` (never a push: push and pull request runs are static validation only, and their Windows and macOS jobs stay skipped) is compared with the last commit the same runner passed on. With no such commit, everything runs.
 
+- **The hook in a Linux cloud container.** Plain `cargo check`, `test`, `clippy` and `build` pass the one-door agent hook when it runs on Linux with
+  `CLAUDE_CODE_REMOTE=true` (Adrian, 9 December 2026, O3: "On Linux, the cloud agents can compile"; SSOT D12, Linux runs direct). Every other
+  refusal stands there, and nothing changes on Windows or macOS. Compile into one warm target and stop on a cold rebuild (D15). Class A,
+  `ghsa-audit` included, still runs in CI before anything lands or publishes.
 - **Rust.** A crate is tested and linted when its directory, a third-party package it compiles, or
   its gate config changed. Crates that path-depend on it, transitively, are compiled with `cargo check --all-targets`.
   Each crate's `Cargo.lock` is refreshed first and `cargo fmt --manifest-path crates/<x>/Cargo.toml --all` is applied; a difference fails the `lock` or
