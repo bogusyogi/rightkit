@@ -248,7 +248,9 @@ mod snapshot_cap_tests {
 
 #[cfg(test)]
 mod session_posture_tests {
-    use super::{duration_phrase, posture_block_text, reminder_text, sandbox_phrase, session_posture_block};
+    use super::{
+        duration_phrase, posture_block_text, reminder_text, sandbox_phrase, session_posture_block,
+    };
     use rightkit_agent_policy::SandboxTier;
 
     #[test]
@@ -282,11 +284,20 @@ mod session_posture_tests {
     #[test]
     fn with_limits_stated_the_posture_names_the_quarter_round_and_the_time_limit() {
         let plain = posture_block_text("schedule", 16, Some(120), false);
-        assert_eq!(plain, posture_block_text("schedule", 16, None, false), "off: no time limit line");
+        assert_eq!(
+            plain,
+            posture_block_text("schedule", 16, None, false),
+            "off: no time limit line"
+        );
         assert!(!plain.contains("quarter"));
         let stated = posture_block_text("schedule", 16, Some(120), true);
-        assert!(stated.contains("a round that only runs read-only tools and writes no text counts as a quarter"));
-        assert!(stated.contains("Time limit: this run is stopped 2 min after it starts"), "{stated}");
+        assert!(stated.contains(
+            "a round that only runs read-only tools and writes no text counts as a quarter"
+        ));
+        assert!(
+            stated.contains("Time limit: this run is stopped 2 min after it starts"),
+            "{stated}"
+        );
         assert!(!posture_block_text("cli", 16, None, true).contains("Time limit"));
     }
 
@@ -304,12 +315,21 @@ mod session_posture_tests {
         let at = "2026-12-09T10:07:30Z";
         let with = reminder_text(at, &[], None, Some("2026-12-09T10:00:00Z"));
         assert!(with.contains("Session running for 7 min 30 s."), "{with}");
-        assert_eq!(with, reminder_text(at, &[], None, Some("2026-12-09T10:00:00Z")), "rebuilds byte for byte");
+        assert_eq!(
+            with,
+            reminder_text(at, &[], None, Some("2026-12-09T10:00:00Z")),
+            "rebuilds byte for byte"
+        );
         let without = reminder_text(at, &[], None, None);
         assert!(!without.contains("Session running"));
-        assert_eq!(without, super::user_turn_reminder_with_state_at(at, &[], None));
+        assert_eq!(
+            without,
+            super::user_turn_reminder_with_state_at(at, &[], None)
+        );
         assert!(!reminder_text(at, &[], None, Some("not a time")).contains("Session running"));
-        assert!(!reminder_text(at, &[], None, Some("2026-12-09T11:00:00Z")).contains("Session running"));
+        assert!(
+            !reminder_text(at, &[], None, Some("2026-12-09T11:00:00Z")).contains("Session running")
+        );
     }
 
     #[test]
