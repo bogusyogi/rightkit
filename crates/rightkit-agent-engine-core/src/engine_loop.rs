@@ -363,7 +363,14 @@ impl SessionEngine {
         self.iteration_budget =
             crate::engine::iteration_budget::IterationBudget::new(self.iteration_budget.max());
         let mut iteration: usize = 0;
+        let mut low_budget_noted = false;
         while !self.iteration_budget.is_exhausted() {
+            if !low_budget_noted && crate::host_options::rounds_left_note() {
+                if let Some(note) = self.iteration_budget.low_budget_note() {
+                    self.transcript.push_user(note);
+                    low_budget_noted = true;
+                }
+            }
             // Persistence failure is latched on the conduit: no further
             // semantic work. Stop through the interrupt path, but emit nothing
             // durable (it would be refused and would recurse into the failure).

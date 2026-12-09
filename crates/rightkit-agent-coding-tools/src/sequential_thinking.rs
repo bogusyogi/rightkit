@@ -57,6 +57,10 @@ impl Tool for SequentialThinkingTool {
         true
     }
 
+    fn defer_schema_by_default(&self) -> bool {
+        crate::tool_options::sequential_thinking_on_request()
+    }
+
     fn description(&self) -> &str {
         "Step-by-step reasoning chain (use for complex analysis). Each call adds one thought; revise or branch earlier ones. Final thought: nextThoughtNeeded=false."
     }
