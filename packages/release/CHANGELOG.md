@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- G28 (commit citations) no longer judges the trunk's own commits on a branch: a commit the trunk already holds was judged when it landed. Without this, a pull request that merged main in was refused for main's commits (bogusyogi/orthic#36: #2171 re-flagged `c1362c6`). A push to the trunk still judges its whole range, and a trunk that does not resolve leaves the range as before.
+
 Bare-minimum hardening, Adrian's ruling K7 (orthic#35). One build: nothing here adds a build variant.
 
 - **Profile rule.** Every key of the template's `[profile.release]` is required in every app, with the template's value: `panic = "unwind"` as before, and now `strip = "symbols"` (no function names in a shipped binary). An app without it fails `cargo-profile-contract` at release. Crash decoding for stripped builds: orthic#35.

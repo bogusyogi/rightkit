@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.5
+
+Harness calibration, first part (bogusyogi/orthic#42 HRN-5). Additive; with the new options off the prompts are byte for byte those of 0.3.4. Requires `rightkit-agent-engine-core` 0.2.3 and `rightkit-agent-coding-tools` 0.2.3.
+
+- `host_options::set_fable_directive_plain`: fable mode keeps effort `high` but appends a short directive (depth, evidence, a finishing criterion) instead of the longer one with self-review rituals and emphasis words.
+- `host_options::set_posture_states_limits`: the session posture states how the iteration budget is charged (a read-only round counts as a quarter) and, for a scheduled run, its wall-clock limit (`max_seconds`, the figure the scheduler interrupts at); the reminder on each user turn says how long the session has run, computed from stored times so a rebuilt turn reads the same.
+- `SessionRuntimeOptions::wall_clock_limit_s` carries a scheduled run's limit into the session; the scheduler computes it once (`scheduled_timeout_seconds`) for the posture and for its interrupt.
+
 ## 0.3.4
 
 - Builds against `rightkit-memory-client` 0.2.0.

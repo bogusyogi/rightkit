@@ -1648,7 +1648,7 @@ impl DaemonState {
         let instinct_block = (!zero_context).then(|| instinct_guidance_block(self)).flatten();
         let environment_snapshot = (!zero_context).then(|| build_session_environment_snapshot(&workspace)).flatten();
         let environment_snapshot = (!zero_context).then(|| {
-            let posture = crate::api::session_posture_block(&options.mcp_channel, max_iterations as usize);
+            let posture = crate::api::session_posture_block(&options.mcp_channel, max_iterations as usize, options.wall_clock_limit_s);
             match environment_snapshot.as_deref() {
                 Some(snapshot) => format!("{snapshot}\n\n{posture}"),
                 None => posture,

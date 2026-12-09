@@ -13,8 +13,10 @@ pub struct SessionEngineConfig {
     /// 0 means unlimited.
     pub max_worker_tool_calls: usize,
     pub budget_ceiling_usd: f64,
-    /// Reasoning effort hint passed to the provider: "low" | "medium" | "high".
-    /// Maps to thinking budget tokens: low→1024, medium→8192, high→32768.
+    /// Reasoning effort hint passed to the provider ("low", "medium", "high", and on models that
+    /// accept them "xhigh" and "max"). Each provider adapter shapes it for its own API: the
+    /// Anthropic adapter sends it as `output_config.effort` beside adaptive thinking
+    /// (`rightkit-llm` `agent_providers::anthropic_thinking`), not as a thinking token budget.
     /// None means no explicit effort constraint is sent.
     pub effort: Option<String>,
     pub permission_rules: Option<Arc<Mutex<RuleStore>>>,

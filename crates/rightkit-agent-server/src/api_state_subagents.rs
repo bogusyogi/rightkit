@@ -334,6 +334,9 @@ pub(crate) struct SessionRuntimeOptions {
     pub(crate) permission_mode: Option<rightkit_agent_policy::PermissionMode>,
     pub(crate) max_iterations: Option<u32>,
     pub(crate) budget_ceiling_usd: Option<f64>,
+    /// Seconds after which the host stops this session's run whatever it is doing (a scheduled run's
+    /// `max_seconds`). Stated in the session posture with host option `posture_states_limits`.
+    pub(crate) wall_clock_limit_s: Option<u64>,
     /// Explicit CLI replacement prompt, scoped to this session.
     pub(crate) system_prompt: Option<String>,
     /// CLI prompt suffix, including structured-output constraints.

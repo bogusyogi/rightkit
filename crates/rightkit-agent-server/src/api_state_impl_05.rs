@@ -108,10 +108,11 @@ impl DaemonState {
         // Acknowledge the published user event; reserving an unrepresented
         // sequence here leaves a permanent gap in durable event admission.
         let accepted_seq = user_seq;
-        let reminder = crate::api::user_turn_reminder_with_state_at(
+        let reminder = crate::api::user_turn_reminder_in_session(
             &user_created_at,
             &[],
             crate::api::session_state_note(&live, id).as_deref(),
+            Some(live.created_at.as_str()),
         );
         let engine_text = decorate_user_payload_with_system_reminder(
             &trust.boundary_wrapped_content(text),
@@ -214,10 +215,11 @@ impl DaemonState {
         });
 
         let accepted_seq = user_seq;
-        let reminder = crate::api::user_turn_reminder_with_state_at(
+        let reminder = crate::api::user_turn_reminder_in_session(
             &user_created_at,
             &[],
             crate::api::session_state_note(&live, id).as_deref(),
+            Some(live.created_at.as_str()),
         );
         let engine_text = remote_channel_engine_payload(text, &trust, &reminder);
         if live.msg_tx.is_some() {

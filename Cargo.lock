@@ -9904,7 +9904,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-coding-tools"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -10075,7 +10075,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-core"
-version = "0.2.1"
+version = "0.2.3"
 dependencies = [
  "async-trait",
  "futures",
@@ -10156,7 +10156,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-runtime-middleware"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "rightkit-fs",
  "serde",
@@ -10173,7 +10173,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-engine-storage"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "rightkit-agent-engine-protocol",
  "rightkit-crypto",
@@ -10305,7 +10305,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-policy"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "globset",
  "libc 0.2.191",
@@ -10335,7 +10335,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agent-server"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10502,7 +10502,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-agents"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "async-trait",
  "libc 0.2.191",
@@ -12142,7 +12142,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-llm"
-version = "0.7.2"
+version = "0.7.3"
 dependencies = [
  "async-stream",
  "bytes",
@@ -13313,7 +13313,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-terminal-ui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "crossterm",
  "diffy",

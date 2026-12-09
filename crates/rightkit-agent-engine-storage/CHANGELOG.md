@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- Durable effect receipts (EFX-2, rightkit#2106, rightkit#2148): `EffectReceiptStoreRow`, `append_effect_receipt`, `list_effect_receipts_for_session`, `delete_effect_receipts_for_session`. **Migration 35** adds the `effect_receipts` table (with a down migration); a database opened with 0.3.2 is at schema 35. Also: `set_backup_verification` and `backup_verification` (off by default), `WorkspaceLeaseHolder` and `list_workspace_leases_overlapping`, `list_interrupted_unknown_tool_invocations`, `prune_settled_tool_invocation_events` (OUT-2, #2025), and tests that a run-budget reservation written at admission survives a restart (rightkit#2107, rightkit#2142). Additive.
+- Released because `main` carried these changes unpublished under the 0.3.1 version number, and `rightkit-agent-server` 0.3.4 uses them: its package verify against crates.io failed (qualify run 48271050836).
+
 ## 0.3.1
 
 - Publish the dependency requirements main already declares: `rightkit-fs` 0.5.0, where the published 0.3.0 requires 0.4.9. The 0.3.0 manifest on crates.io stays as published; this version carries the new requirements.

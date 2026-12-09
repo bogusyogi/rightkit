@@ -360,7 +360,7 @@ fn debug_prompt_input_text(
     let plugins =
         crate::api::plugin_prompt_context(&crate::api_plugins::default_plugin_dir(), None);
     let snapshot = crate::api::build_session_environment_snapshot(&workspace_text);
-    let posture = crate::api::session_posture_block("cli", 100);
+    let posture = crate::api::session_posture_block("cli", 100, None);
     let environment = match snapshot {
         Some(snapshot) => format!("{snapshot}\n\n{posture}"),
         None => posture,

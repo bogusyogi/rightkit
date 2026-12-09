@@ -268,3 +268,14 @@ host_option!(
     set_verify_path_env_disabled,
     verify_path_env_disabled
 );
+
+host_option!(
+    /// Once per turn, when the iteration budget has three full rounds or fewer left (and some
+    /// already spent), the engine adds a short note to the transcript before the next model call
+    /// saying how many rounds are left, that a round of read-only tool calls with no text costs a
+    /// quarter, and that the turn stops when none are left. `false` (the default) adds nothing
+    /// until the budget is spent.
+    ROUNDS_LEFT_NOTE,
+    set_rounds_left_note,
+    rounds_left_note
+);

@@ -188,11 +188,17 @@ fn main() {
     let identity = engine.as_ref().map(|root| {
         let dist = root.join("dist");
         let identity = dist.join("release-identity.json");
-        // Watch the file when it exists, else the directory it would appear in, else the root.
+        // Watch the file when it exists, else the directory it would appear in, else the root's manifest.
+        // Never the root directory itself: cargo scans a watched directory for any newer entry, and the
+        // root also holds what tools write beside the sources (a build copy's bookkeeping, editor files),
+        // so a root watch made this crate rebuild on every build of an unchanged commit.
+        let manifest = root.join("Cargo.toml");
         let watch = if identity.exists() {
             identity.clone()
         } else if dist.is_dir() {
             dist
+        } else if manifest.is_file() {
+            manifest
         } else {
             root.clone()
         };
