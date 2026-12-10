@@ -25,7 +25,7 @@ ${CHECK_JOB}${CI_SUPERSEDE_JOB}${CI_QUICK_JOB}  ci:
 ${CI_MATRIX_OS}
         node: ${NODE_MATRIX}
     runs-on: ${{ matrix.os }}
-${CI_JOB_PERMISSIONS}${CI_JOB_CONCURRENCY}    steps:
+${CI_JOB_CONCURRENCY}    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -124,4 +124,4 @@ ${CI_RUST_CACHE_RESTORE}      - uses: Mozilla-Actions/sccache-action@fc920bf0ec8
         with:
           path: ~/.right-git-last-green
           key: ${ARTIFACT_PREFIX}-last-green-${{ matrix.os }}-${{ matrix.node }}${CI_SHARD_KEY}-${{ github.ref_name }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-${QA_EVIDENCE_STEP}${CI_SUMMARY_JOB}
+${QA_EVIDENCE_STEP}${CI_SUMMARY_JOB}${CI_RUST_CACHE_PRUNE_JOB}

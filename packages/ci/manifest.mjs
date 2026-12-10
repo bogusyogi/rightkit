@@ -878,6 +878,7 @@ const RUST_CACHE_PATHS = (workspaces) => [
   ...workspaces.map((workspace) => `            ${rustTargetDir(workspace)}`),
 ];
 const rustTargetDir = (workspace) => (workspace === "." ? "target" : `${workspace}/target`);
+const TOOLCHAIN_LABEL = "rust-toolchain-change";
 const RUST_CACHE_PIN = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0";
 const RUST_CACHE_SAVES = "github.ref_name == github.event.repository.default_branch && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.seed_rust_cache))";
 function rustCacheKeys(artifactPrefix) {
@@ -928,13 +929,21 @@ function ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLi
     "          MATCHED: \${{ steps.rust-cache.outputs.cache-matched-key }}",
     `          SEED: \${{ ${RUST_CACHE_SAVES.replace("github.event_name == 'push' || ", "")} }}`,
     `          PREFIX: ${keys.toolchain}-`,
+    // A toolchain change (7573345560): its pull request cannot restore an entry of the new toolchain, and no default-branch
+    // run can seed one before it merges. So a pull request that changes the toolchain file and carries the owner-applied
+    // label rust-toolchain-change, and the default-branch push that lands it, build cold once, with a warning naming why.
+    `          TOOLCHAIN_BASE: \${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, '${TOOLCHAIN_LABEL}') && 'HEAD^1' || github.event_name == 'push' && github.event.before || '' }}`,
     "        run: |",
     "          set -euo pipefail",
     "          touch \"$RUNNER_TEMP/rust-cache-restored\"",
     "          if [ -n \"$MATCHED\" ]; then echo \"Rust build cache restored from $MATCHED\"; exit 0; fi",
     "          why=\"no entry under $PREFIX: never seeded, evicted after 7 days unused, or the toolchain changed\"",
     "          if [ \"$SEED\" = \"true\" ]; then echo \"::warning::RK_CACHE_SEED: $why; building cold to seed it, as this dispatch was approved to.\"; exit 0; fi",
-    "          echo \"::error::RK_CACHE_MISS (D15): $why. Nothing was compiled. Bring this to the owner; an approved seeding run dispatches this workflow on the default branch with seed_rust_cache=true.\"",
+    "          if [ -n \"$TOOLCHAIN_BASE\" ] && git cat-file -e \"$TOOLCHAIN_BASE^{commit}\" 2>/dev/null && git diff --name-only \"$TOOLCHAIN_BASE\" HEAD -- rust-toolchain.toml rust-toolchain | grep -q .; then",
+    "            echo \"::warning::RK_CACHE_SEED: $why; this $GITHUB_EVENT_NAME changes the Rust toolchain, so it builds cold once and the default-branch push that lands it seeds the new toolchain.\"",
+    "            exit 0",
+    "          fi",
+    `          echo \"::error::RK_CACHE_MISS (D15): $why. Nothing was compiled. Bring this to the owner; an approved seeding run dispatches this workflow on the default branch with seed_rust_cache=true, and a pull request that changes the toolchain file needs the owner's label ${TOOLCHAIN_LABEL}.\"`,
     "          exit 1",
     "",
   ].join("\n");
@@ -966,18 +975,43 @@ function ciRustCacheSave(manifest, artifactPrefix, rustWorkspaces) {
     "          path: |",
     ...RUST_CACHE_PATHS(rustWorkspaces),
     `          key: ${keys.key}`,
-    "      - name: Keep only the newest Rust build cache of this OS and toolchain",
-    "        if: \${{ always() && steps.rust-cache-save.outcome == 'success' }}",
+    
+  ].join("\n");
+}
+
+/**
+ * ciIncremental: the prune runs in its own job (orthic#36 7573345560), so the ci job, which runs pull-request code and the
+ * repository's build scripts, keeps `contents: read`. This job checks nothing out and runs no repository code; it holds
+ * `actions: write` only to delete cache entries, and only on a default-branch push or an approved seeding dispatch.
+ * It keeps the newest entry of each OS and toolchain and deletes the rest, so the repository holds at most one entry per
+ * OS and toolchain; an older toolchain's entry stays for open pull requests until GitHub evicts it after 7 days unused.
+ */
+function ciRustCachePruneJob(manifest, artifactPrefix) {
+  if (manifest.ciIncremental !== true) return "";
+  return [
+    "  rust-cache-prune:",
+    "    needs: [ci]",
+    `    if: \${{ always() && ${RUST_CACHE_SAVES} }}`,
+    "    runs-on: ubuntu-24.04",
+    "    timeout-minutes: 5",
+    "    permissions:",
+    "      actions: write",
+    "    steps:",
+    "      - name: Keep only the newest Rust build cache of each OS and toolchain",
     "        shell: bash",
     "        env:",
     "          GH_TOKEN: \${{ github.token }}",
-    `          PREFIX: ${keys.toolchain}-`,
-    `          KEEP: ${keys.key}`,
+    `          PREFIX: ${artifactPrefix}-rust-`,
     "        run: |",
     "          set -euo pipefail",
-    "          gh cache list --repo \"$GITHUB_REPOSITORY\" --ref \"$GITHUB_REF\" --key \"$PREFIX\" --limit 100 --json key --jq '.[].key' | while read -r key; do",
-    "            if [ \"$key\" != \"$KEEP\" ]; then gh cache delete \"$key\" --repo \"$GITHUB_REPOSITORY\"; echo \"deleted $key\"; fi",
-    "          done",
+    "          seen=\" \"",
+    "          while read -r key; do",
+    "            group=\"$(printf '%s\\n' \"$\{key#\"$PREFIX\"}\" | cut -d- -f1-2)\"",
+    "            case \"$seen\" in",
+    "              *\" $group \"*) gh cache delete \"$key\" --repo \"$GITHUB_REPOSITORY\"; echo \"deleted $key\" ;;",
+    "              *) seen=\"$seen$group \"; echo \"kept $key\" ;;",
+    "            esac",
+    "          done < <(gh cache list --repo \"$GITHUB_REPOSITORY\" --ref \"$GITHUB_REF\" --key \"$PREFIX\" --sort created_at --order desc --limit 100 --json key --jq '.[].key')",
   ].join("\n");
 }
 
@@ -2015,11 +2049,11 @@ export function buildRenderContext(manifest, repoPath, lane = "ci") {
     RUST_CACHE_KEY: cacheKeyLine ? `${cacheKeyLine}\n` : "",
     CI_RUST_CACHE_RESTORE: ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLine),
     CI_RUST_CACHE_SAVE: ciRustCacheSave(manifest, artifactPrefix, rustWorkspaces),
-    // ciIncremental: an owner-approved seeding run dispatches ci.yml (D15), and the save step deletes older cache entries.
+    // ciIncremental: an owner-approved seeding run dispatches ci.yml (D15).
     CI_DISPATCH_TRIGGER: manifest.ciIncremental === true
       ? "\n  workflow_dispatch:\n    inputs:\n      seed_rust_cache:\n        description: \"Owner-approved seeding only (D15): build cold when no Rust build cache exists, and save it\"\n        type: boolean\n        default: false"
       : "",
-    CI_JOB_PERMISSIONS: manifest.ciIncremental === true ? "    permissions:\n      contents: read\n      actions: write\n" : "",
+    CI_RUST_CACHE_PRUNE_JOB: ciRustCachePruneJob(manifest, artifactPrefix),
   };
 
   // Every key below is populated ONLY when its source manifest section is

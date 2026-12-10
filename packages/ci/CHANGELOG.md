@@ -7,7 +7,9 @@
   - restores with `actions/cache/restore` from the newest entry with the same OS, toolchain and Cargo.lock, else the newest with the same OS and toolchain;
   - **stops on a miss (D15)** with `RK_CACHE_MISS` and the reason, before anything compiles. A new `workflow_dispatch` trigger with the boolean input `seed_rust_cache` (default false) lets an owner-approved seeding run on the default branch build cold;
   - on the default branch (a push, or that seeding dispatch), saves with `actions/cache/save` under a key ending in the run id and attempt, **only when a file under a target changed since the restore**;
-  - then deletes this OS and toolchain's older entries with `gh cache delete`, so the repository holds one entry per OS instead of one per push. The ci job gets `actions: write` for this.
+  - lets a toolchain change through: a pull request that changes `rust-toolchain.toml` (or `rust-toolchain`) and carries the owner-applied label `rust-toolchain-change`, and the default-branch push that lands it, build cold once with a `RK_CACHE_SEED` warning. Its pull request cannot restore an entry of the new toolchain, and no default-branch run can seed one before it merges. An unlabelled pull request still stops.
+
+  A new `rust-cache-prune` job (needs `ci`; default-branch pushes and seeding dispatches only; `permissions: actions: write` and nothing else; no checkout and no repository code) keeps the newest entry of each OS and toolchain and deletes the rest with `gh cache delete`. So the repository holds one entry per OS and toolchain instead of one per push; an older toolchain's entry stays for open pull requests until GitHub evicts it after 7 days unused. The `ci` job, which builds pull-request code, keeps `contents: read`.
 
   The paths are the Cargo registry index and cache, `~/.cargo/git/db` and each `rustCache.workspaces` target. `rustCache.keySuffix` has no effect with `ciIncremental`. A manifest without `ciIncremental` renders byte-identically. New test `incremental-cache.test.mjs`. The first run after an app takes this change misses (the new key cannot read the old rust-cache entry), so it needs one approved seeding dispatch per OS.
 
