@@ -34,6 +34,16 @@ A host that must not let the environment choose a program, an endpoint, a data f
 - `undo_edit` on a discarded path writes the uncommitted bytes back exactly, under its usual checks (it refuses if the file changed since the discard). A session rewind restores every discarded file and removes again a file the discard brought back.
 - The discard has an effect receipt stored before the first file is touched, like a file write.
 
+## Sandbox read and execute grants
+
+`SandboxConfig` lists three kinds of path. Reading a path does not grant running programs from it.
+
+- `allow_read`: read only. On Linux a program under a read path cannot be started (`EACCES`), under the crate's own Landlock ruleset and under `shell::set_sandbox_policy_confinement` alike.
+- `allow_exec`: read and execute. The local shell config names `/usr`, `/bin`, `/lib` and `/lib64` for execute; the launch paths name the program's own folder and the host executable.
+- `allow_write`: everything, execute included.
+
+On macOS the Seatbelt Strict profile gives a read path `file-read*` only and an exec path `process-exec*` plus read; the shell's write-only tier (`sandbox-exec`, default-allow) does not restrict execution. On Windows the AppContainer grants every read path `FILE_GENERIC_READ | FILE_GENERIC_EXECUTE`, so a read path stays executable there.
+
 Moved from `rightkit-agent-tools::coding_tools` (see CHANGELOG).
 
 License: MIT OR Apache-2.0.
