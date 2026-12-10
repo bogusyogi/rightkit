@@ -672,7 +672,11 @@
     },
     "rightkit-agent-coding-tools": {
       "featureSets": [
-        []
+        [],
+        [
+          "--features",
+          "host"
+        ]
       ],
       "checkFeatureSets": [
         [
