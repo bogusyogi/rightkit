@@ -256,10 +256,68 @@ function npmSurface({ root }) {
     // Only a unit whose version is not yet published: its consumer runs at the next publish. A published unit's pins were
     // checked when it went out (83 stale pins across 22 recipes today, none of them blocking until that unit is bumped).
     if (!pending.has(unit)) continue;
-    for (const { dep, pin, range } of closurePinsOutsideRanges(pkg.manifest, entry, packages)) {
-      out.push({ problem: `${unit}: reviewed closure pins ${dep} ${pin}, outside the ${range} that ${pkg.file} declares`, fix: `pin ${dep} in ci/consumer-recipes.json npm["${unit}"].closure.install and ci/consumers/npm/*/package.json to a published version inside ${range}` });
-    }
+    out.push(...closurePinProblems(unit, pkg, entry, packages));
   }
+  return out;
+}
+
+/** npm-surface's G02 problems for one unit: each closure pin outside the range the unit declares. */
+export function closurePinProblems(unit, pkg, entry, packages) {
+  return closurePinsOutsideRanges(pkg.manifest, entry, packages).map(({ dep, pin, range }) => ({
+    problem: `${unit}: reviewed closure pins ${dep} ${pin}, outside the ${range} that ${pkg.file} declares`,
+    fix: `pin ${dep} in ci/consumer-recipes.json npm["${unit}"].closure.install and ci/consumers/npm/*/package.json to a published version inside ${range}`,
+  }));
+}
+
+// G02's own failure, frozen (bogusyogi/orthic#36 proposal 32): @rightkit/agent-ui-approvals 0.2.2's real inputs at
+// 24a8852e7^1, main just before #2189. Publish run 48393649888 failed its Windows verify on the closure's six stale direct
+// pins. Frozen because the repository has moved on and CI checks out without history.
+export const G02_FROZEN = Object.freeze({
+  unit: "@rightkit/agent-ui-approvals",
+  manifest: {
+    name: "@rightkit/agent-ui-approvals",
+    version: "0.2.2",
+    dependencies: {
+      "@rightkit/app-update": "workspace:^", "@rightkit/mail-ui": "workspace:^", "@rightkit/platform-ui": "workspace:^",
+      "@rightkit/react-shell": "workspace:^", "@rightkit/settings-ui": "workspace:^", "@rightkit/system-ui": "workspace:^",
+      "@tauri-apps/api": "^2.12.4", "lucide-react": "^1.57.0",
+    },
+    peerDependencies: { react: ">=18 <21" },
+  },
+  siblings: {
+    "@rightkit/app-update": "0.4.9", "@rightkit/mail-ui": "0.2.2", "@rightkit/platform-ui": "0.4.6",
+    "@rightkit/react-shell": "0.7.10", "@rightkit/settings-ui": "0.7.9", "@rightkit/system-ui": "0.2.2",
+  },
+  before: {
+    react: "19.3.1", "react-dom": "19.3.1", "@rightkit/ci": "0.3.2", "@rightkit/logs": "0.1.6",
+    "@rightkit/app-update": "0.4.4", "@rightkit/mail-ui": "0.2.1", "@rightkit/platform-ui": "0.4.1",
+    "@rightkit/react-shell": "0.7.4", "@rightkit/settings-ui": "0.7.2", "@rightkit/system-ui": "0.2.1",
+  },
+  after: {
+    react: "19.3.1", "react-dom": "19.3.1", "@rightkit/ci": "0.3.2", "@rightkit/logs": "0.1.6",
+    "@rightkit/app-update": "0.4.9", "@rightkit/mail-ui": "0.2.2", "@rightkit/platform-ui": "0.4.6",
+    "@rightkit/react-shell": "0.7.10", "@rightkit/settings-ui": "0.7.9", "@rightkit/system-ui": "0.2.2",
+  },
+  refused: [
+    "@rightkit/app-update 0.4.4", "@rightkit/mail-ui 0.2.1", "@rightkit/platform-ui 0.4.1",
+    "@rightkit/react-shell 0.7.4", "@rightkit/settings-ui 0.7.2", "@rightkit/system-ui 0.2.1",
+  ],
+});
+
+/** G02 checks itself on the failure it exists for: npm-surface's own pin check must refuse the frozen pre-fix closure with
+ *  exactly its six stale pins, and accept the closure #2189 landed. A weakened or removed check fails preflight here. */
+export function g02SelfCheck({ check = closurePinProblems } = {}) {
+  const f = G02_FROZEN;
+  const packages = new Map(Object.entries(f.siblings).map(([name, version]) => [name, { manifest: { name, version } }]));
+  const pkg = { manifest: f.manifest, file: "packages/agent-ui-approvals/package.json" };
+  const pins = (install) => check(f.unit, pkg, { closure: { install } }, packages).map((p) => / pins (\S+ \S+),/.exec(p.problem)?.[1] ?? p.problem).sort();
+  const out = [];
+  const refused = pins(f.before);
+  if (JSON.stringify(refused) !== JSON.stringify([...f.refused].sort())) {
+    out.push({ problem: `npm-surface no longer refuses agent-ui-approvals 0.2.2's six stale closure pins (publish run 48393649888): it refused ${refused.length ? refused.join(", ") : "nothing"}`, fix: "restore the closure-pin check in npm-surface (closurePinProblems / closurePinsOutsideRanges); G02 exists for this case" });
+  }
+  const accepted = pins(f.after);
+  if (accepted.length) out.push({ problem: `npm-surface refuses the closure #2189 landed for agent-ui-approvals 0.2.2: ${accepted.join(", ")}`, fix: "the closure-pin check refuses pins inside the declared ranges; fix closurePinsOutsideRanges" });
   return out;
 }
 
@@ -723,6 +781,7 @@ export const RULES = Object.freeze([
   { id: "consumer-recipe", gap: "G01", run: consumerRecipes },
   { id: "npm-recipe", gap: "G01", run: npmRecipes },
   { id: "npm-surface", gap: "G02", run: npmSurface },
+  { id: "npm-surface-self-check", gap: "G02", run: () => g02SelfCheck() },
   { id: "version-pins", gap: "G03", run: versionPins },
   { id: "feed-legacy", gap: "G27", run: feedLegacy },
   { id: "published-manifest-frozen", gap: "G29", run: publishedManifestFrozen },
