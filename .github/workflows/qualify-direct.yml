@@ -109,24 +109,56 @@ jobs:
       - name: Use the qualification toolchain by default
         run: rustup default 1.98.0
       # Compile time is the largest per-unit cost after setup (25-90 s, runs 41324657453 & 41325170872). The gate binds each Cargo
-      # workspace to its checkout target (crates/<unit>/target), so restoring that target and the Cargo registry lets cargo reuse
-      # compiled registry dependencies; cargo still checks every fingerprint, so a stale artifact is rebuilt, never trusted. Only
-      # main runs this workflow, so every writer is trusted. Credentials are never in these paths (Swatinem caches registry & git only).
+      # workspace to the checkout's own target: "output directory for workspace .: /home/runner/work/rightkit/rightkit/target
+      # (the checkout's)" (job 148571599145). rust-cache reads `<workspace> -> <target relative to it>`, so a root-workspace member
+      # is `. -> target` and a crate with its own [workspace] is `crates/<c> -> target`. Before orthic#36 proposal 14 this named
+      # crates/<c>/crates/<c>/target, which never exists, so a full-match hit restored nothing the compile used (5 min either way).
+      # Every root-workspace crate shares one key. Only main runs this workflow, so every writer is trusted.
       - name: Name the unit's Cargo workspace
         id: rust-cache-scope
         env:
           UNIT: ${{ matrix.unit }}
         run: |
           set -euo pipefail
-          if [[ "$UNIT" == cargo:* ]]; then c="${UNIT#cargo:}"; echo "workspaces=crates/$c -> crates/$c/target" >> "$GITHUB_OUTPUT"; echo "key=qualify-$c" >> "$GITHUB_OUTPUT"; fi
+          [[ "$UNIT" == cargo:* ]] || exit 0
+          c="${UNIT#cargo:}"
+          test -f "crates/$c/Cargo.toml"
+          if grep -Eq '^[[:space:]]*\[workspace([.][^]]*)?\]' "crates/$c/Cargo.toml"; then
+            ws="crates/$c -> target"; dir="crates/$c/target"; key="qualify-$c"
+          else
+            ws=". -> target"; dir="target"; key="qualify-root"
+          fi
+          { echo "workspaces=$ws"; echo "dir=$dir"; echo "key=$key"; } >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        id: rust-cache
         if: ${{ steps.rust-cache-scope.outputs.workspaces != '' }}
         with:
           workspaces: ${{ steps.rust-cache-scope.outputs.workspaces }}
           shared-key: ${{ steps.rust-cache-scope.outputs.key }}
           add-job-id-key: false
-          cache-workspace-crates: false
-          cache-on-failure: true
+          cache-workspace-crates: true
+          cache-on-failure: ${{ inputs.seed_rust_cache }}
+      # D15: a miss stops the qualification and says why; nothing compiles cold unless this dispatch was approved to seed.
+      - name: Stop on a Rust build cache miss (D15)
+        if: ${{ steps.rust-cache-scope.outputs.workspaces != '' }}
+        env:
+          CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
+          SEED: ${{ inputs.seed_rust_cache }}
+          DIR: ${{ steps.rust-cache-scope.outputs.dir }}
+          KEY: ${{ steps.rust-cache-scope.outputs.key }}
+        run: |
+          set -euo pipefail
+          if [ -n "$(ls -A "$DIR" 2>/dev/null)" ]; then
+            echo "Rust build cache restored for $KEY (exact key: ${CACHE_HIT:-false})."
+            exit 0
+          fi
+          why="no cache under $KEY: never seeded, evicted after 7 days unused, or the toolchain changed (a Cargo.lock change still restores the last cache by prefix)"
+          if [ "$SEED" = "true" ]; then
+            echo "::warning::RK_CACHE_SEED: $why; building cold to seed it, as this dispatch was approved to."
+            exit 0
+          fi
+          echo "::error::RK_CACHE_MISS (D15): $why. Nothing was compiled. Bring this to the owner; an approved seeding run sets seed_rust_cache=true."
+          exit 1
       - name: Install the pinned Cargo scan tools
         uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
         with:
