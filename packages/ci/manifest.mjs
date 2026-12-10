@@ -931,7 +931,7 @@ function ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLi
     `          PREFIX: ${keys.toolchain}-`,
     // A toolchain change (7573345560): its pull request cannot restore an entry of the new toolchain, and no default-branch
     // run can seed one before it merges. So a pull request that changes the toolchain file and carries the owner-applied
-    // label rust-toolchain-change, and the default-branch push that lands it, build cold once, with a warning naming why.
+    // label rust-toolchain-change (applied only once the owner approved that change in words linked in the PR), and the default-branch push that lands it, build cold once, with a warning naming why.
     `          TOOLCHAIN_BASE: \${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, '${TOOLCHAIN_LABEL}') && 'HEAD^1' || github.event_name == 'push' && github.event.before || '' }}`,
     "        run: |",
     "          set -euo pipefail",
