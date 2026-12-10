@@ -26,6 +26,7 @@ The public-repository guard rejects private forks.
 | `scripts/ci/select.mjs` | Pure selection logic, covered by `scripts/ci/select.test.mjs` |
 | `scripts/ci/ci-plan.mjs`, `scripts/ci/shards.mjs` | The `plan` job: per-OS selection cut into jobs; pure logic covered by `scripts/ci/shards.test.mjs` |
 | `scripts/ci/ci-summary.mjs`, `scripts/ci/secret-scan.mjs` | The final `summary` verdict and the secret crate scan of the `hygiene` job |
+| `.github/workflows/class-a-cache-prune.yml` | After a green main run of `ci.yml`, deletes the `rk-gate-class-a-Linux-` entries older than that run's own save (which must exist); no checkout, no repository code (proposal 25, bogusyogi/orthic#36) |
 | `ci/shards.json` | Shard sizes & units that always get a job of their own |
 | `ci/gate.config.json` | Per-crate feature sets, extra paths, serial runs, host limits |
 | `ci/known-red.json` | Units that are red today, per host, each with a reason |
