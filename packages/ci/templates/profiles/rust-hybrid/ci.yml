@@ -4,7 +4,7 @@ name: ${ARTIFACT_PREFIX}-ci
 on:
   pull_request:
   push:
-    branches: [${DEFAULT_BRANCH}]
+    branches: [${DEFAULT_BRANCH}]${CI_DISPATCH_TRIGGER}
 permissions:
   contents: read
 ${CI_CONCURRENCY_COMMENT}concurrency:
@@ -25,7 +25,7 @@ ${CHECK_JOB}${CI_SUPERSEDE_JOB}${CI_QUICK_JOB}  ci:
 ${CI_MATRIX_OS}
         node: ${NODE_MATRIX}
     runs-on: ${{ matrix.os }}
-${CI_JOB_CONCURRENCY}    steps:
+${CI_JOB_PERMISSIONS}${CI_JOB_CONCURRENCY}    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0

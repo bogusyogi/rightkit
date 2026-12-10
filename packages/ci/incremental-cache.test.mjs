@@ -43,7 +43,7 @@ test("ciIncremental restores the newest entry and saves a new one on every defau
   const content = renderCi({ ...base, ciIncremental: true });
   assert.ok(!content.includes("Swatinem/rust-cache"), "no rust-cache step (it never re-saves on an exact hit)");
   const restore = step(content, "Restore the Rust build cache of the newest default-branch run");
-  const save = step(content, "Save the Rust build cache for the next run (pushes to the default branch only)");
+  const save = step(content, "Save the Rust build cache for the next run");
   for (const s of [restore, save]) {
     for (const p of ["~/.cargo/registry/index/", "~/.cargo/registry/cache/", "~/.cargo/git/db/", "engine/target", "            target"]) assert.ok(s.includes(p), `caches ${p.trim()}`);
   }
@@ -55,9 +55,31 @@ test("ciIncremental restores the newest entry and saves a new one on every defau
   assert.ok(restore.includes(`            ${prefix.replace("-${{ hashFiles('**/Cargo.lock') }}", "")}-`), "then to the newest of the same toolchain");
   assert.ok(key.includes("${{ steps.rust-toolchain-id.outputs.id }}"), "the key names the toolchain");
   assert.ok(content.indexOf("id: rust-toolchain-id") < content.indexOf("Restore the Rust build cache"), "the toolchain id comes first");
-  assert.match(save, /github\.event_name == 'push' && github\.ref_name == github\.event\.repository\.default_branch/);
+  assert.match(step(content, "Did this run compile anything"), /github\.ref_name == github\.event\.repository\.default_branch && \(github\.event_name == 'push' \|\| /);
   assert.ok(content.indexOf("Save the Rust build cache") > content.indexOf("--to compile"), "saved after the gate's compile");
   assert.ok(content.includes('RUSTC_WRAPPER: ""'), "sccache stays off with CARGO_INCREMENTAL=1");
+});
+
+test("ciIncremental stops on a miss unless an approved seeding dispatch, and saves only what changed", () => {
+  const content = renderCi({ ...base, ciIncremental: true });
+  // D15: a seeding approval can reach the job only through a dispatch input.
+  assert.match(content, /\n  workflow_dispatch:\n    inputs:\n      seed_rust_cache:\n[\s\S]*?type: boolean\n        default: false\n/);
+  const stop = step(content, "Stop on a Rust build cache miss (D15)");
+  assert.ok(stop.includes("MATCHED: ${{ steps.rust-cache.outputs.cache-matched-key }}"));
+  assert.ok(stop.includes("RK_CACHE_MISS (D15)") && stop.includes("exit 1"), "a miss stops the job");
+  assert.match(stop, /SEED: \$\{\{ github\.ref_name == github\.event\.repository\.default_branch && \(\(github\.event_name == 'workflow_dispatch' && inputs\.seed_rust_cache\)\) \}\}/, "only a seeding dispatch on the default branch builds cold");
+  assert.ok(content.indexOf("Stop on a Rust build cache miss") < content.indexOf("--to compile"), "the stop comes before the compile");
+  // Size (7572424836: about 2 GB per OS per entry): save only when something compiled, then keep one entry per OS.
+  const changed = step(content, "Did this run compile anything");
+  assert.ok(changed.includes("-newer \"$RUNNER_TEMP/rust-cache-restored\""), "compares the target with the restore time");
+  assert.ok(changed.includes("TARGETS: engine/target target"));
+  const save = step(content, "Save the Rust build cache for the next run");
+  assert.ok(save.includes("steps.rust-cache-changed.outputs.changed == 'true'"), "an unchanged target is not saved again");
+  const prune = step(content, "Keep only the newest Rust build cache of this OS and toolchain");
+  assert.ok(prune.includes("steps.rust-cache-save.outcome == 'success'"), "prunes only after a successful save");
+  assert.ok(prune.includes('gh cache delete "$key"') && prune.includes('"$key" != "$KEEP"'), "deletes every older entry, never the new one");
+  const ciJob = content.slice(content.indexOf("\n  ci:\n"));
+  assert.ok(/\n    permissions:\n      contents: read\n      actions: write\n/.test(ciJob.slice(0, ciJob.indexOf("    steps:"))), "the ci job may delete caches");
 });
 
 test("a manifest without ciIncremental keeps rust-cache and sccache and saves nothing extra", () => {
@@ -66,5 +88,7 @@ test("a manifest without ciIncremental keeps rust-cache and sccache and saves no
   assert.ok(content.includes("          cache-workspace-crates: false"));
   assert.ok(!content.includes("Save the Rust build cache"));
   assert.ok(!content.includes("rust-toolchain-id"));
+  assert.ok(!content.includes("\n  workflow_dispatch:"), "no dispatch trigger");
+  assert.ok(!content.includes("Stop on a Rust build cache miss"));
   assert.ok(content.includes("'sccache'"));
 });
