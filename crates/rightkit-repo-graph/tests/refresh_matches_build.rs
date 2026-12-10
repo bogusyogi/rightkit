@@ -119,6 +119,28 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// Generation ids name the store's own build and differ between any two builds by design; every
+/// other field must be equal.
+fn without_generation(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.into_iter()
+                .filter(|(key, _)| key != "generationId")
+                .map(|(key, value)| (key, without_generation(value)))
+                .collect(),
+        ),
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.into_iter().map(without_generation).collect())
+        }
+        other => other,
+    }
+}
+
+/// Every row of `symbols`, `edges` and `files`, each with its table's primary key first (`id`,
+/// `id`, `path`), so no two rows of one table can be the same line. Symbols carry kind, name,
+/// qualified name, path, labels and evidence; edges carry kind, source, target, `resolved`,
+/// confidence tier and evidence; files carry the digest, language, provider and parse status.
+/// Evidence is compared as content, with generation ids removed.
 fn dump(root: &Path, state: &Path) -> Vec<String> {
     assert!(rightkit_repo_graph::graph_dir::set_state_root(
         state.to_path_buf()
@@ -128,17 +150,44 @@ fn dump(root: &Path, state: &Path) -> Vec<String> {
             .expect("open store read-only");
     let marker = root.to_string_lossy().replace('\\', "/");
     let mut lines = Vec::new();
-    for sql in [
-        "SELECT 'symbol|' || id || '|' || kind || '|' || path FROM symbols",
-        "SELECT 'edge|' || id || '|' || kind || '|' || source || '|' || COALESCE(target, '') || '|' || resolved || '|' || json_array_length(evidence) FROM edges",
-        "SELECT 'file|' || path || '|' || COALESCE(content_hash, '') FROM files",
+    for (table, key_count, sql) in [
+        (
+            "symbol",
+            "SELECT COUNT(*), COUNT(DISTINCT id) FROM symbols",
+            "SELECT id, kind || '|' || name || '|' || qualified_name || '|' || path || '|' || labels, evidence FROM symbols",
+        ),
+        (
+            "edge",
+            "SELECT COUNT(*), COUNT(DISTINCT id) FROM edges",
+            "SELECT id, kind || '|' || source || '|' || COALESCE(target, '') || '|' || resolved || '|' || COALESCE(confidence_tier, ''), evidence FROM edges",
+        ),
+        (
+            "file",
+            "SELECT COUNT(*), COUNT(DISTINCT path) FROM files",
+            "SELECT path, COALESCE(content_hash, '') || '|' || COALESCE(language, '') || '|' || COALESCE(provider, '') || '|' || COALESCE(parse_status, ''), '[]' FROM files",
+        ),
     ] {
+        let (rows, keys): (i64, i64) = connection
+            .query_row(key_count, [], |row| Ok((row.get(0)?, row.get(1)?)))
+            .expect("count rows");
+        assert_eq!(rows, keys, "{table}: a primary key repeats, so the dump would hide a duplicate");
         let mut statement = connection.prepare(sql).expect("prepare dump");
-        let rows = statement
-            .query_map([], |row| row.get::<_, String>(0))
+        let found = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
             .expect("query dump");
-        for row in rows {
-            lines.push(row.expect("row").replace(&marker, ""));
+        for row in found {
+            let (key, fields, evidence) = row.expect("row");
+            let evidence = serde_json::from_str::<serde_json::Value>(&evidence)
+                .map(without_generation)
+                .map(|value| value.to_string())
+                .unwrap_or(evidence);
+            lines.push(format!("{table}|{key}|{fields}|{evidence}").replace(&marker, ""));
         }
     }
     lines.sort();
