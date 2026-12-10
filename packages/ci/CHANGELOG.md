@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- **The `release-candidate` lane's check job fetches the default branch before the gate (orthic#36).** A `release-candidate` run is always a `workflow_dispatch` that checks out only `inputs.source_revision` at depth 2. The step that fetches `origin/<defaultBranch>` was emitted for the `ci` lane only, so `lint-waiver-added` (G30) failed on every rust-hybrid release dispatch with "Not a valid object name origin/main" (Orthic-Labs/legion run 48414260076). The step is now emitted for `ci` and `release-candidate`, still guarded by `if: github.event_name == 'workflow_dispatch'`. The two `pull_request` steps stay in `ci` only. New test `release-candidate-fetch.test.mjs`. `ci.yml` renders byte-identically to 0.4.0; `release-candidate.yml` gains the one step in its check job.
+
 ## 0.4.0
 
 - **Breaking: the dev build concept is gone (bogusyogi/rightkit#2053, GATE-CONTRACT GC-A15).** There is one build; the release-candidate lane is the only CI build. A manifest that still carries `devArtifact` is refused: "devArtifact was removed: there is one build (GATE-CONTRACT GC-A15); use the release-candidate lane for a signed, notarized build (bogusyogi/rightkit#2053)". `candidate.devQualification` is refused the same way. Nothing is ignored silently.
