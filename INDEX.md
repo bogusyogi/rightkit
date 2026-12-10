@@ -271,7 +271,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 
 | Package | Registry | Source | Published | Staged | Flag | CLI | Owns | What it is |
 |---|---|---|---|---|---|---|---|---|
-| `@rightkit/agent-ui-approvals` | npm | 0.2.2 | 0.2.1 | 0.2.2 | staged, not yet published |  | agent-ui-approvals | Agent approval queue and cards, agent settings, remote approvals, owner PIN and secure-box settings views. |
+| `@rightkit/agent-ui-approvals` | npm | 0.2.2 | 0.2.2 | 0.2.2 | ok |  | agent-ui-approvals | Agent approval queue and cards, agent settings, remote approvals, owner PIN and secure-box settings views. |
 | `@rightkit/agent-ui-components` | npm | 0.1.2 | 0.1.2 | 0.1.2 | ok |  | agent-ui-components | Coding-agent UI components: app frame, chat, composer, review, panels, delivery, remote and usage. |
 | `@rightkit/agent-ui-core` | npm | 0.1.4 | 0.1.4 | 0.1.4 | ok |  | agent-ui-core | Coding-agent UI core: daemon client, session and transcript types, stores and helpers. |
 | `@rightkit/agent-ui-hooks` | npm | 0.1.1 | 0.1.1 | 0.1.1 | ok |  | agent-ui-hooks | React hooks for coding-agent UIs: sessions, composer, workspace files, approvals and runtime. |
