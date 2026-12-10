@@ -1,19 +1,29 @@
-//! Engine-level property test of incremental equivalence (Blueprint work order 02.10).
+//! Engine-level property test of incremental equivalence (Blueprint work order 02.10), repaired
+//! under proposal 9 (orthic#36, reviewer 10 December 2026).
 //!
-//! Seeded edit sequences are applied to a copy of the fixture tree and refreshed one edit at a
-//! time. After each sequence the refreshed store's canonical dump must equal a fresh build of the
-//! same tree. The test fails when the dependents rule (resolve set rule 2) is removed. It is
-//! written to the 4 December pack and has not been run.
+//! Seeded edit sequences (24 seeds, five edits each) are applied to a copy of the fixture tree,
+//! committed, and refreshed one edit at a time. After each sequence the refreshed store must equal
+//! a full build of the same tree, row for row (see [`dump`]). The test fails when the dependents
+//! rule (resolve set rule 2) is removed.
+//!
+//! What was wrong before: the store sat inside the repository (`.agent/blueprint`), so the "fresh"
+//! copy carried the refreshed store with it and the comparison could not fail; and every step ran
+//! in one process, where a refresh can start from the generation the build left in memory. Now
+//! the store lives under a state root outside the tree, one per process, and each build and
+//! refresh runs in its own process (this test binary re-run for one step), as Membrane runs them.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rightkit_db::rusqlite::Connection;
+use rightkit_db::rusqlite::{Connection, OpenFlags};
 use rightkit_repo_graph::graph_dir::graph_db_path;
 use rightkit_repo_graph::{cli, model::Operation};
 
 const SEEDS: u64 = 24;
 const STEPS: usize = 5;
+const STEP: &str = "RK_EQ_STEP";
+const ROOT: &str = "RK_EQ_ROOT";
+const STATE: &str = "RK_EQ_STATE";
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/incremental_proof/tree")
@@ -111,33 +121,73 @@ fn apply_edit(root: &Path, rng: &mut Lcg, step: usize) {
     }
 }
 
-fn canonical_dump(root: &Path) -> Vec<String> {
-    let db = graph_db_path(root);
-    let connection =
-        Connection::open_with_flags(&db, rightkit_db::rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .expect("open store read-only");
-    let mut lines = Vec::new();
-    for (label, sql) in [
-        (
-            "symbol",
-            "SELECT id || '|' || kind || '|' || name || '|' || path FROM symbols",
-        ),
-        (
-            "edge",
-            "SELECT id || '|' || kind || '|' || source || '|' || COALESCE(target, '') FROM edges",
-        ),
-        ("file", "SELECT path || '|' || content_hash FROM files"),
-    ] {
-        let mut statement = connection.prepare(sql).expect("prepare dump");
-        let rows = statement
-            .query_map([], |row| row.get::<_, String>(0))
-            .expect("query dump");
-        for row in rows {
-            lines.push(format!("{label}:{}", row.expect("row")));
+fn git(root: &Path, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["-c", "user.name=eq", "-c", "user.email=eq@example.invalid"])
+        .args(args)
+        .status()
+        .expect("run git");
+    assert!(status.success(), "git {args:?} failed");
+}
+
+fn commit(root: &Path, message: &str) {
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "--allow-empty", "-m", message]);
+}
+
+/// Runs one Blueprint operation on `root` in a fresh process, with the graph store under `state`.
+fn step(operation: &str, root: &Path, state: &Path) {
+    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args([
+            "--exact",
+            "equivalence_child_step",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(STEP, operation)
+        .env(ROOT, root)
+        .env(STATE, state)
+        .output()
+        .expect("run child step");
+    assert!(
+        output.status.success(),
+        "{operation} step failed: {}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// The child side of [`step`]; does nothing when run as an ordinary test.
+#[test]
+fn equivalence_child_step() {
+    let (Ok(operation), Ok(root), Ok(state)) = (
+        std::env::var(STEP),
+        std::env::var(ROOT),
+        std::env::var(STATE),
+    ) else {
+        return;
+    };
+    assert!(rightkit_repo_graph::graph_dir::set_state_root(
+        PathBuf::from(state)
+    ));
+    match operation.as_str() {
+        "build" => {
+            let response = cli::run_one_shot("eq-build", Operation::Build, root, None);
+            assert!(response.ok, "build failed");
         }
+        "refresh" => {
+            cli::manual_refresh(root, None).expect("incremental refresh");
+        }
+        other => panic!("unknown step {other}"),
     }
-    lines.sort();
-    lines
+}
+
+/// One graph state root for this test process: the store location is set once per process.
+fn state_dir() -> PathBuf {
+    static STATE_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    STATE_DIR.get_or_init(|| scratch("state")).clone()
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -147,39 +197,109 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// Generation ids name the store's own build and differ between any two builds by design; every
+/// other field must be equal.
+fn without_generation(value: serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.into_iter()
+                .filter(|(key, _)| key != "generationId")
+                .map(|(key, value)| (key, without_generation(value)))
+                .collect(),
+        ),
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.into_iter().map(without_generation).collect())
+        }
+        other => other,
+    }
+}
+
+/// Every row of `symbols`, `edges` and `files`, each with its table's primary key first (`id`,
+/// `id`, `path`), so no two rows of one table can be the same line. Symbols carry kind, name,
+/// qualified name, path, labels and evidence; edges carry kind, source, target, `resolved`,
+/// confidence tier and evidence; files carry the digest, language, provider and parse status.
+/// Evidence is compared as content, with generation ids removed.
+fn dump(root: &Path, state: &Path) -> Vec<String> {
+    assert!(rightkit_repo_graph::graph_dir::set_state_root(
+        state.to_path_buf()
+    ));
+    let connection =
+        Connection::open_with_flags(graph_db_path(root), OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .expect("open store read-only");
+    let marker = root.to_string_lossy().replace('\\', "/");
+    let mut lines = Vec::new();
+    for (table, key_count, sql) in [
+        (
+            "symbol",
+            "SELECT COUNT(*), COUNT(DISTINCT id) FROM symbols",
+            "SELECT id, kind || '|' || name || '|' || qualified_name || '|' || path || '|' || labels, evidence FROM symbols",
+        ),
+        (
+            "edge",
+            "SELECT COUNT(*), COUNT(DISTINCT id) FROM edges",
+            "SELECT id, kind || '|' || source || '|' || COALESCE(target, '') || '|' || resolved || '|' || COALESCE(confidence_tier, ''), evidence FROM edges",
+        ),
+        (
+            "file",
+            "SELECT COUNT(*), COUNT(DISTINCT path) FROM files",
+            "SELECT path, COALESCE(content_hash, '') || '|' || COALESCE(language, '') || '|' || COALESCE(provider, '') || '|' || COALESCE(parse_status, ''), '[]' FROM files",
+        ),
+    ] {
+        let (rows, keys): (i64, i64) = connection
+            .query_row(key_count, [], |row| Ok((row.get(0)?, row.get(1)?)))
+            .expect("count rows");
+        assert_eq!(rows, keys, "{table}: a primary key repeats, so the dump would hide a duplicate");
+        let mut statement = connection.prepare(sql).expect("prepare dump");
+        let found = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .expect("query dump");
+        for row in found {
+            let (key, fields, evidence) = row.expect("row");
+            let evidence = serde_json::from_str::<serde_json::Value>(&evidence)
+                .map(without_generation)
+                .map(|value| value.to_string())
+                .unwrap_or(evidence);
+            lines.push(format!("{table}|{key}|{fields}|{evidence}").replace(&marker, ""));
+        }
+    }
+    lines.sort();
+    lines
+}
+
 #[test]
 fn refreshed_store_equals_a_fresh_build() {
+    let state = state_dir();
     for seed in 1..=SEEDS {
         let live = scratch(&format!("live-{seed}"));
         copy_tree(&fixture(), &live);
-        let live_root = live.to_string_lossy().into_owned();
-        cli::run_one_shot("eq-build", Operation::Build, live_root.clone(), None);
+        git(&live, &["init", "-q"]);
+        commit(&live, "fixture");
+        step("build", &live, &state);
         let mut rng = Lcg(seed);
-        for step in 0..STEPS {
-            apply_edit(&live, &mut rng, step);
-            cli::manual_refresh(live_root.clone(), None).expect("incremental refresh");
+        for edit in 0..STEPS {
+            apply_edit(&live, &mut rng, edit);
+            commit(&live, &format!("seed {seed} edit {edit}"));
+            step("refresh", &live, &state);
         }
         let fresh = scratch(&format!("fresh-{seed}"));
-        copy_tree(&live, &fresh);
-        cli::run_one_shot(
-            "eq-fresh",
-            Operation::Build,
-            fresh.to_string_lossy().into_owned(),
-            None,
-        );
-        let refreshed = canonical_dump(&live);
-        let rebuilt = canonical_dump(&fresh);
-        let strip = |lines: Vec<String>, root: &Path| -> Vec<String> {
-            let marker = root.to_string_lossy().replace('\\', "/");
-            lines
-                .into_iter()
-                .map(|line| line.replace(&marker, ""))
-                .collect()
-        };
+        let status = std::process::Command::new("git")
+            .args(["clone", "-q"])
+            .arg(&live)
+            .arg(&fresh)
+            .status()
+            .expect("run git clone");
+        assert!(status.success(), "git clone of the edited tree failed");
+        step("build", &fresh, &state);
         assert_eq!(
-            strip(refreshed, &live),
-            strip(rebuilt, &fresh),
-            "seed {seed}: the refreshed store differs from a fresh build"
+            dump(&live, &state),
+            dump(&fresh, &state),
+            "seed {seed}: the refreshed store differs from a full build of the same tree"
         );
         let _ = fs::remove_dir_all(&live);
         let _ = fs::remove_dir_all(&fresh);
