@@ -868,25 +868,30 @@ jobs:
           UNITS: ${{ needs.plan.outputs.units }}
         run: |
           set -euo pipefail
-          root_workspace=false; key=""; dirs=""
+          # Every member of the root workspace shares one cache (one Cargo.lock, mostly the same dependencies); a crate
+          # with its own [workspace] has its own target and its own cache.
+          root_workspace=false; own=""; dirs=""; lines=""
+          for unit in $UNITS; do
+            test -f "crates/$unit/Cargo.toml"
+            if grep -Eq '^[[:space:]]*\[workspace([.][^]]*)?\]' "crates/$unit/Cargo.toml"; then
+              lines="${lines}crates/$unit -> target"$'\n'; dirs="$dirs crates/$unit/target"; own="${own:+$own-}$unit"
+            else
+              root_workspace=true
+            fi
+          done
+          key="$own"
+          if [[ "$root_workspace" == true ]]; then lines="${lines}. -> target"$'\n'; dirs="$dirs target"; key="root${own:+-$own}"; fi
           {
             echo 'workspaces<<RK_WORKSPACES'
-            for unit in $UNITS; do
-              test -f "crates/$unit/Cargo.toml"
-              key="${key:+$key-}$unit"
-              if grep -Eq '^[[:space:]]*\[workspace([.][^]]*)?\]' "crates/$unit/Cargo.toml"; then
-                printf 'crates/%s -> target\n' "$unit"; dirs="$dirs crates/$unit/target"
-              else
-                root_workspace=true
-              fi
-            done
-            if [[ "$root_workspace" == true ]]; then echo '. -> target'; dirs="$dirs target"; fi
+            printf '%s' "$lines"
             echo 'RK_WORKSPACES'
+            echo "key=$key"
+            echo "dirs=${dirs# }"
           } >> "$GITHUB_OUTPUT"
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-          echo "dirs=${dirs# }" >> "$GITHUB_OUTPUT"
-      # One cache per unit set, OS and toolchain (rust-cache adds the runner OS, rustc and Cargo.lock hashes to the key).
-      # The verify on main writes it; publish.yml runs only on main, so every writer is trusted.
+      # One cache per OS and toolchain for the root workspace (rust-cache adds the runner OS, rustc and Cargo.lock hashes to
+      # the key, and restores the newest entry of the same OS and toolchain when Cargo.lock changed). The verify on main
+      # writes it; publish.yml runs only on main, so every writer is trusted. A seeding run saves even when it fails, so a
+      # crate whose cold verify outruns gate.mjs's 25-minute command limit finishes warm on the next run (orthic#36 gap 2).
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         id: rust-cache
         if: ${{ needs.plan.outputs.registry == 'crates' }}
@@ -895,7 +900,7 @@ jobs:
           shared-key: rk-verify-${{ steps.crate-workspaces.outputs.key }}
           add-job-id-key: false
           cache-workspace-crates: true
-          cache-on-failure: false
+          cache-on-failure: ${{ inputs.seed_rust_cache }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # D15: a miss stops the verify and says why; nothing compiles cold unless this dispatch was approved to seed.
       - name: Stop on a Rust build cache miss (D15)
