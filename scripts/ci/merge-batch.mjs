@@ -15,7 +15,11 @@
 //   (d) the head's pull-request run is green, was made with the head on main's present tip, compiled nothing (every
 //       shard, closure and mark-green job skipped), and its hygiene log shows the gate's Class A passing over the
 //       whole step list (so the scans the container cannot run ran there and passed on that tree).
-//   (e) no qualifying or publishing run is in progress on main (a merge must not move main under a publish).
+//   (e) no qualifying or publishing run is in progress on main (a merge must not move main under a publish), and no
+//       lane holds main: B07 part 3, case 1 (orthic#36 7589819526). A lane posts a line "Hold: start rightkit <why>"
+//       before it dispatches and "Hold: end rightkit" when its chain is done. The latest start without a later end
+//       holds main for 60 minutes from that start; a chain that runs longer posts a new start. A hold naming another
+//       repository does not hold RightKit. Publishing is never refused by a hold.
 // After the merge (part 2): main's new tree must equal the head's tree, both tree ids are printed for the board, and
 // the same local Class A runs on main's new tip; with --wait-main the script then waits for main's own `ci` push run on
 // the new tip and refuses unless it is green (without it, that run is read by hand before anything else merges).
@@ -86,6 +90,30 @@ export function checkLocalClassA({ status, output }, readLog) {
     if (!fails.length || !fails.every((l) => reason.test(l))) refuse("b", `${f.id} failed on something other than its environment reason`);
   }
   return { failed: failed.map((f) => f.id) };
+}
+
+export const HOLD_MINUTES = 60;
+const HOLD_LINE = /^Hold:\s+(start|end)\s+(?:bogusyogi\/)?([\w.-]+)\b/i;
+
+// (e) The board's hold lines for RightKit, oldest first by comment time. A post's time is its created_at.
+export function checkHold(comments, now) {
+  let start = null;
+  let end = null;
+  for (const c of [...comments].sort((x, y) => String(x.created_at).localeCompare(String(y.created_at)))) {
+    for (const line of String(c.body ?? "").split(/\r?\n/)) {
+      const m = HOLD_LINE.exec(line.replace(/^[\s>*_-]+/, "").replace(/\*\*/g, ""));
+      if (!m || m[2].toLowerCase() !== "rightkit") continue;
+      const at = Date.parse(c.created_at);
+      if (!Number.isFinite(at)) refuse("e", `hold line in comment ${c.id} has no readable time`);
+      if (m[1].toLowerCase() === "start") start = { at, id: c.id };
+      else end = { at, id: c.id };
+    }
+  }
+  if (!start) return null;
+  if (end && end.at >= start.at) return null;
+  const left = start.at + HOLD_MINUTES * 60_000 - now;
+  if (left > 0) refuse("e", `main is held by comment ${start.id} for ${Math.ceil(left / 60_000)} more minutes${end ? ` (the end post ${end.id} is older than that start)` : ""}`);
+  return { expired: start.id };
 }
 
 // (c) and (e) from the runs on main.
@@ -159,7 +187,8 @@ export async function mergeBatch({ pr, method = "merge", gate = process.env.RK_G
   git("fetch", "-q", "origin", "main");
   const mainSha = git("rev-parse", "origin/main");
   if (sh("git", ["merge-base", "--is-ancestor", mainSha, head]).status !== 0) refuse("d", `head ${short(head)} does not contain main's tip ${short(mainSha)}: rebase first`);
-  const verdict = checkApproval(boardComments(), head, pr);
+  const board = boardComments();
+  const verdict = checkApproval(board, head, pr);
   log(`(a) approved in comment ${verdict.id}; limit: one GitHub account posts for every lane, so the author is not proven`);
   const fs = await import("node:fs");
   const local = checkLocalClassA(localClassA(head, gate), (p) => fs.readFileSync(p, "utf8"));
@@ -169,7 +198,8 @@ export async function mergeBatch({ pr, method = "merge", gate = process.env.RK_G
   // then seen by the later one, and a run that completes in between no longer matters.
   const active = ["requested", "waiting", "pending", "queued", "in_progress"].flatMap((s) => api(`repos/${REPO}/actions/runs?status=${s}&per_page=100`).workflow_runs);
   const mainRun = checkMain([...runs, ...active.filter((r) => !runs.some((x) => x.id === r.id))], mainSha);
-  log(`(c) main ${short(mainSha)} green in ci run ${mainRun.id}; (e) no qualifying or publishing run in progress`);
+  const hold = checkHold(board, Date.now());
+  log(`(c) main ${short(mainSha)} green in ci run ${mainRun.id}; (e) no qualifying or publishing run in progress, no open hold${hold ? ` (the hold in ${hold.expired} expired after ${HOLD_MINUTES} minutes with no end)` : ""}`);
   const prRun = api(`repos/${REPO}/actions/runs?head_sha=${head}&event=pull_request&per_page=5`).workflow_runs
     .filter(isCi).sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0];
   const jobs = prRun ? api(`repos/${REPO}/actions/runs/${prRun.id}/jobs?per_page=100`).jobs : [];
