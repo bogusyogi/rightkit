@@ -61,3 +61,31 @@ test("T75: names others import still resolve after the door changed", async () =
   const door = await import("../door.mjs");
   assert.equal(typeof door.requireDoor, "function", "ScrapeRight imports requireDoor");
 });
+
+// Proposal 22 (bogusyogi/orthic#36): a hosted Class A of 16 to 24 minutes logged only "pass", so its time could not be
+// attributed. The door now prints the gate's counts, every setup step and check that ran with its seconds (slowest
+// first), and a failed check's last lines with any line that matches a secret pattern withheld.
+test("door: Class A prints counts, ran rows slowest first, and a failed check's sanitised tail", () => {
+  const lines = [];
+  const reply = { status: "class-a-failed", class_a: { seconds: 962.4, counts: { total: 4, cached: 1, ran: 3, failed: 1 },
+    setup: [{ name: "pnpm install", status: "pass", seconds: 40.25 }, { name: "cargo fetch", status: "cached" }],
+    checks: [{ id: "clippy", status: "cached" }, { id: "cargo-deny:root", status: "pass", seconds: 310.1 },
+      { id: "rustfmt", status: "fail", seconds: 2, log: "/runner/l", tail: "Diff in src/x.rs\nGH_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123\n-----BEGIN PRIVATE KEY-----\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n" }] } };
+  const spawn = () => ({ status: 1, stdout: JSON.stringify(reply), stderr: "" });
+  assert.equal(runGoDoor(["--to", "check"], { ...io(spawn), out: (l) => lines.push(l), err: (l) => lines.push(l) }), 1);
+  const at = (text) => lines.findIndex((l) => l.includes(text));
+  assert.ok(lines.includes("rightkit-gate: Class A: 4 checks, 1 cached, 3 ran, 1 failed (962.4 s)"));
+  assert.ok(at("check cargo-deny:root: pass 310.1 s") < at("setup pnpm install: pass 40.3 s") && at("setup pnpm install") < at("check rustfmt: fail 2.0 s"), "slowest first");
+  assert.equal(at("clippy"), -1, "cached checks are counted, not listed");
+  assert.equal(at("cargo fetch"), -1);
+  assert.ok(at("    Diff in src/x.rs") > at("last lines of rustfmt:"));
+  assert.ok(!lines.some((l) => l.includes("ghp_")), "a token line is withheld");
+  assert.ok(lines.filter((l) => l.includes("[line withheld")).length >= 1);
+});
+
+test("door: a pass prints the counts and the slowest ran checks too", () => {
+  const lines = [];
+  const spawn = () => ({ status: 0, stdout: JSON.stringify({ status: "pass", class_a: { seconds: 3.1, counts: { total: 2, cached: 1, ran: 1, failed: 0 }, checks: [{ id: "a", status: "cached" }, { id: "b", status: "pass", seconds: 3 }] } }), stderr: "" });
+  assert.equal(runGoDoor(["--to", "check"], { ...io(spawn), out: (l) => lines.push(l) }), 0);
+  assert.deepEqual(lines, ["rightkit-gate: Class A: 2 checks, 1 cached, 1 ran, 0 failed (3.1 s)", "  check b: pass 3.0 s", "rightkit-gate: --to check: pass (RustRight gate, check)"]);
+});
