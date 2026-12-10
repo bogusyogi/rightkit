@@ -172,7 +172,7 @@ impl BlueprintRequest {
     }
 
     pub fn validate(&self, bounds: Bounds) -> Result<RequestContext, BlueprintError> {
-        let bounds = bounds.validate()?;
+        let bounds = bounds.validate()?.for_request(self);
         if self.protocol_version != PROTOCOL_VERSION {
             return Err(BlueprintError::protocol(self.protocol_version));
         }
@@ -639,7 +639,7 @@ impl<T: BlueprintOperation + ?Sized> BlueprintApi for T {
             }
             Err(error) => BlueprintResponse::failure(Some(request.request_id.clone()), error),
         };
-        if let Err(error) = response.validate(Bounds::default()) {
+        if let Err(error) = response.validate(Bounds::default().for_request(&request)) {
             response = BlueprintResponse::failure(response.request_id.clone(), error);
         }
         response
