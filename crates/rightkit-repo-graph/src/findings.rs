@@ -510,8 +510,12 @@ fn make_finding(
     let fp = rightkit_fs::digest::sha256_bytes(format!("{rule} {path} {name} {spec}").as_bytes())
         [..16]
         .to_string();
+    let own: BTreeMap<&String, &String> = hashes
+        .iter()
+        .filter(|(p, _)| evidence.contains(p))
+        .collect();
     let rows=evidence.iter().enumerate().map(|(i,p)|json!({"path":p,"startLine":if i==0{json!(line)}else{Value::Null},"endLine":if i==0{json!(line)}else{Value::Null},"contentHash":hashes.get(p).cloned().map(Value::String).unwrap_or(Value::Null)})).collect::<Vec<_>>();
-    json!({"ruleId":rule,"ruleName":match rule{"BP001"=>"import-binding-not-exported","BP002"=>"module-not-found",_=>"reexport-binding-not-exported"},"ruleDescription":match rule{"BP001"=>"An imported name is not exported by the module the specifier resolves to.","BP002"=>"A repository-relative import specifier resolves to no file in the repository.",_=>"A re-export names a binding the target module does not export."},"severity":"error","class":"block","confidenceTier":"EXACT_RESOLUTION","precisionTier":"AST","path":path,"startLine":line,"endLine":line,"message":message,"name":if name.is_empty(){Value::Null}else{json!(name)},"specifier":spec,"evidencePath":evidence,"evidence":rows,"perFileContentHashes":hashes,"generationId":generation,"fingerprint":fp,"remediation":"Correct the specifier or export the missing binding.","helpUri":Value::Null})
+    json!({"ruleId":rule,"ruleName":match rule{"BP001"=>"import-binding-not-exported","BP002"=>"module-not-found",_=>"reexport-binding-not-exported"},"ruleDescription":match rule{"BP001"=>"An imported name is not exported by the module the specifier resolves to.","BP002"=>"A repository-relative import specifier resolves to no file in the repository.",_=>"A re-export names a binding the target module does not export."},"severity":"error","class":"block","confidenceTier":"EXACT_RESOLUTION","precisionTier":"AST","path":path,"startLine":line,"endLine":line,"message":message,"name":if name.is_empty(){Value::Null}else{json!(name)},"specifier":spec,"evidencePath":evidence,"evidence":rows,"perFileContentHashes":own,"generationId":generation,"fingerprint":fp,"remediation":"Correct the specifier or export the missing binding.","helpUri":Value::Null})
 }
 fn generation_surface_status(g: &Generation, target: &str) -> Option<&'static str> {
     for n in &g.nodes {

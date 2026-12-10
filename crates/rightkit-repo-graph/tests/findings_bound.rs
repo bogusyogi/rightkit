@@ -110,11 +110,17 @@ fn findings_child_step() {
             let response = native_blueprint_operation().dispatch(request, CancellationToken::new());
             let size = serde_json::to_vec(&response).expect("encode").len();
             match (&response.result, &response.error) {
-                (Some(result), _) => println!(
-                    "FINDINGS=ok bytes={size} findings={} omissions={}",
-                    result["findings"].as_array().map_or(0, Vec::len),
-                    result["omissions"].as_array().map_or(0, Vec::len)
-                ),
+                (Some(result), _) => {
+                    let mut reasons = std::collections::BTreeMap::<String, usize>::new();
+                    for omission in result["omissions"].as_array().into_iter().flatten() {
+                        let reason = omission["reason"].as_str().unwrap_or("").to_owned();
+                        *reasons.entry(reason).or_default() += 1;
+                    }
+                    println!(
+                        "FINDINGS=ok bytes={size} findings={} omissions={reasons:?}",
+                        result["findings"].as_array().map_or(0, Vec::len)
+                    )
+                }
                 (None, Some(error)) => println!("FINDINGS=error {}", error.code),
                 (None, None) => println!("FINDINGS=empty"),
             }
