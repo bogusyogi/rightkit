@@ -53,7 +53,7 @@ Capabilities: 308 (58 with fingerprints, 250 declaration-only). Internal owners 
 | agent-telemetry | `rightkit-agent-telemetry` | none | declaration-only | 0 | rightkit-agent-telemetry: published 0.1.1 (crates.io) |
 | agent-tools | `rightkit-agent-tools` | none | declaration-only | 0 | rightkit-agent-tools: published 0.4.4 (crates.io) |
 | agent-transcript | `rightkit-agent-transcript` | none | declaration-only | 0 | rightkit-agent-transcript: published 0.1.4 (crates.io) |
-| agent-ui-approvals | `@rightkit/agent-ui-approvals` | none | declaration-only | 0 | @rightkit/agent-ui-approvals: published 0.2.1 (npm) |
+| agent-ui-approvals | `@rightkit/agent-ui-approvals` | none | declaration-only | 0 | @rightkit/agent-ui-approvals: published 0.2.2 (npm) |
 | agent-ui-components | `@rightkit/agent-ui-components` | none | declaration-only | 0 | @rightkit/agent-ui-components: published 0.1.2 (npm) |
 | agent-ui-core | `@rightkit/agent-ui-core` | none | declaration-only | 0 | @rightkit/agent-ui-core: published 0.1.4 (npm) |
 | agent-ui-hooks | `@rightkit/agent-ui-hooks` | none | declaration-only | 0 | @rightkit/agent-ui-hooks: published 0.1.1 (npm) |

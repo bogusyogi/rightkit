@@ -28,7 +28,8 @@ fn stored_nodes(
     let mut nodes = Vec::new();
     while let Some(row) = db(rows.next())? {
         let path: String = db(row.get(4))?;
-        if scope.contains(path.as_str()) {
+        let kind: String = db(row.get(1))?;
+        if scope.contains(path.as_str()) || kind == "domain" {
             continue;
         }
         let labels: String = db(row.get(5))?;
@@ -36,7 +37,7 @@ fn stored_nodes(
         let qualified: String = db(row.get(3))?;
         nodes.push(GraphNode {
             id: db(row.get(0))?,
-            kind: db(row.get(1))?,
+            kind,
             name: Some(db(row.get(2))?),
             path: (!path.is_empty()).then_some(path),
             generation_id: String::new(),
@@ -85,6 +86,78 @@ pub(crate) fn is_framework_edge(edge: &GraphEdge) -> bool {
         == Some(crate::framework_intelligence::FRAMEWORK_INTELLIGENCE_PROVIDER_ID)
 }
 
+/// The files, outside `scope`, whose stored framework edges use one of `domains`. A domain node's
+/// evidence lists every file that uses it, so recomputing it needs all of them.
+fn other_users(
+    connection: &Connection,
+    domains: &HashSet<String>,
+    scope: &HashSet<&str>,
+) -> Result<Vec<String>, BlueprintError> {
+    let mut statement = db(connection.prepare(
+        "SELECT source, target, evidence FROM edges WHERE id LIKE '%:blueprint-framework-intelligence:%' AND (source LIKE 'domain:%' OR target LIKE 'domain:%')",
+    ))?;
+    let mut rows = db(statement.query([]))?;
+    let mut users = std::collections::BTreeSet::new();
+    while let Some(row) = db(rows.next())? {
+        let source: String = db(row.get(0))?;
+        let target: Option<String> = db(row.get(1))?;
+        let touches = domains.contains(&source)
+            || target
+                .as_ref()
+                .is_some_and(|target| domains.contains(target));
+        if !touches {
+            continue;
+        }
+        let evidence: String = db(row.get(2))?;
+        let path = serde_json::from_str::<Value>(&evidence)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get(0)
+                    .and_then(|first| first.get("path"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            });
+        if let Some(path) = path.filter(|path| !scope.contains(path.as_str())) {
+            users.insert(path);
+        }
+    }
+    Ok(users.into_iter().collect())
+}
+
+fn stored_domains_of(
+    connection: &Connection,
+    scope: &HashSet<&str>,
+) -> Result<HashSet<String>, BlueprintError> {
+    let mut statement = db(connection.prepare(
+        "SELECT source, target, evidence FROM edges WHERE id LIKE '%:blueprint-framework-intelligence:%' AND (source LIKE 'domain:%' OR target LIKE 'domain:%')",
+    ))?;
+    let mut rows = db(statement.query([]))?;
+    let mut domains = HashSet::new();
+    while let Some(row) = db(rows.next())? {
+        let source: String = db(row.get(0))?;
+        let target: Option<String> = db(row.get(1))?;
+        let evidence: String = db(row.get(2))?;
+        let path = serde_json::from_str::<Value>(&evidence)
+            .ok()
+            .and_then(|value| {
+                value
+                    .get(0)
+                    .and_then(|first| first.get("path"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            });
+        if path.is_some_and(|path| scope.contains(path.as_str())) {
+            for end in std::iter::once(source).chain(target) {
+                if end.starts_with("domain:") {
+                    domains.insert(end);
+                }
+            }
+        }
+    }
+    Ok(domains)
+}
+
 fn evidence_path(edge: &GraphEdge) -> Option<&str> {
     edge.evidence
         .first()
@@ -101,6 +174,7 @@ pub(crate) fn batches(
     scope: &[String],
     files: &[FileRecord],
     after_paths: &HashSet<String>,
+    read: &dyn Fn(&str) -> Option<FileRecord>,
 ) -> Result<HashMap<String, FactBatch>, BlueprintError> {
     let in_scope: HashSet<&str> = scope.iter().map(String::as_str).collect();
     let mut nodes = stored_nodes(connection, &in_scope)?;
@@ -134,21 +208,43 @@ pub(crate) fn batches(
         .iter()
         .map(|node| (node.id.clone(), json!(node.evidence)))
         .collect();
-    let mut generation = GraphGeneration {
-        schema_version: 0,
-        provider: String::new(),
-        provider_version: String::new(),
-        generation_id: String::new(),
-        source_hash: String::new(),
-        repo_root: String::new(),
-        complete: true,
-        nodes,
-        edges,
-        files: Vec::new(),
-        truncation_reasons: Vec::new(),
-        scope_skips: Default::default(),
+    let run = |files: &[FileRecord]| {
+        let mut generation = GraphGeneration {
+            schema_version: 0,
+            provider: String::new(),
+            provider_version: String::new(),
+            generation_id: String::new(),
+            source_hash: String::new(),
+            repo_root: String::new(),
+            complete: true,
+            nodes: nodes.clone(),
+            edges: edges.clone(),
+            files: Vec::new(),
+            truncation_reasons: Vec::new(),
+            scope_skips: Default::default(),
+        };
+        crate::framework_intelligence::augment_graph_generation(&mut generation, files);
+        crate::portable_identity::attach_portable_identities(&mut generation, None);
+        generation
     };
-    crate::framework_intelligence::augment_graph_generation(&mut generation, files);
+    let mut first = files.to_vec();
+    first.sort_by(|left, right| left.path.cmp(&right.path));
+    let mut generation = run(&first);
+    let mut domains = stored_domains_of(connection, &in_scope)?;
+    domains.extend(
+        generation
+            .nodes
+            .iter()
+            .filter(|node| node.kind == "domain")
+            .map(|node| node.id.clone()),
+    );
+    let users = other_users(connection, &domains, &in_scope)?;
+    if !users.is_empty() {
+        let mut all = files.to_vec();
+        all.extend(users.iter().filter_map(|path| read(path)));
+        all.sort_by(|left, right| left.path.cmp(&right.path));
+        generation = run(&all);
+    }
 
     let provider = crate::framework_intelligence::FRAMEWORK_INTELLIGENCE_PROVIDER_ID;
     let mut owned_edges: HashMap<String, Vec<GraphEdge>> = HashMap::new();
@@ -168,6 +264,20 @@ pub(crate) fn batches(
     }
     let mut owned_nodes: HashMap<String, Vec<GraphNode>> = HashMap::new();
     for node in generation.nodes {
+        if node.kind == "domain" {
+            let owner = owned_edges.iter().find_map(|(path, edges)| {
+                edges
+                    .iter()
+                    .any(|edge| {
+                        edge.source == node.id || edge.target.as_deref() == Some(node.id.as_str())
+                    })
+                    .then(|| path.clone())
+            });
+            if let Some(owner) = owner {
+                owned_nodes.entry(owner).or_default().push(node);
+            }
+            continue;
+        }
         match before.get(&node.id) {
             None => {
                 let owner = node

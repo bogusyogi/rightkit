@@ -18,7 +18,7 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 
 ## Commands
 - Compile & test locally through the gate (Mac & Dell via the broker, Linux direct); CI qualifies every push; see `docs/CI.md`.
-- CI's plan job runs preflight first on every push; running it locally is optional and never a push precondition (`node scripts/preflight.mjs`: seconds, files only).
+- Run preflight on the exact commit before every push (`node scripts/preflight.mjs`: seconds, files only); CI's plan job runs it again and is never the first check.
 - Run `node scripts/ci/gate.mjs --plan --base <sha>` to preview what a push will verify.
 - Push to `main` in batches & read the `ci` run; apply its `fmt.patch` or `Cargo.lock.patch`, never hand-format.
 - Record a red unit in `ci/known-red.json` with its reason; never publish a unit listed there.
@@ -41,7 +41,8 @@ RightKit holds the shared packages, crates, QA, licensing, logging, & release to
 - Apply identical qualification requirements across distribution providers; see `../../docs/rules/release-signing.md`.
 
 ## Cross-approval (GATE-CONTRACT GC-A36)
-- Start no gate or broker work that costs build time (pack, stage, Tier 1 or 2 run, RustRight compile or cutover, qualify or publish dispatch, push of gate or broker commits) without the HeardRight lead's `GO` in `D:\scratch\gate-coordination\signoffightkit-<sha7>.md` for that exact commit; the packet and the reviewer's re-run are defined in GC-A36.
+- Start no gate or broker work that costs build time (pack, stage, Tier 1 or 2 run, RustRight compile or cutover, qualify or publish dispatch, push of gate or broker commits) without the HeardRight lead's `GO` in `D:\scratch\gate-coordination\signoff
+ightkit-<sha7>.md` for that exact commit; the packet and the reviewer's re-run are defined in GC-A36.
 - Review CodeRight's packets on the same terms: re-run its zero-build checks yourself, never read pasted output as a re-run.
 - After any failure, add the static check that would have found it to every repo's packet before the next packet; never fix and rerun.
 

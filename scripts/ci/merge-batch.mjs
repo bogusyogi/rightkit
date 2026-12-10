@@ -1,0 +1,194 @@
+#!/usr/bin/env node
+// B07 parts 1 and 2 (bogusyogi/orthic#67; proposal 39 as ruled in orthic#36 7587968032): the one merge route for
+// RightKit main, run by the merger (K11). It moves main only through the pull-request merge API pinned to the head
+// (proposal 28, condition 4 as amended), and refuses unless every check below holds. Every check fails closed: an API
+// or git call that cannot be read is a refusal, never a pass.
+//   (a) a reviewer verdict on the board names the exact head SHA and approves it, and no later verdict rejects it.
+//       Limit: every lane posts as one GitHub account, so this reads that an approval line names the head; it cannot
+//       prove the reviewer wrote that line.
+//   (b) a local Class A through the installed gate passed on the head. Only the five checks proposal 45(a) exempts may
+//       fail, each with its environment reason in its own log; any other failure, or one of the five failing on a
+//       finding, refuses. An environment failure is never counted as a pass: (d) must show those scans passing.
+//   (c) main's latest `ci` push run is completed and green, and no `ci` run is in progress on main.
+//   (d) the head's pull-request run is green, was made with the head on main's present tip, compiled nothing (every
+//       shard, closure and mark-green job skipped), and its hygiene log shows the gate's Class A passing over the
+//       whole step list (so the scans the container cannot run ran there and passed on that tree).
+//   (e) no qualifying or publishing run is in progress on main (a merge must not move main under a publish).
+// After the merge (part 2): main's new tree must equal the head's tree, both tree ids are printed for the board, and
+// the same local Class A runs on main's new tip; main's own `ci` push run is then read with --wait-main.
+import { spawnSync } from "node:child_process";
+import process from "node:process";
+import { pathToFileURL } from "node:url";
+
+export const REPO = "bogusyogi/rightkit";
+export const BOARD = { repo: "bogusyogi/orthic", issue: 36 };
+export const ENV_EXEMPT = Object.freeze({
+  actionlint: /required tool actionlint is missing or not runnable .*ENOENT/,
+  shellcheck: /required tool shellcheck is missing or not runnable .*ENOENT/,
+  "cargo-audit": /cargo needs cargo-audit .*cannot be resolved \(ENOENT\)/,
+  "cargo-deny": /cargo needs cargo-deny .*cannot be resolved \(ENOENT\)/,
+  "ghsa-audit": /advisory database \(OSV\) could not be asked: fetch failed/,
+});
+const COMPILING_JOB = /^(windows|macos) |^mark-green-|shards|closure/;
+const PUBLISH_WORKFLOWS = /^(qualify-direct|publish|publish-direct|publish-relay|publish-owner|publish-npm-owner|publish-reviewed|publish-swift|publish-app|registry-admin)$/;
+const GATE_PASS = /rightkit-gate: --to check: pass \(RustRight gate, check\)/;
+// 45(a) condition 5 as read at 19:40 IST: the gate's single pass line stands for the five scans only when the same job
+// shows the four tools installed at CI's pins (ci.yml; 45(b)). A pin that moves makes this refuse until it is updated.
+export const TOOL_EVIDENCE = Object.freeze({
+  actionlint: [/ACTIONLINT_VERSION: 1\.7\.12\b/, /actionlint\.tar\.gz: OK/],
+  shellcheck: [/^\S*\s*version: 0\.11\.0$/m],
+  "cargo-deny": [/^\S*\s*cargo-deny 0\.20\.2$/m],
+  "cargo-audit": [/^\S*\s*cargo-audit-audit 0\.22\.2$/m],
+});
+
+class Refusal extends Error {}
+// The run name carries the event ("rightkit-shared-ci push"), so a run is matched by its workflow file.
+const isCi = (r) => String(r.path ?? "").replace(/@.*$/, "") === ".github/workflows/ci.yml";
+const refuse = (check, why) => { throw new Refusal(`(${check}) ${why}`); };
+const short = (sha) => String(sha).slice(0, 9);
+
+// (a) A verdict line starts "Reviewer" and carries "approved" or "rejected"; it must name the head by at least nine
+// hex digits. The latest verdict that names the head decides.
+export function checkApproval(comments, head) {
+  const names = (body) => [...String(body).matchAll(/\b[0-9a-f]{9,40}\b/g)].some((m) => head.startsWith(m[0]));
+  let verdict = null;
+  for (const c of comments) {
+    for (const line of String(c.body ?? "").split(/\r?\n/)) {
+      const m = /^Reviewer[^:]*:\s*(approved|rejected)\b/i.exec(line.trim());
+      if (m && names(line)) verdict = { kind: m[1].toLowerCase(), id: c.id };
+    }
+  }
+  if (!verdict) refuse("a", `no reviewer verdict on the board names head ${short(head)}`);
+  if (verdict.kind !== "approved") refuse("a", `the latest verdict naming ${short(head)} rejects it (comment ${verdict.id})`);
+  return verdict;
+}
+
+// (b) The door prints "the code failed: id (log path), ..." on a failure. Each failed id must be one of the five and
+// its log must show the environment reason; the log is read, never assumed.
+export function checkLocalClassA({ status, output }, readLog) {
+  if (status === 0 && GATE_PASS.test(output)) return { failed: [] };
+  if (status !== 1) refuse("b", `the local Class A did not answer pass or fail (exit ${status}): ${String(output).trim().split("\n").pop()}`);
+  const listed = /the code failed: (.*)$/m.exec(output);
+  if (!listed) refuse("b", "the local Class A failed and named no check");
+  const failed = [...listed[1].matchAll(/([\w:@./-]+) \(log ([^)]+)\)/g)].map((m) => ({ id: m[1], log: m[2] }));
+  if (!failed.length) refuse("b", "the local Class A failed and named no check");
+  for (const f of failed) {
+    const reason = ENV_EXEMPT[f.id];
+    if (!reason) refuse("b", `${f.id} failed, and it is not one of the five environment exemptions (45a)`);
+    let text;
+    try { text = readLog(f.log); } catch { refuse("b", `${f.id}: its log ${f.log} cannot be read`); }
+    const fails = String(text).split("\n").filter((l) => l.startsWith("FAIL "));
+    if (!fails.length || !fails.every((l) => reason.test(l))) refuse("b", `${f.id} failed on something other than its environment reason`);
+  }
+  return { failed: failed.map((f) => f.id) };
+}
+
+// (c) and (e) from the runs on main.
+export function checkMain(runs, mainSha) {
+  const ci = runs.filter((r) => isCi(r) && r.event === "push" && r.head_branch === "main");
+  const busy = ci.filter((r) => r.status !== "completed");
+  if (busy.length) refuse("c", `a ci run is in progress on main (${busy.map((r) => r.id).join(", ")})`);
+  const latest = ci.sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0];
+  if (!latest) refuse("c", "main has no ci push run to read");
+  if (latest.head_sha !== mainSha) refuse("c", `main's latest ci run is on ${short(latest.head_sha)}, not main's tip ${short(mainSha)}`);
+  if (latest.conclusion !== "success") refuse("c", `main's latest ci run ${latest.id} is ${latest.conclusion}`);
+  const pub = runs.filter((r) => PUBLISH_WORKFLOWS.test(String(r.path ?? "").replace(/^\.github\/workflows\//, "").replace(/\.ya?ml$/, "")) && r.status !== "completed");
+  if (pub.length) refuse("e", `a qualifying or publishing run is in progress (${pub.map((r) => `${r.name} ${r.id}`).join(", ")})`);
+  return latest;
+}
+
+// (d) The pull-request run on the head.
+export function checkPullRun({ run, jobs, hygieneLog }, { head, mainSha }) {
+  if (!run) refuse("d", `no pull-request run on head ${short(head)}`);
+  if (run.status !== "completed" || run.conclusion !== "success") refuse("d", `the pull-request run ${run.id} is ${run.status} ${run.conclusion ?? ""}`.trim());
+  const base = (run.pull_requests ?? [])[0]?.base?.sha;
+  if (base !== mainSha) refuse("d", `the pull-request run ${run.id} was made on base ${short(base ?? "unknown")}, not main's tip ${short(mainSha)}: rebase and run again`);
+  const ran = jobs.filter((j) => COMPILING_JOB.test(j.name) && j.conclusion !== "skipped");
+  if (ran.length) refuse("d", `the pull-request run selected a compiling job (${ran.map((j) => j.name).join(", ")}); stop and post it (28, condition 1)`);
+  const text = String(hygieneLog);
+  const pass = text.split("\n").find((l) => GATE_PASS.test(l));
+  if (!pass) refuse("d", "the hygiene log does not show the gate's Class A passing, so the exempt scans are not shown passing on this tree");
+  const quotes = [pass.trim()];
+  for (const [tool, patterns] of Object.entries(TOOL_EVIDENCE)) {
+    for (const p of patterns) {
+      const line = text.split("\n").find((l) => p.test(l));
+      if (!line) refuse("d", `the hygiene log does not show ${tool} installed at CI's pin (45a, condition 5)`);
+      quotes.push(line.trim());
+    }
+  }
+  return { run, quotes };
+}
+
+function sh(cmd, args, opts = {}) {
+  const r = spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 1 << 28, ...opts });
+  return { status: r.status, output: `${r.stdout ?? ""}${r.stderr ?? ""}`, stdout: r.stdout ?? "" };
+}
+function api(path, { method = "GET", fields = [] } = {}) {
+  const args = ["api", "-X", method, path, ...fields.flatMap(([k, v]) => ["-f", `${k}=${v}`])];
+  const r = sh("gh", args);
+  if (r.status !== 0) throw new Refusal(`the API answered an error for ${path}: ${r.output.trim().split("\n").pop()}`);
+  return JSON.parse(r.stdout);
+}
+function git(...args) {
+  const r = sh("git", args);
+  if (r.status !== 0) throw new Refusal(`git ${args.join(" ")} failed: ${r.output.trim()}`);
+  return r.stdout.trim();
+}
+function boardComments() {
+  const n = api(`repos/${BOARD.repo}/issues/${BOARD.issue}`).comments;
+  const out = [];
+  for (let page = 1; page <= Math.ceil(n / 100); page += 1) out.push(...api(`repos/${BOARD.repo}/issues/${BOARD.issue}/comments?per_page=100&page=${page}`));
+  return out;
+}
+function localClassA(sha, gate) {
+  return sh(process.execPath, ["packages/release/bin/rightkit-gate.mjs", "--to", "check", "--commit", sha], { env: { ...process.env, RK_GATE: gate } });
+}
+
+export async function mergeBatch({ pr, method = "merge", gate = process.env.RK_GATE, apply = false, log = console.log }) {
+  if (!gate) refuse("b", "RK_GATE is not set to the installed gate");
+  const prInfo = api(`repos/${REPO}/pulls/${pr}`);
+  if (prInfo.state !== "open") refuse("d", `#${pr} is ${prInfo.state}`);
+  const head = prInfo.head.sha;
+  git("fetch", "-q", "origin", `pull/${pr}/head`);
+  if (git("rev-parse", "FETCH_HEAD") !== head) refuse("d", "the fetched head is not the pull request's head");
+  git("fetch", "-q", "origin", "main");
+  const mainSha = git("rev-parse", "origin/main");
+  if (sh("git", ["merge-base", "--is-ancestor", mainSha, head]).status !== 0) refuse("d", `head ${short(head)} does not contain main's tip ${short(mainSha)}: rebase first`);
+  const verdict = checkApproval(boardComments(), head);
+  log(`(a) approved in comment ${verdict.id}; limit: one GitHub account posts for every lane, so the author is not proven`);
+  const fs = await import("node:fs");
+  const local = checkLocalClassA(localClassA(head, gate), (p) => fs.readFileSync(p, "utf8"));
+  log(`(b) local Class A on ${short(head)}: pass${local.failed.length ? `, except the environment checks ${local.failed.join(", ")} (each its own reason; not a pass)` : ""}`);
+  const runs = api(`repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=10`).workflow_runs;
+  const active = ["in_progress", "queued", "waiting", "pending"].flatMap((s) => api(`repos/${REPO}/actions/runs?status=${s}&per_page=100`).workflow_runs);
+  const mainRun = checkMain([...runs, ...active.filter((r) => !runs.some((x) => x.id === r.id))], mainSha);
+  log(`(c) main ${short(mainSha)} green in ci run ${mainRun.id}; (e) no qualifying or publishing run in progress`);
+  const prRun = api(`repos/${REPO}/actions/runs?head_sha=${head}&event=pull_request&per_page=5`).workflow_runs
+    .filter(isCi).sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0];
+  const jobs = prRun ? api(`repos/${REPO}/actions/runs/${prRun.id}/jobs?per_page=100`).jobs : [];
+  const hygiene = jobs.find((j) => j.name === "hygiene");
+  const hygieneLog = hygiene ? sh("gh", ["api", `repos/${REPO}/actions/jobs/${hygiene.id}/logs`]).stdout : "";
+  const { quotes } = checkPullRun({ run: prRun, jobs, hygieneLog }, { head, mainSha });
+  log(`(d) pull-request run ${prRun.id} green on main's tip, nothing compiled; hygiene log:\n    ${quotes.join("\n    ")}`);
+  if (!apply) { log(`dry run: every check holds; --apply merges #${pr} at ${short(head)}`); return { head, mainSha }; }
+  api(`repos/${REPO}/pulls/${pr}/merge`, { method: "PUT", fields: [["merge_method", method], ["sha", head]] });
+  git("fetch", "-q", "origin", "main");
+  const newMain = git("rev-parse", "origin/main");
+  const [mainTree, headTree] = [git("rev-parse", `${newMain}^{tree}`), git("rev-parse", `${head}^{tree}`)];
+  if (mainTree !== headTree) refuse("after", `main ${short(newMain)} tree ${mainTree} differs from the tested tree ${headTree}: merge nothing more and post it`);
+  log(`merged: main ${short(newMain)} tree ${mainTree} equals the tree run ${prRun.id} checked (head ${short(head)}, tree ${headTree})`);
+  const after = checkLocalClassA(localClassA(newMain, gate), (p) => fs.readFileSync(p, "utf8"));
+  log(`after: local Class A on main ${short(newMain)}: pass${after.failed.length ? ` except the environment checks ${after.failed.join(", ")}` : ""}; read main's ci run before anything else merges`);
+  return { head, mainSha, newMain, mainTree };
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  const argv = process.argv.slice(2);
+  const value = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
+  const pr = Number(value("--pr"));
+  if (!pr) { console.error("usage: merge-batch.mjs --pr N [--method merge|rebase|squash] [--apply]"); process.exit(2); }
+  mergeBatch({ pr, method: value("--method") ?? "merge", apply: argv.includes("--apply") })
+    .then(() => process.exit(0))
+    .catch((e) => { console.error(`merge-batch: refused ${e instanceof Refusal ? e.message : `(error) ${e.message}`}`); process.exit(1); });
+}
+export { Refusal };
