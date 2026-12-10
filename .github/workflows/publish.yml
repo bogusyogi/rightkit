@@ -51,7 +51,7 @@ on:
         type: string
         default: ""
       seed_rust_cache:
-        description: "true lets a crate verify that finds no Rust build cache build cold and write it (first seeding or after eviction; owner-approved, orthic#36 proposal 14 item 3). false stops the verify on a miss and says why (D15)."
+        description: "true lets a crate verify that finds no Rust build cache build cold and write it (first seeding or after eviction; only on a publish that is happening anyway, its estimate under 60 minutes posted first, orthic#36 proposal 42). false stops the verify on a miss and says why (D15)."
         type: boolean
         default: false
 
@@ -925,7 +925,7 @@ jobs:
             echo "::warning::RK_CACHE_SEED: $why; building cold to seed it, as this dispatch was approved to (missing:$missing)."
             exit 0
           fi
-          echo "::error::RK_CACHE_MISS (D15): $why. Missing:$missing. Nothing was compiled. Bring this to the owner; an approved seeding run dispatches qualify-direct with seed_rust_cache=true."
+          echo "::error::RK_CACHE_MISS (D15): $why. Missing:$missing. Nothing was compiled. Post the miss and its digest on the board (bogusyogi/orthic#36); the cache is seeded only by a publish that is happening anyway, with seed_rust_cache=true and its estimate (under 60 minutes) posted first. No dispatch only to fill a cache."
           exit 1
       - name: Fetch the sealed artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
