@@ -98,17 +98,7 @@ ${OWNERSHIP_STEP}${CI_DERIVED_DATA_STEP}
         if: steps.rust-changes.outputs.required == 'true'
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        if: steps.rust-changes.outputs.required == 'true'
-        with:
-          workspaces: |
-${RUST_CACHE_WORKSPACES}
-          shared-key: ${ARTIFACT_PREFIX}-rust
-          add-job-id-key: false
-${RUST_CACHE_KEY}          cache-workspace-crates: ${CI_CACHE_WORKSPACE_CRATES}
-          cache-on-failure: true
-          save-if: ${{ github.event_name != 'pull_request' }}
-      - uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+${CI_RUST_CACHE_RESTORE}      - uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
         if: steps.rust-changes.outputs.required == 'true'
         with:
           version: "v0.16.0"${CLASS_A_TOOLS_STEP}${SWIFT_PRIVATE_CONFIGURE_STEP}
@@ -120,7 +110,7 @@ ${RUST_CACHE_KEY}          cache-workspace-crates: ${CI_CACHE_WORKSPACE_CRATES}
           RUSTC_WRAPPER: ${CI_RUSTC_WRAPPER}
           CARGO_INCREMENTAL: "${CI_CARGO_INCREMENTAL}"
           CARGO_PROFILE_DEV_DEBUG: "0"
-          CARGO_PROFILE_TEST_DEBUG: "0"${SWIFT_PRIVATE_CLEANUP_STEP}
+          CARGO_PROFILE_TEST_DEBUG: "0"${SWIFT_PRIVATE_CLEANUP_STEP}${CI_RUST_CACHE_SAVE}
       - name: Record last green commit marker
         if: github.event_name != 'pull_request'
         shell: bash

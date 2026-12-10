@@ -89,7 +89,7 @@ The `ci` job (and the `regenerate` lane's re-check) runs exactly one build step:
 
 Opt-in; unset, the rendered `ci.yml` is byte-identical.
 
-`"ciIncremental": true` switches Rust caching to `cache-workspace-crates: true`, sets `CARGO_INCREMENTAL=1` for the ci gate, and caches `~/Library/Developer/Xcode/DerivedData` on macOS legs (key: runner + `Cargo.lock` + `Package.resolved` + `project.pbxproj` hash).
+`"ciIncremental": true` sets `CARGO_INCREMENTAL=1` for the ci gate (sccache stays off: it refuses incremental), caches the Cargo registry and each `rustCache.workspaces` target with `actions/cache` (restored from the newest default-branch entry with the same toolchain, then Cargo.lock; saved under a new per-run key by every push to the default branch, so CI starts from the last main build; `rustCache.keySuffix` has no effect here), and caches `~/Library/Developer/Xcode/DerivedData` on macOS legs (key: runner + `Cargo.lock` + `Package.resolved` + `project.pbxproj` hash).
 
 There is one build (GATE-CONTRACT GC-A15, bogusyogi/rightkit#2053). The release-candidate lane is the only CI build: it produces the signed, notarized candidate. The former `devArtifact` block and `candidate.devQualification` were removed in 0.4.0, and a manifest that still carries either is refused with a message that names this change.
 
