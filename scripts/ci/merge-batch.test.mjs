@@ -1,20 +1,32 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkApproval, checkLocalClassA, checkMain, checkPullRun } from "./merge-batch.mjs";
+import { checkApproval, checkHold, checkLocalClassA, checkMain, checkPullRun } from "./merge-batch.mjs";
 
 const HEAD = "c312fe437b6857450b04f2eee3c3e1a5ea196098";
 const MAIN = "9977f1cc8a83e2d048fae69f7f979ae72f4344ee";
 const refused = (fn, check) => assert.throws(fn, (e) => e.message.startsWith(`(${check}) `));
 
-test("(a) an approval must name the exact head; a later rejection or another head refuses", () => {
-  assert.equal(checkApproval([{ id: 1, body: `Reviewer (Grok): approved — #2203 at \`${HEAD.slice(0, 9)}\`, on these conditions.` }], HEAD).kind, "approved");
-  refused(() => checkApproval([{ id: 1, body: "Reviewer (Grok): approved — #2203 at `ae9cb7e09`." }], HEAD), "a");
-  refused(() => checkApproval([{ id: 1, body: `RightKit audit: Reviewer (Grok): approved ${HEAD}` }], HEAD), "a");
+test("(a) an approval must name this pull request at the exact head; a cited base, a later rejection or another head refuses", () => {
+  const H = HEAD.slice(0, 9);
+  assert.equal(checkApproval([{ id: 1, body: `Reviewer (Grok): approved — proposal 42, the merger's feed commit as rightkit#2203 at \`${H}\`, by route 28.` }], HEAD, 2203).kind, "approved");
+  assert.equal(checkApproval([{ id: 1, body: `Reviewer (Grok): approved — rightkit#2203, the patch at \`${H}\` (six commits).` }], HEAD, 2203).kind, "approved");
+  refused(() => checkApproval([{ id: 1, body: "Reviewer (Grok): approved — rightkit#2203 at `ae9cb7e09`." }], HEAD, 2203), "a");
+  refused(() => checkApproval([{ id: 1, body: `Reviewer (Grok): approved — rightkit#2196 at \`ae9cb7e09\`, six commits on \`${H}\`.` }], HEAD, 2203), "a");
+  refused(() => checkApproval([{ id: 1, body: `Reviewer (Grok): approved — rightkit#2196 at \`${H}\`.` }], HEAD, 2203), "a");
+  refused(() => checkApproval([{ id: 1, body: `RightKit audit: Reviewer (Grok): approved rightkit#2203 at \`${H}\`` }], HEAD, 2203), "a");
   refused(() => checkApproval([
-    { id: 1, body: `Reviewer (Grok): approved — ${HEAD.slice(0, 9)}.` },
-    { id: 2, body: `Reviewer (Grok): rejected — ${HEAD.slice(0, 9)}, the diff changed.` },
-  ], HEAD), "a");
-  refused(() => checkApproval([], HEAD), "a");
+    { id: 1, body: `Reviewer (Grok): approved — rightkit#2203 at \`${H}\`.` },
+    { id: 2, body: `Reviewer (Grok): rejected — rightkit#2203 at \`${H}\`, the diff changed.` },
+  ], HEAD, 2203), "a");
+  refused(() => checkApproval([], HEAD, 2203), "a");
+  refused(() => checkApproval([
+    { id: 1, body: `Reviewer (Grok): approved — rightkit#2203 at \`${H}\`.` },
+    { id: 2, body: "Reviewer (Grok): rejected — the feed pull request #2203, its INDEX.md line is wrong." },
+  ], HEAD, 2203), "a");
+  refused(() => checkApproval([
+    { id: 1, body: `Reviewer (Grok): approved — rightkit#2203 at \`${H}\`.` },
+    { id: 2, body: `Reviewer (Grok): rejected — the commit ${HEAD.slice(0, 12)}, for the reason below.` },
+  ], HEAD, 2203), "a");
 });
 
 const failedOutput = (ids) => `rightkit-gate: --to check: the code failed: ${ids.map((id) => `${id} (log /logs/${id}.log)`).join(", ")}`;
@@ -67,4 +79,18 @@ test("(d) the pull-request run must be green, on main's tip, compile nothing and
   refused(() => checkPullRun({ run: prRun({ pull_requests: [{ base: { sha: "840ae8b8c7c6b2deb8c9a397728357e323ac1323" } }] }), jobs, hygieneLog: PASS }, { head: HEAD, mainSha: MAIN }), "d");
   refused(() => checkPullRun({ run: prRun(), jobs: [...jobs, { name: "windows shard-1", conclusion: "success" }], hygieneLog: PASS }, { head: HEAD, mainSha: MAIN }), "d");
   refused(() => checkPullRun({ run: prRun(), jobs, hygieneLog: "rightkit-gate: --to check: the code failed: actionlint" }, { head: HEAD, mainSha: MAIN }), "d");
+});
+
+const post = (id, at, body) => ({ id, created_at: at, body });
+const NOW = Date.parse("2026-12-10T14:30:00Z");
+
+test("(e) a hold on the board: open refuses; an end, an expiry or another repository's hold does not hold main", () => {
+  assert.equal(checkHold([], NOW), null);
+  refused(() => checkHold([post(1, "2026-12-10T14:00:00Z", "**RightKit asks.**\n- Hold: start rightkit for @rightkit/ci 0.4.1")], NOW), "e");
+  assert.equal(checkHold([post(1, "2026-12-10T14:00:00Z", "Hold: start rightkit 31"), post(2, "2026-12-10T14:20:00Z", "Hold: end rightkit")], NOW), null);
+  assert.deepEqual(checkHold([post(1, "2026-12-10T13:20:00Z", "Hold: start rightkit 31")], NOW), { expired: 1 });
+  refused(() => checkHold([post(1, "2026-12-10T13:20:00Z", "Hold: start rightkit 31"), post(2, "2026-12-10T14:10:00Z", "Hold: start rightkit 31, the chain runs longer")], NOW), "e");
+  refused(() => checkHold([post(2, "2026-12-10T13:50:00Z", "Hold: end rightkit"), post(1, "2026-12-10T14:00:00Z", "Hold: start rightkit 31")], NOW), "e");
+  assert.equal(checkHold([post(1, "2026-12-10T14:00:00Z", "Hold: start bogusyogi/coderight for its engine")], NOW), null);
+  refused(() => checkHold([post(1, "not a time", "Hold: start rightkit 31")], NOW), "e");
 });

@@ -11,6 +11,14 @@ export const REVIEWED_CONCURRENCY = "publish";
 export const MAIN_GUARD = "${{ github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit' }}";
 export const REVIEWED_UPLOAD_IF = "${{ needs.seal-check.result == 'success' && github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit' }}";
 export const REVIEWED_SPARSE = "scripts/ci/upload.mjs\nscripts/ci/registry-spec.mjs\nscripts/ci/reviewed-candidate.mjs\nscripts/ci/supplemental-proof.mjs\nci/approved-artifacts.json\nci/supplemental-proofs.json\nci/linux-required.json\n";
+// B07 part 3, case 2 (orthic#67): the reviewed route refuses while main is red or mid-run. Its first job is exactly this.
+export const MAIN_GREEN_JOB = Object.freeze({
+  "runs-on": "ubuntu-24.04", "timeout-minutes": "5", permissions: { contents: "read", actions: "read" },
+  steps: [
+    { uses: CHECKOUT, with: { "sparse-checkout": "scripts/ci/main-green.mjs", "sparse-checkout-cone-mode": "false", "persist-credentials": "false" } },
+    { name: "No publish while main is red or mid-run", env: { GH_TOKEN: "${{ github.token }}" }, run: "node scripts/ci/main-green.mjs" },
+  ],
+});
 const keys = (object, expected) => assert.deepEqual(Object.keys(object).sort(), [...expected].sort());
 
 // Resolve declarations across actual YAML boundaries; behavioral tests prove writes.
@@ -46,11 +54,12 @@ export function assertReviewedDoc(doc) {
   });
   assert.deepEqual(doc.permissions, { contents: "read" });
   assert.deepEqual(doc.concurrency, { group: REVIEWED_CONCURRENCY, queue: "max", "cancel-in-progress": "false" });
-  keys(doc.jobs, ["seal-check", "upload"]);
+  keys(doc.jobs, ["main-green", "seal-check", "upload"]);
+  assert.deepEqual(doc.jobs["main-green"], MAIN_GREEN_JOB);
   const check = doc.jobs["seal-check"]; const upload = doc.jobs.upload;
-  keys(check, ["if", "runs-on", "timeout-minutes", "permissions", "outputs", "steps"]);
+  keys(check, ["needs", "if", "runs-on", "timeout-minutes", "permissions", "outputs", "steps"]);
   keys(upload, ["needs", "if", "environment", "runs-on", "timeout-minutes", "permissions", "steps"]);
-  assert.equal(check.if, MAIN_GUARD); assert.equal(upload.if, REVIEWED_UPLOAD_IF);
+  assert.equal(check.needs, "main-green"); assert.equal(check.if, MAIN_GUARD); assert.equal(upload.if, REVIEWED_UPLOAD_IF);
   assert.deepEqual(upload.needs, ["seal-check"]); assert.equal(upload.environment, "release");
   assert.deepEqual(check.permissions, { contents: "read", actions: "read" });
   assert.deepEqual(upload.permissions, { contents: "read", actions: "read", "id-token": "write" });
@@ -110,6 +119,10 @@ export function assertReviewedDoc(doc) {
 }
 
 export const REVIEWED_MUTATIONS = [
+  ["main-green removed", (d) => { delete d.jobs["main-green"]; delete d.jobs["seal-check"].needs; }],
+  ["seal-check does not wait for main-green", (d) => { delete d.jobs["seal-check"].needs; }],
+  ["main-green replaced by a no-op", (d) => { d.jobs["main-green"].steps[1].run = "echo ok"; }],
+  ["main-green failure ignored", (d) => { d.jobs["main-green"].steps[1]["continue-on-error"] = "true"; }],
   ...["scripts/ci/supplemental-proof.mjs", "ci/supplemental-proofs.json", "ci/linux-required.json"].map((file) => [`upload omits ${file}`, (d) => { d.jobs.upload.steps[0].with["sparse-checkout"] = REVIEWED_SPARSE.replace(`${file}\n`, ""); }]),
   ["missing trusted uploader dependency", (d) => { d.jobs.upload.steps[0].with["sparse-checkout"] = REVIEWED_SPARSE.replace("scripts/ci/registry-spec.mjs\n", ""); }],
   ["promotion drops queued candidates", (d) => { delete d.concurrency.queue; }],

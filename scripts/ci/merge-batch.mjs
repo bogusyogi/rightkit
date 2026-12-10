@@ -3,7 +3,10 @@
 // RightKit main, run by the merger (K11). It moves main only through the pull-request merge API pinned to the head
 // (proposal 28, condition 4 as amended), and refuses unless every check below holds. Every check fails closed: an API
 // or git call that cannot be read is a refusal, never a pass.
-//   (a) a reviewer verdict on the board names the exact head SHA and approves it, and no later verdict rejects it.
+//   (a) a reviewer verdict on the board approves this pull request at its exact head, in the reviewer's form
+//       "rightkit#N at `<sha>`" (or "#N ... at `<sha>`"), and no later verdict rejects it. A line that only cites the
+//       head as a base or a neighbour does not count as an approval; a rejection counts in any words that name the
+//       pull request or the head.
 //       Limit: every lane posts as one GitHub account, so this reads that an approval line names the head; it cannot
 //       prove the reviewer wrote that line.
 //   (b) a local Class A through the installed gate passed on the head. Only the five checks proposal 45(a) exempts may
@@ -13,9 +16,14 @@
 //   (d) the head's pull-request run is green, was made with the head on main's present tip, compiled nothing (every
 //       shard, closure and mark-green job skipped), and its hygiene log shows the gate's Class A passing over the
 //       whole step list (so the scans the container cannot run ran there and passed on that tree).
-//   (e) no qualifying or publishing run is in progress on main (a merge must not move main under a publish).
+//   (e) no qualifying or publishing run is in progress on main (a merge must not move main under a publish), and no
+//       lane holds main: B07 part 3, case 1 (orthic#36 7589819526). A lane posts a line "Hold: start rightkit <why>"
+//       before it dispatches and "Hold: end rightkit" when its chain is done. The latest start without a later end
+//       holds main for 60 minutes from that start; a chain that runs longer posts a new start. A hold naming another
+//       repository does not hold RightKit. Publishing is never refused by a hold.
 // After the merge (part 2): main's new tree must equal the head's tree, both tree ids are printed for the board, and
-// the same local Class A runs on main's new tip; main's own `ci` push run is then read with --wait-main.
+// the same local Class A runs on main's new tip; with --wait-main the script then waits for main's own `ci` push run on
+// the new tip and refuses unless it is green (without it, that run is read by hand before anything else merges).
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
@@ -47,18 +55,26 @@ const isCi = (r) => String(r.path ?? "").replace(/@.*$/, "") === ".github/workfl
 const refuse = (check, why) => { throw new Refusal(`(${check}) ${why}`); };
 const short = (sha) => String(sha).slice(0, 9);
 
-// (a) A verdict line starts "Reviewer" and carries "approved" or "rejected"; it must name the head by at least nine
-// hex digits. The latest verdict that names the head decides.
-export function checkApproval(comments, head) {
-  const names = (body) => [...String(body).matchAll(/\b[0-9a-f]{9,40}\b/g)].some((m) => head.startsWith(m[0]));
+// (a) A verdict line starts "Reviewer" and carries "approved" or "rejected". It counts only when it names this pull
+// request and, within the same clause, "at `<sha>`" where <sha> is at least nine hex digits of the head. The latest
+// counting verdict decides.
+export function checkApproval(comments, head, pr) {
+  const subject = new RegExp(`(?:rightkit)?#${pr}\\b[^.;\\n]{0,80}?\\bat \`([0-9a-f]{9,40})\``, "g");
+  const names = (line) => [...line.matchAll(subject)].some((m) => head.startsWith(m[1]));
   let verdict = null;
   for (const c of comments) {
     for (const line of String(c.body ?? "").split(/\r?\n/)) {
       const m = /^Reviewer[^:]*:\s*(approved|rejected)\b/i.exec(line.trim());
-      if (m && names(line)) verdict = { kind: m[1].toLowerCase(), id: c.id };
+      if (!m) continue;
+      const kind = m[1].toLowerCase();
+      // An approval counts only in the strict form. A rejection counts in any words that name this pull request or
+      // any nine or more hex digits of its head, so a later rejection is never missed for its wording.
+      const loose = new RegExp(`(?:rightkit)?#${pr}\\b`).test(line)
+        || [...line.matchAll(/\b[0-9a-f]{9,40}\b/g)].some((h) => head.startsWith(h[0]));
+      if (kind === "approved" ? names(line) : loose) verdict = { kind, id: c.id };
     }
   }
-  if (!verdict) refuse("a", `no reviewer verdict on the board names head ${short(head)}`);
+  if (!verdict) refuse("a", `no reviewer verdict on the board approves #${pr} at head ${short(head)}`);
   if (verdict.kind !== "approved") refuse("a", `the latest verdict naming ${short(head)} rejects it (comment ${verdict.id})`);
   return verdict;
 }
@@ -81,6 +97,32 @@ export function checkLocalClassA({ status, output }, readLog) {
     if (!fails.length || !fails.every((l) => reason.test(l))) refuse("b", `${f.id} failed on something other than its environment reason`);
   }
   return { failed: failed.map((f) => f.id) };
+}
+
+export const HOLD_MINUTES = 60;
+export const WAIT_APPEAR_MINUTES = 5;
+export const WAIT_MAIN_MINUTES = 60;
+const HOLD_LINE = /^Hold:\s+(start|end)\s+(?:bogusyogi\/)?([\w.-]+)\b/i;
+
+// (e) The board's hold lines for RightKit, oldest first by comment time. A post's time is its created_at.
+export function checkHold(comments, now) {
+  let start = null;
+  let end = null;
+  for (const c of [...comments].sort((x, y) => String(x.created_at).localeCompare(String(y.created_at)))) {
+    for (const line of String(c.body ?? "").split(/\r?\n/)) {
+      const m = HOLD_LINE.exec(line.replace(/^[\s>*_-]+/, "").replace(/\*\*/g, ""));
+      if (!m || m[2].toLowerCase() !== "rightkit") continue;
+      const at = Date.parse(c.created_at);
+      if (!Number.isFinite(at)) refuse("e", `hold line in comment ${c.id} has no readable time`);
+      if (m[1].toLowerCase() === "start") start = { at, id: c.id };
+      else end = { at, id: c.id };
+    }
+  }
+  if (!start) return null;
+  if (end && end.at >= start.at) return null;
+  const left = start.at + HOLD_MINUTES * 60_000 - now;
+  if (left > 0) refuse("e", `main is held by comment ${start.id} for ${Math.ceil(left / 60_000)} more minutes${end ? ` (the end post ${end.id} is older than that start)` : ""}`);
+  return { expired: start.id };
 }
 
 // (c) and (e) from the runs on main.
@@ -144,7 +186,7 @@ function localClassA(sha, gate) {
   return sh(process.execPath, ["packages/release/bin/rightkit-gate.mjs", "--to", "check", "--commit", sha], { env: { ...process.env, RK_GATE: gate } });
 }
 
-export async function mergeBatch({ pr, method = "merge", gate = process.env.RK_GATE, apply = false, log = console.log }) {
+export async function mergeBatch({ pr, method = "merge", gate = process.env.RK_GATE, apply = false, waitMain = false, log = console.log }) {
   if (!gate) refuse("b", "RK_GATE is not set to the installed gate");
   const prInfo = api(`repos/${REPO}/pulls/${pr}`);
   if (prInfo.state !== "open") refuse("d", `#${pr} is ${prInfo.state}`);
@@ -154,15 +196,19 @@ export async function mergeBatch({ pr, method = "merge", gate = process.env.RK_G
   git("fetch", "-q", "origin", "main");
   const mainSha = git("rev-parse", "origin/main");
   if (sh("git", ["merge-base", "--is-ancestor", mainSha, head]).status !== 0) refuse("d", `head ${short(head)} does not contain main's tip ${short(mainSha)}: rebase first`);
-  const verdict = checkApproval(boardComments(), head);
+  const board = boardComments();
+  const verdict = checkApproval(board, head, pr);
   log(`(a) approved in comment ${verdict.id}; limit: one GitHub account posts for every lane, so the author is not proven`);
   const fs = await import("node:fs");
   const local = checkLocalClassA(localClassA(head, gate), (p) => fs.readFileSync(p, "utf8"));
   log(`(b) local Class A on ${short(head)}: pass${local.failed.length ? `, except the environment checks ${local.failed.join(", ")} (each its own reason; not a pass)` : ""}`);
   const runs = api(`repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=10`).workflow_runs;
-  const active = ["in_progress", "queued", "waiting", "pending"].flatMap((s) => api(`repos/${REPO}/actions/runs?status=${s}&per_page=100`).workflow_runs);
+  // Waiting states first and in_progress last: a run that moves from queued to in progress between two queries is
+  // then seen by the later one, and a run that completes in between no longer matters.
+  const active = ["requested", "waiting", "pending", "queued", "in_progress"].flatMap((s) => api(`repos/${REPO}/actions/runs?status=${s}&per_page=100`).workflow_runs);
   const mainRun = checkMain([...runs, ...active.filter((r) => !runs.some((x) => x.id === r.id))], mainSha);
-  log(`(c) main ${short(mainSha)} green in ci run ${mainRun.id}; (e) no qualifying or publishing run in progress`);
+  const hold = checkHold(board, Date.now());
+  log(`(c) main ${short(mainSha)} green in ci run ${mainRun.id}; (e) no qualifying or publishing run in progress, no open hold${hold ? ` (the hold in ${hold.expired} expired after ${HOLD_MINUTES} minutes with no end)` : ""}`);
   const prRun = api(`repos/${REPO}/actions/runs?head_sha=${head}&event=pull_request&per_page=5`).workflow_runs
     .filter(isCi).sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0];
   const jobs = prRun ? api(`repos/${REPO}/actions/runs/${prRun.id}/jobs?per_page=100`).jobs : [];
@@ -179,15 +225,29 @@ export async function mergeBatch({ pr, method = "merge", gate = process.env.RK_G
   log(`merged: main ${short(newMain)} tree ${mainTree} equals the tree run ${prRun.id} checked (head ${short(head)}, tree ${headTree})`);
   const after = checkLocalClassA(localClassA(newMain, gate), (p) => fs.readFileSync(p, "utf8"));
   log(`after: local Class A on main ${short(newMain)}: pass${after.failed.length ? ` except the environment checks ${after.failed.join(", ")}` : ""}; read main's ci run before anything else merges`);
-  return { head, mainSha, newMain, mainTree };
+  if (!waitMain) return { head, mainSha, newMain, mainTree };
+  // Bounded: a run must appear within 5 minutes of the merge and complete within 60, or the script refuses.
+  const started = Date.now();
+  for (;;) {
+    const run = api(`repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${newMain}&per_page=5`).workflow_runs[0];
+    if (run?.status === "completed") {
+      if (run.conclusion !== "success") refuse("after", `main's ci run ${run.id} on ${short(newMain)} is ${run.conclusion}: nothing else merges and nothing publishes`);
+      log(`after: main's ci run ${run.id} on ${short(newMain)} is green`);
+      return { head, mainSha, newMain, mainTree, mainRun: run.id };
+    }
+    const waited = (Date.now() - started) / 60_000;
+    if (!run && waited > WAIT_APPEAR_MINUTES) refuse("after", `no ci push run appeared on main ${short(newMain)} within ${WAIT_APPEAR_MINUTES} minutes; read it by hand`);
+    if (waited > WAIT_MAIN_MINUTES) refuse("after", `main's ci run ${run.id} on ${short(newMain)} did not finish within ${WAIT_MAIN_MINUTES} minutes; read it by hand`);
+    await new Promise((r) => setTimeout(r, 30_000));
+  }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const argv = process.argv.slice(2);
   const value = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
   const pr = Number(value("--pr"));
-  if (!pr) { console.error("usage: merge-batch.mjs --pr N [--method merge|rebase|squash] [--apply]"); process.exit(2); }
-  mergeBatch({ pr, method: value("--method") ?? "merge", apply: argv.includes("--apply") })
+  if (!pr) { console.error("usage: merge-batch.mjs --pr N [--method merge|rebase|squash] [--apply [--wait-main]]"); process.exit(2); }
+  mergeBatch({ pr, method: value("--method") ?? "merge", apply: argv.includes("--apply"), waitMain: argv.includes("--wait-main") })
     .then(() => process.exit(0))
     .catch((e) => { console.error(`merge-batch: refused ${e instanceof Refusal ? e.message : `(error) ${e.message}`}`); process.exit(1); });
 }

@@ -18,7 +18,26 @@ concurrency:
   queue: max
   cancel-in-progress: false
 jobs:
+  # B07 part 3, case 2 (orthic#67): no publish while main's latest ci push run is red, in progress or not on main's tip.
+  main-green:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: scripts/ci/main-green.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: No publish while main is red or mid-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/main-green.mjs
+
   seal-check:
+    needs: main-green
     if: ${{ github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
