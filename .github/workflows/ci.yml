@@ -456,16 +456,45 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Each selected workspace contributes one cache path, including the root workspace shared by its member crates.
+      - name: Name the crate workspaces of the job
+        id: crate-workspaces
+        shell: bash
+        env:
+          GATE_TOKENS: ${{ needs.plan.outputs.hygiene_tokens }}
+        run: |
+          set -euo pipefail
+          {
+            echo 'workspaces<<RK_WORKSPACES'
+            root_workspace=false
+            for token in $GATE_TOKENS; do
+              case "$token" in
+                rust:*|rust-check:*)
+                  crate="${token#*:}"
+                  test -f "crates/$crate/Cargo.toml"
+                  if grep -Eq '^[[:space:]]*\[workspace([.][^]]*)?\]' "crates/$crate/Cargo.toml"; then
+                    printf 'crates/%s -> target\n' "$crate"
+                  else
+                    root_workspace=true
+                  fi ;;
+              esac
+            done
+            if [[ "$root_workspace" == true ]]; then test -f Cargo.toml; echo '. -> target'; fi
+            echo 'RK_WORKSPACES'
+          } >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/rk-setup
         with:
           node-version: ${{ env.NODE_VERSION }}
           rust: "true"
           install-filter: --filter @rightkit/release...
           ignore-install-scripts: "true"
-          # No Rust build cache here: outside the gate's Class A step (which keeps its own home, below) this job runs only
-          # cargo metadata and cargo fmt, and the rk-ubuntu-hygiene key was written only by workflow_dispatch runs, the last on
-          # 2026-11-02, so every restore missed (orthic#36 proposal 14). An empty rust-workspaces skips the cache.
-          rust-workspaces: ""
+          cache-key: rk-ubuntu-hygiene
+          rust-workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
+          # Push-triggered runs build without the Rust cache: 61 pushes on 2026-10-23 each restored hundreds of MB per
+          # shard and exhausted the account's Actions storage egress (macOS verify of @rightkit/legal 0.6.3 could not fetch its
+          # artifact). Broker-requested runs restore and save; pull requests restore only.
+          save-cache: ${{ github.event_name == 'workflow_dispatch' }}
+          restore-cache: ${{ github.event_name != 'push' }}
       - name: Install the pinned Cargo scan tools
         uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
         with:
