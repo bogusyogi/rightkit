@@ -205,7 +205,7 @@ impl rightkit_sandbox::execution::ProcessLaunchAdapter for NativeCommandSandboxA
                 // The launched program must be readable and executable (see process_launch).
                 let config = crate::process_launch::program_dirs(&spec)
                     .into_iter()
-                    .fold(config, |config, dir| config.allow_read(dir));
+                    .fold(config, |config, dir| config.allow_exec(dir));
                 // With `set_native_vendor_own_executable_read`, a vendor program is given exactly
                 // one MCP server, and that server is the host's own executable (see
                 // process_launch, which grants the same for its driver profiles). Without this
@@ -220,7 +220,7 @@ impl rightkit_sandbox::execution::ProcessLaunchAdapter for NativeCommandSandboxA
                             profile.starts_with("vendor-") || profile.starts_with("driver")
                         }) {
                     match std::env::current_exe() {
-                        Ok(own) => config.allow_read(own),
+                        Ok(own) => config.allow_exec(own),
                         Err(_) => config,
                     }
                 } else {
@@ -2017,10 +2017,10 @@ pub(crate) fn local_sandbox_config_with_grant_and_home(
     let config = SandboxConfig::new()
         .allow_read(workspace_root)
         .allow_write(workspace_root)
-        .allow_read("/usr")
-        .allow_read("/lib")
-        .allow_read("/lib64")
-        .allow_read("/bin")
+        .allow_exec("/usr")
+        .allow_exec("/lib")
+        .allow_exec("/lib64")
+        .allow_exec("/bin")
         .allow_read("/etc/ssl");
     // The rerun grant adds only paths `grantable_path` accepts. A write path also needs read.
     let config = match grant {

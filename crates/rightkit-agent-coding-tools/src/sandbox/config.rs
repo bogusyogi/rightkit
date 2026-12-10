@@ -20,9 +20,11 @@ pub use rightkit_agent_policy::SandboxTier;
 /// Configuration for process sandboxing.
 #[derive(Debug, Clone)]
 pub struct SandboxConfig {
-    /// Filesystem paths the sandboxed process may read (and execute) from.
-    /// If both path lists are empty, no Landlock path restriction is applied.
+    /// Filesystem paths the sandboxed process may read from. Reading does not grant execution.
+    /// If every path list is empty, no Landlock path restriction is applied.
     pub allowed_read_paths: Vec<std::path::PathBuf>,
+    /// Filesystem paths the sandboxed process may read and execute from.
+    pub allowed_exec_paths: Vec<std::path::PathBuf>,
     /// Filesystem paths the sandboxed process may write to.
     pub allowed_write_paths: Vec<std::path::PathBuf>,
     /// Existing paths beneath an allowed root that the Linux Landlock ruleset must not make
@@ -40,6 +42,7 @@ impl Default for SandboxConfig {
     fn default() -> Self {
         Self {
             allowed_read_paths: Vec::new(),
+            allowed_exec_paths: Vec::new(),
             allowed_write_paths: Vec::new(),
             withheld_read_paths: Vec::new(),
             seccomp_enabled: false, // off by default; enabled by the `strict` tier
@@ -56,6 +59,19 @@ impl SandboxConfig {
     /// Allow reading from the given path (and all files under it if it's a directory).
     pub fn allow_read(mut self, path: impl Into<std::path::PathBuf>) -> Self {
         self.allowed_read_paths.push(path.into());
+        self
+    }
+
+    /// Whether no read, exec or write path is listed (a network-only request).
+    fn lists_no_path(&self) -> bool {
+        self.allowed_read_paths.is_empty()
+            && self.allowed_exec_paths.is_empty()
+            && self.allowed_write_paths.is_empty()
+    }
+
+    /// Allow reading and executing from the given path (and all files under it).
+    pub fn allow_exec(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        self.allowed_exec_paths.push(path.into());
         self
     }
 
@@ -115,6 +131,7 @@ impl SandboxConfig {
         if let Some(path) = self
             .allowed_read_paths
             .iter()
+            .chain(&self.allowed_exec_paths)
             .chain(&self.allowed_write_paths)
             .find(|path| !path.is_absolute())
         {
@@ -127,6 +144,9 @@ impl SandboxConfig {
             .system_roots(rightkit_sandbox::SystemRoots::None);
         for path in &self.allowed_read_paths {
             policy = policy.allow_read(path);
+        }
+        for path in &self.allowed_exec_paths {
+            policy = policy.allow_exec(path);
         }
         for path in &self.allowed_write_paths {
             policy = policy.allow_write(path);
@@ -144,7 +164,7 @@ impl SandboxConfig {
                     rightkit_sandbox::SeccompMode::NetworkOnly
                 });
         }
-        if self.allowed_read_paths.is_empty() && self.allowed_write_paths.is_empty() {
+        if self.lists_no_path() {
             policy = policy.landlock(rightkit_sandbox::LandlockMode::SkipWhenNoPaths);
             if wants_network_filter {
                 policy = policy.signal_scope(rightkit_sandbox::SignalScope::Own);
@@ -162,9 +182,9 @@ impl SandboxConfig {
     /// policy instead ([`SandboxConfig::rightkit_policy`]: Landlock for the listed paths, the
     /// signal scope and, when the network is denied, seccomp).
     /// Call it after any earlier `pre_exec` closure that needs the pre-confinement state.
-    /// Fails closed: an error means the command must not run. A read path is read plus
-    /// execute, a write path everything; a relative path is refused rather than resolved
-    /// against the child's working directory.
+    /// Fails closed: an error means the command must not run. A read path is read only, an exec
+    /// path read plus execute, a write path everything; a relative path is refused rather than
+    /// resolved against the child's working directory.
     #[cfg(target_os = "linux")]
     pub fn confine(&self, command: &mut std::process::Command) -> std::io::Result<()> {
         use std::os::unix::process::CommandExt as _;
@@ -175,6 +195,7 @@ impl SandboxConfig {
         if let Some(path) = self
             .allowed_read_paths
             .iter()
+            .chain(&self.allowed_exec_paths)
             .chain(&self.allowed_write_paths)
             .find(|path| !path.is_absolute())
         {
@@ -185,6 +206,7 @@ impl SandboxConfig {
         }
         let landlock = super::landlock::PreparedLandlock::new(
             &self.allowed_read_paths,
+            &self.allowed_exec_paths,
             &self.allowed_write_paths,
             &self.withheld_read_paths,
         )?;
@@ -253,18 +275,18 @@ pub fn confine_driver_command(
     #[cfg(target_os = "linux")]
     {
         let mut config = SandboxConfig::new()
-            .allow_read(executable)
+            .allow_exec(executable)
             .allow_read(cwd)
             .allow_read(home)
             .allow_write(home)
-            .allow_read("/usr")
-            .allow_read("/bin")
-            .allow_read("/lib")
-            .allow_read("/lib64")
+            .allow_exec("/usr")
+            .allow_exec("/bin")
+            .allow_exec("/lib")
+            .allow_exec("/lib64")
             .allow_read("/etc/ssl");
         // The driver's MCP config launches the host app's own executable (the session gateway).
         if let Ok(own) = std::env::current_exe() {
-            config = config.allow_read(own);
+            config = config.allow_exec(own);
         }
         if cwd_writable {
             config = config.allow_write(cwd);

@@ -56,15 +56,17 @@ pub(crate) struct PreparedLandlock {
 }
 
 impl PreparedLandlock {
-    /// Build the ruleset for `read_paths` (read + execute) and `write_paths` (everything).
+    /// Build the ruleset for `read_paths` (read), `exec_paths` (read + execute) and `write_paths`
+    /// (everything).
     /// With no path at all there is no ruleset (a network-only request). `withheld` lists existing
     /// paths beneath those roots that must stay unreadable (see [`add_root`]).
     pub(crate) fn new(
         read_paths: &[PathBuf],
+        exec_paths: &[PathBuf],
         write_paths: &[PathBuf],
         withheld: &[PathBuf],
     ) -> io::Result<Self> {
-        if read_paths.is_empty() && write_paths.is_empty() {
+        if read_paths.is_empty() && exec_paths.is_empty() && write_paths.is_empty() {
             return Ok(Self { ruleset: None });
         }
         // Probe the kernel ABI so truncate/refer are handled (denied outside allowed paths)
@@ -132,9 +134,14 @@ impl PreparedLandlock {
         // One rule budget per pass: the workspace is both a read and a write root, so a shared
         // budget would count every entry of a split folder twice.
         let mut read_budget = 0usize;
-        let read_rights = FS_READ_FILE | FS_READ_DIR | FS_EXECUTE;
+        let read_rights = FS_READ_FILE | FS_READ_DIR;
         for path in read_paths {
             add_root(raw, path, read_rights, abi, &withheld, &mut read_budget)?;
+        }
+        let mut exec_budget = 0usize;
+        let exec_rights = FS_READ_FILE | FS_READ_DIR | FS_EXECUTE;
+        for path in exec_paths {
+            add_root(raw, path, exec_rights, abi, &withheld, &mut exec_budget)?;
         }
         let mut write_budget = 0usize;
         let write_rights = handled;

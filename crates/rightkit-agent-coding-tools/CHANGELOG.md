@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+Linux shell sandbox fix (rightkit#2220). With `shell::set_sandbox_policy_confinement` on, the local shell could not start `/bin/sh` (`EACCES`): read paths map to `SandboxPolicy::allow_read`, which carries no execute.
+
+- `SandboxConfig::allow_exec` and the `allowed_exec_paths` field: read plus execute. `allow_read` is read only under both Linux confinement paths; before, the crate's own Landlock ruleset gave every read path execute.
+- The local shell config, the native launch adapter and the vendor-driver config name the system program folders, the program's own folder and the host executable with `allow_exec`.
+- `PreparedLandlock::new` (crate-private) takes the exec paths. Adding a public field to `SandboxConfig` breaks a caller that builds it with a struct literal; `SandboxConfig::new()` and `Default` are unaffected.
+- Tests: `local_config_runs_bin_sh` and `read_only_path_is_not_executable`, under both confinement paths.
+
 ## 0.2.3
 
 Harness calibration, first part (bogusyogi/orthic#42 HRN-5). Additive; with the new option off the tools behave as 0.2.2.

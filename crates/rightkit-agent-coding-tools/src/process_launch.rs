@@ -681,12 +681,12 @@ async fn spawn_enforced(
     // The launched program itself must be readable and executable: a vendor CLI
     // usually lives outside the workspace and the system paths (`~/.local/bin`).
     for dir in program_dirs(&spec) {
-        config = config.allow_read(dir);
+        config = config.allow_exec(dir);
     }
     // A vendor driver's MCP config launches the host app's own executable (the session gateway).
     if decision.profile.starts_with("driver") {
         if let Ok(own) = std::env::current_exe() {
-            config = config.allow_read(own);
+            config = config.allow_exec(own);
         }
     }
     let proof = SandboxProcessProof {
