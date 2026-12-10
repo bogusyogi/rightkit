@@ -17,6 +17,7 @@ import os from "node:os";
 import crypto from "node:crypto";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { planScans, runScans, scanFailures, scanDeferrals, scanToolPolicyFromPipeline } from "../deterministic-scans.mjs";
 import * as legacyMain from "./legacy-main.mjs";
 import * as appCheck from "../app-check.mjs";
@@ -53,6 +54,72 @@ const READS_ARE_FILES = new Set(["changelog-version", "ownership-catalog", "righ
 export const HISTORY_RULES = Object.freeze(["commit-citations", "lint-waiver-added"]);
 
 const ruleOf = (id) => String(id).split(":")[0];
+
+// What a Cargo workspace in a sub-folder builds from beyond that folder: every crate it reaches by a `path`
+// (its members, their path dependencies of every kind, `[patch]` and `[workspace.dependencies]` entries, followed
+// to the end) and every file those crates take in with a literal include_str!/include_bytes! from outside the
+// crates. The gate keys a workspace's steps on its reads alone (it builds from the whole commit), so a path crate
+// left out would let a change there reuse a pass made before it.
+export function cargoReadSet(root, dir, tracked = trackedFiles(root)) {
+  const toml = createRequire(import.meta.url)("smol-toml");
+  const join = (...parts) => path.posix.normalize(path.posix.join(...parts));
+  const have = new Set(tracked);
+  const crates = new Set();
+  const members = new Set([dir]);
+  const queue = [];
+  // The lock names every path package the build resolves; an optional dependency no feature turns on is not in it,
+  // and Cargo never reads it.
+  const lockFile = join(dir, "Cargo.lock");
+  const locked = have.has(lockFile)
+    ? new Set((toml.parse(fs.readFileSync(path.join(root, lockFile), "utf8")).package ?? []).filter((p) => p.source === undefined).map((p) => p.name))
+    : null;
+  const manifests = new Map();
+  const manifest = (crateDir) => manifests.get(crateDir) ?? manifests.set(crateDir, toml.parse(fs.readFileSync(path.join(root, crateDir, "Cargo.toml"), "utf8"))).get(crateDir);
+  const visit = (crateDir) => {
+    if (crates.has(crateDir) || !have.has(join(crateDir, "Cargo.toml"))) return;
+    const name = manifest(crateDir).package?.name;
+    if (locked && name !== undefined && !locked.has(name)) return;
+    crates.add(crateDir); queue.push(crateDir);
+  };
+  const pathsIn = (table, out) => {
+    for (const spec of Object.values(table ?? {})) if (spec && typeof spec === "object" && typeof spec.path === "string") out.push(spec.path);
+  };
+  visit(dir);
+  while (queue.length) {
+    const crateDir = queue.shift();
+    const m = manifest(crateDir);
+    const found = [];
+    // Cargo builds a dev-dependency only for a member of the workspace, never for a crate reached by path.
+    for (const kind of members.has(crateDir) ? ["dependencies", "dev-dependencies", "build-dependencies"] : ["dependencies", "build-dependencies"]) {
+      pathsIn(m[kind], found);
+      for (const t of Object.values(m.target ?? {})) pathsIn(t?.[kind], found);
+    }
+    for (const reg of Object.values(m.patch ?? {})) pathsIn(reg, found);
+    pathsIn(m.workspace?.dependencies, found);
+    const listed = [];
+    for (const member of m.workspace?.members ?? []) {
+      if (!member.includes("*")) { listed.push(member); continue; }
+      const pattern = join(crateDir, member).split("*").map((part) => part.replace(/[.+?^$()|[\]{}\\]/g, "\\$&")).join("[^/]+");
+      const re = new RegExp(`^${pattern}/Cargo\\.toml$`);
+      for (const f of tracked) if (re.test(f)) listed.push(path.posix.relative(crateDir, path.posix.dirname(f)));
+    }
+    for (const rel of listed) members.add(join(crateDir, rel));
+    for (const rel of [...listed, ...found]) visit(join(crateDir, rel));
+  }
+  const inside = (f, dirs) => [...dirs].some((d) => d === "." || f === d || f.startsWith(`${d}/`));
+  const reads = new Set([...crates].filter((c) => c === dir || !inside(c, [dir])));
+  const include = /include_(?:str|bytes)!\s*\(\s*(concat!\s*\(\s*env!\s*\(\s*"CARGO_MANIFEST_DIR"\s*\)\s*,\s*)?"([^"]+)"/g;
+  for (const crateDir of crates) {
+    for (const f of tracked) {
+      if (!f.endsWith(".rs") || !inside(f, [crateDir])) continue;
+      for (const m of fs.readFileSync(path.join(root, f), "utf8").matchAll(include)) {
+        const file = m[1] ? join(crateDir, m[2].replace(/^\/+/, "")) : join(path.posix.dirname(f), m[2]);
+        if (have.has(file) && !inside(file, reads)) reads.add(file);
+      }
+    }
+  }
+  return [...reads].sort();
+}
 
 export function trackedFiles(root) {
   try {
@@ -316,9 +383,13 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
       if (!build?.beforeBuildCommand || !build.frontendDist || tracked.some((f) => f.startsWith(`${path.posix.normalize(path.posix.join(path.posix.dirname(conf), build.frontendDist))}/`))) continue;
       const appRoot = path.posix.dirname(path.posix.dirname(conf)); // the folder above src-tauri, where beforeBuildCommand runs
       const rel = w.dir === "." ? appRoot : path.posix.relative(w.dir, appRoot) || ".";
-      own.push({ cmd: rel === "." ? build.beforeBuildCommand : `cd ${rel} && ${build.beforeBuildCommand}`, reads: [appRoot] });
+      // It leaves the built front end, which the crate embeds: declared, so the gate keeps it across commits and
+      // reruns the step when it is gone or changed.
+      const dist = path.posix.relative(w.dir === "." ? "." : w.dir, path.posix.normalize(path.posix.join(path.posix.dirname(conf), build.frontendDist)));
+      own.push({ cmd: rel === "." ? build.beforeBuildCommand : `cd ${rel} && ${build.beforeBuildCommand}`, reads: [appRoot], outputs: [dist] });
     }
     if (own.length) w.setup = own;
+    if (w.dir !== "." && tracked.includes(`${w.dir}/Cargo.toml`)) w.reads = cargoReadSet(root, w.dir, tracked);
   }
   const list = {
     env: ["RUSTDOCFLAGS"],

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`right-release steps`: a Cargo workspace in a sub-folder reads what it builds from.** Its `reads` now name every crate it resolves by `path` (members, path dependencies, `[patch]` and `[workspace.dependencies]`, followed through the lock), and every file those crates take in with a literal `include_str!` or `include_bytes!` from outside them. Before this, `e2e-app` read only `e2e-app`. The gate keys a workspace's steps on its reads and builds from the whole commit, so a change in any of the 78 `crates/*` it links would have reused a pass made before the change (bogusyogi/orthic#36, proposal 17(b)). A front-end setup step (the app's `beforeBuildCommand`) now declares the folder it leaves (`frontendDist`) as its `outputs`.
+
 - G28 (commit citations) no longer judges the trunk's own commits on a branch: a commit the trunk already holds was judged when it landed. Without this, a pull request that merged main in was refused for main's commits (bogusyogi/orthic#36: #2171 re-flagged `c1362c6`). A push to the trunk still judges its whole range, and a trunk that does not resolve leaves the range as before.
 
 Bare-minimum hardening, Adrian's ruling K7 (orthic#35). One build: nothing here adds a build variant.

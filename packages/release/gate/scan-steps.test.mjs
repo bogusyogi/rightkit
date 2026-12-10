@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CLASS_A_RULES, generateSteps, plan, scanCommand } from "./scan-steps.mjs";
+import { CLASS_A_RULES, cargoReadSet, generateSteps, plan, scanCommand } from "./scan-steps.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const quiet = { out: () => {}, err: () => {} };
@@ -56,4 +56,35 @@ test("scan: an unknown rule cannot run (2), a broken file is a finding (1), a go
     assert.equal(await scanCommand(["json-parse", "good.json"], { cwd: dir, ...quiet }), 0);
     assert.equal(await scanCommand(["json-parse", "bad.json"], { cwd: dir, ...quiet }), 1);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a sub-folder Cargo workspace reads every path crate it resolves, its [patch] crates and the files they include, and no more", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-reads-"));
+  const put = (f, text) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); };
+  put("app/Cargo.toml", '[workspace]\nmembers = ["shell", "parts/*"]\n[patch.crates-io]\nv = { path = "../vendor/v" }\n');
+  put("app/shell/Cargo.toml", '[package]\nname = "shell"\n[dependencies]\na = { path = "../../crates/a" }\n[dev-dependencies]\nt = { path = "../../crates/t" }\n');
+  put("app/shell/src/lib.rs", 'const X: &str = include_str!("../../../fixtures/x.json");\nconst Y: &str = include_str!("inside.txt");\n');
+  put("app/parts/p/Cargo.toml", '[package]\nname = "p"\n[target.\'cfg(windows)\'.dependencies]\nw = { path = "../../../crates/w" }\n');
+  put("crates/a/Cargo.toml", '[package]\nname = "a"\n[dependencies]\nb = { path = "../b" }\noff = { path = "../off", optional = true }\n[dev-dependencies]\nd = { path = "../d" }\n');
+  put("crates/a/src/lib.rs", 'const Z: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/z.bin"));\n');
+  for (const name of ["b", "off", "d", "t", "w"]) put(`crates/${name}/Cargo.toml`, `[package]\nname = "${name}"\n`);
+  put("vendor/v/Cargo.toml", '[package]\nname = "v"\n');
+  put("fixtures/x.json", "{}"); put("fixtures/z.bin", "z"); put("fixtures/unused.json", "{}");
+  const lockOf = (names) => names.map((n) => `[[package]]\nname = "${n}"\nversion = "0.1.0"\n`).join("\n") + '[[package]]\nname = "serde"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n';
+  put("app/Cargo.lock", lockOf(["shell", "p", "a", "b", "t", "w", "v"]));
+  const tracked = (() => { const out = []; const walk = (d) => { for (const e of fs.readdirSync(path.join(dir, d), { withFileTypes: true })) { const f = d ? `${d}/${e.name}` : e.name; if (e.isDirectory()) walk(f); else out.push(f); } }; walk(""); return out.sort(); })();
+  // `off` is optional and not in the lock; `d` is a dev-dependency of a crate reached by path, which Cargo never builds.
+  assert.deepEqual(cargoReadSet(dir, "app", tracked), ["app", "crates/a", "crates/b", "crates/t", "crates/w", "fixtures/x.json", "fixtures/z.bin", "vendor/v"]);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("e2e-app's step list reads the RightKit crates it links and declares the front end its setup builds", () => {
+  for (const host of ["linux", "darwin", "win32"]) {
+    const w = generateSteps(ROOT, { host }).list.workspaces.find((x) => x.dir === "e2e-app");
+    assert.ok(w, `${host}: e2e-app is a workspace`);
+    for (const r of ["e2e-app", "crates/rightkit-tauri-shell", "crates/rightkit-logs", "vendor/citationberg"]) assert.ok(w.reads.includes(r), `${host}: reads ${r}`);
+    assert.ok(w.reads.some((r) => r.startsWith("contracts/fixtures/")), `${host}: reads the contract fixtures the engine includes`);
+    const build = w.setup.find((s) => s.cmd === "pnpm build");
+    assert.deepEqual(build.outputs, ["dist"], `${host}: the front-end build declares dist`);
+  }
 });
