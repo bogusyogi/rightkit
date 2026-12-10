@@ -2,6 +2,8 @@
 
 ## 0.10.25
 
+- `OwnerApp::storage(key, window)` reads one page `localStorage` key through the owner door's `storage` order (rightkit-control 0.6.5). The app must name the key readable; any other key is refused with `not_allowed` (proposal 26, orthic#36).
+
 - A Linux run's private session (no `DISPLAY` and `DBUS_SESSION_BUS_ADDRESS` from the caller) also starts an unlocked Secret Service (`gnome-keyring-daemon --foreground --unlock --components=secrets`) on its private bus, and gives the app its own `0700` `XDG_RUNTIME_DIR`, removed when the runner exits. An app that saves a secret through `rightkit-credentials` no longer answers `keychain_unavailable`, and a first-run journey keeps the hidden-run focus report that the caller's session loses (orthic#36 item 4).
 - The keyring lives in the account's data folder (`$XDG_DATA_HOME/rightkit-qa/keyring`, else `~/.local/share/rightkit-qa/keyring`), so a secret saved in one run is there in the next and matches the connection a set-up profile carries. Its unlock password is random, made on first use, kept in a `0600` file in that folder and handed to the daemon on stdin; nothing prints it. A run on the caller's session is unchanged.
 - The Linux app's private home is now kept per QA home (`rkqa-linux-home` beside the run directory), not per launch. Each launch had a new run directory and so a new, empty home, and a restart lost the app's own state, for example the first-run legal receipt. A fresh start still empties it.

@@ -814,7 +814,7 @@ impl OwnerApp {
         }
         let replayable = matches!(
             method,
-            "health" | "dom" | "timing" | "ax" | "screenshot" | "move" | "lease_status"
+            "health" | "dom" | "timing" | "storage" | "ax" | "screenshot" | "move" | "lease_status"
         );
         if is_input(method) {
             if let Some((epoch, sequence)) = *self.lease.lock().unwrap() {
@@ -952,6 +952,16 @@ impl OwnerApp {
         }
         let v = self.json("dom", p)?;
         Ok(serde_json::from_value(v)?)
+    }
+
+    /// The page `localStorage` value of `key`, or `None` when it is unset. The app must name the
+    /// key readable (`rightkit_control::Control::readable_storage_keys`); any other key is refused
+    /// with `not_allowed`.
+    pub fn storage(&self, key: &str, window: Option<&str>) -> Result<Option<String>> {
+        let mut p = base(window);
+        p["key"] = json!(key);
+        let v = self.json("storage", p)?;
+        Ok(v.get("value").and_then(Value::as_str).map(str::to_owned))
     }
 
     pub fn timing(&self, window: Option<&str>) -> Result<Value> {
