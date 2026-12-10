@@ -412,6 +412,15 @@
       return JSON.stringify({ ok: true, count: els.length, matches: shown });
     }
     if (op === 'timing') return JSON.stringify(timing());
+    if (op === 'storage') {
+      var stored = null;
+      try {
+        stored = window.localStorage.getItem(String(request.key));
+      } catch (e) {
+        fail('storage_unavailable', String((e && e.message) || e));
+      }
+      return JSON.stringify({ ok: true, key: String(request.key), value: stored });
+    }
     if (op === 'locate') {
       var found = resolve(request.locator);
       if (found.length !== 1) return JSON.stringify({ ok: true, count: found.length });
