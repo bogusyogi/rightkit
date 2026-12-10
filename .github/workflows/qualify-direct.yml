@@ -17,7 +17,7 @@ on:
         type: boolean
         default: true
       seed_rust_cache:
-        description: "Passed to publish.yml: true lets a crate verify with no Rust build cache build cold and write it. Owner-approved seeding only (orthic#36 proposal 14, D15)."
+        description: "Passed to publish.yml: true lets a crate verify with no Rust build cache build cold and write it. Seeding only on a publish that is happening anyway, with its estimate (under 60 minutes) posted first (orthic#36 proposal 42, G16, G18, O9; D15)."
         type: boolean
         default: false
 
@@ -157,7 +157,7 @@ jobs:
             echo "::warning::RK_CACHE_SEED: $why; building cold to seed it, as this dispatch was approved to."
             exit 0
           fi
-          echo "::error::RK_CACHE_MISS (D15): $why. Nothing was compiled. Bring this to the owner; an approved seeding run sets seed_rust_cache=true."
+          echo "::error::RK_CACHE_MISS (D15): $why. Nothing was compiled. Post the miss and its digest on the board (bogusyogi/orthic#36); the cache is seeded only by a publish that is happening anyway, with seed_rust_cache=true and its estimate (under 60 minutes) posted first. No dispatch only to fill a cache."
           exit 1
       - name: Install the pinned Cargo scan tools
         uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
