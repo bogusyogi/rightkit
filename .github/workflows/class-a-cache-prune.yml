@@ -1,0 +1,53 @@
+name: class-a-cache-prune
+run-name: class-a-cache-prune ${{ github.event.workflow_run.head_sha }}
+# Proposal 25 (bogusyogi/orthic#36). Each green push to main saves the RustRight gate's Class A home (about 333 MB) under
+# a key that names its commit (ci.yml hygiene, "Keep the gate's Class A results for the next run"). Nothing removed the
+# older ones, so they piled up until GitHub evicted caches by age, the ones in use included. After a green main run of
+# ci.yml, this deletes the Class A entries that run's save superseded, and nothing else:
+# - only keys that start rk-gate-class-a-Linux- on refs/heads/main (hygiene runs on Linux only); never a release, Rust
+#   build or pnpm cache;
+# - only entries older than the run's own entry, which must be there: without it nothing is deleted and the job fails;
+# - entries newer than it (a later main run that already saved) are kept.
+# It is its own workflow, not a ci.yml job: ci.yml is a global input of the CI plan, which refuses a change to it unless
+# every unit runs. It checks nothing out and runs no repository code; it is the only place with `actions: write`.
+on:
+  workflow_run:
+    workflows: [rightkit-shared-ci]
+    types: [completed]
+    branches: [main]
+permissions: {}
+concurrency:
+  group: class-a-cache-prune
+  cancel-in-progress: false
+jobs:
+  prune:
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete the Class A entries this run's save superseded
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFIX: rk-gate-class-a-Linux-
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          keys="$(gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$PREFIX" --sort created_at --order desc --limit 100 --json key --jq '.[].key')"
+          if ! printf '%s\n' "$keys" | grep -qx -- "${PREFIX}.*-${HEAD_SHA}"; then
+            echo "::error::No Class A entry for ${HEAD_SHA} on main; nothing deleted."
+            exit 1
+          fi
+          older=false
+          while read -r key; do
+            [ -n "$key" ] || continue
+            if [ "$older" = true ]; then
+              gh cache delete "$key" --repo "$GITHUB_REPOSITORY"
+              echo "deleted $key"
+            else
+              echo "kept $key"
+              case "$key" in *"-${HEAD_SHA}") older=true ;; esac
+            fi
+          done <<< "$keys"
