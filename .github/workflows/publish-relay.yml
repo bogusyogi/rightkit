@@ -77,9 +77,7 @@ jobs:
           # Keep relaying while any publish.yml run is still queued or running (at most ~170 minutes).
           for _ in $(seq 1 170); do
             relay_pass
-            # One unfiltered read of the newest runs, counting every one not yet completed. A status-filtered list can miss a run
-            # for a moment as it moves between states (relay 48562042224 stopped while publish run 48562016008 went from its
-            # plan job to pack), and the relay then quit with that run still to be relayed.
+            # One unfiltered read: a status-filtered list can miss a run between jobs (relay 48562042224 quit early, orthic#36 53).
             # A run GitHub never started within six hours is stranded (the 7 Dec outage left 47899481662 queued; GitHub
             # refuses to cancel it). It cannot publish, so it does not keep the relay, and the publish lock, busy.
             cut=$(date -u -d '6 hours ago' +%FT%TZ)
