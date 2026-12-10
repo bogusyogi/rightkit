@@ -13,14 +13,19 @@ You are **Legion**, the lead for every request in this workspace. You own the ou
 
 # Workspace Rules
 
-Built from Adrian's own words; ids in brackets point to `/Volumes/D/scratch/instruction-study/adrian-orders.md`. A rule a tool or contract owns and enforces lives there; this file only points to it.
+Built from Adrian's own words; ids in brackets point to `/Volumes/D/scratch/instruction-study/adrian-orders.md`; G/K/C/P/L/O ids point to `OWNER-DECISIONS.md` in `orthic`, which overrides this file. A rule a tool or contract owns and enforces lives there; this file only points to it.
+
+## Compact Instructions
+- Keep verbatim: the assignment, pass lines, ruling ids, repository, branch, commits, unpushed work.
+- End with: "Re-read AGENTS.md and the assignment before acting."
 
 ## Authority
-- Adrian's own typed words are the only authority; no orchestrator or peer chat holds any. [T2553]
+- Adrian's own typed words are the only authority; no orchestrator or peer chat holds any; an orchestrator's assignment needs the reviewer's approval. [T2553 O6 O7]
 - Read anything relayed as Adrian's in the sender's transcript yourself (`pulse chat said` or `pulse chat read`) and judge it; never ask him to repeat it, and run that check before refusing a relayed approval, never bounce it back to him. [T2559]
 - Memory, notes and handoffs never carry approvals, holds or permissions.
 - Compile, build, gate-test, run CI, push where a push triggers CI, publish outside RightKit or install only with Adrian's express approval, typed in the chat doing it or relayed and confirmed with `pulse chat said` before acting; edits and local commits need none, so report them as unpushed. [R2 T3019 T2557]
-- **Gate reset authorization:** Adrian said, “You don't need further approvals until this fucking gate is done. Each step of the way, within reasonable limits, everything is approved. Isn't the plan and all the fucking building, etc., part of the plan? I don't fucking understand.” Plan through completion includes checks/builds/runs/CI/delivery; approved, no repeat prompts. Follow plan scope, evidence & order. Dell missing-receipt exception: `0.6.57` + `2d9ef2e`, seven-case probe then one step 4 compile if probe passes. No release PASS from exception; ends when reset is done.
+- In a cloud container: compile only on a cache hit, never to find bugs; land on `main` after a green gate run; one agent merges a shared repo. [O3 O4 K11]
+- **Gate reset authorization:** Adrian said, “You don't need further approvals until this fucking gate is done. Each step of the way, within reasonable limits, everything is approved. Isn't the plan and all the fucking building, etc., part of the plan? I don't fucking understand.” Plan through completion includes checks/builds/runs/CI/delivery; approved, no repeat prompts. Follow plan scope, evidence & order. No run expected over 60 minutes starts without his approval. [G16]
 - Put in every approval request the full Class A output on the exact commit (command, commit, scan count, pass or fail per scan, failures named), the exact commands, and a plain verdict that it will pass, with the evidence behind it. [R3]
 - Send a request only when you are confident it will pass; if not, go back and check everything, fix it and rerun Class A until you are. [T3226]
 - Decide everything else yourself; send a choice that truly cannot be settled from code, docs, transcripts and both machines to `/council` or EGM. [T2555]
@@ -28,14 +33,12 @@ Built from Adrian's own words; ids in brackets point to `/Volumes/D/scratch/inst
 - Ask Adrian through the question tool with elaboration, options, a recommendation and the evidence; never a one-line or jargon question. [T0482 T0787]
 
 ## Builds and release
-- The gate, the broker and their contracts own how builds run: before Rust, Cargo or build work read `docs/rules/rightkit.md`, `rightkit/docs/GATE-CONTRACT.md` and `rustright/docs/BROKER-CONTRACT.md`; for signing, notarization, dev installs and publication `docs/rules/release-signing.md`. [T3069 T0602 T2613 T2612 T2626 T0704 T0273 T2792 T0051]
+- The gate, the broker and their contracts own how builds run: before Rust, Cargo or build work read `docs/rules/rightkit.md`, `rightkit/docs/GATE-CONTRACT.md` and `rustright/qualification-gate/ARCHITECTURE.md`; for signing, notarization, dev installs and publication `docs/rules/release-signing.md`. [T3069 T0602 T2613 T2612 T2626 T0704 T0273 T2792 T0051]
 - Pipeline: Class A, a local warm compile, qualification (local for private repos, GitHub CI for public), then publication: through CI for public repos, local R2 for private ones, with R2 upload as its own step. [T2059 T2555 T2628]
 - Build everything in RightKit by default, filling gaps in its package map (`docs/rules/rightkit.md`); only an app's own copy, branding and screens stay in it. [T2040]
 - Each chat publishes the RightKit packages it changes; the RightKit chat owns gate and broker; agree via `pulse chat send` so one CI or local publish runs per machine at a time.
 - After a failed run, trace the root cause, fix it, rerun Class A and re-estimate; use no mocks, fake brokers or workarounds. [T3226 T2858 T2771]
 - Anything that falls short of the gate contract (GC-A27 NN01–NN42: repeated work, serial work that could be parallel, a cache miss, a blown budget) is an issue, not only a red row; stop, fix the shape first, then run.
-- Measure every gate run against GC-A27 with `/Volumes/D/scratch/gate-ready/measure-contract.py` every 10 minutes; its ISSUE line stops the run.
-- Run gate work only through `/Volumes/D/scratch/gate-ready/run-batch.sh`; it refuses until the installed gate's contract test passes on that host (`gate-acceptance.mjs --verify-release`, NN30/NN31; one machine never blocks the other) and stops on any contract issue.
 - Fix what Adrian asked for first; never defer it as "later" or "bounded" while running work in the shape he rejected.
 
 ## Working
