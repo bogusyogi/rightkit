@@ -2160,7 +2160,11 @@ mod exec_grant_tests {
     // The confinement switch is process-wide; the tests that flip it run one at a time.
     static CONFINEMENT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    fn run_confined(config: &SandboxConfig, program: &Path, args: &[&str]) -> std::io::Result<bool> {
+    fn run_confined(
+        config: &SandboxConfig,
+        program: &Path,
+        args: &[&str],
+    ) -> std::io::Result<bool> {
         let mut command = std::process::Command::new(program);
         command.args(args);
         config.confine(&mut command)?;
@@ -2168,7 +2172,9 @@ mod exec_grant_tests {
     }
 
     fn each_confinement(check: impl Fn()) {
-        let _guard = CONFINEMENT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _guard = CONFINEMENT
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let before = crate::shell::sandbox_policy_confinement();
         for policy in [false, true] {
             crate::shell::set_sandbox_policy_confinement(policy);
