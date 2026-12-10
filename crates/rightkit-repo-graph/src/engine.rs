@@ -2040,12 +2040,20 @@ fn incremental_partial(
                     }
                 }
             }
+            let read = |path: &str| -> Option<graph::FileRecord> {
+                observed
+                    .get(path)
+                    .or_else(|| hydrated.get(path))
+                    .cloned()
+                    .or_else(|| stable_explicit_file(root, path).ok().flatten())
+            };
             framework = crate::framework_refresh::batches(
                 view.connection(),
                 &mut facts_by_path,
                 &scope,
                 &files,
                 &after_paths,
+                &read,
             )?;
         }
     }
