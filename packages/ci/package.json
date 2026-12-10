@@ -26,7 +26,7 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "test": "node --test pack-smoke.test.mjs dev-build-removed.test.mjs release-candidate-fetch.test.mjs"
+    "test": "node --test pack-smoke.test.mjs dev-build-removed.test.mjs release-candidate-fetch.test.mjs incremental-cache.test.mjs"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",

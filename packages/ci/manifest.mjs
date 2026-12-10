@@ -858,6 +858,164 @@ function rustCacheKeyLine(manifest, lane) {
   return suffix === undefined ? "" : `          key: ${lane}-${suffix}`;
 }
 
+/**
+ * The ci job's Rust build cache (orthic#36 FAULT-LIST row 18).
+ *
+ * Without ciIncremental: Swatinem/rust-cache with sccache beside it, unchanged.
+ *
+ * With ciIncremental (CARGO_INCREMENTAL=1, so no sccache): Swatinem/rust-cache never saves again on an exact key hit, so
+ * every run restored the first target saved after a Cargo.lock change and the gap grew with every commit. Now:
+ * - restore the newest entry of the same OS and toolchain (same Cargo.lock first);
+ * - a miss stops the job and says why (D15), unless an owner-approved seeding run dispatched ci.yml with seed_rust_cache;
+ * - on the default branch (a push, or that seeding dispatch), save under a per-run key only when the run compiled
+ *   something, then delete this OS and toolchain's older entries, so the repository holds one entry per OS
+ *   (about 2 GB each for Legion, 7572424836) instead of one per push.
+ */
+const RUST_CACHE_PATHS = (workspaces) => [
+  "            ~/.cargo/registry/index/",
+  "            ~/.cargo/registry/cache/",
+  "            ~/.cargo/git/db/",
+  ...workspaces.map((workspace) => `            ${rustTargetDir(workspace)}`),
+];
+const rustTargetDir = (workspace) => (workspace === "." ? "target" : `${workspace}/target`);
+const RUST_CACHE_PIN = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0";
+const RUST_CACHE_SAVES = "github.ref_name == github.event.repository.default_branch && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.seed_rust_cache))";
+function rustCacheKeys(artifactPrefix) {
+  const toolchain = `${artifactPrefix}-rust-\${{ runner.os }}-\${{ steps.rust-toolchain-id.outputs.id }}`;
+  const lock = `${toolchain}-\${{ hashFiles('**/Cargo.lock') }}`;
+  return { toolchain, lock, key: `${lock}-\${{ github.run_id }}-\${{ github.run_attempt }}` };
+}
+function ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLine) {
+  if (manifest.ciIncremental !== true) {
+    return [
+      "      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2",
+      "        if: steps.rust-changes.outputs.required == 'true'",
+      "        with:",
+      "          workspaces: |",
+      ...rustWorkspaces.map((workspace) => `            ${workspace} -> target`),
+      `          shared-key: ${artifactPrefix}-rust`,
+      "          add-job-id-key: false",
+      ...(cacheKeyLine ? [cacheKeyLine] : []),
+      "          cache-workspace-crates: false",
+      "          cache-on-failure: true",
+      "          save-if: \${{ github.event_name != 'pull_request' }}",
+      "",
+    ].join("\n");
+  }
+  const keys = rustCacheKeys(artifactPrefix);
+  return [
+    "      - name: Name the Rust toolchain for the build cache key",
+    "        id: rust-toolchain-id",
+    "        if: steps.rust-changes.outputs.required == 'true'",
+    "        shell: bash",
+    // Each workspace's own rustc: a workspace's rust-toolchain.toml (Legion's engine/) applies only inside it (orthic#36, A25).
+    "        env:",
+    `          WORKSPACES: ${rustWorkspaces.join(" ")}`,
+    "        run: |",
+    "          set -euo pipefail",
+    "          # shellcheck disable=SC2086",
+    "          id=\"$(for w in $WORKSPACES; do (cd \"$w\" && rustc -Vv); done | sha256sum | cut -c1-16)\"",
+    "          echo \"id=$id\" >> \"$GITHUB_OUTPUT\"",
+    "      - name: Restore the Rust build cache of the newest default-branch run",
+    "        id: rust-cache",
+    "        if: steps.rust-changes.outputs.required == 'true'",
+    `        uses: actions/cache/restore@${RUST_CACHE_PIN}`,
+    "        with:",
+    "          path: |",
+    ...RUST_CACHE_PATHS(rustWorkspaces),
+    `          key: ${keys.key}`,
+    "          restore-keys: |",
+    `            ${keys.lock}-`,
+    `            ${keys.toolchain}-`,
+    // D15: "if cash misses, it should stop, and I need to know why".
+    "      - name: Stop on a Rust build cache miss (D15)",
+    "        if: steps.rust-changes.outputs.required == 'true'",
+    "        shell: bash",
+    "        env:",
+    "          MATCHED: \${{ steps.rust-cache.outputs.cache-matched-key }}",
+    // Cold admission is explicit (reviewer, 7580608696): only a dispatch with seed_rust_cache, which the owner approves
+    // for that run, builds cold, on any ref; so a toolchain change is admitted by dispatching its own branch. There is
+    // no label or push route. Only the default branch saves (RUST_CACHE_SAVES), so a branch's seeding run seeds nothing.
+    "          SEED: \${{ github.event_name == 'workflow_dispatch' && inputs.seed_rust_cache }}",
+    `          PREFIX: ${keys.toolchain}-`,
+    "        run: |",
+    "          set -euo pipefail",
+    "          touch \"$RUNNER_TEMP/rust-cache-restored\"",
+    "          if [ -n \"$MATCHED\" ]; then echo \"Rust build cache restored from $MATCHED\"; exit 0; fi",
+    "          why=\"no entry under $PREFIX: never seeded, evicted after 7 days unused, or the toolchain changed\"",
+    "          if [ \"$SEED\" = \"true\" ]; then echo \"::warning::RK_CACHE_SEED: $why; building cold to seed it, as this dispatch was approved to.\"; exit 0; fi",
+    "          echo \"::error::RK_CACHE_MISS (D15): $why. Nothing was compiled. Bring this to the owner; only a seeding run the owner approved (this workflow dispatched on this ref with seed_rust_cache=true) builds cold, and only on the default branch does it save.\"",
+    "          exit 1",
+    "",
+  ].join("\n");
+}
+function ciRustCacheSave(manifest, artifactPrefix, rustWorkspaces) {
+  if (manifest.ciIncremental !== true) return "";
+  const keys = rustCacheKeys(artifactPrefix);
+  const targets = rustWorkspaces.map(rustTargetDir).join(" ");
+  return [
+    "",
+    "      - name: Did this run compile anything",
+    "        id: rust-cache-changed",
+    `        if: \${{ always() && steps.rust-changes.outputs.required == 'true' && ${RUST_CACHE_SAVES} }}`,
+    "        shell: bash",
+    "        env:",
+    `          TARGETS: ${targets}`,
+    "        run: |",
+    "          set -euo pipefail",
+    "          changed=false",
+    "          # shellcheck disable=SC2086",
+    "          if [ -f \"$RUNNER_TEMP/rust-cache-restored\" ] && find $TARGETS -newer \"$RUNNER_TEMP/rust-cache-restored\" -type f -print -quit 2>/dev/null | grep -q .; then changed=true; fi",
+    "          echo \"changed=$changed\" >> \"$GITHUB_OUTPUT\"",
+    "          echo \"Rust build cache: compiled since the restore: $changed (an unchanged target is not saved again)\"",
+    "      - name: Save the Rust build cache for the next run",
+    "        id: rust-cache-save",
+    "        if: \${{ always() && steps.rust-cache-changed.outputs.changed == 'true' }}",
+    `        uses: actions/cache/save@${RUST_CACHE_PIN}`,
+    "        with:",
+    "          path: |",
+    ...RUST_CACHE_PATHS(rustWorkspaces),
+    `          key: ${keys.key}`,
+    
+  ].join("\n");
+}
+
+/**
+ * ciIncremental: the prune runs in its own job (orthic#36 7573345560), so the ci job, which runs pull-request code and the
+ * repository's build scripts, keeps `contents: read`. This job checks nothing out and runs no repository code; it holds
+ * `actions: write` only to delete cache entries, and only on a default-branch push or an approved seeding dispatch, and only after every ci leg succeeded (proposal 25).
+ * It keeps the newest entry of each OS and toolchain and deletes the rest, so the repository holds at most one entry per
+ * OS and toolchain; an older toolchain's entry stays for open pull requests until GitHub evicts it after 7 days unused.
+ */
+function ciRustCachePruneJob(manifest, artifactPrefix) {
+  if (manifest.ciIncremental !== true) return "";
+  return [
+    "  rust-cache-prune:",
+    "    needs: [ci]",
+    `    if: \${{ needs.ci.result == 'success' && ${RUST_CACHE_SAVES} }}`,
+    "    runs-on: ubuntu-24.04",
+    "    timeout-minutes: 5",
+    "    permissions:",
+    "      actions: write",
+    "    steps:",
+    "      - name: Keep only the newest Rust build cache of each OS and toolchain",
+    "        shell: bash",
+    "        env:",
+    "          GH_TOKEN: \${{ github.token }}",
+    `          PREFIX: ${artifactPrefix}-rust-`,
+    "        run: |",
+    "          set -euo pipefail",
+    "          seen=\" \"",
+    "          while read -r key; do",
+    "            group=\"$(printf '%s\\n' \"$\{key#\"$PREFIX\"}\" | cut -d- -f1-2)\"",
+    "            case \"$seen\" in",
+    "              *\" $group \"*) gh cache delete \"$key\" --repo \"$GITHUB_REPOSITORY\"; echo \"deleted $key\" ;;",
+    "              *) seen=\"$seen$group \"; echo \"kept $key\" ;;",
+    "            esac",
+    "          done < <(gh cache list --repo \"$GITHUB_REPOSITORY\" --ref \"$GITHUB_REF\" --key \"$PREFIX\" --sort created_at --order desc --limit 100 --json key --jq '.[].key')",
+  ].join("\n");
+}
+
 /** ciIncremental: Xcode DerivedData cache step (leading newline; "" when unset). */
 function derivedDataStep(manifest) {
   if (manifest.ciIncremental !== true) return "";
@@ -1890,6 +2048,13 @@ export function buildRenderContext(manifest, repoPath, lane = "ci") {
     CI_JOB_CONCURRENCY: manifest.concurrency?.mainPushes === "queue" ? "" : ciJobConcurrency(manifest),
     ...gateShardContext(manifest, pm),
     RUST_CACHE_KEY: cacheKeyLine ? `${cacheKeyLine}\n` : "",
+    CI_RUST_CACHE_RESTORE: ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLine),
+    CI_RUST_CACHE_SAVE: ciRustCacheSave(manifest, artifactPrefix, rustWorkspaces),
+    // ciIncremental: an owner-approved seeding run dispatches ci.yml (D15).
+    CI_DISPATCH_TRIGGER: manifest.ciIncremental === true
+      ? "\n  workflow_dispatch:\n    inputs:\n      seed_rust_cache:\n        description: \"Owner-approved seeding only (D15): build cold on this ref when no Rust build cache exists; only the default branch saves it\"\n        type: boolean\n        default: false"
+      : "",
+    CI_RUST_CACHE_PRUNE_JOB: ciRustCachePruneJob(manifest, artifactPrefix),
   };
 
   // Every key below is populated ONLY when its source manifest section is

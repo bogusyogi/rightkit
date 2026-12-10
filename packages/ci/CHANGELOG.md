@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **`ciIncremental`: the ci job's Rust build cache follows the default branch, stops on a miss, and keeps one entry per OS (orthic#36 FAULT-LIST row 18).** With `ciIncremental: true` the template turns sccache off (it refuses `CARGO_INCREMENTAL=1`). The target was then cached by `Swatinem/rust-cache`, which never saves again on an exact key hit, so every run restored the first target saved after a Cargo.lock change. Legion's entries were 2,072 MB and 2,043 MB, "full match" every run. The ci job now:
+  - names the toolchain for the key: `rustc -Vv` run inside each `rustCache.workspaces` folder, hashed, because a workspace's own `rust-toolchain.toml` (Legion's is `engine/`) applies only there. Checked by rendering Legion's real `.rightgit.json` (orthic#36 A25);
+  - restores with `actions/cache/restore` from the newest entry with the same OS, toolchain and Cargo.lock, else the newest with the same OS and toolchain;
+  - **stops on a miss (D15)** with `RK_CACHE_MISS` and the reason, before anything compiles. A new `workflow_dispatch` trigger with the boolean input `seed_rust_cache` (default false) lets an owner-approved seeding run build cold;
+  - on the default branch (a push, or that seeding dispatch), saves with `actions/cache/save` under a key ending in the run id and attempt, **only when a file under a target changed since the restore**;
+  - admits a cold build only explicitly (reviewer, orthic#36 7580608696): a dispatch with `seed_rust_cache`, approved by the owner for that run, on any ref. A toolchain change is admitted by dispatching its own branch; only the default branch saves. There is no label or push route.
+
+  A new `rust-cache-prune` job (needs `ci`, runs only when every ci leg succeeded; default-branch pushes and seeding dispatches only; `permissions: actions: write` and nothing else; no checkout and no repository code) keeps the newest entry of each OS and toolchain and deletes the rest with `gh cache delete`. So the repository holds one entry per OS and toolchain instead of one per push; an older toolchain's entry stays for open pull requests until GitHub evicts it after 7 days unused. The `ci` job, which builds pull-request code, keeps `contents: read`.
+
+  The paths are the Cargo registry index and cache, `~/.cargo/git/db` and each `rustCache.workspaces` target. `rustCache.keySuffix` has no effect with `ciIncremental`. A manifest without `ciIncremental` renders byte-identically. New test `incremental-cache.test.mjs`. The first run after an app takes this change misses (the new key cannot read the old rust-cache entry), so it needs one approved seeding dispatch per OS.
+
 ## 0.4.1
 
 - **The `release-candidate` lane's check job fetches the default branch before the gate (orthic#36).** A `release-candidate` run is always a `workflow_dispatch` that checks out only `inputs.source_revision` at depth 2. The step that fetches `origin/<defaultBranch>` was emitted for the `ci` lane only, so `lint-waiver-added` (G30) failed on every rust-hybrid release dispatch with "Not a valid object name origin/main" (Orthic-Labs/legion run 48414260076). The step is now emitted for `ci` and `release-candidate`, still guarded by `if: github.event_name == 'workflow_dispatch'`. The two `pull_request` steps stay in `ci` only. New test `release-candidate-fetch.test.mjs`. `ci.yml` renders byte-identically to 0.4.0; `release-candidate.yml` gains the one step in its check job.
