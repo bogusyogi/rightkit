@@ -2,6 +2,9 @@
 
 ## 0.10.25
 
+- `OwnerApp::drop_files(paths, target, window)` and `OwnerApp::drop_text(text, target, window)`: a real system drag and drop onto the app, started outside it (`os_drop`, proposal 26b, verdict 36 §2 on orthic#36). On Linux (X11) this process is the drag source. It presses the real pointer in a window of its own, moves it onto the target's centre through XTest, releases it, and speaks XDND 5 with the target. The returned `DropReport` keeps the target's own `XdndStatus` (accept bit, action), whether the drop or a leave was sent, the data types the target read, and its `XdndFinished`. A report without a system status is never a drop (`system_answered`). Files are offered as `text/uri-list` and must be regular files under the system temp directory; reports and errors name them by file name only. Windows and macOS return an error and drag nothing until their native handoffs land. New Linux dependency: `x11rb` 0.13 (pure Rust, `xtest` feature).
+- `DomMatch::rect()` returns the box as `(x, y, width, height)`.
+
 - `OwnerApp::storage(key, window)` reads one page `localStorage` key through the owner door's `storage` order (rightkit-control 0.6.5). The app must name the key readable; any other key is refused with `not_allowed` (proposal 26, orthic#36).
 
 - A Linux run's private session (no `DISPLAY` and `DBUS_SESSION_BUS_ADDRESS` from the caller) also starts an unlocked Secret Service (`gnome-keyring-daemon --foreground --unlock --components=secrets`) on its private bus, and gives the app its own `0700` `XDG_RUNTIME_DIR`, removed when the runner exits. An app that saves a secret through `rightkit-credentials` no longer answers `keychain_unavailable`, and a first-run journey keeps the hidden-run focus report that the caller's session loses (orthic#36 item 4).

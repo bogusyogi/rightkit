@@ -84,6 +84,8 @@ path = "src/bin/right-ctl-pass.rs"
 [target.'cfg(target_os = "linux")'.dependencies]
 ring = "0.17"
 libc = "0.2"
+# The drag source of `os_drop`: XDND and XTest over a pure-Rust X connection (no libxcb).
+x11rb = { version = "0.13", default-features = false, features = ["xtest"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging", "Win32_Security_Credentials"] }
