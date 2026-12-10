@@ -77,6 +77,7 @@ import { frozenManifestProblems, packageIdentity } from "./ci/published-manifest
 import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
 import { buildScriptScopeProblems } from "./ci/build-script-scope.mjs";
 import { classACoverageProblems } from "./ci/class-a-coverage.mjs";
+import { PUBLISH_ROUTE_CHECKS } from "./ci/publish-preflight.mjs";
 
 // What scripts that call preflight, and its tests, take from it (scripts/retire-rightkit-alias.mjs).
 export { RETIRED_ALIAS_EXEMPT, applyBaseline, baselineKnown, cargoTestTargets, isGeneratedFile, retireAliasText } from "../packages/release/app-check.mjs";
@@ -776,6 +777,24 @@ function classACoverage({ root, files }) {
 const appRule = (id) => APP_RULES.find((rule) => rule.id === id) ?? (() => { throw new Error(`packages/release/app-check.mjs has no rule ${id}`); })();
 const APP_RULES_FIRST = ["eol-policy", "file-url", "retired-alias"];
 
+/** G37: a push that touches the workflows or the CI scripts runs the publish route's own contract (scripts/ci/publish-preflight.mjs),
+ * the checks CI's publish-route job and publish.yml's plan job run. Read-only and seconds long; before this a change could pass
+ * preflight and Class A and fail only in CI (rightkit#2206's first run; orthic#36 proposal 75). */
+export const PUBLISH_ROUTE_PATHS = Object.freeze([".github/workflows/", "scripts/ci/"]);
+export function publishRouteContract({ root, repo = REPO, commit = "HEAD", range = pushRange({ repo, commit }), checks = PUBLISH_ROUTE_CHECKS, spawn = spawnSync }) {
+  if (!range) return [];
+  const changed = (range.one(["diff", "--name-only", range.base, range.head]) ?? "").split("\n").filter(Boolean);
+  if (!changed.some((f) => PUBLISH_ROUTE_PATHS.some((p) => f.startsWith(p)))) return [];
+  const out = [];
+  for (const [command, args] of checks) {
+    const r = spawn(command === "node" ? process.execPath : command, args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    if (r.status === 0) continue;
+    const text = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim().split("\n").slice(-12).join("\n");
+    out.push({ problem: `the publish route's contract fails: ${command} ${args.join(" ")} (exit ${r.status ?? r.error?.code}): ${text}`, fix: "fix the workflow or script so `node scripts/ci/publish-preflight.mjs` passes, then commit" });
+  }
+  return out;
+}
+
 export const RULES = Object.freeze([
   appRule("eol-policy"),
   { id: "eol-pinned", gap: "G25", run: eolPinned },
@@ -796,6 +815,7 @@ export const RULES = Object.freeze([
   { id: "release-switch-reads", gap: "G32", run: releaseSwitchReads },
   { id: "build-script-scope", gap: "G35", run: buildScriptScope },
   { id: "class-a-coverage", gap: "G36", run: classACoverage },
+  { id: "publish-route-contract", gap: "G37", run: (o) => publishRouteContract(o) },
   appRule("retired-alias"),
   // G13-G22, the app defects, in app-check's order.
   ...APP_RULES.filter((rule) => !APP_RULES_FIRST.includes(rule.id)),

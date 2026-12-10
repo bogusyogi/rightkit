@@ -2101,6 +2101,12 @@ export async function runTestBinaries({ scan, binaries, spawn, env, limitMs, sig
 }
 
 export const RUN_SCRIPT_LIMIT_BYTES = 3800;
+export function runScriptLimitProblem(scan, ctx) {
+  if (!scan?.runScriptLimit) return null;
+  const { files, bytes } = scan.runScriptLimit;
+  const over = files.flatMap((file) => { try { return oversizedRunScripts(ctx.read(file), file, bytes); } catch { return [`${file}: unreadable`]; } });
+  return over.length ? `run: scripts over ${bytes} bytes (actionlint 1.7.12 deadlocks on them, rhysd/actionlint#702; split the step): ${over.join("; ")}` : null;
+}
 export function oversizedRunScripts(text, file, limit = RUN_SCRIPT_LIMIT_BYTES) {
   const lines = String(text).split(/\r?\n/);
   const out = [];
@@ -3374,6 +3380,9 @@ export async function runScans(plan, options = {}) {
           let isDir = false; try { isDir = fs.statSync(counterpart).isDirectory(); } catch { isDir = false; }
           probeAt = isDir ? counterpart : cargoLiveRoot;
         }
+        // The run-script size is read from the committed files, so it is judged before the tool is looked for:
+        // a host without actionlint still names an oversized step (orthic#36 proposal 75).
+        const oversized = runScriptLimitProblem(s, ctx);
         const p = await probe(s.tool, probeAt);
         row.toolVersion = p.ok ? p.version : null;
         const advisoryTool = s.advisoryDb === "deny" ? "cargo-deny" : s.advisoryDb === "audit" ? "cargo-audit" : null;
@@ -3388,7 +3397,8 @@ export async function runScans(plan, options = {}) {
           if (d.identity) identities.push(d.identity);
         }
         if (identities.length) row.identities = identities.map((i) => ({ tool: i.tool, path: i.path, sha256: i.sha256, version: i.version, source: i.source }));
-        if (!p.ok) { status = "fail"; code = p.code ?? "TOOL_MISSING"; detail = p.code && p.code !== "TOOL_MISSING" ? `${p.code}: ${p.why}` : `required tool ${s.tool} is missing or not runnable (${p.why}); a required scan is never skipped`; }
+        if (oversized) { status = "fail"; code = "RUN_SCRIPT_TOO_LARGE"; detail = oversized; }
+        else if (!p.ok) { status = "fail"; code = p.code ?? "TOOL_MISSING"; detail = p.code && p.code !== "TOOL_MISSING" ? `${p.code}: ${p.why}` : `required tool ${s.tool} is missing or not runnable (${p.why}); a required scan is never skipped`; }
         else if (p.pinProblem) { status = "fail"; code = "TOOL_VERSION"; detail = `TOOL_VERSION: ${p.pinProblem} (at ${p.command})`; }
         else if (depTrust) { status = "fail"; code = depTrust.code; detail = `${depTrust.code}: ${s.tool} needs ${depTrust.dep}: ${depTrust.why}`; }
         else if (missingDep) { status = "fail"; code = "TOOL_MISSING"; detail = `${s.tool} needs ${missingDep}, which is missing or not runnable; without it the scan would pass unchecked, so it fails`; }
@@ -3564,10 +3574,6 @@ export async function runScans(plan, options = {}) {
             args = args.map((a) => (a === "{advisoryDb}" ? advisory.dbDir : a === "{advisoryDenyConfig}" ? advisory.configPath : a === "{advisoryMetadata}" ? advisory.metadataPath : a));
           }
           let r;
-          if (s.runScriptLimit) {
-            const over = s.runScriptLimit.files.flatMap((file) => { try { return oversizedRunScripts(ctx.read(file), file, s.runScriptLimit.bytes); } catch { return [`${file}: unreadable`]; } });
-            if (over.length) return { ...row, status: "fail", code: "RUN_SCRIPT_TOO_LARGE", detail: `run: scripts over ${s.runScriptLimit.bytes} bytes (actionlint 1.7.12 deadlocks on them, rhysd/actionlint#702; split the step): ${over.join("; ")}` };
-          }
           let tscProject = null;
           if (args.includes(TSC_PROJECT)) {
             try { tscProject = writeTscProject({ contentRoot: rootDir(s.root), packageDir: path.join(rootDir(s.root), s.cwd ?? ""), workspace: s.tscWorkspace ?? [] }); }
