@@ -75,11 +75,25 @@ test("ciIncremental stops on a miss unless an approved seeding dispatch, and sav
   assert.ok(changed.includes("TARGETS: engine/target target"));
   const save = step(content, "Save the Rust build cache for the next run");
   assert.ok(save.includes("steps.rust-cache-changed.outputs.changed == 'true'"), "an unchanged target is not saved again");
-  const prune = step(content, "Keep only the newest Rust build cache of this OS and toolchain");
-  assert.ok(prune.includes("steps.rust-cache-save.outcome == 'success'"), "prunes only after a successful save");
-  assert.ok(prune.includes('gh cache delete "$key"') && prune.includes('"$key" != "$KEEP"'), "deletes every older entry, never the new one");
-  const ciJob = content.slice(content.indexOf("\n  ci:\n"));
-  assert.ok(/\n    permissions:\n      contents: read\n      actions: write\n/.test(ciJob.slice(0, ciJob.indexOf("    steps:"))), "the ci job may delete caches");
+  // 7573345560 point 1: the ci job builds pull-request code, so it keeps contents: read; the prune is its own job.
+  const ciJob = content.slice(content.indexOf("\n  ci:\n"), content.indexOf("\n  rust-cache-prune:\n"));
+  assert.ok(!ciJob.includes("actions: write") && !ciJob.includes("gh cache delete"), "the ci job cannot delete caches");
+  const pruneJob = content.slice(content.indexOf("\n  rust-cache-prune:\n"));
+  assert.ok(pruneJob.includes("    needs: [ci]\n"));
+  assert.match(pruneJob, /    if: \$\{\{ always\(\) && github\.ref_name == github\.event\.repository\.default_branch && \(github\.event_name == 'push' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.seed_rust_cache\)\) \}\}\n/, "default-branch pushes and seeding dispatches only");
+  assert.ok(pruneJob.includes("    permissions:\n      actions: write\n    steps:"), "only actions: write, no contents");
+  assert.ok(!pruneJob.includes("actions/checkout") && !/\b(pnpm|npm|cargo|node) /.test(pruneJob), "checks out and runs no repository code");
+  assert.ok(pruneJob.includes("--sort created_at --order desc") && pruneJob.includes("cut -d- -f1-2"), "keeps the newest entry of each OS and toolchain");
+});
+
+test("ciIncremental lets a labelled toolchain change build cold once and stops every other miss", () => {
+  const content = renderCi({ ...base, ciIncremental: true });
+  const stop = step(content, "Stop on a Rust build cache miss (D15)");
+  assert.ok(stop.includes("contains(github.event.pull_request.labels.*.name, 'rust-toolchain-change') && 'HEAD^1'"), "a pull request needs the owner's label");
+  assert.ok(stop.includes("github.event_name == 'push' && github.event.before"), "the default-branch push that lands it");
+  assert.ok(stop.includes("-- rust-toolchain.toml rust-toolchain | grep -q ."), "only when the toolchain file changed");
+  assert.ok(stop.indexOf("RK_CACHE_SEED: $why; this $GITHUB_EVENT_NAME changes the Rust toolchain") < stop.indexOf("RK_CACHE_MISS (D15)"), "warns why before building cold");
+  assert.ok(content.indexOf("fetch-depth: 0") < content.indexOf("Stop on a Rust build cache miss"), "the diff base is in the checkout");
 });
 
 test("a manifest without ciIncremental keeps rust-cache and sccache and saves nothing extra", () => {
@@ -90,5 +104,6 @@ test("a manifest without ciIncremental keeps rust-cache and sccache and saves no
   assert.ok(!content.includes("rust-toolchain-id"));
   assert.ok(!content.includes("\n  workflow_dispatch:"), "no dispatch trigger");
   assert.ok(!content.includes("Stop on a Rust build cache miss"));
+  assert.ok(!content.includes("rust-cache-prune") && !content.includes("actions: write\n    steps:\n      - uses: actions/checkout"), "no prune job, no write permission");
   assert.ok(content.includes("'sccache'"));
 });
