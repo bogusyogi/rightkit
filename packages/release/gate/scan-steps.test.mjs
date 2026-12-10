@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { CLASS_A_RULES, generateSteps, plan, scanCommand } from "./scan-steps.mjs";
+import { CLASS_A_RULES, generateSteps, libraryOf, plan, scanCommand } from "./scan-steps.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const quiet = { out: () => {}, err: () => {} };
@@ -30,7 +30,8 @@ test("T57: the step list carries every planned row: each Class A row is a check 
     const stepCount = list.workspaces.reduce((n, w) => n + w.b.length + w.tests.length, 0);
     for (const w of list.workspaces) for (const step of w.b) assert.ok((step.match(/ --no-run\b/g) ?? []).length <= 1, `${host}: ${step}`);
     const rustTests = planned.scans.filter((x) => x.class === "B" && x.tool === "cargo" && x.args[0] === "test" && !x.args.includes("--no-run")).length;
-    assert.equal(stepCount, planned.scans.filter((x) => x.class === "B").length + rustTests, `${host}: one step per Class B row, and a Rust test row twice (built, then run)`);
+    const docRows = list.workspaces.reduce((n, w) => n + w.b.filter((c) => / cargo test .* --doc( |$)/.test(` ${c}`)).length, 0);
+    assert.equal(stepCount, planned.scans.filter((x) => x.class === "B").length + rustTests + docRows, `${host}: one step per Class B row, a Rust test row twice (built, then run), and its doctests once`);
   }
 });
 
@@ -38,7 +39,7 @@ test("a Rust test is built in b with --no-run and run in tests with the same wor
   const { list } = generateSteps(ROOT, { host: "linux" });
   for (const w of list.workspaces) {
     for (const t of w.tests.filter((c) => /(^| )cargo test /.test(c))) {
-      const built = t.replace(" --no-fail-fast", "").replace(/ -- .*$/, "").concat(" --no-run");
+      const built = t.replace(" --no-fail-fast", "").replace(/ -- .*$/, "").replace(/( --lib)? --bins --tests$/, "").concat(" --no-run");
       assert.ok(w.b.some((b) => b === built || b.startsWith(`${built} `) || b.replace(/ --no-run$/, "") === t.replace(" --no-fail-fast", "").replace(/ -- .*$/, "")), `built in b: ${t}`);
     }
     for (const step of [...w.b, ...w.tests].filter((c) => / cargo (build|check|clippy|test|doc) /.test(` ${c} `.replace(/^ [A-Z_]+=\S+/, " ")))) {
@@ -118,4 +119,40 @@ test("77: on this repository every Rust row of the step list sits in its crate's
     for (const step of [...w.b, ...w.tests]) assert.match(step, new RegExp(`(^|\\s)-p ${name}(\\s|$)`), `${w.id}: ${step}`);
     assert.ok(w.reads.includes("Cargo.lock") && w.reads.includes("Cargo.toml") && w.reads.includes("rust-toolchain.toml"), w.id);
   }
+});
+
+// orthic#36 proposal 85: `cargo test --no-run` builds no doctests, so a test row that ran them made rustdoc compile
+// inside the test step, which the gate refuses. The test row names the built targets; the doctests are a b row.
+test("85: every Rust test row names the targets --no-run built, and a crate's doctests are their own b row", () => {
+  const { list } = generateSteps(ROOT, { host: "linux" });
+  const cargoTests = list.workspaces.flatMap((w) => w.tests.filter((c) => /(^| )cargo test /.test(c)).map((t) => ({ w, t })));
+  assert.ok(cargoTests.length > 200, `the real list has its Rust test rows (${cargoTests.length})`);
+  for (const { w, t } of cargoTests) {
+    const head = t.replace(/ -- .*$/, "");
+    assert.match(head, / --bins --tests$/, `test row names its targets: ${t}`);
+    assert.doesNotMatch(head, / --doc\b/, `no doctests in the test row: ${t}`);
+    // a library's test row has its doctest row in b, with the same words but --doc for the targets
+    if (/ --lib --bins --tests$/.test(head)) assert.ok(w.b.includes(t.replace(" --lib --bins --tests", " --doc")), `${w.id}: doctest row for ${t}`);
+  }
+  for (const w of list.workspaces) for (const d of w.b.filter((b) => / --doc( |$)/.test(b))) assert.doesNotMatch(d, / --no-run\b/, `${w.id}: the doctest row runs them: ${d}`);
+  const graph = list.workspaces.find((w) => w.id === "crate-rightkit-repo-graph");
+  assert.ok(graph.tests.some((t) => / --lib --bins --tests/.test(t)), "rightkit-repo-graph runs its lib, bins and tests");
+  assert.ok(graph.b.some((b) => / -p rightkit-repo-graph .*--doc/.test(b)), "rightkit-repo-graph's doctests are a b row");
+});
+
+test("85: libraryOf finds a library by src/lib.rs or [lib], and doctest = false turns its doctests off", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-lib-of-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const write = (f, text) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), text); };
+  write("crates/a/Cargo.toml", '[package]\nname = "a"\nversion = "0.1.0"\n');
+  write("crates/a/src/lib.rs", "");
+  write("crates/b/Cargo.toml", '[package]\nname = "b"\nversion = "0.1.0"\n');
+  write("crates/b/src/main.rs", "fn main() {}\n");
+  write("crates/c/Cargo.toml", '[package]\nname = "c"\nversion = "0.1.0"\n\n[lib]\npath = "lib.rs"\ndoctest = false\n');
+  const dirs = new Map([["a", "crates/a"], ["b", "crates/b"], ["c", "crates/c"]]);
+  const row = (name) => ({ tool: "cargo", args: ["test", "--profile", "release", "-p", name, "--locked"], cwd: "." });
+  assert.deepEqual(libraryOf(dir, row("a"), dirs), { has: true, doctests: true });
+  assert.deepEqual(libraryOf(dir, row("b"), dirs), { has: false, doctests: false });
+  assert.deepEqual(libraryOf(dir, row("c"), dirs), { has: true, doctests: false });
+  assert.deepEqual(libraryOf(dir, { tool: "cargo", args: ["test", "--locked"], cwd: "crates/a" }), { has: true, doctests: true });
 });
