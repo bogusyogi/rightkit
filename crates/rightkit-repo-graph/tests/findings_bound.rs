@@ -201,3 +201,31 @@ fn published_packages_have_no_findings() {
         );
     }
 }
+
+/// The negative side of `published_packages_have_no_findings`: a type-only import or re-export of a
+/// name the module does not export is still reported (BP001). The corpus is `settings-ui`'s real
+/// sources with three lines appended to `backends.ts`, each naming a binding `core.ts` lacks.
+#[test]
+fn type_imports_of_missing_names_are_still_reported() {
+    let root = scratch("missing-corpus");
+    let state = scratch("missing-state");
+    copy_tree(&package_sources("settings-ui"), &root);
+    let file = root.join("backends.ts");
+    let mut text = fs::read_to_string(&file).expect("read backends.ts");
+    text.push_str("\nimport { type NoSuchCoreExport } from \"./core\";\n");
+    text.push_str("import { type AlsoNotExported as Renamed } from \"./core\";\n");
+    text.push_str("export type { NeverExported } from \"./core\";\n");
+    fs::write(&file, text).expect("write backends.ts");
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "-A"]);
+    git(
+        &root,
+        &["commit", "-qm", "corpus with three missing type names"],
+    );
+    step("build", &root, &state, None);
+    let text = step("findings", &root, &state, Some(1_048_576));
+    assert!(
+        answer(&text).contains(" findings=3 "),
+        "each of the three missing type names is one finding: {text}"
+    );
+}
