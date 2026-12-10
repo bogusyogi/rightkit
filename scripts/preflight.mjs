@@ -234,10 +234,8 @@ export function closurePinsOutsideRanges(manifest, entry, packages) {
   return out;
 }
 
-function npmSurface({ root }) {
-  const inventory = readJson(root, "ci/consumer-recipes.json");
-  const packages = workspacePackages(root);
-  const pending = new Set(pendingPublication(root).npm);
+/** The inputs are injectable only so g02SelfCheck can drive this exact loop with G02's frozen unit; preflight passes root. */
+export function npmSurface({ root, inventory = readJson(root, "ci/consumer-recipes.json"), packages = workspacePackages(root), pending = new Set(pendingPublication(root).npm) }) {
   const out = [];
   // @rightkit/logs is the reviewed closure dependency, not a recipe-qualified unit (npm-recipe-consumer hasReviewedNpmEntry).
   for (const [unit, entry] of Object.entries(inventory?.npm ?? {}).sort()) {
@@ -306,11 +304,14 @@ export const G02_FROZEN = Object.freeze({
 
 /** G02 checks itself on the failure it exists for: npm-surface's own pin check must refuse the frozen pre-fix closure with
  *  exactly its six stale pins, and accept the closure #2189 landed. A weakened or removed check fails preflight here. */
-export function g02SelfCheck({ check = closurePinProblems } = {}) {
+export function g02SelfCheck({ surface = npmSurface } = {}) {
   const f = G02_FROZEN;
-  const packages = new Map(Object.entries(f.siblings).map(([name, version]) => [name, { manifest: { name, version } }]));
   const pkg = { manifest: f.manifest, file: "packages/agent-ui-approvals/package.json" };
-  const pins = (install) => check(f.unit, pkg, { closure: { install } }, packages).map((p) => / pins (\S+ \S+),/.exec(p.problem)?.[1] ?? p.problem).sort();
+  const packages = new Map([[f.unit, pkg], ...Object.entries(f.siblings).map(([name, version]) => [name, { manifest: { name, version } }])]);
+  // npm-surface itself runs on the frozen unit, so deleting its closurePinProblems call, or skipping the unit, fails here too.
+  // The frozen entry has no surface, so the recipe validators' own problems are dropped; only the closure-pin problems count.
+  const pins = (install) => surface({ root: null, inventory: { npm: { [f.unit]: { closure: { install } } } }, packages, pending: new Set([f.unit]) })
+    .filter((p) => p.problem.includes(": reviewed closure pins ")).map((p) => / pins (\S+ \S+),/.exec(p.problem)[1]).sort();
   const out = [];
   const refused = pins(f.before);
   if (JSON.stringify(refused) !== JSON.stringify([...f.refused].sort())) {
