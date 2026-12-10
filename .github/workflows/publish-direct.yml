@@ -48,12 +48,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # B07 part 3, case 2 (orthic#67): no publish while main's latest ci push run is red, in progress or not on main's tip.
+  main-green:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: scripts/ci/main-green.mjs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: No publish while main is red or mid-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/main-green.mjs
+
   # GATE-CONTRACT NN31, first half. @rightkit/release is uploaded only against a record that a passing acceptance result admits this exact sealed
   # archive (scripts/ci/upload.mjs gateAdmissionProblem). This job writes that record and holds nothing the upload job holds: no environment, no
   # id-token, no secret, read-only repository and Actions scopes. It fetches the run's sealed archive through the uploader's own fetch and checks
   # (reviewed-candidate.mjs export-gate-archive = prepareQualified), then runs packages/release/gate-release-admission.mjs on the maintainer's acceptance
   # folder (inputs.gate_acceptance). It runs only for a dispatch that names an acceptance folder; for a run that sealed no gate package it does nothing.
   gate-admission:
+    needs: main-green
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.gate_acceptance != '' && github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -139,8 +158,8 @@ jobs:
   upload:
     # The gate admission runs before the upload for a dispatch that carries an acceptance folder, and is skipped otherwise: a skipped gate-admission lets every
     # other run through, and a failed one stops the upload.
-    needs: [gate-admission]
-    if: ${{ !cancelled() && (needs.gate-admission.result == 'success' || needs.gate-admission.result == 'skipped') && ((github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == 'bogusyogi/rightkit' && github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit')) }}
+    needs: [main-green, gate-admission]
+    if: ${{ !cancelled() && needs.main-green.result == 'success' && (needs.gate-admission.result == 'success' || needs.gate-admission.result == 'skipped') && ((github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == 'bogusyogi/rightkit' && github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit')) }}
     environment: release
     runs-on: ubuntu-24.04
     timeout-minutes: 120
