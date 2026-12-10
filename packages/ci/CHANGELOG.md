@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **`ciIncremental`: the ci job's Rust build cache follows the default branch, stops on a miss, and keeps one entry per OS (orthic#36 FAULT-LIST row 18).** With `ciIncremental: true` the template turns sccache off (it refuses `CARGO_INCREMENTAL=1`). The target was then cached by `Swatinem/rust-cache`, which never saves again on an exact key hit, so every run restored the first target saved after a Cargo.lock change. Legion's entries were 2,072 MB and 2,043 MB, "full match" every run. The ci job now:
-  - names the toolchain (`rustc -Vv`, hashed) for the key;
+  - names the toolchain for the key: `rustc -Vv` run inside each `rustCache.workspaces` folder, hashed, because a workspace's own `rust-toolchain.toml` (Legion's is `engine/`) applies only there. A toolchain change is recognised in any `rust-toolchain.toml` or `rust-toolchain`, not only at the root. Checked by rendering Legion's real `.rightgit.json` (orthic#36 A25);
   - restores with `actions/cache/restore` from the newest entry with the same OS, toolchain and Cargo.lock, else the newest with the same OS and toolchain;
   - **stops on a miss (D15)** with `RK_CACHE_MISS` and the reason, before anything compiles. A new `workflow_dispatch` trigger with the boolean input `seed_rust_cache` (default false) lets an owner-approved seeding run on the default branch build cold;
   - on the default branch (a push, or that seeding dispatch), saves with `actions/cache/save` under a key ending in the run id and attempt, **only when a file under a target changed since the restore**;
