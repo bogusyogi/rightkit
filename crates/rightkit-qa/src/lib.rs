@@ -107,6 +107,8 @@ pub mod mic;
 pub mod mock;
 /// Journey helpers for the RightKit onboarding frame on a live app: step probes, the per-step comparer, rail and resume helpers.
 pub mod onboarding_qa;
+/// A real system drag and drop onto an app window, started outside the app (X11 XDND on Linux).
+pub mod os_drop;
 /// Journey helpers for native overlay windows the app reports itself: step report, hit-box and open/close waits.
 pub mod overlay_qa;
 pub mod owner;
