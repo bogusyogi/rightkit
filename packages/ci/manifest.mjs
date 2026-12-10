@@ -1708,7 +1708,10 @@ export function checkJob(manifest, lane = "ci") {
       "        env:",
       "          RIGHT_GIT_PR_HEAD: ${{ github.head_ref }}",
       '        run: git switch -C "$RIGHT_GIT_PR_HEAD"',
-      // A manual run checks out only the dispatched ref: fetch the repository's default branch, with enough history for a merge-base.
+    ] : []),
+    // A manual run checks out only the dispatched ref: fetch the repository's default branch, with enough history for a
+    // merge-base. The release-candidate lane is always dispatched, so its check needs it too (orthic#36, Legion run 48414260076).
+    ...(lane === "ci" || lane === "release-candidate" ? [
       "      - name: Fetch the default branch for the gate's merge-base rules",
       "        if: github.event_name == 'workflow_dispatch'",
       "        shell: bash",
