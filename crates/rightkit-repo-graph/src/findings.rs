@@ -160,18 +160,16 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
                 ));
                 continue;
             };
-            let names = effective_exports(
-                target,
-                &surfaces,
-                &scanned,
-                &mut cache,
-                &mut HashSet::new(),
-                0,
-                &mut omissions,
-                &mut reexporting,
-                &mut false,
-                &mut false,
-            );
+            let mut walk = ExportWalk {
+                surfaces: &surfaces,
+                scanned: &scanned,
+                cache: &mut cache,
+                reexporting: &mut reexporting,
+                named: false,
+                through_chain: false,
+            };
+            let names =
+                effective_exports(target, &mut walk, &mut HashSet::new(), 0, &mut omissions);
             let Some(names) = names else {
                 continue;
             };
@@ -219,35 +217,40 @@ fn detect(generation: &Generation, context: &RequestContext) -> Result<Value, Bl
     )
 }
 
+struct ExportWalk<'a> {
+    surfaces: &'a BTreeMap<String, Value>,
+    scanned: &'a BTreeSet<String>,
+    cache: &'a mut HashMap<String, Option<BTreeSet<String>>>,
+    reexporting: &'a mut HashSet<String>,
+    named: bool,
+    through_chain: bool,
+}
+
 fn effective_exports(
     path: &str,
-    surfaces: &BTreeMap<String, Value>,
-    scanned: &BTreeSet<String>,
-    cache: &mut HashMap<String, Option<BTreeSet<String>>>,
+    walk: &mut ExportWalk<'_>,
     seen: &mut HashSet<String>,
     depth: usize,
     omissions: &mut Vec<Value>,
-    reexporting: &mut HashSet<String>,
-    named: &mut bool,
-    through_chain: &mut bool,
 ) -> Option<BTreeSet<String>> {
-    if let Some(v) = cache.get(path) {
-        if depth == 0 || !reexporting.contains(path) {
-            if reexporting.contains(path) {
-                *named = true;
+    if let Some(v) = walk.cache.get(path) {
+        if depth == 0 || !walk.reexporting.contains(path) {
+            if walk.reexporting.contains(path) {
+                walk.named = true;
             }
             return v.clone();
         }
     }
     if depth >= MAX_STAR_DEPTH {
         omissions.push(omission(path, "star_depth_exceeded", None, None, None));
-        cache.insert(path.into(), None);
+        walk.cache.insert(path.into(), None);
         return None;
     }
     if !seen.insert(path.into()) {
         omissions.push(omission(path, "star_cycle", None, None, None));
         return None;
     }
+    let surfaces = walk.surfaces;
     let surface = surfaces.get(path)?;
     if surface
         .get("open")
@@ -256,7 +259,7 @@ fn effective_exports(
         .unwrap_or(false)
     {
         omissions.push(omission(path, "open_export_surface", None, None, None));
-        cache.insert(path.into(), None);
+        walk.cache.insert(path.into(), None);
         return None;
     }
     let mut chain_reexports = HashSet::new();
@@ -269,12 +272,12 @@ fn effective_exports(
         if request.get("kind").and_then(Value::as_str) != Some("reexport") {
             continue;
         }
-        *named = true;
+        walk.named = true;
         let spec = request
             .get("specifier")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let cs = resolve_candidates(path, spec, scanned);
+        let cs = resolve_candidates(path, spec, walk.scanned);
         if cs.len() == 1 && cs[0] != path && seen.contains(&cs[0]) {
             chain_reexports.insert((
                 request
@@ -292,7 +295,7 @@ fn effective_exports(
             if let Some(n) = x.get("name").and_then(Value::as_str) {
                 if chain_reexports.contains(&(n.to_owned(), x.get("line").and_then(Value::as_u64)))
                 {
-                    *through_chain = true;
+                    walk.through_chain = true;
                     continue;
                 }
                 out.insert(n.into());
@@ -312,7 +315,7 @@ fn effective_exports(
                 ));
                 return None;
             }
-            let cs = resolve_candidates(path, spec, scanned);
+            let cs = resolve_candidates(path, spec, walk.scanned);
             if cs.len() != 1 {
                 omissions.push(omission(
                     path,
@@ -328,18 +331,7 @@ fn effective_exports(
                 return None;
             }
             let mut next = seen.clone();
-            let inner = effective_exports(
-                &cs[0],
-                surfaces,
-                scanned,
-                cache,
-                &mut next,
-                depth + 1,
-                omissions,
-                reexporting,
-                named,
-                through_chain,
-            )?;
+            let inner = effective_exports(&cs[0], walk, &mut next, depth + 1, omissions)?;
             for n in inner {
                 if n != "default" {
                     out.insert(n);
@@ -347,11 +339,11 @@ fn effective_exports(
             }
         }
     }
-    if *named {
-        reexporting.insert(path.into());
+    if walk.named {
+        walk.reexporting.insert(path.into());
     }
-    if depth == 0 || !*through_chain {
-        cache.insert(path.into(), Some(out.clone()));
+    if depth == 0 || !walk.through_chain {
+        walk.cache.insert(path.into(), Some(out.clone()));
     }
     Some(out)
 }
