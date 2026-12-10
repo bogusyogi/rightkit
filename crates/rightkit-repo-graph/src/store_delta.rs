@@ -764,6 +764,11 @@ pub fn upsert_parsed_node(
             ]).map_err(|e| e.to_string())?;
     }
 
+    // A domain node is shared by every file that uses it and owned by none: no file's refresh
+    // retracts it; the apply's orphan pass removes it when no edge uses it (B5, rightkit#2170).
+    if kind == "domain" {
+        return Ok(());
+    }
     tx.prepare_cached("INSERT INTO node_provider(node_id, provider_id, source_path, provider_version) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(node_id) DO UPDATE SET provider_id=excluded.provider_id, source_path=excluded.source_path, provider_version=excluded.provider_version").map_err(|e| e.to_string())?.execute(params![id, provider_id, object.get("path").and_then(Value::as_str).unwrap_or(""), provider_version]).map_err(|e| e.to_string())?;
 

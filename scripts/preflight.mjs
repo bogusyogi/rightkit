@@ -31,6 +31,10 @@
 //   eol-pinned       G25  a tracked text file whose .gitattributes entry leaves eol to core.autocrlf: a Windows checkout writes CRLF into it,
 //                         so a test or generator that compares or hashes its bytes fails only there (#1175, #1187). The repository pins
 //                         `* text=auto eol=lf` once; this refuses a file that line no longer reaches
+//   build-script-scope G35  scripts/ci/build-script-scope.mjs: a build.rs that runs git, climbs out of its crate or watches a path outside
+//                         it is refused unless ci/build-script-scope.json records why it is safe, pinned to the script's sha256 (#2184)
+//   class-a-coverage G36  scripts/ci/class-a-coverage.mjs: every Class B scan, test kind, proof and publish check has an entry in
+//                         ci/class-a-coverage.json naming its Class A coverage, its residual and, for an expensive one, the probe first
 //   tmpdir-realpath  G26  a test that passes its temp directory to realpath and also compares the unresolved directory: macOS answers
 //                         /private/var/... for /var/... (outdated-command.test.mjs before #1187)
 //
@@ -71,6 +75,8 @@ import { versionPinProblems } from "./ci/release-version-pins.mjs";
 import { frozenContentProblems, publishedVersions } from "./ci/published-contents.mjs";
 import { frozenManifestProblems, packageIdentity } from "./ci/published-manifest.mjs";
 import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
+import { buildScriptScopeProblems } from "./ci/build-script-scope.mjs";
+import { classACoverageProblems } from "./ci/class-a-coverage.mjs";
 
 // What scripts that call preflight, and its tests, take from it (scripts/retire-rightkit-alias.mjs).
 export { RETIRED_ALIAS_EXEMPT, applyBaseline, baselineKnown, cargoTestTargets, isGeneratedFile, retireAliasText } from "../packages/release/app-check.mjs";
@@ -695,6 +701,19 @@ function releaseSwitchReads({ root, files }) {
     .map((p) => ({ subject: p.subject, problem: p.problem, fix: "take the option from the owner session or the per-run launch file, never from a deny-listed environment name; QA-only code goes behind #[cfg(test)] or into rightkit-qa" }));
 }
 
+// G35: a build script reads and watches only its own crate (scripts/ci/build-script-scope.mjs). rightkit-context-runtime 0.1.7 ran git
+// and watched RightKit's HEAD, so every commit rebuilt it; only the R2.2 step 4 leaf check showed it, after a 3 h 47 min cold build (#2184).
+function buildScriptScope({ root, files }) {
+  if (!files.includes(RIGHTKIT_TREE)) return [];
+  return buildScriptScopeProblems({ files, read: (file) => readText(root, file) ?? "", sha256, exceptions: readJson(root, "ci/build-script-scope.json") ?? {} });
+}
+
+// G36: every check after Class A is mapped to the Class A ids that find its failures first (scripts/ci/class-a-coverage.mjs).
+function classACoverage({ root, files }) {
+  if (!files.includes(RIGHTKIT_TREE)) return [];
+  return classACoverageProblems({ scansText: readText(root, "packages/release/deterministic-scans.mjs") ?? "", coverage: readJson(root, "ci/class-a-coverage.json") ?? {}, ruleIds: RULES.map((rule) => rule.id) });
+}
+
 const appRule = (id) => APP_RULES.find((rule) => rule.id === id) ?? (() => { throw new Error(`packages/release/app-check.mjs has no rule ${id}`); })();
 const APP_RULES_FIRST = ["eol-policy", "file-url", "retired-alias"];
 
@@ -715,6 +734,8 @@ export const RULES = Object.freeze([
   { id: "shared-behavior-presentation", run: sharedBehaviorPresentation },
   { id: "tmpdir-realpath", gap: "G26", run: tmpdirRealpath },
   { id: "release-switch-reads", gap: "G32", run: releaseSwitchReads },
+  { id: "build-script-scope", gap: "G35", run: buildScriptScope },
+  { id: "class-a-coverage", gap: "G36", run: classACoverage },
   appRule("retired-alias"),
   // G13-G22, the app defects, in app-check's order.
   ...APP_RULES.filter((rule) => !APP_RULES_FIRST.includes(rule.id)),
