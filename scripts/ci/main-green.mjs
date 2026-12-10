@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // B07 part 3, case 2 (orthic#67; orthic#36 7589819526): no publish while main is red or mid-run. Every route that
-// reaches a registry runs this as its first step, before any build: qualify-direct, publish, publish-direct,
-// publish-owner, publish-npm-owner, publish-reviewed, registry-admin and publish-relay. It reads main's present tip
+// reaches a registry runs this as its first job, before any build: qualify-direct, publish-direct, publish-owner,
+// publish-npm-owner, publish-reviewed (its contract, reviewed-workflow-contract.mjs, pins the job), registry-admin and
+// publish-relay. publish.yml uploads nothing: it packs and seals between qualify-direct and publish-direct, which both
+// run this, and its own contract (workflow-contract.mjs) fixes its job list, so it is left unchanged. It reads main's present tip
 // and the latest `ci` push run on main, and refuses (exit 1, its own message, nothing published) unless that run is
 // on the tip, completed and green. No run, a run on another commit, or an API error refuses. It records nothing and
 // commits nothing, so it never holds or reddens main, and push CI is untouched (G17).
