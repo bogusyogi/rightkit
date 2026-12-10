@@ -6,15 +6,19 @@ const HEAD = "c312fe437b6857450b04f2eee3c3e1a5ea196098";
 const MAIN = "9977f1cc8a83e2d048fae69f7f979ae72f4344ee";
 const refused = (fn, check) => assert.throws(fn, (e) => e.message.startsWith(`(${check}) `));
 
-test("(a) an approval must name the exact head; a later rejection or another head refuses", () => {
-  assert.equal(checkApproval([{ id: 1, body: `Reviewer (Grok): approved — #2203 at \`${HEAD.slice(0, 9)}\`, on these conditions.` }], HEAD).kind, "approved");
-  refused(() => checkApproval([{ id: 1, body: "Reviewer (Grok): approved — #2203 at `ae9cb7e09`." }], HEAD), "a");
-  refused(() => checkApproval([{ id: 1, body: `RightKit audit: Reviewer (Grok): approved ${HEAD}` }], HEAD), "a");
+test("(a) an approval must name this pull request at the exact head; a cited base, a later rejection or another head refuses", () => {
+  const H = HEAD.slice(0, 9);
+  assert.equal(checkApproval([{ id: 1, body: `Reviewer (Grok): approved — proposal 42, the merger's feed commit as rightkit#2203 at \`${H}\`, by route 28.` }], HEAD, 2203).kind, "approved");
+  assert.equal(checkApproval([{ id: 1, body: `Reviewer (Grok): approved — rightkit#2203, the patch at \`${H}\` (six commits).` }], HEAD, 2203).kind, "approved");
+  refused(() => checkApproval([{ id: 1, body: "Reviewer (Grok): approved — rightkit#2203 at `ae9cb7e09`." }], HEAD, 2203), "a");
+  refused(() => checkApproval([{ id: 1, body: `Reviewer (Grok): approved — rightkit#2196 at \`ae9cb7e09\`, six commits on \`${H}\`.` }], HEAD, 2203), "a");
+  refused(() => checkApproval([{ id: 1, body: `Reviewer (Grok): approved — rightkit#2196 at \`${H}\`.` }], HEAD, 2203), "a");
+  refused(() => checkApproval([{ id: 1, body: `RightKit audit: Reviewer (Grok): approved rightkit#2203 at \`${H}\`` }], HEAD, 2203), "a");
   refused(() => checkApproval([
-    { id: 1, body: `Reviewer (Grok): approved — ${HEAD.slice(0, 9)}.` },
-    { id: 2, body: `Reviewer (Grok): rejected — ${HEAD.slice(0, 9)}, the diff changed.` },
-  ], HEAD), "a");
-  refused(() => checkApproval([], HEAD), "a");
+    { id: 1, body: `Reviewer (Grok): approved — rightkit#2203 at \`${H}\`.` },
+    { id: 2, body: `Reviewer (Grok): rejected — rightkit#2203 at \`${H}\`, the diff changed.` },
+  ], HEAD, 2203), "a");
+  refused(() => checkApproval([], HEAD, 2203), "a");
 });
 
 const failedOutput = (ids) => `rightkit-gate: --to check: the code failed: ${ids.map((id) => `${id} (log /logs/${id}.log)`).join(", ")}`;
