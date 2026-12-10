@@ -20,6 +20,12 @@ export const GO_STAGES = Object.freeze({ check: "check", compile: "build", packa
 // The stages the door sends to the RustRight gate. A stage not listed here still runs through the old gate:
 // each cut step adds one, and its revert removes it again.
 export const SWITCHED_STAGES = Object.freeze(["check"]);
+// Stages the door sends to the RustRight gate when the call names one crate (`--unit cargo:<name>`): the gate builds
+// and tests that crate's own workspace, `crate-<name>` in the step list (orthic#36 proposal 77). A unit-less
+// `--to compile` (the apps' CI door, the Mac and Dell receipt route) stays on the old gate until its own cut step.
+export const UNIT_SWITCHED_STAGES = Object.freeze(["compile"]);
+// How long the door waits for the jobs a unit compile queued: under G16's hour, with room to post why it stopped.
+export const UNIT_WAIT_S = 50 * 60;
 
 const REFUSED_FLAGS = Object.freeze({
   "--no-broker": "the RustRight gate has no broker exception: every build goes through it",
@@ -39,9 +45,16 @@ export function locateGate({ env = process.env, platform = process.platform, exi
 
 const value = (argv, flag) => { const i = argv.indexOf(flag); return i >= 0 ? argv[i + 1] : undefined; };
 
+export function crateUnit(argv) {
+  const unit = value(argv, "--unit") ?? argv.find((a) => a.startsWith("--unit="))?.slice(7);
+  const m = /^cargo:([A-Za-z0-9_-]+)$/.exec(String(unit ?? ""));
+  return m ? m[1] : null;
+}
+
 export function wantsGoGate(argv) {
   const to = value(argv, "--to") ?? argv.find((a) => a.startsWith("--to="))?.slice(5);
-  return SWITCHED_STAGES.includes(to) ? to : null;
+  if (SWITCHED_STAGES.includes(to)) return to;
+  return UNIT_SWITCHED_STAGES.includes(to) && crateUnit(argv) ? to : null;
 }
 
 function parseJson(text) {
@@ -61,7 +74,8 @@ export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platfo
   const stage = wantsGoGate(argv);
   if (!stage) { err("rightkit-gate: the RustRight door was asked for a stage it does not serve"); return 2; }
   for (const [flag, why] of Object.entries(REFUSED_FLAGS)) if (argv.includes(flag)) { err(`rightkit-gate: ${flag} is refused: ${why}`); return 2; }
-  const reused = REUSE_FLAGS.filter((f) => argv.includes(f));
+  const crate = UNIT_SWITCHED_STAGES.includes(stage) ? crateUnit(argv) : null;
+  const reused = REUSE_FLAGS.filter((f) => argv.includes(f) && !(crate && f === "--unit"));
   if (reused.length) out(`rightkit-gate: ${reused.join(", ")} accepted: the gate checks the whole commit and reuses every check whose inputs did not change`);
   const gate = locateGate({ env, platform, exists });
   if (!gate) { err("rightkit-gate: the RustRight gate is not installed on this host (set RK_GATE, or put gate on PATH: RustRight qualification-gate/INSTALL.md); nothing ran, and the old gate is not used in its place"); return 2; }
@@ -70,6 +84,7 @@ export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platfo
   const hosted = env.GITHUB_ACTIONS === "true";
   if (hosted && !env.GATE_HOME) { err("rightkit-gate: hosted CI runs `gate ci`, which needs GATE_HOME set to this run's own folder; nothing ran"); return 2; }
   const args = [hosted ? "ci" : "run", repo, "--to", GO_STAGES[stage], "--commit", commit, "--json"];
+  if (crate) args.push("--workspace", `crate-${crate}`);
   const nonce = value(argv, "--nonce");
   if (nonce) args.push("--nonce", nonce);
   const r = spawn(gate, args, { cwd: repo, env, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
@@ -85,8 +100,26 @@ export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platfo
     err(`rightkit-gate: --to ${stage}: the code failed${failed.length ? `: ${failed.map((c) => `${c.id ?? c.name}${c.log ? ` (log ${c.log})` : ""}`).join(", ")}` : ""}`);
     return 1;
   }
-  if (status === "queued") { err("rightkit-gate: --to check queued a job; a check queues nothing, so this is refused rather than read as a pass"); return 2; }
+  if (status === "queued" && crate && !hosted) return waitForJobs(gate, reply, { stage, crate, repo, env, spawn, out, err });
+  if (status === "queued") { err(`rightkit-gate: --to ${stage} queued a job${crate ? " the door cannot wait for here" : "; a check queues nothing"}, so this is refused rather than read as a pass`); return 2; }
   const problems = Array.isArray(reply?.problems) ? reply.problems : [];
   err(`rightkit-gate: --to ${stage}: ${status ?? `the gate exited ${r.status}`}${problems.length ? `: ${problems.join("; ")}` : reply?.reason ? `: ${reply.reason}` : ""}`);
+  return 2;
+}
+
+// A unit compile on a host with the running service: `gate run` answers once Class A passed and the crate's jobs are
+// queued; the door waits for every one of them and reads the gate's own verdict. Nothing is retried or cancelled.
+function waitForJobs(gate, reply, { stage, crate, repo, env, spawn, out, err }) {
+  const jobs = (Array.isArray(reply?.jobs) ? reply.jobs : []).map((j) => j?.job).filter((j) => typeof j === "string" && j);
+  if (!jobs.length) { err(`rightkit-gate: --to ${stage} --unit cargo:${crate}: the gate said queued but named no job; refused rather than read as a pass`); return 2; }
+  out(`rightkit-gate: --to ${stage} --unit cargo:${crate}: waiting for job(s) ${jobs.join(" ")} (gate wait, ${UNIT_WAIT_S / 60} min at most)`);
+  const w = spawn(gate, ["wait", ...jobs, "--timeout", String(UNIT_WAIT_S)], { cwd: repo, env, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
+  if (w.error) { err(`rightkit-gate: gate wait could not be started (${w.error.code ?? w.error.message}); the job(s) keep running: ${jobs.join(" ")}`); return 2; }
+  if (w.stdout) out(String(w.stdout).trimEnd());
+  if (w.stderr) process.stderr.write(w.stderr);
+  if (w.status === 0) { out(`rightkit-gate: --to ${stage} --unit cargo:${crate}: pass (RustRight gate, build and tests of crate-${crate})`); return 0; }
+  if (w.status === 1) { err(`rightkit-gate: --to ${stage} --unit cargo:${crate}: the code failed (gate status <job> names the step)`); return 1; }
+  if (w.status === 4) { err(`rightkit-gate: --to ${stage} --unit cargo:${crate}: not done in ${UNIT_WAIT_S / 60} min; the job(s) were not cancelled: ${jobs.join(" ")}`); return 2; }
+  err(`rightkit-gate: --to ${stage} --unit cargo:${crate}: gate wait exited ${w.status}`);
   return 2;
 }

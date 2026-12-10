@@ -22,6 +22,8 @@ import * as legacyMain from "./legacy-main.mjs";
 import * as appCheck from "../app-check.mjs";
 import * as lockGraph from "../lock-graph.mjs";
 import * as crateWorkspaces from "../crate-workspaces.mjs";
+import { pathDependencyDirs } from "../crate-graph.mjs";
+import { loadTomlParse } from "../toml-parser.mjs";
 import { repositoryName } from "../consumer-input-contracts.mjs";
 
 // The Class A rules today's planner can emit. `scan --list` prints these, and the generator refuses a planned
@@ -225,6 +227,50 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
   return 0;
 }
 
+// What every crate of the root Cargo workspace builds from besides its own folder and its path dependencies.
+export const ROOT_CARGO_INPUTS = Object.freeze(["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo"]);
+
+// The one crate a cargo row names with -p, or null for a row that names none or several.
+export function crateOfRow(cmd) {
+  const names = [...new Set([...String(cmd).matchAll(/(?:^|\s)-p\s+([A-Za-z0-9_-]+)/g)].map((m) => m[1]))];
+  return names.length === 1 ? names[0] : null;
+}
+
+// Split the root Cargo workspace's rows by crate. Each crate's workspace reads its folder, every path dependency it
+// reaches (transitively, through [workspace.dependencies] too), the root's [patch] paths and ROOT_CARGO_INPUTS. Rows
+// that name no crate (the pnpm test rows run from the root) stay in one workspace, `npm`; the gate needs a Class B
+// step in every workspace (qualification-gate config.go), so they run there as its `b`. A row whose crate has no folder
+// under crates/ is refused, so no row is dropped.
+export function splitRootByCrate(root, w, { exists = (f) => fs.existsSync(path.join(root, f)), dirsOf = null } = {}) {
+  const byName = new Map(crateWorkspaces.crateWorkspaces(root).map((c) => [c.name, c.dir]));
+  let patches = [];
+  try {
+    const manifest = loadTomlParse()(fs.readFileSync(path.join(root, "Cargo.toml"), "utf8"));
+    patches = Object.values(manifest.patch ?? {}).flatMap((t) => Object.values(t ?? {})).map((spec) => spec?.path).filter((p) => typeof p === "string").map((p) => path.posix.normalize(p.split(path.sep).join("/")));
+  } catch { patches = []; }
+  const base = [...ROOT_CARGO_INPUTS.filter((f) => exists(f)), ...patches];
+  const closure = dirsOf ?? ((dir) => pathDependencyDirs(path.join(root, dir)).map((d) => path.relative(root, d).split(path.sep).join("/")).filter((d) => d && !d.startsWith("..")));
+  const crates = new Map();
+  const rest = [];
+  for (const kind of ["b", "tests"]) {
+    for (const cmd of w[kind] ?? []) {
+      const name = crateOfRow(cmd);
+      if (!name) { rest.push(cmd); continue; }
+      if (!byName.has(name)) throw new Error(`right-release steps: root row names crate ${name}, which has no folder under crates/: ${cmd}`);
+      if (!crates.has(name)) crates.set(name, { b: [], tests: [] });
+      crates.get(name)[kind].push(cmd);
+    }
+  }
+  const out = [];
+  for (const [name, rows] of [...crates].sort(([a], [b]) => a.localeCompare(b))) {
+    const dir = byName.get(name);
+    const reads = [...new Set([dir, ...closure(dir), ...base])].sort();
+    out.push({ id: `crate-${name}`, dir: ".", reads, b: rows.b, build: [], tests: rows.tests });
+  }
+  if (rest.length) out.push({ id: "npm", dir: ".", reads: ["."], b: rest, build: [], tests: [] });
+  return out;
+}
+
 const HOSTS = { linux: "linux", darwin: "darwin", win32: "win32", windows: "win32", macos: "darwin" };
 
 // The step list for one host, in the shape of RustRight's qualification gate (qualification-gate/src/config.go):
@@ -284,6 +330,13 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     } else {
       w.b.push(words(r));
     }
+  }
+  // The root Cargo workspace becomes one gate workspace per crate, so `gate run --workspace crate-<name>` builds
+  // and tests one crate and a change reruns only the crates that read it (orthic#36 proposal 77).
+  if (workspaces.has(".")) {
+    const split = splitRootByCrate(root, workspaces.get("."));
+    workspaces.delete(".");
+    for (const w of split) workspaces.set(`crate:${w.id}`, w);
   }
   // The rules and the tests need the repository's Node dependencies, which a commit does not carry: one setup
   // step installs them from the frozen lockfile, keyed on the lockfile and every manifest it covers.
