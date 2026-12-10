@@ -24,32 +24,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # B07 part 3, case 2 (orthic#67): no publish while main's latest ci push run is red, in progress or not on main's tip.
-  main-green:
+  relay:
+    if: ${{ github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 180
     permissions:
       contents: read
-      actions: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           sparse-checkout: scripts/ci/main-green.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - name: No publish while main is red or mid-run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/ci/main-green.mjs
-
-  relay:
-    needs: main-green
-    if: ${{ github.ref == 'refs/heads/main' && github.repository == 'bogusyogi/rightkit' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    permissions:
-      actions: write
-    steps:
+      # B07 part 3, case 2 (orthic#67): before it dispatches, the relay reads main once per pass; while main's latest ci
+      # push run is red, in progress or not on its tip it dispatches nothing and waits like a pass with work pending. A
+      # tick with nothing to relay never reads main, no tick fails for it, and held work is taken up once main is green
+      # (the relay re-derives its work from the last day's green publish runs).
       - name: Dispatch publish-direct for unrelayed green publish runs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,6 +51,7 @@ jobs:
           last_retry=0
           relay_pass() {
             waiting=0
+            main_ok=""
             now=$(date -u +%s)
             # One retry per ten minutes for the whole account: none while any upload failed, or a retry went out, in that window.
             newest_failure=$(grep -F '|completed|failure|' relayed.txt | cut -d'|' -f4 | sort | tail -1 || true)
@@ -87,6 +79,10 @@ jobs:
               last=$(grep -F "$title|completed|" relayed.txt | cut -d'|' -f4 | sort | tail -1 || true)
               if [ -n "$last" ] && [ $(( $(date -u +%s) - $(date -u -d "$last" +%s) )) -lt 600 ]; then waiting=1; continue; fi
               if grep -qxF "$title $(grep -cF "$title|completed|" relayed.txt || true)" dispatched.txt; then continue; fi
+              if [ -z "$main_ok" ]; then
+                if RK_MAIN_GREEN_NOTICE=1 node scripts/ci/main-green.mjs < /dev/null; then main_ok=1; else main_ok=0; fi
+              fi
+              if [ "$main_ok" -eq 0 ]; then waiting=1; continue; fi
               if [ "$failures" -gt 0 ]; then retry_open=0; last_retry=$now; fi
               echo "relay publish run $id attempt $attempt at $sha"
               gh workflow run publish-direct.yml --repo "$REPO" --ref main -f run_id="$id" -f run_attempt="$attempt" -f head_sha="$sha"

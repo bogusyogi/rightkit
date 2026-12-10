@@ -4,8 +4,9 @@
 // (proposal 28, condition 4 as amended), and refuses unless every check below holds. Every check fails closed: an API
 // or git call that cannot be read is a refusal, never a pass.
 //   (a) a reviewer verdict on the board approves this pull request at its exact head, in the reviewer's form
-//       "rightkit#N at `<sha>`" (or "#N ... at `<sha>`"), and no later verdict in that form rejects it. A line that only
-//       cites the head as a base or a neighbour does not count.
+//       "rightkit#N at `<sha>`" (or "#N ... at `<sha>`"), and no later verdict rejects it. A line that only cites the
+//       head as a base or a neighbour does not count as an approval; a rejection counts in any words that name the
+//       pull request or the head.
 //       Limit: every lane posts as one GitHub account, so this reads that an approval line names the head; it cannot
 //       prove the reviewer wrote that line.
 //   (b) a local Class A through the installed gate passed on the head. Only the five checks proposal 45(a) exempts may
@@ -64,7 +65,13 @@ export function checkApproval(comments, head, pr) {
   for (const c of comments) {
     for (const line of String(c.body ?? "").split(/\r?\n/)) {
       const m = /^Reviewer[^:]*:\s*(approved|rejected)\b/i.exec(line.trim());
-      if (m && names(line)) verdict = { kind: m[1].toLowerCase(), id: c.id };
+      if (!m) continue;
+      const kind = m[1].toLowerCase();
+      // An approval counts only in the strict form. A rejection counts in any words that name this pull request or
+      // any nine or more hex digits of its head, so a later rejection is never missed for its wording.
+      const loose = new RegExp(`(?:rightkit)?#${pr}\\b`).test(line)
+        || [...line.matchAll(/\b[0-9a-f]{9,40}\b/g)].some((h) => head.startsWith(h[0]));
+      if (kind === "approved" ? names(line) : loose) verdict = { kind, id: c.id };
     }
   }
   if (!verdict) refuse("a", `no reviewer verdict on the board approves #${pr} at head ${short(head)}`);
@@ -93,6 +100,8 @@ export function checkLocalClassA({ status, output }, readLog) {
 }
 
 export const HOLD_MINUTES = 60;
+export const WAIT_APPEAR_MINUTES = 5;
+export const WAIT_MAIN_MINUTES = 60;
 const HOLD_LINE = /^Hold:\s+(start|end)\s+(?:bogusyogi\/)?([\w.-]+)\b/i;
 
 // (e) The board's hold lines for RightKit, oldest first by comment time. A post's time is its created_at.
@@ -217,6 +226,8 @@ export async function mergeBatch({ pr, method = "merge", gate = process.env.RK_G
   const after = checkLocalClassA(localClassA(newMain, gate), (p) => fs.readFileSync(p, "utf8"));
   log(`after: local Class A on main ${short(newMain)}: pass${after.failed.length ? ` except the environment checks ${after.failed.join(", ")}` : ""}; read main's ci run before anything else merges`);
   if (!waitMain) return { head, mainSha, newMain, mainTree };
+  // Bounded: a run must appear within 5 minutes of the merge and complete within 60, or the script refuses.
+  const started = Date.now();
   for (;;) {
     const run = api(`repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${newMain}&per_page=5`).workflow_runs[0];
     if (run?.status === "completed") {
@@ -224,6 +235,9 @@ export async function mergeBatch({ pr, method = "merge", gate = process.env.RK_G
       log(`after: main's ci run ${run.id} on ${short(newMain)} is green`);
       return { head, mainSha, newMain, mainTree, mainRun: run.id };
     }
+    const waited = (Date.now() - started) / 60_000;
+    if (!run && waited > WAIT_APPEAR_MINUTES) refuse("after", `no ci push run appeared on main ${short(newMain)} within ${WAIT_APPEAR_MINUTES} minutes; read it by hand`);
+    if (waited > WAIT_MAIN_MINUTES) refuse("after", `main's ci run ${run.id} on ${short(newMain)} did not finish within ${WAIT_MAIN_MINUTES} minutes; read it by hand`);
     await new Promise((r) => setTimeout(r, 30_000));
   }
 }

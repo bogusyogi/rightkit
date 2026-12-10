@@ -19,6 +19,14 @@ test("(a) an approval must name this pull request at the exact head; a cited bas
     { id: 2, body: `Reviewer (Grok): rejected — rightkit#2203 at \`${H}\`, the diff changed.` },
   ], HEAD, 2203), "a");
   refused(() => checkApproval([], HEAD, 2203), "a");
+  refused(() => checkApproval([
+    { id: 1, body: `Reviewer (Grok): approved — rightkit#2203 at \`${H}\`.` },
+    { id: 2, body: "Reviewer (Grok): rejected — the feed pull request #2203, its INDEX.md line is wrong." },
+  ], HEAD, 2203), "a");
+  refused(() => checkApproval([
+    { id: 1, body: `Reviewer (Grok): approved — rightkit#2203 at \`${H}\`.` },
+    { id: 2, body: `Reviewer (Grok): rejected — the commit ${HEAD.slice(0, 12)}, for the reason below.` },
+  ], HEAD, 2203), "a");
 });
 
 const failedOutput = (ids) => `rightkit-gate: --to check: the code failed: ${ids.map((id) => `${id} (log /logs/${id}.log)`).join(", ")}`;

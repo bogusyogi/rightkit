@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 // B07 part 3, case 2 (orthic#67; orthic#36 7589819526): no publish while main is red or mid-run. Every route that
-// reaches a registry runs this as its first job, before any build: qualify-direct, publish-direct, publish-owner,
-// publish-npm-owner, publish-reviewed (its contract, reviewed-workflow-contract.mjs, pins the job), registry-admin and
-// publish-relay. publish.yml uploads nothing: it packs and seals between qualify-direct and publish-direct, which both
-// run this, and its own contract (workflow-contract.mjs) fixes its job list, so it is left unchanged. It reads main's present tip
+// reaches a registry to publish runs this as its first job, before any build: qualify-direct, publish-direct,
+// publish-owner, publish-npm-owner and publish-reviewed (its contract, reviewed-workflow-contract.mjs, pins the job).
+// publish-relay runs it before each pass and, while main is not green, dispatches nothing and waits (RK_MAIN_GREEN_NOTICE
+// makes the message a notice: a held scheduled tick is not a failure). publish.yml uploads nothing: it packs and seals
+// between qualify-direct and publish-direct, which both run this, and its contract fixes its job list. registry-admin
+// (yank, deprecate) is left out on purpose: it recalls a bad release and must work most when main is red. It reads main's present tip
 // and the latest `ci` push run on main, and refuses (exit 1, its own message, nothing published) unless that run is
 // on the tip, completed and green. No run, a run on another commit, or an API error refuses. It records nothing and
 // commits nothing, so it never holds or reddens main, and push CI is untouched (G17).
@@ -45,7 +47,8 @@ export async function checkMainGreen({ repo = process.env.GITHUB_REPOSITORY, tok
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const problem = await checkMainGreen();
   if (problem) {
-    console.log(`::error::RK_MAIN_NOT_GREEN: ${problem}. Nothing was published. Dispatch again once main's ci run on its tip is green (the relay takes it up on its next pass).`);
+    const level = process.env.RK_MAIN_GREEN_NOTICE ? "notice" : "error";
+    console.log(`::${level}::RK_MAIN_NOT_GREEN: ${problem}. Nothing was published. Dispatch again once main's ci run on its tip is green (the relay takes it up on its next pass).`);
     process.exit(1);
   }
   console.log("main-green: main's ci run on its tip is green");
