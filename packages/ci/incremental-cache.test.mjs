@@ -91,7 +91,10 @@ test("ciIncremental lets a labelled toolchain change build cold once and stops e
   const stop = step(content, "Stop on a Rust build cache miss (D15)");
   assert.ok(stop.includes("contains(github.event.pull_request.labels.*.name, 'rust-toolchain-change') && 'HEAD^1'"), "a pull request needs the owner's label");
   assert.ok(stop.includes("github.event_name == 'push' && github.event.before"), "the default-branch push that lands it");
-  assert.ok(stop.includes("-- rust-toolchain.toml rust-toolchain | grep -q ."), "only when the toolchain file changed");
+  assert.ok(stop.includes("-- ':(glob)**/rust-toolchain.toml' ':(glob)**/rust-toolchain' | grep -q ."), "only when a toolchain file changed, at the root or in a workspace (Legion's is engine/)");
+  // A25: Legion's rust-toolchain.toml is engine/'s; rustc at the root would name another toolchain than the one that compiles.
+  const id = step(content, "Name the Rust toolchain for the build cache key");
+  assert.ok(id.includes("WORKSPACES: engine .") && id.includes('(cd "$w" && rustc -Vv)'), "each workspace's own rustc names the key");
   assert.ok(stop.indexOf("RK_CACHE_SEED: $why; this $GITHUB_EVENT_NAME changes the Rust toolchain") < stop.indexOf("RK_CACHE_MISS (D15)"), "warns why before building cold");
   assert.ok(content.indexOf("fetch-depth: 0") < content.indexOf("Stop on a Rust build cache miss"), "the diff base is in the checkout");
 });
