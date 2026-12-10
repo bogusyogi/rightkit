@@ -1269,7 +1269,7 @@ fn module_surface(file: &FileRecord) -> Value {
                     .map(str::trim)
                     .filter(|item| !item.is_empty())
                 {
-                    let mut parts = item.split_whitespace();
+                    let mut parts = without_type_modifier(item).split_whitespace();
                     let name = parts.next().unwrap_or("");
                     if name.is_empty() {
                         continue;
@@ -1292,16 +1292,17 @@ fn module_surface(file: &FileRecord) -> Value {
             } else {
                 stars.push(json!({"specifier":specifier,"line":line}));
             }
-        } else if let Some(specifier) =
-            capture_re!(code, r#"^export\s+\{[^}]*\}\s+from\s+["']([^"']+)["']"#)
-        {
+        } else if let Some(specifier) = capture_re!(
+            code,
+            r#"^export\s+(?:type\s+)?\{[^}]*\}\s+from\s+["']([^"']+)["']"#
+        ) {
             if let Some(named) = capture_re!(code, r#"\{([^}]*)\}"#) {
                 for item in named
                     .split(',')
                     .map(str::trim)
                     .filter(|item| !item.is_empty())
                 {
-                    let mut parts = item.split_whitespace();
+                    let mut parts = without_type_modifier(item).split_whitespace();
                     let local = parts.next().unwrap_or("");
                     if local.is_empty() {
                         continue;
@@ -1315,13 +1316,13 @@ fn module_surface(file: &FileRecord) -> Value {
                     requests.push(json!({"kind":"reexport","name":local,"localName":alias,"specifier":specifier,"line":line}));
                 }
             }
-        } else if let Some(named) = capture_re!(code, r#"^export\s*\{([^}]*)\}"#) {
+        } else if let Some(named) = capture_re!(code, r#"^export\s*(?:type\s+)?\{([^}]*)\}"#) {
             for item in named
                 .split(',')
                 .map(str::trim)
                 .filter(|item| !item.is_empty())
             {
-                let mut parts = item.split_whitespace();
+                let mut parts = without_type_modifier(item).split_whitespace();
                 let local = parts.next().unwrap_or("");
                 if local.is_empty() {
                     continue;
@@ -2982,5 +2983,21 @@ pub fn confidence_from_resolution_path(path: &str) -> ConfidenceTier {
         "same-file" => ConfidenceTier::SameFileLexical,
         "cross-file-heuristic" => ConfidenceTier::CrossFileHeuristic,
         _ => ConfidenceTier::Unresolved,
+    }
+}
+
+/// A TypeScript inline type modifier (`import { type A }`, `export { type A }`) names the binding
+/// after it; a lone `type` or `type as X` is the binding called `type`.
+fn without_type_modifier(item: &str) -> &str {
+    match item.strip_prefix("type") {
+        Some(rest) if rest.starts_with(char::is_whitespace) => {
+            let rest = rest.trim_start();
+            if rest.is_empty() || rest == "as" || rest.starts_with("as ") {
+                item
+            } else {
+                rest
+            }
+        }
+        _ => item,
     }
 }

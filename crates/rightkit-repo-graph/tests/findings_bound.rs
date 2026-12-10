@@ -18,7 +18,14 @@ const STATE: &str = "RK_FINDINGS_STATE";
 const BUDGET: &str = "RK_FINDINGS_BUDGET";
 
 fn corpus() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/agent-ui-approvals/src")
+    package_sources("agent-ui-approvals")
+}
+
+fn package_sources(package: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../packages")
+        .join(package)
+        .join("src")
 }
 
 fn copy_tree(from: &Path, to: &Path) {
@@ -171,4 +178,26 @@ fn a_requested_budget_bounds_the_findings_answer() {
         "error blueprint_oversized",
         "a budget smaller than the answer is still refused: {tight}"
     );
+}
+
+/// Published packages that type-check have no broken relative import, so findings on their real
+/// sources must be empty. `settings-ui` and `media-ui` re-export types with `export type { .. }`,
+/// and `agent-ui-approvals` imports with inline `type` modifiers; both read as missing bindings
+/// before this version.
+#[test]
+fn published_packages_have_no_findings() {
+    for package in ["agent-ui-approvals", "settings-ui", "media-ui"] {
+        let root = scratch(&format!("{package}-corpus"));
+        let state = scratch(&format!("{package}-state"));
+        copy_tree(&package_sources(package), &root);
+        git(&root, &["init", "-q"]);
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-qm", "corpus"]);
+        step("build", &root, &state, None);
+        let text = step("findings", &root, &state, Some(1_048_576));
+        assert!(
+            answer(&text).contains(" findings=0 "),
+            "{package}: findings on a package that type-checks: {text}"
+        );
+    }
 }
