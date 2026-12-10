@@ -858,6 +858,80 @@ function rustCacheKeyLine(manifest, lane) {
   return suffix === undefined ? "" : `          key: ${lane}-${suffix}`;
 }
 
+/**
+ * The ci job's Rust build cache (orthic#36 FAULT-LIST row 18).
+ *
+ * Without ciIncremental: Swatinem/rust-cache with sccache beside it, unchanged.
+ *
+ * With ciIncremental (CARGO_INCREMENTAL=1, so no sccache): Swatinem/rust-cache never saves again on an exact key hit, so
+ * every run restored the first target saved after a Cargo.lock change and the gap grew with every commit. The target is
+ * now restored from the newest entry (same toolchain and Cargo.lock first, then the same toolchain) and saved under a
+ * per-run key by every push to the default branch, so the next run starts from the last main build.
+ */
+const RUST_CACHE_PATHS = (workspaces) => [
+  "            ~/.cargo/registry/index/",
+  "            ~/.cargo/registry/cache/",
+  "            ~/.cargo/git/db/",
+  ...workspaces.map((workspace) => `            ${workspace === "." ? "target" : `${workspace}/target`}`),
+];
+const RUST_CACHE_PIN = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0";
+function rustCacheKeys(artifactPrefix) {
+  const toolchain = `${artifactPrefix}-rust-\${{ runner.os }}-\${{ steps.rust-toolchain-id.outputs.id }}`;
+  const lock = `${toolchain}-\${{ hashFiles('**/Cargo.lock') }}`;
+  return { toolchain, lock, key: `${lock}-\${{ github.run_id }}-\${{ github.run_attempt }}` };
+}
+function ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLine) {
+  if (manifest.ciIncremental !== true) {
+    return [
+      "      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2",
+      "        if: steps.rust-changes.outputs.required == 'true'",
+      "        with:",
+      "          workspaces: |",
+      ...rustWorkspaces.map((workspace) => `            ${workspace} -> target`),
+      `          shared-key: ${artifactPrefix}-rust`,
+      "          add-job-id-key: false",
+      ...(cacheKeyLine ? [cacheKeyLine] : []),
+      "          cache-workspace-crates: false",
+      "          cache-on-failure: true",
+      "          save-if: \${{ github.event_name != 'pull_request' }}",
+      "",
+    ].join("\n");
+  }
+  const keys = rustCacheKeys(artifactPrefix);
+  return [
+    "      - name: Name the Rust toolchain for the build cache key",
+    "        id: rust-toolchain-id",
+    "        if: steps.rust-changes.outputs.required == 'true'",
+    "        shell: bash",
+    "        run: printf 'id=%s\\n' \"$(rustc -Vv | sha256sum | cut -c1-16)\" >> \"$GITHUB_OUTPUT\"",
+    "      - name: Restore the Rust build cache of the newest default-branch run",
+    "        if: steps.rust-changes.outputs.required == 'true'",
+    `        uses: actions/cache/restore@${RUST_CACHE_PIN}`,
+    "        with:",
+    "          path: |",
+    ...RUST_CACHE_PATHS(rustWorkspaces),
+    `          key: ${keys.key}`,
+    "          restore-keys: |",
+    `            ${keys.lock}-`,
+    `            ${keys.toolchain}-`,
+    "",
+  ].join("\n");
+}
+function ciRustCacheSave(manifest, artifactPrefix, rustWorkspaces) {
+  if (manifest.ciIncremental !== true) return "";
+  const keys = rustCacheKeys(artifactPrefix);
+  return [
+    "",
+    "      - name: Save the Rust build cache for the next run (pushes to the default branch only)",
+    "        if: \${{ always() && steps.rust-changes.outputs.required == 'true' && github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}",
+    `        uses: actions/cache/save@${RUST_CACHE_PIN}`,
+    "        with:",
+    "          path: |",
+    ...RUST_CACHE_PATHS(rustWorkspaces),
+    `          key: ${keys.key}`,
+  ].join("\n");
+}
+
 /** ciIncremental: Xcode DerivedData cache step (leading newline; "" when unset). */
 function derivedDataStep(manifest) {
   if (manifest.ciIncremental !== true) return "";
@@ -1890,6 +1964,8 @@ export function buildRenderContext(manifest, repoPath, lane = "ci") {
     CI_JOB_CONCURRENCY: manifest.concurrency?.mainPushes === "queue" ? "" : ciJobConcurrency(manifest),
     ...gateShardContext(manifest, pm),
     RUST_CACHE_KEY: cacheKeyLine ? `${cacheKeyLine}\n` : "",
+    CI_RUST_CACHE_RESTORE: ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLine),
+    CI_RUST_CACHE_SAVE: ciRustCacheSave(manifest, artifactPrefix, rustWorkspaces),
   };
 
   // Every key below is populated ONLY when its source manifest section is

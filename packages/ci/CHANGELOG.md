@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **`ciIncremental`: the ci job's Rust build cache follows the default branch (orthic#36 FAULT-LIST row 18).** With `ciIncremental: true` the template turns sccache off (it refuses `CARGO_INCREMENTAL=1`). The target was then cached by `Swatinem/rust-cache`, which never saves again on an exact key hit, so every run restored the first target saved after a Cargo.lock change, and the gap grew with every commit. The ci job now:
+  - names the toolchain (`rustc -Vv`, hashed) for the key;
+  - restores with `actions/cache/restore`, from the newest entry with the same toolchain and Cargo.lock, else the newest with the same toolchain;
+  - saves with `actions/cache/save` under a key ending in the run id and attempt, after the gate's compile, on pushes to the default branch only, so the next run starts from the last main build.
+
+  The paths are the Cargo registry index and cache, `~/.cargo/git/db` and each `rustCache.workspaces` target. `rustCache.keySuffix` has no effect with `ciIncremental` (the run id already gives each save a new key). A manifest without `ciIncremental` renders byte-identically. New test `incremental-cache.test.mjs`.
+
 ## 0.4.1
 
 - **The `release-candidate` lane's check job fetches the default branch before the gate (orthic#36).** A `release-candidate` run is always a `workflow_dispatch` that checks out only `inputs.source_revision` at depth 2. The step that fetches `origin/<defaultBranch>` was emitted for the `ci` lane only, so `lint-waiver-added` (G30) failed on every rust-hybrid release dispatch with "Not a valid object name origin/main" (Orthic-Labs/legion run 48414260076). The step is now emitted for `ci` and `release-candidate`, still guarded by `if: github.event_name == 'workflow_dispatch'`. The two `pull_request` steps stay in `ci` only. New test `release-candidate-fetch.test.mjs`. `ci.yml` renders byte-identically to 0.4.0; `release-candidate.yml` gains the one step in its check job.
