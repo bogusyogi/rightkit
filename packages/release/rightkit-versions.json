@@ -1088,7 +1088,7 @@
       "rightkit-workflow": "0.2.4"
     },
     "npm": {
-      "@rightkit/agent-ui-approvals": "0.2.1",
+      "@rightkit/agent-ui-approvals": "0.2.2",
       "@rightkit/agent-ui-components": "0.1.2",
       "@rightkit/agent-ui-core": "0.1.4",
       "@rightkit/agent-ui-hooks": "0.1.1",
