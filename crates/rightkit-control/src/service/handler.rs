@@ -34,6 +34,7 @@ pub fn start<R: Runtime>(
     signed_apps: Arc<Vec<SignedApp>>,
     natives: Arc<Vec<NativeTarget>>,
     placement: Arc<PlacementGate>,
+    storage_keys: &'static [&'static str],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let suite = match Suite::resolve() {
         Ok(suite) => suite,
@@ -54,7 +55,16 @@ pub fn start<R: Runtime>(
         owner.is_some(),
     )?;
     if let Some(opened) = owner {
-        owner::host_owner(handle, &suite, app, &version, opened, natives, placement)?;
+        owner::host_owner(
+            handle,
+            &suite,
+            app,
+            &version,
+            opened,
+            natives,
+            placement,
+            storage_keys,
+        )?;
     }
     Ok(())
 }
