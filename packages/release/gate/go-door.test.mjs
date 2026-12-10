@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { runGoDoor, wantsGoGate, locateGate, SWITCHED_STAGES } from "./go-door.mjs";
+import { runGoDoor, wantsGoGate, locateGate, SWITCHED_STAGES, UNIT_SWITCHED_STAGES, UNIT_WAIT_S } from "./go-door.mjs";
 
 const REPO = path.resolve("/repo");
 
@@ -60,4 +60,48 @@ test("T75: names others import still resolve after the door changed", async () =
   assert.equal(typeof gateFile.externalInputs, "function", "scripts/ci/run-deterministic-scans.mjs imports externalInputs");
   const door = await import("../door.mjs");
   assert.equal(typeof door.requireDoor, "function", "ScrapeRight imports requireDoor");
+});
+
+// orthic#36 proposal 77: a compile that names one crate goes to that crate's workspace in the RustRight gate.
+test("77: --to compile --unit cargo:<name> is switched; a unit-less compile, an npm unit and package still run the old gate", () => {
+  assert.deepEqual(UNIT_SWITCHED_STAGES, ["compile"]);
+  assert.equal(wantsGoGate(["--to", "compile", "--unit", "cargo:rightkit-repo-graph"]), "compile");
+  assert.equal(wantsGoGate(["--to=compile", "--unit=cargo:x"]), "compile");
+  assert.equal(wantsGoGate(["--to", "compile"]), null);
+  assert.equal(wantsGoGate(["--to", "compile", "--unit", "npm:@rightkit/ci"]), null);
+  assert.equal(wantsGoGate(["--to", "package", "--unit", "cargo:x"]), null);
+});
+
+test("77: the door maps --unit cargo:x to gate run --to build --workspace crate-x, then waits for the queued jobs", () => {
+  const calls = [];
+  const spawn = (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (args[0] === "run") return { status: 0, stdout: JSON.stringify({ status: "queued", jobs: [{ job: "j1", workspace: "crate-x", new: true }] }), stderr: "" };
+    return { status: 0, stdout: "pass: job j1\n", stderr: "" };
+  };
+  assert.equal(runGoDoor(["--to", "compile", "--unit", "cargo:x", "--commit", "abc"], io(spawn)), 0);
+  assert.deepEqual(calls[0], ["/opt/gate/gate", "run", REPO, "--to", "build", "--commit", "abc", "--json", "--workspace", "crate-x"]);
+  assert.deepEqual(calls[1], ["/opt/gate/gate", "wait", "j1", "--timeout", String(UNIT_WAIT_S)]);
+  assert.ok(UNIT_WAIT_S <= 50 * 60, "the wait stops inside G16's hour");
+});
+
+test("77: a failed job is 1, a wait that runs out is 2 and cancels nothing, a queued answer with no job is 2", () => {
+  const door = (waitStatus, runReply = { status: "queued", jobs: [{ job: "j1" }] }) => {
+    const calls = [];
+    const spawn = (cmd, args) => { calls.push(args[0]); return args[0] === "run" ? { status: 0, stdout: JSON.stringify(runReply), stderr: "" } : { status: waitStatus, stdout: "", stderr: "" }; };
+    return { code: runGoDoor(["--to", "compile", "--unit", "cargo:x"], io(spawn)), calls };
+  };
+  assert.equal(door(1).code, 1);
+  const late = door(4);
+  assert.equal(late.code, 2);
+  assert.ok(!late.calls.includes("cancel"));
+  const empty = door(0, { status: "queued", jobs: [] });
+  assert.equal(empty.code, 2);
+  assert.deepEqual(empty.calls, ["run"]);
+});
+
+test("77: a unit compile with no gate installed is 2 with nothing run, and never falls back to the old gate", () => {
+  const g = fakeGate(0, { status: "pass" });
+  assert.equal(runGoDoor(["--to", "compile", "--unit", "cargo:x"], { ...io(g.spawn, { PATH: "" }), exists: () => false }), 2);
+  assert.equal(g.calls.length, 0);
 });
