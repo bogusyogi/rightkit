@@ -156,6 +156,12 @@ App rules (`packages/release/app-check.mjs` `RULES`) and RightKit's own prefligh
 | `consumer-locks` | A (RightKit preflight) | G08 |
 | `generated-docs` | A (RightKit preflight) | G10 |
 | `tmpdir-realpath` | A (RightKit preflight) | G26 |
+| `build-script-scope` | A (RightKit preflight) | G35 |
+| `class-a-coverage` | A (RightKit preflight) | G36 |
+
+## Coverage of later checks
+
+`ci/class-a-coverage.json` maps every check that runs after Class A (each Class B scan and test kind in `deterministic-scans.mjs`, each step of the R2.2 proof, the publish verify and the registry state on a push) to the Class A ids that find its failures first, and states what only that check can find. An expensive check also names the cheap probe to run on one host before it (`beforeExpensiveRun`). Preflight rule `class-a-coverage` (G36) refuses a Class B scan or test kind without an entry, an entry naming a Class A id that does not exist, and an expensive check without its probe. Source: the R2.2 step 4 leaf check failed after a 3 h 47 min cold build on a build script watching git's HEAD (#2184), which no Class A rule looked at; `build-script-scope` (G35) now does.
 
 ## Entries, stages and executors
 
