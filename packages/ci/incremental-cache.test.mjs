@@ -67,7 +67,7 @@ test("ciIncremental stops on a miss unless an approved seeding dispatch, and sav
   const stop = step(content, "Stop on a Rust build cache miss (D15)");
   assert.ok(stop.includes("MATCHED: ${{ steps.rust-cache.outputs.cache-matched-key }}"));
   assert.ok(stop.includes("RK_CACHE_MISS (D15)") && stop.includes("exit 1"), "a miss stops the job");
-  assert.match(stop, /SEED: \$\{\{ github\.ref_name == github\.event\.repository\.default_branch && \(\(github\.event_name == 'workflow_dispatch' && inputs\.seed_rust_cache\)\) \}\}/, "only a seeding dispatch on the default branch builds cold");
+  assert.ok(stop.includes("SEED: ${{ github.event_name == 'workflow_dispatch' && inputs.seed_rust_cache }}"), "only a seeding dispatch builds cold (7580608696: explicit admission)");
   assert.ok(content.indexOf("Stop on a Rust build cache miss") < content.indexOf("--to compile"), "the stop comes before the compile");
   // Size (7572424836: about 2 GB per OS per entry): save only when something compiled, then keep one entry per OS.
   const changed = step(content, "Did this run compile anything");
@@ -80,23 +80,23 @@ test("ciIncremental stops on a miss unless an approved seeding dispatch, and sav
   assert.ok(!ciJob.includes("actions: write") && !ciJob.includes("gh cache delete"), "the ci job cannot delete caches");
   const pruneJob = content.slice(content.indexOf("\n  rust-cache-prune:\n"));
   assert.ok(pruneJob.includes("    needs: [ci]\n"));
-  assert.match(pruneJob, /    if: \$\{\{ always\(\) && github\.ref_name == github\.event\.repository\.default_branch && \(github\.event_name == 'push' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.seed_rust_cache\)\) \}\}\n/, "default-branch pushes and seeding dispatches only");
+  assert.match(pruneJob, /    if: \$\{\{ needs\.ci\.result == 'success' && github\.ref_name == github\.event\.repository\.default_branch && \(github\.event_name == 'push' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.seed_rust_cache\)\) \}\}\n/, "default-branch pushes and seeding dispatches only");
   assert.ok(pruneJob.includes("    permissions:\n      actions: write\n    steps:"), "only actions: write, no contents");
   assert.ok(!pruneJob.includes("actions/checkout") && !/\b(pnpm|npm|cargo|node) /.test(pruneJob), "checks out and runs no repository code");
   assert.ok(pruneJob.includes("--sort created_at --order desc") && pruneJob.includes("cut -d- -f1-2"), "keeps the newest entry of each OS and toolchain");
 });
 
-test("ciIncremental lets a labelled toolchain change build cold once and stops every other miss", () => {
+test("ciIncremental admits a cold build only by an explicit seeding dispatch, never by a label or a push", () => {
   const content = renderCi({ ...base, ciIncremental: true });
   const stop = step(content, "Stop on a Rust build cache miss (D15)");
-  assert.ok(stop.includes("contains(github.event.pull_request.labels.*.name, 'rust-toolchain-change') && 'HEAD^1'"), "a pull request needs the owner's label");
-  assert.ok(stop.includes("github.event_name == 'push' && github.event.before"), "the default-branch push that lands it");
-  assert.ok(stop.includes("-- ':(glob)**/rust-toolchain.toml' ':(glob)**/rust-toolchain' | grep -q ."), "only when a toolchain file changed, at the root or in a workspace (Legion's is engine/)");
-  // A25: Legion's rust-toolchain.toml is engine/'s; rustc at the root would name another toolchain than the one that compiles.
+  assert.ok(!/label|TOOLCHAIN_BASE|github\.event\.before/.test(stop), "no label or push route to a cold build");
+  assert.ok(stop.includes("RK_CACHE_MISS (D15)") && stop.includes("exit 1"));
+  // A25/A26: Legion's rust-toolchain.toml is engine/'s; rustc at the root would name another toolchain than the one that compiles.
   const id = step(content, "Name the Rust toolchain for the build cache key");
   assert.ok(id.includes("WORKSPACES: engine .") && id.includes('(cd "$w" && rustc -Vv)'), "each workspace's own rustc names the key");
-  assert.ok(stop.indexOf("RK_CACHE_SEED: $why; this $GITHUB_EVENT_NAME changes the Rust toolchain") < stop.indexOf("RK_CACHE_MISS (D15)"), "warns why before building cold");
-  assert.ok(content.indexOf("fetch-depth: 0") < content.indexOf("Stop on a Rust build cache miss"), "the diff base is in the checkout");
+  // The save stays default-branch only, so a seeding dispatch of a pull request's branch builds cold and saves nothing.
+  assert.match(step(content, "Did this run compile anything"), /github\.ref_name == github\.event\.repository\.default_branch/);
+
 });
 
 test("a manifest without ciIncremental keeps rust-cache and sccache and saves nothing extra", () => {
