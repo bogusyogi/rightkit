@@ -51,7 +51,7 @@ jobs:
           last_retry=0
           relay_pass() {
             waiting=0
-            main_ok=""
+            mg=
             now=$(date -u +%s)
             # One retry per ten minutes for the whole account: none while any upload failed, or a retry went out, in that window.
             newest_failure=$(grep -F '|completed|failure|' relayed.txt | cut -d'|' -f4 | sort | tail -1 || true)
@@ -79,10 +79,8 @@ jobs:
               last=$(grep -F "$title|completed|" relayed.txt | cut -d'|' -f4 | sort | tail -1 || true)
               if [ -n "$last" ] && [ $(( $(date -u +%s) - $(date -u -d "$last" +%s) )) -lt 600 ]; then waiting=1; continue; fi
               if grep -qxF "$title $(grep -cF "$title|completed|" relayed.txt || true)" dispatched.txt; then continue; fi
-              if [ -z "$main_ok" ]; then
-                if RK_MAIN_GREEN_NOTICE=1 node scripts/ci/main-green.mjs < /dev/null; then main_ok=1; else main_ok=0; fi
-              fi
-              if [ "$main_ok" -eq 0 ]; then waiting=1; continue; fi
+              [ -n "$mg" ] || { node scripts/ci/main-green.mjs --notice </dev/null && mg=1 || mg=0; }
+              [ "$mg" = 1 ] || { waiting=1; continue; }
               if [ "$failures" -gt 0 ]; then retry_open=0; last_retry=$now; fi
               echo "relay publish run $id attempt $attempt at $sha"
               gh workflow run publish-direct.yml --repo "$REPO" --ref main -f run_id="$id" -f run_attempt="$attempt" -f head_sha="$sha"
