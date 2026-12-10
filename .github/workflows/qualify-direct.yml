@@ -16,6 +16,10 @@ on:
         description: "Dispatch publish.yml for each qualified unit"
         type: boolean
         default: true
+      seed_rust_cache:
+        description: "Passed to publish.yml: true lets a crate verify with no Rust build cache build cold and write it. Owner-approved seeding only (orthic#36 proposal 14, D15)."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -201,6 +205,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           UNIT: ${{ matrix.unit }}
+          SEED: ${{ inputs.seed_rust_cache }}
         run: |
           set -euo pipefail
           git fetch --quiet origin main
@@ -218,5 +223,6 @@ jobs:
           gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref main \
             -f admission=direct -f request_id= -f expected_sha="$GITHUB_SHA" -f registry="$registry" -f units="$name" \
             -f qualification="$(cat "$RUNNER_TEMP/qualification.json")" \
-            -f allow_missing_assets="$missing" -f allow_ignored="$ignored" -f allow_no_test="$notest" -f allow_host_exclusion="$hostex"
+            -f allow_missing_assets="$missing" -f allow_ignored="$ignored" -f allow_no_test="$notest" -f allow_host_exclusion="$hostex" \
+            -f seed_rust_cache="$SEED"
           echo "dispatched publish.yml for $UNIT at $GITHUB_SHA"
