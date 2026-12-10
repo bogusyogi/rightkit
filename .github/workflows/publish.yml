@@ -50,6 +50,10 @@ on:
         description: Units whose tests may skip for a missing asset, sibling checkout or platform; ci/asset-gated.json units must be named
         type: string
         default: ""
+      seed_rust_cache:
+        description: "true lets a crate verify that finds no Rust build cache build cold and write it (first seeding or after eviction; owner-approved, orthic#36 proposal 14 item 3). false stops the verify on a miss and says why (D15)."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -852,6 +856,10 @@ jobs:
           security default-keychain -d user
           security list-keychains -d user
           security show-keychain-info "$keychain_path"
+      # The crates the verify builds and where cargo writes them: scripts/ci/gate.mjs runs `cargo ... -p <unit>` from the
+      # repository root with no --target-dir, so a member of the root workspace builds into ./target and a crate with its own
+      # [workspace] into crates/<unit>/target. rust-cache reads `<workspace> -> <target relative to it>` (ci.yml's shards
+      # name them the same way). Before orthic#36 proposal 14 this named crates/<u>/crates/<u>/target, which never exists.
       - name: Name the crate workspaces of the plan
         id: crate-workspaces
         if: ${{ needs.plan.outputs.registry == 'crates' }}
@@ -860,21 +868,65 @@ jobs:
           UNITS: ${{ needs.plan.outputs.units }}
         run: |
           set -euo pipefail
+          # Every member of the root workspace shares one cache (one Cargo.lock, mostly the same dependencies); a crate
+          # with its own [workspace] has its own target and its own cache.
+          root_workspace=false; own=""; dirs=""; lines=""
+          for unit in $UNITS; do
+            test -f "crates/$unit/Cargo.toml"
+            if grep -Eq '^[[:space:]]*\[workspace([.][^]]*)?\]' "crates/$unit/Cargo.toml"; then
+              lines="${lines}crates/$unit -> target"$'\n'; dirs="$dirs crates/$unit/target"; own="${own:+$own-}$unit"
+            else
+              root_workspace=true
+            fi
+          done
+          key="$own"
+          if [[ "$root_workspace" == true ]]; then lines="${lines}. -> target"$'\n'; dirs="$dirs target"; key="root${own:+-$own}"; fi
           {
             echo 'workspaces<<RK_WORKSPACES'
-            for unit in $UNITS; do
-              printf 'crates/%s -> crates/%s/target\n' "$unit" "$unit"
-            done
+            printf '%s' "$lines"
             echo 'RK_WORKSPACES'
+            echo "key=$key"
+            echo "dirs=${dirs# }"
           } >> "$GITHUB_OUTPUT"
+      # One cache per OS and toolchain for the root workspace (rust-cache adds the runner OS, rustc and Cargo.lock hashes to
+      # the key, and restores the newest entry of the same OS and toolchain when Cargo.lock changed). The verify on main
+      # writes it; publish.yml runs only on main, so every writer is trusted. A seeding run saves even when it fails, so a
+      # crate whose cold verify outruns gate.mjs's 25-minute command limit finishes warm on the next run (orthic#36 gap 2).
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        id: rust-cache
         if: ${{ needs.plan.outputs.registry == 'crates' }}
         with:
           workspaces: ${{ steps.crate-workspaces.outputs.workspaces }}
-          shared-key: rightkit-shared-rust
+          shared-key: rk-verify-${{ steps.crate-workspaces.outputs.key }}
           add-job-id-key: false
           cache-workspace-crates: true
-          save-if: false
+          cache-on-failure: ${{ inputs.seed_rust_cache }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # D15: a miss stops the verify and says why; nothing compiles cold unless this dispatch was approved to seed.
+      - name: Stop on a Rust build cache miss (D15)
+        if: ${{ needs.plan.outputs.registry == 'crates' }}
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
+          SEED: ${{ inputs.seed_rust_cache }}
+          DIRS: ${{ steps.crate-workspaces.outputs.dirs }}
+          KEY: rk-verify-${{ steps.crate-workspaces.outputs.key }}
+        run: |
+          set -euo pipefail
+          missing=""
+          # The Windows verify builds with --target, so its output is under target/<triple>/release: any restored content counts.
+          for d in $DIRS; do [ -n "$(ls -A "$d" 2>/dev/null)" ] || missing="$missing $d"; done
+          if [ -z "$missing" ]; then
+            echo "Rust build cache restored for $KEY on $RUNNER_OS (exact key: ${CACHE_HIT:-false})."
+            exit 0
+          fi
+          why="no cache under $KEY for $RUNNER_OS: never seeded, evicted after 7 days unused, or the toolchain changed (a Cargo.lock change still restores the last cache by prefix)"
+          if [ "$SEED" = "true" ]; then
+            echo "::warning::RK_CACHE_SEED: $why; building cold to seed it, as this dispatch was approved to (missing:$missing)."
+            exit 0
+          fi
+          echo "::error::RK_CACHE_MISS (D15): $why. Missing:$missing. Nothing was compiled. Bring this to the owner; an approved seeding run dispatches qualify-direct with seed_rust_cache=true."
+          exit 1
       - name: Fetch the sealed artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
