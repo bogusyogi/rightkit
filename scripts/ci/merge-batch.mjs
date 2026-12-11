@@ -12,17 +12,19 @@
 //   (b) a local Class A through the installed gate passed on the head. Only the five checks proposal 45(a) exempts may
 //       fail, each with its environment reason in its own log; any other failure, or one of the five failing on a
 //       finding, refuses. An environment failure is never counted as a pass: (d) must show those scans passing.
-//   (c) main's latest `ci` push run is completed and green, and no `ci` run is in progress on main.
-//   (d) the head's pull-request run is green, was made with the head on main's present tip, compiled nothing (every
-//       shard, closure and mark-green job skipped), and its hygiene log shows the gate's Class A passing over the
-//       whole step list (so the scans the container cannot run ran there and passed on that tree).
+//   (c) main's latest `ci` run on main's tip (started by the gate, workflow_dispatch, the only way ci starts) is
+//       completed and green, and no `ci` run is in progress on main.
+//   (d) the gate-dispatched `ci` run on the head is green, the head contains main's present tip (checked before), and
+//       its hygiene log shows the gate's Class A passing over the whole step list (so the scans the container cannot
+//       run ran there and passed on that tree). The run's plan is pinned to the named fixture scope by ci-plan, so the
+//       jobs it compiles are that fixture and nothing else.
 //   (e) no qualifying or publishing run is in progress on main (a merge must not move main under a publish), and no
 //       lane holds main: B07 part 3, case 1 (orthic#36 7589819526). A lane posts a line "Hold: start rightkit <why>"
 //       before it dispatches and "Hold: end rightkit" when its chain is done. The latest start without a later end
 //       holds main for 60 minutes from that start; a chain that runs longer posts a new start. A hold naming another
 //       repository does not hold RightKit. Publishing is never refused by a hold.
 // After the merge (part 2): main's new tree must equal the head's tree, both tree ids are printed for the board, and
-// the same local Class A runs on main's new tip; with --wait-main the script then waits for main's own `ci` push run on
+// the same local Class A runs on main's new tip; with --wait-main the script then waits for the gate's `ci` run on
 // the new tip and refuses unless it is green (without it, that run is read by hand before anything else merges).
 import { spawnSync } from "node:child_process";
 import process from "node:process";
@@ -37,7 +39,6 @@ export const ENV_EXEMPT = Object.freeze({
   "cargo-deny": /cargo needs cargo-deny .*cannot be resolved \(ENOENT\)/,
   "ghsa-audit": /advisory database \(OSV\) could not be asked: fetch failed/,
 });
-const COMPILING_JOB = /^(windows|macos) |^mark-green-|shards|closure/;
 const PUBLISH_WORKFLOWS = /^(qualify-direct|publish|publish-direct|publish-relay|publish-owner|publish-npm-owner|publish-reviewed|publish-swift|publish-app|registry-admin)$/;
 const GATE_PASS = /rightkit-gate: --to check: pass \(RustRight gate, check\)/;
 // 45(a) condition 5 as read at 19:40 IST: the gate's single pass line stands for the five scans only when the same job
@@ -50,7 +51,7 @@ export const TOOL_EVIDENCE = Object.freeze({
 });
 
 class Refusal extends Error {}
-// The run name carries the event ("rightkit-shared-ci push"), so a run is matched by its workflow file.
+// The run name carries the event, so a run is matched by its workflow file.
 const isCi = (r) => String(r.path ?? "").replace(/@.*$/, "") === ".github/workflows/ci.yml";
 const refuse = (check, why) => { throw new Refusal(`(${check}) ${why}`); };
 const short = (sha) => String(sha).slice(0, 9);
@@ -127,11 +128,11 @@ export function checkHold(comments, now) {
 
 // (c) and (e) from the runs on main.
 export function checkMain(runs, mainSha) {
-  const ci = runs.filter((r) => isCi(r) && r.event === "push" && r.head_branch === "main");
+  const ci = runs.filter((r) => isCi(r) && r.event === "workflow_dispatch" && r.head_branch === "main");
   const busy = ci.filter((r) => r.status !== "completed");
   if (busy.length) refuse("c", `a ci run is in progress on main (${busy.map((r) => r.id).join(", ")})`);
   const latest = ci.sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0];
-  if (!latest) refuse("c", "main has no ci push run to read");
+  if (!latest) refuse("c", "main has no gate-dispatched ci run to read");
   if (latest.head_sha !== mainSha) refuse("c", `main's latest ci run is on ${short(latest.head_sha)}, not main's tip ${short(mainSha)}`);
   if (latest.conclusion !== "success") refuse("c", `main's latest ci run ${latest.id} is ${latest.conclusion}`);
   const pub = runs.filter((r) => PUBLISH_WORKFLOWS.test(String(r.path ?? "").replace(/^\.github\/workflows\//, "").replace(/\.ya?ml$/, "")) && r.status !== "completed");
@@ -139,14 +140,11 @@ export function checkMain(runs, mainSha) {
   return latest;
 }
 
-// (d) The pull-request run on the head.
+// (d) The gate-dispatched ci run on the head.
 export function checkPullRun({ run, jobs, hygieneLog }, { head, mainSha }) {
-  if (!run) refuse("d", `no pull-request run on head ${short(head)}`);
-  if (run.status !== "completed" || run.conclusion !== "success") refuse("d", `the pull-request run ${run.id} is ${run.status} ${run.conclusion ?? ""}`.trim());
-  const base = (run.pull_requests ?? [])[0]?.base?.sha;
-  if (base !== mainSha) refuse("d", `the pull-request run ${run.id} was made on base ${short(base ?? "unknown")}, not main's tip ${short(mainSha)}: rebase and run again`);
-  const ran = jobs.filter((j) => COMPILING_JOB.test(j.name) && j.conclusion !== "skipped");
-  if (ran.length) refuse("d", `the pull-request run selected a compiling job (${ran.map((j) => j.name).join(", ")}); stop and post it (28, condition 1)`);
+  if (!run) refuse("d", `no gate-dispatched ci run on head ${short(head)}`);
+  if (run.status !== "completed" || run.conclusion !== "success") refuse("d", `the ci run ${run.id} is ${run.status} ${run.conclusion ?? ""}`.trim());
+  if (run.event !== "workflow_dispatch" || run.head_sha !== head) refuse("d", `the ci run ${run.id} is not a gate-dispatched run on head ${short(head)} (it is ${run.event} on ${short(run.head_sha ?? "unknown")})`);
   const text = String(hygieneLog);
   const pass = text.split("\n").find((l) => GATE_PASS.test(l));
   if (!pass) refuse("d", "the hygiene log does not show the gate's Class A passing, so the exempt scans are not shown passing on this tree");
@@ -202,20 +200,20 @@ export async function mergeBatch({ pr, method = "merge", gate = process.env.RK_G
   const fs = await import("node:fs");
   const local = checkLocalClassA(localClassA(head, gate), (p) => fs.readFileSync(p, "utf8"));
   log(`(b) local Class A on ${short(head)}: pass${local.failed.length ? `, except the environment checks ${local.failed.join(", ")} (each its own reason; not a pass)` : ""}`);
-  const runs = api(`repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=10`).workflow_runs;
+  const runs = api(`repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&per_page=10`).workflow_runs;
   // Waiting states first and in_progress last: a run that moves from queued to in progress between two queries is
   // then seen by the later one, and a run that completes in between no longer matters.
   const active = ["requested", "waiting", "pending", "queued", "in_progress"].flatMap((s) => api(`repos/${REPO}/actions/runs?status=${s}&per_page=100`).workflow_runs);
   const mainRun = checkMain([...runs, ...active.filter((r) => !runs.some((x) => x.id === r.id))], mainSha);
   const hold = checkHold(board, Date.now());
   log(`(c) main ${short(mainSha)} green in ci run ${mainRun.id}; (e) no qualifying or publishing run in progress, no open hold${hold ? ` (the hold in ${hold.expired} expired after ${HOLD_MINUTES} minutes with no end)` : ""}`);
-  const prRun = api(`repos/${REPO}/actions/runs?head_sha=${head}&event=pull_request&per_page=5`).workflow_runs
+  const prRun = api(`repos/${REPO}/actions/runs?head_sha=${head}&event=workflow_dispatch&per_page=5`).workflow_runs
     .filter(isCi).sort((x, y) => String(y.created_at).localeCompare(String(x.created_at)))[0];
   const jobs = prRun ? api(`repos/${REPO}/actions/runs/${prRun.id}/jobs?per_page=100`).jobs : [];
   const hygiene = jobs.find((j) => j.name === "hygiene");
   const hygieneLog = hygiene ? sh("gh", ["api", `repos/${REPO}/actions/jobs/${hygiene.id}/logs`]).stdout : "";
   const { quotes } = checkPullRun({ run: prRun, jobs, hygieneLog }, { head, mainSha });
-  log(`(d) pull-request run ${prRun.id} green on main's tip, nothing compiled; hygiene log:\n    ${quotes.join("\n    ")}`);
+  log(`(d) gate-dispatched ci run ${prRun.id} green on head ${short(head)} (which contains main's tip); hygiene log:\n    ${quotes.join("\n    ")}`);
   if (!apply) { log(`dry run: every check holds; --apply merges #${pr} at ${short(head)}`); return { head, mainSha }; }
   api(`repos/${REPO}/pulls/${pr}/merge`, { method: "PUT", fields: [["merge_method", method], ["sha", head]] });
   git("fetch", "-q", "origin", "main");
@@ -229,14 +227,14 @@ export async function mergeBatch({ pr, method = "merge", gate = process.env.RK_G
   // Bounded: a run must appear within 5 minutes of the merge and complete within 60, or the script refuses.
   const started = Date.now();
   for (;;) {
-    const run = api(`repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=${newMain}&per_page=5`).workflow_runs[0];
+    const run = api(`repos/${REPO}/actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch&head_sha=${newMain}&per_page=5`).workflow_runs[0];
     if (run?.status === "completed") {
       if (run.conclusion !== "success") refuse("after", `main's ci run ${run.id} on ${short(newMain)} is ${run.conclusion}: nothing else merges and nothing publishes`);
       log(`after: main's ci run ${run.id} on ${short(newMain)} is green`);
       return { head, mainSha, newMain, mainTree, mainRun: run.id };
     }
     const waited = (Date.now() - started) / 60_000;
-    if (!run && waited > WAIT_APPEAR_MINUTES) refuse("after", `no ci push run appeared on main ${short(newMain)} within ${WAIT_APPEAR_MINUTES} minutes; read it by hand`);
+    if (!run && waited > WAIT_APPEAR_MINUTES) refuse("after", `no gate-dispatched ci run appeared on main ${short(newMain)} within ${WAIT_APPEAR_MINUTES} minutes; read it by hand`);
     if (waited > WAIT_MAIN_MINUTES) refuse("after", `main's ci run ${run.id} on ${short(newMain)} did not finish within ${WAIT_MAIN_MINUTES} minutes; read it by hand`);
     await new Promise((r) => setTimeout(r, 30_000));
   }

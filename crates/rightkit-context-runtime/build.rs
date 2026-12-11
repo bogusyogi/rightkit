@@ -39,30 +39,6 @@ fn lowercase_hex(value: &str, len: usize) -> bool {
             .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
 }
 
-// Build scripts run before rightkit-child-process is available, so std Command is the only option here.
-#[allow(clippy::disallowed_methods)]
-fn git(dir: &std::path::Path, args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-fn git_identity(engine: &std::path::Path) -> Option<(String, String)> {
-    let commit = git(engine, &["rev-parse", "HEAD"])?;
-    let tree_id = git(engine, &["rev-parse", "HEAD:./"])?;
-    if let Some(head) = git(engine, &["rev-parse", "--git-path", "HEAD"]) {
-        println!("cargo:rerun-if-changed={}", engine.join(head).display());
-    }
-    let tree = rightkit_fs::digest::sha256_bytes(tree_id.as_bytes());
-    lowercase_hex(&commit, 40).then_some((commit, tree))
-}
-
 // A broker checked-tree snapshot has no `.git` (rustright#176). The broker writes the commit and
 // the git tree ids it exported next to the snapshot root; the tree id of `membrane/engine` gives the
 // same `sourceTreeSha256` git gives in the primary checkout, so one commit has one identity on
@@ -99,7 +75,7 @@ fn snapshot_identity(engine: &std::path::Path) -> Option<(String, String)> {
     None
 }
 
-// Last resort when neither git, the broker snapshot file nor the environment supplies an identity
+// Last resort when neither the broker snapshot file nor the environment supplies an identity
 // (#551): a digest over the engine's own sources, so a git-less build still carries a real
 // `sha256:<64 hex>` generation and never ships "unknown". It is stable for identical source bytes
 // but is not the git tree digest, so it differs from a primary-checkout build of the same commit;
@@ -206,17 +182,14 @@ fn main() {
     });
 
     let Some(Ok(bytes)) = identity.as_ref().map(fs::read) else {
-        // No release-identity file (every build inside the host app): derive the identity from git, so the
-        // binary never ships "sha256:unknown". The commit is HEAD; the tree digest is the SHA-256 of
-        // membrane/engine's git tree id. Without git, the build still works and says so.
-        let (found, kind) = match engine.as_deref().and_then(git_identity) {
-            Some(found) => (Some(found), "git"),
-            None => match engine.as_deref().and_then(snapshot_identity) {
-                Some(found) => (Some(found), "snapshot"),
-                None => match env_identity() {
-                    Some(found) => (Some(found), "env"),
-                    None => (None, ""),
-                },
+        // No release-identity file (every build inside the host app): the broker's snapshot file, then
+        // the environment, then a digest of the sources, so the binary never ships "sha256:unknown".
+        // This script never runs git and never watches git's HEAD: the commit is not a build input.
+        let (found, kind) = match engine.as_deref().and_then(snapshot_identity) {
+            Some(found) => (Some(found), "snapshot"),
+            None => match env_identity() {
+                Some(found) => (Some(found), "env"),
+                None => (None, ""),
             },
         };
         match found {
@@ -228,14 +201,14 @@ fn main() {
             None => match content_identity(engine.as_deref().unwrap_or(&manifest)) {
                 Some(tree) => {
                     println!(
-                        "cargo:warning=release identity: no git, no .rightkit-source-identity.json and no RIGHTKIT_CONTEXT_SOURCE_* environment; this build derives releaseGeneration from a digest of the engine sources (release_identity_source=content), which differs from a git-derived build of the same commit."
+                        "cargo:warning=release identity: no .rightkit-source-identity.json and no RIGHTKIT_CONTEXT_SOURCE_* environment; this build derives releaseGeneration from a digest of the engine sources (release_identity_source=content), which differs from a git-derived build of the same commit."
                     );
                     println!("cargo:rustc-env=RIGHTKIT_CONTEXT_SOURCE_TREE_SHA256={tree}");
                     emit("", &tree, "content");
                 }
                 None => {
                     println!(
-                        "cargo:warning=release identity missing, git is unavailable, no .rightkit-source-identity.json was found above the engine and the engine sources could not be read; this build reports releaseGeneration sha256:unknown."
+                        "cargo:warning=release identity missing, no .rightkit-source-identity.json was found above the engine and the engine sources could not be read; this build reports releaseGeneration sha256:unknown."
                     );
                     emit("", "", "unknown");
                 }

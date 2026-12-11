@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- `build_identity!()` and `build_script::emit()` no longer compile in the commit, the dirty flag or the build time (they made every commit a different build); `emit()` runs no `git` and reads no clock. Those three values come from `with_runtime_override` at run time, else `unknown`. The public API is unchanged.
+
 ## 0.1.3
 
 - Released with the `rightkit-fs` 0.5 dependency already on main (the published previous version still required `rightkit-fs` ^0.4, so consumers carried two `rightkit-fs` versions; bogusyogi/pulse#643).

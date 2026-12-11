@@ -13,8 +13,8 @@ on:
         description: Full commit SHA admitted by broker
         type: string
         required: true
-      compile_proof:
-        description: Signed local compile proof for the admitted CI fixture
+      expected_tree:
+        description: Full tree SHA of the admitted commit
         type: string
         required: true
       units:
@@ -32,16 +32,12 @@ on:
         type: string
         required: false
         default: ""
-  pull_request:
-  push:
-    branches: [main]
 permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # Let main establish a green baseline; default single pending slot coalesces newer pushes.
-  # Superseded PR runs may cancel. Immutable qualification uses separate per-run groups.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Only the gate starts this workflow (workflow_dispatch). A started run is never cancelled by a later one.
+  cancel-in-progress: false
 env:
   NODE_VERSION: "26.15.0"
 jobs:
@@ -54,10 +50,12 @@ jobs:
         env:
           RK_REQUEST_ID: ${{ inputs.request_id }}
           RK_EXPECTED_SHA: ${{ inputs.expected_sha }}
+          RK_EXPECTED_TREE: ${{ inputs.expected_tree }}
         run: |
           set -euo pipefail
           [[ "$RK_REQUEST_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$ ]]
           [[ "$RK_EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$RK_EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]]
           test "$RK_EXPECTED_SHA" = "$GITHUB_SHA"
       - name: Refuse private repository
         if: ${{ github.event.repository.private }}
@@ -113,7 +111,6 @@ jobs:
           RK_PUSH_BEFORE: ${{ github.event.before }}
         run: node scripts/preflight.mjs
       - name: Resolve authenticated per-OS baseline
-        if: github.event_name != 'pull_request'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci/last-green.mjs resolve --out last-green.json
@@ -124,7 +121,8 @@ jobs:
           RK_UNITS: ${{ inputs.units }}
           RK_UNITS_FILE: ${{ inputs.units_file }}
           RK_ALL_UNITS_EXCEPTION: ${{ inputs.all_units_exception }}
-          RK_COMPILE_PROOF: ${{ inputs.compile_proof }}
+          RK_EXPECTED_SHA: ${{ inputs.expected_sha }}
+          RK_EXPECTED_TREE: ${{ inputs.expected_tree }}
           RK_REQUEST_ID: ${{ inputs.request_id }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci/ci-plan.mjs --last-green "$RUNNER_TEMP/last-green.json" --evidence-out "$RUNNER_TEMP/ci-plan/evidence.json"
@@ -193,7 +191,7 @@ jobs:
           # shard and exhausted the account's Actions storage egress (macOS verify of @rightkit/legal 0.6.3 could not fetch its
           # artifact). Broker-requested runs restore and save; pull requests restore only.
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name != 'push' }}
+          restore-cache: true
       # @rightkit/release's template-contract test runs a real class A check, which runs cargo-deny & cargo-audit only from an
       # enrolled executable; a shard that tests packages/release needs the pinned ones (hygiene pins the same versions).
       - name: Install the pinned Cargo scan tools for the release template contract
@@ -273,7 +271,7 @@ jobs:
           # shard and exhausted the account's Actions storage egress (macOS verify of @rightkit/legal 0.6.3 could not fetch its
           # artifact). Broker-requested runs restore and save; pull requests restore only.
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name != 'push' }}
+          restore-cache: true
           derived-data: ${{ matrix.swift && 'xcode-27' || '' }}
       - name: Install the pinned Cargo scan tools for the release template contract
         if: ${{ contains(format(' {0} ', matrix.tokens), ' npm:packages/release ') }}
@@ -353,7 +351,7 @@ jobs:
           # shard and exhausted the account's Actions storage egress (macOS verify of @rightkit/legal 0.6.3 could not fetch its
           # artifact). Broker-requested runs restore and save; pull requests restore only.
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name != 'push' }}
+          restore-cache: true
       - name: Dependent closure check
         shell: bash
         env:
@@ -425,7 +423,7 @@ jobs:
           # shard and exhausted the account's Actions storage egress (macOS verify of @rightkit/legal 0.6.3 could not fetch its
           # artifact). Broker-requested runs restore and save; pull requests restore only.
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name != 'push' }}
+          restore-cache: true
       - name: Dependent closure check
         shell: bash
         env:
@@ -494,7 +492,7 @@ jobs:
           # shard and exhausted the account's Actions storage egress (macOS verify of @rightkit/legal 0.6.3 could not fetch its
           # artifact). Broker-requested runs restore and save; pull requests restore only.
           save-cache: ${{ github.event_name == 'workflow_dispatch' }}
-          restore-cache: ${{ github.event_name != 'push' }}
+          restore-cache: true
       - name: Install the pinned Cargo scan tools
         uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
         with:
@@ -539,14 +537,15 @@ jobs:
           pnpm_config_ignore_scripts: "true"
           pnpm_config_ignore_pnpmfile: "true"
         run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
-      - name: Verify local compile and exact dispatch claim
+      - name: Verify the exact dispatch (commit, tree, scope)
         id: ci_admission
         if: ${{ github.event_name == 'workflow_dispatch' }}
         env:
           RK_UNITS: ${{ inputs.units }}
           RK_UNITS_FILE: ${{ inputs.units_file }}
           RK_ALL_UNITS_EXCEPTION: ${{ inputs.all_units_exception }}
-          RK_COMPILE_PROOF: ${{ inputs.compile_proof }}
+          RK_EXPECTED_SHA: ${{ inputs.expected_sha }}
+          RK_EXPECTED_TREE: ${{ inputs.expected_tree }}
           RK_REQUEST_ID: ${{ inputs.request_id }}
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/ci/ci-plan.mjs --verify-admission
@@ -592,8 +591,8 @@ jobs:
       - name: Size of the gate's Class A home
         if: ${{ always() }}
         run: du -sh "$GATE_HOME"/cache "$GATE_HOME"/artifacts "$GATE_HOME"/builds 2>/dev/null || true
-      - name: Keep the gate's Class A results for the next run (pushes to main only)
-        if: ${{ success() && github.event_name == 'push' }}
+      - name: Keep the gate's Class A results for the next run
+        if: ${{ success() && github.event_name == 'workflow_dispatch' }}
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: |

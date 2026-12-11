@@ -497,6 +497,18 @@ Hardening, applied in both modes (a failure is a warning in `warn` and a refusal
 - Installed stage: written to `.right-release/state/<releaseId>/<platformDir>/qa-installed.json` as `{ status, reason?, receiptDigest?, checkedAt, provider }`. It is written when publication starts, so a later upload failure still leaves a record.
 
 Audit ad hoc or on a weekly schedule with `right-release qa audit [--app <dir>] [--json] [--since <YYYY-MM-DD>]`. It reads the app repo's sealed manifests and state and lists installed QA status per release and platform (passed, missing, rejected, not-uploaded). It exits 0 when every uploaded build has passing QA and 1 when any uploaded build lacks it.
+## `right-release sync`: the app's gate.json, toolchain and release profile
+
+`right-release sync [--plan | --check] [--repo <dir>]` renders an app's `gate.json`, every `rust-toolchain.toml` and the Option B `[profile.release]` from its Cargo workspaces and Tauri configs; `--check` exits 1 on any drift or blocker, and a second sync writes nothing. What the app owns goes in `right-release.standard.json` at the repository root (strict JSON, never executed; a JSON release config's `standard` block is read when the file is absent). Every generated workspace reads the file, so changing it re-keys the workspace's steps.
+
+- `toolchain`: `{ "profile": "minimal", "targets": ["aarch64-apple-ios"] }`, written to the root `rust-toolchain.toml` only.
+- `fingerprints`: the gate's `fingerprints` (otherwise the existing gate.json's are kept).
+- `workspaces.<id>`: `features` (passed as `--features` to every cargo row), `extraB` (rows appended to `b` after clippy), `systems` (replaces the default; `windows` and `winadmin` default to `["windows"]`), `onePass` (`"one_pass": true`, no clippy row), `extraPackage` (rows appended after the package rows). A workspace of an existing gate.json that the sync does not produce is kept as it is.
+- Every Tauri workspace (LANES 11 Dec, M1): each `b`, `build` and `tests` row comes as a Windows row (`set TAURI_CONFIG={"bundle":{"externalBin":null,"resources":null}}&& ...`) and a macOS/Linux row (`TAURI_CONFIG='...' ...`); `stage-sidecar` runs in `package`, before `right-release package`, when the commit lacks a bundled sidecar or resource. QA harness workspaces (`qa-e2e`, `native-e2e`, `qa-steps`, `*-e2e`) write `"tests": []`. `[profile.release]` is exactly `strip = "symbols"` (`panic = "unwind"` optional; Option B, Adrian 11 Dec). Nothing is compiled with `--all-features`. R3 (`target/release`) is left to `gate-standard`.
+- `extraReads.<id>`, `env`, `excludeWorkspaces`, `capabilities`, `ciWorkflow`.
+
+Each workspace gets clippy, `--no-run`, and `--doc` when a member has a doctestable library; a Tauri frontend with TypeScript gets `tsc --noEmit`; a QA workspace links its tests and runs none. Setup outputs may sit above `src-tauri` (gate G2), never outside the repository. Package and stage-sidecar rows pass `--config` relative to the frontend folder `pnpm --dir` runs in.
+
 ## Gate consumer rows
 
 `ci/gate.config.json` `rust.<crate>.consumerRows` adds gate rows that check the crate through a separate Cargo workspace: `{ "manifestPath": "ci/consumers/<name>/Cargo.toml", "args": [...], "kind": "check", "targets": ["<triple>"], "locked": true }` runs `cargo check --manifest-path <manifestPath> --locked --target <triple> <args>` once per target, after the crate's own checks, and records each as an evidence step (so `--from-evidence` requires it). Only `manifestPath` is required; unknown fields are refused. Clippy with `-D warnings` runs on every `featureSets` entry, not only the first.

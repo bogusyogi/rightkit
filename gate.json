@@ -3,24 +3,62 @@
     "workflow": "ci.yml",
     "ref": "main"
   },
+  "env": [
+    "GGML_SRC",
+    "VULKAN_SDK",
+    "BLA_VENDOR",
+    "GGML_BLAS_VENDOR",
+    "CMAKE_GENERATOR",
+    "CMAKE",
+    "LIBCLANG_PATH",
+    "RIGHTKIT_CHANNEL",
+    "RIGHTKIT_BUILD_PROFILE",
+    "RIGHTKIT_MODEL_WORKER_BASE",
+    "RIGHTKIT_EMBED_MODEL_URL",
+    "RIGHTKIT_CONTEXT_ENGINE_ROOT",
+    "RIGHTKIT_CONTEXT_SOURCE_COMMIT",
+    "RIGHTKIT_CONTEXT_SOURCE_TREE_SHA256"
+  ],
   "checks": [
     {
       "id": "manifests-and-gate-syntax",
       "cmd": "node -e \"JSON.parse(require('fs').readFileSync('package.json','utf8'))\" && node --check packages/release/gate/go-door.mjs && node --check packages/build-control-policy/src/host-gate.mjs",
       "dir": ".",
       "reads": ["package.json", "packages/release/gate/go-door.mjs", "packages/build-control-policy/src/host-gate.mjs"]
+    },
+    {
+      "id": "release-unit-tests",
+      "cmd": "node --test packages/release/gate/go-door.test.mjs packages/release/gate-release-admission.test.mjs packages/release/app-acceptance-admission.test.mjs packages/release/stage-sidecar-catalog-manifest.test.mjs packages/release/lint-waiver-added.test.mjs packages/release/pack-digest.test.mjs",
+      "dir": ".",
+      "reads": ["packages/release", "docs/GATE-CONTRACT.md", "ci/rk-pipeline.json"]
+    },
+    {
+      "id": "ci-unit-tests",
+      "cmd": "node --test packages/ci/dev-build-removed.test.mjs packages/ci/incremental-cache.test.mjs packages/ci/pack-smoke.test.mjs packages/ci/release-candidate-fetch.test.mjs",
+      "dir": ".",
+      "reads": ["packages/ci"]
+    },
+    {
+      "id": "lock-root",
+      "cmd": "cargo metadata --locked --offline --no-deps",
+      "dir": ".",
+      "reads": ["Cargo.toml", "Cargo.lock", "crates", "rust-toolchain.toml"]
     }
   ],
   "workspaces": [
     {
       "id": "root",
       "dir": ".",
-      "reads": ["Cargo.toml", "Cargo.lock", "crates", "rust-toolchain.toml"],
+      "reads": ["Cargo.toml", "Cargo.lock", "crates", "rust-toolchain.toml", "vendor/citationberg"],
       "b": [
-        {"cmd": "cargo check --workspace --locked --release"}
+        {"cmd": "cargo clippy --workspace --all-targets --locked --release -- -D warnings"},
+        {"cmd": "cargo test --workspace --locked --release --no-run --lib --bins --tests"}
       ],
       "build": [
         {"cmd": "cargo build --workspace --locked --release"}
+      ],
+      "tests": [
+        {"cmd": "cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests"}
       ]
     }
   ]

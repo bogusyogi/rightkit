@@ -1,8 +1,8 @@
-// The door to the RustRight gate (CROSS-REPO.md R1-R3). `rightkit-gate --to <stage>` offers the three
-// canonical commands: `--to check` (Class A), `--to compile` (Class A + local compile + tests), and
-// `--to ci` (Class A + local compile + tests + workflow_dispatch CI). Packaging is reached through
-// `right-release` (E2), never a fourth door command. It never falls back to the legacy JS gate, never
-// retries, and never passes `--nonce` (R2).
+// The door to the RustRight gate (CROSS-REPO.md R1-R3). `rightkit-gate --to <stage>` offers every stage:
+// `--to check` (Class A), `--to compile` (Class A + local compile + tests), `--to package` (through packaging)
+// and `--to ci` (Class A + local compile + tests + workflow_dispatch CI). Every stage goes to the Go gate; no stage
+// routes to the legacy JS gate, the door never retries, and never passes `--nonce` (R2). Each `--workspace` id is
+// passed through unchanged, as the app's gate.json names it.
 //
 // Hosted CI (GITHUB_ACTIONS=true) has no resident service, so the door asks `gate ci`, which runs the same
 // pipeline in one process. Elsewhere it asks the running service with `gate run`, and waits for every job it
@@ -12,16 +12,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
-// R1: the three canonical door stages mapped onto the Go gate's `--to` targets.
-export const GO_STAGES = Object.freeze({ check: "check", compile: "build", ci: "ci" });
+// R1: the door stages mapped onto the Go gate's `--to` targets.
+export const GO_STAGES = Object.freeze({ check: "check", compile: "build", build: "build", package: "package", ci: "ci" });
 
-// R3: every door stage goes to the RustRight Go gate; legacy-main.mjs is retired for door commands.
-export const SWITCHED_STAGES = Object.freeze(["check", "compile", "ci"]);
-// Kept empty for backwards compatibility with imports; per-crate `--workspace crate-<name>` is retired (R3/G02).
-export const UNIT_SWITCHED_STAGES = Object.freeze([]);
+// R3: every door stage goes to the RustRight Go gate; no stage routes to the legacy JS gate.
+export const SWITCHED_STAGES = Object.freeze(["check", "compile", "build", "package", "ci"]);
 // How long the door waits for queued jobs: under G16's 60-minute cap, with room to report why it stopped.
 export const WAIT_TIMEOUT_S = 55 * 60;
-export const UNIT_WAIT_S = WAIT_TIMEOUT_S;
 
 const REFUSED_FLAGS = Object.freeze({
   "--no-broker": "the RustRight gate has no broker exception: every build goes through it",
@@ -46,11 +43,14 @@ const value = (argv, flag) => {
   return i >= 0 ? argv[i + 1] : undefined;
 };
 
-export function crateUnit(argv) {
-  const unit = value(argv, "--unit");
-  const m = /^cargo:([A-Za-z0-9_-]+)$/.exec(String(unit ?? ""));
-  return m ? m[1] : null;
-}
+// Every `--workspace <id>` or `--workspace=<id>`, in order, unchanged.
+const values = (argv, flag) => {
+  const found = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === flag) { if (argv[i + 1] !== undefined) found.push(argv[++i]); } else if (argv[i].startsWith(`${flag}=`)) found.push(argv[i].slice(flag.length + 1));
+  }
+  return found;
+};
 
 export function wantsGoGate(argv) {
   const to = value(argv, "--to");
@@ -74,11 +74,11 @@ export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platfo
   const stage = wantsGoGate(argv);
   if (!stage) {
     const requested = value(argv, "--to");
-    err(`rightkit-gate: unsupported stage${requested ? ` --to ${requested}` : ""}; use --to check, --to compile, or --to ci (packaging runs via right-release)`);
+    err(`rightkit-gate: unsupported stage${requested ? ` --to ${requested}` : ""}; use --to check, --to compile, --to package, or --to ci`);
     return 2;
   }
   for (const [flag, why] of Object.entries(REFUSED_FLAGS)) if (argv.includes(flag)) { err(`rightkit-gate: ${flag} is refused: ${why}`); return 2; }
-  const workspace = value(argv, "--workspace");
+  const workspaces = values(argv, "--workspace");
   const reused = REUSE_FLAGS.filter((f) => argv.includes(f) || argv.some((a) => a.startsWith(`${f}=`)));
   if (reused.length) out(`rightkit-gate: ${reused.join(", ")} ignored/accepted: the Go gate checks the whole commit and reuses every step whose inputs did not change`);
   const gate = locateGate({ env, platform, exists });
@@ -89,7 +89,7 @@ export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platfo
   if (hosted && !env.GATE_HOME) { err("rightkit-gate: hosted CI runs `gate ci`, which needs GATE_HOME set to this run's own folder; nothing ran"); return 2; }
   // R2: never pass --nonce to the Go gate.
   const args = [hosted ? "ci" : "run", repo, "--to", GO_STAGES[stage], "--commit", commit, "--json"];
-  if (workspace) args.push("--workspace", workspace);
+  for (const id of workspaces) args.push("--workspace", id);
   const r = spawn(gate, args, { cwd: repo, env, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
   if (r.error) { err(`rightkit-gate: the RustRight gate could not be started (${r.error.code ?? r.error.message}); nothing ran`); return 2; }
   if (r.stderr) process.stderr.write(r.stderr);
@@ -97,9 +97,14 @@ export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platfo
   if (r.status === 3) { err("rightkit-gate: the RustRight gate service is not running on this host; start it with `gate serve` and `gate broker` (INSTALL.md)"); return 2; }
   if (r.status === 4) { err(`rightkit-gate: the RustRight gate gave no answer in time${reply?.request ? ` (request ${reply.request}; \`gate status ${reply.request}\` gives its answer)` : ""}; not asked again`); return 2; }
   const status = reply?.status ?? reply?.final;
-  if ((status === "pass" || status === "dispatched") && r.status === 0) {
-    out(`rightkit-gate: --to ${stage}: ${status} (RustRight gate, ${GO_STAGES[stage]})`);
+  if (status === "pass" && r.status === 0) {
+    out(`rightkit-gate: --to ${stage}: pass (RustRight gate, ${GO_STAGES[stage]})`);
     return 0;
+  }
+  // #2245: "dispatched" means a CI workflow was started, NOT that it finished green. Never report it as exit 0 pass.
+  if (status === "dispatched") {
+    err(`rightkit-gate: --to ${stage}: CI workflow dispatched (not yet passed); wait for the GitHub Actions run to finish green`);
+    return 2;
   }
   if (status === "class-a-failed" || status === "fail" || r.status === 1) {
     const failed = failingChecks(reply);
@@ -108,7 +113,7 @@ export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platfo
   }
   // R3: wait on every queued job for whole-repository requests (compile or ci) on a service host.
   if (status === "queued" && stage !== "check" && !hosted) {
-    return waitForJobs(gate, reply, { stage, workspace, repo, env, spawn, out, err });
+    return waitForJobs(gate, reply, { stage, workspaces, repo, env, spawn, out, err });
   }
   if (status === "queued") { err(`rightkit-gate: --to ${stage} queued a job${stage === "check" ? "; a check queues nothing" : " the door cannot wait for here"}, so this is refused rather than read as a pass`); return 2; }
   const problems = Array.isArray(reply?.problems) ? reply.problems : [];
@@ -118,9 +123,9 @@ export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platfo
 
 // On a host with the running service: `gate run` answers once Class A passed and jobs are queued;
 // the door waits for every queued job and reads the gate's own verdict. Nothing is retried or cancelled.
-function waitForJobs(gate, reply, { stage, workspace, repo, env, spawn, out, err }) {
+function waitForJobs(gate, reply, { stage, workspaces, repo, env, spawn, out, err }) {
   const jobs = (Array.isArray(reply?.jobs) ? reply.jobs : []).map((j) => j?.job).filter((j) => typeof j === "string" && j);
-  const label = `--to ${stage}${workspace ? ` --workspace ${workspace}` : ""}`;
+  const label = `--to ${stage}${workspaces.map((id) => ` --workspace ${id}`).join("")}`;
   if (!jobs.length) { err(`rightkit-gate: ${label}: the gate said queued but named no job; refused rather than read as a pass`); return 2; }
   out(`rightkit-gate: ${label}: waiting for job(s) ${jobs.join(" ")} (gate wait, ${WAIT_TIMEOUT_S / 60} min at most)`);
   const w = spawn(gate, ["wait", ...jobs, "--timeout", String(WAIT_TIMEOUT_S)], { cwd: repo, env, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
