@@ -120,7 +120,7 @@ const SHA_B = "b".repeat(40);
 const RUN = "01797006195202780000-a1b2c3";
 const startRecord = (over = {}) => ({ status: "dispatched", run_id: RUN, commit: SHA_A, tree: "c".repeat(40), workflow: "ci.yml", ref: "main", seconds: 1.2, written_at: 1797006195.2, ...over });
 const serviceAnswer = (dispatch = startRecord(), over = {}) => ({ status: "pass", to: "ci", repo: REPO, commit: SHA_A, jobs: [{ job: "j1" }], job_results: [{ job: "j1", status: "pass" }], ...(dispatch ? { dispatch } : {}), ...over });
-const ghRun = (over = {}) => ({ id: 7, html_url: "https://github.com/o/r/actions/runs/7", head_sha: SHA_A, status: "completed", conclusion: "success", name: `rightkit-shared-ci ${RUN}`, display_title: `rightkit-shared-ci ${RUN}`, ...over });
+const ghRun = (over = {}) => ({ id: 7, html_url: "https://github.com/o/r/actions/runs/7", head_sha: SHA_A, status: "completed", conclusion: "success", run_attempt: 1, name: `rightkit-shared-ci ${RUN}`, display_title: `rightkit-shared-ci ${RUN}`, ...over });
 const QUERY = `repos/o/r/actions/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=${SHA_A}&per_page=100`;
 
 // lists: what each read of the runs returns, the last one repeated; null is a read that fails.
@@ -184,6 +184,21 @@ test("#2245: any other conclusion, a run on another commit, two runs with the id
   const waited = absent.slept.reduce((a, b) => a + b, 0);
   assert.ok(waited >= CI_FIND_S * 1000 && waited < (CI_FIND_S + 2 * CI_POLL_S) * 1000, `stops looking after ${CI_FIND_S} s, waited ${waited / 1000}`);
   assert.ok(onlyReads(absent), "nothing is cancelled or started again");
+
+  // The run name is read from display_title alone: a run that carries the id anywhere else is not the gate's run.
+  const elsewhere = ciDoor({ lists: [[ghRun({ display_title: "rightkit-shared-ci workflow_dispatch" })]] });
+  assert.equal(elsewhere.code, 2);
+  assert.match(elsewhere.text, /must put inputs\.request_id in its run-name/);
+});
+
+test("#2245: a run that was run again on GitHub is 2 whatever it concluded, because the gate started only the first attempt", () => {
+  for (const [over, why] of [[{ run_attempt: 2 }, "a second attempt that concluded success"], [{ run_attempt: 2, conclusion: "failure" }, "a second attempt that failed"], [{ run_attempt: 3, status: "in_progress", conclusion: null }, "a third attempt still running"], [{ run_attempt: undefined }, "a run with no attempt number"]]) {
+    const again = ciDoor({ lists: [[ghRun(over)]] });
+    assert.equal(again.code, 2, why);
+    assert.match(again.text, /https:\/\/github\.com\/o\/r\/actions\/runs\/7 is attempt (2|3|unknown): it was run again outside the gate/, why);
+    assert.equal(again.reads.length, 1, `${why}: refused at the first read, not waited for`);
+    assert.ok(onlyReads(again), "nothing is cancelled or started again");
+  }
 });
 
 test("#2245: a pass with no start record, a start that did not happen, a bare dispatched, a queued answer and a refusal are 2 and read no run", () => {
