@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- `l1_port::open_items` change from 2a85de778. 0.1.2 on crates.io keeps the earlier files (preflight G34).
+
 ## 0.1.2 (unpublished)
 
 - rightkit#1495: the handoff source block carries the open-items ledger. `SourceBlock` gains `open_items` (`OpenItem { id, item, owner, state, next, blocker, approval { needed, from }, evidence }`), `open_items_none_reason`, `procedures` (`Procedure { name, steps, steps_source }`) and `struck_items`; all are covered by the existing block hash, and a block without them keeps its digest. Ids are 1-64 characters of `[A-Za-z0-9_.-]`, unique; free text is secret-scanned.

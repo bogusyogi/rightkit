@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Windows: the child starts with `CREATE_NO_WINDOW`, so no console window shows (2a85de778). 0.1.2 on crates.io keeps the earlier files (preflight G34).
+
 ## 0.1.2
 
 - Publish the dependency requirements main already declares: `rightkit-sandbox` 0.7.0, where the published 0.1.1 requires 0.6.3. The 0.1.1 manifest on crates.io stays as published; this version carries the new requirements.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.18
+
+- bundled helper: the Windows no-visible-window change from 2a85de778. 0.5.17 on crates.io keeps the earlier files (preflight G34).
+
 ## 0.5.17
 
 - Windows: a pseudoconsole child is started with invalid standard handles, so it writes to the pseudoconsole and not to this process's redirected stdout (seen under a test harness and CI).

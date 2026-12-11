@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.2
+
+- Windows: the bearer-token command starts with the no-window creation flag (2a85de778). 0.10.1 on crates.io keeps the earlier files (preflight G34).
+
 ## 0.10.1
 
 - Depends on `rightkit-sandbox` 0.7.0. `ProcessLaunchAdapter`, `ProcessLaunchContext` and `ManagedChild` in the public launcher APIs (`load_with_process_launcher`, `LspMcpBridge::with_process_launcher`, `with_launch_context`) are now the 0.7.0 types; hosts must depend on the same `rightkit-sandbox` version.

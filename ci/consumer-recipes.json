@@ -2387,7 +2387,7 @@
       "gateEvidence": "existing consumer runs the child as itself for process cases; bundle resolver case uses a synthetic temporary .app tree, never launches a child, and refuses an escaping relative path; no network or real user data",
       "consumes": "PK02 plan (01-packages.md:116-129): ScrapeRight and CodeRight runners; public items exercised: run (crates/rightkit-child-process/src/run.rs:192), run_with_stdin (src/run.rs:173), run_command (src/run.rs:249), run_command_capture (src/run.rs:271), RunOptions (src/run.rs:64), CaptureOptions (src/run.rs:105), OwnedCommand::new and command_mut (src/owned.rs:167,216); 0.5.5 descriptor policy surface: OwnedCommand::inherit_all_descriptors and inherit_fd (src/owned.rs:255,273); 0.5.14 bundled_app::resolve_app_in_bundle resolves nested app placement and refuses escaping relative paths without child launch",
       "files": {
-        "Cargo.toml": "2b38b062b3c4e252f5a8597fec89f6903cd55e0bb56939324500c70be2b4b06e",
+        "Cargo.toml": "1adeea535b5cc7188a610c57533787729f647ee480905bc0bf8f7bd7dd35a728",
         "README.md": "852edbc451881d88c9f3b3064200faaf1e973b5e09f11aef2e7e2c5d58509a71",
         "src/main.rs": "41e97e7d733d7be1465825efa6a5126e993d90eb9a339424295f309fe70ee487"
       },
@@ -2843,7 +2843,7 @@
       "pkId": "PK37",
       "id": "ci/consumers/rightkit-mcp/src/main.rs",
       "files": {
-        "Cargo.toml": "a247596b1e065981d09d32ec8006146a773fa8729d8f922ee005764d798c9c31",
+        "Cargo.toml": "a968cd3bfb5ba08777cb8eed35291f1cf3bc5d907ed78196bfae77aa3bb4531f",
         "README.md": "00380008eab8b972a86e80df704bbfbc2bbeb1361744e1e857409148c751139a",
         "src/main.rs": "01e99b7fdf687797cb1cfa605b26bfa725caee47718d4b0e98db08c36ad9ff94"
       }
@@ -3187,7 +3187,7 @@
       "pkId": "PK74",
       "id": "ci/consumers/rightkit-agent-orchestration-handoff/src/main.rs",
       "files": {
-        "Cargo.toml": "5abb31e6ac997ecbdee6b179fa8b6ad8436069ba8564641c3a3a789484c6c3ba",
+        "Cargo.toml": "483418135e267d14e7cf73ea73aa02c79804943ba62240cc925f400983a7e90f",
         "README.md": "97c9b0cfe25eaf354ef699ab66f2c334f3756b139435d3d9de1477c25d2aa02e",
         "src/main.rs": "c4a528e76a0d47ea1f849c6cbb3bfca04211e859782ad2463b8c61212615b61f"
       }
@@ -3351,7 +3351,7 @@
       "pkId": "PK96",
       "id": "ci/consumers/rightkit-evidence-effects/src/main.rs",
       "files": {
-        "Cargo.toml": "be18c1861377ac0908ec095e3bb955f7b43d7eeb31b9f8f1376f4a1154dbed19",
+        "Cargo.toml": "7dfed8492e05fb832d3c81d49277f3da5d074285d020a513ce87c209663530e8",
         "README.md": "7a7d3073f62e59b3d49f901d80a3eca0dee961c55ae930bf60ba2984f2c8b237",
         "src/main.rs": "f860bd10aeaf806125b3773cf06a934b24e4d4cf5e391928956f8430cc6dcac3"
       }
@@ -4112,7 +4112,7 @@
       "pkId": "PK183",
       "id": "ci/consumers/rightkit-evidence-commands/src/main.rs",
       "files": {
-        "Cargo.toml": "c2a968bb0f4c094348b577edcfc317b62f2deda5423f0083c10d92451592a920",
+        "Cargo.toml": "be66d316fa0ab1bbf03ac47c0d37a59a694d2a2d768b5203a3c84bce2361dfa8",
         "README.md": "66f42217e9e3a4f9da24229822f3a178d657519eafddbd89b06568b660f13f8f",
         "src/main.rs": "a55f3c4028282f7cc9479fb2782e0f45f007844b46e31922a1bda79fb70fae4e"
       }

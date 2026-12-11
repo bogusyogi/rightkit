@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- `commands::run` change from 2a85de778. 0.2.0 on crates.io keeps the earlier files (preflight G34).
+
 ## 0.2.0
 
 - Unit tests and debug-assertion switches removed (Adrian, 2026-11-03: end-to-end tests only; no debug assertions). Release behaviour unchanged.
