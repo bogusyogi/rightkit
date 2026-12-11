@@ -3,6 +3,22 @@
     "workflow": "ci.yml",
     "ref": "main"
   },
+  "env": [
+    "GGML_SRC",
+    "VULKAN_SDK",
+    "BLA_VENDOR",
+    "GGML_BLAS_VENDOR",
+    "CMAKE_GENERATOR",
+    "CMAKE",
+    "LIBCLANG_PATH",
+    "RIGHTKIT_CHANNEL",
+    "RIGHTKIT_BUILD_PROFILE",
+    "RIGHTKIT_MODEL_WORKER_BASE",
+    "RIGHTKIT_EMBED_MODEL_URL",
+    "RIGHTKIT_CONTEXT_ENGINE_ROOT",
+    "RIGHTKIT_CONTEXT_SOURCE_COMMIT",
+    "RIGHTKIT_CONTEXT_SOURCE_TREE_SHA256"
+  ],
   "checks": [
     {
       "id": "manifests-and-gate-syntax",
@@ -15,18 +31,28 @@
       "cmd": "node --test packages/release/gate-admission-closed.test.mjs",
       "dir": ".",
       "reads": ["packages/release"]
+    },
+    {
+      "id": "lock-root",
+      "cmd": "cargo metadata --locked --offline --no-deps",
+      "dir": ".",
+      "reads": ["Cargo.toml", "Cargo.lock", "crates", "rust-toolchain.toml", "vendor/citationberg"]
     }
   ],
   "workspaces": [
     {
       "id": "root",
       "dir": ".",
-      "reads": ["Cargo.toml", "Cargo.lock", "crates", "rust-toolchain.toml"],
+      "reads": ["Cargo.toml", "Cargo.lock", "crates", "rust-toolchain.toml", "vendor/citationberg"],
       "b": [
-        {"cmd": "cargo check --workspace --locked --release"}
+        {"cmd": "cargo clippy --workspace --all-targets --locked --release -- -D warnings"},
+        {"cmd": "cargo test --workspace --locked --release --no-run --lib --bins --tests"}
       ],
       "build": [
         {"cmd": "cargo build --workspace --locked --release"}
+      ],
+      "tests": [
+        {"cmd": "cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests"}
       ]
     }
   ]
