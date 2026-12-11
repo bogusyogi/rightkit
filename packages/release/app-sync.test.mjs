@@ -1,0 +1,135 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { normalizeCargoProfilesText, planRepoSync } from "./app-sync.mjs";
+import { runSyncCli } from "./app-sync-command.mjs";
+
+const git = (cwd, ...args) => {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" } });
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout.trim();
+};
+const lock = (...names) => `version = 4\n${names.map((n) => `\n[[package]]\nname = "${n}"\nversion = "0.1.0"\n`).join("")}`;
+const pkg = (name, extra = "") => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n${extra}`;
+
+// A Pulse-shaped app: a root workspace, a Tauri hub whose frontend sits above src-tauri, a QA workspace,
+// a root release config, and the app's `right-release.standard.json` overrides.
+function pulseShapedRepo() {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-app-sync-"));
+  const files = {
+    "Cargo.toml": '[workspace]\nmembers = ["core"]\nresolver = "2"\n\n[profile.release]\n# Keep unwinding so the crash reporter sees panics.\nlto = true\n',
+    "Cargo.lock": lock("pulse-core"),
+    "core/Cargo.toml": pkg("pulse-core"),
+    "core/src/lib.rs": "pub fn f() {}\n",
+    "right-release.config.mjs": "export default {};\n",
+    "right-release.standard.json": JSON.stringify({
+      toolchain: { profile: "minimal", targets: ["aarch64-apple-ios", "aarch64-apple-ios-sim"] },
+      fingerprints: ["rustc --version", "node --version"],
+      workspaces: {
+        root: { extraB: ["cargo clippy --workspace --all-targets --all-features --locked --release -- -D warnings"] },
+        hub: { features: ["device-link"] },
+        "hub-qa-e2e": { systems: ["macos"] },
+      },
+    }, null, 2),
+    "hub/package.json": JSON.stringify({ name: "hub", private: true, devDependencies: { typescript: "6.0.0", vite: "8.0.0" } }),
+    "hub/pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
+    "hub/pnpm-workspace.yaml": "packages: []\n",
+    "hub/tsconfig.json": "{}\n",
+    "hub/vite.config.ts": "export default {};\n",
+    "hub/index.html": "<!doctype html>\n",
+    "hub/onboarding.html": "<!doctype html>\n",
+    "hub/src/main.ts": "export {};\n",
+    "hub/public/icon.svg": "<svg/>\n",
+    "hub/src-tauri/Cargo.toml": `[workspace]\n\n${pkg("hub", '[features]\ndevice-link = []\n')}`,
+    "hub/src-tauri/Cargo.lock": lock("hub"),
+    "hub/src-tauri/src/lib.rs": "pub fn h() {}\n",
+    "hub/src-tauri/tauri.conf.json": JSON.stringify({ build: { frontendDist: "../dist" } }),
+    "hub/qa-e2e/Cargo.toml": `[workspace]\n\n${pkg("hub-qa-e2e")}`,
+    "hub/qa-e2e/Cargo.lock": lock("hub-qa-e2e"),
+    "hub/qa-e2e/src/main.rs": "fn main() {}\n",
+    "hub/qa-e2e/tests/e2e.rs": "#[test]\nfn t() {}\n",
+  };
+  for (const [rel, body] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
+    fs.writeFileSync(path.join(repo, rel), body);
+  }
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-q", "-m", "fixture");
+  return repo;
+}
+
+const quiet = { out: () => {}, err: () => {} };
+
+test("right-release sync renders a Pulse-shaped app from its standard sidecar, and a second sync is a no-op", () => {
+  const repo = pulseShapedRepo();
+  try {
+    assert.equal(runSyncCli(["--repo", repo], quiet), 0, "sync reports no blocker");
+    git(repo, "add", "-A");
+    const gate = JSON.parse(fs.readFileSync(path.join(repo, "gate.json"), "utf8"));
+    const ws = Object.fromEntries(gate.workspaces.map((w) => [w.id, w]));
+    assert.deepEqual(Object.keys(ws).sort(), ["hub", "hub-qa-e2e", "root"]);
+
+    // Setup outputs may sit above src-tauri (gate G2) but never leave the repository.
+    for (const w of gate.workspaces) for (const s of w.setup ?? []) for (const o of s.outputs ?? []) {
+      assert.ok(!path.posix.normalize(path.posix.join(w.dir, o)).split("/").includes(".."), `${w.id} output ${o} leaves the repository`);
+    }
+    assert.deepEqual(ws.hub.setup.map((s) => s.reads), [
+      ["hub/package.json", "hub/pnpm-lock.yaml", "hub/pnpm-workspace.yaml"],
+      ["hub/index.html", "hub/onboarding.html", "hub/package.json", "hub/pnpm-lock.yaml", "hub/pnpm-workspace.yaml", "hub/public", "hub/src", "hub/tsconfig.json", "hub/vite.config.ts"],
+    ]);
+
+    // Every package row's --config resolves to the real file from the folder pnpm runs in.
+    assert.equal(ws.hub.package.length, 2);
+    for (const step of ws.hub.package) {
+      const dir = /--dir (\S+)/.exec(step.cmd)[1];
+      const cfg = /--config (\S+)/.exec(step.cmd)[1];
+      assert.ok(fs.existsSync(path.join(repo, ws.hub.dir, dir, cfg)), `${step.cmd}: ${cfg} does not resolve from ${dir}`);
+    }
+
+    // Overrides produce exactly these rows.
+    assert.deepEqual(ws.root.b, [
+      "cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+      "cargo clippy --workspace --all-targets --all-features --locked --release -- -D warnings",
+      "cargo test --workspace --locked --release --no-run --lib --bins --tests",
+      "cargo test --workspace --locked --release --doc",
+    ]);
+    assert.deepEqual(ws.hub.b, [
+      "pnpm --dir .. exec tsc --noEmit",
+      "cargo clippy --workspace --features device-link --all-targets --locked --release -- -D warnings",
+      "cargo test --workspace --features device-link --locked --release --no-run --lib --bins --tests",
+      "cargo test --workspace --features device-link --locked --release --doc",
+    ]);
+    assert.deepEqual(ws.hub.build, ["cargo build --workspace --features device-link --locked --release"]);
+    assert.deepEqual(ws["hub-qa-e2e"].b, [
+      "cargo clippy --workspace --all-targets --locked --release -- -D warnings",
+      "cargo test --workspace --locked --release --no-run",
+    ]);
+    assert.equal(ws["hub-qa-e2e"].tests, undefined, "a QA workspace runs no tests row");
+    assert.deepEqual(ws["hub-qa-e2e"].systems, ["macos"]);
+    for (const w of gate.workspaces) assert.ok(w.reads.includes("right-release.standard.json"), `${w.id} re-keys when the overrides change`);
+    assert.deepEqual(gate.fingerprints, ["rustc --version", "node --version"]);
+    assert.equal(gate.checks.filter((c) => /^lock-/.test(c.id)).length, 0, "no lock-* checks");
+
+    const toolchain = fs.readFileSync(path.join(repo, "rust-toolchain.toml"), "utf8");
+    assert.match(toolchain, /^profile = "minimal"$/m);
+    assert.match(toolchain, /^targets = \["aarch64-apple-ios", "aarch64-apple-ios-sim"\]$/m);
+    assert.match(fs.readFileSync(path.join(repo, "Cargo.toml"), "utf8"), /# Keep unwinding so the crash reporter sees panics\./);
+
+    const again = planRepoSync(repo);
+    assert.deepEqual(again.actions.map((a) => [a.file, a.reason]), [], "a second sync writes nothing");
+    assert.deepEqual(again.blockers, []);
+    assert.equal(runSyncCli(["--check", "--repo", repo], quiet), 0, "sync --check after sync is clean");
+  } finally { fs.rmSync(repo, { recursive: true, force: true }); }
+});
+
+test("normalizeCargoProfilesText keeps comments in [profile.release] and is idempotent", () => {
+  const raw = '[package]\nname = "a"\n\n[profile.release]\n# why unwind\nlto = true\n\n[profile.dev]\nopt-level = 1\n';
+  const once = normalizeCargoProfilesText(raw);
+  assert.match(once, /\[profile\.release\]\npanic = "unwind"\nstrip = "symbols"\n# why unwind\n/);
+  assert.doesNotMatch(once, /lto|profile\.dev/);
+  assert.equal(normalizeCargoProfilesText(once), once);
+});
