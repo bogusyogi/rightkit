@@ -74,6 +74,7 @@ pub struct Control<R: Runtime> {
     app: &'static str,
     commands: HashMap<&'static str, CommandFn<R>>,
     signed_apps: Vec<SignedApp>,
+    storage_keys: &'static [&'static str],
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     natives: Vec<NativeTarget>,
 }
@@ -85,6 +86,7 @@ pub fn builder<R: Runtime>(app: &'static str) -> Control<R> {
         app,
         commands: HashMap::new(),
         signed_apps: Vec::new(),
+        storage_keys: &[],
         #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
         natives: Vec::new(),
     }
@@ -96,6 +98,14 @@ impl<R: Runtime> Control<R> {
         F: Fn(&AppHandle<R>, Value) -> Result<Value, CommandError> + Send + Sync + 'static,
     {
         self.commands.insert(name, Box::new(f));
+        self
+    }
+
+    /// The page `localStorage` keys the owner door's `storage` order may read. Name only keys
+    /// whose values are not secret (a settings flag, never a token): the order refuses every
+    /// other key, and an app that names none answers every `storage` order with `not_allowed`.
+    pub fn readable_storage_keys(mut self, keys: &'static [&'static str]) -> Self {
+        self.storage_keys = keys;
         self
     }
 
@@ -155,6 +165,7 @@ impl<R: Runtime> Control<R> {
             app,
             commands,
             signed_apps,
+            storage_keys,
             natives,
         } = self;
         let owner = session::open(app);
@@ -174,8 +185,11 @@ impl<R: Runtime> Control<R> {
                     owner,
                     commands,
                     signed_apps,
-                    natives,
-                    placement,
+                    owner::OwnerParts {
+                        natives,
+                        placement,
+                        storage_keys,
+                    },
                 )
             })
             .build()
@@ -187,6 +201,7 @@ impl<R: Runtime> Control<R> {
             app,
             commands,
             signed_apps,
+            storage_keys: _,
         } = self;
         let commands = Arc::new(commands);
         let signed_apps = Arc::new(signed_apps);

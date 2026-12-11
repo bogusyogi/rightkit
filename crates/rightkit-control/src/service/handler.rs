@@ -1,11 +1,7 @@
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-use super::native_window::NativeTarget;
-#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use super::owner;
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use super::session::Opened;
-#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
-use super::viewport::PlacementGate;
 use super::{CommandFn, SignedApp};
 use rightkit_agent_tools::{AppProfile, CLIENT_APP, ERR_INVALID_ARGS, ERR_NOT_ALLOWED};
 use rightkit_daemon::{host, Allowlist, CallContext, Emit, Handler, ServiceConfig, ServiceError};
@@ -32,8 +28,7 @@ pub fn start<R: Runtime>(
     owner: Option<&'static Opened>,
     commands: Arc<HashMap<&'static str, CommandFn<R>>>,
     signed_apps: Arc<Vec<SignedApp>>,
-    natives: Arc<Vec<NativeTarget>>,
-    placement: Arc<PlacementGate>,
+    parts: owner::OwnerParts,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let suite = match Suite::resolve() {
         Ok(suite) => suite,
@@ -54,7 +49,7 @@ pub fn start<R: Runtime>(
         owner.is_some(),
     )?;
     if let Some(opened) = owner {
-        owner::host_owner(handle, &suite, app, &version, opened, natives, placement)?;
+        owner::host_owner(handle, &suite, app, &version, opened, parts)?;
     }
     Ok(())
 }
