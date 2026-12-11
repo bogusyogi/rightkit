@@ -3709,6 +3709,12 @@ function ruleTierProblem(args, option) {
   const requestedTier = option("--rule-tier") ?? "compile";
   return ["compile", "release"].includes(requestedTier) ? null : `rightkit-gate: check --rule-tier must be compile or release, not ${JSON.stringify(requestedTier)}`;
 }
+// What `rightkit-gate check` answers itself, with no gate asked: the rule list, and a --rule-tier that is not a
+// tier. Neither checks a commit. Every other `check` goes to the RustRight gate (orthic#36 proposal 127).
+export function checkAnsweredWithoutGate(args) {
+  const option = (name) => { const i = args.indexOf(name); return i < 0 ? undefined : args[i + 1]; };
+  return args.includes("--list") || ruleTierProblem(args, option) !== null;
+}
 async function checkRoute({ o, args, argv, io, option, sub }) {
   const commitCheck = sub === "check"
     && !["--snapshot", "--worktree", "--plan", "--list", "--print-baseline", "--only"].some((f) => args.includes(f)) && o.classA !== false && snapshotRouteSelected(o);
