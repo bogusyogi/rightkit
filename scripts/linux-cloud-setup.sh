@@ -8,7 +8,7 @@
 # Needs: bash, curl, tar, xz, git, apt-get, a C toolchain (build-essential), and this checkout. Downloads are pinned by sha256 and refused otherwise.
 set -euo pipefail
 
-NODE_VERSION="v26.12.1"
+NODE_VERSION="26.15.0"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="${XDG_STATE_HOME:-$HOME/.local/state}/rightkit"
 RELEASE="$REPO/packages/release"

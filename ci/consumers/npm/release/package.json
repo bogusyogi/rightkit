@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.16.1",
+  "packageManager": "pnpm@12.29.0",
   "dependencies": {
     "@rightkit/ci": "0.3.2",
     "@rightkit/outdated": "0.3.0",

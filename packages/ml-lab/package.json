@@ -4,7 +4,7 @@
   "private": true,
   "description": "Private ASR model tooling: a bake-off adapter contract with ten model adapters, a WER scorer, a bundle-size qualifier, and CoreML conversion and benchmark scripts.",
   "license": "MIT OR Apache-2.0",
-  "packageManager": "pnpm@12.16.1",
+  "packageManager": "pnpm@12.29.0",
   "type": "module",
   "bin": {
     "rk-asr-wer": "wer/score-asr-wer.mjs",

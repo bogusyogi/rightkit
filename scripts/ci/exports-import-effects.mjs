@@ -255,11 +255,11 @@ export function pnpmPackageVersion(file) {
     const up = path.dirname(dir); if (up === dir) break; dir = up;
   }
   // No manifest of its own: the version cannot be read from a package. A node_modules/pnpm elsewhere is NOT this binary's
-  // package (pnpm/action-setup 6.1 bootstraps pnpm 12.3.4 there and self-updates the native binary in place to 12.16.1).
+  // package (pnpm/action-setup 6.1 bootstraps pnpm 12.3.4 there and self-updates the native binary in place to 12.29.0).
   return null;
 }
 
-/** The pnpm version a tree pins through package.json `packageManager` (`pnpm@12.16.1` → `12.16.1`), or null. */
+/** The pnpm version a tree pins through package.json `packageManager` (`pnpm@12.29.0` → `12.29.0`), or null. */
 export function packageManagerPin(dir) {
   try { const m = /^pnpm@(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)/.exec(JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).packageManager ?? ""); return m ? m[1] : null; } catch { return null; }
 }

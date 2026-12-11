@@ -71,7 +71,7 @@
       "publicUrl": "https://rightapp.example/legal/notices/",
       "treatment": "notice",
       "material": false,
-      "sha256": "a9839aaf51af0e9eaab8442dbaf707ca63701d320f5bf188fc80fee281757442"
+      "sha256": "8bc6d801b018959d74952ab91f69991d20dcff2bb8dfcfefd644b6811ba1b122"
     }
   ],
   "appendices": [
@@ -79,7 +79,7 @@
       "id": "npm",
       "title": "RightApp npm third-party licenses",
       "path": "THIRD_PARTY_NPM_LICENSES.html",
-      "sha256": "2f467494ee8a57df4e5fab69960c957d1a472b60d139806c1653a80cea874734"
+      "sha256": "8b205307d6ac85eff2d190bacc9236be0e1215c2746b3c79fa7c88ac9a98b4af"
     }
   ]
 }

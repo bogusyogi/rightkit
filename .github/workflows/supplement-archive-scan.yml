@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/rk-setup
         with:
-          node-version: "26.8.1"
+          node-version: "26.15.0"
           install-dependencies: "true"
           install-filter: "--filter @rightkit/release..."
           ignore-install-scripts: "true"

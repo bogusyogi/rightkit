@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "packageManager": "pnpm@12.16.1",
+  "packageManager": "pnpm@12.29.0",
   "npm": {
     "@rightkit/git": "0.2.0",
     "@rightkit/legal": "0.2.0",
@@ -645,7 +645,7 @@
     "rightkit-clipboard": "0.1.0",
     "rightkit-clipboard-history": "0.4.1",
     "rightkit-code-audit-commands": "0.2.0",
-    "rightkit-code-audit-engine": "0.2.0",
+    "rightkit-code-audit-engine": "0.2.1",
     "rightkit-code-audit-provider-sdk": "0.1.1",
     "rightkit-code-audit-qualification": "0.2.0",
     "rightkit-color": "0.1.2",
@@ -2352,6 +2352,9 @@
     ],
     "rightkit-agent-engine-runtime-middleware": [
       "0.1.4"
+    ],
+    "rightkit-code-audit-engine": [
+      "0.2.0"
     ]
   }
 }

@@ -87,7 +87,7 @@ Set `"ciAllOs": true` to run the rust-hybrid `ci` gate on every `matrix.os` runn
 ```json
 {
   "profile": "rust-hybrid",
-  "matrix": { "os": ["xcode-27", "windows-2025"], "node": ["26.8.1"] },
+  "matrix": { "os": ["xcode-27", "windows-2025"], "node": ["26.15.0"] },
   "ciAllOs": true
 }
 ```

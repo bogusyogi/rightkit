@@ -1,7 +1,7 @@
 # RightApp Third-Party Notices
 
 Build provenance: RightApp 0.1.0, effective 2026-10-24.
-inputs: pnpm-lock.yaml sha256 967a67d67210756a1e7e9cc174ffd94769c41682dc038aa814a5386298fc63da; Cargo.lock sha256 07e88b75c103ce7029210193a62d0b2bc498c3773f3d76edf8c452612e9710fa; legal/THIRD_PARTY_NPM_LICENSES.html sha256 2f467494ee8a57df4e5fab69960c957d1a472b60d139806c1653a80cea874734.
+inputs: pnpm-lock.yaml sha256 e12859137733e98278c7ddedc78a3671b5595655c9fd25865823cdff9163bfef; Cargo.lock sha256 07e88b75c103ce7029210193a62d0b2bc498c3773f3d76edf8c452612e9710fa; legal/THIRD_PARTY_NPM_LICENSES.html sha256 8b205307d6ac85eff2d190bacc9236be0e1215c2746b3c79fa7c88ac9a98b4af.
 generated-by=@rightkit/legal legal-snapshot from legal/NOTICES.template.md
 
 RightApp includes third-party software that stays under its own licences. This notice does not reduce any permission those licences grant.

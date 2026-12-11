@@ -15,12 +15,12 @@ test('pnpmVersionAnswer asks once for two pin-free directories, and again where 
   const kept = new Map();
   const ask = (req) => { if (req.op === 'answer-put') { kept.set(req.key, req.value); return { ok: true }; } if (req.op === 'answer-get') return { ok: true, value: kept.get(req.key) ?? null }; return null; };
   let runs = 0;
-  const run = () => { runs += 1; return '12.16.1'; };
-  assert.equal(pnpmVersionAnswer({ cwd: a, env: process.env, remember: true, run, ask }), '12.16.1');
-  assert.equal(pnpmVersionAnswer({ cwd: b, env: process.env, remember: true, run, ask }), '12.16.1');
+  const run = () => { runs += 1; return '12.29.0'; };
+  assert.equal(pnpmVersionAnswer({ cwd: a, env: process.env, remember: true, run, ask }), '12.29.0');
+  assert.equal(pnpmVersionAnswer({ cwd: b, env: process.env, remember: true, run, ask }), '12.29.0');
   assert.equal(runs, 1, 'the same pnpm question from a second pin-free directory must not start pnpm again');
-  fs.writeFileSync(path.join(b, 'package.json'), '{"name":"b","packageManager":"pnpm@11.0.0"}\n');
-  assert.equal(pnpmVersionAnswer({ cwd: b, env: process.env, remember: true, run: () => { runs += 1; return '11.0.0'; }, ask }), '11.0.0');
+  fs.writeFileSync(path.join(b, 'package.json'), '{"name":"b","packageManager":"pnpm@12.29.0"}\n');
+  assert.equal(pnpmVersionAnswer({ cwd: b, env: process.env, remember: true, run: () => { runs += 1; return '12.29.0'; }, ask }), '12.29.0');
   assert.equal(runs, 2, 'a directory whose pin can switch pnpm is asked for itself');
 });
 

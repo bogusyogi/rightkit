@@ -3,7 +3,7 @@
   "version": "0.1.4",
   "description": "Typed renderer bridge for the rightkit-tauri-shell Tauri crate: window controls, menu/tray events, deep links, autostart, rich clipboard, engine calls.",
   "license": "MIT OR Apache-2.0",
-  "packageManager": "pnpm@12.16.1",
+  "packageManager": "pnpm@12.29.0",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

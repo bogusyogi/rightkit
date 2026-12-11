@@ -3,7 +3,7 @@
   "version": "0.3.1",
   "description": "Per-repo dependency updater: check, apply, gate and land for cargo, pnpm, swiftpm and external-tool pins, plus a scheduled run (launchd, Task Scheduler).",
   "license": "MIT OR Apache-2.0",
-  "packageManager": "pnpm@12.16.1",
+  "packageManager": "pnpm@12.29.0",
   "private": false,
   "type": "module",
   "main": "dist/index.js",
@@ -41,7 +41,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "engines": {
-    "node": ">=26.8.0"
+    "node": ">=26.15.0"
   },
   "dependencies": {
     "@rightkit/ci": "workspace:^",

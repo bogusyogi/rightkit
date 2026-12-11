@@ -19,7 +19,7 @@ const NODE_BASE = {
   schemaVersion: 1,
   compile: "github-actions-only",
   matrix: { os: ["macos-15", "windows-2025"], node: ["24"] },
-  packageManager: "pnpm@12.16.1",
+  packageManager: "pnpm@12.29.0",
   templateVersion: "1.0.0",
 };
 const HYBRID_BASE = {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- The JavaScript provider accepts pnpm 12.29.0 (GATE-CONTRACT GC-T26, rightkit#2239). pnpm 12 ships its executable as same-version `@pnpm/exe.<target>` optional dependencies and places that binary in the pnpm package on install; the closure check now allows those optional dependencies only when the package's `pnpm` entry is the native binary (Mach-O, ELF or PE), so the snapshot of the pnpm package still holds the bytes that run. The pinned run protocol moves from pnpm 11.24.0 to 12.29.0, measured to write `$ <script>` to stderr and the program's output to stdout.
+
 ## 0.2.0
 
 - Requires `rightkit-agents` 0.3.0 (dependency requirement raised; no API change here).

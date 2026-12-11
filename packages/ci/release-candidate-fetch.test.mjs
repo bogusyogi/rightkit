@@ -15,8 +15,8 @@ const manifest = (defaultBranch) => ({
   compile: "github-actions-only",
   profile: "rust-hybrid",
   lanes: ["ci", "release-candidate"],
-  matrix: { os: ["macos-15", "windows-2025"], node: ["26.8.1"] },
-  packageManager: "pnpm@12.16.1",
+  matrix: { os: ["macos-15", "windows-2025"], node: ["26.15.0"] },
+  packageManager: "pnpm@12.29.0",
   templateVersion: "1.0.0",
   gate: { path: "tools/gate" },
   candidate: {
