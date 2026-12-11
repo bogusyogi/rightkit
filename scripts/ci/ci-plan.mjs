@@ -6,14 +6,15 @@
 //   node scripts/ci/ci-plan.mjs [--last-green <authenticated-results.json>] [--out <file>]
 //
 // A dispatch names its units (RK_UNITS or RK_UNITS_FILE) or an all-units exception (RK_ALL_UNITS_EXCEPTION): exactly one,
-// else the plan fails. A push uses last-green.mjs's authenticated per-OS base (Actions API); with none recorded it selects
+// else the plan fails. A gate start (RK_EXPECTED_TREE and none of the three; orthic#36 item 138) takes the commit's own
+// diff from its parent, after the checkout is shown to be the commit and tree the gate named. A push uses last-green.mjs's authenticated per-OS base (Actions API); with none recorded it selects
 // the push's own diff (parent..sha). Nothing expands to every unit because evidence is missing. Pull requests use their
 // merge base (gate.mjs resolves it); caches never prove green.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { planHost, planHygiene, requiredShardCommands, resolveDispatchRequest, scanBase, selectionArgs, shardsConfig } from "./shards.mjs";
+import { gateStartProblem, planHost, planHygiene, requiredShardCommands, resolveDispatchRequest, scanBase, selectionArgs, shardsConfig } from "./shards.mjs";
 import { claimDigest, claimIdentity, claimKey } from "./rightkit-dispatch.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -47,6 +48,16 @@ function gatePlan(host, extra) {
   const plan = JSON.parse(run.stdout);
   if (plan.host !== host) throw new Error(`gate --plan answered for host ${plan.host}, not ${host}: apply the --host change to scripts/ci/gate.mjs`);
   return plan;
+}
+
+/** A gate start carries no proof and no claim: it is admitted on the commit and tree alone, and trusts nothing else it was sent. */
+function verifyGateStart(request) {
+  if (process.env.GITHUB_REPOSITORY !== "bogusyogi/rightkit") throw new Error("a gate start is for bogusyogi/rightkit only");
+  const problem = gateStartProblem({
+    head: git("rev-parse", "HEAD").stdout.trim(), headTree: git("rev-parse", "HEAD^{tree}").stdout.trim(),
+    githubSha: process.env.GITHUB_SHA, expectedSha: process.env.RK_EXPECTED_SHA, expectedTree: request.tree,
+  });
+  if (problem) throw new Error(`gate start refused: ${problem}`);
 }
 
 async function verifyDispatch(request) {
@@ -86,17 +97,19 @@ async function verifyDispatch(request) {
 async function main() {
   const event = process.env.GITHUB_EVENT_NAME ?? "push";
   const request = event === "workflow_dispatch" ? resolveDispatchRequest({
-    units: process.env.RK_UNITS, unitsFile: process.env.RK_UNITS_FILE, exceptionId: process.env.RK_ALL_UNITS_EXCEPTION,
+    units: process.env.RK_UNITS, unitsFile: process.env.RK_UNITS_FILE, exceptionId: process.env.RK_ALL_UNITS_EXCEPTION, expectedTree: process.env.RK_EXPECTED_TREE,
     read: (file) => fs.readFileSync(path.join(ROOT, file), "utf8"),
     isTracked: (file) => git("ls-files", "--error-unmatch", "--", file).status === 0,
   }) : null;
   if (process.argv.includes("--verify-admission")) {
     if (!request) throw new Error("CI admission requires a workflow dispatch");
-    await verifyDispatch(request);
+    if (request.kind === "gate") verifyGateStart(request); else await verifyDispatch(request);
     return;
   }
-  if (request && (request.kind !== "select" || request.source !== "units" || request.tokens !== CI_SCOPE)) throw new Error("CI admission accepts only the exact named fixture scope");
-  const parent = event === "push" ? git("rev-parse", "--verify", "HEAD^").stdout.trim() : null;
+  const gateStart = request?.kind === "gate";
+  if (gateStart) verifyGateStart(request);
+  if (request && !gateStart && (request.kind !== "select" || request.source !== "units" || request.tokens !== CI_SCOPE)) throw new Error("CI admission accepts only the exact named fixture scope");
+  const parent = event === "push" || gateStart ? git("rev-parse", "--verify", "HEAD^").stdout.trim() : null;
   const markers = argOf("--last-green");
   const config = JSON.parse(fs.readFileSync(path.join(ROOT, "ci/gate.config.json"), "utf8"));
   const shards = shardsConfig(JSON.parse(fs.readFileSync(path.join(ROOT, "ci/shards.json"), "utf8")));
@@ -116,7 +129,7 @@ async function main() {
     const { args: extra, how } = selectionArgs({ event, request, base, parent });
     if (event === "push" && !base) console.log(`ci-plan: ${runner.label} has no last-green baseline; selecting the push diff ${parent.slice(0, 10)}..HEAD, not every unit`);
     const selection = gatePlan(runner.host, extra);
-    if (request && (selection.rust.test.length !== 1 || selection.rust.test[0] !== "rightkit-decimal" || selection.rust.check.length || selection.npm.test.length || selection.root.length || selection.swift.length)) throw new Error(`${runner.label}: planned scope differs from admitted fixture`);
+    if (request && !gateStart && (selection.rust.test.length !== 1 || selection.rust.test[0] !== "rightkit-decimal" || selection.rust.check.length || selection.npm.test.length || selection.root.length || selection.swift.length)) throw new Error(`${runner.label}: planned scope differs from admitted fixture`);
     if ((selection.all || selection.rust?.all || selection.npm?.all) && request?.kind !== "all") throw new Error(`${runner.label}: the gate selected every unit (${how}); only an all-units exception may`);
     selections.push(selection);
     const plan = planHost({ host: runner.host, label: runner.label, universe, selection, config, shards });
@@ -134,6 +147,8 @@ async function main() {
   output.evidence = JSON.stringify(evidence);
   // A run proves a baseline for later diffs only if it verified every unit; a named subset proves just itself.
   output.proves_baseline = String(request?.kind === "all");
+  // The limits of a gate start's jobs hang on this (ci.yml `timeout-minutes`): its critical path ends inside 60 minutes (G16).
+  output.gate_start = String(gateStart);
   output.hygiene_tokens = hygiene.tokens;
   output.scan_base = scanBase(selections, (...args) => git(...args));
   output.scan_crates = hygiene.crates.join(" ");
