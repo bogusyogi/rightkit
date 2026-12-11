@@ -3703,10 +3703,18 @@ export function withQuietNotice(write, { now = () => Date.now(), clock = quietCl
     write(m);
   };
 }
+// A bad --rule-tier is refused before any snapshot or lock is taken, so a refused call changes no state (rightkit#2228).
+function ruleTierProblem(args, option) {
+  if (args.filter((arg) => arg === "--rule-tier").length > 1 || (args.includes("--rule-tier") && option("--rule-tier") === undefined)) return "rightkit-gate: check requires exactly one value for --rule-tier";
+  const requestedTier = option("--rule-tier") ?? "compile";
+  return ["compile", "release"].includes(requestedTier) ? null : `rightkit-gate: check --rule-tier must be compile or release, not ${JSON.stringify(requestedTier)}`;
+}
 async function checkRoute({ o, args, argv, io, option, sub }) {
   const commitCheck = sub === "check"
     && !["--snapshot", "--worktree", "--plan", "--list", "--print-baseline", "--only"].some((f) => args.includes(f)) && o.classA !== false && snapshotRouteSelected(o);
   if (commitCheck) {
+    const tierProblem = ruleTierProblem(args, option);
+    if (tierProblem) { o.err(tierProblem); return 2; }
     const sc = await import("../snapshot-check.mjs");
     const snap = await import("../snapshot.mjs");
     const at = option("--repo") ? path.resolve(o.cwd, option("--repo")) : o.cwd;
@@ -3772,11 +3780,9 @@ async function checkRoute({ o, args, argv, io, option, sub }) {
         }
       } catch (e) { o.err(`rightkit-gate: ${sc.CHECK_ERROR}: ${e.message}`); return 2; }
     }
-    if (args.filter((arg) => arg === "--rule-tier").length > 1 || (args.includes("--rule-tier") && option("--rule-tier") === undefined)) {
-      o.err("rightkit-gate: check requires exactly one value for --rule-tier"); return 2;
-    }
+    const tierProblem = ruleTierProblem(args, option);
+    if (tierProblem) { o.err(tierProblem); return 2; }
     const requestedTier = option("--rule-tier") ?? "compile";
-    if (!["compile", "release"].includes(requestedTier)) { o.err(`rightkit-gate: check --rule-tier must be compile or release, not ${JSON.stringify(requestedTier)}`); return 2; }
     const fullAdmission = args.includes("--full-a") && !args.includes("--list") && !args.includes("--print-baseline") && !args.includes("--only");
     const stripSnapshot = (list) => { const i = list.indexOf("--snapshot"); return i < 0 ? list : [...list.slice(0, i), ...list.slice(i + 2)]; };
     const scopeForward = args.flatMap((a, i) => a === "--scope" ? [a, args[i + 1]] : []);
