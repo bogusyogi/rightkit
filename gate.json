@@ -28,7 +28,7 @@
     },
     {
       "id": "release-unit-tests",
-      "cmd": "node --test packages/release/gate/go-door.test.mjs packages/release/gate-release-admission.test.mjs packages/release/app-acceptance-admission.test.mjs packages/release/stage-sidecar-catalog-manifest.test.mjs packages/release/lint-waiver-added.test.mjs packages/release/pack-digest.test.mjs",
+      "cmd": "node --test packages/release/gate/go-door.test.mjs packages/release/gate-release-admission.test.mjs packages/release/app-acceptance-admission.test.mjs packages/release/stage-sidecar-catalog-manifest.test.mjs packages/release/lint-waiver-added.test.mjs packages/release/pack-digest.test.mjs packages/release/gate-admission-closed.test.mjs",
       "dir": ".",
       "reads": ["packages/release", "docs/GATE-CONTRACT.md", "ci/rk-pipeline.json"]
     },
