@@ -35,6 +35,8 @@
 //                         it is refused unless ci/build-script-scope.json records why it is safe, pinned to the script's sha256 (#2184)
 //   class-a-coverage G36  scripts/ci/class-a-coverage.mjs: every Class B scan, test kind, proof and publish check has an entry in
 //                         ci/class-a-coverage.json naming its Class A coverage, its residual and, for an expensive one, the probe first
+//   consumer-copies  G38  every byte copy rightkit-sync.mjs syncConsumerCopies keeps under packages/build-control-policy/src equals its
+//                         source in packages/release (three were about 1,000 lines stale, rightkit#2122)
 //   tmpdir-realpath  G26  a test that passes its temp directory to realpath and also compares the unresolved directory: macOS answers
 //                         /private/var/... for /var/... (outdated-command.test.mjs before #1187)
 //
@@ -62,6 +64,7 @@
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { RULES as APP_RULES, COMPILE_TIER_IDS, main as appCheckMain, readJson, readText, runRules as runAppRules } from "../packages/release/app-check.mjs";
@@ -78,6 +81,7 @@ import { releaseSwitchReadProblems } from "./ci/release-switch-reads.mjs";
 import { buildScriptScopeProblems } from "./ci/build-script-scope.mjs";
 import { classACoverageProblems } from "./ci/class-a-coverage.mjs";
 import { PUBLISH_ROUTE_CHECKS } from "./ci/publish-preflight.mjs";
+import { syncConsumerCopies } from "../packages/release/rightkit-sync.mjs";
 
 // What scripts that call preflight, and its tests, take from it (scripts/retire-rightkit-alias.mjs).
 export { RETIRED_ALIAS_EXEMPT, applyBaseline, baselineKnown, cargoTestTargets, isGeneratedFile, retireAliasText } from "../packages/release/app-check.mjs";
@@ -795,6 +799,31 @@ export function publishRouteContract({ root, repo = REPO, commit = "HEAD", range
   return out;
 }
 
+/** G38: the byte copies packages/release keeps under packages/build-control-policy/src (rightkit-sync.mjs syncConsumerCopies: the
+ * ownership catalog, fingerprints, repository registry, version feed and their helpers) equal their sources. They fell about 1,000
+ * lines behind the catalog regenerated in dd6659e20 and lost the playright repository row, and nothing noticed (rightkit#2122;
+ * orthic#36 proposal 107). The list of copies is syncConsumerCopies' own: it runs against a scratch copy of the two folders, and
+ * any file it would rewrite is stale. */
+export function consumerCopies({ root, files, sync = syncConsumerCopies }) {
+  if (!files.includes("packages/release/rightkit-sync.mjs")) return [];
+  const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "rk-consumer-copies-"));
+  try {
+    const release = path.join(root, "packages", "release");
+    fs.mkdirSync(path.join(scratch, "packages", "release"), { recursive: true });
+    for (const entry of fs.readdirSync(release, { withFileTypes: true })) {
+      if (entry.isFile()) fs.copyFileSync(path.join(release, entry.name), path.join(scratch, "packages", "release", entry.name));
+    }
+    const policy = path.join(root, "packages", "build-control-policy", "src");
+    fs.mkdirSync(path.join(scratch, "packages", "build-control-policy"), { recursive: true });
+    if (fs.existsSync(policy)) fs.cpSync(policy, path.join(scratch, "packages", "build-control-policy", "src"), { recursive: true });
+    return sync(scratch).map((file) => ({ subject: file, problem: `${file} is not a byte copy of its source in packages/release`, fix: "node packages/release/cli/right-release.mjs ownership --write-manifest (or node packages/release/rightkit-sync.mjs for the version feed alone), then commit the copies; never edit a copy by hand" }));
+  } catch (error) {
+    return [{ problem: `the consumer copies could not be compared: ${error.message}`, fix: "packages/release must hold every source syncConsumerCopies names" }];
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 export const RULES = Object.freeze([
   appRule("eol-policy"),
   { id: "eol-pinned", gap: "G25", run: eolPinned },
@@ -816,6 +845,7 @@ export const RULES = Object.freeze([
   { id: "build-script-scope", gap: "G35", run: buildScriptScope },
   { id: "class-a-coverage", gap: "G36", run: classACoverage },
   { id: "publish-route-contract", gap: "G37", run: (o) => publishRouteContract(o) },
+  { id: "consumer-copies", gap: "G38", run: (o) => consumerCopies(o) },
   appRule("retired-alias"),
   // G13-G22, the app defects, in app-check's order.
   ...APP_RULES.filter((rule) => !APP_RULES_FIRST.includes(rule.id)),
