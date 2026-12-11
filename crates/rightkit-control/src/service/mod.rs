@@ -185,9 +185,11 @@ impl<R: Runtime> Control<R> {
                     owner,
                     commands,
                     signed_apps,
-                    natives,
-                    placement,
-                    storage_keys,
+                    owner::OwnerParts {
+                        natives,
+                        placement,
+                        storage_keys,
+                    },
                 )
             })
             .build()

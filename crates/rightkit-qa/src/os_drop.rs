@@ -346,13 +346,16 @@ mod linux {
         out.map(|()| src.report)
     }
 
+    /// A window's screen rectangle: x, y, width, height.
+    type Rect = (i16, i16, u16, u16);
+
     /// The app's top-level window (by `_NET_WM_PID`) and its screen rectangle.
     fn app_origin(
         conn: &RustConnection,
         root: Window,
         wm_pid: Atom,
         pid: u32,
-    ) -> Result<Option<((i16, i16, u16, u16), Window)>> {
+    ) -> Result<Option<(Rect, Window)>> {
         let mut queue = vec![(root, 0u8)];
         while let Some((w, depth)) = queue.pop() {
             let tree = x("query_tree", x("query_tree", conn.query_tree(w))?.reply())?;

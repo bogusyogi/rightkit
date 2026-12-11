@@ -495,16 +495,27 @@ impl<R: Runtime> OwnerService<R> {
     }
 }
 
+/// What the owner door needs beyond the app and its session: native targets, the viewport
+/// placement gate and the storage keys the app names readable.
+pub struct OwnerParts {
+    pub natives: Arc<Vec<NativeTarget>>,
+    pub placement: Arc<PlacementGate>,
+    pub storage_keys: &'static [&'static str],
+}
+
 pub fn host_owner<R: Runtime>(
     handle: &AppHandle<R>,
     suite: &Suite,
     app: &'static str,
     version: &str,
     opened: &'static Opened,
-    natives: Arc<Vec<NativeTarget>>,
-    placement: Arc<PlacementGate>,
-    storage_keys: &'static [&'static str],
+    parts: OwnerParts,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let OwnerParts {
+        natives,
+        placement,
+        storage_keys,
+    } = parts;
     let service = format!("control-{app}-owner");
     let gate_events = placement.clone();
     handle.listen(PLACEMENT_EVENT, move |event| {
