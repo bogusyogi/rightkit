@@ -1,4 +1,4 @@
-fn openapi_document() -> Value {
+pub(crate) fn openapi_document() -> Value {
     let mut paths = Map::new();
     for endpoint in daemon_api_endpoints() {
         let openapi_path = openapi_path(endpoint.path);

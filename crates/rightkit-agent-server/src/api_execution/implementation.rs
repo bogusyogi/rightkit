@@ -6,3 +6,7 @@ include!("errors_and_resolution.rs");
 include!("backend_settings.rs");
 include!("workspace_store.rs");
 include!("process_rows.rs");
+
+#[cfg(test)]
+#[path = "contract_tests.rs"]
+mod contract_tests;

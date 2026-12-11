@@ -57,3 +57,7 @@ include!("api_contract/path_helpers.rs");
 #[cfg(test)]
 #[path = "api_contract/served_routes_check.rs"]
 mod served_routes_check;
+
+#[cfg(test)]
+#[path = "api_contract/schema_checks.rs"]
+pub(crate) mod schema_checks;
