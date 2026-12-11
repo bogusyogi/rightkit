@@ -11,7 +11,11 @@ export const PUBLISH_ROUTE_CHECKS = Object.freeze([
 ]);
 // @rightkit/release publishes from git through this route, so its own suite passes here first. No other job runs it
 // (rightkit#2228: five failures stood on main unseen). Not in preflight's G37 list: a test suite is not seconds long.
+// Its cargo-metadata tests need the pinned toolchain (rust-toolchain.toml). The publish-route job sets up no Rust, and
+// tests that each let rustup auto-install it race and leave cargo missing (run 48733727481), so it is installed once
+// first; where it is installed already this is a no-op.
 export const PUBLISH_ROUTE_SUITES = Object.freeze([
+  ["rustup", ["toolchain", "install"]],
   ["node", ["--test", "packages/release/*.test.mjs", "packages/release/gate/*.test.mjs"]],
 ]);
 
