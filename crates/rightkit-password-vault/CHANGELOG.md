@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.4
+
+- Added RFC 6238 TOTP module (`totp`, `TotpCode`) supporting HMAC-SHA1, HMAC-SHA256 and HMAC-SHA512 from raw Base32 or `otpauth://totp/...` URIs with zeroized pads, exposed via `Vault::totp` and `vault.totp` with exact-origin enforcement on `Channel::Extension` (RightPass RP-C21).
+- Upgraded `vault.save` with engine-side `keep_secrets` carry-over (avoiding plaintext secret round-trips through renderers) and `expected_revision` compare-and-set conflict detection (RightPass RP-C06).
+
 ## 0.2.3
 
 - Browser extension endpoint (RightPass W4-07). Additive API; no dependency added.

@@ -145,6 +145,7 @@ pub const METHODS: &[&str] = &[
     "vault.get",
     "vault.matches",
     "vault.reveal",
+    "vault.totp",
     "vault.capture",
     "vault.capture.take",
     "vault.save",
@@ -182,6 +183,7 @@ pub const EXTENSION_METHODS: &[&str] = &[
     "vault.status",
     "vault.matches",
     "vault.reveal",
+    "vault.totp",
     "vault.capture",
 ];
 
@@ -876,6 +878,32 @@ impl VaultCommands {
                             .map_err(vault_error)?;
                         Ok(json!({ "value": secret.expose() }))
                     }
+                    "vault.totp" => {
+                        let id = text(params, "id")?;
+                        if in_agent_collection(vault, id)? {
+                            return Err(reserved_item());
+                        }
+                        if caller.channel == Channel::Extension {
+                            let url = text(params, "url")?;
+                            let matched = vault
+                                .matches_for(url)
+                                .map_err(vault_error)?
+                                .into_iter()
+                                .any(|item| item.id == id && item.kind == ItemKind::Login);
+                            if !matched {
+                                return Err(refuse(
+                                    "origin_mismatch",
+                                    "the item does not match this page origin",
+                                ));
+                            }
+                        }
+                        let totp = vault.totp(id, now()).map_err(vault_error)?;
+                        Ok(json!({
+                            "code": totp.code,
+                            "valid_for_seconds": totp.valid_for_seconds,
+                            "period": totp.period,
+                        }))
+                    }
                     "vault.capture" => self.queue_capture(vault, params),
                     "vault.capture.take" => self.take_captures(),
                     "vault.save" => {
@@ -897,13 +925,54 @@ impl VaultCommands {
                         if agent_collection_id(vault)?.as_deref() == Some(target) {
                             return Err(reserved_item());
                         }
-                        if let Some(existing) = params.get("id").and_then(Value::as_str) {
+                        let existing_id = params.get("id").and_then(Value::as_str);
+                        if let Some(existing) = existing_id {
                             if in_agent_collection(vault, existing)? {
                                 return Err(reserved_item());
                             }
                         }
+                        // Compare-and-set guard (RP-C06): reject edits against a stale revision.
+                        if let Some(expected) = params.get("expected_revision") {
+                            let expected = expected.as_u64().ok_or_else(|| {
+                                refuse("invalid", "`expected_revision` must be an integer")
+                            })?;
+                            let id = existing_id.ok_or_else(|| {
+                                refuse("invalid", "`expected_revision` requires `id`")
+                            })?;
+                            let current = vault.get(id).map_err(vault_error)?;
+                            if current.revision != expected {
+                                return Err(refuse(
+                                    "conflict",
+                                    "the item changed since it was loaded; reload before saving",
+                                ));
+                            }
+                        }
+                        let mut secrets: BTreeMap<String, SecretString> =
+                            text_map(params, "secrets")?
+                                .into_iter()
+                                .map(|(k, v)| (k, SecretString::new(v)))
+                                .collect();
+                        // Engine-side secret carry-over (RP-C06): keep untouched secrets without round-tripping
+                        // plaintext through the renderer.
+                        if let Some(keep) = params.get("keep_secrets") {
+                            let list = keep.as_array().ok_or_else(|| {
+                                refuse("invalid", "`keep_secrets` must be a list")
+                            })?;
+                            let id = existing_id
+                                .ok_or_else(|| refuse("invalid", "`keep_secrets` requires `id`"))?;
+                            for entry in list {
+                                let name = entry.as_str().ok_or_else(|| {
+                                    refuse("invalid", "`keep_secrets` values must be text")
+                                })?;
+                                if secrets.contains_key(name) {
+                                    continue;
+                                }
+                                let carried = vault.reveal(id, name).map_err(vault_error)?;
+                                secrets.insert(name.to_string(), carried);
+                            }
+                        }
                         let draft = ItemDraft {
-                            id: params.get("id").and_then(Value::as_str).map(str::to_string),
+                            id: existing_id.map(str::to_string),
                             collection: target.to_string(),
                             kind: parse_kind(text(params, "kind")?)?,
                             title: text(params, "title")?.to_string(),
@@ -913,10 +982,7 @@ impl VaultCommands {
                                 .map(str::to_string),
                             origins,
                             fields: text_map(params, "fields")?,
-                            secrets: text_map(params, "secrets")?
-                                .into_iter()
-                                .map(|(k, v)| (k, SecretString::new(v)))
-                                .collect(),
+                            secrets,
                         };
                         Ok(summary_json(
                             &vault.save(draft, now()).map_err(vault_error)?,
@@ -1111,5 +1177,236 @@ impl CommandSet for VaultCommands {
             }
             *slot = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod adversarial_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    struct MemKeyStore(Mutex<Option<[u8; 32]>>);
+    impl SecretKeyStore for MemKeyStore {
+        fn load(&self) -> core::result::Result<Option<[u8; 32]>, String> {
+            Ok(*self.0.lock().unwrap_or_else(|e| e.into_inner()))
+        }
+        fn save(&self, key: &[u8; 32]) -> core::result::Result<(), String> {
+            *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(*key);
+            Ok(())
+        }
+    }
+
+    fn temp_vault_path(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "rightkit-pv-{tag}-{}-{nanos}.rkpv",
+            std::process::id()
+        ))
+    }
+
+    fn setup_commands(tag: &str) -> (PathBuf, VaultCommands, String) {
+        let path = temp_vault_path(tag);
+        let cmds = VaultCommands::new(
+            path.clone(),
+            KdfParams {
+                memory_kib: 19 * 1024,
+                iterations: 2,
+                lanes: 1,
+            },
+            Box::new(MemKeyStore(Mutex::new(None))),
+        );
+        let created = cmds.dispatch(
+            "vault.create",
+            &json!({ "password": "correct-horse-battery-staple" }),
+        );
+        assert!(created.is_ok());
+        let cols = cmds.dispatch("vault.collections", &json!({})).ok();
+        let col_id = cols
+            .and_then(|v| {
+                v.get("collections")?
+                    .as_array()?
+                    .first()?
+                    .get("id")?
+                    .as_str()
+                    .map(str::to_string)
+            })
+            .unwrap_or_default();
+        assert!(!col_id.is_empty());
+        (path, cmds, col_id)
+    }
+
+    #[test]
+    fn secret_preserving_cas_edit_retains_secrets_and_rejects_stale_revisions() {
+        let (path, cmds, col) = setup_commands("cas-keep");
+        let saved = cmds.dispatch(
+            "vault.save",
+            &json!({
+                "collection": col,
+                "kind": "login",
+                "title": "Acme",
+                "username": "alice",
+                "origins": ["https://acme.example"],
+                "fields": { "note_pub": "v1" },
+                "secrets": {
+                    "password": "super-secret-password-1",
+                    "totp_seed": "JBSWY3DPEHPK3PXP",
+                    "custom_pin": "9876"
+                }
+            }),
+        );
+        assert!(saved.is_ok());
+        let item = saved.ok().unwrap_or(Value::Null);
+        let id = item.get("id").and_then(Value::as_str).unwrap_or("");
+        let rev1 = item.get("revision").and_then(Value::as_u64).unwrap_or(0);
+        assert!(!id.is_empty() && rev1 >= 1);
+
+        // Metadata edit with keep_secrets keeps password and totp_seed without sending plaintext; omits custom_pin to drop it.
+        let edited = cmds.dispatch(
+            "vault.save",
+            &json!({
+                "id": id,
+                "collection": col,
+                "kind": "login",
+                "title": "Acme Renamed",
+                "username": "alice",
+                "origins": ["https://acme.example"],
+                "fields": { "note_pub": "v2" },
+                "secrets": {},
+                "keep_secrets": ["password", "totp_seed"],
+                "expected_revision": rev1
+            }),
+        );
+        assert!(edited.is_ok());
+        let edited_val = edited.ok().unwrap_or(Value::Null);
+        let serialized = edited_val.to_string();
+        assert!(!serialized.contains("super-secret-password-1"));
+        assert!(!serialized.contains("JBSWY3DPEHPK3PXP"));
+
+        // Verify untouched secrets were retained and omitted secret was deleted.
+        let pw = cmds
+            .dispatch("vault.reveal", &json!({ "id": id, "field": "password" }))
+            .ok();
+        assert_eq!(
+            pw.and_then(|v| v.get("value")?.as_str().map(str::to_string)),
+            Some("super-secret-password-1".into())
+        );
+        let dropped = cmds.dispatch("vault.reveal", &json!({ "id": id, "field": "custom_pin" }));
+        assert!(dropped.is_err());
+
+        // Adversarial CAS: reusing stale rev1 MUST refuse with "conflict" and not mutate title.
+        let stale = cmds.dispatch(
+            "vault.save",
+            &json!({
+                "id": id,
+                "collection": col,
+                "kind": "login",
+                "title": "Stale Overwrite",
+                "origins": ["https://acme.example"],
+                "fields": {},
+                "secrets": {},
+                "keep_secrets": ["password"],
+                "expected_revision": rev1
+            }),
+        );
+        assert_eq!(stale.err().map(|e| e.code), Some("conflict".into()));
+        let current = cmds.dispatch("vault.get", &json!({ "id": id })).ok();
+        assert_eq!(
+            current.and_then(|v| v.get("title")?.as_str().map(str::to_string)),
+            Some("Acme Renamed".into())
+        );
+
+        // Adversarial: keep_secrets or expected_revision without id MUST refuse with "invalid".
+        let no_id_keep = cmds.dispatch(
+            "vault.save",
+            &json!({
+                "collection": col,
+                "kind": "login",
+                "title": "Bad",
+                "origins": [],
+                "fields": {},
+                "secrets": {},
+                "keep_secrets": ["password"]
+            }),
+        );
+        assert_eq!(no_id_keep.err().map(|e| e.code), Some("invalid".into()));
+        let no_id_cas = cmds.dispatch(
+            "vault.save",
+            &json!({
+                "collection": col,
+                "kind": "login",
+                "title": "Bad",
+                "origins": [],
+                "fields": {},
+                "secrets": {},
+                "expected_revision": 1
+            }),
+        );
+        assert_eq!(no_id_cas.err().map(|e| e.code), Some("invalid".into()));
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn engine_totp_enforces_exact_origin_on_extension_channel() {
+        let (path, cmds, col) = setup_commands("totp-origin");
+        let saved = cmds.dispatch(
+            "vault.save",
+            &json!({
+                "collection": col,
+                "kind": "login",
+                "title": "Bank",
+                "username": "bob",
+                "origins": ["https://bank.example"],
+                "fields": {},
+                "secrets": {
+                    "password": "pw",
+                    "totp_seed": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+                }
+            }),
+        );
+        assert!(saved.is_ok());
+        let id = saved
+            .ok()
+            .and_then(|v| v.get("id")?.as_str().map(str::to_string))
+            .unwrap_or_default();
+
+        // Window channel can fetch live TOTP without exposing seed.
+        let win = cmds.dispatch("vault.totp", &json!({ "id": id }));
+        assert!(win.is_ok());
+        let win_val = win.ok().unwrap_or(Value::Null);
+        assert_eq!(
+            win_val.get("code").and_then(Value::as_str).map(str::len),
+            Some(6)
+        );
+        assert!(!win_val.to_string().contains("GEZDGNBVGY3TQOJQ"));
+
+        // Extension channel with exact matching origin succeeds; mismatched/subdomain origin is refused.
+        let ext = Caller {
+            channel: Channel::Extension,
+            conn: 1,
+            peer: &NoPeer,
+        };
+        let ok_ext = cmds.dispatch_as(
+            &ext,
+            "vault.totp",
+            &json!({ "id": id, "url": "https://bank.example/login" }),
+        );
+        assert!(ok_ext.is_ok());
+        let evil_ext = cmds.dispatch_as(
+            &ext,
+            "vault.totp",
+            &json!({ "id": id, "url": "https://evil.bank.example/login" }),
+        );
+        assert_eq!(
+            evil_ext.err().map(|e| e.code),
+            Some("origin_mismatch".into())
+        );
+        let missing_url = cmds.dispatch_as(&ext, "vault.totp", &json!({ "id": id }));
+        assert_eq!(missing_url.err().map(|e| e.code), Some("invalid".into()));
+
+        let _ = std::fs::remove_file(path);
     }
 }

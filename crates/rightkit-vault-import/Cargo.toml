@@ -1,6 +1,6 @@
 [package]
 name = "rightkit-vault-import"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.98.0"
 description = "Import into and export from the RightPass vault: NordPass, 1Password (CSV and 1PUX), Bitwarden (CSV and unencrypted JSON), KeePass XML and FIDO Credential Exchange parsers to neutral items with a reconciliation report that never holds a secret and never drops a field silently, plus a passphrase-sealed export."
@@ -12,7 +12,7 @@ categories = ["authentication", "parser-implementations"]
 include = ["src/**", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
 
 [dependencies]
-rightkit-password-vault = { version = "0.2.0", path = "../rightkit-password-vault", default-features = false }
+rightkit-password-vault = { version = "0.2.4", path = "../rightkit-password-vault", default-features = false }
 thiserror = "2"
 getrandom = "0.4"
 zeroize = "1.9"

@@ -10911,7 +10911,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-clipboard"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "objc2",
  "objc2-app-kit",
@@ -12680,7 +12680,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-password-vault"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -12692,6 +12692,7 @@ dependencies = [
  "rightkit-job-queue",
  "serde",
  "serde_json",
+ "sha1 0.11.0",
  "sha2 0.11.1",
  "thiserror 2.0.21",
  "zeroize",
@@ -13517,7 +13518,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-import"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "chacha20poly1305",
@@ -13564,7 +13565,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-sync"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chacha20poly1305",
  "ed25519-dalek",
@@ -13582,7 +13583,7 @@ dependencies = [
 
 [[package]]
 name = "rightkit-vault-wasm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "chacha20poly1305",
  "data-encoding",
