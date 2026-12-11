@@ -497,6 +497,19 @@ Hardening, applied in both modes (a failure is a warning in `warn` and a refusal
 - Installed stage: written to `.right-release/state/<releaseId>/<platformDir>/qa-installed.json` as `{ status, reason?, receiptDigest?, checkedAt, provider }`. It is written when publication starts, so a later upload failure still leaves a record.
 
 Audit ad hoc or on a weekly schedule with `right-release qa audit [--app <dir>] [--json] [--since <YYYY-MM-DD>]`. It reads the app repo's sealed manifests and state and lists installed QA status per release and platform (passed, missing, rejected, not-uploaded). It exits 0 when every uploaded build has passing QA and 1 when any uploaded build lacks it.
+## `right-release sync`: the app's gate.json, toolchain and release profile
+
+`right-release sync [--plan | --check] [--repo <dir>]` renders an app's `gate.json`, root `rust-toolchain.toml` and K7 `[profile.release]` from its Cargo workspaces and Tauri configs; `--check` exits 1 on any drift or blocker, and a second sync writes nothing. What the app owns goes in `right-release.standard.json` at the repository root (strict JSON, never executed; a JSON release config's `standard` block is read when the file is absent). Every generated workspace reads the file, so changing it re-keys the workspace's steps.
+
+- `toolchain`: `{ "profile": "minimal", "targets": ["aarch64-apple-ios"] }`, written to the root `rust-toolchain.toml` only.
+- `fingerprints`: the gate's `fingerprints` (otherwise the existing gate.json's are kept).
+- `workspaces.<id>`: `features` (passed as `--features` to every cargo row), `extraB` (rows appended to `b` after clippy), `systems` (replaces the default; `windows` and `winadmin` default to `["windows"]`).
+- `extraReads.<id>`, `env`, `excludeWorkspaces`, `capabilities`, `ciWorkflow`.
+
+These values are written into `rust-toolchain.toml` and into the command lines of `gate.json`, so each is checked first. A toolchain profile rustup does not have, a target or feature name with other characters in it, a system other than `windows`, `macos` or `linux`, an `extraB` row that is not a one-line command or `{ "cmd", "systems" }`, a key sync does not read, and a workspace the repository does not have are each a blocker (`standard-overrides`): the value is left out of every file sync writes, and sync exits 1. What an `extraB` command does is the app's own; sync checks its shape only.
+
+Each workspace gets clippy, `--no-run`, and `--doc` when a member has a doctestable library; a Tauri frontend with TypeScript gets `tsc --noEmit`; a QA workspace links its tests and runs none. Setup outputs may sit above `src-tauri` (gate G2), never outside the repository: a frontend whose install or build would write outside it gets no setup step and a blocker (`G2-setup-output`). Package and stage-sidecar rows pass `--config` relative to the frontend folder `pnpm --dir` runs in.
+
 ## Gate consumer rows
 
 `ci/gate.config.json` `rust.<crate>.consumerRows` adds gate rows that check the crate through a separate Cargo workspace: `{ "manifestPath": "ci/consumers/<name>/Cargo.toml", "args": [...], "kind": "check", "targets": ["<triple>"], "locked": true }` runs `cargo check --manifest-path <manifestPath> --locked --target <triple> <args>` once per target, after the crate's own checks, and records each as an evidence step (so `--from-evidence` requires it). Only `manifestPath` is required; unknown fields are refused. Clippy with `-D warnings` runs on every `featureSets` entry, not only the first.
