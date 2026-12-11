@@ -44,6 +44,15 @@ test("a push that touches neither the workflows nor the CI scripts runs nothing"
   assert.equal(ran, 0);
 });
 
+test("an app repository's workflow change runs nothing: the contract scripts are RightKit's own", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-publish-route-app-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, ".github/workflows"), { recursive: true });
+  let ran = 0;
+  assert.deepEqual(publishRouteContract({ root: dir, range: range([".github/workflows/release-candidate.yml"]), spawn: () => { ran += 1; return { status: 1 }; } }), []);
+  assert.equal(ran, 0);
+});
+
 test("no push range (nothing to compare) runs nothing", () => {
   let ran = 0;
   assert.deepEqual(publishRouteContract({ root: "/nonexistent", range: null, spawn: () => { ran += 1; return { status: 1 }; } }), []);

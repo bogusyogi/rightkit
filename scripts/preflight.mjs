@@ -789,6 +789,8 @@ export function publishRouteContract({ root, repo = REPO, commit = "HEAD", range
   if (!range) return [];
   const changed = (range.one(["diff", "--name-only", range.base, range.head]) ?? "").split("\n").filter(Boolean);
   if (!changed.some((f) => PUBLISH_ROUTE_PATHS.some((p) => f.startsWith(p)))) return [];
+  // The contract scripts are RightKit's own; an app repository's workflow change has no publish route here (legion's GC-T26 bump, #2239).
+  if (!fs.existsSync(path.join(root, RIGHTKIT_TREE))) return [];
   const out = [];
   for (const [command, args] of checks) {
     const r = spawn(command === "node" ? process.execPath : command, args, { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
