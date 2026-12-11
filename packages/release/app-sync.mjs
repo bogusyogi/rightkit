@@ -60,25 +60,42 @@ export function classifyBuildEnv(name) {
   return "build-input";
 }
 
-// Read optional `standard` metadata block from existing right-release.config.json (or .mjs regex fallback).
+// App-owned overrides live in `right-release.standard.json` (strict JSON, never executed); a JSON release
+// config's `standard` block is read when the sidecar is absent.
+export const STANDARD_SIDECAR = "right-release.standard.json";
 export function readAppManifestFacts(repo) {
   const configFile = defaultReleaseConfigFile(repo);
-  const full = path.join(repo, configFile);
-  if (!fs.existsSync(full)) return { configFile: null, capabilities: [], excludeWorkspaces: [], envAllow: [], extraReads: {}, ciWorkflow: null };
-  if (isJsonReleaseConfig(configFile)) {
-    const doc = readJson(full) ?? {};
-    const std = doc.standard ?? {};
-    return {
-      configFile,
-      capabilities: Array.isArray(std.capabilities) ? std.capabilities : [],
-      excludeWorkspaces: Array.isArray(std.excludeWorkspaces) ? std.excludeWorkspaces : [],
-      envAllow: Array.isArray(std.env) ? std.env : [],
-      extraReads: std.extraReads && typeof std.extraReads === "object" ? std.extraReads : {},
-      ciWorkflow: typeof std.ciWorkflow === "string" ? std.ciWorkflow : null,
-      raw: doc,
-    };
+  const hasCfg = fs.existsSync(path.join(repo, configFile));
+  const side = readJson(path.join(repo, STANDARD_SIDECAR));
+  const legacy = hasCfg && isJsonReleaseConfig(configFile) ? (readJson(path.join(repo, configFile)) ?? {}).standard : null;
+  const std = side ?? legacy ?? {};
+  const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const tc = obj(std.toolchain);
+  return {
+    configFile: hasCfg ? configFile : null,
+    sidecar: side ? STANDARD_SIDECAR : null,
+    capabilities: arr(std.capabilities),
+    excludeWorkspaces: arr(std.excludeWorkspaces),
+    envAllow: arr(std.env),
+    extraReads: obj(std.extraReads),
+    ciWorkflow: typeof std.ciWorkflow === "string" ? std.ciWorkflow : null,
+    toolchain: { profile: typeof tc.profile === "string" ? tc.profile : null, targets: arr(tc.targets) },
+    fingerprints: arr(std.fingerprints),
+    // { [workspaceId]: { features?: string[], extraB?: (string|step)[], systems?: string[] } }
+    workspaceOverrides: obj(std.workspaces),
+  };
+}
+
+// Drop child paths a parent entry already covers.
+function collapseReads(entries) {
+  const sorted = [...new Set(entries)].sort((a, b) => a.length - b.length || a.localeCompare(b));
+  const minimal = [];
+  for (const entry of sorted) {
+    if (minimal.some((parent) => entry === parent || entry.startsWith(`${parent}/`))) continue;
+    minimal.push(entry);
   }
-  return { configFile, capabilities: [], excludeWorkspaces: [], envAllow: [], extraReads: {}, ciWorkflow: null };
+  return minimal.sort();
 }
 
 // Compute transitive local & patched path dependencies for one Cargo workspace root (P0-3).
@@ -102,6 +119,8 @@ function resolveWorkspaceReads(repo, wsDir, files) {
   }
 
   let resolvedViaCargo = false;
+  let hasDocLib = false;
+  let hasTests = false;
   if (fs.existsSync(manifestPath)) {
     const r = spawnSync("cargo", ["metadata", "--locked", "--offline", "--format-version", "1", "--manifest-path", manifestPath], {
       cwd: absWs,
@@ -113,6 +132,15 @@ function resolveWorkspaceReads(repo, wsDir, files) {
       try {
         const meta = JSON.parse(r.stdout);
         resolvedViaCargo = true;
+        const members = new Set(meta.workspace_members ?? []);
+        for (const pkg of meta.packages ?? []) {
+          if (!members.has(pkg.id)) continue;
+          for (const t of pkg.targets ?? []) {
+            const kinds = t.kind ?? [];
+            if (t.doctest !== false && kinds.some((k) => k === "lib" || k === "rlib" || k === "proc-macro")) hasDocLib = true;
+            if (kinds.includes("test")) hasTests = true;
+          }
+        }
         for (const pkg of meta.packages ?? []) {
           if (pkg.source !== null) continue; // crates.io or git dependency; tracked via Cargo.lock
           const pkgDir = path.dirname(pkg.manifest_path);
@@ -142,19 +170,36 @@ function resolveWorkspaceReads(repo, wsDir, files) {
     }
   }
 
-  // Always include nearest rust-toolchain.toml and clippy.toml if present.
-  for (const cand of [path.join(absWs, "rust-toolchain.toml"), path.join(repo, "rust-toolchain.toml"), path.join(repo, "clippy.toml")]) {
+  if (!resolvedViaCargo && fs.existsSync(manifestPath)) {
+    // Static fallback over the workspace's own packages (its root package and declared members, never path
+    // dependencies): a tracked src/lib.rs whose manifest does not set doctest = false, or a tests/*.rs.
+    const wsPrefix = wsDir === "." ? "" : `${wsDir}/`;
+    let members = [];
+    try { members = (parseToml(readText(manifestPath) ?? "").workspace?.members ?? []).filter((m) => typeof m === "string"); } catch { /* ignore */ }
+    const memberRe = (m) => new RegExp(`^${toPosix(path.posix.join(wsPrefix, m)).replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]+")}$`);
+    const pkgDirs = new Set([wsDir === "." ? "." : wsDir]);
+    for (const m of members) {
+      const re = memberRe(m);
+      for (const f of files) if (f.endsWith("/Cargo.toml") && re.test(path.posix.dirname(f))) pkgDirs.add(path.posix.dirname(f));
+    }
+    for (const dir of pkgDirs) {
+      const pre = dir === "." ? "" : `${dir}/`;
+      let lib = {};
+      try { lib = parseToml(readText(path.join(repo, `${pre}Cargo.toml`)) ?? "").lib ?? {}; } catch { /* ignore */ }
+      const types = Array.isArray(lib["crate-type"]) ? lib["crate-type"] : ["lib"];
+      const doctestable = lib.doctest !== false && (lib["proc-macro"] === true || types.some((t) => t === "lib" || t === "rlib"));
+      if (doctestable && files.includes(`${pre}${typeof lib.path === "string" ? toPosix(lib.path) : "src/lib.rs"}`)) hasDocLib = true;
+      if (files.some((f) => f.startsWith(`${pre}tests/`) && /^[^/]+\.rs$/.test(f.slice(pre.length + 6)))) hasTests = true;
+    }
+  }
+
+  // The root rust-toolchain.toml always (sync writes it in the same pass), and the nearest one and clippy.toml if present.
+  reads.add("rust-toolchain.toml");
+  for (const cand of [path.join(absWs, "rust-toolchain.toml"), path.join(repo, "clippy.toml")]) {
     if (fs.existsSync(cand)) addInsideRepo(cand);
   }
 
-  // Collapse redundant child paths already covered by a parent directory in `reads`.
-  const sorted = [...reads].sort((a, b) => a.length - b.length || a.localeCompare(b));
-  const minimal = [];
-  for (const entry of sorted) {
-    if (minimal.some((parent) => entry === parent || entry.startsWith(`${parent}/`))) continue;
-    minimal.push(entry);
-  }
-  return { reads: minimal.sort(), resolvedViaCargo, warnings };
+  return { reads: collapseReads(reads), resolvedViaCargo, hasDocLib, hasTests, warnings };
 }
 
 // Inspect Tauri configs, build.rs hazards, .cargo/config.toml, staging scripts, and compile-time env vars.
@@ -412,6 +457,7 @@ export function normalizeCargoProfilesText(raw) {
       out.push(line);
       continue;
     }
+    if (inRelease && (trimmed === "" || trimmed.startsWith("#"))) { out.push(line); continue; }
     if (skipTable || inRelease) continue;
     out.push(line);
   }
@@ -420,6 +466,22 @@ export function normalizeCargoProfilesText(raw) {
     emitCanonicalRelease();
   }
   return `${out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd()}\n`;
+}
+
+// Frontend files a Tauri setup step reads (relative to the frontend folder), and the ones `pnpm install` reads.
+const FRONTEND_FILE = /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|tsconfig(?:\.[\w-]+)?\.json|vite\.config\.[cm]?[jt]s|[^/]+\.html)$/;
+const INSTALL_FILE = /^(?:package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc)$/;
+
+// The root rust-toolchain.toml carries the profile and targets the app declares; nested ones stay canonical.
+export function toolchainTomlFor(rel, toolchain = { profile: null, targets: [] }) {
+  if (rel !== "rust-toolchain.toml") return CANONICAL_TOOLCHAIN_TOML;
+  return [
+    "[toolchain]",
+    `channel = "${CANONICAL_RUST_CHANNEL}"`,
+    ...(toolchain.profile ? [`profile = "${toolchain.profile}"`] : []),
+    'components = ["clippy", "rustfmt"]',
+    ...(toolchain.targets.length ? [`targets = [${toolchain.targets.map((t) => JSON.stringify(t)).join(", ")}]`] : []),
+  ].join("\n") + "\n";
 }
 
 // Render canonical `gate.json` for a discovered repository.
@@ -434,28 +496,24 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
   const workspaces = [];
   const closureWarnings = [];
   for (const ws of activeWs) {
-    const { reads, warnings } = resolveWorkspaceReads(info.repo, ws.dir, info.files);
+    const { reads, warnings, hasDocLib, hasTests } = resolveWorkspaceReads(info.repo, ws.dir, info.files);
     closureWarnings.push(...warnings);
     const readSet = new Set(reads);
 
-    // Add build.rs watched files belonging to this workspace
+    // A build.rs's watched files belong to the workspace that compiles it: its folder is in this workspace's reads.
     for (const w of info.watchedOutside) {
-      if (ws.dir === "." || w.buildRs.startsWith(`${ws.dir}/`)) readSet.add(w.rel);
+      if (reads.some((r) => w.buildRs === r || w.buildRs.startsWith(`${r}/`))) readSet.add(w.rel);
     }
-    for (const extra of info.manifestFacts.extraReads[ws.id] ?? []) readSet.add(extra);
+    const extraReads = info.manifestFacts.extraReads[ws.id];
+    for (const extra of Array.isArray(extraReads) ? extraReads : []) readSet.add(extra);
+    if (info.manifestFacts.sidecar) readSet.add(info.manifestFacts.sidecar);
 
-    const wsReads = [...readSet].sort();
+    const wsReads = collapseReads(readSet);
     checks.push({
       id: `fmt-${ws.id}`,
       dir: ws.dir,
       reads: wsReads,
       cmd: "cargo fmt --all -- --check",
-    });
-    checks.push({
-      id: `lock-${ws.id}`,
-      dir: ws.dir,
-      reads: [ws.manifestRel, ws.lockRel],
-      cmd: "cargo metadata --locked --offline --no-deps",
     });
 
     // Build Tauri frontend setup if this workspace has a Tauri config with untracked frontendDist
@@ -468,24 +526,24 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
       const fePrefix = feRootRel === "." ? "" : `${feRootRel}/`;
       const relToWs = toPosix(path.posix.relative(ws.dir === "." ? "." : ws.dir, feRootRel));
       const pnpmDirFlag = relToWs === "." ? "" : `--dir ${relToWs} `;
-      const feReads = info.files.filter((f) =>
-        f === `${fePrefix}package.json` ||
-        f === `${fePrefix}pnpm-lock.yaml` ||
-        f === `${fePrefix}tsconfig.json` ||
-        f === `${fePrefix}vite.config.ts` ||
-        f === `${fePrefix}index.html`,
-      );
-      if (info.files.some((f) => f.startsWith(`${fePrefix}src/`))) feReads.push(`${fePrefix}src`);
+      const feReads = info.files.filter((f) => f.startsWith(fePrefix) && FRONTEND_FILE.test(f.slice(fePrefix.length)));
+      for (const d of ["src", "public"]) if (info.files.some((f) => f.startsWith(`${fePrefix}${d}/`))) feReads.push(`${fePrefix}${d}`);
+      feReads.sort();
+      for (const r of feReads) readSet.add(r);
       const distRelToWs = toPosix(path.posix.relative(ws.dir === "." ? "." : ws.dir, toPosix(path.posix.normalize(path.posix.join(matchingTauri.baseDir, matchingTauri.frontendDist)))));
+      // Setup outputs are from the workspace folder and may sit above it (a Tauri frontend above src-tauri, gate G2),
+      // never outside the repository.
+      const inRepo = (p) => !toPosix(path.posix.normalize(path.posix.join(ws.dir, p))).split("/").includes("..");
+      const nm = relToWs === "." ? "node_modules" : `${relToWs}/node_modules`;
       setup.push({
         cmd: `pnpm ${pnpmDirFlag}install --frozen-lockfile`.trim(),
-        reads: feReads.filter((r) => r.endsWith("package.json") || r.endsWith("pnpm-lock.yaml")),
-        outputs: [relToWs === "." ? "node_modules" : `${relToWs}/node_modules`],
+        reads: feReads.filter((r) => INSTALL_FILE.test(r.slice(fePrefix.length))),
+        ...(inRepo(nm) ? { outputs: [nm] } : {}),
       });
       setup.push({
         cmd: `pnpm ${pnpmDirFlag}exec vite build`.trim(),
         reads: feReads.length ? feReads : [feRootRel === "." ? "src" : feRootRel],
-        outputs: [distRelToWs],
+        ...(inRepo(distRelToWs) ? { outputs: [distRelToWs] } : {}),
       });
     }
 
@@ -506,7 +564,8 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
     const feRootRelForCmd = matchingTauri ? toPosix(path.posix.normalize(path.posix.join(matchingTauri.baseDir, ".."))) : ".";
     const relFeFromWs = toPosix(path.posix.relative(ws.dir === "." ? "." : ws.dir, feRootRelForCmd));
     const pnpmPrefix = relFeFromWs === "." ? "pnpm exec" : `pnpm --dir ${relFeFromWs} exec`;
-    const cfgName = releaseCfgRel ? path.posix.basename(releaseCfgRel) : null;
+    // `pnpm --dir <frontend> exec` runs in the frontend folder, so the config path is relative to it.
+    const cfgName = releaseCfgRel ? toPosix(path.posix.relative(feRootRelForCmd, releaseCfgRel)) || path.posix.basename(releaseCfgRel) : null;
 
     const bSteps = [];
     if (hasUntrackedSidecars && cfgName) {
@@ -515,8 +574,18 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
       bSteps.push({ cmd: `${pnpmPrefix} right-release stage-sidecar --config ${cfgName} --target x86_64-pc-windows-msvc`, systems: ["windows"] });
       bSteps.push({ cmd: `${pnpmPrefix} right-release stage-sidecar --config ${cfgName} --target aarch64-apple-darwin`, systems: ["macos"] });
     }
-    bSteps.push("cargo clippy --workspace --all-targets --locked --release -- -D warnings");
-    if (!ws.isQa) bSteps.push("cargo test --workspace --locked --release --no-run --lib --bins --tests");
+    const ov = info.manifestFacts.workspaceOverrides[ws.id] ?? {};
+    const feat = Array.isArray(ov.features) && ov.features.length ? ` --features ${ov.features.join(",")}` : "";
+    const cargo = (sub, rest) => `cargo ${sub} --workspace${feat} ${rest}`;
+    const feDir = matchingTauri ? (feRootRelForCmd === "." ? "" : `${feRootRelForCmd}/`) : null;
+    const fePkg = feDir === null ? null : readJson(path.join(info.repo, `${feDir}package.json`));
+    const hasTs = Boolean(fePkg && (fePkg.devDependencies?.typescript || fePkg.dependencies?.typescript) && info.files.includes(`${feDir}tsconfig.json`));
+    if (hasTs) bSteps.push(`${pnpmPrefix} tsc --noEmit`);
+    bSteps.push(cargo("clippy", "--all-targets --locked --release -- -D warnings"));
+    for (const step of Array.isArray(ov.extraB) ? ov.extraB : []) bSteps.push(step);
+    if (!ws.isQa) bSteps.push(cargo("test", "--locked --release --no-run --lib --bins --tests"));
+    else if (hasTests) bSteps.push("cargo test --workspace --locked --release --no-run");
+    if (!ws.isQa && hasDocLib) bSteps.push(cargo("test", "--locked --release --doc"));
 
     const pkgSteps = [];
     if (matchingTauri && cfgName) {
@@ -527,13 +596,13 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
     const wsEntry = {
       id: ws.id,
       dir: ws.dir,
-      reads: [...readSet].sort(),
-      ...(ws.isWindowsOnly ? { systems: ["windows"] } : {}),
+      reads: collapseReads(readSet),
+      ...(Array.isArray(ov.systems) && ov.systems.length ? { systems: ov.systems } : ws.isWindowsOnly ? { systems: ["windows"] } : {}),
       ...(setup.length ? { setup } : {}),
       b: bSteps,
-      build: ["cargo build --workspace --locked --release"],
+      build: [cargo("build", "--locked --release")],
       ...(pkgSteps.length ? { package: pkgSteps } : {}),
-      ...(ws.isQa ? {} : { tests: ["cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests"] }),
+      ...(ws.isQa ? {} : { tests: [cargo("test", "--locked --release --no-fail-fast --lib --bins --tests")] }),
     };
     workspaces.push(wsEntry);
   }
@@ -554,7 +623,9 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
   const envAllowed = new Set(info.manifestFacts.envAllow);
   const safeEnv = [...envAllowed].filter((n) => classifyBuildEnv(n) !== "secret").sort();
 
+  const fps = info.manifestFacts.fingerprints.length ? info.manifestFacts.fingerprints : (Array.isArray(existing?.fingerprints) ? existing.fingerprints : []);
   const out = {
+    ...(fps.length ? { fingerprints: fps } : {}),
     ...(safeEnv.length ? { env: safeEnv } : {}),
     checks,
     ...(workspaces.length ? { workspaces } : {}),
@@ -574,11 +645,13 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
 
   // 1. rust-toolchain.toml
   if (info.workspaceRoots.length > 0) {
-    const tcTargets = info.toolchains.length ? info.toolchains.map((t) => t.file) : ["rust-toolchain.toml"];
+    // The root file always exists after sync: it carries the app's declared profile and targets.
+    const tcTargets = [...new Set(["rust-toolchain.toml", ...info.toolchains.map((t) => t.file)])];
     for (const rel of tcTargets) {
+      const want = toolchainTomlFor(rel, info.manifestFacts.toolchain);
       const current = readText(path.join(info.repo, rel));
-      if (current !== CANONICAL_TOOLCHAIN_TOML) {
-        actions.push({ file: rel, kind: current === null ? "create" : "update", reason: `pin Rust ${CANONICAL_RUST_CHANNEL} with clippy+rustfmt and no cross-OS targets`, content: CANONICAL_TOOLCHAIN_TOML });
+      if (current !== want) {
+        actions.push({ file: rel, kind: current === null ? "create" : "update", reason: `pin Rust ${CANONICAL_RUST_CHANNEL} with clippy+rustfmt and only the targets the app declares`, content: want });
       }
     }
   }
@@ -629,7 +702,10 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
   const existingGate = readJson(path.join(info.repo, "gate.json"));
   if (Array.isArray(existingGate?.workspaces) && existingGate.workspaces.length > 1) {
     const wsFlags = existingGate.workspaces.map((w) => {
-      const cmds = [...(w.b ?? []), ...(w.build ?? []), ...(w.tests ?? [])].map((s) => (typeof s === "string" ? s : s?.cmd ?? ""));
+      // Clippy rows seed no build artifact, so an --all-features lint row does not split crate seeding.
+      const cmds = [...(w.b ?? []), ...(w.build ?? []), ...(w.tests ?? [])]
+        .map((s) => (typeof s === "string" ? s : s?.cmd ?? ""))
+        .filter((c) => !/\bcargo\s+clippy\b/.test(c));
       return { id: w.id, allFeatures: cmds.some((c) => /--all-features\b/.test(c)), plain: cmds.some((c) => /\bcargo\s+(?:clippy|build|test)\b/.test(c) && !/--all-features\b/.test(c)) };
     });
     const withAll = wsFlags.filter((w) => w.allFeatures).map((w) => w.id);
