@@ -506,7 +506,9 @@ Audit ad hoc or on a weekly schedule with `right-release qa audit [--app <dir>] 
 - `workspaces.<id>`: `features` (passed as `--features` to every cargo row), `extraB` (rows appended to `b` after clippy), `systems` (replaces the default; `windows` and `winadmin` default to `["windows"]`).
 - `extraReads.<id>`, `env`, `excludeWorkspaces`, `capabilities`, `ciWorkflow`.
 
-Each workspace gets clippy, `--no-run`, and `--doc` when a member has a doctestable library; a Tauri frontend with TypeScript gets `tsc --noEmit`; a QA workspace links its tests and runs none. Setup outputs may sit above `src-tauri` (gate G2), never outside the repository. Package and stage-sidecar rows pass `--config` relative to the frontend folder `pnpm --dir` runs in.
+These values are written into `rust-toolchain.toml` and into the command lines of `gate.json`, so each is checked first. A toolchain profile rustup does not have, a target or feature name with other characters in it, a system other than `windows`, `macos` or `linux`, an `extraB` row that is not a one-line command or `{ "cmd", "systems" }`, a key sync does not read, and a workspace the repository does not have are each a blocker (`standard-overrides`): the value is left out of every file sync writes, and sync exits 1. What an `extraB` command does is the app's own; sync checks its shape only.
+
+Each workspace gets clippy, `--no-run`, and `--doc` when a member has a doctestable library; a Tauri frontend with TypeScript gets `tsc --noEmit`; a QA workspace links its tests and runs none. Setup outputs may sit above `src-tauri` (gate G2), never outside the repository: a frontend whose install or build would write outside it gets no setup step and a blocker (`G2-setup-output`). Package and stage-sidecar rows pass `--config` relative to the frontend folder `pnpm --dir` runs in.
 
 ## Gate consumer rows
 

@@ -17,7 +17,7 @@ const pkg = (name, extra = "") => `[package]\nname = "${name}"\nversion = "0.1.0
 
 // A Pulse-shaped app: a root workspace, a Tauri hub whose frontend sits above src-tauri, a QA workspace,
 // a root release config, and the app's `right-release.standard.json` overrides.
-function pulseShapedRepo() {
+function pulseShapedRepo(replace = {}) {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "rk-app-sync-"));
   const files = {
     "Cargo.toml": '[workspace]\nmembers = ["core"]\nresolver = "2"\n\n[profile.release]\n# Keep unwinding so the crash reporter sees panics.\nlto = true\n',
@@ -52,6 +52,7 @@ function pulseShapedRepo() {
     "hub/qa-e2e/src/main.rs": "fn main() {}\n",
     "hub/qa-e2e/tests/e2e.rs": "#[test]\nfn t() {}\n",
   };
+  Object.assign(files, replace);
   for (const [rel, body] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
     fs.writeFileSync(path.join(repo, rel), body);
@@ -132,4 +133,75 @@ test("normalizeCargoProfilesText keeps comments in [profile.release] and is idem
   assert.match(once, /\[profile\.release\]\npanic = "unwind"\nstrip = "symbols"\n# why unwind\n/);
   assert.doesNotMatch(once, /lto|profile\.dev/);
   assert.equal(normalizeCargoProfilesText(once), once);
+});
+
+// The overrides are written into other files: rust-toolchain.toml and the command lines of gate.json. A value that
+// is not what its place takes is left out and reported, and sync never writes it.
+test("an override that is not what its place takes is reported and never written; the good ones beside it are kept", () => {
+  const repo = pulseShapedRepo({
+    "right-release.standard.json": JSON.stringify({
+      toolchain: { profile: 'minimal"\n[evil]\nx = "1', targets: ["aarch64-apple-ios", 'x"]\nevil = ["y', 7, "--help"] },
+      fingerprints: ["rustc --version", 5, "node --version\nrm -rf ."],
+      workspaces: {
+        root: { extraB: ["cargo doc --workspace --locked --release", "", "cargo a\ncargo b", { cmd: "cargo check", run: "x" }, { cmd: "cargo check --locked --release", systems: ["linux"] }, { cmd: "cargo check", systems: ["solaris"] }, 5] },
+        hub: { features: ["device-link", "serde/derive", "a b", "--config=evil", "x;rm"], systems: ["macos", "solaris"], typo: 1 },
+        nope: { features: ["x"] },
+        "hub-qa-e2e": "macos",
+      },
+    }),
+  });
+  try {
+    const plan = planRepoSync(repo);
+    const said = plan.blockers.filter((b) => b.rule === "standard-overrides");
+    assert.ok(said.every((b) => b.file === "right-release.standard.json"));
+    assert.deepEqual(said.map((b) => b.message).sort(), [
+      'fingerprints has "node --version\\nrm -rf .", which is not a one-line command',
+      "fingerprints has 5, which is not a one-line command",
+      'toolchain.profile is "minimal\\"\\n[evil]\\nx = \\"1"; rustup has minimal, default, complete',
+      'toolchain.targets has "--help", which is not a Rust target name',
+      'toolchain.targets has "x\\"]\\nevil = [\\"y", which is not a Rust target name',
+      "toolchain.targets has 7, which is not a Rust target name",
+      "workspaces.hub-qa-e2e must be a table",
+      'workspaces.hub.features has "--config=evil", which is not a Cargo feature name',
+      'workspaces.hub.features has "a b", which is not a Cargo feature name',
+      'workspaces.hub.features has "x;rm", which is not a Cargo feature name',
+      'workspaces.hub.systems has "solaris", which is not one of windows, macos, linux',
+      "workspaces.hub.typo is not a key sync reads (features, extraB, systems)",
+      "workspaces.nope names no workspace of this repository (it has hub, hub-qa-e2e, root)",
+      'workspaces.root.extraB has "", which is not a one-line command or { cmd, systems }',
+      'workspaces.root.extraB has "cargo a\\ncargo b", which is not a one-line command or { cmd, systems }',
+      "workspaces.root.extraB has 5, which is not a one-line command or { cmd, systems }",
+      'workspaces.root.extraB has {"cmd":"cargo check","run":"x"}, which is not a one-line command or { cmd, systems }',
+      'workspaces.root.extraB has {"cmd":"cargo check","systems":["solaris"]}, which is not a one-line command or { cmd, systems }',
+    ].sort());
+
+    const written = Object.fromEntries(plan.actions.map((a) => [a.file, a.content]));
+    assert.equal(written["rust-toolchain.toml"], '[toolchain]\nchannel = "1.100.1"\ncomponents = ["clippy", "rustfmt"]\ntargets = ["aarch64-apple-ios"]\n');
+    const everything = Object.values(written).join("\n");
+    for (const bad of ["evil", "rm -rf", "x;rm", "a b", "solaris", "cargo a", "--help", '"run"']) assert.ok(!everything.includes(bad), `${bad} reached a written file`);
+    const gate = JSON.parse(written["gate.json"]);
+    const ws = Object.fromEntries(gate.workspaces.map((w) => [w.id, w]));
+    assert.deepEqual(gate.fingerprints, ["rustc --version"]);
+    assert.deepEqual(ws.hub.build, ["cargo build --workspace --features device-link,serde/derive --locked --release"]);
+    assert.deepEqual(ws.hub.systems, ["macos"]);
+    assert.ok(ws.root.b.includes("cargo doc --workspace --locked --release"));
+    assert.ok(ws.root.b.some((s) => s?.cmd === "cargo check --locked --release" && s.systems.join() === "linux"));
+    assert.equal(ws["hub-qa-e2e"].systems, undefined, "an override that is not a table changes nothing");
+
+    assert.equal(runSyncCli(["--repo", repo], quiet), 1, "sync says so with its exit code");
+    assert.equal(runSyncCli(["--check", "--repo", repo], quiet), 1);
+  } finally { fs.rmSync(repo, { recursive: true, force: true }); }
+});
+
+test("a frontend whose install or build would write outside the repository gets no setup step, and sync says so", () => {
+  const repo = pulseShapedRepo({ "hub/src-tauri/tauri.conf.json": JSON.stringify({ build: { frontendDist: "../../../dist" } }) });
+  try {
+    const plan = planRepoSync(repo);
+    const said = plan.blockers.filter((b) => b.rule === "G2-setup-output");
+    assert.deepEqual(said.map((b) => [b.file, b.message]), [["hub/src-tauri/tauri.conf.json", "workspace hub: the frontend setup would write ../../../dist, outside the repository; no setup step is written for it"]]);
+    const gate = JSON.parse(plan.actions.find((a) => a.file === "gate.json").content);
+    const hub = gate.workspaces.find((w) => w.id === "hub");
+    assert.equal(hub.setup, undefined, "neither the install nor the build step is written without its output");
+    assert.ok(!JSON.stringify(gate).includes("../../.."), "no path in gate.json leaves the repository");
+  } finally { fs.rmSync(repo, { recursive: true, force: true }); }
 });

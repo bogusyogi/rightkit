@@ -63,6 +63,10 @@ export function classifyBuildEnv(name) {
 // App-owned overrides live in `right-release.standard.json` (strict JSON, never executed); a JSON release
 // config's `standard` block is read when the sidecar is absent.
 export const STANDARD_SIDECAR = "right-release.standard.json";
+const STANDARD_TOOLCHAIN_PROFILES = Object.freeze(["minimal", "default", "complete"]);
+const STANDARD_SYSTEMS = Object.freeze(["windows", "macos", "linux"]);
+const RUST_TARGET = /^[a-z0-9][a-z0-9_.]*(?:-[a-z0-9_.]+)+$/;
+const CARGO_FEATURE = /^[A-Za-z0-9_][A-Za-z0-9_+.-]*(?:\/[A-Za-z0-9_][A-Za-z0-9_+.-]*)?$/;
 export function readAppManifestFacts(repo) {
   const configFile = defaultReleaseConfigFile(repo);
   const hasCfg = fs.existsSync(path.join(repo, configFile));
@@ -71,7 +75,45 @@ export function readAppManifestFacts(repo) {
   const std = side ?? legacy ?? {};
   const obj = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : {});
   const arr = (v) => (Array.isArray(v) ? v : []);
-  const tc = obj(std.toolchain);
+  // These values are written into other files (rust-toolchain.toml, gate.json command lines). One that is not
+  // what its place takes is left out and reported; sync never writes it.
+  const problems = [];
+  const source = side ? STANDARD_SIDECAR : configFile;
+  const table = (v, name) => {
+    if (v === undefined || v === null) return {};
+    if (typeof v === "object" && !Array.isArray(v)) return v;
+    problems.push(`${name} must be a table`);
+    return {};
+  };
+  const list = (v, name, ok, what) => {
+    if (v === undefined || v === null) return [];
+    if (!Array.isArray(v)) { problems.push(`${name} must be a list`); return []; }
+    const kept = [];
+    for (const item of v) { if (ok(item)) kept.push(item); else problems.push(`${name} has ${JSON.stringify(item)}, which is not ${what}`); }
+    return kept;
+  };
+  const oneLine = (s) => typeof s === "string" && s.trim() !== "" && !/[\r\n\0]/.test(s);
+  const isSystem = (s) => STANDARD_SYSTEMS.includes(s);
+  const tc = table(std.toolchain, "toolchain");
+  let profile = null;
+  if (tc.profile !== undefined && tc.profile !== null) {
+    if (STANDARD_TOOLCHAIN_PROFILES.includes(tc.profile)) profile = tc.profile;
+    else problems.push(`toolchain.profile is ${JSON.stringify(tc.profile)}; rustup has ${STANDARD_TOOLCHAIN_PROFILES.join(", ")}`);
+  }
+  const workspaceOverrides = {};
+  for (const [id, raw] of Object.entries(table(std.workspaces, "workspaces"))) {
+    const at = `workspaces.${id}`;
+    const ov = table(raw, at);
+    for (const key of Object.keys(ov)) if (!["features", "extraB", "systems"].includes(key)) problems.push(`${at}.${key} is not a key sync reads (features, extraB, systems)`);
+    workspaceOverrides[id] = {
+      features: list(ov.features, `${at}.features`, (f) => typeof f === "string" && CARGO_FEATURE.test(f), "a Cargo feature name"),
+      systems: list(ov.systems, `${at}.systems`, isSystem, `one of ${STANDARD_SYSTEMS.join(", ")}`),
+      // A row is a command line, or { cmd, systems } as sync's own rows are.
+      extraB: list(ov.extraB, `${at}.extraB`, (step) => oneLine(step) || (step && typeof step === "object" && !Array.isArray(step) && oneLine(step.cmd)
+        && Object.keys(step).every((k) => k === "cmd" || k === "systems") && (step.systems === undefined || (Array.isArray(step.systems) && step.systems.length > 0 && step.systems.every(isSystem)))),
+        "a one-line command or { cmd, systems }"),
+    };
+  }
   return {
     configFile: hasCfg ? configFile : null,
     sidecar: side ? STANDARD_SIDECAR : null,
@@ -80,10 +122,11 @@ export function readAppManifestFacts(repo) {
     envAllow: arr(std.env),
     extraReads: obj(std.extraReads),
     ciWorkflow: typeof std.ciWorkflow === "string" ? std.ciWorkflow : null,
-    toolchain: { profile: typeof tc.profile === "string" ? tc.profile : null, targets: arr(tc.targets) },
-    fingerprints: arr(std.fingerprints),
-    // { [workspaceId]: { features?: string[], extraB?: (string|step)[], systems?: string[] } }
-    workspaceOverrides: obj(std.workspaces),
+    toolchain: { profile, targets: list(tc.targets, "toolchain.targets", (t) => typeof t === "string" && RUST_TARGET.test(t), "a Rust target name") },
+    fingerprints: list(std.fingerprints, "fingerprints", oneLine, "a one-line command"),
+    // { [workspaceId]: { features: string[], extraB: (string|step)[], systems: string[] } }, validated above.
+    workspaceOverrides,
+    standardProblems: problems.map((message) => ({ rule: "standard-overrides", file: source, message })),
   };
 }
 
@@ -495,6 +538,7 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
 
   const workspaces = [];
   const closureWarnings = [];
+  const problems = [];
   for (const ws of activeWs) {
     const { reads, warnings, hasDocLib, hasTests } = resolveWorkspaceReads(info.repo, ws.dir, info.files);
     closureWarnings.push(...warnings);
@@ -535,16 +579,21 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
       // never outside the repository.
       const inRepo = (p) => !toPosix(path.posix.normalize(path.posix.join(ws.dir, p))).split("/").includes("..");
       const nm = relToWs === "." ? "node_modules" : `${relToWs}/node_modules`;
-      setup.push({
-        cmd: `pnpm ${pnpmDirFlag}install --frozen-lockfile`.trim(),
-        reads: feReads.filter((r) => INSTALL_FILE.test(r.slice(fePrefix.length))),
-        ...(inRepo(nm) ? { outputs: [nm] } : {}),
-      });
-      setup.push({
-        cmd: `pnpm ${pnpmDirFlag}exec vite build`.trim(),
-        reads: feReads.length ? feReads : [feRootRel === "." ? "src" : feRootRel],
-        ...(inRepo(distRelToWs) ? { outputs: [distRelToWs] } : {}),
-      });
+      // A step whose output would land outside the repository is not written at all, with or without the output.
+      const outside = [nm, distRelToWs].filter((p) => !inRepo(p));
+      for (const p of outside) problems.push({ rule: "G2-setup-output", file: matchingTauri.file, message: `workspace ${ws.id}: the frontend setup would write ${p}, outside the repository; no setup step is written for it` });
+      if (!outside.length) {
+        setup.push({
+          cmd: `pnpm ${pnpmDirFlag}install --frozen-lockfile`.trim(),
+          reads: feReads.filter((r) => INSTALL_FILE.test(r.slice(fePrefix.length))),
+          outputs: [nm],
+        });
+        setup.push({
+          cmd: `pnpm ${pnpmDirFlag}exec vite build`.trim(),
+          reads: feReads.length ? feReads : [feRootRel === "." ? "src" : feRootRel],
+          outputs: [distRelToWs],
+        });
+      }
     }
 
     // Detect if this Tauri workspace has a right-release.config.{mjs,json} for sidecar staging & packaging.
@@ -574,15 +623,15 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
       bSteps.push({ cmd: `${pnpmPrefix} right-release stage-sidecar --config ${cfgName} --target x86_64-pc-windows-msvc`, systems: ["windows"] });
       bSteps.push({ cmd: `${pnpmPrefix} right-release stage-sidecar --config ${cfgName} --target aarch64-apple-darwin`, systems: ["macos"] });
     }
-    const ov = info.manifestFacts.workspaceOverrides[ws.id] ?? {};
-    const feat = Array.isArray(ov.features) && ov.features.length ? ` --features ${ov.features.join(",")}` : "";
+    const ov = info.manifestFacts.workspaceOverrides[ws.id] ?? { features: [], extraB: [], systems: [] };
+    const feat = ov.features.length ? ` --features ${ov.features.join(",")}` : "";
     const cargo = (sub, rest) => `cargo ${sub} --workspace${feat} ${rest}`;
     const feDir = matchingTauri ? (feRootRelForCmd === "." ? "" : `${feRootRelForCmd}/`) : null;
     const fePkg = feDir === null ? null : readJson(path.join(info.repo, `${feDir}package.json`));
     const hasTs = Boolean(fePkg && (fePkg.devDependencies?.typescript || fePkg.dependencies?.typescript) && info.files.includes(`${feDir}tsconfig.json`));
     if (hasTs) bSteps.push(`${pnpmPrefix} tsc --noEmit`);
     bSteps.push(cargo("clippy", "--all-targets --locked --release -- -D warnings"));
-    for (const step of Array.isArray(ov.extraB) ? ov.extraB : []) bSteps.push(step);
+    for (const step of ov.extraB) bSteps.push(step);
     if (!ws.isQa) bSteps.push(cargo("test", "--locked --release --no-run --lib --bins --tests"));
     else if (hasTests) bSteps.push("cargo test --workspace --locked --release --no-run");
     if (!ws.isQa && hasDocLib) bSteps.push(cargo("test", "--locked --release --doc"));
@@ -597,7 +646,7 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
       id: ws.id,
       dir: ws.dir,
       reads: collapseReads(readSet),
-      ...(Array.isArray(ov.systems) && ov.systems.length ? { systems: ov.systems } : ws.isWindowsOnly ? { systems: ["windows"] } : {}),
+      ...(ov.systems.length ? { systems: ov.systems } : ws.isWindowsOnly ? { systems: ["windows"] } : {}),
       ...(setup.length ? { setup } : {}),
       b: bSteps,
       build: [cargo("build", "--locked --release")],
@@ -634,14 +683,19 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
   if (existing?.ci) out.ci = existing.ci;
   else if (info.manifestFacts.ciWorkflow) out.ci = { workflow: info.manifestFacts.ciWorkflow, ref: info.defaultBranch };
 
-  return { gateJson: out, text: `${JSON.stringify(out, null, 2)}\n`, closureWarnings };
+  // An override for a workspace this repository does not have changes nothing, so it is reported, not dropped.
+  const known = new Set(activeWs.map((ws) => ws.id));
+  for (const id of Object.keys(info.manifestFacts.workspaceOverrides)) {
+    if (!known.has(id)) problems.push({ rule: "standard-overrides", file: info.manifestFacts.sidecar ?? info.manifestFacts.configFile, message: `workspaces.${id} names no workspace of this repository (it has ${[...known].sort().join(", ") || "none"})` });
+  }
+  return { gateJson: out, text: `${JSON.stringify(out, null, 2)}\n`, closureWarnings, problems };
 }
 
 // Compute full sync plan without touching disk.
 export function planRepoSync(repo, { includeStandardFloor = false, syncGate = true, syncDoors = false } = {}) {
   const info = discoverRepo(repo);
   const actions = [];
-  const blockers = [];
+  const blockers = [...info.manifestFacts.standardProblems];
 
   // 1. rust-toolchain.toml
   if (info.workspaceRoots.length > 0) {
@@ -668,8 +722,9 @@ export function planRepoSync(repo, { includeStandardFloor = false, syncGate = tr
 
   // 3. gate.json
   if (syncGate && info.workspaceRoots.length > 0) {
-    const { text, closureWarnings } = renderGateJson(info, { includeStandardFloor });
+    const { text, closureWarnings, problems } = renderGateJson(info, { includeStandardFloor });
     for (const w of closureWarnings) blockers.push({ rule: "G1-closure", message: w });
+    blockers.push(...problems);
     const current = readText(path.join(info.repo, "gate.json"));
     if (current !== text) {
       actions.push({ file: "gate.json", kind: current === null ? "create" : "update", reason: "sync canonical gate.json (transitive reads, setup outputs, S4/S7/K7)", content: text });
