@@ -8,10 +8,10 @@
   },
   "app": {
     "windows": [
-      {"label": "main", "title": "RightApp", "width": 960, "height": 640}
+      {"label": "main", "title": "RightApp", "width": 960, "height": 640, "visible": false}
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; frame-ancestors 'none'"
     }
   },
   "bundle": {

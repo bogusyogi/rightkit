@@ -79,24 +79,39 @@ var sha40Re = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // ciQualified says whether the repository's CI has finished and passed for that exact commit, from GitHub's own
 // record of workflow_dispatch runs on the declared workflow and ref. Runs are matched strictly on the canonical
-// generated run-name prefix (`Gate <40-hex-sha> (request `), never a loose substring match.
+// generated run-name prefix (`Gate <40-hex-sha> (request `), exact headSha, and attempt == 1 (K18 / GC-T25:
+// re-runs started on GitHub outside the gate are refused).
 func (o *Options) ciQualified(slug, workflow, ref, sha string) (url string, why string) {
 	if !sha40Re.MatchString(sha) {
 		return "", fmt.Sprintf("commit %q is not a 40-hex SHA", sha)
 	}
 	out, err := exec.Command(o.gh(), "run", "list", "--repo", slug, "--workflow", workflow, "--event", "workflow_dispatch",
-		"--branch", ref, "--limit", "100", "--json", "displayTitle,status,conclusion,url").Output()
+		"--branch", ref, "--limit", "100", "--json", "displayTitle,status,conclusion,url,attempt,headSha").Output()
 	if err != nil {
 		return "", fmt.Sprintf("GitHub could not be asked about %s's runs (gh): %v", workflow, err)
 	}
-	var runs []struct{ DisplayTitle, Status, Conclusion, URL string }
+	var runs []struct {
+		DisplayTitle string
+		Status       string
+		Conclusion   string
+		URL          string
+		Attempt      int
+		HeadSha      string
+	}
 	if err := json.Unmarshal(out, &runs); err != nil {
 		return "", "gh's answer about the workflow's runs could not be read"
 	}
 	wantPrefix := "Gate " + sha + " (request "
-	started, failed := 0, 0
+	started, failed, rerun := 0, 0, 0
 	for _, run := range runs {
 		if !strings.HasPrefix(run.DisplayTitle, wantPrefix) {
+			continue
+		}
+		if run.HeadSha != sha {
+			continue
+		}
+		if run.Attempt != 1 {
+			rerun++
 			continue
 		}
 		switch {
@@ -111,6 +126,8 @@ func (o *Options) ciQualified(slug, workflow, ref, sha string) (url string, why 
 	switch {
 	case started > 0:
 		return "", "CI for this commit was started and has not finished. A started run is not a result: release when it has passed"
+	case rerun > 0:
+		return "", "CI for this commit was re-run outside the gate (attempt != 1, GC-T25): start a fresh gate CI run"
 	case failed > 0:
 		return "", "CI for this commit ran and did not pass"
 	}

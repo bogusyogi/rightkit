@@ -312,11 +312,13 @@ func TestAPublicReleaseNeedsCIToHavePassedNotToHaveStarted(t *testing.T) {
 		want string
 	}{
 		"never started":             {runs(), "CI has not run for this commit"},
-		"started, not finished":     {runs(M{"displayTitle": title, "status": "in_progress", "conclusion": ""}), "A started run is not a result"},
-		"queued":                    {runs(M{"displayTitle": title, "status": "queued", "conclusion": ""}), "A started run is not a result"},
-		"failed":                    {runs(M{"displayTitle": title, "status": "completed", "conclusion": "failure"}), "did not pass"},
-		"passed for another commit": {runs(M{"displayTitle": "Gate 0000000000000000000000000000000000000000 (request R0)", "status": "completed", "conclusion": "success"}), "CI has not run for this commit"},
-		"loose substring title":     {runs(M{"displayTitle": "Other workflow mentioning " + sha, "status": "completed", "conclusion": "success"}), "CI has not run for this commit"},
+		"started, not finished":     {runs(M{"displayTitle": title, "headSha": sha, "attempt": 1, "status": "in_progress", "conclusion": ""}), "A started run is not a result"},
+		"queued":                    {runs(M{"displayTitle": title, "headSha": sha, "attempt": 1, "status": "queued", "conclusion": ""}), "A started run is not a result"},
+		"failed":                    {runs(M{"displayTitle": title, "headSha": sha, "attempt": 1, "status": "completed", "conclusion": "failure"}), "did not pass"},
+		"re-run outside gate":       {runs(M{"displayTitle": title, "headSha": sha, "attempt": 2, "status": "completed", "conclusion": "success"}), "re-run outside the gate"},
+		"wrong headSha":             {runs(M{"displayTitle": title, "headSha": "0000000000000000000000000000000000000000", "attempt": 1, "status": "completed", "conclusion": "success"}), "CI has not run for this commit"},
+		"passed for another commit": {runs(M{"displayTitle": "Gate 0000000000000000000000000000000000000000 (request R0)", "headSha": "0000000000000000000000000000000000000000", "attempt": 1, "status": "completed", "conclusion": "success"}), "CI has not run for this commit"},
+		"loose substring title":     {runs(M{"displayTitle": "Other workflow mentioning " + sha, "headSha": sha, "attempt": 1, "status": "completed", "conclusion": "success"}), "CI has not run for this commit"},
 		"GitHub could not be asked": {testutil.Answer{Args: []string{"run", "list"}, Exit: 1}, "could not be asked"},
 	} {
 		rep, code, calls := run(t, root, true, c.runs, gateAnswers(dir))
@@ -329,7 +331,7 @@ func TestAPublicReleaseNeedsCIToHavePassedNotToHaveStarted(t *testing.T) {
 			}
 		}
 	}
-	rep, code, calls := run(t, root, true, runs(M{"displayTitle": title, "status": "completed", "conclusion": "success", "url": "https://github.com/example/tool/actions/runs/7"}), gateAnswers(dir))
+	rep, code, calls := run(t, root, true, runs(M{"displayTitle": title, "headSha": sha, "attempt": 1, "status": "completed", "conclusion": "success", "url": "https://github.com/example/tool/actions/runs/7"}), gateAnswers(dir))
 	if code != 0 || rep.Status != "published" {
 		t.Fatalf("%+v %d", rep, code)
 	}
