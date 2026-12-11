@@ -4,6 +4,17 @@
   "capabilities": [
     {
       "package": "rightkit-adapt",
+      "capability": "governed-behavioral-learning",
+      "summary": "Governed behavioural learning from agent transcripts (taste preferences and insights), deterministic and model-free.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-adapt",
       "capability": "adapt",
       "summary": "Adaptive agent learning: outcome observation, guidance proposals, application receipts and scoring; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
@@ -11,6 +22,18 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-adapt-taste",
+      "capability": "adapt-taste",
+      "summary": "Deprecated name of rightkit-adapt (governed behavioural learning: taste and insights); re-exports it unchanged.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
       ]
     },
     {
@@ -25,6 +48,42 @@
       ]
     },
     {
+      "package": "rightkit-agent-coding-tools",
+      "capability": "agent-coding-tools",
+      "summary": "The coding agent's host tools (files, edit and patch, shell and PTY, git, browser, MCP, LSP, tasks, checkpoints, sandboxing) behind an async `Tool` trait and a `ToolRegistry`.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-agent-config",
+      "capability": "agent-config",
+      "summary": "Layered TOML configuration for an agent host: defaults, user, workspace, environment and session layers, state root, workspace trust, instructions and presets.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-agent-daemon",
+      "capability": "agent-daemon",
+      "summary": "Daemon primitives for an agent host: trusted-source authority gate, daemon settings, live-turn handle and the lifecycle authority behind every operator surface.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
       "package": "rightkit-agent-demo",
       "capability": "agent-demo-mode",
       "summary": "Consented agent demo mode for Tauri hosts: an agent drives one catalog app through rightkit-automation, the host records that app's window into a sealed bundle, with a badge window, kill hotkey, tray stop item and audit log; declaration-only detection (no precise implementation fingerprint)",
@@ -33,6 +92,18 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-agent-engine",
+      "capability": "rightkit-agent-engine",
+      "summary": "The agent engine: one facade over the turn loop (core), its protocol and storage, and the agent task contract.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
       ]
     },
     {
@@ -192,7 +263,7 @@
     {
       "package": "rightkit-agent-gateway",
       "capability": "agent-gateway",
-      "summary": "Local agent gateway for a mail-style app: pairing registry, append-only audit log, request gate profiles, untrusted-content wrapping and the user-approval flow.; declaration-only detection (no precise implementation fingerprint)",
+      "summary": "Core of a local agent gateway: agent registry, ordered gate checks, one audit row per call, door, refusal codes, untrusted-content wrapping and redaction.; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -209,6 +280,29 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-agent-learning",
+      "capability": "post-session-agent-learning",
+      "summary": "Post-session learning for a coding agent: proposal extraction, evaluation and promotion, instincts, workflow proposals and skill optimisation; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-agent-local-models",
+      "capability": "agent-local-models",
+      "summary": "Local model primitives for an agent host: hardware report, runtime detection, local model catalog and fit, provider route suggestion and a bounded local inference seam.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
       ]
     },
     {
@@ -267,6 +361,62 @@
       ]
     },
     {
+      "package": "rightkit-agent-server",
+      "capability": "agent-server",
+      "summary": "Agent server host: daemon API routes, CLI and interactive-session runtime; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-agent-skills",
+      "capability": "agent-skills",
+      "summary": "Agent skills and slash-command grammar: skill discovery, manifests, the shared command table and interactive effects; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-agent-task-contract",
+      "capability": "agent-contracts",
+      "summary": "Agent task contract: task envelope and transitions, principals, intents, effects, device references, approval binding on the approvals core, voice hand-off; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-agent-task-journal",
+      "capability": "agent-task-journal",
+      "summary": "Durable agent task journal over the job store: owner epoch fencing, restart recovery, event outbox, device-link request replay and lane workers; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-agent-telemetry",
+      "capability": "agent-telemetry",
+      "summary": "Agent runtime telemetry for an agent host: resource metrics, turn latency, round trips, prompt overhead, context ceiling, evidence and repair counters.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
       "package": "rightkit-agent-tools",
       "capability": "agent-tools",
       "summary": "One typed tool interface for agents over rightkit-automation, rightkit-qa-driver, rightkit-browser and each app's engine commands (via rightkit-daemon), plus the `right-ctl <app> <command>` CLI.; declaration-only detection (no precise implementation fingerprint)",
@@ -308,6 +458,18 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-ai-keys",
+      "capability": "ai-keys",
+      "summary": "Bring-your-own AI provider keys in the OS credential store: slot storage, save-time validation, live key check and read-state vocabulary.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
       ]
     },
     {
@@ -386,6 +548,17 @@
       ]
     },
     {
+      "package": "rightkit-app-lock",
+      "capability": "app-lock",
+      "summary": "Application lock: lock state machine types, preference fail-closed rules, OS user verification (Windows Hello, Touch ID) and the shell-side unlock flow against an engine transport.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-app-manager",
       "capability": "app-manager",
       "summary": "Installed-app management; declaration-only detection (no precise implementation fingerprint)",
@@ -424,6 +597,28 @@
       ]
     },
     {
+      "package": "rightkit-app-update",
+      "capability": "update-boot-probation",
+      "summary": "Failed-boot detection after an app update: a sentinel file, BootStage progress and the reinstall decision (no payload backup, no rollback, per decision D1 of #771)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: apps call this crate instead of keeping their own boot sentinel, boot attempt counter or boot_stage and boot_ok commands.",
+        "Pure policy plus one sentinel file; it restores nothing and installs nothing."
+      ]
+    },
+    {
+      "package": "rightkit-app-update",
+      "capability": "allowlisted-fetch-bridge",
+      "summary": "A webview fetch request executed natively through rightkit-http: exact https host allowlist, optional path prefixes, redacted errors, base64 body DTOs",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: replaces tauri-plugin-http. The webview never carries a policy; the app compiles the allowlist natively.",
+        "Registration as a Tauri command stays with the shell host; the JS fetch export is @rightkit/tauri."
+      ]
+    },
+    {
       "package": "rightkit-apple-ops",
       "capability": "apple-ops",
       "summary": "Apple ops: App Store Connect API and upload, build analysis, preflight, profiling and SwiftUI traces; declaration-only detection (no precise implementation fingerprint)",
@@ -437,7 +632,7 @@
     {
       "package": "rightkit-approvals",
       "capability": "approvals",
-      "summary": "Launch-secret approval challenges and tokens; declaration-only detection (no precise implementation fingerprint)",
+      "summary": "One approvals core: digest-bound requests, the decision and single-use rules, store and proof traits; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -485,6 +680,17 @@
       "policyNotes": [
         "Internal unpublished crate; Parakeet/Whisper feature qualification required.",
         "Fingerprints identify review candidates; published two-host replacement qualification is not recorded."
+      ]
+    },
+    {
+      "package": "rightkit-assist",
+      "capability": "agent-noticing-loop",
+      "summary": "Noticing loop for an always-on assistant: signals, code sorting, booking extraction, tools-off triage contract, typed facts, checks, standing instructions and occurrences over a storage trait; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: dependency declarations do not verify integration.",
+        "Unpublished (name not approved); listed so the catalog and the inventory hygiene check agree."
       ]
     },
     {
@@ -661,6 +867,18 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "Fingerprints identify review candidates (competing dependencies and distinctive implementation code); published two-host replacement qualification is not recorded."
+      ]
+    },
+    {
+      "package": "rightkit-autostart",
+      "capability": "autostart",
+      "summary": "Launch at login without Tauri: LaunchAgent or SMAppService on macOS, HKCU Run on Windows, XDG autostart on Linux, with migration from tauri-plugin-autostart entries.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
       ]
     },
     {
@@ -911,6 +1129,17 @@
       ]
     },
     {
+      "package": "rightkit-catalog",
+      "capability": "localization-catalog",
+      "summary": "Catalog completeness check and TypeScript, Rust and Swift table generation from one folder of JSON string catalogs",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: catalog generation is not an ownership fingerprint.",
+        "The runtime lookup stays in @rightkit/i18n (TypeScript) and rightkit-i18n (Rust); this crate only validates the source and emits tables."
+      ]
+    },
+    {
       "package": "rightkit-channel-memory",
       "capability": "channel-memory",
       "summary": "Channel memory schema (channel-memory.v1, pending in tools/rightkit/contracts-pending) with serde types, schema and semantic validation, version gate, authoritative proof citation, and scope checks shared by PostRight P3 and GenRight G7.",
@@ -976,9 +1205,65 @@
       ]
     },
     {
+      "package": "rightkit-clipboard",
+      "capability": "clipboard",
+      "summary": "Rich clipboard without Tauri: text, HTML, PNG, file lists and app-defined formats in one transaction on macOS (NSPasteboard) and Windows (Win32), private named pasteboards, and snapshot reads with platform fallbacks.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-clipboard-history",
+      "capability": "clipboard-history",
+      "summary": "Clipboard history logic: classify copied text (colour, link, code, plain) and spot whole-text secrets.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-code-audit-commands",
+      "capability": "code-audit-commands",
+      "summary": "Code audit command logic; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-code-audit-engine",
+      "capability": "code-audit-engine",
+      "summary": "Repository code audit engine: native providers, DAG and scheduler, evidence issuers, findings history and review runtime; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-code-audit-provider-sdk",
       "capability": "code-audit-provider-sdk",
       "summary": "Code audit provider SDK: provider registry, source and effect interfaces for audit providers; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-code-audit-qualification",
+      "capability": "code-audit-qualification",
+      "summary": "Qualification tooling for the code audit engine: fixture bench scoring, semantic capsule bridge, assurance record validation and security-control observation; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -1017,6 +1302,17 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-connector-gen",
+      "capability": "workflow-connector-gen",
+      "summary": "Generate n8n, Zapier and Make connectors from an engine contract description instead of hand-writing one per app",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: apps generate workflow-automation connectors with this crate instead of hand-writing them.",
+        "Renders source text only; the HTTP bridge the connectors call is the app's."
       ]
     },
     {
@@ -1130,6 +1426,29 @@
       ]
     },
     {
+      "package": "rightkit-contrast",
+      "capability": "color-contrast",
+      "summary": "WCAG relative luminance, contrast ratio and readable ink on a background for sRGB colours",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: apps call this crate (or RightKitUI.RightKitContrast, or @rightkit/theme) instead of hand-rolling a luminance threshold.",
+        "A luminance on gamma-encoded channels is not WCAG luminance; use is_light or readable_on."
+      ]
+    },
+    {
+      "package": "rightkit-control",
+      "capability": "control",
+      "summary": "One control service in every Right app: a public door for product commands and an owner door for QA, opened only by an owner pass signed in this computer's security chip.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
       "package": "rightkit-crash",
       "capability": "crash-reporting",
       "summary": "Privacy-first panic capture, redacted crash reports, native dumps and support bundles for Right Suite apps.",
@@ -1201,12 +1520,12 @@
     {
       "package": "rightkit-crypto",
       "capability": "crypto-primitives",
-      "summary": "Neutral SHA-256, HMAC-SHA256, constant-time compare, base64/base64url, hex, BLAKE3 text hash, canonical JSON and HMAC approval tokens",
+      "summary": "Neutral SHA-256, HMAC (SHA-1/256/512), constant-time compare, base64/base64url, hex, BLAKE3 text hash, canonical JSON, HMAC approval tokens, Ed25519 sign/verify, ECDSA P-256 and RSA PKCS#1 verify, AES-256-GCM and ChaCha20-Poly1305, HKDF-SHA256, PBKDF2, TOTP, system RNG and a zeroizing secret",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
         "Declaration-only: apps call this crate instead of hand-rolling HMAC, constant-time compare, base64 or approval tokens.",
-        "Not a general cryptography suite: no encryption, signatures or key derivation."
+        "Wraps ring for the heavy primitives; apps must not add ring directly for these."
       ]
     },
     {
@@ -1294,6 +1613,18 @@
       ]
     },
     {
+      "package": "rightkit-daemon-remote",
+      "capability": "daemon-remote",
+      "summary": "Remote side of a Right Suite daemon: the daemon-api v1 HTTPS host for enrolled devices, the blocking rk-link/1 device client and the rk-relay/1 blind relay protocol.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
       "package": "rightkit-db",
       "capability": "sqlite-storage",
       "summary": "SQLite open profiles, WAL with verified fallback, keys, migrations, backup, recovery",
@@ -1336,6 +1667,40 @@
       ]
     },
     {
+      "package": "rightkit-decimal",
+      "capability": "decimal-compare",
+      "summary": "Exact decimal parse and lt/le/eq/ge/gt comparison of decimal strings with no floats, for metric thresholds",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: apps call this crate instead of comparing decimal strings through f64.",
+        "No arithmetic, rounding, currency or exponent parsing."
+      ]
+    },
+    {
+      "package": "rightkit-deep-link",
+      "capability": "deep-link",
+      "summary": "Deep-link queue without Tauri: scheme validation, argv extraction and a bounded queue that holds links until the app is ready to take them.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-desktop-tweaks",
+      "capability": "desktop-tweaks",
+      "summary": "Desktop tweaks: the Windows global keyboard layer with Mac-style editing shortcuts, screenshot hot keys, hook hub and key injection; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-device",
       "capability": "tauri-host-adapters",
       "summary": "Native host services for Right Suite Tauri license and device adapters.",
@@ -1363,6 +1728,28 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "Fingerprints identify review candidates (competing dependencies and distinctive implementation code); published two-host replacement qualification is not recorded."
+      ]
+    },
+    {
+      "package": "rightkit-device-link",
+      "capability": "device-link-reliable",
+      "summary": "Reliable ordered delivery between linked devices over a relay: sequence numbers, ACK on handler accept, bounded fragments and buffers, replay after reconnect, skip markers",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: apps call this crate instead of hand-rolling ordering, ACK or replay over a relay.",
+        "Sans-IO: the transport, encryption and queue persistence stay with the caller."
+      ]
+    },
+    {
+      "package": "rightkit-device-link-core",
+      "capability": "device-link-core",
+      "summary": "Transport-agnostic device link: pairing, paired-device registry, device circle, per-request authorization and phone policy; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {
@@ -1401,7 +1788,7 @@
     {
       "package": "rightkit-dictation-core",
       "capability": "dictation",
-      "summary": "Dictation core: engine wire protocol and validation, provider key handoff, recording session state machine and controller, wake word state, mic selection and audio conditioning.; declaration-only detection (no precise implementation fingerprint)",
+      "summary": "Dictation core: engine wire protocol and validation, provider key handoff, recording session state machine, wake word state, mic selection and audio conditioning.; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -1413,6 +1800,17 @@
       "package": "rightkit-dictation-engine",
       "capability": "dictation-engine",
       "summary": "Dictation engine: the speech engine sidecar binary and library facade over the dictation runtime, inference, text pipeline and command host, with engine contract tests and fixtures.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-dictation-ffi",
+      "capability": "dictation-ffi",
+      "summary": "Stable C surface for native shells over the dictation text pipeline, ASR audio conditioning and Parakeet detokenization.; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -1443,9 +1841,32 @@
       ]
     },
     {
+      "package": "rightkit-dictation-pill",
+      "capability": "dictation-pill",
+      "summary": "The dictation pill: a recording capsule, a hint card and a clip card drawn as native layered overlays (Windows backend), plus the platform-neutral session logic around a pill (the full-screen and foreground guardian, the generation-stamped event queue, native-view bridge helpers). Controller and logic only: every painter, layout size, font, colour, motion curve, label, window name, policy, persisted key and file name is supplied by the host.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
       "package": "rightkit-dictation-runtime",
       "capability": "dictation-runtime",
       "summary": "Dictation engine runtime: the JSON-RPC sidecar worker (recording, finalize, polish, delivery decisions), speech service, IPC, crash capture and engine paths for a push-to-talk dictation engine.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-dictation-tauri",
+      "capability": "dictation-shell-runtime",
+      "summary": "Dictation runtime for a desktop shell: recording state machine over the engine sidecar, history sequencing and transcribe watchdog behind a host trait.; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -1776,6 +2197,28 @@
       ]
     },
     {
+      "package": "rightkit-evidence-application",
+      "capability": "evidence-application",
+      "summary": "In-process evidence application composition; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-evidence-commands",
+      "capability": "evidence-commands",
+      "summary": "Evidence and run command logic; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-evidence-contracts",
       "capability": "evidence-contracts",
       "summary": "Evidence contracts: plans, providers, findings reports, receipts, traces, source anchors and canonical JSON digests; declaration-only detection (no precise implementation fingerprint)",
@@ -1828,6 +2271,17 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-feed",
+      "capability": "feed-parse",
+      "summary": "RSS 2.0, RSS 1.0 and Atom feed parsing: tolerant, bounded, no entity expansion, DOCTYPE skipped, item id/link/title/date/summary extraction",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: apps call this crate instead of hand-rolling an RSS or Atom parser.",
+        "No fetching, HTML sanitising, JSON Feed or media extensions."
       ]
     },
     {
@@ -1932,7 +2386,7 @@
     {
       "package": "rightkit-fs",
       "capability": "safe-filesystem",
-      "summary": "Safe state directories, atomic writes, cross-process locks, owner-only files, and stable file identity for Right Suite apps.",
+      "summary": "Safe state directories, atomic writes, cross-process locks, owner-only files, and stable file identity for applications.",
       "fingerprints": [
         {
           "id": "fs.cargo.fs2",
@@ -2103,12 +2557,34 @@
     {
       "package": "rightkit-google-identity",
       "capability": "google-identity",
-      "summary": "Google sign-in building blocks: PKCE, redirect, token request body, ID-token claim validation and refresh-token store; Android Credential Manager seam",
+      "summary": "Deprecated, unpublished: re-exports the Google sign-in of rightkit-oauth (feature google: loopback PKCE, ID-token verification, refreshing session)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
-        "Declaration-only: apps call this crate instead of hand-rolling Google OAuth request shapes.",
-        "ID-token signatures are not verified here; callers must not grant access on claims alone."
+        "Deprecated: apps use rightkit-oauth (feature google); this crate holds no implementation of its own."
+      ]
+    },
+    {
+      "package": "rightkit-gpu",
+      "capability": "gpu",
+      "summary": "Shared wgpu device context for Right Suite apps: per-OS backend policy, a crash sentinel around device creation, adapter pick and limits, an exit gate for in-flight GPU work, and a device-memory budget that adapts to out-of-memory.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-health",
+      "capability": "health-records",
+      "summary": "Typed health records (medication, allergy, condition, lab result, observation, visit) and the read side of the health port: a host-built authentication context, per-verb exposure and minimised facts for a model; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: dependency declarations do not verify integration.",
+        "Unpublished (publish = false); listed so the catalog and the inventory hygiene check agree."
       ]
     },
     {
@@ -2208,6 +2684,17 @@
       ]
     },
     {
+      "package": "rightkit-i18n",
+      "capability": "localization-catalog-rust-runtime",
+      "summary": "Rust runtime for the shared @rightkit/i18n catalogs: locale tag resolution, catalog merge over English, dotted-key lookup with fallback.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: catalog lookup is not an ownership fingerprint.",
+        "Catalogs are JSON objects of string messages, the same files @rightkit/i18n loads; function messages are JavaScript-only and are not represented."
+      ]
+    },
+    {
       "package": "rightkit-identity",
       "capability": "installation-identity",
       "summary": "Installation identity with clone detection and startup claim, build identity (git rev, dirty flag, profile, channel, UTC stamp), device pairing with signed transcript, owner approval and resume tickets, bearer-token device auth with per-IP rate limit",
@@ -2216,6 +2703,18 @@
       "policyNotes": [
         "Declaration-only: apps call this crate instead of writing their own install ids, pairing transcripts or bearer-token checks.",
         "Key agreement is out of scope: the caller supplies the shared secret."
+      ]
+    },
+    {
+      "package": "rightkit-instance",
+      "capability": "instance",
+      "summary": "Single instance and second-launch forwarding without Tauri over rightkit-daemon, with the legacy tauri-plugin-single-instance socket and window handoff.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
       ]
     },
     {
@@ -2398,6 +2897,40 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "Fingerprints identify review candidates (competing dependencies and distinctive implementation code); published two-host replacement qualification is not recorded."
+      ]
+    },
+    {
+      "package": "rightkit-launcher",
+      "capability": "command-launcher",
+      "summary": "Command launcher logic: arithmetic calculator and unit conversion parsers that never hand typed text to an evaluator.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-launcher-win",
+      "capability": "launcher-win",
+      "summary": "Windows launcher services for Store apps, snippet expansion, type-ahead and launcher chat.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-ledger",
+      "capability": "finance-ledger",
+      "summary": "Typed finance records (account, transaction, bill, budget, liability, holding) in minor units with currency, and the read side of the ledger port: a host-built authentication context, per-verb exposure and minimised facts for a model; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: dependency declarations do not verify integration.",
+        "Unpublished (publish = false); listed so the catalog and the inventory hygiene check agree."
       ]
     },
     {
@@ -2672,6 +3205,29 @@
       ]
     },
     {
+      "package": "rightkit-mail-gateway",
+      "capability": "mail-gateway",
+      "summary": "The mail adapter of the agent gateway: mail verbs (search, thread, draft, send with approval, forward, label, archive, move, delete, attachments) and their profiles, approvals and policy, on the rightkit-agent-gateway core.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-mail-store",
+      "capability": "mail-store",
+      "summary": "Mail store over SQLCipher: encrypted open with key candidates and lifetime lock, versioned schema and migration gate with backup, accounts, labels, threads, search adapter, outbox and pending queues, sync apply and the local semantic index.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-mcp",
       "capability": "mcp",
       "summary": "MCP client/server transports, trust gate, server pool",
@@ -2746,6 +3302,41 @@
       ]
     },
     {
+      "package": "rightkit-media-gen-approvals",
+      "capability": "media-gen-approvals",
+      "summary": "Media-generation approvals on the rightkit-approvals core: launch-secret approval tokens minted by the app shell and verified by the engine, parent binding, host-registered draft kinds, the Blender finish confirmation and the human-eyes release of assets.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-media-gen-client",
+      "capability": "media-gen-client",
+      "summary": "Client of the generation engine contract: drive an installed media-generation engine (submit, follow, import) with a crash-safe journal and recovery, model catalog checks and generated-source import, over rightkit-engine-host's engine call.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-media-gen-models",
+      "capability": "media-gen-models",
+      "summary": "Local model management for the media-generation engine (hardware fit, installs, memory governor, routes, studio.models.* commands); declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-media-pipeline",
       "capability": "media-production-pipelines",
       "summary": "Named production pipelines and campaign production stack; declaration-only detection (no precise implementation fingerprint)",
@@ -2758,7 +3349,30 @@
     },
     {
       "package": "rightkit-memory",
+      "capability": "memory",
+      "summary": "The RightKit memory engine (Pulse's Cortex): memory tiers, retrieval, planning and review from rightkit-memory-core, the durable SQLite store from rightkit-memory-store.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-memory",
       "capability": "agent-memory",
+      "summary": "Agent memory: durable memory store, write screening, adaptive retrieval routing and a typed backend over an external membrane CLI; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-memory-client",
+      "capability": "agent-memory-client",
       "summary": "Agent memory: durable memory store, write screening, adaptive retrieval routing and a typed backend over an external membrane CLI; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
@@ -2798,6 +3412,18 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-mesh-ffi",
+      "capability": "mesh-ffi",
+      "summary": "C ABI over rightkit-mesh for a phone (the joiner side of short-code pairing and one request per stream), linked into the RightKitMeshLink Swift package and the Android meshlink module.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
       ]
     },
     {
@@ -2857,6 +3483,39 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Declaration-only and gated: the take module is not built; this capability reserves the name until a producer is named (decision record docs/design/motion-owner.md)."
+      ]
+    },
+    {
+      "package": "rightkit-notch-ui",
+      "capability": "notch-ui",
+      "summary": "Notch drawing core: edge-aware geometry, spring motion, hover card model and a software renderer for ring gauges and cards; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-notifications",
+      "capability": "notifications",
+      "summary": "Neutral native notifications owner: Client, Notification builder, replace keys, Handle update and close, Permission, Capabilities, activation callback, dock and taskbar badges, without Tauri",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: posting a notification is not an ownership fingerprint.",
+        "Replaces the native delivery code in rightkit-tauri-shell notify.rs once the shell delegates to this crate."
+      ]
+    },
+    {
+      "package": "rightkit-now-playing",
+      "capability": "now-playing",
+      "summary": "Now-playing state publication and media-key / transport command intake for native playback over souvlaki (SMTC, Now Playing, MPRIS), with the one-owner rule enforced: a web view that plays media owns the keys through the page's media session",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: media-session registration is not an ownership fingerprint.",
+        "rightkit-automation::media_keys::send_media_key only sends keys; this crate publishes state and receives commands."
       ]
     },
     {
@@ -3316,6 +3975,29 @@
       ]
     },
     {
+      "package": "rightkit-passkeys",
+      "capability": "passkeys",
+      "summary": "Platform-neutral passkey authenticator core for Right Suite apps: ES256 (P-256) discoverable credentials, none attestation, exact CTAP2/WebAuthn authenticator data and COSE bytes, origin and relying-party checks through the credential matcher, truthful UP/UV/BE/BS flags, and a versioned stored-credential record.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-password-vault",
+      "capability": "password-vault",
+      "summary": "Local encrypted credential vault: password plus device Secret Key unlock, per-collection and per-item-revision keys, exact-origin matching, pure agent policy decision and password generator; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-pdf",
       "capability": "pdf-engine",
       "summary": "Product-neutral PDF engine: inspect, compose (source-text replace / add text / OCR correction), font subsetting, staged atomic save, plus optional page merge/select and text extraction",
@@ -3380,6 +4062,17 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Discovery alias so `rustright owns pdf` resolves to the PDF owner; carries no fingerprints of its own."
+      ]
+    },
+    {
+      "package": "rightkit-people",
+      "capability": "people-households",
+      "summary": "People and households for an assistant: person, human principal, household, membership, delegation, emergency-access and share-grant records, the authentication context every read and write takes, and the checks that decide them; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: dependency declarations do not verify integration.",
+        "Unpublished (publish = false); listed so the catalog and the inventory hygiene check agree."
       ]
     },
     {
@@ -3452,9 +4145,66 @@
       ]
     },
     {
+      "package": "rightkit-power",
+      "capability": "power",
+      "summary": "Sleep, resume, session lock, battery, energy saver, display state and keep-awake for Right Suite apps: one owner of the device's power and session state.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-presence",
+      "capability": "presence",
+      "summary": "Meeting and fullscreen presence detection and Do-Not-Disturb state without Tauri: window observation, environment classification, automatic and manual preferences.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
       "package": "rightkit-privileged-helper",
       "capability": "privileged-helper",
       "summary": "Elevation broker for privileged-helper moves; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-profile",
+      "capability": "owner-profile",
+      "summary": "The owner's profile for an assistant: entries in areas with source, state and sensitivity, proposals only the owner confirms, due questions, the card a run receives behind health and money switches, and a neutral export; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: dependency declarations do not verify integration.",
+        "Unpublished (name not approved); listed so the catalog and the inventory hygiene check agree."
+      ]
+    },
+    {
+      "package": "rightkit-prompt-recipes",
+      "capability": "prompt-recipes",
+      "summary": "Prompt contracts and validator, recipe composer and catalogue, character and LoRA lock, video quality templates, template swap, brand codes and the KDP workflow.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-pty",
+      "capability": "managed-pty",
+      "summary": "Async managed PTY child: owned tree, resize, bounded acknowledged input, canonical EOF, staged cancel; POSIX PTY and ConPTY; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -3725,6 +4475,17 @@
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
         "Consumers (GenRight G6, CutRight C10, PostRight P4) own their review policy and copy; this crate owns the checks and verdict semantics."
+      ]
+    },
+    {
+      "package": "rightkit-roots",
+      "capability": "app-data-roots",
+      "summary": "Where a Right Suite app keeps its data: the one run-mode decision, the per-user suite root, app roots with their one-time legacy migration, and the crash-safe root cutover.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Moved unchanged from rightkit-daemon 0.7.0; rightkit-daemon re-exports these items under their old paths for one release.",
+        "A dependency declaration alone does not establish that an app resolves its stores through these roots."
       ]
     },
     {
@@ -4006,6 +4767,18 @@
       ]
     },
     {
+      "package": "rightkit-signal",
+      "capability": "signal",
+      "summary": "Cross-process wake-up signals between a native companion and a host app: Darwin notifications on macOS, named events on Windows, plus a repeating visibility lease.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
       "package": "rightkit-social-analytics",
       "capability": "social-analytics",
       "summary": "Store-free social campaign analytics pieces: tracked short links with public-https destination checks, UTM tagging, deterministic link ids and redirect-route rules.; declaration-only detection (no precise implementation fingerprint)",
@@ -4100,7 +4873,7 @@
     {
       "package": "rightkit-sync",
       "capability": "cloud-sync",
-      "summary": "Brand-neutral desktop/mobile cloud sync engine: change tokens, tombstones, last-writer-wins conflicts, resumable batches, offline queue, retry/backoff.; declaration-only detection (no precise implementation fingerprint)",
+      "summary": "Brand-neutral desktop/mobile cloud sync engine: change tokens, tombstones, last-writer-wins conflicts, resumable batches, offline queue, retry/backoff. Backends: CloudKit helper (Apple), Google Drive (own cloud), and the `http` client of the hosted sync service (supported, rightkit#967).; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -4112,6 +4885,17 @@
       "package": "rightkit-sync-keys",
       "capability": "sync-key-management",
       "summary": "End-to-end sync key management: account data key, versioned rotation, per-zone key derivation, OS credential storage and device-approval key transfer (X25519, short code, AEAD); declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-sysmem",
+      "capability": "sysmem",
+      "summary": "Platform memory calls behind a safe API: allocator pressure relief, physical memory on Windows, monitor colour profile",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -4252,6 +5036,17 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-theme",
+      "capability": "theme-tokens",
+      "summary": "Resolved theme tokens per mode for non-web UIs: brand file parsing, derived dark accent, WCAG 2.x contrast repair, W3C design-token JSON emission (rightkit-theme generate --json)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Declaration-only: colour arithmetic is not an ownership fingerprint.",
+        "The resolver is a port of @rightkit/theme (packages/theme/src/brand.ts, color.ts); the TypeScript package stays the web owner and both read the same brand.json."
       ]
     },
     {
@@ -4521,6 +5316,107 @@
       ]
     },
     {
+      "package": "rightkit-vault-agent",
+      "capability": "vault-agent",
+      "summary": "Engine side of agent access to a rightkit-password-vault: pairing, grants, the approval queue, receipts, per-principal SSH signing and vault.agent.call, which runs the connector gateway inside the engine so no secret reaches an agent.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-vault-connectors",
+      "capability": "vault-connectors",
+      "summary": "Typed service connectors for the RightPass broker: fixed host, method and path template per action, policy-gated, request-forgery guarded, allow-listed redacted responses and a receipt per call; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-vault-health",
+      "capability": "vault-health",
+      "summary": "Local reused, duplicate, weak and old credential detection reporting ids and scores only, plus an opt-in k-anonymity breach check behind a trait; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-vault-import",
+      "capability": "vault-import-export",
+      "summary": "Import of NordPass, 1Password, Bitwarden, KeePass XML and FIDO Credential Exchange exports into vault item shapes with a no-secret reconciliation report, and a passphrase-sealed export; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-vault-mcp",
+      "capability": "vault-agent-mcp",
+      "summary": "RightPass agent surface: typed-tools-only MCP server over stdio and a thin Rust SDK; every access decision is made by policy::authorize inside the engine, which runs the connectors gateway so no credential reaches this crate; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-vault-native-host",
+      "capability": "vault-native-host",
+      "summary": "Browser native-messaging host for the Right Suite password vault: bounded length-prefixed JSON on stdio, the calling extension checked against the host manifest's allowlist, and a four-method surface (matches, fill, capture, status) that decides every fill with the credential matcher.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration.",
+        "Admission record added by the RightKit audit W5 backfill, 7 December 2026: rightkit-ownership.json is the one admission source (Adrian, W1 blocker 1)."
+      ]
+    },
+    {
+      "package": "rightkit-vault-ssh",
+      "capability": "vault-ssh-agent",
+      "summary": "RightPass sign-only SSH agent: ssh-agent wire protocol server over a stream, session-bind verification, per-key host/session/confirm/expiry policy, engine-side signing helper; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-vault-sync",
+      "capability": "vault-sync",
+      "summary": "Signed device roster (append-only, hash-chained, Ed25519) and client sync for the RightPass vault: ciphertext-only operation log, conflict heads, tombstones with retention, signed checkpoints, rollback and fork detection, offline queue with idempotent op ids, collection keys wrapped to device keys; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-vault-wasm",
+      "capability": "vault-wasm-binding",
+      "summary": "WebAssembly binding of the RightPass vault core for the web vault: wasm-bindgen VaultCore over rightkit-password-vault with an in-memory, no-filesystem vault; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "rightkit-video-project",
       "capability": "video-project",
       "summary": "Video project layer for Right Suite apps: project files, sources and their integrity, revisions on the timeline, render jobs, and portable project bundles.; declaration-only detection (no precise implementation fingerprint)",
@@ -4557,6 +5453,17 @@
       "package": "rightkit-web-session",
       "capability": "web-session",
       "summary": "Agent browser logins: one owner-approved Chromium session at a time on the login profile, with a network policy limited to the approved sites, a live view for the owner and signed approvals.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "rightkit-win-ui",
+      "capability": "win32-ui-toolkit",
+      "summary": "Win32 UI toolkit: RAII window and GDI wrappers, software canvas, GDI surface and text painter, vector glyphs, shell file icons; declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -4696,6 +5603,27 @@
       "detection": "declaration-only",
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "@rightkit/blender-worker",
+      "capability": "blender-render-worker",
+      "summary": "Blender render worker: job protocol, scene authoring, product review and look development; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
+      "package": "@rightkit/build-control-policy",
+      "capability": "build-control-policy",
+      "summary": "Host gate launcher, agent policy installation, and secondary ownership and build-control hook feedback.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
         "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
@@ -5010,6 +5938,16 @@
       ]
     },
     {
+      "package": "@rightkit/lint",
+      "capability": "lint-rules",
+      "summary": "The RightKit lint rule set as versioned data, and the check that every Cargo workspace an app builds carries it; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "@rightkit/logs",
       "capability": "structured-logging",
       "summary": "Local-only structured logging and diagnostics client for Right Suite apps.",
@@ -5099,7 +6037,7 @@
     {
       "package": "@rightkit/media-gen-ui",
       "capability": "media-gen-ui",
-      "summary": "Generative media studio UI: generate, jobs, gallery, recipes, voices and production panels.",
+      "summary": "Media-generation UI components (generate form, jobs, gallery, voices, models, recipes and production panels) over a host-supplied engine client.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -5132,6 +6070,17 @@
       "policyNotes": [
         "Package contract retained; dependency declarations do not verify integration.",
         "Fingerprints identify review candidates; published two-host replacement qualification is not recorded."
+      ]
+    },
+    {
+      "package": "@rightkit/ml-lab",
+      "capability": "ml-lab",
+      "summary": "Private ASR model tooling: bake-off adapter contract and adapters, WER scorer, bundle-size qualifier, CoreML conversion and benchmark.; declaration-only detection (no precise implementation fingerprint)",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
       ]
     },
     {
@@ -5843,6 +6792,17 @@
       ]
     },
     {
+      "package": "@rightkit/send-ui",
+      "capability": "send-ui",
+      "summary": "Nearby sharing UI for rightkit-send: devices, incoming requests, transfers and per-device trust.",
+      "fingerprints": [],
+      "detection": "declaration-only",
+      "policyNotes": [
+        "Package contract retained; dependency declarations do not verify integration.",
+        "No precise implementation fingerprint; declaration-only inventory, never enforced ownership or verified integration."
+      ]
+    },
+    {
       "package": "@rightkit/settings-ui",
       "capability": "settings-ui",
       "summary": "Settings panel frame and standard sections (appearance, updates, license, legal, diagnostics, models, API keys, about) persisted through rightkit-app-settings.; declaration-only detection (no precise implementation fingerprint)",
@@ -5867,7 +6827,7 @@
     {
       "package": "@rightkit/sync-worker",
       "capability": "sync-worker",
-      "summary": "Cloudflare Worker implementing the server side of rightkit-sync-http/1 on D1 and R2; declaration-only detection (no precise implementation fingerprint)",
+      "summary": "Cloudflare Worker implementing the server side of rightkit-sync-http/1 on D1 and R2, deployed for HeardRight; the `rightkit-sync` `http` feature is its supported client (rightkit#967); declaration-only detection (no precise implementation fingerprint)",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
@@ -6081,7 +7041,7 @@
     {
       "package": "@rightkit/video-ui",
       "capability": "video-ui",
-      "summary": "Video editor UI: timeline, inspector, preview and project views.",
+      "summary": "Video editing components (timeline, inspector, colour and caption inspectors, transcript, changes, native preview player) over a host-supplied video engine and preview session; CutRight's application UI on ./app and its Tauri host on ./tauri.",
       "fingerprints": [],
       "detection": "declaration-only",
       "policyNotes": [
