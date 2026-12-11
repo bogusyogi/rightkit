@@ -7,6 +7,8 @@
 # codegen-units = 16, opt-level = 3, debug = false or 0, the other three false). Any other key, such as
 # split-debuginfo, is refused at any value. So a release build has no line tables, in the binary or beside it;
 # how a shipped build's crash is decoded without them is orthic#35 item 2.
+# "No LTO" means Cargo's default, lto = false: no LTO across crates, with rustc's thin-local LTO inside each
+# crate. lto = "off" turns that off too; it is a different setting, no ruling names it, and it is refused.
 # A key changes for every app at once, through a numbered item, never in one app.
 # Every workspace's [profile.release] carries exactly these two keys:
 # - panic = "unwind": panic behaviour is identical in every app. The template's own key; no ruling names it.

@@ -34,6 +34,8 @@ test("K17: no LTO and 16 codegen units; Cargo's defaults may be written out, and
   assert.deepEqual(refused({ lto: "thin" }), override("lto", "thin"));
   assert.deepEqual(refused({ lto: "fat" }), override("lto", "fat"));
   assert.deepEqual(refused({ lto: true }), override("lto", true));
+  // K17's "no LTO" is Cargo's default, lto = false. "off" (no thin-local LTO either) is another setting.
+  assert.deepEqual(refused({ lto: "off" }), override("lto", "off"));
   assert.deepEqual(refused({ "codegen-units": 1 }), override("codegen-units", 1));
   // The other defaults stay suite-wide (K10): one app does not change them.
   assert.deepEqual(refused({ "opt-level": "s" }), override("opt-level", "s"));
