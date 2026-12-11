@@ -205,12 +205,15 @@ function waitForCiRun(reply, { commit, repo, env, spawn, out, err, now, sleep, d
       if (failures >= CI_READ_FAILURES) return refuse(`the ${label} could not be read ${failures} times in a row (${g?.error?.code ?? `gh exited ${g?.status}`}${g?.stderr ? `: ${String(g.stderr).trim().split(/\r?\n/).pop()}` : ""}); it was not cancelled`);
     } else {
       failures = 0;
-      // The run name carries the gate's run id as one word (`run-name: ... ${{ inputs.request_id }}`).
-      const mine = runs.filter((run) => [run?.display_title, run?.name].some((title) => String(title ?? "").split(/\s+/).includes(runId)));
+      // The run name carries the gate's run id as one word (`run-name: ... ${{ inputs.request_id }}`); the API
+      // gives the run name as display_title.
+      const mine = runs.filter((run) => String(run?.display_title ?? "").split(/\s+/).includes(runId));
       if (mine.length > 1) return refuse(`${mine.length} runs carry the request id ${runId} (${mine.map((run) => run.id).join(", ")}), so the gate's run cannot be told apart`);
       if (mine.length === 1) {
         const run = mine[0];
         if (run.head_sha !== sha) return refuse(`run ${run.id} carries the request id but is on ${run.head_sha}, not ${sha}`);
+        // The gate starts a run once. A later attempt was started on GitHub, outside the gate (GC-T25).
+        if (run.run_attempt !== 1) return refuse(`${run.html_url ?? `run ${run.id}`} is attempt ${run.run_attempt ?? "unknown"}: it was run again outside the gate, which started only the first attempt`);
         seen = run;
         if (run.status === "completed") {
           const where = run.html_url ?? `run ${run.id}`;
