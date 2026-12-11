@@ -8,9 +8,12 @@ import path from "node:path";
 import test from "node:test";
 import { validateManifest } from "./manifest.mjs";
 import { renderLanes } from "./sync.mjs";
+import { WORKFLOW_GUARD_MINUTES, WORKFLOW_RUN_BUDGET_MINUTES, workflowLimits } from "./workflows.mjs";
 
 const RUN_BUDGET_MINUTES = 60;
 const GUARD_MINUTES = 2;
+const MATRIX = { kind: "dispatch-matrix", on: { workflow_dispatch: true }, inputs: { target: { description: "Target", required: true } }, plan: { shell: "bash", run: "echo 'matrix=[]' >> \"$GITHUB_OUTPUT\"" }, jobs: [{ id: "item", runsOn: "ubuntu-24.04", steps: [{ name: "Item", shell: "bash", run: "echo item" }] }, { id: "other", runsOn: "macos-15", steps: [{ name: "Other", shell: "bash", run: "echo other" }] }] };
+const COLLECT = { download: { pattern: "out-*", path: "out" }, steps: [{ name: "Collect", shell: "bash", run: "ls out" }] };
 const SWIFT_CHECK = { runner: "macos-15", xcodeVersion: "26.0", projectDirectory: "app", spec: "project.yml", project: "App.xcodeproj", scheme: "App", xcodegenVersion: "2.44.1" };
 const NODE_BASE = { schemaVersion: 1, compile: "github-actions-only", matrix: { os: ["macos-15", "windows-2025"], node: ["24"] }, packageManager: "pnpm@12.29.0", templateVersion: "1.0.0" };
 const HYBRID_BASE = {
@@ -23,7 +26,10 @@ const NODE_LANES = ["ci", "qualification", "package-smoke", "release-candidate",
 const WORKFLOWS = {
   custom: { kind: "custom", on: { workflow_dispatch: true }, runsOn: "ubuntu-24.04", steps: [{ name: "Build", shell: "bash", run: "echo build" }], artifact: { name: "out-{sha}", path: "dist/**" } },
   "swift-host": { kind: "swift-host", on: { pull_request: true }, os: ["macos-15"], packages: ["packages/a"] },
-  matrix: { kind: "dispatch-matrix", on: { workflow_dispatch: true }, inputs: { target: { description: "Target", required: true } }, plan: { shell: "bash", run: "echo 'matrix=[]' >> \"$GITHUB_OUTPUT\"" }, jobs: [{ id: "item", runsOn: "ubuntu-24.04", steps: [{ name: "Item", shell: "bash", run: "echo item" }] }] },
+  "custom-two": { kind: "custom", on: { workflow_dispatch: true }, runsOn: ["ubuntu-24.04", "macos-15"], timeoutMinutes: 20, steps: [{ name: "Build", shell: "bash", run: "echo build" }], artifact: { name: "out-{os}", path: "dist/**" } },
+  matrix: MATRIX,
+  "matrix-collect": { ...MATRIX, collect: COLLECT },
+  "matrix-own": { ...MATRIX, timeoutMinutes: 30, plan: { ...MATRIX.plan, timeoutMinutes: 8 }, collect: { ...COLLECT, timeoutMinutes: 20 } },
 };
 const MANIFESTS = {
   node: { ...NODE_BASE, lanes: NODE_LANES, publish: { npm: { oidc: true, provenance: true }, homebrew: { tap: "owner/homebrew-tap", formulaName: "widget" }, winget: { packageIdentifier: "Owner.Widget" } }, regenerate: { script: "regen" }, swift: { check: SWIFT_CHECK } },
@@ -34,17 +40,13 @@ const MANIFESTS = {
   hybridQueue: { ...HYBRID_BASE, lanes: ["ci"], concurrency: { mainPushes: "queue", reason: "recorded exception" } },
 };
 
-// The only lanes this rule does not hold for yet, each with the reason. A lane leaves this list in the change that
-// gives it limits that fit; the last test fails when an entry no longer describes a lane.
+// The only lane this rule does not hold for yet, with the reason (orthic#36, the reviewer's ruling on item 141). It
+// leaves this list in the change that gives it limits that fit; the last test fails when the entry stops describing it.
 const NOT_YET = {
-  // No run of this lane has been measured by this package's owner; a blind split across admission, candidate, signing,
-  // installed qualification and publication would be a guess. Its jobs get limits from numbers the app leads post.
+  // No run of this lane has been measured; a blind split across admission, candidate, signing, installed qualification
+  // and publication would be a guess. Its jobs get limits from job times the app leads post. Until then G16 governs
+  // each dispatch of it: an estimate first, and a run over 60 minutes needs Adrian's own words.
   "hybrid/release-candidate.yml": { jobsWithoutLimit: ["admission", "candidate"], overBudget: false },
-  // `timeoutMinutes` is the app's own setting (default 60) and every job of the workflow takes it, so the guard plus
-  // one job is 62 and a dispatch-matrix workflow is 122.
-  "nodeWorkflows/custom.yml": { jobsWithoutLimit: [], overBudget: true },
-  "nodeWorkflows/swift-host.yml": { jobsWithoutLimit: [], overBudget: true },
-  "nodeWorkflows/matrix.yml": { jobsWithoutLimit: [], overBudget: true },
 };
 
 function renderAll(manifest) {
@@ -141,6 +143,50 @@ test("the rust-hybrid ci job gets what the guard, the check job and the prune jo
     assert.equal(Number(jobs.get("ci").limit), rest, `${id}: ci limit`);
     assert.ok(Number(jobs.get("ci").limit) <= 40, `${id}: ci limit is at most 40`);
   }
+});
+
+test("a workflows entry: the work jobs take timeoutMinutes, the plan and collect jobs their own, and the default is what is left of 60", () => {
+  const limitsOf = (name) => Object.fromEntries(LANES.find((lane) => lane.id === `nodeWorkflows/${name}.yml`).jobs.map((job) => [job.name, Number(job.limit)]));
+  assert.deepEqual(limitsOf("custom"), { "private-repo-guard": 2, build: 58 });
+  assert.deepEqual(limitsOf("swift-host"), { "private-repo-guard": 2, "swift-host": 58 });
+  assert.deepEqual(limitsOf("custom-two"), { "private-repo-guard": 2, build: 20 });
+  assert.deepEqual(limitsOf("matrix"), { "private-repo-guard": 2, plan: 5, item: 53, other: 53 });
+  assert.deepEqual(limitsOf("matrix-collect"), { "private-repo-guard": 2, plan: 5, item: 43, other: 43, collect: 10 });
+  assert.deepEqual(limitsOf("matrix-own"), { "private-repo-guard": 2, plan: 8, item: 30, other: 30, collect: 20 });
+  const collect = LANES.find((lane) => lane.id === "nodeWorkflows/matrix-collect.yml").jobs.find((job) => job.name === "collect");
+  assert.deepEqual(collect.needs, ["private-repo-guard", "item", "other"]);
+  assert.equal(WORKFLOW_GUARD_MINUTES, GUARD_MINUTES);
+  assert.equal(WORKFLOW_RUN_BUDGET_MINUTES, RUN_BUDGET_MINUTES);
+});
+
+test("a workflows entry whose limits add up to more than 60 minutes is refused, and the refusal names G16", () => {
+  const errorsOf = (config) => validateManifest({ ...NODE_BASE, lanes: ["ci"], workflows: { w: config } }).errors;
+  const refused = (config, pattern) => {
+    const errors = errorsOf(config);
+    assert.equal(errors.length, 1, JSON.stringify(errors));
+    assert.match(errors[0], pattern);
+    assert.match(errors[0], /^workflows\.w: /);
+  };
+  const g16 = (most) => new RegExp(`a run's critical path fits in 60 minutes \\(OWNER-DECISIONS G16\\), so timeoutMinutes can be ${most} at most$`);
+  assert.deepEqual(errorsOf({ ...WORKFLOWS.custom, timeoutMinutes: 58 }), []);
+  refused({ ...WORKFLOWS.custom, timeoutMinutes: 59 }, g16(58));
+  refused({ ...WORKFLOWS.custom, timeoutMinutes: 360 }, g16(58));
+  refused({ ...WORKFLOWS["swift-host"], timeoutMinutes: 60 }, g16(58));
+  assert.deepEqual(errorsOf({ ...MATRIX, timeoutMinutes: 53 }), []);
+  refused({ ...MATRIX, timeoutMinutes: 54 }, g16(53));
+  assert.deepEqual(errorsOf({ ...MATRIX, timeoutMinutes: 43, collect: COLLECT }), []);
+  refused({ ...MATRIX, timeoutMinutes: 44, collect: COLLECT }, g16(43));
+  assert.deepEqual(errorsOf({ ...MATRIX, timeoutMinutes: 55, plan: { ...MATRIX.plan, timeoutMinutes: 3 } }), []);
+  refused({ ...MATRIX, timeoutMinutes: 53, plan: { ...MATRIX.plan, timeoutMinutes: 6 } }, g16(52));
+  refused({ ...MATRIX, timeoutMinutes: 43, collect: { ...COLLECT, timeoutMinutes: 11 } }, g16(42));
+  refused({ ...MATRIX, plan: { ...MATRIX.plan, timeoutMinutes: 40 }, collect: { ...COLLECT, timeoutMinutes: 18 } }, /leave nothing of 60 minutes for the work jobs; .*\(OWNER-DECISIONS G16\)$/);
+  for (const bad of [0, -1, 1.5, "30", null]) {
+    refused({ ...WORKFLOWS.custom, timeoutMinutes: bad }, /timeoutMinutes must be a whole number of minutes, 1 or more$/);
+    refused({ ...MATRIX, plan: { ...MATRIX.plan, timeoutMinutes: bad } }, /plan\.timeoutMinutes must be a whole number of minutes, 1 or more$/);
+    refused({ ...MATRIX, collect: { ...COLLECT, timeoutMinutes: bad } }, /collect\.timeoutMinutes must be a whole number of minutes, 1 or more$/);
+  }
+  assert.deepEqual(workflowLimits({ ...MATRIX, collect: COLLECT }), { guard: 2, plan: 5, work: 43, collect: 10, total: 60 });
+  assert.equal(errorsOf({ ...WORKFLOWS.custom, plan: { timeoutMinutes: 5 } }).length, 1, "a custom workflow has no plan key");
 });
 
 test("the reader counts a job with no limit, an expression or two limits as unbounded", () => {
