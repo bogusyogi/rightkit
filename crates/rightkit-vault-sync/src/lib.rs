@@ -36,6 +36,7 @@ pub mod identity;
 pub mod keydist;
 pub mod ops;
 pub mod pairing;
+pub mod recovery;
 pub mod roster;
 pub mod state;
 pub mod transport;
@@ -52,10 +53,17 @@ pub use error::{Error, Result};
 #[cfg(feature = "http")]
 pub use http::{HttpSyncServer, TokenSource};
 pub use identity::{DeviceId, DeviceKeys};
-pub use keydist::{key_id, KeyBook, KeyBookMeta, KeyWrap, RotationDemand};
+pub use keydist::{
+    key_id, open_collection_name, seal_collection_name, CollectionMetaEnvelope, KeyBook,
+    KeyBookMeta, KeyWrap, RotationDemand,
+};
 pub use ops::{OpDraft, OpKind, SignedOp, MAX_CIPHERTEXT, MAX_PARENTS};
 pub use pairing::{
     ApproverSession, NewDeviceSession, PairingOffer, PairingRequest, PairingReveal, MAX_WRONG_CODES,
+};
+pub use recovery::{
+    canonicalize as canonicalize_recovery_code, generate_code as generate_recovery_code,
+    RecoveryKeys, CODE_PREFIX as RECOVERY_CODE_PREFIX,
 };
 pub use roster::{
     Action, Applied, AuthorFault, DeviceRecord, PairingProof, Revocation, Roster, RosterEntry,

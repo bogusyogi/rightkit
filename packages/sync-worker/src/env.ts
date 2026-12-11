@@ -26,12 +26,15 @@ export interface Env {
   WEB_ORIGINS?: string;
   /** App id of the accounts served by /v2/recovery (default 'rightpass'); must be in ALLOWED_APPS. */
   RECOVERY_APP?: string;
+  /** When not explicitly 'false', refuse v2 writes if the runtime lacks WebCrypto Ed25519 verification (RP-C10/C11). */
+  REQUIRE_ED25519?: string;
 }
 
 export interface Config {
   allowedApps: ReadonlySet<string>;
   webOrigins: ReadonlySet<string>;
   recoveryApp: string;
+  requireEd25519: boolean;
   rateLimitPerMinute: number;
   storageCapBytes: number;
   tombstoneCompactDays: number;
@@ -82,6 +85,7 @@ export function config(env: Env): Config {
         .filter(Boolean),
     ),
     recoveryApp: (env.RECOVERY_APP ?? '').trim() || 'rightpass',
+    requireEd25519: (env.REQUIRE_ED25519 ?? '').trim().toLowerCase() !== 'false',
     rateLimitPerMinute: int(env.RATE_LIMIT_PER_MINUTE, 1200, 1),
     storageCapBytes: int(env.ACCOUNT_STORAGE_CAP_BYTES, 52_428_800, 0),
     tombstoneCompactDays: int(env.TOMBSTONE_COMPACT_DAYS, 90, 1),

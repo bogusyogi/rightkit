@@ -8,8 +8,8 @@ publish = false
 
 # Runs the NATIVE build of the crate: the same `Core` that the wasm-bindgen layer wraps.
 [dependencies]
-rightkit-vault-wasm = { version = "=0.1.1" }
+rightkit-vault-wasm = { version = "=0.1.2" }
 # The approver side of a pairing (`ApproverSession`, roster entries) and the device keys it signs with.
-rightkit-vault-sync = { version = "=0.1.1", default-features = false }
+rightkit-vault-sync = { version = "=0.1.2", default-features = false }
 serde_json = "1"
 zeroize = "1.9"
