@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.4
 
 - `build_identity!()` and `build_script::emit()` no longer compile in the commit, the dirty flag or the build time (they made every commit a different build); `emit()` runs no `git` and reads no clock. Those three values come from `with_runtime_override` at run time, else `unknown`. The public API is unchanged.
 
