@@ -268,6 +268,21 @@ test("cache saves follow a dispatch on the default branch's own tip, and the def
   assert.ok(!/pull_request|github\.event_name != /.test(plain));
 });
 
+test("rust-cache never saves from a failed or stopped job, in any lane (orthic#36 item 137)", () => {
+  let steps = 0;
+  for (const [name, manifest] of Object.entries(MANIFESTS)) {
+    for (const file of renderAll(manifest)) {
+      assert.ok(!/cache-on-failure:\s*["']?true/.test(file.content), `${name}/${file.filename} lets rust-cache save from a failed job`);
+      // Stated on every step, not left to the action's default: its post step runs on `success() || env.CACHE_ON_FAILURE == 'true'`.
+      for (const step of file.content.split(/\n(?= {6}- )/).filter((text) => /uses: Swatinem\/rust-cache@/.test(text))) {
+        steps += 1;
+        assert.match(step, /\n {10}cache-on-failure: false\n/, `${name}/${file.filename}`);
+      }
+    }
+  }
+  assert.ok(steps >= 5, `the walk found ${steps} rust-cache steps`);
+});
+
 test("defaultBranch stays a valid key: it names the remote ref the check job fetches, and renders no branch filter", () => {
   for (const key of ["nodeTrunk", "hybridTrunk"]) {
     const ci = renderAll(MANIFESTS[key]).find((file) => file.lane === "ci").content;

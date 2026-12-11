@@ -904,7 +904,9 @@ function ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLi
       "          add-job-id-key: false",
       ...(cacheKeyLine ? [cacheKeyLine] : []),
       "          cache-workspace-crates: false",
-      "          cache-on-failure: true",
+      // A failed or stopped job saves nothing (orthic#36 item 137): rust-cache never saves again on an exact key hit, so a
+      // partial cache saved once is restored by every later run.
+      "          cache-on-failure: false",
       "          save-if: \${{ github.ref_name == github.event.repository.default_branch }}",
       "",
     ].join("\n");
