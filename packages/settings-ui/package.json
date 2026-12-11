@@ -75,7 +75,7 @@
     "url": "git+https://github.com/bogusyogi/rightkit.git",
     "directory": "packages/settings-ui"
   },
-  "packageManager": "pnpm@12.16.1",
+  "packageManager": "pnpm@12.29.0",
   "peerDependenciesMeta": {
     "@rightkit/license": {
       "optional": true

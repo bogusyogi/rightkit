@@ -71,7 +71,7 @@ export function assertReviewedDoc(doc) {
   assert.equal(check.steps.length, 9); assert.equal(upload.steps.length, 7);
   for (const job of [check, upload]) {
     assert.equal(job["runs-on"], "ubuntu-24.04"); assert.ok(Number(job["timeout-minutes"]) > 0);
-    assert.deepEqual(job.steps[1], { uses: NODE, with: { "node-version": "26.8.1", "package-manager-cache": "false" } });
+    assert.deepEqual(job.steps[1], { uses: NODE, with: { "node-version": "26.15.0", "package-manager-cache": "false" } });
     for (const step of job.steps) {
       if (step.run) assert.ok(!step.run.includes("${{"), "dispatch values cannot enter shell source");
       if (step.uses) assert.match(step.uses, /@[0-9a-f]{40}$/);
@@ -79,7 +79,7 @@ export function assertReviewedDoc(doc) {
   }
   assert.deepEqual(check.steps[0], { uses: CHECKOUT, with: { ref: "${{ github.sha }}", path: "verifier", "persist-credentials": "false" } });
   assert.deepEqual(upload.steps[0], { uses: CHECKOUT, with: { ref: "${{ github.sha }}", "persist-credentials": "false", "sparse-checkout": REVIEWED_SPARSE, "sparse-checkout-cone-mode": "false" } });
-  assert.deepEqual(check.steps[2], { uses: "pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413", with: { version: "12.16.1", package_json_file: "verifier/package.json", run_install: "false" } });
+  assert.deepEqual(check.steps[2], { uses: "pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413", with: { version: "12.29.0", package_json_file: "verifier/package.json", run_install: "false" } });
   keys(check.steps[3], ["name", "run"]);
   assert.equal(check.steps[3].run, "pnpm --dir verifier install --filter rightkit-shared --filter @rightkit/release... --frozen-lockfile --ignore-scripts");
   const baseEnv = { GITHUB_TOKEN: "${{ github.token }}", PUBLISH_CANDIDATE_ID: "${{ inputs.candidate_id }}" };

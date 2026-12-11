@@ -3,7 +3,7 @@
   "version": "0.4.9",
   "description": "Shared runtime update policy helper for Right Suite Tauri apps.",
   "license": "MIT OR Apache-2.0",
-  "packageManager": "pnpm@12.16.1",
+  "packageManager": "pnpm@12.29.0",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

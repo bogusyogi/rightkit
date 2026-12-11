@@ -201,7 +201,7 @@ export function validateManifest(manifest) {
   }
 
   validateCheckout(manifest.checkout, errors);
-  // defaultBranch: no workflow renders a push trigger any more (GC-T24). It still names the remote ref the check job fetches for the
+  // defaultBranch: no workflow renders a push trigger any more (GC-T25). It still names the remote ref the check job fetches for the
   // gate's merge-base rules and the branch the rust-hybrid release-candidate admission requires. Default "main".
   if (manifest.defaultBranch !== undefined
     && (typeof manifest.defaultBranch !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(manifest.defaultBranch) || manifest.defaultBranch.includes(".."))) {
@@ -739,7 +739,7 @@ function validateDevArtifact(manifest, errors) {
 }
 
 // concurrency.mainPushes: "queue" stops default-branch dispatches from cancelling each other (the key keeps its name:
-// a default-branch push was the run it described, and GC-T24 made the gate's dispatch on the default branch its successor).
+// a default-branch push was the run it described, and GC-T25 made the gate's dispatch on the default branch its successor).
 // Dispatches on any other ref are grouped by the commit they qualify (inputs.expected_sha), so a retry of one commit cancels
 // its older run and a different commit's qualification is never cancelled by it.
 const CONCURRENCY_MAIN_PUSHES = ["cancel", "queue"];
@@ -1817,7 +1817,7 @@ const CLASS_A_TOOL_STEPS = Object.freeze([
 
 export const CHECK_JOB_LANES = Object.freeze(["ci", "qualification", "package-smoke", "release-candidate", "swift-check", "publish-npm"]);
 
-// Gate-dispatched lanes (GATE-CONTRACT GC-T24): no push, pull request or schedule starts CI. These lanes render only
+// Gate-dispatched lanes (GATE-CONTRACT GC-T25): no push, pull request or schedule starts CI. These lanes render only
 // `workflow_dispatch`, with the three required string inputs the gate sends (`gh workflow run <wf> --ref <ref> -f request_id=...
 // -f expected_sha=... -f expected_tree=...`, rustright qualification-gate dispatch.go). Every checkout of the repository takes
 // inputs.expected_sha, and the first step after the check job's checkout stops the job when the tree is not inputs.expected_tree.

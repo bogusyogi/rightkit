@@ -1,7 +1,7 @@
 # Managed by right-git — do not hand-edit. Run `right-git sync` to update.
 # Template: qualification.yml | Template version: ${TEMPLATE_VERSION}
 name: qualification
-# GC-T24: no push, pull request or schedule starts this workflow; the gate dispatches it (`gh workflow run ... -f request_id=...
+# GC-T25: no push, pull request or schedule starts this workflow; the gate dispatches it (`gh workflow run ... -f request_id=...
 # -f expected_sha=... -f expected_tree=...`) and every job builds inputs.expected_sha.
 run-name: ${GATE_RUN_NAME}
 on:

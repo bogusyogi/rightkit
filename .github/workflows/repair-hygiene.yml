@@ -7,7 +7,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.run_id }}
   cancel-in-progress: false
 env:
-  NODE_VERSION: "26.8.1"
+  NODE_VERSION: "26.15.0"
 jobs:
   private-repo-guard:
     runs-on: ubuntu-24.04

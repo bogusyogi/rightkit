@@ -104,7 +104,7 @@
       "type": "string",
       "default": "main",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$",
-      "description": "The repository's default branch. No workflow renders a push trigger (GC-T24); the key names the remote ref the check job fetches for the gate's merge-base rules and the branch the rust-hybrid release-candidate admission requires. Cache saves and the supersede job follow the repository's actual default branch at run time. Default main."
+      "description": "The repository's default branch. No workflow renders a push trigger (GC-T25); the key names the remote ref the check job fetches for the gate's merge-base rules and the branch the rust-hybrid release-candidate admission requires. Cache saves and the supersede job follow the repository's actual default branch at run time. Default main."
     }
     ,"checkout": {
       "type": "object",
@@ -126,7 +126,7 @@
       "minProperties": 1,
       "maxProperties": 8,
       "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,40}$" },
-      "description": "Named workflows rendered by code. kind custom: one build job with triggers (push and pull_request are accepted and not rendered, GC-T24: a custom or swift-host workflow renders only workflow_dispatch with the gate's request_id, expected_sha and expected_tree inputs), steps, toolchain pins, a named artifact, per-workflow sparse checkout and concurrency. kind swift-host: swift test on Windows and macOS hosts for chosen packages. kind dispatch-matrix: workflow_dispatch inputs, a plan job emitting a matrix, per-item jobs and a collect job. Every action is pinned to a commit SHA, permissions are contents: read, and no step may read secrets. Validated in full by validateManifest (workflows.mjs).",
+      "description": "Named workflows rendered by code. kind custom: one build job with triggers (push and pull_request are accepted and not rendered, GC-T25: a custom or swift-host workflow renders only workflow_dispatch with the gate's request_id, expected_sha and expected_tree inputs), steps, toolchain pins, a named artifact, per-workflow sparse checkout and concurrency. kind swift-host: swift test on Windows and macOS hosts for chosen packages. kind dispatch-matrix: workflow_dispatch inputs, a plan job emitting a matrix, per-item jobs and a collect job. Every action is pinned to a commit SHA, permissions are contents: read, and no step may read secrets. Validated in full by validateManifest (workflows.mjs).",
       "additionalProperties": {
         "type": "object",
         "required": ["kind"],

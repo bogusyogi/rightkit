@@ -1,4 +1,4 @@
-// GATE-CONTRACT GC-T24: no push, pull request or schedule starts CI. Every lane renders only the gate's dispatch
+// GATE-CONTRACT GC-T25: no push, pull request or schedule starts CI. Every lane renders only the gate's dispatch
 // (`gh workflow run <wf> --ref <ref> -f request_id=... -f expected_sha=... -f expected_tree=...`), every checkout of the
 // repository takes inputs.expected_sha, and the check job stops on a tree the gate did not pass before anything else runs.
 import assert from "node:assert/strict";
@@ -19,7 +19,7 @@ const NODE_BASE = {
   schemaVersion: 1,
   compile: "github-actions-only",
   matrix: { os: ["macos-15", "windows-2025"], node: ["24"] },
-  packageManager: "pnpm@12.16.1",
+  packageManager: "pnpm@12.29.0",
   templateVersion: "1.0.0",
 };
 const HYBRID_BASE = {

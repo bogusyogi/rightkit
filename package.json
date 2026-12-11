@@ -2,7 +2,7 @@
   "name": "rightkit-shared",
   "private": true,
   "description": "Canonical source workspace for shared RightKit npm packages and Rust crates.",
-  "packageManager": "pnpm@12.16.1",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "check:syntax": "node scripts/check-syntax.mjs",
     "test:ci": "pnpm --dir packages/ci test",

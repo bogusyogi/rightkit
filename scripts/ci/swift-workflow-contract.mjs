@@ -21,8 +21,8 @@ export const SWIFT_ENV = {
   PUBLISH_DRY_RUN: "${{ inputs.dry_run }}",
 };
 const keys = (object, expected) => assert.deepEqual(Object.keys(object).sort(), [...expected].sort());
-const NODE_STEP = { uses: NODE, with: { "node-version": "26.8.1", "package-manager-cache": "false" } };
-const PNPM_STEP = { uses: "pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413", with: { version: "12.16.1", package_json_file: "package.json", run_install: "false" } };
+const NODE_STEP = { uses: NODE, with: { "node-version": "26.15.0", "package-manager-cache": "false" } };
+const PNPM_STEP = { uses: "pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413", with: { version: "12.29.0", package_json_file: "package.json", run_install: "false" } };
 const CHECKOUT_STEP = { uses: CHECKOUT, with: { ref: "${{ github.sha }}", "fetch-depth": "0", "persist-credentials": "false", submodules: "false" } };
 
 export function assertSwiftDoc(doc) {

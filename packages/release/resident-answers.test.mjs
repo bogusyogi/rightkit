@@ -37,12 +37,12 @@ test("an answer is given back only while every file it depends on still has the 
     const s = store(); const key = answerKey(["pnpm --version", dir]);
     assert.equal(recallAnswer(key, { ask: s.ask }), null);
     const marks = fileMarks([config, later]);
-    rememberAnswer(key, "12.16.1", marks, { ask: s.ask });
-    assert.equal(recallAnswer(key, { ask: s.ask }), "12.16.1");
+    rememberAnswer(key, "12.29.0", marks, { ask: s.ask });
+    assert.equal(recallAnswer(key, { ask: s.ask }), "12.29.0");
     fs.writeFileSync(config, "store-dir=y\n");
     assert.equal(recallAnswer(key, { ask: s.ask }), null, "an edited file asks again");
     fs.writeFileSync(config, "store-dir=x\n");
-    assert.equal(recallAnswer(key, { ask: s.ask }), "12.16.1", "the same bytes again are the same grounds");
+    assert.equal(recallAnswer(key, { ask: s.ask }), "12.29.0", "the same bytes again are the same grounds");
     fs.writeFileSync(later, "packages: []\n");
     assert.equal(recallAnswer(key, { ask: s.ask }), null, "a file that was absent and now exists asks again");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

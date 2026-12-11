@@ -3,7 +3,7 @@
 # Adapted from Cortex's release-candidate.yml (DESIGN.md §6). No signing
 # credentials of any kind (invariant I2) — unsigned candidate build only.
 name: release-candidate
-# GC-T24: no tag push starts this workflow; the gate dispatches it (`gh workflow run ... -f request_id=... -f expected_sha=...
+# GC-T25: no tag push starts this workflow; the gate dispatches it (`gh workflow run ... -f request_id=... -f expected_sha=...
 # -f expected_tree=...`) and the candidate is built from inputs.expected_sha. source_revision stays as an optional input that
 # must equal expected_sha, so a caller that still passes it keeps working.
 run-name: ${GATE_RUN_NAME}

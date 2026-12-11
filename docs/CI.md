@@ -3,7 +3,7 @@
 The pipeline this document implements (check → build → qualify → release) and its invariants are in
 [`PIPELINE-ARCHITECTURE.md`](PIPELINE-ARCHITECTURE.md); this file is the mechanics.
 
-No push, pull request or schedule starts CI ([GC-T24](GATE-CONTRACT.md)): the gate dispatches `ci.yml` for a commit
+No push, pull request or schedule starts CI ([GC-T25](GATE-CONTRACT.md)): the gate dispatches `ci.yml` for a commit
 after Class A and the local build passed for it. Until that dispatch route is proven green on `main`, `ci.yml` keeps its
 push and pull-request triggers; they are removed in the change that proves it. Native Windows & macOS qualification
 starts through `workflow_dispatch` requests. `publish.yml` qualifies sealed archives;

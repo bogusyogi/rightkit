@@ -201,5 +201,5 @@
     "url": "git+https://github.com/bogusyogi/rightkit.git",
     "directory": "packages/agent-ui-workbench"
   },
-  "packageManager": "pnpm@12.16.1"
+  "packageManager": "pnpm@12.29.0"
 }
