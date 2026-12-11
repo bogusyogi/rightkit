@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "rightkit": "1.0.0",
+  "app": "rightsvc",
+  "visibility": "private",
+  "checks": [
+    {"id": "gofmt", "cmd": "gofmt -l -d .", "reads": ["cmd", "internal", "go.mod"]}
+  ],
+  "workspaces": [
+    {
+      "id": "service",
+      "kind": "go",
+      "reads": ["go.mod", "go.sum", "cmd", "internal"]
+    }
+  ]
+}

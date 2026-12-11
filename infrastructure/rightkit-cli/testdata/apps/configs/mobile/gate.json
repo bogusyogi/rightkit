@@ -1,0 +1,76 @@
+{
+  "checks": [
+    {
+      "id": "standard",
+      "standard": true
+    },
+    {
+      "id": "fmt-core",
+      "cmd": "cargo fmt --all -- --check",
+      "dir": "core",
+      "reads": [
+        "core"
+      ]
+    },
+    {
+      "id": "lock-core",
+      "cmd": "cargo metadata --locked --offline --format-version 1 --no-deps",
+      "dir": "core",
+      "reads": [
+        "core"
+      ]
+    }
+  ],
+  "workspaces": [
+    {
+      "id": "core",
+      "dir": "core",
+      "reads": [
+        "core"
+      ],
+      "one_pass": true,
+      "b": [
+        "cargo test --workspace --locked --release --no-run"
+      ],
+      "build": [
+        "cargo build --workspace --locked --release"
+      ],
+      "tests": [
+        "cargo test --workspace --locked --release --no-fail-fast --lib --bins --tests"
+      ]
+    },
+    {
+      "id": "ios",
+      "dir": "ios",
+      "reads": [
+        "core",
+        "ios"
+      ],
+      "systems": [
+        "macos"
+      ],
+      "b": [
+        "xcodebuild -project App.xcodeproj -scheme App -configuration Release -destination generic/platform=iOS build CODE_SIGNING_ALLOWED=NO"
+      ],
+      "build": [],
+      "tests": []
+    },
+    {
+      "id": "android",
+      "dir": "android",
+      "reads": [
+        "android",
+        "core"
+      ],
+      "b": [
+        "gradle --offline lintRelease"
+      ],
+      "build": [
+        "gradle --offline assembleRelease"
+      ],
+      "tests": [
+        "gradle --offline testReleaseUnitTest"
+      ]
+    }
+  ]
+}

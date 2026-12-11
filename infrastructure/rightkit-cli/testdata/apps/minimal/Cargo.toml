@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The one release profile every workspace of every app has (RustRight STANDARD.md, P1).
+[profile.release]
+strip = "symbols"

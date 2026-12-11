@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "rightkit": "0.1.0",
+  "app": "rightlib",
+  "visibility": "public",
+  "ci": {"systems": ["windows", "macos", "linux"]},
+  "workspaces": [
+    {
+      "id": "lib",
+      "kind": "rust",
+      "reads": ["Cargo.toml", "Cargo.lock", "src", "tests", "benches"],
+      "doctests": true
+    }
+  ]
+}

@@ -1,0 +1,366 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "rightkit.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "app",
+    "visibility",
+    "workspaces"
+  ],
+  "$defs": {
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "pattern": "^(/|[A-Za-z]:|\\.?$)|(^|/)\\.\\.(/|$)"
+      }
+    },
+    "reads": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/path"
+      }
+    },
+    "systems": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "windows",
+          "macos",
+          "linux"
+        ]
+      }
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,39}$"
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cmd"
+      ],
+      "properties": {
+        "cmd": {
+          "type": "string"
+        },
+        "reads": {
+          "$ref": "#/$defs/reads"
+        },
+        "outputs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "systems": {
+          "$ref": "#/$defs/systems"
+        }
+      }
+    }
+  },
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "rightkit": {
+      "type": "string"
+    },
+    "app": {
+      "$ref": "#/$defs/id"
+    },
+    "visibility": {
+      "enum": [
+        "public",
+        "private"
+      ]
+    },
+    "ci": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "systems": {
+          "$ref": "#/$defs/systems"
+        },
+        "ref": {
+          "type": "string"
+        }
+      }
+    },
+    "env": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      }
+    },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reads"
+      ],
+      "properties": {
+        "dir": {
+          "$ref": "#/$defs/path"
+        },
+        "typecheck": {
+          "type": "string"
+        },
+        "reads": {
+          "$ref": "#/$defs/reads"
+        }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "cmd",
+          "reads"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "cmd": {
+            "type": "string"
+          },
+          "dir": {
+            "$ref": "#/$defs/path"
+          },
+          "reads": {
+            "$ref": "#/$defs/reads"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "systems": {
+            "$ref": "#/$defs/systems"
+          },
+          "timeout_s": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600
+          }
+        }
+      }
+    },
+    "workspaces": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "reads"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "kind": {
+            "enum": [
+              "rust",
+              "tauri",
+              "go",
+              "custom"
+            ]
+          },
+          "dir": {
+            "$ref": "#/$defs/path"
+          },
+          "reads": {
+            "$ref": "#/$defs/reads"
+          },
+          "systems": {
+            "$ref": "#/$defs/systems"
+          },
+          "timeout_s": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600
+          },
+          "manifest": {
+            "type": "string"
+          },
+          "one_pass": {
+            "type": "boolean"
+          },
+          "lib": {
+            "type": "boolean"
+          },
+          "doctests": {
+            "type": "boolean"
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tests": {
+            "enum": [
+              "run",
+              "compile-only"
+            ]
+          },
+          "tauri_dir": {
+            "$ref": "#/$defs/path"
+          },
+          "frontend": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reads"
+            ],
+            "properties": {
+              "reads": {
+                "$ref": "#/$defs/reads"
+              },
+              "build": {
+                "type": "string"
+              },
+              "dist": {
+                "$ref": "#/$defs/path"
+              }
+            }
+          },
+          "sidecars": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            }
+          },
+          "setup": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/step"
+            }
+          },
+          "b": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "build": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "test_steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "package": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "artifacts"
+            ],
+            "properties": {
+              "bundle": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/step"
+                }
+              },
+              "sign": {
+                "type": "boolean"
+              },
+              "artifacts": {
+                "type": "object",
+                "minProperties": 1,
+                "additionalProperties": false,
+                "properties": {
+                  "windows": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/path"
+                    }
+                  },
+                  "macos": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/path"
+                    }
+                  },
+                  "linux": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "$ref": "#/$defs/path"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "publish"
+      ],
+      "properties": {
+        "version": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "cargo": {
+              "type": "string"
+            },
+            "file": {
+              "type": "string"
+            },
+            "pointer": {
+              "type": "string",
+              "pattern": "^/"
+            }
+          }
+        },
+        "publish": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "dir",
+                "gh-release"
+              ]
+            },
+            "root_env": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}
