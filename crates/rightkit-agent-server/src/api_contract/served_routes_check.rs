@@ -4,7 +4,9 @@
 //! `.route("<path>", <method>(…)…)` call in `src/`, outside `#[cfg(test)]` items, with each method
 //! of its chain. That is the list `api_router::build_router` mounts; nothing here is typed by hand.
 //! A route a host option mounts with `contract: false` in `data/option-gated-routes.json` is the
-//! one sanctioned exception. Path parameter names are compared as `{}`.
+//! one sanctioned exception. Path parameter names are compared as `{}`. A router another crate
+//! provides and `build_router` merges adds its routes through that crate's own list, which that
+//! crate's test checks against its source (`rightkit_agent_engine_attention::ATTENTION_ROUTES`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -149,17 +151,19 @@ fn served_routes() -> BTreeMap<(String, String), String> {
                     _ => {}
                 }
             }
-            let relative = file
-                .strip_prefix(&src)
-                .unwrap_or(&file)
-                .display()
-                .to_string();
+            let relative = format!("src/{}", file.strip_prefix(&src).unwrap_or(&file).display());
             for method in chain_methods(&after[..end]) {
                 served
                     .entry((method, normalised(path)))
                     .or_insert_with(|| relative.clone());
             }
         }
+    }
+    // Routers from other crates that `build_router` merges, each with its own checked list.
+    for (method, path) in rightkit_agent_engine_attention::ATTENTION_ROUTES {
+        served
+            .entry((method.to_string(), normalised(path)))
+            .or_insert_with(|| "rightkit-agent-engine-attention (ATTENTION_ROUTES)".to_string());
     }
     served
 }
@@ -185,7 +189,7 @@ fn every_served_route_is_in_the_contract() {
     let missing: Vec<String> = served
         .iter()
         .filter(|(key, _)| !declared.contains(*key) && !unlisted.contains(*key))
-        .map(|((method, path), file)| format!("{method} {path} (src/{file})"))
+        .map(|((method, path), file)| format!("{method} {path} ({file})"))
         .collect();
     assert!(
         missing.is_empty(),

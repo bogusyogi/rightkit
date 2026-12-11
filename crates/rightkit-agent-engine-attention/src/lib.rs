@@ -50,6 +50,27 @@ mod server;
 #[cfg(feature = "server")]
 pub use server::{attention_routes, AttentionRouterState};
 
+/// Every method and path `attention_routes` mounts (the `server` feature), for a host that merges
+/// that router to check its own contract against (agent-server's served-routes check,
+/// rightkit#2201). This crate's test (`served_routes_check.rs`) reads the `.route(...)` calls in
+/// `server.rs` and fails when this list differs from them.
+pub const ATTENTION_ROUTES: [(&str, &str); 12] = [
+    ("GET", "/attention/items"),
+    ("PATCH", "/attention/items/{id}/state"),
+    ("POST", "/attention/items/{id}/snooze"),
+    ("POST", "/attention/items/{id}/unsnooze"),
+    ("GET", "/attention/density"),
+    ("PATCH", "/attention/density"),
+    ("GET", "/attention/policy"),
+    ("PATCH", "/attention/policy"),
+    ("GET", "/attention/quiet-hours"),
+    ("PATCH", "/attention/quiet-hours"),
+    ("POST", "/attention/deeplink"),
+    ("GET", "/attention/banner"),
+];
+#[cfg(test)]
+mod served_routes_check;
+
 /// Host-specific names the attention routes use. Install once at startup with
 /// [`configure`]; until then [`AttentionConfig::default`] applies.
 #[derive(Debug, Clone, PartialEq, Eq)]

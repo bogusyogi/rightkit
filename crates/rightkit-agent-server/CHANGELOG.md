@@ -4,6 +4,7 @@
 
 - The contract (`GET /api/contract`, `/api/openapi.json`) lists the 101 routes the router mounted without listing them: accounts, clients, file-system watches, the execution terminal lease, session tasks and plugins, runtime metrics and the workflow API among them (#2201). The workflow run event stream is declared as `text/event-stream`.
 - A unit test reads the router's own `.route(...)` calls and fails for any served route the contract leaves out, except those `data/option-gated-routes.json` marks `contract: false`.
+- The same check counts the routes of the merged attention router, from `rightkit_agent_engine_attention::ATTENTION_ROUTES` (that crate's own test keeps the list equal to its router). Requires `rightkit-agent-engine-attention` 0.2.5.
 
 ## 0.3.5
 
