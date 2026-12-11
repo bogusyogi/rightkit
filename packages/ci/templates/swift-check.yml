@@ -14,6 +14,7 @@ concurrency:
 jobs:
   private-repo-guard:
     runs-on: ubuntu-24.04
+    timeout-minutes: 2
     steps:
       - name: Refuse private repository
         if: ${{ github.event.repository.private }}
@@ -23,7 +24,7 @@ jobs:
 ${GATE_DISPATCH_GUARD_STEP}${CHECK_JOB}  swift-check:
     needs: [private-repo-guard, check]
     runs-on: ${SWIFT_CHECK_RUNNER}
-    timeout-minutes: 45
+    timeout-minutes: 43
     env:
       DEVELOPER_DIR: /Applications/Xcode_${SWIFT_CHECK_XCODE_VERSION}.app/Contents/Developer
     defaults:

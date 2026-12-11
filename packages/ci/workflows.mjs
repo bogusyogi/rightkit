@@ -630,6 +630,7 @@ export function renderWorkflow(manifest, repoPath, name, config) {
     "jobs:",
     "  private-repo-guard:",
     "    runs-on: ubuntu-24.04",
+    "    timeout-minutes: 2",
     "    steps:",
     "      - name: Refuse private repository",
     "        if: ${{ github.event.repository.private }}",

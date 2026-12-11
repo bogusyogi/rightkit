@@ -13,6 +13,7 @@ permissions:
 jobs:
   private-repo-guard:
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
       - name: Refuse private repository
         if: ${{ github.event.repository.private }}
@@ -22,6 +23,7 @@ jobs:
 ${GATE_DISPATCH_GUARD_STEP}${CHECK_JOB}  qualification:
     needs: [private-repo-guard, check]
     runs-on: ubuntu-latest
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@v5
         with:
@@ -37,6 +39,7 @@ ${OWNERSHIP_STEP}${SWIFT_PRIVATE_CONFIGURE_STEP}
   schema:
     needs: [qualification]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         with:
@@ -62,6 +65,7 @@ ${PACKAGE_MANAGER_SETUP}
   security:
     needs: [qualification]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         with:
@@ -78,6 +82,7 @@ ${PACKAGE_MANAGER_SETUP}
   hardening:
     needs: [qualification]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         with:
@@ -92,6 +97,7 @@ ${PACKAGE_MANAGER_SETUP}
   conformance:
     needs: [qualification]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
         with:

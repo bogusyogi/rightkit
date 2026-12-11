@@ -47,6 +47,24 @@ Each lane that compiles or tests renders a `check` job right after `private-repo
 - **Lanes without it.** `regenerate` repairs derived files and lockfiles, which the check flags, so a red check must not block it. `sign-existing`, the `supersede` job and `regenerate` are admitted by `@rightkit/release` (`right-git-ci-only`) only in their exact rendered shape, `needs: [private-repo-guard]`. `publish-package-managers` builds and tests nothing: it installs, syntax-checks the committed Homebrew formula and opens a tap pull request, or submits a WinGet manifest, for a version that is already released. Workflows under the manifest's `workflows` block render no check job (their triggers changed, see "Triggers").
 - **Breaking render change.** Every `ci`, `qualification`, `package-smoke`, `release-candidate`, `swift-check` and `publish-npm` render changes (a new job and a `check` entry in `needs`); there is no manifest flag. `right-git drift` on a synced repository shows exactly that job, and the `needs` lines. The hash-pinned renders in `render.test.mjs` were taken again, and each is also kept against its previous hash with the job removed. 0.5.0 changes the same renders again (triggers, inputs, checkout `ref`, tree step), so a consumer that pins rendered hashes takes them again.
 
+## Job limits (all lanes)
+
+Every job has its own `timeout-minutes`, a plain number in the template, and the limits along the longest chain of `needs` add up to 60 minutes or less. No input raises a limit.
+
+| Lane | Limits (minutes) |
+|---|---|
+| every lane | `private-repo-guard` 2; where the lane renders them, `check` 15 and `supersede` 5 |
+| `ci` (node) | `test` 43 |
+| `ci` (rust-hybrid) | `ci` 38, `gate-home-prune` 5 |
+| `qualification` | `qualification` 28; `schema`, `security`, `hardening`, `conformance` 15 each |
+| `package-smoke`, `release-candidate` (node), `swift-check` | `clean-tarball`, `candidate`, `swift-check` 43 |
+| `publish-npm` | `publish-npm` 20 |
+| `publish-package-managers` | `homebrew` 15, `winget-token` 5, `winget` 20 |
+| `regenerate` | `regenerate` 58 |
+| `sign-existing` (rust-hybrid) | `sign-existing` 30 |
+
+Not covered yet: the rust-hybrid `release-candidate` lane (`admission` and `candidate` have no limit) and the `workflows` block, where `timeoutMinutes` is the app's setting. `job-limits.test.mjs` names both and fails when either changes.
+
 ## Default branch
 
 No workflow renders a `push` trigger any more (GC-T25), so `defaultBranch` no longer renders a branch filter. The key stays valid and still sets (a) the remote ref the `ci` and `release-candidate` check jobs fetch for the gate's merge-base rules (`refs/remotes/origin/<branch>`) and (b) the rust-hybrid `release-candidate` admission check (`refs/heads/<branch>`), for a repository whose default branch is not `main`. Unset, it is `main`. What counts as the default branch at run time (the supersede job, the cache saves, the concurrency groups) is the repository's own `github.event.repository.default_branch`, not this key.
@@ -181,7 +199,7 @@ Release policy. `@rightkit/release` enforces the `right-git-ci-only` policy over
 
 The `workflows` block renders named workflow files beside the lane files (`right-git sync`, `drift` and `uninstall` treat them like lane files; the file starts with the managed marker). Each entry has a `kind`. Every kind renders: top-level `permissions: contents: read`, a `private-repo-guard` job that every job needs, actions pinned to commit SHAs, `persist-credentials: false` on every checkout, the shared ownership scan (skipped on Linux runners, which ownership approval does not support) after the pinned package-manager install, and no `secrets` reference. Steps may not mention `secrets` or interpolate untrusted event data (`github.head_ref`, `github.event.pull_request.*` and similar); `workflow_dispatch` inputs reach scripts as `RIGHT_GIT_INPUT_<NAME>` environment variables. The node and package-manager setup, install and ownership steps come from the manifest's `matrix.node[0]` and `packageManager`, so a sparse checkout must keep `package.json`, the lockfile and whatever the install needs (cone mode keeps root files).
 
-Common fields: `file` (default `<name>.yml`; never a built-in lane filename), `on` (`push` and `pull_request`: `true` or `{ branches, paths }`, accepted and not rendered; `workflow_dispatch: true`; a `custom` or `swift-host` workflow renders `workflow_dispatch` with the gate's three inputs whatever `on` declares), `concurrency` (`{ group, cancelInProgress }`, rendered as `<group>-${{ inputs.expected_sha }}` for `custom` and `swift-host`, `<group>-${{ github.ref }}` for `dispatch-matrix`), `checkout` (`{ sparse, longPaths }`, replaces the global `checkout` for this workflow), `timeoutMinutes` (default 60).
+Common fields: `file` (default `<name>.yml`; never a built-in lane filename), `on` (`push` and `pull_request`: `true` or `{ branches, paths }`, accepted and not rendered; `workflow_dispatch: true`; a `custom` or `swift-host` workflow renders `workflow_dispatch` with the gate's three inputs whatever `on` declares), `concurrency` (`{ group, cancelInProgress }`, rendered as `<group>-${{ inputs.expected_sha }}` for `custom` and `swift-host`, `<group>-${{ github.ref }}` for `dispatch-matrix`), `checkout` (`{ sparse, longPaths }`, replaces the global `checkout` for this workflow), `timeoutMinutes` (default 60; every job of the workflow takes it, and its `private-repo-guard` stops after 2 minutes).
 
 **`custom`** (Orthic-Labs/rightkit#465): `runsOn` (one label or several, which become a matrix), `toolchain` (`rust`: `stable`, `beta`, `nightly` or an exact version, rendered as the pinned `dtolnay/rust-toolchain` `toolchain:` input; `swift`: see below), `steps` (`{ name?, shell: bash|pwsh, workingDirectory?, run }`) and `artifact` (`{ name, path, retentionDays 1-90 (default 14), ifNoFilesFound error|warn|ignore (default error), when success|always }`). Artifact names accept the tokens `{sha}`, `{run_id}`, `{run_attempt}`, `{os}` and `{matrix.<key>}`; with several runners the name must carry `{os}`.
 

@@ -61,6 +61,7 @@ permissions:
 jobs:
   private-repo-guard:
     runs-on: ubuntu-latest
+    timeout-minutes: 2
     steps:
       - name: Refuse private repository
         if: ${{ github.event.repository.private }}
@@ -70,6 +71,7 @@ jobs:
   homebrew:
     needs: [private-repo-guard]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment: release
     steps:
       - uses: actions/checkout@v5
@@ -113,6 +115,7 @@ ${OWNERSHIP_STEP}
   winget-token:
     needs: [private-repo-guard]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     environment: release
     outputs:
       available: ${{ steps.probe.outputs.available }}
@@ -125,6 +128,7 @@ ${OWNERSHIP_STEP}
   winget:
     needs: [winget-token]
     runs-on: windows-latest
+    timeout-minutes: 20
     environment: release
     if: ${{ needs.winget-token.outputs.available == 'true' }}
     steps:
