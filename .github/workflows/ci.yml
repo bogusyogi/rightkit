@@ -685,9 +685,6 @@ jobs:
           ignore-install-scripts: "true"
       - name: Publish route contract
         run: node scripts/ci/publish-preflight.mjs
-      # packages/release's own suite: no other job runs it, so four failures stood on main unseen (rightkit#2228).
-      - name: Release package tests
-        run: node --test packages/release/*.test.mjs packages/release/gate/*.test.mjs
 
   # Compile baselines prove this OS's exact shard/closure reports plus shared admission.
   # Known-red failures & missing reports block markers. Ownership still blocks overall summary.

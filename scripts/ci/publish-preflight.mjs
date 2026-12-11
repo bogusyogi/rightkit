@@ -9,9 +9,14 @@ export const PUBLISH_ROUTE_CHECKS = Object.freeze([
   ["node", ["scripts/ci/workflow-contract.mjs", ".github/workflows/publish.yml"]],
   ["node", ["scripts/ci/reviewed-workflow-contract.mjs"]],
 ]);
+// @rightkit/release publishes from git through this route, so its own suite passes here first. No other job runs it
+// (rightkit#2228: five failures stood on main unseen). Not in preflight's G37 list: a test suite is not seconds long.
+export const PUBLISH_ROUTE_SUITES = Object.freeze([
+  ["node", ["--test", "packages/release/*.test.mjs", "packages/release/gate/*.test.mjs"]],
+]);
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
-  for (const [command, args] of PUBLISH_ROUTE_CHECKS) {
+  for (const [command, args] of [...PUBLISH_ROUTE_CHECKS, ...PUBLISH_ROUTE_SUITES]) {
     console.log(`publish-preflight: ${command} ${args.join(" ")}`);
     const result = spawnSync(command, args, { stdio: "inherit" });
     if (result.status !== 0) { console.error(`publish-preflight: failed: ${command} ${args.join(" ")}`); process.exit(result.status ?? 1); }
