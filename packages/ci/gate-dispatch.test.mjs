@@ -261,15 +261,18 @@ test("concurrency groups by the dispatched commit and supersede runs only for di
 });
 
 test("cache saves follow a dispatch on the default branch's own tip, and the default branch alone", () => {
-  const incremental = renderAll(MANIFESTS.hybridIncremental).find((file) => file.lane === "ci").content;
   const rule = "github.ref_name == github.event.repository.default_branch && inputs.expected_sha == github.sha";
-  assert.ok(incremental.includes(`if: \${{ always() && steps.rust-changes.outputs.required == 'true' && ${rule} }}`), "the incremental save follows the default branch");
-  assert.ok(incremental.includes(`if: \${{ needs.ci.result == 'success' && ${rule} }}`), "the prune job follows it");
-  assert.ok(incremental.includes("SEED: ${{ github.event_name == 'workflow_dispatch' && inputs.seed_rust_cache }}"), "a seeding dispatch still admits a cold build on any ref");
+  const incremental = renderAll(MANIFESTS.hybridIncremental).find((file) => file.lane === "ci").content;
   const plain = renderAll(MANIFESTS.hybrid).find((file) => file.lane === "ci").content;
-  assert.ok(plain.includes("save-if: ${{ github.ref_name == github.event.repository.default_branch }}"));
+  // Item 139: the cache is the gate's home, in both modes, and only a green job on the default branch's own tip saves it.
+  for (const [mode, content] of [["ciIncremental", incremental], ["plain", plain]]) {
+    assert.ok(content.includes(`if: \${{ success() && ${rule} }}`), `${mode}: the gate home's save follows a green dispatch of the default branch's tip`);
+    assert.ok(content.includes(`if: \${{ needs.ci.result == 'success' && ${rule} }}`), `${mode}: the prune job follows it`);
+    assert.ok(!content.includes("save-if:") && !content.includes("Swatinem/rust-cache"), `${mode}: no rust-cache step in the ci workflow`);
+  }
+  assert.ok(incremental.includes("SEED: ${{ github.event_name == 'workflow_dispatch' && inputs.seed_rust_cache }}"), "a seeding dispatch still admits a cold build on any ref");
   // The last-green marker and the Rust change detection use the dispatched commit, not the workflow ref's tip.
-  assert.ok(plain.includes("RIGHT_GIT_EXPECTED_SHA: ${{ inputs.expected_sha }}") && !plain.includes("GITHUB_SHA") && !plain.includes("github.sha"));
+  assert.ok(plain.includes("RIGHT_GIT_EXPECTED_SHA: ${{ inputs.expected_sha }}") && !plain.includes("GITHUB_SHA") && !plain.split(rule).join("").includes("github.sha"), "github.sha appears only in the save rule");
   assert.ok(!/pull_request|github\.event_name != /.test(plain));
 });
 
@@ -339,7 +342,19 @@ test("rust-cache never saves from a failed or stopped job, in any lane (orthic#3
       }
     }
   }
-  assert.ok(steps >= 5, `the walk found ${steps} rust-cache steps`);
+  assert.ok(steps >= 2, `the walk found ${steps} rust-cache steps`);
+});
+
+test("no cache is saved from a failed or stopped job: every save step runs on success alone (items 137 and 139 (2))", () => {
+  let saves = 0;
+  for (const file of allRendered()) {
+    for (const step of file.content.split(/\n(?= {6}- )/).filter((text) => /uses: actions\/cache\/save@/.test(text))) {
+      saves += 1;
+      assert.ok(!/always\(\)|failure\(\)|cancelled\(\)/.test(step), `${file.label}: a cache save that runs after a failure`);
+    }
+    // actions/cache (restore and save in one) saves in its post step on success only; rust-cache is held above.
+  }
+  assert.ok(saves >= 4, `the walk found ${saves} cache save steps`);
 });
 
 test("defaultBranch stays a valid key: it names the remote ref the check job fetches, and renders no branch filter", () => {
