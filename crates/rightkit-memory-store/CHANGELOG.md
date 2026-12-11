@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.5
+
+- Added (Prana MEM-1, bogusyogi/pulse#803, B-J18): tombstones travel through the neutral form. `export_neutral` writes one `NeutralTombstone` line (`rightkit.memory.neutral-tombstone.v1`: `id`, `deleted_at`) per `deletions` row after the memory lines, and its count includes them. `import_neutral` records a tombstone line on the target's `deletions` list (`Inserted`, or `AlreadyPresent` the second time), never deleting: a tombstone whose id is live in the target is rejected as `tombstone_conflict`, and a store with no `deletions` table as `no_tombstone_list`. Memory lines and their rules are unchanged. No unit tests, per the 2026-11-03 rule; the journey is Pulse's B-J18.
+
 ## 0.2.4
 
 - Fixed (Prana MEM-2, bogusyogi/pulse#814): rows written before scopes existed (no subject, no household) were invisible to every caller once scopes were enforced, contrary to Membrane's `docs/contracts/memory-scope.md` ("existing memories stay visible to their owner exactly as today"). `CallerScopeV1` gains `owner` (serde default false) and `as_owner()`; `can_read` and `visibility_filter` show those rows to the owner only. `mint` is unchanged and mints a non-owner. Additive.
