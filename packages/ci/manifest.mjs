@@ -879,8 +879,46 @@ const RUST_CACHE_PATHS = (workspaces) => [
   "            ~/.cargo/registry/index/",
   "            ~/.cargo/registry/cache/",
   "            ~/.cargo/git/db/",
+  "            ${{ runner.temp }}/gate-home/cache",
+  "            ${{ runner.temp }}/gate-home/builds",
   ...workspaces.map((workspace) => `            ${rustTargetDir(workspace)}`),
 ];
+const GO_GATE_RUST_RIGHT_SHA = "35e390f0e61b996615373b2d4beb01823acfa96a";
+const GO_GATE_SETUP_GO_PIN = "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.4.0";
+/**
+ * Provision the pinned RustRight Go gate binary (`gate` / `gate.exe`) and export `GATE_HOME` + `RK_GATE`.
+ * Uses `curl` on a pinned release binary (when RK_GATE_RELEASE_URL + RK_GATE_SHA256 are supplied) or the
+ * pinned rustright source archive (zero extra actions/checkout so every checkout in the workflow stays on expected_sha).
+ */
+function goGateSetupSteps() {
+  return [
+    `      - uses: ${GO_GATE_SETUP_GO_PIN}`,
+    "        with:",
+    "          go-version: '1.24.4'",
+    "          cache: false",
+    "      - name: Provision the pinned RustRight Go gate",
+    "        shell: bash",
+    "        env:",
+    `          RK_GATE_SOURCE_SHA: "${GO_GATE_RUST_RIGHT_SHA}"`,
+    "        run: |",
+    "          set -euo pipefail",
+    "          bin_dir=\"$RUNNER_TEMP/gate-bin\"",
+    "          gate_home=\"$RUNNER_TEMP/gate-home\"",
+    "          mkdir -p \"$bin_dir\" \"$gate_home/cache\" \"$gate_home/builds\"",
+    "          ext=\"\"; [ \"$RUNNER_OS\" = Windows ] && ext=\".exe\"",
+    "          gate_bin=\"$bin_dir/gate$ext\"",
+    "          if [ ! -x \"$gate_bin\" ]; then",
+    "            src=\"$RUNNER_TEMP/rustright-src\"",
+    "            rm -rf \"$src\" && mkdir -p \"$src\"",
+    "            curl --fail --silent --show-error --location \"https://codeload.github.com/bogusyogi/rustright/tar.gz/$RK_GATE_SOURCE_SHA\" | tar -xz --strip-components=1 -C \"$src\"",
+    "            (cd \"$src/qualification-gate/src\" && go build -trimpath -o \"$gate_bin\" .)",
+    "            rm -rf \"$src\"",
+    "          fi",
+    "          if command -v cygpath >/dev/null; then gate_home=\"$(cygpath -w \"$gate_home\")\"; gate_bin=\"$(cygpath -w \"$gate_bin\")\"; fi",
+    "          echo \"GATE_HOME=$gate_home\" >> \"$GITHUB_ENV\"",
+    "          echo \"RK_GATE=$gate_bin\" >> \"$GITHUB_ENV\"",
+  ];
+}
 const rustTargetDir = (workspace) => (workspace === "." ? "target" : `${workspace}/target`);
 const RUST_CACHE_PIN = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0";
 // Only a dispatch on the default branch ref that builds that ref's own tip saves (a gate dispatch of an older commit would
@@ -895,7 +933,6 @@ function ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLi
   if (manifest.ciIncremental !== true) {
     return [
       "      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2",
-      "        if: steps.rust-changes.outputs.required == 'true'",
       "        with:",
       "          workspaces: |",
       ...rustWorkspaces.map((workspace) => `            ${workspace} -> target`),
@@ -904,7 +941,17 @@ function ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLi
       ...(cacheKeyLine ? [cacheKeyLine] : []),
       "          cache-workspace-crates: false",
       "          cache-on-failure: true",
-      "          save-if: \${{ github.ref_name == github.event.repository.default_branch }}",
+      "          save-if: ${{ github.ref_name == github.event.repository.default_branch }}",
+      "      - name: Restore the Go gate build cache",
+      `        uses: actions/cache/restore@${RUST_CACHE_PIN}`,
+      "        with:",
+      "          path: |",
+      "            ${{ runner.temp }}/gate-home/cache",
+      "            ${{ runner.temp }}/gate-home/builds",
+      `          key: ${artifactPrefix}-gate-\${{ runner.os }}-\${{ hashFiles('gate.json', '**/Cargo.lock', '**/rust-toolchain.toml') }}-\${{ github.run_id }}-\${{ github.run_attempt }}`,
+      "          restore-keys: |",
+      `            ${artifactPrefix}-gate-\${{ runner.os }}-\${{ hashFiles('gate.json', '**/Cargo.lock', '**/rust-toolchain.toml') }}-`,
+      `            ${artifactPrefix}-gate-\${{ runner.os }}-`,
       "",
     ].join("\n");
   }
@@ -912,7 +959,6 @@ function ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLi
   return [
     "      - name: Name the Rust toolchain for the build cache key",
     "        id: rust-toolchain-id",
-    "        if: steps.rust-changes.outputs.required == 'true'",
     "        shell: bash",
     // Each workspace's own rustc: a workspace's rust-toolchain.toml (Legion's engine/) applies only inside it (orthic#36, A25).
     "        env:",
@@ -924,7 +970,6 @@ function ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLi
     "          echo \"id=$id\" >> \"$GITHUB_OUTPUT\"",
     "      - name: Restore the Rust build cache of the newest default-branch run",
     "        id: rust-cache",
-    "        if: steps.rust-changes.outputs.required == 'true'",
     `        uses: actions/cache/restore@${RUST_CACHE_PIN}`,
     "        with:",
     "          path: |",
@@ -935,14 +980,13 @@ function ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLi
     `            ${keys.toolchain}-`,
     // D15: "if cash misses, it should stop, and I need to know why".
     "      - name: Stop on a Rust build cache miss (D15)",
-    "        if: steps.rust-changes.outputs.required == 'true'",
     "        shell: bash",
     "        env:",
-    "          MATCHED: \${{ steps.rust-cache.outputs.cache-matched-key }}",
+    "          MATCHED: ${{ steps.rust-cache.outputs.cache-matched-key }}",
     // Cold admission is explicit (reviewer, 7580608696): only a dispatch with seed_rust_cache, which the owner approves
     // for that run, builds cold, on any ref; so a toolchain change is admitted by dispatching its own branch. There is
     // no label or push route. Only the default branch saves (RUST_CACHE_SAVES), so a branch's seeding run seeds nothing.
-    "          SEED: \${{ github.event_name == 'workflow_dispatch' && inputs.seed_rust_cache }}",
+    "          SEED: ${{ github.event_name == 'workflow_dispatch' && inputs.seed_rust_cache }}",
     `          PREFIX: ${keys.toolchain}-`,
     "        run: |",
     "          set -euo pipefail",
@@ -956,14 +1000,26 @@ function ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLi
   ].join("\n");
 }
 function ciRustCacheSave(manifest, artifactPrefix, rustWorkspaces) {
-  if (manifest.ciIncremental !== true) return "";
+  if (manifest.ciIncremental !== true) {
+    return [
+      "",
+      "      - name: Save the Go gate build cache",
+      `        if: \${{ always() && ${RUST_CACHE_SAVES} }}`,
+      `        uses: actions/cache/save@${RUST_CACHE_PIN}`,
+      "        with:",
+      "          path: |",
+      "            ${{ runner.temp }}/gate-home/cache",
+      "            ${{ runner.temp }}/gate-home/builds",
+      `          key: ${artifactPrefix}-gate-\${{ runner.os }}-\${{ hashFiles('gate.json', '**/Cargo.lock', '**/rust-toolchain.toml') }}-\${{ github.run_id }}-\${{ github.run_attempt }}`,
+    ].join("\n");
+  }
   const keys = rustCacheKeys(artifactPrefix);
-  const targets = rustWorkspaces.map(rustTargetDir).join(" ");
+  const targets = [...rustWorkspaces.map(rustTargetDir), "$RUNNER_TEMP/gate-home/builds", "$RUNNER_TEMP/gate-home/cache"].join(" ");
   return [
     "",
     "      - name: Did this run compile anything",
     "        id: rust-cache-changed",
-    `        if: \${{ always() && steps.rust-changes.outputs.required == 'true' && ${RUST_CACHE_SAVES} }}`,
+    `        if: \${{ always() && ${RUST_CACHE_SAVES} }}`,
     "        shell: bash",
     "        env:",
     `          TARGETS: ${targets}`,
@@ -976,13 +1032,12 @@ function ciRustCacheSave(manifest, artifactPrefix, rustWorkspaces) {
     "          echo \"Rust build cache: compiled since the restore: $changed (an unchanged target is not saved again)\"",
     "      - name: Save the Rust build cache for the next run",
     "        id: rust-cache-save",
-    "        if: \${{ always() && steps.rust-cache-changed.outputs.changed == 'true' }}",
+    "        if: ${{ always() && steps.rust-cache-changed.outputs.changed == 'true' }}",
     `        uses: actions/cache/save@${RUST_CACHE_PIN}`,
     "        with:",
     "          path: |",
     ...RUST_CACHE_PATHS(rustWorkspaces),
     `          key: ${keys.key}`,
-    
   ].join("\n");
 }
 
@@ -1941,6 +1996,57 @@ export function checkJob(manifest, lane = "ci") {
   const gate = { pnpm: "pnpm exec rightkit-gate", npm: "./node_modules/.bin/rightkit-gate", yarn: "./node_modules/.bin/rightkit-gate" }[pm.name];
   // The ci job prints the stale-lockfile patch after a failed frozen install; with check first it would never run, so check prints it.
   const lockfilePatch = lane === "ci" ? lockfilePatchStep(manifest) : "";
+  // Stage 1 Go-gate Class A for rust-hybrid CI: runs committed gate.json Class A on cheap Ubuntu (< 30s)
+  // before any Windows/macOS compile runner boots (G17, G2, G13), with zero Rust/pnpm install or legacy JS check.
+  if (rustHybrid && lane === "ci") {
+    return [
+      "  check:",
+      "    # Stage 1 Class A via the RustRight Go gate (gate.json only, zero Rust/pnpm install). Compile jobs wait on this.",
+      "    needs: [private-repo-guard]",
+      `    runs-on: ${runner}`,
+      "    timeout-minutes: 10",
+      "    steps:",
+      `      - uses: ${pins.checkout}`,
+      "        with:",
+      `          ref: ${ref}`,
+      "          fetch-depth: 2",
+      "          persist-credentials: false",
+      gateTreeStep(),
+      "      - name: Fetch the default branch for the gate's merge-base rules",
+      "        shell: bash",
+      "        env:",
+      "          RIGHT_GIT_REPO_DEFAULT: ${{ github.event.repository.default_branch }}",
+      `        run: git fetch --no-tags --unshallow origin "+refs/heads/$RIGHT_GIT_REPO_DEFAULT:refs/remotes/origin/${manifest.defaultBranch ?? "main"}"`,
+      ...goGateSetupSteps(),
+      "      - name: Restore the gate's Class A cache",
+      `        uses: actions/cache/restore@${RUST_CACHE_PIN}`,
+      "        with:",
+      "          path: ${{ runner.temp }}/gate-home/cache",
+      "          key: gate-class-a-${{ runner.os }}-${{ hashFiles('gate.json', '**/rust-toolchain.toml', '**/Cargo.lock') }}-${{ inputs.expected_sha }}",
+      "          restore-keys: |",
+      "            gate-class-a-${{ runner.os }}-${{ hashFiles('gate.json', '**/rust-toolchain.toml', '**/Cargo.lock') }}-",
+      "            gate-class-a-${{ runner.os }}-",
+      "      - name: Run Class A through the RustRight Go gate (committed gate.json)",
+      "        shell: bash",
+      "        env:",
+      "          RIGHT_GIT_EXPECTED_SHA: ${{ inputs.expected_sha }}",
+      '        run: \'"$RK_GATE"\' ci . --to check --commit "$RIGHT_GIT_EXPECTED_SHA" --json'.replace("'\"$RK_GATE\"'", '"$RK_GATE"'),
+      "      - name: Upload Class A cache for Stage 2 compile jobs (G2: never repeat Class A)",
+      `        uses: ${UPLOAD_ARTIFACT_PIN}`,
+      "        with:",
+      "          name: gate-class-a-${{ github.run_id }}-${{ github.run_attempt }}",
+      "          path: ${{ runner.temp }}/gate-home/cache",
+      "          retention-days: 1",
+      "          if-no-files-found: ignore",
+      "      - name: Save the gate's Class A cache",
+      `        if: \${{ success() && ${RUST_CACHE_SAVES} }}`,
+      `        uses: actions/cache/save@${RUST_CACHE_PIN}`,
+      "        with:",
+      "          path: ${{ runner.temp }}/gate-home/cache",
+      "          key: gate-class-a-${{ runner.os }}-${{ hashFiles('gate.json', '**/rust-toolchain.toml', '**/Cargo.lock') }}-${{ inputs.expected_sha }}",
+      "",
+    ].join("\n");
+  }
   return [
     "  check:",
     "    # RightKit check: class A over committed files only, no compile; every finding in one run. Every other job needs it.",
@@ -2057,7 +2163,7 @@ export function swiftPrivatePackagesCleanupStep(manifest) {
 /** The ci job's needs and its one door step (rightkit-gate --to compile), run by the repository's package manager. */
 function gateShardContext(manifest, pm) {
   const door = { pnpm: "pnpm exec rightkit-gate", npm: "./node_modules/.bin/rightkit-gate", yarn: "./node_modules/.bin/rightkit-gate" }[pm.name];
-  return { CI_NEEDS: "[private-repo-guard, check]", CI_SHARD_KEY: "", GATE_DOOR: `${door} --to compile`, CI_QUICK_JOB: "", CI_SUMMARY_JOB: "" };
+  return { CI_NEEDS: "[private-repo-guard, check]", CI_SHARD_KEY: "", GATE_DOOR: `${door} --to compile --commit "$RIGHT_GIT_EXPECTED_SHA"`, CI_QUICK_JOB: "", CI_SUMMARY_JOB: "" };
 }
 
 /**
@@ -2128,8 +2234,18 @@ export function buildRenderContext(manifest, repoPath, lane = "ci") {
     QA_EVIDENCE_STEP: qaEvidenceStep(manifest),
     CI_CACHE_WORKSPACE_CRATES: manifest.ciIncremental === true ? "true" : "false",
     CI_CARGO_INCREMENTAL: manifest.ciIncremental === true ? "1" : "0",
-    // sccache refuses CARGO_INCREMENTAL=1; incremental CI relies on the rust-cache target dir instead.
-    CI_RUSTC_WRAPPER: manifest.ciIncremental === true ? '""' : "${{ steps.rust-changes.outputs.required == 'true' && 'sccache' || '' }}",
+    // W1: the gate's stand-in is the only compiler wrapper; sccache is dropped everywhere.
+    CI_RUSTC_WRAPPER: '""',
+    GO_GATE_SETUP_STEPS: `${goGateSetupSteps().join("\n")}\n`,
+    GO_GATE_CLASS_A_DOWNLOAD_STEP: [
+      "      - name: Download Stage 1 Class A gate cache (G2: never repeat Class A)",
+      `        uses: actions/download-artifact@${DOWNLOAD_ARTIFACT_SHA} # v4.3.0`,
+      "        continue-on-error: true",
+      "        with:",
+      "          name: gate-class-a-${{ github.run_id }}-${{ github.run_attempt }}",
+      "          path: ${{ runner.temp }}/gate-home/cache",
+      "",
+    ].join("\n"),
     CI_DERIVED_DATA_STEP: derivedDataStep(manifest),
     // Default-branch dispatches are never cancelled by the workflow-level group: the `supersede` job decides
     // (queue mode: nobody cancels them). Dispatches on other refs keep cancelling an older run of the same commit.

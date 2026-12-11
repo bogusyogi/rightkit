@@ -194,8 +194,13 @@ test("the check job verifies the tree right after its checkout, before every oth
     assert.ok(tree.includes("RIGHT_GIT_EXPECTED_TREE: ${{ inputs.expected_tree }}") && tree.includes("git rev-parse 'HEAD^{tree}'"), "compares HEAD^{tree} with inputs.expected_tree");
     assert.ok(tree.includes("git rev-parse HEAD") && tree.includes("exit 1"), "compares the commit and stops the job");
     assert.ok(!tree.slice(tree.indexOf("run: |")).includes("${{"), "no input reaches the script text");
-    assert.ok(check.indexOf("rightkit-gate") > check.indexOf("Verify the checked-out tree"), "the tree is verified before class A");
-    assert.ok(check.includes("check --commit HEAD"), `${file.label}: class A is still rightkit-gate check --commit HEAD`);
+    if (file.manifest.profile === "rust-hybrid" && file.lane === "ci") {
+      assert.ok(check.indexOf("--to check") > check.indexOf("Verify the checked-out tree"), "the tree is verified before Go-gate Class A");
+      assert.ok(check.includes('"$RK_GATE" ci . --to check --commit "$RIGHT_GIT_EXPECTED_SHA" --json'), `${file.label}: rust-hybrid ci check runs the Go gate directly`);
+    } else {
+      assert.ok(check.indexOf("rightkit-gate") > check.indexOf("Verify the checked-out tree"), "the tree is verified before class A");
+      assert.ok(check.includes("check --commit HEAD"), `${file.label}: class A is still rightkit-gate check --commit HEAD`);
+    }
     // Every other job still needs the check job.
     const withNeeds = file.content.split(/\n {2}(?=[A-Za-z][A-Za-z0-9-]*:\n)/).slice(1);
     assert.ok(withNeeds.some((job) => /needs: .*\bcheck\b/.test(job)), `${file.label}: a job needs check`);
@@ -249,13 +254,13 @@ test("concurrency groups by the dispatched commit and supersede runs only for di
 test("cache saves follow a dispatch on the default branch's own tip, and the default branch alone", () => {
   const incremental = renderAll(MANIFESTS.hybridIncremental).find((file) => file.lane === "ci").content;
   const rule = "github.ref_name == github.event.repository.default_branch && inputs.expected_sha == github.sha";
-  assert.ok(incremental.includes(`if: \${{ always() && steps.rust-changes.outputs.required == 'true' && ${rule} }}`), "the incremental save follows the default branch");
+  assert.ok(incremental.includes(`if: \${{ always() && ${rule} }}`), "the incremental save follows the default branch");
   assert.ok(incremental.includes(`if: \${{ needs.ci.result == 'success' && ${rule} }}`), "the prune job follows it");
   assert.ok(incremental.includes("SEED: ${{ github.event_name == 'workflow_dispatch' && inputs.seed_rust_cache }}"), "a seeding dispatch still admits a cold build on any ref");
   const plain = renderAll(MANIFESTS.hybrid).find((file) => file.lane === "ci").content;
   assert.ok(plain.includes("save-if: ${{ github.ref_name == github.event.repository.default_branch }}"));
-  // The last-green marker and the Rust change detection use the dispatched commit, not the workflow ref's tip.
-  assert.ok(plain.includes("RIGHT_GIT_EXPECTED_SHA: ${{ inputs.expected_sha }}") && !plain.includes("GITHUB_SHA") && !plain.includes("github.sha"));
+  // Stage 1 and Stage 2 check out and pass the dispatched commit, not GITHUB_SHA.
+  assert.ok(plain.includes("RIGHT_GIT_EXPECTED_SHA: ${{ inputs.expected_sha }}") && !plain.includes("GITHUB_SHA"));
   assert.ok(!/pull_request|github\.event_name != /.test(plain));
 });
 
