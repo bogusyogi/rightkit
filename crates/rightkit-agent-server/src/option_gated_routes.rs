@@ -86,6 +86,20 @@ pub(crate) fn removed_by_options(method: &str, path: &str) -> bool {
     })
 }
 
+/// The routes the file marks `contract: false`: mounted under their option but left out of the
+/// contract. The served-routes check (`api_contract/served_routes_check.rs`) allows these and no
+/// others.
+#[cfg(test)]
+pub(crate) fn routes_outside_the_contract() -> Vec<(String, String)> {
+    gated()
+        .options
+        .values()
+        .flat_map(|option| option.routes.iter())
+        .filter(|route| !route.contract)
+        .map(|route| (route.method.clone(), route.path.clone()))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
