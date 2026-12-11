@@ -35,7 +35,7 @@ use windows_sys::Win32::{
         Pipes::CreatePipe,
         Threading::{
             CreateProcessW, GetExitCodeProcess, ResumeThread, CREATE_NEW_PROCESS_GROUP,
-            CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION,
+            CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, PROCESS_INFORMATION,
             STARTF_USESTDHANDLES, STARTUPINFOW,
         },
     },
@@ -277,7 +277,10 @@ fn spawn_child(launch: &ProcessLaunch) -> Result<ChildHandles, EffectError> {
             null(),
             null(),
             1,
-            CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT,
+            CREATE_SUSPENDED
+                | CREATE_NEW_PROCESS_GROUP
+                | CREATE_NO_WINDOW
+                | CREATE_UNICODE_ENVIRONMENT,
             environment.as_mut_ptr() as *mut c_void,
             cwd.as_ptr(),
             &startup,

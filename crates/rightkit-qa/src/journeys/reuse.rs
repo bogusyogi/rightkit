@@ -401,7 +401,13 @@ fn cargo_inputs(req: &DecideRequest<'_>) -> Traced<CargoInputs> {
         cfg!(windows),
     )
     .map_err(|e| format!("cannot run rustright cargo metadata: {}", e.0))?;
-    let out = Command::new(broker)
+    let mut broker_cmd = Command::new(broker);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        broker_cmd.creation_flags(0x0800_0000);
+    }
+    let out = broker_cmd
         .args([
             "cargo",
             "metadata",
@@ -532,7 +538,13 @@ fn cargo_inputs(req: &DecideRequest<'_>) -> Traced<CargoInputs> {
 }
 
 fn command_text(program: &str, args: &[&str]) -> Traced<String> {
-    let out = Command::new(program)
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd
         .args(args)
         .output()
         .map_err(|e| format!("cannot run {program}: {e}"))?;

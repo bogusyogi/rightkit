@@ -301,6 +301,8 @@ pub async fn run_external(spec: &RunExternalSpec, host: &RunExternalHost) -> Exe
     let started_at = 0i64;
 
     let mut command = tokio::process::Command::new(&spec.executable);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
     command
         .args(&spec.args)
         .stdin(std::process::Stdio::null())

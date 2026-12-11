@@ -12,9 +12,19 @@ const ENV_WINDOW_LINES = 12;
 const SOURCE_SKIP = new Set(["tests", "examples", "benches", "reference"]);
 const ENV_READ = /env::var|var_os|env::set_var|env::remove_var|\benv!\s*\(|option_env!|_env\(|env_var|env_nonempty/;
 
-// Every key of the template's [profile.release] is required, with the template's value, in every app's [profile.release]:
-// `panic` (one panic behaviour suite-wide) and `strip` (no function names in a shipped binary, Adrian's ruling K7, orthic#35).
-// Other keys in an app's [profile.release] (opt-level, lto, codegen-units) are the app's until orthic#32 rules on them.
+// Canonical [profile.release] policy (K7 + P1): every workspace uses the exact template keys
+// (`panic = "unwind"`, `strip = "symbols"`) with Cargo's default optimization/LTO/codegen settings
+// so cross-app crate seeding (`seed()`) shares every compiled dependency unit.
+const CARGO_RELEASE_DEFAULTS = Object.freeze({
+  "opt-level": 3,
+  lto: false,
+  "codegen-units": 16,
+  debug: false,
+  incremental: false,
+  "overflow-checks": false,
+  "debug-assertions": false,
+});
+
 export function loadCargoProfileTemplate(file = CARGO_PROFILE_TEMPLATE) {
   const profile = parse(readFileSync(file, "utf8")).profile ?? {};
   const release = isTable(profile.release) ? { ...profile.release } : {};
@@ -43,6 +53,13 @@ export function checkManifestProfiles(manifest, template, file) {
   const required = template.release ?? { panic: template.releasePanic };
   for (const [key, value] of Object.entries(required)) {
     if (profiles.release?.[key] !== value) finding(key, `[profile.release] ${key} must be ${show(value)} (found ${show(profiles.release?.[key])})`);
+  }
+  if (isTable(profiles.release)) {
+    for (const [key, value] of Object.entries(profiles.release)) {
+      if (key in required) continue;
+      if (key in CARGO_RELEASE_DEFAULTS && (value === CARGO_RELEASE_DEFAULTS[key] || (key === "debug" && value === 0))) continue;
+      finding("profile-release-override", `[profile.release] sets ${key} = ${show(value)}; non-default release overrides break cross-app crate seeding (P1/K7) — remove it`);
+    }
   }
   if (RETIRED_PROFILE in profiles) finding("retired-profile", `[profile.${RETIRED_PROFILE}] is retired; delete it and its package overrides`);
   for (const [name, table] of Object.entries(profiles)) {

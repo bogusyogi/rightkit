@@ -34,7 +34,13 @@ fn ring() -> Result<KeyRing, CommandError> {
     KeyRing::load_dir(&dir).map_err(|e| CommandError::integrity(e.to_string()))
 }
 fn git(root: &Path, a: &[&str]) -> Result<String, CommandError> {
-    let o = Command::new("git")
+    let mut cmd = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let o = cmd
         .args(a)
         .current_dir(root)
         .output()
@@ -50,7 +56,13 @@ fn git(root: &Path, a: &[&str]) -> Result<String, CommandError> {
 fn snapshot(root: &Path, head: &str) -> Result<String, CommandError> {
     let idx = std::env::temp_dir().join(format!("rightkit-index-{}", token()));
     let run = |a: &[&str]| -> Result<(), CommandError> {
-        let o = Command::new("git")
+        let mut cmd = Command::new("git");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let o = cmd
             .args(a)
             .current_dir(root)
             .env("GIT_INDEX_FILE", &idx)
@@ -68,7 +80,13 @@ fn snapshot(root: &Path, head: &str) -> Result<String, CommandError> {
         run(&["read-tree", head])?;
         run(&["add", "-A"])?;
         run(&["reset", "--", ".audit/arcane"])?;
-        let o = Command::new("git")
+        let mut cmd = Command::new("git");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
+        let o = cmd
             .arg("write-tree")
             .current_dir(root)
             .env("GIT_INDEX_FILE", &idx)

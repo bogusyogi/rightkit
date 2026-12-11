@@ -83,6 +83,11 @@ fn safe_text(value: &str) -> String {
 
 fn run(program: &str, args: &[&str], dir: Option<&Path>) -> Result<String, String> {
     let mut command = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
     command.args(args);
     if let Some(dir) = dir {
         command.current_dir(dir);

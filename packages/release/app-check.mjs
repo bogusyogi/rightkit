@@ -1041,19 +1041,27 @@ function pendingCommits(repo, commit, env = process.env) {
     // The previous tip counts only when it is an ancestor: a force-pushed branch (or a pull request's synchronize event,
     // whose `before` is the old head) would otherwise judge every trunk commit between the old base and the new one.
     if (/^[0-9a-f]{40,64}$/.test(named) && !/^0+$/.test(named)) { try { git(["cat-file", "-e", `${named}^{commit}`], { cwd: repo }); git(["merge-base", "--is-ancestor", named, commit], { cwd: repo }); base = named; } catch { base = null; } }
-    base ??= gitLookup(["merge-base", commit, trunkRef(repo)], { cwd: repo }).trim();
+    const trunk = trunkRef(repo);
+    let trunkCommit = "";
+    try { trunkCommit = git(["rev-parse", "--verify", "--quiet", `${trunk}^{commit}`], { cwd: repo }).trim(); } catch { trunkCommit = ""; }
+    if (!base) {
+      if (trunkCommit) {
+        base = gitLookup(["merge-base", commit, trunkCommit], { cwd: repo }).trim();
+      } else {
+        // Inside a gate commit copy there is no remote trunk ref: anchor deterministically on the commit's first parent.
+        try { base = gitLookup(["rev-parse", `${commit}^1`], { cwd: repo }).trim(); } catch { return [commit]; }
+      }
+    }
     if (!base) return [];
     // A branch that merged the trunk in brings the trunk's own commits into base..commit; they were judged when they
     // landed (bogusyogi/orthic#36: #2171's merge from main re-flagged c1362c6). Leave them out, but only when the
     // commit is not itself on the trunk (a push to the trunk keeps its whole range) and the trunk resolves.
-    const trunk = trunkRef(repo);
     let notTrunk = [];
-    try {
-      const resolved = git(["rev-parse", "--verify", "--quiet", `${trunk}^{commit}`], { cwd: repo }).trim();
+    if (trunkCommit) {
       let onTrunk = false;
-      try { git(["merge-base", "--is-ancestor", commit, resolved], { cwd: repo }); onTrunk = true; } catch { onTrunk = false; }
-      if (resolved && !onTrunk) notTrunk = ["--not", resolved];
-    } catch { notTrunk = []; }
+      try { git(["merge-base", "--is-ancestor", commit, trunkCommit], { cwd: repo }); onTrunk = true; } catch { onTrunk = false; }
+      if (!onTrunk) notTrunk = ["--not", trunkCommit];
+    }
     return git(["rev-list", "--no-merges", "--reverse", `${base}..${commit}`, ...notTrunk], { cwd: repo }).split("\n").filter(Boolean);
   } catch { return []; }
 }
@@ -1211,7 +1219,18 @@ function waiverAnchor(repo, commit) {
   const trunk = trunkRef(repo);
   try {
     const tip = gitLookup(["cat-file", "-t", commit], { cwd: repo }).trim() === "commit" ? commit : git(["rev-parse", "HEAD"], { cwd: repo }).trim();
-    const base = gitLookup(["merge-base", tip, trunk], { cwd: repo }).trim();
+    let trunkCommit = "";
+    try { trunkCommit = git(["rev-parse", "--verify", "--quiet", `${trunk}^{commit}`], { cwd: repo }).trim(); } catch { trunkCommit = ""; }
+    if (!trunkCommit) {
+      // Gate commit copies hold the commit, its history and tags, with no remote trunk ref.
+      // Anchor deterministically on the commit's first parent so cache identity depends only on the commit.
+      try {
+        return { anchor: gitLookup(["rev-parse", tip + "^1"], { cwd: repo }).trim(), trunk, how: "its first parent (no " + trunk + " ref in this copy)" };
+      } catch {
+        return { anchor: null, trunk, why: "no " + trunk + " ref in this copy and the commit has no parent" };
+      }
+    }
+    const base = gitLookup(["merge-base", tip, trunkCommit], { cwd: repo }).trim();
     if (!base) return { anchor: null, trunk, why: "git merge-base with " + trunk + " printed nothing" };
     if (base !== tip) return { anchor: base, trunk, how: "the merge-base with " + trunk };
     try { return { anchor: gitLookup(["rev-parse", tip + "^1"], { cwd: repo }).trim(), trunk, how: "its first parent (the commit is already on " + trunk + ")" }; } catch { return { anchor: null, trunk, why: "the commit is on " + trunk + " and has no parent" }; }
@@ -1675,6 +1694,7 @@ export const UNCHECKED_COMMANDS = new Map([
   ["addon", "every form but `addon build` (which is checked) compiles nothing: doctor validates the config, upload ships only what `addon build` sealed at HEAD, adopt verifies a downloaded add-on against a lock"],
   ["lsclean", "host LaunchServices cleanup"],
   ["generate-dmg-background", "generates an image"],
+  ["sync", "plans, synchronizes, or drift-checks standard app build plumbing from right-release.config without compiling"],
 ]);
 
 export const UNCHECKED_PROOF = new Map([
@@ -1711,7 +1731,21 @@ export const appDirectory = (args, cwd) => {
   return appRoot ? path.resolve(cwd, appRoot) : cwd;
 };
 
-export function guardCommand({ args, cwd = process.cwd(), run = runAppCheck, source = null, verdict = guardVerdict } = {}) {
+const GATE_POST_CLASS_A_LANES = Object.freeze(new Set(["setup", "b", "build", "package", "test"]));
+
+function inGatePostClassA(repo, env = process.env) {
+  const gateCommit = String(env.GATE_COMMIT ?? "").trim();
+  const gateLane = String(env.GATE_LANE ?? "").trim();
+  const gateHome = String(env.GATE_HOME ?? "").trim();
+  if (!gateCommit || !gateHome || !GATE_POST_CLASS_A_LANES.has(gateLane)) return false;
+  try {
+    return gitLookup(["rev-parse", "HEAD"], { cwd: repo }).trim() === gateCommit;
+  } catch {
+    return false;
+  }
+}
+
+export function guardCommand({ args, cwd = process.cwd(), run = runAppCheck, source = null, verdict = guardVerdict, env = process.env } = {}) {
   const checkMode = checkModeFor(args);
   if (!checkMode) return null;
   const name = args[0].startsWith("-") ? "build" : checkedCommandOf(args) ?? args[0];
@@ -1719,6 +1753,9 @@ export function guardCommand({ args, cwd = process.cwd(), run = runAppCheck, sou
   const dir = source ? source.repo : appDirectory(args, cwd);
   const repo = source ? source.repo : repoRoot(dir);
   if (!repo) return { exitCode: 1, lines: [`right-release ${name}: the app check needs a git repository and ${dir} is not inside one; nothing was started`] };
+  // Inside the Go gate's post-Class-A lanes (setup/b/build/package/test), Class A already passed on this exact commit.
+  // Do not re-run lint-policy checks during packaging or setup (GC-A27).
+  if (!source && inGatePostClassA(repo, env)) return null;
   const tier = tierForCommand(name, args);
   const inSnapshot = Boolean(source && typeof source.snapshot === "string" && source.snapshot);
   const kept = inSnapshot ? verdict({ commonDir: source.commonDir, tree: source.tree, tier, refuse: BUILD_REFUSES }) : null;

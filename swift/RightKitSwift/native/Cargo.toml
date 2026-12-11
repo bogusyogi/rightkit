@@ -20,24 +20,5 @@ rightkit-daemon = "0.2"
 [workspace]
 
 [profile.release]
-# The ABI contains panics with catch_unwind, which needs unwinding.
 panic = "unwind"
-# Symbols stay: the archive is linked by name.
-strip = "none"
-
-[profile.dev]
-opt-level = 1
-debug = "line-tables-only"
-strip = "none"
-debug-assertions = true
-overflow-checks = true
-lto = "off"
-panic = "unwind"
-incremental = true
-codegen-units = 256
-rpath = false
-
-# Dependencies: non-incremental so sccache can cache them across apps.
-[profile.dev.package."*"]
-incremental = false
-codegen-units = 16
+strip = "symbols"

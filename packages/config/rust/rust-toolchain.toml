@@ -1,5 +1,3 @@
 [toolchain]
-# Pinned so every machine and CI compile identically.
-channel = "1.98.0"
-profile = "minimal"
+channel = "1.100.1"
 components = ["clippy", "rustfmt"]

@@ -15,12 +15,8 @@ rightapp-qa-env = { path = "crates/env" }
 serde_json = "1"
 
 [profile.release]
-opt-level = 3
-lto = "thin"
-codegen-units = 4
-strip = "symbols"
 panic = "unwind"
-
+strip = "symbols"
 [workspace.lints.rust]
 unused_must_use = "deny"
 unsafe_code = "forbid"

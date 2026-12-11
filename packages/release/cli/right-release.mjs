@@ -62,6 +62,7 @@ const commands = new Map([
   ["identity-scan", "packaged-app-identity.mjs"],
   ["apple-profile-create", "apple-profile-create.mjs"],
   ["ios-credentials", "ios-credentials-command.mjs"],
+  ["sync", "app-sync-command.mjs"],
 ]);
 
 installSpawnLedger();

@@ -335,7 +335,13 @@ enum Bounded {
 /// Only the child itself is killed, not a process tree: `codesign` starts no children that
 /// outlive it. The poll sleeps at most 10 ms at a time and the call ends by `limit`.
 fn run_bounded(program: &Path, args: &[&OsStr], limit: Duration) -> std::io::Result<Bounded> {
-    let mut child = Command::new(program)
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())

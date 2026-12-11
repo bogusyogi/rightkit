@@ -23,7 +23,7 @@ export function linuxGate({ cwd = process.cwd(), read = readFileSync, realpath =
 }
 
 function defaultGitTop(cwd) {
-  const r = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8' });
+  const r = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', windowsHide: true });
   return r.status === 0 ? r.stdout.trim() : null;
 }
 

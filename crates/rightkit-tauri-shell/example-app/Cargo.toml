@@ -18,3 +18,7 @@ rightkit-tauri-shell = { path = "..", features = ["engine", "qa-probes"] }
 rightkit-qa = { path = "../../rightkit-qa", default-features = false, features = ["control", "wv2-0_39"] }
 rightkit-child-process = { path = "../../rightkit-child-process", version = "0.5.0" }
 rightkit-sidecar = { path = "../../rightkit-sidecar" }
+
+[profile.release]
+panic = "unwind"
+strip = "symbols"

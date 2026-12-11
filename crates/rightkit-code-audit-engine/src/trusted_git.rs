@@ -202,6 +202,11 @@ fn base_harden(command: &mut std::process::Command) {
             "-c",
             "core.alternateRefsPrefixes=",
         ]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
 }
 
 /// Configuration keys naming repository-configured drivers that git would

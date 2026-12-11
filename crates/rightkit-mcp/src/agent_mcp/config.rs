@@ -924,6 +924,8 @@ async fn run_bearer_token_command(
         ));
     };
     let mut command = tokio::process::Command::new(program);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
     command
         .args(args)
         .stdin(std::process::Stdio::null())

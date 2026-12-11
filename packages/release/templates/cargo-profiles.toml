@@ -1,12 +1,11 @@
-# RightKit standard Cargo profile for every app workspace (Adrian, 2026-10-16; GATE-CONTRACT GC-A01, GC-A07).
-# One build output and one warm cache per app per host: every gate compile (check, clippy, rustdoc, the test compile and
-# the installer) uses [profile.release] for the host's target (cross-targets.mjs oneOutput). There is one build: the
-# artifact QA drives is the artifact shipped (ADR-0005 revision 6). An app carries no [profile.dev], [profile.test] or other
-# custom profile: the RightKit ownership scanner refuses them. `release-iterate` is retired.
-# Every key below is required with this value in every app's [profile.release]:
-# - panic = "unwind": panic behaviour is the same in every app.
-# - strip = "symbols": no function names in a shipped binary (Adrian's ruling K7, orthic#35). Crash decoding: orthic#35.
-# Keep the app's other [profile.release] keys (optimization is orthic#32's, by benchmark).
+# RightKit canonical Cargo profile for every app workspace (Adrian's rulings K7, orthic#35, and P1, orthic#32).
+# One build output and one warm cache per app per host: every gate compile (clippy, rustdoc, the test compile,
+# build and installer) uses [profile.release] for the host's target. No [profile.dev], [profile.test],
+# [profile.release-iterate], or extra release overrides (lto, codegen-units, opt-level) so cross-app crate
+# seeding hits 100% while preserving K7 bare-minimum hardening.
+# Every workspace's [profile.release] carries exactly these two keys (plus optional Cargo defaults):
+# - panic = "unwind": panic behaviour is identical in every app.
+# - strip = "symbols": function names stripped from shipped release binaries (K7, orthic#35).
 
 [profile.release]
 panic = "unwind"
