@@ -67,10 +67,14 @@ test("nothing is kept on an unreadable mark, and nothing is believed from a repl
   assert.doesNotThrow(() => rememberAnswer(key, "v", [], { ask: () => { throw new Error("no server"); } }));
 });
 
+// A real pipe socket holds the event loop open until it is destroyed; wireStatus's own deadline timer is unref'd
+// and relies on that. The stand-in holds the loop the same way, or a silent broker ends the process before the
+// deadline fires (rightkit#2228).
 function pipe() {
   const conn = new EventEmitter(); conn.written = []; conn.destroyed = false;
+  const held = setInterval(() => {}, 1 << 30);
   conn.write = (text) => { conn.written.push(text); return true; };
-  conn.destroy = () => { conn.destroyed = true; };
+  conn.destroy = () => { conn.destroyed = true; clearInterval(held); };
   return conn;
 }
 

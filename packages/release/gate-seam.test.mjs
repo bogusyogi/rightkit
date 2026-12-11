@@ -173,7 +173,10 @@ test("the Class A verdict exists only for a complete green plan and binds commit
   assert.throws(() => writeClassAVerdict(dir, { ...v, status: "fail" }), /passing verdict/);
   assert.throws(() => writeClassAVerdict("relative", v), /absolute/);
   { const mine = new Date(Date.now() - 5000); fs.utimesSync(file, mine, mine); const since = mine.getTime() - 1000;
-    assert.equal(writeClassAVerdict(dir, v, { since }), file); assert.equal(fs.statSync(file).mtimeMs, mine.getTime(), "the same verdict, written by this run, is left as it is");
+    // Whole nanoseconds, before and after: float mtimeMs can read 0.001 ms off the time just set (rightkit#2228).
+    const mineNs = fs.statSync(file, { bigint: true }).mtimeNs;
+    assert.ok(mineNs / 1000000n === BigInt(mine.getTime()) || mineNs / 1000000n === BigInt(mine.getTime()) - 1n, "the back-dated time is set");
+    assert.equal(writeClassAVerdict(dir, v, { since }), file); assert.equal(fs.statSync(file, { bigint: true }).mtimeNs, mineNs, "the same verdict, written by this run, is left as it is");
     const old = new Date("2020-01-01T00:00:00Z"); fs.utimesSync(file, old, old);
     writeClassAVerdict(dir, v, { since }); assert.ok(fs.statSync(file).mtimeMs > old.getTime(), "a file an earlier run left is written afresh");
     fs.utimesSync(file, mine, mine); fs.writeFileSync(file, "{}\n"); fs.utimesSync(file, mine, mine);
@@ -200,8 +203,11 @@ test("a verdict is bound to the scope its class A covered: a class B run reads i
   const nested = verdictForRun({ seam: seamFor(["crates/b"]), workspace: "crates/b" });
   const nv = JSON.parse(fs.readFileSync(nested, "utf8")); assert.equal(nv.workspace, "crates/b"); assert.deepEqual(nv.scope, ["crates/a", "crates/b"]);
   { const born = new Date(Date.now() - 60000); fs.utimesSync(nested, born, born);
+    // Compared in whole nanoseconds as the file system holds them: mtimeMs is a float and can read 0.001 ms off (rightkit#2228).
+    const bornNs = fs.statSync(nested, { bigint: true }).mtimeNs;
+    assert.ok(bornNs / 1000000n === BigInt(born.getTime()) || bornNs / 1000000n === BigInt(born.getTime()) - 1n, "the back-dated time is set");
     assert.equal(verdictForRun({ seam: seamFor(["crates/b"]), workspace: "crates/b" }), nested);
-    assert.equal(fs.statSync(nested).mtimeMs, born.getTime(), "an identical derived verdict keeps its original time"); }
+    assert.equal(fs.statSync(nested, { bigint: true }).mtimeNs, bornNs, "an identical derived verdict keeps its original time"); }
   assert.throws(() => verdictForRun({ seam: seamFor(["x"]), workspace: ".", classARows: [{ id: "a", status: "fail" }] }), /not complete and green/);
   const forged = path.join(verdictDir, verdictFileName({ commit, scope: ["crates/z"], workspace: "." }));
   fs.writeFileSync(forged, JSON.stringify({ ...JSON.parse(fs.readFileSync(full, "utf8")), scope: ["crates/y"] }));
