@@ -176,6 +176,26 @@ are correlation & commit binding, not signed authority; repository access remain
 Android compilation is dispatch-only with identical correlation checks; broker adapter allowlisting
 for Android remains pending. Sources: `.github/workflows/ci.yml:4`, `publish.yml:4`, `android.yml:5`.
 
+**A gate start** (orthic#36 item 138; [GC-T25](GATE-CONTRACT.md)). The RustRight gate starts `ci.yml` with `request_id`,
+`expected_sha` and `expected_tree` and nothing else (`rightkit-gate --to ci`; `gate.json` names `ci.yml` on `main`). A
+dispatch with `expected_tree` and none of `units`, `units_file`, `all_units_exception` is a gate start:
+- the guard checks the three inputs' shape; `plan` stops, before preflight, unless the checkout is `expected_sha` and its
+  tree is `expected_tree` (`ci-plan.mjs` checks the same again, and once more in hygiene's admission step);
+- it verifies the units changed between the commit and its parent (what a push with no baseline selects), never every
+  unit; it proves no baseline, so the `mark-green` jobs stay skipped;
+- hygiene runs Class A, then Cargo.lock, rustfmt and the secret scan, before any native job; it needs no compile proof
+  and no claim, and trusts nothing it was sent beyond the commit and the tree;
+- its jobs' limits add up to 60 minutes along its critical path (G16): `plan` 5, hygiene 30, shards and closure 20,
+  `summary` 5. Time waiting for a runner is outside every limit.
+
+With one of the three selectors a dispatch is the older fixture admission, unchanged. With neither a selector nor a tree
+it is refused. The workflow cannot tell a gate start from a hand-run `gh workflow run` with the same three inputs: they
+are plain strings, and the run that skipped the local compile gets no trust for it. It runs the same Class A and the same
+native jobs on the commit GitHub holds, publishes nothing, and is bounded by the same limits; `rightkit-gate --to ci`
+answers only for the run whose name carries the id the gate itself issued. `main-green.mjs` reads the latest `ci` run on
+main's tip whichever way it was started, as it did before: such a run passes every job a push run passes and the native
+jobs besides.
+
 `ci.yml` runs independent jobs:
 
 | Job | Runs on | What it does |
