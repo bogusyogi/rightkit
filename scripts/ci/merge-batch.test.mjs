@@ -48,9 +48,9 @@ test("(b) only the five environment failures pass, each read from its own log", 
   refused(() => checkLocalClassA({ status: 0, output: "" }, read), "b");
 });
 
-const ci = (over) => ({ id: 10, name: "rightkit-shared-ci", event: "workflow_dispatch", head_branch: "main", head_sha: MAIN, status: "completed", conclusion: "success", created_at: "2026-12-10T13:00:00Z", path: ".github/workflows/ci.yml", ...over });
+const ci = (over) => ({ id: 10, name: "rightkit-shared-ci push", event: "push", head_branch: "main", head_sha: MAIN, status: "completed", conclusion: "success", created_at: "2026-12-10T13:00:00Z", path: ".github/workflows/ci.yml", ...over });
 
-test("(c) main's latest gate-dispatched ci run must be on main's tip, completed and green", () => {
+test("(c) main's latest ci push run must be on main's tip, completed and green", () => {
   assert.equal(checkMain([ci()], MAIN).id, 10);
   refused(() => checkMain([ci({ conclusion: "failure" })], MAIN), "c");
   refused(() => checkMain([ci(), ci({ id: 11, status: "in_progress", conclusion: null, created_at: "2026-12-10T13:30:00Z" })], MAIN), "c");
@@ -64,22 +64,20 @@ test("(e) a qualifying or publishing run in progress refuses", () => {
   assert.equal(checkMain([ci(), { id: 22, name: "publish", event: "workflow_dispatch", head_branch: "main", status: "completed", conclusion: "success", path: ".github/workflows/publish.yml" }], MAIN).id, 10);
 });
 
-const prRun = (over) => ({ id: 30, event: "workflow_dispatch", head_sha: HEAD, status: "completed", conclusion: "success", ...over });
+const prRun = (over) => ({ id: 30, status: "completed", conclusion: "success", pull_requests: [{ base: { sha: MAIN } }], ...over });
 const jobs = [{ name: "hygiene", conclusion: "success" }, { name: "windows ${{ matrix.id }}", conclusion: "skipped" }, { name: "mark-green-macos", conclusion: "skipped" }];
 const TOOLS = ["2026-12-10T13:37:51Z cargo-deny 0.20.2", "2026-12-10T13:37:52Z cargo-audit-audit 0.22.2", "2026-12-10T13:37:52Z   ACTIONLINT_VERSION: 1.7.12", "2026-12-10T13:37:52Z /home/runner/work/_temp/actionlint.tar.gz: OK", "2026-12-10T13:37:52Z version: 0.11.0"];
 const PASS = [...TOOLS, "2026-12-10T13:54:54Z rightkit-gate: --to check: pass (RustRight gate, check)"].join("\n");
 
-test("(d) the gate-dispatched run on the head must be green and show the gate's pass", () => {
+test("(d) the pull-request run must be green, on main's tip, compile nothing and show the gate's pass", () => {
   const ok = checkPullRun({ run: prRun(), jobs, hygieneLog: PASS }, { head: HEAD, mainSha: MAIN });
   assert.equal(ok.run.id, 30);
   assert.equal(ok.quotes.length, 6);
   refused(() => checkPullRun({ run: prRun(), jobs, hygieneLog: PASS.replace("cargo-deny 0.20.2", "cargo-deny 0.19.0") }, { head: HEAD, mainSha: MAIN }), "d");
   refused(() => checkPullRun({ run: undefined, jobs, hygieneLog: PASS }, { head: HEAD, mainSha: MAIN }), "d");
   refused(() => checkPullRun({ run: prRun({ conclusion: "failure" }), jobs, hygieneLog: PASS }, { head: HEAD, mainSha: MAIN }), "d");
-  refused(() => checkPullRun({ run: prRun({ head_sha: MAIN }), jobs, hygieneLog: PASS }, { head: HEAD, mainSha: MAIN }), "d");
-  refused(() => checkPullRun({ run: prRun({ event: "pull_request" }), jobs, hygieneLog: PASS }, { head: HEAD, mainSha: MAIN }), "d");
-  // The gate's run compiles the named fixture, so a compiling job that succeeded is no refusal.
-  assert.equal(checkPullRun({ run: prRun(), jobs: [...jobs, { name: "windows shard-1", conclusion: "success" }], hygieneLog: PASS }, { head: HEAD, mainSha: MAIN }).run.id, 30);
+  refused(() => checkPullRun({ run: prRun({ pull_requests: [{ base: { sha: "840ae8b8c7c6b2deb8c9a397728357e323ac1323" } }] }), jobs, hygieneLog: PASS }, { head: HEAD, mainSha: MAIN }), "d");
+  refused(() => checkPullRun({ run: prRun(), jobs: [...jobs, { name: "windows shard-1", conclusion: "success" }], hygieneLog: PASS }, { head: HEAD, mainSha: MAIN }), "d");
   refused(() => checkPullRun({ run: prRun(), jobs, hygieneLog: "rightkit-gate: --to check: the code failed: actionlint" }, { head: HEAD, mainSha: MAIN }), "d");
 });
 

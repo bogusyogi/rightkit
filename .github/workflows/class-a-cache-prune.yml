@@ -1,6 +1,6 @@
 name: class-a-cache-prune
 run-name: class-a-cache-prune ${{ github.event.workflow_run.head_sha }}
-# Proposal 25 (bogusyogi/orthic#36). Each green gate-dispatched run on main saves the RustRight gate's Class A home (about 333 MB) under
+# Proposal 25 (bogusyogi/orthic#36). Each green push to main saves the RustRight gate's Class A home (about 333 MB) under
 # a key that names its commit (ci.yml hygiene, "Keep the gate's Class A results for the next run"). Nothing removed the
 # older ones, so they piled up until GitHub evicted caches by age, the ones in use included. After a green main run of
 # ci.yml, this deletes the Class A entries that run's save superseded, and nothing else:
@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   prune:
-    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main' }}
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

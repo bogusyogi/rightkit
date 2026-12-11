@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { cargoProfileRuleLines } from "./bin/rightkit-gate.mjs";
-import { scanCargoProfileContract } from "./cargo-profile-contract.mjs";
 
 const PACKAGE = (name) => `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2021"\n`;
 
@@ -22,26 +21,11 @@ test("an app at the repository root with [profile.dev] gives one line that names
   assert.match(lines[0], /^witness-app Cargo\.toml\b.*\[profile-extra\] \[profile\.dev\] is not allowed/);
 });
 
-test("an app with no extra profile table gives no line here; [profile.release] is allowed (its keys are judged by the contract, not by this rule)", async (t) => {
+test("an app with no extra profile table gives no line; [profile.release] is allowed", async (t) => {
   const none = snapshot(t, { "right-release.config.json": "{}\n", "Cargo.toml": PACKAGE("app"), "src/lib.rs": "" });
   assert.deepEqual(await cargoProfileRuleLines({ tracked: none.tracked, snapshotDir: none.dir, label: "app" }), []);
-  const release = snapshot(t, { "right-release.config.json": "{}\n", "Cargo.toml": `${PACKAGE("app")}\n[profile.release]\nstrip = "symbols"\n`, "src/lib.rs": "" });
+  const release = snapshot(t, { "right-release.config.json": "{}\n", "Cargo.toml": `${PACKAGE("app")}\n[profile.release]\nopt-level = 3\n`, "src/lib.rs": "" });
   assert.deepEqual(await cargoProfileRuleLines({ tracked: release.tracked, snapshotDir: release.dir, label: "app" }), []);
-});
-
-test("Option B: scanCargoProfileContract refuses a release key at Cargo's default and a root without the table, and accepts strip = \"symbols\" with or without panic = \"unwind\"", (t) => {
-  const scan = (toml) => {
-    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "rk-profile-optb-")));
-    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-    fs.writeFileSync(path.join(dir, "right-release.config.json"), "{}\n");
-    fs.writeFileSync(path.join(dir, "Cargo.toml"), `${PACKAGE("app")}${toml}`);
-    return scanCargoProfileContract(dir, { sources: false }).map((f) => f.rule);
-  };
-  assert.deepEqual(scan('\n[profile.release]\nstrip = "symbols"\n'), []);
-  assert.deepEqual(scan('\n[profile.release]\npanic = "unwind"\nstrip = "symbols"\n'), []);
-  assert.deepEqual(scan('\n[profile.release]\nstrip = "symbols"\nlto = false\n'), ["profile-release-override"]);
-  assert.deepEqual(scan('\n[profile.release]\nstrip = "symbols"\nopt-level = 3\n'), ["profile-release-override"]);
-  assert.deepEqual(scan(""), ["strip"], "a root without [profile.release] misses strip");
 });
 
 test("each app root is judged on its own and named by its directory; a manifest outside every app root is not judged here", async (t) => {

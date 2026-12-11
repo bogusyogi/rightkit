@@ -11,6 +11,7 @@ const invokedDirectly = (() => {
 // Only non-stage maintenance subcommands (e.g. `check`, `install-hook`) still dispatch cleanly.
 if (invokedDirectly) {
   const argv = process.argv.slice(2);
+  if (argv[0] === "check") process.exit(runGoDoor(["--to", "check", ...argv.slice(1)]));
   if (argv.includes("--to") || argv.some((a) => a.startsWith("--to=")) || wantsGoGate(argv)) {
     process.exit(runGoDoor(argv));
   }

@@ -1,13 +1,15 @@
 # Relay for direct publication (rightkit#1341). publish.yml runs that qualify-direct.yml dispatches with its workflow token raise
-# no workflow_run event, so publish-direct.yml never starts for them on its own. When a qualify-direct run finishes (or a maintainer dispatches it) this names each green
+# no workflow_run event, so publish-direct.yml never starts for them on its own. Every few minutes this names each green
 # workflow_dispatch publish.yml run on main from the last day that has no publish-direct run yet to publish-direct.yml's own
 # workflow_dispatch (a workflow-token dispatch does start a run). It carries no authority: the uploader re-reads the named run
 # through the API and refuses anything but a green publish.yml run on main at that sha and attempt.
-# It has no schedule (no cron starts a workflow here); a finished qualify-direct run starts the relay, and a
+# GitHub's cron is best effort (it may not fire for long stretches), so a finished qualify-direct run also starts the relay, and a
 # relay run keeps passing every minute until no publish.yml run is queued or running, so each publication is relayed as it goes green.
 name: publish-relay
 
 on:
+  schedule:
+    - cron: "*/5 * * * *"
   workflow_run:
     workflows: [qualify-direct]
     types: [completed]

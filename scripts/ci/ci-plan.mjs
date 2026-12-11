@@ -14,12 +14,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { planHost, planHygiene, requiredShardCommands, resolveDispatchRequest, scanBase, selectionArgs, shardsConfig } from "./shards.mjs";
+import { claimDigest, claimIdentity, claimKey } from "./rightkit-dispatch.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CI_SCOPE = "rust:rightkit-decimal";
 const RUNNERS = [
   { key: "windows", host: "windows", label: "windows-2025" },
-  { key: "macos", host: "macos", label: "macos-15" },
+  { key: "macos", host: "macos", label: "xcode-27" },
 ];
 const argOf = (flag) => { const i = process.argv.indexOf(flag); return i > 0 ? process.argv[i + 1] : undefined; };
 const isSha = (value) => /^[0-9a-f]{40}$/i.test(value ?? "");
@@ -48,31 +49,50 @@ function gatePlan(host, extra) {
   return plan;
 }
 
-// A dispatch carries the commit and tree the broker admitted (expected_sha, expected_tree) and its correlation id. Nothing is signed: the run
-// checks that the checkout it got is exactly that commit and tree, and the planned scope is the named fixture.
-function verifyDispatch(request) {
+async function verifyDispatch(request) {
   if (request.kind !== "select" || request.source !== "units" || request.tokens !== CI_SCOPE) throw new Error("CI admission accepts only the exact named fixture scope");
+  const sha = git("rev-parse", "HEAD").stdout.trim();
+  if (sha !== process.env.GITHUB_SHA || process.env.GITHUB_REPOSITORY !== "bogusyogi/rightkit") throw new Error("CI admission repository or commit mismatch");
   const readGit = (...args) => { const result = git(...args); if (result.status !== 0) throw new Error("cannot read committed CI admission input"); return result.stdout.trim(); };
-  const sha = readGit("rev-parse", "HEAD");
-  const tree = readGit("rev-parse", "HEAD^{tree}");
-  if (process.env.GITHUB_REPOSITORY !== "bogusyogi/rightkit" || sha !== process.env.GITHUB_SHA) throw new Error("CI admission repository or commit mismatch");
-  if (!isSha(process.env.RK_EXPECTED_SHA) || sha !== process.env.RK_EXPECTED_SHA) throw new Error("CI admission: the checkout is not the commit the dispatch named (expected_sha)");
-  if (!isSha(process.env.RK_EXPECTED_TREE) || tree !== process.env.RK_EXPECTED_TREE) throw new Error("CI admission: the checkout's tree is not the tree the dispatch named (expected_tree)");
-  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(process.env.RK_REQUEST_ID ?? "")) throw new Error("CI admission: the dispatch carries no valid request id");
+  const { verifyCiCompileProof } = await import("../../packages/release/ci-compile-admission.mjs");
+  const proof = verifyCiCompileProof(process.env.RK_COMPILE_PROOF ?? "", { sha, scope: CI_SCOPE, git: readGit });
+  const identity = claimIdentity({ repo: "bogusyogi/rightkit", workflow: "ci.yml", sha, tree: proof.tree, registry: "ci", unit: proof.scopeSha256, version: sha, allow: {} });
+  const key = claimKey(identity);
+  const token = process.env.GITHUB_TOKEN;
+  if (!token || !process.env.GITHUB_RUN_ID || !process.env.GITHUB_RUN_ATTEMPT || !process.env.RK_REQUEST_ID) throw new Error("CI claim verification is missing run context");
+  const api = async (endpoint) => {
+    const response = await fetch(`https://api.github.com/repos/bogusyogi/rightkit/${endpoint}`, { headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "User-Agent": "rightkit-ci-admission" }, signal: AbortSignal.timeout(10_000) });
+    if (!response.ok) throw new Error("CI claim cannot be read from GitHub");
+    return response.json();
+  };
+  // Dispatcher records the run after POST; native fanout waits for that authenticated claim rather than racing it.
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const ref = await api(`git/ref/${key}`);
+    const revision = ref?.object?.sha;
+    if (!/^[0-9a-f]{40}$/.test(revision ?? "") || ref?.object?.type !== "commit") throw new Error("CI claim ref is invalid");
+    const commit = await api(`git/commits/${revision}`);
+    let claim; try { claim = JSON.parse(commit.message); } catch { throw new Error("CI claim is malformed"); }
+    if (claim?.key !== key || claim?.identityDigest !== claimDigest(identity) || claimDigest(claim.identity) !== claimDigest(identity) || claim.requestId !== process.env.RK_REQUEST_ID || claim.effect?.workflow !== "ci.yml" || claim.effect?.token !== claim.requestId) throw new Error("CI claim identity or request does not match");
+    if (claim.state === "dispatched") {
+      if (String(claim.run?.id) !== process.env.GITHUB_RUN_ID || String(claim.run?.attempt) !== process.env.GITHUB_RUN_ATTEMPT) throw new Error("CI claim names another run or attempt");
+      return;
+    }
+    if (claim.state !== "sending") throw new Error("CI claim is not in sending state");
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  throw new Error("CI claim did not record this run before the admission deadline");
 }
 
 async function main() {
   const event = process.env.GITHUB_EVENT_NAME ?? "push";
-  // The gate starts CI with only request_id, expected_sha and expected_tree; a dispatch that names no scope is that one, so it runs the named fixture scope.
-  const named = [process.env.RK_UNITS, process.env.RK_UNITS_FILE, process.env.RK_ALL_UNITS_EXCEPTION].some((value) => String(value ?? "").trim());
   const request = event === "workflow_dispatch" ? resolveDispatchRequest({
-    units: named ? process.env.RK_UNITS : CI_SCOPE, unitsFile: process.env.RK_UNITS_FILE, exceptionId: process.env.RK_ALL_UNITS_EXCEPTION,
+    units: process.env.RK_UNITS, unitsFile: process.env.RK_UNITS_FILE, exceptionId: process.env.RK_ALL_UNITS_EXCEPTION,
     read: (file) => fs.readFileSync(path.join(ROOT, file), "utf8"),
     isTracked: (file) => git("ls-files", "--error-unmatch", "--", file).status === 0,
   }) : null;
   if (process.argv.includes("--verify-admission")) {
     if (!request) throw new Error("CI admission requires a workflow dispatch");
-    verifyDispatch(request);
+    await verifyDispatch(request);
     return;
   }
   if (request && (request.kind !== "select" || request.source !== "units" || request.tokens !== CI_SCOPE)) throw new Error("CI admission accepts only the exact named fixture scope");

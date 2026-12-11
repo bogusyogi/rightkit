@@ -3,10 +3,6 @@
 //! In the app: `static BUILD: ... = rightkit_identity::build_identity!();` after a `build.rs` that
 //! calls [`build_script::emit`] (or sets the same variables another way). Unset variables become
 //! `unknown`.
-//!
-//! The commit, the dirty flag and the build time are never compiled in: they would make every
-//! commit a different build. The compile-time values are the profile and the channel; the rest come
-//! from [`BuildIdentity::with_runtime_override`] when the running app supplies them.
 
 use serde::{Deserialize, Serialize};
 
@@ -96,11 +92,11 @@ fn parse_bool(v: Option<&str>) -> bool {
 macro_rules! build_identity {
     () => {
         $crate::BuildIdentity::from_compile_time(
-            None,
-            None,
+            option_env!("RIGHTKIT_GIT_REV"),
+            option_env!("RIGHTKIT_GIT_DIRTY"),
             option_env!("RIGHTKIT_BUILD_PROFILE"),
             option_env!("RIGHTKIT_CHANNEL"),
-            None,
+            option_env!("RIGHTKIT_BUILD_UTC"),
             env!("CARGO_PKG_VERSION"),
         )
     };
@@ -132,24 +128,91 @@ pub fn utc_stamp(unix: u64) -> String {
     )
 }
 
-/// For a `build.rs`: prints `cargo:rustc-env` lines for the build profile and the channel. A
-/// variable already set in the environment wins over the value computed here. It runs no `git` and
-/// reads no clock: the commit, the dirty flag and the build time are not compile-time inputs, so
-/// one source tree is one build; supply them at run time through
-/// [`BuildIdentity::with_runtime_override`].
+/// For a `build.rs`: prints `cargo:rustc-env` lines for the five variables. A variable already
+/// set in the environment wins over the value computed here. Runs `git` when it is on PATH.
 pub mod build_script {
     use super::*;
+    use std::process::Command;
+
+    fn git(args: &[&str]) -> Option<String> {
+        // windowless: runs inside build.rs (cargo build script), never from a GUI process
+        let out = Command::new("git").args(args).output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
 
     pub fn emit() {
+        let rev = std::env::var(ENV_GIT_REV)
+            .ok()
+            .or_else(|| git(&["rev-parse", "HEAD"]))
+            .unwrap_or_else(|| "unknown".into());
+        let dirty = std::env::var(ENV_GIT_DIRTY).ok().unwrap_or_else(|| {
+            match git(&["status", "--porcelain"]) {
+                Some(s) if !s.is_empty() => "1".into(),
+                _ => "0".into(),
+            }
+        });
         let profile = std::env::var(ENV_PROFILE)
             .ok()
             .or_else(|| std::env::var("PROFILE").ok())
             .unwrap_or_else(|| "unknown".into());
         let channel = std::env::var(ENV_CHANNEL).unwrap_or_else(|_| "dev".into());
+        let utc = std::env::var(ENV_UTC).unwrap_or_else(|_| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            utc_stamp(now)
+        });
+        println!("cargo:rustc-env={ENV_GIT_REV}={rev}");
+        println!("cargo:rustc-env={ENV_GIT_DIRTY}={dirty}");
         println!("cargo:rustc-env={ENV_PROFILE}={profile}");
         println!("cargo:rustc-env={ENV_CHANNEL}={channel}");
-        for v in [ENV_PROFILE, ENV_CHANNEL] {
+        println!("cargo:rustc-env={ENV_UTC}={utc}");
+        for v in [
+            ENV_GIT_REV,
+            ENV_GIT_DIRTY,
+            ENV_PROFILE,
+            ENV_CHANNEL,
+            ENV_UTC,
+        ] {
             println!("cargo:rerun-if-env-changed={v}");
+        }
+        watch_git();
+    }
+
+    /// Resolve the real git directory (a worktree or submodule `.git` is a file) and watch HEAD,
+    /// the ref HEAD names, `packed-refs` and the index, so a commit on an unchanged branch and
+    /// working-tree status changes rerun the script.
+    fn watch_git() {
+        let Some(git_dir) = git(&["rev-parse", "--absolute-git-dir"]).map(std::path::PathBuf::from)
+        else {
+            println!("cargo:rerun-if-changed=.git/HEAD");
+            return;
+        };
+        let common = git(&["rev-parse", "--git-common-dir"])
+            .map(std::path::PathBuf::from)
+            .map(|p| if p.is_absolute() { p } else { git_dir.join(p) })
+            .unwrap_or_else(|| git_dir.clone());
+        let head = git_dir.join("HEAD");
+        println!("cargo:rerun-if-changed={}", head.display());
+        if let Some(r) = std::fs::read_to_string(&head)
+            .ok()
+            .and_then(|t| t.trim().strip_prefix("ref:").map(|r| r.trim().to_string()))
+        {
+            println!("cargo:rerun-if-changed={}", common.join(&r).display());
+            println!("cargo:rerun-if-changed={}", git_dir.join(&r).display());
+        }
+        println!(
+            "cargo:rerun-if-changed={}",
+            common.join("packed-refs").display()
+        );
+        println!("cargo:rerun-if-changed={}", git_dir.join("index").display());
+        // Unstaged edits change `dirty` without touching the index.
+        for p in ["src", "Cargo.toml", "build.rs"] {
+            println!("cargo:rerun-if-changed={p}");
         }
     }
 }

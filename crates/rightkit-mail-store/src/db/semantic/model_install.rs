@@ -43,8 +43,8 @@ pub const DOWNLOAD_BASE_URL: Option<&str> = option_env!("RIGHTKIT_EMBED_MODEL_UR
 static HOST_BASE_URL: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
 
 /// Let the host choose the download base URL, for a build pipeline that names its own variable:
-/// call once at start-up, before the first [`download_base_url`], with the host's value (a URL the
-/// host baked in at its own build, or read at run time). `None` keeps [`DOWNLOAD_BASE_URL`]. Returns
+/// call once at start-up, before the first [`download_base_url`], with the host's value (for
+/// example `option_env!("MYAPP_EMBED_MODEL_URL")`). `None` keeps [`DOWNLOAD_BASE_URL`]. Returns
 /// `false` when a value was already set.
 pub fn set_download_base_url(url: Option<&'static str>) -> bool {
     HOST_BASE_URL.set(url).is_ok()

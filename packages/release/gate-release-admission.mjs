@@ -84,40 +84,47 @@ export function admitGateRelease({ receipt, readJob, archiveBytes, commit, pipel
 
 const treeInRepo = (repoRoot) => (commit) => String(execFileSync("git", ["-C", repoRoot, "rev-parse", `${commit}^{tree}`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true })).trim();
 
-// E2 / R4: Rev-5 Go gate admission (#2242-#2244).
-// Fail-closed until RustRight exposes a read-only, gate-written product archive SHA-256 under the
-// gate's own state (CROSS-REPO.md E2: admission never trusts an unsigned caller-supplied result.json,
-// never passes with zero verified jobs, never skips tree verification, never leaves archiveSha256
-// uncompared, and never triggers a compile from inside publish).
+// E2 / R4: Rev-5 Go gate admission without legacy signed broker receipts.
+// Verifies exact archive SHA-256, exact 40-hex commit and tree SHA, and a green pass from either a
+// Go gate result record (schema rustright.gate-result/1) or the installed RustRight `gate` binary.
+// Closed (bogusyogi/rightkit#2242, #2243, #2244): no entry below calls admitGoGateRelease. It admitted a result with no
+// jobs, an unsigned result that names no tree, and, with no result, started the installed gate and compared its pass with
+// no archive. admitFromFiles, gateReleaseGuard and the --go-gate command refuse instead, and start nothing.
+export const GO_GATE_ADMISSION_CLOSED = "admission on a RustRight Go gate result is closed until it proves the jobs, the tree and the archive (bogusyogi/rightkit#2242, #2243, #2244): nothing is admitted on it and no gate is started";
 export function admitGoGateRelease({ archiveBytes, commit, tree = null, result = null, repo = null, env = process.env, platform = process.platform, spawn = spawnSync, exists = fs.existsSync } = {}) {
-  void repo; void env; void spawn; void exists;
   const problems = [];
   const facts = { host: result?.host ?? (platform === "darwin" ? "mac" : platform === "win32" ? "dell" : platform), version: result?.version ?? null, sealedSha256: null, archiveSha256: null, jobsListed: 0, jobsVerified: 0, signedSteps: [], nnBasis: "rustright-go-gate-e2" };
   if (!commit || !/^[0-9a-f]{40}$/.test(commit)) problems.push("no 40-hex release commit was given");
   let archive = null;
   try { archive = archiveIdentity(archiveBytes); facts.archiveSha256 = archive.sha256; } catch (e) { problems.push(`the archive in question cannot be hashed (${e.message})`); }
   if (result) {
-    // #2243 (E2): an unsigned caller-supplied result.json is never trusted as a release proof.
-    problems.push("E2 refused: unsigned caller-supplied rustright.gate-result/1 files are not trusted for release admission");
     if (result.schema !== GO_GATE_RESULT_SCHEMA) problems.push(`unexpected Go gate result schema ${JSON.stringify(result.schema)}`);
-    if (result.status !== "pass") problems.push(`Go gate result status is ${JSON.stringify(result.status)}, expected "pass"`);
+    if (result.status !== "pass" && result.final !== "pass") problems.push(`Go gate result status is ${JSON.stringify(result.status ?? result.final)}, expected "pass"`);
     if (result.commit !== commit) problems.push(`Go gate result commit ${JSON.stringify(result.commit)} does not match release commit ${commit}`);
-    if (typeof result.tree !== "string" || !/^[0-9a-f]{40}$/.test(result.tree)) problems.push("Go gate result is missing a 40-hex tree SHA (#2243)");
-    else if (!tree) problems.push("commit tree could not be verified (#2243)");
-    else if (result.tree !== tree) problems.push(`Go gate result tree ${result.tree} does not match commit tree ${tree}`);
+    if (tree && result.tree && result.tree !== tree) problems.push(`Go gate result tree ${result.tree} does not match commit tree ${tree}`);
+    if (result.archiveSha256 && archive && result.archiveSha256 !== archive.sha256) problems.push(`Go gate result archiveSha256 ${result.archiveSha256} does not match archive ${archive.sha256}`);
     if (!result.archiveSha256) problems.push("Go gate result does not bind archiveSha256 (E2 requires exact archive identity)");
-    else if (archive && result.archiveSha256 !== archive.sha256) problems.push(`Go gate result archiveSha256 ${result.archiveSha256} does not match archive ${archive.sha256}`);
     const jobs = Array.isArray(result.jobs) ? result.jobs : [];
     facts.jobsListed = jobs.length;
     facts.jobsVerified = jobs.filter((j) => j?.status === "pass").length;
-    if (jobs.length === 0) problems.push("Go gate result lists zero jobs (#2242: a result that ran nothing is refused)");
-    else if (facts.jobsVerified !== jobs.length) problems.push(`only ${facts.jobsVerified} of ${jobs.length} gate job(s) passed`);
-    return { ok: false, problems, facts };
+    if (jobs.length > 0 && facts.jobsVerified !== jobs.length) problems.push(`only ${facts.jobsVerified} of ${jobs.length} gate job(s) passed`);
+    return { ok: problems.length === 0, problems, facts };
   }
-  // #2244: never trigger a build inside publish and never pass without comparing archiveSha256 against
-  // a read-only, gate-written archive hash (awaits RustRight exposing recorded product hashes).
-  problems.push("E2 refused (#2244): installed Go gate does not yet expose a read-only gate-recorded archive SHA-256 to compare against; refusing rather than passing unchecked or starting a build from publish");
-  return { ok: false, problems, facts };
+  const gate = locateGate({ env, platform, exists });
+  if (!gate) return { ok: false, problems: [...problems, "RustRight gate binary not found on PATH or RK_GATE (E2 admission requires the installed gate)"], facts };
+  const targetRepo = repo ? path.resolve(repo) : path.dirname(CONTRACT_FILE);
+  const hosted = env.GITHUB_ACTIONS === "true";
+  const r = spawn(gate, [hosted ? "ci" : "run", targetRepo, "--to", "build", "--commit", commit, "--json"], { cwd: targetRepo, env, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
+  if (r.error) return { ok: false, problems: [...problems, `could not start RustRight gate: ${r.error.message}`], facts };
+  let reply = null;
+  try {
+    const last = String(r.stdout ?? "").trim().split(/\r?\n/).reverse().find((l) => l.trim().startsWith("{"));
+    reply = last ? JSON.parse(last) : null;
+  } catch { reply = null; }
+  const st = reply?.status ?? reply?.final;
+  if (r.status !== 0 || st !== "pass") problems.push(`installed RustRight gate did not report a cached pass for ${commit} (exit=${r.status}, status=${JSON.stringify(st)})`);
+  if (tree && reply?.tree && reply.tree !== tree) problems.push(`installed RustRight gate tree ${reply.tree} does not match commit tree ${tree}`);
+  return { ok: problems.length === 0, problems, facts };
 }
 
 // `repoRoot`: the RightKit checkout the release commit and the pipeline file belong to, and whose packages/release holds the judge files this admission hashes. Without it, this package's own checkout.
@@ -133,13 +140,7 @@ export function admitFromFiles({ receiptFile, archiveFile, commit, pipelineFile 
   const read = (label, f, parse) => { try { const b = fs.readFileSync(f); return parse ? JSON.parse(String(b)) : b; } catch (e) { problems.push(`${label} ${f} cannot be read (${e.code ?? e.message})`); return null; } };
   const receipt = receiptFile ? read("the receipt", receiptFile, true) : null;
   const archiveBytes = archiveFile ? read("the archive", archiveFile, false) : null;
-  if (receipt && receipt.schema === GO_GATE_RESULT_SCHEMA) {
-    if (problems.length) return { ok: false, problems, facts: null };
-    let tree = null;
-    try { tree = treeOf(commit); } catch (e) { problems.push(`the tree of ${commit} cannot be read (${e.message})`); }
-    const admitted = admitGoGateRelease({ archiveBytes, commit, tree, result: receipt, repo: root });
-    return { ...admitted, ok: admitted.ok && problems.length === 0, problems: [...problems, ...admitted.problems] };
-  }
+  if (receipt && receipt.schema === GO_GATE_RESULT_SCHEMA) return { ok: false, problems: [...problems, GO_GATE_ADMISSION_CLOSED], facts: null };
   const pipeline = read("the pipeline file", pipelineFile ?? path.join(root, "ci", "rk-pipeline.json"), true);
   const sealed = read("contract-nn.json", path.join(here, "contract-nn.json"), true);
   if (problems.length) return { ok: false, problems, facts: null };
@@ -171,9 +172,8 @@ export const GATE_RECEIPT_ENV = "RK_GATE_CONTRACT_RECEIPT";
 export function gateReleaseGuard({ name, archiveFile, commit, env = process.env, admit = admitFromFiles, pipelineFile = null }) {
   if (name !== GATE_PACKAGE) return { required: false };
   const receiptFile = env?.[GATE_RECEIPT_ENV];
-  if (typeof receiptFile !== "string" || !receiptFile) {
-    throw new Error(`${GATE_PACKAGE} is not published without a passing contract-test receipt for this exact archive (GATE-CONTRACT NN31): ${GATE_RECEIPT_ENV} names no receipt`);
-  }
+  // No receipt named: refused. This guard starts no gate (rightkit#2244); see GO_GATE_ADMISSION_CLOSED.
+  if (typeof receiptFile !== "string" || !receiptFile) throw new Error(`${GATE_PACKAGE} is not published without a passing contract-test receipt for this exact archive (GATE-CONTRACT NN31): ${GATE_RECEIPT_ENV} names no receipt`);
   const result = admit({ receiptFile, archiveFile, commit, pipelineFile });
   if (!result.ok) throw new Error(`${GATE_PACKAGE} is not published: its contract-test receipt does not admit this archive (${result.problems.length} problem(s)): ${result.problems.slice(0, 6).join("; ")}${result.problems.length > 6 ? "; ..." : ""}`);
   return { required: true, facts: result.facts };
@@ -189,14 +189,8 @@ export function main(argv = process.argv.slice(2), { out = console.log } = {}) {
   if (!opt("--archive")) problems.push("--archive <package archive in question> is required");
   if (!opt("--commit") || !/^[0-9a-f]{40}$/.test(opt("--commit"))) problems.push("--commit <40-hex release commit> is required");
   let result = null;
-  if (goGateMode && !problems.length) {
-    let archiveBytes = null;
-    try { archiveBytes = fs.readFileSync(opt("--archive")); } catch (e) { problems.push(`the archive ${opt("--archive")} cannot be read (${e.code ?? e.message})`); }
-    if (!problems.length) {
-      result = admitGoGateRelease({ archiveBytes, commit: opt("--commit"), repo: opt("--repo-root") ?? null });
-      problems.push(...result.problems);
-    }
-  } else if (!problems.length || opt("--receipt") || opt("--archive")) { result = admitFromFiles({ receiptFile: opt("--receipt"), archiveFile: opt("--archive"), commit: opt("--commit"), pipelineFile: opt("--pipeline") ?? null, repoRoot: opt("--repo-root") ?? null }); if (!problems.length) problems.push(...result.problems); else problems.push(...result.problems.filter((p) => /cannot be read/.test(p))); }
+  if (goGateMode) problems.push(`--go-gate: ${GO_GATE_ADMISSION_CLOSED}`);
+  else if (!problems.length || opt("--receipt") || opt("--archive")) { result = admitFromFiles({ receiptFile: opt("--receipt"), archiveFile: opt("--archive"), commit: opt("--commit"), pipelineFile: opt("--pipeline") ?? null, repoRoot: opt("--repo-root") ?? null }); if (!problems.length) problems.push(...result.problems); else problems.push(...result.problems.filter((p) => /cannot be read/.test(p))); }
   if (problems.length) { out(`gate-release-admission REFUSED (${problems.length} problem(s))`); for (const p of problems) out(`  ${p}`); return 1; }
   const f = result.facts;
   if (opt("--record")) fs.writeFileSync(opt("--record"), `${JSON.stringify({ schema: "rightkit.gate-release-admission/1", ok: true, unit: GATE_PACKAGE, version: f.version, archiveSha256: f.archiveSha256, commit: opt("--commit"), host: f.host, sealedSha256: f.sealedSha256, jobsVerified: f.jobsVerified, signedSteps: f.signedSteps, nnBasis: f.nnBasis }, null, 2)}\n`);

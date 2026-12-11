@@ -7,6 +7,7 @@ import { resolveExecutor as defaultResolveExecutor } from "./gate-executor.mjs";
 import { directPlatform, realCargoOf } from "./managed-cargo.mjs";
 import { defaultSpawnAsync, sidecarBoundCrate } from "./deterministic-scans.mjs";
 import { gateStateDir } from "./gate-stages.mjs";
+import { ProvenanceError } from "./receipt-signature.mjs";
 import { resolveBrokerClient as defaultResolveBrokerClient } from "./broker-client.mjs";
 import { directCargoPath } from "./managed-cargo.mjs";
 import { seamEnv, verdictForRun } from "./gate-seam.mjs";
@@ -18,10 +19,46 @@ export const ROUTE_CODES = Object.freeze({
   notClippy: "RK_CLIPPY_NOT_CLIPPY", messageFormat: "RK_CLIPPY_MESSAGE_FORMAT", targetDir: "RK_CLIPPY_TARGET_DIR", config: "RK_CLIPPY_CONFIG", toolchain: "RK_CLIPPY_TOOLCHAIN_OVERRIDE",
   fix: "RK_CLIPPY_FIX", unstable: "RK_CLIPPY_UNSTABLE", chdir: "RK_CLIPPY_CHDIR", manifestAbsolute: "RK_CLIPPY_MANIFEST_ABSOLUTE", manifestEscapes: "RK_CLIPPY_MANIFEST_ESCAPES",
   outputInSnapshot: "RK_CLIPPY_OUTPUT_IN_SNAPSHOT", brokerUnavailable: "RK_CLIPPY_BROKER_UNAVAILABLE", hostUnsupported: "RK_CLIPPY_HOST_UNSUPPORTED",
-  sidecarBound: "RK_CLIPPY_SIDECAR_BOUND", toolchainUnreadable: "RK_CLIPPY_TOOLCHAIN_UNREADABLE",
+  sidecarBound: "RK_CLIPPY_SIDECAR_BOUND", receiptEvidence: "RK_CLIPPY_RECEIPT_EVIDENCE", toolchainUnreadable: "RK_CLIPPY_TOOLCHAIN_UNREADABLE",
 });
 
 const sha256 = (v) => crypto.createHash("sha256").update(v).digest("hex");
+const refuse = (code, message) => { throw new ProvenanceError(code, message); };
+const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const isU64 = (v) => Number.isSafeInteger(v) && v >= 0;
+const isToolchainUnknown = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 2 && v.state === "UNKNOWN" && typeof v.reason === "string" && v.reason !== "";
+
+const STAGE_EVIDENCE_SCHEMA = "rustright.stage-evidence/1";
+
+function verifyAttributionDetail(receipt, bytes) {
+  const compact = receipt?.attribution;
+  if (!isRecord(compact)) refuse("evidence", "the receipt carries no attribution");
+  const descriptor = compact.detail;
+  if (!isRecord(descriptor) || typeof descriptor.sha256 !== "string" || typeof descriptor.path !== "string") refuse("detail", "the attribution names no evidence file");
+  if (sha256(bytes) !== descriptor.sha256) refuse("detail", "the evidence file is not the one the receipt signed");
+  let document;
+  try { document = JSON.parse(Buffer.from(bytes).toString("utf8")); } catch { refuse("malformed", "the evidence file is not JSON"); }
+  if (!isRecord(document) || document.schema !== STAGE_EVIDENCE_SCHEMA) refuse("schema", "unknown stage evidence schema");
+  if (typeof document.id !== "string" || document.id !== receipt.id) refuse("job", "the evidence file is for another request");
+  if (typeof document.toolchain !== "string" || document.toolchain !== receipt.toolchain) refuse("evidence", "the evidence file names another toolchain than the receipt");
+  const attribution = document.attribution;
+  if (!isRecord(attribution) || attribution.available !== true) refuse("evidence", "the evidence file holds no available attribution");
+  if (!isU64(attribution.truncated)) refuse("evidence", "the evidence file does not say whether the attribution is complete");
+  if (attribution.truncated !== 0 || compact.truncated !== 0) refuse("truncated", "the attribution is truncated or its completeness is not stated");
+  const rows = attribution.units;
+  if (!Array.isArray(rows)) refuse("evidence", "the evidence file holds no unit rows");
+  const packages = new Set(); let errors = 0; let warnings = 0; let other = 0; let fresh = 0; let failedUnits = 0;
+  for (const row of rows) {
+    const text = (name) => (isRecord(row) && typeof row[name] === "string" && row[name] !== "" ? row[name] : null);
+    const count = (name) => (isRecord(row) && isU64(row[name]) ? row[name] : null);
+    const [pkg, target, kind, e, w] = [text("package"), text("target"), text("kind"), count("errors"), count("warnings")];
+    if (pkg === null || target === null || kind === null || e === null || w === null) refuse("evidence", "a unit row lacks its package, target, kind, errors or warnings");
+    packages.add(pkg); errors += e; warnings += w; other += count("otherMessages") ?? 0; fresh += row.fresh === true ? 1 : 0; failedUnits += e > 0 ? 1 : 0;
+  }
+  const derived = { units: rows.length, packages: packages.size, errors, warnings, otherMessages: other, freshUnits: fresh };
+  for (const [name, value] of Object.entries(derived)) if (compact[name] !== value) refuse("evidence", `the receipt's compact attribution ${name} disagrees with the evidence file's rows`);
+  return { rows, failedUnits };
+}
 
 const posix = (p) => String(p).replaceAll("\\", "/");
 const text = (r) => String(r?.stdout ?? "");
@@ -206,6 +243,29 @@ export function summarizeRun({ messages, stderr = "", exit = null, signal = null
               : run.buildFinished === null ? "not claimed: cargo reported no build-finished message"
                 : "every requested unit ran; some failed";
   return { aggregate, complete, completeness, units, blocked, failedPackages: [...failedNames].sort(), diagnostics: run.diagnostics, artifacts: run.artifacts, buildFinished: run.buildFinished };
+}
+
+export function routeFromBrokerReceipt(receipt, detailBytes = null) {
+  const problems = [];
+  const attribution = receipt?.attribution;
+  const toolchain = typeof receipt?.toolchain === "string" && receipt.toolchain.trim() ? receipt.toolchain : null;
+  let rows = null; let failedUnits = 0;
+  if (!attribution || typeof attribution !== "object") problems.push("the receipt carries no attribution");
+  else if (attribution.available !== true) problems.push(`the receipt's attribution is unavailable (${attribution.reason ?? "no reason"})`);
+  else if (detailBytes === null || detailBytes === undefined) problems.push("the receipt's attribution is compact counts only and no detail file was supplied: counts alone cannot satisfy attribution");
+  else {
+    try { ({ rows, failedUnits } = verifyAttributionDetail(receipt, detailBytes)); } catch (e) {
+      if (!(e instanceof ProvenanceError)) throw e;
+      problems.push(`the receipt's attribution is not verified against its detail rows (${e.code}: ${e.message})`);
+    }
+  }
+  if (toolchain === null) problems.push(isToolchainUnknown(receipt?.toolchain) ? `the broker could not name the toolchain (${receipt.toolchain.reason}; RK_TOOLCHAIN_IDENTITY_UNAVAILABLE): the identity is UNKNOWN, not evidence` : "the receipt carries no toolchain identity");
+  const units = rows ? rows.map((u) => ({ package: u.package, packageId: u.packageId ?? null, target: u.target, kind: u.kind ?? "", errors: Number(u.errors ?? 0), warnings: Number(u.warnings ?? 0), status: Number(u.errors ?? 0) > 0 ? "failed" : "clean", fresh: u.fresh ?? null })) : [];
+  const exit = receipt?.exit;
+  const exitCode = typeof exit === "number" ? exit : typeof exit?.code === "number" ? exit.code : typeof exit?.status === "number" ? exit.status : null;
+  if (exitCode === null) problems.push("the receipt carries no exit status");
+  const aggregate = problems.length || exitCode !== 0 || failedUnits > 0 ? "FAILED" : "PASSED";
+  return { aggregate, code: problems.length ? ROUTE_CODES.receiptEvidence : null, units, failedUnits, problems, toolchain, complete: aggregate === "PASSED" };
 }
 
 export function sidecarBoundMembers({ scope, dirOf, exists, readFile }) {

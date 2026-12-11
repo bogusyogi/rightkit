@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import zlib from "node:zlib";
+import { canonicalJson } from "./receipt-signature.mjs";
 import { SWAP_HELPER_BIN, SWAP_HELPER_PACKAGE, SWAP_HELPER_RECEIPT } from "./swap-helper-bundle.mjs";
 
 export const CONTENT_DIGEST_DOMAIN = "rightkit-npm-content-v1";
@@ -13,17 +14,6 @@ export function exclusionsFor(unitName) {
 }
 
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
-// The digest's own row encoding, byte for byte what it has always been: rows of [path, type, exec, sha256], strings escaped as \" and \\ and
-// control characters as \u00xx, nothing else. It needs no signature module.
-const rowString = (text) => {
-  let out = '"';
-  for (const ch of text) {
-    const code = ch.codePointAt(0);
-    out += ch === '"' ? '\\"' : ch === "\\" ? "\\\\" : code < 0x20 ? `\\u${code.toString(16).padStart(4, "0")}` : ch;
-  }
-  return `${out}"`;
-};
-export const rowsJson = (rows) => `[${rows.map(([name, type, exec, hash]) => `[${rowString(name)},${rowString(type)},${exec ? "true" : "false"},${rowString(hash)}]`).join(",")}]`;
 const MAX_ARCHIVE_BYTES = 1024 * 1024 * 1024;
 const TYPES = { 0: "file", "\0": "file", 1: "hardlink", 2: "symlink", 5: "directory" };
 
@@ -109,6 +99,6 @@ export function npmContentDigest(tgz, { exclude = [] } = {}) {
     else rows.push(row);
   }
   rows.sort((a, b) => Buffer.compare(Buffer.from(a.path, "utf8"), Buffer.from(b.path, "utf8")));
-  const contentSha256 = sha256(`${CONTENT_DIGEST_DOMAIN}\n${rowsJson(rows.map((r) => [r.path, r.type, r.exec, r.sha256]))}`);
+  const contentSha256 = sha256(`${CONTENT_DIGEST_DOMAIN}\n${canonicalJson(rows.map((r) => [r.path, r.type, r.exec, r.sha256]))}`);
   return { contentSha256, entries: rows.length, excluded };
 }

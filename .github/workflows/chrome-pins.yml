@@ -3,6 +3,11 @@ name: chrome-pins
 # downloads. Apply the result locally: node scripts/chrome-pins.mjs --apply chrome-pins.json
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - crates/rightkit-browser/src/install.rs
+      - packages/qa-chrome/src/install.ts
 permissions:
   contents: read
 jobs:
