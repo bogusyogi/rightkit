@@ -143,7 +143,7 @@ The rules (`right-release check --list` prints their ids and gaps; `scripts/pref
 | `eol-policy` | G04 | a committed blob with CRLF where `.gitattributes` says `eol=lf` |
 | `file-url` | G12 | the `.pathname` of a URL built from `import.meta.url` used as a path (wrong on Windows; use `fileURLToPath`) |
 | `retired-alias` | P11 | an invocation of `rightkit`, the retired name of the RustRight client, outside history |
-| `qa-platform` | G13 | a Rust `"platform:<x>"` requirement that is not `darwin` or `windows` (the test skips forever) |
+| `qa-platform` | G13 | a Rust `"platform:<x>"` requirement that is not `darwin`, `windows` or `linux`, the values rightkit-qa `platform()` returns (the test skips forever) |
 | `test-harness` | G14 | a Cargo `[[test]]` whose file defines `fn main(` but lacks `harness = false` (libtest runs 0 tests) |
 | `scenario-skip` | G15 | a `.scenario(` test that prints SKIP and returns (a skip that reports green) |
 | `release-config` | G16 | `right-release.config.json`, read as data (or a legacy `right-release.config.mjs`): a provider `publish-update.mjs` refuses, an updater `keyFile`, an undefined Cargo profile; JSON that `right-release` cannot load is a finding |

@@ -176,6 +176,9 @@ function* jsonEntries(node, parentKey = null) {
 const jsonKeyOffset = (text, key) => Math.max(0, text.search(new RegExp(`"${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"\\s*:`)));
 const dirOf = (file) => path.posix.dirname(file);
 
+// The values rightkit-qa's util::platform() returns (crates/rightkit-qa/src/util.rs). Linux joined darwin and windows there; O2 qualifies
+// on Linux, so a Linux-only journey is a real requirement, not one that skips forever (rightkit#2225).
+export const QA_PLATFORMS = Object.freeze(["darwin", "windows", "linux"]);
 function qaPlatform({ root, files }) {
   const out = [];
   for (const file of rustFiles(files)) {
@@ -183,8 +186,8 @@ function qaPlatform({ root, files }) {
     if (!text || !text.includes("platform:")) continue;
     for (const m of blankComments(text).matchAll(/([\[,]\s*)"platform:([A-Za-z0-9_-]+)"/g)) {
       m.index += m[1].length; m[0] = m[0].slice(m[1].length); m[1] = m[2];
-      if (m[1] === "darwin" || m[1] === "windows") continue;
-      out.push({ file, subject: `platform:${m[1]}`, problem: `${file}:${lineOf(text, m.index)} requirement ${m[0]} never matches (rightkit-qa platform() is "darwin" or "windows"), so the test skips forever`, fix: `spell it "platform:darwin" or "platform:windows"` });
+      if (QA_PLATFORMS.includes(m[1])) continue;
+      out.push({ file, subject: `platform:${m[1]}`, problem: `${file}:${lineOf(text, m.index)} requirement ${m[0]} never matches (rightkit-qa platform() is "darwin", "windows" or "linux"), so the test skips forever`, fix: `spell it "platform:darwin", "platform:windows" or "platform:linux"` });
     }
   }
   return out;
