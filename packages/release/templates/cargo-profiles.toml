@@ -1,11 +1,16 @@
-# RightKit canonical Cargo profile for every app workspace (Adrian's rulings K7, orthic#35, and P1, orthic#32).
+# RightKit canonical Cargo profile for every app workspace: one release profile for the suite (Adrian's rulings
+# K10 and K17, OWNER-DECISIONS.md in orthic): no LTO, 16 codegen units, symbols stripped (K7, orthic#35).
 # One build output and one warm cache per app per host: every gate compile (clippy, rustdoc, the test compile,
 # build and installer) uses [profile.release] for the host's target. No [profile.dev], [profile.test],
-# [profile.release-iterate], or extra release overrides (lto, codegen-units, opt-level) so cross-app crate
-# seeding hits 100% while preserving K7 bare-minimum hardening.
-# Every workspace's [profile.release] carries exactly these two keys (plus optional Cargo defaults):
-# - panic = "unwind": panic behaviour is identical in every app.
-# - strip = "symbols": function names stripped from shipped release binaries (K7, orthic#35).
+# [profile.release-iterate], and no release override: lto, codegen-units, opt-level, debug, incremental,
+# overflow-checks and debug-assertions pass only when absent or set to Cargo's default (lto = false,
+# codegen-units = 16, opt-level = 3, debug = false or 0, the other three false). Any other key, such as
+# split-debuginfo, is refused at any value. So a release build has no line tables, in the binary or beside it;
+# how a shipped build's crash is decoded without them is orthic#35 item 2.
+# A key changes for every app at once, through a numbered item, never in one app.
+# Every workspace's [profile.release] carries exactly these two keys:
+# - panic = "unwind": panic behaviour is identical in every app. The template's own key; no ruling names it.
+# - strip = "symbols": function names stripped from shipped release binaries (K7 and K17, orthic#35).
 
 [profile.release]
 panic = "unwind"

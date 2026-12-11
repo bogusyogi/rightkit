@@ -12,9 +12,12 @@ const ENV_WINDOW_LINES = 12;
 const SOURCE_SKIP = new Set(["tests", "examples", "benches", "reference"]);
 const ENV_READ = /env::var|var_os|env::set_var|env::remove_var|\benv!\s*\(|option_env!|_env\(|env_var|env_nonempty/;
 
-// Canonical [profile.release] policy (K7 + P1): every workspace uses the exact template keys
-// (`panic = "unwind"`, `strip = "symbols"`) with Cargo's default optimization/LTO/codegen settings
-// so cross-app crate seeding (`seed()`) shares every compiled dependency unit.
+// One release profile for the suite (Adrian's rulings K10 and K17, OWNER-DECISIONS.md in orthic): no LTO, 16
+// codegen units and stripped symbols. Every workspace carries the template's keys (`strip = "symbols"`, K7 and
+// K17; `panic = "unwind"`, the template's own key, which no ruling names). Every other key is refused unless it
+// is listed here at Cargo's default, so an unlisted key such as `split-debuginfo` is refused at any value, and
+// `debug` passes only as false or 0: a release build carries no line tables. A key changes for every app at
+// once, through a numbered item (orthic#36 proposal 125), never in one app.
 const CARGO_RELEASE_DEFAULTS = Object.freeze({
   "opt-level": 3,
   lto: false,
@@ -58,7 +61,7 @@ export function checkManifestProfiles(manifest, template, file) {
     for (const [key, value] of Object.entries(profiles.release)) {
       if (key in required) continue;
       if (key in CARGO_RELEASE_DEFAULTS && (value === CARGO_RELEASE_DEFAULTS[key] || (key === "debug" && value === 0))) continue;
-      finding("profile-release-override", `[profile.release] sets ${key} = ${show(value)}; non-default release overrides break cross-app crate seeding (P1/K7) — remove it`);
+      finding("profile-release-override", `[profile.release] sets ${key} = ${show(value)}; the suite has one release profile (K10, K17), and a key outside it also splits cross-app crate seeding; remove it`);
     }
   }
   if (RETIRED_PROFILE in profiles) finding("retired-profile", `[profile.${RETIRED_PROFILE}] is retired; delete it and its package overrides`);
