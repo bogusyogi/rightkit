@@ -4,7 +4,7 @@
 //   kind "swift-host"      `swift test` on Windows and macOS hosts for chosen packages (#437)
 //   kind "dispatch-matrix" workflow_dispatch inputs -> plan job -> per-item matrix jobs -> collect job (#437)
 //
-// GATE-CONTRACT GC-T24: no push, pull request or schedule starts CI. `on.push` and `on.pull_request` stay valid manifest
+// GATE-CONTRACT GC-T25: no push, pull request or schedule starts CI. `on.push` and `on.pull_request` stay valid manifest
 // fields and are not rendered. A custom or swift-host workflow renders only `workflow_dispatch` with the gate's three required
 // inputs (request_id, expected_sha, expected_tree); its checkout takes inputs.expected_sha and the job's first step stops
 // when the tree is not inputs.expected_tree. A dispatch-matrix workflow is dispatch-only already and keeps its own inputs.
@@ -512,7 +512,7 @@ function isGated(config) {
   return config.kind === "custom" || config.kind === "swift-host";
 }
 
-// `on.push` and `on.pull_request` are accepted and never rendered (GC-T24): the workflow starts only by dispatch.
+// `on.push` and `on.pull_request` are accepted and never rendered (GC-T25): the workflow starts only by dispatch.
 function triggerLines(manifest, config, name) {
   const lines = ["on:", "  workflow_dispatch:"];
   if (config.kind === "dispatch-matrix") {

@@ -7,7 +7,7 @@
 //
 // A newer gate dispatch on the default branch cancels an older dispatched run of the
 // same workflow when that run has only just started, has not started at all, or
-// already has a failed job (GC-T24: no push, pull request or schedule starts CI, so
+// already has a failed job (GC-T25: no push, pull request or schedule starts CI, so
 // the dispatched runs of the workflow on the branch are the runs compared). A run
 // that is past the grace fraction of the median successful duration is left to
 // finish; the new run's `ci` job waits for it through a

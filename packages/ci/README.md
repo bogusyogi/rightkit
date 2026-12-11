@@ -21,7 +21,7 @@ Public-repository-only GitHub Actions workflow layer for Right Suite products. T
 
 `install` and `sync` refuse private, internal and unconfirmed-visibility repositories. There is no override flag.
 
-## Triggers: gate-dispatched, never push, pull request or schedule (GC-T24)
+## Triggers: gate-dispatched, never push, pull request or schedule (GC-T25)
 
 No rendered workflow starts on `push`, `pull_request` or `schedule` (Adrian, 2026-12-11: "i don't want auto on main either"). The `ci`, `qualification`, `package-smoke`, `swift-check` and node `release-candidate` lanes render only `workflow_dispatch` with the three required string inputs the gate sends (`gh workflow run <workflow> --ref <ref> -f request_id=... -f expected_sha=... -f expected_tree=...`): `request_id`, `expected_sha` and `expected_tree`. This is a trigger-policy change: publication, qualification, the OS and Node matrices, platform-specific testing, the check job and the release safeguards are all kept.
 
@@ -49,7 +49,7 @@ Each lane that compiles or tests renders a `check` job right after `private-repo
 
 ## Default branch
 
-No workflow renders a `push` trigger any more (GC-T24), so `defaultBranch` no longer renders a branch filter. The key stays valid and still sets (a) the remote ref the `ci` and `release-candidate` check jobs fetch for the gate's merge-base rules (`refs/remotes/origin/<branch>`) and (b) the rust-hybrid `release-candidate` admission check (`refs/heads/<branch>`), for a repository whose default branch is not `main`. Unset, it is `main`. What counts as the default branch at run time (the supersede job, the cache saves, the concurrency groups) is the repository's own `github.event.repository.default_branch`, not this key.
+No workflow renders a `push` trigger any more (GC-T25), so `defaultBranch` no longer renders a branch filter. The key stays valid and still sets (a) the remote ref the `ci` and `release-candidate` check jobs fetch for the gate's merge-base rules (`refs/remotes/origin/<branch>`) and (b) the rust-hybrid `release-candidate` admission check (`refs/heads/<branch>`), for a repository whose default branch is not `main`. Unset, it is `main`. What counts as the default branch at run time (the supersede job, the cache saves, the concurrency groups) is the repository's own `github.event.repository.default_branch`, not this key.
 
 ## Checkout options (all lanes)
 

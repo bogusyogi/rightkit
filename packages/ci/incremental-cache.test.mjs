@@ -1,6 +1,6 @@
 // FAULT-LIST row 18 (bogusyogi/orthic#36): with ciIncremental the template cached the target through Swatinem/rust-cache,
 // which never saves again on an exact key hit, so CI kept restoring its first snapshot. The ci job now restores the newest
-// default-branch entry and every dispatch that builds the default branch's tip saves a new one (GC-T24: no push starts CI). A manifest without ciIncremental is unchanged.
+// default-branch entry and every dispatch that builds the default branch's tip saves a new one (GC-T25: no push starts CI). A manifest without ciIncremental is unchanged.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
