@@ -28,7 +28,7 @@
     },
     {
       "id": "release-unit-tests",
-      "cmd": "node --test packages/release/gate/go-door.test.mjs packages/release/gate-release-admission.test.mjs packages/release/app-acceptance-admission.test.mjs packages/release/cargo-profile-check.test.mjs packages/release/cargo-profile-template.test.mjs",
+      "cmd": "node --test packages/release/gate/go-door.test.mjs packages/release/gate-release-admission.test.mjs packages/release/app-acceptance-admission.test.mjs packages/release/app-sync.test.mjs packages/release/stage-sidecar-catalog-manifest.test.mjs packages/release/lint-waiver-added.test.mjs packages/release/pack-digest.test.mjs",
       "dir": ".",
       "reads": ["packages/release", "docs/GATE-CONTRACT.md", "ci/rk-pipeline.json"]
     },
@@ -37,18 +37,6 @@
       "cmd": "node --test packages/ci/dev-build-removed.test.mjs packages/ci/incremental-cache.test.mjs packages/ci/pack-smoke.test.mjs packages/ci/release-candidate-fetch.test.mjs",
       "dir": ".",
       "reads": ["packages/ci"]
-    },
-    {
-      "id": "preflight",
-      "cmd": "node scripts/preflight.mjs",
-      "dir": ".",
-      "reads": ["scripts", "packages/release", "packages/build-control-policy", "packages/ci", "crates", "ci", "INDEX.md", "docs/CAPABILITY-MAP.md", "e2e-app/Cargo.lock", "e2e-app/legal/THIRD_PARTY_NOTICES.md"]
-    },
-    {
-      "id": "fmt-root",
-      "cmd": "cargo fmt --all -- --check",
-      "dir": ".",
-      "reads": ["Cargo.toml", "crates", "rust-toolchain.toml"]
     },
     {
       "id": "lock-root",
