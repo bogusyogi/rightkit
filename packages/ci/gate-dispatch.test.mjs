@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { checkJob, GATE_DISPATCH_LANES, validateManifest } from "./manifest.mjs";
 import { renderLanes } from "./sync.mjs";
 import { decideSupersede } from "./supersede.mjs";
+import { runNameCarries } from "../release/gate/go-door.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const GATE_INPUTS = ["request_id", "expected_sha", "expected_tree"];
@@ -147,6 +148,14 @@ test("each gate-dispatched lane declares the gate's three required string inputs
       assert.ok(block.includes("        type: string\n") && block.includes("        required: true\n"), `${file.label} ${name} is a required string`);
     }
     assert.ok(file.content.includes("run-name: ${{ github.workflow }} of ${{ inputs.expected_sha }} (request ${{ inputs.request_id }})"), `${file.label} names the run`);
+    // bogusyogi/rightkit#2259: `rightkit-gate --to ci` finds the run the gate started by its request id in the
+    // run name. The rendered name, as GitHub would fill it in, must be one the door's own matcher reads.
+    const requestId = "01797006195202780000-a1b2c3";
+    const runName = /^run-name: (.+)$/m.exec(file.content)[1]
+      .replace("${{ github.workflow }}", "ci").replace("${{ inputs.expected_sha }}", "a".repeat(40)).replace("${{ inputs.request_id }}", requestId);
+    assert.ok(!runName.includes("${{"), `${file.label}: every expression of the run name is filled in (${runName})`);
+    assert.ok(runNameCarries(runName, requestId), `${file.label}: the door finds the request id in "${runName}"`);
+    assert.ok(!runNameCarries(runName, `${requestId}9`) && !runNameCarries(runName, requestId.slice(1)), `${file.label}: and no other id`);
     // The inputs are checked in the guard job, through env only.
     const guard = section(file.content, "private-repo-guard");
     assert.ok(guard.includes("- name: Validate the gate dispatch"), `${file.label} validates the dispatch in the guard`);
