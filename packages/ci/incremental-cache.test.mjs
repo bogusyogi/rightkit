@@ -68,7 +68,7 @@ for (const [mode, manifest] of Object.entries(MODES)) {
     assert.ok(content.indexOf("id: rust-toolchain-id") < content.indexOf("Restore the gate's home"), "the toolchain id comes first");
     assert.ok(content.indexOf("Restore the gate's home") < content.indexOf("--to compile"), "restored before the door");
     assert.ok(content.indexOf("Save the gate's home") > content.indexOf("--to compile"), "saved after the door");
-    assert.ok(!/sccache|RUSTC_WRAPPER/i.test(content), "W1: the gate's stand-in is the only compiler wrapper");
+    assert.ok(!/sccache|RUSTC_WRAPPER|rustc-wrapper|RUSTC_WORKSPACE_WRAPPER/i.test(content), "W1: the gate's stand-in is the only compiler wrapper");
     assert.ok(!content.includes("CARGO_INCREMENTAL"), "the gate gives a step no variable its gate.json does not declare");
   });
 
