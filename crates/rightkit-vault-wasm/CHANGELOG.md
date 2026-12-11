@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Deduplicated `recovery.rs` and `totp.rs` into thin adapters over `rightkit_vault_sync::recovery` (0.1.2) and `rightkit_password_vault::totp` (0.2.4) (RightPass RP-C07, RP-C21).
+
 ## 0.1.1
 
 - The enrollment bundle and its transcript come from `rightkit_vault_sync::enroll` (0.1.1), shared with the desktop engine; bytes unchanged. `Transcript` is an alias of `EnrollTranscript`.

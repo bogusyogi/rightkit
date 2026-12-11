@@ -38,6 +38,19 @@ export function isV2Path(path: string): boolean {
  * have no sync token for the new or recovering device, so they carry their own credentials (an invitation secret, a
  * recovery proof, a recovery token), per-address and per-account limits and body size limits.
  */
+export async function assertEd25519ForWrite(
+  env: Env,
+  isAvailable: () => Promise<boolean> = ed25519Available,
+): Promise<void> {
+  if (config(env).requireEd25519 && !(await isAvailable())) {
+    throw new HttpError(503, 'ed25519_unavailable', 'runtime Ed25519 signature verification is required');
+  }
+}
+
+async function requireEd25519IfConfigured(env: Env): Promise<void> {
+  await assertEd25519ForWrite(env);
+}
+
 export async function routeV2(req: Request, env: Env, path: string, url: URL, nowMs: number): Promise<Response> {
   if (path.startsWith('/v2/pair/')) return routePair(req, env, path, url, nowMs);
   if (path.startsWith('/v2/recovery/')) return routeRecovery(req, env, path, url, nowMs);
@@ -63,6 +76,7 @@ export async function routeV2(req: Request, env: Env, path: string, url: URL, no
         await admit(env, principal, 1, nowMs);
         return json(await listRoster(env, principal, url.searchParams.get('after'), url.searchParams.get('limit')));
       }
+      await requireEd25519IfConfigured(env);
       const body = await readJson(req);
       await admit(env, principal, 1, nowMs);
       return json(await appendRoster(env, principal, body, nowMs));
@@ -78,6 +92,7 @@ export async function routeV2(req: Request, env: Env, path: string, url: URL, no
     case '/v2/sync/log/push': {
       method(req, 'POST');
       const principal = await authenticate(req, env, nowMs);
+      await requireEd25519IfConfigured(env);
       const body = await readJson(req);
       const count = isObject(body) && Array.isArray(body.ops) ? Math.min(body.ops.length, config(env).maxSaveRecords) : 1;
       await admit(env, principal, Math.max(1, count), nowMs);
@@ -90,6 +105,7 @@ export async function routeV2(req: Request, env: Env, path: string, url: URL, no
         await admit(env, principal, 1, nowMs);
         return json(await listCheckpoints(env, principal));
       }
+      await requireEd25519IfConfigured(env);
       const body = await readJson(req);
       await admit(env, principal, 1, nowMs);
       return json(await putCheckpoint(env, principal, body, nowMs));

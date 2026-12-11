@@ -2628,7 +2628,7 @@
       "pkId": "PK263",
       "id": "ci/consumers/rightkit-password-vault/src/main.rs",
       "files": {
-        "Cargo.toml": "d2926d31f8a18db76d6a81a3a4efcd61e30f7b1064c9c0b098aeddf69819f199",
+        "Cargo.toml": "d487317a348c6e49d0a71773314e51191d77c35539d70c3ae485c0417c560643",
         "README.md": "a16fbf8d8d57f6a37a1cc1348b53fdd4a77572514396bf3314ea4a56456a7c1d",
         "src/main.rs": "03e8bdad05b00d1ba3be6e2e1ff80b342b169c149a6d4a158aaffb1f6352414a"
       }
@@ -2664,7 +2664,7 @@
       "pkId": "PK267",
       "id": "ci/consumers/rightkit-vault-import/src/main.rs",
       "files": {
-        "Cargo.toml": "5d5278042f20d5f692538cf9add630846d0ab5da0023803d75708b5255f9b4d6",
+        "Cargo.toml": "9c693bd8e153247eca45a21450f06b6230e0cb9b32246dd98993025f4767e30b",
         "README.md": "947c384e2867ffcc4b447433aab6b9b3b7efb68b93d158c7e0ad682cf151b477",
         "src/main.rs": "4782a931106b3a89b0852a8f7b30469954349e78248c25ad51dad920ef46eac6",
         "fixtures/bitwarden.csv": "c294679444236c92613452d38a1766e8aedc68bd79325d6a3dfa498097aca3da",
@@ -2708,7 +2708,7 @@
       "pkId": "PK271",
       "id": "ci/consumers/rightkit-vault-sync/src/main.rs",
       "files": {
-        "Cargo.toml": "99205bf7a302a628c61e494734a2e395b2a4e11d62afa3b7106b2b85e6379c07",
+        "Cargo.toml": "cf65d65a5b0dc082f2606061a7e2745ae1fc6e071bfbe95ccb57ebebcc7aadd1",
         "README.md": "14fd5a833ff96ec1815d0d7dcb036f53b89dd0317df29d75abd0cb26abaad291",
         "src/main.rs": "3b56faaee148029a66a67c7b00a724292cc4371284fb58fac047a6fe9ffcf5c6"
       }
@@ -2717,7 +2717,7 @@
       "pkId": "PK272",
       "id": "ci/consumers/rightkit-vault-wasm/src/main.rs",
       "files": {
-        "Cargo.toml": "7e9051531b6442c256e5e30871417440f552e843d6a5df085f20491bddfa0f6d",
+        "Cargo.toml": "91c5908493bbc4229b4be9db76475e8e3988f440bf135cd1cdf4c465fea29811",
         "README.md": "aaa010fafde861493368d9018dfd73fbfebcc8f8872d22274616d7efcb0d7e11",
         "src/main.rs": "60d45a94987df58ca3dea4f924760bd2450ce19276e50ceb222046d5b38345bf"
       }
@@ -4193,7 +4193,7 @@
       "pkId": "PK192",
       "id": "ci/consumers/rightkit-clipboard/src/main.rs",
       "files": {
-        "Cargo.toml": "2d92924680602adfe576f6a2f7657904135047b9b420df415ef863f6c5b976ba",
+        "Cargo.toml": "763338c06938b5ae4a63c3bec715237308a3d04e8cc8dd9003328d315a3d9e57",
         "README.md": "4bef9e59717288000fd8c361c517dfd700664d8386a825653e1910dcaf316178",
         "src/main.rs": "07d02a722a95758b351a599804b7a499f826bb357ff5bef4b360c6c8575d8789"
       }

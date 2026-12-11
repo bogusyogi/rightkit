@@ -35,7 +35,89 @@ use crate::roster::Roster;
 const WRAP_DOMAIN: &str = "rightkit-vault-sync/wrap/1";
 const SIGN_DOMAIN: &str = "rightkit-vault-sync/wrap-sig/1";
 const KEY_ID_DOMAIN: &str = "rightkit-vault-sync/key-id/1";
+const META_DOMAIN: &str = "rightkit-vault-sync/collection-meta/1";
 const WRAP_INFO: &[u8] = b"rightkit-vault-sync/wrap/1 key";
+const MAX_COLLECTION_NAME_BYTES: usize = 256;
+
+/// Encrypted collection metadata (e.g. collection name) sealed under the collection key itself
+/// with domain-separated AAD bound to `(account, collection, epoch)` (RP-C83).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectionMetaEnvelope {
+    #[serde(with = "hex_vec")]
+    pub nonce: Vec<u8>,
+    #[serde(with = "hex_vec")]
+    pub sealed: Vec<u8>,
+}
+
+fn meta_aad(account: &str, collection: &str, epoch: u64) -> Vec<u8> {
+    let mut e = Enc::new(META_DOMAIN);
+    e.str(account);
+    e.str(collection);
+    e.u64(epoch);
+    e.finish()
+}
+
+/// Encrypt a collection name under `key` for `(account, collection, epoch)`.
+pub fn seal_collection_name(
+    account: &str,
+    collection: &str,
+    epoch: u64,
+    key: &[u8; 32],
+    name: &str,
+) -> Result<CollectionMetaEnvelope> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_COLLECTION_NAME_BYTES {
+        return Err(Error::WrapInvalid("collection name length"));
+    }
+    let nonce = random_array::<24>()?;
+    let cipher = XChaCha20Poly1305::new_from_slice(key).map_err(|_| Error::BadKey)?;
+    let aad = meta_aad(account, collection, epoch);
+    let sealed = cipher
+        .encrypt(
+            &XNonce::from(nonce),
+            Payload {
+                msg: trimmed.as_bytes(),
+                aad: &aad,
+            },
+        )
+        .map_err(|_| Error::BadKey)?;
+    Ok(CollectionMetaEnvelope {
+        nonce: nonce.to_vec(),
+        sealed,
+    })
+}
+
+/// Decrypt a collection name sealed by [`seal_collection_name`].
+pub fn open_collection_name(
+    account: &str,
+    collection: &str,
+    epoch: u64,
+    key: &[u8; 32],
+    meta: &CollectionMetaEnvelope,
+) -> Result<String> {
+    let nonce: [u8; 24] = meta
+        .nonce
+        .as_slice()
+        .try_into()
+        .map_err(|_| Error::WrapInvalid("collection meta nonce"))?;
+    let cipher = XChaCha20Poly1305::new_from_slice(key).map_err(|_| Error::BadKey)?;
+    let aad = meta_aad(account, collection, epoch);
+    let plain = cipher
+        .decrypt(
+            &XNonce::from(nonce),
+            Payload {
+                msg: &meta.sealed,
+                aad: &aad,
+            },
+        )
+        .map_err(|_| Error::WrapInvalid("collection meta authentication"))?;
+    let name = String::from_utf8(plain).map_err(|_| Error::WrapInvalid("collection meta utf8"))?;
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_COLLECTION_NAME_BYTES {
+        return Err(Error::WrapInvalid("collection name length"));
+    }
+    Ok(trimmed.to_string())
+}
 
 /// A short public identifier of a key: 16 hex characters of a domain-separated hash. Safe to store server-side.
 pub fn key_id(key: &[u8; 32]) -> String {
@@ -61,6 +143,9 @@ pub struct KeyWrap {
     pub nonce: Vec<u8>,
     #[serde(with = "hex_vec")]
     pub sealed: Vec<u8>,
+    /// Optional encrypted collection name sealed under the collection key (RP-C83).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta: Option<CollectionMetaEnvelope>,
     #[serde(with = "hex_vec")]
     pub signature: Vec<u8>,
 }
@@ -84,6 +169,10 @@ impl KeyWrap {
         e.bytes(&self.transcript());
         e.bytes(&self.nonce);
         e.bytes(&self.sealed);
+        if let Some(meta) = &self.meta {
+            e.bytes(&meta.nonce);
+            e.bytes(&meta.sealed);
+        }
         e.finish()
     }
 
@@ -103,6 +192,40 @@ impl KeyWrap {
         epoch: u64,
         key: &[u8; 32],
         recipient: &DeviceId,
+    ) -> Result<KeyWrap> {
+        KeyWrap::issue_inner(issuer, roster, collection, epoch, key, recipient, None)
+    }
+
+    /// Wrap `key` together with an encrypted collection name so adopting devices converge on the real name (RP-C83).
+    pub fn issue_with_name(
+        issuer: &DeviceKeys,
+        roster: &Roster,
+        collection: &str,
+        epoch: u64,
+        key: &[u8; 32],
+        recipient: &DeviceId,
+        name: &str,
+    ) -> Result<KeyWrap> {
+        let meta = seal_collection_name(roster.account(), collection, epoch, key, name)?;
+        KeyWrap::issue_inner(
+            issuer,
+            roster,
+            collection,
+            epoch,
+            key,
+            recipient,
+            Some(meta),
+        )
+    }
+
+    fn issue_inner(
+        issuer: &DeviceKeys,
+        roster: &Roster,
+        collection: &str,
+        epoch: u64,
+        key: &[u8; 32],
+        recipient: &DeviceId,
+        meta: Option<CollectionMetaEnvelope>,
     ) -> Result<KeyWrap> {
         if !valid_name(collection) || epoch == 0 {
             return Err(Error::WrapInvalid("collection or epoch"));
@@ -127,6 +250,7 @@ impl KeyWrap {
             eph_key,
             nonce: Vec::new(),
             sealed: Vec::new(),
+            meta,
             signature: Vec::new(),
         };
         let salt = sha256(&wrap.transcript());
@@ -196,6 +320,26 @@ impl KeyWrap {
         }
         Ok(key)
     }
+
+    /// Open both the collection key and (when present) its encrypted collection name (RP-C83).
+    pub fn open_with_name(
+        &self,
+        me: &DeviceKeys,
+        roster: &Roster,
+    ) -> Result<(Zeroizing<[u8; 32]>, Option<String>)> {
+        let key = self.open(me, roster)?;
+        let name = match &self.meta {
+            Some(meta) => Some(open_collection_name(
+                &self.account,
+                &self.collection,
+                self.epoch,
+                &key,
+                meta,
+            )?),
+            None => None,
+        };
+        Ok((key, name))
+    }
 }
 
 /// A collection that must move to a new key epoch because a device that held its keys was revoked.
@@ -231,6 +375,8 @@ pub struct KeyBookMeta {
 #[derive(Clone, Default)]
 pub struct KeyBook {
     collections: BTreeMap<String, CollectionKeys>,
+    /// Decrypted or locally known collection names (RP-C83), never persisted in plaintext outside the vault.
+    names: BTreeMap<String, String>,
     /// Every revocation seen: (revoked, revoked_by, roster_seq).
     revocations: Vec<(DeviceId, DeviceId, u64)>,
     /// Demands restored from a snapshot, waiting for their collection's key to be loaded.
@@ -250,6 +396,7 @@ impl KeyBook {
     pub(crate) fn from_meta(meta: &KeyBookMeta) -> KeyBook {
         KeyBook {
             collections: BTreeMap::new(),
+            names: BTreeMap::new(),
             revocations: meta.revocations.clone(),
             restored: meta
                 .demands
@@ -257,6 +404,18 @@ impl KeyBook {
                 .map(|d| (d.collection.clone(), d.clone()))
                 .collect(),
         }
+    }
+
+    /// Record the human-readable name for a collection so wraps issued for it include sealed metadata (RP-C83).
+    pub fn set_collection_name(&mut self, collection: &str, name: &str) {
+        if !name.is_empty() {
+            self.names.insert(collection.to_string(), name.to_string());
+        }
+    }
+
+    /// The decrypted or locally recorded name for `collection`, if known (RP-C83).
+    pub fn collection_name(&self, collection: &str) -> Option<&str> {
+        self.names.get(collection).map(String::as_str)
     }
 
     /// Load a key the host kept (after a restart). A rotation that was owed when the snapshot was taken stays owed
@@ -386,7 +545,12 @@ impl KeyBook {
         roster: &Roster,
         wrap: &KeyWrap,
     ) -> Result<bool> {
-        let key = wrap.open(me, roster)?;
+        let (key, name) = wrap.open_with_name(me, roster)?;
+        if let Some(name) = name {
+            if !name.is_empty() {
+                self.names.insert(wrap.collection.clone(), name);
+            }
+        }
         let known = self
             .collections
             .get(&wrap.collection)
@@ -426,5 +590,115 @@ impl KeyBook {
             }
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod metadata_tests {
+    use super::*;
+    use crate::codec::ZERO_HASH;
+    use crate::roster::{Action, PairingProof, RosterEntry};
+
+    fn two_device_roster() -> Option<(DeviceKeys, DeviceKeys, Roster)> {
+        let root = DeviceKeys::generate().ok()?;
+        let peer = DeviceKeys::generate().ok()?;
+        let e1 = RosterEntry::bootstrap("acct_meta", &root);
+        let mut roster = Roster::new("acct_meta", root.id().clone());
+        roster.apply(&e1).ok()?;
+        let mut e2 = RosterEntry {
+            account: "acct_meta".to_string(),
+            seq: 2,
+            prev_hash: roster.head_hash(),
+            action: Action::Enroll,
+            device: peer.id().clone(),
+            sign_key: peer.sign_public(),
+            enc_key: peer.enc_public(),
+            signer: root.id().clone(),
+            log_seq: 0,
+            log_link: ZERO_HASH,
+            pairing: Some(PairingProof {
+                nonce_new: [1u8; 16],
+                nonce_approver: [2u8; 16],
+            }),
+            signature: Vec::new(),
+            subject_signature: Vec::new(),
+        };
+        e2.sign(&root);
+        e2.countersign(&peer);
+        roster.apply(&e2).ok()?;
+        Some((root, peer, roster))
+    }
+
+    #[test]
+    fn collection_metadata_round_trips_and_rejects_tamper_or_strip() {
+        let setup = two_device_roster();
+        assert!(setup.is_some());
+        let Some((issuer, recipient, roster)) = setup else {
+            return;
+        };
+        let key = [0x42u8; 32];
+        let wrap = KeyWrap::issue_with_name(
+            &issuer,
+            &roster,
+            "col_work",
+            1,
+            &key,
+            recipient.id(),
+            "Work Credentials",
+        );
+        assert!(wrap.is_ok());
+        let wrap = match wrap {
+            Ok(w) => w,
+            Err(_) => return,
+        };
+
+        // Authentic open recovers both key and exact encrypted name.
+        let opened = wrap.open_with_name(&recipient, &roster);
+        assert!(opened.is_ok());
+        if let Ok((k, name)) = opened {
+            assert_eq!(*k, key);
+            assert_eq!(name.as_deref(), Some("Work Credentials"));
+        }
+
+        // Adversarial 1: tampering with meta ciphertext fails signature verification.
+        let mut tampered = wrap.clone();
+        if let Some(m) = tampered.meta.as_mut() {
+            if let Some(first) = m.sealed.first_mut() {
+                *first ^= 0xff;
+            }
+        }
+        assert!(tampered.open_with_name(&recipient, &roster).is_err());
+
+        // Adversarial 2: stripping meta (downgrade to nameless wrap) fails signature verification.
+        let mut stripped = wrap.clone();
+        stripped.meta = None;
+        assert!(stripped.open_with_name(&recipient, &roster).is_err());
+
+        // Adversarial 3: cross-collection/cross-epoch AAD binding rejects replaying meta under another collection or epoch.
+        if let Some(meta) = &wrap.meta {
+            assert!(open_collection_name("acct_meta", "col_other", 1, &key, meta).is_err());
+            assert!(open_collection_name("acct_meta", "col_work", 2, &key, meta).is_err());
+            assert!(open_collection_name("acct_other", "col_work", 1, &key, meta).is_err());
+        }
+
+        // Adversarial 4: empty or oversized collection names are refused at seal time.
+        assert!(seal_collection_name("acct_meta", "col_work", 1, &key, "").is_err());
+        assert!(seal_collection_name("acct_meta", "col_work", 1, &key, &"x".repeat(257)).is_err());
+
+        // Backward compatibility: legacy wrap without meta opens cleanly with name = None.
+        let legacy = KeyWrap::issue(&issuer, &roster, "col_legacy", 1, &key, recipient.id());
+        assert!(legacy.is_ok());
+        if let Ok(legacy) = legacy {
+            let opened_legacy = legacy.open_with_name(&recipient, &roster);
+            assert!(opened_legacy.is_ok());
+            if let Ok((_, name)) = opened_legacy {
+                assert_eq!(name, None);
+            }
+        }
+
+        // KeyBook::accept stores the authenticated decrypted name for adopting devices.
+        let mut book = KeyBook::default();
+        assert_eq!(book.accept(&recipient, &roster, &wrap), Ok(true));
+        assert_eq!(book.collection_name("col_work"), Some("Work Credentials"));
     }
 }

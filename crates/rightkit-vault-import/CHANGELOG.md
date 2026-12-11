@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Aligned `rightkit-password-vault` dependency to `0.2.4` for compatibility with TOTP and CAS edit support (RightPass RP-C42..RP-C46).
+
 ## 0.1.0
 
 - First release (RightPass W3-05). `import(format, bytes, &Limits)` reads NordPass CSV, 1Password CSV and 1PUX, Bitwarden CSV and unencrypted JSON, KeePass 2.x XML and FIDO Credential Exchange JSON (version 1.x, partial: draft specification) into an `ImportBatch` of `ImportedItem`s (the vault's `ItemKind`, title, username, exact https origins, fields, secrets; `into_draft` gives the `ItemDraft`) and an `ImportReport`.

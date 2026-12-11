@@ -1269,6 +1269,19 @@ impl Vault {
             .ok_or(Error::Unknown("secret field"))
     }
 
+    /// Generate the current RFC 6238 TOTP code from the item's `totp_seed` (or fallback `totp`) secret.
+    /// The seed is decrypted inside the vault and zeroed on drop; only the timed code leaves.
+    pub fn totp(&self, id: &str, now_seconds: u64) -> Result<crate::totp::TotpCode> {
+        let seed = match self.reveal(id, crate::totp::SEED_FIELD) {
+            Ok(secret) => secret,
+            Err(Error::Unknown(_)) => self.reveal(id, crate::totp::FALLBACK_SEED_FIELD)?,
+            Err(err) => return Err(err),
+        };
+        let params = crate::totp::parse(seed.expose())?;
+        drop(seed);
+        crate::totp::code(&params, now_seconds)
+    }
+
     /// Items saved for exactly this page origin.
     pub fn matches_for(&self, page_url: &str) -> Result<Vec<ItemSummary>> {
         let page = Origin::parse(page_url)?;

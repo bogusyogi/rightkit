@@ -40,6 +40,7 @@ mod matcher;
 mod origin;
 pub mod policy;
 mod secret;
+pub mod totp;
 mod vault;
 
 #[cfg(feature = "protected-unlock")]
@@ -56,6 +57,7 @@ pub use origin::{fills_on, Origin};
 #[cfg(feature = "root-key")]
 pub use secret::RootKey;
 pub use secret::SecretString;
+pub use totp::TotpCode;
 pub use vault::{
     Collection, CollectionKeyExport, Conflict, EmergencyKit, HeadInfo, ImportOutcome, ImportReport,
     ItemDraft, ItemKind, ItemSummary, RevisionEnvelope, Vault, TOMBSTONE_RETENTION_SECS,

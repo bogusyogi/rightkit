@@ -642,7 +642,7 @@
     "rightkit-channel-memory": "0.2.3",
     "rightkit-chat-bridge": "0.2.13",
     "rightkit-child-process": "0.5.18",
-    "rightkit-clipboard": "0.1.0",
+    "rightkit-clipboard": "0.1.1",
     "rightkit-clipboard-history": "0.4.1",
     "rightkit-code-audit-commands": "0.2.0",
     "rightkit-code-audit-engine": "0.2.1",
@@ -754,16 +754,16 @@
     "rightkit-overlay-win": "0.1.7",
     "rightkit-owner-approvals": "0.1.5",
     "rightkit-ownership": "0.4.7",
-    "rightkit-password-vault": "0.2.3",
+    "rightkit-password-vault": "0.2.4",
     "rightkit-vault-agent": "0.1.0",
     "rightkit-vault-connectors": "0.1.0",
     "rightkit-vault-health": "0.1.0",
-    "rightkit-vault-import": "0.1.0",
+    "rightkit-vault-import": "0.1.1",
     "rightkit-vault-mcp": "0.1.0",
     "rightkit-vault-native-host": "0.1.1",
     "rightkit-vault-ssh": "0.1.0",
-    "rightkit-vault-sync": "0.1.1",
-    "rightkit-vault-wasm": "0.1.1",
+    "rightkit-vault-sync": "0.1.2",
+    "rightkit-vault-wasm": "0.1.2",
     "rightkit-passkeys": "0.2.0",
     "rightkit-pdf": "0.3.6",
     "rightkit-pipeline": "0.2.0",
@@ -1842,7 +1842,8 @@
       "0.1.0",
       "0.2.0",
       "0.2.1",
-      "0.2.2"
+      "0.2.2",
+      "0.2.3"
     ],
     "rightkit-pdf": [
       "0.1.0",
@@ -2118,10 +2119,12 @@
       "0.1.0"
     ],
     "rightkit-vault-sync": [
-      "0.1.0"
+      "0.1.0",
+      "0.1.1"
     ],
     "rightkit-vault-wasm": [
-      "0.1.0"
+      "0.1.0",
+      "0.1.1"
     ],
     "rightkit-video-project": [
       "0.1.3"
@@ -2380,6 +2383,12 @@
       "0.2.0"
     ],
     "rightkit-power": [
+      "0.1.0"
+    ],
+    "rightkit-clipboard": [
+      "0.1.0"
+    ],
+    "rightkit-vault-import": [
       "0.1.0"
     ]
   }
