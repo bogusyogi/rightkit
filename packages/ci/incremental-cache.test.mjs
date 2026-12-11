@@ -59,7 +59,7 @@ test("ciIncremental restores the newest entry and saves a new one on every defau
   assert.ok(changedIf.includes("github.ref_name == github.event.repository.default_branch && inputs.expected_sha == github.sha"), "saves on a dispatch of the default branch's own tip");
   assert.ok(!/github\.event_name == 'push'|pull_request/.test(changedIf), "no push or pull request route");
   assert.ok(content.indexOf("Save the Rust build cache") > content.indexOf("--to compile"), "saved after the gate's compile");
-  assert.ok(content.includes('RUSTC_WRAPPER: ""'), "sccache stays off with CARGO_INCREMENTAL=1");
+  assert.ok(!/sccache|RUSTC_WRAPPER/i.test(content), "W1: the gate's stand-in is the only compiler wrapper");
 });
 
 test("ciIncremental stops on a miss unless an approved seeding dispatch, and saves only what changed", () => {
@@ -101,7 +101,7 @@ test("ciIncremental admits a cold build only by an explicit seeding dispatch, ne
 
 });
 
-test("a manifest without ciIncremental keeps rust-cache and sccache and saves nothing extra", () => {
+test("a manifest without ciIncremental keeps rust-cache, names no compiler wrapper and saves nothing extra", () => {
   const content = renderCi(base);
   assert.ok(content.includes("Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6"));
   assert.ok(content.includes("          cache-workspace-crates: false"));
@@ -110,5 +110,5 @@ test("a manifest without ciIncremental keeps rust-cache and sccache and saves no
   assert.ok(content.includes("\n  workflow_dispatch:\n    inputs:\n      request_id:") && !content.includes("seed_rust_cache:"), "the gate's dispatch only: no seeding input without ciIncremental");
   assert.ok(!content.includes("Stop on a Rust build cache miss"));
   assert.ok(!content.includes("rust-cache-prune") && !content.includes("actions: write\n    steps:\n      - uses: actions/checkout"), "no prune job, no write permission");
-  assert.ok(content.includes("'sccache'"));
+  assert.ok(!/sccache|RUSTC_WRAPPER/i.test(content), "W1: the gate's stand-in is the only compiler wrapper");
 });
