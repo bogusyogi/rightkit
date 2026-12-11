@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { normalizeCargoProfilesText, planRepoSync } from "./app-sync.mjs";
+import { COMPILER_WRAPPER_NAMES, normalizeCargoProfilesText, planRepoSync } from "./app-sync.mjs";
 import { runSyncCli } from "./app-sync-command.mjs";
 import { validateManifest } from "../ci/manifest.mjs";
 import { renderLanes } from "../ci/sync.mjs";
@@ -244,12 +244,31 @@ for (const [label, extra] of [["", {}], [" with ciIncremental", { ciIncremental:
   });
 }
 
-test("W1: sync refuses a workflow that names sccache or RUSTC_WRAPPER, an empty RUSTC_WRAPPER too", () => {
-  for (const line of ['          RUSTC_WRAPPER: ""', "          RUSTC_WRAPPER: sccache", "      - uses: Mozilla-Actions/sccache-action@v0"]) {
+test("W1: sync refuses a workflow that names sccache or any compiler wrapper, an empty RUSTC_WRAPPER and a comment too", () => {
+  const lines = [
+    '          RUSTC_WRAPPER: ""', "          RUSTC_WRAPPER: sccache", "      - uses: Mozilla-Actions/sccache-action@v0",
+    // The other two names RustRight's own checker reads, and a comment: it matches the file's whole text, and so does sync.
+    "          RUSTC_WORKSPACE_WRAPPER: clippy-driver", '      - run: cargo build --config build.rustc-wrapper="x"', "      # no sccache here",
+  ];
+  for (const line of lines) {
     const repo = pulseShapedRepo({ ".github/workflows/ci.yml": `on:\n  workflow_dispatch:\njobs:\n  ci:\n    runs-on: ubuntu-24.04\n    steps:\n${line}\n` });
     try {
       assert.equal(runSyncCli(["--repo", repo], quiet), 1, line);
       assert.deepEqual(planRepoSync(repo).blockers.map((b) => [b.rule, b.file]), [["W1-sccache", ".github/workflows/ci.yml"]], line);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  }
+});
+
+test("W1: sync reads the same four names as RustRight's own checker, in workflows and in Cargo's config", () => {
+  // rustright qualification-gate/src/standard/main.go: (?i)sccache|RUSTC_WRAPPER|rustc-wrapper|RUSTC_WORKSPACE_WRAPPER
+  assert.equal(COMPILER_WRAPPER_NAMES.source, "sccache|RUSTC_WRAPPER|rustc-wrapper|RUSTC_WORKSPACE_WRAPPER");
+  assert.equal(COMPILER_WRAPPER_NAMES.flags, "i");
+  for (const body of ['[build]\nrustc-wrapper = "x"\n', '[env]\nRUSTC_WRAPPER = "x"\n', '[env]\nRUSTC_WORKSPACE_WRAPPER = "x"\n', "# sccache\n"]) {
+    const repo = pulseShapedRepo({ ".cargo/config.toml": body });
+    try {
+      assert.deepEqual(planRepoSync(repo).blockers.filter((b) => b.rule === "W1").map((b) => b.file), [".cargo/config.toml"], body);
     } finally {
       fs.rmSync(repo, { recursive: true, force: true });
     }
