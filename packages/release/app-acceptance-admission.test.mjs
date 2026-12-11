@@ -99,24 +99,19 @@ test("real-app acceptance verdict admission accepts valid full and baseline runs
   const hex = (n) => n.toString(16).padStart(2, "0").repeat(20);
   const APPS = APP_NAMES.map((name, i) => ({ name, base: hex(0x10 + i), baseTree: hex(0x20 + i), next: hex(0x30 + i), nextTree: hex(0x40 + i) }));
   const APP_BASE = APPS[0].base; const APP_BASE_TREE = APPS[0].baseTree; const APP_NEXT_TREE = APPS[0].nextTree;
-  const cBase = claim(10, { commit: APP_BASE, tree: APP_BASE_TREE });
-  const cNext = claim(11, { commit: APPS[0].next, tree: APP_NEXT_TREE });
-  const cOthers = APPS.slice(1).map((a, i) => claim(20 + i, { commit: a.base, tree: a.baseTree }));
   const makeLines = (over = {}) => Object.fromEntries(APP_LINES.map((l) => [l.id, { line: l.line, words: l.words, status: over[l.id] ?? "pass", detail: "ok" }]));
-  const appFixture = (over = {}, claims = [cBase, cNext, ...cOthers]) => {
-    const bundle = new Map(claims.map((c) => [c.jobId, c.bytes]));
+  const appFixture = (over = {}) => {
     const result = {
       schema: APP_ACCEPTANCE_VERDICT_SCHEMA, runId: RUN, host: "dell", commit: COMMIT, tree: TREE,
       gate: { path: `D:\\gates\\trusted-gates\\candidates\\${SEALED}\\node_modules\\@rightkit\\release\\bin\\rightkit-gate.mjs`, sealedSha256: SEALED },
       judgeFiles: { ...appJudgeFiles }, judgeFilesAreRunners: true, pass: true,
       jobClaims: "job-claims", gateSeal: "gate-seal",
       apps: APPS.map((a) => ({ ...a })),
-      lines: makeLines(), jobs: claims.map((c) => c.entry), ...over,
+      lines: makeLines(), ...over,
     };
-    const readJob = (id) => { if (!bundle.has(id)) throw Object.assign(new Error("absent"), { code: "ENOENT" }); return bundle.get(id); };
-    return { result, readJob, bundle };
+    return { result };
   };
-  const admitApp = (f, over = {}) => admitAppAcceptanceResult({ result: f.result, readJob: f.readJob, archiveBytes, commit: COMMIT, tree: TREE, pipeline, appJudgeFiles, appConfigBytes, manifestBytes, sourceBytes, ...over });
+  const admitApp = (f, over = {}) => admitAppAcceptanceResult({ result: f.result, archiveBytes, commit: COMMIT, tree: TREE, appJudgeFiles, appConfigBytes, manifestBytes, sourceBytes, ...over });
   assert.deepEqual(admitApp(appFixture()).problems, []);
   assert.equal(admitApp(appFixture()).ok, true);
   assert.equal(admitApp(appFixture({ judgedAgain: false })).ok, true, "an original run passes");
@@ -140,26 +135,18 @@ test("real-app acceptance verdict admission accepts valid full and baseline runs
   refused(admitApp(appFixture({ lines: makeLines({ AA14: "not measured" }), baselineUnmeasured: true })), /AA14 is "not measured"/);
   refused(admitApp(appFixture({ lines: makeLines({ AA11: "not measured" }) })), /AA11/);
   refused(admitApp(appFixture({ judgeFilesAreRunners: false })), /judgeFilesAreRunners/);
-  refused(admitApp(appFixture({ apps: APPS.slice(0, 2).map((a) => ({ ...a })) }, [cBase, cNext, cOthers[0]])), /no run of pulse/);
-  refused(admitApp(appFixture({}, [cBase, cNext, cOthers[0]])), /no verified broker job is signed for pulse/);
-  refused(admitApp(appFixture({}, [cBase, cNext, cOthers[0], claim(21, { commit: APPS[2].base, tree: APPS[2].baseTree, extra: { result: { status: "FAILED", exitCode: 1 } } })])), /job-21.*not SUCCEEDED\/0.*no verified broker job is signed for pulse/);
-  refused(admitApp(appFixture({}, [cBase, cNext, cOthers[0], claim(21, { commit: APPS[2].base, tree: APPS[2].baseTree, extra: { nonce: " " } })])), /job-21: the broker signed no nonce/);
-  refused(admitApp(appFixture({ apps: APPS.map((a, i) => (i === 1 ? { ...a, base: APPS[0].base, baseTree: APPS[0].baseTree } : { ...a })) })), /name the same commit and tree/);
+  refused(admitApp(appFixture({ apps: APPS.slice(0, 2).map((a) => ({ ...a })) })), /no run of pulse/);
   refused(admitApp(appFixture({ apps: [...APPS, { name: "other", base: hex(0x50), baseTree: hex(0x51), next: hex(0x52), nextTree: hex(0x53) }] })), /"other", which app-acceptance\.json does not/);
   refused(admitApp(appFixture(), { appConfigBytes: Buffer.from(JSON.stringify({ apps: [{ name: "heardright" }] })) }), /at least 3 distinct apps/);
   refused(admitApp(appFixture({ lines: makeLines({ AA21: "fail" }) })), /AA21/);
   refused(admitApp(appFixture({ lines: makeLines({ AA03: "fail" }) })), /AA03/);
   refused(admitApp(appFixture({ judgeFiles: { ...appJudgeFiles, "app-acceptance-run.mjs": "0".repeat(64) } })), /judge file app-acceptance-run\.mjs/);
   refused(admitApp(appFixture({ gate: { path: "x", sealedSha256: "0".repeat(64) } })), /seal to archive/);
-  refused(admitApp(appFixture({ host: "other" })), /not a host/);
-  { const f = appFixture(); f.bundle.delete("job-10"); refused(admitApp(f), /job-10.*not in the bundle/); }
-  refused(admitApp(appFixture({}, [cBase, claim(12, { commit: "f".repeat(40), tree: APP_NEXT_TREE })])), /job-12.*app commits/);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-app-adm-"));
   try {
     const f = appFixture();
     fs.writeFileSync(path.join(dir, "app-verdict.json"), JSON.stringify(f.result));
     fs.mkdirSync(path.join(dir, "job-claims"), { recursive: true });
-    for (const [id, bytes] of f.bundle) fs.writeFileSync(path.join(dir, "job-claims", `${id}.json`), bytes);
     fs.mkdirSync(path.join(dir, "gate-seal"), { recursive: true });
     fs.writeFileSync(path.join(dir, "gate-seal", "manifest.txt"), manifestBytes);
     fs.writeFileSync(path.join(dir, "gate-seal", "trusted-gate-source.json"), sourceBytes);
@@ -209,25 +196,21 @@ test("GC-A34 Tier 1 (host promotion): one app, eight lines, no limits needed; an
   const hex = (n) => n.toString(16).padStart(2, "0").repeat(20);
   const pulse = { name: "pulse", base: hex(0x70), baseTree: hex(0x71), next: hex(0x72), nextTree: hex(0x73) };
   const heard = { name: "heardright", base: hex(0x74), baseTree: hex(0x75), next: hex(0x76), nextTree: hex(0x77) };
-  const cPulse = claim(30, { commit: pulse.base, tree: pulse.baseTree });
-  const cHeard = claim(31, { commit: heard.base, tree: heard.baseTree });
   const lines = (over = {}) => Object.fromEntries(APP_LINES.map((l) => [l.id, { status: over[l.id] ?? (HOST_PROMOTION_LINE_IDS.includes(l.id) ? "pass" : l.id === "AA03" ? "fail" : "not measured"), detail: "" }]));
-  const verdict = (over = {}, claims = [cPulse]) => {
-    const bundle = new Map(claims.map((c) => [c.jobId, c.bytes]));
+  const verdict = (over = {}) => {
     const result = { schema: APP_ACCEPTANCE_VERDICT_SCHEMA, tier: HOST_PROMOTION_TIER, runId: RUN, host: "dell", commit: COMMIT, tree: TREE, gate: { path: "x", sealedSha256: SEALED },
-      judgeFiles: { ...appJudgeFiles }, judgeFilesAreRunners: true, pass: true, jobClaims: "job-claims", gateSeal: "gate-seal", apps: [{ ...pulse }], lines: lines(), jobs: claims.map((c) => c.entry), ...over };
-    return { result, readJob: (id) => { if (!bundle.has(id)) throw Object.assign(new Error("absent"), { code: "ENOENT" }); return bundle.get(id); } };
+      judgeFiles: { ...appJudgeFiles }, judgeFilesAreRunners: true, pass: true, jobClaims: "job-claims", gateSeal: "gate-seal", apps: [{ ...pulse }], lines: lines(), ...over };
+    return { result };
   };
-  const admit = (f, over = {}) => admitAppAcceptanceResult({ result: f.result, readJob: f.readJob, archiveBytes, commit: COMMIT, tree: TREE, pipeline, appJudgeFiles, appConfigBytes: configBytes, manifestBytes, sourceBytes, ...over });
+  const admit = (f, over = {}) => admitAppAcceptanceResult({ result: f.result, archiveBytes, commit: COMMIT, tree: TREE, appJudgeFiles, appConfigBytes: configBytes, manifestBytes, sourceBytes, ...over });
   const ok = admit(verdict());
   assert.deepEqual(ok.problems, [], "a Tier 1 verdict needs no time limits and none of the Tier 2 lines");
   assert.equal(ok.facts.tier, HOST_PROMOTION_TIER);
   refused(admit(verdict({ lines: lines({ AA11: "not measured" }) })), /AA11 is "not measured"/);
   refused(admit(verdict({ lines: lines({ AA06: "fail" }) })), /AA06 is "fail"/);
   refused(admit(verdict({ judgedAgain: true })), /judgedAgain=true/);
-  refused(admit(verdict({ apps: [{ ...pulse }, { ...heard }] }, [cPulse, cHeard])), /"heardright", which a Tier 1 verdict \(app-acceptance\.json hostPromotion\.app\) does not/);
-  refused(admit(verdict({ apps: [{ ...heard }] }, [cHeard])), /no run of pulse/);
-  refused(admit(verdict({}, [cHeard])), /job-31.*not one of the result's app commits/);
+  refused(admit(verdict({ apps: [{ ...pulse }, { ...heard }] })), /"heardright", which a Tier 1 verdict \(app-acceptance\.json hostPromotion\.app\) does not/);
+  refused(admit(verdict({ apps: [{ ...heard }] })), /no run of pulse/);
   refused(admit(verdict(), { appConfigBytes: Buffer.from(JSON.stringify({ ...config, hostPromotion: undefined })) }), /names no hostPromotion\.app/);
   refused(admit(verdict(), { appConfigBytes: Buffer.from(JSON.stringify({ ...config, hostPromotion: { app: "other" } })) }), /hostPromotion\.app "other" is not one of its apps/);
   for (const tier of [undefined, 2, "1", true]) {
@@ -238,7 +221,7 @@ test("GC-A34 Tier 1 (host promotion): one app, eight lines, no limits needed; an
   }
 });
 
-test("GC-A34: a run served from the cache is proven by the signed receipts of the jobs whose results it reused, and such a verdict admits", async () => {
+test("GC-A34: reusedClaimsOf lists only the untampered receipts of jobs a cached run reused (the admission no longer reads them)", async () => {
   const { reusedClaimsOf } = await import("./app-acceptance-run.mjs");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rk-reused-"));
   try {
@@ -269,12 +252,23 @@ test("GC-A34: a run served from the cache is proven by the signed receipts of th
     assert.deepEqual(reusedClaimsOf({ decisionsDir, storeDirs: [store], commit: pulse.base, fromMs: now - 60_000, toMs: now + 60_000, brokerDigest: null }), [], "with no pinned broker nothing is listed");
     assert.ok(claims.every((c) => c.reused === true && c.sha256 === sha(c.bytes)));
     assert.deepEqual(reusedClaimsOf({ decisionsDir, storeDirs: [store], commit: pulse.base, fromMs: now + 3_600_000, toMs: now + 7_200_000, brokerDigest: BROKER }), [], "only records written during the run");
-    const bundle = new Map(claims.map((c) => [c.id, c.bytes]));
-    const result = { schema: APP_ACCEPTANCE_VERDICT_SCHEMA, tier: HOST_PROMOTION_TIER, runId: RUN, host: "dell", commit: COMMIT, tree: TREE, gate: { path: "x", sealedSha256: SEALED },
-      judgeFiles: { ...appJudgeFileHashes() }, judgeFilesAreRunners: true, pass: true, jobClaims: "job-claims", gateSeal: "gate-seal", apps: [{ ...pulse }],
-      lines: Object.fromEntries(APP_LINES.map((l) => [l.id, { status: "pass", detail: "" }])), jobs: claims.map((c) => ({ requestId: c.id, claimSha256: c.sha256, reused: true })) };
-    const admitted = admitAppAcceptanceResult({ result, readJob: (id) => bundle.get(id), archiveBytes, commit: COMMIT, tree: TREE, pipeline, appJudgeFiles: appJudgeFileHashes(), appConfigBytes: fs.readFileSync(new URL("./app-acceptance.json", import.meta.url)), manifestBytes, sourceBytes });
-    assert.deepEqual(admitted.problems, [], "a fully cached Tier 1 run admits on the reused receipts");
-    assert.equal(admitted.facts.jobsVerified, 2);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("admission asks for no signed receipt: no jobs, no pins and no pipeline file, only the verdict lines, the judge files and the exact archive", () => {
+  const configBytes = fs.readFileSync(new URL("./app-acceptance.json", import.meta.url));
+  const hex = (n) => n.toString(16).padStart(2, "0").repeat(20);
+  const pulse = { name: "pulse", base: hex(0x70), baseTree: hex(0x71), next: hex(0x72), nextTree: hex(0x73) };
+  const lines = Object.fromEntries(APP_LINES.map((l) => [l.id, { status: HOST_PROMOTION_LINE_IDS.includes(l.id) ? "pass" : "not measured", detail: "" }]));
+  const result = (over = {}) => ({ schema: APP_ACCEPTANCE_VERDICT_SCHEMA, tier: HOST_PROMOTION_TIER, runId: RUN, host: "dell", commit: COMMIT, tree: TREE, gate: { path: "x", sealedSha256: SEALED },
+    judgeFiles: { ...appJudgeFileHashes() }, judgeFilesAreRunners: true, pass: true, apps: [{ ...pulse }], lines, ...over });
+  const admit = (r, over = {}) => admitAppAcceptanceResult({ result: r, archiveBytes, commit: COMMIT, tree: TREE, appJudgeFiles: appJudgeFileHashes(), appConfigBytes: configBytes, manifestBytes, sourceBytes, ...over });
+  const ok = admit(result());
+  assert.deepEqual(ok.problems, []);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.facts.archiveSha256, archive.sha256, "the exact archive is hashed");
+  assert.deepEqual(admit(result({ jobs: [{ requestId: "x", claimSha256: "0".repeat(64) }] })).problems, [], "a listed job is not read: nothing is signed any more");
+  refused(admit(result(), { archiveBytes: Buffer.from("another archive") }), /seal to archive: the tested gate was installed from the archive/);
+  refused(admit(result(), { manifestBytes: null }), /manifest and source record were not handed over/);
+  refused(admit(result({ gate: { path: "x", sealedSha256: "0".repeat(64) } })), /seal to archive/);
 });

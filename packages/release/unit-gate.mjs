@@ -11,7 +11,6 @@ import { endRun, startRun, unitStagesTo } from "./gate-stages.mjs";
 import { RIGHTKIT_REPOSITORY, buildDirectOrigin, directStageEvidence, verifyDirectOrigin } from "./direct-origin.mjs";
 import { SWAP_HELPER_ARCHIVE_BIN, exclusionsFor } from "./pack-digest.mjs";
 import { verifyQualificationReceipts } from "./qualification-verify.mjs";
-import { makeCiCompileProof, verifyCiCompileProof } from "./ci-compile-admission.mjs";
 import { assignJobs, describeCommand, directRowsNotRun, expectedStageCommands } from "./stage-commands.mjs";
 import { carriedCargoMapOf, settlePendingSeam } from "./stage-seam.mjs";
 import { UNSCOPED, readLedger, readLedgerDir } from "./cargo-ledger.mjs";
@@ -278,9 +277,8 @@ export async function runUnitGate({ selector, to, root, commonDir, commit, tree,
   if (!stages) { err(`rightkit-gate: invalid unit stage ${to}`); return 2; }
   let unit;
   try { unit = resolve(selector, root); } catch (error) { err(`rightkit-gate: BLOCKED: ${error.message}`); return 1; }
-  const ciProof = ciProofOut !== null;
-  if (ciProof && (typeof ciProofOut !== "string" || !ciProofOut || selector !== "cargo:rightkit-decimal" || to !== "compile" || executor?.kind !== "broker" || !source || !stageGuard)) {
-    err("rightkit-gate: BLOCKED: CI compile proof requires the managed snapshot broker route for cargo:rightkit-decimal through compile");
+  if (ciProofOut !== null) {
+    err("rightkit-gate: BLOCKED: the CI compile proof is retired: CI is dispatched with the commit and tree it must run (expected_sha, expected_tree), nothing signed");
     return 1;
   }
   if (stages.includes("compile")) {
@@ -299,7 +297,7 @@ export async function runUnitGate({ selector, to, root, commonDir, commit, tree,
   const report = { schema: "rightkit.unit-gate-report/1", unit, commit, tree, runtime, executor: executor.kind, stages: {} };
   const save = () => { if (writeReport) writeReport(report); };
   let state, owner, artifact, currentStage, checkTier = null, compileTests = null;
-  const attested = (stages.includes("qualify") || ciProof) && executor?.kind === "broker";
+  const attested = stages.includes("qualify") && executor?.kind === "broker";
   const directLinux = stages.includes("qualify") && executor?.kind === "direct" && platform === "linux";
   const directStages = {};
   const directQualification = () => {
@@ -401,17 +399,7 @@ export async function runUnitGate({ selector, to, root, commonDir, commit, tree,
       const qualification = directQualification();
       out(`rightkit-gate: [qualify] ${unit.kind}:${unit.name} direct-origin qualification ${qualification} verified locally; nothing was dispatched`);
     }
-    if (ciProof) {
-      currentStage = "compile";
-      if (state && owner) { await owner.closeLocalUnit(state); state = null; }
-      const proof = JSON.stringify(makeCiCompileProof({ commit, tree, receipts: receipts.compile }));
-      verifyCiCompileProof(proof, { sha: commit, scope: "rust:rightkit-decimal", git: gitAt });
-      const fd = fs.openSync(ciProofOut, "wx", 0o600);
-      try { fs.writeFileSync(fd, `${proof}\n`); fs.closeSync(fd); }
-      catch (error) { try { fs.closeSync(fd); } catch {} try { fs.unlinkSync(ciProofOut); } catch {} throw error; }
-      out(`rightkit-gate: [compile] CI proof ${ciProofOut} verified locally`);
-    }
-    if (attested && !ciProof && !stages.includes("release")) {
+    if (attested && !stages.includes("release")) {
       currentStage = "qualify";
       const qualification = writeQualification({ report, artifact, unit, commit, tree, runtime, executor });
       selfCheck(qualification);

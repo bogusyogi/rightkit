@@ -1,12 +1,12 @@
-# RightKit canonical Cargo profile for every app workspace (Adrian's rulings K7, orthic#35, and P1, orthic#32).
+# RightKit canonical Cargo profile for every app workspace: Option B (Adrian, 11 Dec 2026, 18:41 IST), on top of
+# his rulings K7 (orthic#35) and P1 (orthic#32).
 # One build output and one warm cache per app per host: every gate compile (clippy, rustdoc, the test compile,
-# build and installer) uses [profile.release] for the host's target. No [profile.dev], [profile.test],
-# [profile.release-iterate], or extra release overrides (lto, codegen-units, opt-level) so cross-app crate
-# seeding hits 100% while preserving K7 bare-minimum hardening.
-# Every workspace's [profile.release] carries exactly these two keys (plus optional Cargo defaults):
-# - panic = "unwind": panic behaviour is identical in every app.
+# build and installer) uses [profile.release] for the host's target. The Cargo root of every compiled workspace
+# has exactly this table and nothing else: a workspace without it fails, and so does any other key (lto,
+# codegen-units, opt-level, debug, even set to Cargo's own default), [profile.dev], [profile.test] or a custom
+# profile such as [profile.release-iterate]. A mix of with and without splits the machine's shared build cache.
 # - strip = "symbols": function names stripped from shipped release binaries (K7, orthic#35).
+# - panic = "unwind" may stay (Cargo's default; it changes nothing) but is not required and sync never adds it.
 
 [profile.release]
-panic = "unwind"
 strip = "symbols"

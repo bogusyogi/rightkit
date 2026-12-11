@@ -1,7 +1,6 @@
 name: R2.2 migration baseline proof
 on:
-  push:
-    branches: [qualification/release-gate-r22]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

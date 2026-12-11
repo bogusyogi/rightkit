@@ -12,23 +12,17 @@ const ENV_WINDOW_LINES = 12;
 const SOURCE_SKIP = new Set(["tests", "examples", "benches", "reference"]);
 const ENV_READ = /env::var|var_os|env::set_var|env::remove_var|\benv!\s*\(|option_env!|_env\(|env_var|env_nonempty/;
 
-// Canonical [profile.release] policy (K7 + P1): every workspace uses the exact template keys
-// (`panic = "unwind"`, `strip = "symbols"`) with Cargo's default optimization/LTO/codegen settings
-// so cross-app crate seeding (`seed()`) shares every compiled dependency unit.
-const CARGO_RELEASE_DEFAULTS = Object.freeze({
-  "opt-level": 3,
-  lto: false,
-  "codegen-units": 16,
-  debug: false,
-  incremental: false,
-  "overflow-checks": false,
-  "debug-assertions": false,
-});
+// Canonical [profile.release] policy, Option B (Adrian, 11 Dec 2026, 18:41 IST): every compiled workspace's Cargo
+// root carries exactly `[profile.release]` with `strip = "symbols"`, so cross-app crate seeding (`seed()`) shares
+// every compiled dependency unit. `panic = "unwind"` may stay (Cargo's default; it changes nothing). Every other
+// key is refused, including one set to Cargo's own default (lto = false, opt-level = 3, ...), and so is any other
+// profile table.
+const OPTIONAL_RELEASE_KEYS = Object.freeze({ panic: "unwind" });
 
 export function loadCargoProfileTemplate(file = CARGO_PROFILE_TEMPLATE) {
   const profile = parse(readFileSync(file, "utf8")).profile ?? {};
   const release = isTable(profile.release) ? { ...profile.release } : {};
-  return { releasePanic: release.panic, releaseStrip: release.strip, release };
+  return { releaseStrip: release.strip, release };
 }
 
 const isTable = (value) => value && typeof value === "object" && !Array.isArray(value);
@@ -50,15 +44,15 @@ export function checkManifestProfiles(manifest, template, file) {
   for (const name of Object.keys(profiles)) {
     if (name !== "release" && name !== RETIRED_PROFILE) finding("profile-extra", `[profile.${name}] is not allowed: every gate build uses [profile.release] for the host target (one output directory, GATE-CONTRACT GC-A07); delete the table`);
   }
-  const required = template.release ?? { panic: template.releasePanic };
+  const required = template.release ?? { strip: template.releaseStrip };
   for (const [key, value] of Object.entries(required)) {
     if (profiles.release?.[key] !== value) finding(key, `[profile.release] ${key} must be ${show(value)} (found ${show(profiles.release?.[key])})`);
   }
   if (isTable(profiles.release)) {
     for (const [key, value] of Object.entries(profiles.release)) {
       if (key in required) continue;
-      if (key in CARGO_RELEASE_DEFAULTS && (value === CARGO_RELEASE_DEFAULTS[key] || (key === "debug" && value === 0))) continue;
-      finding("profile-release-override", `[profile.release] sets ${key} = ${show(value)}; non-default release overrides break cross-app crate seeding (P1/K7) — remove it`);
+      if (key in OPTIONAL_RELEASE_KEYS && value === OPTIONAL_RELEASE_KEYS[key]) continue;
+      finding("profile-release-override", `[profile.release] sets ${key} = ${show(value)}; Option B allows only strip = "symbols" (and panic = "unwind"), even a key set to Cargo's own default is refused (P1) - remove it`);
     }
   }
   if (RETIRED_PROFILE in profiles) finding("retired-profile", `[profile.${RETIRED_PROFILE}] is retired; delete it and its package overrides`);
