@@ -112,6 +112,28 @@ test("ciIncremental stops on a miss unless an approved seeding dispatch (D15)", 
   assert.ok(step(content, "Did the gate compile anything this run").includes(TIP));
 });
 
+test("the pinned toolchain is installed on every leg the cache key is read on, and before it", () => {
+  // The key carries the toolchain id (`rustc -Vv`). An install behind a narrower condition than the id step's lets a
+  // leg name the runner's own toolchain, miss the seeded entry and, under ciIncremental, stop on a commit that changed
+  // no Rust (orthic#36, the reviewer's rejection of rightkit#2269).
+  const condition = (block) => /\n {8}if: (.+)/.exec(block)?.[1] ?? null;
+  for (const [mode, manifest] of Object.entries(MODES)) {
+    const content = renderCi(manifest);
+    const ciJob = content.slice(content.indexOf("\n  ci:\n"));
+    const at = ciJob.indexOf("      - uses: dtolnay/rust-toolchain@");
+    assert.ok(at >= 0, `${mode}: the toolchain install is rendered`);
+    assert.equal(ciJob.indexOf("      - uses: dtolnay/rust-toolchain@", at + 1), -1, `${mode}: one toolchain install`);
+    const install = ciJob.slice(at, ciJob.indexOf("\n      - ", at + 1));
+    const readers = ["Name the Rust toolchain for the gate home's cache key", "Restore the gate's home of the newest default-branch run", mode === "incremental" ? "Stop on a gate home cache miss (D15)" : "Say whether the gate's home was restored"];
+    for (const name of readers) {
+      const reader = step(ciJob, name);
+      assert.ok(condition(install) === null || condition(install) === condition(reader), `${mode}: the install runs only "${condition(install)}", and "${name}" runs "${condition(reader) ?? "always"}"`);
+      assert.ok(at < ciJob.indexOf(`      - name: ${name}`), `${mode}: the install comes before "${name}"`);
+    }
+    assert.equal(condition(install), null, `${mode}: every leg installs the pinned toolchain`);
+  }
+});
+
 test("without ciIncremental a miss builds cold and says so: no stop, no seeding input", () => {
   const content = renderCi(MODES.plain);
   assert.ok(content.includes("\n  workflow_dispatch:\n    inputs:\n      request_id:") && !content.includes("seed_rust_cache"), "the gate's dispatch only");

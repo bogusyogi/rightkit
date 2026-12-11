@@ -90,7 +90,6 @@ ${PACKAGE_MANAGER_SETUP}
       - run: ${INSTALL_COMMAND}${PNPM_LOCK_PATCH_STEP}
 ${OWNERSHIP_STEP}${CI_DERIVED_DATA_STEP}
       - uses: dtolnay/rust-toolchain@f8be11a05b1d4f3fcebe6410cc16743212b999b0
-        if: steps.rust-changes.outputs.required == 'true'
         with:
           components: rustfmt, clippy
 ${CI_GATE_HOME_RESTORE}${CLASS_A_TOOLS_STEP}${SWIFT_PRIVATE_CONFIGURE_STEP}
