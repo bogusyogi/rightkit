@@ -4,12 +4,14 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { archiveIdentity, archiveOfSeal } from "./legacy-contract-receipt.mjs";
 import { LINE_IDS as APP_LINE_IDS } from "./app-acceptance-lines.mjs";
+import { verifyPublicationClaim } from "./receipt-signature.mjs";
 
 export const RETIRED_TWELVE_LINE_SCHEMA = "rightkit.acceptance-result/1";
 export const APP_ACCEPTANCE_VERDICT_SCHEMA = "rightkit.app-acceptance-verdict/1";
 export const APP_JUDGE_FILES = Object.freeze(["acceptance-cases.mjs", "acceptance-launch.mjs", "acceptance-lines.mjs", "acceptance-callers.mjs", "app-acceptance-lines.mjs", "app-acceptance-run.mjs", "app-acceptance.json", "background-process.mjs"]);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const PLATFORM_OF = Object.freeze({ mac: "darwin", dell: "win32" });
 
 function hashListedFiles(names, dir = here) {
   return Object.fromEntries(names.map((name) => { try { return [name, sha256(fs.readFileSync(path.join(dir, name)))]; } catch { return [name, null]; } }));
@@ -68,6 +70,16 @@ function verifyConfiguredLimits(appConfigBytes, requiredApps, problems) {
   if (unset.length) problems.push(`app-acceptance.json limitsMs leaves ${unset.length} limit(s) unset or not a positive finite number (${unset.join(", ")}): AA14 / GC-A27 cannot be judged, a null limit is "not measured"`);
 }
 
+function verifyHostPins({ host, pipeline, problems }) {
+  const platform = PLATFORM_OF[host];
+  const pins = platform ? pipeline?.attestation?.[platform] : null;
+  if (!platform) problems.push(`the result is from ${JSON.stringify(host ?? null)}, not a host this repository names`);
+  else if (!pins || typeof pins.publicKey !== "string" || typeof pins.keyId !== "string" || typeof pins.host !== "string" || typeof pins.brokerDigest !== "string") {
+    problems.push(`ci/rk-pipeline.json has no complete attestation.${platform} (publicKey, keyId, host, brokerDigest)`);
+  }
+  return pins;
+}
+
 function verifySealedArchive({ gate, archiveBytes, manifestBytes, sourceBytes, problems, facts }) {
   let archive = null;
   try { archive = archiveIdentity(archiveBytes); facts.archiveSha256 = archive.sha256; } catch (e) { problems.push(`the archive in question cannot be hashed (${e.message})`); }
@@ -87,7 +99,25 @@ function verifySealedArchive({ gate, archiveBytes, manifestBytes, sourceBytes, p
   }
 }
 
-export function admitAppAcceptanceResult({ result, archiveBytes, commit = null, tree = null, appJudgeFiles, appConfigBytes, manifestBytes = null, sourceBytes = null }) {
+function verifyClaimBundle({ jobs, pins, readJob, problems, facts, onPayload }) {
+  const list = Array.isArray(jobs) ? jobs : null;
+  if (!list) problems.push("the result lists no broker jobs (jobs is missing)");
+  else if (list.length === 0) problems.push("the result lists no broker job at all: nothing in it is signed");
+  for (const [i, job] of (list ?? []).entries()) {
+    facts.jobsListed += 1;
+    const name = `job ${job?.requestId ?? `#${i + 1}`}`;
+    if (typeof job?.requestId !== "string" || !/^[A-Za-z0-9._-]{1,128}$/.test(job.requestId)) { problems.push(`${name}: its job id cannot name a file`); continue; }
+    if (typeof job.claimSha256 !== "string") { problems.push(`${name}: it carries no claim hash`); continue; }
+    let bytes; try { bytes = readJob(job.requestId); } catch (e) { problems.push(`${name}: its claim is not in the bundle (${e.code ?? e.message})`); continue; }
+    if (sha256(bytes) !== job.claimSha256) { problems.push(`${name}: the claim in the bundle is not the one listed (sha256 differs)`); continue; }
+    let doc; try { doc = JSON.parse(String(bytes)); } catch { problems.push(`${name}: its claim is not JSON`); continue; }
+    if (Object.keys(doc ?? {}).some((k) => k !== "id" && k !== "publication")) { problems.push(`${name}: the bundle holds more than the claim (only id and publication may be handed over)`); continue; }
+    let payload; try { payload = verifyPublicationClaim(doc, pins, job.requestId); } catch (e) { problems.push(`${name}: ${e.code ? `${e.code}: ` : ""}${e.message}`); continue; }
+    if (onPayload(name, payload, job)) facts.jobsVerified += 1;
+  }
+}
+
+export function admitAppAcceptanceResult({ result, readJob, archiveBytes, commit = null, tree = null, pipeline, appJudgeFiles, appConfigBytes, manifestBytes = null, sourceBytes = null }) {
   const problems = [];
   const tier = tierOf(result);
   const facts = { host: result?.host ?? null, tier, version: null, sealedSha256: result?.gate?.sealedSha256 ?? null, archiveSha256: null, jobsListed: 0, jobsVerified: 0, signedSteps: [], nnBasis: tier === HOST_PROMOTION_TIER ? "app-acceptance-judge (tier 1, host promotion)" : "app-acceptance-judge" };
@@ -109,15 +139,19 @@ export function admitAppAcceptanceResult({ result, archiveBytes, commit = null, 
   if (result.judgeFilesAreRunners !== true) problems.push("the judge that ran is not the judge the result names (judgeFilesAreRunners is not true)");
   if (commit && result.commit !== commit) problems.push(`the result is for commit ${String(result.commit).slice(0, 12)}, the release commit is ${commit.slice(0, 12)}`);
   if (tree && result.tree !== tree) problems.push(`the result's tree ${String(result.tree).slice(0, 12)} is not the release commit's tree ${tree.slice(0, 12)}`);
+  const pins = verifyHostPins({ host: result.host, pipeline, problems });
   verifySealedArchive({ gate: result.gate, archiveBytes, manifestBytes, sourceBytes, problems, facts });
   const configuredApps = requiredAppNames(appConfigBytes, problems);
   let requiredApps = configuredApps;
   if (tier === HOST_PROMOTION_TIER) { const app = configuredApps.length ? hostPromotionAppOf(appConfigBytes, configuredApps, problems) : null; requiredApps = app ? [app] : []; }
   else verifyConfiguredLimits(appConfigBytes, configuredApps, problems);
+  const appOfTarget = new Map();
   const listed = Array.isArray(result.apps) ? result.apps : [];
   for (const app of listed) {
     for (const [c, t] of [[app?.base, app?.baseTree], [app?.next, app?.nextTree]]) {
       if (typeof c !== "string" || typeof t !== "string") problems.push(`app ${JSON.stringify(app?.name ?? null)} names no commit and tree for both its base and its next`);
+      else if (appOfTarget.has(`${c}|${t}`) && appOfTarget.get(`${c}|${t}`) !== app.name) problems.push(`apps ${appOfTarget.get(`${c}|${t}`)} and ${app.name} name the same commit and tree, so one signed job would stand for both`);
+      else appOfTarget.set(`${c}|${t}`, app.name);
     }
   }
   const listedNames = listed.map((a) => a?.name);
@@ -130,5 +164,32 @@ export function admitAppAcceptanceResult({ result, archiveBytes, commit = null, 
   }
   for (const name of requiredApps) if (!listedNames.includes(name)) problems.push(`the result has no run of ${name}, which app-acceptance.json requires`);
   for (const name of new Set(listedNames)) if (!requiredApps.includes(name)) problems.push(`the result names ${JSON.stringify(name ?? null)}, which ${tier === HOST_PROMOTION_TIER ? "a Tier 1 verdict (app-acceptance.json hostPromotion.app)" : "app-acceptance.json"} does not`);
+  const appsSigned = new Set();
+  verifyClaimBundle({
+    jobs: result.jobs,
+    pins,
+    readJob,
+    problems,
+    facts,
+    onPayload: (name, payload, job) => {
+      if (typeof payload.nonce !== "string" || !payload.nonce.trim()) { problems.push(`${name}: the broker signed no nonce for it`); return false; }
+      const status = payload.result?.status ?? null; const exitCode = payload.result?.exitCode ?? null;
+      const killRecover = job.killRecover === true || job.probe === "killRecover";
+      if (!((status === "SUCCEEDED" && exitCode === 0) || (status === "CANCELLED" && killRecover))) { problems.push(`${name}: the broker signed terminal status ${JSON.stringify(status)} exitCode ${JSON.stringify(exitCode)}, not SUCCEEDED/0`); return false; }
+      const c = payload.gate?.commit; const t = payload.gate?.tree;
+      const app = typeof c === "string" && typeof t === "string" ? appOfTarget.get(`${c}|${t}`) : undefined;
+      if (app === undefined) {
+        problems.push(`${name}: the broker signed ${String(c).slice(0, 12)}/${String(t).slice(0, 12)}, which is not one of the result's app commits/trees`);
+        return false;
+      }
+      appsSigned.add(app);
+      return true;
+    },
+  });
+  for (const name of requiredApps) if (listedNames.includes(name) && !appsSigned.has(name)) problems.push(`no verified broker job is signed for ${name}`);
   return { ok: problems.length === 0, problems, facts };
 }
+
+// R2.2 shadow: stage claims correspond to retained requests, not cargo commands.
+// Does not satisfy the legacy app acceptance admission.
+export { verifyConsolidatedPublicationClaim as verifyConsolidatedAppClaim } from "./receipt-signature.mjs";

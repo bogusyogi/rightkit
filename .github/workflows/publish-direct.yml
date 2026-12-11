@@ -67,8 +67,7 @@ jobs:
         run: node scripts/ci/main-green.mjs
 
   # GATE-CONTRACT NN31, first half. @rightkit/release is uploaded only against a record that a passing acceptance result admits this exact sealed
-  # archive: its SHA-256 is the one the seal names, and the verdict's lines, judge files, commit and tree hold. No signed broker receipt is required or read
-  # for the app verdict (scripts/ci/upload.mjs gateAdmissionProblem). This job writes that record and holds nothing the upload job holds: no environment, no
+  # archive (scripts/ci/upload.mjs gateAdmissionProblem). This job writes that record and holds nothing the upload job holds: no environment, no
   # id-token, no secret, read-only repository and Actions scopes. It fetches the run's sealed archive through the uploader's own fetch and checks
   # (reviewed-candidate.mjs export-gate-archive = prepareQualified), then runs packages/release/gate-release-admission.mjs on the maintainer's acceptance
   # folder (inputs.gate_acceptance). It runs only for a dispatch that names an acceptance folder; for a run that sealed no gate package it does nothing.

@@ -8,11 +8,11 @@
 // never prints an environment value.
 //
 //   rightkit-dispatch --probe
-//   rightkit-dispatch --workflow ci --sha <40 hex>
+//   rightkit-dispatch --workflow ci --sha <40 hex> --ci-proof <file>
 //   rightkit-dispatch --workflow publish --registry crates|npm --unit <one name> --sha <40 hex> --qualification <file>
 //                     [--allow-host-exclusion <s>] [--allow-no-test <s>] [--allow-ignored <s>] [--allow-missing-assets <s>]
 //
-// Probe sends nothing. CI is limited to one named fixture; the dispatch names the commit and the tree it must run (expected_sha, expected_tree) and carries nothing signed.
+// Probe sends nothing. CI is limited to one compile-proof-bound fixture and remains refused until its verifier is enrolled.
 // Publication remains a separately admitted route. Each dispatch binds the source commit, the commit's real git tree (read from GitHub and compared with the
 // qualification receipt's tree BEFORE any claim or POST), the artifact digest, the allow-set policy and the route into one candidate identity.
 //
@@ -78,6 +78,7 @@ export function parseArgs(argv) {
     else if (arg === "--unit") opts.unit = take();
     else if (arg === "--sha") opts.sha = take();
     else if (arg === "--qualification") opts.qualification = take();
+    else if (arg === "--ci-proof") opts.ciProof = take();
     else if (arg.startsWith("--") && ALLOW_FLAGS.includes(arg.slice(2))) opts.allow[arg.slice(2).replaceAll("-", "_")] = take();
     else throw new Error(`unknown argument ${arg}`);
   }
@@ -88,7 +89,8 @@ export function parseArgs(argv) {
     if (!["crates", "npm"].includes(opts.registry)) throw new Error("--registry must be crates or npm");
     if (!/^[@a-z0-9][a-z0-9._/-]*$/i.test(opts.unit ?? "") || /\s/.test(opts.unit)) throw new Error("--unit names exactly one crate or package");
     if (typeof opts.qualification !== "string" || !opts.qualification) throw new Error("--qualification <file> is required: the rightkit-gate unit qualification receipt for this commit and unit");
-  } else if (opts.registry || opts.unit || opts.qualification || Object.keys(opts.allow).length) throw new Error("--workflow ci requires --sha, and no publication options");
+    if (opts.ciProof) throw new Error("--ci-proof is only for CI");
+  } else if (opts.registry || opts.unit || opts.qualification || Object.keys(opts.allow).length || !opts.ciProof) throw new Error("--workflow ci requires --sha and --ci-proof, and no publication options");
   return opts;
 }
 
@@ -113,7 +115,7 @@ export function readQualification(file, { sha, unit, registry, readFile = (f) =>
     stages: Object.fromEntries(["check", "compile", "package", "qualify"].map((s) => [s, { ok: true, ...(s === "compile" || s === "package" ? { receipts: q.stages[s].receipts ?? [] } : {}) }])), artifactSha256: q.artifactSha256 };
 }
 
-export function dispatchInputs(opts, requestId, qualification = null, tree = null) {
+export function dispatchInputs(opts, requestId, qualification = null, ciProof = null) {
   const inputs = { request_id: requestId, expected_sha: opts.sha };
   if (opts.workflow === "publish") {
     inputs.registry = opts.registry;
@@ -124,9 +126,9 @@ export function dispatchInputs(opts, requestId, qualification = null, tree = nul
     if (JSON.stringify(inputs).length > 65_000) throw new Error("the qualification receipt with its broker receipts exceeds the workflow dispatch input limit");
     for (const key of ["allow_host_exclusion", "allow_no_test", "allow_ignored", "allow_missing_assets"]) inputs[key] = opts.allow[key] ?? "";
   } else {
-    if (!/^[0-9a-f]{40}$/.test(tree ?? "")) throw new Error("CI dispatch requires the commit's tree (expected_tree)");
-    inputs.expected_tree = tree;
-    inputs.units = CI_SCOPE;
+    if (typeof ciProof !== "string" || !ciProof) throw new Error("CI dispatch requires its verified compile proof");
+    inputs.units = "rust:rightkit-decimal";
+    inputs.compile_proof = ciProof;
   }
   return inputs;
 }
@@ -438,8 +440,30 @@ export async function requirePreflight(opts) {
   }
 }
 
-// The one named fixture scope a CI dispatch may run (ci.yml refuses any other).
-const CI_SCOPE = "rust:rightkit-decimal";
+// Filled only after the complete CI verifier import closure is reviewed and pinned. An incomplete installation refuses CI.
+const CI_VERIFIER_DIGESTS = Object.freeze({});
+// Reviewed tree must include every workflow, so a new publication successor also requires re-enrollment.
+const CI_WORKFLOW_TREE = null;
+async function requireCiProof(opts) {
+  const root = process.cwd();
+  const helper = "packages/release/ci-compile-admission.mjs";
+  if (!CI_VERIFIER_DIGESTS[helper]) throw new Error("CI compile verifier has not been enrolled in the pinned adapter");
+  for (const [relative, expected] of Object.entries(CI_VERIFIER_DIGESTS)) {
+    const file = path.join(root, relative);
+    if (!fs.existsSync(file) || sha256Hex(fs.readFileSync(file)) !== expected) throw new Error(`CI verifier dependency digest changed: ${relative}`);
+  }
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+    if (result.status !== 0) throw new Error("cannot prove committed CI admission inputs");
+    return result.stdout.trim();
+  };
+  if (git("rev-parse", "HEAD") !== opts.sha || git("status", "--porcelain", "--untracked-files=no")) throw new Error("checkout changed since local admission");
+  if (!CI_WORKFLOW_TREE || git("rev-parse", `${opts.sha}:.github/workflows`) !== CI_WORKFLOW_TREE) throw new Error("CI workflow tree has not been reviewed and enrolled");
+  const proof = fs.readFileSync(opts.ciProof, "utf8");
+  const { verifyCiCompileProof, CI_SCOPE } = await import(pathToFileURL(path.join(root, helper)));
+  const verified = verifyCiCompileProof(proof, { sha: opts.sha, scope: CI_SCOPE, git });
+  return { proof, ...verified };
+}
 
 export async function main(argv, deps = {}) {
   const gh = deps.gh ?? defaultGh;
@@ -453,12 +477,6 @@ export async function main(argv, deps = {}) {
     opts = parseArgs(argv);
   } catch (error) {
     err(`rightkit-dispatch: ${error.message}`);
-    return 2;
-  }
-  // LANES 11 Dec: CI starts only through the Go gate (`gate ci <repo> --to ci`), which sends request_id, expected_sha and expected_tree itself;
-  // this adapter never starts CI on its own.
-  if (opts.workflow === "ci") {
-    err("rightkit-dispatch: refused, CI starts only through `gate ci <repo> --to ci`; nothing was claimed or sent");
     return 2;
   }
   const requestId = env.RUSTRIGHT_JOB_ID;
@@ -481,8 +499,10 @@ export async function main(argv, deps = {}) {
     err(`rightkit-dispatch: refused, main is ${mainSha.slice(0, 12)} but this request was admitted for ${opts.sha.slice(0, 12)}`);
     return 2;
   }
+  let ciAdmission = null;
   try {
-    if (opts.workflow !== "ci") await (deps.admission ?? requirePreflight)(opts);
+    if (opts.workflow === "ci") ciAdmission = await (deps.ciAdmission ?? requireCiProof)(opts);
+    else await (deps.admission ?? requirePreflight)(opts);
   }
   catch (error) { err(`rightkit-dispatch: preflight refused${error.code ? ` [${error.code}]` : ""}: ${error.message}`); return 2; }
   let qualification = null;
@@ -503,17 +523,21 @@ export async function main(argv, deps = {}) {
     err(`rightkit-dispatch: refused [tree-mismatch]: the qualification receipt is for tree ${String(qualification.tree).slice(0, 12)}, but commit ${opts.sha.slice(0, 12)} has tree ${tree.slice(0, 12)}; nothing was claimed or sent`);
     return 2;
   }
+  if (ciAdmission && ciAdmission.tree !== tree) {
+    err("rightkit-dispatch: refused [tree-mismatch]: the CI compile proof is for another tree; nothing was claimed or sent");
+    return 2;
+  }
   let inputs;
   let dispatchBody;
   try {
-    inputs = dispatchInputs(opts, requestId, qualification, tree);
+    inputs = dispatchInputs(opts, requestId, qualification, ciAdmission?.proof);
     dispatchBody = JSON.stringify({ ref: "main", inputs });
     if (Buffer.byteLength(JSON.stringify(inputs), "utf8") > 65_000) throw new Error("dispatch inputs exceed the workflow input limit");
   } catch (error) { err(`rightkit-dispatch: refused, ${error.message}`); return 2; }
   // GB-47 / RA-04 / RA-05: every mode (publish and ci) claims its candidate in the shared GitHub namespace before anything is sent: the same candidate joins
   // its existing run, a different candidate for the same registry/package/version is refused, the send intent is persisted before the POST, and a sent or
   // unknown dispatch is reconciled by its effect token, never re-sent.
-  const identity = claimIdentity({ repo: REPO, workflow: WORKFLOWS[opts.workflow], sha: opts.sha, tree, registry: opts.registry ?? "ci", unit: opts.unit ?? sha256Hex(CI_SCOPE), version: qualification?.unit.version ?? opts.sha, artifactSha256: qualification?.artifactSha256 ?? null, allow: opts.allow });
+  const identity = claimIdentity({ repo: REPO, workflow: WORKFLOWS[opts.workflow], sha: opts.sha, tree, registry: opts.registry ?? "ci", unit: opts.unit ?? ciAdmission?.scopeSha256, version: qualification?.unit.version ?? opts.sha, artifactSha256: qualification?.artifactSha256 ?? null, allow: opts.allow });
   const discoverRuns = (token) => { const listed = listRuns({ gh, env, repo: REPO, sha: opts.sha }); return { ok: listed.ok, complete: listed.ok && listed.complete, runs: matchingRuns(listed.runs, { workflow: opts.workflow, sha: opts.sha, requestId: token }) }; };
   const verifyRun = (id, token) => {
     const got = gh(["api", `repos/${REPO}/actions/runs/${id}`], env);

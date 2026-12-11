@@ -197,17 +197,10 @@ function parseCatalogSpec(value, label, errors, kind) {
   if (!isObject(value)) { errors.push(`${label} must be a path, { crate }, or { npm }`); return undefined; }
   const keys = Object.keys(value);
   if ("crate" in value) {
-    for (const key of keys) if (!["crate", "file", "manifest"].includes(key)) errors.push(`${label}: unknown key ${JSON.stringify(key)} for { crate, file?, manifest? }`);
+    for (const key of keys) if (!["crate", "file"].includes(key)) errors.push(`${label}: unknown key ${JSON.stringify(key)} for { crate, file? }`);
     if (typeof value.crate !== "string" || !NAME.test(value.crate)) { errors.push(`${label}.crate must be a Cargo package name`); return undefined; }
     const file = relativePath(value.file ?? CATALOG_DEFAULT_FILE[kind] ?? "catalog.json", `${label}.file`, errors);
-    // An app whose Cargo root is not beside its release config (MailRight: src-tauri/Cargo.toml) names it; the crate is found in that workspace's graph.
-    let manifest;
-    if (value.manifest !== undefined) {
-      manifest = relativePath(value.manifest, `${label}.manifest`, errors);
-      if (manifest && !/(^|\/)Cargo\.toml$/.test(manifest)) { errors.push(`${label}.manifest must name a Cargo.toml`); manifest = undefined; }
-      if (!manifest) return undefined;
-    }
-    return file ? { via: "crate", crate: value.crate, file, ...(manifest ? { manifest } : {}) } : undefined;
+    return file ? { via: "crate", crate: value.crate, file } : undefined;
   }
   if ("npm" in value) {
     for (const key of keys) if (key !== "npm") errors.push(`${label}: unknown key ${JSON.stringify(key)} for { npm }`);
@@ -686,7 +679,7 @@ function resolveCatalogFile(spec, ctx, kind) {
   if (spec.via === "absolute") return requireSnapshotSource(ctx, spec.file, `the ${label} catalog`);
   if (spec.via === "path") return requireSnapshotSource(ctx, path.resolve(ctx.appRoot, spec.file), `the ${label} catalog`);
   if (spec.via === "crate") {
-    const meta = sidecarCargoMetadata(ctx.appRoot, ["metadata", "--frozen", "--format-version", "1", ...(spec.manifest ? ["--manifest-path", path.resolve(ctx.appRoot, spec.manifest)] : [])], ctx.env ?? process.env);
+    const meta = sidecarCargoMetadata(ctx.appRoot, ["metadata", "--frozen", "--format-version", "1"], ctx.env ?? process.env);
     let packages;
     try { packages = JSON.parse(meta.stdout).packages; } catch {  }
     if (meta?.status !== 0 || !Array.isArray(packages)) fail("STAGE_SIDECAR_CATALOG_UNREADABLE", `the ${label} catalog crate ${spec.crate} cannot be located: the workspace metadata query failed`, { crate: spec.crate });

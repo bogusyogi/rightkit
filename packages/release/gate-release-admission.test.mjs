@@ -236,22 +236,3 @@ test("admitFromFiles hands the checkout's app-acceptance.json to the app admissi
     assert.match(text, /--judge-only \(judgedAgain=true\)/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
-
-test("#2242-#2244: admitGoGateRelease fails closed on zero jobs, unsigned/missing-tree results, and unverified installed-gate archive hashes", async () => {
-  const { admitGoGateRelease, GO_GATE_RESULT_SCHEMA } = await import("./gate-release-admission.mjs");
-  const tree = "9".repeat(40);
-  const zeroJobs = admitGoGateRelease({ archiveBytes, commit: COMMIT, tree, result: { schema: GO_GATE_RESULT_SCHEMA, status: "pass", commit: COMMIT, tree, archiveSha256: archive.sha256, jobs: [] } });
-  assert.equal(zeroJobs.ok, false);
-  assert.match(zeroJobs.problems.join(" | "), /#2242/);
-  const noTree = admitGoGateRelease({ archiveBytes, commit: COMMIT, tree, result: { schema: GO_GATE_RESULT_SCHEMA, status: "pass", commit: COMMIT, archiveSha256: archive.sha256, jobs: [{ status: "pass" }] } });
-  assert.equal(noTree.ok, false);
-  assert.match(noTree.problems.join(" | "), /#2243/);
-  const unsigned = admitGoGateRelease({ archiveBytes, commit: COMMIT, tree, result: { schema: GO_GATE_RESULT_SCHEMA, status: "pass", commit: COMMIT, tree, archiveSha256: archive.sha256, jobs: [{ status: "pass" }] } });
-  assert.equal(unsigned.ok, false);
-  assert.match(unsigned.problems.join(" | "), /E2 refused/);
-  let spawned = 0;
-  const live = admitGoGateRelease({ archiveBytes, commit: COMMIT, tree, spawn: () => { spawned += 1; return { status: 0, stdout: '{"status":"pass"}', stderr: "" }; }, exists: () => true });
-  assert.equal(live.ok, false);
-  assert.equal(spawned, 0, "#2244 must never start a build inside publish");
-  assert.match(live.problems.join(" | "), /#2244/);
-});

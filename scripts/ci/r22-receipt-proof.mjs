@@ -7,7 +7,7 @@ import { spawn, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { verifyConsolidatedNonSuccessJob, verifyConsolidatedQualificationJob } from "../../packages/release/qualification-verify.mjs";
 import { verifyConsolidatedGateClaim } from "../../packages/release/gate-release-admission.mjs";
-import { verifyConsolidatedPublicationClaim as verifyConsolidatedAppClaim } from "../../packages/release/receipt-signature.mjs";
+import { verifyConsolidatedAppClaim } from "../../packages/release/app-acceptance-admission.mjs";
 
 const gate = path.resolve(process.argv[2]);
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "r22-receipt-"));
