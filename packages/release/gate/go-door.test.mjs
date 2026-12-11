@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
-import { runGoDoor, wantsGoGate, locateGate, SWITCHED_STAGES, UNIT_SWITCHED_STAGES, UNIT_WAIT_S, DOOR_BUDGET_S, CI_FIND_S, CI_POLL_S, CI_READ_FAILURES } from "./go-door.mjs";
+import { runGoDoor, wantsGoGate, locateGate, SWITCHED_STAGES, UNIT_SWITCHED_STAGES, UNIT_WAIT_S, DOOR_BUDGET_S, CI_FIND_S, CI_POLL_S, CI_READ_FAILURES, runNameCarries } from "./go-door.mjs";
 
 const REPO = path.resolve("/repo");
 
@@ -189,6 +190,30 @@ test("#2245: any other conclusion, a run on another commit, two runs with the id
   const elsewhere = ciDoor({ lists: [[ghRun({ display_title: "rightkit-shared-ci workflow_dispatch" })]] });
   assert.equal(elsewhere.code, 2);
   assert.match(elsewhere.text, /must put inputs\.request_id in its run-name/);
+});
+
+test("#2259: the run id is found as a whole token of the run name, in RightKit's own form and in the app templates' form", () => {
+  for (const title of [`rightkit-shared-ci ${RUN}`, `ci of ${SHA_A} (request ${RUN})`, RUN, `(${RUN})`, `request=${RUN};`, `a\t${RUN}\n`]) {
+    assert.equal(runNameCarries(title, RUN), true, JSON.stringify(title));
+  }
+  // An id that only starts, ends or sits inside another id is another request's.
+  for (const title of [`ci (request ${RUN}9)`, `ci (request 0${RUN})`, `ci ${RUN}-b`, `ci x.${RUN}`, `ci ${RUN}_1`, `ci (request ${RUN.slice(0, -1)})`, "ci (request )", "", null, undefined]) {
+    assert.equal(runNameCarries(title, RUN), false, JSON.stringify(title));
+  }
+  assert.equal(runNameCarries(`ci ${RUN}9 (request ${RUN})`, RUN), true, "a later whole token is found past an earlier partial one");
+  for (const id of ["", null, undefined, "a b", "(", ".*"]) assert.equal(runNameCarries(`ci ${id} x`, id), false, `an id the gate cannot have made: ${JSON.stringify(id)}`);
+
+  // The door reads an app's run: the templates' run name is `<workflow> of <sha> (request <id>)`.
+  const app = ciDoor({ lists: [[ghRun({ name: `ci of ${SHA_A} (request ${RUN})`, display_title: `ci of ${SHA_A} (request ${RUN})` })]] });
+  assert.equal(app.code, 0, app.text);
+  assert.equal(app.reads.length, 1);
+});
+
+test("T2259: RightKit's own ci.yml names its runs so that the door finds the request id", () => {
+  // The run-name line of the committed workflow, with the gate's input put in.
+  const own = /^run-name: (.+)$/m.exec(fs.readFileSync(new URL("../../../.github/workflows/ci.yml", import.meta.url), "utf8"))?.[1] ?? "";
+  assert.match(own, /\$\{\{ inputs\.request_id\b/, "ci.yml puts the request id in its run name");
+  assert.equal(runNameCarries(own.replace(/\$\{\{ inputs\.request_id[^}]*\}\}/, RUN), RUN), true, own);
 });
 
 test("#2245: a run that was run again on GitHub is 2 whatever it concluded, because the gate started only the first attempt", () => {
