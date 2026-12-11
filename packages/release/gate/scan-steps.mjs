@@ -231,6 +231,21 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
 export const ROOT_CARGO_INPUTS = Object.freeze(["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo"]);
 
 // The one crate a cargo row names with -p, or null for a row that names none or several.
+// Cargo's target selectors: a test row that names any of them already says what it runs.
+const TARGET_SELECTORS = new Set(["--lib", "--bin", "--bins", "--test", "--tests", "--example", "--examples", "--bench", "--benches", "--all-targets", "--doc"]);
+
+// Whether a `cargo test` row's package has a library, and whether that library has doctests to run. The package
+// is the row's single `-p` crate under crates/, or else the manifest in the row's folder.
+export function libraryOf(root, r, crateDirs = new Map()) {
+  const name = crateOfRow(r.args.join(" "));
+  const dir = name && crateDirs.has(name) ? crateDirs.get(name) : (r.cwd || ".");
+  let manifest;
+  try { manifest = loadTomlParse()(fs.readFileSync(path.join(root, dir, "Cargo.toml"), "utf8")); } catch { return { has: false, doctests: false }; }
+  const libPath = manifest.lib?.path ?? "src/lib.rs";
+  const has = manifest.lib !== undefined || fs.existsSync(path.join(root, dir, libPath));
+  return { has, doctests: has && manifest.lib?.doctest !== false };
+}
+
 export function crateOfRow(cmd) {
   const names = [...new Set([...String(cmd).matchAll(/(?:^|\s)-p\s+([A-Za-z0-9_-]+)/g)].map((m) => m[1]))];
   return names.length === 1 ? names[0] : null;
@@ -315,6 +330,7 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     const quote = (a) => (/^[A-Za-z0-9@%+=:,./_-]+$/.test(a) ? a : `'${String(a).replace(/'/g, `'"'"'`)}'`);
     return [...env, r.tool, ...r.args.map(quote)].join(" ");
   };
+  const crateDirs = new Map(crateWorkspaces.crateWorkspaces(root).map((c) => [c.name, c.dir]));
   for (const r of planned.scans.filter((x) => x.class === "B")) {
     const w = ws(r.cwd);
     if (r.tool === "cargo" && r.args[0] === "test" && r.args.includes("--no-run")) {
@@ -324,7 +340,16 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
       const head = dd >= 0 ? r.args.slice(0, dd) : r.args;
       const tail = dd >= 0 ? r.args.slice(dd) : [];
       w.b.push(words({ ...r, args: [...head.filter((a) => a !== "--no-fail-fast"), "--no-run"] }));
-      w.tests.push(words({ ...r, args: [...head, ...tail] }));
+      // `--no-run` builds no doctests, and rustdoc compiles them when they run: the test row names the targets
+      // `--no-run` built, and the doctests are their own `b` row, so a failing doctest still fails the job
+      // (orthic#36 proposal 85). A row that already names its targets is left as it is.
+      const lib = libraryOf(root, r, crateDirs);
+      if (head.some((a) => TARGET_SELECTORS.has(a))) {
+        w.tests.push(words({ ...r, args: [...head, ...tail] }));
+      } else {
+        w.tests.push(words({ ...r, args: [...head, ...(lib.has ? ["--lib"] : []), "--bins", "--tests", ...tail] }));
+        if (lib.doctests) w.b.push(words({ ...r, args: [...head, "--doc", ...tail] }));
+      }
     } else if (r.kind === "test") {
       w.tests.push(words(r));
     } else {
