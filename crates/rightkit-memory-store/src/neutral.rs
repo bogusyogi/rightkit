@@ -18,6 +18,10 @@
 //!   An id on the `deletions` tombstone list or in `memory_quarantine` is rejected, so a memory
 //!   someone deleted or quarantined does not come back. Each line is its own transaction, so a
 //!   rejected line leaves nothing behind.
+//! - Tombstones travel too. Export writes one [`NeutralTombstone`] line per `deletions` row after
+//!   the memory lines; import records it on the target's `deletions` list (adding, never
+//!   deleting), so the deleted memory is refused there as well. A tombstone whose id is live in
+//!   the target is `tombstone_conflict`: the import does not delete the row.
 //! - Embeddings are not carried. Imported rows have no vector (`embedding_q` and `embed_model`
 //!   are NULL); re-embedding is the caller's job. The `cortex_fts5` lexical projection is
 //!   written for each inserted row, inside the same transaction.
@@ -45,6 +49,18 @@ pub const NEUTRAL_FORMAT: &str = "rightkit.memory.neutral.v1";
 /// The draft name the Membrane dry-run export (`me2-memory-return.md`, section 4) wrote. The
 /// body of the line is the same form, so import accepts it; export never writes it.
 pub const NEUTRAL_FORMAT_DRAFT: &str = "membrane.memory-export.v0-draft";
+
+/// Format of a tombstone line: an id on the source store's `deletions` list, carried so that a
+/// memory deleted before the export stays deleted on the store that imports it.
+pub const NEUTRAL_TOMBSTONE_FORMAT: &str = "rightkit.memory.neutral-tombstone.v1";
+
+/// One tombstone line: the deleted memory's id and when it was deleted, as the source recorded it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NeutralTombstone {
+    pub format: String,
+    pub id: String,
+    pub deleted_at: String,
+}
 
 /// Errors that stop an export or an import as a whole. A problem with one import line is a
 /// [`NeutralOutcome::Rejected`], not an error.
@@ -195,7 +211,8 @@ pub enum NeutralOutcome {
 ///
 /// Codes: `not_utf8`, `bad_json`, `wrong_format`, `empty_id`, `empty_scope`, `bytes_mismatch`,
 /// `hash_mismatch`, `id_conflict`, `tombstoned`, `quarantined`, `identity_mismatch`,
-/// `identity_conflict`, `agent_source_mismatch`, `agent_source_conflict`, `storage_error`.
+/// `identity_conflict`, `agent_source_mismatch`, `agent_source_conflict`, `storage_error`, and for
+/// a tombstone line `no_tombstone_list` and `tombstone_conflict`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NeutralRejection {
     pub code: &'static str,
@@ -463,6 +480,22 @@ pub fn export_neutral(
         out.write_all(text.as_bytes())?;
         count += 1;
     }
+    if table_present(conn, "deletions")? {
+        let mut statement = conn.prepare("SELECT id, deleted_at FROM deletions ORDER BY id")?;
+        let tombstones = statement.query_map([], |row| {
+            Ok(NeutralTombstone {
+                format: NEUTRAL_TOMBSTONE_FORMAT.to_string(),
+                id: row.get(0)?,
+                deleted_at: row.get(1)?,
+            })
+        })?;
+        for tombstone in tombstones {
+            let mut text = serde_json::to_string(&tombstone?)?;
+            text.push('\n');
+            out.write_all(text.as_bytes())?;
+            count += 1;
+        }
+    }
     Ok(count)
 }
 
@@ -515,6 +548,21 @@ pub fn import_neutral(
         if text.is_empty() {
             continue;
         }
+        if let Ok(tombstone) = serde_json::from_str::<NeutralTombstone>(text) {
+            if tombstone.format == NEUTRAL_TOMBSTONE_FORMAT {
+                let outcome = match import_tombstone(conn, &tombstone) {
+                    Ok(outcome) => outcome,
+                    Err(error) => reject("storage_error", error.to_string()),
+                };
+                outcomes.push(NeutralLineOutcome {
+                    line: line_no,
+                    id: Some(tombstone.id.clone()),
+                    outcome,
+                    notes: Vec::new(),
+                });
+                continue;
+            }
+        }
         let record: NeutralMemory = match serde_json::from_str(text) {
             Ok(record) => record,
             Err(error) => {
@@ -540,6 +588,42 @@ pub fn import_neutral(
         });
     }
     Ok(outcomes)
+}
+
+fn import_tombstone(
+    conn: &mut Connection,
+    tombstone: &NeutralTombstone,
+) -> rusqlite::Result<NeutralOutcome> {
+    if tombstone.id.is_empty() {
+        return Ok(reject("empty_id", "id is empty"));
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if !table_present(&tx, "deletions")? {
+        return Ok(reject(
+            "no_tombstone_list",
+            "this store has no deletions table; the tombstone is not recorded",
+        ));
+    }
+    if tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM memories WHERE id = ?1)",
+        [&tombstone.id],
+        |row| row.get::<_, bool>(0),
+    )? {
+        return Ok(reject(
+            "tombstone_conflict",
+            "the id is live in this store; an import does not delete it",
+        ));
+    }
+    let inserted = tx.execute(
+        "INSERT OR IGNORE INTO deletions (id, deleted_at) VALUES (?1, ?2)",
+        params![tombstone.id, tombstone.deleted_at],
+    )?;
+    tx.commit()?;
+    Ok(if inserted == 0 {
+        NeutralOutcome::AlreadyPresent
+    } else {
+        NeutralOutcome::Inserted
+    })
 }
 
 fn import_one(
