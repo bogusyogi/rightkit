@@ -97,9 +97,14 @@ export function runGoDoor(argv, { cwd = process.cwd(), env = process.env, platfo
   if (r.status === 3) { err("rightkit-gate: the RustRight gate service is not running on this host; start it with `gate serve` and `gate broker` (INSTALL.md)"); return 2; }
   if (r.status === 4) { err(`rightkit-gate: the RustRight gate gave no answer in time${reply?.request ? ` (request ${reply.request}; \`gate status ${reply.request}\` gives its answer)` : ""}; not asked again`); return 2; }
   const status = reply?.status ?? reply?.final;
-  if ((status === "pass" || status === "dispatched") && r.status === 0) {
-    out(`rightkit-gate: --to ${stage}: ${status} (RustRight gate, ${GO_STAGES[stage]})`);
+  if (status === "pass" && r.status === 0) {
+    out(`rightkit-gate: --to ${stage}: pass (RustRight gate, ${GO_STAGES[stage]})`);
     return 0;
+  }
+  // #2245: "dispatched" means a CI workflow was started, NOT that it finished green. Never report it as exit 0 pass.
+  if (status === "dispatched") {
+    err(`rightkit-gate: --to ${stage}: CI workflow dispatched (not yet passed); wait for the GitHub Actions run to finish green`);
+    return 2;
   }
   if (status === "class-a-failed" || status === "fail" || r.status === 1) {
     const failed = failingChecks(reply);

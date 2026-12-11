@@ -117,3 +117,8 @@ test("M12: a compile with no gate installed is 2 with nothing run, and never fal
   assert.equal(runGoDoor(["--to", "compile"], { ...io(g.spawn, { PATH: "" }), exists: () => false }), 2);
   assert.equal(g.calls.length, 0);
 });
+
+test("#2245: a dispatched CI workflow is never reported as exit 0 pass", () => {
+  const g = fakeGate(0, { status: "dispatched" });
+  assert.equal(runGoDoor(["--to", "ci"], io(g.spawn)), 2);
+});
