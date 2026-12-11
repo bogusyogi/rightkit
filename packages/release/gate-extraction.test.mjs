@@ -29,6 +29,31 @@ test("release check keeps gate list, rule-tier validation, and full Class A disp
     assert.deepEqual(await invoke(runReleaseCheck), await invoke((a, io) => main(["check", ...a], io)));
   }
 });
+test("rightkit-gate check --list and a bad --rule-tier are answered with no gate asked; every other check goes to the Go gate (127)", (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-check-list-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  // A host with no gate: whatever reaches the door stops there with 2 and says so.
+  const noGate = (args) => {
+    const r = spawnSync(process.execPath, [gate, "check", ...args], { cwd: process.cwd(), encoding: "utf8", windowsHide: true, env: { ...process.env, RK_GATE: path.join(tmp, "no-gate-here") } });
+    assert.ifError(r.error);
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+  };
+  const list = noGate(["--list"]);
+  assert.equal(list.status, 0, list.stderr);
+  assert.match(list.stdout, /^eol-policy \(G04\) compile$/m, "the rule list is printed");
+  assert.deepEqual(noGate(["--list", "--commit", "HEAD"]), list, "a list is a list whatever else is asked");
+  for (const args of [["--rule-tier", "bad"], ["--rule-tier"], ["--rule-tier", "compile", "--rule-tier", "release"]]) {
+    const bad = noGate(args);
+    assert.equal(bad.status, 2, args.join(" "));
+    assert.match(bad.stderr, /^rightkit-gate: check (--rule-tier must be compile or release|requires exactly one value for --rule-tier)/, args.join(" "));
+    assert.doesNotMatch(bad.stderr, /RustRight gate/, `${args.join(" ")}: the gate was not asked`);
+  }
+  for (const args of [[], ["--commit", "HEAD"], ["--rule-tier", "release"], ["--full-a", "--rule-tier", "release", "--commit", "HEAD"], ["--only", "eol-policy"]]) {
+    const door = noGate(args);
+    assert.equal(door.status, 2, `check ${args.join(" ")}`);
+    assert.match(door.stderr, /the RustRight gate is not installed on this host/, `check ${args.join(" ")} goes to the Go gate`);
+  }
+});
 test("both hook entry points retire only RightKit hooks, restore foreign hooks and register agent hook idempotently", (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "rk-hook-extract-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
