@@ -1,14 +1,15 @@
 # Managed by right-git — do not hand-edit. Run `right-git sync` to update.
 # Template: swift-check.yml | Template version: ${TEMPLATE_VERSION}
 name: swift-check
+# GC-T24: no push, pull request or schedule starts this workflow; the gate dispatches it (`gh workflow run ... -f request_id=...
+# -f expected_sha=... -f expected_tree=...`) and every job builds inputs.expected_sha.
+run-name: ${GATE_RUN_NAME}
 on:
-  pull_request:
-  push:
-    branches: [${DEFAULT_BRANCH}]
+${GATE_DISPATCH_TRIGGER}
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${CI_SWIFT_CONCURRENCY_GROUP}
   cancel-in-progress: ${CI_SWIFT_CANCEL_IN_PROGRESS}
 jobs:
   private-repo-guard:
@@ -19,7 +20,7 @@ jobs:
         run: |
           echo "::error::right-git: repository is private; managed public-only workflows must not run here."
           exit 1
-${CHECK_JOB}  swift-check:
+${GATE_DISPATCH_GUARD_STEP}${CHECK_JOB}  swift-check:
     needs: [private-repo-guard, check]
     runs-on: ${SWIFT_CHECK_RUNNER}
     timeout-minutes: 45
@@ -31,6 +32,7 @@ ${CHECK_JOB}  swift-check:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          ref: ${{ inputs.expected_sha }}
           persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:

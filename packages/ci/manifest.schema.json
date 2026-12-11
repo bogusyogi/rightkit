@@ -104,7 +104,7 @@
       "type": "string",
       "default": "main",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$",
-      "description": "Branch the ci, qualification and package-smoke push triggers and the rust-hybrid release-candidate admission use. Default main."
+      "description": "The repository's default branch. No workflow renders a push trigger (GC-T24); the key names the remote ref the check job fetches for the gate's merge-base rules and the branch the rust-hybrid release-candidate admission requires. Cache saves and the supersede job follow the repository's actual default branch at run time. Default main."
     }
     ,"checkout": {
       "type": "object",
@@ -126,7 +126,7 @@
       "minProperties": 1,
       "maxProperties": 8,
       "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,40}$" },
-      "description": "Named workflows rendered by code. kind custom: one build job with triggers (push/pull_request with paths, workflow_dispatch), steps, toolchain pins, a named artifact, per-workflow sparse checkout and concurrency. kind swift-host: swift test on Windows and macOS hosts for chosen packages. kind dispatch-matrix: workflow_dispatch inputs, a plan job emitting a matrix, per-item jobs and a collect job. Every action is pinned to a commit SHA, permissions are contents: read, and no step may read secrets. Validated in full by validateManifest (workflows.mjs).",
+      "description": "Named workflows rendered by code. kind custom: one build job with triggers (push and pull_request are accepted and not rendered, GC-T24: a custom or swift-host workflow renders only workflow_dispatch with the gate's request_id, expected_sha and expected_tree inputs), steps, toolchain pins, a named artifact, per-workflow sparse checkout and concurrency. kind swift-host: swift test on Windows and macOS hosts for chosen packages. kind dispatch-matrix: workflow_dispatch inputs, a plan job emitting a matrix, per-item jobs and a collect job. Every action is pinned to a commit SHA, permissions are contents: read, and no step may read secrets. Validated in full by validateManifest (workflows.mjs).",
       "additionalProperties": {
         "type": "object",
         "required": ["kind"],
@@ -302,27 +302,27 @@
         "mainPushes": {
           "enum": ["cancel", "queue"],
           "default": "cancel",
-          "description": "'cancel' (default) renders the supersede job: a newer push to the default branch cancels an older run that only just started or is failing, and waits for one that is nearly done. 'queue' lets default-branch pushes run to completion, renders no supersede job and requires 'reason'; PR runs still cancel superseded runs."
+          "description": "'cancel' (default) renders the supersede job: a newer gate dispatch on the default branch cancels an older dispatched run that only just started or is failing, and waits for one that is nearly done. 'queue' lets default-branch dispatches run to completion, renders no supersede job and requires 'reason'; a dispatch on another ref cancels an older run of the same commit."
         },
         "graceFraction": {
           "type": "number",
           "exclusiveMinimum": 0,
           "maximum": 1,
           "default": 0.7,
-          "description": "Not with mainPushes 'queue'. An older default-branch run is cancelled by a newer push while its elapsed time is under this fraction of the median duration of the last medianWindow successful runs (or when any of its jobs has failed). Past it, the run is left to finish and the new run waits."
+          "description": "Not with mainPushes 'queue'. An older default-branch run is cancelled by a newer dispatch while its elapsed time is under this fraction of the median duration of the last medianWindow successful runs (or when any of its jobs has failed). Past it, the run is left to finish and the new run waits."
         },
         "medianWindow": {
           "type": "integer",
           "minimum": 1,
           "maximum": 100,
           "default": 10,
-          "description": "Not with mainPushes 'queue'. How many recent successful push runs of the workflow the median duration is taken over. With fewer than 3 such runs nothing is cancelled for being young; only runs that never started and runs with a failed job are."
+          "description": "Not with mainPushes 'queue'. How many recent successful dispatched runs of the workflow the median duration is taken over. With fewer than 3 such runs nothing is cancelled for being young; only runs that never started and runs with a failed job are."
         },
         "reason": {
           "type": "string",
           "minLength": 1,
           "pattern": "^(?=.*\\S)[^\\r\\n\\u0085\\u2028\\u2029]+$",
-          "description": "Required, non-empty, single line, when mainPushes is 'queue': why default-branch pushes must not cancel each other. Rendered as a YAML comment above the ci workflow's concurrency block."
+          "description": "Required, non-empty, single line, when mainPushes is 'queue': why default-branch dispatches must not cancel each other. Rendered as a YAML comment above the ci workflow's concurrency block."
         }
       },
       "if": { "properties": { "mainPushes": { "const": "queue" } }, "required": ["mainPushes"] },

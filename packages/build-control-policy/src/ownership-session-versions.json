@@ -23,7 +23,7 @@
     "@rightkit/app-update": "0.4.9",
     "@rightkit/ax": "0.3.2",
     "@rightkit/blender-worker": "0.1.1",
-    "@rightkit/ci": "0.4.1",
+    "@rightkit/ci": "0.5.0",
     "@rightkit/config": "0.1.1",
     "@rightkit/doc-render": "0.2.2",
     "@rightkit/document-core": "0.2.0",
@@ -109,7 +109,8 @@
       "0.3.9",
       "0.3.10",
       "0.3.12",
-      "0.4.0"
+      "0.4.0",
+      "0.4.1"
     ],
     "@rightkit/doc-render": [
       "0.1.0",

@@ -5,10 +5,12 @@
 // beyond the Node standard library, no placeholder-shaped text, and no
 // GitHub expression syntax, because the renderer embeds it verbatim.
 //
-// A newer push to the default branch cancels an older run of the same workflow
-// when that run has only just started, has not started at all, or already has a
-// failed job. A run that is past the grace fraction of the median successful
-// duration is left to finish; the new run's `ci` job waits for it through a
+// A newer gate dispatch on the default branch cancels an older dispatched run of the
+// same workflow when that run has only just started, has not started at all, or
+// already has a failed job (GC-T24: no push, pull request or schedule starts CI, so
+// the dispatched runs of the workflow on the branch are the runs compared). A run
+// that is past the grace fraction of the median successful duration is left to
+// finish; the new run's `ci` job waits for it through a
 // job-level concurrency group with cancel-in-progress false.
 
 import { pathToFileURL } from "node:url";
@@ -95,7 +97,7 @@ export async function main(env = process.env, now = () => Date.now()) {
   const repo = env.GITHUB_REPOSITORY;
   const branch = env.GITHUB_REF_NAME;
   const current = await api(env, "GET", "/repos/" + repo + "/actions/runs/" + env.GITHUB_RUN_ID);
-  const base = "/repos/" + repo + "/actions/workflows/" + current.workflow_id + "/runs?branch=" + encodeURIComponent(branch) + "&event=push&per_page=100";
+  const base = "/repos/" + repo + "/actions/workflows/" + current.workflow_id + "/runs?branch=" + encodeURIComponent(branch) + "&event=workflow_dispatch&per_page=100";
   const inProgress = (await api(env, "GET", base + "&status=in_progress")).workflow_runs ?? [];
   const queued = (await api(env, "GET", base + "&status=queued")).workflow_runs ?? [];
   const older = olderRuns([...inProgress, ...queued], current);

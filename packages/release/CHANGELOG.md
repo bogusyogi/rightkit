@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `right-git-ci-only` admits the `supersede` job of `@rightkit/ci` 0.5.0, which runs on the gate's dispatch (`github.event_name == 'workflow_dispatch'`) now that no push starts CI (GATE-CONTRACT GC-T24); the 0.4.x push form is still admitted until every app has re-synced.
 - G28 (commit citations) no longer judges the trunk's own commits on a branch: a commit the trunk already holds was judged when it landed. Without this, a pull request that merged main in was refused for main's commits (bogusyogi/orthic#36: #2171 re-flagged `c1362c6`). A push to the trunk still judges its whole range, and a trunk that does not resolve leaves the range as before.
 
 Bare-minimum hardening, Adrian's ruling K7 (orthic#35). One build: nothing here adds a build variant.

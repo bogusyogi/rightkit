@@ -1,10 +1,11 @@
 # Managed by right-git — do not hand-edit. Run `right-git sync` to update.
 # Template: ci.yml | Template version: ${TEMPLATE_VERSION}
 name: ci
+# GC-T24: no push, pull request or schedule starts this workflow; the gate dispatches it (`gh workflow run ... -f request_id=...
+# -f expected_sha=... -f expected_tree=...`) and every job builds inputs.expected_sha.
+run-name: ${GATE_RUN_NAME}
 on:
-  pull_request:
-  push:
-    branches: [${DEFAULT_BRANCH}]
+${GATE_DISPATCH_TRIGGER}
 permissions:
   contents: read
 ${CI_CONCURRENCY_COMMENT}concurrency:
@@ -27,7 +28,7 @@ jobs:
         run: |
           echo "::error::right-git: repository is private; managed public-only workflows must not run here."
           exit 1
-${CHECK_JOB}${CI_SUPERSEDE_JOB}  test:
+${GATE_DISPATCH_GUARD_STEP}${CHECK_JOB}${CI_SUPERSEDE_JOB}  test:
     needs: [private-repo-guard, check]
     strategy:
       fail-fast: false
@@ -37,6 +38,8 @@ ${CHECK_JOB}${CI_SUPERSEDE_JOB}  test:
     runs-on: ${{ matrix.os }}
 ${CI_JOB_CONCURRENCY}    steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.expected_sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}

@@ -1,10 +1,11 @@
 # Managed by right-git — do not hand-edit. Run `right-git sync` to update.
 # Template: qualification.yml | Template version: ${TEMPLATE_VERSION}
 name: qualification
+# GC-T24: no push, pull request or schedule starts this workflow; the gate dispatches it (`gh workflow run ... -f request_id=...
+# -f expected_sha=... -f expected_tree=...`) and every job builds inputs.expected_sha.
+run-name: ${GATE_RUN_NAME}
 on:
-  pull_request:
-  push:
-    branches: [${DEFAULT_BRANCH}]
+${GATE_DISPATCH_TRIGGER}
 permissions:
   contents: read
 # F5 fix: see ci.yml for why the guard is its own always-runs job rather
@@ -18,11 +19,13 @@ jobs:
         run: |
           echo "::error::right-git: repository is private; managed public-only workflows must not run here."
           exit 1
-${CHECK_JOB}  qualification:
+${GATE_DISPATCH_GUARD_STEP}${CHECK_JOB}  qualification:
     needs: [private-repo-guard, check]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.expected_sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ fromJSON('${NODE_MATRIX}')[0] }}
@@ -36,6 +39,8 @@ ${OWNERSHIP_STEP}${SWIFT_PRIVATE_CONFIGURE_STEP}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.expected_sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ fromJSON('${NODE_MATRIX}')[0] }}
@@ -59,6 +64,8 @@ ${PACKAGE_MANAGER_SETUP}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.expected_sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ fromJSON('${NODE_MATRIX}')[0] }}
@@ -73,6 +80,8 @@ ${PACKAGE_MANAGER_SETUP}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.expected_sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ fromJSON('${NODE_MATRIX}')[0] }}
@@ -85,6 +94,8 @@ ${PACKAGE_MANAGER_SETUP}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.expected_sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ fromJSON('${NODE_MATRIX}')[0] }}

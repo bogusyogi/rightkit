@@ -2,10 +2,11 @@
 # Template: package-smoke.yml | Template version: ${TEMPLATE_VERSION}
 # Adapted from Cortex's package.yml (DESIGN.md §6).
 name: package-smoke
+# GC-T24: no push, pull request or schedule starts this workflow; the gate dispatches it (`gh workflow run ... -f request_id=...
+# -f expected_sha=... -f expected_tree=...`) and every job builds inputs.expected_sha.
+run-name: ${GATE_RUN_NAME}
 on:
-  pull_request:
-  push:
-    branches: [${DEFAULT_BRANCH}]
+${GATE_DISPATCH_TRIGGER}
 permissions:
   contents: read
 # F5 fix: see ci.yml for why the guard is its own always-runs job rather
@@ -19,7 +20,7 @@ jobs:
         run: |
           echo "::error::right-git: repository is private; managed public-only workflows must not run here."
           exit 1
-${CHECK_JOB}  clean-tarball:
+${GATE_DISPATCH_GUARD_STEP}${CHECK_JOB}  clean-tarball:
     needs: [private-repo-guard, check]
     strategy:
       fail-fast: false
@@ -28,6 +29,8 @@ ${CHECK_JOB}  clean-tarball:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.expected_sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ fromJSON('${NODE_MATRIX}')[0] }}

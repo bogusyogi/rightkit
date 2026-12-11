@@ -201,7 +201,8 @@ export function validateManifest(manifest) {
   }
 
   validateCheckout(manifest.checkout, errors);
-  // defaultBranch: the branch the push triggers and the release-candidate admission use. Default "main".
+  // defaultBranch: no workflow renders a push trigger any more (GC-T24). It still names the remote ref the check job fetches for the
+  // gate's merge-base rules and the branch the rust-hybrid release-candidate admission requires. Default "main".
   if (manifest.defaultBranch !== undefined
     && (typeof manifest.defaultBranch !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(manifest.defaultBranch) || manifest.defaultBranch.includes(".."))) {
     errors.push("defaultBranch must be one safe branch name (letters, digits, '.', '_', '-'; no '/', whitespace, '..' or expression syntax)");
@@ -737,36 +738,39 @@ function validateDevArtifact(manifest, errors) {
   if (manifest.devArtifact !== undefined) errors.push(DEV_ARTIFACT_REMOVED_MESSAGE);
 }
 
-// concurrency.mainPushes: "queue" stops default-branch pushes from cancelling each other.
-// PR runs keep cancel-in-progress true, so superseded PR runs still cancel.
+// concurrency.mainPushes: "queue" stops default-branch dispatches from cancelling each other (the key keeps its name:
+// a default-branch push was the run it described, and GC-T24 made the gate's dispatch on the default branch its successor).
+// Dispatches on any other ref are grouped by the commit they qualify (inputs.expected_sha), so a retry of one commit cancels
+// its older run and a different commit's qualification is never cancelled by it.
 const CONCURRENCY_MAIN_PUSHES = ["cancel", "queue"];
-const CI_CANCEL_MAIN_QUEUE_EXPRESSION = "${{ !(github.event_name == 'push' && github.ref_name == github.event.repository.default_branch) }}";
-const CI_GROUP_PER_REF = "${{ github.workflow }}-${{ github.ref }}";
-// A default-branch push gets a group of its own (never queued or cancelled at workflow level, so its
-// `supersede` job always runs); every other event keeps one group per ref.
-const CI_GROUP_SUPERSEDE = "${{ github.workflow }}-${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && github.run_id || github.ref }}";
+const CI_CANCEL_MAIN_QUEUE_EXPRESSION = "${{ github.ref_name != github.event.repository.default_branch }}";
+const CI_GROUP_PER_REF = "${{ github.workflow }}-${{ github.ref_name == github.event.repository.default_branch && github.ref || inputs.expected_sha }}";
+const CI_GROUP_PER_SHA = "${{ github.workflow }}-${{ inputs.expected_sha }}";
+// A default-branch dispatch gets a group of its own (never queued or cancelled at workflow level, so its
+// `supersede` job always runs); every other ref groups by the commit it qualifies.
+const CI_GROUP_SUPERSEDE = "${{ github.workflow }}-${{ github.ref_name == github.event.repository.default_branch && github.run_id || inputs.expected_sha }}";
 const SUPERSEDE_SCRIPT_PATH = new URL("./supersede.mjs", import.meta.url);
 const SUPERSEDE_HEREDOC_END = "RIGHT_GIT_SUPERSEDE_EOF";
 
 /**
- * The `ci` (rust-hybrid) / `test` (node) job's own concurrency group. Default-branch pushes share one
+ * The `ci` (rust-hybrid) / `test` (node) job's own concurrency group. Default-branch dispatches share one
  * group per matrix leg with cancel-in-progress false, so a newer run waits for an older run that
- * `supersede` chose to keep: never two runs in progress. Every other event gets a group unique to the
- * run, so pull requests are not serialised against main.
+ * `supersede` chose to keep: never two runs in progress. Dispatches on any other ref get a group unique to the
+ * run, so they are not serialised against the default branch.
  */
 function ciJobConcurrency(manifest = {}) {
   // With gate.shards every leg is its own concurrency slot (the shard id joins os and node).
   if (gateShardIds(manifest).length > 0) {
     return [
       "    concurrency:",
-      "      group: ${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && format('{0}-main-{1}-{2}-{3}', github.workflow, matrix.os, matrix.node, matrix.shard) || format('{0}-{1}-{2}-{3}-{4}-{5}', github.workflow, github.run_id, github.run_attempt, matrix.os, matrix.node, matrix.shard) }}",
+      "      group: ${{ github.ref_name == github.event.repository.default_branch && format('{0}-main-{1}-{2}-{3}', github.workflow, matrix.os, matrix.node, matrix.shard) || format('{0}-{1}-{2}-{3}-{4}-{5}', github.workflow, github.run_id, github.run_attempt, matrix.os, matrix.node, matrix.shard) }}",
       "      cancel-in-progress: false",
       "",
     ].join("\n");
   }
   return [
     "    concurrency:",
-    "      group: ${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && format('{0}-main-{1}-{2}', github.workflow, matrix.os, matrix.node) || format('{0}-{1}-{2}-{3}-{4}', github.workflow, github.run_id, github.run_attempt, matrix.os, matrix.node) }}",
+    "      group: ${{ github.ref_name == github.event.repository.default_branch && format('{0}-main-{1}-{2}', github.workflow, matrix.os, matrix.node) || format('{0}-{1}-{2}-{3}-{4}', github.workflow, github.run_id, github.run_attempt, matrix.os, matrix.node) }}",
     "      cancel-in-progress: false",
     "",
   ].join("\n");
@@ -775,7 +779,7 @@ function ciJobConcurrency(manifest = {}) {
 /**
  * The `supersede` job: the only job in a managed workflow with `actions: write`. It runs the shipped
  * supersede.mjs (embedded verbatim; pure decision function tested in supersede.test.mjs) and cancels
- * older runs of this workflow on the default branch that only just started or are already failing.
+ * older dispatched runs of this workflow on the default branch ref that only just started or are already failing.
  * `right-git-ci-only` in @rightkit/release accepts `actions: write` only in this exact job shape.
  */
 function supersedeJob(manifest) {
@@ -785,7 +789,7 @@ function supersedeJob(manifest) {
   return [
     "  supersede:",
     "    needs: [private-repo-guard]",
-    "    if: ${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}",
+    "    if: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch }}",
     "    runs-on: ubuntu-24.04",
     "    timeout-minutes: 5",
     "    permissions:",
@@ -879,7 +883,9 @@ const RUST_CACHE_PATHS = (workspaces) => [
 ];
 const rustTargetDir = (workspace) => (workspace === "." ? "target" : `${workspace}/target`);
 const RUST_CACHE_PIN = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0";
-const RUST_CACHE_SAVES = "github.ref_name == github.event.repository.default_branch && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.seed_rust_cache))";
+// Only a dispatch on the default branch ref that builds that ref's own tip saves (a gate dispatch of an older commit would
+// otherwise leave the newest entry behind the tip); a seeding dispatch on any other ref builds cold and saves nothing.
+const RUST_CACHE_SAVES = "github.ref_name == github.event.repository.default_branch && inputs.expected_sha == github.sha";
 function rustCacheKeys(artifactPrefix) {
   const toolchain = `${artifactPrefix}-rust-\${{ runner.os }}-\${{ steps.rust-toolchain-id.outputs.id }}`;
   const lock = `${toolchain}-\${{ hashFiles('**/Cargo.lock') }}`;
@@ -898,7 +904,7 @@ function ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLi
       ...(cacheKeyLine ? [cacheKeyLine] : []),
       "          cache-workspace-crates: false",
       "          cache-on-failure: true",
-      "          save-if: \${{ github.event_name != 'pull_request' }}",
+      "          save-if: \${{ github.ref_name == github.event.repository.default_branch }}",
       "",
     ].join("\n");
   }
@@ -1693,23 +1699,24 @@ export function ownershipStep(manifest, lane = "ci") {
   // Every lane stays advisory until ownership approval keys are enrolled (Adrian, 2026-10-09);
   // once enrolled, the flag is inert and findings block again.
   const ownershipCommand = `${command} --advisory-when-pending`;
-  // Only release-candidate dispatches declare source_revision. Referencing
-  // inputs.source_revision from other lanes makes actionlint reject their
-  // generated workflows, even when guarded by an event-name expression.
-  // rust-hybrid release-candidate is dispatch-only. The node release-candidate
-  // also runs on a v* tag push, which has no input: it compares against the
-  // pushed commit instead.
-  const sourceRevision = lane !== "release-candidate"
-    ? "\${{ github.sha }}"
-    : manifest.profile === "rust-hybrid"
-      ? "\${{ inputs.source_revision }}"
-      : "\${{ inputs.source_revision || github.sha }}";
+  // A gate-dispatched lane (and a custom or swift-host workflow, lane "workflow-gate") builds inputs.expected_sha, which reaches
+  // the script through env. The rust-hybrid release-candidate is dispatch-only and compares against its source_revision. Only
+  // release-candidate dispatches declare source_revision: referencing it from other lanes makes actionlint reject their
+  // generated workflows. Every other lane keeps github.sha.
+  const expectedSha = lane === "workflow-gate" || gateDispatched(manifest, lane);
+  const sourceRevision = expectedSha ? null
+    : lane !== "release-candidate"
+      ? "\${{ github.sha }}"
+      : "\${{ inputs.source_revision }}";
   // Ownership approval supports only macOS and Windows (Orthic-Labs/rightkit#245). A rust-hybrid ci
   // job that runs every matrix.os runner (ciAllOs) and declares a Linux runner skips the step there.
   // Manifests with no Linux runner in that matrix render the step unchanged.
   const skipOnLinux = lane === "ci" && manifest.profile === "rust-hybrid" && manifest.ciAllOs === true
     && manifest.matrix.os.some((runner) => /^(ubuntu|linux)/i.test(runner));
   const linuxGuard = skipOnLinux ? "        if: ${{ runner.os != 'Linux' }}\n" : "";
+  if (expectedSha) {
+    return `\n      - name: RightKit ownership (protected registry roots)\n${linuxGuard}        shell: bash\n        env:\n          RIGHT_GIT_EXPECTED_SHA: \${{ inputs.expected_sha }}\n        run: test "$(git rev-parse HEAD)" = "$RIGHT_GIT_EXPECTED_SHA" && ${ownershipCommand}`;
+  }
   return `\n      - name: RightKit ownership (protected registry roots)\n${linuxGuard}        shell: bash\n        run: test "$(git rev-parse HEAD)" = "${sourceRevision}" && ${ownershipCommand}`;
 }
 
@@ -1810,6 +1817,99 @@ const CLASS_A_TOOL_STEPS = Object.freeze([
 
 export const CHECK_JOB_LANES = Object.freeze(["ci", "qualification", "package-smoke", "release-candidate", "swift-check", "publish-npm"]);
 
+// Gate-dispatched lanes (GATE-CONTRACT GC-T24): no push, pull request or schedule starts CI. These lanes render only
+// `workflow_dispatch`, with the three required string inputs the gate sends (`gh workflow run <wf> --ref <ref> -f request_id=...
+// -f expected_sha=... -f expected_tree=...`, rustright qualification-gate dispatch.go). Every checkout of the repository takes
+// inputs.expected_sha, and the first step after the check job's checkout stops the job when the tree is not inputs.expected_tree.
+// The rust-hybrid release-candidate is a different dispatch contract (version, source_revision, publish) and keeps its own inputs.
+export const GATE_DISPATCH_LANES = Object.freeze(["ci", "qualification", "package-smoke", "release-candidate", "swift-check"]);
+export const GATE_DISPATCH_INPUTS = Object.freeze([
+  Object.freeze({ name: "request_id", description: "The gate's own name for the run that asked" }),
+  Object.freeze({ name: "expected_sha", description: "The commit the gate passed on the machine that asked" }),
+  Object.freeze({ name: "expected_tree", description: "That commit's tree; a job that checks out anything else stops" }),
+]);
+export const GATE_REQUEST_ID_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$";
+export const GATE_EXPECTED_SHA_EXPRESSION = "${{ inputs.expected_sha }}";
+export const GATE_RUN_NAME = "${{ github.workflow }} of ${{ inputs.expected_sha }} (request ${{ inputs.request_id }})";
+const RUST_HYBRID_RC_DISPATCH = (manifest, lane) => lane === "release-candidate" && manifest.profile === "rust-hybrid";
+
+/** True when the lane's rendered workflow is started only by the gate's dispatch and builds inputs.expected_sha. */
+export function gateDispatched(manifest, lane) {
+  return GATE_DISPATCH_LANES.includes(lane) && !RUST_HYBRID_RC_DISPATCH(manifest, lane);
+}
+
+/** The lines under `on:` of a gate-dispatched lane: `workflow_dispatch` and its inputs, with optional extra inputs after the gate's three. */
+export function gateDispatchTrigger(manifest, lane) {
+  const lines = ["  workflow_dispatch:", "    inputs:"];
+  for (const { name, description } of GATE_DISPATCH_INPUTS) {
+    lines.push(`      ${name}:`, `        description: ${JSON.stringify(description)}`, "        type: string", "        required: true");
+  }
+  if (lane === "release-candidate") {
+    lines.push(
+      "      source_revision:",
+      "        description: \"Optional: when set it must equal expected_sha (the candidate is always built from expected_sha)\"",
+      "        type: string",
+      "        required: false",
+      "        default: \"\"",
+    );
+  }
+  if (lane === "ci" && manifest.profile === "rust-hybrid" && manifest.ciIncremental === true) {
+    lines.push(
+      "      seed_rust_cache:",
+      "        description: \"Owner-approved seeding only (D15): build cold on this ref when no Rust build cache exists; only the default branch saves it\"",
+      "        type: boolean",
+      "        default: false",
+    );
+  }
+  return lines.join("\n");
+}
+
+/**
+ * The validation step of a gate-dispatched workflow's guard job: the three inputs are checked before any other job starts.
+ * Values reach the script only through env, never through the script text. `sourceRevision` adds the node release-candidate's
+ * optional source_revision input, which must equal expected_sha. Ends with a newline.
+ */
+export function gateValidateStep({ sourceRevision = false } = {}) {
+  return [
+    "      - name: Validate the gate dispatch",
+    "        shell: bash",
+    "        env:",
+    "          RIGHT_GIT_REQUEST_ID: ${{ inputs.request_id }}",
+    "          RIGHT_GIT_EXPECTED_SHA: ${{ inputs.expected_sha }}",
+    "          RIGHT_GIT_EXPECTED_TREE: ${{ inputs.expected_tree }}",
+    ...(sourceRevision ? ["          RIGHT_GIT_SOURCE_REVISION: ${{ inputs.source_revision }}"] : []),
+    "        run: |",
+    "          set -euo pipefail",
+    `          [[ "$RIGHT_GIT_REQUEST_ID" =~ ${GATE_REQUEST_ID_PATTERN} ]] || { echo "::error::right-git: request_id is not a gate request id"; exit 1; }`,
+    '          [[ "$RIGHT_GIT_EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::right-git: expected_sha is not 40 lowercase hex characters"; exit 1; }',
+    '          [[ "$RIGHT_GIT_EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::right-git: expected_tree is not 40 lowercase hex characters"; exit 1; }',
+    ...(sourceRevision ? ['          [ -z "$RIGHT_GIT_SOURCE_REVISION" ] || [ "$RIGHT_GIT_SOURCE_REVISION" = "$RIGHT_GIT_EXPECTED_SHA" ] || { echo "::error::right-git: source_revision must equal expected_sha"; exit 1; }'] : []),
+    "",
+  ].join("\n");
+}
+
+/** gateValidateStep for a lane: "" unless the lane is gate-dispatched. */
+export function gateDispatchGuardStep(manifest, lane) {
+  return gateDispatched(manifest, lane) ? gateValidateStep({ sourceRevision: lane === "release-candidate" }) : "";
+}
+
+/** The check job's tree step: stops the job when the checkout is not the commit and tree the gate passed. */
+export function gateTreeStep() {
+  return [
+    "      - name: Verify the checked-out tree is the one the gate passed",
+    "        shell: bash",
+    "        env:",
+    "          RIGHT_GIT_EXPECTED_SHA: ${{ inputs.expected_sha }}",
+    "          RIGHT_GIT_EXPECTED_TREE: ${{ inputs.expected_tree }}",
+    "        run: |",
+    "          set -euo pipefail",
+    '          actual_sha="$(git rev-parse HEAD)"',
+    '          actual_tree="$(git rev-parse \'HEAD^{tree}\')"',
+    '          [ "$actual_sha" = "$RIGHT_GIT_EXPECTED_SHA" ] || { echo "::error::right-git: checked out $actual_sha, not the commit the gate passed ($RIGHT_GIT_EXPECTED_SHA)"; exit 1; }',
+    '          [ "$actual_tree" = "$RIGHT_GIT_EXPECTED_TREE" ] || { echo "::error::right-git: tree $actual_tree is not the tree the gate passed ($RIGHT_GIT_EXPECTED_TREE)"; exit 1; }',
+  ].join("\n");
+}
+
 /**
  * The RightKit check job: the first job of every lane that compiles or tests, so nothing builds or qualifies a tree the
  * check refused. It needs only the private-repo guard; every other job of the workflow needs it (directly in `needs`, or
@@ -1830,9 +1930,11 @@ export function checkJob(manifest, lane = "ci") {
   // The runner of the template's own guard job: the check reads files and needs no platform.
   const runner = rustHybrid || lane === "swift-check" ? "ubuntu-24.04" : "ubuntu-latest";
   // The revision the lane builds: a release-candidate's dispatched (or pushed) commit, the release tag publish-npm publishes.
+  // A gate-dispatched lane checks out inputs.expected_sha; a rust-hybrid release-candidate its dispatched source_revision.
+  const gated = gateDispatched(manifest, lane);
   const ref = lane === "publish-npm" ? "${{ github.event.release.tag_name }}"
-    : lane !== "release-candidate" ? null
-      : rustHybrid ? "${{ inputs.source_revision }}" : "${{ inputs.source_revision || github.sha }}";
+    : gated ? GATE_EXPECTED_SHA_EXPRESSION
+      : lane === "release-candidate" ? "${{ inputs.source_revision }}" : null;
   // The same frozen install every other job runs (pm.installCommand), without lifecycle scripts; `--ignore-scripts` is a flag of
   // `pnpm install`, `npm ci` and `yarn install` alike. Only the gate invocation differs per manager.
   const install = `${pm.installCommand} --ignore-scripts`;
@@ -1852,26 +1954,23 @@ export function checkJob(manifest, lane = "ci") {
     // Depth 2: the gate's lint-waiver-added rule (G30) compares a commit already on main with its first parent (rightkit#1865).
     "          fetch-depth: 2",
     "          persist-credentials: false",
-    // A pull request checkout holds the merge commit and its parents, and no branch ref. The gate's merge-base rules need
-    // the default branch as a remote ref: the merge commit's first parent is the base the pull request merges into.
-    ...(lane === "ci" ? [
-      "      - name: Name the pull request base for the gate's merge-base rules",
-      "        if: github.event_name == 'pull_request'",
-      "        shell: bash",
-      `        run: git update-ref "refs/remotes/origin/${manifest.defaultBranch ?? "main"}" "$(git rev-parse --verify 'HEAD^1^{commit}')"`,
-      // right-release refuses a detached HEAD: attach the merge commit to a local branch named for the pull request's head.
-      "      - name: Attach the pull request checkout to a branch for right-release",
-      "        if: github.event_name == 'pull_request'",
+    // First step after the checkout: nothing else runs on a tree the gate did not pass.
+    ...(gated ? [gateTreeStep()] : []),
+    // A checkout of a commit is detached, and right-release refuses a detached HEAD: attach it to a local branch named for the
+    // dispatched ref (a dispatch used to check out the ref itself, which is attached).
+    ...(gated && lane === "ci" ? [
+      "      - name: Attach the dispatched commit to a branch for right-release",
       "        shell: bash",
       "        env:",
-      "          RIGHT_GIT_PR_HEAD: ${{ github.head_ref }}",
-      '        run: git switch -C "$RIGHT_GIT_PR_HEAD"',
+      "          RIGHT_GIT_REF_NAME: ${{ github.ref_name }}",
+      '        run: git switch -C "$RIGHT_GIT_REF_NAME"',
     ] : []),
-    // A manual run checks out only the dispatched ref: fetch the repository's default branch, with enough history for a
-    // merge-base. The release-candidate lane is always dispatched, so its check needs it too (orthic#36, Legion run 48414260076).
+    // The gate's merge-base rules need the repository's default branch as a remote ref, and a checkout holds only the
+    // dispatched commit: fetch it, with enough history for a merge-base. The rust-hybrid release-candidate is always dispatched
+    // too, so its check needs it (orthic#36, Legion run 48414260076).
     ...(lane === "ci" || lane === "release-candidate" ? [
       "      - name: Fetch the default branch for the gate's merge-base rules",
-      "        if: github.event_name == 'workflow_dispatch'",
+      ...(gated ? [] : ["        if: github.event_name == 'workflow_dispatch'"]),
       "        shell: bash",
       "        env:",
       "          RIGHT_GIT_REPO_DEFAULT: ${{ github.event.repository.default_branch }}",
@@ -2032,11 +2131,15 @@ export function buildRenderContext(manifest, repoPath, lane = "ci") {
     // sccache refuses CARGO_INCREMENTAL=1; incremental CI relies on the rust-cache target dir instead.
     CI_RUSTC_WRAPPER: manifest.ciIncremental === true ? '""' : "${{ steps.rust-changes.outputs.required == 'true' && 'sccache' || '' }}",
     CI_DERIVED_DATA_STEP: derivedDataStep(manifest),
-    // Default-branch pushes are never cancelled by the workflow-level group: the `supersede` job decides
-    // (queue mode: nobody cancels them). PR and dispatch runs keep cancelling superseded runs.
+    // Default-branch dispatches are never cancelled by the workflow-level group: the `supersede` job decides
+    // (queue mode: nobody cancels them). Dispatches on other refs keep cancelling an older run of the same commit.
     CI_CANCEL_IN_PROGRESS: CI_CANCEL_MAIN_QUEUE_EXPRESSION,
     // swift-check has no supersede job: it keeps cancelling superseded runs unless queue mode is set.
     CI_SWIFT_CANCEL_IN_PROGRESS: manifest.concurrency?.mainPushes === "queue" ? CI_CANCEL_MAIN_QUEUE_EXPRESSION : "true",
+    CI_SWIFT_CONCURRENCY_GROUP: manifest.concurrency?.mainPushes === "queue" ? CI_GROUP_PER_REF : CI_GROUP_PER_SHA,
+    GATE_DISPATCH_TRIGGER: gateDispatchTrigger(manifest, lane),
+    GATE_DISPATCH_GUARD_STEP: gateDispatchGuardStep(manifest, lane),
+    GATE_RUN_NAME,
     CI_CONCURRENCY_COMMENT: manifest.concurrency?.mainPushes === "queue"
       ? `# concurrency.mainPushes queue, recorded exception to one CI run per repo: ${manifest.concurrency.reason.trim()}\n`
       : "",
@@ -2050,10 +2153,6 @@ export function buildRenderContext(manifest, repoPath, lane = "ci") {
     RUST_CACHE_KEY: cacheKeyLine ? `${cacheKeyLine}\n` : "",
     CI_RUST_CACHE_RESTORE: ciRustCacheRestore(manifest, artifactPrefix, rustWorkspaces, cacheKeyLine),
     CI_RUST_CACHE_SAVE: ciRustCacheSave(manifest, artifactPrefix, rustWorkspaces),
-    // ciIncremental: an owner-approved seeding run dispatches ci.yml (D15).
-    CI_DISPATCH_TRIGGER: manifest.ciIncremental === true
-      ? "\n  workflow_dispatch:\n    inputs:\n      seed_rust_cache:\n        description: \"Owner-approved seeding only (D15): build cold on this ref when no Rust build cache exists; only the default branch saves it\"\n        type: boolean\n        default: false"
-      : "",
     CI_RUST_CACHE_PRUNE_JOB: ciRustCachePruneJob(manifest, artifactPrefix),
   };
 

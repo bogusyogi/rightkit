@@ -1,6 +1,6 @@
 // FAULT-LIST row 18 (bogusyogi/orthic#36): with ciIncremental the template cached the target through Swatinem/rust-cache,
 // which never saves again on an exact key hit, so CI kept restoring its first snapshot. The ci job now restores the newest
-// default-branch entry and every default-branch push saves a new one. A manifest without ciIncremental is unchanged.
+// default-branch entry and every dispatch that builds the default branch's tip saves a new one (GC-T24: no push starts CI). A manifest without ciIncremental is unchanged.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -39,7 +39,7 @@ const step = (content, name) => {
   return content.slice(at, next < 0 ? undefined : next);
 };
 
-test("ciIncremental restores the newest entry and saves a new one on every default-branch push", () => {
+test("ciIncremental restores the newest entry and saves a new one on every default-branch tip dispatch", () => {
   const content = renderCi({ ...base, ciIncremental: true });
   assert.ok(!content.includes("Swatinem/rust-cache"), "no rust-cache step (it never re-saves on an exact hit)");
   const restore = step(content, "Restore the Rust build cache of the newest default-branch run");
@@ -48,14 +48,16 @@ test("ciIncremental restores the newest entry and saves a new one on every defau
     for (const p of ["~/.cargo/registry/index/", "~/.cargo/registry/cache/", "~/.cargo/git/db/", "engine/target", "            target"]) assert.ok(s.includes(p), `caches ${p.trim()}`);
   }
   const key = /\n          key: (.+)/.exec(save)?.[1];
-  assert.ok(key.endsWith("-${{ github.run_id }}-${{ github.run_attempt }}"), "a new key per run, so each push saves");
+  assert.ok(key.endsWith("-${{ github.run_id }}-${{ github.run_attempt }}"), "a new key per run, so each default-branch dispatch saves");
   assert.ok(restore.includes(`key: ${key}`), "restore and save name the same key");
   const prefix = key.replace("-${{ github.run_id }}-${{ github.run_attempt }}", "");
   assert.ok(restore.includes(`            ${prefix}-\n`), "falls back to the newest entry of the same toolchain and Cargo.lock");
   assert.ok(restore.includes(`            ${prefix.replace("-${{ hashFiles('**/Cargo.lock') }}", "")}-`), "then to the newest of the same toolchain");
   assert.ok(key.includes("${{ steps.rust-toolchain-id.outputs.id }}"), "the key names the toolchain");
   assert.ok(content.indexOf("id: rust-toolchain-id") < content.indexOf("Restore the Rust build cache"), "the toolchain id comes first");
-  assert.match(step(content, "Did this run compile anything"), /github\.ref_name == github\.event\.repository\.default_branch && \(github\.event_name == 'push' \|\| /);
+  const changedIf = step(content, "Did this run compile anything");
+  assert.ok(changedIf.includes("github.ref_name == github.event.repository.default_branch && inputs.expected_sha == github.sha"), "saves on a dispatch of the default branch's own tip");
+  assert.ok(!/github\.event_name == 'push'|pull_request/.test(changedIf), "no push or pull request route");
   assert.ok(content.indexOf("Save the Rust build cache") > content.indexOf("--to compile"), "saved after the gate's compile");
   assert.ok(content.includes('RUSTC_WRAPPER: ""'), "sccache stays off with CARGO_INCREMENTAL=1");
 });
@@ -63,7 +65,7 @@ test("ciIncremental restores the newest entry and saves a new one on every defau
 test("ciIncremental stops on a miss unless an approved seeding dispatch, and saves only what changed", () => {
   const content = renderCi({ ...base, ciIncremental: true });
   // D15: a seeding approval can reach the job only through a dispatch input.
-  assert.match(content, /\n  workflow_dispatch:\n    inputs:\n      seed_rust_cache:\n[\s\S]*?type: boolean\n        default: false\n/);
+  assert.match(content, /\n  workflow_dispatch:\n    inputs:\n      request_id:[\s\S]*?      expected_sha:[\s\S]*?      expected_tree:[\s\S]*?      seed_rust_cache:\n[\s\S]*?type: boolean\n        default: false\n/, "the seeding input sits beside the gate's three");
   const stop = step(content, "Stop on a Rust build cache miss (D15)");
   assert.ok(stop.includes("MATCHED: ${{ steps.rust-cache.outputs.cache-matched-key }}"));
   assert.ok(stop.includes("RK_CACHE_MISS (D15)") && stop.includes("exit 1"), "a miss stops the job");
@@ -80,7 +82,7 @@ test("ciIncremental stops on a miss unless an approved seeding dispatch, and sav
   assert.ok(!ciJob.includes("actions: write") && !ciJob.includes("gh cache delete"), "the ci job cannot delete caches");
   const pruneJob = content.slice(content.indexOf("\n  rust-cache-prune:\n"));
   assert.ok(pruneJob.includes("    needs: [ci]\n"));
-  assert.match(pruneJob, /    if: \$\{\{ needs\.ci\.result == 'success' && github\.ref_name == github\.event\.repository\.default_branch && \(github\.event_name == 'push' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.seed_rust_cache\)\) \}\}\n/, "default-branch pushes and seeding dispatches only");
+  assert.match(pruneJob, /    if: \$\{\{ needs\.ci\.result == 'success' && github\.ref_name == github\.event\.repository\.default_branch && inputs\.expected_sha == github\.sha \}\}\n/, "default-branch tip dispatches only");
   assert.ok(pruneJob.includes("    permissions:\n      actions: write\n    steps:"), "only actions: write, no contents");
   assert.ok(!pruneJob.includes("actions/checkout") && !/\b(pnpm|npm|cargo|node) /.test(pruneJob), "checks out and runs no repository code");
   assert.ok(pruneJob.includes("--sort created_at --order desc") && pruneJob.includes("cut -d- -f1-2"), "keeps the newest entry of each OS and toolchain");
@@ -105,7 +107,7 @@ test("a manifest without ciIncremental keeps rust-cache and sccache and saves no
   assert.ok(content.includes("          cache-workspace-crates: false"));
   assert.ok(!content.includes("Save the Rust build cache"));
   assert.ok(!content.includes("rust-toolchain-id"));
-  assert.ok(!content.includes("\n  workflow_dispatch:"), "no dispatch trigger");
+  assert.ok(content.includes("\n  workflow_dispatch:\n    inputs:\n      request_id:") && !content.includes("seed_rust_cache:"), "the gate's dispatch only: no seeding input without ciIncremental");
   assert.ok(!content.includes("Stop on a Rust build cache miss"));
   assert.ok(!content.includes("rust-cache-prune") && !content.includes("actions: write\n    steps:\n      - uses: actions/checkout"), "no prune job, no write permission");
   assert.ok(content.includes("'sccache'"));

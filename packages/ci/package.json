@@ -1,6 +1,6 @@
 {
   "name": "@rightkit/ci",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Public-repo-only GitHub Actions workflow layer: templates, visibility gate, sync/drift/adopt/uninstall for right-git.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
@@ -26,7 +26,7 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "test": "node --test pack-smoke.test.mjs dev-build-removed.test.mjs release-candidate-fetch.test.mjs incremental-cache.test.mjs"
+    "test": "node --test pack-smoke.test.mjs dev-build-removed.test.mjs release-candidate-fetch.test.mjs incremental-cache.test.mjs gate-dispatch.test.mjs"
   },
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",

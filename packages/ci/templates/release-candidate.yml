@@ -3,15 +3,12 @@
 # Adapted from Cortex's release-candidate.yml (DESIGN.md §6). No signing
 # credentials of any kind (invariant I2) — unsigned candidate build only.
 name: release-candidate
+# GC-T24: no tag push starts this workflow; the gate dispatches it (`gh workflow run ... -f request_id=... -f expected_sha=...
+# -f expected_tree=...`) and the candidate is built from inputs.expected_sha. source_revision stays as an optional input that
+# must equal expected_sha, so a caller that still passes it keeps working.
+run-name: ${GATE_RUN_NAME}
 on:
-  workflow_dispatch:
-    inputs:
-      source_revision:
-        description: Exact 40-character lowercase commit SHA to build as the candidate
-        required: true
-        type: string
-  push:
-    tags: ['v*']
+${GATE_DISPATCH_TRIGGER}
 permissions:
   contents: read
 # F5 fix: see ci.yml for why the guard is its own always-runs job rather
@@ -25,7 +22,7 @@ jobs:
         run: |
           echo "::error::right-git: repository is private; managed public-only workflows must not run here."
           exit 1
-${CHECK_JOB}  candidate:
+${GATE_DISPATCH_GUARD_STEP}${CHECK_JOB}  candidate:
     needs: [private-repo-guard, check]
     strategy:
       fail-fast: false
@@ -33,10 +30,10 @@ ${CHECK_JOB}  candidate:
         os: ${OS_MATRIX}
     runs-on: ${{ matrix.os }}
     steps:
-      # A dispatch builds the commit it names; a tag push has no input and builds the pushed commit.
+      # The candidate is built from the commit the gate dispatched.
       - uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.source_revision || github.sha }}
+          ref: ${{ inputs.expected_sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: ${{ fromJSON('${NODE_MATRIX}')[0] }}

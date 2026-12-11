@@ -4,6 +4,11 @@
 //   kind "swift-host"      `swift test` on Windows and macOS hosts for chosen packages (#437)
 //   kind "dispatch-matrix" workflow_dispatch inputs -> plan job -> per-item matrix jobs -> collect job (#437)
 //
+// GATE-CONTRACT GC-T24: no push, pull request or schedule starts CI. `on.push` and `on.pull_request` stay valid manifest
+// fields and are not rendered. A custom or swift-host workflow renders only `workflow_dispatch` with the gate's three required
+// inputs (request_id, expected_sha, expected_tree); its checkout takes inputs.expected_sha and the job's first step stops
+// when the tree is not inputs.expected_tree. A dispatch-matrix workflow is dispatch-only already and keeps its own inputs.
+//
 // Every action is pinned to a 40-hex commit SHA, the workflow runs with `contents: read` only, no step may read
 // the secrets context, and every checkout sets `persist-credentials: false`. Manifest values reach YAML only
 // through strict allowlists, so no value can carry `${{ }}` except the fixed artifact-name tokens below.
@@ -18,6 +23,10 @@ import {
   deriveProjectName,
   ownershipStep,
   parsePackageManager,
+  GATE_DISPATCH_INPUTS,
+  GATE_RUN_NAME,
+  gateTreeStep,
+  gateValidateStep,
 } from "./manifest.mjs";
 
 export const WORKFLOW_KINDS = Object.freeze(["custom", "swift-host", "dispatch-matrix"]);
@@ -352,7 +361,7 @@ export function validateWorkflows(manifest, errors) {
       if (!isObject(config.concurrency) || Object.keys(config.concurrency).some((key) => key !== "group" && key !== "cancelInProgress")
         || typeof config.concurrency.group !== "string" || !GROUP_RE.test(config.concurrency.group)
         || (config.concurrency.cancelInProgress !== undefined && typeof config.concurrency.cancelInProgress !== "boolean")) {
-        errors.push(`${label}.concurrency must be { group: <safe prefix>, cancelInProgress?: boolean }; the group renders as <prefix>-\${{ github.ref }}`);
+        errors.push(`${label}.concurrency must be { group: <safe prefix>, cancelInProgress?: boolean }; the group renders as <prefix>-\${{ inputs.expected_sha }} (custom and swift-host) or <prefix>-\${{ github.ref }} (dispatch-matrix)`);
       }
     }
     if (config.checkout !== undefined) validateCheckout(config.checkout, errors);
@@ -371,9 +380,9 @@ function q(value) {
   return `'${String(value).replace(/'/g, "''")}'`;
 }
 
-function renderArtifactName(name) {
+function renderArtifactName(name, gated = false) {
   return name.replace(ARTIFACT_TOKEN_RE, (_, token) => {
-    if (token === "sha") return "${{ github.sha }}";
+    if (token === "sha") return gated ? "${{ inputs.expected_sha }}" : "${{ github.sha }}";
     if (token === "run_id") return "${{ github.run_id }}";
     if (token === "run_attempt") return "${{ github.run_attempt }}";
     if (token === "os") return "${{ matrix.os || runner.os }}";
@@ -403,7 +412,7 @@ export function swiftToolchainStep(manifest, swift) {
   ];
 }
 
-function setupLines(manifest, { linuxOwnershipGuard }) {
+function setupLines(manifest, { linuxOwnershipGuard, gated = false }) {
   const pm = parsePackageManager(manifest.packageManager);
   const lines = [
     `      - uses: ${SETUP_NODE_PIN}`,
@@ -413,7 +422,7 @@ function setupLines(manifest, { linuxOwnershipGuard }) {
   ];
   if (pm.setup) lines.push(...pm.setup.split("\n"));
   lines.push(`      - run: ${pm.installCommand}`);
-  const ownership = ownershipStep(manifest, "workflow").split("\n").slice(1);
+  const ownership = ownershipStep(manifest, gated ? "workflow-gate" : "workflow").split("\n").slice(1);
   if (linuxOwnershipGuard) ownership.splice(1, 0, "        if: ${{ runner.os != 'Linux' }}");
   lines.push(...ownership);
   return lines;
@@ -427,13 +436,13 @@ function userStepLines(step, index) {
   return lines;
 }
 
-function artifactLines(artifact) {
+function artifactLines(artifact, gated = false) {
   return [
     "      - name: Upload build artifact",
     `        if: \${{ ${artifact.when === "always" ? "always()" : "success()"} }}`,
     `        uses: ${UPLOAD_ARTIFACT_PIN}`,
     "        with:",
-    `          name: ${renderArtifactName(artifact.name)}`,
+    `          name: ${renderArtifactName(artifact.name, gated)}`,
     `          path: ${q(artifact.path)}`,
     `          retention-days: ${artifact.retentionDays ?? 14}`,
     `          if-no-files-found: ${artifact.ifNoFilesFound ?? "error"}`,
@@ -475,9 +484,11 @@ function jobLines(manifest, job) {
   lines.push(`    timeout-minutes: ${job.timeoutMinutes}`);
   if (job.outputs) lines.push("    outputs:", ...Object.entries(job.outputs).map(([key, value]) => `      ${key}: ${value}`));
   lines.push(...inputEnvLines(job.inputs));
+  if (job.gated) lines.push("    env:", "      RIGHT_GIT_EXPECTED_SHA: ${{ inputs.expected_sha }}");
   lines.push("    steps:");
   if (job.checkout !== false) {
-    lines.push(`      - uses: ${CHECKOUT_PIN}`, "        with:", "          persist-credentials: false");
+    lines.push(`      - uses: ${CHECKOUT_PIN}`, "        with:", ...(job.gated ? ["          ref: ${{ inputs.expected_sha }}"] : []), "          persist-credentials: false");
+    if (job.gated) lines.push(gateTreeStep());
   }
   if (job.download) {
     lines.push(
@@ -490,31 +501,22 @@ function jobLines(manifest, job) {
     );
   }
   const linux = job.matrixOs ? job.matrixOs.some(runnerLinux) : runnerLinux(job.runsOn ?? "");
-  lines.push(...setupLines(manifest, { linuxOwnershipGuard: linux }));
+  lines.push(...setupLines(manifest, { linuxOwnershipGuard: linux, gated: job.gated === true }));
   lines.push(...toolchainLines(manifest, job.toolchain));
   job.steps.forEach((step, index) => lines.push(...(step.raw ?? userStepLines(step, index))));
-  if (job.artifact) lines.push(...artifactLines(job.artifact));
+  if (job.artifact) lines.push(...artifactLines(job.artifact, job.gated === true));
   return lines;
 }
 
+function isGated(config) {
+  return config.kind === "custom" || config.kind === "swift-host";
+}
+
+// `on.push` and `on.pull_request` are accepted and never rendered (GC-T24): the workflow starts only by dispatch.
 function triggerLines(manifest, config, name) {
-  const branch = manifest.defaultBranch ?? "main";
-  const on = config.on ?? { push: true, pull_request: true };
-  const lines = ["on:"];
-  for (const key of ["push", "pull_request"]) {
-    const trigger = on[key];
-    if (trigger === undefined) continue;
-    lines.push(`  ${key}:`);
-    if (trigger === true) {
-      if (key === "push") lines.push(`    branches: [${branch}]`);
-      continue;
-    }
-    if (trigger.branches) lines.push(`    branches: [${trigger.branches.join(", ")}]`);
-    if (trigger.paths) lines.push("    paths:", ...trigger.paths.map((p) => `      - ${q(p)}`));
-  }
-  if (on.workflow_dispatch === true) {
-    lines.push("  workflow_dispatch:");
-    if (config.kind === "dispatch-matrix" && config.inputs) {
+  const lines = ["on:", "  workflow_dispatch:"];
+  if (config.kind === "dispatch-matrix") {
+    if (config.inputs) {
       lines.push("    inputs:");
       for (const [inputName, input] of Object.entries(config.inputs)) {
         const type = input.type ?? "string";
@@ -525,6 +527,11 @@ function triggerLines(manifest, config, name) {
         if (type === "choice") lines.push("        options:", ...input.options.map((option) => `          - ${q(option)}`));
         if (input.default !== undefined) lines.push(`        default: ${type === "boolean" ? input.default : q(input.default)}`);
       }
+    }
+  } else {
+    lines.push("    inputs:");
+    for (const { name: inputName, description } of GATE_DISPATCH_INPUTS) {
+      lines.push(`      ${inputName}:`, `        description: ${q(description)}`, "        type: string", "        required: true");
     }
   }
   return lines;
@@ -542,6 +549,7 @@ function buildJobs(manifest, name, config) {
       steps: config.steps,
       artifact: config.artifact,
       inputs: undefined,
+      gated: true,
     }];
   }
   if (config.kind === "swift-host") {
@@ -554,6 +562,7 @@ function buildJobs(manifest, name, config) {
       toolchain: config.toolchain,
       steps: [{ raw: ["      - name: swift --version", "        shell: bash", "        run: swift --version"] }, ...steps],
       artifact: config.artifact,
+      gated: true,
     }];
   }
   const inputs = config.inputs;
@@ -604,15 +613,19 @@ function planStepLines(plan) {
 /** Render one manifest.workflows entry to workflow text. */
 export function renderWorkflow(manifest, repoPath, name, config) {
   const concurrency = config.concurrency;
+  const gated = isGated(config);
+  // A gated workflow groups by the commit it builds; a dispatch-matrix workflow keeps one group per ref.
+  const groupKey = gated ? "${{ inputs.expected_sha }}" : "${{ github.ref }}";
   const lines = [
     "# Managed by right-git — do not hand-edit. Run `right-git sync` to update.",
     `# Template: workflows.${config.kind} | Template version: ${manifest.templateVersion}`,
     `name: ${deriveProjectName(repoPath).toLowerCase().replace(/[^a-z0-9-]+/g, "-")}-${name}`,
+    ...(gated ? [`run-name: ${GATE_RUN_NAME}`] : []),
     ...triggerLines(manifest, config, name),
     "permissions:",
     "  contents: read",
     "concurrency:",
-    `  group: ${concurrency ? `${concurrency.group}-\${{ github.ref }}` : "${{ github.workflow }}-${{ github.ref }}"}`,
+    `  group: ${concurrency ? `${concurrency.group}-${groupKey}` : `\${{ github.workflow }}-${groupKey}`}`,
     `  cancel-in-progress: ${concurrency?.cancelInProgress ?? true}`,
     "jobs:",
     "  private-repo-guard:",
@@ -621,6 +634,7 @@ export function renderWorkflow(manifest, repoPath, name, config) {
     "      - name: Refuse private repository",
     "        if: ${{ github.event.repository.private }}",
     "        run: exit 1",
+    ...(gated ? gateValidateStep().replace(/\n$/, "").split("\n") : []),
   ];
   for (const job of buildJobs(manifest, name, config)) lines.push(...jobLines(manifest, job));
   const text = `${lines.join("\n")}\n`;
