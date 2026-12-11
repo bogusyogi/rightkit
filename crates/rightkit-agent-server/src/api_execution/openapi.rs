@@ -77,8 +77,12 @@ pub(crate) fn execution_openapi_components() -> Map<String, Value> {
         "CreateExecutionWorkspaceResponse".to_string(),
         json!({
             "type": "object",
-            "required": ["workspace"],
-            "properties": {"workspace": {"$ref": "#/components/schemas/ExecutionWorkspaceRecord"}},
+            "required": ["workspaceRoot", "storePath", "workspace"],
+            "properties": {
+                "workspaceRoot": {"type": "string"},
+                "storePath": {"type": "string"},
+                "workspace": {"$ref": "#/components/schemas/ExecutionWorkspaceRecord"}
+            },
             "additionalProperties": false
         }),
     );
