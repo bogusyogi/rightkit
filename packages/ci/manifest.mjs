@@ -1818,6 +1818,47 @@ const CLASS_A_TOOL_STEPS = Object.freeze([
   "          done",
 ]);
 
+// The door (`rightkit-gate check`, `rightkit-gate --to compile`) hands its work to the RustRight gate and, with none on the
+// host, runs nothing and exits 2; on a hosted runner it also needs GATE_HOME (bogusyogi/rightkit#2264, orthic#36 item 139).
+// So every job that calls the door first builds the gate from one pinned commit, the way RightKit's own ci.yml does, and
+// names its home: a folder of this run's own, under the runner's temp folder. Pinned by full commit: a checkout of a
+// commit id is the verification, and nothing is downloaded but the source and the Go toolchain.
+// The commit is the one whose `gate ci` reads the commit's own gate.json (what `right-release sync` writes) and whose
+// dispatch the door reads; move it in one place, with the tests, when the gate moves.
+export const RUSTRIGHT_GATE = Object.freeze({
+  repository: "bogusyogi/rustright",
+  commit: "35e390f0e61b996615373b2d4beb01823acfa96a",
+  setupGo: "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff",
+  goVersion: "1.24.4",
+});
+export const GATE_ON_RUNNER_STEP_NAME = "Build the pinned RustRight gate and name its home";
+export function gateOnRunnerSteps(checkout) {
+  return [
+    "      - name: Check out the RustRight gate at its pinned commit",
+    `        uses: ${checkout}`,
+    "        with:",
+    `          repository: ${RUSTRIGHT_GATE.repository}`,
+    `          ref: ${RUSTRIGHT_GATE.commit}`,
+    "          persist-credentials: false",
+    "          path: .rustright-gate",
+    `      - uses: ${RUSTRIGHT_GATE.setupGo}`,
+    "        with:",
+    `          go-version: ${JSON.stringify(RUSTRIGHT_GATE.goVersion)}`,
+    "          cache: false",
+    `      - name: ${GATE_ON_RUNNER_STEP_NAME}`,
+    "        shell: bash",
+    "        run: |",
+    "          set -euo pipefail",
+    // Git Bash on Windows: the door looks for the file it is given, so the name carries .exe there.
+    "          exe=\"\"; if [ \"$RUNNER_OS\" = Windows ]; then exe=.exe; fi",
+    "          (cd .rustright-gate/qualification-gate/src && go build -trimpath -o \"$RUNNER_TEMP/gate-bin/gate$exe\" .)",
+    // The gate's source is not the repository's: it is gone before the door reads the tree.
+    "          rm -rf .rustright-gate",
+    "          echo \"RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe\" >> \"$GITHUB_ENV\"",
+    "          echo \"GATE_HOME=$RUNNER_TEMP/gate-home\" >> \"$GITHUB_ENV\"",
+  ];
+}
+
 export const CHECK_JOB_LANES = Object.freeze(["ci", "qualification", "package-smoke", "release-candidate", "swift-check", "publish-npm"]);
 
 // Gate-dispatched lanes (GATE-CONTRACT GC-T25): no push, pull request or schedule starts CI. These lanes render only
@@ -1986,6 +2027,7 @@ export function checkJob(manifest, lane = "ci") {
     ...(pm.setup ? [pm.setup] : []),
     `      - run: ${install}`,
     ...(lockfilePatch ? lockfilePatch.slice(1).split("\n") : []),
+    ...gateOnRunnerSteps(pins.checkout),
     ...CLASS_A_TOOL_STEPS,
     `      - run: ${gate} check --commit HEAD`,
     "",
@@ -2146,8 +2188,8 @@ export function buildRenderContext(manifest, repoPath, lane = "ci") {
       : "",
     CI_CONCURRENCY_GROUP: manifest.concurrency?.mainPushes === "queue" ? CI_GROUP_PER_REF : CI_GROUP_SUPERSEDE,
     CHECK_JOB: checkJob(manifest, lane),
-    // The door's compile stage runs class A first on the job's own runner, so that runner needs class A's pinned tools too.
-    CLASS_A_TOOLS_STEP: `\n${CLASS_A_TOOL_STEPS.join("\n")}`,
+    // The door's compile stage runs class A first on the job's own runner, so that runner needs the gate and class A's pinned tools too.
+    CLASS_A_TOOLS_STEP: `\n${[...gateOnRunnerSteps(CHECK_ACTION_PINS.sha.checkout), ...CLASS_A_TOOL_STEPS].join("\n")}`,
     CI_SUPERSEDE_JOB: manifest.concurrency?.mainPushes === "queue" ? "" : supersedeJob(manifest),
     CI_JOB_CONCURRENCY: manifest.concurrency?.mainPushes === "queue" ? "" : ciJobConcurrency(manifest),
     ...gateShardContext(manifest, pm),

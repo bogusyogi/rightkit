@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkJob, GATE_DISPATCH_LANES, validateManifest } from "./manifest.mjs";
+import { checkJob, GATE_DISPATCH_LANES, GATE_ON_RUNNER_STEP_NAME, RUSTRIGHT_GATE, validateManifest } from "./manifest.mjs";
 import { renderLanes } from "./sync.mjs";
 import { decideSupersede } from "./supersede.mjs";
 import { runNameCarries } from "../release/gate/go-door.mjs";
@@ -186,6 +186,11 @@ test("every checkout of the repository itself takes inputs.expected_sha", () => 
     for (const { index } of checkouts) {
       const stepEnd = lines.findIndex((line, at) => at > index && /^ {6}- /.test(line));
       const body = lines.slice(index, stepEnd < 0 ? undefined : stepEnd).join("\n");
+      // The gate's own source is another repository: it takes the gate's pinned commit, never the dispatched one.
+      if (body.includes(`\n          repository: ${RUSTRIGHT_GATE.repository}\n`)) {
+        assert.ok(body.includes(`\n          ref: ${RUSTRIGHT_GATE.commit}\n`), `${file.label} line ${index + 1}: the gate's checkout takes its pinned commit`);
+        continue;
+      }
       assert.ok(body.includes("\n          ref: ${{ inputs.expected_sha }}"), `${file.label} line ${index + 1}: checkout takes inputs.expected_sha`);
     }
     assert.ok(!/ref: \$\{\{ (github\.sha|inputs\.source_revision)/.test(file.content), `${file.label} checks out no other revision`);
@@ -266,6 +271,60 @@ test("cache saves follow a dispatch on the default branch's own tip, and the def
   // The last-green marker and the Rust change detection use the dispatched commit, not the workflow ref's tip.
   assert.ok(plain.includes("RIGHT_GIT_EXPECTED_SHA: ${{ inputs.expected_sha }}") && !plain.includes("GITHUB_SHA") && !plain.includes("github.sha"));
   assert.ok(!/pull_request|github\.event_name != /.test(plain));
+});
+
+/** The jobs of a rendered workflow: [name, text], each from its header to the next job's. */
+function jobsOf(content) {
+  const start = content.indexOf("\njobs:\n");
+  assert.ok(start >= 0, "the workflow has jobs");
+  const body = content.slice(start + "\njobs:\n".length);
+  const heads = [...body.matchAll(/^ {2}([A-Za-z][A-Za-z0-9_-]*):\n/gm)];
+  return heads.map((head, at) => [head[1], body.slice(head.index, at + 1 < heads.length ? heads[at + 1].index : undefined)]);
+}
+const stepsOf = (job) => job.split(/\n(?= {6}- )/).slice(1).map((step) => `${step.replace(/\n+$/, "")}\n`);
+const callsDoor = (step) => /^ {6}(?:- | {2})run: [^\n]*rightkit-gate\b/m.test(step);
+
+test("every job that calls the door carries the pinned gate, RK_GATE and GATE_HOME before the call (rightkit#2264, item 139)", () => {
+  assert.match(RUSTRIGHT_GATE.commit, /^[0-9a-f]{40}$/, "the gate is pinned by a full commit id");
+  assert.match(RUSTRIGHT_GATE.setupGo, /^actions\/setup-go@[0-9a-f]{40}$/, "the Go toolchain's action is pinned by commit");
+  const seen = [];
+  for (const file of allRendered()) {
+    for (const [job, text] of jobsOf(file.content)) {
+      const steps = stepsOf(text);
+      const doors = steps.map((step, at) => (callsDoor(step) ? at : -1)).filter((at) => at >= 0);
+      if (!doors.length) {
+        assert.ok(!text.includes("rightkit-gate"), `${file.label} ${job}: the door is named outside a step this test reads`);
+        continue;
+      }
+      seen.push(`${file.label} ${job}`);
+      const where = `${file.label}, job ${job}`;
+      const checkout = steps.findIndex((step) => step.includes(`\n          repository: ${RUSTRIGHT_GATE.repository}\n`));
+      const setupGo = steps.findIndex((step) => step.startsWith(`      - uses: ${RUSTRIGHT_GATE.setupGo}\n`));
+      const build = steps.findIndex((step) => step.startsWith(`      - name: ${GATE_ON_RUNNER_STEP_NAME}\n`));
+      assert.ok(checkout >= 0 && setupGo > checkout && build > setupGo, `${where}: the gate's checkout, Go and build, in that order`);
+      assert.ok(build < doors[0], `${where}: the gate is built before the first door call`);
+      assert.ok(steps[checkout].includes(`\n          ref: ${RUSTRIGHT_GATE.commit}\n`), `${where}: the checkout takes the pinned commit`);
+      assert.ok(steps[checkout].includes("\n          persist-credentials: false\n") && steps[checkout].includes("\n          path: .rustright-gate\n"), `${where}: beside the repository, with no credential kept`);
+      assert.ok(steps[setupGo].includes(`\n          go-version: ${JSON.stringify(RUSTRIGHT_GATE.goVersion)}\n`), `${where}: the Go version is named`);
+      const run = steps[build];
+      assert.ok(!/if:/.test(run) && !/if:/.test(steps[checkout]) && !/if:/.test(steps[setupGo]), `${where}: the gate steps have no condition`);
+      assert.ok(run.includes('go build -trimpath -o "$RUNNER_TEMP/gate-bin/gate$exe" .'), `${where}: built from the pinned source`);
+      assert.ok(run.includes('echo "RK_GATE=$RUNNER_TEMP/gate-bin/gate$exe" >> "$GITHUB_ENV"'), `${where}: RK_GATE names the built gate`);
+      assert.ok(run.includes('echo "GATE_HOME=$RUNNER_TEMP/gate-home" >> "$GITHUB_ENV"'), `${where}: GATE_HOME is a folder of this run's own`);
+      assert.ok(run.includes("rm -rf .rustright-gate"), `${where}: the gate's source is gone before the door reads the tree`);
+      assert.ok(!/\$\{\{/.test(run), `${where}: no expression in the script`);
+      // Nothing after the build may point the door at another gate or home.
+      for (const step of steps.slice(build + 1)) assert.ok(!/\b(RK_GATE|GATE_HOME)\b\s*[:=]/.test(step), `${where}: a later step sets RK_GATE or GATE_HOME`);
+    }
+  }
+  // The check job of each lane that has one, the rust-hybrid ci job and the rust-hybrid regenerate job.
+  for (const expected of ["node/ci.yml check", "node/qualification.yml check", "node/package-smoke.yml check", "node/release-candidate.yml check", "node/swift-check.yml check", "node/publish-npm.yml check", "hybrid/ci.yml check", "hybrid/ci.yml ci", "hybrid/release-candidate.yml check", "hybrid/regenerate.yml regenerate", "hybridIncremental/ci.yml ci"]) {
+    assert.ok(seen.includes(expected), `${expected} calls the door (found: ${seen.join("; ")})`);
+  }
+});
+
+test("the gate on the runner names no compiler wrapper: W1 is untouched (item 139 (3))", () => {
+  for (const file of allRendered()) assert.ok(!/sccache|RUSTC_WRAPPER|rustc-wrapper|RUSTC_WORKSPACE_WRAPPER/i.test(file.content), file.label);
 });
 
 test("rust-cache never saves from a failed or stopped job, in any lane (orthic#36 item 137)", () => {
