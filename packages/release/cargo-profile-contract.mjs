@@ -18,6 +18,9 @@ const ENV_READ = /env::var|var_os|env::set_var|env::remove_var|\benv!\s*\(|optio
 // is listed here at Cargo's default, so an unlisted key such as `split-debuginfo` is refused at any value, and
 // `debug` passes only as false or 0: a release build carries no line tables. A key changes for every app at
 // once, through a numbered item (orthic#36 proposal 125), never in one app.
+// "No LTO" is K17's wording for Cargo's default, `lto = false`: no LTO across crates, while rustc still runs
+// thin-local LTO inside each crate. `lto = "off"`, which turns that off too, is a different setting. No ruling
+// names it, so it is refused like any other value that is not the default.
 const CARGO_RELEASE_DEFAULTS = Object.freeze({
   "opt-level": 3,
   lto: false,
