@@ -3,11 +3,13 @@
 The pipeline this document implements (check → build → qualify → release) and its invariants are in
 [`PIPELINE-ARCHITECTURE.md`](PIPELINE-ARCHITECTURE.md); this file is the mechanics.
 
-Pushes to `main` & pull requests run static validation. Native Windows & macOS qualification
-starts through broker-admitted `workflow_dispatch` requests. `publish.yml` qualifies sealed archives;
+No push, pull request or schedule starts CI ([GC-T24](GATE-CONTRACT.md)): the gate dispatches `ci.yml` for a commit
+after Class A and the local build passed for it. Until that dispatch route is proven green on `main`, `ci.yml` keeps its
+push and pull-request triggers; they are removed in the change that proves it. Native Windows & macOS qualification
+starts through `workflow_dispatch` requests. `publish.yml` qualifies sealed archives;
 `publish-direct.yml` uploads every green qualification run's sealed bytes as soon as it completes;
 `publish-reviewed.yml` promotes committed, reviewed candidates (locally qualified bytes).
-The contract target ([GATE-CONTRACT.md](GATE-CONTRACT.md)) is automatic Git-triggered publication for RightKit after CI qualification; the dispatch routes above are current, not the contract.
+RightKit publishes from CI on request ([GC-T23](GATE-CONTRACT.md)): a gate-dispatched qualification that asks for publication publishes once every required check passes; a CI request without one publishes nothing. Every publishing route's `main-green` job accepts the gate's dispatched `ci` run on main's tip (`scripts/ci/main-green.mjs`), so no route depends on push CI. Local qualification and publication stay available under GC-T22.
 The public-repository guard rejects private forks.
 
 ## `@rightkit/release` tests: unit class and broker class
@@ -44,7 +46,7 @@ What is implemented today:
   and run no repository code; class B scans (clippy, check, doc, tsc, tests, the repository's docs
   generator) start only after class A passes. Content scans run on the exported HEAD. A required
   tool that is missing fails the scan.
-- `scripts/preflight.mjs` runs first: as the first step of `ci.yml`'s `plan` job on every push (every
+- `scripts/preflight.mjs` runs first: as the first step of `ci.yml`'s `plan` job on every run (every
   other job needs `plan`; running it locally is optional and never a push precondition: no git hook runs it), at the start of `rk-pipeline preflight` and `loop` (before any canary, compile or dispatch)
   and as the first step of `publish.yml`'s `scans` job (every other job needs `scans`). It reads only the committed files of HEAD: no network, cargo, pnpm, broker or compile, a few
   seconds on any host. Its rules are the predicates the later stages already refuse with (consumer recipe hashes,
