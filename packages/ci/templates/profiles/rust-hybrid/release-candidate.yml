@@ -95,8 +95,6 @@ ${OWNERSHIP_STEP}
   candidate:
     needs: [admission]
     env:
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: "sccache"
       RIGHTKIT_DEV_SIGNING: "ci-adhoc"
     strategy:
       fail-fast: false
@@ -127,9 +125,6 @@ ${RUST_CACHE_WORKSPACES}
 ${RUST_CACHE_KEY}          cache-workspace-crates: false
           cache-on-failure: true
           save-if: true
-      - uses: Mozilla-Actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: "v0.16.0"
       - run: ${INSTALL_COMMAND}
       - name: Initialize candidate stage summary
         run: ${PM_RUN} ${RELEASE_STAGE_SUMMARY_SCRIPT}

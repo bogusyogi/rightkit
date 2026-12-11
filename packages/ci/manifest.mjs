@@ -865,9 +865,10 @@ function rustCacheKeyLine(manifest, lane) {
 /**
  * The ci job's Rust build cache (orthic#36 FAULT-LIST row 18).
  *
- * Without ciIncremental: Swatinem/rust-cache with sccache beside it, unchanged.
+ * Without ciIncremental: Swatinem/rust-cache, unchanged. No lane names a compiler wrapper: the gate's stand-in is the
+ * only one (RustRight STANDARD.md W1), and `right-release sync` refuses a workflow that names sccache or RUSTC_WRAPPER.
  *
- * With ciIncremental (CARGO_INCREMENTAL=1, so no sccache): Swatinem/rust-cache never saves again on an exact key hit, so
+ * With ciIncremental (CARGO_INCREMENTAL=1): Swatinem/rust-cache never saves again on an exact key hit, so
  * every run restored the first target saved after a Cargo.lock change and the gap grew with every commit. Now:
  * - restore the newest entry of the same OS and toolchain (same Cargo.lock first);
  * - a miss stops the job and says why (D15), unless an owner-approved seeding run dispatched ci.yml with seed_rust_cache;
@@ -2128,8 +2129,6 @@ export function buildRenderContext(manifest, repoPath, lane = "ci") {
     QA_EVIDENCE_STEP: qaEvidenceStep(manifest),
     CI_CACHE_WORKSPACE_CRATES: manifest.ciIncremental === true ? "true" : "false",
     CI_CARGO_INCREMENTAL: manifest.ciIncremental === true ? "1" : "0",
-    // sccache refuses CARGO_INCREMENTAL=1; incremental CI relies on the rust-cache target dir instead.
-    CI_RUSTC_WRAPPER: manifest.ciIncremental === true ? '""' : "${{ steps.rust-changes.outputs.required == 'true' && 'sccache' || '' }}",
     CI_DERIVED_DATA_STEP: derivedDataStep(manifest),
     // Default-branch dispatches are never cancelled by the workflow-level group: the `supersede` job decides
     // (queue mode: nobody cancels them). Dispatches on other refs keep cancelling an older run of the same commit.
