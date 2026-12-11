@@ -20,7 +20,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", ".
 const CI_SCOPE = "rust:rightkit-decimal";
 const RUNNERS = [
   { key: "windows", host: "windows", label: "windows-2025" },
-  { key: "macos", host: "macos", label: "xcode-27" },
+  { key: "macos", host: "macos", label: "macos-15" },
 ];
 const argOf = (flag) => { const i = process.argv.indexOf(flag); return i > 0 ? process.argv[i + 1] : undefined; };
 const isSha = (value) => /^[0-9a-f]{40}$/i.test(value ?? "");

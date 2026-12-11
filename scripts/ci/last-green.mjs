@@ -10,7 +10,7 @@ const MAX_JOB_PAGES = 5;
 const API_ROOT = "https://api.github.com";
 export const WORKFLOW_PATH = ".github/workflows/ci.yml";
 export const MARK_GREEN_JOBS = Object.freeze({ windows: "mark-green-windows", macos: "mark-green-macos" });
-export const RUNNERS = Object.freeze({ windows: "windows-2025", macos: "xcode-27" });
+export const RUNNERS = Object.freeze({ windows: "windows-2025", macos: "macos-15" });
 export const EVIDENCE_CONTRACT = "rightkit-shared-ci-last-green/v1";
 
 // Keep this list aligned with shared-CI behavior; unrelated publishing/readback edits do not invalidate markers.
