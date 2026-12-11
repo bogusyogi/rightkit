@@ -35,7 +35,7 @@ fn openapi_operation(endpoint: &ApiEndpoint, openapi_path: &str, method: &str) -
         _ => ("200", "Successful response"),
     };
     let mut responses = Map::new();
-    if endpoint.path == "/workspace/watch" {
+    if matches!(endpoint.path, "/workspace/watch" | "/runs/{id}/events") {
         // Server-sent event stream: there is no application/json contract to
         // validate, so the document declares the real media type instead of a
         // JSON schema the handler could never satisfy.

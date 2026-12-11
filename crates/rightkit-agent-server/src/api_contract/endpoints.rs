@@ -48,6 +48,8 @@ mod group_14;
 mod group_15;
 #[path = "endpoints/group_16_optional.rs"]
 mod group_16;
+#[path = "endpoints/group_17_served.rs"]
+mod group_17;
 
 const EMPTY_API_ENDPOINT: ApiEndpoint = ApiEndpoint {
     method: "",
@@ -76,6 +78,7 @@ const DAEMON_API_ENDPOINT_COUNT: usize = const {
         + group_12::ENDPOINT_GROUP_12_DESKTOP_TAIL.len()
         + group_13::ENDPOINT_GROUP_13_DRIVERS.len()
         + group_14::ENDPOINT_GROUP_14_INFERENCE.len()
+        + group_17::ENDPOINT_GROUP_17_SERVED.len()
 };
 
 /// Endpoints concatenated in group order. Group order is observable from the
@@ -200,5 +203,7 @@ const fn build_daemon_api_endpoints() -> [ApiEndpoint; DAEMON_API_ENDPOINT_COUNT
     let endpoints = copy_endpoint_group(endpoints, group_12::ENDPOINT_GROUP_12_DESKTOP_TAIL, off12);
     let off14 = off13 + group_13::ENDPOINT_GROUP_13_DRIVERS.len();
     let endpoints = copy_endpoint_group(endpoints, group_13::ENDPOINT_GROUP_13_DRIVERS, off13);
-    copy_endpoint_group(endpoints, group_14::ENDPOINT_GROUP_14_INFERENCE, off14)
+    let off15 = off14 + group_14::ENDPOINT_GROUP_14_INFERENCE.len();
+    let endpoints = copy_endpoint_group(endpoints, group_14::ENDPOINT_GROUP_14_INFERENCE, off14);
+    copy_endpoint_group(endpoints, group_17::ENDPOINT_GROUP_17_SERVED, off15)
 }
