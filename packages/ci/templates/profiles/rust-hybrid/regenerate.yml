@@ -52,7 +52,7 @@ ${RUST_CACHE_WORKSPACES}
           shared-key: ${ARTIFACT_PREFIX}-rust
           add-job-id-key: false
 ${RUST_CACHE_KEY}          cache-workspace-crates: ${CI_CACHE_WORKSPACE_CRATES}
-          cache-on-failure: true
+          cache-on-failure: false
           save-if: false${SWIFT_PRIVATE_CONFIGURE_STEP}
       - name: Regenerate derived artifacts
         run: ${PM_RUN} ${REGENERATE_SCRIPT}
