@@ -1,0 +1,27 @@
+{
+  "ci": {
+    "workflow": "ci.yml",
+    "ref": "main"
+  },
+  "checks": [
+    {
+      "id": "manifests-and-gate-syntax",
+      "cmd": "node -e \"JSON.parse(require('fs').readFileSync('package.json','utf8'))\" && node --check packages/release/gate/go-door.mjs && node --check packages/build-control-policy/src/host-gate.mjs",
+      "dir": ".",
+      "reads": ["package.json", "packages/release/gate/go-door.mjs", "packages/build-control-policy/src/host-gate.mjs"]
+    }
+  ],
+  "workspaces": [
+    {
+      "id": "root",
+      "dir": ".",
+      "reads": ["Cargo.toml", "Cargo.lock", "crates", "rust-toolchain.toml"],
+      "b": [
+        {"cmd": "cargo check --workspace --locked --release"}
+      ],
+      "build": [
+        {"cmd": "cargo build --workspace --locked --release"}
+      ]
+    }
+  ]
+}
