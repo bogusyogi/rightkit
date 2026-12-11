@@ -432,6 +432,22 @@ fn stamp(env: &mut Envelope, caller: &Caller) {
 /// with the hub's 5 s scan). Delivery resolves its target from the hub's scan (at most 5 s old), with a fresh sweep only when that scan lacks the chat, so only the listing lags.
 const PEERS_CACHE: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// The single-flight lock, or the stale answer when another caller holds it and one exists.
+/// A caller with nothing stale to give waits for the lock.
+fn flight_or_stale<T>(
+    flight: &std::sync::Mutex<()>,
+    stale: impl FnOnce() -> Option<T>,
+) -> Result<std::sync::MutexGuard<'_, ()>, T> {
+    match flight.try_lock() {
+        Ok(guard) => Ok(guard),
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => match stale() {
+            Some(value) => Err(value),
+            None => Ok(flight.lock().unwrap_or_else(|e| e.into_inner())),
+        },
+    }
+}
+
 /// The `chat.peers` answer: one roster sweep, then served from memory for [`PEERS_CACHE`].
 fn peers_listing(store: &Store, me: &Identity) -> Value {
     use std::sync::Mutex;
@@ -456,15 +472,24 @@ fn peers_listing(store: &Store, me: &Identity) -> Value {
             cache
         })
     };
-    let cached = || -> Option<Value> {
+    let cached_within = |limit: Option<std::time::Duration>| -> Option<Value> {
         let cache = lock_cache();
         let (at, cached_key, value) = cache.as_ref()?;
-        (*cached_key == key && at.elapsed() < PEERS_CACHE).then(|| value.clone())
+        (*cached_key == key && limit.is_none_or(|limit| at.elapsed() < limit))
+            .then(|| value.clone())
     };
+    let cached = || cached_within(Some(PEERS_CACHE));
     if let Some(value) = cached() {
         return value;
     }
-    let _flight = FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+    // While another caller sweeps, answer from the last listing however old, rather than wait
+    // behind the sweep (bogusyogi/pulse#849): a sweep can take minutes, the asking peer gives up
+    // after 30 s, and every waiter's answer was then written to a closed stream. Only a caller
+    // with no listing at all waits for the sweep.
+    let _flight = match flight_or_stale(&FLIGHT, || cached_within(None)) {
+        Ok(flight) => flight,
+        Err(stale) => return stale,
+    };
     if let Some(value) = cached() {
         return value;
     }
@@ -536,4 +561,40 @@ pub fn listing_json_from(
                "liveness": liveness(&p.session), "wake": p.wake,
                "account": p.account})).collect::<Vec<_>>(),
            "hubRunning": store.relay_alive()})
+}
+
+#[cfg(test)]
+mod flight_tests {
+    use super::flight_or_stale;
+    use std::sync::Mutex;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[test]
+    fn a_held_sweep_answers_from_the_stale_listing_at_once() {
+        static FLIGHT: Mutex<()> = Mutex::new(());
+        let held = FLIGHT.lock().unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let got = flight_or_stale(&FLIGHT, || Some("stale")).err();
+            tx.send(got).unwrap();
+        });
+        let got = rx.recv_timeout(Duration::from_secs(5));
+        drop(held);
+        assert_eq!(got, Ok(Some("stale")));
+    }
+
+    #[test]
+    fn with_no_listing_the_caller_waits_for_the_sweep() {
+        static FLIGHT: Mutex<()> = Mutex::new(());
+        let held = FLIGHT.lock().unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let waited = flight_or_stale(&FLIGHT, || None::<()>).is_ok();
+            tx.send(waited).unwrap();
+        });
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+        drop(held);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(true));
+    }
 }
