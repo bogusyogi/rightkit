@@ -336,7 +336,9 @@ test("T75: the entry exports nothing and the old controller is gone; the check a
   assert.equal(checkAnsweredWithoutGate(["--list"]), true);
   assert.equal(checkAnsweredWithoutGate(["--rule-tier", "bad"]), true);
   assert.equal(checkAnsweredWithoutGate(["--commit", "HEAD"]), false);
-  assert.equal(ruleTierProblem(["--rule-tier", "release"], () => "release"), null);
+  assert.equal(ruleTierProblem(["--rule-tier", "release"], () => "release"), "rightkit-gate: --rule-tier release is not supported by the door: the Go gate runs one Class A for the commit, the compile tier; nothing ran");
+  assert.equal(checkAnsweredWithoutGate(["--rule-tier", "release"]), true);
+  assert.equal(ruleTierProblem(["--rule-tier", "compile"], () => "compile"), null);
   const door = await import("../door.mjs");
   assert.equal(typeof door.requireDoor, "function", "ScrapeRight imports requireDoor");
   // --config and --app-root say where the app is; they are turned into --repo by the check route and never reach the door, which refuses them.
