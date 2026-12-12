@@ -755,8 +755,14 @@ export function renderGateJson(info, { includeStandardFloor = false } = {}) {
     const pnpmPrefix = relFeFromWs === "." ? "pnpm exec" : `pnpm --dir ${relFeFromWs} exec`;
     // `pnpm --dir <frontend> exec` runs in the frontend folder, so the config path is relative to it.
     const cfgName = releaseCfgRel ? toPosix(path.posix.relative(feRootRelForCmd, releaseCfgRel)) || path.posix.basename(releaseCfgRel) : null;
-    if (missingBundle.length > 0 && !cfgName) {
-      for (const m of missingBundle) problems.push({ rule: "I19-tauri-asset", file: m.file, message: `untracked Tauri ${m.kind} ${m.path} must be staged by a package step (needs a right-release config) before the desktop is packaged` });
+    // Every bundled file the commit lacks must be staged by the release config's sidecars: a dest inside it, around it,
+    // or (externalBin, which Tauri suffixes with the target triple) named after it. A config that stages something else
+    // does not cover it.
+    const stagedDests = releaseCfgRel ? sidecarDests(info, releaseCfgRel).map((d) => pjoin(path.posix.dirname(releaseCfgRel), d)) : [];
+    const staged = (m) => m.kind === "sidecar" || stagedDests.some((d) => under(d, m.path) || under(m.path, d) || (m.kind === "externalBin" && d.startsWith(`${m.path}-`)));
+    for (const m of missingBundle) {
+      if (!cfgName) problems.push({ rule: "I19-tauri-asset", file: m.file, message: `untracked Tauri ${m.kind} ${m.path} must be staged by a package step (needs a right-release config) before the desktop is packaged` });
+      else if (!staged(m)) problems.push({ rule: "I19-tauri-asset", file: m.file, message: `untracked Tauri ${m.kind} ${m.path} is not staged by any sidecar dest in ${releaseCfgRel}; the package step would bundle a file the commit does not have` });
     }
 
     const ov = info.manifestFacts.workspaceOverrides[ws.id] ?? { features: [], extraB: [], systems: [], onePass: false, outputs: { build: [], package: [] } };

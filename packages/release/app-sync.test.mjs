@@ -243,7 +243,7 @@ function tauriSidecarFiles(extra = {}) {
     "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
     "index.html": "<!doctype html>\n",
     "src/main.ts": "export {};\n",
-    "right-release.config.json": "{}\n",
+    "right-release.config.json": JSON.stringify({ sidecars: [{ kind: "command", dest: "src-tauri/binaries/side" }] }) + "\n",
     "legal/notice.txt": "notice\n",
     "docs-data/y.txt": "y\n",
     "kit/shared/Cargo.toml": pkg("shared"),
@@ -313,6 +313,23 @@ test("M1: a bundled sidecar the commit has still clears the bundle in every row,
   } finally { r.cleanup(); }
 });
 
+test("I19: a bundled file the commit lacks and no release config stages is a blocker, with a config or without one", () => {
+  for (const [files, why] of [
+    [tauriSidecarFiles({ "right-release.config.json": "{}\n" }), /is not staged by any sidecar dest in right-release\.config\.json/],
+    [tauriSidecarFiles({ "right-release.config.json": JSON.stringify({ sidecars: [{ kind: "command", dest: "src-tauri/binaries/other" }] }) }), /is not staged by any sidecar dest in right-release\.config\.json/],
+  ]) {
+    const r = syncedRepo(files);
+    try {
+      const i19 = r.plan.blockers.filter((b) => b.rule === "I19-tauri-asset");
+      assert.equal(i19.length, 1, JSON.stringify(r.plan.blockers));
+      assert.match(i19[0].message, why);
+      assert.match(i19[0].message, /src-tauri\/binaries\/side/);
+    } finally { r.cleanup(); }
+  }
+  const staged = syncedRepo(tauriSidecarFiles({ "right-release.config.json": JSON.stringify({ sidecars: [{ kind: "command", dest: "src-tauri/binaries/side-x86_64-pc-windows-msvc.exe" }] }) }));
+  try { assert.deepEqual(staged.plan.blockers.filter((b) => b.rule === "I19-tauri-asset"), [], "a dest named after the externalBin with its target triple stages it"); } finally { staged.cleanup(); }
+});
+
 test("M1: a workspace limited to one system gets only that system's clearing row", () => {
   const r = syncedRepo(tauriSidecarFiles({ "right-release.standard.json": JSON.stringify({ workspaces: { "src-tauri": { systems: ["macos"] } } }) }));
   try {
@@ -336,7 +353,7 @@ test("a Tauri app whose workspace root is above src-tauri gets per-system TAURI_
     "app/pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
     "app/index.html": "<!doctype html>\n",
     "app/src/main.ts": "export {};\n",
-    "app/right-release.config.mjs": "export default {};\n",
+    "app/right-release.config.mjs": "export default { sidecars: [{ kind: \"cargo-bin\", dest: \"src-tauri/binaries/engine\" }] };\n",
     "app/qa-e2e/Cargo.toml": `[workspace]\n\n${pkg("hr-qa")}`,
     "app/qa-e2e/Cargo.lock": lock("hr-qa"),
     "app/qa-e2e/src/main.rs": "fn main() {}\n",
