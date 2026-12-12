@@ -62,7 +62,7 @@ test("fetchCiEvidence reads the runs and every page of jobs from the API and ref
   const got = await fetchCiEvidence({ sha: SHA, tree: TREE, env: { GITHUB_TOKEN: "t0ken" }, fetchImpl });
   assert.equal(got.runId, 101);
   assert.ok(seen.every((s) => s.init.headers.authorization === "Bearer t0ken" && s.init.redirect === "error"));
-  await refused(fetchCiEvidence({ sha: SHA, tree: TREE, env: {}, fetchImpl: api({}) }), /HTTP 404; an unreadable API is no proof/);
+  await refused(fetchCiEvidence({ sha: SHA, tree: TREE, env: {}, fetchImpl: api({}) }), /HTTP 404\); an unreadable API is no proof/);
   await refused(fetchCiEvidence({ sha: SHA, tree: TREE, env: {}, fetchImpl: async () => { throw new Error("offline"); } }), /offline/);
 });
 
