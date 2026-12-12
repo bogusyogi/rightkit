@@ -637,27 +637,76 @@ impl SubscriptionLogin for CommandCodeOAuth {
 #[cfg(test)]
 mod codex_originator_refusal_tests {
     use super::*;
+    use std::sync::Mutex;
 
     const TOKEN_WITH_ACCOUNT: &str = "e30.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9hY2NvdW50X2lkIjoiYWNjdC10ZXN0In19.sig";
 
-    fn login(originator: Option<&str>) -> OpenAICodexOAuth {
-        OpenAICodexOAuth {
-            poster: Arc::new(HttpFormPoster::default()),
-            originator: originator.map(str::to_string),
+    #[derive(Default)]
+    struct Recorder {
+        signal: AuthSignal,
+        urls: Mutex<Vec<String>>,
+    }
+
+    impl AuthInteraction for Recorder {
+        fn signal(&self) -> AuthSignal {
+            self.signal.clone()
+        }
+        fn prompt<'a>(&'a self, _prompt: AuthPrompt) -> BoxFuture<'a, Result<String, AuthError>> {
+            Box::pin(async { Err(AuthError::oauth("closed by the test")) })
+        }
+        fn notify(&self, event: AuthEvent) {
+            if let AuthEvent::AuthUrl { url, .. } = event {
+                self.urls.lock().expect("urls").push(url);
+            }
         }
     }
 
-    #[test]
-    fn a_codex_credential_is_refused_without_the_hosts_originator() {
-        match login(None).to_auth(TOKEN_WITH_ACCOUNT) {
+    fn poster() -> Arc<dyn FormPoster> {
+        Arc::new(HttpFormPoster::default())
+    }
+
+    #[tokio::test]
+    async fn sign_in_refuses_before_any_auth_url_without_the_hosts_name() {
+        let recorder = Recorder::default();
+        match OpenAICodexOAuth::new(poster()).login(&recorder).await {
             Err(error) => assert_eq!(error.message, NO_CODEX_ORIGINATOR),
-            Ok(_) => panic!("a credential without an originator must be refused"),
+            Ok(_) => panic!("sign-in without the host's name must be refused"),
+        }
+        assert!(recorder.urls.lock().expect("urls").is_empty());
+    }
+
+    #[tokio::test]
+    async fn sign_in_sends_the_hosts_own_name() {
+        let recorder = Recorder::default();
+        let _ = OpenAICodexOAuth::new(poster())
+            .with_originator("coderight")
+            .login(&recorder)
+            .await;
+        let urls = recorder.urls.lock().expect("urls");
+        assert_eq!(urls.len(), 1);
+        let url = url::Url::parse(&urls[0]).expect("auth url");
+        let originators: Vec<String> = url
+            .query_pairs()
+            .filter(|(name, _)| name == "originator")
+            .map(|(_, value)| value.into_owned())
+            .collect();
+        assert_eq!(originators, vec!["coderight".to_string()]);
+    }
+
+    #[test]
+    fn a_codex_credential_is_refused_without_the_hosts_name() {
+        match OpenAICodexOAuth::new(poster()).to_auth(TOKEN_WITH_ACCOUNT) {
+            Err(error) => assert_eq!(error.message, NO_CODEX_ORIGINATOR),
+            Ok(_) => panic!("a credential without the host's name must be refused"),
         }
     }
 
     #[test]
-    fn a_codex_credential_carries_the_hosts_own_originator() {
-        let auth = match login(Some("coderight")).to_auth(TOKEN_WITH_ACCOUNT) {
+    fn a_codex_credential_carries_the_hosts_own_name() {
+        let auth = match OpenAICodexOAuth::new(poster())
+            .with_originator("coderight")
+            .to_auth(TOKEN_WITH_ACCOUNT)
+        {
             Ok(auth) => auth,
             Err(error) => panic!("{error}"),
         };
@@ -673,9 +722,13 @@ mod codex_originator_refusal_tests {
     }
 
     #[test]
-    fn a_blank_originator_is_not_a_name() {
-        let named =
-            OpenAICodexOAuth::new(Arc::new(HttpFormPoster::default())).with_originator("  ");
-        assert_eq!(named.originator, None);
+    fn a_blank_name_is_not_a_name() {
+        match OpenAICodexOAuth::new(poster())
+            .with_originator("  ")
+            .to_auth(TOKEN_WITH_ACCOUNT)
+        {
+            Err(error) => assert_eq!(error.message, NO_CODEX_ORIGINATOR),
+            Ok(_) => panic!("a blank name must be refused"),
+        }
     }
 }
