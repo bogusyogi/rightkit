@@ -18,8 +18,9 @@
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
-// The gate's dispatch, and push only while ci.yml still has its push trigger.
-const QUALIFYING_EVENTS = new Set(["workflow_dispatch", "push"]);
+// Only the gate's dispatch qualifies (orthic#36 7651249510): ci.yml has no push trigger, and an old push run compiled
+// nothing, so a green push run must never let anything publish.
+const QUALIFYING_EVENTS = new Set(["workflow_dispatch"]);
 
 export function mainGreenProblem({ mainSha, runs }) {
   if (!/^[0-9a-f]{40}$/.test(String(mainSha ?? ""))) return "main's tip could not be read";
@@ -34,8 +35,7 @@ export function mainGreenProblem({ mainSha, runs }) {
 }
 
 // The exact-commit rule (publish-npm-owner): the newest qualifying ci run on main for this very commit, whatever main's tip is.
-// A qualifying run is a gate dispatch or a push to main; a push run executes only the cheap rows (plan, hygiene, ownership), so
-// it qualifies the commit for those rows and not for native shards. The "gate-dispatched" in the messages names both.
+// A qualifying run is the gate's dispatch only; a push run (cheap rows, no compile) never qualifies.
 export function commitGreenProblem({ commit, runs }) {
   if (!/^[0-9a-f]{40}$/.test(String(commit ?? ""))) return `the selected commit ${JSON.stringify(commit ?? null)} is not a full 40-character SHA`;
   const ci = (runs ?? []).filter((r) => QUALIFYING_EVENTS.has(r.event) && r.head_branch === "main" && r.head_sha === commit)

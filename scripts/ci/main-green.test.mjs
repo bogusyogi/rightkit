@@ -4,9 +4,9 @@ import { checkCommitGreen, checkMainGreen, commitGreenProblem, mainGreenProblem,
 
 const TIP = "b5010167ca359b9a50c781f4ebe4e232746d058e";
 const OLD = "9977f1cc8a83e2d048fae69f7f979ae72f4344ee";
-const run = (over) => ({ id: 1, event: "push", head_branch: "main", head_sha: TIP, status: "completed", conclusion: "success", created_at: "2026-12-10T14:34:00Z", ...over });
+const run = (over) => ({ id: 1, event: "workflow_dispatch", head_branch: "main", head_sha: TIP, status: "completed", conclusion: "success", created_at: "2026-12-10T14:34:00Z", ...over });
 
-test("a green ci push run on main's tip passes", () => {
+test("a green gate-dispatched ci run on main's tip passes", () => {
   assert.equal(mainGreenProblem({ mainSha: TIP, runs: [run({ id: 0, head_sha: OLD, created_at: "2026-12-10T13:00:00Z" }), run()] }), null);
 });
 
@@ -17,6 +17,7 @@ test("red, in progress, not on the tip, none, and an unreadable tip each refuse"
   assert.match(mainGreenProblem({ mainSha: TIP, runs: [] }), /no gate-dispatched ci run/);
   assert.match(mainGreenProblem({ mainSha: TIP, runs: [run({ event: "pull_request" })] }), /no gate-dispatched ci run/);
   assert.match(mainGreenProblem({ mainSha: TIP, runs: [run({ event: "schedule" })] }), /no gate-dispatched ci run/);
+  assert.match(mainGreenProblem({ mainSha: TIP, runs: [run({ event: "push" })] }), /no gate-dispatched ci run/, "a green push run compiled nothing and never qualifies");
   assert.match(mainGreenProblem({ mainSha: undefined, runs: [run()] }), /could not be read/);
 });
 
@@ -34,10 +35,10 @@ test("a green gate-dispatched ci run on main's tip passes, with no push run at a
   assert.equal(mainGreenProblem({ mainSha: TIP, runs: [run({ event: "workflow_dispatch" })] }), null);
 });
 
-test("the newest qualifying run decides, whichever event started it", () => {
+test("the newest gate dispatch decides; push runs are ignored", () => {
   const older = "2026-12-10T13:00:00Z";
-  assert.equal(mainGreenProblem({ mainSha: TIP, runs: [run({ event: "push", head_sha: OLD, created_at: older }), run({ event: "workflow_dispatch" })] }), null);
-  assert.match(mainGreenProblem({ mainSha: TIP, runs: [run({ event: "push", created_at: older }), run({ event: "workflow_dispatch", conclusion: "failure" })] }), /is failure/);
+  assert.equal(mainGreenProblem({ mainSha: TIP, runs: [run({ event: "push", head_sha: OLD }), run({ created_at: older })] }), null);
+  assert.match(mainGreenProblem({ mainSha: TIP, runs: [run({ event: "push" }), run({ conclusion: "failure", created_at: older })] }), /is failure/);
   assert.match(mainGreenProblem({ mainSha: TIP, runs: [run({ event: "workflow_dispatch", head_sha: OLD })] }), /\(workflow_dispatch\) is on 9977f1cc8, not main's tip/);
 });
 
@@ -56,7 +57,7 @@ test("the API query no longer filters to push runs", async () => {
 // publish-npm-owner: the exact selected commit, not main's tip.
 test("a green ci run on the exact selected commit passes", () => {
   assert.equal(commitGreenProblem({ commit: OLD, runs: [run({ head_sha: OLD }), run()] }), null);
-  assert.equal(commitGreenProblem({ commit: OLD, runs: [run({ head_sha: OLD, event: "workflow_dispatch" })] }), null);
+  assert.match(commitGreenProblem({ commit: OLD, runs: [run({ head_sha: OLD, event: "push" })] }), /no gate-dispatched ci run/, "a green push run on the commit never qualifies it");
 });
 
 test("green only on the tip while the selected commit is an older ancestor refuses", () => {
