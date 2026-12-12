@@ -2,83 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import { CONTRACT_FILE, archiveIdentity, archiveOfSeal, verifyReleaseReceipts } from "./legacy-contract-receipt.mjs";
-import { contractJobNonce } from "./gate-seam.mjs";
-import { verifyPublicationClaim } from "./receipt-signature.mjs";
-import { APP_ACCEPTANCE_VERDICT_SCHEMA, RETIRED_TWELVE_LINE_SCHEMA, admitAppAcceptanceResult, appJudgeFileHashes } from "./app-acceptance-admission.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { locateGate } from "./gate/go-door.mjs";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const defaultTreeOf = (commit) => String(execFileSync("git", ["-C", path.dirname(CONTRACT_FILE), "rev-parse", `${commit}^{tree}`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true })).trim();
-const PLATFORM_OF = Object.freeze({ mac: "darwin", dell: "win32" });
-const stepIdOf = (label) => String(label).split(":")[0];
-
-export function admitGateRelease({ receipt, readJob, archiveBytes, commit, pipeline, sealed, contractSha256, budgetsSha256, runnerSha256, runnerFiles, waivers = [], manifestBytes = null, sourceBytes = null }) {
-  const problems = [];
-  const facts = { host: receipt?.host ?? null, version: receipt?.gate?.version ?? null, sealedSha256: receipt?.gate?.sealedSha256 ?? null, archiveSha256: null, jobsListed: 0, jobsVerified: 0, signedSteps: [], nnBasis: receipt?.nnBasis ?? null };
-  const platform = PLATFORM_OF[receipt?.host];
-  const pins = platform ? pipeline?.attestation?.[platform] : null;
-  if (!platform) problems.push(`the receipt is from ${JSON.stringify(receipt?.host)}, not a host this repository names`);
-  else if (!pins || typeof pins.publicKey !== "string" || typeof pins.keyId !== "string" || typeof pins.host !== "string" || typeof pins.brokerDigest !== "string") problems.push(`ci/rk-pipeline.json has no complete attestation.${platform} (publicKey, keyId, host, brokerDigest)`);
-  let archive = null;
-  try { archive = archiveIdentity(archiveBytes); facts.archiveSha256 = archive.sha256; } catch (e) { problems.push(`the archive in question cannot be hashed (${e.message})`); }
-  if (receipt?.gate?.kind !== "candidate") problems.push(`the receipt is a ${JSON.stringify(receipt?.gate?.kind)} gate's, not a candidate's: only a candidate's receipt names the archive it was installed from`);
-  problems.push(...verifyReleaseReceipts(receipt, null, { commit, contractSha256, runnerSha256, budgetsSha256, runnerFiles, waivers, sealedSha256: receipt?.gate?.sealedSha256 ?? null, brokerRuntimeDigest: pins?.brokerDigest ?? null, archive: archive ?? { sha256: null, integrity: null } }).problems);
-  if (!manifestBytes || !sourceBytes) problems.push("the tested gate's manifest and source record were not handed over, so nothing ties the archive to the seal but the receipt's own statement");
-  else {
-    const linked = archiveOfSeal({ sealedSha256: receipt?.gate?.sealedSha256, manifestBytes, sourceBytes });
-    for (const p of linked.problems) problems.push(`seal to archive: ${p}`);
-    if (linked.ok && archive && (linked.archive.sha256 !== archive.sha256 || linked.archive.integrity !== archive.integrity)) problems.push(`seal to archive: the tested gate was installed from the archive ${linked.archive.sha256}, the archive in question is ${archive.sha256}`);
-    if (linked.ok && receipt?.gate?.version !== undefined && linked.archive.version !== receipt.gate.version) problems.push(`seal to archive: the source record is for version ${linked.archive.version}, the receipt says ${receipt.gate.version}`);
-  }
-  if (!commit) problems.push("no release commit was given");
-  const jobs = Array.isArray(receipt?.jobs) ? receipt.jobs : null;
-  if (typeof receipt?.runId !== "string" || !/^[0-9a-f]{64}$/.test(receipt.runId)) problems.push("the receipt carries no run id, so its jobs cannot be tied to it");
-  if (!jobs) problems.push("the receipt lists no broker jobs (jobs is missing)");
-  else if (jobs.length === 0) problems.push("the receipt lists no broker job at all: nothing in it is signed");
-  const verified = [];
-  for (const [i, job] of (jobs ?? []).entries()) {
-    facts.jobsListed += 1;
-    const name = `job ${job?.requestId ?? `#${i + 1}`} (${job?.step})`;
-    if (typeof job?.requestId !== "string" || !job.requestId) continue;
-    if (!/^[A-Za-z0-9._-]{1,128}$/.test(job.requestId)) { problems.push(`${name}: its job id cannot name a file`); continue; }
-    if (typeof job.claimSha256 !== "string") { problems.push(`${name}: it carries no publication claim (its broker made none), so nothing about it may be checked here`); continue; }
-    let bytes; try { bytes = readJob(job.requestId); } catch (e) { problems.push(`${name}: its claim is not in the bundle (${e.code ?? e.message})`); continue; }
-    if (sha256(bytes) !== job.claimSha256) { problems.push(`${name}: the claim in the bundle is not the one listed (sha256 differs)`); continue; }
-    let doc; try { doc = JSON.parse(String(bytes)); } catch { problems.push(`${name}: its claim is not JSON`); continue; }
-    if (Object.keys(doc ?? {}).some((k) => k !== "id" && k !== "publication")) { problems.push(`${name}: the bundle holds more than the claim (only id and publication may be handed over)`); continue; }
-    let payload;
-    try { payload = verifyPublicationClaim(doc, pins, job.requestId); } catch (e) { problems.push(`${name}: ${e.code ? `${e.code}: ` : ""}${e.message}`); continue; }
-    let want = null; try { want = contractJobNonce({ runId: receipt.runId, sealedSha256: receipt.gate?.sealedSha256, step: job.step, call: job.call }); } catch {  }
-    if (want === null || payload.nonce !== want) { problems.push(`${name}: the nonce the broker signed is not this run's for this gate, step and call`); continue; }
-    facts.jobsVerified += 1; verified.push({ label: job.step, name, payload });
-  }
-  facts.signedSteps = [...new Set(verified.map((v) => stepIdOf(v.label)))].sort();
-  const launches = Array.isArray(sealed?.signedLaunches) ? sealed.signedLaunches : null;
-  facts.launchesProven = [];
-  if (!launches || launches.length === 0) problems.push("this checkout's contract-nn.json seals no launches that must show signed jobs (signedLaunches)");
-  else for (const launch of launches) {
-    const mine = verified.filter((v) => v.label === launch.label);
-    const where = `launch ${launch.label}`;
-    if (!mine.length) { problems.push(`${where} cannot be served from a cache and shows no verified broker job`); continue; }
-    const bad = [];
-    for (const v of mine) {
-      const exit = v.payload.result?.exitCode;
-      if (exit !== launch.exitCode) bad.push(`${v.name} ended with exit ${exit ?? "(not stated)"}, the launch requires ${launch.exitCode}`);
-      const word = launch.exitCode === 0 ? "SUCCEEDED" : "FAILED";
-      if (v.payload.result?.status !== word) bad.push(`${v.name} ended as ${v.payload.result?.status ?? "(not stated)"}, expected ${word}`);
-      if (typeof v.payload.gate?.commit !== "string" || !/^[0-9a-f]{40}$/.test(v.payload.gate.commit)) bad.push(`${v.name} names no commit`);
-    }
-    const commits = [...new Set(mine.map((v) => v.payload.gate?.commit ?? null))];
-    if (commits.length !== 1) bad.push(`its jobs name ${commits.length} different commits`);
-    else if (launch.commit === "any" && commits[0] === receipt?.fixtureCommit) bad.push("its jobs ran on the fixture commit, not on a commit made for this launch");
-    else if (launch.commit === "fixture" && commits[0] !== receipt?.fixtureCommit) bad.push("its jobs did not run on the fixture commit the receipt states");
-    if (!mine.some((v) => Array.isArray(launch.commands) && launch.commands.includes(v.payload.command))) bad.push(`none of its jobs is one of ${(launch.commands ?? []).join(", ")} (found: ${[...new Set(mine.map((v) => String(v.payload.command)))].join(", ")})`);
-    if (bad.length) problems.push(...bad.map((b) => `${where}: ${b}`)); else facts.launchesProven.push(launch.label);
-  }
-  return { ok: problems.length === 0, problems, facts };
-}
 
 const treeInRepo = (repoRoot) => (commit) => String(execFileSync("git", ["-C", repoRoot, "rev-parse", `${commit}^{tree}`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true })).trim();
 
@@ -162,45 +89,6 @@ export function admitStoredGateRelease({ archiveFile, commit, repo = process.cwd
   facts.version = manifest.version;
   facts.tree = treeOf(root, commit);
   return { ok: true, problems: [], facts };
-}
-
-// `repoRoot`: the RightKit checkout the release commit and the pipeline file belong to, and whose packages/release holds the judge files this admission hashes. Without it, this package's own checkout.
-export function admitFromFiles({ receiptFile, archiveFile, commit, pipelineFile = null, treeOf = null, repoRoot = null }) {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const root = repoRoot ? path.resolve(repoRoot) : path.resolve(here, "..", "..");
-  const judgeDir = repoRoot ? path.join(root, "packages", "release") : here;
-  treeOf ??= repoRoot ? treeInRepo(root) : defaultTreeOf;
-  const problems = [];
-  if (!receiptFile) problems.push("no contract-test receipt was named");
-  if (!archiveFile) problems.push("no package archive was named");
-  if (!commit || !/^[0-9a-f]{40}$/.test(commit)) problems.push("no 40-hex release commit was given");
-  const read = (label, f, parse) => { try { const b = fs.readFileSync(f); return parse ? JSON.parse(String(b)) : b; } catch (e) { problems.push(`${label} ${f} cannot be read (${e.code ?? e.message})`); return null; } };
-  const receipt = receiptFile ? read("the receipt", receiptFile, true) : null;
-  const archiveBytes = archiveFile ? read("the archive", archiveFile, false) : null;
-  const pipeline = read("the pipeline file", pipelineFile ?? path.join(root, "ci", "rk-pipeline.json"), true);
-  const sealed = read("contract-nn.json", path.join(here, "contract-nn.json"), true);
-  if (problems.length) return { ok: false, problems, facts: null };
-  if (receipt.schema === RETIRED_TWELVE_LINE_SCHEMA) return { ok: false, problems: [`the record is a ${RETIRED_TWELVE_LINE_SCHEMA} (the twelve-line fixture acceptance, removed on 30 Nov 2026): a gate release is admitted on a real-app acceptance verdict (${APP_ACCEPTANCE_VERDICT_SCHEMA})`], facts: null };
-  if (receipt.schema === APP_ACCEPTANCE_VERDICT_SCHEMA) {
-    if (receipt.jobClaims !== "job-claims") return { ok: false, problems: [`the result names its job claims folder as ${JSON.stringify(receipt.jobClaims)}, expected "job-claims"`], facts: null };
-    const dir = path.dirname(path.resolve(receiptFile));
-    const orNull = (f) => { try { return fs.readFileSync(f); } catch { return null; } };
-    const seal = receipt.gateSeal === "gate-seal" ? path.join(dir, "gate-seal") : null;
-    let tree = null; try { tree = treeOf(commit); } catch (e) { problems.push(`the tree of ${commit} cannot be read (${e.message})`); }
-    const admitted = admitAppAcceptanceResult({ result: receipt, readJob: (id) => fs.readFileSync(path.join(dir, "job-claims", `${id}.json`)), archiveBytes, commit, tree, pipeline, appJudgeFiles: appJudgeFileHashes(judgeDir), appConfigBytes: orNull(path.join(judgeDir, "app-acceptance.json")),
-      manifestBytes: seal ? orNull(path.join(seal, "manifest.txt")) : null, sourceBytes: seal ? orNull(path.join(seal, "trusted-gate-source.json")) : null });
-    return { ...admitted, ok: admitted.ok && problems.length === 0, problems: [...problems, ...admitted.problems] };
-  }
-  if (receipt.jobClaims !== "job-claims") return { ok: false, problems: [`the receipt names its job claims folder as ${JSON.stringify(receipt.jobClaims)}, expected "job-claims"`], facts: null };
-  const beside = path.dirname(path.resolve(receiptFile));
-  const readOrNull = (f) => { try { return fs.readFileSync(f); } catch { return null; } };
-  const seal = receipt.gateSeal === "gate-seal" ? path.join(beside, "gate-seal") : null;
-  const retired = sealed?.retiredRunner;
-  if (!retired || typeof retired.runnerSha256 !== "string" || typeof retired.budgetsSha256 !== "string" || typeof retired.contractSha256 !== "string" || !Array.isArray(retired.runnerFiles)) return { ok: false, problems: ["this checkout's contract-nn.json records no retired runner (retiredRunner), so a contract-test receipt cannot be read"], facts: null };
-  const result = admitGateRelease({ manifestBytes: seal ? readOrNull(path.join(seal, "manifest.txt")) : null, sourceBytes: seal ? readOrNull(path.join(seal, "trusted-gate-source.json")) : null, receipt,
-    readJob: (id) => fs.readFileSync(path.join(beside, "job-claims", `${id}.json`)), archiveBytes, commit, pipeline, sealed: retired, contractSha256: retired.contractSha256, budgetsSha256: retired.budgetsSha256, runnerSha256: retired.runnerSha256, runnerFiles: retired.runnerFiles,
-    waivers: [] });
-  return result;
 }
 
 export const GATE_PACKAGE = "@rightkit/release";
