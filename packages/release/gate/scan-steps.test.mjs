@@ -69,7 +69,11 @@ test("scan: an unknown rule cannot run (2), a broken file is a finding (1), a go
 
 // orthic#36 (reviewer's condition on rightkit#2284): the gate runs a check through cmd.exe on Windows, which does not
 // take `NAME=value` words before a command. What the step list has to say to a check is an argument of `scan`.
-test("no Class A check's command starts with a NAME=value word, on any host; app-rules is told the repository's name by an argument", () => {
+test("no Class A check's command starts with a NAME=value word, on any host; app-rules is told the repository's name by an argument", (t) => {
+  // The gate's copy of the commit has no remote; the name then comes from RK_REPOSITORY_NAME, as `scan` sets it.
+  const named = process.env.RK_REPOSITORY_NAME;
+  process.env.RK_REPOSITORY_NAME = "rightkit";
+  t.after(() => { if (named === undefined) delete process.env.RK_REPOSITORY_NAME; else process.env.RK_REPOSITORY_NAME = named; });
   for (const host of ["linux", "darwin", "win32"]) {
     const { list } = generateSteps(ROOT, { host });
     const commands = list.checks.map((c) => c.cmd);
