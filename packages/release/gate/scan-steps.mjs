@@ -335,6 +335,24 @@ export function splitRootByCrate(root, w, { exists = (f) => fs.existsSync(path.j
 
 const HOSTS = { linux: "linux", darwin: "darwin", win32: "win32", windows: "win32", macos: "darwin" };
 
+// A step starts with its environment as `NAME=value` words, in POSIX form (value single-quoted when it needs it). The
+// gate runs a Windows step through cmd.exe (qualification-gate/src/proc_windows.go, shellCommand), which does not take
+// that form: it would look for a program called `RUSTDOCFLAGS=-D`. For a Windows list each leading word becomes
+// `set "NAME=value"&& `, which cmd.exe does take (the quotes keep `&`, `|`, `<`, `>` and `^` in the value). Only the
+// leading words change; a value cmd.exe would expand (`%`) or end early (`"`) cannot be set this way and fails here.
+const ENV_WORD = /^([A-Za-z_][A-Za-z0-9_]*)=((?:[^\s'"]|'(?:[^']|'"'"')*')*)(?:\s+|$)/;
+export function windowsEnvWords(cmd) {
+  let rest = String(cmd);
+  const sets = [];
+  for (let m = ENV_WORD.exec(rest); m; m = ENV_WORD.exec(rest)) {
+    const value = m[2].replace(/'((?:[^']|'"'"')*)'/g, (_, inner) => inner.replace(/'"'"'/g, "'"));
+    if (/["%]/.test(value)) throw new Error(`right-release steps: ${m[1]} cannot be set for a Windows step (its value holds a quote or a percent sign): ${cmd}`);
+    sets.push(`set "${m[1]}=${value}"&& `);
+    rest = rest.slice(m[0].length);
+  }
+  return sets.join("") + rest;
+}
+
 // The step list for one host, in the shape of RustRight's qualification gate (qualification-gate/src/config.go):
 // `checks` (Class A, one per rule or per row) and `workspaces` with `b`, `build`, `package` and `tests`.
 export function generateSteps(root, { host, runner = "right-release", fingerprints = [] } = {}) {
@@ -457,6 +475,15 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
     checks,
     workspaces: [...workspaces.values()].filter((w) => w.b.length).map((w) => ({ ...w, build: w.build, tests: w.tests })),
   };
+  if (platform === "win32") {
+    const step = (x) => (typeof x === "string" ? windowsEnvWords(x) : { ...x, cmd: windowsEnvWords(x.cmd) });
+    list.setup = list.setup.map(step);
+    list.checks = list.checks.map(step);
+    for (const w of list.workspaces) {
+      for (const key of ["b", "build", "tests", "package"]) if (Array.isArray(w[key])) w[key] = w[key].map(step);
+      if (w.setup) w.setup = w.setup.map(step);
+    }
+  }
   return { list, notes, rows: planned.scans.length };
 }
 
