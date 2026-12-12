@@ -43,8 +43,10 @@ pub fn registered_name() -> &'static str {
 pub fn entrypoint() -> &'static str {
     &super::brand::brand().hub_entrypoint
 }
-/// Control requests handled at once; more are answered "busy".
-const MAX_CONTROL_WORKERS: usize = 8;
+/// Control requests handled at once; more are answered "busy". A group send hands the hub one
+/// delivery per chat at once and stops waiting before they finish, so a whole group fits.
+const MAX_CONTROL_WORKERS: usize = 64;
+const _: () = assert!(MAX_CONTROL_WORKERS >= super::FANOUT_LIMIT);
 /// The longest one poll of the linked computers waits for any link, so a dead link (a name that
 /// no longer resolves) cannot hold the page's list for a whole ssh timeout (bogusyogi/pulse#693).
 const LINK_POLL_WAIT: Duration = Duration::from_secs(20);
@@ -59,8 +61,6 @@ const ROUTE_WINDOW_MS: u64 = 24 * 60 * 60 * 1000;
 #[derive(Default)]
 struct State {
     last_error: Option<String>,
-    sessions: Vec<LocalSession>,
-    scanned: Option<Instant>,
     registered: Option<std::path::PathBuf>,
     key_file: Option<std::path::PathBuf>,
     /// The same registration written into the other Claude profiles' folders.
@@ -98,69 +98,167 @@ fn note(error: String) {
     state().last_error = Some(error);
 }
 
-/// This computer's chats, rescanned at most every few seconds. `pub(super)`: `chat.peers`
-/// (`mesh`) takes the hub's own recent scan instead of sweeping the folders again.
+/// What the background scan lane (`scan_pass`) last found: this computer's chats, when the sweep
+/// that found them ended, and how long it took. Published whole and never changed afterwards, so
+/// readers share it without a copy.
+pub(super) struct Snapshot {
+    pub(super) sessions: Vec<LocalSession>,
+    pub(super) at: Instant,
+    pub(super) sweep: Duration,
+    /// The chat folder of the store it was swept for.
+    root: std::path::PathBuf,
+}
+
+/// This computer's chats as a caller reads them: the scan lane's last snapshot, or none while the
+/// first sweep is still running (then `sessions` is empty and `snapshot` is `None`: scanning).
+pub(super) struct LocalChats(Option<Arc<Snapshot>>);
+
+impl LocalChats {
+    pub(super) fn sessions(&self) -> &[LocalSession] {
+        match &self.0 {
+            Some(snapshot) => snapshot.sessions.as_slice(),
+            None => &[],
+        }
+    }
+
+    /// The snapshot, or `None` while the first sweep since the process started is still running.
+    pub(super) fn snapshot(&self) -> Option<&Arc<Snapshot>> {
+        self.0.as_ref()
+    }
+}
+
+/// The last snapshot. Locked only to take or replace the pointer, never across a sweep.
+static SNAPSHOT: Mutex<Option<Arc<Snapshot>>> = Mutex::new(None);
+/// The scan lane is sweeping (one sweep at a time in a process).
+static SCANNING: AtomicBool = AtomicBool::new(false);
+/// `start` has run in this process: it is the hub (the engine, or the headless host), and its scan
+/// lane keeps the snapshot. Never cleared by `stop`, so a request finishing after Chat went off
+/// still reads the snapshot rather than sweep on its own thread.
+static HUB_PROCESS: AtomicBool = AtomicBool::new(false);
+
+fn current_snapshot() -> Option<Arc<Snapshot>> {
+    roster::lock_timed(&SNAPSHOT).clone()
+}
+
+fn publish(store: &Store, sessions: Vec<LocalSession>, sweep: Duration) {
+    let snapshot = Arc::new(Snapshot {
+        sessions,
+        at: Instant::now(),
+        sweep,
+        root: store.root().to_path_buf(),
+    });
+    *roster::lock_timed(&SNAPSHOT) = Some(snapshot);
+}
+
+/// This computer's chats from the scan lane's last snapshot. It never sweeps and never waits for
+/// a sweep (bogusyogi/pulse#849): before the first snapshot it answers none (`scanning`). A
+/// snapshot older than `SESSION_SCAN_EVERY`, or none, asks the lane for a sweep, which is a no-op
+/// while one runs. `pub(super)`: `chat.peers` (`mesh`) answers from it.
 ///
-/// One sweep runs at a time (bogusyogi/pulse#693): a caller that finds the cache old while
-/// another sweep is under way takes the last scan at once instead of starting a second sweep of
-/// every Claude profile, Codex thread and hook harness behind it. Before, each receive, send
-/// and reply that met an old cache swept for itself, so one slow sweep became many, and every
-/// message waited on them. Only a caller with no scan at all to use sweeps without waiting.
-pub(super) fn local_chats(store: &Store, max_age: Duration) -> Vec<LocalSession> {
+/// Before, every `chat.peers`, delivery, receive and reply that met an old scan swept the chat
+/// folders itself or waited for the sweep under way, and a sweep can take minutes on a busy disk.
+pub(super) fn local_chats(store: &Store) -> LocalChats {
+    let snapshot = current_snapshot().filter(|s| s.root.as_path() == store.root());
+    if snapshot
+        .as_ref()
+        .is_none_or(|s| s.at.elapsed() >= SESSION_SCAN_EVERY)
     {
-        let state = state();
-        if let Some(at) = state.scanned
-            && at.elapsed() < max_age
-        {
-            return state.sessions.clone();
-        }
+        request_scan(store);
     }
-    static SWEEPING: AtomicBool = AtomicBool::new(false);
-    struct Sweep(bool);
-    impl Drop for Sweep {
-        fn drop(&mut self) {
-            if self.0 {
-                SWEEPING.store(false, Ordering::Release);
-            }
-        }
+    LocalChats(snapshot)
+}
+
+/// Which of a chat's ids a caller matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ChatId {
+    /// The roster's session id only (a delivery's target).
+    Session,
+    /// The session id or a Claude Desktop record id (`is_chat`, a reply's sender).
+    SessionOrHost,
+}
+
+fn names(chat: &LocalSession, id: &str, by: ChatId) -> bool {
+    match by {
+        ChatId::Session => chat.id == id,
+        ChatId::SessionOrHost => is_chat(chat, id),
     }
-    let sweep = Sweep(
-        SWEEPING
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok(),
-    );
-    if !sweep.0 {
-        let state = state();
-        if state.scanned.is_some() {
-            return state.sessions.clone();
-        }
+}
+
+/// The chat `id` for a caller: from the snapshot when it lists it, else a lookup of that one chat
+/// (`roster::local_session_by_id_within`) waited for at most `wait`, never a sweep. A chat started
+/// since the last snapshot costs a few small reads; a stalled read costs `wait`, and the caller
+/// answers "unknown" for `LookupTimedOut`. In a process that is not the hub (a CLI process, which
+/// has no scan lane) the caller sweeps for itself, as before.
+pub(super) fn local_chat(
+    store: &Store,
+    id: &str,
+    wait: Duration,
+    by: ChatId,
+) -> Result<Option<LocalSession>, roster::LookupTimedOut> {
+    if !HUB_PROCESS.load(Ordering::Acquire) {
+        return Ok(roster::local_sessions(store)
+            .into_iter()
+            .find(|s| names(s, id, by)));
     }
-    let sessions = roster::local_sessions(store);
-    drop(sweep);
-    let mut state = state();
-    state.sessions = sessions.clone();
-    state.scanned = Some(Instant::now());
-    sessions
+    if let Some(found) = local_chats(store)
+        .sessions()
+        .iter()
+        .find(|s| names(s, id, by))
+    {
+        return Ok(Some(found.clone()));
+    }
+    Ok(roster::local_session_by_id_within(store, id, wait)?.filter(|s| names(s, id, by)))
+}
+
+/// `local_chat` for a caller on a thread of its own that may wait (`on_local_reply`): the lookup
+/// of a chat the snapshot does not list runs on the caller's thread with no deadline and no
+/// lookup slot, so a slow disk or a burst of replies delays a reply but never drops it.
+fn local_chat_waiting(store: &Store, id: &str, by: ChatId) -> Option<LocalSession> {
+    if !HUB_PROCESS.load(Ordering::Acquire) {
+        return roster::local_sessions(store)
+            .into_iter()
+            .find(|s| names(s, id, by));
+    }
+    if let Some(found) = local_chats(store)
+        .sessions()
+        .iter()
+        .find(|s| names(s, id, by))
+    {
+        return Some(found.clone());
+    }
+    roster::local_session_by_id(store, id).filter(|s| names(s, id, by))
 }
 
 /// The working folders of this computer's chats as the hub's last scan saw them. Reads the
 /// scan already held in memory; it sweeps nothing itself, so a caller may ask every tick.
 pub fn local_chat_folders() -> Vec<String> {
-    state()
-        .sessions
-        .iter()
-        .map(|session| session.cwd.clone())
-        .filter(|cwd| !cwd.trim().is_empty())
-        .collect()
+    current_snapshot()
+        .map(|snapshot| {
+            snapshot
+                .sessions
+                .iter()
+                .map(|session| session.cwd.clone())
+                .filter(|cwd| !cwd.trim().is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
-/// Whether `id` is a chat on this computer (for `ReplyHub`).
+/// How long the reply listener waits for a lookup of a sender its snapshot does not list.
+const KNOWN_LOOKUP_WAIT: Duration = Duration::from_secs(1);
+
+/// Whether `id` is a chat on this computer (for `ReplyHub`). Answered from the snapshot, else a
+/// lookup of that one chat within `KNOWN_LOOKUP_WAIT`. A lookup that does not answer in time lets
+/// the reply through: `on_local_reply` runs on its own thread, looks the sender up again and
+/// relays nothing from a chat it cannot find, so a slow disk never drops a real chat's reply here.
 pub fn is_known_local_session(id: &str) -> bool {
-    store().is_some_and(|s| {
-        local_chats(s, SESSION_SCAN_EVERY)
-            .iter()
-            .any(|c| is_chat(c, id))
-    })
+    let Some(store) = store() else {
+        return false;
+    };
+    match local_chat(store, id, KNOWN_LOOKUP_WAIT, ChatId::SessionOrHost) {
+        Ok(found) => found.is_some(),
+        Err(roster::LookupTimedOut) => true,
+    }
 }
 
 /// Is `id` this chat? A Claude Desktop chat signs its replies with the Desktop record id
@@ -335,6 +433,7 @@ fn unregister() {
 pub fn start(alias: &str) {
     let alias = super::clean_alias(alias);
     let begun = std::time::Instant::now();
+    HUB_PROCESS.store(true, Ordering::Release);
     let cache = PrivateDirCacheLease::acquire();
     register(&alias);
     let registered = begun.elapsed().as_millis();
@@ -720,7 +819,6 @@ pub fn tick(alias: &str) {
     // They ran one after another in a single thread, so a sweep of every chat that took 30 to 80
     // s held the reply restore, queued replies, receipts and the link poll behind it, and a
     // message waited on all of them (bogusyogi/pulse#693).
-    static SCANNING: AtomicBool = AtomicBool::new(false);
     static DELIVERING: AtomicBool = AtomicBool::new(false);
     static LINKING: AtomicBool = AtomicBool::new(false);
     spawn_pass(&SCANNING, "chat-scan", move || scan_pass(store));
@@ -735,21 +833,58 @@ fn spawn_pass(running: &'static AtomicBool, name: &str, pass: impl FnOnce() + Se
     {
         return;
     }
+    /// Frees the lane when its pass ends, a panic included: a lane left marked running would
+    /// skip every later pass (for the scan lane, no snapshot ever again) until a restart.
+    struct Running {
+        running: &'static AtomicBool,
+        name: String,
+    }
+    impl Drop for Running {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                super::sendlog::event(
+                    rightkit_logs::Level::Warn,
+                    "chat.lane.panicked",
+                    json!({ "lane": self.name }),
+                );
+            }
+            self.running.store(false, Ordering::Release);
+        }
+    }
+    let lane = Running {
+        running,
+        name: name.to_string(),
+    };
     let spawned = std::thread::Builder::new()
         .name(name.into())
         .spawn(move || {
+            let _lane = lane;
             pass();
-            running.store(false, Ordering::Release);
         });
     if spawned.is_err() {
         running.store(false, Ordering::Release);
     }
 }
 
-/// The rescan of this computer's chats: the stage that stalled the whole pass.
+/// The scan lane's sweep for a caller that found the snapshot old or missing (`local_chats`).
+fn request_scan(store: &Store) {
+    let store = store.clone();
+    spawn_pass(&SCANNING, "chat-scan", move || scan_pass(&store));
+}
+
+/// The background scan lane: the only caller of `roster::local_sessions` in the hub. It sweeps
+/// when the snapshot is `SESSION_SCAN_EVERY` old (or missing) and publishes a new one; every other
+/// caller reads the snapshot (`local_chats`) or looks one chat up (`local_chat`).
 fn scan_pass(store: &Store) {
+    if current_snapshot()
+        .is_some_and(|s| s.root.as_path() == store.root() && s.at.elapsed() < SESSION_SCAN_EVERY)
+    {
+        return;
+    }
     let _lane = LaneGuard::begin(BG_SCAN, "local_chats");
-    let _ = local_chats(store, SESSION_SCAN_EVERY);
+    let began = Instant::now();
+    let sessions = roster::local_sessions(store);
+    publish(store, sessions, began.elapsed());
 }
 
 /// Reply listeners, queued replies and receipts: never behind the sweep or the link poll.
@@ -933,8 +1068,9 @@ pub fn on_local_reply(reply: ReplyMessage) {
     if let Some(off) = super::chat_off_detail(store) {
         return note(off);
     }
-    let sessions = local_chats(store, Duration::from_secs(10));
-    let Some(from) = sessions.iter().find(|s| is_chat(s, &reply.from_session_id)) else {
+    // This runs on a thread of its own (`ReplyHub`), so the lookup waits as long as it takes.
+    let Some(from) = local_chat_waiting(store, &reply.from_session_id, ChatId::SessionOrHost)
+    else {
         return note(super::brand::branded(
             "A reply came from a chat @product@ does not list here; it was not relayed.",
         ));
@@ -990,7 +1126,8 @@ pub fn on_local_reply(reply: ReplyMessage) {
             device: alias.clone(),
             session: from.id.clone(),
             name: format!("{} on {}", from.name, alias),
-            harness: super::harness_of_chat(store, &from.id),
+            // The sender's own roster row: `harness_of_chat` swept every chat for it.
+            harness: from.kind.clone(),
             device_id: super::local_device_id(store),
         },
         Target {
@@ -1007,9 +1144,9 @@ pub fn on_local_reply(reply: ReplyMessage) {
     // frame, so the reply is shown as unverified. (A reply sent with `<cli> chat reply` from
     // inside the chat is proven from its process and carries them.)
     if device == alias {
-        match sessions.iter().find(|s| s.id == session) {
+        match local_chat_waiting(store, &session, ChatId::Session) {
             Some(target) => {
-                let receipt = deliver_local_via(store, target, &envelope, None);
+                let receipt = deliver_local_via(store, &target, &envelope, None);
                 if receipt.state != ReceiptState::Refused {
                     store.note_sent(receipt.state.as_str());
                 }
@@ -1093,7 +1230,7 @@ fn session_lock(session: &str) -> Arc<Mutex<()>> {
 
 /// Answer a request from the CLI. `deliver` `{session, envelope, reply_socket?}`
 /// pushes an envelope into a chat here and returns `{ok, status, detail}`. Refused
-/// while Chat is off; at most eight requests run at once (more answer
+/// while Chat is off; at most `MAX_CONTROL_WORKERS` requests run at once (more answer
 /// "unknown: hub busy"), and requests for one chat run one at a time.
 pub fn handle_control(request: &Request) -> Value {
     let value = handle_control_inner(request);
@@ -1139,14 +1276,24 @@ fn handle_control_inner(request: &Request) -> Value {
             let span = super::trace::start(store, &envelope.id, "hub_session_wait");
             let _turn = lock.lock().unwrap_or_else(|p| p.into_inner());
             span.finish("acquired");
-            let sessions = local_chats(store, Duration::from_secs(2));
-            let Some(session) = sessions.iter().find(|s| s.id == session_id) else {
-                return json!({"ok": true, "status": "refused",
-                              "detail": "That chat isn't open on this computer any more."});
+            // A chat the sender just found may be newer than the snapshot: that one chat is
+            // looked up before it is refused, as `chat::receive` does, never the whole roster.
+            // This worker holds a `WorkerSlot`, so it waits at most `LOOKUP_WAIT`.
+            let session = match local_chat(store, session_id, roster::LOOKUP_WAIT, ChatId::Session)
+            {
+                Ok(Some(session)) => session,
+                Ok(None) => {
+                    return json!({"ok": true, "status": "refused",
+                                      "detail": "That chat isn't open on this computer any more."});
+                }
+                Err(roster::LookupTimedOut) => {
+                    return json!({"ok": true, "status": "unknown",
+                                      "detail": "The chat could not be looked up in time on this computer; send it again."});
+                }
             };
             let reply_socket = request.args["reply_socket"].as_str();
             let span = super::trace::start(store, &envelope.id, "hub_delivery");
-            let receipt = deliver_local_via(store, session, &envelope, reply_socket);
+            let receipt = deliver_local_via(store, &session, &envelope, reply_socket);
             span.finish(receipt.state.as_str());
             json!({"ok": true, "status": receipt.state.as_str(), "detail": receipt.detail})
         }
@@ -1216,9 +1363,10 @@ pub struct Status {
 /// changed nothing builds and writes nothing. Read-only; it touches no file and starts no process.
 pub fn status_fingerprint() -> u64 {
     use std::hash::{Hash, Hasher};
+    let snapshot = current_snapshot();
     let state = state();
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    format!("{:?}", state.sessions).hash(&mut hasher);
+    format!("{:?}", snapshot.as_ref().map(|s| &s.sessions)).hash(&mut hasher);
     format!("{:?}", state.remote_chats).hash(&mut hasher);
     format!("{:?}", state.link_state).hash(&mut hasher);
     state.last_error.hash(&mut hasher);
@@ -1226,13 +1374,14 @@ pub fn status_fingerprint() -> u64 {
 }
 
 pub fn status() -> Status {
-    let state = state();
     let alias = store()
         .and_then(|s| s.relay_status())
         .map(|s| s.alias)
         .unwrap_or_else(|| "this computer".to_string());
-    let mut chats: Vec<StatusChat> = state
-        .sessions
+    // Read from the snapshot with no lock held: each chat's unread count is a file read.
+    let snapshot = current_snapshot();
+    let sessions = snapshot.as_ref().map_or(&[][..], |s| s.sessions.as_slice());
+    let mut chats: Vec<StatusChat> = sessions
         .iter()
         .map(|s| {
             let detail = store()
@@ -1252,10 +1401,11 @@ pub fn status() -> Status {
             }
         })
         .collect();
+    let state = state();
     chats.extend(state.remote_chats.iter().cloned());
     Status {
         chats,
-        local_chats: state.sessions.len(),
+        local_chats: sessions.len(),
         links: state.link_state.clone(),
         last_error: state.last_error.clone(),
         activity: store().map(|s| s.activity()).unwrap_or_default(),
@@ -1544,5 +1694,71 @@ pub mod headless {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+
+    fn chat(id: &str) -> LocalSession {
+        LocalSession {
+            id: id.to_string(),
+            kind: "claude".to_string(),
+            name: "test chat".to_string(),
+            cwd: String::new(),
+            status: "idle".to_string(),
+            updated_ms: None,
+            liveness: "live".to_string(),
+            pid: None,
+            messaging_socket: None,
+            peer_protocol: None,
+            entrypoint: None,
+            raw: json!({ "hostSessionId": format!("local_{id}") }),
+        }
+    }
+
+    #[test]
+    fn callers_answer_from_the_snapshot_at_once_while_a_sweep_runs() {
+        let root = std::env::temp_dir().join(format!("chat-snapshot-{}", std::process::id()));
+        let store = Store::new(&root);
+        /// Frees the lane and clears the snapshot whatever the test's outcome, so no later test
+        /// finds the lane taken or this test's snapshot.
+        struct Lane;
+        impl Drop for Lane {
+            fn drop(&mut self) {
+                *roster::lock_timed(&SNAPSHOT) = None;
+                SCANNING.store(false, Ordering::Release);
+            }
+        }
+        // A sweep is under way and does not end in this test: the lane is taken, so no caller
+        // starts another (nor publishes over this test's snapshot), and none may wait for it.
+        if SCANNING
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            eprintln!("skipped: another test's sweep holds the scan lane");
+            return;
+        }
+        let _lane = Lane;
+        let began = Instant::now();
+        let before = local_chats(&store);
+        assert!(before.snapshot().is_none(), "no snapshot yet: scanning");
+        assert!(before.sessions().is_empty());
+        publish(&store, vec![chat("abc")], Duration::from_secs(90));
+        let after = local_chats(&store);
+        assert_eq!(after.sessions().len(), 1);
+        assert!(
+            after
+                .snapshot()
+                .is_some_and(|s| s.sweep == Duration::from_secs(90))
+        );
+        assert!(names(
+            &after.sessions()[0],
+            "local_abc",
+            ChatId::SessionOrHost
+        ));
+        assert!(!names(&after.sessions()[0], "local_abc", ChatId::Session));
+        assert!(began.elapsed() < Duration::from_secs(1));
     }
 }

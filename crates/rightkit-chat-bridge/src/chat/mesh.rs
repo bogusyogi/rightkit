@@ -288,7 +288,7 @@ pub fn serve(
     }
     let me = super::local_identity(store).map_err(|e| refuse("unavailable", e.to_string()))?;
     match method {
-        PEERS => Ok(peers_listing(store, &me)),
+        PEERS => peers_listing(store, &me),
         DELIVER => {
             let text = params
                 .get("envelope")
@@ -300,7 +300,9 @@ pub fn serve(
                 super::trace::allow_peer(store, &env.id, &caller.device_id);
             }
             stamp(&mut env, caller);
-            let receipt = super::receive(store, &env);
+            // A group send's chat asks for a shorter verdict wait (`links::post_traced_within`).
+            let verdict = params.get("verdict_ms").and_then(Value::as_u64);
+            let receipt = super::receive_within(store, &env, verdict);
             Ok(
                 json!({"msg_id": receipt.msg_id, "status": receipt.state.as_str(),
                       "detail": receipt.detail}),
@@ -425,27 +427,49 @@ fn stamp(env: &mut Envelope, caller: &Caller) {
 
 /// What `<cli> chat peers --local --json` prints: this computer's chats as a linked computer
 /// reads them (`links::RemoteListing` plus its device id and chat key).
-/// How long a `chat.peers` answer is served again to linked computers (issue #560). Each answer
-/// sweeps every local chat folder (on the Dell, ~290 MB of reads and a 27-42% CPU spike); the Mac
-/// and the box each ask about once a minute. The answer may come from the hub's own scan, itself up
-/// to this old, so a chat started moments ago can be missing for up to twice this long (about 20 s
-/// with the hub's 5 s scan). Delivery resolves its target from the hub's scan (at most 5 s old), with a fresh sweep only when that scan lacks the chat, so only the listing lags.
+/// How long a `chat.peers` answer built from one snapshot is served again (issue #560). The
+/// answer comes from the hub's scan lane snapshot (`hub::local_chats`, swept every few seconds),
+/// so a chat started moments ago can be missing for one sweep plus this long. Delivery looks a
+/// chat the snapshot lacks up by its id, so only the listing lags.
 const PEERS_CACHE: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// The `chat.peers` answer: one roster sweep, then served from memory for [`PEERS_CACHE`].
-fn peers_listing(store: &Store, me: &Identity) -> Value {
+/// The `chat.peers` refusal while the hub has no snapshot yet (its first sweep is still running).
+/// A refusal, not an empty listing: every asking computer, older builds included, keeps its last
+/// listing of this one (`links::poll`, `cached_listing`) instead of storing no chats, and asks no
+/// ssh twin (a refusal is terminal; the twin's `peers --local` would sweep the same busy disk).
+fn scanning_refusal() -> Refusal {
+    refuse(
+        "scanning",
+        "this computer is still listing its chats; try again in a few seconds",
+    )
+}
+
+/// The `chat.peers` answer, always at once (bogusyogi/pulse#849): built from the scan lane's last
+/// snapshot and served from memory while that snapshot is current and the answer is younger than
+/// [`PEERS_CACHE`]. It never sweeps and never waits for a sweep: the asking peer gives up after
+/// 30 s, and a sweep can take minutes, after which every waiter's answer was written to a closed
+/// stream. With no snapshot yet it refuses with [`scanning_refusal`].
+fn peers_listing(store: &Store, me: &Identity) -> Result<Value, Refusal> {
     use std::sync::Mutex;
-    use std::time::Instant;
-    static CACHE: Mutex<Option<(Instant, String, Value)>> = Mutex::new(None);
-    /// One sweep at a time (single-flight): callers that miss together wait here, then find the
-    /// first one's answer in the cache instead of sweeping again.
-    static FLIGHT: Mutex<()> = Mutex::new(());
+    use std::time::{Duration, Instant};
+    /// The last answer built: who asked about which store, the snapshot it came from, when.
+    struct Answer {
+        key: String,
+        snapshot_at: Instant,
+        built: Instant,
+        value: Value,
+    }
+    static CACHE: Mutex<Option<Answer>> = Mutex::new(None);
+    let began = Instant::now();
+    let _ = roster::take_lock_wait();
     // The answer depends on who asks about which store (N10): the key names both.
     let key = format!("{}|{}", store.root().display(), me.alias);
+    let mut cache_wait = Duration::ZERO;
     // A poisoned lock (a panic while the cache was written) is recovered, once logged, and the
     // cache starts empty: it never silently turns the cache off.
-    let lock_cache = || {
-        CACHE.lock().unwrap_or_else(|poisoned| {
+    let mut lock_cache = || {
+        let waited = Instant::now();
+        let cache = CACHE.lock().unwrap_or_else(|poisoned| {
             eprintln!(
                 "{}: the chat.peers cache lock was poisoned; recovered and cleared",
                 super::brand::brand().chat_marker()
@@ -454,48 +478,51 @@ fn peers_listing(store: &Store, me: &Identity) -> Value {
             *cache = None;
             CACHE.clear_poison();
             cache
-        })
+        });
+        cache_wait += waited.elapsed();
+        cache
     };
-    let cached = || -> Option<Value> {
-        let cache = lock_cache();
-        let (at, cached_key, value) = cache.as_ref()?;
-        (*cached_key == key && at.elapsed() < PEERS_CACHE).then(|| value.clone())
+    let chats = super::hub::local_chats(store);
+    let Some(snapshot) = chats.snapshot() else {
+        return Err(scanning_refusal());
     };
-    if let Some(value) = cached() {
-        return value;
+    if let Some(answer) = lock_cache().as_ref()
+        && answer.key == key
+        && answer.snapshot_at == snapshot.at
+        && answer.built.elapsed() < PEERS_CACHE
+    {
+        return Ok(answer.value.clone());
     }
-    let _flight = FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(value) = cached() {
-        return value;
-    }
-    let swept = Instant::now();
-    // The hub's own scan (every few seconds while Chat is on) serves this when it is no older
-    // than the cache window; otherwise it sweeps. Before this, each answer swept the folders a
-    // second time beside the hub's scan.
-    let sessions = super::hub::local_chats(store, PEERS_CACHE);
-    let scanned = swept.elapsed();
-    let list = super::local_peers_from(store, me, &sessions);
-    let listed = swept.elapsed();
-    let value = listing_json_from(store, me, &list, &sessions);
-    let built = swept.elapsed();
-    let ms = |d: std::time::Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
-    *lock_cache() = Some((Instant::now(), key.clone(), value.clone()));
-    // One line per answer built (answers served from this cache are not logged), whether it swept or
-    // took the hub's scan: how long it took and how many chats it found, so a slow `chat.peers` is
-    // visible in the hub log. Counts only; not comparable with sweep counts before #449.
+    let building = Instant::now();
+    let list = super::local_peers_from(store, me, &snapshot.sessions);
+    let listed = building.elapsed();
+    let value = listing_json_from(store, me, &list, &snapshot.sessions);
+    let built = building.elapsed();
+    *lock_cache() = Some(Answer {
+        key,
+        snapshot_at: snapshot.at,
+        built: Instant::now(),
+        value: value.clone(),
+    });
+    let ms = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+    // One line per answer built (answers served from this cache are not logged): how long it took,
+    // how old the snapshot was and how long its sweep ran, and how long this answer waited for a
+    // lock (the snapshot's and the cache's), so a slow `chat.peers` names its cause in the hub log.
     super::sendlog::event(
         rightkit_logs::Level::Info,
         "chat.peers.sweep",
         json!({
-            "durationMs": ms(swept.elapsed()),
-            "scanMs": ms(scanned),
-            "peersMs": ms(listed.saturating_sub(scanned)),
+            "durationMs": ms(began.elapsed()),
+            "snapshotAgeMs": ms(snapshot.at.elapsed()),
+            "sweepMs": ms(snapshot.sweep),
+            "lockWaitMs": ms(roster::take_lock_wait().saturating_add(cache_wait)),
+            "peersMs": ms(listed),
             "listingMs": ms(built.saturating_sub(listed)),
-            "sessions": sessions.len(),
+            "sessions": snapshot.sessions.len(),
             "pid": std::process::id(),
         }),
     );
-    value
+    Ok(value)
 }
 
 pub fn listing_json(store: &Store, me: &Identity, list: &[Peer]) -> Value {
@@ -536,4 +563,17 @@ pub fn listing_json_from(
                "liveness": liveness(&p.session), "wake": p.wake,
                "account": p.account})).collect::<Vec<_>>(),
            "hubRunning": store.relay_alive()})
+}
+
+#[cfg(test)]
+mod peers_tests {
+    use super::{UNREACHABLE_CODES, scanning_refusal};
+
+    #[test]
+    fn with_no_snapshot_chat_peers_refuses_rather_than_list_no_chats() {
+        let refusal = scanning_refusal();
+        assert_eq!(refusal.code, "scanning");
+        // Terminal for the asker: it keeps its last listing and asks no ssh twin.
+        assert!(!UNREACHABLE_CODES.contains(&refusal.code));
+    }
 }

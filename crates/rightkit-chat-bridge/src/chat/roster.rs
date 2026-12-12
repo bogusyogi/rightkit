@@ -260,6 +260,30 @@ fn title_for(name: &str, cwd: &str, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_string())
 }
 
+thread_local! {
+    /// Time this thread spent waiting for the roster's process-wide locks since it last asked
+    /// (`take_lock_wait`): a sweep logs it, so a slow sweep says whether it waited on another.
+    static LOCK_WAIT: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+/// `lock`, recovered from poisoning, with the wait added to this thread's `LOCK_WAIT`. The shared
+/// state a sweep and a delivery both use (the Desktop memo, the process answers, Codex discovery,
+/// the known Codex databases, the hub's snapshot) is locked through this, and none of it is held
+/// across a file, process or database read: state is read under the lock, the read runs after it
+/// is released, and the result is published under it again.
+pub(super) fn lock_timed<T>(lock: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    let began = Instant::now();
+    let guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let waited = began.elapsed();
+    LOCK_WAIT.with(|total| total.set(total.get().saturating_add(waited)));
+    guard
+}
+
+/// The lock wait this thread has gathered since the last call, and start again from zero.
+pub(super) fn take_lock_wait() -> Duration {
+    LOCK_WAIT.with(|total| total.replace(Duration::ZERO))
+}
+
 /// `start_identity`, remembered for a minute for the same pid, recorded start and domain.
 ///
 /// On a Mac the answer comes from running `ps`, and the hub lists the chats every few seconds:
@@ -280,17 +304,15 @@ fn listed_identity(pid: u32, recorded: Option<&str>, domain: Option<&str>) -> Op
     };
     let fresh = Duration::from_secs(60);
     {
-        let known = KNOWN
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let known = lock_timed(&KNOWN);
         if let Some(k) = known.iter().find(|k| same(k) && k.at.elapsed() < fresh) {
             return k.answer;
         }
     }
+    // The process query runs with no lock held: a slow `ps` or OpenProcess for one chat never
+    // holds another caller's lookup behind it.
     let answer = start_identity(pid, recorded, domain);
-    let mut known = KNOWN
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut known = lock_timed(&KNOWN);
     known.retain(|k| !same(k) && k.at.elapsed() < fresh);
     known.push(Known {
         pid,
@@ -643,20 +665,7 @@ fn with_registered(
         if !alive(registered.pid) || sessions.iter().any(|s| s.id == registered.id) {
             continue;
         }
-        sessions.push(LocalSession {
-            name: title_for(&registered.name, &registered.cwd, "Chat"),
-            id: registered.id.clone(),
-            kind: registered.kind.clone(),
-            cwd: registered.cwd.clone(),
-            status: "unknown".to_string(),
-            updated_ms: None,
-            liveness: "unknown".to_string(),
-            pid: Some(registered.pid),
-            messaging_socket: None,
-            peer_protocol: None,
-            entrypoint: None,
-            raw: serde_json::to_value(&registered).unwrap_or(Value::Null),
-        });
+        sessions.push(registered_row(&registered));
     }
     sessions
 }
@@ -806,14 +815,7 @@ fn desktop_record(path: &std::path::Path, meta: &std::fs::Metadata) -> Option<De
 pub fn add_idle_desktop(sessions: &mut Vec<LocalSession>, others: bool) {
     let mut idle: Vec<LocalSession> = Vec::new();
     let scan = desktop_scan(others);
-    // With more than one account's chats on this computer, each chat names its account.
-    let several_accounts = scan
-        .iter()
-        .map(|(_, _, _, rec)| rec.account.as_str())
-        .filter(|a| !a.is_empty())
-        .collect::<std::collections::HashSet<_>>()
-        .len()
-        > 1;
+    let several = several_accounts(&scan);
     // The scan is newest first, so the listing stops at the limit instead of building a row for
     // every record (the Dell has thousands) only to cut the list after sorting; a record skipped
     // as already listed depends only on earlier rows, so the cut list is the same.
@@ -829,40 +831,87 @@ pub fn add_idle_desktop(sessions: &mut Vec<LocalSession>, others: bool) {
         {
             continue;
         }
-        let cwd = rec.cwd.as_str();
-        let mut name = title_for(&rec.title, cwd, "Chat");
-        if let Some(label) = label {
-            name = format!("{name} ({label})");
-        }
-        let account = if several_accounts && !rec.account.is_empty() {
-            rightkit_ai_accounts::desktop::account_label(&rec.account)
-        } else {
-            String::new()
-        };
-        idle.push(LocalSession {
-            id: cli.to_string(),
-            kind: "claude".to_string(),
-            name,
-            cwd: cwd.to_string(),
-            status: "idle".to_string(),
-            updated_ms: rec.last_activity,
-            liveness: "stale".to_string(),
-            pid: None,
-            messaging_socket: None,
-            peer_protocol: None,
-            entrypoint: Some("claude-desktop".to_string()),
-            raw: serde_json::json!({
-                "hostSessionId": host,
-                "desktopIdle": true,
-                "desktopWakeable": *main,
-                "desktopRoot": root.to_string_lossy(),
-                "pulseAccount": account,
-            }),
-        });
+        idle.push(idle_desktop_row(
+            root,
+            label.as_deref(),
+            *main,
+            rec,
+            several,
+        ));
     }
     idle.sort_by_key(|a| std::cmp::Reverse(a.updated_ms));
     idle.truncate(IDLE_DESKTOP_LIMIT);
+    *lock_timed(&IDLE_LISTED) = Some(std::sync::Arc::new(idle.clone()));
     sessions.extend(idle);
+}
+
+/// The idle Desktop chats the last `add_idle_desktop` listed (at most `IDLE_DESKTOP_LIMIT`, none
+/// already running): what `kept_idle_desktop` answers from, so a lookup reaches no idle chat the
+/// listing leaves out.
+static IDLE_LISTED: Mutex<Option<std::sync::Arc<Vec<LocalSession>>>> = Mutex::new(None);
+
+/// With more than one account's chats on this computer, each chat names its account.
+fn several_accounts(scan: &DesktopRows) -> bool {
+    scan.iter()
+        .map(|(_, _, _, rec)| rec.account.as_str())
+        .filter(|a| !a.is_empty())
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+        > 1
+}
+
+/// One idle Desktop chat as the roster lists it (`add_idle_desktop`).
+fn idle_desktop_row(
+    root: &Path,
+    label: Option<&str>,
+    main: bool,
+    rec: &DesktopRecord,
+    several_accounts: bool,
+) -> LocalSession {
+    let cwd = rec.cwd.as_str();
+    let mut name = title_for(&rec.title, cwd, "Chat");
+    if let Some(label) = label {
+        name = format!("{name} ({label})");
+    }
+    let account = if several_accounts && !rec.account.is_empty() {
+        rightkit_ai_accounts::desktop::account_label(&rec.account)
+    } else {
+        String::new()
+    };
+    LocalSession {
+        id: rec.cli.clone(),
+        kind: "claude".to_string(),
+        name,
+        cwd: cwd.to_string(),
+        status: "idle".to_string(),
+        updated_ms: rec.last_activity,
+        liveness: "stale".to_string(),
+        pid: None,
+        messaging_socket: None,
+        peer_protocol: None,
+        entrypoint: Some("claude-desktop".to_string()),
+        raw: serde_json::json!({
+            "hostSessionId": rec.host,
+            "desktopIdle": true,
+            "desktopWakeable": main,
+            "desktopRoot": root.to_string_lossy(),
+            "pulseAccount": account,
+        }),
+    }
+}
+
+/// The idle Desktop chat `id` (its CLI session id or Desktop's record id) as the last Desktop
+/// listing (`add_idle_desktop`) listed it: one of the `IDLE_DESKTOP_LIMIT` newest idle chats, as
+/// the sweep and `chat.peers` list them, never an older record of the kept scan. Reads nothing
+/// from disk: no folder walk, no record parse.
+fn kept_idle_desktop(id: &str) -> Option<LocalSession> {
+    let listed = lock_timed(&IDLE_LISTED)
+        .as_ref()
+        .map(std::sync::Arc::clone)?;
+    listed
+        .iter()
+        .find(|s| s.id == id || s.raw["hostSessionId"].as_str() == Some(id))
+        .cloned()
 }
 
 /// Set by the folder watch (engine) when the folder layout may have changed (a record or folder
@@ -899,10 +948,20 @@ struct DesktopMemo {
     walked: std::time::Instant,
     /// When `scan` was last produced, by a walk or a refresh (the debounce's clock).
     scanned: std::time::Instant,
-    /// Every record file of the last walk, in walk order.
-    files: Vec<DesktopFile>,
+    /// Every record file of the last walk, in walk order. Shared, so a refresh reads it after the
+    /// memo's lock is released.
+    files: std::sync::Arc<Vec<DesktopFile>>,
     scan: DesktopScan,
 }
+
+/// The last Desktop listing (`desktop_scan`). Locked only to read or publish it, never across the
+/// folder walk or a record read.
+static DESKTOP_MEMO: Mutex<Option<DesktopMemo>> = Mutex::new(None);
+
+/// One Desktop listing at a time (`desktop_scan_with`): held from taking the pending changes to
+/// publishing the result, so a walk never publishes over a newer refresh or walk and a refresh
+/// never drops changes it took. The memo itself stays free meanwhile.
+static DESKTOP_FLIGHT: Mutex<()> = Mutex::new(());
 
 /// Record files the watch reported changed (or whose deferred re-parse is due) since the last
 /// listing: a listing re-looks at just these, not at every record in the folders.
@@ -956,48 +1015,81 @@ pub fn set_desktop_watched(watched: bool) {
 /// the rest); the folders are walked in full only on a layout change, when `others` changed, once
 /// `DESKTOP_BACKSTOP` has passed, or when no watch runs (then every call walks, as before). In any
 /// walk an unchanged record (path, length, mtime) is not parsed again.
+///
+/// The memo is locked to decide and to publish, never across the walk or a record read (the Dell's
+/// walk covers 6,000+ records in 7 folders). Listings run one at a time (`DESKTOP_FLIGHT`): a
+/// second caller waits for the first, as it waited for the memo before, and then reads its result.
 fn desktop_scan(others: bool) -> DesktopScan {
+    desktop_scan_with(others, desktop_sweep)
+}
+
+/// `desktop_scan`, with `walk` walking the folders (`desktop_sweep`).
+fn desktop_scan_with(
+    others: bool,
+    walk: impl FnOnce(bool) -> (DesktopRows, Vec<DesktopFile>),
+) -> DesktopScan {
     use std::sync::atomic::Ordering::SeqCst;
-    static MEMO: Mutex<Option<DesktopMemo>> = Mutex::new(None);
-    let mut memo = MEMO.lock().unwrap_or_else(|p| p.into_inner());
-    // Taken before anything is looked at: a change that lands during this listing sets them
-    // again and is seen by the next one.
-    let dirty = DESKTOP_DIRTY.swap(false, SeqCst);
-    let touched: Vec<PathBuf> = desktop_touched().drain().collect();
-    if DESKTOP_WATCHED.load(SeqCst)
-        && let Some(m) = memo.as_mut()
-        && m.others == others
-    {
-        let pending = dirty || !touched.is_empty();
-        if !pending && m.walked.elapsed() < DESKTOP_BACKSTOP {
-            return std::sync::Arc::clone(&m.scan);
-        }
-        if pending && m.scanned.elapsed() < DESKTOP_DEBOUNCE {
-            // Too soon: keep the changes so they are looked at once the debounce passes.
-            if dirty {
-                mark_desktop_dirty();
-            }
-            desktop_touched().extend(touched);
-            return std::sync::Arc::clone(&m.scan);
-        }
-        // A touched record that is new or gone makes the refresh give up: fall through to the walk.
-        if !dirty
-            && m.walked.elapsed() < DESKTOP_BACKSTOP
-            && let Some(rows) = desktop_refresh(&m.files, &touched)
-        {
-            m.scan = std::sync::Arc::new(rows);
-            m.scanned = std::time::Instant::now();
-            return std::sync::Arc::clone(&m.scan);
-        }
+    /// What the memo says to do, decided under its lock and done after it is released.
+    enum Plan {
+        Refresh(std::sync::Arc<Vec<DesktopFile>>, Vec<PathBuf>),
+        Walk,
     }
-    let (rows, files) = desktop_sweep(others);
+    let _flight = lock_timed(&DESKTOP_FLIGHT);
+    let plan = {
+        let memo = lock_timed(&DESKTOP_MEMO);
+        // Taken before anything is looked at: a change that lands during this listing sets them
+        // again and is seen by the next one.
+        let dirty = DESKTOP_DIRTY.swap(false, SeqCst);
+        let touched: Vec<PathBuf> = desktop_touched().drain().collect();
+        match memo.as_ref() {
+            Some(m) if DESKTOP_WATCHED.load(SeqCst) && m.others == others => {
+                let pending = dirty || !touched.is_empty();
+                if !pending && m.walked.elapsed() < DESKTOP_BACKSTOP {
+                    return std::sync::Arc::clone(&m.scan);
+                }
+                if pending && m.scanned.elapsed() < DESKTOP_DEBOUNCE {
+                    // Too soon: keep the changes so they are looked at once the debounce passes.
+                    if dirty {
+                        mark_desktop_dirty();
+                    }
+                    desktop_touched().extend(touched);
+                    return std::sync::Arc::clone(&m.scan);
+                }
+                if !dirty && m.walked.elapsed() < DESKTOP_BACKSTOP {
+                    Plan::Refresh(std::sync::Arc::clone(&m.files), touched)
+                } else {
+                    Plan::Walk
+                }
+            }
+            _ => Plan::Walk,
+        }
+    };
+    // A touched record that is new or gone makes the refresh give up: fall through to the walk.
+    if let Plan::Refresh(files, touched) = &plan
+        && let Some(rows) = desktop_refresh(files, touched)
+    {
+        let scan = std::sync::Arc::new(rows);
+        let mut memo = lock_timed(&DESKTOP_MEMO);
+        // `DESKTOP_FLIGHT` keeps any other listing out, so the memo is still the walk refreshed.
+        if let Some(m) = memo.as_mut()
+            && std::sync::Arc::ptr_eq(&m.files, files)
+        {
+            m.scan = std::sync::Arc::clone(&scan);
+            m.scanned = std::time::Instant::now();
+        } else {
+            // Not published: its changes are looked at again by the next listing.
+            desktop_touched().extend(touched.iter().cloned());
+        }
+        return scan;
+    }
+    let (rows, files) = walk(others);
     let scan = std::sync::Arc::new(rows);
     let now = std::time::Instant::now();
-    *memo = Some(DesktopMemo {
+    *lock_timed(&DESKTOP_MEMO) = Some(DesktopMemo {
         others,
         walked: now,
         scanned: now,
-        files,
+        files: std::sync::Arc::new(files),
         scan: std::sync::Arc::clone(&scan),
     });
     scan
@@ -1316,6 +1408,212 @@ pub fn resolve_exact_hook(store: &Store, id: &str) -> Option<LocalSession> {
         })
 }
 
+/// One chat of this computer by its exact id (or a Claude Desktop record id, `hostSessionId`),
+/// read from that chat's own sources only: the Claude registry files, its hook harness, its host
+/// app registration, the Desktop listing already kept in memory, its Codex thread by id and the
+/// Antigravity index. It never walks the Desktop record folders, lists the Codex threads or reads
+/// every registration, so it costs a few small reads where `local_sessions` costs a sweep.
+/// The same listing rules apply (terminal window, harness switches, archived threads are not
+/// chats); `None` when no source lists the id. The caller holds no lock while it runs.
+pub fn local_session_by_id(store: &Store, id: &str) -> Option<LocalSession> {
+    if id.is_empty() {
+        return None;
+    }
+    let alive = live_pids();
+    let terminal = store.terminal_chats();
+    let now_ms = super::envelope::now_ms();
+    if let Some(session) = registered_claude(id, &alive, terminal, now_ms) {
+        return Some(session);
+    }
+    let registered = store.registered_session(id).filter(|r| alive(r.pid));
+    if let Some(mut session) = resolve_exact_hook(store, id) {
+        let own = registered.as_ref().filter(|r| r.kind == session.kind);
+        let recent = session
+            .updated_ms
+            .is_some_and(|ms| within_terminal_window(ms, now_ms));
+        if own.is_some() || (terminal && recent) {
+            // As `add_hook_harness_sessions`: the registration supplies a name or folder the
+            // harness's own record leaves empty.
+            if let Some(record) = own {
+                session.pid = Some(record.pid);
+                if session.cwd.is_empty() {
+                    session.cwd.clone_from(&record.cwd);
+                }
+                let title = session.raw["title"]
+                    .as_str()
+                    .filter(|title| !title.trim().is_empty())
+                    .unwrap_or(&record.name)
+                    .to_string();
+                session.name = title_for(&title, &session.cwd, &session.name);
+            }
+            return Some(session);
+        }
+    }
+    if let Some(record) = registered {
+        let hook = super::codex_hook::valid_hook_harness(&record.kind);
+        if !hook || store.harness_chats(&record.kind) {
+            let mut session = registered_row(&record);
+            if hook {
+                apply_hook_state(&mut session);
+            }
+            return Some(session);
+        }
+    }
+    if let Some(session) = kept_idle_desktop(id) {
+        return Some(session);
+    }
+    if let Ok(Some(thread)) = find_thread_by_id(id)
+        && !thread.archived
+    {
+        // As the listing: an app thread, or a terminal one only with the setting on and within
+        // its window. An exec run, a sub-agent or a review thread is never a chat. (An app thread
+        // past `CODEX_THREAD_LIMIT` is found here, as `resolve_exact_codex` finds it for a send.)
+        let listed = thread.app
+            || (thread.terminal
+                && terminal
+                && (within_terminal_window(thread.updated_ms, now_ms)
+                    || terminal_session_threads(false).iter().any(|t| t == id)));
+        if listed {
+            return Some(codex_session(thread, true));
+        }
+    }
+    super::antigravity::find_session(id, terminal)
+}
+
+/// The Claude registry entry naming `id` (its session id, or Desktop's record id), judged as
+/// `claude_sessions_all` judges it; of copies in several profile folders, the newest.
+fn registered_claude(
+    id: &str,
+    alive: &dyn Fn(u32) -> bool,
+    terminal: bool,
+    now_ms: u64,
+) -> Option<LocalSession> {
+    let mut best: Option<LocalSession> = None;
+    for (dir, label) in super::deliver_claude::sessions_dirs() {
+        let Ok(listing) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in listing.flatten() {
+            if !entry.path().extension().is_some_and(|x| x == "json") {
+                continue;
+            }
+            let Some(value) = claude_registry_value(&entry) else {
+                continue;
+            };
+            let named = ["sessionId", "hostSessionId"]
+                .iter()
+                .any(|key| value.get(*key).and_then(Value::as_str) == Some(id));
+            if !named {
+                continue;
+            }
+            let Some(mut session) = parse_claude(value, alive, terminal, now_ms) else {
+                continue;
+            };
+            if let Some(label) = &label {
+                session.name = format!("{} ({label})", session.name);
+            }
+            let newer = best
+                .as_ref()
+                .is_none_or(|b| session.updated_ms.unwrap_or(0) > b.updated_ms.unwrap_or(0));
+            if newer {
+                best = Some(session);
+            }
+        }
+    }
+    best
+}
+
+/// A chat registered with the host app, as `with_registered` lists it.
+fn registered_row(registered: &super::store::RegisteredSession) -> LocalSession {
+    LocalSession {
+        name: title_for(&registered.name, &registered.cwd, "Chat"),
+        id: registered.id.clone(),
+        kind: registered.kind.clone(),
+        cwd: registered.cwd.clone(),
+        status: "unknown".to_string(),
+        updated_ms: None,
+        liveness: "unknown".to_string(),
+        pid: Some(registered.pid),
+        messaging_socket: None,
+        peer_protocol: None,
+        entrypoint: None,
+        raw: serde_json::to_value(registered).unwrap_or(Value::Null),
+    }
+}
+
+/// A lookup of one chat (`local_session_by_id_within`) did not answer within its wait. Whether
+/// the chat exists is not known: the caller answers "unknown" (send again), never "not open".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LookupTimedOut;
+
+/// How long a caller in the hub waits for a lookup of one chat its snapshot does not list.
+pub const LOOKUP_WAIT: Duration = Duration::from_secs(2);
+
+/// At most this many lookups run at once in a process, the ones past their caller's wait
+/// included; one more is answered `LookupTimedOut` at once rather than start another thread
+/// behind a stalled disk.
+const LOOKUPS_AT_ONCE: usize = 8;
+
+static LOOKUPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// `local_session_by_id`, waited for at most `wait`. The lookup runs on its own thread, so a
+/// stalled read (a disk stall, a slow process query) costs the caller `wait` and no more; the
+/// thread finishes on its own and its answer is dropped.
+pub fn local_session_by_id_within(
+    store: &Store,
+    id: &str,
+    wait: Duration,
+) -> Result<Option<LocalSession>, LookupTimedOut> {
+    let (store, owned) = (store.clone(), id.to_string());
+    let began = Instant::now();
+    let found = run_within(wait, move || local_session_by_id(&store, &owned));
+    if found.is_err() {
+        let ms = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
+        super::sendlog::event(
+            rightkit_logs::Level::Warn,
+            "chat.roster.lookup_slow",
+            serde_json::json!({
+                "waitMs": ms(wait),
+                "elapsedMs": ms(began.elapsed()),
+                "running": LOOKUPS.load(std::sync::atomic::Ordering::Acquire),
+            }),
+        );
+    }
+    found
+}
+
+/// `work` on a thread of its own, its answer waited for at most `wait` (`LOOKUPS_AT_ONCE` bounds
+/// the threads still running).
+fn run_within<T: Send + 'static>(
+    wait: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, LookupTimedOut> {
+    use std::sync::atomic::Ordering;
+    /// Frees its lookup's place when the thread ends (or never starts).
+    struct Slot;
+    impl Drop for Slot {
+        fn drop(&mut self) {
+            LOOKUPS.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+    if LOOKUPS.fetch_add(1, Ordering::AcqRel) >= LOOKUPS_AT_ONCE {
+        LOOKUPS.fetch_sub(1, Ordering::AcqRel);
+        return Err(LookupTimedOut);
+    }
+    let slot = Slot;
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let spawned = std::thread::Builder::new()
+        .name("chat-lookup".into())
+        .spawn(move || {
+            let _slot = slot;
+            let _ = tx.send(work());
+        });
+    if spawned.is_err() {
+        return Err(LookupTimedOut);
+    }
+    rx.recv_timeout(wait).map_err(|_| LookupTimedOut)
+}
+
 /// A stamp more than a minute ahead of this computer's clock is not believable.
 fn in_future(updated_ms: u64) -> bool {
     updated_ms > super::envelope::now_ms() + 60_000
@@ -1358,6 +1656,7 @@ pub(super) fn iso_epoch(text: &str) -> Option<u64> {
 /// Codex threads from `~/.codex/session_index.jsonl`.
 pub fn local_sessions(store: &Store) -> Vec<LocalSession> {
     let began = Instant::now();
+    let _ = take_lock_wait();
     let alive = live_pids();
     let alive_ms = began.elapsed();
     let claude = claude_sessions_all(&alive, store.terminal_chats());
@@ -1375,6 +1674,7 @@ pub fn local_sessions(store: &Store) -> Vec<LocalSession> {
     let harness_ms = began.elapsed();
     super::antigravity::add_sessions(&mut sessions, store.terminal_chats());
     let total = began.elapsed();
+    let lock_wait = take_lock_wait();
     if total >= SLOW_SWEEP {
         let ms = |d: Duration| u64::try_from(d.as_millis()).unwrap_or(u64::MAX);
         super::sendlog::event(
@@ -1388,6 +1688,7 @@ pub fn local_sessions(store: &Store) -> Vec<LocalSession> {
                 "codexMs": ms(codex_ms.saturating_sub(desktop_ms)),
                 "harnessMs": ms(harness_ms.saturating_sub(codex_ms)),
                 "antigravityMs": ms(total.saturating_sub(harness_ms)),
+                "lockWaitMs": ms(lock_wait),
                 "sessions": sessions.len(),
             }),
         );
@@ -1686,4 +1987,60 @@ fn resolve_exact(peers: &[Peer], query: &str) -> Result<(Peer, Option<String>), 
         "\"{query}\"; {scope}: {}",
         near.join(", ")
     )))
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn the_desktop_memo_is_free_while_the_folders_are_walked() {
+        let mut free_during_walk = false;
+        let scan = desktop_scan_with(false, |_| {
+            // Retried: another test's sweep may hold it for a moment; held by this caller, it
+            // would never be free.
+            free_during_walk = (0..200).any(|_| {
+                let free = DESKTOP_MEMO.try_lock().is_ok();
+                if !free {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                free
+            });
+            (Vec::new(), Vec::new())
+        });
+        assert!(free_during_walk, "the memo was locked across the walk");
+        assert!(scan.is_empty());
+    }
+
+    #[test]
+    fn a_lookup_past_its_wait_answers_timed_out_at_once() {
+        let (release, released) = mpsc::channel::<()>();
+        let began = Instant::now();
+        let got = run_within(Duration::from_millis(100), move || {
+            let _ = released.recv_timeout(Duration::from_secs(30));
+            1
+        });
+        assert_eq!(got, Err(LookupTimedOut));
+        assert!(began.elapsed() < Duration::from_secs(5));
+        drop(release);
+        assert_eq!(run_within(Duration::from_secs(5), || 7), Ok(7));
+    }
+
+    #[test]
+    fn a_lock_wait_is_counted_for_the_waiting_thread() {
+        static HELD: Mutex<()> = Mutex::new(());
+        let (locked, is_locked) = mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            let _guard = HELD.lock().unwrap_or_else(|p| p.into_inner());
+            let _ = locked.send(());
+            std::thread::sleep(Duration::from_millis(200));
+        });
+        let _ = is_locked.recv_timeout(Duration::from_secs(5));
+        let _ = take_lock_wait();
+        drop(lock_timed(&HELD));
+        assert!(take_lock_wait() >= Duration::from_millis(100));
+        assert_eq!(take_lock_wait(), Duration::ZERO);
+        let _ = holder.join();
+    }
 }

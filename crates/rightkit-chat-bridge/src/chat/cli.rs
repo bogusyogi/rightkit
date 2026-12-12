@@ -1145,6 +1145,7 @@ fn send(
         sender_from_sessions(&sessions, from)
     })
     .map_err(|e| trace_cli_error(&e, &id, machine))?;
+    chat::trace_sender_proof(&store, &id);
     match chat::send_text_checked_from_roster_traced(
         &store,
         &me,
@@ -1202,6 +1203,7 @@ fn send_self(text: &str, from: Option<&str>, machine: bool) -> Result<(), String
         sender_from_sessions(&sessions, from)
     })
     .map_err(|e| trace_cli_error(&e, &id, machine))?;
+    chat::trace_sender_proof(&store, &id);
     match chat::send_self_traced(&store, &me, &from, text, &id) {
         Ok(outcome) => finish(&outcome, machine),
         Err(e @ chat::ChatError::Invalid(_)) => finish(
@@ -1258,6 +1260,7 @@ fn send_command(args: Vec<String>, machine: bool) -> Result<(), String> {
             sender(&store, from.as_deref())
         })
         .map_err(|e| trace_cli_error(&e, &id, machine))?;
+        chat::trace_sender_proof(&store, &id);
         return finish_files(
             chat::send_with_files_traced(
                 &store,
@@ -1373,10 +1376,25 @@ fn broadcast_to(
     let (store, me) = open()?;
     let id = chat::new_trace_id();
     chat::trace::begin(&store, &id);
-    let from = chat::trace_result(&store, &id, "sender.discovery", || sender(&store, from))
-        .map_err(|e| trace_cli_error(&e, &id, machine))?;
-    let outcomes = chat::broadcast_traced(&store, &me, &from, &picks, text, &id)
-        .map_err(|e| trace_cli_error(&e, &id, machine))?;
+    // One read of this computer's chats proves the sender and picks the chats, as `send` does.
+    let sessions = chat::trace_result(&store, &id, "sender.discovery", || {
+        Ok::<_, String>(roster::local_sessions(&store))
+    })?;
+    let from = chat::trace_result(&store, &id, "sender.identify", || {
+        sender_from_sessions(&sessions, from)
+    })
+    .map_err(|e| trace_cli_error(&e, &id, machine))?;
+    chat::trace_sender_proof(&store, &id);
+    let outcomes = chat::broadcast_from_roster_traced(
+        &store,
+        &me,
+        &from,
+        &picks,
+        text,
+        Some(sessions.as_slice()),
+        &id,
+    )
+    .map_err(|e| trace_cli_error(&e, &id, machine))?;
     finish_all(&outcomes, machine)
 }
 
@@ -1499,6 +1517,7 @@ fn reply(id: &str, text: &str, files: &[std::path::PathBuf], machine: bool) -> R
         // chat is proven from this process.
         let proven = chat::identify(&sessions, &|name| std::env::var(name).ok(), None)
             .map_err(|e| trace_cli_error(&e, &trace_id, machine))?;
+        chat::trace_sender_proof(&store, &trace_id);
         // Identity is the chat's session id, never its display name, so two chats sharing a name stay
         // distinct (#506). A process id is not proof of the same chat (one app can host several
         // sessions, and pids are reused), so a chat whose session id changed (compaction, resume) is

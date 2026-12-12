@@ -5,9 +5,12 @@
 //!
 //! The host app supplies the two things it owns through [`ServeHost`]: whether Chat is still
 //! starting, and what to do with the folders chats work in.
+//!
+//! This computer's chats come from the hub's scan lane snapshot (`hub::local_chats`), never from
+//! a sweep on the caller's thread: the host app runs these in its own long-lived process, where a
+//! sweep could take minutes. While the first sweep runs the chats here are empty (`scanning`).
 
 use super::links::{self, Link};
-use super::roster;
 use super::store::Store;
 use super::{self as chat, Peer, brand::brand, identify};
 use serde::Serialize;
@@ -49,6 +52,9 @@ pub struct ChatStatus {
     hub_running: bool,
     device: String,
     chats_here: usize,
+    /// The first sweep of this computer's chats since the host started is still running, so
+    /// `chats_here` is not known yet.
+    scanning: bool,
     links: Vec<ChatLink>,
 }
 
@@ -78,13 +84,15 @@ pub fn chat_status(host: &dyn ServeHost) -> Result<ChatStatus, String> {
             }
         })
         .collect();
-    let sessions = roster::local_sessions(&store);
+    let chats = chat::hub::local_chats(&store);
+    let sessions = chats.sessions();
     host.note_folders(sessions.iter().map(|s| s.cwd.clone()).collect());
     Ok(ChatStatus {
         enabled: store.chat_enabled(),
         hub_running: chat::control::hub_running(&store),
         device: me.alias,
         chats_here: sessions.len(),
+        scanning: chats.snapshot().is_none(),
         links,
     })
 }
@@ -136,7 +144,8 @@ impl From<Peer> for ChatPeer {
 pub fn chat_peers(host: &dyn ServeHost) -> Result<Vec<ChatPeer>, String> {
     host.ready()?;
     let (store, me) = open()?;
-    let peers = chat::all_peers(&store, &me);
+    let chats = chat::hub::local_chats(&store);
+    let peers = chat::all_peers_from(&store, &me, chats.sessions());
     host.note_folders(
         peers
             .iter()
@@ -173,9 +182,11 @@ pub fn chat_send(
     }
     let (store, me) = open()?;
     let env = |name: &str| std::env::var(name).ok();
-    let sessions = roster::local_sessions(&store);
-    let from = identify(&sessions, &env, None).map_err(|e| e.to_string())?;
-    let outcome = chat::send_text(&store, &me, &from, &target, &text).map_err(|e| e.to_string())?;
+    let chats = chat::hub::local_chats(&store);
+    let sessions = chats.sessions();
+    let from = identify(sessions, &env, None).map_err(|e| e.to_string())?;
+    let outcome = chat::send_text_from_roster(&store, &me, &from, &target, &text, sessions)
+        .map_err(|e| e.to_string())?;
     Ok(ChatReceipt {
         msg_id: outcome.msg_id,
         chat: outcome.to.display,
@@ -209,7 +220,8 @@ pub fn chat_inbox(host: &dyn ServeHost) -> Result<ChatInbox, String> {
     host.ready()?;
     let store = Store::open_default().map_err(|e| e.to_string())?;
     let mut inbox = ChatInbox::default();
-    for session in roster::local_sessions(&store) {
+    let chats = chat::hub::local_chats(&store);
+    for session in chats.sessions() {
         let refused = store.refused_inbox(&session.id);
         let entries = store
             .take_unread_ack(&session.id, None, false)

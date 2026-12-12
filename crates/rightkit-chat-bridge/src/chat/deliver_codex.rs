@@ -384,6 +384,11 @@ pub struct CodexThread {
     /// the state database knows. The roster lists it only while the setting is on and it was
     /// active within `roster::TERMINAL_CHAT_WINDOW`.
     pub terminal: bool,
+    /// A Codex app thread (`source` `vscode`, originator `Codex Desktop` or none), the kind the
+    /// state database listing (`read_state`) always lists. Exec runs, sub-agents, reviews and
+    /// side-panel threads are neither this nor `terminal`, and are never chats. Every thread of
+    /// the session index (no state database) counts as one, as its listing lists them all.
+    pub app: bool,
 }
 
 /// Why Codex threads could not be listed.
@@ -409,30 +414,40 @@ const TERMINAL_THREAD: &str = "source = 'cli' AND (originator IS NULL OR origina
 /// seconds, so a database that was found is kept for 30 seconds, for as long as it still exists.
 /// A miss is never kept: the database can be created at any moment.
 fn highest_db(prefix: &str) -> Option<PathBuf> {
-    struct Known {
-        home: PathBuf,
-        prefix: String,
-        at: Instant,
-        found: PathBuf,
+    highest_db_in(&codex_home(), prefix, scan_highest_db)
+}
+
+/// A database `highest_db` found, kept for 30 seconds.
+struct KnownDb {
+    home: PathBuf,
+    prefix: String,
+    at: Instant,
+    found: PathBuf,
+}
+
+static KNOWN_DBS: Mutex<Vec<KnownDb>> = Mutex::new(Vec::new());
+
+/// `highest_db` for the Codex home `home`, with `scan` reading it when nothing is kept. The kept
+/// path is copied out under the lock and checked on disk after it, and `scan` runs with no lock
+/// held: neither the `is_file` check nor the read of the Codex home (thousands of entries) holds
+/// another caller, such as a delivery's queue lookup, behind this one.
+fn highest_db_in(
+    home: &Path,
+    prefix: &str,
+    scan: impl FnOnce(&Path, &str) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let held = super::roster::lock_timed(&KNOWN_DBS)
+        .iter()
+        .find(|k| k.home == home && k.prefix == prefix && k.at.elapsed() < Duration::from_secs(30))
+        .map(|k| k.found.clone());
+    if let Some(found) = held.filter(|found| found.is_file()) {
+        return Some(found);
     }
-    static KNOWN: Mutex<Vec<Known>> = Mutex::new(Vec::new());
-    let home = codex_home();
-    let mut known = KNOWN
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let held = known.iter().find(|k| {
-        k.home == home
-            && k.prefix == prefix
-            && k.at.elapsed() < Duration::from_secs(30)
-            && k.found.is_file()
-    });
-    if let Some(k) = held {
-        return Some(k.found.clone());
-    }
-    let found = scan_highest_db(&home, prefix)?;
+    let found = scan(home, prefix)?;
+    let mut known = super::roster::lock_timed(&KNOWN_DBS);
     known.retain(|k| !(k.home == home && k.prefix == prefix));
-    known.push(Known {
-        home,
+    known.push(KnownDb {
+        home: home.to_path_buf(),
         prefix: prefix.to_string(),
         at: Instant::now(),
         found: found.clone(),
@@ -482,6 +497,7 @@ fn thread_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CodexThread> {
     let source = text(8)?;
     let originator = text(9)?;
     let terminal = source == "cli" && (originator.is_empty() || originator == "codex-tui");
+    let app = source == "vscode" && (originator.is_empty() || originator == "Codex Desktop");
     Ok(CodexThread {
         id: text(0)?,
         name: display_name(&text(1)?, &text(2)?, &text(3)?, &text(4)?),
@@ -490,6 +506,7 @@ fn thread_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CodexThread> {
         updated_ms: ms,
         archived,
         terminal,
+        app,
     })
 }
 
@@ -589,9 +606,14 @@ pub fn codex_discovery_status() -> (String, u64, Option<String>) {
 /// can't be listed. After a read failure the last good list for the same database is
 /// returned (see `codex_discovery_status` for its age and the error).
 pub fn try_list_threads(limit: usize) -> Result<Vec<CodexThread>, DiscoveryError> {
-    let mut state = DISCOVERY.lock().unwrap_or_else(|e| e.into_inner());
+    // `DISCOVERY` is locked to read the kept list and to publish a new one, never across the
+    // Codex home read, the stat of the database or the database read (the Dell's
+    // `state_5.sqlite` is 62 MB): `codex_discovery_status` and other callers never wait on them.
+    let discovery = || super::roster::lock_timed(&DISCOVERY);
     let Some(db) = state_db() else {
-        return match list_threads_from_index(limit) {
+        let listed = list_threads_from_index(limit);
+        let mut state = discovery();
+        return match listed {
             Ok(threads) => {
                 state.source = "index";
                 state.error = None;
@@ -609,20 +631,25 @@ pub fn try_list_threads(limit: usize) -> Result<Vec<CodexThread>, DiscoveryError
         };
     };
     let stamp = db_stamp(&db);
-    // Database and WAL both unchanged (and present with a known time): the listing is too.
-    // The roster applies the activity window to the list again.
-    if state.db.as_ref() == Some(&db)
-        && state.source == "state_db"
-        && state.error.is_none()
-        && stamp.iter().all(|s| s.is_none_or(|s| s.1.is_some()))
-        && stamp[0].is_some()
-        && state
-            .stamp
-            .is_some_and(|(known, wide)| known == stamp && wide >= limit)
     {
-        return Ok(state.good.iter().take(limit).cloned().collect());
+        let state = discovery();
+        // Database and WAL both unchanged (and present with a known time): the listing is too.
+        // The roster applies the activity window to the list again.
+        if state.db.as_ref() == Some(&db)
+            && state.source == "state_db"
+            && state.error.is_none()
+            && stamp.iter().all(|s| s.is_none_or(|s| s.1.is_some()))
+            && stamp[0].is_some()
+            && state
+                .stamp
+                .is_some_and(|(known, wide)| known == stamp && wide >= limit)
+        {
+            return Ok(state.good.iter().take(limit).cloned().collect());
+        }
     }
-    match read_state(&db, limit) {
+    let read = read_state(&db, limit);
+    let mut state = discovery();
+    match read {
         Ok(threads) => {
             state.source = "state_db";
             state.error = None;
@@ -702,6 +729,7 @@ fn list_threads_from_index(limit: usize) -> Result<Vec<CodexThread>, DiscoveryEr
             updated_ms: 0,
             archived: false,
             terminal: false,
+            app: true,
         };
         let newer = latest
             .get(id)
@@ -2420,4 +2448,39 @@ pub fn deliver(
     };
     span.finish(receipt.state.as_str());
     Ok(receipt)
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn the_codex_home_is_read_with_no_lock_held_and_the_answer_kept() {
+        let home = std::env::temp_dir().join(format!("chat-highest-db-{}", std::process::id()));
+        std::fs::create_dir_all(&home).expect("a test folder");
+        let db = home.join("state_7.sqlite");
+        std::fs::write(&db, b"").expect("a test database file");
+        let mut free_during_scan = false;
+        let found = highest_db_in(&home, "state", |_, _| {
+            // Retried: another test's lookup may hold it for a moment; held by this caller, it
+            // would never be free.
+            free_during_scan = (0..200).any(|_| {
+                let free = KNOWN_DBS.try_lock().is_ok();
+                if !free {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                free
+            });
+            Some(db.clone())
+        });
+        assert!(
+            free_during_scan,
+            "the kept databases were locked across the read"
+        );
+        assert_eq!(found.as_deref(), Some(db.as_path()));
+        // Kept: the home is not read again while the file exists.
+        let kept = highest_db_in(&home, "state", |_, _| None);
+        assert_eq!(kept.as_deref(), Some(db.as_path()));
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

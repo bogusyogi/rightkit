@@ -232,6 +232,13 @@ pub fn add_sessions(sessions: &mut Vec<LocalSession>, terminal: bool) {
     }
 }
 
+/// The conversation `id` when `add_sessions` would list it (`roster::local_session_by_id`).
+pub fn find_session(id: &str, terminal: bool) -> Option<LocalSession> {
+    let mut found: Vec<LocalSession> = Vec::new();
+    add_sessions(&mut found, terminal);
+    found.into_iter().find(|s| s.id == id)
+}
+
 /// What agy's JSON output says: `(status, error)`, either of which may be absent.
 fn agy_verdict(stdout: &[u8]) -> (Option<String>, Option<String>) {
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(stdout) else {
