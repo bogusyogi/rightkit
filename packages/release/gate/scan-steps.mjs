@@ -17,7 +17,8 @@ import os from "node:os";
 import crypto from "node:crypto";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { planScans, runScans, scanFailures, scanDeferrals, scanToolPolicyFromPipeline } from "../deterministic-scans.mjs";
+import { planScans, runScans, scanFailures, scanDeferrals, scanToolPolicyFromPipeline, defaultSpawnAsync, writeTscProject, TSC_PROJECT } from "../deterministic-scans.mjs";
+import { TOOL_FINGERPRINTS, checkerFingerprint, outsideReads, tscReads } from "./check-reads.mjs";
 import * as legacyMain from "./legacy-main.mjs";
 import * as appCheck from "../app-check.mjs";
 import * as lockGraph from "../lock-graph.mjs";
@@ -47,6 +48,9 @@ const PER_FILE = Object.freeze({
   "toml-parse": ["*.toml"],
   "yaml-parse": ["*.yml", "*.yaml"],
 });
+
+// One install per pnpm lock root (RightKit has four: the root, e2e-app, desktop-app-template, sync-worker).
+export const lockRootsOf = (tracked) => tracked.filter((f) => f === "pnpm-lock.yaml" || f.endsWith("/pnpm-lock.yaml")).map((f) => path.posix.dirname(f)).sort();
 
 // Rules whose planned row lists every file it reads (`files`), so the row's reads can be that list.
 const READS_ARE_FILES = new Set(["changelog-version", "ownership-catalog", "rightkit-version-feed", "signing-receipt-in-snapshot", "swift-lock"]);
@@ -184,7 +188,7 @@ function toolPolicy(root, platform) {
 }
 let awaitedEnrolment = null; let awaitedRoots = null;
 
-export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => console.log(l), err = (l) => console.error(l) } = {}) {
+export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => console.log(l), err = (l) => console.error(l), hold = holdToReads } = {}) {
   if (argv[0] === "--list") { for (const id of CLASS_A_RULES) out(id); return 0; }
   const [id, ...files] = argv;
   if (!id || id.startsWith("-")) { err("usage: right-release scan --list | right-release scan <id> [files...]"); return 2; }
@@ -223,7 +227,50 @@ export async function scanCommand(argv, { cwd = process.cwd(), out = (l) => cons
   const notRun = rows.filter((s) => ran.get(s.id) !== "pass" && ran.get(s.id) !== "fail");
   if (failures.length || rows.some((s) => ran.get(s.id) === "fail")) return 1;
   if (notRun.length) { for (const s of notRun) err(`scan ${s.id}: could not run (${ran.get(s.id) ?? "no result"})`); return 2; }
+  const held = await hold(root, rows, { err });
+  if (held !== 0) return held;
   out(`scan ${id}: ${rows.length} row(s) pass`);
+  return 0;
+}
+
+// The files a type check opens, as the compiler lists them for the same project and without checking a type.
+export async function tscOpens(root, s, { spawn = defaultSpawnAsync, env = process.env, tmpdir = os.tmpdir() } = {}) {
+  const tmp = fs.mkdtempSync(path.join(tmpdir, "rk-tsc-files-"));
+  let project = null;
+  try {
+    let args = [...s.args];
+    if (args.includes(TSC_PROJECT)) {
+      project = writeTscProject({ contentRoot: root, packageDir: path.join(root, s.cwd ?? ""), workspace: s.tscWorkspace ?? [], tmpdir });
+      args = args.map((a) => (a === TSC_PROJECT ? project.file : a));
+    }
+    const file = path.join(tmp, "files.txt");
+    const r = await spawn(s.tool, [...args, "--listFilesOnly"], { cwd: path.join(root, s.cwd ?? ""), env: { ...env, ...s.env }, stdoutFile: file });
+    if (!r || r.error || r.status !== 0) return { error: r?.error?.message ?? (String(r?.stderr ?? "").trim().split("\n").pop() || `exit ${r?.status}`) };
+    return { files: fs.readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean) };
+  } catch (e) { return { error: e.message }; }
+  finally { fs.rmSync(tmp, { recursive: true, force: true }); if (project) fs.rmSync(project.dir, { recursive: true, force: true }); }
+}
+
+// A check that says it reads less than the repository is held to it each time it runs: the gate keeps its pass
+// until what it names changes, so a file it opens and does not name would change without the check running again.
+// 0 when every row keeps to its reads, 1 with the files when one does not, 2 when the files could not be listed.
+export async function holdToReads(root, rows, { err = (l) => console.error(l), opens = tscOpens, tracked = null } = {}) {
+  const typed = rows.filter((s) => ruleOf(s.id) === "tsc");
+  if (!typed.length) return 0;
+  const files = tracked ?? trackedFiles(root);
+  const lockRoots = lockRootsOf(files);
+  for (const s of typed) {
+    const reads = tscReads(s, { root, tracked: files, lockRoots });
+    if (reads.includes(".")) continue;
+    const opened = await opens(root, s);
+    if (opened.error) { err(`scan ${s.id}: could not run: the files the type check opens could not be listed: ${opened.error}`); return 2; }
+    const outside = outsideReads(opened.files, reads, root);
+    if (outside.length) {
+      err(`FAIL ${s.id}: the type check opens ${outside.length} file(s) outside what it says it reads: ${outside.slice(0, 10).join(", ")}${outside.length > 10 ? ", ..." : ""}`);
+      err(`FAIL ${s.id}: it reads ${reads.join(", ")}. Declare the workspace package these files belong to in ${s.cwd}/package.json; until then the gate would keep this pass when they change.`);
+      return 1;
+    }
+  }
   return 0;
 }
 
@@ -306,6 +353,8 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   }
   const posix = (p) => String(p).split(path.sep).join("/");
   const repoName = repositoryName(root);
+  const tracked = trackedFiles(root);
+  const lockRoots = lockRootsOf(tracked);
   checks.push({ id: "app-rules", cmd: `${repoName ? `RK_REPOSITORY_NAME=${repoName} ` : ""}${runner} scan app-rules`, dir: ".", reads: ["."] });
   for (const [rule, rows] of [...byRule].sort(([a], [b]) => a.localeCompare(b))) {
     if (PER_FILE[rule]) {
@@ -313,7 +362,10 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
       continue;
     }
     const perRow = rows.length > 1 && rows.every((r) => r.id.includes(":"));
-    const readsOf = (r) => (READS_ARE_FILES.has(rule) && Array.isArray(r.files) && r.files.length ? [...new Set(r.files.map(posix))].sort() : ["."]);
+    // A type check reads its package, the workspace packages it declares and its install (gate/check-reads.mjs);
+    // `scan` holds it to that on every run. Every other rule without a list of its files reads the repository.
+    const readsOf = (r) => (rule === "tsc" ? tscReads(r, { root, tracked, lockRoots })
+      : READS_ARE_FILES.has(rule) && Array.isArray(r.files) && r.files.length ? [...new Set(r.files.map(posix))].sort() : ["."]);
     if (perRow) for (const r of rows) checks.push({ id: r.id, cmd: `${runner} scan ${r.id}`, dir: ".", reads: readsOf(r) });
     else checks.push({ id: rule, cmd: `${runner} scan ${rule}`, dir: ".", reads: rows.length === 1 ? readsOf(rows[0]) : ["."] });
   }
@@ -365,10 +417,7 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   }
   // The rules and the tests need the repository's Node dependencies, which a commit does not carry: one setup
   // step installs them from the frozen lockfile, keyed on the lockfile and every manifest it covers.
-  const tracked = trackedFiles(root);
   const setup = [];
-  // One install per pnpm lock root (RightKit has four: the root, e2e-app, desktop-app-template, sync-worker).
-  const lockRoots = tracked.filter((f) => f === "pnpm-lock.yaml" || f.endsWith("/pnpm-lock.yaml")).map((f) => path.posix.dirname(f)).sort();
   const rootOf = (f) => lockRoots.filter((r) => r === "." || f.startsWith(`${r}/`)).sort((a, b) => b.length - a.length)[0];
   for (const lockRoot of lockRoots) {
     const prefix = lockRoot === "." ? "" : `${lockRoot}/`;
@@ -401,7 +450,9 @@ export function generateSteps(root, { host, runner = "right-release", fingerprin
   const list = {
     env: ["RUSTDOCFLAGS"],
     setup,
-    fingerprints: [...fingerprints],
+    // In every check's key: the tools on the machine, and the checker's own code. A check that reads less than the
+    // repository would otherwise keep its pass when the code that judges it changes (bogusyogi/orthic#36).
+    fingerprints: [...new Set([...TOOL_FINGERPRINTS, checkerFingerprint(), ...fingerprints])],
     checks,
     workspaces: [...workspaces.values()].filter((w) => w.b.length).map((w) => ({ ...w, build: w.build, tests: w.tests })),
   };

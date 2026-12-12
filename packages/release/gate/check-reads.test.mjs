@@ -1,0 +1,393 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { CHECKER_DIR, TOOL_FINGERPRINTS, checkerFiles, checkerFingerprint, checkerIdentity, outsideReads, parseJsonc, tsconfigReach, tscReads } from "./check-reads.mjs";
+import { generateSteps, holdToReads, lockRootsOf, plan, scanCommand, trackedFiles, tscOpens } from "./scan-steps.mjs";
+import { TSC_PROJECT } from "../deterministic-scans.mjs";
+import { codeClosure } from "../code-closure.mjs";
+
+// bogusyogi/orthic#36 (reviewer's conditions, comment 7644173975): a Class A check may say it reads less than the
+// repository only where that is shown, held on every run, and keyed on the checker's code and the tools.
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
+const RUNNER = "node packages/release/cli/right-release.mjs";
+const under = (file, dir) => dir === "." || file === dir || file.startsWith(`${dir}/`);
+const temp = (t, prefix = "rk-reads-") => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
+const writer = (dir) => (f, text) => { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), typeof text === "string" ? text : `${JSON.stringify(text, null, 2)}\n`); };
+
+// ---- the checker's own code and the tools (conditions a and b) ----
+
+test("the checker's code: every file the CLI imports is in the set its identity is made of, and none is outside the package", () => {
+  const files = new Set(checkerFiles());
+  const closure = codeClosure([path.join(CHECKER_DIR, "cli", "right-release.mjs")], CHECKER_DIR).map((f) => f.name);
+  assert.ok(closure.length > 100, `the CLI's import closure is ${closure.length} files`);
+  assert.deepEqual(closure.filter((f) => f.startsWith("../")), [], "the CLI imports nothing outside its package");
+  assert.deepEqual(closure.filter((f) => !files.has(f)), [], "every imported file is part of the identity");
+  for (const f of ["gate/scan-steps.mjs", "gate/check-reads.mjs", "deterministic-scans.mjs", "package.json"]) assert.ok(files.has(f), f);
+  assert.deepEqual([...files].filter((f) => /\.test\.mjs$|\.md$|^fixtures\/|^test-support\/|(^|\/)node_modules\//.test(f)), [], "no test, prose, fixture or installed file");
+});
+
+test("the checker's identity changes with its code and its data, and not with a test, prose or a fixture", (t) => {
+  const dir = temp(t);
+  const write = writer(dir);
+  write("cli/right-release.mjs", "export const a = 1;\n");
+  write("policy.json", { a: 1 });
+  write("x.test.mjs", "// test\n");
+  write("README.md", "prose\n");
+  write("fixtures/f.json", { f: 1 });
+  write("test-support/v.json", { v: 1 });
+  write("node_modules/dep/index.js", "x\n");
+  const first = checkerIdentity(dir);
+  assert.match(first, /^[0-9a-f]{32}$/);
+  assert.deepEqual(checkerFiles(dir), ["cli/right-release.mjs", "policy.json"]);
+  for (const f of ["x.test.mjs", "README.md", "fixtures/f.json", "test-support/v.json", "node_modules/dep/index.js"]) { write(f, "changed\n"); assert.equal(checkerIdentity(dir), first, f); }
+  write("policy.json", { a: 2 });
+  const second = checkerIdentity(dir);
+  assert.notEqual(second, first, "data the checker reads");
+  write("cli/right-release.mjs", "export const a = 2;\n");
+  const third = checkerIdentity(dir);
+  assert.notEqual(third, second, "code");
+  write("gate/new.mjs", "export {};\n");
+  assert.notEqual(checkerIdentity(dir), third, "a new file");
+  const fourth = checkerIdentity(dir);
+  fs.renameSync(path.join(dir, "policy.json"), path.join(dir, "policy2.json"));
+  assert.notEqual(checkerIdentity(dir), fourth, "the same bytes under another name");
+  assert.equal(checkerFingerprint(dir), `echo right-release-checker-${checkerIdentity(dir)}`);
+});
+
+test("every check's key holds the tools on the machine and the checker's code: the step list names them as fingerprints", () => {
+  assert.deepEqual([...TOOL_FINGERPRINTS], ["node --version", "pnpm --version"]);
+  const { list } = generateSteps(ROOT, { host: "linux", runner: RUNNER, fingerprints: ["rustc --version", "node --version"] });
+  assert.deepEqual(list.fingerprints, ["node --version", "pnpm --version", checkerFingerprint(), "rustc --version"]);
+  assert.deepEqual(generateSteps(ROOT, { host: "linux", runner: RUNNER }).list.fingerprints, ["node --version", "pnpm --version", checkerFingerprint()]);
+});
+
+// ---- tsconfig.json ----
+
+test("parseJsonc reads comments and trailing commas, and leaves what is inside a string alone", () => {
+  assert.deepEqual(parseJsonc('﻿{\n  // one\n  "a": "x // not a comment, } ] /* nor this */", /* two */\n  "b": [1, 2, ],\n  "c": { "d": "e\\"f", },\n}\n'),
+    { a: "x // not a comment, } ] /* nor this */", b: [1, 2], c: { d: 'e"f' } });
+  assert.deepEqual(parseJsonc('{"a":[1 , // tail\n ], "b": 2}'), { a: [1], b: 2 });
+  assert.throws(() => parseJsonc("{ a: 1 }"));
+  assert.throws(() => parseJsonc('{ "a": 1,, }'));
+});
+
+test("tsconfigReach: the chain of extended files and the fixed start of every pattern, from the repository's root", (t) => {
+  const dir = temp(t);
+  const write = writer(dir);
+  write("packages/a/tsconfig.json", '{\n  // comments are allowed\n  "extends": ["./base.json", "@tsconfig/node22/tsconfig.json"],\n  "include": ["src/**/*", "../b/src/*.d.ts"],\n  "files": ["env.d.ts"],\n  "references": [{ "path": "../c" }],\n}\n');
+  write("packages/a/base.json", { extends: "../../tsconfig.base", compilerOptions: { baseUrl: ".", paths: { "@x/*": ["../d/src/*"] }, typeRoots: ["../../node_modules/@types"], rootDirs: ["gen"] } });
+  write("tsconfig.base.json", { compilerOptions: { strict: true } });
+  assert.deepEqual(tsconfigReach(dir, "packages/a"), {
+    ok: true,
+    configs: ["packages/a/base.json", "packages/a/tsconfig.json", "tsconfig.base.json"],
+    paths: ["node_modules/@types", "packages/a", "packages/a/env.d.ts", "packages/a/gen", "packages/a/src", "packages/b/src", "packages/c", "packages/d/src"],
+  });
+  // No include: the compiler takes the package's own folder, which the check reads anyway.
+  write("packages/e/tsconfig.json", { compilerOptions: {} });
+  assert.deepEqual(tsconfigReach(dir, "packages/e"), { ok: true, configs: ["packages/e/tsconfig.json"], paths: [] });
+});
+
+test("tsconfigReach: what cannot be placed is not guessed", (t) => {
+  const dir = temp(t);
+  const write = writer(dir);
+  const reach = (name, config) => { write(`packages/${name}/tsconfig.json`, config); return tsconfigReach(dir, `packages/${name}`); };
+  assert.equal(reach("bad", "{ not json").ok, false);
+  assert.equal(reach("list", "[]").ok, false);
+  assert.equal(reach("missing", { extends: "./nowhere.json" }).ok, false);
+  assert.equal(reach("above", { include: ["../../../elsewhere/**"] }).ok, false);
+  assert.equal(reach("absolute", { files: ["/etc/x.d.ts"] }).ok, false);
+  assert.equal(reach("template", { include: ["${configDir}/src"] }).ok, false);
+  assert.equal(reach("extends-above", { extends: "../../../tsconfig.json" }).ok, false);
+  assert.equal(tsconfigReach(dir, "packages/none").ok, false, "no tsconfig.json");
+  assert.match(reach("missing", { extends: "./nowhere.json" }).why, /nowhere\.json/);
+  // A folder above the repository is not read at all, whatever is there.
+  assert.deepEqual(tsconfigReach(dir, "..", { read: () => "{}" }), { ok: false, why: "../tsconfig.json is outside the repository" });
+  assert.deepEqual(tsconfigReach(dir, "/etc", { read: () => "{}" }), { ok: false, why: "/etc/tsconfig.json is outside the repository" });
+});
+
+test("tsconfigReach: two files that extend each other are each read once", (t) => {
+  const dir = temp(t);
+  const write = writer(dir);
+  write("packages/ring/tsconfig.json", { extends: "./other.json", include: ["src"] });
+  write("packages/ring/other.json", { extends: "./tsconfig.json", include: ["types"] });
+  assert.deepEqual(tsconfigReach(dir, "packages/ring"), { ok: true, configs: ["packages/ring/other.json", "packages/ring/tsconfig.json"], paths: ["packages/ring/src", "packages/ring/types"] });
+});
+
+// ---- tsc:<package> ----
+
+const lock = (dir) => [`${dir}/package.json`, `${dir}/pnpm-lock.yaml`];
+
+test("tscReads: the package, the workspace packages the row names, and its install's files; `.` when that cannot be shown", (t) => {
+  const dir = temp(t);
+  const write = writer(dir);
+  write("packages/a/tsconfig.json", { include: ["src"] });
+  write("packages/out/tsconfig.json", { include: ["src", "../elsewhere/src"] });
+  write("packages/sib/tsconfig.json", { include: ["src", "../b/types"] });
+  write("packages/ext/tsconfig.json", { extends: "../../tsconfig.base.json" });
+  write("tsconfig.base.json", {});
+  write("packages/types/tsconfig.json", { compilerOptions: { typeRoots: ["../../node_modules/@types", "./node_modules/@types"] }, include: ["src"] });
+  write("app/tsconfig.json", {});
+  write("tsconfig.json", {});
+  const tracked = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "app/package.json", "app/pnpm-lock.yaml", "packages/a/package.json"];
+  const ctx = { root: dir, tracked, lockRoots: lockRootsOf(tracked) };
+  assert.deepEqual(ctx.lockRoots, [".", "app"]);
+  const row = (cwd, tscWorkspace) => ({ id: "tsc:x", cwd, ...(tscWorkspace ? { tscWorkspace } : {}) });
+  assert.deepEqual(tscReads(row("packages/a", ["packages/c", "packages/b"]), ctx), ["package.json", "packages/a", "packages/b", "packages/c", "pnpm-lock.yaml", "pnpm-workspace.yaml"]);
+  assert.deepEqual(tscReads(row("packages/a"), ctx), ["package.json", "packages/a", "pnpm-lock.yaml", "pnpm-workspace.yaml"]);
+  // The nearest lockfile above the package is its install; a file that is not in the commit is not named.
+  assert.deepEqual(tscReads(row("app"), ctx), ["app", ...lock("app")].sort());
+  // A tsconfig that reaches a declared sibling is inside the read set; one that reaches anywhere else is not.
+  assert.deepEqual(tscReads(row("packages/sib", ["packages/b"]), ctx), ["package.json", "packages/b", "packages/sib", "pnpm-lock.yaml", "pnpm-workspace.yaml"]);
+  assert.deepEqual(tscReads(row("packages/sib"), ctx), ["."]);
+  // Installed types are the install's, wherever its node_modules is: the lockfile the check reads decides them.
+  assert.deepEqual(tscReads(row("packages/types"), ctx), ["package.json", "packages/types", "pnpm-lock.yaml", "pnpm-workspace.yaml"]);
+  assert.deepEqual(tscReads(row("packages/out", ["packages/b"]), ctx), ["."]);
+  assert.deepEqual(tscReads(row("packages/ext", ["packages/b"]), ctx), ["."], "a tsconfig it extends is outside its folders");
+  assert.deepEqual(tscReads(row("packages/none"), ctx), ["."], "no tsconfig.json to read");
+  assert.deepEqual(tscReads(row("."), ctx), ["."], "the repository's root is the repository");
+  assert.deepEqual(tscReads(row(undefined), ctx), ["."]);
+  assert.deepEqual(tscReads(row("packages/a", ["."]), ctx), ["."]);
+  assert.deepEqual(tscReads(row("packages/a"), { ...ctx, lockRoots: ["app"] }), ["."], "no lockfile above it");
+  assert.deepEqual(tscReads(row("packages/a"), { ...ctx, lockRoots: undefined }), ["."]);
+});
+
+test("outsideReads: a file is judged by the folder it really is in; installed files and the machine's own are not the commit's", (t) => {
+  const dir = temp(t);
+  const write = writer(dir);
+  write("packages/a/src/index.ts", "");
+  write("packages/b/src/index.ts", "");
+  write("packages/z/src/index.ts", "");
+  write("node_modules/typescript/lib/lib.d.ts", "");
+  fs.mkdirSync(path.join(dir, "packages/a/node_modules/@m"), { recursive: true });
+  fs.symlinkSync(path.join(dir, "packages/z"), path.join(dir, "packages/a/node_modules/@m/z"), "dir");
+  const reads = ["packages/a", "packages/b", "pnpm-lock.yaml"];
+  const at = (f) => path.join(dir, f);
+  assert.deepEqual(outsideReads([at("packages/a/src/index.ts"), at("packages/b/src/index.ts"), at("node_modules/typescript/lib/lib.d.ts"), "/usr/lib/node/lib.d.ts", "", "packages/a/src/index.ts"], reads, dir), []);
+  // Through the link in node_modules the file is packages/z's, which the check does not say it reads.
+  assert.deepEqual(outsideReads([at("packages/a/node_modules/@m/z/src/index.ts"), at("packages/a/src/index.ts")], reads, dir), ["packages/z/src/index.ts"]);
+  // A file that really is in a node_modules folder is installed, under whichever package the folder is.
+  write("packages/q/node_modules/dep/index.d.ts", "");
+  assert.deepEqual(outsideReads([at("packages/q/node_modules/dep/index.d.ts"), at("packages/q/index.ts")], reads, dir), ["packages/q/index.ts"]);
+  assert.deepEqual(outsideReads([at("packages/bb/x.ts"), at("README.md"), at("packages/a.ts")], reads, dir), ["README.md", "packages/a.ts", "packages/bb/x.ts"]);
+  assert.deepEqual(outsideReads([at("packages/z/src/index.ts")], ["."], dir), []);
+});
+
+// ---- the step list, in a repository of its own: what makes a type check run again ----
+
+function workspace(t) {
+  const dir = temp(t, "rk-reads-ws-");
+  const write = writer(dir);
+  write("package.json", { name: "mini", private: true, packageManager: "pnpm@10.0.0" });
+  write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
+  write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+  write("README.md", "mini\n");
+  // a declares b, b declares c as a peer, e declares d for development and c as optional: each kind of dependency counts.
+  // c names itself, which is no dependency on another package.
+  const manifests = { a: { dependencies: { "@mini/b": "workspace:*" } }, b: { peerDependencies: { "@mini/c": "workspace:*" } }, c: { devDependencies: { "@mini/c": "workspace:*" } }, d: {}, e: { devDependencies: { "@mini/d": "workspace:*" }, optionalDependencies: { "@mini/c": "workspace:*" } } };
+  for (const [name, deps] of Object.entries(manifests)) {
+    write(`packages/${name}/package.json`, { name: `@mini/${name}`, version: "1.0.0", ...deps, exports: { ".": { types: "./dist/index.d.ts", default: "./dist/index.js" } } });
+    write(`packages/${name}/tsconfig.json`, { compilerOptions: { strict: true }, include: ["src"] });
+    write(`packages/${name}/src/index.ts`, `export const ${name} = 1;\n`);
+  }
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  const commit = (message) => { git("add", "-A"); git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", message); return git("rev-parse", "HEAD"); };
+  // The gate's key for a whole check: its command and the object of each path it reads at the commit
+  // (RustRight classa.go planChecks, commit.go objectIDs: the root tree for `.`, a tree or a blob, or absent).
+  const object = (sha, p) => { try { return git("rev-parse", "--verify", "--quiet", p === "." ? `${sha}^{tree}` : `${sha}:${p}`); } catch { return "absent"; } };
+  const keys = (sha) => {
+    const { list } = generateSteps(dir, { host: "linux", runner: "right-release" });
+    return new Map(list.checks.map((c) => [c.id, crypto.createHash("sha256").update(JSON.stringify([c.cmd, c.reads.map((p) => [p, object(sha, p)])])).digest("hex")]));
+  };
+  return { dir, write, commit, keys };
+}
+const changed = (before, after) => [...after.keys()].filter((id) => before.get(id) !== after.get(id)).sort();
+
+test("a change to a package re-runs the type checks of the packages that depend on it, and no other type check", (t) => {
+  const { dir, write, commit, keys } = workspace(t);
+  let before = keys(commit("one"));
+  const typed = [...before.keys()].filter((id) => id.startsWith("tsc:")).sort();
+  assert.deepEqual(typed, ["tsc:mini-a", "tsc:mini-b", "tsc:mini-c", "tsc:mini-d", "tsc:mini-e"]);
+  const whole = [...before.keys()].filter((id) => !id.startsWith("tsc:")).sort();
+  assert.ok(whole.includes("app-rules"));
+  const step = (file, text, expected, why) => {
+    write(file, text);
+    const after = keys(commit(file));
+    assert.deepEqual(changed(before, after).filter((id) => id.startsWith("tsc:")), expected, why);
+    assert.ok(changed(before, after).includes("app-rules"), "a check that reads the repository runs again on any change");
+    before = after;
+  };
+  step("packages/c/src/index.ts", "export const c = 2;\n", ["tsc:mini-a", "tsc:mini-b", "tsc:mini-c", "tsc:mini-e"], "c is read by b and by e, and through b by a");
+  step("packages/b/src/extra.ts", "export const extra = 1;\n", ["tsc:mini-a", "tsc:mini-b"], "a new file in b");
+  step("packages/a/src/index.ts", "export const a = 2;\n", ["tsc:mini-a"], "a is read by nothing else");
+  step("packages/d/tsconfig.json", '{ "compilerOptions": { "strict": false }, "include": ["src"] }\n', ["tsc:mini-d", "tsc:mini-e"], "d is read by e");
+  step("README.md", "mini, changed\n", [], "no type check reads the README");
+  step("docs/notes.md", "notes\n", [], "nor a new folder");
+  step("pnpm-lock.yaml", "lockfileVersion: '9.0'\n# changed\n", typed, "the lockfile is every package's install");
+  step("package.json", '{ "name": "mini", "private": true, "packageManager": "pnpm@10.1.0" }\n', typed, "the root manifest names the package manager");
+  // A package that starts to depend on another reads it from that commit on.
+  step("packages/d/package.json", JSON.stringify({ name: "@mini/d", version: "1.0.0", dependencies: { "@mini/c": "workspace:*" }, exports: { ".": { types: "./dist/index.d.ts" } } }), ["tsc:mini-d", "tsc:mini-e"], "d's own manifest, which e reads with the rest of d");
+  step("packages/c/src/index.ts", "export const c = 3;\n", typed, "and now c is read by d too");
+  // The planner maps the declared packages and no other, so an undeclared import cannot resolve to a folder the row does not read.
+  const rows = new Map(plan(dir).scans.filter((s) => s.id.startsWith("tsc:")).map((s) => [s.id, s.tscWorkspace ?? null]));
+  assert.deepEqual([...rows], [["tsc:mini-a", ["packages/b", "packages/c"]], ["tsc:mini-b", ["packages/c"]], ["tsc:mini-c", null], ["tsc:mini-d", ["packages/c"]], ["tsc:mini-e", ["packages/c", "packages/d"]]]);
+  // Two packages that declare each other: each maps the other, and neither maps itself.
+  write("packages/c/package.json", { name: "@mini/c", version: "1.0.0", dependencies: { "@mini/d": "workspace:*" }, exports: { ".": { types: "./dist/index.d.ts" } } });
+  commit("a ring");
+  const ring = new Map(plan(dir).scans.filter((s) => s.id.startsWith("tsc:")).map((s) => [s.id, s.tscWorkspace ?? null]));
+  assert.deepEqual([ring.get("tsc:mini-c"), ring.get("tsc:mini-d")], [["packages/d"], ["packages/c"]]);
+});
+
+test("a tsconfig that starts to reach outside its package's folders puts the check back on the whole repository", (t) => {
+  const { dir, write, commit } = workspace(t);
+  commit("one");
+  const reads = () => new Map(generateSteps(dir, { host: "linux", runner: "right-release" }).list.checks.map((c) => [c.id, c.reads]));
+  assert.deepEqual(reads().get("tsc:mini-c"), ["package.json", "packages/c", "pnpm-lock.yaml", "pnpm-workspace.yaml"]);
+  write("packages/c/tsconfig.json", { include: ["src", "../../shared/**/*.ts"] });
+  commit("reach");
+  assert.deepEqual(reads().get("tsc:mini-c"), ["."]);
+  assert.deepEqual(reads().get("tsc:mini-d"), ["package.json", "packages/d", "pnpm-lock.yaml", "pnpm-workspace.yaml"], "the others keep theirs");
+});
+
+// ---- held on every run (condition c) ----
+
+test("holdToReads: a type check that opens a file outside its reads fails, with the files; one that cannot be listed did not run", async (t) => {
+  const { dir, commit } = workspace(t);
+  commit("one");
+  const rows = plan(dir).scans.filter((s) => s.class === "A");
+  const a = rows.find((s) => s.id === "tsc:mini-a");
+  const at = (f) => path.join(dir, f);
+  const lines = [];
+  const run = (opens, picked = [a]) => { lines.length = 0; return holdToReads(dir, picked, { err: (l) => lines.push(l), opens }); };
+  const asked = [];
+  assert.equal(await run(async (root, s) => { asked.push(s.id); return { files: [at("packages/a/src/index.ts"), at("packages/b/src/index.ts"), at("packages/c/src/index.ts"), at("node_modules/typescript/lib/lib.es5.d.ts")] }; }), 0);
+  assert.deepEqual(asked, ["tsc:mini-a"]);
+  assert.deepEqual(lines, []);
+  assert.equal(await run(async () => ({ files: [at("packages/a/src/index.ts"), at("packages/d/src/index.ts"), at("README.md")] })), 1);
+  assert.match(lines[0], /^FAIL tsc:mini-a: the type check opens 2 file\(s\) outside what it says it reads: README\.md, packages\/d\/src\/index\.ts$/);
+  assert.match(lines[1], /^FAIL tsc:mini-a: it reads package\.json, packages\/a, packages\/b, packages\/c, pnpm-lock\.yaml, pnpm-workspace\.yaml\. Declare the workspace package these files belong to in packages\/a\/package\.json/);
+  assert.equal(await run(async () => ({ error: "tsc is not installed" })), 2);
+  assert.match(lines[0], /^scan tsc:mini-a: could not run: the files the type check opens could not be listed: tsc is not installed$/);
+  // Every typed row is held, in order, and the first that fails ends it; a row that is not a type check is not asked.
+  asked.length = 0;
+  const typed = rows.filter((s) => s.id.startsWith("tsc:"));
+  assert.equal(await run(async (root, s) => { asked.push(s.id); return { files: s.id === "tsc:mini-c" ? [at("packages/d/src/index.ts")] : [] }; }, rows), 1);
+  assert.deepEqual(asked, typed.map((s) => s.id).slice(0, typed.findIndex((s) => s.id === "tsc:mini-c") + 1));
+  assert.equal(await run(async () => { throw new Error("must not be asked"); }, rows.filter((s) => !s.id.startsWith("tsc:"))), 0);
+  assert.equal(await run(async () => { throw new Error("must not be asked"); }, [{ ...a, id: "vitest:mini-a" }]), 0, "another rule in the same package is not a type check");
+  // A row that reads the whole repository has nothing to be held to.
+  assert.equal(await holdToReads(dir, [{ ...a, cwd: "." }], { err: (l) => lines.push(l), opens: async () => { throw new Error("must not be asked"); } }), 0);
+});
+
+test("tscOpens asks the compiler for the files of the same project, and an answer that is not a clean one is an error", async (t) => {
+  const { dir, commit } = workspace(t);
+  commit("one");
+  const rows = plan(dir).scans.filter((s) => s.id.startsWith("tsc:"));
+  const a = rows.find((s) => s.id === "tsc:mini-a");
+  const c = rows.find((s) => s.id === "tsc:mini-c");
+  assert.ok(a.args.includes(TSC_PROJECT) && !c.args.includes(TSC_PROJECT), "a package with declared packages is checked through a project of its own");
+  const calls = [];
+  const compiler = (answer, listing = "") => async (tool, args, options) => {
+    const project = args[args.indexOf("-p") + 1];
+    calls.push({ tool, args, cwd: options.cwd, project, projectThere: fs.existsSync(path.resolve(options.cwd, project)), mapped: path.isAbsolute(project) ? Object.keys(JSON.parse(fs.readFileSync(project, "utf8")).compilerOptions.paths) : null });
+    fs.writeFileSync(options.stdoutFile, listing);
+    return answer;
+  };
+  const tmpdir = temp(t, "rk-reads-tmp-");
+  assert.deepEqual(await tscOpens(dir, a, { spawn: compiler({ status: 0, stdout: "", stderr: "" }, "/x/one.ts\r\n/x/two.ts\n\n"), tmpdir }), { files: ["/x/one.ts", "/x/two.ts"] });
+  assert.equal(calls[0].tool, a.tool);
+  assert.equal(calls[0].args.at(-1), "--listFilesOnly");
+  assert.equal(calls[0].args.includes(TSC_PROJECT), false);
+  assert.equal(calls[0].cwd, path.join(dir, "packages/a"));
+  assert.equal(calls[0].projectThere, true);
+  assert.deepEqual(calls[0].mapped, ["@mini/b", "@mini/c"], "the project maps the declared packages and no other");
+  assert.deepEqual(fs.readdirSync(tmpdir), [], "nothing is left behind");
+  assert.deepEqual(await tscOpens(dir, c, { spawn: compiler({ status: 0, stdout: "", stderr: "" }, "/x/c.ts\n"), tmpdir }), { files: ["/x/c.ts"] });
+  assert.deepEqual(calls[1].args, [...c.args, "--listFilesOnly"]);
+  assert.deepEqual(await tscOpens(dir, c, { spawn: compiler({ status: 1, stdout: "", stderr: "first\nerror TS5023: Unknown compiler option\n" }, "/x/c.ts\n"), tmpdir }), { error: "error TS5023: Unknown compiler option" });
+  assert.deepEqual(await tscOpens(dir, c, { spawn: compiler({ status: null, stdout: "", stderr: "", error: new Error("spawn pnpm ENOENT") }), tmpdir }), { error: "spawn pnpm ENOENT" });
+  assert.deepEqual(await tscOpens(dir, c, { spawn: compiler({ status: 2, stdout: "", stderr: "" }), tmpdir }), { error: "exit 2" });
+  assert.deepEqual(await tscOpens(dir, c, { spawn: compiler({ status: 0, stdout: "", stderr: "", error: new Error("cancelled") }, "/x/c.ts\n"), tmpdir }), { error: "cancelled" });
+  assert.deepEqual(await tscOpens(dir, c, { spawn: async () => null, tmpdir }), { error: "exit undefined" });
+  assert.deepEqual(await tscOpens(dir, c, { spawn: async () => { throw new Error("no compiler"); }, tmpdir }), { error: "no compiler" });
+  assert.deepEqual(fs.readdirSync(tmpdir), []);
+});
+
+test("scan: a rule that passed is then held to its reads, and the hold's answer is the scan's", async (t) => {
+  const dir = temp(t);
+  const write = writer(dir);
+  write("package.json", { name: "one", private: true });
+  write("good.json", { ok: true });
+  execFileSync("git", ["init", "-q", "-b", "main"], { cwd: dir });
+  execFileSync("git", ["add", "-A"], { cwd: dir });
+  const seen = [];
+  const quiet = { cwd: dir, out: () => {}, err: () => {} };
+  for (const answer of [0, 1, 2]) {
+    assert.equal(await scanCommand(["json-parse"], { ...quiet, hold: async (root, rows) => { seen.push([root, rows.map((s) => s.id)]); return answer; } }), answer);
+  }
+  assert.deepEqual(seen[0], [dir, ["json-parse"]]);
+  assert.equal(seen.length, 3);
+  // A rule that fails is not held: its failure is the answer.
+  write("bad.json", "{ not json");
+  execFileSync("git", ["add", "-A"], { cwd: dir });
+  assert.equal(await scanCommand(["json-parse"], { ...quiet, hold: async () => { throw new Error("must not be asked"); } }), 1);
+});
+
+// ---- this repository ----
+
+test("on this repository every type check names what it reads, and what it names holds its package, its declared packages and its install", () => {
+  const { list } = generateSteps(ROOT, { host: "linux", runner: RUNNER });
+  const tracked = new Set(trackedFiles(ROOT));
+  const typed = list.checks.filter((c) => c.id.startsWith("tsc:"));
+  const rows = new Map(plan(ROOT).scans.filter((s) => s.id.startsWith("tsc:")).map((s) => [s.id, s]));
+  assert.ok(typed.length >= 40, `${typed.length} type checks`);
+  assert.deepEqual(typed.filter((c) => c.reads.includes(".")).map((c) => c.id), [], "none reads the whole repository");
+  for (const c of typed) {
+    const row = rows.get(c.id);
+    assert.ok(c.reads.includes(row.cwd), `${c.id} reads its own folder`);
+    for (const d of row.tscWorkspace ?? []) assert.ok(c.reads.includes(d), `${c.id} reads ${d}`);
+    assert.ok(c.reads.some((p) => /(^|\/)pnpm-lock\.yaml$/.test(p)), `${c.id} reads a lockfile`);
+    for (const p of c.reads) assert.ok(tracked.has(p) || [...tracked].some((f) => f.startsWith(`${p}/`)), `${c.id} reads ${p}, which is in the commit`);
+    assert.equal((row.tscWorkspace ?? []).includes(row.cwd), false, `${c.id} does not map itself`);
+  }
+  // An independent count of one package's declared closure, from the manifests.
+  const manifest = (d) => JSON.parse(fs.readFileSync(path.join(ROOT, d, "package.json"), "utf8"));
+  const byName = new Map(fs.readdirSync(path.join(ROOT, "packages")).filter((n) => fs.existsSync(path.join(ROOT, "packages", n, "package.json"))).map((n) => [manifest(`packages/${n}`).name, `packages/${n}`]));
+  const declared = (d) => ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"].flatMap((k) => Object.keys(manifest(d)[k] ?? {})).filter((n) => byName.has(n)).map((n) => byName.get(n));
+  const closure = (d, seen = new Set()) => { for (const n of declared(d)) if (n !== d && !seen.has(n)) { seen.add(n); closure(n, seen); } return [...seen].filter((n) => n !== d).sort(); };
+  const onboarding = rows.get("tsc:rightkit-onboarding");
+  assert.deepEqual(onboarding.tscWorkspace, closure("packages/onboarding"));
+  assert.ok(onboarding.tscWorkspace.includes("packages/react-shell"));
+  const reads = typed.find((c) => c.id === "tsc:rightkit-onboarding").reads;
+  for (const [file, runs] of [["packages/react-shell/src/index.ts", true], ["packages/onboarding/package.json", true], ["pnpm-lock.yaml", true], ["packages/release/CHANGELOG.md", false], ["crates/rightkit-agent/src/lib.rs", false], [".github/workflows/ci.yml", false], ["packages/mail-ui/src/index.ts", false]]) {
+    assert.equal(reads.some((r) => under(file, r)), runs, `a change to ${file} ${runs ? "runs" : "does not run"} tsc:rightkit-onboarding again`);
+  }
+  // The rules that are about the whole repository, and the ones whose answer changes with the day, stay on it.
+  for (const id of ["app-rules", "secret-scan", "license", "cargo-deny", "cargo-audit", "pnpm-audit", "pnpm-lockfile", "advisory-exceptions", "ghsa-audit", "test"]) {
+    assert.deepEqual(list.checks.find((c) => c.id === id)?.reads, ["."], id);
+  }
+});
+
+test("on this repository a type check opens only files inside what it reads, and one declared package fewer is caught", async (t) => {
+  const row = plan(ROOT).scans.find((s) => s.id === "tsc:rightkit-onboarding");
+  if (!fs.existsSync(path.join(ROOT, row.cwd, "node_modules", "typescript")) && !fs.existsSync(path.join(ROOT, "node_modules", ".bin", "tsc"))) { t.skip("the workspace is not installed here (pnpm install), so the compiler cannot list files"); return; }
+  const tracked = trackedFiles(ROOT);
+  const reads = tscReads(row, { root: ROOT, tracked, lockRoots: lockRootsOf(tracked) });
+  const opened = await tscOpens(ROOT, row);
+  assert.equal(opened.error, undefined, opened.error);
+  const real = fs.realpathSync(ROOT);
+  const own = opened.files.map((f) => path.relative(real, fs.realpathSync(f)).split(path.sep).join("/")).filter((f) => !f.startsWith("..") && !f.split("/").includes("node_modules"));
+  assert.ok(own.some((f) => f.startsWith("packages/onboarding/")) && own.some((f) => f.startsWith("packages/react-shell/")), "it opens its own files and a declared package's");
+  assert.deepEqual(outsideReads(opened.files, reads, ROOT), []);
+  const without = reads.filter((r) => r !== "packages/react-shell");
+  const caught = outsideReads(opened.files, without, ROOT);
+  assert.ok(caught.length > 0 && caught.every((f) => f.startsWith("packages/react-shell/")), "the files of the package left out are named");
+  assert.equal(await holdToReads(ROOT, [row], { err: () => {}, tracked }), 0);
+  assert.equal(await holdToReads(ROOT, [{ ...row, tscWorkspace: row.tscWorkspace.filter((d) => d !== "packages/react-shell") }], { err: () => {}, tracked, opens: async () => opened }), 1);
+});
