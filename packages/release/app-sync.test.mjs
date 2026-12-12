@@ -194,7 +194,7 @@ test("an override that is not what its place takes is reported and never written
       'workspaces.hub.features has "a b", which is not a Cargo feature name',
       'workspaces.hub.features has "x;rm", which is not a Cargo feature name',
       'workspaces.hub.systems has "solaris", which is not one of windows, macos, linux',
-      "workspaces.hub.typo is not a key sync reads (features, extraB, systems, onePass, outputs)",
+      "workspaces.hub.typo is not a key sync reads (features, extraB, systems, onePass)",
       "workspaces.root.onePass must be true or false",
       "workspaces.nope names no workspace of this repository (it has hub, hub-qa-e2e, root)",
       'workspaces.root.extraB has "", which is not a one-line command or { cmd, systems }',

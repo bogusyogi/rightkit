@@ -1133,9 +1133,9 @@ test("watchOpens: an open of a watched file by any of the calls that open a file
   assert.deepEqual(await opened(async () => { fs.readFileSync(feed); }), [feed], "readFileSync");
   assert.deepEqual(await opened(async () => { fs.closeSync(fs.openSync(feed, "r")); }), [feed], "openSync");
   assert.deepEqual(await opened(async () => { await fs.promises.readFile(feed); }), [feed], "promises.readFile");
-  assert.deepEqual(await opened(async () => { (await fs.promises.open(feed)).close(); }), [feed], "promises.open");
+  assert.deepEqual(await opened(async () => { await (await fs.promises.open(feed)).close(); }), [feed], "promises.open");
   assert.deepEqual(await opened(async () => { await new Promise((resolve, reject) => fs.readFile(feed, (e) => (e ? reject(e) : resolve()))); }), [feed], "readFile with a callback");
-  assert.deepEqual(await opened(async () => { fs.createReadStream(feed).destroy(); }), [feed], "createReadStream");
+  assert.deepEqual(await opened(async () => { const stream = fs.createReadStream(feed); await new Promise((resolve) => { stream.once("close", resolve); stream.destroy(); }); }), [feed], "createReadStream");
   assert.deepEqual(await opened(async () => { fs.readFileSync(pathToFileURL(feed)); }), [feed], "a URL");
   assert.deepEqual(await opened(async () => { fs.readFileSync(Buffer.from(feed)); }), [feed], "a path as bytes");
   assert.deepEqual(await opened(async () => { fs.readFileSync(path.join(dir, "sub", "..", "feed.json")); }), [feed], "a path that is not normal");

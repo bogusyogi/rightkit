@@ -61,7 +61,8 @@ test("build-release honors RK_GATE_IGNORE_SEALED", () => {
   assert.match(build, /const ignoreSealed = process\.env\.RK_GATE_IGNORE_SEALED === "1";/);
   assert.match(build, /const sealedExists = !ignoreSealed && existsSync\(sealedManifestPath\);/);
   assert.match(build, /const sealed = !ignoreSealed && config\?\.app/);
-  assert.match(build, /renameSync\(sealedDir, aside\);\s+\}\s+sealRelease\(/);
+  // The seal is still made right after the stale one is moved aside; only the gate's stored-output record is read in between.
+  assert.match(build, /renameSync\(sealedDir, aside\);\s+\}\s+(?:\/\/[^\n]*\n\s+)*const gateAdmission = gateAdmissionRecord\([^\n]*\n\s+sealRelease\(/);
 });
 
 // Fix 3: a packageHook that signs an EXE in place leaves a receipt the gate accepts.
