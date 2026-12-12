@@ -14,6 +14,7 @@ import { cargoCacheEnvironment, runCargoGuard } from "./cargo-guard.mjs";
 import { resolveCommand } from "./command-resolve.mjs";
 import { GATE_STEP_KEPT_NAMES, GATE_STEP_NAMES, gateStepEnvironment, sccacheRequired, settleBuildEnvironment, underGateStep } from "./gate-step-env.mjs";
 import { resolveSharedCacheRoot } from "./cache-policy.mjs";
+import { GATE_STEP_SLOT_SKIP, acquireRunHeavySlot, heavySlotDecision, runHeavyCommand, withLocalHeavySlot } from "./heavy-command.mjs";
 import { planIosNativeBuild } from "./ios-build-context.mjs";
 import { directHost, gateNoBroker, runCargoSync } from "./managed-cargo.mjs";
 import { ensureLegacyTargetLink, resolveReleaseCacheMode } from "./release-cache-mode.mjs";
@@ -510,4 +511,73 @@ test("release does not sweep the gate's target folder", () => {
   const source = readFileSync(path.join(here, "release.mjs"), "utf8");
   assert.match(source, /if \(underGateStep\(process\.env\)\) \{\n(?:  \/\/[^\n]*\n)+  console\.log\("right-release: no stale-artifact sweep under a gate step: the target folder is the gate's"\);\n\} else if \(process\.env\.RIGHT_RELEASE_CACHE_MODE === "shared" && process\.env\.RIGHT_RELEASE_CACHE_OWNER === "rightkit-v2"\) \{\n[^\n]*\n\} else \{\n  sweepStaleRustArtifacts\(\);\n\}/);
   assert.equal(source.split("sweepStaleRustArtifacts(").length - 1, 2, "one call and the definition");
+});
+
+// The heavy-work slot is the machine's own admission (one heavy command, then free memory and CPU under 90%). Under a
+// gate step the gate has admitted the work, so no place takes the slot: not the build for its run, not for its local
+// steps, not the cargo guard for one Cargo.
+test("a gate step takes no heavy-work slot and waits for no memory or CPU, on a broker host or off one", () => {
+  for (const brokerHost of [false, true]) {
+    const decision = heavySlotDecision({ env: gateGiven(), brokerHost });
+    assert.deepEqual(decision, { take: false, localSteps: false, inherited: false, skipReason: GATE_STEP_SLOT_SKIP });
+    const run = acquireRunHeavySlot({ env: gateGiven(), brokerHost, acquire: () => { throw new Error("the slot was asked for"); } });
+    assert.equal(run.slot, null);
+    assert.deepEqual(run.decision, decision);
+  }
+  assert.match(GATE_STEP_SLOT_SKIP, /RustRight gate.*no second slot and no memory or CPU wait/);
+  // A parent that owns the slot is still what a child reports, under a gate step too.
+  assert.deepEqual(heavySlotDecision({ env: gateGiven({ RIGHTSUITE_HEAVY_WORK_OWNER: "1" }) }), { take: false, localSteps: false, inherited: true, skipReason: null });
+  // Outside a gate step: a direct host takes the slot for the run; a broker host only around its local steps.
+  for (const env of [outside(), { ...outside(), GATE_COMMIT: "a".repeat(40) }, { ...outside(), GATE_WORKSPACE: "engine" }]) {
+    assert.deepEqual(heavySlotDecision({ env }), { take: true, localSteps: false, inherited: false, skipReason: null });
+    const broker = heavySlotDecision({ env, brokerHost: true });
+    assert.equal(broker.take, false);
+    assert.equal(broker.localSteps, true);
+    const taken = [];
+    assert.equal(acquireRunHeavySlot({ env, acquire: () => { taken.push(1); return "slot"; } }).slot, "slot");
+    assert.equal(taken.length, 1);
+  }
+});
+
+test("the build's local steps take no slot under a gate step either", async () => {
+  const ran = [];
+  const result = await withLocalHeavySlot(heavySlotDecision({ env: gateGiven(), brokerHost: true }), (slot) => { ran.push(slot); return "done"; }, { acquire: () => { throw new Error("the slot was asked for"); } });
+  assert.equal(result, "done");
+  assert.deepEqual(ran, [null]);
+  // The source: build-release decides once, from its own environment, and a skipped slot leaves no owner mark behind
+  // for its children to inherit.
+  const source = readFileSync(path.join(here, "build-release.mjs"), "utf8");
+  assert.match(source, /const \{ decision: heavyDecision, slot: runSlot \} = acquireRunHeavySlot\(\{ env: process\.env, brokerHost: brokerManagedHost\(process\.env\) \}\);\n  heavyDecisionOfRun = heavyDecision;\n  if \(runSlot\) heavySlot = runSlot;\n  else if \(heavyDecision\.skipReason\) \{\n    delete env\.RIGHTSUITE_HEAVY_WORK_OWNER;/);
+  assert.equal(source.split("acquireHeavyWorkSlot(").length - 1, 0, "build-release takes the slot only through the decision");
+});
+
+test("the cargo guard's heavy command runs as given under a gate step: no slot, and the gate's job count is not replaced", async () => {
+  const calls = [];
+  const run = async (command, argv, env, slot) => { calls.push({ command, argv, env, slot }); return 7; };
+  const never = () => { throw new Error("the slot was asked for"); };
+  const host = gateGiven({ CARGO_BUILD_JOBS: "12" });
+  assert.equal(await runHeavyCommand(["--", "/toolchain/bin/cargo", "build", "--release"], { env: host, acquire: never, run }), 7);
+  assert.deepEqual(calls, [{ command: "/toolchain/bin/cargo", argv: ["build", "--release"], env: host, slot: undefined }]);
+  // Outside a gate step the slot is taken, held while the command runs, and given back; the command gets the owner mark.
+  const order = [];
+  const slot = { release: () => order.push("release") };
+  const dev = outside();
+  const code = await runHeavyCommand(["--", "cargo", "build"], { env: dev, acquire: () => { order.push("acquire"); return slot; }, run: async (command, argv, env, held) => { order.push("run"); assert.equal(held, slot); assert.equal(env.RIGHTSUITE_HEAVY_WORK_OWNER, "1"); assert.equal(env.CARGO_BUILD_JOBS, "2"); return 0; } });
+  assert.equal(code, 0);
+  assert.deepEqual(order, ["acquire", "run", "release"]);
+  // An owner's child takes none, as before.
+  calls.length = 0;
+  await runHeavyCommand(["--", "cargo", "build"], { env: { ...dev, RIGHTSUITE_HEAVY_WORK_OWNER: "1" }, acquire: never, run });
+  assert.equal(calls.length, 1);
+  // And through the guard itself, with nothing injected between it and the heavy command but the slot and the spawn.
+  calls.length = 0;
+  const viaGuard = await runCargoGuard(["build", "--release"], {
+    env: host, policyOptions: { exists: () => false }, resolveCargo: () => "/toolchain/bin/cargo", resolveRustc: () => "/toolchain/bin/rustc",
+    runHeavy: (argv, options) => runHeavyCommand(argv, { ...options, acquire: never, run }), isBrokerHost: () => true,
+  });
+  assert.equal(viaGuard, 7);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, "/toolchain/bin/cargo");
+  assert.equal(calls[0].env.CARGO_BUILD_JOBS, "12");
+  assert.equal(calls[0].env.RUSTC_WRAPPER, host.RUSTC_WRAPPER);
 });
