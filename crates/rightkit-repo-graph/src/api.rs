@@ -5,10 +5,10 @@
 //! sit behind [`BlueprintOperation`]; callers only exchange values.
 
 use crate::model::{
-    RepositoryScope, DEFAULT_CANDIDATE_CAP, DEFAULT_DEADLINE_MS, DEFAULT_PATH_CAP,
-    DEFAULT_RESPONSE_BYTES, MAX_BUILD_DEADLINE_MS, MAX_CANDIDATE_CAP, MAX_DAEMON_FRAME_BYTES,
-    MAX_DEADLINE_MS, MAX_ONE_SHOT_REQUEST_BYTES, MAX_PATH_CAP, MAX_PATH_LENGTH, MAX_RESPONSE_BYTES,
-    MIN_DEADLINE_MS, PROTOCOL_VERSION,
+    RepositoryScope, DEFAULT_CANDIDATE_CAP, DEFAULT_PATH_CAP, DEFAULT_RESPONSE_BYTES,
+    MAX_BUILD_DEADLINE_MS, MAX_CANDIDATE_CAP, MAX_DAEMON_FRAME_BYTES, MAX_DEADLINE_MS,
+    MAX_ONE_SHOT_REQUEST_BYTES, MAX_PATH_CAP, MAX_PATH_LENGTH, MAX_RESPONSE_BYTES, MIN_DEADLINE_MS,
+    PROTOCOL_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -126,7 +126,7 @@ impl BlueprintRequest {
             repo_id: None,
             generation: None,
             method,
-            deadline_ms: DEFAULT_DEADLINE_MS,
+            deadline_ms: method.default_deadline_ms(),
             input: serde_json::json!({"repoRoot": repo_root.into()}),
         }
     }
@@ -255,6 +255,79 @@ impl BlueprintResponse {
             error: Some(error),
         }
     }
+    /// Bring a successful `status` answer inside `bounds` before it is checked: its free-form
+    /// receipts are cut, largest first, each cut recorded in `omissions` and the answer marked
+    /// `truncated`. The fields a caller decides on (`state`, `fresh`, the revisions, the generation,
+    /// `refreshCommand`) are never cut, so status is never refused for its size (#601). Any other
+    /// answer is left to the operation that built it.
+    pub fn fit_status_to_bounds(&mut self, bounds: Bounds) {
+        const BULKY: [&str; 6] = [
+            "service",
+            "freshnessReceipt",
+            "sourceObservation",
+            "truncationReasons",
+            "detail",
+            "activity",
+        ];
+        if !self.ok {
+            return;
+        }
+        let limit = bounds.max_response_bytes.clamp(1, MAX_RESPONSE_BYTES);
+        let measure =
+            |value: &Value| serde_json::to_vec(value).map_or(usize::MAX, |bytes| bytes.len());
+        let Some(result) = self.result.take() else {
+            return;
+        };
+        let mut result = result;
+        let is_status = matches!(
+            result.get("operation").and_then(Value::as_str),
+            Some("status" | "db_status")
+        );
+        let wrapper = {
+            let mut empty = self.clone();
+            empty.result = Some(Value::Null);
+            measure(&serde_json::to_value(&empty).unwrap_or(Value::Null)).saturating_sub(4)
+        };
+        if is_status && wrapper.saturating_add(measure(&result)) > limit {
+            let mut omitted: Vec<Value> = Vec::new();
+            while wrapper.saturating_add(measure(&result)) > limit {
+                let largest = BULKY
+                    .iter()
+                    .filter_map(|field| {
+                        result
+                            .get(*field)
+                            .filter(|node| !node.is_null() && *node != &Value::Array(Vec::new()))
+                            .map(|node| (*field, measure(node)))
+                    })
+                    .max_by_key(|(_, size)| *size);
+                let Some((field, size)) = largest else {
+                    break;
+                };
+                result[field] = if field == "truncationReasons" {
+                    Value::Array(Vec::new())
+                } else {
+                    Value::Null
+                };
+                omitted.push(serde_json::json!({
+                    "reason": "response_projection",
+                    "field": field,
+                    "bytes": size,
+                }));
+            }
+            if !omitted.is_empty() {
+                result["truncated"] = Value::Bool(true);
+                let mut omissions = result
+                    .get("omissions")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                omissions.extend(omitted);
+                result["omissions"] = Value::Array(omissions);
+            }
+        }
+        self.result = Some(result);
+    }
+
     pub fn validate(&self, bounds: Bounds) -> Result<(), BlueprintError> {
         let bounds = bounds.validate()?;
         if self.protocol_version != PROTOCOL_VERSION {
@@ -639,6 +712,7 @@ impl<T: BlueprintOperation + ?Sized> BlueprintApi for T {
             }
             Err(error) => BlueprintResponse::failure(Some(request.request_id.clone()), error),
         };
+        response.fit_status_to_bounds(Bounds::default().for_request(&request));
         if let Err(error) = response.validate(Bounds::default().for_request(&request)) {
             response = BlueprintResponse::failure(response.request_id.clone(), error);
         }

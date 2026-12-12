@@ -166,6 +166,20 @@ fn trace_to_json(trace: &contract_registry::Trace) -> Value {
     })
 }
 
+/// Ids of the nodes one repository's slice reached, across its results.
+fn slice_node_ids(slice: &Value) -> BTreeSet<String> {
+    slice
+        .get("results")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|result| result.get("nodes").and_then(Value::as_array))
+        .flatten()
+        .filter_map(|node| node.get("id").and_then(Value::as_str))
+        .map(str::to_owned)
+        .collect()
+}
+
 const ALLOWED_OPERATIONS: [&str; 4] = ["search", "recall", "impact", "architecture"];
 
 fn fail(code: &'static str, message: impl Into<String>) -> BlueprintError {
@@ -452,6 +466,101 @@ pub fn execute_federate_within(
     }
     let stitching = contract_registry::stitch_contract_traces(&registries);
 
+    let mut cross_repo_impact: Vec<Value> = Vec::new();
+    if operation == Operation::Impact {
+        for bridge in &stitching.bridges {
+            let (Some(provider_repo), Some(consumer_repo)) = (
+                bridge.provider_repo_id.as_deref(),
+                bridge.consumer_repo_id.as_deref(),
+            ) else {
+                continue;
+            };
+            let reached = slices
+                .iter()
+                .find(|slice| slice["repoId"].as_str() == Some(provider_repo))
+                .map(slice_node_ids)
+                .unwrap_or_default();
+            if !reached.contains(&bridge.provider_node_id) {
+                continue;
+            }
+            let Some(consumer) = repositories
+                .iter()
+                .find(|repo| repo.repo_id == consumer_repo)
+            else {
+                continue;
+            };
+            if deadline.is_some_and(|left| remaining_ms(left) < STITCH_MIN_REMAINING_MS) {
+                federation_omissions.push(json!({
+                    "reason": "cross_repo_impact_skipped_deadline",
+                    "repoId": consumer.repo_id,
+                    "bridgeId": bridge.id,
+                }));
+                continue;
+            }
+            let mut input = query_input.clone();
+            if let Value::Object(map) = &mut input {
+                map.insert("seed".into(), json!(bridge.consumer_node_id));
+                map.insert("target".into(), json!(bridge.consumer_node_id));
+                map.insert("repoRoot".into(), json!(consumer.repo_root));
+                map.insert("repoId".into(), json!(consumer.repo_id));
+            }
+            let mut child = BlueprintRequest::new(
+                format!("{}-federate-impact-{}", request.request_id, bridge.id),
+                Operation::Impact,
+                consumer.repo_root.clone(),
+            );
+            child.input = input;
+            child.repo_id = Some(consumer.repo_id.clone());
+            child.generation = consumer.generation.clone();
+            child.deadline_ms = request.deadline_ms;
+            let response = operation_target.dispatch(child, cancellation.clone());
+            let entry = if response.ok {
+                let result = response.result.unwrap_or(Value::Null);
+                let mut files: Vec<String> = result
+                    .get("nodes")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|node| node.get("kind").and_then(Value::as_str) == Some("file"))
+                    .filter_map(|node| node.get("path").and_then(Value::as_str))
+                    .map(str::to_owned)
+                    .collect();
+                files.sort();
+                files.dedup();
+                json!({
+                    "bridgeId": bridge.id,
+                    "contractKind": bridge.kind,
+                    "address": bridge.address,
+                    "providerRepoId": provider_repo,
+                    "providerNodeId": bridge.provider_node_id,
+                    "consumerRepoId": consumer_repo,
+                    "consumerNodeId": bridge.consumer_node_id,
+                    "consumerFiles": files,
+                    "omissions": result.get("omissions").cloned().unwrap_or_else(|| json!([])),
+                })
+            } else {
+                let error = response
+                    .error
+                    .unwrap_or_else(|| fail("blueprint_unavailable", "native Blueprint request failed"));
+                json!({
+                    "bridgeId": bridge.id,
+                    "contractKind": bridge.kind,
+                    "address": bridge.address,
+                    "providerRepoId": provider_repo,
+                    "consumerRepoId": consumer_repo,
+                    "consumerFiles": [],
+                    "omissions": [{
+                        "reason": "repository_query_failed",
+                        "repoId": consumer_repo,
+                        "code": error.code,
+                        "message": error.message,
+                    }],
+                })
+            };
+            cross_repo_impact.push(entry);
+        }
+    }
+
     Ok(json!({
         "schemaVersion": 1,
         "kind": "federated",
@@ -463,6 +572,7 @@ pub fn execute_federate_within(
         "results": slices.iter().map(|slice| json!({"repoId": slice["repoId"], "generationId": slice["generationId"], "results": slice["results"]})).collect::<Vec<_>>(),
         "contractBridges": stitching.bridges.iter().map(bridge_to_json).collect::<Vec<_>>(),
         "traces": stitching.traces.iter().map(trace_to_json).collect::<Vec<_>>(),
+        "crossRepoImpact": cross_repo_impact,
         "omissions": federation_omissions,
     }))
 }

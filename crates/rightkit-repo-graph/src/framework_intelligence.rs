@@ -483,6 +483,7 @@ fn parse_config(
         Regex::new(r"(?:process\.env|import\.meta\.env)\.([A-Z][A-Z0-9_]*)").unwrap(),
         Regex::new(r#"(?:os\.getenv|os\.environ\.get)\(\s*["']([A-Z][A-Z0-9_]*)["']"#).unwrap(),
         Regex::new(r#"env::var\(\s*["']([A-Z][A-Z0-9_]*)["']"#).unwrap(),
+        Regex::new(r#"\b(?:option_env|env)!\(\s*"([A-Z][A-Z0-9_]*)""#).unwrap(),
     ];
     for (i, line) in file.text.lines().enumerate() {
         let line_no = (i + 1) as i64;
@@ -1375,6 +1376,440 @@ fn parse_react(
     }
 }
 
+fn file_name_of(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+fn directory_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(directory, _)| directory)
+}
+
+fn plain_domain() -> EnsureDomainOpts<'static> {
+    EnsureDomainOpts {
+        contract_kind: None,
+        contract_role: None,
+        entry_point: false,
+    }
+}
+
+fn package_pin_domain(role: &'static str) -> EnsureDomainOpts<'static> {
+    EnsureDomainOpts {
+        contract_kind: Some("package_pin"),
+        contract_role: Some(role),
+        entry_point: false,
+    }
+}
+
+/// A notice or legal-manifest file that a lock file change must be followed by: `NOTICE`,
+/// `THIRD_PARTY_NOTICES*` and a `legal-manifest.json` or any `.json` inside a `legal` folder.
+/// Vendored third-party trees are not the repository's own notices.
+fn is_notice_file(path: &str) -> bool {
+    let lowered = path.to_ascii_lowercase();
+    if lowered.split('/').any(|part| {
+        matches!(
+            part,
+            "third-party" | "third_party" | "node_modules" | "vendor" | "target"
+        )
+    }) {
+        return false;
+    }
+    let name = file_name_of(&lowered);
+    let stem = name.split('.').next().unwrap_or("");
+    if matches!(
+        stem,
+        "notice" | "notices" | "third_party_notices" | "third-party-notices" | "thirdpartynotices"
+    ) {
+        return true;
+    }
+    name == "legal-manifest.json"
+        || (name.ends_with(".json") && directory_of(&lowered).rsplit('/').next() == Some("legal"))
+}
+
+/// The crate directory of a `src/lib.rs` or `src/main.rs` (empty for a crate at the root).
+fn crate_directory_of_root_file(path: &str) -> Option<&str> {
+    for suffix in ["src/lib.rs", "src/main.rs"] {
+        if path == suffix {
+            return Some("");
+        }
+        if let Some(directory) = path.strip_suffix(&format!("/{suffix}")) {
+            return Some(directory);
+        }
+    }
+    None
+}
+
+fn rustc_env_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"cargo::?rustc-env=([A-Za-z_][A-Za-z0-9_]*)=").unwrap())
+}
+
+fn cargo_env_entry_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=").unwrap())
+}
+
+fn inline_version_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"\bversion\s*=\s*""#).unwrap())
+}
+
+fn inline_local_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\b(?:path|git)\s*=").unwrap())
+}
+
+fn inline_package_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"\bpackage\s*=\s*"([^"]+)""#).unwrap())
+}
+
+fn unquote(value: &str) -> Option<String> {
+    value
+        .trim()
+        .strip_prefix('"')
+        .and_then(|rest| rest.split('"').next())
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+enum SectionKind {
+    Package,
+    Dependencies,
+    DependencyTable(String),
+    Other,
+}
+
+fn classify_section(section: &str) -> SectionKind {
+    if section == "package" {
+        return SectionKind::Package;
+    }
+    for marker in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        if section == marker || section.ends_with(&format!(".{marker}")) {
+            return SectionKind::Dependencies;
+        }
+        let infix = format!("{marker}.");
+        let named = match section.strip_prefix(infix.as_str()) {
+            Some(rest) => Some(rest),
+            None => section
+                .find(&format!(".{infix}"))
+                .map(|at| &section[at + 1 + infix.len()..]),
+        };
+        if let Some(name) = named {
+            return SectionKind::DependencyTable(name.trim_matches('"').to_owned());
+        }
+    }
+    SectionKind::Other
+}
+
+struct PendingTable {
+    name: String,
+    line: i64,
+    versioned: bool,
+    local: bool,
+    package: Option<String>,
+}
+
+#[derive(Default)]
+struct CargoFacts {
+    package: Option<(String, i64)>,
+    pins: Vec<(String, i64)>,
+}
+
+fn flush_table(table: &mut Option<PendingTable>, facts: &mut CargoFacts) {
+    if let Some(done) = table.take() {
+        if done.versioned && !done.local {
+            facts
+                .pins
+                .push((done.package.unwrap_or(done.name), done.line));
+        }
+    }
+}
+
+/// The package name and every registry pin (a dependency with a version and no `path` or `git`)
+/// of a `Cargo.toml`, each with its line. A renamed dependency counts under its real package.
+fn scan_cargo_toml(text: &str) -> CargoFacts {
+    let mut facts = CargoFacts::default();
+    let mut kind = SectionKind::Other;
+    let mut table: Option<PendingTable> = None;
+    for (index, raw) in text.lines().enumerate() {
+        let line_no = (index + 1) as i64;
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(header) = line.strip_prefix('[') {
+            flush_table(&mut table, &mut facts);
+            let section = header.trim_matches(|c: char| c == '[' || c == ']').trim();
+            kind = classify_section(section);
+            if let SectionKind::DependencyTable(name) = &kind {
+                table = Some(PendingTable {
+                    name: name.clone(),
+                    line: line_no,
+                    versioned: false,
+                    local: false,
+                    package: None,
+                });
+            }
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim().trim_matches('"');
+        let value = value.trim();
+        match &kind {
+            SectionKind::Package => {
+                if key == "name" {
+                    facts.package = unquote(value).map(|name| (name, line_no));
+                }
+            }
+            SectionKind::Dependencies => {
+                if value.starts_with('"') {
+                    facts.pins.push((key.to_owned(), line_no));
+                } else if value.starts_with('{')
+                    && inline_version_re().is_match(value)
+                    && !inline_local_re().is_match(value)
+                {
+                    let name = inline_package_re()
+                        .captures(value)
+                        .map(|found| found[1].to_owned())
+                        .unwrap_or_else(|| key.to_owned());
+                    facts.pins.push((name, line_no));
+                }
+            }
+            SectionKind::DependencyTable(_) => {
+                if let Some(pending) = table.as_mut() {
+                    match key {
+                        "version" => pending.versioned = true,
+                        "path" | "git" => pending.local = true,
+                        "package" => pending.package = unquote(value),
+                        _ => {}
+                    }
+                }
+            }
+            SectionKind::Other => {}
+        }
+    }
+    flush_table(&mut table, &mut facts);
+    facts
+}
+
+/// The package name and every registry pin (a version, range or tag, not a `file:`, `link:`,
+/// `workspace:` or URL specifier) of a `package.json`, each with its line.
+fn scan_package_json(text: &str) -> (Option<(String, i64)>, Vec<(String, i64)>) {
+    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(text) else {
+        return (None, Vec::new());
+    };
+    let line_of = |needle: &str| -> i64 {
+        text.lines()
+            .position(|line| line.contains(needle))
+            .map_or(1, |index| (index + 1) as i64)
+    };
+    let package = manifest
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .filter(|name| !name.is_empty())
+        .map(|name| (name.to_owned(), line_of(&format!("\"{name}\""))));
+    let mut pins = Vec::new();
+    for section in [
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+    ] {
+        let Some(table) = manifest
+            .get(section)
+            .and_then(serde_json::Value::as_object)
+        else {
+            continue;
+        };
+        for (name, spec) in table {
+            let Some(spec) = spec.as_str() else {
+                continue;
+            };
+            let pinned = spec.starts_with(|c: char| {
+                c.is_ascii_digit() || matches!(c, '=' | '^' | '~' | '>' | '<' | '*')
+            });
+            if pinned {
+                pins.push((name.clone(), line_of(&format!("\"{name}\""))));
+            }
+        }
+    }
+    (package, pins)
+}
+
+/// The sources a key's value comes from: a `build.rs` `cargo:rustc-env=KEY=` line or a `KEY`
+/// of a `.cargo/config.toml` `[env]` table. The key node reads the source file, so `impact` on
+/// the source lists the files that read the key with `env!`, `option_env!` or `env::var`.
+fn parse_env_sources(generation: &mut FiGeneration, file: &FiFile<'_>) -> u64 {
+    let name = file_name_of(&file.path);
+    let cargo_config =
+        file.path.ends_with(".cargo/config.toml") || file.path.ends_with(".cargo/config");
+    if name != "build.rs" && !cargo_config {
+        return 0;
+    }
+    let mut count = 0;
+    let mut in_env = false;
+    for (index, line) in file.text.lines().enumerate() {
+        let line_no = (index + 1) as i64;
+        let mut keys: Vec<String> = Vec::new();
+        if name == "build.rs" {
+            keys.extend(
+                rustc_env_re()
+                    .captures_iter(line)
+                    .map(|found| found[1].to_owned()),
+            );
+        } else {
+            let trimmed = line.trim();
+            if let Some(header) = trimmed.strip_prefix('[') {
+                let header = header.trim_end_matches(']').trim();
+                in_env = header == "env";
+                if let Some(key) = header.strip_prefix("env.") {
+                    keys.push(key.trim().trim_matches('"').to_owned());
+                }
+            } else if in_env {
+                if let Some(found) = cargo_env_entry_re().captures(trimmed) {
+                    keys.push(found[1].to_owned());
+                }
+            }
+        }
+        for key in keys {
+            let id = ensure_domain(generation, "ConfigKey", &key, file, line_no, plain_domain());
+            add_edge(
+                generation,
+                "READS",
+                &id,
+                &format!("file:{}", file.path),
+                file,
+                line_no,
+            );
+            count += 1;
+        }
+    }
+    count
+}
+
+/// Edges the import graph cannot see (pulse#785, pulse#786), all from one file's own text or path
+/// so a refresh of that file re-derives exactly what a full build does:
+/// - a `Cargo.lock` is read by the repository's notice and legal-manifest files: `impact
+///   Cargo.lock` lists them;
+/// - a registry pin in a `Cargo.toml` or `package.json` uses the `PackagePin` contract
+///   `cargo:<name>` or `npm:<name>`, and the package's own manifest and crate root files are
+///   configured by that contract, so a RightKit source file reaches every consumer pin through
+///   `impact`, and the federated bridge joins the two repositories on the exact name.
+fn parse_supply_chain(generation: &mut FiGeneration, file: &FiFile<'_>) -> u64 {
+    let name = file_name_of(&file.path);
+    let node = format!("file:{}", file.path);
+    let mut count = parse_env_sources(generation, file);
+    if name == "Cargo.lock" {
+        let notices = ensure_domain(
+            generation,
+            "LegalNotices",
+            "repository",
+            file,
+            1,
+            plain_domain(),
+        );
+        add_edge(generation, "READS", &notices, &node, file, 1);
+        count += 1;
+    }
+    if is_notice_file(&file.path) {
+        let notices = ensure_domain(
+            generation,
+            "LegalNotices",
+            "repository",
+            file,
+            1,
+            plain_domain(),
+        );
+        add_edge(generation, "USES", &node, &notices, file, 1);
+        count += 1;
+    }
+    if let Some(directory) = crate_directory_of_root_file(&file.path) {
+        let address = if directory.is_empty() { "." } else { directory };
+        let root = ensure_domain(generation, "CrateRoot", address, file, 1, plain_domain());
+        add_edge(generation, "CONFIGURES", &root, &node, file, 1);
+        count += 1;
+    }
+    if name == "Cargo.toml" {
+        let facts = scan_cargo_toml(file.text);
+        if let Some((package, line)) = &facts.package {
+            let pin = ensure_domain(
+                generation,
+                "PackagePin",
+                &format!("cargo:{package}"),
+                file,
+                *line,
+                package_pin_domain("provider"),
+            );
+            add_edge(generation, "CONFIGURES", &pin, &node, file, *line);
+            let directory = directory_of(&file.path);
+            let address = if directory.is_empty() { "." } else { directory };
+            let root = ensure_domain(generation, "CrateRoot", address, file, *line, plain_domain());
+            add_edge(generation, "CONFIGURES", &pin, &root, file, *line);
+            count += 1;
+        }
+        for (package, line) in &facts.pins {
+            let pin = ensure_domain(
+                generation,
+                "PackagePin",
+                &format!("cargo:{package}"),
+                file,
+                *line,
+                package_pin_domain("consumer"),
+            );
+            add_edge(generation, "USES", &node, &pin, file, *line);
+            count += 1;
+        }
+    }
+    if name == "package.json" {
+        let (package, pins) = scan_package_json(file.text);
+        if let Some((package, line)) = package {
+            let pin = ensure_domain(
+                generation,
+                "PackagePin",
+                &format!("npm:{package}"),
+                file,
+                line,
+                package_pin_domain("provider"),
+            );
+            add_edge(generation, "CONFIGURES", &pin, &node, file, line);
+            count += 1;
+        }
+        for (package, line) in pins {
+            let pin = ensure_domain(
+                generation,
+                "PackagePin",
+                &format!("npm:{package}"),
+                file,
+                line,
+                package_pin_domain("consumer"),
+            );
+            add_edge(generation, "USES", &node, &pin, file, line);
+            count += 1;
+        }
+    }
+    count
+}
+
+/// `parse_supply_chain` over every scanned file, including those the text scan keeps no text for
+/// (a `Cargo.lock`, a `NOTICE`), which are read by path alone.
+fn augment_inputs_and_pins(
+    generation: &mut FiGeneration,
+    files: &[crate::graph::FileRecord],
+) -> u64 {
+    let mut count = 0;
+    for record in files {
+        let file = FiFile {
+            path: normalize_path(&record.path),
+            content_hash: Some(record.content_hash.clone()),
+            text: record.text.as_deref().unwrap_or(""),
+        };
+        count += parse_supply_chain(generation, &file);
+    }
+    count
+}
+
 /// Faithful port of `augmentFrameworkIntelligence`, plus the cross-file scope resolution
 /// (`FiGeneration::imported_paths`) and the Tauri, Next.js and React links above.
 pub fn augment_framework_intelligence(
@@ -1513,7 +1948,8 @@ pub fn augment_graph_generation(
             })
         })
         .collect::<Vec<_>>();
-    let summary = augment_framework_intelligence(&mut fi, &fi_files);
+    let mut summary = augment_framework_intelligence(&mut fi, &fi_files);
+    summary.config += augment_inputs_and_pins(&mut fi, files);
     // id -> index of the first graph node with it (nodes are only appended below, so indices hold
     // until the final sort); one map serves "already present" and the merge lookup.
     let mut index: HashMap<String, usize> = HashMap::with_capacity(generation.nodes.len());

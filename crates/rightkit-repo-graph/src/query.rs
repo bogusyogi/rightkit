@@ -1264,6 +1264,183 @@ pub(crate) fn fit_to_request_bounds(
     fit_envelope_bytes(result, Limits::from(request, context).bytes, request);
 }
 
+/// Lists of a frontier answer (`impact`, `expand`) that a continuation cursor pages through.
+const PAGED_FIELDS: [&str; 3] = ["nodes", "edges", "impact"];
+
+fn page_key(result: &Value) -> String {
+    format!(
+        "{}|{}",
+        result
+            .get("requestedSeed")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+        result.get("root").and_then(Value::as_str).unwrap_or("")
+    )
+}
+
+fn page_cursor(
+    generation_id: &str,
+    method: &str,
+    key: &str,
+    offsets: &BTreeMap<String, usize>,
+) -> String {
+    let payload = json!({
+        "view": "page",
+        "method": method,
+        "generationId": generation_id,
+        "key": key,
+        "offsets": offsets,
+    });
+    crate::architecture_views::base64url_encode(
+        serde_json::to_string(&payload)
+            .unwrap_or_default()
+            .as_bytes(),
+    )
+}
+
+fn decode_page_cursor(
+    cursor: &str,
+    generation_id: &str,
+    method: &str,
+    key: &str,
+) -> Result<BTreeMap<String, usize>, BlueprintError> {
+    let invalid = || {
+        BlueprintError::new(
+            "cursor_invalid",
+            "Cursor is malformed or does not match this query and generation.",
+        )
+    };
+    let bytes = crate::architecture_views::base64url_decode(cursor).ok_or_else(invalid)?;
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    let valid = value.get("view").and_then(Value::as_str) == Some("page")
+        && value.get("method").and_then(Value::as_str) == Some(method)
+        && value.get("generationId").and_then(Value::as_str) == Some(generation_id)
+        && value.get("key").and_then(Value::as_str) == Some(key);
+    if !valid {
+        return Err(invalid());
+    }
+    let offsets = value
+        .get("offsets")
+        .and_then(Value::as_object)
+        .ok_or_else(invalid)?;
+    let mut parsed = BTreeMap::new();
+    for field in PAGED_FIELDS {
+        let offset = offsets.get(field).and_then(Value::as_u64).unwrap_or(0);
+        parsed.insert(field.to_owned(), offset as usize);
+    }
+    Ok(parsed)
+}
+
+/// Page a frontier answer (#601). The lists the cursor has already delivered are dropped, the rest
+/// is fitted to the request's byte bound, and an answer that still had more to give comes back
+/// `truncated: true` with a `nextCursor` that resumes after what this page kept; the last page has
+/// no cursor. The cursor is bound to the generation, the operation and the seed, so it can never
+/// resume a different answer; an answer that is not oversized is returned whole and untouched.
+pub(crate) fn page_envelope(
+    result: &mut Value,
+    request: &BlueprintRequest,
+    context: &RequestContext,
+    generation_id: &str,
+) -> Result<(), BlueprintError> {
+    if !result.is_object() {
+        return Ok(());
+    }
+    let method = request.method.as_str();
+    let key = page_key(result);
+    let mut start = match request.input.get("cursor").and_then(Value::as_str) {
+        Some(cursor) => decode_page_cursor(cursor, generation_id, method, &key)?,
+        None => PAGED_FIELDS
+            .iter()
+            .map(|field| ((*field).to_owned(), 0usize))
+            .collect(),
+    };
+    let mut totals = serde_json::Map::new();
+    let mut remaining: BTreeMap<String, usize> = BTreeMap::new();
+    for field in PAGED_FIELDS {
+        if let Some(list) = result.get_mut(field).and_then(Value::as_array_mut) {
+            totals.insert(field.into(), json!(list.len()));
+            let offset = start.get(field).copied().unwrap_or(0).min(list.len());
+            list.drain(..offset);
+            start.insert(field.to_owned(), offset);
+            remaining.insert(field.to_owned(), list.len());
+        }
+    }
+    let depths = result.get_mut("depths").map(Value::take);
+    let paged = request.input.get("cursor").is_some();
+    let budget = Limits::from(request, context).bytes;
+    let ceiling = budget.saturating_sub(envelope_wrapper_bytes(request));
+    let mut reserve = 0usize;
+    for _ in 0..16 {
+        let mut trial = result.clone();
+        fit_envelope_bytes(&mut trial, budget.saturating_sub(reserve), request);
+        let mut offsets = start.clone();
+        let mut more = false;
+        for (field, before) in &remaining {
+            let kept = trial
+                .get(field.as_str())
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            if kept < *before {
+                more = true;
+            }
+            let base = offsets.get(field).copied().unwrap_or(0);
+            offsets.insert(field.clone(), base + kept);
+        }
+        if let Some(Value::Object(all)) = &depths {
+            let kept_ids: std::collections::HashSet<&str> = trial
+                .get("nodes")
+                .and_then(Value::as_array)
+                .map(|nodes| {
+                    nodes
+                        .iter()
+                        .filter_map(|node| node.get("id").and_then(Value::as_str))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let page: serde_json::Map<String, Value> = all
+                .iter()
+                .filter(|(id, _)| kept_ids.contains(id.as_str()))
+                .map(|(id, depth)| (id.clone(), depth.clone()))
+                .collect();
+            trial["depths"] = Value::Object(page);
+        }
+        if more || paged {
+            trial["truncated"] = json!(more);
+            trial["nextCursor"] = if more {
+                json!(page_cursor(generation_id, method, &key, &offsets))
+            } else {
+                Value::Null
+            };
+            trial["page"] = json!({"offsets": offsets, "totals": totals});
+        }
+        if more {
+            if trial["state"] == "complete" {
+                trial["state"] = json!("partial");
+            }
+            trial["truncated"] = json!(true);
+        }
+        let size = serde_json::to_vec(&trial)
+            .map(|bytes| bytes.len())
+            .unwrap_or(usize::MAX);
+        if size <= ceiling || reserve >= ceiling {
+            *result = trial;
+            return Ok(());
+        }
+        reserve += size - ceiling;
+    }
+    Ok(())
+}
+
+fn envelope_wrapper_bytes(request: &BlueprintRequest) -> usize {
+    serde_json::to_vec(&crate::api::BlueprintResponse::success(
+        request.request_id.clone(),
+        request.generation.clone(),
+        Value::Null,
+    ))
+    .map(|bytes| bytes.len().saturating_sub(4))
+    .unwrap_or(0)
+}
+
 /// Fit the result of any operation to the request's byte bound (#554). Operations that fit their
 /// own result are untouched (already within the bound). A larger object result is cut the same way
 /// a query is, and the cut is recorded: an `omissions` receipt array is created when the result
@@ -1326,13 +1503,7 @@ fn fit_envelope_bytes(result: &mut Value, budget: usize, request: &BlueprintRequ
     // `Response::validate` bounds the whole wire envelope, not just `result`.
     // Reserve the wrapper's serialized size so a fitted body cannot push the
     // response over the cap; `null` occupies 4 bytes in the success slot.
-    let wrapper = serde_json::to_vec(&crate::api::BlueprintResponse::success(
-        request.request_id.clone(),
-        request.generation.clone(),
-        Value::Null,
-    ))
-    .map(|bytes| bytes.len().saturating_sub(4))
-    .unwrap_or(0);
+    let wrapper = envelope_wrapper_bytes(request);
     let budget = budget.saturating_sub(wrapper);
     fn envelope_size(value: &Value) -> usize {
         serde_json::to_vec(value)

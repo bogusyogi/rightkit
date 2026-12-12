@@ -112,7 +112,7 @@ impl NativeBlueprintOperation {
                 refresh_publish(request, context, &root, &db_path)
             }
             Operation::Status | Operation::DbStatus => status(request, context, &root, &db_path)
-                .and_then(|value| bounded_generation_response(request, value)),
+                .and_then(|value| bounded_status_response(request, value)),
             Operation::Embed => {
                 let (generation, _) = load_current_shared(&db_path)?;
                 ensure_generation(request, &generation)?;
@@ -393,7 +393,11 @@ impl NativeBlueprintOperation {
                 // The query fitted its body before these receipts were added;
                 // without a re-fit the wrapped response exceeds its bound and
                 // the whole answer is rejected as `blueprint_oversized`.
-                query::fit_to_request_bounds(&mut result, request, context);
+                if matches!(request.method, Operation::Impact | Operation::Expand) {
+                    query::page_envelope(&mut result, request, context, &generation.generation_id)?;
+                } else {
+                    query::fit_to_request_bounds(&mut result, request, context);
+                }
                 if request.method != Operation::Search {
                     context.check()?;
                 }
@@ -975,6 +979,43 @@ fn clear_staged_label(db_path: &Path) -> Result<(), BlueprintError> {
         .map_err(|error| store_error(StoreError::Sqlite(error)))
 }
 
+/// Rows a file that is not in the store yet is expected to add; sizes the batches of a build that
+/// has no stored rows to count (#635).
+const NEW_FILE_ROW_ESTIMATE: u64 = 100;
+
+/// Bytes one batch of a batched build may materialise, a share of the full-build budget small
+/// enough for a repository of about 1.5M rows to build inside a 1 GiB footprint (#635).
+const BUILD_BATCH_BUDGET_BYTES: u64 = 96 * 1024 * 1024;
+
+thread_local! {
+    static BUILD_BATCH_IN_FORCE: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// Whether a partial refresh of `rows` rows fits the budget in force on this thread: the
+/// partial-refresh budget, or the smaller one a batched build sets.
+fn refresh_fits(rows: u64) -> bool {
+    let budget = BUILD_BATCH_IN_FORCE
+        .with(Cell::get)
+        .unwrap_or(crate::memory::PARTIAL_REFRESH_BYTE_BUDGET);
+    crate::memory::estimated_graph_bytes(rows) <= budget
+}
+
+/// Holds the batched-build budget on this thread until dropped.
+struct BatchedBuildBudget;
+
+impl BatchedBuildBudget {
+    fn set() -> Self {
+        BUILD_BATCH_IN_FORCE.with(|cell| cell.set(Some(BUILD_BATCH_BUDGET_BYTES)));
+        Self
+    }
+}
+
+impl Drop for BatchedBuildBudget {
+    fn drop(&mut self) {
+        BUILD_BATCH_IN_FORCE.with(|cell| cell.set(None));
+    }
+}
+
 /// Apply a discovered delta that is too large for one partial refresh, over a graph too large for
 /// a full build, as bounded batches of changed files. Each batch is a complete partial refresh
 /// against the post-change file set (its own referrers and vanished-target reset), written into
@@ -993,19 +1034,26 @@ fn incremental_batches(
     changed: Vec<String>,
     repair: HashSet<String>,
 ) -> Result<Value, BlueprintError> {
+    let batch_bytes = BUILD_BATCH_IN_FORCE
+        .with(Cell::get)
+        .unwrap_or(crate::memory::PARTIAL_REFRESH_BYTE_BUDGET);
     let after: HashSet<&str> = files.iter().map(|file| file.path.as_str()).collect();
     let mut changed = changed;
     changed.sort_by_key(|path| after.contains(path.as_str()));
     let mut batches: Vec<Vec<String>> = Vec::new();
     {
         let view = RefreshView::open(db_path)?;
-        let budget_rows =
-            crate::memory::PARTIAL_REFRESH_BYTE_BUDGET / crate::memory::ESTIMATED_BYTES_PER_ROW / 2;
+        let budget_rows = batch_bytes / crate::memory::ESTIMATED_BYTES_PER_ROW / 2;
         let mut current: Vec<String> = Vec::new();
         let mut rows = 0u64;
         for path in changed {
             context.check()?;
-            let cost = view.rows_for_path(&path)?.max(1);
+            let stored_rows = view.rows_for_path(&path)?;
+            let cost = if stored_rows == 0 {
+                NEW_FILE_ROW_ESTIMATE
+            } else {
+                stored_rows
+            };
             if !current.is_empty() && rows.saturating_add(cost) > budget_rows {
                 batches.push(std::mem::take(&mut current));
                 rows = 0;
@@ -1750,9 +1798,9 @@ fn incremental_partial(
                 .saturating_mul(crate::memory::PARTIAL_REFRESH_MAX_FILE_PERCENT);
     let mut over_budget = if batched {
         // A batch has no share rule; only its own row budget bounds it.
-        !crate::memory::partial_refresh_fits(affected_rows)
+        !refresh_fits(affected_rows)
     } else {
-        share_exceeded || !crate::memory::partial_refresh_fits(affected_rows)
+        share_exceeded || !refresh_fits(affected_rows)
     };
     // Dependents left for the durable repair batches (#2014): referrers here, late dependents below.
     let mut deferred_dependents: Vec<String> = Vec::new();
@@ -1765,7 +1813,7 @@ fn incremental_partial(
         for path in &changed_paths {
             changed_rows = changed_rows.saturating_add(view.rows_for_path(path)?);
         }
-        if crate::memory::partial_refresh_fits(changed_rows) {
+        if refresh_fits(changed_rows) {
             deferred_dependents = ordered
                 .iter()
                 .filter(|path| !changed_only.contains(path.as_str()))
@@ -2029,7 +2077,7 @@ fn incremental_partial(
         affected_rows = affected_rows.saturating_add(view.rows_for_path(&dependent)?);
         late_dependents.push(dependent);
     }
-    if !crate::memory::partial_refresh_fits(affected_rows) {
+    if !refresh_fits(affected_rows) {
         // No full-build fallback for a valid graph (02.3, #2014).
         // Apply the changed files and their referrers now, and record the late dependents in the
         // same transaction; bounded repair batches clear them after the commit.
@@ -2677,7 +2725,8 @@ fn unchanged_generation_response(
     .map(Some)
 }
 
-/// A missing, incompatible or corrupt store is rebuilt in process. When the old store is still
+/// A missing, incompatible or corrupt store is rebuilt in process. A tree of `BATCHED_BUILD_MIN_FILES`
+/// files or more builds in bounded batches and is never deferred. When the old store is still
 /// countable and its rows exceed the full-build budget, the rebuild is deferred with the typed
 /// error and the store left in place. A missing store has no row count and builds under
 /// `full_graph_guard`.
@@ -2693,6 +2742,12 @@ fn defer_oversized_rebuild(db_path: &Path) -> Result<(), BlueprintError> {
     };
     let rows = nodes.saturating_add(edges);
     if crate::memory::full_graph_fits(rows) {
+        return Ok(());
+    }
+    let stored_files: i64 = connection
+        .query_row("SELECT COUNT(*) FROM files", [], |row| row.get(0))
+        .unwrap_or(0);
+    if stored_files.max(0) as usize >= BATCHED_BUILD_MIN_FILES {
         return Ok(());
     }
     let mut error = BlueprintError::new(
@@ -2711,6 +2766,205 @@ fn defer_oversized_rebuild(db_path: &Path) -> Result<(), BlueprintError> {
     Err(error)
 }
 
+/// Fill `generation_leaf` from the `files` table, the identity snapshot and changes callers read.
+fn rebuild_leaf_ledger(
+    connection: &rightkit_db::rusqlite::Connection,
+) -> Result<(), BlueprintError> {
+    let mut statement = connection
+        .prepare(
+            "SELECT path, content_hash FROM files WHERE content_hash IS NOT NULL ORDER BY path",
+        )
+        .map_err(|error| BlueprintError::new("blueprint_build_failed", error.to_string()))?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .map_err(|error| BlueprintError::new("blueprint_build_failed", error.to_string()))?;
+    let mut leaf_files = Vec::new();
+    for row in rows {
+        let (path, content_hash) =
+            row.map_err(|error| BlueprintError::new("blueprint_build_failed", error.to_string()))?;
+        leaf_files.push(crate::merkle_ledger::LedgerFile {
+            path,
+            content_digest: content_hash,
+        });
+    }
+    drop(statement);
+    crate::merkle_ledger::compute_full_ledger(connection, &leaf_files)
+        .map_err(|error| BlueprintError::new("blueprint_build_failed", error.to_string()))?;
+    Ok(())
+}
+
+const BATCHED_BUILD_SEED_DIGEST: &str = "batched-build-in-progress";
+
+/// Files a tree needs before its build is applied in bounded batches instead of one whole graph.
+const BATCHED_BUILD_MIN_FILES: usize = 4_000;
+
+/// Build a large tree without materialising its graph (#635). The tree is scanned by digest only, an
+/// empty generation is sealed that no reader can mistake for current, and every file is applied as
+/// a bounded batch of one staged refresh that publishes with a single commit. `None` when the tree
+/// is small, or its scan is incomplete, and the whole-graph build applies.
+fn batched_full_build(
+    request: &BlueprintRequest,
+    context: &RequestContext,
+    root: &Path,
+    db_path: &Path,
+    verified_reason: VerifiedConstructionReason,
+) -> Result<Option<Value>, BlueprintError> {
+    let scan = graph::scan_repository_digests_with_cancellation(
+        root,
+        &graph::ScanOptions::default(),
+        &context.cancellation,
+    )
+    .map_err(|error| match error {
+        graph::GraphError::Cancelled if context.cancellation.deadline_expired() => {
+            BlueprintError::deadline()
+        }
+        graph::GraphError::Cancelled => BlueprintError::cancelled(),
+        error => BlueprintError::new("blueprint_build_failed", error.to_string()),
+    })?;
+    if scan.files.len() < BATCHED_BUILD_MIN_FILES
+        || scan.traversal_truncated
+        || scan.file_limit_reached
+    {
+        return Ok(None);
+    }
+    context.check()?;
+    let carried_snapshots = if matches!(
+        verified_reason,
+        VerifiedConstructionReason::IncompatibleGeneration
+            | VerifiedConstructionReason::NewerSchema
+    ) && db_path.exists()
+    {
+        store::read_named_snapshots(db_path)
+    } else {
+        Vec::new()
+    };
+    let quarantined_to = quarantine_unusable_store(db_path, verified_reason)?;
+    let graph::ScanReport {
+        files, scope_skips, ..
+    } = scan;
+    let state = match apply_seeded_build(request, context, root, db_path, files) {
+        Ok(state) => state,
+        Err(error) => {
+            remove_unfinished_store(db_path);
+            let _ = record_construction_event(
+                root,
+                request,
+                verified_reason,
+                "failed",
+                None,
+                db_path,
+                quarantined_to.as_deref(),
+            );
+            return Err(error);
+        }
+    };
+    let status = post_apply_status(db_path)?;
+    let _ = store::write_scope_skips(db_path, &status.generation_id, &scope_skips);
+    {
+        let connection = open_store(db_path)?;
+        store::restore_named_snapshots(&connection, &carried_snapshots).map_err(store_error)?;
+        rebuild_leaf_ledger(&connection)?;
+    }
+    crate::memory::release_unused_memory();
+    let summary = BuildSummary {
+        state,
+        source_hash: status.source_hash,
+        complete: status.complete,
+        truncation_reasons: status.truncation_reasons,
+        nodes: status.nodes,
+        edges: status.edges,
+        files: status.files,
+        observation: status.source_observation,
+    };
+    finish_build(
+        request,
+        context,
+        root,
+        db_path,
+        verified_reason,
+        &status.generation_id,
+        quarantined_to.as_deref(),
+        summary,
+    )
+    .map(|mut value| {
+        if let Some(object) = value.as_object_mut() {
+            object.insert("buildMode".into(), json!("batched"));
+        }
+        Some(value)
+    })
+}
+
+/// Seal an empty generation whose observation matches no repository state, then apply every file
+/// as bounded batches. Returns the answer's state: `fresh`, or `stale` while repairs are pending.
+fn apply_seeded_build(
+    request: &BlueprintRequest,
+    context: &RequestContext,
+    root: &Path,
+    db_path: &Path,
+    files: Vec<graph::FileRecord>,
+) -> Result<&'static str, BlueprintError> {
+    let seed = GraphGeneration {
+        schema_version: graph::GRAPH_SCHEMA_VERSION,
+        provider: "native-rust".into(),
+        provider_version: graph::PROVIDER_VERSION.into(),
+        generation_id: format!("xxh128:batched-build-seed-{}", now_unix_ms()),
+        source_hash: String::new(),
+        repo_root: root.to_string_lossy().into_owned(),
+        complete: true,
+        nodes: Vec::new(),
+        edges: Vec::new(),
+        files: Vec::new(),
+        truncation_reasons: Vec::new(),
+        scope_skips: Default::default(),
+    };
+    {
+        let mut connection = open_store(db_path)?;
+        let observation = json!({
+            "sourceClock": Value::Null, "eventKind": Value::Null, "paths": [],
+            "head": Value::Null, "dirty": true, "statusDigest": BATCHED_BUILD_SEED_DIGEST,
+            "sealedAtUnixMs": now_unix_ms(),
+        });
+        store::save_generation_with(
+            &mut connection,
+            &to_store_generation(&seed, observation),
+            |_| Ok(()),
+        )
+        .map_err(store_error)?;
+    }
+    context.check()?;
+    let changed: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
+    let _budget = BatchedBuildBudget::set();
+    let response = incremental_batches(
+        request,
+        context,
+        root,
+        db_path,
+        files,
+        changed,
+        HashSet::new(),
+    )?;
+    Ok(
+        if response.get("state").and_then(Value::as_str) == Some("fresh") {
+            "fresh"
+        } else {
+            "stale"
+        },
+    )
+}
+
+/// Remove the store of a batched build that did not publish, so the next request builds again
+/// instead of reading an empty generation.
+fn remove_unfinished_store(db_path: &Path) {
+    let _ = fs::remove_file(db_path);
+    for suffix in ["-wal", "-shm"] {
+        let mut name = db_path.as_os_str().to_owned();
+        name.push(suffix);
+        let _ = fs::remove_file(PathBuf::from(name));
+    }
+}
+
 fn build_and_publish(
     request: &BlueprintRequest,
     context: &RequestContext,
@@ -2719,9 +2973,6 @@ fn build_and_publish(
     verified_reason: VerifiedConstructionReason,
 ) -> Result<Value, BlueprintError> {
     context.check()?;
-    // One whole-graph materialisation at a time (#635). Taken after any refresh guard, never
-    // before one.
-    let _full_graph = crate::memory::full_graph_guard();
     record_construction_event(
         root,
         request,
@@ -2731,6 +2982,12 @@ fn build_and_publish(
         db_path,
         None,
     )?;
+    if let Some(built) = batched_full_build(request, context, root, db_path, verified_reason)? {
+        return Ok(built);
+    }
+    // One whole-graph materialisation at a time (#635). Taken after any refresh guard, never
+    // before one.
+    let _full_graph = crate::memory::full_graph_guard();
     // Keep graph construction synchronous so no detached worker can outlive
     // this call; its checkpoints observe request cancellation & deadline.
     let graph = match graph::build_generation_with_cancellation(
@@ -2817,45 +3074,68 @@ fn build_and_publish(
     // `files` table so snapshot/changes leaf identity comes from the same
     // table legacy's `identityFromStore` reads (`generation_leaf WHERE
     // kind='file'`), instead of native callers reading `files` directly.
-    {
-        let mut statement = connection
-            .prepare(
-                "SELECT path, content_hash FROM files WHERE content_hash IS NOT NULL ORDER BY path",
-            )
-            .map_err(|error| BlueprintError::new("blueprint_build_failed", error.to_string()))?;
-        let rows = statement
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .map_err(|error| BlueprintError::new("blueprint_build_failed", error.to_string()))?;
-        let mut leaf_files = Vec::new();
-        for row in rows {
-            let (path, content_hash) = row.map_err(|error| {
-                BlueprintError::new("blueprint_build_failed", error.to_string())
-            })?;
-            leaf_files.push(crate::merkle_ledger::LedgerFile {
-                path,
-                content_digest: content_hash,
-            });
-        }
-        drop(statement);
-        crate::merkle_ledger::compute_full_ledger(&connection, &leaf_files)
-            .map_err(|error| BlueprintError::new("blueprint_build_failed", error.to_string()))?;
-    }
+    rebuild_leaf_ledger(&connection)?;
     // The legacy build publishes generated human docs after its graph/store
     // commit. Native builds have the same side effect through the Rust port;
     // `lib_generated_docs` reads the just-published generation directly when
     // retired JSON projection files are absent. A docs conflict is a typed
     // successful result with fallback output, matching the legacy contract.
+    let summary = BuildSummary {
+        state: "fresh",
+        source_hash: graph.source_hash.clone(),
+        complete: graph.complete,
+        truncation_reasons: json!(graph.truncation_reasons),
+        nodes: graph.nodes.len() as u64,
+        edges: graph.edges.len() as u64,
+        files: graph.files.len() as u64,
+        observation,
+    };
     drop(connection);
+    finish_build(
+        request,
+        context,
+        root,
+        db_path,
+        verified_reason,
+        &generation_id,
+        quarantined_to.as_deref(),
+        summary,
+    )
+}
+
+/// What a published build reports about its generation.
+struct BuildSummary {
+    state: &'static str,
+    source_hash: String,
+    complete: bool,
+    truncation_reasons: Value,
+    nodes: u64,
+    edges: u64,
+    files: u64,
+    observation: Value,
+}
+
+/// Record the finished build, generate the opt-in docs and answer. Shared by the whole-graph build
+/// and the batched build of a large tree.
+#[allow(clippy::too_many_arguments)] // one build's identity, reason and summary
+fn finish_build(
+    request: &BlueprintRequest,
+    context: &RequestContext,
+    root: &Path,
+    db_path: &Path,
+    verified_reason: VerifiedConstructionReason,
+    generation_id: &str,
+    quarantined_to: Option<&Path>,
+    summary: BuildSummary,
+) -> Result<Value, BlueprintError> {
     record_construction_event(
         root,
         request,
         verified_reason,
         "succeeded",
-        Some(&generation_id),
+        Some(generation_id),
         db_path,
-        quarantined_to.as_deref(),
+        quarantined_to,
     )?;
     context.check()?;
     // Generated human docs (`docs/` + README pointer) mutate the user's working
@@ -2922,17 +3202,17 @@ fn build_and_publish(
         json!({
             "schemaVersion": 1,
             "operation": request.method.as_str(),
-            "state": "fresh",
+            "state": summary.state,
             "generationId": generation_id,
             "repoRoot": root.to_string_lossy(),
             "storePath": db_path.to_string_lossy(),
-            "sourceHash": graph.source_hash,
-            "complete": graph.complete,
-            "truncationReasons": graph.truncation_reasons,
-            "counts": {"nodes": graph.nodes.len(), "edges": graph.edges.len(), "files": graph.files.len()},
+            "sourceHash": summary.source_hash,
+            "complete": summary.complete,
+            "truncationReasons": summary.truncation_reasons,
+            "counts": {"nodes": summary.nodes, "edges": summary.edges, "files": summary.files},
             "sourceClock": request.input.get("sourceClock").cloned().unwrap_or(Value::Null),
             "eventKind": request.input.get("eventKind").cloned().unwrap_or(Value::Null),
-            "sourceObservation": observation,
+            "sourceObservation": summary.observation,
             "docsResult": docs_value,
         }),
     )
@@ -3131,6 +3411,51 @@ fn record_construction_event(
 // halved, each cut recorded as a `byte_ceiling` omission with its count), then the remaining
 // free-form receipt fields are cut; the response carries `truncated: true` and `byteCeiling`.
 // The answer is never refused for size alone (#601); the limit values are unchanged.
+/// A status answer is never refused for its size (#601): when trimming its receipts cannot bring it
+/// inside the bound, it is reduced to the fields a caller decides on, marked `truncated`.
+fn bounded_status_response(
+    request: &BlueprintRequest,
+    value: Value,
+) -> Result<Value, BlueprintError> {
+    const ESSENTIAL: [&str; 14] = [
+        "schemaVersion",
+        "operation",
+        "state",
+        "fresh",
+        "indexedRevision",
+        "currentHead",
+        "generationId",
+        "sourceHash",
+        "repoRoot",
+        "storePath",
+        "complete",
+        "refreshCommand",
+        "storeModifiedAtMs",
+        "storeAgeSecs",
+    ];
+    let essentials: serde_json::Map<String, Value> = ESSENTIAL
+        .iter()
+        .filter_map(|field| {
+            value
+                .get(*field)
+                .map(|node| ((*field).to_owned(), node.clone()))
+        })
+        .collect();
+    match bounded_generation_response(request, value) {
+        Err(error) if error.code == "blueprint_oversized" => {
+            let mut reduced = Value::Object(essentials);
+            reduced["truncated"] = json!(true);
+            reduced["omissions"] = json!([{
+                "reason": "response_projection",
+                "field": "status_receipts",
+                "count": 1,
+            }]);
+            Ok(reduced)
+        }
+        other => other,
+    }
+}
+
 fn bounded_generation_response(
     request: &BlueprintRequest,
     mut value: Value,
@@ -3468,7 +3793,20 @@ fn status(
         None,
         observation,
     );
+    // A refresh or build that stages its batches leaves a pending label until its single commit;
+    // status reports it from the store, so a rebuild in flight is answered at once, never waited
+    // for (bogusyogi/rightkit#2017).
+    let staged = crate::store_delta::read_staged_refresh(&connection)
+        .map(|paths| !paths.is_empty())
+        .unwrap_or(false);
+    let building = staged
+        && source_observation
+            .as_ref()
+            .and_then(|observation| observation.get("statusDigest"))
+            .and_then(Value::as_str)
+            == Some(BATCHED_BUILD_SEED_DIGEST);
     let state = match freshness.get("freshness").and_then(Value::as_str) {
+        _ if building => "building",
         Some("fresh") => "fresh",
         Some("changed_since_generation") => "stale",
         Some("unknown") => "unknown",
@@ -3605,7 +3943,7 @@ fn status_value(
         "freshnessReceipt": freshness,
         // What brings the graph current, so a stale answer says how to fix it (#601).
         "refreshCommand": match state {
-            "fresh" => Value::Null,
+            "fresh" | "building" => Value::Null,
             "missing" | "corrupt" => json!("pulse blueprint build"),
             _ => json!("pulse blueprint refresh"),
         },
@@ -3701,8 +4039,16 @@ fn architecture_changes(
 ) -> Result<Value, BlueprintError> {
     context.check()?;
     let connection = store::open_store_read_only(db_path).map_err(store_error)?;
-    let (generation, source_observation) = load_current_with_observation(db_path)?;
-    ensure_generation(request, &generation)?;
+    let envelope = store::read_generation_envelope(&connection)
+        .map_err(store_error)?
+        .ok_or_else(|| {
+            BlueprintError::new(
+                "blueprint_store_missing",
+                "no persisted Blueprint generation exists",
+            )
+        })?;
+    let (generation, source_observation) = graph_metadata_from_envelope(envelope)?;
+    ensure_generation_id(request, &generation.generation_id)?;
     let limit = request
         .input
         .get("limit")
@@ -3745,11 +4091,16 @@ fn architecture_changes(
             "generationId".into(),
             json!(generation.generation_id.clone()),
         );
-        let indexed_paths: HashSet<String> = generation
-            .files
-            .iter()
-            .map(|file| file.path.clone())
-            .collect();
+        let indexed_paths: HashSet<String> = {
+            let mut statement = connection
+                .prepare("SELECT path FROM files")
+                .map_err(|error| store_error(StoreError::Sqlite(error)))?;
+            let rows = statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|error| store_error(StoreError::Sqlite(error)))?;
+            rows.collect::<Result<_, _>>()
+                .map_err(|error| store_error(StoreError::Sqlite(error)))?
+        };
         object.insert(
             "freshnessReceipt".into(),
             generation_freshness_receipt(

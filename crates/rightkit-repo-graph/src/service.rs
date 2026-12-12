@@ -1239,6 +1239,7 @@ impl NativeService {
         cancellation: CancellationToken,
     ) -> BlueprintResponse {
         let status_read = matches!(request.method, Operation::Status | Operation::DbStatus);
+        let status_bounds = Bounds::default().for_request(&request);
         if status_read {
             // `status` is a read of the store's envelope and receipts. It never waits for the
             // service to be ready, for a start that is backing off, or for a build in flight
@@ -1252,6 +1253,7 @@ impl NativeService {
                     object.insert("activity".into(), activity);
                 }
             }
+            response.fit_status_to_bounds(status_bounds);
             return response;
         }
         if self.status() != ServiceStatus::Running {
@@ -1598,6 +1600,8 @@ impl OneShotExecutor {
             }
             Err(error) => BlueprintResponse::failure(Some(request_id), error),
         };
+        let mut response = response;
+        response.fit_status_to_bounds(self.bounds.for_request(&request));
         if let Err(error) = response.validate(self.bounds.for_request(&request)) {
             return BlueprintResponse::failure(response.request_id.clone(), error);
         }

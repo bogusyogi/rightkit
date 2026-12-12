@@ -2,7 +2,9 @@
 //! Each is a CONFIGURES edge from the named file (the input) to the naming file (the reader), the
 //! crate's direction for CONFIGURES (the source configures the target: `config.consumers` walks
 //! it out from a config file, and the orientation config section reads the source as the
-//! configurer), so `impact` on the named file lists the file that reads it:
+//! configurer). `impact` walks edges from their target to their source, so each is paired with a
+//! READS edge from the reading file to the named file, and `impact` on the named file lists the
+//! file that reads it:
 //! - `include_str!`, `include_bytes!` and `include!` with a string literal path, relative to the
 //!   file that holds the macro;
 //! - `cargo:rerun-if-changed=` in a `build.rs`, relative to the package directory;
@@ -25,7 +27,7 @@ use crate::graph::FileRecord;
 use crate::model::GraphEdge;
 
 pub const PROVIDER_ID: &str = "blueprint-file-inputs";
-pub const PROVIDER_VERSION: &str = "file-inputs-v2";
+pub const PROVIDER_VERSION: &str = "file-inputs-v3";
 
 fn include_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -173,6 +175,17 @@ impl Edges<'_, '_> {
             kind: "CONFIGURES".into(),
             source: format!("file:{target}"),
             target: Some(format!("file:{}", self.file.path)),
+            generation_id: String::new(),
+            evidence: vec![evidence.clone()],
+        });
+        self.out.push(GraphEdge {
+            id: format!(
+                "edge:READS:file:{}->file:{target}:{PROVIDER_ID}:{relation}",
+                self.file.path
+            ),
+            kind: "READS".into(),
+            source: format!("file:{}", self.file.path),
+            target: Some(format!("file:{target}")),
             generation_id: String::new(),
             evidence: vec![evidence],
         });

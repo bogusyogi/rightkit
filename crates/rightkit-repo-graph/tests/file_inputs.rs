@@ -75,7 +75,9 @@ fn inputs(generation: &GraphGeneration) -> BTreeSet<(String, String, String)> {
     generation
         .edges
         .iter()
-        .filter(|edge| edge.evidence[0]["provider"] == "blueprint-file-inputs")
+        .filter(|edge| {
+            edge.evidence[0]["provider"] == "blueprint-file-inputs" && edge.kind == "CONFIGURES"
+        })
         .map(|edge| {
             assert_eq!(edge.kind, "CONFIGURES");
             assert_eq!(edge.evidence[0]["resolved"], true);
@@ -184,8 +186,11 @@ fn impact_on_package_json_names_the_rust_file_that_embeds_it() {
     let readers: BTreeSet<&str> = generation
         .edges
         .iter()
-        .filter(|edge| edge.kind == "CONFIGURES" && edge.source == "file:package.json")
-        .filter_map(|edge| edge.target.as_deref())
+        .filter(|edge| {
+            edge.kind == "READS" && edge.evidence[0]["provider"] == "blueprint-file-inputs"
+        })
+        .filter(|edge| edge.target.as_deref() == Some("file:package.json"))
+        .map(|edge| edge.source.as_str())
         .collect();
     assert!(
         readers.contains("file:crates/app/src/main.rs"),
