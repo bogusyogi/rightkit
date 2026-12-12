@@ -1,12 +1,23 @@
+import path from "node:path";
 import { spawnSync } from "./background-process.mjs";
-import { requireDoorRun } from "./gate-stages.mjs";
-import { doorContextFor } from "./source-split.mjs";
+import { readGateStored, GATE_STORED_STAGES } from "./gate-release-admission.mjs";
 
-export function doorRefusal({ cwd = process.cwd(), env = process.env, command = "this build step", run = spawnSync, alive } = {}) {
-  let context;
-  try { context = doorContextFor({ cwd, env, run }); } catch (error) { return `${command}: ${error.code ?? "RK_SOURCE_SPLIT"}: ${error.message}`; }
-  if (!context) return `${command} runs only in a git checkout, through the one door: rightkit-gate --to <stage>`;
-  return requireDoorRun({ env, commonDir: context.commonDir, commit: context.commit, command, ...(alive ? { alive } : {}) });
+// The door check of a release command (bogusyogi/orthic#36 RK-03): the command runs only when the managed, pinned gate's `gate stored` answers
+// for the exact current commit (HEAD of a clean tracked tree) at a stage at least as strong as `stage`. The run record RK_GATE_RUN is gone; nothing
+// in the environment admits a command. `readStored` is the injection point for a stand-in gate (never RK_GATE); `managedGate`, `spawn` and
+// `readFile` pass through to the reader. Returns a sentence naming what to run, or null.
+export function doorRefusal({ cwd = process.cwd(), env = process.env, command = "this build step", stage = "check", run = spawnSync, readStored = readGateStored, ...gate } = {}) {
+  const next = `run \`rightkit-gate --to ${stage}\` for this commit first`;
+  if (!GATE_STORED_STAGES.includes(stage)) return `${command}: unknown door stage ${JSON.stringify(stage)} (one of ${GATE_STORED_STAGES.join(", ")})`;
+  const git = (args) => { const r = run("git", args, { cwd, encoding: "utf8", windowsHide: true }); return r.status === 0 ? String(r.stdout ?? "").trim() : null; };
+  const top = git(["rev-parse", "--show-toplevel"]);
+  const commit = top ? git(["rev-parse", "HEAD"]) : null;
+  if (!top || !/^[0-9a-f]{40}$/.test(commit ?? "")) return `${command} runs only in a git checkout with a commit, once the gate has stored that commit at stage ${stage}: ${next}`;
+  const dirty = git(["status", "--porcelain", "--untracked-files=no"]);
+  if (dirty === null || dirty !== "") return `${command} admits only a clean tracked tree at the exact stored commit; this checkout has uncommitted changes to tracked files: commit them, then ${next}`;
+  const stored = readStored({ commit, to: stage, requireOutputs: false, repo: path.resolve(top), env, ...gate });
+  if (stored.ok === true) return null;
+  return `${command} needs the gate to have stored commit ${commit} at stage ${stage} or stronger (${(stored.problems ?? ["no answer"]).slice(0, 3).join("; ")}): ${next}`;
 }
 
 export function requireDoor(command, options = {}) {
