@@ -18,7 +18,7 @@
 //! real provider-catalog resolver into (see the wiring note below). When
 //! present, [`ActiveModelCompactionSummarizer`] resolves `binding.primary`
 //! first and walks `binding.fallbacks` in order on resolution or summarizer
-//! failure, exactly mirroring pi's retry-wrapped fallback chain. Only when no
+//! failure, retrying the summary call like pi's completeSummarization. Only when no
 //! resolver is injected -- or every slug in the chain fails to resolve -- does
 //! it fall back to the passed-in chat `llm`, which keeps every existing
 //! caller (including every test in this module) fail-closed-safe rather than
@@ -144,7 +144,7 @@ struct ActiveModelCompactionSummarizer {
 
 impl ActiveModelCompactionSummarizer {
     /// Ordered candidate slugs for this binding: primary, then each
-    /// fallback in order -- mirrors pi's `completeSimpleWithRetries` chain.
+    /// fallback in order -- mirrors pi's `completeSimple` + `retryAssistantCall`.
     fn candidate_slugs(&self) -> impl Iterator<Item = &'static str> + '_ {
         std::iter::once(self.binding.primary).chain(self.binding.fallbacks.iter().copied())
     }
@@ -154,7 +154,7 @@ impl ActiveModelCompactionSummarizer {
     /// injected resolver in order, advancing one slug per attempt so a
     /// summarizer failure on the primary route retries against the next
     /// fallback rather than hammering the same route -- mirroring pi's
-    /// `completeSimpleWithRetries` fallback chain. Falls back to the
+    /// `completeSimple` + `retryAssistantCall`. Falls back to the
     /// chat-turn client once no resolver is wired, the attempt index runs
     /// past the last configured slug, or every remaining slug fails to
     /// resolve.
@@ -259,7 +259,7 @@ impl FallibleSummarizer for ActiveModelCompactionSummarizer {
         for attempt in 0..MAX_COMPACTION_ATTEMPTS {
             // Re-resolve per attempt so a route that fails to resolve (or a
             // summarizer error below) walks to the next fallback slug on
-            // retry, matching pi's retry-wrapped fallback chain rather than
+            // retry, matching pi's retry-wrapped summary call rather than
             // pinning one client for the whole call.
             let client = self.resolve_client(attempt).await;
             let response = match client.complete_with_metadata(&request, &metadata).await {

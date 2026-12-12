@@ -356,7 +356,7 @@ impl CompactionProjectionRecord {
 // `codex-rs/thread-store/src/local/rollout_lineage.rs`:
 //   - `RolloutLineageSegment` -> `CompactionLineageSegment`
 //   - `RolloutLineage`        -> `CompactionRolloutLineage`
-//   - `truncate_at` / `segment_index_for_ordinal` / `validate_cutoff_bounds`
+//   - `truncate_at` / `segment_index_for_ordinal` / `validate_cutoff_byte_offset` (here `validate_cutoff_bounds`)
 //     / `malformed_lineage` lifted verbatim, adapting only the donor's
 //     thread-store types (absent from the host app) to the host app's own
 //     `CompactionProjectionRecord` + `TranscriptMessage`:
@@ -367,7 +367,7 @@ impl CompactionProjectionRecord {
 //         `byte_length` instead of read from the file at truncate time, so
 //         `truncate_at` is sync rather than async — no filesystem IO in
 //         the host app's model).
-//       * `HistoryPosition`          -> `CompactionHistoryPosition`
+//       * `HistoryPosition` (`codex-rs/protocol/src/protocol.rs`) -> `CompactionHistoryPosition`
 //     The algorithm — ordered immutable segments, a crash-safe `truncate_at`
 //     that cuts the segment list at a fork position and validates the cutoff
 //     bounds before committing the cut — is preserved byte-for-byte.
@@ -459,7 +459,7 @@ impl CompactionRolloutLineage {
     /// Crash-safe truncation at a fork position.
     ///
     /// Lifted from codex's `RolloutLineage::truncate_at`. The donor reads the
-    /// forked segment's rollout file length inside `validate_cutoff_bounds`;
+    /// forked segment's rollout file length inside `validate_cutoff_byte_offset`;
     /// here `byte_length` is precomputed on the segment, so no IO occurs and
     /// the method is sync. The cut is only committed after the bounds check
     /// succeeds, so a failed truncate leaves the caller's lineage intact.

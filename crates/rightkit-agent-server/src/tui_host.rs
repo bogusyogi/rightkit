@@ -1218,7 +1218,7 @@ fn humanize_generic_summary(call_name: &str, summary: &str) -> String {
 
 /// Build the typed preview the approval overlay renders for a canonical
 /// `toolApprovalRequested` call. A literal shell-command argument yields the
-/// donor `Exec` preview; a unified-diff or whole-file write yields the donor
+/// Codex `Exec` preview; a unified-diff or whole-file write yields the Codex
 /// `Patch` diff preview. Unknown tools, absent arguments, and malformed JSON
 /// degrade to the `Generic` description — no preview may fabricate an action
 /// the wire did not name. `ApprovalRequest::new` re-sanitizes every string,
@@ -2965,7 +2965,7 @@ impl SessionState {
                 policy_source,
             } => {
                 // Rich wire payload: the nested call's name/argumentsJson
-                // become the donor Exec/Patch preview instead of a flattened
+                // become the Codex Exec/Patch preview instead of a flattened
                 // Generic description. Identity, dedup, session binding and
                 // the input quarantine are identical to the free-text path.
                 let kind = approval_kind_for_call(
@@ -2995,7 +2995,7 @@ impl SessionState {
                     .retain(|(session, id)| session != &self.active_session || id != request_id);
                 self.approval_overlay
                     .resolve_external(&self.active_session, request_id);
-                // Settled approvals get the donor decision-cell record in
+                // Settled approvals get the Codex approval-decision cell in
                 // the transcript; the summary is read back off the timeline
                 // entry the request event already folded in.
                 let (timeline_summary, already_recorded) = self
@@ -4062,7 +4062,7 @@ pub async fn drive(host: impl TurnHost) -> i32 {
     });
     // Launch-at-cursor (Codex `tui.rs` init, donor commit
     // 3074be908ac7f270b1b4781f2f8c55662067b96a, Apache-2.0): read the cursor
-    // BEFORE `spawn_input_thread` below starts -- a running input reader
+    // BEFORE the input reader below starts -- a running input reader
     // would race the CPR reply. On Windows this is a console-API read that
     // never touches stdin; on Unix it is crossterm's own poll-bounded
     // query, so it cannot hang indefinitely. A failure or timeout falls
@@ -11051,7 +11051,7 @@ fn render(
     // One place owns the transition, in this order:
     //   1. mode changes swap the real alternate screen;
     //   2. a viewport that grew past the terminal bottom scrolls the screen
-    //      so the rows it displaces land in real scrollback (donor
+    //      so the rows it displaces land in real scrollback (Codex
     //      `grow_viewport`) — this also covers the launch overflow, where
     //      the launch cursor left fewer free rows than the viewport needs;
     //   3. the released bands of the old footprint are erased, sparing the
@@ -11551,7 +11551,7 @@ fn render(
                         // Stage-3 overlays draw last, over the live region:
                         // the route picker fills the status band; the
                         // approval modal anchors its own box to the bottom
-                        // of the area it is given (donor bottom-pane style).
+                        // of the area it is given (Codex bottom-pane style).
                         if let Some(picker) = session.model_picker.as_mut() {
                             frame
                                 .render_widget(rightkit_terminal_ui::ratatui::widgets::Clear, status_area);
