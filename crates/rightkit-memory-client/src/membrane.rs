@@ -636,7 +636,7 @@ impl MembraneCli {
     /// The first candidate of [`candidates`], unverified; `None` when no payload is on the
     /// machine. Touches the filesystem only. [`locate_verified`] is what decides whether it runs.
     pub fn locate() -> Option<PathBuf> {
-        candidates(&LocatorRoots::installed())
+        candidates(&crate::backend::native::locator_roots())
             .into_iter()
             .next()
             .map(|candidate| candidate.binary)
@@ -1821,7 +1821,7 @@ pub fn verify_candidates(
 
 /// Find the installed payload and verify it (R20).
 pub fn locate_verified() -> Result<VerifiedPayload, PayloadRefusal> {
-    verify_candidates(&candidates(&LocatorRoots::installed()))
+    verify_candidates(&candidates(&crate::backend::native::locator_roots()))
 }
 
 #[cfg(test)]

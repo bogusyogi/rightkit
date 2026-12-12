@@ -1,4 +1,10 @@
 # Changelog
+## 0.2.1
+- The process-wide `MembraneHandle::shared()` is no longer found once and kept (rightkit#1985, coderight#267). While no payload is on the machine it looks again on each call, so a Membrane installed after the process started binds without a restart.
+  - New `MembraneHandle::refresh()` looks again and rebinds when the payload or its refusal changed; `MembraneHandle::epoch()` and `shared_with_epoch()` give the binding's epoch, which rises on each rebind.
+  - New `BindingState` (`Unbound`, `Bound`, `Refused`) and `MembraneHandle::binding_state()`.
+  - `blueprint_search` goes through the shared handle (refreshed on each call) instead of `MembraneCli::backend()`.
+- New `MembraneHandle::use_locator_roots()` lets an embedding host set where the payload is looked for; `locate` and `locate_verified` follow it. A payload replaced at the same path (size or mtime changed) is verified again on `refresh()`.
 
 ## 0.2.0
 

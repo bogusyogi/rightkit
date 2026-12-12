@@ -33,7 +33,7 @@ use crate::membrane::{
 use async_trait::async_trait;
 use serde_json::Value;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Error text for operations Pulse's CLI does not expose yet.
@@ -58,6 +58,7 @@ enum Inner {
     /// on first use.
     Located {
         candidates: Vec<PayloadCandidate>,
+        stamps: Vec<Option<(u64, Option<SystemTime>)>>,
         resolved: OnceLock<Result<Resolved, PayloadRefusal>>,
     },
     /// No payload is on the machine.
@@ -70,6 +71,7 @@ impl Inner {
             Inner::Located {
                 candidates,
                 resolved,
+                ..
             } => Some(resolved.get_or_init(|| {
                 verify_candidates(candidates).map(|payload| Resolved {
                     cli: MembraneCli::new(payload.binary.clone()),
@@ -114,6 +116,55 @@ impl Inner {
     }
 }
 
+/// Where a handle stands: no payload on the machine, bound to a verified one, or a payload that
+/// was found and refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindingState {
+    Unbound,
+    Bound,
+    Refused,
+}
+
+#[derive(Clone)]
+struct Shared {
+    handle: MembraneHandle,
+    epoch: u64,
+}
+
+static SHARED: RwLock<Option<Shared>> = RwLock::new(None);
+static ROOTS: RwLock<Option<LocatorRoots>> = RwLock::new(None);
+
+pub(crate) fn locator_roots() -> LocatorRoots {
+    ROOTS
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_else(LocatorRoots::installed)
+}
+
+fn epoch_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(1, |since| (since.as_millis() as u64).max(1))
+}
+
+fn file_stamp(binary: &Path) -> Option<(u64, Option<SystemTime>)> {
+    let meta = std::fs::metadata(binary).ok()?;
+    Some((meta.len(), meta.modified().ok()))
+}
+
+fn shared_slot() -> (MembraneHandle, u64) {
+    if let Some(held) = SHARED.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        return (held.handle.clone(), held.epoch);
+    }
+    let mut slot = SHARED.write().unwrap_or_else(|e| e.into_inner());
+    let held = slot.get_or_insert_with(|| Shared {
+        handle: MembraneHandle::connect(),
+        epoch: epoch_now(),
+    });
+    (held.handle.clone(), held.epoch)
+}
+
 /// Shared, cheaply cloneable access to the located `membrane` binary.
 #[derive(Clone)]
 pub struct MembraneHandle {
@@ -125,12 +176,17 @@ impl MembraneHandle {
     /// then the shared runtime. Touches the filesystem only; the payload is verified (owner,
     /// artifact, protocol) lazily on first call, and nothing unverified is run.
     pub fn connect() -> Self {
-        let candidates = candidates(&LocatorRoots::installed());
+        let candidates = candidates(&locator_roots());
         let inner = if candidates.is_empty() {
             Inner::Off
         } else {
+            let stamps = candidates
+                .iter()
+                .map(|candidate| file_stamp(&candidate.binary))
+                .collect();
             Inner::Located {
                 candidates,
+                stamps,
                 resolved: OnceLock::new(),
             }
         };
@@ -139,11 +195,121 @@ impl MembraneHandle {
         }
     }
 
-    /// The one process-wide handle: a single discovery and a single `membrane where` check,
-    /// shared by the memory backend, `DaemonState.membrane` and the transcript exporter.
+    /// For an embedding host that keeps its payloads in folders of its own: discovery for
+    /// [`Self::connect`] and the process-wide handle reads `roots` instead of the machine's
+    /// installed locations. Every payload found there is still verified (owner, artifact,
+    /// protocol) before it runs. Takes effect at the next [`Self::refresh`].
+    pub fn use_locator_roots(roots: LocatorRoots) {
+        *ROOTS.write().unwrap_or_else(|e| e.into_inner()) = Some(roots);
+    }
+
+    /// The one process-wide handle, shared by the memory backend, `DaemonState.membrane` and the
+    /// transcript exporter. While no payload is on the machine each call looks again (the
+    /// filesystem only), so a Membrane that installs after this process started is picked up
+    /// without a restart. A payload that was found, verified or refused is kept until
+    /// [`Self::refresh`] rebinds it.
     pub fn shared() -> Self {
-        static SHARED: OnceLock<MembraneHandle> = OnceLock::new();
-        SHARED.get_or_init(Self::connect).clone()
+        Self::shared_with_epoch().0
+    }
+
+    /// The process-wide handle and the epoch it is bound under, read together.
+    pub fn shared_with_epoch() -> (Self, u64) {
+        let (handle, epoch) = shared_slot();
+        if handle.is_off() {
+            return Self::rebind();
+        }
+        (handle, epoch)
+    }
+
+    /// The epoch of the process-wide binding: a Unix-millisecond stamp, never 0, that rises on
+    /// every rebind and does not change while the binding holds.
+    pub fn epoch() -> u64 {
+        Self::shared_with_epoch().1
+    }
+
+    /// Look for the payload again and return the process-wide handle. A binding that has not
+    /// changed (still absent, the same payload still in use, or the same refusal) is kept as it
+    /// is and its epoch stays. Any other change swaps the handle and raises the epoch.
+    pub fn refresh() -> Self {
+        Self::rebind().0
+    }
+
+    fn rebind() -> (Self, u64) {
+        let (current, epoch) = shared_slot();
+        let fresh = Self::connect();
+        if current.same_binding_as(&fresh) {
+            return (current, epoch);
+        }
+        let fresh_identity = fresh.identity();
+        let unchanged = current.identity() == fresh_identity;
+        let mut slot = SHARED.write().unwrap_or_else(|e| e.into_inner());
+        if unchanged {
+            *slot = Some(Shared {
+                handle: fresh.clone(),
+                epoch,
+            });
+            return (fresh, epoch);
+        }
+        let next = slot
+            .as_ref()
+            .map_or_else(epoch_now, |held| epoch_now().max(held.epoch + 1));
+        *slot = Some(Shared {
+            handle: fresh.clone(),
+            epoch: next,
+        });
+        (fresh, next)
+    }
+
+    fn same_binding_as(&self, other: &Self) -> bool {
+        match (&*self.inner, &*other.inner) {
+            (Inner::Off, Inner::Off) => true,
+            (
+                Inner::Located {
+                    candidates: held,
+                    stamps: held_stamps,
+                    resolved,
+                },
+                Inner::Located {
+                    candidates, stamps, ..
+                },
+            ) => {
+                held == candidates
+                    && held_stamps == stamps
+                    && !matches!(resolved.get(), Some(Err(_)))
+            }
+            _ => false,
+        }
+    }
+
+    fn identity(&self) -> (BindingState, Option<String>) {
+        match self.binding_state() {
+            BindingState::Unbound => (BindingState::Unbound, None),
+            BindingState::Bound => (
+                BindingState::Bound,
+                self.verified_payload().map(|payload| {
+                    payload
+                        .artifact_digest
+                        .unwrap_or_else(|| payload.binary.display().to_string())
+                }),
+            ),
+            BindingState::Refused => (BindingState::Refused, self.off_reason()),
+        }
+    }
+
+    /// Whether this handle is bound to a verified payload, found none, or was refused. May run
+    /// the verification (bounded).
+    pub fn binding_state(&self) -> BindingState {
+        match &*self.inner {
+            Inner::Off => BindingState::Unbound,
+            Inner::Cli { .. } => match self.inner.backend() {
+                Ok(_) => BindingState::Bound,
+                Err(_) => BindingState::Refused,
+            },
+            Inner::Located { .. } => match self.inner.resolved() {
+                Some(Ok(_)) => BindingState::Bound,
+                _ => BindingState::Refused,
+            },
+        }
     }
 
     /// The verified adapter, or `None` when no payload is present or it failed verification.

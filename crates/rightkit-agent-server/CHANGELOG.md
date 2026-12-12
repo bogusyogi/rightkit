@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.6
+
+The Membrane binding decision follows the handle's epoch (rightkit#1985, coderight#267). Requires `rightkit-memory-client` 0.2.1.
+
+- `current_decision` looks at the process-wide Membrane handle again and names the handle's epoch, not the process start time. A Membrane that installs, goes, or is refused and then verifies after the process started changes the decision and raises the epoch, with no restart.
+
 ## 0.3.5
 
 Harness calibration, first part (bogusyogi/orthic#42 HRN-5). Additive; with the new options off the prompts are byte for byte those of 0.3.4. Requires `rightkit-agent-engine-core` 0.2.3 and `rightkit-agent-coding-tools` 0.2.3.

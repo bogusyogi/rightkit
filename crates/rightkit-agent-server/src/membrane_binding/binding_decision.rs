@@ -2,8 +2,10 @@
 //!
 //! The decision is made from what the neutral locator in `rightkit-memory-client` verified
 //! (R20, rightkit#2101): [`TrustCheckV1`] is its trust check, and a bound decision carries the
-//! digest of the verified artifact. One decision holds for a runtime epoch, which is the life of
-//! this process: the payload is located and verified once. A request receipt
+//! digest of the verified artifact. One decision holds for a runtime epoch, which is the epoch of
+//! the process-wide Membrane handle's binding: it holds while the payload found and verified does
+//! not change, and rises when the handle rebinds (a Membrane that installs, goes, or is refused
+//! and then verifies), with no restart. A request receipt
 //! (`ContextReceiptV1`) names the epoch when `host_options::membrane_binding_receipts` is on.
 //! The identity a delegated agent carries is not here: it returns with MBR-3, its first caller.
 
@@ -145,21 +147,19 @@ pub(crate) fn install_membrane_host_checks() {
     );
 }
 
-/// This process's runtime epoch: when it first asked, in Unix milliseconds. Never 0.
+/// The epoch of the process-wide Membrane handle's binding, in Unix milliseconds. Never 0; it
+/// rises when the handle rebinds.
+#[cfg(test)]
 fn runtime_epoch() -> u64 {
-    static EPOCH: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *EPOCH.get_or_init(|| {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(1, |since| (since.as_millis() as u64).max(1))
-    })
+    rightkit_memory_client::backend::MembraneHandle::epoch()
 }
 
-/// The binding decision of this runtime epoch, from the one process-wide Membrane handle. May
-/// run the handle's verification the first time (bounded); after that it reads what was found.
+/// The binding decision of the current epoch, from the one process-wide Membrane handle, looked
+/// at again first so a payload that appeared, went or changed since the last call rebinds. May
+/// run the handle's verification when the binding changed (bounded).
 pub(crate) fn current_decision() -> BindingDecisionV1 {
-    let handle = rightkit_memory_client::backend::MembraneHandle::shared();
-    let epoch = runtime_epoch();
+    rightkit_memory_client::backend::MembraneHandle::refresh();
+    let (handle, epoch) = rightkit_memory_client::backend::MembraneHandle::shared_with_epoch();
     if let Some(payload) = handle.verified_payload() {
         return match TrustCheckV1::from(payload.trust).refusal() {
             None => BindingDecisionV1::bound(epoch, payload.artifact_digest),
