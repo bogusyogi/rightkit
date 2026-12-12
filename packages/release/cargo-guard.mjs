@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { resolveSharedCacheRoot, resolveStableRoot } from "./cache-policy.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
+import { gateStepEnvironment, underGateStep } from "./gate-step-env.mjs";
 import { brokerClientRoute } from "./managed-cargo.mjs";
 import { runHeavyCommand } from "./heavy-command.mjs";
 
@@ -180,6 +181,9 @@ function assertInsideCache(candidate, cacheRoot, label, { cwd, platform }) {
 export function cargoCacheEnvironment(args, {
   env = process.env, cwd = process.cwd(), platform = process.platform, exists = existsSync, isBrokerHost = brokerManagedHost,
 } = {}) {
+  // A step the RustRight gate runs: the gate's stand-in wrapper and its target folder stand, outside the shared cache
+  // root, and no sccache name is set (orthic#36 item 140). The guard marker is still set so a nested call sees it.
+  if (underGateStep(env)) return { ...gateStepEnvironment(env, env), RIGHTSUITE_CARGO_CACHE_GUARD: "1" };
   const paths = pathApi(platform);
   const cacheRoot = resolveSharedCacheRoot({ platform, env });
   const projectRoot = cargoProjectRoot(args, { cwd, platform, exists });

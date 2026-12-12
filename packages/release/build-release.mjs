@@ -40,6 +40,7 @@ import { signingReceiptPath } from "./signing-receipts.mjs";
 import { MEDIA_SIDECAR_RECEIPT_NAME, validateMediaSidecarConfig, validateMediaSidecarReceipt, windowsSidecarSigningProblems } from "./media-sidecar.mjs";
 import { validateNotarizationReceipt } from "./macos-notarization.mjs";
 import { brokerManagedHost } from "./cargo-contract.mjs";
+import { settleBuildEnvironment, underGateStep } from "./gate-step-env.mjs";
 import { ensureLegacyTargetLink, resolveReleaseCacheMode } from "./release-cache-mode.mjs";
 import { resolveTargetRoot } from "./cargo-target.mjs";
 import { assertNsisInPlaceUpgradeContract } from "./nsis-upgrade-contract.mjs";
@@ -283,7 +284,8 @@ try {
   const sharedLayout = cacheMode === "shared"
     ? resolveCacheLayout({ cacheRoot: sharedCacheRoot, platform, architecture: cacheIdentity.architecture, app: config.app, fingerprint: cacheKey, kind: "release" })
     : undefined;
-  if (cacheMode === "shared") assertSccacheVersion(toolVersions.sccache);
+  // A gate step compiles behind the gate's own stand-in, so it asks for no sccache (item 140).
+  if (cacheMode === "shared" && !underGateStep(process.env)) assertSccacheVersion(toolVersions.sccache);
 
   const preflight = buildPreflight({ config, configPath, appRoot, repoRoot: layout.repoRoot, platform, nativeLayout, target, pinnedCargoLocks, releaseSource, sourceRoot, artifactPaths: splitDeferred ? { mode: "split", boundTargets: [] } : artifactPaths });
   const preflightBlockers = preflightFailures(preflight);
@@ -309,22 +311,10 @@ try {
     RIGHTKIT_MANAGED_ROOT: resolveManagedRoot({ env: process.env }),
     RIGHT_RELEASE_ARTIFACT_DIR: resolveArtifactDir({ app: config.app, version: config.version, managedRoot: resolveManagedRoot({ env: process.env }) }),
   });
-  const env = swiftPlan ? swiftPlan.sanitizeEnv(baseEnv) : baseEnv;
-  if (brokerTarget) {
-    for (const name of ["CARGO_HOME", "CARGO_TARGET_DIR", "RUSTC_WRAPPER", "SCCACHE_DIR", "SCCACHE_BASEDIRS", "SCCACHE_CACHE_SIZE", "RUSTFLAGS"]) {
-      delete env[name];
-    }
-  }
-  if (splitSource && !brokerTarget) {
-    for (const name of ["CARGO_HOME", "RUSTC_WRAPPER", "SCCACHE_DIR", "SCCACHE_BASEDIRS", "SCCACHE_CACHE_SIZE", "SCCACHE_IGNORE_SERVER_IO_ERROR"]) {
-      if (typeof process.env[name] === "string" && process.env[name] !== "") env[name] = process.env[name];
-      else delete env[name];
-    }
-    if (typeof process.env.CARGO_TARGET_DIR === "string" && path.isAbsolute(process.env.CARGO_TARGET_DIR)) env.CARGO_TARGET_DIR = process.env.CARGO_TARGET_DIR;
-  }
-  if (cacheMode !== "shared") delete env.RIGHT_RELEASE_CACHE_OWNER;
+  // Under a gate step the gate's RUSTC_WRAPPER, CARGO_TARGET_DIR and CARGO_HOME stand, in every cache mode and for the Swift
+  // and iOS plans, and no SCCACHE_* name is set (orthic#36 item 140; gate-step-env.mjs). Outside one the rule is unchanged.
+  const env = settleBuildEnvironment(swiftPlan ? swiftPlan.sanitizeEnv(baseEnv) : baseEnv, { hostEnv: process.env, brokerTarget, splitSource, cacheMode, sccacheInstalled: () => commandExists("sccache"), isAbsolute: path.isAbsolute });
   if (cacheMode === "shared" && env.RIGHT_RELEASE_CACHE_OWNER !== "rightkit-v2") fail("shared cache ownership token was not configured");
-  if (cacheMode !== "shared" && !commandExists("sccache")) delete env.RUSTC_WRAPPER;
   const { decision: heavyDecision, slot: runSlot } = acquireRunHeavySlot({ env: process.env, brokerHost: brokerManagedHost(process.env) });
   heavyDecisionOfRun = heavyDecision;
   if (runSlot) heavySlot = runSlot;
