@@ -1,0 +1,28 @@
+[package]
+name = "rightkit-feedback"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.98.0"
+description = "Shared feedback transport: endpoint configuration, message and optional contact validation, a per-submission id, the diagnostics archive, and the 202 report id, with diagnostic-upload failures reported separately."
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+repository = "https://github.com/bogusyogi/rightkit"
+keywords = ["feedback", "diagnostics", "transport"]
+categories = ["web-programming::http-client"]
+include = ["src/**", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE-MIT", "LICENSE-APACHE"]
+
+[lib]
+name = "rightkit_feedback"
+path = "src/lib.rs"
+
+[dependencies]
+rightkit-crash = { version = "0.4.2", path = "../rightkit-crash" }
+rightkit-http = { version = "0.4.0", default-features = false, features = ["gzip"], path = "../rightkit-http" }
+rightkit-logs = { version = "0.4.0", path = "../rightkit-logs" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+serde_json = { version = "1" }
+http = { version = "1" }
+
+[package.metadata.rightkit]
+continuous = false
+continuous_reason = "network transport only: one blocking request per call, spawns no continuous work"

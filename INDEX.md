@@ -8,11 +8,11 @@ Version columns: **Source** is the manifest version. **Published** is the latest
 
 Flags: `ok` means source, published and staged agree. `staged, not yet published` is in-flight work. `private` has no registry record by design. `MISMATCH` needs a release decision.
 
-Flagged mismatches: 1.
+Flagged mismatches: 2.
 
 The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `rustright`; its old `rightkit` alias is retired); it is not part of this inventory. `packages/build-control-policy` keeps the agent permission hooks.
 
-## Rust crates (250)
+## Rust crates (251)
 
 | Crate | Registry | Source | Published | Staged | Flag | Owns | What it is |
 |---|---|---|---|---|---|---|---|
@@ -143,6 +143,7 @@ The build broker is the Rust RustRight product (`bogusyogi/rustright`, binary `r
 | `rightkit-evidence-governance` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | evidence-governance | Evidence governance: certification, judgment dispatch and lifecycle receipts over evidence contracts |
 | `rightkit-evidence-report` | crates.io | 0.1.1 | 0.1.1 | 0.1.1 | ok | evidence-report | Evidence reports: findings report rendering to JSON, SARIF, Markdown and HTML |
 | `rightkit-feed` | crates.io | 0.1.0 | 0.1.0 | 0.1.0 | ok | feed-parse | RSS 2.0, RSS 1.0 and Atom feed parser: tolerant, bounded, DOCTYPE skipped, only the five predefined and numeric entities, guid/link/title/date/summary extraction. |
+| `rightkit-feedback` | crates.io | 0.1.0 | none recorded |  | **MISMATCH public package has no release record** | feedback-transport | Shared feedback transport: endpoint configuration, message and optional contact validation, a per-submission id, the diagnostics archive, and the 202 report id, with diagnostic-upload failures reported separately. |
 | `rightkit-ffmpeg` | crates.io | 0.3.5 | 0.3.5 | 0.3.5 | ok | media-pipelines | Verified FFmpeg artifact and lifecycle primitives for Right Suite media pipelines. |
 | `rightkit-file-watch` | crates.io | 0.4.4 | 0.4.4 | 0.4.4 | ok | file-watching | Filesystem watching for Right Suite apps: ref-counted async subscribers, debounced file-set and directory watchers, and rename-storm coalescing. |
 | `rightkit-fs` | crates.io | 0.5.3 | 0.5.3 | 0.5.3 | ok | safe-filesystem | Safe state directories, atomic writes, cross-process locks, owner-only files, and stable file identity for applications. |
