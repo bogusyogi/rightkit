@@ -15,7 +15,9 @@
 // start, with the start in `dispatch`. That is a started run, not a green one. The door finds that run by the
 // gate's `run_id`, which the workflow puts in its run name, and waits for its conclusion. The whole command has
 // one budget (DOOR_BUDGET_S), given to `gate run` and `gate wait` as the time left. Nothing is retried. When the time
-// runs out the door cancels the jobs its own request queued (never another request's) and is 2; a CI run already
+// runs out the door cancels the jobs its own request queued (never another request's) and is 2, but only jobs it was told of: when the
+// CLI's ask itself timed out (Class A or the wait still going) there is no answer and nothing to cancel, and the service may still start
+// jobs or CI. A CI run already
 // started is not cancelled, and asking again for the same commit reads the same run.
 //
 // The door takes only the flags it acts on (bogusyogi/orthic#36 RK-01): any other flag or word is 2 with nothing
@@ -41,6 +43,8 @@ export const DOOR_BUDGET_S = 55 * 60;
 // A request that timed out is looked up by its id this many times, one second apart: the service writes its answer
 // just after the CLI stopped waiting.
 export const REQUEST_POLLS = 10;
+// A busy answer is followed by one more asking after the held jobs pass; the door stops after this many askings in all.
+export const MAX_ASKS = 5;
 // A started run is listed by GitHub within seconds; a run not listed in this long cannot be told apart.
 export const CI_FIND_S = 3 * 60;
 export const CI_POLL_S = 20;
@@ -52,9 +56,9 @@ const REFUSED_FLAGS = Object.freeze({
   "--all-units-exception": "the RustRight gate checks the whole repository; there is nothing to except",
   "--worktree": "the gate builds a commit, never a working folder",
 });
-// Flags of the retired unit gate. The gate takes a workspace id from gate.json, or nothing for the whole commit.
+// Flags of the retired unit gate. The gate takes a workspace id, or nothing for the whole commit.
 const RETIRED_FLAGS = Object.freeze(["--unit", "--units-file", "--changed", "--base", "--receipt-dir", "--receipt-out", "--platform", "--nonce"]);
-const RETIRED_HINT = "pass --workspace <id> from gate.json, or nothing for the whole commit";
+const RETIRED_HINT = "pass --workspace <id> (a root crate is `crate-<name>`, made by the owner step list: splitRootByCrate in packages/release/gate/scan-steps.mjs; any other id is a workspace of the repository's gate.json), or nothing for the whole commit";
 // The flags the door reads; each takes one value. `--rule-tier` is judged here for `check` (compile only) and is not passed on: compile is what the gate runs.
 const VALUE_FLAGS = Object.freeze(["--to", "--repo", "--commit", "--workspace", "--rule-tier"]);
 
@@ -220,57 +224,71 @@ function runGate(argv, { cwd = process.cwd(), env = process.env, platform = proc
   const deadline = startedAt + DOOR_BUDGET_S * 1000;
   const left = () => Math.max(0, Math.ceil((deadline - now()) / 1000));
   const ctx = { gate, repo, env, spawn, out, err, sleep, left };
-  // R2: never pass --nonce to the Go gate.
-  const args = [hosted ? "ci" : "run", repo, "--to", GO_STAGES[stage], "--commit", commit, "--json"];
-  for (const workspace of workspaces) args.push("--workspace", workspace);
-  // Not on hosted CI: there `gate ci` ends its jobs at its own timeout, and the door ends nothing.
-  if (!hosted) args.push("--timeout", String(Math.max(1, left())));
-  const r = spawn(gate, args, spawnOptions(repo, env));
-  if (r.error) { err(`rightkit-gate: the RustRight gate could not be started (${r.error.code ?? r.error.message}); nothing ran`); return 2; }
-  if (r.stderr) process.stderr.write(r.stderr);
-  const reply = parseJson(r.stdout);
-  if (r.status === 3) { err("rightkit-gate: the RustRight gate service is not running on this host; start it with `gate serve` and `gate broker` (INSTALL.md)"); return 2; }
-  if (r.status === 4) {
-    if (hosted) { err("rightkit-gate: the RustRight gate gave no answer in time; not asked again"); return 2; }
-    return requestTimedOut(ctx, { reply, stderr: r.stderr });
-  }
-  for (const line of classASummary(reply)) out(line);
-  // `gate ci --to ci` (hosted) leaves `status` at "queued" when it ran jobs and gives its one answer in `final`.
-  const status = (stage === "ci" || hosted) ? (reply?.final ?? reply?.status) : (reply?.status ?? reply?.final);
-  const label = `--to ${stage}${workspaces.map((w) => ` --workspace ${w}`).join("")}`;
-  // The same request is already held by another: wait for its jobs under this budget, and submit nothing again.
-  if (status === "busy" && !hosted) {
-    const held = (Array.isArray(reply?.busy) ? reply.busy : []).filter((b) => b && typeof b.job === "string" && b.job);
-    for (const b of held) out(`rightkit-gate: ${label}: held by another request: job ${b.job} (workspace ${b.workspace ?? "?"}, ${b.state ?? "state unknown"}, commit ${b.commit ?? "?"})`);
-    if (held.length) return waitForJobs(ctx, { label, jobs: held.map((b) => b.job), owned: [], heldCi: stage === "ci" });
-  }
-  if (stage === "ci") {
-    // #2245: the gate's pass means Class A and the local jobs passed and CI was started. The run decides the rest.
-    const notPass = (why) => { err(`rightkit-gate: --to ci: ${why}; this is not a pass`); return 2; };
-    const d = reply?.dispatch;
-    if (d && typeof d === "object" && d.status !== "dispatched") return notPass(`CI was not started (${d.status ?? "no status"}${d.reason ? `: ${d.reason}` : ""})`);
-    if (status === "refused") return notPass(`the gate refused${reply?.error ? `: ${reply.error}` : ""}`);
-    if (status === "dispatched") return notPass("the gate said only that CI was started, with no pass and no start record");
-    if (status === "queued") return notPass("the gate queued jobs and started no CI (a gate that waits for its jobs before CI is needed); the job(s) keep running");
-    if (status === "pass" && r.status === 0) return waitForCiRun(reply, { commit, repo, env, spawn, out, err, now, sleep, deadline });
-  } else if (status === "pass" && r.status === 0) {
-    out(`rightkit-gate: --to ${stage}: pass (RustRight gate, ${GO_STAGES[stage]})`);
-    return 0;
-  }
-  if (status === "class-a-failed" || status === "fail" || r.status === 1) {
-    const failed = failingChecks(reply);
-    err(`rightkit-gate: --to ${stage}: the code failed${failed.length ? `: ${failed.map((c) => `${c.id ?? c.name}${c.log ? ` (log ${c.log})` : ""}`).join(", ")}` : ""}`);
-    return 1;
-  }
-  // R3: wait on every queued job for whole-repository requests (compile or ci) on a service host.
-  if (status === "queued" && stage !== "check" && !hosted) {
-    return waitForJobs(ctx, { label, jobs: jobIds(reply), owned: newJobs(reply) });
-  }
-  if (status === "queued") { err(`rightkit-gate: --to ${stage} queued a job${stage === "check" ? "; a check queues nothing" : " the door cannot wait for here"}, so this is refused rather than read as a pass`); return 2; }
-  const problems = Array.isArray(reply?.problems) ? reply.problems : [];
-  const detail = [reply?.error, ...(problems.length ? problems : [reply?.reason])].filter((t) => typeof t === "string" && t);
-  err(`rightkit-gate: --to ${stage}: ${status ?? `the gate exited ${r.status}`}${detail.length ? `: ${detail.join("; ")}` : ""}`);
-  return 2;
+  // `ask` is one asking of the gate. A busy answer (another request holds a workspace's job) queues nothing of this request, so after the
+  // held jobs pass the door asks again for the same commit and stage; a pass is only ever the gate's own answer to a request it took whole.
+  const ask = (round) => {
+    // R2: never pass --nonce to the Go gate.
+    const args = [hosted ? "ci" : "run", repo, "--to", GO_STAGES[stage], "--commit", commit, "--json"];
+    for (const workspace of workspaces) args.push("--workspace", workspace);
+    // Not on hosted CI: there `gate ci` ends its jobs at its own timeout, and the door ends nothing.
+    if (!hosted) args.push("--timeout", String(Math.max(1, left())));
+    const r = spawn(gate, args, spawnOptions(repo, env));
+    if (r.error) { err(`rightkit-gate: the RustRight gate could not be started (${r.error.code ?? r.error.message}); nothing ran`); return 2; }
+    if (r.stderr) process.stderr.write(r.stderr);
+    const reply = parseJson(r.stdout);
+    if (r.status === 3) { err("rightkit-gate: the RustRight gate service is not running on this host; start it with `gate serve` and `gate broker` (INSTALL.md)"); return 2; }
+    if (r.status === 4) {
+      if (hosted) { err("rightkit-gate: the RustRight gate gave no answer in time; not asked again"); return 2; }
+      return requestTimedOut(ctx, { reply, stderr: r.stderr });
+    }
+    for (const line of classASummary(reply)) out(line);
+    // `gate ci --to ci` (hosted) leaves `status` at "queued" when it ran jobs and gives its one answer in `final`.
+    const status = (stage === "ci" || hosted) ? (reply?.final ?? reply?.status) : (reply?.status ?? reply?.final);
+    const label = `--to ${stage}${workspaces.map((w) => ` --workspace ${w}`).join("")}`;
+    // The same request is already held by another: wait for its jobs under this budget, and submit nothing again.
+    if (status === "busy" && !hosted) {
+      const held = (Array.isArray(reply?.busy) ? reply.busy : []).filter((b) => b && typeof b.job === "string" && b.job);
+      for (const b of held) out(`rightkit-gate: ${label}: held by another request: job ${b.job} (workspace ${b.workspace ?? "?"}, ${b.state ?? "state unknown"}, commit ${b.commit ?? "?"})`);
+      if (held.length) {
+        const waited = waitForJobs(ctx, { label, jobs: held.map((b) => b.job), owned: [], heldCi: stage === "ci" });
+        // The held jobs passing is not this request's pass: the gate queued nothing else of it (other workspaces' todo is dropped).
+        // Ask again; the answer to that is the pass, the failure, or another busy.
+        if (waited !== 0 || stage === "ci") return waited;
+        if (round >= MAX_ASKS) { err(`rightkit-gate: ${label}: the gate said busy ${round} times; not a pass, and not asked again`); return 2; }
+        if (left() === 0) { err(`rightkit-gate: ${label}: the held job(s) passed but the ${DOOR_BUDGET_S / 60} min budget is spent before the gate could be asked for the rest; not a pass`); return 2; }
+        out(`rightkit-gate: ${label}: the held job(s) passed; asking the gate again for the rest of this request`);
+        return ask(round + 1);
+      }
+    }
+    if (stage === "ci") {
+      // #2245: the gate's pass means Class A and the local jobs passed and CI was started. The run decides the rest.
+      const notPass = (why) => { err(`rightkit-gate: --to ci: ${why}; this is not a pass`); return 2; };
+      const d = reply?.dispatch;
+      if (d && typeof d === "object" && d.status !== "dispatched") return notPass(`CI was not started (${d.status ?? "no status"}${d.reason ? `: ${d.reason}` : ""})`);
+      if (status === "refused") return notPass(`the gate refused${reply?.error ? `: ${reply.error}` : ""}`);
+      if (status === "dispatched") return notPass("the gate said only that CI was started, with no pass and no start record");
+      if (status === "queued") return notPass("the gate queued jobs and started no CI (a gate that waits for its jobs before CI is needed); the job(s) keep running");
+      if (status === "pass" && r.status === 0) return waitForCiRun(reply, { commit, repo, env, spawn, out, err, now, sleep, deadline });
+    } else if (status === "pass" && r.status === 0) {
+      out(`rightkit-gate: --to ${stage}: pass (RustRight gate, ${GO_STAGES[stage]})`);
+      return 0;
+    }
+    if (status === "class-a-failed" || status === "fail" || r.status === 1) {
+      const failed = failingChecks(reply);
+      err(`rightkit-gate: --to ${stage}: the code failed${failed.length ? `: ${failed.map((c) => `${c.id ?? c.name}${c.log ? ` (log ${c.log})` : ""}`).join(", ")}` : ""}`);
+      return 1;
+    }
+    // R3: wait on every queued job for whole-repository requests (compile or ci) on a service host.
+    if (status === "queued" && stage !== "check" && !hosted) {
+      return waitForJobs(ctx, { label, jobs: jobIds(reply), owned: newJobs(reply) });
+    }
+    if (status === "queued") { err(`rightkit-gate: --to ${stage} queued a job${stage === "check" ? "; a check queues nothing" : " the door cannot wait for here"}, so this is refused rather than read as a pass`); return 2; }
+    const problems = Array.isArray(reply?.problems) ? reply.problems : [];
+    const detail = [reply?.error, ...(problems.length ? problems : [reply?.reason])].filter((t) => typeof t === "string" && t);
+    err(`rightkit-gate: --to ${stage}: ${status ?? `the gate exited ${r.status}`}${detail.length ? `: ${detail.join("; ")}` : ""}`);
+    return 2;
+  };
+  return ask(1);
 }
 
 /**
@@ -298,6 +316,8 @@ export function runGoDoor(argv, options = {}) {
 const spawnOptions = (repo, env) => ({ cwd: repo, env, encoding: "utf8", maxBuffer: 1 << 28, windowsHide: true });
 const jobIds = (reply) => (Array.isArray(reply?.jobs) ? reply.jobs : []).map((j) => j?.job).filter((j) => typeof j === "string" && j);
 // The jobs this request queued itself (the gate marks them `new`); a job another request holds is not ours to cancel.
+// A job the door does cancel may still be one another request waits on through `busy` (it queued the job first, or asked for the same work
+// after it was queued); that waiter's `gate wait` then sees a cancelled job and is 2.
 const newJobs = (reply) => (Array.isArray(reply?.jobs) ? reply.jobs : []).filter((j) => j && j.new === true && typeof j.job === "string" && j.job).map((j) => j.job);
 const CANCEL_ANSWERS = Object.freeze({ 0: "cancelled", 1: "not cancelled: it had finished or was not queued or running", 4: "no answer in time" });
 
@@ -311,7 +331,9 @@ function cancelJobs(ctx, jobs) {
 
 // `gate run` gave no answer in time (exit 4). The request is not asked again. Either the service answered with
 // `timeout` and its jobs, or the CLI stopped waiting and named only the request, on stderr: the answer is then read
-// from `gate status <request>`, which has it once the service finished. Jobs this request queued are cancelled.
+// from `gate status <request>`, which has it once the service finished. Jobs this request queued are cancelled once the answer names them;
+// while Class A is still running there is no answer, nothing is cancelled and the service may start jobs or CI later (it is not true that
+// the door cancels its own work on every timeout).
 function requestTimedOut(ctx, { reply, stderr }) {
   const { gate, repo, env, spawn, err, sleep, left } = ctx;
   if (reply?.status === "timeout") {
@@ -329,7 +351,7 @@ function requestTimedOut(ctx, { reply, stderr }) {
     if (body && typeof body === "object" && body.status !== "checking") late = body;
   }
   if (!late) {
-    err(`rightkit-gate: request ${id}: Class A is still running; the existing gate CLI cannot cancel a request (\`gate status ${id}\` gives its answer); not asked again`);
+    err(`rightkit-gate: request ${id}: no answer yet: when last read (\`gate status ${id}\`) the service was still checking Class A; nothing is cancelled, because the gate has no request-level cancel and this request has queued no job the door knows of; the service may still start local jobs or, for --to ci, a CI run for it later; not asked again`);
     return 2;
   }
   err(`rightkit-gate: request ${id} was answered after the door stopped waiting (${late.status ?? "no status"}); not asked again`);
